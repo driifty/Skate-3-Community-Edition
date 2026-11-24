@@ -1386,6 +1386,25 @@ namespace {
 std::string record_profile_text(const PartDb& parts, const AttribDb& attrib, const Record& r);
 } // namespace
 std::string CasSession::profile_text(bool going_into_game) const { return record_profile_text(parts, attrib, built(going_into_game)); }
+// The same choice as CreateSkaterScreen::remove(outer_torso) (CASSimManager::RemovePart 0x825377E0): the first skinned torso of the
+// skater's gender, in the arm's skin tone and body; isTopless set; the shirt's graphic goes with the shirt.
+bool CasSession::bare_torso() {
+    const Assembler a{parts};
+    const Part* ref = a.part(record.installed[arm]);
+    if (!ref) return false;
+    for (const int i : parts.by_slot[outer_torso]) {
+        const auto& p = parts.parts[static_cast<std::size_t>(i)];
+        if (!p.flag(is_skinned) || p.fields[gender] != ref->fields[gender]) continue;
+        const int id = a.alternate_skin(i, ref->fields[skin_tone], ref->fields[skin_normal]);
+        if (id < 0) return false;
+        record.installed[outer_torso] = id;
+        record.topless = true;
+        record.remove_stamp(1);
+        ++revision;
+        return true;
+    }
+    return false;
+}
 namespace {
 // The authored morph defaults, as ensure_loaded takes them (zones a save does not carry keep them).
 Record morph_defaults(const AttribDb& attrib) {

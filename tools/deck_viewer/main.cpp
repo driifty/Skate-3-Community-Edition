@@ -2333,6 +2333,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--physical-skater"){physical_skater=true;continue;}
             if(arg=="--character"&&i+1<argc){character_model=argv[++i];continue;}
             if(arg=="--default-skater"||arg=="--saved-skater")continue; // ==== saves ==== the launch skater choice (main launch_player_skater)
+            if(arg=="--skater-bare-torso")continue; // HOST test hook (launch_player_skater): the saved skater with his shirt off, for skin shading checks
             if(arg=="--no-character"){draw_character=false;continue;}
             if(arg=="--actor-test"&&i+1<argc){actor_test_copies=static_cast<unsigned>(std::stoul(argv[++i]));continue;}
             if(arg=="--online"){online_settings.enabled=true;online_arg=true;continue;} // ==== online ==== (online_play.hpp): on, even in a --hidden run
@@ -18203,10 +18204,10 @@ static std::optional<std::filesystem::path> build_default_skater(const std::opti
 }
 
 static std::optional<std::filesystem::path> launch_player_skater(const std::vector<std::string>& arguments){
-    std::filesystem::path profile_dir=local_or_private("profile");std::optional<std::filesystem::path> game_big_dir;bool hidden=false,saved=false;
+    std::filesystem::path profile_dir=local_or_private("profile");std::optional<std::filesystem::path> game_big_dir;bool hidden=false,saved=false,bare=false;
     for(std::size_t i=1;i<arguments.size();++i){
         if(arguments[i]=="--character"||arguments[i]=="--default-skater")return std::nullopt;
-        hidden=hidden||arguments[i]=="--hidden";saved=saved||arguments[i]=="--saved-skater";
+        hidden=hidden||arguments[i]=="--hidden";saved=saved||arguments[i]=="--saved-skater";bare=bare||arguments[i]=="--skater-bare-torso";
         if(arguments[i]=="--profile-dir"&&i+1<arguments.size())profile_dir=arguments[i+1];
         if(arguments[i]=="--game-data"&&i+1<arguments.size())game_big_dir=arguments[i+1];
         if(arguments[i]=="--dlc-dir"&&i+1<arguments.size())assets::set_dlc_root(arguments[i+1]); // ==== DLC ==== (cas_sources.hpp)
@@ -18226,7 +18227,11 @@ static std::optional<std::filesystem::path> launch_player_skater(const std::vect
     if(!cas.ensure_loaded())return std::nullopt;
     // built_from: the record text of the last build. It used to be private/cas/profile.txt, which is also the default skater
     // (cas_setup.py), so the first build overwrote the default skater with the player's record.
-    const std::filesystem::path custom="private/cas/custom.s3skater",built_from="private/cas/custom.profile.txt";
+    // HOST test hook --skater-bare-torso: the shirt off in memory (the save is not written), built beside the caches so the
+    // player's own built skater is left alone.
+    if(bare&&!cas.bare_torso()){bare=false;std::cout<<"CAS_SAVE --skater-bare-torso: no bare torso part fits this skater, the shirt stays\n";}
+    const std::filesystem::path custom=bare?"local/cache/skaters/saved-bare.s3skater":"private/cas/custom.s3skater",
+                                built_from=bare?"local/cache/skaters/saved-bare.profile.txt":"private/cas/custom.profile.txt";
     const auto want=cas.profile_text(true);
     std::ostringstream have;{skate3::io::ifstream in(built_from);have<<in.rdbuf();}
     std::error_code ec;

@@ -393,12 +393,16 @@ vec3 host_visible_lamp_light(vec3 n, vec3 p, float strength, bool world_receiver
 //  - `n` is the shading normal (the normal map's detail where the pixel has one), with a small wrap (0.15);
 //  - the three lamps that light the skater most (the ones with a shadow tile, vk_renderer.cpp fit_lamp_shadows) are shadowed by
 //    him: an arm shades the chest, the head the shoulder, and the other dynamic things take his shadow. The receiver is the caster
-//    itself, so the look-up is moved 3 cm out along the surface (`g`, the geometric normal) with a 4 cm depth bias, and the
-//    shadow fades out where the surface turns edge-on to the lamp (the first try striped a shirt's back there; the wrapped facing
-//    already darkens that part);
+//    itself, so the look-up is moved out along the surface (`g`, the geometric normal): 3 cm, up to 8 cm where the surface turns
+//    edge-on to the lamp, with a 4 cm depth bias (without the offset a shirt's back was striped there);
+//  - a face of the body turned away from a lamp gets none of its light (the wrap only softens the normal map's detail): at the
+//    spawn points, 20 m and more from the nearest lamp, the wrapped and unshadowed light on those faces washed the whole skater
+//    one flat tone, while with the lamps off the moonlight alone gave him shape;
 //  - the lamps' light off the ground: what an upward surface here gets, x 0.3 (pavement), on the faces that look down or
 //    sideways. Without it the side away from a lamp was black beside a brightly lit floor;
-//  - `highlight`: a Blinn highlight per lamp (exponent 28), for the caller to scale by the material's gloss.
+//  - `highlight`: a Blinn highlight per lamp (exponent 28, normalised, Schlick's Fresnel from 4 %), for the caller to scale by the
+//    material's gloss. The Fresnel term is what shows at night: a lamp ahead of the camera draws a bright edge along a shoulder
+//    or an arm, which is most of what separates a dark body from a dark street.
 // Both in host_lamp_light's units. HOST display choices.
 const float host_dynamic_wrap = 0.15;
 void host_lamp_dynamic(vec3 n, vec3 g, vec3 v, vec3 p, float strength, out vec3 diffuse, out vec3 highlight) {
@@ -412,12 +416,14 @@ void host_lamp_dynamic(vec3 n, vec3 g, vec3 v, vec3 p, float strength, out vec3 
         if (reach <= 0.0) continue;
         ground += reach * max(l.y, 0.0);
         const float ndl = dot(n, l);
-        const float facing = max((ndl + host_dynamic_wrap) / (1.0 + host_dynamic_wrap), 0.0);
+        const float gdl = dot(g, l);
+        const float facing = max((ndl + host_dynamic_wrap) / (1.0 + host_dynamic_wrap), 0.0) * smoothstep(-0.05, 0.12, gdl);
         if (facing <= 0.0) continue;
-        const float square_on = smoothstep(0.05, 0.3, dot(g, l));
-        if (shadow_range > 0.0 && square_on > 0.0) reach *= 1.0 - shadow_range * square_on * host_lamp_occlusion(p + g * 0.03, uint(i), 0.04);
+        if (shadow_range > 0.0) reach *= 1.0 - shadow_range * host_lamp_occlusion(p + g * (0.03 + 0.05 * (1.0 - clamp(gdl, 0.0, 1.0))), uint(i), 0.04);
         d += facing * reach;
-        h += pow(max(dot(n, normalize(l + v)), 0.0), 28.0) * max(ndl, 0.0) * reach;
+        const vec3 half_way = normalize(l + v);
+        const float fresnel = 0.04 + 0.96 * pow(1.0 - max(dot(v, half_way), 0.0), 5.0);
+        h += pow(max(dot(n, half_way), 0.0), 28.0) * 3.75 * fresnel * max(ndl, 0.0) * reach;
     }
     const vec3 colour = vec3(1.0, 0.78, 0.52) * (15.0 * strength * s3_frame.host_lamp_params.z);
     diffuse = colour * (d + ground * 0.3 * (0.5 - 0.5 * n.y));
@@ -436,7 +442,7 @@ float host_full_light(vec3 n, vec3 sun, bool world_receiver) {
 // skin sends back beyond its plain shading, per unit of that light:
 //  - light carried round the terminator, further for red than green than blue (how far each travels under the skin): a wrapped
 //    facing term less the facing the base shading already has (plain N.L under the sun; the lamps' light on a body is wrapped by
-//    host_dynamic_wrap already, so only what reaches further counts). Against plain N.L the curve is sharpened, so a surface facing the light gains nothing;
+//    host_dynamic_wrap already, so only what reaches further counts). The curve is sharpened, so a surface facing the light gains nothing;
 //  - light through thin skin lit from behind (an ear, fingers, the edge of an arm): strongest looking toward the light and at the
 //    silhouette, blood red.
 // n: the shading normal (soft: half way from the normal map to the surface), v: toward the camera, l: toward the light.
@@ -445,8 +451,7 @@ vec3 host_skin_response(vec3 n, vec3 v, vec3 l, float base_wrap) {
     const vec3 reach = vec3(0.55, 0.30, 0.18);
     const float ndl = dot(n, l);
     const vec3 soft = clamp((vec3(ndl) + reach) / (1.0 + reach), 0.0, 1.0);
-    const vec3 carried = base_wrap > 0.0 ? max(soft - max((ndl + base_wrap) / (1.0 + base_wrap), 0.0), vec3(0.0))
-                                         : max(pow(soft, 1.0 + reach) - max(ndl, 0.0), vec3(0.0));
+    const vec3 carried = max(pow(soft, 1.0 + reach) - max((ndl + base_wrap) / (1.0 + base_wrap), 0.0), vec3(0.0));
     const float edge = 1.0 - clamp(dot(n, v), 0.0, 1.0);
     const float through = pow(clamp(dot(v, -normalize(l + n * 0.4)), 0.0, 1.0), 4.0) * edge * edge * edge;
     // strengths after the first look: at 1 / 0.5 a sunlit arm washed out pink and its whole outline glowed red
@@ -1075,8 +1080,9 @@ void main() {
             vec3 lamp_diffuse;
             host_lamp_dynamic(dn, hn, to_camera, world_position, host_lamps_on, lamp_diffuse, host_lamp_highlight);
             host_lamp_share = lamp_diffuse / host_full_light(hn, dynamic_sun, false);
-            const float gloss = native_world ? 0.0 : m2.z != 0u ? masks.r : 0.3;
-            host_lamp_highlight *= 0.6 * gloss * gloss * exposure * uintBitsToFloat(pc.extra.z);
+            // (skin: at least 0.55, so the lamps' edge light shows on it whatever its gloss map holds)
+            const float gloss = native_world ? 0.0 : max(m2.z != 0u ? masks.r : 0.3, host_skin ? 0.55 : 0.0);
+            host_lamp_highlight *= 2.0 * gloss * gloss * exposure * uintBitsToFloat(pc.extra.z);
         }
     }
     bool host_lamp_done = false; // the Street Lamps' light went in with the sky tint
@@ -1099,13 +1105,25 @@ void main() {
             vec3 hn = normalize(world_normal);
             if (!gl_FrontFacing) hn = -hn;
             const vec3 t = host_sky_tint(hn);
-            // Street Lamps add to the sky's light (t is the square root of its linear scale; 0.6 = the retail day's sun + sky)
-            colour *= sqrt(t * t + host_lamp_share);
+            // Street Lamps add to the sky's light (t is the square root of its linear scale; 0.6 = the retail day's sun + sky).
+            // A dynamic pixel (the skater, actors, props) takes the scale before the game's tone curve, as the world's live light
+            // goes in: its program's result is a tone-mapped picture of full daylight, bright and pale, and scaling that picture
+            // down for the night left skin a flat grey-brown (the curve's shoulder had already squeezed lit against shaded and
+            // washed the colour out). Scaled in the curve's input, a dark skater keeps the contrast and colour a dark scene has.
+            if (world_receiver) colour *= sqrt(t * t + host_lamp_share);
+            // At night the skater also takes more of the sky's light than the world does (x 2.5 at full night, HOST display choice):
+            // at a spawn point 20 m from the nearest lamp the moonlight is all that shapes him, and at the world's level he was a
+            // dark figure on a dark street (the lamps-off test showed good form, too dark to read). Films light actors at night
+            // the same way.
+            else colour = tone_out(host_tone_in(colour) * (t * t * mix(1.0, 2.5, host_night()) + host_lamp_share));
             host_lamp_done = true;
         }
     }
     // Street Lamps where the sky tint above did not run (no custom sky, or Sky Lighting off), outside Dynamic Lighting
-    if (host_lamps_on > 0.0 && !host_lamp_done) colour *= sqrt(1.0 + host_lamp_share);
+    if (host_lamps_on > 0.0 && !host_lamp_done) {
+        if (world_receiver) colour *= sqrt(1.0 + host_lamp_share);
+        else colour = tone_out(host_tone_in(colour) * (1.0 + host_lamp_share));
+    }
     // the lamps' highlight on a dynamic pixel, through the game's tone curve with the rest
     if (dot(host_lamp_highlight, vec3(1.0)) > 0.0) colour = tone_out(host_tone_in(colour) + host_lamp_highlight);
     // Subsurface Skin: the street lamps' share (the sun's went in above)

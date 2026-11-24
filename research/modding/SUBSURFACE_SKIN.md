@@ -86,6 +86,40 @@ nearest lamp 22 m away) there is less light to shape him, but the back and arms 
 One of about twenty hidden runs ended at frame 2 with `vkQueueSubmit2 failed (VkResult -4)` (device lost). The same run
 repeated cleanly and the other runs of that build were clean; OBS and HandBrake were running. Not explained.
 
+## Night at a spawn point, far from every lamp (third pass, 2026-11-24)
+
+User, on the second-pass photos (taken 4 m from a lamp): "stop putting him good lighting, he should be where he normally spawns
+thats what looks off", and "take his shirt off i need to see his arms". The University spawn is 22 m from its nearest lamp.
+There his skin was one flat grey-brown tone. Three causes, found with his saved skater, shirt off, from three camera sides
+(`--skater-bare-torso`, below) and with the lamps switched off for comparison:
+
+1. **The night was applied after the tone curve.** A character's colour is its program's finished, tone-mapped picture of full
+   daylight: bright and pale, the curve's shoulder having squeezed lit against shaded. `colour *= sqrt(t^2 + lamps)` scaled
+   that picture down, so the night skater kept daylight's washed-out colour and squeezed contrast, only darker. The world's
+   live light goes into the curve's input. A dynamic pixel now does the same:
+   `colour = tone_out(host_tone_in(colour) * (t^2 x night boost + lamps))`. World pixels on this path are unchanged.
+2. **Far lamps washed him flat.** With the lamps off he had good shape from the moonlight alone. The lamps' light, wrapped
+   0.15 round the normal and unshadowed on most of the body, lit faces turned away from the lamp. Now a face whose geometric
+   normal is turned away gets none (`smoothstep(-0.05, 0.12, g.l)`), the shadow holds at grazing angles (the look-up moves out
+   3 to 8 cm along the surface instead of fading), and the skin's lamp scatter uses the sharpened curve (the plain wrapped one
+   reached 120 degrees round).
+3. **Too dark to read.** At full night a dynamic pixel takes 2.5 x the sky's light (`mix(1, 2.5, host_night())`). This one is
+   not physical: it is how film lights an actor at night. Without it the shape was there but the figure was a dark shape on a
+   dark street.
+
+Also: the lamps' highlight has Schlick's Fresnel term (a lamp ahead of the camera draws a bright edge along a shoulder), and
+skin's gloss is at least 0.55 for it.
+
+`--skater-bare-torso` (tools/deck_viewer/main.cpp, `CasSession::bare_torso`): a test hook that takes the saved skater's shirt off
+the way Edit Skater does, in memory only, and builds him into local/cache/skaters/saved-bare.s3skater. Nothing is saved.
+
+Checked: the same three cameras before and after (skin pixel on the chest: 72, 54, 42 with the lamps, 42, 34, 31 without, before;
+the after pictures show the chest, arm and back muscles shaded); the near-lamp set again (the lit side of an arm 4 m from a
+lamp is close to white); a daytime frame (same picture as the last build).
+
+The device-lost error happened once more (frame 2 of one run, the repeat was clean). Windows' log has the same NVIDIA
+driver error (nvlddmkm 153) on 19, 20, 21 and 23 November, before any of this work.
+
 ## Wiring
 
 `Settings::skin` (modding/src/builtin_mods.cpp) -> `assets::HostGraphics::subsurface_skin` -> `publish()`

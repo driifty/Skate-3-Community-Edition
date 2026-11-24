@@ -30,6 +30,11 @@ the cheap version that looks close add the subsurf as a toggle in driftys graphi
   it looks off". Second pass: `host_lamp_dynamic` (normal-map detail, lamp shadows on the skater himself, ground bounce, a
   highlight). research/modding/SUBSURFACE_SKIN.md "Night". Test near a lamp, not in the middle of the plaza: the University
   spawn's nearest lamp is 22 m away (`ce_skin.ps1 -Sx 292.5 -Sy 74.2 -Sz -410.5` is 4 m from one).
+- User on those photos: "stop putting him good lighting, he should be where he normally spawns thats what looks off" and
+  "take his shirt off i need to see his arms". Third pass (SUBSURFACE_SKIN.md "Night at a spawn point"): the night goes in
+  before the tone curve on dynamic pixels, far lamps no longer wash the body, 2.5 x the night sky's light on characters.
+  Test hook `--skater-bare-torso`. LESSON: judge the look where the player stands (the map's spawn, the game's camera, the
+  user's own skater), not at a spot picked to look good; `ce_spawn_set.ps1` / `ce_photo.ps1` do that.
 - Test scripts (scratchpad): `ce_skin.ps1` (-Variant retail|day|night -View front|back|side|face -Sss 0|1 -Rotation -Sky
   -Sx -Sy -Sz), `crop.py`, `sky_compare.py` (Blender side of the sky check), `make_piz_samples.py`.
 
