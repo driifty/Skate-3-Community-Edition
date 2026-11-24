@@ -1049,6 +1049,9 @@ public:
     bool replay_active()const{return replay_editor_.active();}
     // The Replay Editor itself (its recording, screens, and the host's drawing of the other recorded systems: `extras`).
     replay::EditorHost& replay_editor(){return replay_editor_;}
+    void set_replay_show_prompt_hidden(bool hidden) {
+        if (replay_editor_.screen) replay_editor_.screen->set_show_prompt_hidden(hidden);
+    }
     // ==== career story ==== the recording under a highlight reel's scenes (the game replays the run, main.cpp): its last
     // presentation time, and the presentation at a time (clamped to the recording)
     bool replay_recorded()const{return !replay_editor_.recorder.empty();}
@@ -1499,6 +1502,9 @@ public:
             const float fit=movie_screen_aspect_>0.f?movie_aspect_/movie_screen_aspect_:1.f;
             quad(fit<1.f?fit:1.f,fit<1.f?1.f:1.f/fit,1.f);
         }
+        if (options_ && options_->fps_counter() && !loading_outro && !boot_black_ && !movie_overlay_ &&
+            !(replay_active() && replay_editor_.screen->clean_overlay_hidden()))
+            render_fps_counter(viewer.frames_per_second());
         viewer.set_ui_frame(pause_vertices,pause_batches);
         const auto& fe_blur=pause_fe->blur();
         render::ScreenBlur screen_blur;
@@ -2718,6 +2724,49 @@ private:
         if(loading_screen)loading_screen->set_wheel_visible(!save_indicator_->visible());
     }
     void render_save_indicator(){if(save_indicator_)save_indicator_->render(pause_vertices,pause_batches);} // on top of everything
+    void render_fps_counter(double fps) {
+        if (fps <= 0.0) return; // the first sample takes half a second
+        static const std::string family = "Futura Std Medium";
+        const auto font = pause_fonts.find(family);
+        if (font == pause_fonts.end()) return;
+        const auto& metrics = font->second.metrics;
+        const auto& atlas = font->second.atlas;
+        const auto screen = assets::apt_screen();
+        if (!atlas.width || !atlas.height || !screen.width || !screen.height) return;
+
+        char label[32];
+        std::snprintf(label, sizeof label, "%.0f FPS", fps);
+        const float scale = 24.f / std::max(1.f, metrics.line_height);
+        const float width = 720.f * screen.width / screen.height;
+        const float baseline = 18.f + metrics.ascent * scale;
+        const auto first = static_cast<std::uint32_t>(pause_vertices.size());
+        for (const bool shadow : {true, false}) {
+            const float offset = shadow ? 1.5f : 0.f;
+            float pen = 22.f + offset;
+            for (const unsigned char ch : std::string_view(label)) {
+                const auto* glyph = metrics.mapped_glyph(ch);
+                if (!glyph) continue;
+                const float x = pen + glyph->x_offset * scale;
+                const float y = baseline + glyph->y_offset * scale + offset;
+                constexpr int corners[6][2] = {{0,0}, {1,0}, {1,1}, {0,0}, {1,1}, {0,1}};
+                if (glyph->width > 0.f && glyph->height > 0.f) {
+                    for (const auto& corner : corners) {
+                        render::UiVertex v;
+                        v.position[0] = 2.f * (x + corner[0] * glyph->width * scale) / width - 1.f;
+                        v.position[1] = 2.f * (y + corner[1] * glyph->height * scale) / 720.f - 1.f;
+                        v.uv[0] = (glyph->u + corner[0] * glyph->width) / atlas.width;
+                        v.uv[1] = (glyph->v + corner[1] * glyph->height) / atlas.height;
+                        v.texture = atlas.slot;
+                        if (shadow) { v.colour[0] = v.colour[1] = v.colour[2] = 0.f; v.colour[3] = 0.85f; }
+                        pause_vertices.push_back(v);
+                    }
+                }
+                pen += glyph->advance * scale;
+            }
+        }
+        const auto count = static_cast<std::uint32_t>(pause_vertices.size()) - first;
+        if (count) pause_batches.push_back({first, count, false});
+    }
 public:
     // HOST capture hook (--save-icon-shot PATH): PNGs of the presented frames 10 and 60 frames after each save icon appears
     // (PATH-1.png, PATH-2.png, ...), in a scene or on the loading screen. Process-wide, so it follows the icon across reloads.

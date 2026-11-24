@@ -101,6 +101,10 @@ layout(set = 0, binding = 10, std140) uniform ShadowFrame {
     vec4 host_glows[16];        // HOST (custom maps): an emissive object's halo: xyz centre, w radius
     vec4 host_glow_colours[16]; // rgb its colour (brightest channel 1), w its Emission Strength
     vec4 host_glow_params;      // x how many
+    vec4 host_lamp_grid;        // origin X/Z and inverse cell size
+    uvec4 host_lamp_cells[256]; // 16 x 16: light bits, then head bits
+    vec4 host_halo_screen;      // framebuffer pixel to band scale
+    uvec4 host_halo_masks[32];  // horizontal bands in xy, vertical bands in zw
 } s3_frame;
 // shadowWorld 0x8AB5C317: the shadow manager's +36, the 512 x 512 D24 static world-shadow map (read as depth, point sampled).
 layout(set = 0, binding = 11) uniform texture2D shadow_world_depth;
@@ -338,6 +342,22 @@ float host_lamp_occlusion(vec3 p, uint lamp, float bias) {
     }
     return blocked / 9.0;
 }
+uvec4 host_lamp_cell(vec3 p) {
+    const vec2 cell = floor((p.xz - s3_frame.host_lamp_grid.xy) * s3_frame.host_lamp_grid.z);
+    if (any(lessThan(cell, vec2(0.0))) || any(greaterThanEqual(cell, vec2(16.0)))) return uvec4(0u);
+    return s3_frame.host_lamp_cells[int(cell.y) * 16 + int(cell.x)];
+}
+// Visit the same lamps in the same order as the full list.
+int host_next_light(inout uvec2 mask) {
+    if (mask.x != 0u) {
+        const int i = findLSB(mask.x);
+        mask.x &= mask.x - 1u;
+        return i;
+    }
+    const int i = findLSB(mask.y);
+    mask.y &= mask.y - 1u;
+    return i + 32;
+}
 // Lamp i's light reaching p before any facing (0 = out of its range or cone), and the direction to it.
 float host_lamp_reach(int i, vec3 p, out vec3 l) {
     const vec3 to = s3_frame.host_lamps[i].xyz - p;
@@ -348,8 +368,8 @@ float host_lamp_reach(int i, vec3 p, out vec3 l) {
     const bool spot = dir.w > -0.5;
     const float size = spot ? length(dir.xyz) : -dir.w - 1.0;
     const float range = (spot ? 70.0 : 30.0) * size;
+    if (d2 > range * range) { l = vec3(0.0); return 0.0; }
     l = to * inversesqrt(max(d2, 1e-6));
-    if (d2 > range * range) return 0.0;
     float cone = 1.0;
     if (spot) {
         cone = smoothstep(dir.w, mix(dir.w, 1.0, 0.35), dot(-l, dir.xyz / size));
@@ -367,8 +387,9 @@ vec3 host_lamp_light(vec3 n, vec3 p, float strength, bool world_receiver, out ve
     const vec3 to_skater = s3_frame.host_skater_bounds.xyz - p;
     const float shadow_range = world_receiver && s3_frame.host_skater_bounds.w > 0.0
         ? 1.0 - smoothstep(14.0 * 14.0, 18.0 * 18.0, dot(to_skater, to_skater)) : 0.0;
-    const int count = min(int(s3_frame.host_lamp_params.x), 64);
-    for (int i = 0; i < count; ++i) {
+    uvec2 lamps = host_lamp_cell(p).xy;
+    while ((lamps.x | lamps.y) != 0u) {
+        const int i = host_next_light(lamps);
         vec3 l;
         const float reach = host_lamp_reach(i, p, l);
         if (reach <= 0.0) continue;
@@ -409,8 +430,9 @@ void host_lamp_dynamic(vec3 n, vec3 g, vec3 v, vec3 p, float strength, out vec3 
     float d = 0.0, h = 0.0, ground = 0.0;
     const vec3 to_skater = s3_frame.host_skater_bounds.xyz - p;
     const float shadow_range = s3_frame.host_skater_bounds.w > 0.0 ? 1.0 - smoothstep(14.0 * 14.0, 18.0 * 18.0, dot(to_skater, to_skater)) : 0.0;
-    const int count = min(int(s3_frame.host_lamp_params.x), 64);
-    for (int i = 0; i < count; ++i) {
+    uvec2 lamps = host_lamp_cell(p).xy;
+    while ((lamps.x | lamps.y) != 0u) {
+        const int i = host_next_light(lamps);
         vec3 l;
         float reach = host_lamp_reach(i, p, l);
         if (reach <= 0.0) continue;
@@ -460,8 +482,9 @@ vec3 host_skin_response(vec3 n, vec3 v, vec3 l, float base_wrap) {
 // The same from every street lamp in reach (their light is not shadowed on characters), in host_lamp_light's units.
 vec3 host_skin_lamps(vec3 n, vec3 v, vec3 p, float strength) {
     vec3 sum = vec3(0.0);
-    const int count = min(int(s3_frame.host_lamp_params.x), 64);
-    for (int i = 0; i < count; ++i) {
+    uvec2 lamps = host_lamp_cell(p).xy;
+    while ((lamps.x | lamps.y) != 0u) {
+        const int i = host_next_light(lamps);
         vec3 l;
         const float reach = host_lamp_reach(i, p, l);
         if (reach > 0.0) sum += host_skin_response(n, v, l, host_dynamic_wrap) * reach;
@@ -495,20 +518,34 @@ float host_fog_amount(float distance) {
 // Light bloom: the soft glow in the air around a lit lamp head or spotlight, along the view ray to this pixel (only where the light
 // is in front of the surface): exp(-(miss / r)^2), r growing with the distance so a far lamp keeps a visible halo.
 vec3 host_light_halo(vec3 p, float strength) {
+    const int count = min(int(s3_frame.host_lamp_params.w), 64);
+    uvec2 heads;
+    if (pc.camera_position.w == 0.0) {
+        const ivec2 band = clamp(ivec2(gl_FragCoord.xy * s3_frame.host_halo_screen.xy), ivec2(0), ivec2(31));
+        heads = s3_frame.host_halo_masks[band.x].xy & s3_frame.host_halo_masks[band.y].zw;
+    } else {
+        // Reflections use a different view projection from the main scene.
+        heads.x = count >= 32 ? ~0u : (1u << count) - 1u;
+        heads.y = count >= 64 ? ~0u : (1u << max(count - 32, 0)) - 1u;
+    }
+    if ((heads.x | heads.y) == 0u) return vec3(0.0);
     const vec3 cam = pc.camera_position.xyz;
     const vec3 v = p - cam;
     const float len = length(v);
     if (len < 1e-3) return vec3(0.0);
     const vec3 dir = v / len;
     float halo = 0.0;
-    const int count = min(int(s3_frame.host_lamp_params.w), 64);
-    for (int i = 0; i < count; ++i) {
+    while ((heads.x | heads.y) != 0u) {
+        const int i = host_next_light(heads);
         const vec3 to = s3_frame.host_lamp_heads[i].xyz - cam;
         const float t = dot(to, dir);
         if (t <= 0.2 || t > len) continue;
-        const float miss = length(to - dir * t);
+        const vec3 offset = to - dir * t;
+        const float miss2 = dot(offset, offset);
         const float radius = 0.22 + 0.008 * t; // tighter after the first test (0.35 + 0.015 t read as blobs)
-        halo += exp(-(miss * miss) / (radius * radius)) * s3_frame.host_lamp_heads[i].w;
+        const float radius2 = radius * radius;
+        if (miss2 > 16.0 * radius2) continue; // beyond four radii the Gaussian tail is below 1.2e-7
+        halo += exp(-miss2 / radius2) * s3_frame.host_lamp_heads[i].w;
     }
     return vec3(1.0, 0.86, 0.62) * (0.15 * min(halo, 1.5) * strength); // 0.32 (and up to 2 overlapping) was too much
 }
@@ -541,8 +578,9 @@ vec3 host_emissive_halo(vec3 p, float night) {
 // The lit head itself: surfaces within 0.9 m of a light glow (its underside most), 0..1.
 float host_lamp_glow(vec3 n, vec3 p, float strength) {
     float glow = 0.0;
-    const int count = min(int(s3_frame.host_lamp_params.w), 64);
-    for (int i = 0; i < count; ++i) {
+    uvec2 heads = host_lamp_cell(p).zw;
+    while ((heads.x | heads.y) != 0u) {
+        const int i = host_next_light(heads);
         const vec3 to = s3_frame.host_lamp_heads[i].xyz - p;
         if (dot(to, to) > 0.81) continue;
         glow = max(glow, (1.0 - smoothstep(0.25, 0.9, length(to))) * (n.y < -0.3 ? 1.0 : 0.4) * s3_frame.host_lamp_heads[i].w);

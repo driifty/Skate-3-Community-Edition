@@ -1991,6 +1991,7 @@ std::string load_timing_kind(const std::optional<MapTravelRequest>& a){
 // ==== exposure ==== The Up / Down value of this launch: once the keys changed it, it wins over config.ini and --exposure-ev in every
 // later run_viewer of the process (a scene / map travel parses the original arguments again).
 std::optional<float> g_session_exposure_ev;
+std::optional<bool> g_session_fps_counter;
 // ==== mods ==== The mods the player switched in Game Settings > Mods during this launch (mod id -> on): they win over config.ini
 // [mods] and --mod in every later run_viewer of the process, as the exposure above.
 std::map<std::string,bool> g_session_mods;
@@ -2137,6 +2138,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // exposure; 0 = the retail image): config.ini exposure_ev, --exposure-ev N (wins over the file for this launch), Up / Down
         // arrow in play (written back to the --config file, playtest_config::save_exposure_ev).
         float exposure_ev=0.f;std::optional<float> exposure_ev_arg;std::filesystem::path exposure_config;
+        bool fps_counter = false;
         // ==== mods ==== the launcher's word for the built-in mods (mod id -> on): config.ini [mods] graphics_overhaul / hud_colours /
         // custom_logos, then --mod <id>=on|off (--mods off = none). A mod it does not name keeps the choice saved in the game.
         std::map<std::string,bool> mod_launcher;
@@ -2523,7 +2525,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--mod"&&i+1<argc){ // ==== mods ==== --mod graphics-overhaul=off (the id or its config key; on / off)
                 const std::string v=argv[++i];const auto eq=v.find('=');
                 const auto id=skate3::modding::mod_id(v.substr(0,eq));const auto on=eq==std::string::npos?std::optional<bool>(true):playtest_config::parse_bool(v.substr(eq+1));
-                if(!id||!on)throw std::invalid_argument("--mod expects <mod>=on|off (custom-logos, graphics-overhaul, hud-colours): "+v);
+                if(!id||!on)throw std::invalid_argument("--mod expects <mod>=on|off (clean-replays, custom-logos, graphics-overhaul, hud-colours): "+v);
                 mod_launcher[*id]=*on;continue;}
             if(arg=="--mods"&&i+1<argc){ // ==== mods ==== --mods off / on: every built-in mod
                 const auto on=playtest_config::parse_bool(argv[++i]);if(!on)throw std::invalid_argument(std::string("--mods expects on or off: ")+argv[i]);
@@ -2617,6 +2619,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--config"&&i+1<argc){ // ==== playtest ==== the testers' config.ini next to run.bat (playtest_config.hpp)
                 const auto config=playtest_config::load(argv[++i]);
                 if(config.max_fps)options.max_frame_rate=*config.max_fps;
+                if (config.fps_counter) fps_counter = *config.fps_counter;
                 if(config.online_speed)online_speed=*config.online_speed;
                 if(config.world_dmos)world_dmos::enabled=*config.world_dmos; // ==== world DMOs ==== world_dmos = on / off (unset: on; a later --no-world-dmos still turns them off)
                 if(config.online_speed_percent)online_speed_percent=*config.online_speed_percent;
@@ -2908,9 +2911,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #endif
         // ==== worlds ==== every world and its map (viewer/examples/world_directory.hpp): the folder next to this map, every map folder
         // this run loaded from before (FreePlaySession::map_dirs); a world without a map file there plays its retail world stream.
-        const auto map_dir=std::filesystem::absolute(options.map.parent_path()).lexically_normal();
+        const auto map_parent=options.map.has_parent_path()?options.map.parent_path():std::filesystem::path(".");
+        const auto map_dir=std::filesystem::absolute(map_parent).lexically_normal();
         if(std::find(session.map_dirs.begin(),session.map_dirs.end(),map_dir)==session.map_dirs.end())session.map_dirs.push_back(map_dir);
-        std::vector<std::filesystem::path> map_dirs{options.map.parent_path()};
+        std::vector<std::filesystem::path> map_dirs{map_dir};
         map_dirs.insert(map_dirs.end(),session.map_dirs.begin(),session.map_dirs.end());
         // The installed game's maps folder beside its assets (--anim-assets <install>/assets): a run that starts on a DLC map still finds the base worlds.
         if(const auto installed=anim_assets.parent_path()/"maps";skate3::io::is_directory(installed))map_dirs.push_back(installed);
@@ -4583,9 +4587,19 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #endif
         const double viewer_began=load_timing_now();
         viewer::DebugViewer viewer(options);
+        if (auto* video = menu ? menu->options_screen() : nullptr) {
+            video->set_fps_counter(g_session_fps_counter.value_or(fps_counter), [config = exposure_config](bool enabled) {
+                g_session_fps_counter = enabled;
+                if (!config.empty())
+                    playtest_config::save_setting(config, "fps_counter", enabled ? "on" : "off",
+                        "Show the FPS counter. Also available in Game Settings > Video Settings.");
+            });
+        }
         const auto win32 = std::static_pointer_cast<viewer::Win32Window>(viewer.share_window());
         viewer::host::CustomLogoDrop logo_drop(!options.hidden && win32 ? static_cast<HWND>(win32->native().hwnd) : nullptr);
         viewer::host::MouseLock mouse_lock(!options.hidden && win32 ? static_cast<HWND>(win32->native().hwnd) : nullptr); // click to keep the cursor in the game
+        struct DebugCamera{viewer::manual_cam::Frame frame;FreeFlyCamera camera,previous;WORD previous_buttons=0;};
+        std::optional<DebugCamera> debug_cam;float debug_cam_fov=60.f;std::optional<viewer::manual_cam::Tuning> debug_cam_tuning;
         // ==== mods ==== the Community Edition mods (docs/MODDING.md), built into the game; the player's mod files are in local/ under the
         // working directory. One manager per scene (it starts the mods again; their settings live in their own storage).
         skate3::modding::ModManager mod_manager;
@@ -4606,7 +4620,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                               },
                               [&]() -> std::optional<std::array<float, 6>> { // ModHost::camera_view
                                   if (!viewer.has_collision()) return std::nullopt;
-                                  const auto& c = viewer.camera();
+                                  const auto& c = debug_cam ? debug_cam->camera : viewer.camera();
                                   const auto f = c.forward();
                                   return std::array<float, 6>{c.position.x, c.position.y, c.position.z, f.x, f.y, f.z};
                               },
@@ -4615,7 +4629,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                   const auto hit = viewer.collision().debug_raycast({o[0], o[1], o[2]}, {d[0], d[1], d[2]}, max, false);
                                   if (!hit) return std::nullopt;
                                   return std::array<float, 6>{hit->point.x, hit->point.y, hit->point.z, hit->normal.x, hit->normal.y, hit->normal.z};
-                              }});
+                              },
+                              [&](bool hidden) { if (menu) menu->set_replay_show_prompt_hidden(hidden); }});
         mod_manager.load_all();
         { // ==== demo render ==== the export settings screen (Render Video), kept for the session. Its place is the Replay Editor's menu
           // (step 4, not wired yet); SKATE3_TEST_RENDER_SETTINGS=1 lists it under Game Settings to drive it in a test.
@@ -12386,8 +12401,6 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // drawn from it (`camera`) and last frame's (`previous`: mMatrixPrevious, so motion blur follows the flight). The frame's FOV
         // is kept between uses (mManualCam is one CameraFrame, 60 from its ctor, that SetManualCamMode does not reset) and the
         // Vault tuning is read once.
-        struct DebugCamera{viewer::manual_cam::Frame frame;FreeFlyCamera camera,previous;WORD previous_buttons=0;};
-        std::optional<DebugCamera> debug_cam;float debug_cam_fov=60.f;std::optional<viewer::manual_cam::Tuning> debug_cam_tuning;
         std::cout<<"LOAD_TIMING run="<<load_run<<" ready t_ms="<<load_timing_now()<<'\n';
         if(arrival&&(arrival->scene||arrival->leave_scene||arrival->resume_career))std::cout<<"FREEPLAY_LOAD ready_ms="<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-run_load_began).count()<<" mode="<<(scene_picker?"picker":session.active?"freeplay":"career")<<'\n';
         if(scene_picker)std::cout<<"CAS_LOAD ready_ms="<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-run_load_began).count()<<" replacement="<<(arrival&&arrival->scene_swap)<<'\n';
@@ -13049,16 +13062,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
                 const auto test_frame=viewer.presented_frames();
                 const bool test_f2=debug_camera_test&&test_frame==debug_camera_test->first,test_b=debug_camera_test&&test_frame==debug_camera_test->second;
-                // ==== mods ==== the mods' frame work with this frame's pad; a mod may ask for the debug camera (Graphics Overhaul's Debug
-                // Camera row turns the tool on, as config.ini [dev] debug_camera; both stick clicks act like F2).
-                {
-                    skate3::modding::ModPad mod_pad;
-                    if(found_slot>=0){mod_pad.buttons=pad_state.Gamepad.wButtons;mod_pad.left_trigger=pad_state.Gamepad.bLeftTrigger;mod_pad.right_trigger=pad_state.Gamepad.bRightTrigger;}
-                    mod_manager.frame(raw_frame_seconds,mod_pad);
-                }
+                // Keep the editor's input before Manual Cam clears the pad for the gameplay readers below.
+                const auto& mod_gamepad = pad_state.Gamepad;
+                const skate3::modding::ModPad mod_pad = found_slot >= 0
+                    ? skate3::modding::ModPad{mod_gamepad.wButtons, mod_gamepad.bLeftTrigger, mod_gamepad.bRightTrigger}
+                    : skate3::modding::ModPad{};
                 namespace mc=viewer::manual_cam;
                 const bool mod_toggle=assets::take_debug_camera_toggle(); // HOST mod: Graphics Overhaul's stick-click toggle acts like F2
-                if((debug_camera_enabled||assets::host_graphics().debug_camera)&&(viewer.key_pressed(VK_F2)||test_f2||mod_toggle)&&(debug_cam||!menu_up)){
+                if((debug_cam||debug_camera_enabled||assets::host_graphics().debug_camera)&&(viewer.key_pressed(VK_F2)||test_f2||mod_toggle)&&(debug_cam||!menu_up)){
                     if(debug_cam){debug_cam_fov=debug_cam->frame.fov_degrees;debug_cam.reset();std::cout<<"DEBUG_CAMERA off (F2), the skater stays\n";}
                     else{
                         if(!debug_cam_tuning&&options.game_big_dir)try{ // CameraPresentation::mDebugAttribs (ctor 8279FB38..50)
@@ -13081,7 +13092,6 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         }
                     }
                 }
-                assets::set_debug_camera_active(debug_cam.has_value()); // HOST mod: the Lamp Editor works only while it flies
                 if(debug_cam){
                     const XINPUT_GAMEPAD g=found_slot>=0?pad_state.Gamepad:XINPUT_GAMEPAD{};
                     const auto held=[&](WORD bit){return (g.wButtons&bit)?1.f:0.f;};
@@ -13119,6 +13129,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(found_slot>=0)pad_state.Gamepad={}; // the frame's other readers see a neutral pad
                     for(auto& fp:frame_pads)if(fp)*fp=gs::PadState{0,0,0,0,0,0,0,fp->subtype_7};
                 }
+                // Let the mod raycast from this frame's Manual Cam pose. A stick-click camera toggle takes effect next frame.
+                assets::set_debug_camera_active(debug_cam.has_value());
+                mod_manager.frame(raw_frame_seconds,mod_pad);
             }
             viewer::host::RawPad raw_pad{};
             if(found_slot>=0) {
@@ -18542,6 +18555,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                                   options.screenshot?1.0/60.0:frame_seconds,steps/60.0});
             }
             if(menu)menu->replay_trace_=replay_trace; // also the BACK_REPLAY refusals while the editor is closed
+            viewer.set_replay_stream_focus(std::nullopt);
             if(menu&&menu->replay_active()){ // ==== replay editor ==== the editor's pad, then the take at the playhead replaces this frame's presentation
                 const bool test=replay_test_frames>0;if(test)--replay_test_frames;
                 if(lw_system)menu->replay_editor().extras=[&](skate3::viewer::DebugViewer& v,const replay::Sample& s,const FreeFlyCamera& c){ // ==== living world ==== the population at the playhead

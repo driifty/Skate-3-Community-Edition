@@ -796,6 +796,7 @@ enum SettingsRowId {
     row_offboard_x = 13, row_subtitles = 14, row_minimap = 15, row_hud = 16, row_cameraman = 17, row_vibration = 19, row_auto_sign_in = 21,
     row_units = 24, row_video_calibration = 25, row_transparency = 26, row_difficulty = 28, row_hom_mode = 29,
     row_skatefeed_bootflow = 30, row_skatefeed_status = 34, row_skatefeed_settings = 35,
+    row_fps_counter = 100, // HOST: PC setting, separate from the retail profile
     // HOST rows (not in TU3's table): the mod system's settings (host_settings.hpp). Entries opening a mod screen (after Video
     // Settings) 2000 + screen, Control Settings rows 3000 + row, a mod screen's rows 10000 + 100 x screen + row.
     };
@@ -898,6 +899,7 @@ int OptionsScreen::row_at(int index) const {
     const auto& rows = screen.rows;
     const auto at = [&](std::size_t i) { return i < rows.size() ? rows[i] : -1; };
     const auto i = static_cast<std::size_t>(index);
+    if ((screen_ == 4 || screen_ == 6) && i == rows.size()) return row_fps_counter;
     // HOST: Control Settings gets the mods' control rows after its own.
     if (screen.title.find("CONTROL") != std::string::npos && i >= rows.size())
         return i - rows.size() < host.control_rows.size() ? kHostControl + static_cast<int>(i - rows.size()) : -1;
@@ -931,6 +933,12 @@ void OptionsScreen::on_open() { // OnEnter 0x8260BF58 (+68 = 0) and intro comple
     queue_state(1);
 }
 void OptionsScreen::change(int row, int direction) { // ReceiveInput 0x8260C258, left / right on the highlighted row
+    if (row == row_fps_counter) {
+        fps_counter_ = !fps_counter_;
+        if (save_fps_counter_) save_fps_counter_(fps_counter_);
+        queue_state(50);
+        return;
+    }
     auto toggle = [](bool& v) { v = !v; };
     auto slider = [&](float& v) { v = std::clamp(v + 0.1f * static_cast<float>(direction), 0.f, 1.f); if (v < 0.05f) v = 0.f; };
     if (const auto* host = host_row_of(row)) { // HOST: a mod's row; the mod applies and saves it
@@ -1015,6 +1023,11 @@ std::optional<AptValue> OptionsScreen::native(std::string_view object, std::stri
     }
     if (method == "GameSettings_GetScreenTitle")
         return AptValue::of(screen_ >= 0 && static_cast<std::size_t>(screen_) < tables_.settings_screens.size() ? tables_.settings_screens[static_cast<std::size_t>(screen_)].title : std::string("#"));
+    if (row == row_fps_counter) {
+        if (method == "GameSettings_GetOptionType") return AptValue::of("selector");
+        if (method == "GameSettings_GetOptionTitle") return AptValue::of("#FPS Counter");
+        if (method == "GameSettings_GetStringValue") return AptValue::of(on_off(fps_counter_));
+    }
     if (row >= kHostEntry && row < kHostControl) { // HOST: an entry opening a mod's screen (retail `option` row)
         const auto k = static_cast<std::size_t>(row - kHostEntry);
         const std::string title = k < host.screens.size() ? host.screens[k].title : std::string("Mod");

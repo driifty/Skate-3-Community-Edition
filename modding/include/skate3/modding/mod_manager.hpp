@@ -39,6 +39,7 @@ struct ModHost {
     std::function<std::optional<std::array<float, 6>>()> camera_view;
     // The first collision hit along a ray (origin, normalized direction, max distance): point and normal.
     std::function<std::optional<std::array<float, 6>>(std::array<float, 3>, std::array<float, 3>, float)> raycast;
+    std::function<void(bool)> hide_replay_show_prompt;
 };
 
 // One frame of controller input (XInput layout: wButtons bits, triggers 0..255).
