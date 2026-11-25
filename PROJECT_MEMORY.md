@@ -65,6 +65,14 @@ Last reviewed: 2026-10-27.
   cause i want the same settings for all"): launchers have SOUND (no `--mute-audio`; automated `--hidden` runs stay
   silent) and all pass `--config "%~dp0config.ini"`, the shared `.TESTING BUILDS\config.ini` (the builds' own
   `test-data\config.ini` files are no longer read).
+- **CE test builds (2026-11-19):** start each new piece of work on a separate local branch and merge into
+  `main` after the user confirms. Build into `.TESTING_BUILDS\builds\<name>` and give each workflow a
+  descriptive `.TESTING_BUILDS\<name>.bat` launcher, such as `60hzcont.bat`. All launchers read the same
+  `.TESTING_BUILDS\config.ini`, then apply specific command-line overrides for that launch. Keep interactive
+  audio on and use silent `--hidden` runs for automation. Test sessions use their own profile and mod-data
+  copies and the prepared ISO/TU3 data. The testing folder is ignored by Git. The project's standard
+  `build-main`, `build-vulkan-debug` and `build-dist` paths are reserved for the main build, tooling and
+  playtest. Separate worktrees, when needed, live beside the checkout.
 - **Cleanup 2026-11-09:** user: "if its been merged get rid of it and remove all the random builds". Merged
   branches + their worktrees and every stray `build-*` folder were deleted; kept: `build-main`, `build-vulkan-debug`,
   `build-dist`, and the unmerged branches' worktrees.

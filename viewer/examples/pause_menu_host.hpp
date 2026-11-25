@@ -1041,9 +1041,14 @@ public:
     // while the game runs: one sample of the presentation per sim tick, stamped with its presentation time (TU3 DataSysMan, 5400 frames).
     // `actors_from`: the viewer whose living-world actors (as drawn this frame) go into the sample too (capture.hpp record_actors).
     // `extra` (Community Edition): the living world's own record of this frame (built only for a kept frame).
+    // Drifty (codex/mods-2026-11-22): whether this frame would be kept, so the caller builds the completed tick's pose only then;
+    // nothing goes in while a pause screen or the editor itself is up (the editor may hold a demo's recorded frames).
+    bool replay_wants_capture(double time,bool cut)const{
+        return !pause_fe->active()&&!replay_active()&&replay_editor_.recorder.wants_capture(time,cut);
+    }
     void replay_capture(double time,bool cut,const render::TransformSnapshot& snapshot,const std::vector<render::Mat4>& joints,const std::optional<render::FreeFlyCamera>& camera,Vec3 hips,const DebugViewer* actors_from=nullptr,
                         const std::function<replay::ExtraPtr(bool)>& extra={}){
-        if(pause_fe->active())return; // the sim is held (PauseMan) while a pause screen is up
+        if(!replay_wants_capture(time,cut))return; // the sim is held (PauseMan) while a pause screen is up
         replay_editor_.capture(time,cut,snapshot,joints,camera,hips,actors_from,extra);
     }
     bool replay_active()const{return replay_editor_.active();}

@@ -20,6 +20,7 @@ __pycache__/
 /build-*.log
 # Test builds and their launchers (PROJECT_MEMORY.md)
 /.TESTING BUILDS/
+/.TESTING_BUILDS/
 # Your own game files and what SETUP makes from them (research/DEV_SETUP.md). Only the README and the
 # three empty input folders are in git.
 /skate 3 files/*
