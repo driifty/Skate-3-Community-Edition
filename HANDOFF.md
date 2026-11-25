@@ -7,9 +7,16 @@ too cause its meant to be like a neon sign"). research/modding/NEON_INDICATORS.m
 - Their blues follow the HUD Colours mod (glow colour, else text colour; ui.frag's swap rule) in the tubes and in TU3's strips.
 - They light their surroundings in their colour (user: "it should be like a actual light too"): the 6 nearest arrows, 5 points
   each, in the frame block (map.frag host_neon_light / host_neon_dynamic), strongest at night, unshadowed.
-- Graphics Overhaul 1.11.0: Renderer Settings > Neon Indicators (On by default). mods_builtin checks it. ctest 222 / 222.
-- The branch also merges Drifty's origin/main beb6a99e (995f92b2) + its config test fix (4780d65f). Not pushed, not in main.
-- Not checked: a race, Party Play / online markers, a night sky, by hand in a window.
+- Graphics Overhaul 1.11.0: Renderer Settings > Neon Indicators (On by default). mods_builtin checks it.
+- Also neon: the follow trails, the follow endpoint arrow and objective splines (follow_trail.hpp neon_sink -> render::NeonPath,
+  CPU tubes in vk_renderer.cpp append_neon_path), and a new built-in mod Skater Trail (skater_trail, OFF by default): a neon
+  trail from under the back truck, behind the skater along the board's travel (user: "when the board spins it needs to stay
+  behind the skater"); colour (HUD colour default), length, thickness, light.
+- The branch merges Drifty's origin/main beb6a99e and 026fa1b6 (e7407a30). The frame block (ShadowUniform) is 16 944 bytes
+  with Drifty's lamp colours / temperatures and the neon lights: its stride is 32 768 and the renderer checks the device's
+  maxUniformBufferRange at start (Vulkan only guarantees 16 384; desktop GPUs have 65 536+). ctest 226 / 226.
+- User 2026-11-25: "it looks good merge it all and clean up workspace" -> merged into main; worktree and branch removed.
+- Not checked: a race, Party Play / online markers, by hand in a window with a pad.
 
 COMMUNITY EDITION: DEMO FILES VERSION 2, IN PROGRESS (2026-11-24, a work session for the Community Edition main session;
 research/DEMO_FILES.md "Version 2", research/COMMUNITY_EDITION_SESSION.md checkpoint "evening").
