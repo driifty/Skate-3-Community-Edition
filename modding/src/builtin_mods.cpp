@@ -741,6 +741,15 @@ public:
     void stop() override {}
 };
 
+// ==== Regular Board Catch ==== (Drifty's mount-assist branch: its Lua drop-in called game.skater.require_regular_board_catch_aim,
+// brought in as a built-in mod 2026-11-25). The game applies it itself (main.cpp finish_air, offboard_air.hpp require_deck_intercept,
+// asking ModManager::is_running): nothing to start or stop here. Off by default.
+class RegularBoardCatch final : public Mod {
+public:
+    void start() override {}
+    void stop() override {}
+};
+
 class CleanReplays final : public Mod {
 public:
     void start() override { if (game->host.hide_replay_show_prompt) game->host.hide_replay_show_prompt(true); }
@@ -756,8 +765,10 @@ template <class T> std::unique_ptr<Mod> make_mod() { return std::make_unique<T>(
 const std::vector<Entry>& entries() {
     static const std::vector<Entry> list = [] {
         std::vector<Entry> out;
-        const auto add = [&](const char* id, const char* key, const char* name, const char* version, const char* description, std::unique_ptr<Mod> (*make)()) {
+        const auto add = [&](const char* id, const char* key, const char* name, const char* version, const char* description, std::unique_ptr<Mod> (*make)(),
+                             bool default_on = true) {
             ModInfo info;
+            info.default_on = info.enabled = default_on;
             info.id = id;
             info.config_key = key;
             info.name = name;
@@ -782,6 +793,9 @@ const std::vector<Entry>& entries() {
             "Recolour the HUD and every menu: text colour, glow colour and glow strength (Game Settings > Mods > HUD Colours).", make_mod<HudColours>);
         add("party-play-plus", "party_play_plus", "Party Play+", "1.0.0",
             "Party Play for 1 to 4 players (1 to start with), with The Legend (your own skater: your look, gestures, stance and style) as every player's first skater, Easy physics, and no ready screen between turns when you play alone.", make_mod<PartyPlayPlus>);
+        add("regular-board-catch", "regular_board_catch", "Regular Board Catch", "1.0.0",
+            "In your natural regular stance, the automatic board catch out of an off-board jump only takes a jump already headed for the deck (a board that is merely near does not pull you off your jump). Goofy, held-board mounts and hippy jumps keep the stock catch. Off unless you switch it on.",
+            make_mod<RegularBoardCatch>, false);
         return out;
     }();
     return list;
@@ -822,21 +836,24 @@ struct ModManager::Impl {
 
     // ---- the player's choices: local/mods.txt lists the mods switched off; the launcher's word (config.ini / --mod) wins over it
     fs::path choices_file() const { return data_dir / "mods.txt"; }
-    std::set<std::string> switched_off() const {
-        std::set<std::string> off;
+    std::map<std::string, bool> saved_choices() const { // `off <id>` / `on <id>` (a mod that is off by default, switched on)
+        std::map<std::string, bool> choices;
         io::ifstream f(choices_file());
         for (std::string line; std::getline(f, line);) {
             if (!line.empty() && line.back() == '\r') line.pop_back();
-            if (line.rfind("off ", 0) == 0) off.insert(line.substr(4));
+            if (line.rfind("off ", 0) == 0) choices[line.substr(4)] = false;
+            else if (line.rfind("on ", 0) == 0) choices[line.substr(3)] = true;
         }
-        return off;
+        return choices;
     }
     void save_choices() {
         std::error_code ec;
         io::create_directories(data_dir, ec);
         io::ofstream f(choices_file());
-        f << "# Mods switched off in Game Settings > Mods (one per line). Every other mod is on.\n";
-        for (const auto& m : mods) if (!m.enabled) f << "off " << m.id << '\n';
+        f << "# Mods switched off in Game Settings > Mods (one per line), and mods that are off by default switched on. Every other mod\n"
+             "# is as it comes.\n";
+        for (const auto& m : mods)
+            if (m.enabled != m.default_on) f << (m.enabled ? "on " : "off ") << m.id << '\n';
     }
 
     void start(ModInfo& info) {
@@ -971,13 +988,17 @@ void ModManager::set_host(ModHost host) { impl_->game.host = std::move(host); }
 void ModManager::set_launcher_choice(const std::string& id, bool enabled) { impl_->launcher[id] = enabled; }
 void ModManager::on_choice(std::function<void(const ModInfo&)> saved) { impl_->on_choice = std::move(saved); }
 const std::vector<ModInfo>& ModManager::mods() const { return impl_->mods; }
+bool ModManager::is_running(const std::string& id) const {
+    return std::any_of(impl_->running.begin(), impl_->running.end(), [&](const auto& m) { return m->id == id; });
+}
 std::vector<std::string> ModManager::take_log() { return std::exchange(impl_->game.log, {}); }
 
 void ModManager::load_all() {
-    const auto off = impl_->switched_off();
+    const auto saved = impl_->saved_choices();
     for (auto& m : impl_->mods) {
         const auto word = impl_->launcher.find(m.id);
-        m.enabled = word != impl_->launcher.end() ? word->second : !off.contains(m.id);
+        const auto choice = saved.find(m.id);
+        m.enabled = word != impl_->launcher.end() ? word->second : choice != saved.end() ? choice->second : m.default_on;
         if (m.enabled) impl_->start(m);
         else {
             impl_->stop(m.id);

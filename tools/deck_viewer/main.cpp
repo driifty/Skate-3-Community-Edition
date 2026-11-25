@@ -2598,7 +2598,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--mod"&&i+1<argc){ // ==== mods ==== --mod graphics-overhaul=off (the id or its config key; on / off)
                 const std::string v=argv[++i];const auto eq=v.find('=');
                 const auto id=skate3::modding::mod_id(v.substr(0,eq));const auto on=eq==std::string::npos?std::optional<bool>(true):playtest_config::parse_bool(v.substr(eq+1));
-                if(!id||!on)throw std::invalid_argument("--mod expects <mod>=on|off (clean-replays, custom-logos, graphics-overhaul, hud-colours, party-play-plus): "+v);
+                if(!id||!on)throw std::invalid_argument("--mod expects <mod>=on|off (clean-replays, custom-logos, graphics-overhaul, hud-colours, party-play-plus, regular-board-catch): "+v);
                 mod_launcher[*id]=*on;continue;}
             if(arg=="--mods"&&i+1<argc){ // ==== mods ==== --mods off / on: every built-in mod
                 const auto on=playtest_config::parse_bool(argv[++i]);if(!on)throw std::invalid_argument(std::string("--mods expects on or off: ")+argv[i]);
@@ -9252,7 +9252,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(landing){
                         if(const auto wobble=obo::finish_landing(*offboard,c,u)){deck_wobble.trigger(wobble->near_deck,wobble->mirrored);
                             std::cout<<"DECK_WOBBLE near deck at tick "<<lab.ticks()<<(wobble->mirrored?" (reversed)":"")<<'\n';}
-                    } else obo::finish_air(*offboard,c);
+                    } else obo::finish_air(*offboard,c,out.regular_stance&&mod_manager.is_running("regular-board-catch")); // ==== Regular Board Catch ==== (built-in mod, off by default)
                     biped_call=u.reckoning;
                     if(graph)graph->set_skeleton_root(roots.animation_to_world);
                     if(offboard_trace){

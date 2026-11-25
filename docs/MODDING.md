@@ -16,6 +16,7 @@ carry over.
 | Graphics Overhaul | `graphics-overhaul` | `graphics_overhaul` | Dynamic lighting and shadows, live reflections, skin that scatters light, custom HDRI skies (drop an `.hdr` or `.exr` on the window), street lamps that light up at night with a lamp and spotlight editor, fog and light bloom. Adds Control Settings > Debug Camera. |
 | HUD Colours | `hud-colours` | `hud_colours` | Recolours the HUD and every menu: text colour, glow colour, glow strength. |
 | Party Play+ | `party-play-plus` | `party_play_plus` | Drifty's party mod (the recomp's "1 player party play" patch) in the game: Party Play for 1 to 4 players (1 to start with), The Legend (your own skater, with your gestures, stance and style) as every player's first skater, Easy physics, and no ready screen between turns when you play alone. |
+| Regular Board Catch | `regular-board-catch` | `regular_board_catch` | Off by default. In your natural regular stance, the automatic board catch out of an off-board jump only takes a jump already headed for the deck, so a board that is merely near does not pull you off your jump. Goofy, held-board mounts and hippy jumps keep the stock catch. From Drifty's `mount-assist` branch (a Lua drop-in there). |
 
 With a mod off, the part of the game it touches is as the original.
 
@@ -30,6 +31,7 @@ hud_colours = on
 custom_logos = on
 clean_replays = on
 party_play_plus = on
+regular_board_catch = off
 ```
 
 `off` stops that mod for the next start. A key that is not in the file leaves the choice that is saved in the game. The
@@ -40,7 +42,7 @@ key; several `--mod` are fine) and `--mods off` / `--mods on` for all of them. T
 (switching off puts the retail look back; switching on brings the mod's saved settings back). The choice is saved in
 `local/mods.txt` and written back to the launcher's `config.ini`, so the two always agree.
 
-Every mod is on unless it was switched off.
+Every mod is on unless it was switched off, except Regular Board Catch, which is off until it is switched on.
 
 ## Where a mod keeps its things
 

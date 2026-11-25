@@ -125,8 +125,8 @@ struct Config {
 };
 
 // ==== mods ==== the [mods] keys: one per mod built into the game (skate3::modding::builtin_mods' config_key).
-inline constexpr std::array<std::string_view, 5> mod_keys{"graphics_overhaul", "hud_colours", "custom_logos", "clean_replays",
-                                                          "party_play_plus"};
+inline constexpr std::array<std::string_view, 6> mod_keys{"graphics_overhaul", "hud_colours", "custom_logos", "clean_replays",
+                                                          "party_play_plus", "regular_board_catch"};
 
 // ==== speed wobble ==== the [dev] tuning ranges (HOST; 1 / 0 / 1 = TU3).
 inline constexpr float speed_wobble_strength_max = 5.f, speed_wobble_start_min = -20.f, speed_wobble_start_max = 50.f, speed_camera_shake_max = 5.f;
@@ -180,6 +180,9 @@ inline const char* default_text =
     "# Party Play+: Party Play for 1 to 4 players with your own skater (The Legend), Easy physics, no ready screen\n"
     "# between turns when you play alone.\n"
     "party_play_plus = on\n"
+    "# Regular Board Catch: in regular stance the automatic board catch only takes a jump already headed for the deck (off by\n"
+    "# default).\n"
+    "regular_board_catch = off\n"
     "\n"
     "# Custom maps: every .blend file in the maps folder is a map. The game reads them with Blender (blender.org). Leave\n"
     "# this empty to let the game find Blender, or give the path to blender.exe.\n"

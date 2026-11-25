@@ -72,12 +72,13 @@ int main() {
         fs::create_directories(root);
         {
             const auto all = modding::builtin_mods();
-            check(all.size() == 5 && all[0].id == "clean-replays" && all[1].id == "custom-logos" &&
-                      all[2].id == "graphics-overhaul" && all[3].id == "hud-colours" && all[4].id == "party-play-plus",
-                  "the game has five built-in mods");
+            check(all.size() == 6 && all[0].id == "clean-replays" && all[1].id == "custom-logos" &&
+                      all[2].id == "graphics-overhaul" && all[3].id == "hud-colours" && all[4].id == "party-play-plus" &&
+                      all[5].id == "regular-board-catch",
+                  "the game has six built-in mods");
             check(all[0].config_key == "clean_replays" && all[1].config_key == "custom_logos" &&
                       all[2].config_key == "graphics_overhaul" && all[3].config_key == "hud_colours" &&
-                      all[4].config_key == "party_play_plus",
+                      all[4].config_key == "party_play_plus" && all[5].config_key == "regular_board_catch",
                   "each has its on / off key for the launcher's config.ini");
             check(modding::mod_id("Graphics_Overhaul") == std::optional<std::string>("graphics-overhaul") && !modding::mod_id("nope"),
                   "--mod takes a mod's id or its config key, any case");
@@ -101,6 +102,23 @@ int main() {
         auto pump = [&] { mm.frame(1. / 60., {}); for (const auto& line : mm.take_log()) std::cout << "    " << line << '\n'; };
         check(info("hud-colours").loaded && info("graphics-overhaul").loaded && info("custom-logos").loaded &&
               info("clean-replays").loaded && hide_show_prompt, "the built-in mods start with nothing saved");
+        // ---- Regular Board Catch (Drifty's mount-assist): off by default, the game asks is_running
+        check(!info("regular-board-catch").enabled && !info("regular-board-catch").loaded && !mm.is_running("regular-board-catch") &&
+                  !info("regular-board-catch").default_on,
+              "Regular Board Catch is off with nothing saved (the stock catch)");
+        mm.set_enabled("regular-board-catch", true);
+        check(mm.is_running("regular-board-catch") && read(priv / "mods.txt").find("on regular-board-catch") != std::string::npos,
+              "switched on, it runs and the choice is saved as an on line");
+        {
+            modding::ModManager again(priv);
+            again.load_all();
+            (void)again.take_log();
+            check(again.is_running("regular-board-catch"), "a saved on survives a new start");
+        }
+        mm.set_enabled("regular-board-catch", false);
+        check(!mm.is_running("regular-board-catch") && read(priv / "mods.txt").find("regular-board-catch") == std::string::npos,
+              "switched off again, it stops and mods.txt no longer names it (off is its default)");
+        choices.clear(); // the checks below count their own reports
         check(assets::local_cas_graphics_enabled() && assets::host_graphics().mouse_lock, "Custom Logos turns on the picker and the mouse lock");
         check(assets::apt_hud_palette() == assets::AptHudPalette{}, "HUD Colours starts at Retail (nothing saved yet)");
         check(assets::host_graphics().fog == 1 && assets::host_graphics().light_bloom == 1.f && assets::host_graphics().street_lamps == 1 &&
