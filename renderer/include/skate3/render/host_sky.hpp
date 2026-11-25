@@ -51,6 +51,7 @@ struct HostLighting {
     // sky's light level is below dusk), 2 always on. lamp_brightness scales their light (1 = the default).
     int street_lamps = 0;
     float lamp_brightness = 1.f;
+    std::array<float, 4> sun_temperature{}, lamp_temperature{}; // linear RGB at unit luminance, w = override enabled
     // Live Reflections: every reflective material (glass, water, shiny props) reflects a 256 x 256 cube rendered around the camera
     // (one face a frame, the world's opaque geometry) instead of the retail baked cube maps (vk_renderer.cpp record_reflect_face).
     bool live_reflections = false;
@@ -75,12 +76,23 @@ inline std::shared_ptr<const HostSkyImage>& host_sky_image_storage() { static st
 // spots: spotlights from a mod's list (entries with a direction): x, y, z, the direction it shines and its
 // size. Sizes (a mod's list; detected lamps are 1): the light's reach x size and its strength x size^2 (Lamp Size: Small 0.5,
 // Medium 1, Large 2). head_sizes runs beside heads, light_sizes beside lights (empty: all 1).
+enum class HostLampForm : std::uint8_t { radial, flood, softbox, tube };
+
+struct HostLampStyle {
+    std::array<float, 3> colour{1.f, 1.f, 1.f}; // linear RGB
+    float intensity = 1.f, cone = 0.82f;
+    bool custom_colour = false;
+    HostLampForm form = HostLampForm::radial;
+    float range = 0.f; // metres; zero derives the original radius from size
+};
+
 struct HostLamps {
     std::string district;
     std::vector<std::array<float, 4>> lights;
     std::vector<std::array<float, 3>> heads;
     std::vector<std::array<float, 7>> spots;
     std::vector<float> head_sizes, light_sizes;
+    std::vector<HostLampStyle> head_styles, light_styles, spot_styles;
     // A custom map's emissive objects (GLOW): centre xyz, radius, colour rgb (brightest channel 1), Emission Strength: map.frag draws
     // a halo in that colour around each (host_emissive_halo), soft by day, strong when the street lamps are lit.
     std::vector<std::array<float, 8>> glows;

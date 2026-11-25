@@ -32,6 +32,7 @@ void main(){
     }else if(stage==2)c=blur(uv,vec2(texel.x,0))*pc.metrics.w;
     else if(stage==3)c=blur(uv,vec2(0,texel.y))*pc.metrics.w;
     else if(stage==4)c=blur(uv,vec2(0,texel.y))*pc.settings.w+texture(low,uv).rgb;
+    else if(stage==6)c=1.0-exp(-texture(source,uv).rgb*pc.metrics.w);
     else {
         uint flags=uint(pc.metrics.w);
         // RECOVERED Xbox postfx_fast_uberPS c254.x bits3FB47AE1.

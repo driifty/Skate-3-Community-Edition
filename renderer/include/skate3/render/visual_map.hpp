@@ -75,6 +75,12 @@ inline constexpr std::uint32_t skate2_decal = 1u << 15;
 // actor blend range (actor_blend_depth_count) and draw with the char blend pipeline that writes depth (research/CHARACTER_BLEND.md).
 // Bit 24 since the online merge of 2026-11-18 (main had 13, which the Skate 2 world flags hold; a CPU-only flag).
 inline constexpr std::uint32_t blend_depth_write = 1u << 24;
+inline constexpr std::uint32_t water_surface = 1u << 27; // HOST ripple shading on retail water and ocean surfaces
+// HOST street-light response, keyed by the actual retail CAS slot. The two
+// bits encode deck, truck and wheel so the harder surfaces keep their sheen.
+inline constexpr std::uint32_t board_deck = 1u << 28;
+inline constexpr std::uint32_t board_truck = 2u << 28;
+inline constexpr std::uint32_t board_wheel = 3u << 28;
 inline constexpr std::uint32_t actor_slot_shift = 16;
 } // namespace visual_material_flags
 

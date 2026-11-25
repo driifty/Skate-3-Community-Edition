@@ -2413,6 +2413,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::filesystem::path camera_profile_path=retail_cache?retail_cache->camera_profile:std::filesystem::path("private/camera.s3cam");bool retail_camera=true,camera_goofy=false,camera_shake=true;std::uint64_t camera_trace_every=0;
         std::filesystem::path retail_xex, retail_update;
         bool menu_enabled=true,open_menu=false,open_freeskate_options=false,scene_picker=false;int scene_row=1;bool cas_scene=false,cas_resume=false,trick_guide_scene=false,call_skater_scene=false,swap_skater_scene=false;viewer::host::PauseMenuOptions menu_options;std::string open_menu_screen,menu_inputs,party_play_arg;bool replay_trace=false;XINPUT_GAMEPAD replay_test_pad{};int replay_test_frames=0;
+        std::optional<std::array<float,3>> menu_test_lamp_pointer;
         std::array<std::array<float,2>,2> menu_test_sticks{}; // --menu-input lstick= / rstick= (the park editor's cursor and camera)
         // --menu-input "F:pad=lt+a/N": buttons / triggers held for N frames (default 1), OR-ed into the pad the FE (menu_buttons +
         // pad_triggers: TU3's key codes, presses and releases) and the GodHand (park_editor::read_input: D-pad elevate / zoom, LT the
@@ -4713,7 +4714,25 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                   if (!hit) return std::nullopt;
                                   return std::array<float, 6>{hit->point.x, hit->point.y, hit->point.z, hit->normal.x, hit->normal.y, hit->normal.z};
                               },
-                              [&](bool hidden) { if (menu) menu->set_replay_show_prompt_hidden(hidden); }});
+                              [&](bool hidden) { if (menu) menu->set_replay_show_prompt_hidden(hidden); },
+                              [&]() -> std::optional<std::array<float, 7>> {
+                                  if (!debug_cam) return std::nullopt;
+                                  const auto& c = debug_cam->camera;
+                                  const auto view = c.view();
+                                  return std::array<float,7>{view[0],view[4],view[8],view[1],view[5],view[9],std::tan(c.fov_y * .5f)};
+                              },
+                              [&](float x,float y,float width) -> std::optional<skate3::modding::ModPaintPick> {
+                                  if (!debug_cam) return {};
+                                  const auto& camera = debug_cam->camera;
+                                  const auto view = camera.view();
+                                  const float scale = std::tan(camera.fov_y*.5f)/360.f;
+                                  const auto dir = normalize(camera.forward()
+                                      + Vec3{view[0],view[4],view[8]}*((x-width*.5f)*scale)
+                                      + Vec3{view[1],view[5],view[9]}*((360.f-y)*scale));
+                                  const auto hit = viewer.pick_paint_texture({camera.position,dir});
+                                  if (!hit) return {};
+                                  return skate3::modding::ModPaintPick{std::string(hit->texture),hit->uv,hit->clamp_uv};
+                              }});
         mod_manager.load_all();
         { // ==== demo render ==== the export settings screen (Render Video), kept for the session: opened from the Replay Editor's menu
           // over a played demo (PauseMenuHost::open_render_settings); SKATE3_TEST_RENDER_SETTINGS=1 also lists it under Game Settings.
@@ -13262,7 +13281,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // Edit Skater, Graphics Overhaul takes .hdr / .exr).
             logo_drop.set_enabled(true);
             logo_drop.set_skies_enabled(true);
-            mouse_lock.set_enabled(assets::host_graphics().mouse_lock);
+            mouse_lock.set_enabled(assets::host_graphics().mouse_lock && assets::lamp_editor_panel().title.empty());
             mouse_lock.tick();
             for (auto file = logo_drop.next_sky(); file; file = logo_drop.next_sky())
                 if (!mod_manager.file_drop(*file)) std::cout << "MOD no mod took the dropped file " << file->filename().string() << '\n';
@@ -13473,12 +13492,63 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const bool test_f2=debug_camera_test&&test_frame==debug_camera_test->first,test_b=debug_camera_test&&test_frame==debug_camera_test->second;
                 // Keep the editor's input before Manual Cam clears the pad for the gameplay readers below.
                 const auto& mod_gamepad = pad_state.Gamepad;
-                const skate3::modding::ModPad mod_pad = found_slot >= 0
-                    ? skate3::modding::ModPad{mod_gamepad.wButtons, mod_gamepad.bLeftTrigger, mod_gamepad.bRightTrigger}
+                skate3::modding::ModPad mod_pad = found_slot >= 0
+                    ? skate3::modding::ModPad{mod_gamepad.wButtons, mod_gamepad.bLeftTrigger, mod_gamepad.bRightTrigger,
+                                              viewer::host::axis(mod_gamepad.sThumbRX,0), viewer::host::axis(mod_gamepad.sThumbRY,0),
+                                              viewer::host::axis(mod_gamepad.sThumbLX,0), viewer::host::axis(mod_gamepad.sThumbLY,0)}
                     : skate3::modding::ModPad{};
+                const auto& light_panel = assets::lamp_editor_panel();
+                if (!light_panel.title.empty()) {
+                    if (viewer.key_down(VK_ESCAPE)) mod_pad.buttons |= XINPUT_GAMEPAD_B;
+                    if (viewer.key_down(VK_RETURN)) mod_pad.buttons |= XINPUT_GAMEPAD_A;
+                    if (viewer.key_down(VK_TAB)) mod_pad.buttons |= XINPUT_GAMEPAD_RIGHT_SHOULDER;
+                    if (viewer.key_down('G')) mod_pad.buttons |= XINPUT_GAMEPAD_X;
+                    if (viewer.key_down('Y')) mod_pad.buttons |= XINPUT_GAMEPAD_Y;
+                    if (viewer.key_down('F')) mod_pad.buttons |= XINPUT_GAMEPAD_LEFT_SHOULDER;
+                    if (viewer.key_down(VK_DELETE)) mod_pad.buttons |= XINPUT_GAMEPAD_RIGHT_THUMB;
+                    if (viewer.key_down(VK_UP)) mod_pad.buttons |= XINPUT_GAMEPAD_DPAD_UP;
+                    if (viewer.key_down(VK_DOWN)) mod_pad.buttons |= XINPUT_GAMEPAD_DPAD_DOWN;
+                    if (viewer.key_down(VK_LEFT)) mod_pad.buttons |= XINPUT_GAMEPAD_DPAD_LEFT;
+                    if (viewer.key_down(VK_RIGHT)) mod_pad.buttons |= XINPUT_GAMEPAD_DPAD_RIGHT;
+                    if (menu_test_pad.frames > 0) mod_pad.buttons |= menu_test_pad.buttons;
+                    if (options.hidden && !menu_inputs.empty()) {
+                        mod_pad.move_x = menu_test_sticks[0][0]; mod_pad.move_y = menu_test_sticks[0][1];
+                        mod_pad.look_x = menu_test_sticks[1][0]; mod_pad.look_y = menu_test_sticks[1][1];
+                        if (menu_test_pad.frames > 0) {
+                            mod_pad.left_trigger = menu_test_pad.lt;
+                            mod_pad.right_trigger = menu_test_pad.rt;
+                        }
+                    }
+                    const auto stage = assets::apt_screen();
+                    if (stage.height) mod_pad.view_width = 720.f * stage.width / stage.height;
+                    if (menu_test_lamp_pointer) {
+                        const auto [x,y,pressed] = *menu_test_lamp_pointer;
+                        mod_pad.pointer = std::array{x,y};
+                        mod_pad.pointer_down = pressed > 0.f;
+                    } else if (!options.hidden && win32) {
+                        const auto window = static_cast<HWND>(win32->native().hwnd);
+                        RECT area{};
+                        POINT cursor{};
+                        if (GetForegroundWindow() == window && GetClientRect(window, &area) &&
+                            GetCursorPos(&cursor) && ScreenToClient(window, &cursor) && area.right > 0 && area.bottom > 0) {
+                            const float scale = std::min(area.right / mod_pad.view_width, area.bottom / 720.f);
+                            const float x = (cursor.x - (area.right - mod_pad.view_width * scale) * .5f) / scale;
+                            const float y = (cursor.y - (area.bottom - 720.f * scale) * .5f) / scale;
+                            if (x >= 0.f && x < mod_pad.view_width && y >= 0.f && y < 720.f)
+                                mod_pad.pointer = std::array{x,y};
+                            mod_pad.pointer_down = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+                        }
+                    }
+                }
                 namespace mc=viewer::manual_cam;
                 const bool mod_toggle=assets::take_debug_camera_toggle(); // HOST mod: Graphics Overhaul's stick-click toggle acts like F2
-                if((debug_cam||debug_camera_enabled||assets::host_graphics().debug_camera)&&(viewer.key_pressed(VK_F2)||test_f2||mod_toggle)&&(debug_cam||!menu_up)){
+                const auto requested_camera = assets::take_debug_camera_state();
+                if (requested_camera == true && menu && menu->active()) menu->toggle(); // opening the editor dismisses the pause stack
+                const bool apply_camera_request = requested_camera && *requested_camera != debug_cam.has_value();
+                const bool manual_camera_toggle = !requested_camera &&
+                    (viewer.key_pressed(VK_F2) || test_f2 || mod_toggle) && (debug_cam || !menu_up);
+                if ((debug_cam || debug_camera_enabled || assets::host_graphics().debug_camera) &&
+                    (apply_camera_request || manual_camera_toggle)) {
                     if(debug_cam){debug_cam_fov=debug_cam->frame.fov_degrees;debug_cam.reset();std::cout<<"DEBUG_CAMERA off (F2), the skater stays\n";}
                     else{
                         if(!debug_cam_tuning&&options.game_big_dir)try{ // CameraPresentation::mDebugAttribs (ctor 8279FB38..50)
@@ -13512,7 +13582,22 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     p.dpad_ud=held(XINPUT_GAMEPAD_DPAD_UP)-held(XINPUT_GAMEPAD_DPAD_DOWN);
                     p.zoom=held(XINPUT_GAMEPAD_DPAD_RIGHT)-held(XINPUT_GAMEPAD_DPAD_LEFT);
                     p.speed=debug_camera_test?.5f:static_cast<float>(g.bRightTrigger)/255.f;
-                    mc::step(debug_cam->frame,p,*debug_cam_tuning,static_cast<float>(frame_seconds)*30.f,false); // INFERRED 30 Hz presentation
+                    if (!light_panel.title.empty()) {
+                        p.ls_ud = mod_pad.move_y; p.ls_lr = mod_pad.move_x;
+                        p.rs_ud = mod_pad.look_y; p.rs_lr = mod_pad.look_x;
+                        p.speed = static_cast<float>(mod_pad.right_trigger) / 255.f;
+                        if (found_slot < 0 && !options.hidden) {
+                            const auto key = [&](int code) { return viewer.key_down(code) ? 1.f : 0.f; };
+                            p.ls_ud = key('W') - key('S');
+                            p.ls_lr = key('D') - key('A');
+                            p.rs_ud = key('I') - key('K');
+                            p.rs_lr = key('L') - key('J');
+                            p.dpad_ud = key(VK_SPACE) - key(VK_CONTROL);
+                            p.speed = key(VK_SHIFT);
+                        }
+                    }
+                    if (!light_panel.modal)
+                        mc::step(debug_cam->frame,p,*debug_cam_tuning,static_cast<float>(frame_seconds)*30.f,false); // INFERRED 30 Hz presentation
                     { // the view the renderer draws (sub_82672178: mManualCam; GetFOVY 827A0DD8: its mFOV)
                         const auto an=mc::angles(debug_cam->frame);auto& v=debug_cam->camera;debug_cam->previous=v;
                         v.position={debug_cam->frame.w[0],debug_cam->frame.w[1],debug_cam->frame.w[2]};v.yaw=an.yaw;v.pitch=an.pitch;v.roll=an.roll;
@@ -13520,10 +13605,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     }
                     const bool b_pressed=(g.wButtons&XINPUT_GAMEPAD_B)&&!(debug_cam->previous_buttons&XINPUT_GAMEPAD_B);
                     debug_cam->previous_buttons=g.wButtons;
-                    if(b_pressed||test_b||viewer.key_pressed(VK_ESCAPE)){
+                    if ((b_pressed || test_b || viewer.key_pressed(VK_ESCAPE)) && light_panel.title.empty()) {
                         const auto& c=debug_cam->camera;
                         debug_cam_fov=debug_cam->frame.fov_degrees;
-                        if(respawn&&wipeout&&graph&&lab.skater()){
+                        if (respawn && wipeout && graph && lab.skater()) {
                             const float sn=std::sin(c.yaw),cs=std::cos(c.yaw);
                             viewer::marker::Mark t=rf::kIdentity;t[0]={cs,0.f,-sn,0.f};t[2]={sn,0.f,cs,0.f};t[3]={c.position.x,c.position.y,c.position.z,1.f}; // Ri, Up, At (the view's heading)
                             const rf::V4 start{t[3][0],t[3][1]+0.75f,t[3][2],0.f},end{start[0],start[1]-500.f,start[2],0.f};
@@ -15432,6 +15517,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         else if(action.starts_with("lstick=")||action.starts_with("rstick=")){ // the park editor's sticks, held until changed ("lstick=0/1")
                             auto& stick=action[0]=='l'?menu_test_sticks[0]:menu_test_sticks[1];
                             sscanf_s(action.c_str()+7,"%f/%f",&stick[0],&stick[1]);
+                        }
+                        else if (action.starts_with("lamp-pointer=") && options.hidden) {
+                            if (action == "lamp-pointer=off") menu_test_lamp_pointer.reset();
+                            else {
+                                std::array<float,3> pointer{};
+                                if (sscanf_s(action.c_str() + 13, "%f/%f/%f", &pointer[0], &pointer[1], &pointer[2]) == 3)
+                                    menu_test_lamp_pointer = pointer;
+                            }
                         }
                         else if(action.starts_with("pad=")){ // the editors' held buttons / triggers (FE key codes + the GodHand's held actions)
                             static const std::map<std::string,WORD,std::less<>> bits{{"a",XINPUT_GAMEPAD_A},{"b",XINPUT_GAMEPAD_B},{"x",XINPUT_GAMEPAD_X},{"y",XINPUT_GAMEPAD_Y},
@@ -20034,7 +20127,11 @@ int main(int argc,char** argv){
     try{
         if(!playtest_layout::vulkan_available())
             throw std::runtime_error("Vulkan was not found (vulkan-1.dll).\n\nUpdate your graphics driver (NVIDIA / AMD / Intel) and try again.");
-        playtest_layout::prepare(*layout,hidden);
+        std::filesystem::path dlc_override;
+        for (int i = 1; i + 1 < argc; ++i) {
+            if (std::string_view(argv[i]) == "--dlc-dir") dlc_override = argv[++i];
+        }
+        playtest_layout::prepare(*layout,hidden,dlc_override);
         if(viewer_arguments){args.assign(argv,argv+argc);} // a recording's restart: the viewer's arguments as the first process had them
         else args=playtest_layout::arguments(*layout,argc,argv);
         // ==== custom maps ==== the player's maps beside skate 3.exe (the game works in gamedata\cache\files)

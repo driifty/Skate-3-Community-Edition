@@ -20,6 +20,8 @@
 #include <stdexcept>
 #include <thread>
 
+#include <utility>
+
 namespace skate3::assets {
 namespace {
 
@@ -40,10 +42,36 @@ std::string lower(std::string s) {
 }
 float luminance(const float* c) { return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]; }
 
+// Approximate blackbody sRGB from Tanner Helland's fit to Mitchell Charity's data.
+// https://tannerhelland.com/2012/09/18/convert-temperature-rgb-algorithm-code.html
+std::array<float, 4> light_temperature(int kelvin) {
+    if (kelvin == 0) return {};
+    const float t = static_cast<float>(kelvin) / 100.f;
+    std::array<float, 4> rgb;
+    if (t <= 66.f) {
+        rgb = {255.f, 99.4708026f * std::log(t) - 161.1195682f,
+               t <= 19.f ? 0.f : 138.5177312f * std::log(t - 10.f) - 305.0447927f, 1.f};
+    } else {
+        rgb = {329.6987274f * std::pow(t - 60.f, -0.13320476f),
+               288.1221695f * std::pow(t - 60.f, -0.07551485f), 255.f, 1.f};
+    }
+    for (std::size_t i = 0; i < 3; ++i) {
+        const float srgb = std::clamp(rgb[i] / 255.f, 0.f, 1.f);
+        rgb[i] = srgb <= 0.04045f ? srgb / 12.92f : std::pow((srgb + 0.055f) / 1.055f, 2.4f);
+    }
+    const float level = luminance(rgb.data());
+    for (std::size_t i = 0; i < 3; ++i) rgb[i] /= level;
+    return rgb;
+}
+
 // ------------------------------------------------------------------ state (set by mods: research/modding/MOD_SYSTEM.md)
 HostGraphics clamp_graphics(HostGraphics g) {
     g.sky_rotation = (g.sky_rotation % 360 + 360) % 360;
     g.sky_brightness = std::clamp(g.sky_brightness, -10, 4);
+    if (g.sun_temperature_kelvin != 0)
+        g.sun_temperature_kelvin = std::clamp(g.sun_temperature_kelvin, kMinLightTemperature, kMaxLightTemperature);
+    if (g.lamp_temperature_kelvin != 0)
+        g.lamp_temperature_kelvin = std::clamp(g.lamp_temperature_kelvin, kMinLightTemperature, kMaxLightTemperature);
     return g;
 }
 HostGraphics& graphics_state() { static HostGraphics g; return g; } // retail until a mod changes it
@@ -366,6 +394,8 @@ void publish() {
     l.dynamic_shadows = g.dynamic_shadows;
     l.street_lamps = std::clamp(g.street_lamps, 0, 2);
     l.lamp_brightness = std::clamp(g.lamp_brightness, 0.f, 4.f);
+    l.sun_temperature = light_temperature(g.sun_temperature_kelvin);
+    l.lamp_temperature = light_temperature(g.lamp_temperature_kelvin);
     l.live_reflections = g.live_reflections;
     l.fog = std::clamp(g.fog, 0, 3);
     l.light_bloom = std::clamp(g.light_bloom, 0.f, 2.f);
@@ -404,6 +434,25 @@ void set_host_graphics(const HostGraphics& graphics) {
     graphics_state() = clamp_graphics(graphics);
     publish();
 }
+namespace {
+LampEditorPanel& light_panel() { static LampEditorPanel panel; return panel; }
+std::optional<bool>& camera_state_request() { static std::optional<bool> request; return request; }
+}
+
+std::array<float, 3> lamp_editor_rgb(float hue, float saturation, float value) {
+    hue -= std::floor(hue);
+    std::array<float, 3> rgb{};
+    constexpr float shifts[] = {5.f, 3.f, 1.f};
+    for (std::size_t i = 0; i < rgb.size(); ++i) {
+        const float k = std::fmod(hue * 6.f + shifts[i], 6.f);
+        rgb[i] = value * (1.f - saturation * std::clamp(std::min(k, 4.f - k), 0.f, 1.f));
+    }
+    return rgb;
+}
+const LampEditorPanel& lamp_editor_panel() { return light_panel(); }
+void set_lamp_editor_panel(LampEditorPanel panel) { light_panel() = std::move(panel); }
+void request_debug_camera_state(bool open) { camera_state_request() = open; }
+std::optional<bool> take_debug_camera_state() { return std::exchange(camera_state_request(), std::nullopt); }
 void request_debug_camera_toggle() { debug_toggle_requested() = true; }
 namespace { bool& debug_flying() { static bool b = false; return b; } }
 void set_debug_camera_active(bool on) { debug_flying() = on; }

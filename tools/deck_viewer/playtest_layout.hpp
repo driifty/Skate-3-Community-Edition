@@ -458,7 +458,7 @@ inline void prepare_files(Layout& l) {
 }
 
 // Mounts the game files and unpacks the pack; throws with a message for the player. `hidden`: never show a window.
-inline void prepare(Layout& l, bool hidden = true) {
+inline void prepare(Layout& l, bool hidden = true, const fs::path& dlc_override = {}) {
     // ==== game files prompt ==== the disc image: in gamedata\, else the one remembered in gamedata\iso.txt, else asked for.
     l.iso = find_iso(l.gamedata);
     if (l.iso.empty()) {
@@ -495,6 +495,8 @@ inline void prepare(Layout& l, bool hidden = true) {
         remember_iso(l, l.iso);
         l.notes.push_back("disc image chosen: " + l.iso.string() + " (remembered in gamedata\\iso.txt)");
     }
+    // A supplied DLC directory is a read-only source. Mount its STFS packages before the viewer starts.
+    if (!dlc_override.empty()) l.dlc = fs::absolute(dlc_override).lexically_normal();
     find_title_update(l);
     // ==== game files prompt ==== no title update next to the ISO or in DLC\: asked for (on every start until there is one).
     const auto title_update_in_dlc = [&] {
@@ -522,7 +524,7 @@ inline void prepare(Layout& l, bool hidden = true) {
         find_title_update(l);
     }
     // ==== game files prompt ==== right after the ISO was chosen: the DLC (any number; Cancel = none).
-    if (chose_iso)
+    if (chose_iso && dlc_override.empty())
         for (const fs::path& p : ask_for_files(Ask::dlc, hidden)) {
             if (skate3::assets::identify_container(p) != skate3::assets::ContainerKind::package) {
                 l.notes.push_back("chosen DLC " + p.filename().string() + " skipped: not an Xbox 360 package");

@@ -78,6 +78,73 @@ namespace skate3::viewer {
 using namespace skate3::render;
 
 namespace {
+GlowPaintLayers enhance_all_mart_signs(assets::SkateMap& map, assets::WorldTextureStream& stream) {
+    // The All Mart storefront atlas, the shop's Open neon, two supplementary sign atlases, and the mall banners.
+    constexpr std::array<std::pair<std::string_view,float>,5> signs{{
+        {"0x2c70170a000d0195",.67f},{"0x2c70170a000700c9",.78f},
+        {"0x2c70170a001d0186",.62f},{"0x2c70170a001d0187",.70f},{"0x2c70170a000d01b7",.44f}
+    }};
+    constexpr float automatic_glow_scale = .8f;
+    constexpr std::string_view storefront = signs.front().first;
+    // Pres only has a 64 x 64 copy of the storefront atlas. Pin its Tex copy for close-ups,
+    // including freecam or replay shots taken while the skater is outside this part of the map.
+    stream.set_focus(-446.f,476.f);
+    stream.load_focus_blocking(std::chrono::milliseconds(1100));
+    auto detail = stream.current();
+    if (std::none_of(detail.begin(),detail.end(),[&](const auto& c) { return c.key == storefront; })) {
+        stream.set_focus(-449.f,552.f);
+        stream.load_focus_blocking(std::chrono::milliseconds(700));
+        auto nearby = stream.current();
+        detail.insert(detail.end(),std::make_move_iterator(nearby.begin()),std::make_move_iterator(nearby.end()));
+    }
+    // Some of these textures are shared with other Downtown blocks. Only the mall materials use the sharper copies.
+    std::vector<bool> inside(map.materials.size(),false);
+    for (const auto& v : map.geometry.vertices) {
+        const auto& p = v.position;
+        if (v.material && v.material <= inside.size() &&
+            p[0] >= -485.f && p[0] <= -358.f && p[1] >= 5.f && p[1] <= 35.f && p[2] >= 374.f && p[2] <= 602.f)
+            inside[v.material-1] = true;
+    }
+    GlowPaintLayers glow;
+    std::map<std::uint32_t,std::uint32_t> enhanced;
+    for (std::size_t i = 0; i < map.materials.size(); ++i) {
+        auto& material = map.materials[i];
+        const auto source = material.textures[0];
+        if (!inside[i] || !source || source > map.textures.size()) continue;
+        const auto& texture = map.textures[source-1];
+        const auto sign = std::find_if(signs.begin(),signs.end(),[&](const auto& item) { return item.first == texture.name; });
+        if (sign == signs.end()) continue;
+        const auto [cached,first_use] = enhanced.try_emplace(source,0);
+        auto& target = cached->second;
+        if (first_use) {
+            const assets::GpuTexture* high = nullptr;
+            for (const auto& candidate : detail)
+                if (candidate.key == texture.name && candidate.high &&
+                    candidate.high->width >= texture.width && candidate.high->height >= texture.height &&
+                    (!high || candidate.high->width*std::uint64_t(candidate.high->height) > high->width*std::uint64_t(high->height)))
+                    high = candidate.high.get();
+            try {
+                auto upgraded = texture;
+                if (auto mask = refine_sign_texture(upgraded,high,sign->second * automatic_glow_scale)) {
+                    upgraded.name += "@all-mart";
+                    glow.emplace(upgraded.name,std::move(mask));
+                    std::cout << "ALL_MART_SIGN " << texture.name << " source " << (high ? "Tex" : "resident")
+                              << " display " << upgraded.width << 'x' << upgraded.height << '\n';
+                    map.textures.push_back(std::move(upgraded));
+                    target = static_cast<std::uint32_t>(map.textures.size());
+                }
+            } catch (const std::exception& e) {
+                std::cout << "ALL_MART_SIGN " << texture.name << ": " << e.what() << '\n';
+            }
+        }
+        if (!target) continue;
+        material.textures[0] = target;
+        if (material.retail) for (auto& binding : material.retail->bindings)
+            if (binding.texture == source) binding.texture = target;
+    }
+    return glow;
+}
+
 // ==== world streaming ==== HOST test switch: SKATE3_MODEL_TEXTURES_RGBA=1 keeps the character / board bundles' and the park /
 // dropper models' textures as RGBA (the path before they used the game's originals), for A/B comparisons.
 bool model_textures_rgba() {
@@ -1184,6 +1251,7 @@ struct DebugViewer::Impl {
 
     // Create-A-Skater (options.live_character): the set and the board as loaded, for replace_character.
     std::optional<assets::SkateMap> live_map;
+    GlowPaintPicker glow_picker;
     std::optional<assets::SkaterModel> live_board;
     // ==== online ==== (options.live_actor_looks) the player's character as attached, before merge_character took its
     // textures and shifted its material ids, and the maps it was attached with: replace_extra_actors rebuilds the upload
@@ -1447,6 +1515,8 @@ struct DebugViewer::Impl {
         DecodeOptions decode;
         decode.include_surfaceless_meshes = options.include_surfaceless;
         std::optional<assets::SkateMap> skate;
+        GlowPaintLayers sign_glow;
+        std::vector<SignGlowLight> sign_lights;
         // ==== object dropper ==== retail objects' render meshes join the map only after the native world step: its frames sidecar
         // is fingerprinted over the original vertices, and merging first made it fail (no native world shading or retail sky).
         std::vector<std::function<void()>> deferred_object_renders;
@@ -1544,6 +1614,13 @@ struct DebugViewer::Impl {
                     std::cout << "WORLD_TEXTURES resident " << ts.resident_textures << " (" << (ts.resident_bytes >> 20) << " MB with mips, " << ts.cube_textures
                               << " cube maps), " << ts.tex_cells << " Tex cells streamed (cells_ms " << ts.cells_ms << ")" << (texture_options.stream ? "" : " (streaming off)") << '\n';
                 }
+                if (world_textures && stem == "DownTown")
+                    sign_glow = offload([&] {
+                        auto masks = enhance_all_mart_signs(*skate,*world_textures);
+                        sign_lights = sign_glow_lights(*skate,masks);
+                        std::cout << "ALL_MART_LIGHTS " << sign_lights.size() << " directional sign lights\n";
+                        return masks;
+                    });
             } else {
             if (stream && options.world_textures && !stage) // the stream's originals in place of the package's RGBA
                 world_textures = offload([&]() -> std::unique_ptr<assets::WorldTextureStream> {
@@ -2344,6 +2421,7 @@ struct DebugViewer::Impl {
                 for (std::size_t i = 0; i < skate->textures.size(); ++i)
                     if (world_textures->known(skate->textures[i].name)) world_texture_ids.emplace(skate->textures[i].name, static_cast<std::uint32_t>(i + 1));
             const std::array<float, 3> map_spawn = skate ? skate->spawn : std::array<float, 3>{};
+            const auto paint_texture_count = skate ? skate->textures.size() : 0u;
             if(skate)textures=std::move(skate->textures);
             if(skater)textures.insert(textures.end(),std::make_move_iterator(skater->textures.begin()),std::make_move_iterator(skater->textures.end()));
             auto visual_data=std::move(*prepared_visual);
@@ -2356,13 +2434,17 @@ struct DebugViewer::Impl {
                     if (bundle.slot && bundle.colorize[k]) m.flags |= render::visual_material_flags::colorize;
                 }
             actor_bundle_materials.clear();
+            glow_picker.reset(visual_data,std::span<const assets::SkateTexture>(textures).first(paint_texture_count));
             const VisualMapStats s = renderer->upload_visual_map(visual_data, textures, options.loading_tick);
+            renderer->set_automatic_glow_paint(std::move(sign_glow),std::move(sign_lights));
             if (world_textures && !world_texture_ids.empty()) { // TU3 sub_828A3708: the world load waits for the focus's cells
                 const auto began = std::chrono::steady_clock::now();
                 const auto at = options.stream_focus ? *options.stream_focus : options.camera ? std::array<float, 3>{(*options.camera)[0], (*options.camera)[1], (*options.camera)[2]} : map_spawn;
                 world_textures->set_focus(at[0], at[2]);
-                const auto changes = world_textures->load_focus_blocking(std::chrono::milliseconds(5000));
-                for (const auto& c : changes)
+                world_textures->load_focus_blocking(std::chrono::milliseconds(5000));
+                // A prefetch can leave nearby cells loaded before these GPU slots exist.
+                // Upload the complete resident Tex set, including cells shared with the prefetch.
+                for (const auto& c : world_textures->current())
                     if (const auto it = world_texture_ids.find(c.key); it != world_texture_ids.end()) renderer->stream_map_texture(it->second, c.high);
                 renderer->flush_streamed_textures();
                 stream_last_focus = std::array<float, 2>{at[0], at[2]};
@@ -3687,6 +3769,9 @@ void DebugViewer::set_ui_frame(std::vector<UiVertex> vertices, std::vector<UiBat
 void DebugViewer::set_preview_visible(bool value){impl_->preview_visible=value;}
 bool DebugViewer::character_pose_ready() const {return !impl_->character || impl_->character_poses.size()==impl_->character->skin->joint_names.size();}
 std::optional<RayHit> DebugViewer::last_pick() const { return impl_->pick; }
+std::optional<render::GlowPaintHit> DebugViewer::pick_paint_texture(const render::Ray& ray) const {
+    return impl_->glow_picker.pick(ray);
+}
 void DebugViewer::request_screenshot(std::filesystem::path p) { impl_->pending_screenshot = std::move(p); }
 void DebugViewer::set_offline_render(double frame_seconds, std::function<void(const render::Capture&)> sink, bool without_ui) {
     impl_->offline_frame_seconds = frame_seconds > 0.0 ? frame_seconds : 0.0;

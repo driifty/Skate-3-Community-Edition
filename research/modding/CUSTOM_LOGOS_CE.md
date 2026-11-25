@@ -29,13 +29,13 @@ Retail theme (from `skate3_hud_colour_dump`): menu items 385570 / selected 70BBF
 bitmaps white vertex, coloured texture; HUD trick names FFFEEC, score FFFFFF, LINE 91C7DB with 081D47 glow, multiplier ring
 and mBlueGlow bitmaps (white vertex, blue texture).
 
-`AptPlayer::emit` marks vertices (texture id bits 27..30, render/ui.hpp): text glyphs -> text palette (+ bright-neutral
-mode); glow fonts and *glow* clips -> glow palette, always, alpha x strength / 10; other bitmaps -> glow palette, blue only;
-untextured blue shapes -> text palette on the CPU (`render::recolour_ui_colour`). ui.frag gets the palette as push
-constants and swaps c' = min + (max - min) * P for blue-family pixels (hue 170..235, sat >= 0.25) or glow items; bright
-neutral text -> max * P. `AptPlayer::hud_colours` = false draws a movie with the retail palette: `LoadingScreen` sets it on its
-screen and wheel movies (user test: White text greyed their cream text). Check: `skate3_hud_colour_check` (run from the
-drop-in sandbox).
+The current renderer applies the text palette only to glyphs and the glow palette and strength only to glow fonts,
+the menu highlight symbol, and the trick display multiplier's two glow layers. The core_menu category and row
+icons and the multiplier face and timer use the same glow swatch at their authored opacity. Screen images,
+controller prompts, and slider artwork retain their authored colours. Title, ESRB, language, and loading
+movies use their authored palette throughout.
+The text shader preserves its existing blue-family and bright-neutral selection. See the focused
+skate3_hud_colour_check, which compares Press Start with custom and retail swatches.
 
 ## Dynamic lighting, shadows and custom HDRI skies (HOST, local build only)
 

@@ -5,12 +5,15 @@
 // player's settings carry over.
 #include "skate3/modding/mod_manager.hpp"
 #include "lamp_lists.hpp"
+#include "glow_painter.hpp"
 #include "skate3/assets/apt_renderer.hpp"
 #include "skate3/assets/host_graphics.hpp"
+#include "skate3/assets/memcard_save.hpp"
 #include "skate3/assets/host_settings.hpp"
 #include "skate3/assets/local_cas_graphics.hpp"
 #include "skate3/io/long_path.hpp"
 #include "skate3/render/host_sky.hpp"
+#include "skate3/render/camera.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -25,6 +28,10 @@ namespace fs = std::filesystem;
 
 namespace skate3::modding {
 namespace {
+
+using render::operator+;
+using render::operator-;
+using render::operator*;
 
 // UTF-8 strings <-> paths (std::filesystem::u8path is deprecated in C++20 and u8string() returns std::u8string).
 fs::path from_utf8(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
@@ -55,6 +62,7 @@ std::string number_text(double v) { // a number as the saved lists write it ("%.
 // XInput buttons (ModPad::buttons).
 constexpr std::uint16_t kBack = 0x0020, kLeftStick = 0x0040, kRightStick = 0x0080, kLeftBumper = 0x0100, kA = 0x1000,
                         kX = 0x4000, kY = 0x8000;
+constexpr std::uint16_t kUp = 0x0001, kDown = 0x0002, kLeft = 0x0004, kRight = 0x0008, kRightBumper = 0x0200, kB = 0x2000;
 
 // ---- a mod's saved values: local/mod-data/<id>/storage.txt, one "key<TAB>s:text" / "n:number" / "b:0|1" per line
 struct Storage {
@@ -164,8 +172,8 @@ protected:
     }
 };
 
-// ==== HUD Colours ==== recolours the HUD and every menu. The game draws them in one family of blues; the palette swaps that blue
-// for any colour while keeping each shade's lightness (assets::set_apt_hud_palette). -1 = the game's own colour.
+// ==== HUD Colours ==== text and authored glow effects in the HUD and menus (assets::set_apt_hud_palette).
+// A swatch of -1 uses the game's own colour.
 class HudColours final : public Mod {
     struct Swatch { const char* name; std::int64_t colour; };
     static constexpr Swatch kSwatches[] = {
@@ -258,7 +266,7 @@ public:
 //    skin scatters light: a soft, red-tinged terminator and a glow through thin edges lit from behind), and three pages:
 //      Sky & Fog     Sky, Sky Lighting, Sky Rotation, Sky Brightness, Fog
 //      Night Lights  Street Lamps (Auto: lit when a custom sky is dark; On; Off), Lamp Brightness, Light Bloom
-//      Lamp Editor   Lamp Editor, Lamp Size
+//      Lamp Editor   Lamp Editor
 //  * Control Settings > Debug Camera: when On, clicking both sticks together (or F2) flies the free camera (TU3's Manual Cam).
 //  * An .hdr or .exr panorama dropped on the game window is copied into local/mod-data/graphics-overhaul/skies and shown at once.
 //  * Street lamp lists per district: the game finds street lamps by shape when a map loads; a list replaces them. The player's own
@@ -267,24 +275,39 @@ public:
 //    lamp's head, shining all round), or "x y z dx dy dz" a spotlight shining along (dx, dy, dz) (a 35 degree cone, about 70 m);
 //    either may end with a size (0.5 Small, 1 Medium (the default), 2 Large: the reach x size, the strength x size^2); "#"
 //    starts a comment; a file whose only content is "auto" means "use the detected lamps".
-//  * Lamp Editor: lamps are lit and, while the debug camera flies, a small glowing cursor shows where the camera looks. The
-//    editor's buttons work only then, on the buttons the Manual Cam leaves free (it uses the sticks, the D-pad for height /
-//    zoom, RT for speed and B to drop the skater):
-//      A          adds a lamp at the cursor
-//      X          removes the light nearest the cursor (within 3 m), or cancels a spotlight being placed
-//      Y          a spotlight in two steps: aim at the light and press Y (it is fixed there), then aim where its beam should
-//                 land (the beam follows the cursor) and press Y again
-//      LB         cycles Lamp Size (Small / Medium / Large) for the lights you add
-//      Back + X   throws this district's list away (back to the detected lamps)
-//    Every change is saved at once.
+//  * Lamp Editor: enters Manual Cam and keeps lamps lit for live previews. The cursor places lights and sets spotlight aim.
+//    RB opens the selected light's properties or the preset list. District files can append "| hue saturation value intensity cone"
+//    to a light; this also keeps authored point lights independent of grouped legacy street-lamp heads.
 class GraphicsOverhaul final : public Mod {
     // One light of a list: 3 numbers a lamp, 4 a lamp and its size, 6 a spotlight, 7 a spotlight and its size.
     struct Light {
         std::array<double, 7> v{};
         int n = 3;
+        bool authored = false;
+        float hue = -1.f, saturation = 0.f, value = 1.f, intensity = 1.f, cone = 35.f, range = 0.f;
+        render::HostLampForm form = render::HostLampForm::radial;
+        bool cone_adjustable() const { return spot() && (form == render::HostLampForm::radial || form == render::HostLampForm::flood); }
+        bool spot() const { return n >= 6; }
         double size() const { return n == 4 ? v[3] : n == 7 ? v[6] : 1.0; }
+        void set_size(double size) {
+            v[spot() ? 6 : 3] = size;
+            n = spot() ? 7 : 4;
+        }
+        bool styled() const { return authored || hue >= 0.f || intensity != 1.f || (spot() && cone != 35.f); }
+        render::HostLampStyle style() const {
+            render::HostLampStyle out;
+            out.intensity = intensity;
+            out.form = form;
+            out.range = range;
+            out.cone = cone == 35.f ? 0.82f : std::cos(cone * 0.017453292519943295f);
+            out.custom_colour = hue >= 0.f;
+            if (out.custom_colour) {
+                out.colour = assets::lamp_editor_rgb(hue, saturation, value);
+                for (auto& channel : out.colour) channel *= channel;
+            }
+            return out;
+        }
     };
-    using Point = std::array<double, 3>;
     using Lights = std::vector<Light>;
 
     struct Settings {
@@ -295,21 +318,75 @@ class GraphicsOverhaul final : public Mod {
         double brightness = 0;       // -8..2 stops, 0 = automatic
         std::string lamps = "auto";  // "auto", "on" or "off"
         double lamp_level = 5;       // 0..10, 5 = the default light (0 = dark lamps that still glow)
+        int sun_kelvin = 0, lamp_kelvin = 0; // 0 selects Default
         bool lamp_editor = false;    // not saved: off at every start
-        int lamp_size = 2;           // the Lamp Editor's size for new lights: 1 Small, 2 Medium, 3 Large
         std::string fog = "light";   // "off", "light", "medium" or "heavy"
         double bloom = 5;            // the halo around lit lamps at night: 0 (off) .. 10, 5 = the default
     } cfg_;
-    static constexpr double kLampSizes[] = {0.5, 1.0, 2.0};
-    static constexpr const char* kLampSizeNames[] = {"Small", "Medium", "Large"};
+    static constexpr int kTemperatureStep = 500;
     static constexpr const char* kLampModes[] = {"auto", "on", "off"};
     static constexpr const char* kFogModes[] = {"off", "light", "medium", "heavy"};
 
     std::optional<std::string> district_; // the map the lamps below belong to (nullopt: not looked at yet)
     std::optional<Lights> lamps_;         // this district's list, nullopt = the detected lamps
-    std::optional<Point> cursor_;         // where the camera looks (the editor's cursor)
-    std::optional<Point> spot_from_;      // a spotlight being placed: its position (the first Y)
-    bool editor_was_on_ = false;
+    std::map<std::string, std::string> pending_lamp_saves_;
+    GlowPainter glow_painter_;
+    bool painting_glow_ = false;
+    enum class EditorPage { world, library, light, colour };
+    enum class Operation { add, move, duplicate, aim };
+    enum class Action { inspect, library, grab, duplicate, remove_nearest, cancel, place, apply_colour, inherit };
+    enum class Property { light, colour, intensity, range, size, spread, move, aim, duplicate, remove, count };
+    enum class ColourInput { none, wheel, hue, saturation, value };
+    using Form = render::HostLampForm;
+    using Widget = assets::LampEditorWidget;
+    using Kind = assets::LampEditorWidgetKind;
+
+    struct Fixture {
+        const char* name;
+        const char* description;
+        bool directional;
+        Form form;
+        float size, intensity, range, cone;
+    };
+    static constexpr Fixture kFixtures[] = {
+        {"Point", "An even pool of light in every direction", false, Form::radial, .55f, 1.f, 12.f, 35.f},
+        {"Spot", "A focused circular beam for a subject", true, Form::radial, 1.2f, 2.f, 28.f, 18.f},
+        {"Flood", "A wide horizontal wash for walls or a plaza", true, Form::flood, 1.8f, 2.4f, 55.f, 33.f},
+        {"Softbox", "A soft directional fill with quick falloff", true, Form::softbox, 1.25f, 1.3f, 9.f, 35.f},
+        {"Tube", "A linear strip for edges and rim lighting", true, Form::tube, 1.5f, 1.6f, 12.f, 35.f},
+    };
+    static constexpr std::array<std::array<float, 2>, 7> kSwatches{{
+        {0.f, 0.f}, {.10f, .54f}, {.60f, .44f}, {0.f, .87f}, {.35f, .82f}, {.54f, .9f}, {.80f, .84f}
+    }};
+    struct View {
+        Vec3 origin, forward, right, up;
+        float units_per_pixel;
+    };
+    struct PlacementTarget {
+        Vec3 point;
+        std::optional<Vec3> normal;
+        Vec3 placement() const { return normal ? point + *normal * .25f : point; }
+    };
+    struct Grab {
+        Operation op;
+        Light light;
+        Vec3 start;
+        std::optional<std::array<float, 2>> pointer;
+        bool direct_drag = false;
+        bool previewed = false;
+        bool release_ends_copy = false;
+        std::optional<Vec3> aim_target;
+    };
+
+    EditorPage editor_page_ = EditorPage::world;
+    std::size_t fixture_ = 0, colour_row_ = 0;
+    Property property_ = Property::light;
+    ColourInput colour_input_ = ColourInput::none;
+    std::optional<Property> slider_input_;
+    std::optional<std::size_t> selected_;
+    std::optional<Light> colour_before_;
+    std::optional<Grab> grab_;
+    bool editor_was_on_ = false, owns_camera_ = false, pointer_ui_ = false, pointer_mode_ = false;
     double check_clock_ = 0;
 
     void save() {
@@ -317,7 +394,8 @@ class GraphicsOverhaul final : public Mod {
         storage.set("sky_lighting", cfg_.sky_lighting); storage.set("sky_rotation", cfg_.rotation); storage.set("sky_brightness", cfg_.brightness);
         storage.set("debug_camera", cfg_.debug_camera);
         storage.set("street_lamps", cfg_.lamps); storage.set("lamp_brightness", cfg_.lamp_level); storage.set("live_reflections", cfg_.reflections);
-        storage.set("lamp_size", static_cast<double>(cfg_.lamp_size));
+        storage.set("sun_temperature_kelvin", static_cast<double>(cfg_.sun_kelvin));
+        storage.set("lamp_temperature_kelvin", static_cast<double>(cfg_.lamp_kelvin));
         storage.set("fog", cfg_.fog); storage.set("bloom_level", cfg_.bloom);
         storage.set("subsurface_skin", cfg_.skin);
         storage.save();
@@ -335,9 +413,11 @@ class GraphicsOverhaul final : public Mod {
         g.subsurface_skin = cfg_.skin;
         g.light_bloom = static_cast<float>(std::clamp(cfg_.bloom / 5.0, 0.0, 2.0));
         g.fog = index_of(kFogModes, cfg_.fog, g.fog);
-        const int mode = cfg_.lamp_editor ? 1 : index_of(kLampModes, cfg_.lamps, 0); // kLampModes order -> street_lamps 1 auto, 2 on, 0 off
+        const int mode = cfg_.lamp_editor && !painting_glow_ ? 1 : index_of(kLampModes, cfg_.lamps, 0); // kLampModes order -> street_lamps 1 auto, 2 on, 0 off
         g.street_lamps = mode == 0 ? 1 : mode == 1 ? 2 : 0;
         g.lamp_brightness = static_cast<float>(std::clamp(cfg_.lamp_level / 5.0, 0.0, 4.0));
+        g.sun_temperature_kelvin = cfg_.sun_kelvin;
+        g.lamp_temperature_kelvin = cfg_.lamp_kelvin;
         const fs::path sky = cfg_.sky.empty() ? fs::path{} : data_dir / "skies" / from_utf8(cfg_.sky);
         if (!sky.empty() && assets::is_custom_sky_file(sky)) g.sky = to_utf8(sky);
         else g.sky.clear();
@@ -397,6 +477,11 @@ class GraphicsOverhaul final : public Mod {
         std::istringstream in(text);
         for (std::string line; std::getline(in, line);) {
             if (const auto hash = line.find('#'); hash != std::string::npos) line.erase(hash);
+            std::string attributes;
+            if (const auto separator = line.find('|'); separator != std::string::npos) {
+                attributes = line.substr(separator + 1);
+                line.erase(separator);
+            }
             std::istringstream words(line);
             std::vector<double> n;
             std::string word, only;
@@ -411,7 +496,25 @@ class GraphicsOverhaul final : public Mod {
             if (n.size() == 3 || n.size() == 4 || n.size() == 6 || n.size() == 7) {
                 Light light;
                 light.n = static_cast<int>(n.size());
+                if (!std::all_of(n.begin(), n.end(), [](double value) { return std::isfinite(value); })) continue;
                 std::copy(n.begin(), n.end(), light.v.begin());
+                float h, s, v, intensity, cone;
+                std::istringstream style(attributes);
+                if (style >> h >> s >> v >> intensity >> cone &&
+                    std::isfinite(h) && std::isfinite(s) && std::isfinite(v) && std::isfinite(intensity) && std::isfinite(cone)) {
+                    light.authored = true;
+                    light.hue = h < 0.f ? -1.f : h - std::floor(h);
+                    light.saturation = std::clamp(s, 0.f, 1.f);
+                    light.value = std::clamp(v, 0.f, 1.f);
+                    light.intensity = std::clamp(intensity, 0.f, 8.f);
+                    light.cone = std::clamp(cone, 5.f, 85.f);
+                }
+                int form;
+                float range;
+                if (style >> form >> range && form >= 0 && form <= 3 && std::isfinite(range)) {
+                    if (light.spot()) light.form = static_cast<render::HostLampForm>(form);
+                    light.range = std::clamp(range, 0.f, 120.f);
+                }
                 list.push_back(light);
             }
         }
@@ -419,6 +522,9 @@ class GraphicsOverhaul final : public Mod {
         return list;
     }
     fs::path lamp_file(const std::string& district) const { return data_dir / "lamps" / from_utf8(district + ".txt"); }
+    fs::path lamp_recovery_file(const std::string& district) const {
+        return data_dir / "lamps" / from_utf8(district + ".txt.recovery");
+    }
     // The list for a district: the player's own file, else the one built into the game.
     static std::optional<std::string> builtin_lamps(const std::string& district) {
         for (unsigned i = 0; i < data::lamp_list_count; ++i) {
@@ -436,6 +542,8 @@ class GraphicsOverhaul final : public Mod {
         const auto detected = render::host_detected_lamps();
         auto lamps = std::make_shared<render::HostLamps>();
         lamps->district = detected ? detected->district : std::string();
+        std::vector<std::array<float, 3>> plain_heads;
+        std::vector<float> plain_sizes;
         for (const auto& light : *list) {
             std::array<float, 7> p{};
             for (int k = 0; k < light.n; ++k) p[static_cast<std::size_t>(k)] = static_cast<float>(light.v[static_cast<std::size_t>(k)]);
@@ -446,18 +554,32 @@ class GraphicsOverhaul final : public Mod {
                 for (std::size_t k = 3; k < 6; ++k) p[k] /= len;
                 p[6] = size;
                 lamps->spots.push_back(p);
+                lamps->spot_styles.push_back(light.style());
             } else {
                 lamps->heads.push_back({p[0], p[1], p[2]});
                 lamps->head_sizes.push_back(size);
+                lamps->head_styles.push_back(light.style());
+                if (light.styled()) {
+                    lamps->lights.push_back({p[0], p[1], p[2], 1.f});
+                    lamps->light_sizes.push_back(size);
+                    lamps->light_styles.push_back(light.style());
+                } else {
+                    plain_heads.push_back({p[0], p[1], p[2]});
+                    plain_sizes.push_back(size);
+                }
             }
         }
-        lamps->lights = render::group_lamp_heads(lamps->heads, lamps->head_sizes, &lamps->light_sizes);
+        std::vector<float> grouped_sizes;
+        const auto grouped = render::group_lamp_heads(plain_heads, plain_sizes, &grouped_sizes);
+        lamps->lights.insert(lamps->lights.end(), grouped.begin(), grouped.end());
+        lamps->light_sizes.insert(lamps->light_sizes.end(), grouped_sizes.begin(), grouped_sizes.end());
+        lamps->light_styles.resize(lamps->lights.size());
         render::set_host_lamp_override(std::move(lamps));
     }
     // The lights in use (the list, else the detected lamps): the lamps, then the spotlights.
-    static Lights active_lamps() {
+    static Lights active_lamps(bool detected_only = false) {
         Lights out;
-        const auto lamps = render::host_lamps();
+        const auto lamps = detected_only ? render::host_detected_lamps() : render::host_lamps();
         if (!lamps) return out;
         for (std::size_t i = 0; i < lamps->heads.size(); ++i) {
             Light light;
@@ -476,139 +598,768 @@ class GraphicsOverhaul final : public Mod {
         return out;
     }
     void load_lamps(const std::string& district) {
+        const auto primary = lamp_file(district);
+        const auto recovery = lamp_recovery_file(district);
+        const auto read_saved = [](const fs::path& path) -> std::optional<std::string> {
+            std::error_code ec;
+            if (!io::is_regular_file(path, ec) || io::file_size(path, ec) > (4u << 20)) return std::nullopt;
+            io::ifstream file(path, std::ios::binary);
+            if (!file) return std::nullopt;
+            return std::string(std::istreambuf_iterator<char>(file), {});
+        };
         std::optional<std::string> text;
-        std::error_code ec;
-        if (const auto own = lamp_file(district); io::is_regular_file(own, ec) && io::file_size(own, ec) <= (4u << 20)) text = read_text(own);
-        if (!text) text = builtin_lamps(district);
+        if (const auto queued = pending_lamp_saves_.find(district); queued != pending_lamp_saves_.end()) {
+            text = queued->second;
+        } else {
+            std::error_code primary_error, recovery_error;
+            const auto primary_time = io::last_write_time(primary, primary_error);
+            const auto recovery_time = io::last_write_time(recovery, recovery_error);
+            const bool recovery_is_newer = !recovery_error && (primary_error || recovery_time > primary_time);
+            if (recovery_is_newer) text = read_saved(recovery);
+            if (text) {
+                pending_lamp_saves_.emplace(district, *text);
+                say("loaded recovered lights for " + district);
+            } else {
+                text = read_saved(primary);
+                if (!text) text = builtin_lamps(district);
+            }
+        }
         lamps_ = text ? parse_lamps(*text) : std::nullopt;
         show_lamps(lamps_);
         if (lamps_) say("street lamps for " + district + ": " + std::to_string(lamps_->size()) + " from the lamp list");
     }
+    static void write_lamp_file(const fs::path& path, const std::string& text) {
+        assets::write_file_atomic(path, {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()});
+    }
+
+    void flush_lamp_saves() {
+        for (auto it = pending_lamp_saves_.begin(); it != pending_lamp_saves_.end();) {
+            try {
+                write_lamp_file(lamp_file(it->first), it->second);
+            } catch (const std::exception&) {
+                ++it;
+                continue;
+            }
+            const auto recovery = lamp_recovery_file(it->first);
+            std::error_code ec;
+            if (io::is_regular_file(recovery, ec)) io::remove(recovery, ec);
+            it = pending_lamp_saves_.erase(it);
+        }
+    }
+
     void save_lamps() {
-        const std::string& district = district_ ? *district_ : std::string();
+        if (!district_ || district_->empty()) return;
+        const std::string& district = *district_;
         std::string out;
         if (lamps_) {
             out = "# Street lamp lights for " + district + " (Graphics Overhaul Lamp Editor): x y z per line\n";
             for (const auto& p : *lamps_) {
-                char line[160];
-                if (p.n >= 6) std::snprintf(line, sizeof line, "%.2f %.2f %.2f %.3f %.3f %.3f", p.v[0], p.v[1], p.v[2], p.v[3], p.v[4], p.v[5]);
-                else std::snprintf(line, sizeof line, "%.2f %.2f %.2f", p.v[0], p.v[1], p.v[2]);
-                out += line;
+                const int fields = p.spot() ? 6 : 3;
+                for (int i = 0; i < fields; ++i) {
+                    if (i) out += ' ';
+                    out += number_text(p.v[static_cast<std::size_t>(i)]);
+                }
                 if (p.size() != 1.0) out += " " + number_text(p.size());
+                if (p.styled()) {
+                    out += " | " + number_text(p.hue) + " " + number_text(p.saturation) + " " + number_text(p.value) +
+                           " " + number_text(p.intensity) + " " + number_text(p.cone) + " " +
+                           std::to_string(static_cast<int>(p.form)) + " " + number_text(p.range);
+                }
                 out += '\n';
             }
         } else out = "auto\n";
-        std::error_code ec;
-        io::create_directories(lamp_file(district).parent_path(), ec);
-        io::ofstream file(lamp_file(district), std::ios::binary | std::ios::trunc);
-        file.write(out.data(), static_cast<std::streamsize>(out.size()));
+        pending_lamp_saves_.insert_or_assign(district, std::move(out));
+        flush_lamp_saves();
+        if (const auto queued = pending_lamp_saves_.find(district); queued != pending_lamp_saves_.end()) {
+            try {
+                write_lamp_file(lamp_recovery_file(district), queued->second);
+                say("district lights saved to the recovery file for " + district);
+            } catch (const std::exception& error) {
+                say(std::string("district lights are waiting for a disk write: ") + error.what());
+            }
+        }
         show_lamps(lamps_);
     }
-    static std::optional<std::size_t> nearest(const Lights& list, const Point& p, double within) {
-        std::optional<std::size_t> best;
-        double best_d = within * within;
-        for (std::size_t i = 0; i < list.size(); ++i) {
-            const double dx = list[i].v[0] - p[0], dy = list[i].v[1] - p[1], dz = list[i].v[2] - p[2];
-            const double d2 = dx * dx + dy * dy + dz * dz;
-            if (d2 < best_d) { best = i; best_d = d2; }
-        }
-        return best;
+    Lights& edit_lights() {
+        if (!lamps_) lamps_ = active_lamps(true);
+        return *lamps_;
     }
-    static std::optional<Light> spot_entry(const Point& from, const Point& to, double size) {
-        const double dx = to[0] - from[0], dy = to[1] - from[1], dz = to[2] - from[2];
-        if (dx * dx + dy * dy + dz * dz < 0.01) return std::nullopt;
-        Light e;
-        e.v = {from[0], from[1], from[2], dx, dy, dz, 0.0};
-        e.n = 6;
-        if (size != 1.0) { e.v[6] = size; e.n = 7; }
-        return e;
-    }
-    static void show_cursor(const std::optional<Point>& at, double size) {
-        if (!at) { render::set_host_lamp_cursor(std::nullopt); return; }
-        render::set_host_lamp_cursor(std::array<float, 4>{static_cast<float>((*at)[0]), static_cast<float>((*at)[1]), static_cast<float>((*at)[2]),
-                                                          std::clamp(static_cast<float>(size), 0.1f, 4.f)});
-    }
-    double lamp_size() const { return cfg_.lamp_size >= 1 && cfg_.lamp_size <= 3 ? kLampSizes[cfg_.lamp_size - 1] : 1.0; }
 
-    void editor_frame() {
-        const std::string& district = *district_;
-        if (!assets::debug_camera_active()) { // the editor works in the debug camera only (its buttons are skate moves otherwise)
-            if (cursor_ || spot_from_) {
-                cursor_.reset();
-                spot_from_.reset();
-                show_cursor(std::nullopt, 1.0);
-                show_lamps(lamps_);
+    Light* selected_light() {
+        return selected_ && lamps_ && *selected_ < lamps_->size() ? &(*lamps_)[*selected_] : nullptr;
+    }
+
+
+    static Vec3 position(const Light& light) {
+        return {static_cast<float>(light.v[0]), static_cast<float>(light.v[1]), static_cast<float>(light.v[2])};
+    }
+
+    static void set_position(Light& light, Vec3 pos) {
+        light.v[0] = pos.x; light.v[1] = pos.y; light.v[2] = pos.z;
+    }
+
+    static Vec3 direction(const Light& light) {
+        return {static_cast<float>(light.v[3]), static_cast<float>(light.v[4]), static_cast<float>(light.v[5])};
+    }
+
+    static void set_direction(Light& light, Vec3 dir) {
+        const float length = render::length(dir);
+        if (length < 1e-4f) return;
+        dir = dir * (1.f / length);
+        light.v[3] = dir.x; light.v[4] = dir.y; light.v[5] = dir.z;
+    }
+
+    static std::size_t fixture_index(const Light& light) {
+        if (!light.spot()) return 0;
+        return static_cast<std::size_t>(light.form) + 1;
+    }
+
+    std::optional<View> editor_view() const {
+        const auto ray = game->host.camera_view ? game->host.camera_view() : std::nullopt;
+        if (!ray) return std::nullopt;
+        const auto [x, y, z, dx, dy, dz] = *ray;
+        const auto forward = render::normalize({dx, dy, dz});
+        if (const auto lens = game->host.camera_lens ? game->host.camera_lens() : std::nullopt; lens) {
+            const auto [rx, ry, rz, ux, uy, uz, tan_half_fov] = *lens;
+            return View{{x, y, z}, forward, {rx, ry, rz}, {ux, uy, uz}, tan_half_fov / 360.f};
+        }
+        const auto basis = std::abs(forward.y) < .98f ? Vec3{0, 1, 0} : Vec3{0, 0, 1};
+        const auto right = render::normalize(render::cross(forward, basis));
+        return View{{x, y, z}, forward, right, render::cross(right, forward), .57735f / 360.f};
+    }
+
+    Vec3 pointer_ray(const View& view, bool use_pointer) const {
+        const auto& pointer = game->pad.pointer;
+        if (!use_pointer || !pointer) return view.forward;
+        return render::normalize(view.forward + view.right * (((*pointer)[0] - game->pad.view_width / 2) * view.units_per_pixel)
+                                 + view.up * ((360.f - (*pointer)[1]) * view.units_per_pixel));
+    }
+
+    PlacementTarget placement_target(const View& view, Vec3 dir) const {
+        if (game->host.raycast) {
+            const auto ray = game->host.raycast({view.origin.x, view.origin.y, view.origin.z}, {dir.x, dir.y, dir.z}, 150.f);
+            if (ray) {
+                const Vec3 at{(*ray)[0], (*ray)[1], (*ray)[2]};
+                const auto normal = render::normalize({(*ray)[3], (*ray)[4], (*ray)[5]});
+                if (render::length(normal) > .5f)
+                    return {at, render::dot(dir, normal) > 0.f ? normal * -1.f : normal};
+                return {at - dir * .25f, std::nullopt};
             }
+        }
+        return {view.origin + dir * 6.f, std::nullopt};
+    }
+
+    static Vec3 initial_aim(const View& view, const PlacementTarget& target, Form form) {
+        if (form != Form::tube) return target.normal.value_or(view.forward);
+        if (!target.normal) return view.right;
+        const auto normal = *target.normal;
+        const auto along = view.right - normal * render::dot(view.right, normal);
+        return render::length(along) > .01f ? along : render::cross(normal, view.up);
+    }
+
+    std::optional<std::array<float, 2>> project(const View& view, Vec3 at) const {
+        const auto offset = at - view.origin;
+        const float depth = render::dot(view.forward, offset);
+        if (depth < .15f) return std::nullopt;
+        const float px = depth * view.units_per_pixel;
+        return std::array<float, 2>{game->pad.view_width / 2 + render::dot(view.right, offset) / px,
+                                    360.f - render::dot(view.up, offset) / px};
+    }
+
+    std::optional<std::size_t> pick_light(const View& view, bool use_pointer) {
+        const auto dir = pointer_ray(view, use_pointer);
+        const auto& lights = lamps_ ? *lamps_ : edit_lights();
+        float best = .028f * .028f;
+        std::optional<std::size_t> index;
+        for (std::size_t i = 0; i < lights.size(); ++i) {
+            const auto offset = position(lights[i]) - view.origin;
+            const float depth = render::dot(dir, offset);
+            if (depth < .3f || depth > 150.f) continue;
+            const float angle = render::dot(offset, offset) / (depth * depth) - 1.f;
+            if (angle < best) { best = angle; index = i; }
+        }
+        return index;
+    }
+
+    void select_aimed(const View& view, bool use_pointer) {
+        if (const auto picked = pick_light(view, use_pointer)) selected_ = picked;
+    }
+
+    void set_editor(bool enabled, bool glow = false) {
+        if (enabled == cfg_.lamp_editor && (!enabled || glow == painting_glow_)) return;
+        const bool switching = enabled && cfg_.lamp_editor;
+        if (painting_glow_) glow_painter_.close_session();
+        if (switching) {
+            if (colour_before_) {
+                if (auto* light = selected_light()) *light = *colour_before_;
+                colour_before_.reset();
+            }
+            grab_.reset();
+            show_lamps(lamps_);
+        }
+        painting_glow_ = enabled && glow;
+        cfg_.lamp_editor = enabled;
+        editor_was_on_ = false;
+        editor_page_ = EditorPage::world;
+        pointer_ui_ = false;
+        if (enabled) {
+            if (!switching) owns_camera_ = !assets::debug_camera_active();
+            assets::request_debug_camera_state(true);
+        } else {
+            if (colour_before_) {
+                if (auto* light = selected_light()) *light = *colour_before_;
+                colour_before_.reset();
+            }
+            grab_.reset();
+            if (owns_camera_) assets::request_debug_camera_state(false);
+            owns_camera_ = false;
+            selected_.reset();
+            render::set_host_lamp_cursor(std::nullopt);
+            show_lamps(lamps_);
+            assets::set_lamp_editor_panel({});
+        }
+        apply();
+    }
+
+    static Light make_fixture(const Fixture& fixture, Vec3 at, Vec3 forward) {
+        Light light;
+        light.authored = true;
+        light.n = fixture.directional ? 6 : 3;
+        set_position(light, at);
+        if (fixture.directional) set_direction(light, forward);
+        light.form = fixture.form;
+        light.range = fixture.range;
+        light.intensity = fixture.intensity;
+        light.cone = fixture.cone;
+        light.set_size(fixture.size);
+        return light;
+    }
+
+    void start_grab(Operation op, const View& view, bool direct_drag = false) {
+        const auto* selected = selected_light();
+        if (op != Operation::add && (!selected || (op == Operation::aim && !selected->spot()))) return;
+        Light light;
+        if (op == Operation::add) {
+            const auto target = placement_target(view, view.forward);
+            const auto& fixture = kFixtures[fixture_];
+            light = make_fixture(fixture, target.placement(), initial_aim(view, target, fixture.form));
+        } else {
+            light = *selected;
+        }
+        light.authored = true;
+        grab_ = Grab{op, light, position(light), direct_drag ? game->pad.pointer : std::nullopt, direct_drag};
+        editor_page_ = EditorPage::world;
+    }
+
+    void preview_grab() {
+        if (!grab_) return;
+        const auto& held = *grab_;
+        if (held.op == Operation::duplicate && render::length(position(held.light) - held.start) < .015f) {
+            show_lamps(lamps_);
             return;
         }
-        cursor_.reset();
-        if (const auto view = game->host.camera_view ? game->host.camera_view() : std::nullopt; view) {
-            std::array<float, 3> origin{(*view)[0], (*view)[1], (*view)[2]}, direction{(*view)[3], (*view)[4], (*view)[5]};
-            const float len = std::sqrt(direction[0] * direction[0] + direction[1] * direction[1] + direction[2] * direction[2]);
-            if (len >= 1e-6f) {
-                for (float& c : direction) c /= len;
-                // With no surface under the crosshair, keep a cursor in front of the camera for lamps placed in the air.
-                const auto hit = game->host.raycast ? game->host.raycast(origin, direction, 150.f) : std::nullopt;
-                Point at{};
-                for (int i = 0; i < 3; ++i)
-                    at[i] = hit ? (*hit)[i] - direction[i] * 0.25 : origin[i] + direction[i] * 6.0;
-                cursor_ = at;
-            }
-        }
-        const double size = lamp_size();
-        show_cursor(cursor_, size);
-        const auto start = [&] { if (!lamps_) lamps_ = active_lamps(); }; // the first edit starts from what is lit
-        if (spot_from_ && cursor_) { // the spotlight being placed: shown aimed at the cursor
-            Lights preview = lamps_ ? *lamps_ : active_lamps();
-            if (const auto e = spot_entry(*spot_from_, *cursor_, size)) preview.push_back(*e);
-            show_lamps(preview);
-        }
-        if (game->down(kBack) && game->pressed(kX)) {
-            lamps_.reset();
-            spot_from_.reset();
+        Lights lights = edit_lights();
+        if (held.op == Operation::add || held.op == Operation::duplicate) lights.push_back(held.light);
+        else lights[*selected_] = held.light;
+        show_lamps(lights);
+    }
+
+    void cancel_grab() {
+        grab_.reset();
+        show_lamps(lamps_);
+    }
+
+    void confirm_grab() {
+        if (!grab_) return;
+        if (grab_->op == Operation::duplicate) {
+            auto& held = *grab_;
+            edit_lights().push_back(held.light);
+            held.start = position(held.light); // the saved copy lights this spot until the preview moves
+            held.direct_drag = false;
+            held.pointer.reset();
+            held.previewed = true;
+            say("light duplicated and placed");
             save_lamps();
-            say("lamp list for " + district + " cleared: the detected lamps are back");
-        } else if (game->pressed(kY) && cursor_) {
-            if (!spot_from_) {
-                spot_from_ = cursor_;
-                say("spotlight fixed here: aim where its beam should land and press Y again");
-            } else if (const auto e = spot_entry(*spot_from_, *cursor_, size)) {
-                start();
-                lamps_->push_back(*e);
-                spot_from_.reset();
-                save_lamps();
-                say("spotlight added (" + std::to_string(lamps_->size()) + " lights in " + district + ")");
+            return;
+        }
+        const auto held = *grab_;
+        const bool moved = render::length(position(held.light) - held.start) >= .015f;
+        grab_.reset();
+        if (!moved && held.op == Operation::move) {
+            show_lamps(lamps_);
+            if (held.direct_drag) editor_page_ = EditorPage::light;
+            return;
+        }
+        auto& lights = edit_lights();
+        if (held.op == Operation::add) {
+            lights.push_back(held.light);
+            selected_ = lights.size() - 1;
+        } else {
+            lights[*selected_] = held.light;
+        }
+        save_lamps();
+    }
+
+    void update_grab(const View& view) {
+        auto& grab = *grab_;
+        const auto& pad = game->pad;
+        const auto current = position(grab.light);
+        const auto old_direction = direction(grab.light);
+        const bool use_pointer = pad.pointer && pad.pointer_down && !pointer_ui_;
+        if (grab.op == Operation::aim) {
+            const auto target = placement_target(view, pointer_ray(view, use_pointer));
+            grab.aim_target = target.point;
+            set_direction(grab.light, target.point - current);
+        } else if (grab.direct_drag) {
+            if (use_pointer && grab.pointer) {
+                const float scale = std::max(.5f, render::dot(view.forward, current - view.origin)) * view.units_per_pixel;
+                set_position(grab.light, current + view.right * (((*pad.pointer)[0] - (*grab.pointer)[0]) * scale)
+                                                 + view.up * (((*grab.pointer)[1] - (*pad.pointer)[1]) * scale));
             }
-        } else if (game->pressed(kX)) {
-            if (spot_from_) {
-                spot_from_.reset();
-                show_lamps(lamps_);
-                say("spotlight cancelled");
-            } else if (cursor_) {
-                start();
-                if (const auto i = nearest(*lamps_, *cursor_, 3)) {
-                    lamps_->erase(lamps_->begin() + static_cast<std::ptrdiff_t>(*i));
-                    save_lamps();
-                    say("light removed (" + std::to_string(lamps_->size()) + " left in " + district + ")");
+        } else {
+            const auto target = placement_target(view, view.forward);
+            set_position(grab.light, target.placement());
+            if (grab.op == Operation::add && grab.light.spot())
+                set_direction(grab.light, initial_aim(view, target, grab.light.form));
+        }
+        grab.pointer = use_pointer ? pad.pointer : std::nullopt;
+        const bool changed = render::length(position(grab.light) - current) > 1e-5f ||
+                             render::length(direction(grab.light) - old_direction) > 1e-5f;
+        if (!grab.previewed || changed) { preview_grab(); grab.previewed = true; }
+    }
+
+    void finish_colour(bool apply_changes) {
+        auto* light = selected_light();
+        if (light && colour_before_ && !apply_changes) *light = *colour_before_;
+        colour_before_.reset();
+        colour_input_ = ColourInput::none;
+        editor_page_ = EditorPage::light;
+        if (apply_changes) save_lamps();
+        else show_lamps(lamps_);
+    }
+
+    static constexpr assets::LampEditorRect kWheel{87.f, 136.f, 244.f, 244.f};
+    static constexpr float kInspectorX = 40.f, kInspectorWidth = 340.f, kRowTop = 128.f, kRowStep = 39.f;
+    static constexpr float kSlidersY = 400.f, kSliderStep = 40.f;
+    static constexpr float kToolbarY = 651.f;
+    static constexpr float kButtonWidth = 139.f, kButtonStep = 147.f;
+    static assets::LampEditorRect row_rect(std::size_t row) {
+        return {kInspectorX, kRowTop + kRowStep * static_cast<float>(row), kInspectorWidth, kRowStep - 4.f};
+    }
+
+    static assets::LampEditorRect slider_rect(std::size_t row) {
+        return {kInspectorX, kSlidersY + kSliderStep * static_cast<float>(row), kInspectorWidth, kSliderStep - 5.f};
+    }
+
+    assets::LampEditorRect toolbar_rect(std::size_t slot) const {
+        const float step = std::min(kButtonStep, (game->pad.view_width - 44.f) / static_cast<float>(toolbar_size()));
+        return {26.f + step * static_cast<float>(slot), kToolbarY, step - (kButtonStep - kButtonWidth), 42.f};
+    }
+
+    bool over(assets::LampEditorRect rect) const {
+        const auto& pointer = game->pad.pointer;
+        return pointer && rect.contains((*pointer)[0], (*pointer)[1]);
+    }
+
+    static float slider_value(float x, assets::LampEditorRect rect) {
+        return std::clamp((x - rect.x - 12.f) / (rect.width - 24.f), 0.f, 1.f);
+    }
+
+    void colour_controls(bool clicked, int horizontal, int vertical, float dt) {
+        auto& light = *selected_light();
+        const auto& pad = game->pad;
+        const std::array<float, 3> before{light.hue, light.saturation, light.value};
+        colour_row_ = static_cast<std::size_t>((static_cast<int>(colour_row_) + vertical + 3) % 3);
+        if (!pad.pointer_down) colour_input_ = ColourInput::none;
+        if (clicked) {
+            if (over(kWheel)) colour_input_ = ColourInput::wheel;
+            for (std::size_t i = 0; i < 3; ++i) if (over(slider_rect(i))) {
+                colour_row_ = i;
+                colour_input_ = static_cast<ColourInput>(static_cast<int>(ColourInput::hue) + static_cast<int>(i));
+            }
+            for (std::size_t i = 0; i < kSwatches.size(); ++i) if (over({40.f + static_cast<float>(i) * 49.f, 535.f, 41.f, 33.f})) {
+                light.hue = kSwatches[i][0];
+                light.saturation = kSwatches[i][1];
+                light.value = 1.f;
+            }
+        }
+        if (pad.pointer && colour_input_ != ColourInput::none) {
+            const auto [px, py] = *pad.pointer;
+            light.hue = std::max(light.hue, 0.f);
+            if (colour_input_ == ColourInput::wheel) {
+                const float x = (px - kWheel.x - kWheel.width / 2) / (kWheel.width / 2);
+                const float y = (kWheel.y + kWheel.height / 2 - py) / (kWheel.height / 2);
+                light.saturation = std::min(1.f, std::hypot(x, y));
+                if (light.saturation > .02f) {
+                    const float angle = std::atan2(y, x) / 6.2831853f;
+                    light.hue = angle - std::floor(angle);
                 }
+            } else {
+                const float amount = slider_value(px, slider_rect(colour_row_));
+                if (colour_row_ == 0) light.hue = std::min(.9999f, amount);
+                if (colour_row_ == 1) light.saturation = amount;
+                if (colour_row_ == 2) light.value = amount;
             }
-        } else if (game->pressed(kA) && cursor_) {
-            start();
-            Light lamp;
-            lamp.v = {(*cursor_)[0], (*cursor_)[1], (*cursor_)[2], 0.0, 0.0, 0.0, 0.0};
-            if (size != 1.0) { lamp.v[3] = size; lamp.n = 4; }
-            lamps_->push_back(lamp);
-            save_lamps();
-            char text[160];
-            std::snprintf(text, sizeof text, "lamp added at %.1f %.1f %.1f (%d in %s)", (*cursor_)[0], (*cursor_)[1], (*cursor_)[2],
-                          static_cast<int>(lamps_->size()), district.c_str());
-            say(text);
-        } else if (game->pressed(kLeftBumper)) {
-            cfg_.lamp_size = cfg_.lamp_size % 3 + 1;
-            save();
-            say(std::string("lamp size: ") + kLampSizeNames[cfg_.lamp_size - 1]);
+        }
+        const auto fine = [](float v) { return std::copysign(std::max(0.f, std::abs(v) - .24f) / .76f, v); };
+        const float step = static_cast<float>(horizontal) / (colour_row_ == 0 ? 72.f : 40.f) + fine(pad.look_x) * dt * .42f;
+        if (step != 0.f) {
+            light.hue = std::max(0.f, light.hue);
+            if (colour_row_ == 0) { light.hue += step; light.hue -= std::floor(light.hue); }
+            if (colour_row_ == 1) light.saturation = std::clamp(light.saturation + step, 0.f, 1.f);
+            if (colour_row_ == 2) light.value = std::clamp(light.value + step, 0.f, 1.f);
+        }
+        if (before != std::array{light.hue, light.saturation, light.value}) show_lamps(lamps_);
+    }
+
+
+    void remove_light(std::size_t index) {
+        auto& lights = edit_lights();
+        if (index >= lights.size()) return;
+        lights.erase(lights.begin() + static_cast<std::ptrdiff_t>(index));
+        selected_.reset();
+        editor_page_ = EditorPage::world;
+        save_lamps();
+    }
+
+    std::array<Action, 7> toolbar_actions() const {
+        if (grab_) return {Action::place, Action::cancel, Action::cancel, Action::cancel, Action::cancel};
+        if (editor_page_ == EditorPage::library) return {Action::place, Action::cancel, Action::cancel, Action::cancel, Action::cancel};
+        if (editor_page_ == EditorPage::colour) return {Action::apply_colour, Action::inherit, Action::cancel, Action::cancel, Action::cancel};
+        if (editor_page_ == EditorPage::light) return {Action::library, Action::cancel, Action::cancel, Action::cancel, Action::cancel};
+        return {Action::place, Action::library, Action::inspect, Action::grab, Action::duplicate, Action::remove_nearest, Action::cancel};
+    }
+
+    std::size_t toolbar_size() const {
+        if (grab_ || editor_page_ == EditorPage::library || editor_page_ == EditorPage::light) return 2;
+        if (editor_page_ == EditorPage::colour) return 3;
+        return 7;
+    }
+
+    void action(Action input, const View& view) {
+        switch (input) {
+        case Action::inspect:
+            select_aimed(view, false);
+            editor_page_ = selected_light() ? EditorPage::light : EditorPage::library;
+            property_ = Property::colour;
+            break;
+        case Action::library: editor_page_ = EditorPage::library; break;
+        case Action::grab:
+        case Action::duplicate:
+            if (editor_page_ == EditorPage::world) select_aimed(view, false);
+            start_grab(input == Action::grab ? Operation::move : Operation::duplicate, view);
+            break;
+        case Action::cancel:
+            if (grab_) cancel_grab();
+            else if (editor_page_ == EditorPage::colour) finish_colour(false);
+            else if (editor_page_ != EditorPage::world) editor_page_ = EditorPage::world;
+            else set_editor(false);
+            break;
+        case Action::place:
+            if (grab_) {
+                if (!grab_->direct_drag) update_grab(view);
+                confirm_grab();
+            } else {
+                const bool quick_place = editor_page_ == EditorPage::world;
+                start_grab(Operation::add, view);
+                if (quick_place) confirm_grab();
+            }
+            break;
+        case Action::remove_nearest: {
+            const auto& lights = edit_lights();
+            const auto distance_sq = [&](const Light& light) {
+                const auto offset = position(light) - view.origin;
+                return render::dot(offset, offset);
+            };
+            const auto nearest = std::min_element(lights.begin(), lights.end(), [&](const Light& a, const Light& b) {
+                return distance_sq(a) < distance_sq(b);
+            });
+            if (nearest != lights.end()) remove_light(static_cast<std::size_t>(nearest - lights.begin()));
+            break;
+        }
+        case Action::apply_colour: finish_colour(true); break;
+        case Action::inherit:
+            if (auto* light = selected_light()) { light->hue = -1.f; show_lamps(lamps_); }
+            break;
         }
     }
+
+    static bool property_available(const Light& light, Property property) {
+        if (property == Property::spread) return light.cone_adjustable();
+        return property != Property::aim || light.spot();
+    }
+
+    void pick_property(Property field, const View& view) {
+        auto* light = selected_light();
+        if (!light || !property_available(*light, field)) return;
+        switch (field) {
+        case Property::colour:
+            colour_before_ = *light;
+            colour_row_ = 1;
+            editor_page_ = EditorPage::colour;
+            break;
+        case Property::move: start_grab(Operation::move, view); break;
+        case Property::aim: start_grab(Operation::aim, view); break;
+        case Property::duplicate: start_grab(Operation::duplicate, view); break;
+        case Property::remove: remove_light(*selected_); break;
+        default: break;
+        }
+    }
+
+    static float fixture_range(const Light& light) {
+        return light.range > 0.f ? light.range : (light.spot() ? 70.f : 30.f) * static_cast<float>(light.size());
+    }
+
+    static constexpr std::array<float, 3> limits(Property property) {
+        switch (property) {
+        case Property::intensity: return {0.f, 8.f, .125f};
+        case Property::range: return {1.f, 120.f, 1.f};
+        case Property::size: return {.25f, 4.f, .125f};
+        case Property::spread: return {5.f, 85.f, 2.f};
+        default: return {0.f, 1.f, 1.f};
+        }
+    }
+
+    static bool is_slider(Property field) { return field >= Property::intensity && field <= Property::spread; }
+
+    static float property_value(const Light& light, Property property) {
+        switch (property) {
+        case Property::intensity: return light.intensity;
+        case Property::range: return fixture_range(light);
+        case Property::size: return static_cast<float>(light.size());
+        case Property::spread: return light.cone;
+        default: return 0.f;
+        }
+    }
+
+    static void set_property(Light& light, Property property, float value) {
+        const auto [low, high, step] = limits(property);
+        value = std::clamp(value, low, high);
+        light.authored = true;
+        switch (property) {
+        case Property::intensity: light.intensity = value; break;
+        case Property::range: light.range = std::round(2.f * value) / 2.f; break;
+        case Property::size: light.set_size(value); break;
+        case Property::spread: light.cone = value; break;
+        default: break;
+        }
+    }
+
+    void light_controls(const View& view, bool clicked, int horizontal, int vertical) {
+        auto* light = selected_light();
+        if (!light) { editor_page_ = EditorPage::world; return; }
+        constexpr int count = static_cast<int>(Property::count);
+        if (vertical) do {
+            property_ = static_cast<Property>((static_cast<int>(property_) + vertical + count) % count);
+        } while (!property_available(*light, property_));
+        if (clicked) for (int i = 0; i < count; ++i) {
+            const auto field = static_cast<Property>(i);
+            if (!over(row_rect(i)) || !property_available(*light, field)) continue;
+            property_ = field;
+            if (is_slider(field)) slider_input_ = field;
+            else if (field == Property::light) horizontal = (*game->pad.pointer)[0] > kInspectorX + kInspectorWidth / 2 ? 1 : -1;
+            else { pointer_ui_ = true; pick_property(field, view); return; }
+            break;
+        }
+        if (horizontal && property_ == Property::light) {
+            const auto total = static_cast<std::ptrdiff_t>(lamps_->size());
+            selected_ = static_cast<std::size_t>((static_cast<std::ptrdiff_t>(*selected_) + horizontal + total) % total);
+        } else if (horizontal && is_slider(property_) && property_available(*light, property_)) {
+            set_property(*light, property_, property_value(*light, property_) + horizontal * limits(property_)[2]);
+            save_lamps();
+        }
+        if (slider_input_ && game->pad.pointer && game->pad.pointer_down) {
+            const auto [low, high, step] = limits(*slider_input_);
+            const float value = low + (high - low) * slider_value((*game->pad.pointer)[0], row_rect(static_cast<std::size_t>(*slider_input_)));
+            const float quantized = std::round(value / step) * step;
+            if (property_value(*light, *slider_input_) != quantized) {
+                set_property(*light, *slider_input_, quantized);
+                show_lamps(lamps_);
+            }
+        }
+        if (game->pressed(kA)) pick_property(property_, view);
+    }
+
+    void update_editor_panel(const View& view) {
+        assets::LampEditorPanel panel;
+        panel.pointer = game->pad.pointer.has_value() && pointer_mode_;
+        panel.modal = editor_page_ != EditorPage::world;
+        panel.grabbing = grab_.has_value();
+        const auto push = [&](assets::LampEditorRect rect, Kind kind, std::string label, std::string value = {},
+                              bool highlighted = false, bool enabled = true, float fraction = 0.f, std::string glyph = {}) {
+            const bool hover = panel.pointer && enabled && over(rect);
+            panel.widgets.push_back({rect, kind, std::move(label), std::move(value), std::move(glyph), {},
+                                     fraction, highlighted || hover, enabled});
+        };
+        const auto button = [&](std::size_t slot, const char* label, const char* glyph) {
+            push(toolbar_rect(slot), Kind::button, label, {}, false, true, 0.f, glyph);
+        };
+        auto* light = selected_light();
+        if (grab_) {
+            constexpr const char* titles[] = {"Place light", "Move light", "Paste light", "Aim light"};
+            panel.title = titles[static_cast<std::size_t>(grab_->op)];
+            if (grab_->op == Operation::duplicate) {
+                panel.detail = grab_->release_ends_copy ? "Aim and press A to paste   /   Release LB to finish" :
+                                                         "Aim and press A to paste again";
+                button(0, "Paste", "A"); button(1, "Done", "B");
+            } else {
+                panel.detail = grab_->op == Operation::aim ? "Aim the camera at the beam target" :
+                               grab_->direct_drag ? "Drag to move the light" : "Aim the camera where the light should go";
+                button(0, grab_->op == Operation::aim ? "Set aim" : "Place", "A"); button(1, "Cancel", "B");
+            }
+            panel.marker = project(view, position(grab_->light));
+            if (grab_->aim_target) panel.aim_marker = project(view, *grab_->aim_target);
+        } else if (editor_page_ == EditorPage::library) {
+            panel.title = "Add light";
+            panel.detail = "Choose a fixture";
+            for (std::size_t i = 0; i < std::size(kFixtures); ++i)
+                push({40.f, 132.f + static_cast<float>(i) * 62.f, 340.f, 54.f}, Kind::row, kFixtures[i].name, kFixtures[i].description, i == fixture_);
+            button(0, "Pick up", "A"); button(1, "Back", "B");
+        } else if (editor_page_ == EditorPage::light && light) {
+            panel.title = kFixtures[fixture_index(*light)].name;
+            panel.detail = "Fixture " + std::to_string(*selected_ + 1) + " of " + std::to_string(lamps_->size());
+            constexpr const char* labels[] = {"Browse lights", "Colour", "Intensity", "Reach", "Size", "Spread", "Move", "Aim", "Duplicate", "Delete"};
+            for (std::size_t i = 0; i < std::size(labels); ++i) {
+                const auto field = static_cast<Property>(i);
+                std::string value;
+                float fraction = 0.f;
+                if (is_slider(field)) {
+                    const auto [low, high, step] = limits(field);
+                    const float actual = property_value(*light, field);
+                    value = field == Property::spread ? number_text(std::round(actual)) + " deg" :
+                            field == Property::range ? number_text(actual) + " m" : number_text(std::round(actual*100.f)/100.f);
+                    fraction = std::clamp((actual - low) / (high - low), 0.f, 1.f);
+                }
+                if (field == Property::light) value = "<    >";
+                if (field == Property::colour) value = light->hue < 0.f ? "Lamp temperature" : "Custom";
+                push(row_rect(i), is_slider(field) ? Kind::slider : Kind::row, labels[i], std::move(value),
+                     field == property_, property_available(*light, field), fraction);
+            }
+            button(0, "Add light", "RB"); button(1, "Back", "B");
+        } else if (editor_page_ == EditorPage::colour && light) {
+            panel.title = "Light colour";
+            panel.detail = light->hue < 0.f ? "Using lamp temperature" : "Live preview";
+            panel.colour_wheel = true;
+            panel.hue = std::max(light->hue, 0.f);
+            panel.saturation = light->saturation;
+            panel.value = light->value;
+            push(kWheel, Kind::wheel, {});
+            const std::array values{panel.hue, panel.saturation, panel.value};
+            constexpr const char* labels[] = {"Hue", "Saturation", "Brightness"};
+            for (std::size_t i = 0; i < 3; ++i)
+                push(slider_rect(i), Kind::slider, labels[i], std::to_string(static_cast<int>(std::round(values[i] * (i == 0 ? 360.f : 100.f))))
+                    + (i == 0 ? " deg" : "%"), i == colour_row_, true, values[i]);
+            for (std::size_t i = 0; i < kSwatches.size(); ++i) {
+                push({40.f + static_cast<float>(i) * 49.f, 535.f, 41.f, 33.f}, Kind::swatch, {});
+                panel.widgets.back().colour = assets::lamp_editor_rgb(kSwatches[i][0], kSwatches[i][1], 1.f);
+            }
+            button(0, "Apply", "A"); button(1, "Use Kelvin", "X"); button(2, "Cancel", "B");
+        } else {
+            panel.title = "Lamp Editor";
+            panel.detail = std::string("Placing: ") + kFixtures[fixture_].name;
+            if (light) panel.marker = project(view, position(*light));
+            button(0, "Place light", "A"); button(1, "Fixtures", "RB");
+            button(2, "Edit light", "Y"); button(3, "Move", "X");
+            button(4, "Hold to copy", "L_Bumper");
+            button(5, "Delete nearest", "R3_Click");
+            button(6, "Exit", "B");
+        }
+        if (district_ && pending_lamp_saves_.contains(*district_)) panel.detail += "  /  Retrying light save";
+        assets::set_lamp_editor_panel(std::move(panel));
+    }
+
+    void editor_frame(float dt) {
+        if (!assets::debug_camera_active()) {
+            if (editor_was_on_) set_editor(false);
+            return;
+        }
+        editor_was_on_ = true;
+        if (painting_glow_) {
+            if (!glow_painter_.tick(game->pad,game->host,game->pressed(kY),game->pressed(kX),game->pressed(kB)))
+                set_editor(false);
+            return;
+        }
+        const auto view = editor_view();
+        if (!view) return;
+        const auto& pad = game->pad;
+        const bool clicked = pad.pointer && pad.pointer_down && !game->previous_pad.pointer_down;
+        const bool released = !pad.pointer_down && game->previous_pad.pointer_down;
+        if (pad.pointer != game->previous_pad.pointer || clicked) pointer_mode_ = pad.pointer.has_value();
+        if (pad.buttons || std::abs(pad.look_x) > .24f || std::abs(pad.move_x) > .24f) pointer_mode_ = false;
+        if (released) {
+            pointer_ui_ = false;
+            if (slider_input_) { slider_input_.reset(); save_lamps(); }
+        }
+        const int horizontal = static_cast<int>(game->pressed(kRight)) - static_cast<int>(game->pressed(kLeft));
+        const int vertical = static_cast<int>(game->pressed(kDown)) - static_cast<int>(game->pressed(kUp));
+        const auto dispatch = [&](Action input) { action(input, *view); };
+        bool handled = grab_ && grab_->release_ends_copy && !game->down(kLeftBumper);
+        if (handled) cancel_grab();
+        if (!handled && clicked) for (std::size_t i = 0; i < toolbar_size(); ++i) if (over(toolbar_rect(i))) {
+            pointer_ui_ = true;
+            dispatch(toolbar_actions()[i]);
+            handled = true;
+            break;
+        }
+        if (!handled && game->pressed(kB)) { dispatch(Action::cancel); handled = true; }
+        if (!cfg_.lamp_editor) return;
+        if (!handled && !grab_ && (editor_page_ == EditorPage::world || editor_page_ == EditorPage::light) &&
+            game->pressed(kLeftBumper)) {
+            dispatch(Action::duplicate);
+            if (grab_) grab_->release_ends_copy = true;
+            else handled = true;
+        }
+        if (!handled && grab_) {
+            if (clicked && grab_->op != Operation::aim) grab_->direct_drag = true;
+            if (game->pressed(kA) || (released && grab_->direct_drag)) dispatch(Action::place);
+            else update_grab(*view);
+            handled = true;
+        }
+        if (!handled && (editor_page_ == EditorPage::world || editor_page_ == EditorPage::light) &&
+            game->pressed(kRightBumper)) {
+            dispatch(Action::library);
+            handled = true;
+        }
+        if (!handled) {
+            switch (editor_page_) {
+            case EditorPage::world:
+                if (game->pressed(kA) && !game->down(kLeftBumper)) dispatch(Action::place);
+                else if (game->pressed(kX)) dispatch(Action::grab);
+                else if (game->pressed(kY)) dispatch(Action::inspect);
+                else if (game->pressed(kRightStick)) dispatch(Action::remove_nearest);
+                else if (clicked) {
+                    if (const auto picked = pick_light(*view, true)) {
+                        selected_ = picked;
+                        start_grab(Operation::move, *view, true);
+                    }
+                }
+                break;
+            case EditorPage::library: {
+                constexpr int count = static_cast<int>(std::size(kFixtures));
+                fixture_ = static_cast<std::size_t>((static_cast<int>(fixture_) + vertical + count) % count);
+                if (game->pressed(kA)) dispatch(Action::place);
+                else if (clicked) for (std::size_t i = 0; i < std::size(kFixtures); ++i)
+                    if (over({40.f, 132.f + static_cast<float>(i) * 62.f, 340.f, 54.f})) {
+                        fixture_ = i;
+                        pointer_ui_ = true;
+                        dispatch(Action::place);
+                        break;
+                    }
+                break;
+            }
+            case EditorPage::light:
+                light_controls(*view, clicked, horizontal, vertical);
+                break;
+            case EditorPage::colour:
+                if (game->pressed(kA)) dispatch(Action::apply_colour);
+                else if (game->pressed(kX)) dispatch(Action::inherit);
+                else colour_controls(clicked, horizontal, vertical, dt);
+                break;
+            }
+        }
+        update_editor_panel(*view);
+    }
+
 
     assets::HostSettingRow toggle(std::string title, bool Settings::*field) {
         return toggle_row(std::move(title), [this, field] { return cfg_.*field; }, [this, field](bool on) { cfg_.*field = on; save(); apply(); });
@@ -619,6 +1370,30 @@ class GraphicsOverhaul final : public Mod {
         return selector_row(std::move(title), [names] { return names; },
                             [this, field, list] { for (std::size_t i = 0; i < N; ++i) if (cfg_.*field == list[i]) return static_cast<int>(i) + 1; return 1; },
                             [this, field, list](int i) { if (i >= 1 && i <= static_cast<int>(N)) { cfg_.*field = list[i - 1]; save(); apply(); } });
+    }
+
+    int load_temperature(const char* key) {
+        const double value = storage.number(key, 0);
+        if (!std::isfinite(value) || value <= 0.0) return 0;
+        const int kelvin = static_cast<int>(std::lround(std::clamp(
+            value, static_cast<double>(assets::kMinLightTemperature), static_cast<double>(assets::kMaxLightTemperature))));
+        return ((kelvin + kTemperatureStep / 2) / kTemperatureStep) * kTemperatureStep;
+    }
+
+    assets::HostSettingRow temperature_row(std::string title, int Settings::*field) {
+        std::vector<std::string> values{"Default"};
+        for (int kelvin = assets::kMinLightTemperature; kelvin <= assets::kMaxLightTemperature; kelvin += kTemperatureStep)
+            values.push_back(std::to_string(kelvin) + " K");
+        return selector_row(std::move(title), [values = std::move(values)] { return values; },
+            [this, field] {
+                const int kelvin = cfg_.*field;
+                return kelvin == 0 ? 1 : 2 + (kelvin - assets::kMinLightTemperature) / kTemperatureStep;
+            },
+            [this, field](int i) {
+                cfg_.*field = i == 1 ? 0 : assets::kMinLightTemperature + (i - 2) * kTemperatureStep;
+                save();
+                apply();
+            });
     }
 
 public:
@@ -634,7 +1409,8 @@ public:
         cfg_.lamps = storage.text("street_lamps", "auto");
         cfg_.reflections = storage.flag("live_reflections", true);
         cfg_.lamp_level = storage.number("lamp_brightness", 5);
-        cfg_.lamp_size = static_cast<int>(storage.number("lamp_size", 2));
+        cfg_.sun_kelvin = load_temperature("sun_temperature_kelvin");
+        cfg_.lamp_kelvin = load_temperature("lamp_temperature_kelvin");
         cfg_.fog = storage.text("fog", "light");
         cfg_.bloom = storage.number("bloom_level", 5);
         cfg_.skin = storage.flag("subsurface_skin", true);
@@ -651,6 +1427,7 @@ public:
             submenu_row("Sky & Fog", "sky"),
             submenu_row("Night Lights", "night"),
             submenu_row("Lamp Editor", "editor"),
+            submenu_row("Glow Painter", "glow-painter"),
         }));
         screens.push_back(screen("sky", "Sky & Fog", {
             selector_row("Sky", // "Retail" then each installed sky
@@ -664,20 +1441,26 @@ public:
             slider_row("Sky Brightness", -8, 2, 1, [this] { return cfg_.brightness; }, // 0 (automatic) at 80 %: above it was blinding
                        [this](double n) { cfg_.brightness = n; save(); apply(); }),
             mode_row("Fog", &Settings::fog, kFogModes, {"Off", "Light", "Medium", "Heavy"}),
+            temperature_row("Sun Temperature", &Settings::sun_kelvin),
         }));
         screens.push_back(screen("night", "Night Lights", {
             mode_row("Street Lamps", &Settings::lamps, kLampModes, {"Auto", "On", "Off"}),
             slider_row("Lamp Brightness", 0, 10, 1, [this] { return cfg_.lamp_level; }, [this](double n) { cfg_.lamp_level = n; save(); apply(); }),
             slider_row("Light Bloom", 0, 10, 1, [this] { return cfg_.bloom; }, [this](double n) { cfg_.bloom = n; save(); apply(); }),
+            temperature_row("Lamp Temperature", &Settings::lamp_kelvin),
         }));
         screens.push_back(screen("editor", "Lamp Editor", {
-            toggle("Lamp Editor", &Settings::lamp_editor),
-            selector_row("Lamp Size", [] { return std::vector<std::string>(std::begin(kLampSizeNames), std::end(kLampSizeNames)); },
-                         [this] { return cfg_.lamp_size; }, [this](int i) { cfg_.lamp_size = i; save(); }),
+            toggle_row("Lamp Editor", [this] { return cfg_.lamp_editor && !painting_glow_; }, [this](bool enabled) { set_editor(enabled); }),
+        }));
+        screens.push_back(screen("glow-painter", "Glow Painter", {
+            toggle_row("Glow Painter", [this] { return painting_glow_; }, [this](bool enabled) { set_editor(enabled,true); }),
         }));
         control_rows.push_back(toggle("Debug Camera", &Settings::debug_camera));
     }
     void stop() override {
+        set_editor(false);
+        flush_lamp_saves();
+        glow_painter_.district({},{});
         render::set_host_lamp_override(nullptr);
         render::set_host_lamp_cursor(std::nullopt);
         auto g = assets::host_graphics();
@@ -685,6 +1468,7 @@ public:
         g.dynamic_lighting = retail.dynamic_lighting; g.dynamic_shadows = retail.dynamic_shadows; g.sky.clear();
         g.sky_lighting = retail.sky_lighting; g.sky_rotation = retail.sky_rotation; g.sky_brightness = retail.sky_brightness;
         g.street_lamps = retail.street_lamps; g.lamp_brightness = retail.lamp_brightness;
+        g.sun_temperature_kelvin = retail.sun_temperature_kelvin; g.lamp_temperature_kelvin = retail.lamp_temperature_kelvin;
         g.live_reflections = retail.live_reflections; g.subsurface_skin = retail.subsurface_skin;
         g.fog = retail.fog; g.light_bloom = retail.light_bloom;
         g.debug_camera = false;
@@ -704,7 +1488,7 @@ public:
     }
     void frame(double dt) override {
         // Both stick clicks (pressed together) toggle the debug camera while it is enabled (the D-pad is the Manual Cam's height / zoom).
-        if ((cfg_.debug_camera || cfg_.lamp_editor) && game->down(kLeftStick) && game->down(kRightStick) &&
+        if (cfg_.debug_camera && !cfg_.lamp_editor && game->down(kLeftStick) && game->down(kRightStick) &&
             (game->pressed(kLeftStick) || game->pressed(kRightStick)))
             assets::request_debug_camera_toggle();
         // ---- street lamp lists and the Lamp Editor
@@ -712,21 +1496,26 @@ public:
         const std::string district = detected ? detected->district : std::string();
         if (!district_ || *district_ != district) {
             district_ = district;
+            selected_.reset();
+            colour_before_.reset();
+            editor_page_ = EditorPage::world;
+            grab_.reset();
             if (!district.empty()) load_lamps(district);
             else lamps_.reset();
+            glow_painter_.district(data_dir / "glow-paint",district);
         }
         // About once a second: the list really is the one in use (a map reload must never bring the detected lamps back over it).
         check_clock_ += dt;
-        if (check_clock_ > 1 && lamps_ && !spot_from_) {
+        if (check_clock_ > 1) {
             check_clock_ = 0;
-            if (active_lamps().size() != lamps_->size()) show_lamps(lamps_);
+            flush_lamp_saves();
+            if (lamps_ && !grab_ && active_lamps().size() != lamps_->size()) show_lamps(lamps_);
         }
         if (cfg_.lamp_editor && !district.empty()) {
-            editor_frame();
-            editor_was_on_ = true;
+            editor_frame(std::clamp(static_cast<float>(dt), 0.f, .08f));
         } else if (editor_was_on_) {
-            show_cursor(std::nullopt, 1.0);
-            if (spot_from_) { spot_from_.reset(); show_lamps(lamps_); }
+            render::set_host_lamp_cursor(std::nullopt);
+            assets::set_lamp_editor_panel({});
             editor_was_on_ = false;
         }
     }

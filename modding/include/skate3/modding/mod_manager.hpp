@@ -33,6 +33,12 @@ std::vector<ModInfo> builtin_mods();
 std::optional<std::string> mod_id(const std::string& name);
 
 // What the game itself provides to the mods (main.cpp fills it; a missing function means "not available").
+struct ModPaintPick {
+    std::string texture;
+    std::array<float,2> uv;
+    bool clamp_uv{};
+};
+
 struct ModHost {
     std::function<bool()> cas_open;                                    // Edit Skater is open
     std::function<bool(const std::filesystem::path&)> cas_import_logo; // adds a graphic to Custom Logos
@@ -41,12 +47,20 @@ struct ModHost {
     // The first collision hit along a ray (origin, normalized direction, max distance): point and normal.
     std::function<std::optional<std::array<float, 6>>(std::array<float, 3>, std::array<float, 3>, float)> raycast;
     std::function<void(bool)> hide_replay_show_prompt;
+    // Screen right, screen up, and tan(vertical FOV / 2), for editor picking and dragging.
+    std::function<std::optional<std::array<float, 7>>()> camera_lens;
+    std::function<std::optional<ModPaintPick>(float x, float y, float logical_width)> paint_pick;
 };
 
 // One frame of controller input (XInput layout: wButtons bits, triggers 0..255).
 struct ModPad {
     std::uint16_t buttons = 0;
     std::uint8_t left_trigger = 0, right_trigger = 0;
+    float look_x = 0.f, look_y = 0.f; // right stick in [-1, 1]
+    float move_x = 0.f, move_y = 0.f;
+    std::optional<std::array<float, 2>> pointer; // UI coordinates at a logical height of 720
+    bool pointer_down = false;
+    float view_width = 1280.f;
 };
 
 class ModManager {

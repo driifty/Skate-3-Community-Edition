@@ -276,6 +276,19 @@ def program_include(bundle, programs):
     dispatch+=['uint s3_native_character_skatepark(uint program) {', '    switch(program) {']
     for name,park_name in park.items():dispatch.append(f'    case {program_id(name)}u:return {program_id(park_name)}u;')
     dispatch+=['    default:return program;', '    }','}']
+    # The host street lamps reuse the direct specular lobe's material row. Create-a-Skater hair instead
+    # uses that row's exponent along the strand and derives its highlight colour from i_modulateColor2.
+    dispatch += ['#define SKATE3_NATIVE_LAMP_SPECULAR 1',
+                 'ivec2 s3_native_lamp_registers(uint program) {', '    switch(program) {']
+    for name, meta in metas.items():
+        registers = {c['name']: c['guest'] for c in meta['float_constants']}
+        direct = registers.get('m_params[2]')
+        if direct is None:
+            continue
+        hair_tint = (registers['i_modulateColor2']
+                     if name in ('cac_hair_defaultPS', 'cac_hair_ropa_defaultPS') else -1)
+        dispatch.append(f'    case {program_id(name)}u:return ivec2({direct},{hair_tint});')
+    dispatch += ['    default:return ivec2(-1);', '    }', '}']
     text='// PRIVATE GENERATED GAME SHADER EQUATIONS. NEVER COMMIT.\n'+ '\n'.join(sorted(intrinsics))+ '\n'+'\n'.join(code)+'\n'+'\n'.join(dispatch)+'\n'
     return text,metas,proof
 
