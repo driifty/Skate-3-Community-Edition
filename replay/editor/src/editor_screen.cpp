@@ -1147,6 +1147,7 @@ void EditorScreen::editor_menu() { // 0x82614F38 (title ID_REPLAYEDITOR_TITLE, d
     if (model_.render_video) host.emplace_back("#Render Video", [this] { events.push_back("ReplayEditor: Render Video"); model_.render_video(); });
     if (model_.demo_list && model_.load_demo) host.emplace_back("#Load Demo", [this] { demo_list_popup(0); });
     if (model_.validate) host.emplace_back("#Validate", [this] { events.push_back("ReplayEditor: Validate"); model_.validate(); });
+    if (model_.view_inputs) host.emplace_back("#View Inputs", [this] { events.push_back("ReplayEditor: View Inputs"); model_.view_inputs(); });
     const int shift = static_cast<int>(host.size());
     if (!skate_create && host.empty()) { quit_popup(); return; }
     if (!skate_create) {

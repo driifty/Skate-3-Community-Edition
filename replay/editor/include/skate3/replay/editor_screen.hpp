@@ -52,6 +52,8 @@ struct EditorModel {
     std::function<std::string(int index, bool reload)> load_demo;
     // HOST: "Validate" (set while the editor shows a demo file): the game re-runs it out of sight and says what it found (message).
     std::function<void()> validate;
+    // HOST: "View Inputs" (set with validate): the demo's inputs with their times, opened in the player's text editor.
+    std::function<void()> view_inputs;
     // HOST: a line the game has for the player (a check's verdict, a video saved): the editor shows it in its popup. "" = none.
     std::function<std::string()> take_message;
 };

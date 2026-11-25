@@ -16,7 +16,7 @@ namespace skate3::replay::demo {
 
 class RenderCover {
 public:
-    explicit RenderCover(HWND game) : game_(game) {
+    explicit RenderCover(HWND game, std::wstring title = L"Rendering video") : game_(game), title_(std::move(title)) {
         static const wchar_t* const kClass = L"Skate3RenderCover";
         static const bool registered = [] {
             WNDCLASSEXW wc{sizeof wc};
@@ -92,7 +92,7 @@ private:
         HGDIOBJ old_font = SelectObject(mem, title);
         SetTextColor(mem, RGB(255, 255, 255));
         RECT t{0, y0 - unit * 4, w, y0 - unit};
-        DrawTextW(mem, L"Rendering video", -1, &t, DT_CENTER | DT_BOTTOM | DT_SINGLELINE);
+        DrawTextW(mem, title_.c_str(), -1, &t, DT_CENTER | DT_BOTTOM | DT_SINGLELINE);
         HBRUSH track = CreateSolidBrush(RGB(60, 60, 60)), fill = CreateSolidBrush(RGB(230, 40, 40));
         RECT b{x0, y0, x0 + bar_w, y0 + bar_h};
         FillRect(mem, &b, track);
@@ -104,7 +104,7 @@ private:
         DrawTextW(mem, line_.c_str(), -1, &l, DT_CENTER | DT_TOP | DT_SINGLELINE);
         SetTextColor(mem, RGB(140, 140, 140));
         RECT c{0, y0 + bar_h + unit * 2, w, y0 + bar_h + unit * 4};
-        DrawTextW(mem, L"Esc / B: cancel (nothing is kept)", -1, &c, DT_CENTER | DT_TOP | DT_SINGLELINE);
+        DrawTextW(mem, L"Esc / B: cancel", -1, &c, DT_CENTER | DT_TOP | DT_SINGLELINE);
         BitBlt(dc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
         SelectObject(mem, old_font);
         SelectObject(mem, old_bmp);
@@ -138,7 +138,7 @@ private:
 
     HWND game_ = nullptr, cover_ = nullptr;
     double fraction_ = 0.0;
-    std::wstring line_;
+    std::wstring line_, title_;
     bool cancelled_ = false;
     std::chrono::steady_clock::time_point began_{}, painted_{};
 };

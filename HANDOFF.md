@@ -38,7 +38,9 @@ research/DEMO_FILES.md "Version 2", research/COMMUNITY_EDITION_SESSION.md checkp
   game's editor with no reload (leaving it: the game exactly where it was); Validate and Render run in a headless copy
   (verdict popup; black cover + progress from the copy's output, cancel). Real save-states: the way forward, not built.
   Open: the track's size (~11.8 KB a frame packed with a busy street: ~11 MB for 31 s); a demo of another map still reloads.
-- TEST FOLDER: build 464589 = 871e3039 (all of the above). The user tests the functionality by hand.
+- DONE b700b977: Validate behind the same black progress screen as Render; View Inputs (the demo's inputs with times, a per-button
+  summary for macro checks) opened in the player's text editor.
+- TEST FOLDER: build 920722 = b700b977 (all of the above). The user tests the functionality by hand.
 - OPEN: F9 / F10 rebinding in the launcher (later); the take's speed / colour in renders; the presentation track.
 
 COMMUNITY EDITION: DEMO FILES (.s3demo): RECORD, PLAY, VERIFY, RENDER TO VIDEO (2026-11-24, the Community Edition session; user:

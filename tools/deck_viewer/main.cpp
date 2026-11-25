@@ -17,6 +17,7 @@
 #include "skate3/viewer/scene_sun.hpp"
 #include <windows.h>
 #include <Xinput.h>
+#include <shellapi.h> // ==== demo player ==== View Inputs opens the text in the player's editor
 #include "skate3/input/pad_manager.hpp" // ==== controllers ==== native pads + RPCS3 controller configs
 #include "skate3/input/button_style.hpp" // ==== button prompts ==== which pad's buttons the screen shows
 #include "host_controls.hpp"
@@ -52,6 +53,7 @@ static bool open_controller_settings(const std::filesystem::path& input_configs,
 #include "skate3/replay/history.hpp" // ==== demo files v2 ==== the run's history: every tick since the load, clips cut from it
 #include "skate3/replay/render_cover.hpp" // ==== demo render ==== the black screen of a render started in the Replay Editor
 #include "skate3/replay/track.hpp" // ==== demo player ==== a clip's recorded frames (the demo file's state data)
+#include "skate3/replay/inputs.hpp" // ==== demo player ==== View Inputs: a demo's inputs as text
 #include "skate3/replay/render_settings.hpp" // ==== demo render ==== the export settings of a render started inside the game
 #include "manual_cam.hpp" // ==== debug camera ==== TU3's Manual Cam (CameraPresentation::UpdateManualCam 827A0490), the F2 debug camera
 #include "grind_trick.hpp" // ==== grind trick ==== PhysState 202 (82D335F8 / 82D33678 / 82D336F8 / 82D33A70)
@@ -13056,8 +13058,19 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             validate_job=start_headless_game(headless_arguments({"--hidden","--mute-audio","--demo-child","--demo-verify",editor_demo_file->string()}));
             if(!validate_job){editor_messages.push_back("The check could not start");return;}
             validate_file=*editor_demo_file;validate_verdict.clear();
-            editor_messages.push_back("Checking "+validate_file.stem().string()+": the game re-runs it out of sight, the verdict comes here");
             std::cout<<"DEMO validate: "<<validate_file.string()<<" in a headless copy\n";};
+        const auto editor_demo_inputs=[&]{ // View Inputs (the editor's menu): the demo's inputs with their times, in the player's text editor
+            if(!editor_demo_file){editor_messages.push_back("No demo file is in the editor");return;}
+            try{
+                const auto f=replay::demo::read(*editor_demo_file);
+                const auto folder=std::filesystem::temp_directory_path()/"Skate 3 demo inputs";
+                std::error_code folder_error;skate3::io::create_directories(folder,folder_error);
+                const auto text_file=folder/(editor_demo_file->stem().string()+" inputs.txt");
+                {skate3::io::ofstream out(text_file);out<<replay::demo::inputs_text(f,editor_demo_file->filename().string());}
+                std::cout<<"DEMO inputs of "<<editor_demo_file->string()<<" written to "<<text_file.string()<<'\n';
+                if(!options.hidden&&reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr,L"open",text_file.wstring().c_str(),nullptr,nullptr,SW_SHOWNORMAL))<=32)
+                    editor_messages.push_back("The inputs are in "+text_file.string()+" (no program opens .txt files)");
+            }catch(const std::exception& e){editor_messages.push_back("This demo's inputs cannot be read: "+std::string(e.what()));}};
         g_render_video_asked=[&]{ // the export settings' Render row: the video drawn by a headless copy (the frame loop runs it)
             if(!editor_demo_file||!menu||!menu->replay_active()||!menu->replay_editor().screen){std::cout<<"DEMO render asked outside a demo's editor: nothing to render\n";return;}
             const auto& c=g_render_choice;auto take=menu->replay_editor().screen->take();
@@ -13143,45 +13156,56 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         } exposure_flush{exposure_config,exposure_ev,exposure_save_due};
         bool exposure_arrows_noted=false;
         bool load_timing_presented=false;
+        // ==== demo render / validate ==== this game waits for a headless copy as it is, behind the black screen with the copy's progress:
+        // `seen` reads each line it prints, `progress` says how far it is (0..1) and a line for the bar. Esc there, B / Back on the pad or
+        // `test_cancel` stop it ("cancel" on its input, killed after 15 s; `kill`: at once). True when it was cancelled.
+        const auto wait_covered=[&](HeadlessGame& copy,const wchar_t* title,bool kill,const std::function<void(const std::string&)>& seen,
+                                    const std::function<std::pair<double,std::wstring>()>& progress,const std::function<bool()>& test_cancel)->bool{
+            std::unique_ptr<replay::demo::RenderCover> cover;
+            if(!options.hidden&&win32)cover=std::make_unique<replay::demo::RenderCover>(static_cast<HWND>(win32->native().hwnd),title);
+            const bool quiet=viewer::audio::AudioOut::get().begin_paced(); // the game's sound held (nothing mixed, nothing heard) while it waits
+            bool cancel_sent=false;const auto began=std::chrono::steady_clock::now();std::chrono::steady_clock::time_point cancel_at{};
+            const auto read=[&]{for(const auto& line:headless_lines(copy))seen(line);};
+            for(;;){
+                read();
+                if(WaitForSingleObject(copy.process,0)!=WAIT_TIMEOUT)break;
+                XINPUT_STATE cancel_pad{};
+                const bool pad_cancel=XInputGetState(0,&cancel_pad)==ERROR_SUCCESS&&(cancel_pad.Gamepad.wButtons&(XINPUT_GAMEPAD_B|XINPUT_GAMEPAD_BACK))!=0;
+                if(!cancel_sent&&(pad_cancel||(cover&&cover->cancelled())||(test_cancel&&test_cancel()))){
+                    cancel_sent=true;cancel_at=std::chrono::steady_clock::now();std::cout<<"DEMO headless copy: cancel asked\n";
+                    if(kill)TerminateProcess(copy.process,1);
+                    else{DWORD wrote=0;WriteFile(copy.in,"cancel\n",7,&wrote,nullptr);}}
+                if(cancel_sent&&std::chrono::steady_clock::now()-cancel_at>std::chrono::seconds(15))TerminateProcess(copy.process,1);
+                if(cover){const auto [part,detail]=progress();
+                    const double took=std::chrono::duration<double>(std::chrono::steady_clock::now()-began).count(),left=part>0.01?took*(1.0-part)/part:0.0;
+                    wchar_t cover_line[200]=L"Cancelling ...";
+                    if(!cancel_sent)std::swprintf(cover_line,200,L"%.0f %%    %ls    about %.0f s left",part*100.0,detail.c_str(),left);
+                    cover->progress(part,cover_line);}
+                MSG message;while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){TranslateMessage(&message);DispatchMessageW(&message);}
+                Sleep(30);
+            }
+            read();
+            if(quiet)viewer::audio::AudioOut::get().end_paced(nullptr);
+            cover.reset();
+            previous=std::chrono::steady_clock::now(); // no catch-up for the time it waited
+            return cancel_sent;};
         while ([&]{const skate3::viewer::frame_profile::Scope profile(skate3::viewer::frame_profile::render);return viewer.frame();}()) {
             if(render_job&&menu){ // ==== demo render ==== the headless copy draws the video; this game waits as it is, behind the black screen
                 auto job=std::move(*render_job);render_job.reset();
                 menu->close_render_settings();
                 if(auto copy=start_headless_game(job.arguments)){
-                    std::unique_ptr<replay::demo::RenderCover> cover;
-                    if(!options.hidden&&win32)cover=std::make_unique<replay::demo::RenderCover>(static_cast<HWND>(win32->native().hwnd));
-                    const bool quiet=viewer::audio::AudioOut::get().begin_paced(); // the game's sound held (nothing mixed, nothing heard) while it waits
-                    std::uint64_t drawn=0,expected=job.frames;bool done=false,cancel_sent=false;std::string failure;
-                    const auto began=std::chrono::steady_clock::now();std::chrono::steady_clock::time_point cancel_at{};
-                    const auto read_copy=[&]{for(const auto& line:headless_lines(*copy)){
-                        if(line.rfind("DEMO",0)==0||line.rfind("HEADLESS",0)==0)std::cout<<"RENDER| "<<line<<'\n';
-                        unsigned long long f=0,n=0;
-                        if(const auto k=line.find("(frame ");line.rfind("DEMO rendering",0)==0&&k!=std::string::npos&&sscanf_s(line.c_str()+k,"(frame %llu of %llu",&f,&n)==2){drawn=f;if(n)expected=n;}
-                        if(line.rfind("DEMO render done",0)==0)done=true;
-                        if(line.rfind("DEMO render failed",0)==0)failure=line.substr(std::min<std::size_t>(line.size(),20));}};
-                    for(;;){
-                        read_copy();
-                        if(WaitForSingleObject(copy->process,0)!=WAIT_TIMEOUT)break;
-                        XINPUT_STATE cancel_pad{};
-                        const bool pad_cancel=XInputGetState(0,&cancel_pad)==ERROR_SUCCESS&&(cancel_pad.Gamepad.wButtons&(XINPUT_GAMEPAD_B|XINPUT_GAMEPAD_BACK))!=0;
-                        static const std::uint64_t test_cancel_at=[]{char* e=nullptr;std::size_t n=0;std::uint64_t v=0;if(_dupenv_s(&e,&n,"SKATE3_TEST_RENDER_CANCEL_AT")==0&&e)v=std::strtoull(e,nullptr,10);std::free(e);return v;}();
-                        if(!cancel_sent&&(pad_cancel||(cover&&cover->cancelled())||(test_cancel_at&&drawn>=test_cancel_at))){
-                            DWORD wrote=0;WriteFile(copy->in,"cancel\n",7,&wrote,nullptr);cancel_sent=true;cancel_at=std::chrono::steady_clock::now();
-                            std::cout<<"DEMO render: cancel asked at frame "<<drawn<<'\n';}
-                        if(cancel_sent&&std::chrono::steady_clock::now()-cancel_at>std::chrono::seconds(15))TerminateProcess(copy->process,1);
-                        if(cover){const double part=expected?std::min(1.0,static_cast<double>(drawn)/static_cast<double>(expected)):0.0;
-                            const double took=std::chrono::duration<double>(std::chrono::steady_clock::now()-began).count(),left=part>0.01?took*(1.0-part)/part:0.0;
-                            wchar_t cover_line[160]=L"Cancelling ...";
-                            if(!cancel_sent)std::swprintf(cover_line,160,L"%.0f %%    frame %llu of %llu    about %.0f s left",part*100.0,
-                                static_cast<unsigned long long>(drawn),static_cast<unsigned long long>(expected),left);
-                            cover->progress(part,cover_line);}
-                        MSG message;while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){TranslateMessage(&message);DispatchMessageW(&message);}
-                        Sleep(30);
-                    }
-                    read_copy();
+                    std::uint64_t drawn=0,expected=job.frames;bool done=false;std::string failure;
+                    static const std::uint64_t test_cancel_at=[]{char* e=nullptr;std::size_t n=0;std::uint64_t v=0;if(_dupenv_s(&e,&n,"SKATE3_TEST_RENDER_CANCEL_AT")==0&&e)v=std::strtoull(e,nullptr,10);std::free(e);return v;}();
+                    const bool cancel_sent=wait_covered(*copy,L"Rendering video",false,[&](const std::string& line){
+                            if(line.rfind("DEMO",0)==0||line.rfind("HEADLESS",0)==0)std::cout<<"RENDER| "<<line<<'\n';
+                            unsigned long long f=0,n=0;
+                            if(const auto k=line.find("(frame ");line.rfind("DEMO rendering",0)==0&&k!=std::string::npos&&sscanf_s(line.c_str()+k,"(frame %llu of %llu",&f,&n)==2){drawn=f;if(n)expected=n;}
+                            if(line.rfind("DEMO render done",0)==0)done=true;
+                            if(line.rfind("DEMO render failed",0)==0)failure=line.substr(std::min<std::size_t>(line.size(),20));},
+                        [&]{wchar_t detail[80];std::swprintf(detail,80,L"frame %llu of %llu",static_cast<unsigned long long>(drawn),static_cast<unsigned long long>(expected));
+                            return std::make_pair(expected?std::min(1.0,static_cast<double>(drawn)/static_cast<double>(expected)):0.0,std::wstring(detail));},
+                        [&]{return test_cancel_at&&drawn>=test_cancel_at;});
                     DWORD code=0;GetExitCodeProcess(copy->process,&code);close_headless(*copy);
-                    if(quiet)viewer::audio::AudioOut::get().end_paced(nullptr);
-                    cover.reset();
                     std::error_code remove_error;
                     if(cancel_sent&&!done){ // a copy that did not get to clean up: nothing of the video is kept
                         skate3::io::remove(job.video,remove_error);
@@ -13192,19 +13216,21 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     skate3::io::remove(job.take_file,remove_error);
                     std::cout<<"DEMO render "<<(cancel_sent&&!done?"cancelled":done&&code==0?"finished":"failed")<<" in the headless copy (exit "<<code<<", "<<drawn<<" of "<<expected<<" frames)"<<std::endl;
                 }else editor_messages.push_back("The render could not start");
-                previous=std::chrono::steady_clock::now(); // no catch-up for the time it waited
             }
-            if(validate_job){ // ==== demo validate ==== the headless copy's verdict
-                for(const auto& line:headless_lines(*validate_job)){
-                    if(line.rfind("DEMO VERIFIED",0)==0||line.rfind("DEMO NOT VERIFIED",0)==0||line.rfind("DEMO NOT VERIFIABLE",0)==0){
-                        std::cout<<"VALIDATE| "<<line<<'\n';
-                        if(line.rfind("DEMO VERIFIED",0)==0)validate_verdict="Verified: "+validate_file.stem().string()+" plays back exactly as it was recorded"+line.substr(std::min<std::size_t>(line.size(),13));
-                        else if(validate_verdict.rfind("Not verifiable",0)!=0)validate_verdict=(line.rfind("DEMO NOT VERIFIABLE",0)==0?"Not verifiable":"Not verified")+line.substr(std::min<std::size_t>(line.size(),line.find(':')));}}
-                if(WaitForSingleObject(validate_job->process,0)!=WAIT_TIMEOUT){
-                    for(const auto& line:headless_lines(*validate_job))if(line.rfind("DEMO NOT VERIF",0)==0||line.rfind("DEMO VERIFIED",0)==0)std::cout<<"VALIDATE| "<<line<<'\n';
-                    close_headless(*validate_job);validate_job.reset();
-                    editor_messages.push_back(validate_verdict.empty()?"The check ended without a verdict":validate_verdict);
-                    std::cout<<"DEMO validate done: "<<(validate_verdict.empty()?"no verdict":validate_verdict)<<std::endl;}
+            if(validate_job){ // ==== demo validate ==== the headless copy re-runs the demo; this game waits behind the black screen with its progress
+                std::uint64_t checked=0,ticks=0;
+                const bool cancelled=wait_covered(*validate_job,L"Checking the demo",true,[&](const std::string& line){
+                        unsigned long long tick=0,n=0;
+                        if(const auto k=line.find("(tick ");line.rfind("DEMO verifying",0)==0&&k!=std::string::npos&&sscanf_s(line.c_str()+k,"(tick %llu of %llu",&tick,&n)==2){checked=tick;ticks=n;}
+                        if(line.rfind("DEMO VERIFIED",0)==0||line.rfind("DEMO NOT VERIFIED",0)==0||line.rfind("DEMO NOT VERIFIABLE",0)==0){
+                            std::cout<<"VALIDATE| "<<line<<'\n';
+                            if(line.rfind("DEMO VERIFIED",0)==0)validate_verdict="Verified: "+validate_file.stem().string()+" plays back exactly as it was recorded"+line.substr(std::min<std::size_t>(line.size(),13));
+                            else if(validate_verdict.rfind("Not verifiable",0)!=0)validate_verdict=(line.rfind("DEMO NOT VERIFIABLE",0)==0?"Not verifiable":"Not verified")+line.substr(std::min<std::size_t>(line.size(),line.find(':')));}},
+                    [&]{wchar_t detail[80];std::swprintf(detail,80,L"tick %llu of %llu",static_cast<unsigned long long>(checked),static_cast<unsigned long long>(ticks));
+                        return std::make_pair(ticks?std::min(1.0,static_cast<double>(checked)/static_cast<double>(ticks)):0.0,std::wstring(detail));},{});
+                close_headless(*validate_job);validate_job.reset();
+                editor_messages.push_back(cancelled?std::string("Check cancelled"):validate_verdict.empty()?std::string("The check ended without a verdict"):validate_verdict);
+                std::cout<<"DEMO validate done: "<<(cancelled?"cancelled":validate_verdict.empty()?"no verdict":validate_verdict)<<std::endl;
             }
             if(demo_render&&(render_finish||render_failed)){ // ==== demo render ==== the last frame is in: finish the file, end the run
                 render_result=1;
@@ -16451,6 +16477,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     ++steps;
                 }
                 if(demo_verify){accumulator=0.0;
+                    if(g_demo_child){ // ==== demo validate ==== a headless copy: how far it is, for the waiting game's bar
+                        static std::chrono::steady_clock::time_point said{};const auto now_said=std::chrono::steady_clock::now();
+                        if(now_said-said>=std::chrono::milliseconds(250)){said=now_said;const auto rows=demo_file->rows.size();
+                            std::cout<<"DEMO verifying "<<(rows?demo_tick*100/rows:100)<<" % (tick "<<demo_tick<<" of "<<rows<<")"<<std::endl;}}
                     if(demo_done){ // what the game's exe shows when it closes (main()): it has no console
                         const auto ticks=demo_file->rows.size();
                         if(demo_first_difference)g_exit_problem="This demo does not play back the way it was recorded.\n\nIt differs from tick "+std::to_string(*demo_first_difference)+" of "+std::to_string(ticks)
@@ -16517,7 +16547,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 auto pending=std::move(*editor_demo_pending);editor_demo_pending.reset();
                 if(menu->show_in_editor(std::move(pending.frames))){
                     editor_demo_file=pending.file;editor_demo_clip=pending.header.clip;editor_demo_rows=pending.rows;
-                    auto& model=menu->replay_editor().model;model.render_video=[&]{menu->open_render_settings();};model.validate=editor_demo_validate;
+                    auto& model=menu->replay_editor().model;model.render_video=[&]{menu->open_render_settings();};model.validate=editor_demo_validate;model.view_inputs=editor_demo_inputs;
                     std::cout<<"DEMO_EDITOR shows "<<pending.file.string()<<" from its recorded frames\n";}
                 else editor_messages.push_back("This demo's recorded frames could not be shown");}
             if(demo_file&&!demo_verify&&!demo_render&&menu){ // ==== demo player ==== the editor on the clip (its recording from the clip's start), at its end
@@ -16527,13 +16557,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(demo_done&&!demo_editor_opened){demo_editor_opened=true;
                     editor_demo_file=*demo_play_path;editor_demo_clip=demo_file->header.clip;editor_demo_rows=demo_file->rows.size();
                     auto& model=menu->replay_editor().model;
-                    model.render_video=[&]{menu->open_render_settings();};model.validate=editor_demo_validate; // the editor menu's Render Video / Validate
+                    model.render_video=[&]{menu->open_render_settings();};model.validate=editor_demo_validate;model.view_inputs=editor_demo_inputs; // the editor menu's Render Video / Validate / View Inputs
                     if(!menu->open_replay_editor())std::cout<<"DEMO_EDITOR could not open (no editor movie or no recording)\n";}
                 if(demo_editor_opened&&!menu->replay_active()&&!menu->render_settings_open()&&menu->replay_editor().model.render_video){
-                    menu->replay_editor().model.render_video=nullptr;menu->replay_editor().model.validate=nullptr;editor_demo_file.reset(); // the editor left: the live game again
+                    menu->replay_editor().model.render_video=nullptr;menu->replay_editor().model.validate=nullptr;menu->replay_editor().model.view_inputs=nullptr;editor_demo_file.reset(); // the editor left: the live game again
                     if(g_demo_return_arguments){g_demo_return_requested=true;std::cout<<"DEMO the editor was left: back to the player's own game\n";}} // (a demo loaded by re-running it: the game it was loaded from)
             }else if(menu&&editor_demo_file&&!menu->replay_active()&&!menu->render_settings_open()){ // the editor was left: this game's own recording again
-                editor_demo_file.reset();auto& model=menu->replay_editor().model;model.render_video=nullptr;model.validate=nullptr;}
+                editor_demo_file.reset();auto& model=menu->replay_editor().model;model.render_video=nullptr;model.validate=nullptr;model.view_inputs=nullptr;}
             if(menu&&!demo_verify&&!demo_render){ // test hooks (hidden runs; once a process): SKATE3_TEST_LOAD_DEMO=N picks the Nth demo of Load Demo as soon as
                 // an editor is open; with a demo in the editor (some frames after): SKATE3_TEST_VALIDATE=1 checks it, SKATE3_TEST_DEMO_RENDER="WxH,FPS,FROM,TO"
                 // renders it (FROM / TO: the trim as fractions of the clip), SKATE3_TEST_LEAVE_EDITOR=1 leaves the editor once both are done
@@ -16577,7 +16607,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const double took=std::chrono::duration<double>(t-render_began).count();char line[200];
                     std::snprintf(line,sizeof line,"rendering %.0f %% (frame %llu of %llu, %.0f a second)",render_expected?std::min(100.0,100.0*static_cast<double>(render_frames)/static_cast<double>(render_expected)):0.0,
                         static_cast<unsigned long long>(render_frames),static_cast<unsigned long long>(render_expected),took>0.?static_cast<double>(render_frames)/took:0.);
-                    render_status=line;std::cout<<"DEMO "<<line<<'\n';}
+                    render_status=line;std::cout<<"DEMO "<<line<<'\n';if(g_demo_child)std::cout<<std::flush;}
             }
 
             // ==== session marker ==== LB + D-pad down places, LB + D-pad up held returns (input.cfg SessionMarkerSet /
@@ -19224,7 +19254,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(demo_render&&!render_status.empty())viewer.set_status(render_status); // ==== demo render ==== the progress in the title
         }
         g_render_video_asked=nullptr; // ==== demo render ==== (it holds this run's state)
-        if(menu){auto& model=menu->replay_editor().model;model.render_video=nullptr;model.demo_list=nullptr;model.load_demo=nullptr;model.validate=nullptr;model.take_message=nullptr;} // (as do these: a carried menu outlives the run)
+        if(menu){auto& model=menu->replay_editor().model;model.render_video=nullptr;model.demo_list=nullptr;model.load_demo=nullptr;model.validate=nullptr;model.view_inputs=nullptr;model.take_message=nullptr;} // (as do these: a carried menu outlives the run)
         if(validate_job){TerminateProcess(validate_job->process,1);close_headless(*validate_job);validate_job.reset();} // ==== demo validate ==== a check still running goes with the run
         if(history.on()&&history.clip_from()){ // ==== demo files v2 ==== the run ends with a clip open (F9 not pressed again, --demo-record): it is saved
             if(const auto saved=save_clip(*history.clip_from(),history.ticks(),demo_record_path.value_or(std::filesystem::path()),""))std::cout<<"DEMO the open clip is saved as the run ends\n";

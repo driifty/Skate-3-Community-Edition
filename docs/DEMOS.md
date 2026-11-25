@@ -68,8 +68,13 @@ a demo saves the clip's recorded frames (what was on screen: the skater, the boa
 nothing is re-run or reloaded. Leave the editor (Quit) and you are back exactly where you were. A demo of another map, or an
 older file without recorded frames, asks first and then loads that map to play it (your game loads again).
 
-In a demo's editor the menu also has **Validate**: the game re-runs the demo out of sight and the editor says what it found
-("Verified ...", "Not verified ...", "Not verifiable ..."); you can keep watching meanwhile.
+In a demo's editor the menu also has:
+- **Validate**: the game re-runs the demo out of sight, with a black screen and a progress bar meanwhile (Esc, or B / Back,
+  cancels), then the editor says what it found ("Verified ...", "Not verified ...", "Not verifiable ...").
+- **View Inputs**: the demo's inputs as a text file, opened in your text editor (Notepad by default): one line per tick where
+  a button or trigger changed, with its time from the map's load, what is held and where the sticks are, the clip's start
+  and end marked, and a summary per button (presses, the shortest hold, the shortest gap between two presses), for
+  moderators looking for macros. The file is in your temp folder ("Skate 3 demo inputs"); Save As keeps it.
 
 When a played demo ends, the Replay Editor opens on its clip: scrub it, move the start and end heads to trim it (LB with
 the left stick / the right stick), place cameras as in the editor in the game. Open the editor's menu and pick **Render Video**:
