@@ -15587,6 +15587,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     park_editor::hand->enter(enter);
 #if defined(SKATE3_HAS_MISSIONS)
                     if(mission_host)mission_host->dropper_entered(); // ==== career story ==== FE state 53 OnEnter in a challenge: E+536 = -1
+                    menu->park_edit().ui_enabled=true; // (the movie starts with its UI: a challenge's hide is sent again)
 #endif
                     std::cout<<"PARK_EDITOR enter at "<<enter.start[0]<<','<<enter.start[1]<<','<<enter.start[2]<<", start spot "<<enter.saved_eye[0]<<','
                              <<enter.saved_eye[1]<<','<<enter.saved_eye[2]<<", "<<enter.volumes.size()<<" park volumes\n";
@@ -15780,7 +15781,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #if defined(SKATE3_HAS_MISSIONS)
                     if(mission_host){ // ==== career story ==== the running challenge's dropper controls (MissionHost::play_presentation)
                         pe.input_filter=mission_host->dropper_filter();pe.in_challenge=mission_host->dropper_in_challenge();
-                        pe.ui_enabled=mission_host->dropper_ui();pe.cursor_shown=mission_host->dropper_cursor();}
+                        // 53 / 54 Show / HideObjectDropperUI: E+552 and the movie's SetState(20 EnableUI / 21 DisableUI) (diy-park-report.md)
+                        if(const bool ui=mission_host->dropper_ui();ui!=pe.ui_enabled){pe.ui_enabled=ui;if(pe.send_state)pe.send_state(ui?20:21);
+                            std::cout<<"PARK_EDITOR UI "<<(ui?"shown (SetState 20)":"hidden (SetState 21)")<<'\n';}
+                        pe.cursor_shown=mission_host->dropper_cursor();}
 #endif
                     if(park_editor::catalog_filter_dirty)rebuild_filtered_catalogue(); // (SetCatalogFilter runs inside the editor)
                     const double dt=options.screenshot?1.0/60.0:frame_seconds;
