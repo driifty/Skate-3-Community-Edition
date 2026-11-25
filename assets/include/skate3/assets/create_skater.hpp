@@ -222,6 +222,12 @@ struct CasSession {
     bool unlocked(std::uint32_t category, std::string_view name) const;
     bool from_save = false;                 // the record was read from the profile's CAC slot 0
     bool ensure_loaded();                   // parts + attrib + record (above)
+    // ==== career story ==== the CAC slot being edited (0 the player, 1..4 the teammates). TU3 FrontEndState_CaC +6004 is the slot
+    // and works live on record 0x8309A800 + 23904 x slot (teammate-rows-report.md); the New Teammate screen's Customize row edits
+    // slot t. switch_slot reads that slot's record (after ensure_loaded); save_record then writes it back (the readable mirror
+    // record_path and the CAS statistics stay the player's). False when the slot holds no skater.
+    int cac_slot = 0;
+    bool switch_slot(int s);
     bool saved() const;                     // the player has saved a skater (profile slot 0 or record_path)
     void save_record();                     // Finish: record_path, then the profile's slot 0 (SKATER.P written)
     cac::Record built(bool going_into_game = false) const; // record + preview, corrected (CASAssembler::Correct 0x8253F648)

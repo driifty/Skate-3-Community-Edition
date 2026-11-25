@@ -1678,3 +1678,18 @@ on the bench in 03). Not done: the scenes the story never plays (01_Reda_Welcome
   input_filter gates dropper_tu3_input per mode / key and the GodHand pan / elevate; Start does not leave in a challenge;
   SetCatalogFilter rebuilds the open catalogue (one row: the ramp); the challenge graph ticks inside the dropper; a hint starts
   its presentation once while it stays true (INFERRED edge); the challenge's ribbons stay under the editor's marker ribbons.
+
+## 48. New Teammate rows and the DIY target (2026-11-25; teammate-rows-report.md, isinvolume-report.md)
+
+* New Teammate (FE 66) rows, reported by the movie through Game.OnMenuSelect: 0 ID_CREATE_CUSTOM_TEAMMATE, 1
+  ID_PRESET_LISTING_TITLE, 2 ID_COMMON_CONTINUE (RECOVERED OnMenuSelect 0x8264FB90).
+  * Preset Skaters: FE 68 ImportSkater (TeamSkater_Selection/import_skater) in mode 1: the Presets group (header + ID_TEAMMATE_PRESET_01..10);
+    a pick installs data/cacrecipes/SavedRecipe<row-1>.bin in CAC slot t; pick or B returns to the New Teammate screen with no second
+    name prompt. HOST: the confirm popup 293 and the thumbnail / team photo refresh are not done.
+  * Customize Teammate: CasSession::cac_slot / switch_slot(t) (FrontEndState_CaC +6004 = slot, mode 0); the character-creator set
+    shows the teammate's record; Finish writes slot t (no record.txt mirror, no CAS statistics, no team photo: INFERRED as TU3) and
+    the game resumes as the player (switch_slot(0)). HOST: the New Teammate screen is not shown again after it.
+* Terrain.IsInVolume (adapter 0x8255D768, RECOVERED): the piece's local AABB as an oriented box by its matrix, in when its world
+  centre is inside or it overlaps the volume (Volume::overlaps_box, 15-axis SAT). ObjectDropper.Is*SimilarToSelectedItem: dot > 0.999
+  on rows 0 / 1, |dy| < 0.15, distance under arg 3 (default 0.1). With these the DIY ramp (lowered with Elevate onto the outlined pad)
+  passes hint 5 and places.

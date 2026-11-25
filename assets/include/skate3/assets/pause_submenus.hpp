@@ -301,6 +301,12 @@ private:
 class ImportSkaterScreen final : public RetailScreen {
 public:
     explicit ImportSkaterScreen(std::shared_ptr<const AptMovieContext>);
+    // ==== career story ==== mode 1 (the New Teammate screen's Preset Skaters row, TU3 OnEnter 82653460 with +784 = 1): the list is
+    // the Presets listing group (GetSkaters 825C3E20: header ID_PRESET_LISTING_TITLE + ID_TEAMMATE_PRESET_01..10, the
+    // data/cacrecipes/SavedRecipe<n>.bin records); A reports the row through Game.OnMenuSelect (OnMenuSelect 826536D0). HOST: the
+    // confirm popup 293 is not shown. teammate-rows-report.md.
+    bool preset_mode = false;
+    std::function<void(int row)> preset_chosen; // the list row (0 = the header)
 protected:
     void on_open() override;
     bool on_input(FeInput) override;

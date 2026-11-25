@@ -1047,15 +1047,29 @@ std::optional<AptValue> TeamManagementScreen::native(std::string_view object, st
 }
 
 // ================================================================ Edit Skaters > Import Skater
-ImportSkaterScreen::ImportSkaterScreen(std::shared_ptr<const AptMovieContext> movie) : RetailScreen(std::move(movie), "ImportSkater", {"ImportSkaters"}) {}
+ImportSkaterScreen::ImportSkaterScreen(std::shared_ptr<const AptMovieContext> movie) : RetailScreen(std::move(movie), "ImportSkater", {"ImportSkaters", "Game"}) {}
 void ImportSkaterScreen::on_open() { queue_state(10); } // kState_UpdateSkaters
 bool ImportSkaterScreen::on_input(FeInput in) { // ReceiveInput 0x82654270: B pops when nothing is loading
     if (in == FeInput::back) return true;
     update_input(key_of(in));
     return false;
 }
-std::optional<AptValue> ImportSkaterScreen::native(std::string_view object, std::string_view method, std::span<const AptValue>) {
+std::optional<AptValue> ImportSkaterScreen::native(std::string_view object, std::string_view method, std::span<const AptValue> args) {
+    if (object == "Game" && method == "OnMenuSelect") { // (menu, value, text)
+        if (preset_mode && preset_chosen && args.size() > 1) preset_chosen(static_cast<int>(args[1].to_number()));
+        return AptValue{};
+    }
     if (object != "ImportSkaters") return std::nullopt;
+    if (method == "GetSkaters" && preset_mode) { // the Presets group: a header and the ten preset skaters
+        std::vector<AptValue> names{AptValue::of("ID_PRESET_LISTING_TITLE")}, header{AptValue::of(true)};
+        for (int p = 1; p <= 10; ++p) {
+            char id[32];
+            std::snprintf(id, sizeof id, "ID_TEAMMATE_PRESET_%02d", p);
+            names.push_back(AptValue::of(id));
+            header.push_back(AptValue::of(false));
+        }
+        return array({AptValue::of(11), array(std::move(names)), array(std::move(header))});
+    }
     if (method == "GetSkaters") return array({AptValue::of(0), array({}), array({})}); // [count, names, isHeader]: no other profiles' skaters
     if (method == "IsPreviewPhotoLoaded") return AptValue::of(false);
     if (method == "GetPreviewPhotoAssetId") return AptValue::of("0");

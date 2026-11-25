@@ -42,6 +42,25 @@ bool Volume::contains(Point point)const{
     if(!std::isfinite(determinant)||determinant==0)throw std::runtime_error("Singular mission volume: "+name);
     return std::abs(dot(delta,yz)/determinant)<=half[0]&&std::abs(dot(delta,zx)/determinant)<=half[1]&&std::abs(dot(delta,xy)/determinant)<=half[2];
 }
+bool Volume::overlaps_box(Point box_center,const std::array<Point,3>& box_axes,Point box_half)const{
+    if(!supported)throw std::runtime_error("Unsupported mission volume: "+name+": "+unsupported_reason);
+    using V=std::array<double,3>;
+    const auto vdot=[](const V& x,const V& y){return x[0]*y[0]+x[1]*y[1]+x[2]*y[2];};
+    const auto vcross=[](const V& x,const V& y){return V{x[1]*y[2]-x[2]*y[1],x[2]*y[0]-x[0]*y[2],x[0]*y[1]-x[1]*y[0]};};
+    const auto of=[](const Point& p){return V{p[0],p[1],p[2]};};
+    // the volume's own axes as unit vectors and half extents along them (its authored axes may carry a scale)
+    std::array<V,3> a{},b{};V ha{},hb{};
+    for(unsigned i=0;i<3;++i){const V ax=of(axes[i]);const double len=std::sqrt(vdot(ax,ax));if(len<=0)throw std::runtime_error("Singular mission volume: "+name);
+        for(unsigned k=0;k<3;++k)a[i][k]=ax[k]/len;ha[i]=half[i]*len;
+        b[i]=of(box_axes[i]);hb[i]=box_half[i];}
+    V d{};for(unsigned k=0;k<3;++k)d[k]=double(box_center[k])-center[k];
+    const auto separated=[&](const V& axis){ // the two boxes' radii along `axis` against the centres' distance
+        double ra=0,rb=0;for(unsigned i=0;i<3;++i){ra+=ha[i]*std::abs(vdot(a[i],axis));rb+=hb[i]*std::abs(vdot(b[i],axis));}
+        return std::abs(vdot(d,axis))>ra+rb;};
+    for(unsigned i=0;i<3;++i)if(separated(a[i])||separated(b[i]))return false;
+    for(unsigned i=0;i<3;++i)for(unsigned j=0;j<3;++j){const auto c=vcross(a[i],b[j]);if(vdot(c,c)>1e-12&&separated(c))return false;}
+    return true;
+}
 bool Volume::overlaps(Point from,Point to,float radius,float below,float above)const{
     if(!supported)throw std::runtime_error("Unsupported mission volume: "+name+": "+unsupported_reason);
     const auto yz=cross(axes[1],axes[2]),zx=cross(axes[2],axes[0]),xy=cross(axes[0],axes[1]);

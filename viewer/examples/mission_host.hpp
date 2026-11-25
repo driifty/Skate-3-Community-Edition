@@ -44,7 +44,10 @@ struct GameplayTelemetry {
 // park editor, live props and grind owner; the native calls themselves are the retail scripts').
 struct MissionWorldView {
     struct Prop { std::string name; std::array<float,3> at{}, lo{}, hi{}; std::uint64_t guid{}; }; // the challenge's placed props (world AABB; guid: the script's name for it)
-    struct Piece { std::uint32_t handle{}; std::uint64_t recipe{}; std::array<float,3> at{}; };
+    struct Piece { std::uint32_t handle{}; std::uint64_t recipe{}; std::array<float,3> at{};
+        // ==== career story ==== the piece's axes (rows 0..2, scaled as placed) and its model's local bounds (Terrain.IsInVolume
+        // tests that box, isinvolume-report.md); `bounded` false: only `at` is known
+        std::array<std::array<float,3>,3> axes{{{1.f,0.f,0.f},{0.f,1.f,0.f},{0.f,0.f,1.f}}}; std::array<float,3> lo{}, hi{}; bool bounded=false; };
     std::vector<Prop> props;
     std::vector<Prop> park_objects;                   // the park's DMOs (park_session::park.objects), in list order
     int quick_menu_sub{-1};                           // the editor's quick menu submenu while open (0 main, 2 colour, 3 branding, 4 style)
@@ -468,7 +471,11 @@ public:
         const auto* mission=active_mission();
         const auto volume_has=[&](std::uint64_t id,const std::array<float,3>& at)->std::optional<bool>{
             if(!mission)return std::nullopt;
-            for(const auto& v:mission->volumes)if(v.id==id){if(!v.supported)return std::nullopt;return v.contains({at[0],at[1],at[2]});}
+            for(const auto& v:mission->volumes)if(v.id==id){if(!v.supported)return std::nullopt;
+                static std::set<std::uint64_t> told;if(told.insert(id).second)std::cout<<"MISSION_VOLUME "<<v.name<<" ("<<id<<") centre "<<v.center[0]<<','<<v.center[1]<<','<<v.center[2]<<" half "<<v.half[0]<<','<<v.half[1]<<','<<v.half[2]<<'\n';
+                return v.contains({at[0],at[1],at[2]});}
+            {static std::set<std::uint64_t> missing;if(missing.insert(id).second){std::cout<<"MISSION_VOLUME "<<id<<" is not among the challenge's "<<mission->volumes.size()<<" volumes:";
+                for(const auto& v:mission->volumes)std::cout<<' '<<v.name<<'='<<v.id<<(v.supported?"":"(unsupported)")<<'@'<<v.center[0]<<','<<v.center[1]<<','<<v.center[2];std::cout<<'\n';}}
             return std::nullopt;};
         const auto entity=[](const std::string& name,int type){ // Sk8::Score::EEntityType by the prop's catalogue name (PROVISIONAL)
             std::string n;for(char c:name)n+=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -524,7 +531,21 @@ public:
         if(api=="ObjectDropper.GetHighlightedItemTerrainID")return V{view_.highlighted.empty()?0.:static_cast<double>(view_.highlighted.front().handle)};
         if(api=="Terrain.IsInVolume"){
             const auto handle=static_cast<std::uint32_t>(number(0));const auto volume=u64(1);
-            for(const auto* list:{&view_.held,&view_.pieces})for(const auto& p:*list)if(handle&&p.handle==handle){if(const auto in=volume_has(volume,p.at))return V{*in};return std::nullopt;}
+            for(const auto* list:{&view_.held,&view_.pieces})for(const auto& p:*list)if(handle&&p.handle==handle){
+                // ==== career story ==== TU3 (adapter 0x8255D768, RECOVERED): the piece's local AABB as an oriented box by the piece
+                // matrix: in when its world centre is inside (82DD87A8) or the box overlaps the volume (82DD8498). The port used the
+                // piece origin alone: DIY Skate Park's 0.47 m target sits at the ramp's base, 0.67 m under the origin (never in).
+                if(p.bounded&&mission)for(const auto& v:mission->volumes)if(v.id==volume&&v.supported){
+                    std::array<float,3> c{p.at};std::array<std::array<float,3>,3> unit{};std::array<float,3> half{};
+                    for(int i=0;i<3;++i){const float mid=(p.lo[i]+p.hi[i])*0.5f;for(int k=0;k<3;++k)c[k]+=mid*p.axes[i][k];
+                        const float len=std::sqrt(p.axes[i][0]*p.axes[i][0]+p.axes[i][1]*p.axes[i][1]+p.axes[i][2]*p.axes[i][2]);
+                        for(int k=0;k<3;++k)unit[i][k]=len>0.f?p.axes[i][k]/len:(i==k?1.f:0.f);half[i]=(p.hi[i]-p.lo[i])*0.5f*len;}
+                    const bool in_now=v.contains({c[0],c[1],c[2]})||v.overlaps_box({c[0],c[1],c[2]},{missions::Point{unit[0][0],unit[0][1],unit[0][2]},missions::Point{unit[1][0],unit[1][1],unit[1][2]},missions::Point{unit[2][0],unit[2][1],unit[2][2]}},{half[0],half[1],half[2]});
+                    {static std::optional<bool> last;if(last!=in_now){last=in_now;std::cout<<"MISSION_VOLUME piece "<<handle<<" box centre "<<c[0]<<','<<c[1]<<','<<c[2]<<" half "<<half[0]<<','<<half[1]<<','<<half[2]<<(in_now?" in ":" not in ")<<v.name<<'\n';}}
+                    return V{v.contains({c[0],c[1],c[2]})||v.overlaps_box({c[0],c[1],c[2]},{missions::Point{unit[0][0],unit[0][1],unit[0][2]},missions::Point{unit[1][0],unit[1][1],unit[1][2]},missions::Point{unit[2][0],unit[2][1],unit[2][2]}},{half[0],half[1],half[2]})};}
+                if(const auto in=volume_has(volume,p.at))return V{*in};return std::nullopt;}
+            {static std::uint32_t told=~0u;if(told!=handle){told=handle;std::cout<<"MISSION_VOLUME Terrain.IsInVolume: no piece "<<handle<<" held or placed ("<<view_.held.size()<<" held";
+                for(const auto& h:view_.held)std::cout<<' '<<h.handle;std::cout<<")\n";}}
             return V{false};}
         if(api=="Grind.IsGrindingGUID"){const auto g=u64(0);return V{view_.grind_guids&&((*view_.grind_guids)[0]==g||(*view_.grind_guids)[1]==g)};}
         if(native_host_)return native_host_(api,args);

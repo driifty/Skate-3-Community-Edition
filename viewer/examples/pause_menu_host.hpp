@@ -396,7 +396,32 @@ public:
         if(!teammate_unlock_)return false;
         if(team_){model.team_name=team_->team_name();model.logo_asset=team_->logo_asset();}
         teammate_index_=model.index;teammate_named_=false;teammate_row_ran_=false;teammate_name_.reset();
+        teammate_model_=model;
         teammate_unlock_->setup(std::move(model));teammate_unlock_->open();return true;}
+    // ==== career story ==== back on the New Teammate screen after Preset Skaters (TU3 pops FE 68 back to state 66): the name is
+    // already in the team record, so A runs the row at once (no keyboard).
+    bool reopen_teammate_unlock(){
+        if(!teammate_unlock_)return false;
+        teammate_named_=true;teammate_row_ran_=true;teammate_name_.reset();
+        teammate_unlock_->setup(teammate_model_);teammate_unlock_->open();return true;}
+    int teammate_chosen_row()const{return teammate_unlock_?teammate_unlock_->chosen():-1;} // 0 Customize, 1 Preset Skaters, 2 Continue
+    int teammate_index()const{return teammate_index_;}
+    // ==== career story ==== Preset Skaters: ImportSkater (FE 68) in its preset mode over the game; take_teammate_preset gives the
+    // chosen preset (0..9) once; teammate_presets_open is false once the list has left (a pick or B)
+    bool open_teammate_presets(){
+        if(!import_skater_)return false;
+        import_skater_->preset_mode=true;teammate_preset_.reset();
+        import_skater_->preset_chosen=[this](int row){if(row>=1&&row<=10)teammate_preset_=row-1;};
+        const bool opened=pause_fe->open_screen_alone("ImportSkater");
+        if(opened)pause_fe->pop_to_world(); // leaving it goes back to the game (and the New Teammate screen), not the pause menu
+        teammate_presets_=opened;return opened;}
+    bool teammate_presets_open()const{return teammate_presets_&&import_skater_&&import_skater_->is_open();}
+    bool teammate_preset_picked()const{return teammate_preset_.has_value();}
+    void close_teammate_presets(){if(teammate_presets_open()){pause_fe->pop_to_world();pause_fe->input(assets::FeInput::back);}} // the pick leaves the list as B does (TU3: the install runs, then PopState to 66)
+    // each frame while the list is open: its B goes back to the game (pop_to_world lasts one input, an up / down drops it)
+    void keep_presets_over_world(){if(teammate_presets_open())pause_fe->pop_to_world();}
+    bool teammate_presets_running()const{return teammate_presets_;}
+    std::optional<int> take_teammate_preset(){teammate_presets_=false;if(import_skater_){import_skater_->preset_mode=false;import_skater_->preset_chosen=nullptr;}return std::exchange(teammate_preset_,std::nullopt);}
     bool teammate_unlock_active()const{return teammate_unlock_&&teammate_unlock_->is_open();}
     // TU3 OnMenuSelect 8264FB90: every row, Continue too, first asks the teammate's name with the keyboard (the entry popup,
     // text_entry framework); the row runs once a name is accepted (HOST: every row continues), B on the keyboard stays on the
@@ -688,6 +713,7 @@ public:
     // ==== saves ==== the player's profile, one real SKATER.P (assets/profile_save.hpp); main.cpp opens it once (--profile-dir)
     static assets::ProfileSave& profile_save(){static assets::ProfileSave s;return s;}
     bool take_cas_enter(){return std::exchange(cas_enter_request_,false);}
+    void request_cas_enter(){cas_enter_request_=true;} // ==== career story ==== the New Teammate screen's Customize Teammate
     bool take_cas_exit(){return std::exchange(cas_exit_request_,false);}
     // Edit Skater runs as its own FE state (FrontEndState_CaC): no crossbar opens or plays its leave under it (that showed through
     // the createskater intro whenever the set loaded)
@@ -2374,6 +2400,7 @@ private:
                 try{
                     import_skater_=std::make_unique<assets::ImportSkaterScreen>(context);configure_screen(*import_skater_);
                     team_->set_import(import_skater_.get());
+                    pause_fe->add_screen("ImportSkater",import_skater_.get()); // ==== career story ==== the New Teammate screen's Preset Skaters (FE 68)
                 }catch(const std::exception& e){std::cerr<<"FE screen ImportSkater unavailable: "<<e.what()<<'\n';}
             }
         }
@@ -2580,6 +2607,8 @@ private:
     double park_popup_wait_ms_=-1.0;                      // PopupWait::after_ms left while the popup is shown
     std::function<void()> park_popup_elapsed_;            // PopupWait::elapsed (cleared when the popup is chosen / cancelled)
     std::unique_ptr<assets::ImportSkaterScreen> import_skater_;
+    assets::TeammateUnlockModel teammate_model_;        // ==== career story ==== the New Teammate screen's model (reopened after the presets)
+    std::optional<int> teammate_preset_;bool teammate_presets_=false;
     std::optional<std::uint32_t> portrait_slot_;
     bool cutscene_=false;float screen_fade_=0.f;bool screen_fade_white_=false;
     std::unique_ptr<BootScreen> boot_legal_,boot_press_;bool boot_black_=false; // ==== startup sequence ====
