@@ -509,6 +509,20 @@ of the headless render". Real save-states stay the way forward (not built; their
   Render (ticks 1084..2042 -> 16.0 s of video, 15.97 s of sound) -> the editor left -> the same run went on to its 3000th
   frame (no second load). The user tests the rest by hand.
 
+### Validate's progress and View Inputs (2026-11-25; the user: "use the same like render progress bar ... so the user is
+getting some feedback", "a view inputs button ... with timestamps into the users default notepad so moderators can review
+inputs to flag macroing")
+
+- Validate waits like Render: `wait_covered` (main.cpp) is the one wait behind the black cover for both (the cover's title is
+  a parameter: "Checking the demo" / "Rendering video"); the headless verify prints "DEMO verifying N % (tick x of y)" every
+  250 ms (flushed: its output is a pipe); cancel kills it at once (it writes nothing). One hidden run: Load Demo -> Validate ->
+  "Verified: all 2521 ticks" -> the editor left, the run went on.
+- View Inputs (`replay/demo` inputs.hpp `inputs_text`, ctest demo_inputs_tests): per tick where a button or trigger changed
+  (LT / RT pressed past 30), m:ss.mmm from the map's load, the tick, +pressed / -released, what is held, the triggers and the
+  sticks; the clip's start and end marked; per button the presses, shortest hold and shortest press-to-press gap. Written to
+  %TEMP%\Skate 3 demo inputs\<demo> inputs.txt and opened with ShellExecute "open" (the player's .txt program; not in hidden
+  runs).
+
 ### The code's own folder (step 5, 2026-11-24)
 
 The user: the Replay Editor's code goes into a folder of its own ("in the code forsure"), laid out for a rebuild with proper
