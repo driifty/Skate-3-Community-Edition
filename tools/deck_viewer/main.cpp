@@ -1765,6 +1765,14 @@ std::size_t g_test_teleport_next=0;
 // scene's play only, never again after a map travel)
 bool g_boot_offered=false;
 double load_timing_now(){return std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-g_process_start).count();}
+// ==== loading frames ==== HOST diagnostic SKATE3_LOADING_GAPS=1: every stretch of more than two 60 Hz frames between loading-screen
+// frames (or a load phase marker), with the site that ended it (LOAD_TIMING times line up with it).
+void loading_gap_probe(const char* where){
+    static const bool on=[]{char* e=nullptr;std::size_t n=0;const bool v=_dupenv_s(&e,&n,"SKATE3_LOADING_GAPS")==0&&e&&e[0]=='1';std::free(e);return v;}();
+    if(!on)return;
+    static double last=-1.0;const double now=load_timing_now();
+    if(last>=0.0&&now-last>34.0)std::cout<<"LOADING_GAP t_ms="<<now<<" gap_ms="<<now-last<<" ended at "<<where<<'\n';
+    last=now;}
 std::string load_timing_kind(const std::optional<MapTravelRequest>& a){
     if(!a)return "launch";
     if(a->scene_swap)return a->cas?"cas_rebuild":"picker_swap";
@@ -3281,7 +3289,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             const double preloader_built=load_timing_now();
             if(!retained)loading_host->upload(*preloader);loading_host->begin_loading();
             preloader->prepare_map_pipelines(); // ==== loading times ==== the map pipelines compile behind the loading screen (once per renderer)
-            std::cout<<"LOAD_TIMING run="<<load_run<<" loading_screen t_ms="<<load_timing_now()<<" placeholder_ms="<<preloader_built-preloader_began
+            loading_gap_probe("phase loading_screen");std::cout<<"LOAD_TIMING run="<<load_run<<" loading_screen t_ms="<<load_timing_now()<<" placeholder_ms="<<preloader_built-preloader_began
                      <<" ui_upload_ms="<<load_timing_now()-preloader_built<<" retained="<<retained<<'\n';
         };
         bool reused_picker_menu=false,reused_menu_resources=false;
@@ -3325,7 +3333,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 start_preloader();
                 auto pending=std::async(std::launch::async,[&]{return viewer::host::PauseMenuHost::load(menu_options);});
                 try {
-                    while(pending.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready){if(preloader)loading_host->tick_loading(*preloader);else std::this_thread::sleep_for(std::chrono::milliseconds(5));}
+                    while(pending.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready){loading_gap_probe("menu_load");if(preloader)loading_host->tick_loading(*preloader);else std::this_thread::sleep_for(std::chrono::milliseconds(5));}
                     menu=pending.get();
                 } catch(const std::exception& e) { std::cerr<<"Pause menu unavailable: "<<e.what()<<'\n'; }
             } else {
@@ -3393,7 +3401,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 else if(call_skater_scene){if(!reused_picker_menu&&!menu->open_skate_with_over_set(scene_row))std::cout<<"CALL_SKATER no Call Skater screen\n";} // ==== Call Skater ====
                 else{menu->spawn_skater_model().highlight=scene_row;if(!reused_picker_menu)menu->open_spawn_picker();}}
         }
-        std::cout<<"LOAD_TIMING run="<<load_run<<" menu t_ms="<<load_timing_now()<<" reused="<<reused_menu_resources<<'\n';
+        loading_gap_probe("phase menu");std::cout<<"LOAD_TIMING run="<<load_run<<" menu t_ms="<<load_timing_now()<<" reused="<<reused_menu_resources<<'\n';
 #if defined(SKATE3_HAS_MISSIONS)
         if(mission_entries_enabled&&!menu)throw std::runtime_error("Mission entry presentation needs the original frontend BIG archives");
         std::unique_ptr<viewer::host::MissionHost> mission_host;
@@ -3745,7 +3753,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         options.reuse_renderer=std::move(carried_renderer);
         options.reuse_window=std::move(carried_window); // without a loading screen, a district reload still keeps the previous viewer's window
         if(preloader){
-            options.loading_tick=[&]{if(preloader&&!loading_host->tick_loading(*preloader))throw std::runtime_error("Window closed while loading");};
+            options.loading_tick=[&]{loading_gap_probe("loading_tick");if(preloader&&!loading_host->tick_loading(*preloader))throw std::runtime_error("Window closed while loading");};
             options.before_renderer=[&]()->viewer::DebugViewerOptions::Presentation{if(!preloader)return {};return {preloader->share_window(),preloader->share_renderer()};};
         }
         else if(retained_picker_window){
@@ -3950,7 +3958,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #endif
         const double viewer_began=load_timing_now();
         viewer::DebugViewer viewer(options);
-        std::cout<<"LOAD_TIMING run="<<load_run<<" viewer t_ms="<<load_timing_now()<<" viewer_ms="<<load_timing_now()-viewer_began<<'\n';
+        loading_gap_probe("phase viewer");std::cout<<"LOAD_TIMING run="<<load_run<<" viewer t_ms="<<load_timing_now()<<" viewer_ms="<<load_timing_now()-viewer_began<<'\n';
         if(fixed_camera_at||!stream_path.empty())viewer.set_stream_focus(options.stream_focus); // from the first frame (the camera rig starts later)
         { // RenderMan+0x34786 = this world's IsSkatePark (828A2D28 -> message 0x4B6965CE -> 8279EBA0 on the world load): the DMOs'
           // `skatepark` / `default` technique (0x827C1188), riding or editing; the same IsSkatePark test as the crossbar's park modes
@@ -4626,7 +4634,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 auto out=helpers::presentation_skin_parents(names,parents,pres.names,pres.parents,&repaired);
                 if(repaired)std::cout<<"SKIN_ANCESTRY skater actor: "<<repaired<<" palette roots under their presentation-skeleton ancestor\n";
                 return out;};
-            lw_system->bind(viewer,lw_system_first,&*lw_peds,lw_skaters?&*lw_skaters:nullptr,lw_paths?&*lw_paths:nullptr);
+            // ==== loading frames ==== on the loading worker (~95 ms of bindings; it only reads the loaded actors' joints and binds)
+            loading_work([&]{lw_system->bind(viewer,lw_system_first,&*lw_peds,lw_skaters?&*lw_skaters:nullptr,lw_paths?&*lw_paths:nullptr);});
             if(lw_nav)lw_system->set_navmesh(&*lw_nav);
             lw_system->set_ray_probe([&viewer](const std::array<float,3>& from,const std::array<float,3>& direction,float length)->std::optional<float>{
                 if(const auto hit=viewer.collision().debug_raycast({from[0],from[1],from[2]},{direction[0],direction[1],direction[2]},length))return hit->distance;
@@ -4868,9 +4877,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(pl_on){
                     std::string pl_why;
                     const auto began=std::chrono::steady_clock::now();
-                    auto leader=skate3::viewer::physical_leader::Leader::create(profile,{anim_assets,db,physics_mode},*part_profile,world,pl_why);
+                    // ==== loading frames ==== built on the loading worker (~140 ms: his graphs and board lab), his body with him
+                    auto leader=loading_work([&]{
+                        auto made=skate3::viewer::physical_leader::Leader::create(profile,{anim_assets,db,physics_mode},*part_profile,world,pl_why);
+                        if(made&&physical_skater&&skate3::io::exists(skater_rig)&&skate3::io::exists(skater_parents))made->attach_body(skater_rig,skater_parents); // ==== career story ==== his physical body
+                        return made;});
                     if(leader){lw_system->set_physical_leader(leader);physical_leader=leader;
-                        if(physical_skater&&skate3::io::exists(skater_rig)&&skate3::io::exists(skater_parents))leader->attach_body(skater_rig,skater_parents); // ==== career story ==== his physical body
                         std::cout<<"PHYSICAL_LEADER ready ("<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count()<<" ms): the follow leader rides his own board physics and graphs\n";}
                     else std::cout<<"PHYSICAL_LEADER unavailable: "<<pl_why<<'\n';
                 }
@@ -5513,13 +5525,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         if(game_owner){
             const auto& c=graph->collections();
             selector_settings=rf::StateSelectorSettings::load(c);
-            if(prebuilt->trajectory.valid()){auto built=prebuilt->trajectory.get();if(prebuilt_current())trajectory_world=std::move(built);} // ==== performance ====
+            if(prebuilt->trajectory.valid()){ // ==== performance ==== (==== loading frames ==== the loading screen keeps drawing while it finishes)
+                while(options.loading_tick&&prebuilt->trajectory.wait_for(std::chrono::milliseconds(2))!=std::future_status::ready)options.loading_tick();
+                auto built=prebuilt->trajectory.get();if(prebuilt_current())trajectory_world=std::move(built);}
             if(!trajectory_world)trajectory_world=std::make_unique<tr::TrajectoryWorld>(world);
             grind=std::make_unique<gro::ViewerGrind>(c,viewer.map_rails(),viewer.map_grind_extensions(),*trajectory_world);
             std::cout<<"GRINDS static provider: "<<viewer.map_rails().size()<<" rails, "<<grind->provider().primitives().size()
                      <<" primitives, "<<grind->provider().asset_count()<<" source sections (grind_world.hpp); grind manager, states 400..405 / 701\n";
             if(!host_park_grinds)grind->set_placed(dropper_live::placed_objects(viewer,options.map.stem().string()),dropper_live::placed_pieces(viewer)); // ==== park grinds ====
-            if(physical_leader)physical_leader->attach_grinds(viewer.map_rails(),viewer.map_grind_extensions()); // ==== career story ==== the leader's own grind owner
+            if(physical_leader)loading_work([&]{physical_leader->attach_grinds(viewer.map_rails(),viewer.map_grind_extensions());}); // ==== career story ==== the leader's own grind owner (==== loading frames ==== ~115 ms, on the loading worker)
             if(grind_edges_radius>0.f)for(const auto& e:grind->provider().primitives()){ // --grind-edges
                 const float mx=(e.start[0]+e.end[0])*.5f-spawn.x,mz=(e.start[2]+e.end[2])*.5f-spawn.z;
                 if(mx*mx+mz*mz>grind_edges_radius*grind_edges_radius)continue;
@@ -11421,7 +11435,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // Vault tuning is read once.
         struct DebugCamera{viewer::manual_cam::Frame frame;FreeFlyCamera camera,previous;WORD previous_buttons=0;};
         std::optional<DebugCamera> debug_cam;float debug_cam_fov=60.f;std::optional<viewer::manual_cam::Tuning> debug_cam_tuning;
-        std::cout<<"LOAD_TIMING run="<<load_run<<" ready t_ms="<<load_timing_now()<<'\n';
+        loading_gap_probe("phase ready");std::cout<<"LOAD_TIMING run="<<load_run<<" ready t_ms="<<load_timing_now()<<'\n';
         if(arrival&&(arrival->scene||arrival->leave_scene||arrival->resume_career))std::cout<<"FREEPLAY_LOAD ready_ms="<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-run_load_began).count()<<" mode="<<(scene_picker?"picker":session.active?"freeplay":"career")<<'\n';
         if(scene_picker)std::cout<<"CAS_LOAD ready_ms="<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-run_load_began).count()<<" replacement="<<(arrival&&arrival->scene_swap)<<'\n';
         std::cout<<"POSE_PRESENTATION "<<(interpolate_poses?"interpolated (physics unchanged)":"raw fixed ticks")<<'\n';

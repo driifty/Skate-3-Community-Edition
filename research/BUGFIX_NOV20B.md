@@ -336,3 +336,33 @@ User: "she still doesnt have the tazer in her hand also, when you get tazered th
   (deleted): starts as 694939 with the packed files unpacked, 600 frames, clean shutdown; screenshot renders right (no magenta);
   the user's hurt bounce input at a flat University spot gives byte-identical STATE / POS lines (509) in the packed exe and the
   dev test build. The packed exe always loads University, so the Skate School bounce itself was checked on the dev build only.
+
+## Round 6 (2026-11-25; user: "loading screens drop fps weirdly with short blackscreen loads like the ones that happen when you go into edit skater")
+
+- Measured with a new HOST diagnostic `SKATE3_LOADING_GAPS=1` (main.cpp loading_gap_probe: every stretch over two 60 Hz frames
+  between loading-screen frames or load-phase markers, with the site that ended it) on a hidden Team > Edit Skater > Back > Yes run
+  (`--menu-open 1 --menu-screen MyCareerTeam --menu-input "150:select|200:back,260:select|"`). Hidden runs cap every frame at
+  ~30 fps (debug_viewer.cpp frame(): sleep to 33 ms) unless `SKATE3_HIDDEN_UNCAPPED=1`: the steady 34 ms gaps are that cap.
+- Cause 1 (the big one): `menu->upload(viewer)` -> VulkanRenderer::upload_ui_textures re-uploaded the whole APT table on every
+  scene change with new UI (each district / Create-A-Skater travel): vkDeviceWaitIdle ~0, freeing ~1250 images ~185 ms, uploading
+  ~1240 images (only 46 MB: per-image allocation cost) ~170 ms, rebuilding ~20 UI / ribbon / particle / label pipelines 2-150 ms
+  (150 on entering Create-A-Skater), all on the main thread with no loading frame between: 0.36-0.43 s frozen.
+  Fix (renderer/src/vk_renderer.cpp): each UI image keeps an identity (name, size, 64-bit word hash of its texels,
+  ui_texture_identity; 0 after update_ui_texture rewrites it); a new table keeps every image it repeats and uploads / frees only
+  the rest (entering Create-A-Skater: 1236 of 1237 kept). The descriptor array is sized in steps of 256 (tail = the white image;
+  the shaders index an unsized array) and, while that size is the current set's, the set layout, pipeline layouts, samplers and
+  pipelines are kept and only the image descriptors are rewritten (destroy_ui split into destroy_ui_pipelines). Blur layout,
+  sample count and formats are fixed for the renderer's life, so nothing else needs those pipelines rebuilt. Log line
+  `UI_TEXTURES N images: K kept, U uploaded, F freed, pipelines kept|rebuilt (ms)`; HOST A/B `SKATE3_UI_FULL_UPLOAD=1` = old path.
+  UI step 430 ms -> 13-18 ms.
+- Cause 2 (the back-out to University, the first launch): main-thread setup with no loading frame: physical Reda's Leader::create
+  + attach_body ~140 ms, his attach_grinds (own TrajectoryWorld + grind provider) ~115 ms, the living world's bind ~95 ms. All three
+  only read loaded data (no renderer / viewer writes): now in `loading_work` (worker + loading frames). The prebuilt trajectory
+  world's `get()` now waits with loading frames.
+- A/B (same exe, hidden, normal 30 fps pacing): entering Edit Skater worst freeze ~400 ms -> 77 ms, load 2.65 -> 2.3 s; back out
+  455-583 -> 188-197 ms, 4.0-4.1 -> 3.65 s. Uncapped: entering 357-359 -> 49 ms.
+- Checks: ctest 223 / 223; Edit Skater menus and the Team screen after two incremental table swaps render right (captured
+  frames, not kept); Reda and his grinds still load (PHYSICAL_LEADER ready / grinds lines).
+- Left (back out / district loads): the story NIS cast (17 actors) at the start of the viewer build ~190 ms, the end of the viewer
+  build ~150 ms, and 65-130 ms pieces of setup (park hooks / world spawner ~55-78 ms, extra UI textures ~55 ms, the physical
+  skater attach ~45 ms).

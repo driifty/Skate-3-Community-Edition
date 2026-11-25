@@ -1,3 +1,14 @@
+PLAYTEST BUG PASS bugfix-nov20b, round 6 (2026-11-25, same side session, branch at main fbdcdc09; NOT merged, not pushed). User:
+  "loading screens drop fps weirdly with short blackscreen loads like the ones that happen when you go into edit skater".
+- Cause: every scene change re-uploaded the whole UI texture table (~1250 images freed + re-created, ~20 pipelines rebuilt) on the
+  main thread with no loading frame: 0.36-0.43 s frozen; the University side also built physical Reda (~140 + ~115 ms) and the
+  living world's bindings (~95 ms) on the main thread.
+- Fix: vk_renderer.cpp upload_ui_textures keeps images by identity (name / size / texel hash), descriptor array in steps of 256,
+  pipelines kept while the size matches (UI step 430 -> 13-18 ms; HOST A/B SKATE3_UI_FULL_UPLOAD=1); main.cpp runs Reda's
+  create / grinds and the lw bind in loading_work. Diagnostic SKATE3_LOADING_GAPS=1 (LOADING_GAP lines).
+- A/B hidden: entering Edit Skater worst freeze ~400 -> 77 ms; back out 455-583 -> ~190 ms. ctest 223 / 223. research/BUGFIX_NOV20B.md
+  round 6 (what is left: the story NIS cast ~190 ms, the end of the viewer build ~150 ms on the back-out).
+
 PLAYTEST 684194 = MAIN 0a5dec67 (2026-11-24, Main Session; user: "with all the fixes weve done to the cpp build can you merge em
 all and rebuild the playtest exe / make sure theres nothing on the github driftys done too").
 - Nothing left to merge: bugfix-nov20b, career-story and pad-60hz have no commits main lacks; pop-hunt and render-pass-dump stay
