@@ -9628,7 +9628,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             if(api=="ObjectDropper.SetCatalogFilter"){std::set<std::uint64_t> ids;std::string list=text(0);std::size_t at=0;
                                 while(at<=list.size()){const auto c=list.find(',',at);const auto item=list.substr(at,c==std::string::npos?std::string::npos:c-at);try{if(!item.empty())ids.insert(std::stoull(item));}catch(...){}if(c==std::string::npos)break;at=c+1;}
                                 if(park_editor::catalog_filter!=ids){park_editor::catalog_filter=ids;park_editor::catalog_filter_dirty=true;}return V{true};}
-                            if(api=="ObjectDropper.SetCachedOrientation"){if(const auto rows=locator(text(0)))park_editor::cached_orientation=std::array<std::array<float,3>,3>{(*rows)[0],(*rows)[1],(*rows)[2]};return V{true};}
+                            if(api=="ObjectDropper.SetCachedOrientation"){ // ==== career story ==== RECOVERED: cursor+224..256, the rotation the next catalogue item gets
+                                const auto rows=locator(text(0));const std::array<std::array<float,3>,3> r=rows?std::array<std::array<float,3>,3>{(*rows)[0],(*rows)[1],(*rows)[2]}
+                                    :std::array<std::array<float,3>,3>{{{1.f,0.f,0.f},{0.f,1.f,0.f},{0.f,0.f,1.f}}}; // nil / unknown locator: TU3's default matrix
+                                park_editor::cached_orientation=r;if(park_editor::hand)park_editor::hand->set_cached_rotation(r);
+                                std::cout<<"MISSION_DROPPER cached orientation from "<<text(0)<<(rows?"":" (not found: identity)")<<": x "<<r[0][0]<<','<<r[0][1]<<','<<r[0][2]<<" z "<<r[2][0]<<','<<r[2][1]<<','<<r[2][2]<<(park_editor::hand?"":" (no GodHand yet)")<<'\n';
+                                return V{true};}
                             if(api=="ObjectDropper.IsOrientationSimilarToSelectedItem"||api=="ObjectDropper.IsLocatorHeightSimilarToSelectedItem"||api=="ObjectDropper.IsTransformSimilarToSelectedItem"){
                                 const auto rows=locator(text(0));if(!rows)return std::nullopt;
                                 if(!park_editor::hand||!park_editor::hand->holding())return V{false};
