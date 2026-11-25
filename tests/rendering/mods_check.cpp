@@ -1,5 +1,5 @@
 // HOST check: the built-in Community Edition mods (docs/MODDING.md) against the real front end, with no window or GPU:
-//  - the three mods start with nothing on disk (no mods/ folder: they are part of the game), their defaults reach the engine;
+//  - the built-in mods start with nothing on disk and their defaults reach the engine;
 //  - Game Settings: Mods, each mod's page after Video Settings, their rows in Control Settings;
 //  - HUD Colours (rows -> the HUD palette, saved values), Graphics Overhaul (rows -> the renderer, the .hdr drop import, the debug
 //    camera combo, the street lamp lists built into the game and the player's own), Custom Logos (the picker switch, the mouse
@@ -72,10 +72,12 @@ int main() {
         fs::create_directories(root);
         {
             const auto all = modding::builtin_mods();
-            check(all.size() == 4 && all[0].id == "custom-logos" && all[1].id == "graphics-overhaul" && all[2].id == "hud-colours" &&
-                      all[3].id == "party-play-plus",
-                  "the game has four built-in mods: Custom Logos, Graphics Overhaul, HUD Colours, Party Play+");
-            check(all[0].config_key == "custom_logos" && all[1].config_key == "graphics_overhaul" && all[2].config_key == "hud_colours",
+            check(all.size() == 5 && all[0].id == "clean-replays" && all[1].id == "custom-logos" &&
+                      all[2].id == "graphics-overhaul" && all[3].id == "hud-colours" && all[4].id == "party-play-plus",
+                  "the game has five built-in mods");
+            check(all[0].config_key == "clean_replays" && all[1].config_key == "custom_logos" &&
+                      all[2].config_key == "graphics_overhaul" && all[3].config_key == "hud_colours" &&
+                      all[4].config_key == "party_play_plus",
                   "each has its on / off key for the launcher's config.ini");
             check(modding::mod_id("Graphics_Overhaul") == std::optional<std::string>("graphics-overhaul") && !modding::mod_id("nope"),
                   "--mod takes a mod's id or its config key, any case");
@@ -83,8 +85,12 @@ int main() {
 
         std::vector<fs::path> imported_logos;
         std::vector<std::pair<std::string, bool>> choices;
+        bool hide_show_prompt = false;
+        std::array<float, 6> editor_camera{0.f, 5.f, 0.f, 0.f, 0.f, 1.f};
         modding::ModManager mm(priv);
-        mm.set_host({[] { return false; }, [&](const fs::path& p) { imported_logos.push_back(p); return true; }});
+        mm.set_host({[] { return false; }, [&](const fs::path& p) { imported_logos.push_back(p); return true; },
+                     [&] { return std::optional{editor_camera}; }, {},
+                     [&](bool hidden) { hide_show_prompt = hidden; }});
         mm.on_choice([&](const modding::ModInfo& m) { choices.emplace_back(m.id, m.enabled); });
         mm.load_all();
         for (const auto& line : mm.take_log()) std::cout << "    " << line << '\n';
@@ -93,8 +99,8 @@ int main() {
             throw std::runtime_error("no mod " + id);
         };
         auto pump = [&] { mm.frame(1. / 60., {}); for (const auto& line : mm.take_log()) std::cout << "    " << line << '\n'; };
-        check(info("hud-colours").loaded && info("graphics-overhaul").loaded && info("custom-logos").loaded,
-              "the three mods start with no mods folder and nothing saved");
+        check(info("hud-colours").loaded && info("graphics-overhaul").loaded && info("custom-logos").loaded &&
+              info("clean-replays").loaded && hide_show_prompt, "the built-in mods start with nothing saved");
         check(assets::local_cas_graphics_enabled() && assets::host_graphics().mouse_lock, "Custom Logos turns on the picker and the mouse lock");
         check(assets::apt_hud_palette() == assets::AptHudPalette{}, "HUD Colours starts at Retail (nothing saved yet)");
         check(assets::host_graphics().fog == 1 && assets::host_graphics().light_bloom == 1.f && assets::host_graphics().street_lamps == 1 &&
@@ -164,8 +170,7 @@ int main() {
             tick(90);
         };
 
-        // A mod's page: Enabled, the mod's own rows, Version (the author is text under it). The Mods list: custom-logos 0,
-        // graphics-overhaul 1, hud-colours 2.
+        // The Mods list: Clean Replays, Custom Logos, Graphics Overhaul, HUD Colours.
         auto open_mod = [&](int index) { open_entry(3); for (int k = 0; k < index; ++k) press(assets::FeInput::down); press(assets::FeInput::select); tick(90); };
         auto count = [&](std::u16string_view w) { int n = 0; for (const auto& t : shown()) if (t == w) ++n; return n; };
         constexpr int kOwnRows = 1; // Enabled (Version is the last row)
@@ -177,9 +182,10 @@ int main() {
 
         open_entry(3);
         print_shown("in Mods");
-        check(has(u"HUD Colours") && has(u"Graphics Overhaul") && has(u"Custom Logos"), "Mods lists the mods by name");
+        check(has(u"HUD Colours") && has(u"Graphics Overhaul") && has(u"Custom Logos") && has(u"Clean Replays"),
+              "Mods lists the mods by name");
 
-        open_mod(2);
+        open_mod(3);
         print_shown("in HUD Colours");
         check(has(u"Enabled") && has(u"Version") && has(u"1.0.0") && has(u"HUD Text Colour") && has(u"HUD Glow Strength"),
               "selecting HUD Colours opens its page: Enabled, its settings, Version");
@@ -191,7 +197,7 @@ int main() {
         tick(30);
         check(has(u"White"), "the row shows White at once");
 
-        open_mod(1);
+        open_mod(2);
         print_shown("in Graphics Overhaul");
         check(has(u"Enabled") && has(u"Dynamic Lighting") && has(u"Live Reflections") && has(u"Subsurface Skin") && has(u"Sky & Fog") && has(u"Night Lights") &&
                   has(u"Lamp Editor") && has(u"Version") && has(u"By Skate 3 Community Edition") && !has(u"Sky Brightness"),
@@ -230,7 +236,7 @@ int main() {
         press(assets::FeInput::right);
         check(assets::host_graphics().fog == 2 && has(u"Medium"), "Right on Fog picks Medium");
         press(assets::FeInput::left);
-        open_mod(1);
+        open_mod(2);
         for (int k = 0; k < 6; ++k) press(assets::FeInput::down); // Night Lights
         press(assets::FeInput::select);
         tick(90);
@@ -243,6 +249,33 @@ int main() {
         check(skate3::render::host_lighting().street_lamps == 2, "the renderer gets Street Lamps On");
         press(assets::FeInput::left);
         check(assets::host_graphics().street_lamps == 1, "Left goes back to Auto");
+
+        open_mod(2);
+        for (int k = 0; k < 7; ++k) press(assets::FeInput::down);
+        press(assets::FeInput::select);
+        tick(90);
+        press(assets::FeInput::right);
+        check(assets::host_graphics().debug_camera && has(u"Lamp Size"), "Lamp Editor opens and makes Manual Cam available");
+        load_district("EditorTest", 0);
+        assets::set_debug_camera_active(true);
+        pump();
+        check(render::host_lamp_cursor().has_value(), "an unobstructed camera ray still gives a cursor");
+        mm.frame(1. / 60., {0x1000, 0, 0}); // A
+        check(render::host_lamps()->heads.size() == 1, "A adds a lamp at the cursor");
+        pump();
+        mm.frame(1. / 60., {0x4000, 0, 0}); // X
+        check(render::host_lamps()->heads.empty(), "X removes the lamp at the cursor");
+        pump();
+        mm.frame(1. / 60., {0x8000, 0, 0}); // Y: spotlight origin
+        editor_camera[0] = 8.f;
+        pump();
+        mm.frame(1. / 60., {0x8000, 0, 0}); // Y: spotlight aim
+        check(render::host_lamps()->spots.size() == 1, "Y places the spotlight in two steps");
+        press(assets::FeInput::left);
+        assets::set_debug_camera_active(false);
+        render::set_host_lamps(nullptr);
+        pump();
+        check(!render::host_lamp_cursor() && !assets::host_graphics().debug_camera, "leaving Lamp Editor clears the cursor");
 
         // the .hdr drop: imported into the mod's data folder and shown
         write(root / "drop" / "zz sky.hdr", make_hdr());
@@ -272,7 +305,7 @@ int main() {
 
         // ---- Enabled: switching a mod off on its page
         choices.clear();
-        open_mod(2);
+        open_mod(3);
         const int on_rows = count(u"On");
         press(assets::FeInput::right); // Enabled is the first row
         tick(10);
@@ -291,6 +324,9 @@ int main() {
         mm.set_enabled("custom-logos", false);
         check(!assets::local_cas_graphics_enabled() && !assets::host_graphics().mouse_lock, "switching Custom Logos off hides the picker and frees the mouse");
         mm.set_enabled("custom-logos", true);
+        mm.set_enabled("clean-replays", false);
+        check(!hide_show_prompt, "switching Clean Replays off restores the Show LS prompt policy");
+        mm.set_enabled("clean-replays", true);
 
         // ---- the launcher's word at start
         mm.set_enabled("hud-colours", false);

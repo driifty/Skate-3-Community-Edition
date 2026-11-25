@@ -343,7 +343,7 @@ class GraphicsOverhaul final : public Mod {
         else g.sky.clear();
         g.sky_rotation = static_cast<int>(std::lround(cfg_.rotation));
         g.sky_brightness = std::clamp(static_cast<int>(std::lround(cfg_.brightness)), -10, 4);
-        g.debug_camera = cfg_.debug_camera;
+        g.debug_camera = cfg_.debug_camera || cfg_.lamp_editor;
         assets::set_host_graphics(g);
     }
 
@@ -542,13 +542,17 @@ class GraphicsOverhaul final : public Mod {
             return;
         }
         cursor_.reset();
-        if (const auto view = game->host.camera_view ? game->host.camera_view() : std::nullopt; view && game->host.raycast) {
+        if (const auto view = game->host.camera_view ? game->host.camera_view() : std::nullopt; view) {
             std::array<float, 3> origin{(*view)[0], (*view)[1], (*view)[2]}, direction{(*view)[3], (*view)[4], (*view)[5]};
             const float len = std::sqrt(direction[0] * direction[0] + direction[1] * direction[1] + direction[2] * direction[2]);
             if (len >= 1e-6f) {
                 for (float& c : direction) c /= len;
-                if (const auto hit = game->host.raycast(origin, direction, 150.f)) // just in front of the surface hit
-                    cursor_ = Point{(*hit)[0] - (*view)[3] * 0.25, (*hit)[1] - (*view)[4] * 0.25, (*hit)[2] - (*view)[5] * 0.25};
+                // With no surface under the crosshair, keep a cursor in front of the camera for lamps placed in the air.
+                const auto hit = game->host.raycast ? game->host.raycast(origin, direction, 150.f) : std::nullopt;
+                Point at{};
+                for (int i = 0; i < 3; ++i)
+                    at[i] = hit ? (*hit)[i] - direction[i] * 0.25 : origin[i] + direction[i] * 6.0;
+                cursor_ = at;
             }
         }
         const double size = lamp_size();
@@ -700,7 +704,8 @@ public:
     }
     void frame(double dt) override {
         // Both stick clicks (pressed together) toggle the debug camera while it is enabled (the D-pad is the Manual Cam's height / zoom).
-        if (cfg_.debug_camera && game->down(kLeftStick) && game->down(kRightStick) && (game->pressed(kLeftStick) || game->pressed(kRightStick)))
+        if ((cfg_.debug_camera || cfg_.lamp_editor) && game->down(kLeftStick) && game->down(kRightStick) &&
+            (game->pressed(kLeftStick) || game->pressed(kRightStick)))
             assets::request_debug_camera_toggle();
         // ---- street lamp lists and the Lamp Editor
         const auto detected = render::host_detected_lamps();
@@ -736,6 +741,12 @@ public:
     void stop() override {}
 };
 
+class CleanReplays final : public Mod {
+public:
+    void start() override { if (game->host.hide_replay_show_prompt) game->host.hide_replay_show_prompt(true); }
+    void stop() override { if (game->host.hide_replay_show_prompt) game->host.hide_replay_show_prompt(false); }
+};
+
 struct Entry {
     ModInfo info;
     std::unique_ptr<Mod> (*make)();
@@ -755,6 +766,9 @@ const std::vector<Entry>& entries() {
             info.description = description;
             out.push_back({std::move(info), make});
         };
+        add("clean-replays", "clean_replays", "Clean Replays", "1.0.0",
+            "Hides the Show LS prompt when the replay interface is hidden. Click the left stick to bring the controls back.",
+            make_mod<CleanReplays>);
         add("custom-logos", "custom_logos", "Custom Logos", "1.0.0",
             "Your own PNG, JPEG and MP4 graphics on shirts, decks and hats: drop them on the game while Edit Skater is open, then pick them "
             "under Custom Logos. Also adds Control Settings > Mouse Lock.",

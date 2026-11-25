@@ -95,6 +95,7 @@ inline constexpr float exposure_ev_min = -3.f, exposure_ev_max = 3.f, exposure_e
 
 struct Config {
     std::optional<float> max_fps;
+    std::optional<bool> fps_counter;
     std::optional<bool> online_speed;
     std::optional<bool> world_dmos;            // unset = on (world_dmos::enabled's default)
     std::optional<float> online_speed_percent; // [dev]
@@ -124,7 +125,8 @@ struct Config {
 };
 
 // ==== mods ==== the [mods] keys: one per mod built into the game (skate3::modding::builtin_mods' config_key).
-inline constexpr std::array<std::string_view, 4> mod_keys{"graphics_overhaul", "hud_colours", "custom_logos", "party_play_plus"};
+inline constexpr std::array<std::string_view, 5> mod_keys{"graphics_overhaul", "hud_colours", "custom_logos", "clean_replays",
+                                                          "party_play_plus"};
 
 // ==== speed wobble ==== the [dev] tuning ranges (HOST; 1 / 0 / 1 = TU3).
 inline constexpr float speed_wobble_strength_max = 5.f, speed_wobble_start_min = -20.f, speed_wobble_start_max = 50.f, speed_camera_shake_max = 5.f;
@@ -138,6 +140,7 @@ inline const char* default_text =
     "\n"
     "# Frame-rate cap (frames per second). 0 = uncapped. F3 turns the cap off and on while playing.\n"
     "max_fps = 300\n"
+    "fps_counter = off\n"
     "\n"
     "# Online speed (on / off): the game runs 3.3% faster, like the real game online (and the comp community's mod).\n"
     "online_speed = off\n"
@@ -172,6 +175,8 @@ inline const char* default_text =
     "hud_colours = on\n"
     "# Custom Logos: your own pictures and videos on shirts, decks and hats in Edit Skater.\n"
     "custom_logos = on\n"
+    "# Hide the Show LS prompt while the replay controls are hidden.\n"
+    "clean_replays = on\n"
     "# Party Play+: Party Play for 1 to 4 players with your own skater (The Legend), Easy physics, no ready screen\n"
     "# between turns when you play alone.\n"
     "party_play_plus = on\n"
@@ -294,6 +299,9 @@ inline Config load(const std::filesystem::path& path) {
             } catch (const std::exception&) {
                 std::cout << "CONFIG line " << number << ": max_fps needs a number (0 = uncapped), got \"" << value << "\"\n";
             }
+        } else if (key == "fps_counter") {
+            config.fps_counter = parse_bool(value);
+            if (!config.fps_counter) std::cout << "CONFIG line " << number << ": fps_counter needs on or off, got \"" << value << "\"\n";
         } else if (key == "online_speed") {
             config.online_speed = parse_bool(value);
             if (!config.online_speed) std::cout << "CONFIG line " << number << ": online_speed needs on or off, got \"" << value << "\"\n";
@@ -441,28 +449,28 @@ inline std::string format_exposure_ev(float ev) {
     return s;
 }
 
-// ==== exposure ==== Writes `exposure_ev = <ev>` into the config file, keeping every other line, comment and the line endings: each
-// active exposure_ev line gets the new value (its inline comment stays); a file without one gets the key and a comment before its
-// first [section] line and the comment lines right above it (or at the end). Written to <file>.tmp, then renamed over the file.
+// Updates a top-level setting, preserving other lines, inline comments and line endings.
+// A new key goes before the first section and its comments. The new file replaces the old one after writing.
 // False (and a CONFIG line) on failure.
-inline bool save_exposure_ev(const std::filesystem::path& path, float ev) {
+inline bool save_setting(const std::filesystem::path& path, std::string_view key, std::string_view value,
+                         std::string_view description) {
     std::vector<std::string> lines;
     {
         skate3::io::ifstream in(path, std::ios::binary);
         if (!in) {
-            std::cout << "CONFIG " << path.string() << ": not readable, exposure_ev not saved\n";
+            std::cout << "CONFIG " << path.string() << ": not readable, " << key << " not saved\n";
             return false;
         }
         std::string line;
         while (std::getline(in, line)) lines.push_back(line); // a CRLF file keeps its '\r' on each line
         if (!in.eof()) {
-            std::cout << "CONFIG " << path.string() << ": read error, exposure_ev not saved\n";
+            std::cout << "CONFIG " << path.string() << ": read error, " << key << " not saved\n";
             return false;
         }
     }
     const bool crlf = !lines.empty() && !lines.front().empty() && lines.front().back() == '\r';
     const std::string eol = crlf ? "\r" : "";
-    const std::string value = format_exposure_ev(ev);
+    const std::string assignment = std::string(key) + " = " + std::string(value);
     bool found = false;
     std::size_t first_section = lines.size();
     for (std::size_t i = 0; i < lines.size(); ++i) {
@@ -475,8 +483,8 @@ inline bool save_exposure_ev(const std::filesystem::path& path, float ev) {
             continue;
         }
         const auto equals = active.find('=');
-        if (trim(active.substr(0, equals)) != "exposure_ev") continue;
-        std::string rebuilt = "exposure_ev = " + value;
+        if (trim(active.substr(0, equals)) != key) continue;
+        std::string rebuilt = assignment;
         if (comment != std::string::npos) {
             std::string tail = line.substr(comment);
             if (!tail.empty() && tail.back() == '\r') tail.pop_back();
@@ -493,8 +501,7 @@ inline bool save_exposure_ev(const std::filesystem::path& path, float ev) {
             --first_section;
         }
         const std::vector<std::string> added{
-            "# Brightness (exposure) in stops, -3 to 3: 0 = the game's own picture. The Up and Down arrow keys change it in play." + eol,
-            "exposure_ev = " + value + eol, eol};
+            "# " + std::string(description) + eol, assignment + eol, eol};
         lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(first_section), added.begin(), added.end());
     }
     std::filesystem::path temp = path;
@@ -503,7 +510,7 @@ inline bool save_exposure_ev(const std::filesystem::path& path, float ev) {
         skate3::io::ofstream out(temp, std::ios::binary | std::ios::trunc);
         for (const auto& line : lines) out << line << '\n';
         if (!out) {
-            std::cout << "CONFIG " << temp.string() << ": not writable, exposure_ev not saved\n";
+            std::cout << "CONFIG " << temp.string() << ": not writable, " << key << " not saved\n";
             return false;
         }
     }
@@ -511,11 +518,16 @@ inline bool save_exposure_ev(const std::filesystem::path& path, float ev) {
     skate3::io::rename(temp, path, error);
     if (error) {
         skate3::io::remove(temp, error);
-        std::cout << "CONFIG " << path.string() << ": could not replace the file, exposure_ev not saved\n";
+        std::cout << "CONFIG " << path.string() << ": could not replace the file, " << key << " not saved\n";
         return false;
     }
-    std::cout << "CONFIG " << path.string() << ": exposure_ev = " << value << " saved\n";
+    std::cout << "CONFIG " << path.string() << ": " << assignment << " saved\n";
     return true;
+}
+
+inline bool save_exposure_ev(const std::filesystem::path& path, float ev) {
+    return save_setting(path, "exposure_ev", format_exposure_ev(ev),
+        "Brightness (exposure) in stops, -3 to 3: 0 = the game's own picture. The Up and Down arrow keys change it in play.");
 }
 
 // ==== mods ==== Writes `<key> = on|off` for one of the [mods] keys into the config file, as save_exposure_ev does for its key:

@@ -144,6 +144,7 @@ public:
         const auto eye = screen->resolve_collision(pose, av);
         const auto c = editor_camera(pose, eye, take, screen->shake_takes);
         viewer.set_gameplay_camera(c);
+        viewer.set_replay_stream_focus(std::array<Vec3, 2>{c.position, s.hips});
         if (extras) extras(viewer, s, c); // the living world from its recording (UpdateLivingWorldPresentationEntities 827BADD8)
         { // ==== replay-camera-menu ==== the editor's look: the ICELITE user channels' UpdateFrameEnd at the playhead (a value counts only
           // while its interval's *_OVERRIDE is on: 0x82686DF0 / 0x82687FD8 / 0x826888B8 / 0x82688E78) and the Replay Mode flags

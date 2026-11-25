@@ -1417,7 +1417,17 @@ void EditorScreen::update(double seconds) {
 }
 
 void EditorScreen::render(std::vector<render::UiVertex>& v, std::vector<render::UiBatch>& b) const {
+    std::array<AptInstance*, 2> hidden_clips{};
+    if (clean_overlay_hidden() && player()) {
+        auto& root = player()->root();
+        hidden_clips = {root.find("mHide"), root.find("mHideText")};
+        for (auto*& clip : hidden_clips) {
+            if (clip && clip->visible()) clip->set_visible(false);
+            else clip = nullptr;
+        }
+    }
     RetailScreen::render(v, b); // the timeline bands and markers are drawn inside it, at mCustomRender (custom_control)
+    for (auto* clip : hidden_clips) if (clip) clip->set_visible(true);
     if (help_screen && help_screen->is_open()) help_screen->render(v, b);
     if (popup_screen && popup_screen->is_open()) popup_screen->render(v, b);
 }
