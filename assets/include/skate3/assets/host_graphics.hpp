@@ -15,10 +15,14 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace skate3::assets {
+
+inline constexpr int kMinLightTemperature = 2000;
+inline constexpr int kMaxLightTemperature = 12000;
 
 struct HostGraphics {
     bool dynamic_lighting = false;
@@ -31,6 +35,7 @@ struct HostGraphics {
     bool mouse_lock = false;   // click-to-lock mouse (main.cpp)
     int street_lamps = 0;      // Street Lamps: 0 off, 1 auto (lit below dusk with a custom sky), 2 always on (render/host_sky.hpp)
     float lamp_brightness = 1.f; // their light, x (0..4)
+    int sun_temperature_kelvin = 0, lamp_temperature_kelvin = 0; // 0 = the light's original colour
     bool live_reflections = false; // reflections rendered live around the camera instead of the baked cube maps
     int fog = 0;                   // 0 off, 1 light, 2 medium, 3 heavy
     float light_bloom = 0.f;       // halos around lit lights: 0 off, 1 default, up to 2
@@ -52,6 +57,32 @@ struct HostSkaterTrail {
 };
 HostSkaterTrail host_skater_trail();
 void set_host_skater_trail(const HostSkaterTrail&);
+struct LampEditorRect {
+    float x = 0.f, y = 0.f, width = 0.f, height = 0.f;
+    bool contains(float px, float py) const { return px >= x && py >= y && px < x + width && py < y + height; }
+};
+enum class LampEditorWidgetKind { row, slider, swatch, wheel, button };
+struct LampEditorWidget {
+    LampEditorRect rect;
+    LampEditorWidgetKind kind = LampEditorWidgetKind::row;
+    std::string label, value, glyph;
+    std::array<float, 3> colour{};
+    float fraction = 0.f;
+    bool highlighted = false, enabled = true;
+};
+struct LampEditorPanel {
+    std::string title, detail;
+    std::vector<LampEditorWidget> widgets;
+    std::optional<std::array<float, 2>> marker, aim_marker;
+    bool modal = false, grabbing = false, pointer = false, colour_wheel = false, paint_mode = false;
+    float brush_radius = 0.f;
+    float hue = 0.f, saturation = 0.f, value = 1.f;
+};
+std::array<float, 3> lamp_editor_rgb(float hue, float saturation, float value);
+const LampEditorPanel& lamp_editor_panel();
+void set_lamp_editor_panel(LampEditorPanel);
+void request_debug_camera_state(bool open);
+std::optional<bool> take_debug_camera_state();
 void request_debug_camera_toggle(); // a mod's toggle (both stick clicks): main.cpp toggles the debug camera on the next frame
 void set_debug_camera_active(bool);  // main.cpp, every frame: the debug camera is flying (the Lamp Editor works only then)
 bool debug_camera_active();

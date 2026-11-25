@@ -143,6 +143,12 @@ a black screen, cancel). Commit each step locally on main, never push; refresh t
   F9 / F10 + `S3DEMO 2` (binary + LZMS), a3b94274 map travel verifies (`start_inspect`), 286d3e9e the sign-up-only living
   world. Measurements in research/DEMO_FILES.md ("History measured"). Test folder: build 300062 = 286d3e9e. Next: step 5,
   then step 4 (the presentation track goes with step 4: the editor is what plays it).
+- Later that night: step 5 committed as 0480360a (the `replay/` folder, four libraries; ctest 222 / 222; a recording, F9 /
+  F10 clips and the Replay Editor checked in hidden runs), step 4 as 8aed1e98 (the editor on a played demo, Render Video,
+  the in-game render with trim / cameras / cover / cancel; checks in research/DEMO_FILES.md). Test hooks for hidden runs:
+  `SKATE3_TEST_DEMO_RENDER=WxH,FPS,FROM,TO` (opens the settings at the editor and renders the FROM..TO part of the clip),
+  `SKATE3_TEST_DEMO_RENDER_TRIPOD=1`, `SKATE3_TEST_RENDER_CANCEL_AT=N`. The test folder was NOT refreshed (its game and
+  launcher were running): still 300062.
 - Test scripts (this session's scratchpad `scripts\`): ce_demo.ps1 (now -Sound: no --mute-audio), ce_render.ps1,
   av_sync.py (VIDEO LOG: sound onsets against the landings' ticks, with SKATE3_DEMO_FRAME_TRACE lines for the picture).
   Hidden renders need `--audio-out null` for sound (a hidden run is muted otherwise).

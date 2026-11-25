@@ -14,8 +14,10 @@ carry over.
 | Clean Replays | `clean-replays` | `clean_replays` | Hides the Show LS prompt and the optional FPS counter while the replay controls are hidden. Click the left stick again to show the controls. |
 | Custom Logos | `custom-logos` | `custom_logos` | Your own PNG, JPEG and MP4 graphics in Edit Skater (Merchandise > Add Team Logo > Custom Logos): drop them on the game window while Edit Skater is open. Adds Control Settings > Mouse Lock. |
 | Graphics Overhaul | `graphics-overhaul` | `graphics_overhaul` | Dynamic lighting and shadows, live reflections, skin that scatters light, challenge arrows as glowing neon tubes, custom HDRI skies (drop an `.hdr` or `.exr` on the window), street lamps that light up at night with a lamp and spotlight editor, fog and light bloom. Adds Control Settings > Debug Camera. |
+| HUD Colours | `hud-colours` | `hud_colours` | Customizes HUD and menu text colour, glow colour, and glow strength. Pause-menu icons and trick metric strips use the glow swatch. The blue challenge arrows and race markers in the world take the glow colour (or the text colour when only that is picked). |
+| Party Play+ | `party-play-plus` | `party_play_plus` | Drifty's party mod (the recomp's "1 player party play" patch) in the game: Party Play for 1 to 4 players (1 to start with), The Legend (your own skater, with your gestures, stance and style) as every player's first skater, Easy physics, and no ready screen between turns when you play alone. |
+| Regular Board Catch | `regular-board-catch` | `regular_board_catch` | Off by default. In your natural regular stance, the automatic board catch out of an off-board jump only takes a jump already headed for the deck, so a board that is merely near does not pull you off your jump. Goofy, held-board mounts and hippy jumps keep the stock catch. From Drifty's `mount-assist` branch (a Lua drop-in there). |
 | Skater Trail | `skater-trail` | `skater_trail` | A glowing neon trail behind your board, like the trail behind a leader you follow. Starts off. Its colour (your HUD colour by default, or one of 16), length (2 to 20 m), thickness and whether it lights the ground are its rows. |
-| HUD Colours | `hud-colours` | `hud_colours` | Recolours the HUD and every menu: text colour, glow colour, glow strength. The blue challenge arrows and race markers in the world take the glow colour (or the text colour when only that is picked). |
 
 With a mod off, the part of the game it touches is as the original.
 
@@ -29,6 +31,8 @@ graphics_overhaul = on
 hud_colours = on
 custom_logos = on
 clean_replays = on
+party_play_plus = on
+regular_board_catch = off
 skater_trail = off
 ```
 
@@ -40,7 +44,8 @@ key; several `--mod` are fine) and `--mods off` / `--mods on` for all of them. T
 (switching off puts the retail look back; switching on brings the mod's saved settings back). The choice is saved in
 `local/mods.txt` and written back to the launcher's `config.ini`, so the two always agree.
 
-Every mod is on unless it was switched off.
+Every mod is on unless it was switched off, except Regular Board Catch and the Skater Trail, which are off until they are
+switched on.
 
 ## Where a mod keeps its things
 
@@ -57,7 +62,7 @@ All under `local/` (the player's own folder, next to the profile and the caches;
 
 Game Settings > Mods > Graphics Overhaul:
 
-- Dynamic Lighting, Dynamic Shadows, Live Reflections
+- Dynamic Lighting, Dynamic Shadows, Live Reflections. Live Reflections adds travelling ripples and mirrored scenery to nearby pools and canals. Distant water and steep spillways use the live environment cube.
 - Subsurface Skin (On by default): the skater's skin scatters light, as real skin does. The shadow edge on an arm or a
   face turns soft and a little red instead of a hard grey line, and thin edges lit from behind (an ear, fingers) glow.
   A cheap stand-in, not real subsurface scattering: it costs next to nothing. Off = the game's own skin shading only.
@@ -68,13 +73,18 @@ Game Settings > Mods > Graphics Overhaul:
   too: the ground, walls, your skater and people near an arrow take its colour (strongest at night, faint by day). Their
   colour is the game's (blue; a race finish stays red), or your HUD colour when HUD Colours has one. Off = the game's flat
   glowing strips.
-- Sky & Fog: Sky (Retail, then each sky you dropped), Sky Lighting, Sky Rotation, Sky Brightness, Fog (Off / Light / Medium / Heavy)
+- Sky & Fog: Sky (Retail, then each sky you dropped), Sky Lighting, Sky Rotation, Sky Brightness, Fog, Sun Temperature
+  - Sun Temperature sets the direct light. Enable Dynamic Lighting to see it on terrain with baked lightmaps.
   - Sky files: `.hdr`, or `.exr` saved as scanline with no compression, RLE, ZIP, ZIPS or PIZ (what most HDRI sites
     offer). Any size: a panorama over 8192 x 4096 is shrunk while it loads. A file the game cannot read shows the retail
     sky and the log says why (`HOST_SKY ... could not be read`).
 - Night Lights: Street Lamps (Auto: lit when a custom sky is dark; On; Off), Lamp Brightness, Light Bloom (the halo round
-  lit lamps and the neon markers' bloom)
-- Lamp Editor: Lamp Editor (On / Off), Lamp Size
+  lit lamps and the neon markers' bloom), Lamp Temperature
+  - Lamp Temperature sets the light from street lamps and spotlights, including their glow.
+- Each temperature can be set from 2000 K to 12000 K in 500 K increments. Default uses the original light colour.
+  Both settings use a [blackbody colour approximation](https://tannerhelland.com/2012/09/18/convert-temperature-rgb-algorithm-code.html).
+- Lamp Editor: Lamp Editor (On / Off)
+- Glow Painter: Glow Painter (On / Off)
 
 **Street lamp lists.** The game finds street lamps by their shape when a map loads. A list replaces them for one
 district. The lists that come with the game are in `modding/data/lamps/<District>.txt` and are compiled into the exe;
@@ -89,18 +99,38 @@ x y z dx dy dz size
 auto                  alone in the file: use the detected lamps
 ```
 
-**Lamp Editor.** Turn it on, leave the pause menu, then click both sticks or press F2 to fly the debug camera.
-A glowing cursor marks the surface you aim at. If the ray misses, the cursor stays six metres in front of the camera so you can place a light in the air.
+**Lamp Editor.** Turn it on in Game Settings > Mods > Graphics Overhaul to enter freecam. The editor lights the scene during the session and restores Street Lamps when you leave.
 
-| Button | Does |
-| --- | --- |
-| A | adds a lamp at the cursor |
-| X | removes the light nearest the cursor (within 3 m), or cancels a spotlight being placed |
-| Y | a spotlight in two steps: aim at the light and press Y, then aim where its beam should land and press Y again |
-| LB | cycles Lamp Size for the lights you add |
-| Back + X | throws this district's list away (back to the detected lamps) |
+| Controller | Keyboard or mouse | Action |
+| --- | --- | --- |
+| Sticks | WASD and IJKL | Fly and aim the camera |
+| D-pad up/down, RT | Space/Ctrl, Shift | Raise/lower and boost the camera |
+| A | Enter or click Place light | Place the active fixture at the crosshair |
+| RB | Tab or click Fixtures | Open the fixture library |
+| Hold LB, then tap A to paste | Hold F and tap Enter, or click Hold to copy and then Paste | Paste copies of a light at the crosshair |
+| X | G or drag the light in the scene | Move the selected light |
+| Y | Y or click Edit light | Inspect the light at the crosshair |
+| Y, then Aim | Click Aim in the inspector | Aim a spotlight, flood, softbox, or tube |
+| Click the right stick | Delete or click Delete nearest | Delete the light closest to the free camera |
+| B | Esc or click Back/Cancel | Cancel the edit, close the panel, or leave the editor |
 
-Every change is saved at once.
+Fly and aim with the regular freecam controls while placing, moving, duplicating, or aiming a light. Press A or Enter to accept the crosshair target. A surface placement sits just above the surface. With clear space ahead, the light sits six metres in front of the camera. A new beam faces out from the surface. To redirect an existing beam, use Aim, point at the subject, and press A or Enter. Hold LB while looking at a light, or with a light already selected. Each tap of A places another copy at the crosshair while you fly around. Releasing LB ends the paste session. With the mouse, click Hold to copy to start, then click Paste or drag and release for each copy. Use B, Esc, or Done to finish. Placed copies keep the source's colour, intensity, size, reach and direction.
+
+The library offers five fixtures. Point lights spread evenly. Spotlights give a circular beam. Floodlights wash a wider horizontal area. Softboxes illuminate from the front with broad, soft falloff. Tubes light from along a line, and Size changes its length. Softbox and Tube are fill lights. Their renderer approximation skips hard character shadows. Spot and Flood have an adjustable Spread. Each fixture has separate Reach, Size and Intensity controls.
+
+Click or drag on the colour wheel, use a swatch, or adjust the Hue, Saturation and Brightness sliders. On controller, use up/down to select a slider and left/right for small changes, or hold the right stick horizontally for continuous adjustment. Apply to keep the preview, Cancel to restore the previous colour, or Use Kelvin to use the global Lamp Temperature again.
+
+Each placement and paste saves immediately to the playtest profile's district file. Deletions and accepted edits save immediately too. If the main file is locked, the editor writes a recovery copy beside it and retries the main save. A saved light can have a trailing style suffix: `| hue saturation value intensity cone [form range]`. The original numeric coordinates and directions still load. Hue, saturation and value are fractions from 0 to 1 (`-1` hue inherits Lamp Temperature), cone is a half-angle in degrees, and range is the reach in metres. Form values are 0 for radial or circular spot, 1 for flood, 2 for softbox, and 3 for tube. Zero range preserves the original size-based reach.
+
+### Glow Painter
+
+In the district, open Game Settings > Mods > Graphics Overhaul > Glow Painter and turn it on. The game opens freecam. Click a world texture to select it, then hold the left mouse button and paint directly on the surface. Brush radius starts at four mask texels and goes down to one for thin strokes. Glow sets the strength. Use Pick texture to switch targets, Erase to remove paint, and Undo to reverse the last stroke. Done or Esc closes the painter.
+
+Click **Colour** to choose a swatch or drag Hue, Saturation and Brightness for a custom colour. The preview shows the colour of your next stroke. You can paint different colours on one texture. The brush paints a bright core and a halo that spreads around the visible stroke, including when the game's regular bloom is off. The upper end of the Glow slider gives a stronger halo.
+
+Materials that share the same texture within the district share the paint. Finishing a stroke saves it locally to `local/mod-data/graphics-overhaul/glow-paint/<District>.s3glow`. The paint persists after closing the editor or travelling away and back. Original intensity-only saves open as light blue and keep their saved brush shapes. Use the Lamp Editor for separate light cast onto nearby walls or the skater.
+
+All Mart uses sharpened, upscaled copies of its storefront atlases, shop neon and mall banners. Their colored lettering and graphics glow automatically when the district loads. Large filled panels emit less bloom so their graphics stay readable. The sign faces also cast short-range colored light onto nearby surfaces and skaters. Hand-painted strokes can still override the automatic glow where they overlap.
 
 ## For developers
 

@@ -8,8 +8,8 @@
 // (GameModule::Render 0x826D7E20) the time controller gives a frame and a blend delta and every system restores frames
 // N-1 / N blended by it (camera: CameraFrame::Lerp 0x828E0FD8, skater: UpdateSkater 0x8278D5A0 / joints 0x8278C9E8; quaternions
 // nlerp above cos 5 degrees, slerp below; positions lerp; a hard-cut / teleport frame is not blended).
-// HOST: the port records what its renderer is fed (board bodies, skater joint palette, gameplay camera, the hips), stamped
-// with the presentation time, at most one sample per sim tick; particles and audio are not recorded. The living-world actors
+// HOST: the port records the completed simulation tick (board bodies, skater joint palette, gameplay camera, the hips) on
+// the simulation clock, one sample per sim tick (Drifty, codex/mods-2026-11-22: playback interpolates those tick poses); particles and audio are not recorded. The living-world actors
 // (pedestrians, traffic, AI skaters; TU3's LivingWorldPresentation records them too) are recorded as they are drawn: every
 // shown extra actor's joint poses, packed (a quaternion of int16s, the translation and scale: ActorPose), and the
 // actor look slots (colours, fade), and the editor draws them back over the held world (record_actors / apply_actors).
@@ -57,7 +57,7 @@ struct Actors {
 };
 
 struct Sample {
-    double time = 0.0;  // presentation time (s): (tick - 1 + alpha) * step
+    double time = 0.0;  // the recording clock (s): the simulation tick's time, tick * step, plus the recording's offset
     bool cut = false;   // reset / teleport this frame: not blended from the previous sample (wasTeleported)
     render::TransformSnapshot snapshot;
     std::vector<render::Mat4> joints;
@@ -68,6 +68,7 @@ struct Sample {
     // `extra_percent` the blend between them (1 = `extra` alone: a cut, the ends of the recording or one frame).
     ExtraPtr extra, extra_prev;
     float extra_percent = 1.f;
+    std::uint64_t tick = 0; // HOST (Community Edition): the run's history tick this frame shows (Recorder::stamp), for a clip's track
 };
 
 namespace math {
@@ -205,7 +206,11 @@ public:
     static constexpr std::size_t kFrames = 5400; // DataSysMan numframes (0x82726170)
     static constexpr double kStep = 1.0 / 60.0;  // one recorded frame per sim tick
 
-    // `time` is the game's presentation time, which restarts near 0 whenever the board is reset (a respawn, the wipeout
+    // Whether capture() keeps a frame at `time` (Drifty's): the first, a cut, or a sim tick past the last one kept.
+    bool wants_capture(double time, bool cut) const {
+        return samples_.empty() || cut || time + offset_ >= samples_.back().time + kStep * 0.999;
+    }
+    // `time` is the game's simulation time, which restarts near 0 whenever the board is reset (a respawn, the wipeout
     // teleport, Go To Marker: DeckLab::reset clears its tick count). DataSysMan keeps recording across those (no
     // ResetSystem), so the recording keeps its own clock: a cut that would go back in time continues one step after the
     // last frame (offset_), and the frames stay in time order for sample()'s binary search and first() / seconds().
@@ -226,17 +231,18 @@ public:
     void capture_with(double time, bool cut, const render::TransformSnapshot& snapshot, const std::vector<render::Mat4>& joints,
                       const std::optional<render::FreeFlyCamera>& camera, Vec3 hips, ActorsFn&& actors,
                       const std::function<ExtraPtr(bool)>& extra = {}) {
+        if (!wants_capture(time, cut)) return;
         time += offset_;
-        if (!samples_.empty() && !cut && time < samples_.back().time + kStep * 0.999) return;
         if (!samples_.empty() && time <= samples_.back().time) { // time ran backwards (a reset / reload): a cut, on the recording's clock
             offset_ += samples_.back().time + kStep - time;
             time = samples_.back().time + kStep;
             cut = true;
         }
         Sample s{time, cut, snapshot, joints, camera, hips, actors()};
+        s.tick = next_tick_;
         if (extra) s.extra = extra(samples_.empty());
         samples_.push_back(std::move(s));
-        while (samples_.size() > kFrames) samples_.pop_front();
+        while (samples_.size() > capacity_) samples_.pop_front();
     }
     // ==== living world in replays ==== the extra actors as the viewer draws them this frame (call after every system has posed
     // them): the shown ones (non-empty poses) packed, and the look slots.
@@ -272,6 +278,23 @@ public:
         return b;
     }
     void clear() { samples_.clear(); offset_ = 0.0; } // DataSysMan::ResetSystem 0x82726B68 (StateReplay leave 0x8271BE40)
+    // HOST (Community Edition): the history tick the next captured frame shows (a clip's track takes the frames of its ticks).
+    void stamp(std::uint64_t tick) { next_tick_ = tick; }
+    // The frames that show history ticks [from, to), in order (a clip's track).
+    std::vector<Sample> range(std::uint64_t from, std::uint64_t to) const {
+        std::vector<Sample> out;
+        for (const auto& s : samples_) if (s.tick >= from && s.tick < to) out.push_back(s);
+        return out;
+    }
+    // A recording in place of this one (a demo's track): the frames as they were, on their own clock.
+    void load(std::vector<Sample> frames) {
+        samples_.assign(std::make_move_iterator(frames.begin()), std::make_move_iterator(frames.end()));
+        offset_ = 0.0;
+        if (capacity_ < samples_.size()) capacity_ = samples_.size();
+    }
+    // HOST (Community Edition): how many frames are kept (TU3: kFrames). A played demo keeps its whole clip.
+    void set_capacity(std::size_t frames) { capacity_ = frames < 2 ? 2 : frames; }
+    std::size_t capacity() const { return capacity_; }
     bool ordered() const { // every frame later than the one before (sample()'s binary search needs it)
         for (std::size_t i = 1; i < samples_.size(); ++i) if (!(samples_[i].time > samples_[i - 1].time)) return false;
         return true;
@@ -351,6 +374,8 @@ public:
 private:
     std::deque<Sample> samples_;
     double offset_ = 0.0; // recording clock - game presentation time (grows at each reset, see capture)
+    std::size_t capacity_ = kFrames;
+    std::uint64_t next_tick_ = 0;
 };
 
 } // namespace skate3::replay

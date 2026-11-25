@@ -13,7 +13,7 @@ add_custom_command(
 
 add_library(skate3_modding STATIC src/builtin_mods.cpp "${SKATE3_LAMP_SOURCE}")
 target_include_directories(skate3_modding PUBLIC include PRIVATE src)
-target_link_libraries(skate3_modding PUBLIC skate3_assets)
+target_link_libraries(skate3_modding PUBLIC skate3_assets PRIVATE skate3_render_scene)
 target_compile_features(skate3_modding PUBLIC cxx_std_20)
 if(MSVC)
   target_compile_options(skate3_modding PRIVATE /W4 /WX /permissive- /utf-8)

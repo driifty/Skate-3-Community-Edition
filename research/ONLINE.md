@@ -19,7 +19,7 @@ client, so its players meet in the same lobbies as that game's players.
 | The game's session, pose conversion, playout | `tools/deck_viewer/online_play.hpp` |
 | Hooks | `tools/deck_viewer/main.cpp` (`==== online ====`), `tools/deck_viewer/playtest_config.hpp` |
 
-`online/` is a C++ port of the client half of `skate2-net` (protocol 16, release 0.3.5 since 2026-11-16, 0.3.4 before): `crypto.rs`, `codec.rs`,
+`online/` is a C++ port of the client half of `skate2-net` (protocol 17, release 0.3.6 since 2026-11-24; protocol 16 with 0.3.5 from 2026-11-16, 0.3.4 before): `crypto.rs`, `codec.rs`,
 `range.rs`, `frames.rs`, `protocol.rs`, `transport.rs`, `client.rs`. The server half is not ported and nothing here
 hosts games. The coding has to match bit for bit: the server decodes every run of frames and codes it again for each
 receiver.
@@ -45,7 +45,8 @@ BUILD time by `skate3_online_release_gen`, which writes `<build>/online/generate
 derived secret: the key itself never reaches the executable (as the Rust game's own executable carries only its
 secret). Without the files the build works and gets the all-zero development secret, which no release server takes.
 
-CMake cache: `SKATE3_ONLINE_RELEASE_VERSION` (0.3.5; an existing build folder keeps its cached value, pass
+CMake cache: `SKATE3_ONLINE_RELEASE_VERSION` (0.3.6; an existing build folder whose cached value is the previous default
+follows a raised default by itself (`SKATE3_ONLINE_RELEASE_DEFAULT_SEEN`); one given by hand stays: pass
 `-DSKATE3_ONLINE_RELEASE_VERSION=<version>` to it: raise it when the Rust port releases, its servers turn older
 builds away), `SKATE3_ONLINE_GAME_VERSION` (`skate2-pc/0.1.0/net2`: the string players are matched on, the Rust
 game's `GAME_VERSION`, which uses its core crate's version, not the release's), `SKATE3_ONLINE_KEY_DIR`.
@@ -908,6 +909,136 @@ update ... after a run and it should also expand to fit more score", "it keeps f
 - **Auto start**: off by default (above, "Challenges"). **The object dropper**: no quick-menu row, LB + B refused and an open
   world spawner closed while in an online game (props are this game's own; nobody else would see them).
 
+## Other players' motion on 0.3.6 frames, the turn-wait flag (2026-11-24, branch ce-bugs)
+
+User: "its not flickering, its got no interpolation on its jittering ... check its actually working on the new packet data".
+
+**What 0.3.6 changed in the frames.** Nothing in their layout or pacing: `frames.rs` is the same (runs every 2 ticks while a
+round plays, 3 otherwise, a pose sample at each run's end), and the Rust receiver (`remote_skater.rs` Playout, `around`,
+`pose`, `header_at`) is this port's `Playout` / `Session::sample`. The one addition: `TURN_WAIT_FLAG` 0x0800 in header word 48,
+set in the frames of a player who skates freely through another player's turn (Online Settings' Skate During Turn Wait); the
+other games leave that skater undrawn and unheard (`RemoteSkater::turn_wait`). This port drew and heard it; now
+`RemoteView::turn_wait` hides its puppet and keeps it out of the heard skater.
+
+**Checked against the real Rust game 0.3.6** (scratchpad `rust_interop.ps1`: the Rust game built from `git archive v0.3.6`
+with a short CARGO_TARGET_DIR (SDL's CMake objects must stay under 250 characters), its window inactive off every monitor,
+`SKATE2_DIAGNOSTIC_ONLINE=join:8`, `SKATE2_DIAGNOSTIC_PUSH_OLLIE` under `--live-skating --live-controls-demo main-menu` with
+`SKATE2_DIAGNOSTIC_FRONTEND_END` raised; this port hosting San Vanelona's free skate on a local 0.3.6 server, hidden, with
+`SKATE3_ONLINE_FRAME_LOG=1`, a new diagnostic: every frame received and every moment shown). 5832 frames, every tick, in
+batches of 3 every 2 to 4 local ticks; 2818 moments shown: none held, none going back, every one blended between two
+received frames. The 2 to 3.5 m steps the motion trace showed were in the Rust skater's own roots (tick 2085 to 2086: 837.35 to
+835.15 m, no teleport bit; its scripted push ran it into an obstacle), the same on every run. The `--online-trace` motion
+line now also counts steps that turn back (root and drawn hips). NOT RUN: at the user's frame rate (hidden runs draw about 30
+frames a second, `--max-frame-rate` does not lift it), over a real link, a Spot Battle with Skate During Turn Wait on.
+
+## The other player's whole sound (2026-11-24, branch ce-bugs)
+
+User, after a six-player Spot Battle with Skate 2 Rust players: "the audio for other people is really weird like i can kinda
+hear them land but no other sounds and landing sounds weird".
+
+**What TU3 plays for another skater.** `CSTATEMGR_Player::EnterGamePlay` makes two `CSTATE_Player` states; the local skater
+takes one, the other goes to another skater within 30 m of the camera, kept while in range (the Rust port's `PlayerManager`,
+`player/mod.rs`, which follows the executable). For a skater who is not the local player the objects that run are SkateBoard
+(rolling), Contacts (take-offs, landings, wheel hits, push plants), Rail (the grind loop and its contact voices), Wheels (the
+spin in the air and in a manual), Clothing (the push leg foley, a bail's body slides and cloth falls) and OffBoard (each step's
+cloth, the jump off the board). Tricks (the flip whoosh), HandGrabs, Treatments, the AEMS heel steps, the held board's rattle
+and the land / ollie L4 sweeteners are the local skater's only (`ctx.local` checks in the Rust port's tricks.rs,
+hand_grabs.rs, treatments.rs, offboard.rs, contacts.rs). So another skater's flips are silent in the real game too.
+
+**What this port did.** Only SkateBoard and Contacts' `update_landing`, and the Contacts only while the LOCAL skater rode.
+- The landing pair (the board on the ground) and rail landings went to the remote Contacts' own ten collision states, which
+  nothing updated (`update_collisions` runs for the local one only): they never started, so a landing was the wheel clicks
+  alone. `AudioSystem::PlayCollisionSound` is the game's one `CSTATEMGR_Collision`: the remote Contacts now attaches to the
+  local one's states (`CollisionAudioOutput::share_collisions`).
+- A frame without the heard skater's record (no frame on show yet, no pose) detached the state for that frame, cutting its
+  voices and restarting them. HOST: the record is held up to 30 frames while that player is still listed and not out of range.
+- The OffBoard and Clothing push foley read the local skater's mixer objects; they take the state's instance now.
+- Rail, Wheels and Clothing run for the heard skater (second instances of `AemsGrindAudio` (not local: words 13 / 14 / 15 of
+  its packet 0, INFERRED from the flip packet and the Rust port's rail.rs), `WheelsAudio` (`local` false: no HoldingBoard)
+  and `AemsClothingAudio`), on the MixMap's second instances (obj(1, 3 / 2 / 6, 1)); `BoardRollingAudio` exposes the second
+  Rail's outputs and the remote wheel occlusion. The grind type is TU3's eGrindType (0 50-50, 1 boardslide, 2 tipslide, 4
+  backslash: the same numbering in Skate 2), its tag the grind edge's. PROVISIONAL: the record's first six skeleton contact
+  points stand for Skate 3's six body regions.
+- This port's own record now also carries what those objects read on the other games: the grind type and tag, the feet on
+  the ground and planting (OffBoard 307 / 306, the foot plants) and their surfaces, the board in hand, the jump off the board,
+  the torso's angular velocity, the four limbs' speeds, the bail regions' slides and surfaces; the board is not airborne
+  under a skater on foot.
+
+**Checked.** Two hidden clients through a local Rust 0.3.6 server in University's free skate (the rider pushing and
+ollieing, both recording their sound): the listener played the rider's push foley (73 / 74), push plants, takeoffs, wheel
+hits, the wheel spin in its airs, and at the rider's bail (its first ollie wiped out) its cloth falls and body slide; the
+listener's peak -2.9 dBFS. The rider's own log has the same repeated wheel hits while pushing (its trucks leave the ground
+for more than five ticks), so those are this port's physics, not the network. Another skater's wheel hits use the NPC wheel
+type (the opposite of the local skater's: `GetNPCWheelType`), so they are a different cue set from the rider's own (1079 /
+1073 against 1057 / 1051). NOT RUN: a grind and a walk by the rider (no rail on the script's line), against the real Rust
+game, by ear.
+
+## The Rust port's 0.3.6: EA Nation sign-in, extended rounds (2026-11-24, branch ce-bugs)
+
+User: "can we make online work too atm its on the wrong version i think to sign in so, make the sign in thing actually be like
+the connected to ea nation thing too instead of some random text on the screen ... the new version number for wispps is v0.3.6
+and also hes changed some packet shi read the code changes plus extended rounds stuff". Source: `../skate 2 rust rewrite`, tags
+v0.3.5..v0.3.6 (read with `git show v0.3.6:<path>`: that checkout's tree is on another branch).
+
+**Wire (protocol 17).** Release 0.3.6 (build secret), `PROTOCOL_VERSION` 17, `GAME_VERSION` unchanged (`skate2-pc/0.1.0/net2`).
+New: requests 33 `SET_CHALLENGE_OPTION` (value = option | setting << 8, lobby skate only, host only) and 34 `END_CHALLENGE`;
+options 1 `INFINITE_ROUNDS` (0 / 1), 2 `ROUND_LOCK` (round 1..32, 0 off); leave 11 `KICKED_FOR_IDLE` (60 s without a frame or
+Busy where no round waits; 5 s stays a challenge participant's); the facts notes' bit 13 `ended` (bits from 14 refused);
+client message 25 `Carry {u32 session, bytes <= 512}`; server messages 28 `ChallengeOption {u8 option, u32 value}`, 29
+`ChallengeEnded`, 30 `ChallengeJoining`, 31 `ChallengeCarry(bytes)`. The carry (online_challenge.rs CARRY_VERSION 1): u8 1,
+varint round (>= 1), u8 played, u8 n + n x u64 user id (turn order), u8 n + n x (u64 user id, zigzag score, u8 bonus) best
+first, u8 has_vote [zigzag score, u64 user id]; decoded against the new table: players gone are left out (a gone player's
+turn is not counted as played), every table player missing is appended (a joiner goes last in the round, score 0).
+`online/` `encode_carry` / `decode_carry`, ctest `online_net` (protocol_17). Checked: a hidden client signs in to a local
+0.3.6 server built from the tag with the release key (both print build 99dad1e6).
+
+**EA Nation sign-in (HOST).** As the Rust port's online hub: TU3's popup 0x26 (`ID_EANATION` / `ID_ONLINE_SIGNING_IN`
+"Connecting to EA Nation...", B cancels: `ID_ONLINE_SIGNIN_CANCELLED`) while a sign-in the player sees runs, closed once
+signed in (after a second on screen; the Rust port closes it at once); a failed sign-in says `ID_ONLINE_SIGNIN_FAILED_EA_SERVER`
+(or the Rust port's own texts for a version mismatch and a refused nickname), a lost connection `ID_ONLINE_DISCONNECT_FROM_EA_SERVER`,
+each with OK. No "Signed in as" line. An interactive game holds its sign-in until it is in play (the boot's screens are
+front-end screens), so the popup shows; a retry after a failure is silent; after B the game stays offline until an Online
+Challenge Map row is picked, which signs in (pick it again once signed in). Session `hold_sign_in` / `sign_in` /
+`cancel_sign_in` / `signing_in` / `take_sign_in_notice`, main.cpp's online block. Test hook: `SKATE3_TEST_SIGNIN_POPUP=1` shows
+the popups in a hidden run.
+
+**Extended rounds** (the Rust port's online_challenge.rs, runtime.rs, script_fixes.rs, system.rs; its evidence notes
+spot-battle-infinite-rounds / spot-battle-joining / one-up-round-lock):
+- Infinite Rounds (a Spot Battle shared over Skate 2's script): the battle's `NumRounds` reads infinity
+  (`online_challenge::EndlessRounds` over `self`, the Rust port's `field_override`), so no round is the last.
+- End Challenge: the host asks (request 34), the server tells every member (`ChallengeEnded`), each console playing carries
+  it in its facts' notes until a tick counts it, and every console takes it at the tick of the first facts naming it
+  (`Host::next_tick`, after the leaves, before the presentation events and the flush, as OC:2019-2025): Lua
+  `pc_end_spot_battle_now` = the Rust END_SOURCE verbatim (`pc_end_spot_battle`: the turn in play ends as a leave ends it)
+  and then `rawset(self, "NumRounds", 0)` (this runtime's `self` table caches a field once read, so the 0 is written into it),
+  and the script's own last-round end runs (challenge complete, highlight reel, leaderboard). Before the first turn the
+  end waits, tick by tick.
+- Join in play: `ChallengeJoining` to the participants; at the next `countdown` stateenter that would start a turn the
+  battle holds instead, its state (Lua `pc_spot_battle_capture` = runtime.rs capture_spot_battle) goes to the server as
+  `Carry` under the round's session, and the server loads the battle again for everyone with `ChallengeCarry` ahead of
+  `GameReset(LoadChallenge)`. Every console then runs `setup` without its flythrough and ends `reset` with the carried state
+  (JOIN_SOURCE verbatim: `pc_spot_battle_setup` / `pc_spot_battle_restore`). Wrappers `h_join_<countdown / setup / reset>`
+  (missions/skate2_challenge.cpp `kSpotBattleJoinSource`; the Skate 3 rules' countdown wrapper runs inside), natives
+  `Online.SpotBattleHold / SpotBattleCarry / HasCarry / TakeCarry` (`Host::begin`).
+- Round Lock (a 1-Up on Skate 3's own graph): `h_lock_3A771A0DE883277C` over `setup_round`'s stateenter (the Rust port's
+  `h_fix_C00A2C1293F4FB42`, verbatim but for the key) sets `CurrentStartIndex` (and `CurrentWaitIndex` where the 1-Up has
+  that wait) to the locked round, native `Online.RoundLock`; `sm::one_up_round_lock_graph`. Reset when the challenge changes.
+- The host's rows (crossbar, Multiplayer tab): **Challenge Options** in the lobby (a popup: Infinite Rounds Off / On for a
+  Spot Battle, Round Lock Off / Round 1..N for a 1-Up, N its round starts) and **End Challenge**, the first row while an
+  Infinite Rounds battle plays (No / Yes, opening on No). HOST: Quit Session's icon, as Leave Challenge.
+- A battle loaded again for a joiner comes with no lobby in between, so the replaced round's events (its Ended) were still
+  queued when the new round's host was made, and ended it ("cannot start ...: not loaded"): `take_round_load` drops them
+  (main.cpp ends the old host itself before it makes the new one).
+- Checked: the lab runs a two-player online Spot Battle with the new wrappers state for state as main's build (29 of 29
+  state changes, nothing joining or ending). Two hidden padless clients through a local Rust 0.3.6 server (scratchpad
+  two_clients.ps1; test aids `SKATE3_ONLINE_TEST_OPTION=1:1`, `SKATE3_ONLINE_TEST_END=<seconds>`): A hosts
+  `ots_univ_01_ol` alone with Infinite Rounds (server: "host turned infinite rounds on"), ends it (tick 2726, state
+  challenge_running, results); B joins the next battle in play: A holds at its countdown and sends 24 bytes, the server
+  loads "the battle before it with 1 more, 2 in all", both go on "from round 1, 0 of 2 turns played"; four host ends
+  after it, each taken on both games at the same tick and state; B's 74 state changes are A's last 74, tick for tick.
+  Not checked: the Rust game as a peer (its Skate 2 script is the same one; the carry and the end are its own sources), a
+  carry with scores (the test pads score nothing), Round Lock in a 1-Up, the host's rows by hand.
+
 ## Not done / open
 
 - How a Skate 2 Rust game DRAWS this port's skater was not seen (its capture mode cannot be used online): it takes
@@ -916,7 +1047,8 @@ update ... after a run and it should also expand to fit more score", "it keeps f
 - No protocol field says which physics a player uses (the Rust port's `skate3_physics` flag is local only), so
   nothing is reported.
 - Remote looks: done 2026-11-17 ("Other players' skaters" above; its own open items are listed there). Remote
-  sound: the board's rolling, pops and landings (above); its grinds, flips, clothing and footsteps are not played. Chat entry, freeskate activities (Skate 3's `freeskate_ol_*` type 42 graphs), Death Race
+  sound: done 2026-11-24 for the objects TU3 runs for another skater ("The other player's whole sound" below); the flip
+  whoosh, hand grabs and treatments are the local skater's only, in TU3 as in the Rust port. Chat entry, freeskate activities (Skate 3's `freeskate_ol_*` type 42 graphs), Death Race
   (`race_shared`), 1-Up's score-to-beat bar and Hall of Meat's scoring HUD, the results screen of Spot Battle and Hall
   of Meat (the rows show as central messages). Done since this list was first written: the trick HUD record, spectating
   cameras, the online menus and the session browser, the voting HUD, the versus results screen (sections above).

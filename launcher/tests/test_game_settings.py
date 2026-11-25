@@ -45,3 +45,16 @@ def test_reads_kinds_and_writes_only_the_value(tmp_path: Path) -> None:
     written = path.read_bytes().decode()
     assert written == CONFIG.replace("graphics_overhaul = off", "graphics_overhaul = on").replace("exposure_ev = -1", "exposure_ev = -0.75").replace("\n", "\r\n")
     assert GameSettings(path).load().find("mods", "graphics_overhaul").value == "on"
+
+
+def test_path_settings_have_file_and_folder_pickers(qtbot, tmp_path: Path) -> None:
+    from PyQt5.QtWidgets import QPushButton
+    from gui.game_settings_panel import GameSettingsPanel
+    config = tmp_path / "config.ini"
+    config.write_text("[online]\n# Your Skate 2: its disc image or a folder.\nskate2_data =\n# Your name.\nonline_name =\n", encoding="utf-8")
+    panel = GameSettingsPanel()
+    qtbot.addWidget(panel)
+    panel.set_file(config)
+    names = {button.objectName() for button in panel.findChildren(QPushButton)}
+    assert {"pick_skate2_data_file", "pick_skate2_data_folder"} <= names  # the Skate 2 ISO or its folder
+    assert not any(name.startswith("pick_online_name") for name in names)  # a plain text setting has none

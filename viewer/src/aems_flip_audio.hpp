@@ -1796,9 +1796,12 @@ class AemsGrindAudio {
         p[8] = 1024; p[9] = surface; p[10] = layer;
         p[11] = static_cast<std::int32_t>(std::trunc(std::clamp(tuning.v[static_cast<std::size_t>(layer)] * 32767.f,
                                                                 0.f, 2147483520.f)));
-        p[12] = 0; p[13] = 1; p[14] = 1; p[15] = std::clamp(mix.level6, 0, 32767); p[16] = 5;
+        // Words 13 / 14: the local player, 15: its Rail output 6 flange send (INFERRED from the flip packet's 24 / 25 / 26
+        // and the Rust port's rail.rs new_grind: local 0 and no flange for another skater).
+        p[12] = 0; p[13] = local_ ? 1 : 0; p[14] = local_ ? 1 : 0; p[15] = local_ ? std::clamp(mix.level6, 0, 32767) : 0; p[16] = 5;
         return p;
     }
+    bool local_{true};
     void render(std::array<float, kAemsFlipBlockSamples>& block) {
         std::lock_guard lock(mutex_);
         voices_.render(block);
@@ -1832,6 +1835,8 @@ public:
         user_gain_ = std::clamp(std::isfinite(gain) ? gain : 0.f, 0.f, 1.f);
         voices_.set_user_gain(base_gain_ * user_gain_);
     }
+    // ==== online ==== TU3's second CSTATE_Player's Rail grind loop (another skater): not the local player.
+    void make_remote() { std::lock_guard lock(mutex_); local_ = false; }
     void update(bool grinding, std::int32_t family, std::int32_t surface, float speed,
                 const RailGrindMixUpdate& mix) {
         std::lock_guard lock(mutex_);

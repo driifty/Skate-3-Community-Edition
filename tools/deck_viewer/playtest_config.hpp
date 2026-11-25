@@ -125,7 +125,8 @@ struct Config {
 };
 
 // ==== mods ==== the [mods] keys: one per mod built into the game (skate3::modding::builtin_mods' config_key).
-inline constexpr std::array<std::string_view, 5> mod_keys{"graphics_overhaul", "hud_colours", "custom_logos", "clean_replays", "skater_trail"};
+inline constexpr std::array<std::string_view, 7> mod_keys{"graphics_overhaul", "hud_colours", "custom_logos", "clean_replays",
+                                                          "party_play_plus", "regular_board_catch", "skater_trail"};
 
 // ==== speed wobble ==== the [dev] tuning ranges (HOST; 1 / 0 / 1 = TU3).
 inline constexpr float speed_wobble_strength_max = 5.f, speed_wobble_start_min = -20.f, speed_wobble_start_max = 50.f, speed_camera_shake_max = 5.f;
@@ -176,6 +177,12 @@ inline const char* default_text =
     "custom_logos = on\n"
     "# Hide the Show LS prompt while the replay controls are hidden.\n"
     "clean_replays = on\n"
+    "# Party Play+: Party Play for 1 to 4 players with your own skater (The Legend), Easy physics, no ready screen\n"
+    "# between turns when you play alone.\n"
+    "party_play_plus = on\n"
+    "# Regular Board Catch: in regular stance the automatic board catch only takes a jump already headed for the deck (off by\n"
+    "# default).\n"
+    "regular_board_catch = off\n"
     "# Skater Trail: a glowing neon trail behind your board (its colour, length and thickness in Game Settings > Mods).\n"
     "skater_trail = off\n"
     "\n"
@@ -200,7 +207,8 @@ inline const char* default_text =
     "# games are shared with Skate 2 PC port players; S.K.A.T.E., Spot Battle and Hall of Meat are too when your Skate 2\n"
     "# data is found (below), else those three are between players of this game. Empty = start offline (the usual way).\n"
     "online_challenge =\n"
-    "# Your Skate 2 data folder (the one holding data\\db\\db.big), for S.K.A.T.E., Spot Battle and Hall of Meat games shared\n"
+    "# Your Skate 2: its disc image (the Xbox 360 .iso, read in place), or a folder holding data\\db\\db.big. For S.K.A.T.E.,\n"
+    "# Spot Battle and Hall of Meat games shared\n"
     "# with Skate 2 PC port players: those run Skate 2's own challenge scripts, read from your copy of Skate 2. Empty = a\n"
     "# folder named \"skate 2 data\" beside the game's folders, if there is one.\n"
     "skate2_data =\n"

@@ -82,8 +82,9 @@ LobbyInfo read_lobby(Reader& r) {
 
 FactsNotes read_notes(Reader& r) {
     const std::uint32_t counts = r.varint_u32();
-    const std::size_t votes = counts & 0xf, left = (counts >> 4) & 0xf, syncing = (counts >> 8) & 1, presented = (counts >> 9) & 0xf;
-    if (votes > MAX_PLAYERS || left > MAX_PLAYERS || (counts >> 13) != 0) throw DecodeError("facts notes");
+    const std::size_t votes = counts & 0xf, left = (counts >> 4) & 0xf, syncing = (counts >> 8) & 1, presented = (counts >> 9) & 0xf,
+                      ended = (counts >> 13) & 1;
+    if (votes > MAX_PLAYERS || left > MAX_PLAYERS || (counts >> 14) != 0) throw DecodeError("facts notes");
     const auto player = [&r]() {
         const std::uint8_t index = r.u8();
         if (index >= MAX_PLAYERS) throw DecodeError("player out of range");
@@ -107,6 +108,7 @@ FactsNotes read_notes(Reader& r) {
         notes.presented.push_back(event);
     }
     notes.syncing = syncing == 1;
+    notes.ended = ended == 1;
     return notes;
 }
 
@@ -153,7 +155,7 @@ ServerMessage decode(ByteSpan bytes) {
     Reader r(bytes);
     ServerMessage m;
     const std::uint8_t tag = r.u8();
-    if (tag > std::uint8_t(Kind::HostChanged)) throw DecodeError("unknown server message");
+    if (tag > std::uint8_t(Kind::ChallengeCarry)) throw DecodeError("unknown server message");
     m.kind = static_cast<Kind>(tag);
     switch (m.kind) {
     case Kind::Welcome: m.user_id = r.u64(); break;
@@ -260,6 +262,17 @@ ServerMessage decode(ByteSpan bytes) {
         m.timeout = r.u32();
         break;
     case Kind::HostChanged: m.user_id = r.u64(); break;
+    case Kind::ChallengeOption:
+        m.code = r.u8();
+        m.value = r.u32();
+        break;
+    case Kind::ChallengeEnded:
+    case Kind::ChallengeJoining: break;
+    case Kind::ChallengeCarry: {
+        const auto data = r.bytes(MAX_CARRY);
+        m.data.assign(data.begin(), data.end());
+        break;
+    }
     }
     r.finish();
     return m;
@@ -366,7 +379,7 @@ Bytes facts(std::uint32_t tick, std::uint32_t stint, const FactsNotes& notes, By
     w.varint(tick);
     w.varint(stint);
     const std::size_t votes = std::min(notes.votes.size(), MAX_PLAYERS), left = std::min(notes.left.size(), MAX_PLAYERS), presented = std::min(notes.presented.size(), MAX_PRESENTED);
-    w.varint(votes | left << 4 | (notes.syncing ? 1u : 0u) << 8 | presented << 9);
+    w.varint(votes | left << 4 | (notes.syncing ? 1u : 0u) << 8 | presented << 9 | (notes.ended ? 1u : 0u) << 13);
     for (std::size_t i = 0; i < votes; ++i) {
         w.u8(notes.votes[i].first);
         w.signed_(notes.votes[i].second);
@@ -465,7 +478,103 @@ Bytes stalled(std::uint64_t user_id, std::uint32_t tick) {
     return w.take();
 }
 
+Bytes carry(std::uint32_t session, ByteSpan data) {
+    Writer w;
+    w.u8(25);
+    w.u32(session);
+    w.bytes(data.subspan(0, std::min(data.size(), MAX_CARRY)));
+    return w.take();
+}
+
 } // namespace client_message
+
+std::optional<Bytes> encode_carry(const SpotBattleCarry& carry, const std::vector<std::uint64_t>& players) {
+    const auto user = [&](std::int32_t index) -> std::optional<std::uint64_t> {
+        if (index < 0 || static_cast<std::size_t>(index) >= players.size()) return std::nullopt;
+        return players[static_cast<std::size_t>(index)];
+    };
+    if (carry.round < 0 || carry.played < 0 || carry.played > 255 || carry.order.size() > 255 || carry.ranking.size() > 255) return std::nullopt;
+    Writer w;
+    w.u8(1); // CARRY_VERSION
+    w.varint(static_cast<std::uint64_t>(carry.round));
+    w.u8(static_cast<std::uint8_t>(carry.played));
+    w.u8(static_cast<std::uint8_t>(carry.order.size()));
+    for (const std::int32_t index : carry.order) {
+        const auto id = user(index);
+        if (!id) return std::nullopt;
+        w.u64(*id);
+    }
+    w.u8(static_cast<std::uint8_t>(carry.ranking.size()));
+    for (const SpotBattleCarry::Rank& rank : carry.ranking) {
+        const auto id = user(rank.player);
+        if (!id) return std::nullopt;
+        w.u64(*id);
+        w.signed_(rank.score);
+        w.u8(rank.bonus ? 1 : 0);
+    }
+    const auto voted = carry.vote ? user(carry.vote->second) : std::nullopt; // a vote of a player not in the table: none
+    if (voted) {
+        w.u8(1);
+        w.signed_(carry.vote->first);
+        w.u64(*voted);
+    } else {
+        w.u8(0);
+    }
+    return w.take();
+}
+
+std::optional<SpotBattleCarry> decode_carry(ByteSpan data, const std::vector<std::uint64_t>& players) {
+    const auto index = [&](std::uint64_t user_id) -> std::optional<std::int32_t> {
+        const auto at = std::find(players.begin(), players.end(), user_id);
+        if (at == players.end()) return std::nullopt;
+        return static_cast<std::int32_t>(at - players.begin());
+    };
+    try {
+        Reader r(data);
+        if (r.u8() != 1) return std::nullopt;
+        const std::uint64_t round = r.varint();
+        if (round < 1 || round > 0x7fffffffull) return std::nullopt;
+        SpotBattleCarry carry;
+        carry.round = static_cast<std::int32_t>(round);
+        const std::size_t played = r.u8();
+        std::size_t count = r.u8();
+        if (count > MAX_PLAYERS) return std::nullopt;
+        for (std::size_t position = 0; position < count; ++position) {
+            const auto player = index(r.u64());
+            if (!player) continue;
+            if (std::find(carry.order.begin(), carry.order.end(), *player) != carry.order.end()) return std::nullopt;
+            carry.order.push_back(*player);
+            if (position < played) ++carry.played;
+        }
+        count = r.u8();
+        if (count > MAX_PLAYERS) return std::nullopt;
+        for (std::size_t k = 0; k < count; ++k) {
+            const std::uint64_t user_id = r.u64();
+            const std::int64_t score = r.signed_();
+            if (score < INT32_MIN || score > INT32_MAX) return std::nullopt;
+            const bool bonus = r.u8() != 0;
+            const auto player = index(user_id);
+            if (!player) continue;
+            for (const auto& ranked : carry.ranking)
+                if (ranked.player == *player) return std::nullopt;
+            carry.ranking.push_back({*player, static_cast<std::int32_t>(score), bonus});
+        }
+        if (r.u8() != 0) {
+            const std::int64_t score = r.signed_();
+            if (score < INT32_MIN || score > INT32_MAX) return std::nullopt;
+            if (const auto voted = index(r.u64())) carry.vote = std::make_pair(static_cast<std::int32_t>(score), *voted);
+        }
+        r.finish();
+        for (std::int32_t player = 0; player < static_cast<std::int32_t>(players.size()); ++player) {
+            if (std::find(carry.order.begin(), carry.order.end(), player) == carry.order.end()) carry.order.push_back(player);
+            if (std::none_of(carry.ranking.begin(), carry.ranking.end(), [&](const SpotBattleCarry::Rank& ranked) { return ranked.player == player; }))
+                carry.ranking.push_back({player, 0, false});
+        }
+        return carry;
+    } catch (const DecodeError&) {
+        return std::nullopt;
+    }
+}
 
 std::optional<ServerMessage> decode_server_message(ByteSpan bytes) {
     try {
@@ -479,7 +588,8 @@ const char* server_message_name(ServerMessage::Kind kind) {
     static constexpr const char* names[] = {"Welcome",    "Refused",       "PlayNowResult",      "GameJoined",   "GameAttributes", "PrivacyChanged",    "PlayerJoin",
                                             "PlayerLeave", "Recipe",       "GameReset",          "SyncPoint",    "AllPlayersComplete", "FinalResults",  "GameTimer",
                                             "ExitPostChallenge", "GameChange", "Kicked",         "Facts",        "RemoteFrames",   "FrameAck",          "Pong",
-                                            "Vote",       "ChatEnabled",   "Chat",               "Lobbies",      "ChallengeLeave", "GameProposal",      "HostChanged"};
+                                            "Vote",       "ChatEnabled",   "Chat",               "Lobbies",      "ChallengeLeave", "GameProposal",      "HostChanged",
+                                            "ChallengeOption", "ChallengeEnded", "ChallengeJoining", "ChallengeCarry"};
     const std::size_t index = static_cast<std::size_t>(kind);
     return index < std::size(names) ? names[index] : "?";
 }

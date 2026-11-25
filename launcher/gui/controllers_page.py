@@ -20,6 +20,8 @@ from backend.controllers.pad_config import MAX_PLAYERS, SKATE3_TITLE_IDS, Handle
 from backend.controllers.pad_mapping import XBOX, Ps3Button, XboxPad
 from generated.controllersui import Ui_ControllersPage
 
+from .ui_scale import scale_of
+
 EDITABLE_HANDLERS = (Handler.null, Handler.keyboard, Handler.ds3, Handler.ds4, Handler.dualsense, Handler.xinput, Handler.mm)
 HAS_RUMBLE = (Handler.ds3, Handler.ds4, Handler.dualsense, Handler.xinput)
 HAS_RGB = (Handler.ds4, Handler.dualsense)
@@ -72,6 +74,12 @@ class FlowLayout(QLayout):
 
     def sizeHint(self) -> QSize:  # noqa: N802 (Qt)
         return self.minimumSize()
+
+    def natural_width(self) -> int:
+        """The width with every box on one line (ControllersPage.natural_size)."""
+        hints = [item.sizeHint().width() for item in self._items if not item.isEmpty()]
+        m = self.contentsMargins()
+        return sum(hints) + self.spacing() * max(0, len(hints) - 1) + m.left() + m.right()
 
     def minimumSize(self) -> QSize:  # noqa: N802 (Qt)
         size = QSize()
@@ -143,7 +151,7 @@ class BindingButton(QPushButton):
 
     def sizeHint(self) -> QSize:  # noqa: N802 (Qt): wide enough for the whole text when there is room
         hint = super().sizeHint()
-        return QSize(max(hint.width(), self.fontMetrics().horizontalAdvance(self._full) + 24), hint.height())
+        return QSize(max(hint.width(), self.fontMetrics().horizontalAdvance(self._full) + round(24 * scale_of(self))), hint.height())
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802 (Qt): the text never holds the page wider than the launcher
         return QSize(72, super().minimumSizeHint().height())
@@ -247,6 +255,7 @@ class StickPreview(QWidget):
         super().__init__(parent)
         self.setMinimumSize(320, 180)
         self.editor: Editor | None = None
+        self._k = 1.0
 
     def paintEvent(self, event) -> None:  # noqa: N802 (Qt)
         p = QPainter(self)
@@ -257,22 +266,24 @@ class StickPreview(QWidget):
         live, c = e.live, e.current().config
         h = e.native_handler()
         thumb, trig = thumb_max(h), trigger_max(h)
+        k = self._k = scale_of(self)  # the window's scale (gui/ui_scale.py): every length below is a full-size one times k
         w = self.width()
-        left_x = (w * 0.5 - 60) / 2.0  # each stick centred in the space beside the two trigger bars
-        radius = max(20.0, min(70.0, (self.height() - 40) / 2.0, left_x - 8))
-        cy = 12 + radius
+        left_x = (w * 0.5 - 60 * k) / 2.0  # each stick centred in the space beside the two trigger bars
+        radius = max(20.0 * k, min(70.0 * k, (self.height() - 40 * k) / 2.0, left_x - 8 * k))
+        cy = 12 * k + radius
         right_x = w - left_x
         self._stick(p, QPointF(left_x, cy), radius, "Left", live.raw.lx, live.raw.ly, live.emulated.lx, live.emulated.ly,
                     c.lstickdeadzone, c.lstick_anti_deadzone, thumb, live.connected)
         self._stick(p, QPointF(right_x, cy), radius, "Right", live.raw.rx, live.raw.ry, live.emulated.rx, live.emulated.ry,
                     c.rstickdeadzone, c.rstick_anti_deadzone, thumb, live.connected)
         bar_h = radius * 2
-        self._trigger(p, QRectF(w * 0.5 - 52, 12, 24, bar_h), "L2", live.raw[Ps3Button.l2], live.emulated[Ps3Button.l2], c.ltriggerthreshold, trig, live.connected)
-        self._trigger(p, QRectF(w * 0.5 + 28, 12, 24, bar_h), "R2", live.raw[Ps3Button.r2], live.emulated[Ps3Button.r2], c.rtriggerthreshold, trig, live.connected)
+        self._trigger(p, QRectF(w * 0.5 - 52 * k, 12 * k, 24 * k, bar_h), "L2", live.raw[Ps3Button.l2], live.emulated[Ps3Button.l2], c.ltriggerthreshold, trig, live.connected)
+        self._trigger(p, QRectF(w * 0.5 + 28 * k, 12 * k, 24 * k, bar_h), "R2", live.raw[Ps3Button.r2], live.emulated[Ps3Button.r2], c.rtriggerthreshold, trig, live.connected)
         p.end()
 
     def _stick(self, p: QPainter, c: QPointF, r: float, name: str, raw_x: int, raw_y: int, x: int, y: int, dz: int, adz: int,
                thumb: int, connected: bool) -> None:
+        k = self._k
         p.setPen(QPen(QColor("#343e43"), 1))
         p.setBrush(QColor("#0d1011"))
         p.drawEllipse(c, r, r)
@@ -295,32 +306,33 @@ class StickPreview(QWidget):
                 return (v - 127.5) / 127.5 * r
             p.setPen(Qt.NoPen)
             p.setBrush(QColor("#98a2aa"))
-            p.drawEllipse(QPointF(c.x() + pos(raw_x), c.y() + pos(raw_y)), 4, 4)
+            p.drawEllipse(QPointF(c.x() + pos(raw_x), c.y() + pos(raw_y)), 4 * k, 4 * k)
             p.setBrush(QColor("#ff7400"))
-            p.drawEllipse(QPointF(c.x() + pos(x), c.y() + pos(y)), 5, 5)
+            p.drawEllipse(QPointF(c.x() + pos(x), c.y() + pos(y)), 5 * k, 5 * k)
         p.setPen(QColor("#98a2aa"))
         text = f"{name}  {x}, {y}" if connected else name
-        half = min(90.0, c.x() - 2.0, self.width() - c.x() - 2.0, max(r + 20.0, 50.0))  # clear of the trigger bars' labels
-        p.drawText(QRectF(c.x() - half, c.y() + r + 2, 2 * half, 18), Qt.AlignCenter, text)
+        half = min(90.0 * k, c.x() - 2.0, self.width() - c.x() - 2.0, max(r + 20.0 * k, 50.0 * k))  # clear of the trigger bars' labels
+        p.drawText(QRectF(c.x() - half, c.y() + r + 2 * k, 2 * half, 18 * k), Qt.AlignCenter, text)
 
     def _trigger(self, p: QPainter, rect: QRectF, name: str, raw: int, value: int, threshold: int, trig: int, connected: bool) -> None:
+        k = self._k
         p.setPen(QPen(QColor("#343e43"), 1))
         p.setBrush(QColor("#0d1011"))
-        p.drawRoundedRect(rect, 3, 3)
-        inner = rect.height() - 4
+        p.drawRoundedRect(rect, 3 * k, 3 * k)
+        inner = rect.height() - 4 * k
         if connected:
             p.setPen(Qt.NoPen)
             raw_h, value_h = raw * inner / 255, value * inner / 255
             p.setBrush(QColor("#98a2aa"))
-            p.drawRect(QRectF(rect.x() + 2, rect.bottom() - 2 - raw_h, 9, raw_h))
+            p.drawRect(QRectF(rect.x() + 2 * k, rect.bottom() - 2 * k - raw_h, 9 * k, raw_h))
             p.setBrush(QColor("#ff7400"))
-            p.drawRect(QRectF(rect.x() + 13, rect.bottom() - 2 - value_h, 9, value_h))
+            p.drawRect(QRectF(rect.x() + 13 * k, rect.bottom() - 2 * k - value_h, 9 * k, value_h))
         if trig:
-            ty = rect.bottom() - 2 - inner * min(1.0, threshold / trig)
+            ty = rect.bottom() - 2 * k - inner * min(1.0, threshold / trig)
             p.setPen(QPen(QColor("#e6b450"), 1))
-            p.drawLine(QPointF(rect.x() - 3, ty), QPointF(rect.right() + 3, ty))
+            p.drawLine(QPointF(rect.x() - 3 * k, ty), QPointF(rect.right() + 3 * k, ty))
         p.setPen(QColor("#98a2aa"))
-        p.drawText(QRectF(rect.x() - 20, rect.bottom() + 2, 64, 18), Qt.AlignCenter, name)
+        p.drawText(QRectF(rect.x() - 20 * k, rect.bottom() + 2 * k, 64 * k, 18 * k), Qt.AlignCenter, name)
 
 
 def game_word(pad: XboxPad) -> str:
@@ -348,6 +360,8 @@ class _KeyGate(QObject):
 
 
 class ControllersPage(QWidget):
+    contents_changed = pyqtSignal()  # after the boxes shown change (the window fits its scale again)
+
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.ui = Ui_ControllersPage()
@@ -382,7 +396,8 @@ class ControllersPage(QWidget):
         pickers = [self.ui.handlerGroup, self.ui.deviceGroup, self.ui.profileGroup]
         for g in pickers:  # out of the .ui's fixed row: they wrap when the launcher is narrow
             self.ui.pickersLayout.removeWidget(g)
-        self.ui.pageLayout.insertWidget(self.ui.pageLayout.indexOf(self.ui.playerTabsHost) + 1, _flow(*pickers))
+        self._pickers = _flow(*pickers)
+        self.ui.pageLayout.insertWidget(self.ui.pageLayout.indexOf(self.ui.playerTabsHost) + 1, self._pickers)
         self.ui.saveControllersButton.setObjectName("saveControllersButton")
         self.ui.filesLabel.setWordWrap(True)  # the input_configs path: wraps instead of widening the page
         self.ui.filesLabel.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
@@ -566,7 +581,9 @@ class ControllersPage(QWidget):
         top.setColumnStretch(1, 5)
         top.setColumnStretch(2, 2)
         body.addLayout(top)
-        body.addWidget(_flow(*options))
+        self._top = top
+        self._control_flows = [_flow(*options)]
+        body.addWidget(self._control_flows[-1])
         # the stick and trigger numbers
         band = []
         for title, rows in (("Analog Stick Deadzones", (("L", "lstickdeadzone", "Left Stick Deadzone (in the handler's units)."),
@@ -593,7 +610,8 @@ class ControllersPage(QWidget):
         g.addWidget(QLabel("R"), 1, 0)
         self._spin_field(g, 1, 1, "rpadsquircling", 20000, 500, "Right Pad Squircling Factor.")
         band.append(box)
-        body.addWidget(_flow(*band))
+        self._control_flows.append(_flow(*band))
+        body.addWidget(self._control_flows[-1])
         band = []
         box, g = self._group("Analog Limiter")
         g.addWidget(self._binding("Analog Limiter Button"), 0, 0)
@@ -614,8 +632,38 @@ class ControllersPage(QWidget):
         note.setObjectName("dimLabel")
         g.addWidget(note, 1, 0)
         band.append(box)
-        body.addWidget(_flow(*band))
+        self._control_flows.append(_flow(*band))
+        body.addWidget(self._control_flows[-1])
         body.addStretch(1)
+
+    def natural_size(self) -> QSize:
+        """The page's size with every row of boxes on one line and nothing scrolled, at the window's current scale. The
+        window draws itself at the scale that makes this fit (MainWindow._fit_ui_scale, gui/ui_scale.py)."""
+        self.ensurePolished()
+        page = self.ui.pageLayout
+        scroll = self.ui.controlsScroll
+        controls = scroll.widget()
+        frame = 2 * scroll.frameWidth()
+        cm = controls.layout().contentsMargins()
+        inner = max([self._top.sizeHint().width()] + [f.layout().natural_width() for f in self._control_flows])
+        width = max(inner + cm.left() + cm.right() + frame, self._pickers.layout().natural_width())
+        items = [page.itemAt(i) for i in range(page.count())]
+        items = [item for item in items if not item.isEmpty()]
+        for item in items:
+            if item.widget() not in (scroll, self._pickers):
+                width = max(width, item.sizeHint().width())
+        height = 0
+        for item in items:
+            if item.widget() is scroll:
+                inside = controls.heightForWidth(width - frame) if controls.hasHeightForWidth() else -1
+                height += (inside if inside >= 0 else controls.sizeHint().height()) + frame
+            elif item.hasHeightForWidth():
+                height += item.heightForWidth(width)
+            else:
+                height += item.sizeHint().height()
+        m = page.contentsMargins()
+        height += page.spacing() * max(0, len(items) - 1) + m.top() + m.bottom()
+        return QSize(width + m.left() + m.right(), height)
 
     @staticmethod
     def _set_combo_text(combo: QComboBox, text: str) -> None:
@@ -805,6 +853,7 @@ class ControllersPage(QWidget):
         self.ui.restoreDefaultsButton.setEnabled(on)
         self._shown_signature = None
         self._tick_view()
+        self.contents_changed.emit()
 
     def _fill_profiles(self) -> None:
         e = self.editor

@@ -560,6 +560,17 @@ CrossbarMenuModel::CrossbarMenuModel(const CrossbarTables& tables, const AptLoca
     leave_challenge_item_.label = "##Leave Challenge";
     leave_challenge_item_.help = "##Leave the challenge and wait in the lobby";
     leave_challenge_item_.sub_option_kind = -1;
+    // ==== online 0.3.6 ==== the Skate 2 Rust port's host rows (ui/online_hub.rs, ui/pause_menu.rs): Challenge Options in the lobby
+    // (Infinite Rounds for a Spot Battle, Round Lock for a 1-Up) and End Challenge, the first row while an Infinite Rounds
+    // battle plays. HOST: Quit Session's row (icon) with their own names, as Leave Challenge.
+    challenge_options_item_ = leave_challenge_item_;
+    challenge_options_item_.name = "ChallengeOptions";
+    challenge_options_item_.label = "##Challenge Options";
+    challenge_options_item_.help = "##The challenge's options (host)";
+    end_challenge_item_ = leave_challenge_item_;
+    end_challenge_item_.name = "EndChallenge";
+    end_challenge_item_.label = "##End Challenge";
+    end_challenge_item_.help = "##End the challenge for everyone (host)";
 }
 
 bool CrossbarMenuModel::set_mode(std::string_view key) {
@@ -611,6 +622,12 @@ std::vector<const CrossbarItem*> CrossbarMenuModel::rows(int menu) const {
         if (const auto* item = tables_->item(name)) out.push_back(item);
     }
     if (!leave_listed) out.push_back(&leave_challenge_item_);
+    if (online_tab && facts.online_options && !facts.online_round) { // ==== online 0.3.6 ==== after Host Options, else above the quit rows
+        const auto host = std::find_if(out.begin(), out.end(), [](const CrossbarItem* item) { return item->name == "HostOptions"; });
+        const auto quit = std::find_if(out.begin(), out.end(), [](const CrossbarItem* item) { return item->name == "LeaveChallenge" || item->name == "QuitSession"; });
+        out.insert(host != out.end() ? host + 1 : quit, &challenge_options_item_);
+    }
+    if (online_tab && facts.online_end) out.insert(out.begin(), &end_challenge_item_); // ==== online 0.3.6 ==== its first row
     // ==== online ==== HOST: Edit Skaters in a session's lobby. TU3's online modes have no such row (their Main tab holds
     // the career profile only); the Skate 2 Rust port added one to its online pause menu (session/online/edit_skater.rs:
     // offered while no round runs), and the user asked for it here (2026-11-16: "i cant edit skater now"). It is the

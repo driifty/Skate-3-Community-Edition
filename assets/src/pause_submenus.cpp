@@ -930,6 +930,11 @@ void OptionsScreen::on_open() { // OnEnter 0x8260BF58 (+68 = 0) and intro comple
     selection_ = -1;
     host_stack_.clear();                       // HOST
     host_revision_ = host_settings().revision; // HOST
+    direct_ = false;
+    if (!open_on.empty()) { // HOST: straight to that host screen
+        if (const int k = host_settings().find(open_on); k >= 0) { screen_ = kHostScreen + k; direct_ = true; }
+        open_on.clear();
+    }
     queue_state(1);
 }
 void OptionsScreen::change(int row, int direction) { // ReceiveInput 0x8260C258, left / right on the highlighted row
@@ -980,6 +985,7 @@ bool OptionsScreen::on_input(FeInput in) {
     switch (in) {
     case FeInput::back:
         if (screen_ >= kHostScreen && screen_ < kHostEntry) { // HOST: a mod system screen: back to the screen it was opened from
+            if (direct_ && host_stack_.empty()) return true; // opened on it (open_on): B closes the screen
             screen_ = host_stack_.empty() ? 1 : host_stack_.back();
             if (!host_stack_.empty()) host_stack_.pop_back();
             queue_state(1);
@@ -1444,7 +1450,16 @@ void PartyPlayScreen::on_prepare() {
 }
 void PartyPlayScreen::on_open() { // OnEnter 0x8260EAB8: 2 players, editing player 0, every skater index 0, event 0, location 0
     page_ = player_ = event_ = location_ = 0;
-    players_ = 2;
+    // ==== Party Play+ ==== one player to start with, and The Legend (the player's own skater, Free Play's label for it) first
+    const bool own_listed = !recipes_.empty() && recipes_.front() == "player";
+    if (party_plus && !own_listed) {
+        skaters_.insert(skaters_.begin(), "#The Legend");
+        recipes_.insert(recipes_.begin(), "player");
+    } else if (!party_plus && own_listed) {
+        skaters_.erase(skaters_.begin());
+        recipes_.erase(recipes_.begin());
+    }
+    players_ = party_plus ? 1 : 2;
     skater_ = {};
     started_ = false;
     queue_state(1); // page 0's setup (0x8260EB78): SelectPlayers
@@ -1457,7 +1472,7 @@ bool PartyPlayScreen::on_input(FeInput in) { // ReceiveInput 0x8260F0B8 (the mov
     case 0: // the player count, 2..4 (no wrap)
         if (in == FeInput::select) { page_ = 1; queue_state(3); }
         else if (in == FeInput::back) return true; // restores the saved game mode and pops
-        else if ((in == FeInput::left && players_ > 2) || (in == FeInput::right && players_ < 4)) { players_ += step; queue_state(2); }
+        else if ((in == FeInput::left && players_ > (party_plus ? 1 : 2)) || (in == FeInput::right && players_ < 4)) { players_ += step; queue_state(2); } // Party Play+: from 1
         break;
     case 1: // each player's skater: up / down the player, left / right the skater (0x8260FBC8 / 0x8260FAB0 skip unusable ones)
         if (in == FeInput::select) { page_ = 2; queue_state(6); }

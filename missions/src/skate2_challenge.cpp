@@ -764,6 +764,207 @@ function h_fix_5D7772E746ED13EC(self, message, vars)
 end
 )lua";
 
+// ==== online 0.3.6 ==== The Skate 2 Rust port's Spot Battle end and join (script_fixes.rs END_SOURCE and JOIN_SOURCE,
+// verbatim) and this game's wrappers that run them where that port's runtime.rs does (spot_battle_join,
+// capture_spot_battle, end_spot_battle): the host's End Challenge of an Infinite Rounds battle, and a battle that holds its
+// next turn for a player waiting to join it, then starts again from the carried state with that player in it.
+constexpr std::uint64_t kSpotBattleSetupEnter = 0x8ABF7CB1DBB6F3C4ull; // setup's stateenter (goes on to the flythrough)
+constexpr std::uint64_t kSpotBattleResetEnter = 0x77065C3F6237701Aull; // reset's stateenter (the first round)
+constexpr std::uint64_t kSkate3OneUpSetupRound = 0x3A771A0DE883277Cull; // Skate 3's own 1-Up graph's setup_round stateenter
+const char* const kSpotBattleJoinSource = R"lua(
+function pc_end_spot_battle(self, state, vars)
+    if vars.ActivePlayerID == nil then
+        return false
+    end
+    if state == "challenge_running" then
+        if vars.EndRunTimerID ~= nil then
+            ChallengeTimer.RemoveCountdownTimer(vars.EndRunTimerID)
+            vars.EndRunTimerID = nil
+        end
+        if vars.MainTimerID ~= nil and vars.MainTimerID ~= 0 then
+            ChallengeTimer.RemoveCountdownTimer(vars.MainTimerID)
+            vars.MainTimerID = 0
+            HUD2.Show(self.Name, HUD2.eHUDComponent.TimerHUD, false)
+        end
+        ChangeState("end_turn")
+    elseif state == "countdown" then
+        if vars.CountdownTimerID ~= nil and vars.CountdownTimerID ~= 0 then
+            ChallengeTimer.RemoveCountdownTimer(vars.CountdownTimerID)
+            vars.CountdownTimerID = 0
+            HUD2.Show(self.Name, HUD2.eHUDComponent.CountdownHUD, false)
+        end
+        ChangeState("end_turn")
+    end
+    return true
+end
+
+function pc_spot_battle_setup(handler, self, message, vars)
+    local changeState = ChangeState
+    ChangeState = function(state)
+        if state == "nis_flythrough" then
+            changeState("reset")
+        else
+            changeState(state)
+        end
+    end
+    local ok, problem = pcall(handler, self, message, vars)
+    ChangeState = changeState
+    if not ok then
+        error(problem)
+    end
+end
+
+function pc_spot_battle_restore(self, vars, carry)
+    local players = vars.NumPlayers
+    if table.getn(carry.Order) ~= players or table.getn(carry.Ranking) ~= players then
+        return false
+    end
+    vars.CurrentRound = carry.Round
+    vars.RoundNumberChanged = false
+    vars.CurrentPlayerIndex = carry.Played
+    for position = 1, players do
+        local player = carry.Order[position]
+        vars.PlayerOrderMap[position] = player
+        vars.PlayerData[player].PlayerOrder = position
+    end
+    for rank = 1, players do
+        local player = carry.Ranking[rank]
+        local data = vars.PlayerData[player]
+        vars.PlayerRankMap[rank] = player
+        data.Rank = rank
+        data.Score = carry.Score[player] or 0
+        data.IsBonusObjectiveComplete = carry.Bonus[player] == true
+        HUD2.LeaderboardHUDSetInt(self.Name, player - 1, data.Score)
+    end
+    for player = 1, players do
+        HUD2.LeaderboardHUDSetRank(self.Name, player - 1, vars.PlayerData[player].Rank)
+    end
+    if carry.VotePlayer ~= nil then
+        vars.HighestVote.Score = carry.VoteScore
+        vars.HighestVote.PlayerID = carry.VotePlayer
+    end
+    return true
+end
+
+-- Community Edition: what that port's runtime.rs does around the sources above.
+-- end_infinite_rounds / end_spot_battle: the end, then NumRounds reads 0 (AttribHost::field_override); a failed end is
+-- taken too (the caller asks no more), as there.
+function pc_end_spot_battle_now(self, state, vars)
+    local ok, taken = pcall(pc_end_spot_battle, self, state, vars)
+    if ok and taken == false then
+        return false
+    end
+    rawset(self, "NumRounds", 0)
+    if not ok then
+        error(taken)
+    end
+    return true
+end
+
+-- capture_spot_battle: the battle's state at a turn's end, the players still in it in turn order and by rank, as 0-based
+-- player indices; nil where the vars are not a battle's between two turns.
+function pc_spot_battle_capture(vars)
+    if vars.LockOut == true then
+        return nil
+    end
+    local count, round, index = vars.NumPlayers, vars.CurrentRound, vars.CurrentPlayerIndex
+    local data, order, ranks = vars.PlayerData, vars.PlayerOrderMap, vars.PlayerRankMap
+    if type(count) ~= "number" or type(round) ~= "number" or type(index) ~= "number" or type(data) ~= "table" or type(order) ~= "table" or type(ranks) ~= "table" then
+        return nil
+    end
+    local function row(id)
+        local r = type(id) == "number" and data[id] or nil
+        if type(r) ~= "table" or type(r.Score) ~= "number" then
+            return nil
+        end
+        return r
+    end
+    local carry = { Round = round, Played = 0, Order = {}, Ranking = {} }
+    for position = 1, count do
+        local id = order[position]
+        local r = row(id)
+        if r == nil then
+            return nil
+        end
+        if r.IsDisconnected ~= true then
+            if position <= index then
+                carry.Played = carry.Played + 1
+            end
+            carry.Order[table.getn(carry.Order) + 1] = id - 1
+        end
+    end
+    for rank = 1, count do
+        local id = ranks[rank]
+        local r = row(id)
+        if r == nil then
+            return nil
+        end
+        if r.IsDisconnected ~= true then
+            carry.Ranking[table.getn(carry.Ranking) + 1] = { id - 1, r.Score, r.IsBonusObjectiveComplete == true }
+        end
+    end
+    local vote = vars.HighestVote
+    if type(vote) == "table" and type(vote.Score) == "number" and type(vote.PlayerID) == "number" and vote.PlayerID >= 1 then
+        carry.VoteScore = vote.Score
+        carry.VotePlayer = vote.PlayerID - 1
+    end
+    return carry
+end
+
+-- spot_battle_join: countdown's stateenter holds the next turn while a player waits to join (Online.SpotBattleHold 2: the
+-- state goes to the server, 1: held until the server loads the battle again); a battle that starts from a carried state
+-- runs setup without its flythrough and ends reset with that state in place. The Skate 3 rules' countdown wrapper, where
+-- there is one, runs inside.
+function h_join_51700D2879657162(self, message, vars, ...)
+    local hold = Online.SpotBattleHold()
+    if hold == 1 then
+        return
+    end
+    if hold == 2 then
+        local carry = pc_spot_battle_capture(vars)
+        if carry ~= nil then
+            Online.SpotBattleCarry(carry)
+            return
+        end
+    end
+    local inner = rawget(_G, "h_skate3_51700D2879657162") or h_51700D2879657162
+    inner(self, message, vars, ...)
+end
+
+function h_join_8ABF7CB1DBB6F3C4(self, message, vars, ...)
+    if Online.HasCarry() == true then
+        pc_spot_battle_setup(h_8ABF7CB1DBB6F3C4, self, message, vars)
+    else
+        h_8ABF7CB1DBB6F3C4(self, message, vars, ...)
+    end
+end
+
+function h_join_77065C3F6237701A(self, message, vars, ...)
+    h_77065C3F6237701A(self, message, vars, ...)
+    local carry = Online.TakeCarry()
+    if type(carry) == "table" then
+        pc_spot_battle_restore(self, vars, carry)
+    end
+end
+)lua";
+
+// ==== online 0.3.6 ==== The host's Round Lock over Skate 3's own 1-Up graph: the Skate 2 Rust port's h_fix_C00A2C1293F4FB42
+// (script_fixes.rs FIXES_SOURCE; its key for the same handler of a linked Skate 3 data folder, skate3/1up/3a771a0de883277c)
+// under this runtime's key for it. setup_round adds one to CurrentStartIndex / CurrentWaitIndex each round; with the lock at
+// a round every round starts at that round's start (and wait, where the 1-Up has one of that number).
+const char* const kRoundLockSource = R"lua(
+function h_lock_3A771A0DE883277C(self, message, vars, ...)
+    h_3A771A0DE883277C(self, message, vars, ...)
+    local round = Online.RoundLock() or 0
+    if round >= 1 and round <= self.StartLocationRotation.Count then
+        vars.CurrentStartIndex = round
+        if round <= self.WaitLocationRotation.Count then
+            vars.CurrentWaitIndex = round
+        end
+    end
+end
+)lua";
+
 // script_fixes.rs corrected(): prepare_follower's online follower search stops at the last follower.
 void correct_chunk(std::uint64_t handler, std::vector<std::uint8_t>& chunk) {
     if (handler != kSkatePrepareFollower) return;
@@ -979,6 +1180,13 @@ std::optional<std::string> finish_skate2_challenge(const Db& db, const sa::Attri
     if (skate3_spot && (out.net_type == 0 || out.net_type == 6)) { // Death Race: its run_heat trigger-enter handler (a split trigger past the next counts)
         Skate2OnlineChallenge::Wrapper w{kSkate3Source, "skate3_handlers", "h_skate3_", {}};
         for (const auto k : {kSpotBattleTimerExpired, kSpotBattleSequenceComplete, kSpotBattleCountdownEnter, kDeathRaceTriggerEnter})
+            if (has_handler(k)) w.handlers.push_back(k);
+        if (!w.handlers.empty()) out.wrappers.push_back(std::move(w));
+    }
+    if (out.net_type == 0) { // ==== online 0.3.6 ==== every Spot Battle: the host's end and the join (after the Skate 3 rules: its
+        // countdown wrapper runs inside this one's)
+        Skate2OnlineChallenge::Wrapper w{kSpotBattleJoinSource, "spot_battle_join", "h_join_", {}};
+        for (const auto k : {kSpotBattleCountdownEnter, kSpotBattleSetupEnter, kSpotBattleResetEnter})
             if (has_handler(k)) w.handlers.push_back(k);
         if (!w.handlers.empty()) out.wrappers.push_back(std::move(w));
     }
@@ -1380,8 +1588,12 @@ std::vector<std::uint8_t> tu3_lua_chunk_from_host(std::span<const std::uint8_t> 
 std::vector<std::uint64_t> skate2_unbound_wrappers(const ChallengeRuntime& rt, const Skate2OnlineChallenge& c) {
     std::vector<std::uint64_t> out;
     lua_State* L = rt.lua();
+    std::map<std::uint64_t, const Skate2OnlineChallenge::Wrapper*> last; // a handler two wrappers name runs through the later one
+    for (const auto& w : c.wrappers)
+        for (const auto k : w.handlers) last[k] = &w;
     for (const auto& w : c.wrappers)
         for (const auto k : w.handlers) {
+            if (last[k] != &w) continue;
             lua_getglobal(L, ("h_" + hex16(k)).c_str());
             lua_getglobal(L, (w.prefix + hex16(k)).c_str());
             if (!lua_isfunction(L, -1) || !lua_rawequal(L, -1, -2)) out.push_back(k);
@@ -1404,8 +1616,12 @@ ChallengeGraphCode skate2_port_graph(const Skate2OnlineChallenge& c, bool skate2
     // The glue: each wrapper source runs verbatim with the shipped handlers it names bound to the originals (so h_<KEY> inside
     // it stays the shipped handler), then every wrapped h_<KEY> is rebound to its wrapper, which the runtime calls by name.
     std::string src = "local originals = {}\n";
-    for (const auto k : {kSpotBattleTimerExpired, kSpotBattleSequenceComplete, kSpotBattleCountdownEnter, kDeathRaceTriggerEnter, kSkateCheckPlayers,
-                         kSkatePlayerDisconnected, kOneUpCheckPlayers, kOneUpPlayerDisconnected})
+    std::vector<std::uint64_t> shipped{kSpotBattleTimerExpired, kSpotBattleSequenceComplete, kSpotBattleCountdownEnter, kDeathRaceTriggerEnter, kSkateCheckPlayers,
+                                       kSkatePlayerDisconnected, kOneUpCheckPlayers, kOneUpPlayerDisconnected};
+    for (const auto& w : c.wrappers) // ==== online 0.3.6 ==== every handler a wrapper names stays the shipped one inside the wrappers
+        for (const auto k : w.handlers)
+            if (std::find(shipped.begin(), shipped.end(), k) == shipped.end()) shipped.push_back(k);
+    for (const auto k : shipped)
         src += "originals[\"h_" + hex16(k) + "\"] = rawget(_G, \"h_" + hex16(k) + "\")\n";
     src += "local env = setmetatable({}, { __index = function(_, k) local o = originals[k] if o ~= nil then return o end return _G[k] end, __newindex = _G })\n";
     int n = 0;
@@ -1429,6 +1645,18 @@ ChallengeGraphCode skate2_port_graph(const Skate2OnlineChallenge& c, bool skate2
     fixes.handlers.push_back({"online_script_fixes", glue_key, tu3_lua_chunk_from_host(host)});
     g.states.push_back(std::move(fixes));
     return g;
+}
+
+std::optional<ChallengeGraphCode> one_up_round_lock_graph(const ChallengeGraphCode& graph) {
+    bool found = false;
+    for (const auto& s : graph.states)
+        for (const auto& h : s.handlers)
+            if (h.key == kSkate3OneUpSetupRound) found = true;
+    if (!found) return std::nullopt;
+    Skate2OnlineChallenge shell;
+    shell.graph = graph;
+    shell.wrappers.push_back({kRoundLockSource, "round_lock", "h_lock_", {kSkate3OneUpSetupRound}});
+    return skate2_port_graph(shell, false);
 }
 
 // ==== skate 2 world ==== Skate 2's own online challenges (research/SKATE2_WORLD.md): the Rust port's

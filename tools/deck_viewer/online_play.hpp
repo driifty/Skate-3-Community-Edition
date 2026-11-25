@@ -81,6 +81,7 @@ struct ChallengeInfo {
     // ==== skate 2 world ==== one of Skate 2's OWN online challenges at a San Vanelona spot (map "sanvanelona", the retail key, the
     // Skate 2 game_type): skate2_online_places.hpp; its round runs Skate 2's own graph and records (research/SKATE2_WORLD.md).
     bool skate2_own = false;
+    int rounds = 0; // ==== online 0.3.6 ==== a 1-Up's round starts (StartLocationRotation): the host's Round Lock picks one
 };
 
 // The challenge types the port runs (TU3's own graphs, as Party Play runs them) and their type on the wire; nullopt for
@@ -724,6 +725,9 @@ struct RemoteView {
     std::uint64_t user_id = 0;
     std::uint64_t look_serial = 0; // which Recipe of this player is current (0: none yet); Session::look has its bytes
     double playout_delay = 0.0; // how far behind its newest frame this remote is shown, in ticks (Playout::delay; for the trace)
+    // 0.3.6 (the Rust port's Skate During Turn Wait): the frame shown carries TURN_WAIT_FLAG, its player skating freely through
+    // another player's turn; the other games leave such a skater undrawn and unheard (remote_skater.rs turn_wait).
+    bool turn_wait = false;
     std::string name;
     std::uint8_t slot = 0;
     Mat4 root = identity();
@@ -831,7 +835,11 @@ public:
     // `scene`: the character-creator set (Edit Skater, the Free Play picker, the Trick Guide's stage), which is not a
     // place of the game. The map, its locations and the game the session is in stay as they are: nothing is sent from
     // the set (update() says Busy), and the district the player comes back to is the one the game is on.
-    void configure(const Settings& settings, std::string_view map_stem, Hash64 hash, bool scene = false) {
+    void configure(const Settings& config, std::string_view map_stem, Hash64 hash, bool scene = false) {
+        // ==== EA Nation sign-in ==== an online row the player picked with config.ini online = off went online for this run
+        // (sign_in): it stays on across map loads.
+        Settings settings = config;
+        if (asked_online_) settings.enabled = true;
         hash_ = hash;
         std::string stem(map_stem);
         for (char& c : stem) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -853,7 +861,7 @@ public:
             const bool fresh = settings != settings_;
             settings_ = settings;
             stop();
-            if (settings_.enabled) start();
+            if (settings_.enabled && !hold_ && !offline_until_asked_) start(true);
             if (fresh) { // what the game was started to do (a test aid); the player's own choice replaces it
                 wish_ = Wish();
                 if (!settings_.challenge.empty()) {
@@ -893,7 +901,13 @@ public:
 
     bool in_round() const { return round_running_; }
     // GameReset(LoadChallenge): the challenge to load (its collection's name). The game answers round_loaded().
-    std::optional<std::string> take_round_load() { return std::exchange(round_load_, std::nullopt); }
+    // The challenge to load. ==== online 0.3.6 ==== a Spot Battle loaded again for a joiner (no lobby in between) leaves the
+    // replaced round's events queued (its Ended above all): they are that round's, which the caller ends itself before it
+    // makes the new round's host, so they go with it (else its Ended would end the new host).
+    std::optional<std::string> take_round_load() {
+        if (round_load_) round_events_.clear();
+        return std::exchange(round_load_, std::nullopt);
+    }
     void round_loaded(bool ok) {
         if (!client_ || !round_loading_) return;
         if (ok) client_->send(net::client_message::challenge_loaded());
@@ -953,6 +967,83 @@ public:
     bool enabled() const { return settings_.enabled; }
     bool in_game() const { return in_game_; }
     bool connected() const { return signed_in_; }
+
+    // ==== EA Nation sign-in ==== (user, 2026-11-24: "make the sign in thing actually be like the connected to ea nation thing
+    // too instead of some random text on the screen"). As the Skate 2 Rust port's online hub (0.3.6 ui/online_hub.rs
+    // Popup::SigningIn and its notices; TU3's StateOnlineSignIn popup 0x26, research/park_editor/remaining.md): while a
+    // sign-in the player sees is under way the game shows the EA Nation popup ID_EANATION / ID_ONLINE_SIGNING_IN (B
+    // cancels: ID_ONLINE_SIGNIN_CANCELLED), it closes once signed in (nothing else is said), and a failure or a lost
+    // connection says so in an EA Nation popup with OK (take_sign_in_notice). main.cpp draws them; a retry after a
+    // failure is silent. HOST: TU3 signs in when an online feature is picked; this game signs in once it is in play.
+    void hold_sign_in(bool hold) { // an interactive game holds the sign-in until it is in play, where the popup can show
+        const bool released = hold_ && !hold;
+        hold_ = hold;
+        if (released && settings_.enabled && !client_ && !offline_until_asked_) start(true);
+    }
+    void sign_in() { // the player asked (an online row while offline): sign in now, with the popup
+        offline_until_asked_ = hold_ = false;
+        if (!settings_.enabled) { // config.ini online = off: picking an online row is the player asking to go online (this run)
+            asked_online_ = settings_.enabled = true;
+            std::cout << "ONLINE the player picked an online row with online off in config.ini: signing in for this run\n";
+        }
+        if (!client_) start(true);
+        else if (!signed_in_) sign_in_seen_ = true;
+    }
+    void cancel_sign_in() { // B on the popup: offline until the player asks again
+        if (!client_ || signed_in_) return;
+        std::cout << "ONLINE sign-in cancelled: offline until the player picks an online row\n";
+        stop();
+        offline_until_asked_ = true;
+        sign_in_seen_ = false;
+    }
+    bool signing_in() const { return client_ && !signed_in_ && sign_in_seen_; }
+    // The EA Nation popup's text after a failed sign-in or a lost connection: a string id, or "#" and literal text.
+    std::optional<std::string> take_sign_in_notice() { return std::exchange(sign_in_notice_, std::nullopt); }
+    // ==== 0.3.6 challenge options ==== (the host's Challenge Options; ServerMessage ChallengeOption, sent again to a joiner)
+    bool infinite_rounds() const { return infinite_rounds_; }
+    std::uint32_t round_lock() const { return round_lock_; }
+    bool challenge_ended() const { return challenge_ended_; }
+    // For the round host (main.cpp): a player waits to join the Spot Battle in play, the host ended the challenge, the
+    // state the battle about to load starts from, the round's user ids by player index.
+    bool take_joining() { return std::exchange(joining_wanted_, false); }
+    bool take_challenge_end() { return std::exchange(challenge_end_event_, false); }
+    std::vector<std::uint8_t> take_round_carry() { return std::exchange(carry_, {}); }
+    const std::vector<std::uint64_t>& round_users() const { return round_users_; }
+    // The held battle's state (ClientMessage::Carry) under the session it was played in.
+    void send_carry(const std::vector<std::uint8_t>& data) {
+        if (!client_ || !round_running_) return;
+        client_->send(net::client_message::carry(round_session_, data));
+        std::cout << "ONLINE sent the battle's state for a joining player (session " << round_session_ << ", " << data.size() << " bytes)\n";
+    }
+    // ==== the host's Challenge Options and End Challenge (0.3.6 ui/online_hub.rs) ==== the option this game's challenge has:
+    // Infinite Rounds for a Spot Battle shared over Skate 2's script, Round Lock for a 1-Up with round starts; offered to the
+    // host in the lobby only (the server takes it there), not while the game moves.
+    std::uint8_t challenge_option_kind() const {
+        if (!is_host() || !challenge_game() || round_busy() || moving_) return 0;
+        const ChallengeInfo* c = challenge_of(game_type_, location_);
+        if (!c) return 0;
+        if (game_type_ == net::challenge::OWN_THE_SPOT && (c->skate2 || c->skate2_own)) return net::option::INFINITE_ROUNDS;
+        if (game_type_ == net::challenge::ONE_UP && c->rounds > 0) return net::option::ROUND_LOCK;
+        return 0;
+    }
+    int one_up_rounds() const {
+        const ChallengeInfo* c = in_game_ ? challenge_of(game_type_, location_) : nullptr;
+        return c ? std::min<int>(c->rounds, static_cast<int>(net::option::MAX_ROUND_LOCK)) : 0;
+    }
+    // End Challenge: the host's, while an Infinite Rounds Spot Battle plays and has not been ended (endless_in_play).
+    bool end_challenge_offered() const { return is_host() && infinite_rounds_ && game_type_ == net::challenge::OWN_THE_SPOT && round_running_ && !challenge_ended_; }
+    bool set_challenge_option(std::uint8_t option, std::uint32_t value) {
+        if (!client_ || !is_host()) return false;
+        client_->send(net::client_message::game_request(net::request::SET_CHALLENGE_OPTION, option | static_cast<std::uint64_t>(value) << 8));
+        std::cout << "ONLINE challenge option " << int(option) << " asked: " << value << '\n';
+        return true;
+    }
+    bool end_challenge() {
+        if (!client_ || !end_challenge_offered()) return false;
+        client_->send(net::client_message::game_request(net::request::END_CHALLENGE, 0));
+        std::cout << "ONLINE End Challenge asked\n";
+        return true;
+    }
     std::size_t players() const { return remotes_.size() + (in_game_ ? 1 : 0); }
     const std::string& nickname() const { return nickname_; }
 
@@ -1175,7 +1266,7 @@ public:
             client_->set_loading(false);
         }
         if (!client_) {
-            if (now >= retry_at_) start();
+            if (now >= retry_at_ && !hold_ && !offline_until_asked_) start(false);
             return;
         }
         release_test_burst();
@@ -1184,6 +1275,7 @@ public:
             handle(event);
         }
         if (!client_) return;
+        test_extended_rounds();
         // No wish: signed in and offline (the player picks a game in the Online Challenge Map).
         if (signed_in_ && !in_game_ && (wish_.kind != Wish::Kind::None || pending_join_)) matchmake();
         host_start();
@@ -1364,7 +1456,24 @@ private:
         messages_.push_back(std::move(line));
     }
 
-    void start() {
+    // Test aids (HOST) for the 0.3.6 extended rounds, as the game's host does them from the menu: SKATE3_ONLINE_TEST_OPTION=
+    // <option>:<value> sets a challenge option once, hosting a challenge game in the lobby (1:1 Infinite Rounds on, 2:N Round
+    // Lock at round N); SKATE3_ONLINE_TEST_END=<seconds> asks End Challenge that long after the round (re)started.
+    void test_extended_rounds() {
+        static const std::string option = [] { char* e = nullptr; std::size_t n = 0; std::string v; if (_dupenv_s(&e, &n, "SKATE3_ONLINE_TEST_OPTION") == 0 && e) v = e; std::free(e); return v; }();
+        static const double end_after = [] { char* e = nullptr; std::size_t n = 0; double v = -1.0; if (_dupenv_s(&e, &n, "SKATE3_ONLINE_TEST_END") == 0 && e && *e) v = std::atof(e); std::free(e); return v; }();
+        if (!option.empty() && !test_option_sent_ && challenge_option_kind() != 0) {
+            const auto colon = option.find(':');
+            const int kind = std::atoi(option.c_str());
+            const int value = colon == std::string::npos ? 1 : std::atoi(option.c_str() + colon + 1);
+            if (kind == challenge_option_kind()) test_option_sent_ = set_challenge_option(static_cast<std::uint8_t>(kind), static_cast<std::uint32_t>(std::max(0, value)));
+        }
+        if (end_after >= 0.0 && end_challenge_offered() && now_ - round_started_at_ >= end_after && !test_end_sent_) test_end_sent_ = end_challenge();
+        if (!round_running_) test_end_sent_ = false;
+    }
+
+    void start(bool seen) {
+        sign_in_seen_ = seen;
         nickname_ = settings_.name;
         if (!net::valid_nickname(nickname_)) {
             std::cout << "ONLINE the name \"" << nickname_ << "\" is not one the server takes (1 to 16 letters, digits, spaces, - _ '): playing as Skater\n";
@@ -1660,6 +1769,17 @@ private:
 
     // Test aid (HOST): env SKATE3_ONLINE_TEST_BURST=<milliseconds> hands the remote players' frames over in bursts that far
     // apart, as a link with that much jitter delivers them, so the playout can be watched under late runs on a local server.
+    // Diagnostic: SKATE3_ONLINE_FRAME_LOG set logs every remote frame received and every moment shown (ONLINE_FRAME lines).
+    static bool frame_log() {
+        static const bool on = [] {
+            char* text = nullptr;
+            std::size_t size = 0;
+            const bool set = _dupenv_s(&text, &size, "SKATE3_ONLINE_FRAME_LOG") == 0 && text && *text;
+            std::free(text);
+            return set;
+        }();
+        return on;
+    }
     static double test_burst_seconds() {
         static const double seconds = [] {
             char* text = nullptr;
@@ -1684,7 +1804,8 @@ private:
         case Kind::SignedIn:
             signed_in_ = true;
             user_id_ = event.user_id;
-            say("Signed in as " + nickname_);
+            std::cout << "ONLINE signed in as " << nickname_ << '\n'; // no line on the screen: the EA Nation popup closes
+            sign_in_seen_ = false;
             // What this game reports of its physics. The protocol has no field for a player's physics (the Rust port's
             // skate3_physics flag never leaves its own game, and the frames' audio record leaves it out), so Skate 3's
             // physics show where the wire carries them: the skater's frames are this simulation's, and the tricks in a
@@ -1724,8 +1845,17 @@ private:
             case net::Disconnect::Kind::TimedOut: line = "Lost the connection to the server"; break;
             case net::Disconnect::Kind::Network: line = "No connection: " + why.text; break;
             }
-            std::cout << "ONLINE disconnected (kind " << int(why.kind) << ", code " << int(why.code) << ")\n";
-            say(line);
+            std::cout << "ONLINE disconnected (kind " << int(why.kind) << ", code " << int(why.code) << "): " << line << '\n';
+            if (signed_in_) { // the connection was lost: TU3's popup 0x4A
+                sign_in_notice_ = "ID_ONLINE_DISCONNECT_FROM_EA_SERVER";
+            } else if (sign_in_seen_) { // the sign-in failed: the Rust port's notices (online_menu.rs notice_text)
+                if (why.kind == net::Disconnect::Kind::Refused && (why.code == net::refuse::BUILD || why.code == net::refuse::VERSION))
+                    sign_in_notice_ = "#Your game doesn't match the server's version. Update the game to play online.";
+                else if (why.kind == net::Disconnect::Kind::Closed && why.code == net::leave::KICKED_FOR_NICKNAME)
+                    sign_in_notice_ = "#Nickname not permitted.";
+                else
+                    sign_in_notice_ = "ID_ONLINE_SIGNIN_FAILED_EA_SERVER";
+            }
             stop();
             retry_at_ = now_ + retry;
             break;
@@ -1747,6 +1877,11 @@ private:
                     from->audio_following = false;
                 }
                 if (!from->newest || *from->newest < tick) from->newest = tick;
+                if (frame_log()) // diagnostic SKATE3_ONLINE_FRAME_LOG: every frame received, as it came
+                    std::cout << "ONLINE_FRAME in " << from->name << " tick " << tick << " at " << now_ * 60.0 << " root "
+                              << bits_float(event.frame.header[net::ROOT_WORD + 4]) << ' ' << bits_float(event.frame.header[net::ROOT_WORD + 5]) << ' '
+                              << bits_float(event.frame.header[net::ROOT_WORD + 6]) << " flags " << std::hex << event.frame.header[48] << std::dec
+                              << (event.frame.pose ? " pose" : "") << (event.run_end ? " run_end" : "") << (held_update_ || loading_ ? " held" : "") << '\n';
                 if (held_update_ || loading_) from->playout.held(tick);
                 else from->playout.arrived(now_ * 60.0, tick);
                 if (event.run_end && (!from->last_run_end || Playout::tick_before(*from->last_run_end, tick))) {
@@ -1828,6 +1963,8 @@ private:
             break;
         case Kind::GameJoined: {
             in_game_ = true;
+            infinite_rounds_ = false; // ==== online 0.3.6 ==== the server says the game's options after GameJoined
+            round_lock_ = 0;
             chat_enabled_ = false; // the server says ChatEnabled once this player's skater is in the new game's world
             pending_join_.reset();
             joined_at_ = now_;
@@ -1886,7 +2023,9 @@ private:
             break;
         }
         case Kind::Kicked:
-            say("You were kicked from the game");
+            say(m.code == net::leave::KICKED_FOR_INACTIVITY ? "Removed from the game: 5 second challenge timeout"
+                : m.code == net::leave::KICKED_FOR_IDLE   ? "Removed from the game: 60 second inactivity timeout"
+                                                          : "You were kicked from the game");
             in_game_ = false;
             remotes_.clear();
             looks_.clear();
@@ -1897,6 +2036,31 @@ private:
             pending_join_.reset();
             break;
         case Kind::ChatEnabled: chat_enabled_ = true; break;
+        case Kind::ChallengeOption: // 0.3.6: the host's Challenge Options (SSO online_challenge_option; the log lines OC:104-114)
+            if (m.code == net::option::INFINITE_ROUNDS) {
+                if (infinite_rounds_ != (m.value != 0) && in_game_)
+                    events_.push_back({"", "", m.value != 0 ? "The host has enabled infinite rounds." : "The host has disabled infinite rounds."});
+                infinite_rounds_ = m.value != 0;
+            } else if (m.code == net::option::ROUND_LOCK) {
+                if (round_lock_ != m.value && in_game_)
+                    events_.push_back({"", "", m.value ? "The host has locked every round to round " + std::to_string(m.value) + "." : "The host has turned the round lock off."});
+                round_lock_ = static_cast<std::uint32_t>(m.value);
+            }
+            std::cout << "ONLINE challenge option " << int(m.code) << " = " << m.value << '\n';
+            break;
+        case Kind::ChallengeEnded:
+            challenge_ended_ = challenge_end_event_ = true;
+            if (in_game_) events_.push_back({"", "", "The host has ended the challenge."});
+            std::cout << "ONLINE the host ended the challenge\n";
+            break;
+        case Kind::ChallengeJoining:
+            joining_wanted_ = true;
+            std::cout << "ONLINE a player waits to join the Spot Battle in play\n";
+            break;
+        case Kind::ChallengeCarry:
+            carry_ = m.data;
+            std::cout << "ONLINE the next Spot Battle starts from a carried state (" << m.data.size() << " bytes)\n";
+            break;
         case Kind::Chat: // into the event log (take_events), as the Rust port's: a line the game's prompt cannot make is not shown
             if (net::valid_chat(m.text)) {
                 std::cout << "ONLINE chat [" << name_of(m.user_id) << "]: " << m.text << '\n';
@@ -1910,6 +2074,7 @@ private:
             host_ = m.user_id;
             break;
         case Kind::GameChange: {
+            round_lock_ = 0; // ==== online 0.3.6 ==== the challenge changes: the round lock goes
             // The host moves the game (TU3: "Session is moving to a new location"). A place of this map is fine; one of
             // another district is travelled to, the game kept (take_travel); anything else this build does not have.
             const std::string to = map_of(m.challenge_type, m.challenge_key);
@@ -1934,6 +2099,7 @@ private:
         }
         case Kind::GameAttributes: {
             const bool moved = m.attributes.challenge_key != location_ || m.attributes.challenge_type != game_type_;
+            if (moved) round_lock_ = 0; // ==== online 0.3.6 ==== another 1-Up has other starts (the server does the same)
             location_ = m.attributes.challenge_key;
             game_type_ = m.attributes.challenge_type;
             attributes_ = m.attributes;
@@ -2077,10 +2243,14 @@ private:
     // GameReset: the server's round flow (LoadChallenge -> Challenge -> ... -> LobbySkate).
     void game_reset(const net::ServerMessage& m) {
         const bool listed = std::find(m.reset_participants.begin(), m.reset_participants.end(), user_id_) != m.reset_participants.end();
+        if (m.code != net::reset::CHALLENGE) challenge_ended_ = false; // ==== online 0.3.6 ==== the host's end was the last challenge's
+        if (m.code == net::reset::LOBBY_SKATE) carry_.clear();          // a carried state is the next load's alone
         switch (m.code) {
         case net::reset::LOAD_CHALLENGE: {
             end_round();
             round_loading_ = false;
+            round_session_ = m.session;
+            joining_wanted_ = false;
             if (!listed) {
                 say("A challenge started without you: watching");
                 break;
@@ -2116,6 +2286,8 @@ private:
             }
             round_names_ = start.names;
             round_running_ = true;
+            round_session_ = m.session;
+            round_started_at_ = now_;
             std::cout << "ONLINE challenge " << challenge->name << " starts: " << round_users_.size() << " players, this game is player " << start.local + 1 << ", seed " << m.seed << '\n';
             round_start_ = std::move(start);
             break;
@@ -2183,6 +2355,11 @@ private:
             for (int k = 0; k < 3; ++k) p[static_cast<std::size_t>(k)] += (p2[static_cast<std::size_t>(k)] - p[static_cast<std::size_t>(k)]) * t;
         }
         view.root = rigid(q, p[0], p[1], p[2]);
+        if (frame_log())
+            std::cout << "ONLINE_FRAME shown " << remote.name << " moment " << shown << " at " << now_ * 60.0 << " before " << before->first
+                      << (after != remote.frames.end() ? " after " + std::to_string(after->first) : std::string(" after none")) << " root " << p[0] << ' '
+                      << p[1] << ' ' << p[2] << " newest " << (remote.newest ? static_cast<long long>(*remote.newest) : -1LL) << '\n';
+        view.turn_wait = (before->second.header[48] & 0x0800u) != 0; // TURN_WAIT_FLAG (header word 48), the Rust port's 0.3.6
         // The audio record of the frame on show, its positions about the root shown (the Rust port's remote_skater.rs:
         // `before`'s record, at_root); none from a game that sends none. Wheels that touched down on the ticks passed since
         // the last frame drawn are gathered, so a landing between two drawn frames is not lost.
@@ -2328,6 +2505,16 @@ private:
     std::vector<std::string> messages_;
     std::vector<Event> events_;
     bool chat_enabled_ = false;
+    bool hold_ = false, sign_in_seen_ = false, offline_until_asked_ = false; // EA Nation sign-in (hold_sign_in)
+    bool asked_online_ = false; // the player picked an online row with config.ini online = off (sign_in)
+    std::optional<std::string> sign_in_notice_;
+    bool infinite_rounds_ = false, challenge_ended_ = false, joining_wanted_ = false; // 0.3.6 (ChallengeOption / Ended / Joining)
+    std::uint32_t round_lock_ = 0;
+    std::vector<std::uint8_t> carry_; // ChallengeCarry: the state the next Spot Battle loads with
+    bool challenge_end_event_ = false;
+    bool test_option_sent_ = false, test_end_sent_ = false; // test aids (test_extended_rounds)
+    double round_started_at_ = 0.0;
+    std::uint32_t round_session_ = 0; // the GameReset session of the round (Carry names it)
     // The local skater's stream.
     std::vector<net::NetFrame> run_;
     std::vector<net::Bone> last_pose_;

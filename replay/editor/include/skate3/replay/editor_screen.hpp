@@ -41,6 +41,21 @@ struct EditorModel {
     // from -> to in ICE axes.
     std::function<std::optional<SweepHit>(V3 from, V3 to, float radius)> sweep;
     std::function<void()> exit_editor;                        // Flow message 145: leave the editor and resume the game
+    // HOST (Community Edition): set while the editor shows a played demo: the editor menu offers "Render Video" (the export
+    // settings, then the clip rendered into a video with the take's trim and cameras).
+    std::function<void()> render_video;
+    // HOST (Community Edition): "Load Demo" in the editor menu: the demo files to offer (their labels, newest first) and the one
+    // picked (its index in that list): the game plays it, and its editor opens at its end.
+    std::function<std::vector<std::string>()> demo_list;
+    // The pick: "" when the game took it (the demo's recorded frames are in the editor now, or the game loads it), else a question
+    // for the player (Yes: load_demo(index, true), the game loads the demo's map and plays it there; the session ends).
+    std::function<std::string(int index, bool reload)> load_demo;
+    // HOST: "Validate" (set while the editor shows a demo file): the game re-runs it out of sight and says what it found (message).
+    std::function<void()> validate;
+    // HOST: "View Inputs" (set with validate): the demo's inputs with their times, opened in the player's text editor.
+    std::function<void()> view_inputs;
+    // HOST: a line the game has for the player (a check's verdict, a video saved): the editor shows it in its popup. "" = none.
+    std::function<std::string()> take_message;
 };
 
 // Pad state as cXenonPadDevice reads it (wButtons bits, triggers 0..255, sticks -32768..32767).
@@ -65,7 +80,9 @@ public:
 
     void pad(const Pad&, double seconds); // one display frame of pad input (FE ReceiveInput + OnUpdate, BE SimUpdate / UpdateCameras)
     void hold_buttons(const Pad&);       // right after opening: these buttons are already down (no press edge in the editor)
-    void set_show_prompt_hidden(bool hidden) { show_prompt_hidden_ = hidden; }
+    // HOST: the recording changed under the open editor (a demo's recorded frames): a fresh take on it, as the editor opens.
+    void restart_take() { on_open(); }
+    void set_show_prompt_hidden(bool hidden) { show_prompt_hidden_ = hidden; } // the Clean Replays mod
     bool clean_overlay_hidden() const { return show_prompt_hidden_ && !ui_visible_; }
     void update(double seconds) override;
     void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const override;
@@ -102,6 +119,7 @@ private:
     void editor_menu();                       // 0x82614F38: the editor menu popup (the quit popup when it has nothing to offer)
     void quit_or_menu();                      // 0x82614E58: Skate.Create the quit popup, else the editor menu
     void quit_popup();                        // ID_REPLAY_EDITOR_QUIT No / Yes (callback 0x82616798)
+    void demo_list_popup(int page);           // HOST: Load Demo, the demo files a page at a time
     void reset_channels(bool all);            // 0x82C7F728: every key deleted, one fresh interval (the current channel / all)
     void apply_channel(bool soft);            // 0x82507438 Skate.Create branch: the current channel's value at the cursor
     void set_mode(int mode);                  // ReplayEditorBackEnd::SetCurrentEditorMode 0x82508930

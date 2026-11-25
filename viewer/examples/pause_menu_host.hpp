@@ -12,6 +12,7 @@
 #include "skate3/assets/apt.hpp"
 #include "skate3/assets/big_archive.hpp"
 #include "skate3/assets/apt_renderer.hpp"
+#include "skate3/assets/host_graphics.hpp"
 #include "skate3/assets/crossbar_menu.hpp"
 #include "skate3/assets/challenge_map.hpp"
 #include "skate3/assets/mission_entry.hpp"
@@ -166,6 +167,7 @@ public:
     BootScreen(std::shared_ptr<const assets::AptMovieContext> movie, std::string name) : RetailScreen(std::move(movie), std::move(name), {}) {}
     void send_state(int state) { set_state(state); }
 protected:
+    void on_open() override { player()->hud_colours = false; }
     bool on_input(assets::FeInput) override { return false; } // the boot host reads the pad itself
 };
 // ==== startup sequence ==== the loading tag alone over the boot's black screens (ScreenManager EnableLoadingTag(true) =
@@ -1041,17 +1043,20 @@ public:
     // while the game runs: one sample of the presentation per sim tick, stamped with its presentation time (TU3 DataSysMan, 5400 frames).
     // `actors_from`: the viewer whose living-world actors (as drawn this frame) go into the sample too (capture.hpp record_actors).
     // `extra` (Community Edition): the living world's own record of this frame (built only for a kept frame).
+    // Drifty (codex/mods-2026-11-22): whether this frame would be kept, so the caller builds the completed tick's pose only then;
+    // nothing goes in while a pause screen or the editor itself is up (the editor may hold a demo's recorded frames).
+    bool replay_wants_capture(double time,bool cut)const{
+        return !pause_fe->active()&&!replay_active()&&replay_editor_.recorder.wants_capture(time,cut);
+    }
     void replay_capture(double time,bool cut,const render::TransformSnapshot& snapshot,const std::vector<render::Mat4>& joints,const std::optional<render::FreeFlyCamera>& camera,Vec3 hips,const DebugViewer* actors_from=nullptr,
                         const std::function<replay::ExtraPtr(bool)>& extra={}){
-        if(pause_fe->active())return; // the sim is held (PauseMan) while a pause screen is up
+        if(!replay_wants_capture(time,cut))return; // the sim is held (PauseMan) while a pause screen is up
         replay_editor_.capture(time,cut,snapshot,joints,camera,hips,actors_from,extra);
     }
     bool replay_active()const{return replay_editor_.active();}
     // The Replay Editor itself (its recording, screens, and the host's drawing of the other recorded systems: `extras`).
     replay::EditorHost& replay_editor(){return replay_editor_;}
-    void set_replay_show_prompt_hidden(bool hidden) {
-        if (replay_editor_.screen) replay_editor_.screen->set_show_prompt_hidden(hidden);
-    }
+    void set_replay_show_prompt_hidden(bool hidden){if(replay_editor_.screen)replay_editor_.screen->set_show_prompt_hidden(hidden);} // the Clean Replays mod
     // ==== career story ==== the recording under a highlight reel's scenes (the game replays the run, main.cpp): its last
     // presentation time, and the presentation at a time (clamped to the recording)
     bool replay_recorded()const{return !replay_editor_.recorder.empty();}
@@ -1078,10 +1083,41 @@ public:
         if(replay_editor_.recorder.size()<150)return "fewer than 150 recorded frames (0x8250B8F8)";                    // G11: DataSysMan frames >= 0x96
         return nullptr;
     }
+    // ==== demo player ==== the editor opened on the recording by the game (a played demo's clip at its end), as Back opens it.
+    bool open_replay_editor(){
+        if(!replay_editor_.screen||replay_active()||replay_editor_.recorder.empty())return false;
+        if(!pause_fe->open_screen_alone("ReplayEditor"))return false;
+        queue_fe_sound(0x394015B6u); // fe editor_select
+        std::cout<<"DEMO_EDITOR open ("<<replay_editor_.recorder.size()<<" recorded frames, "<<replay_editor_.recorder.seconds()<<" s)\n";
+        return true;
+    }
+    // ==== demo player ==== a demo's recorded frames (its track) in the editor in place of the game's recording: the editor (re)opens on
+    // them. Nothing else of the game changes: leaving the editor clears them (as it clears any recording) and the game goes on.
+    bool show_in_editor(std::vector<replay::Sample> frames){
+        if(!replay_editor_.screen||frames.size()<2)return false;
+        replay_editor_.recorder.load(std::move(frames));
+        replay_editor_.model.seconds=replay_editor_.recorder.seconds();
+        if(replay_active()){replay_editor_.screen->restart_take(); // the open editor: a fresh take on the new frames
+            std::cout<<"DEMO_EDITOR open ("<<replay_editor_.recorder.size()<<" recorded frames, "<<replay_editor_.recorder.seconds()<<" s)\n";return true;}
+        replay_editor_.closed();
+        return open_replay_editor();
+    }
+    // ==== demo render ==== the Render Video settings (Game Settings' host screen core:demo/render) over the editor; B there
+    // closes them and the editor is current again. While they are up the editor gets no pad and the front end gets it.
+    bool open_render_settings(){
+        if(!options_||!replay_active())return false;
+        options_->open_on="core:demo/render";
+        render_over_editor_=pause_fe->push_overlay("GameSettings");
+        std::cout<<"DEMO_EDITOR render settings "<<(render_over_editor_?"open":"could not open")<<'\n';
+        return render_over_editor_;
+    }
+    void close_render_settings(){if(render_over_editor_&&options_&&options_->is_open())pause_fe->input(assets::FeInput::back);}
+    bool render_settings_open()const{return render_over_editor_;}
     // One rendered frame with the editor open (EditorHost::frame); the editor leaving closes the pause stack under it.
     void replay_frame(DebugViewer& viewer,const XINPUT_GAMEPAD& g,bool has_pad,double seconds){
         replay::Pad pad{};
-        if(has_pad)pad={g.wButtons,g.bLeftTrigger,g.bRightTrigger,g.sThumbLX,g.sThumbLY,g.sThumbRX,g.sThumbRY};
+        if(render_over_editor_&&!(options_&&options_->is_open()))render_over_editor_=false;
+        if(has_pad&&!render_over_editor_)pad={g.wButtons,g.bLeftTrigger,g.bRightTrigger,g.sThumbLX,g.sThumbLY,g.sThumbRX,g.sThumbRY};
         if(replay_editor_.frame(viewer,pad,seconds,replay_trace_)&&pause_fe->active())pause_fe->toggle(); // Flow 145
     }
     bool replay_trace_=false; // --replay-trace: one line per presented editor frame
@@ -1237,6 +1273,15 @@ public:
             crossbar_model->set_mode(mode); // the rows changed: back to the first row
         }
     }
+    // ==== online 0.3.6 ==== the host's Challenge Options (lobby) and End Challenge (an Infinite Rounds battle in play) rows
+    void set_online_host_rows(bool options,bool end){
+        if(pause_fe->active()&&!pause_fe->closed())return;
+        if(crossbar_model->facts.online_options==options&&crossbar_model->facts.online_end==end)return;
+        crossbar_model->facts.online_options=options;crossbar_model->facts.online_end=end;
+        if(!crossbar_model->mode().variants.empty()){const std::string mode=crossbar_model->mode().key;crossbar_model->set_mode(mode);} // the rows changed
+    }
+    // ==== Party Play+ ==== the built-in mod's switch for the Party Play setup screen (1 player, The Legend)
+    void set_party_play_plus(bool on){if(party_play_)party_play_->party_plus=on;}
     bool in_spawn_skater()const{return pause_fe->in_spawn_skater();}
     bool in_crossbar()const{return pause_fe->in_crossbar();}
     void open_spawn_picker(){pause_fe->open_spawn_picker();}
@@ -1307,7 +1352,7 @@ public:
                 std::cout<<"BACK_REPLAY open (Flow message 144, FE state 12 alone; FE sound editor_select; "
                          <<replay_editor_.recorder.size()<<" recorded frames)\n";}
         }
-        if (!tu3_editor&&pause_fe->active()&&!replay_active()) { // the replay editor reads the pad itself (replay_frame)
+        if (!tu3_editor&&pause_fe->active()&&(!replay_active()||render_over_editor_)) { // the replay editor reads the pad itself (replay_frame); not under the Render Video settings
             if (pressed(XINPUT_GAMEPAD_A)) pause_fe->input(FeInput::select);
             if (pressed(XINPUT_GAMEPAD_B)) pause_fe->input(FeInput::back);
             if (pressed(XINPUT_GAMEPAD_Y)) pause_fe->input(FeInput::legend);
@@ -1457,7 +1502,8 @@ public:
         }
         if(phone_list){if(pause_fe->active())phone_list->close();else if(!loading_outro){phone_list->update(dt);phone_list->render(pause_vertices,pause_batches);}}
         // (the sign-up prompt stays under the reward screens: not drawn while one is open)
-        if(entry_screen){entry_screen->update(dt);if(!pause_fe->active()&&!reward_summary_active()&&!milestone_unlock_active()&&!teammate_unlock_active())entry_screen->render(pause_vertices,pause_batches);}
+        if(entry_screen){entry_screen->update(dt);if(!pause_fe->active()&&!reward_summary_active()&&!milestone_unlock_active()&&
+            !teammate_unlock_active()&&assets::lamp_editor_panel().title.empty())entry_screen->render(pause_vertices,pause_batches);}
         if(cutscene_){pause_vertices.clear();pause_batches.clear();} // ==== cutscenes ==== nothing of the HUD above
         // ==== career story ==== the photo scene's snapshot (FrontEndState_NIS's PhotoTreatment screen: part of the scene, over it)
         if(photo_treatment_&&!loading_outro){photo_treatment_->update(dt);photo_treatment_->render(pause_vertices,pause_batches);}
@@ -1505,6 +1551,8 @@ public:
         if (options_ && options_->fps_counter() && !loading_outro && !boot_black_ && !movie_overlay_ &&
             !(replay_active() && replay_editor_.screen->clean_overlay_hidden()))
             render_fps_counter(viewer.frames_per_second());
+        if (!pause_fe->active() && !loading_outro && !boot_black_ && !movie_overlay_)
+            render_lamp_editor(assets::lamp_editor_panel());
         viewer.set_ui_frame(pause_vertices,pause_batches);
         const auto& fe_blur=pause_fe->blur();
         render::ScreenBlur screen_blur;
@@ -2664,6 +2712,7 @@ private:
     assets::MissionEntryModel entry_model;
     std::shared_ptr<assets::AptLocalization> pause_localization;
     std::vector<assets::SkateTexture> pause_textures;
+    std::map<std::uint32_t, std::array<float,4>> lamp_glyph_bounds_;
     std::map<std::string,assets::AptFontBinding> pause_fonts;
     std::vector<render::UiVertex> pause_vertices;
     std::vector<render::UiBatch> pause_batches;
@@ -2724,26 +2773,24 @@ private:
         if(loading_screen)loading_screen->set_wheel_visible(!save_indicator_->visible());
     }
     void render_save_indicator(){if(save_indicator_)save_indicator_->render(pause_vertices,pause_batches);} // on top of everything
-    void render_fps_counter(double fps) {
-        if (fps <= 0.0) return; // the first sample takes half a second
-        static const std::string family = "Futura Std Medium";
-        const auto font = pause_fonts.find(family);
+    void draw_hud_label(std::string_view label, float left, float top, float line_height, bool add_shadow = false,
+                        float opacity = 1.f) {
+        const auto font = pause_fonts.find("Futura Std Medium");
         if (font == pause_fonts.end()) return;
         const auto& metrics = font->second.metrics;
         const auto& atlas = font->second.atlas;
         const auto screen = assets::apt_screen();
         if (!atlas.width || !atlas.height || !screen.width || !screen.height) return;
 
-        char label[32];
-        std::snprintf(label, sizeof label, "%.0f FPS", fps);
-        const float scale = 24.f / std::max(1.f, metrics.line_height);
+        const float scale = line_height / std::max(1.f, metrics.line_height);
         const float width = 720.f * screen.width / screen.height;
-        const float baseline = 18.f + metrics.ascent * scale;
+        const float baseline = top + metrics.ascent * scale;
         const auto first = static_cast<std::uint32_t>(pause_vertices.size());
-        for (const bool shadow : {true, false}) {
-            const float offset = shadow ? 1.5f : 0.f;
-            float pen = 22.f + offset;
-            for (const unsigned char ch : std::string_view(label)) {
+        for (int pass = add_shadow ? 0 : 1; pass < 2; ++pass) {
+            const bool shadow = pass == 0;
+            const float offset = shadow ? 1.5f : 0;
+            float pen = left + offset;
+            for (const unsigned char ch : label) {
                 const auto* glyph = metrics.mapped_glyph(ch);
                 if (!glyph) continue;
                 const float x = pen + glyph->x_offset * scale;
@@ -2757,7 +2804,8 @@ private:
                         v.uv[0] = (glyph->u + corner[0] * glyph->width) / atlas.width;
                         v.uv[1] = (glyph->v + corner[1] * glyph->height) / atlas.height;
                         v.texture = atlas.slot;
-                        if (shadow) { v.colour[0] = v.colour[1] = v.colour[2] = 0.f; v.colour[3] = 0.85f; }
+                        v.colour[3] = opacity;
+                        if (shadow) { v.colour[0] = v.colour[1] = v.colour[2] = 0.f; v.colour[3] *= .85f; }
                         pause_vertices.push_back(v);
                     }
                 }
@@ -2767,6 +2815,188 @@ private:
         const auto count = static_cast<std::uint32_t>(pause_vertices.size()) - first;
         if (count) pause_batches.push_back({first, count, false});
     }
+    void render_fps_counter(double fps) {
+        if (fps <= 0.0) return;
+        char label[32];
+        std::snprintf(label, sizeof label, "%.0f FPS", fps);
+        draw_hud_label(label, 22.f, 18.f, 24.f, true);
+    }
+
+
+    void render_lamp_editor(const assets::LampEditorPanel& panel) {
+        if (panel.title.empty()) return;
+        const auto screen = assets::apt_screen();
+        if (!screen.width || !screen.height) return;
+        const float w = 720.f * screen.width / screen.height;
+        using Colour = std::array<float, 4>;
+        using Rect = assets::LampEditorRect;
+        using Kind = assets::LampEditorWidgetKind;
+        constexpr Colour ink{.025f, .033f, .045f, .96f};
+        constexpr Colour card{.067f, .086f, .11f, .98f};
+        constexpr Colour focus{.15f, .27f, .33f, 1.f};
+        constexpr Colour edge{.31f, .77f, .84f, 1.f};
+        constexpr Colour faded{.21f, .27f, .31f, .95f};
+        constexpr Colour white{.97f, .98f, .97f, 1.f};
+        const auto vertex = [&](float x, float y, Colour colour, std::uint32_t texture = 0xffffffffu,
+                                float u = 0.f, float v = 0.f) {
+            render::UiVertex out;
+            out.position[0] = 2.f * x / w - 1.f;
+            out.position[1] = y / 360.f - 1.f;
+            out.uv[0] = u; out.uv[1] = v; out.texture = texture;
+            std::copy(colour.begin(), colour.end(), out.colour);
+            pause_vertices.push_back(out);
+        };
+        const auto quad = [&](Rect r, Colour colour, std::uint32_t texture = 0xffffffffu,
+                              std::array<float,4> uv = {0,0,1,1}) {
+            const auto first = static_cast<std::uint32_t>(pause_vertices.size());
+            constexpr int corners[][2]{{0,0},{1,0},{1,1},{0,0},{1,1},{0,1}};
+            for (const auto& corner : corners)
+                vertex(r.x + r.width * corner[0], r.y + r.height * corner[1], colour, texture,
+                       uv[corner[0] * 2], uv[corner[1] * 2 + 1]);
+            pause_batches.push_back({first, 6, false});
+        };
+        const auto glyph = [&](std::string_view name, float x, float y) {
+            const auto key = name == "RB" ? "button_R_Bumper.Texture" : "button_" + std::string(name) + ".Texture";
+            if (const auto it = fe_images.find(key); it != fe_images.end() && it->second.height != 0) {
+                const auto& asset = it->second;
+                auto [cached, inserted] = lamp_glyph_bounds_.try_emplace(asset.slot, std::array<float,4>{0,0,1,1});
+                if (inserted) {
+                    if (const auto* tex = ui_texture(asset.slot); tex && tex->width && tex->height &&
+                        tex->rgba.size() == static_cast<std::size_t>(tex->width) * tex->height * 4) {
+                        auto left = tex->width, top = tex->height;
+                        std::uint32_t right = 0, bottom = 0;
+                        for (std::uint32_t row = 0; row < tex->height; ++row)
+                            for (std::uint32_t col = 0; col < tex->width; ++col)
+                                if (tex->rgba[(static_cast<std::size_t>(row) * tex->width + col) * 4 + 3] > 24) {
+                                    left = std::min(left,col); right = std::max(right,col+1);
+                                    top = std::min(top,row); bottom = std::max(bottom,row+1);
+                                }
+                        if (left < right && top < bottom)
+                            cached->second = {static_cast<float>(left)/tex->width, static_cast<float>(top)/tex->height,
+                                              static_cast<float>(right)/tex->width, static_cast<float>(bottom)/tex->height};
+                    }
+                }
+                const auto uv = cached->second;
+                const float aspect = (uv[2] - uv[0]) * asset.width / ((uv[3] - uv[1]) * asset.height);
+                const float gw = std::min(32.f, 22.f * aspect);
+                const float gh = gw / aspect;
+                quad({x + (32.f - gw) / 2, y + (24.f - gh) / 2, gw, gh}, white, asset.slot, uv);
+            } else {
+                quad({x + 2.f, y + 2.f, 28.f, 20.f}, faded);
+                draw_hud_label(name, x + 8.f, y + 3.f, 15.f);
+            }
+        };
+        const auto wheel = [&](Rect r) {
+            const float cx = r.x + r.width / 2, cy = r.y + r.height / 2, radius = r.width / 2;
+            constexpr int segments = 96;
+            const auto first = static_cast<std::uint32_t>(pause_vertices.size());
+            const auto rim = [&](int i) {
+                const float hue = static_cast<float>(i) / segments;
+                const float angle = hue * 6.2831853f;
+                const auto c = assets::lamp_editor_rgb(hue, 1.f, 1.f);
+                vertex(cx + radius * std::cos(angle), cy - radius * std::sin(angle), {c[0],c[1],c[2],1.f});
+            };
+            for (int i = 0; i < segments; ++i) {
+                vertex(cx, cy, white);
+                rim(i);
+                rim(i + 1);
+            }
+            pause_batches.push_back({first, segments * 3, false});
+            const float angle = panel.hue * 6.2831853f;
+            const float x = cx + radius * panel.saturation * std::cos(angle);
+            const float y = cy - radius * panel.saturation * std::sin(angle);
+            const auto sample = assets::lamp_editor_rgb(panel.hue, panel.saturation, panel.value);
+            quad({x - 7.f,y - 7.f,14.f,14.f}, ink);
+            quad({x - 5.f,y - 5.f,10.f,10.f}, white);
+            quad({x - 3.f,y - 3.f,6.f,6.f}, {sample[0],sample[1],sample[2],1.f});
+            quad({340.f, 70.f, 34.f, 28.f}, white);
+            quad({343.f, 73.f, 28.f, 22.f}, {sample[0],sample[1],sample[2],1.f});
+        };
+        const auto marker_on_screen = [&](const std::array<float,2>& point) {
+            return point[0] > 14.f && point[0] < w - 14.f && point[1] > 14.f && point[1] < 631.f;
+        };
+        if (!panel.modal) {
+            if (!panel.paint_mode) {
+                quad({w/2.f - 8.f,359.f,16.f,2.f},white);
+                quad({w/2.f - 1.f,352.f,2.f,16.f},white);
+            }
+            if (panel.paint_mode && panel.marker && marker_on_screen(*panel.marker)) {
+                const auto [x,y] = *panel.marker;
+                const float radius = panel.brush_radius;
+                const int steps = std::max(16,static_cast<int>(radius * 3));
+                for (int i = 0; i < steps; ++i) {
+                    const float angle = 6.2831853f * i / steps;
+                    const float px = x + radius * std::cos(angle), py = y + radius * std::sin(angle);
+                    quad({px-1.5f,py-1.5f,3.f,3.f},ink);
+                    quad({px-.75f,py-.75f,1.5f,1.5f},panel.grabbing ? edge : white);
+                }
+            }
+            if (!panel.paint_mode && panel.marker && marker_on_screen(*panel.marker)) {
+                const auto [x,y] = *panel.marker;
+                const Colour marker = panel.grabbing ? edge : white;
+                quad({x - 9.f,y - 9.f,18.f,18.f}, ink);
+                quad({x - 6.f,y - 6.f,12.f,2.f},marker);
+                quad({x - 6.f,y + 4.f,12.f,2.f},marker);
+                quad({x - 6.f,y - 4.f,2.f,8.f},marker);
+                quad({x + 4.f,y - 4.f,2.f,8.f},marker);
+                if (panel.grabbing && panel.aim_marker && marker_on_screen(*panel.aim_marker)) {
+                    const auto [tx,ty] = *panel.aim_marker;
+                    for (int i = 1; i <= 12; ++i) {
+                        const float k = i / 12.f;
+                        quad({x + k*(tx-x) - 1.5f, y + k*(ty-y) - 1.5f, 3.f, 3.f}, edge);
+                    }
+                }
+            }
+            quad({26.f,575.f,468.f,66.f}, ink);
+            quad({26.f,575.f,3.f,66.f}, edge);
+            draw_hud_label(panel.title, 40.f,583.f,24.f);
+            draw_hud_label(panel.detail, 40.f,613.f,17.f);
+        } else {
+            const float height = panel.colour_wheel ? 544.f : 497.f;
+            quad({26.f,57.f,370.f,height}, ink);
+            quad({26.f,57.f,370.f,3.f}, edge);
+            draw_hud_label(panel.title, 42.f,70.f,29.f);
+            draw_hud_label(panel.detail, 42.f,105.f,16.f);
+        }
+        for (const auto& item : panel.widgets) {
+            const auto r = item.rect;
+            const Colour base = !item.enabled ? ink : item.highlighted ? focus : card;
+            switch (item.kind) {
+            case Kind::wheel:
+                wheel(r);
+                break;
+            case Kind::swatch:
+                quad(r, item.highlighted ? edge : faded);
+                quad({r.x+3.f,r.y+3.f,r.width-6.f,r.height-6.f},
+                     {item.colour[0],item.colour[1],item.colour[2],1.f});
+                break;
+            case Kind::button:
+                quad(r, base);
+                quad({r.x,r.y,r.width,2.f}, item.highlighted ? edge : faded);
+                if (item.fraction > 0.f) quad({r.x,r.y+r.height-3.f,r.width*item.fraction,3.f},edge);
+                if (!item.glyph.empty()) glyph(item.glyph, r.x+8.f,r.y+9.f);
+                draw_hud_label(item.label,r.x+(item.glyph.empty() ? 12.f : 48.f),r.y+(r.height < 40.f ? 8.f : 12.f),17.f);
+                break;
+            case Kind::row:
+            case Kind::slider:
+                quad(r, base);
+                if (item.highlighted) quad({r.x,r.y,3.f,r.height}, edge);
+                draw_hud_label(item.label, r.x+12.f,r.y+5.f,20.f,false,item.enabled ? 1.f : .35f);
+                if (!item.enabled) break;
+                if (r.height > 45.f) draw_hud_label(item.value,r.x+12.f,r.y+30.f,14.f);
+                else draw_hud_label(item.value,r.x+213.f,r.y+7.f,15.f);
+                if (item.kind == Kind::slider) {
+                    const float span = r.width - 24.f;
+                    quad({r.x+12.f,r.y+r.height-6.f,span,2.f},faded);
+                    quad({r.x+12.f,r.y+r.height-6.f,span*item.fraction,2.f},edge);
+                    quad({r.x+9.f+span*item.fraction,r.y+r.height-8.f,6.f,6.f},white);
+                }
+                break;
+            }
+        }
+    }
+
+
 public:
     // HOST capture hook (--save-icon-shot PATH): PNGs of the presented frames 10 and 60 frames after each save icon appears
     // (PATH-1.png, PATH-2.png, ...), in a scene or on the loading screen. Process-wide, so it follows the icon across reloads.
@@ -3097,6 +3327,7 @@ private:
     bool dropper_was_open_=false;
     std::vector<std::pair<std::string,std::string>> retail_logos_; // ==== career story ==== (logo name, asset id text) read from the game
     replay::EditorHost replay_editor_; // ==== replay ==== the recording, the editor's screens and its frames (replay/editor)
+    bool render_over_editor_=false; // ==== demo render ==== the Render Video settings are open over the editor
     std::optional<ParkRequest> park_request_;
     std::optional<assets::PartyPlayScreen::Location> party_play_request_;
     std::vector<std::string> party_play_recipes_;

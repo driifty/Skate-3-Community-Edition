@@ -6,6 +6,7 @@
 #include "skate3/render/debug_draw.hpp"
 #include "skate3/render/snapshot.hpp"
 #include "skate3/render/vk_renderer.hpp"
+#include "skate3/render/host_glow_paint.hpp"
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -441,6 +442,7 @@ public:
     void set_preview_visible(bool);
     bool character_pose_ready() const;
     std::optional<RayHit> last_pick() const;
+    std::optional<render::GlowPaintHit> pick_paint_texture(const render::Ray&) const;
 
     // Capture the next frame's internal render image to a PNG.
     void request_screenshot(std::filesystem::path);

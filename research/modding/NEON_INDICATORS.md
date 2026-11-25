@@ -21,7 +21,8 @@ port keeps those exactly and adds to them.
 - Graphics Overhaul off: neither tubes nor bloom (HostLighting::neon_indicators false). HUD Colours off: the retail colours.
 - The light: the 6 arrows nearest the camera light their surroundings in the tube's colour: the world (Dynamic Lighting's live
   light, the custom sky's night tint and the plain path, as the street lamps' share), and characters / boards / props (a lit side,
-  the light off the ground and a highlight, as host_lamp_dynamic). Fully at night, 15 % by day (host_night).
+  the light off the ground and a highlight, as host_lamp_dynamic; since Drifty's 026fa1b6 the highlight is scaled by the
+  material's own lamp highlight strength, specular.rgb, as the lamps' is). Fully at night, 15 % by day (host_night).
 
 ## Neon paths: the follow trails and the Skater Trail mod (user: "your missing it on like trails tho, like behind reda", "do it for
 ## everytime this kinda rending is used", and "allow the user to enable a trail on there own skater ... a seperate mod")
@@ -50,8 +51,10 @@ port keeps those exactly and adds to them.
 
 ## The light (vk_renderer.cpp write_shadow_uniform, map.frag host_neon_light / host_neon_dynamic)
 
-- ShadowUniform + host_neon_params / arrows[6] / colours[6] / points[30] (688 bytes: the block is 15 648 bytes without them and
-  stays within Vulkan's guaranteed 16 384 maxUniformBufferRange; a static_assert says so). 5 points along each tube
+- ShadowUniform + host_neon_params / arrows[6] / colours[6] / points[30] (688 bytes, after Drifty's lamp temperatures, colours
+  and ranges from 026fa1b6: 16 944 bytes in all, past Vulkan's guaranteed 16 384 maxUniformBufferRange; since that merge
+  (2026-11-25) the block's stride is 32 768 and the renderer checks the device's limit at start: every desktop GPU has
+  65 536 or more). 5 points along each tube
   (neon_curve_point at the middles of 5 equal parameter spans), colour = hue^2 x 7.5 / 5 (the shaded result is the square root of
   the light, so the lit ground takes the tube's own blue; unsquared it came out near white and the bright pool pulled TU3's auto
   exposure down for the whole picture), x TU3's FAR clip fade only (the near fade hides a sign-up you stand under, which must

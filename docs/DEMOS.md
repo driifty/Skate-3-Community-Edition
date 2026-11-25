@@ -42,7 +42,7 @@ skate 3.exe clip.s3demo
 
 or drop the file on `skate 3.exe`. The game loads the demo's map, play mode, spot and skater (his look and stats are in
 the file) and plays it. At the end the screen says "Demo ended: verified" (every tick matched the recording) or "not
-verified", and you are skating from where it stopped. Nothing done in a game that played a demo is saved: it is the
+verified", and the Replay Editor opens on the clip (see below); leave it and you are skating from where it stopped. Nothing done in a game that played a demo is saved: it is the
 demo's skater and run, not yours. Start the game normally to play your own.
 
 To check a clip without watching it (for a leaderboard or a contest):
@@ -59,7 +59,37 @@ Checking re-runs the clip's whole map run from its load, about 7 to 8 times fast
 on: a clip saved an hour into a session takes about 8 minutes to check. Playing a clip runs the part before it the same
 way, unseen, before the clip shows.
 
-## Render to video
+## The Replay Editor: load, trim and render a demo
+
+**Load a demo from the game.** Open the Replay Editor (Back while skating), then its menu (X on the edit timeline, Back in the
+instant replay; without the Skate.Create pack: B) and pick **Load Demo**: the demos in `demos\` beside `skate 3.exe`, newest
+first, five at a time ("More demos" shows the next five). Pick one and the editor shows it at once, in your game as it is:
+a demo saves the clip's recorded frames (what was on screen: the skater, the board, the camera, the people on the street), so
+nothing is re-run or reloaded. Leave the editor (Quit) and you are back exactly where you were. A demo of another map, or an
+older file without recorded frames, asks first and then loads that map to play it (your game loads again).
+
+In a demo's editor the menu also has:
+- **Validate**: the game re-runs the demo out of sight, with a black screen and a progress bar meanwhile (Esc, or B / Back,
+  cancels), then the editor says what it found ("Verified ...", "Not verified ...", "Not verifiable ...").
+- **View Inputs**: the demo's inputs as a text file, opened in your text editor (Notepad by default): one line per tick where
+  a button or trigger changed, with its time from the map's load, what is held and where the sticks are, the clip's start
+  and end marked, and a summary per button (presses, the shortest hold, the shortest gap between two presses), for
+  moderators looking for macros. The file is in your temp folder ("Skate 3 demo inputs"); Save As keeps it.
+
+When a played demo ends, the Replay Editor opens on its clip: scrub it, move the start and end heads to trim it (LB with
+the left stick / the right stick), place cameras as in the editor in the game. Open the editor's menu and pick **Render Video**:
+
+- the export settings: Resolution, Frame Rate, Quality, HUD on / off, Sound on / off, the File Name (typed in the game's
+  text popup; empty = the demo's name), and where the video goes: `videos\` beside `skate 3.exe`;
+- **Render**: a copy of the game, out of sight, plays the demo into the video: the part between the heads, through the
+  editor's cameras, with the game's sound. The screen is black with a progress bar meanwhile and your game waits, quiet,
+  exactly as it is. **Esc**, or **B** / **Back** on the pad, cancels: nothing is kept. Then you are back in the editor where
+  you were and it says "Video saved: <name>.mp4".
+
+Not yet: the editor's speed (slow motion) and colour channels are not in the video (it plays the clip at game speed with
+the game's look); a long clip takes its own length to play before the editor opens.
+
+## Render to video from the command line
 
 ```
 skate 3.exe -demo-play --render 2160x1440 -fps 240 -o "some/output/folder/video.mp4" clip.s3demo

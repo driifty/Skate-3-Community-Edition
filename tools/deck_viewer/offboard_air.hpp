@@ -2095,11 +2095,14 @@ struct Input {
     std::uint32_t mode_2540{};
     std::uint32_t wheel_contacts_2556{};
 };
+inline float deck_alignment_limit(const Input& p) { return p.support_1776 < 0 ? 0.55f : 0.5f; }
+
 struct AssistInput {
     Input processed{};
     Vector position{};
     Vector velocity{};
     float maximum_velocity_change{};
+    bool require_deck_intercept{}; // Optional host policy supplied by the mod API
 };
 struct IkInput {
     Input processed{};
@@ -2238,7 +2241,7 @@ struct Manager {
         return o;
     }
     // trajectory.rs 82D78EE8. Failed intersection clears only can-land; other fields retain.
-    void consider_board(const Input& p, const Settings& settings, const Vector& position, const Vector& velocity) {
+    bool consider_board(const Input& p, const Settings& settings, const Vector& position, const Vector& velocity) {
         using namespace air_detail::wm;
         using trajectory_ops::square_root;
         const bool airborne_board = p.wheel_contacts_2556 == 0;
@@ -2250,7 +2253,7 @@ struct Manager {
         if (time && !(*time > 0.f)) time.reset();
         if (!time) {
             can_land_256 = false;
-            return;
+            return false;
         }
         // 822F8BD4 = 9.8; 82060C50 = 2. Min-speed time is clamped to [.75t, 1.3t].
         const float distance = length(sub(position, target));
@@ -2264,6 +2267,7 @@ struct Manager {
         ik_offset_176[1] = 0.f;
         time_to_land_244 = *time;
         proposed_time_248 = proposed_time;
+        return true;
     }
     // query.rs 82D79948 numeric request. Host submits with processed filter 2952. Native radius
     // .3, duration = time, start / end error .5. Pending is NOT changed here.
@@ -2296,7 +2300,14 @@ struct Manager {
         tested_259 = false;
         const Input& p = input.processed;
         if ((force_257 || (p.flags_2480 & 0x8000u) == 0) && p.board_up_80[1] > settings.deck_min_uprightness) {
-            consider_board(p, settings, input.position, input.velocity);
+            const bool intersects_landing_plane = consider_board(p, settings, input.position, input.velocity);
+            // PROVISIONAL HOST gameplay policy: use the existing deck alignment tolerance before
+            // steering the jump. A nearby board alone should not pull the skater off that jump.
+            if (input.require_deck_intercept &&
+                (!intersects_landing_plane || !(length(ik_offset_176) < deck_alignment_limit(p)))) {
+                can_land_256 = false;
+                return std::nullopt;
+            }
             if (time_to_land_244 > 0.4f) {
                 const float error = length(sub(input.velocity, proposed_96.velocity));
                 trajectory_32 = proposed_96;
@@ -2308,6 +2319,8 @@ struct Manager {
                 tested_259 = true;
                 return prepare_query(p, input.position, proposed_time_248);
             }
+        } else if (input.require_deck_intercept) {
+            can_land_256 = false;
         }
         return std::nullopt;
     }
@@ -2327,8 +2340,7 @@ struct Manager {
         // Native query decision precedes the final error / possession / upright gate.
         std::optional<QueryRequest> query;
         if (!pending_262 && !tested_259 && can_land_256) query = prepare_query(p, position, time_to_land_244);
-        const float maximum_error = p.support_1776 < 0 ? 0.55f : 0.5f;
-        can_land_256 = length(ik_offset_176) < maximum_error && (force_257 || (p.flags_2480 & 0x8000u) == 0) &&
+        can_land_256 = length(ik_offset_176) < deck_alignment_limit(p) && (force_257 || (p.flags_2480 & 0x8000u) == 0) &&
                        p.board_up_80[1] > settings.deck_min_uprightness;
         const float landing_time = time_to_land_244 + elapsed_160;
         const Vector landing_velocity = trajectory_32.velocity_at(landing_time);
@@ -2593,6 +2605,7 @@ struct Sources {
     std::uint32_t actor_query_2952{};  // query::execute matching group (as i32)
     std::uint32_t flags_2488{};        // post_physics SyncInput
     float vector_928_y{};              // post_physics hippy height source vectors_880..944[3][1]
+    bool require_deck_intercept{};      // host-only, defaults to the stock catch
 };
 // output.rs: borrow actual shared output storage; this type retains no parallel state.
 struct PublishTargets {
@@ -2626,7 +2639,9 @@ public:
     // 82D78D30. Query failure propagates without committing the speculative state.
     void assist(const contact_toolkit::StaticScene& scene, const Sources& input, float maximum_velocity_change) {
         landing_deck::Manager next = manager;
-        const auto request = next.assist(landing_deck::AssistInput{input.processed, input.position_592, input.velocity_608, maximum_velocity_change}, settings);
+        const auto request = next.assist(
+            landing_deck::AssistInput{input.processed, input.position_592, input.velocity_608, maximum_velocity_change,
+                                      input.require_deck_intercept}, settings);
         if (request) {
             const landing_deck::QueryResult result = execute(scene, *request, input);
             // Native Assist starts a new batch even if an older one was pending.

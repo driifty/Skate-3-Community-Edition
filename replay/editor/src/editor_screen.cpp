@@ -1116,13 +1116,55 @@ void EditorScreen::quit_or_menu() { // 0x82614E58
     if (skate_create) quit_popup();
     else editor_menu();
 }
+void EditorScreen::demo_list_popup(int page) { // HOST: Load Demo (EditorModel::demo_list / load_demo), five files a page
+    const auto labels = model_.demo_list ? model_.demo_list() : std::vector<std::string>{};
+    if (labels.empty()) { open_popup({"ID_COMMON_OK"}, "#No demos yet. F9 starts and saves one, F10 saves the last two minutes.", nullptr, false); return; }
+    constexpr int kPage = 5;
+    const int count = static_cast<int>(labels.size()), pages = (count + kPage - 1) / kPage;
+    page = ((page % pages) + pages) % pages;
+    const int first = page * kPage, shown = std::min(kPage, count - first);
+    std::vector<std::string> options;
+    for (int i = 0; i < shown; ++i) options.push_back("#" + labels[static_cast<std::size_t>(first + i)]);
+    if (pages > 1) options.push_back("#More demos (page " + std::to_string(page + 1) + " of " + std::to_string(pages) + ")");
+    open_popup(std::move(options), "#Load Demo", [this, first, shown, page, pages](int picked) {
+        if (picked < 0) return;
+        if (picked < shown) {
+            const int index = first + picked;
+            events.push_back("ReplayEditor: Load Demo " + std::to_string(index));
+            const std::string question = model_.load_demo ? model_.load_demo(index, false) : std::string();
+            if (!question.empty())
+                open_popup({"ID_COMMON_NO", "ID_COMMON_YES"}, "#" + question, [this, index](int yes) { if (yes == 1 && model_.load_demo) model_.load_demo(index, true); }, true);
+        } else if (pages > 1) demo_list_popup(page + 1);
+    }, true);
+}
 void EditorScreen::editor_menu() { // 0x82614F38 (title ID_REPLAYEDITOR_TITLE, description "#", cancellable, callback 0x82616270)
     // Option ids (dword_830672C0; labels 0x8302732C..): 1 Upload / 2 Save Replay need a signed-in saved profile (CanSaveMedia; the
     // port has none, HOST), 3 Take Photo the same; Skate.Create adds (offline) 4 Replay Mode, 5 Reset Current Channel, 6 Reset
     // Timeline; the stock editor ends with 7 Exit, or shows the quit popup when it has nothing else to offer.
-    if (!skate_create) { quit_popup(); return; }
-    open_popup({"ID_REPLAY_EDITOR_REPLAY_MODE", "ID_REPLAY_EDITOR_RESET_TIMELINE_CURRENT_CHANNEL", "ID_REPLAY_EDITOR_RESET_TIMELINE"}, "#",
-               [this](int option) {
+    // HOST (Community Edition): rows of the port's own first: Render Video while the editor shows a played demo
+    // (model_.render_video), Load Demo (model_.demo_list / load_demo); the stock editor then ends with Exit (the quit popup).
+    std::vector<std::pair<std::string, std::function<void()>>> host;
+    if (model_.render_video) host.emplace_back("#Render Video", [this] { events.push_back("ReplayEditor: Render Video"); model_.render_video(); });
+    if (model_.demo_list && model_.load_demo) host.emplace_back("#Load Demo", [this] { demo_list_popup(0); });
+    if (model_.validate) host.emplace_back("#Validate", [this] { events.push_back("ReplayEditor: Validate"); model_.validate(); });
+    if (model_.view_inputs) host.emplace_back("#View Inputs", [this] { events.push_back("ReplayEditor: View Inputs"); model_.view_inputs(); });
+    const int shift = static_cast<int>(host.size());
+    if (!skate_create && host.empty()) { quit_popup(); return; }
+    if (!skate_create) {
+        std::vector<std::string> rows;
+        for (const auto& h : host) rows.push_back(h.first);
+        rows.push_back("#Exit");
+        open_popup(std::move(rows), "#", [this, host, shift](int option) {
+            if (option >= 0 && option < shift) host[static_cast<std::size_t>(option)].second();
+            else if (option == shift) quit_popup();
+        }, true);
+        return;
+    }
+    std::vector<std::string> options{"ID_REPLAY_EDITOR_REPLAY_MODE", "ID_REPLAY_EDITOR_RESET_TIMELINE_CURRENT_CHANNEL", "ID_REPLAY_EDITOR_RESET_TIMELINE"};
+    for (int i = shift; i-- > 0;) options.insert(options.begin(), host[static_cast<std::size_t>(i)].first);
+    open_popup(std::move(options), "#", [this, shift, host](int picked) {
+        if (picked >= 0 && picked < shift) { host[static_cast<std::size_t>(picked)].second(); return; }
+        const int option = picked < 0 ? picked : picked - shift;
         switch (option) {
         case 0: // 4: the Replay Mode popup (callback 0x82615728: each pick flips its flag and posts it to the renderer)
             open_popup({"ID_REPLAY_EDITOR_REPLAY_MODE_GREENSCREEN", "ID_REPLAY_EDITOR_REPLAY_MODE_PLAYER_VISIBLE", "ID_REPLAY_EDITOR_REPLAY_MODE_SKATERS_VISIBLE"},
@@ -1365,6 +1407,9 @@ void EditorScreen::tick(const Pad& p) {
 
 void EditorScreen::update(double seconds) {
     RetailScreen::update(seconds);
+    // HOST: the game's line for the player (a check's verdict, a video saved), once no popup is up
+    if (model_.take_message && popup_screen && !popup_screen->is_open())
+        if (auto line = model_.take_message(); !line.empty()) open_popup({"ID_COMMON_OK"}, "#" + line, nullptr, false);
     if (popup_screen && popup_screen->is_open()) popup_screen->update(seconds);
     if (help_screen && help_screen->is_open()) help_screen->update(seconds);
     // No head-position states here: the movie places mReplayIn / mReplayOut at GetCursorOffset() = GetPlayheadPosition() x 817

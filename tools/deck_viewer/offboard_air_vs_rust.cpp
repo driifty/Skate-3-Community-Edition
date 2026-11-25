@@ -1312,9 +1312,46 @@ void sequence_record(Replay& R, const std::string& tag, Line& L) {
 }
 
 bool is_sequence_tag(const std::string& tag) { return tag.size() == 2 && (tag[0] == 'Q' || tag[0] == 'D'); }
+
+int test_deck_catch() {
+    const ld::Settings settings{0.9f, 1.f};
+    ld::AssistInput jump;
+    jump.processed.up_544[1] = 1.f;
+    jump.processed.board_up_80[1] = 1.f;
+    jump.processed.wheel_contacts_2556 = 4;
+    jump.processed.board_position_112[0] = 1.7f;
+    jump.position[1] = 1.f;
+    jump.velocity[1] = 4.2f;
+    jump.maximum_velocity_change = 3.5f;
+
+    ld::Manager manager;
+    if (!manager.assist(jump, settings) || !manager.fill().can_land_316) {
+        std::puts("FAIL: test setup must reproduce the old sideways catch");
+        return 1;
+    }
+    jump.require_deck_intercept = true;
+    if (manager.assist(jump, settings) || manager.fill().can_land_316) {
+        std::puts("FAIL: a stationary jump must not chase a deck to its side");
+        return 1;
+    }
+    jump.velocity[0] = 2.5f;
+    jump.processed.board_velocity_400[0] = 0.5f;
+    if (!manager.assist(jump, settings) || !manager.fill().can_land_316) {
+        std::puts("FAIL: a jump aimed at a moving deck must still catch");
+        return 1;
+    }
+    jump.processed.board_up_80[1] = 0.f;
+    if (manager.assist(jump, settings) || manager.fill().can_land_316) {
+        std::puts("FAIL: a tipped deck must clear an earlier catch");
+        return 1;
+    }
+    std::puts("PASS: automatic board catch follows the jump's projected landing");
+    return 0;
+}
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 2 && std::string_view(argv[1]) == "--deck-catch") return test_deck_catch();
     const auto start = std::chrono::steady_clock::now();
     if (argc < 2) {
         std::puts("SKIP: no trace argument");

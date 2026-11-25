@@ -249,7 +249,7 @@ public:
                 p.name = pattern.empty() || pattern == "ID_PARTY_PLAYER_PLAYER" ? "Player " + std::to_string(i + 1) : sa::fe_format(pattern, {std::to_string(i + 1)});
                 players_.push_back(std::move(p));
             }
-            if (players_.size() < 2) { error = "Party Play needs 2-4 players"; return false; }
+            if (players_.size() < static_cast<std::size_t>(min_players)) { error = "Party Play needs " + std::to_string(min_players) + "-4 players"; return false; }
             self_ = db_->data(challenge_);
             for (const char* f : {"SpotVolumes", "TurnBasedStartVolume", "ScoringBoundary", "ChallengeBoundary"})
                 if (const auto v = self_->field(f)) {
@@ -297,6 +297,7 @@ public:
         drain();
     }
     std::string error;
+    int min_players = 2; // ==== Party Play+ ==== 1 with the built-in mod (TU3: 2..4)
     bool running() const { return runtime_ != nullptr; }
     const sm::ChallengeContext& context() const { return *context_; }
     sm::ChallengeContext& context() { return *context_; }

@@ -611,6 +611,26 @@ void ChallengeRuntime::run_handlers(const std::string& state, const std::string&
     }
 }
 
+std::optional<ChallengeValue> ChallengeRuntime::call_with_tables(const char* function, std::string_view text) {
+    lua_getglobal(L_, function);
+    if (!lua_isfunction(L_, -1)) {
+        lua_pop(L_, 1);
+        return std::nullopt;
+    }
+    lua_rawgeti(L_, LUA_REGISTRYINDEX, self_ref_);
+    lua_pushlstring(L_, text.data(), text.size());
+    lua_rawgeti(L_, LUA_REGISTRYINDEX, vars_ref_);
+    if (lua_pcall(L_, 3, 1, 0) != 0) {
+        const std::string e = lua_tostring(L_, -1) ? lua_tostring(L_, -1) : "?";
+        lua_pop(L_, 1);
+        log_.push_back("ERROR " + std::string(function) + ": " + e);
+        return std::nullopt;
+    }
+    ChallengeValue out = read(L_, -1);
+    lua_pop(L_, 1);
+    return out;
+}
+
 int ChallengeRuntime::add_timer(double seconds, bool hud) {
     const int id = ++timer_counter_;
     timers_[id] = Timer{static_cast<int>(static_cast<float>(seconds) * 60.0f), false, hud};

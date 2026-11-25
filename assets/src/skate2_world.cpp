@@ -3,6 +3,7 @@
 #include "skate3/assets/skate2_world.hpp"
 
 #include "skate3/assets/big_archive.hpp"
+#include "skate3/assets/game_volume.hpp"
 #include "skate3/io/long_path.hpp"
 
 #include <cctype>
@@ -63,6 +64,15 @@ std::optional<std::filesystem::path> find_skate2_data() {
 #pragma warning(suppress : 4996)
     if (const char* env = std::getenv("SKATE2_DATA"); env && *env) {
         const fs::path p(env);
+        // ==== Skate 2 ISO ==== (user 2026-11-24: "for the skate 2 iso along side just the path input") the player's Skate 2 disc
+        // image itself (Xbox 360), read in place as Skate 3's is (game_volume.hpp): its files are <iso>\data\... to skate3::io.
+        if (skate3::io::is_regular_file(p, ec) && identify_container(p) == ContainerKind::disc_image) {
+            try {
+                mount_container(p);
+                if (holds(p / "data")) return p / "data";
+            } catch (const std::exception&) {
+            }
+        }
         for (const auto& c : {p, p / "data", p.parent_path(), p.parent_path().parent_path()})
             if (!c.empty() && holds(c)) return c;
     }
