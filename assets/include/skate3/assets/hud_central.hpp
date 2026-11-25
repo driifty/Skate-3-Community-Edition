@@ -186,6 +186,8 @@ public:
     void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const;
     const std::set<std::string>& missing() const { return missing_; }
     std::string describe() const;                    // diagnostics: the root's frame / playing and its first children
+    bool outro_complete() const { return outro_complete_; } // ScreenManager.OutroComplete since the last show (map_tutorial's end)
+    std::uint32_t root_frame() const;
     std::vector<std::string> sounds;                 // Audio.PlaySound names, drained by the host
     std::vector<std::string> requests;               // Render.* / Mission.SetKilledItShakeActivation calls (not ported), drained by the host
     AptValue global(std::string_view) override;
@@ -197,6 +199,7 @@ private:
     std::unique_ptr<AptPlayer> player_;
     AptValue screen_;
     bool showing_{};
+    bool outro_complete_{};
     double clock_{};
     std::set<std::string> missing_;
 };

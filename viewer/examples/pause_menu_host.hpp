@@ -273,6 +273,12 @@ public:
     assets::KilledItScreen* killed_it_screen()const{return killed_it_.get();} // ==== career chain ==== KilledItHUD (screens/challenge/killedit)
     assets::KilledItScreen* owned_it_screen()const{return owned_it_.get();}   // ==== career story ==== OwnedItHUD (screens/challenge/ownthespot)
     assets::KilledItScreen* photo_treatment_screen()const{return photo_treatment_.get();} // ==== career story ==== hudComponents/phototreatment
+    // ==== career story ==== the story's map tutorial (Events type 68 ShowMapTutorial -> FE state 71 FrontEndState_MapTutorial ->
+    // screen 99 FMV_tutorial_map = tutorial_videos/map_tutorial, RECOVERED in menu-tutorial-tsm-report.md): a timed Challenge Map
+    // walkthrough with no input (its UpdateInput is empty); it ends at ScreenManager.OutroComplete (frame 1395). False: no movie.
+    bool start_map_tutorial(){if(!map_tutorial_)return false;map_tutorial_->show();map_tutorial_on_=true;map_tutorial_seconds_=0.;
+        std::cout<<"MAP_TUTORIAL started (tutorial_videos/map_tutorial SetState 0, 1)"<<std::endl;return true;}
+    bool map_tutorial_running()const{return map_tutorial_on_;}
     assets::HudTutorialScreen* hud_tutorial_screen()const{return hud_tutorial_.get();} // ==== career chain ==== tutorial callouts
     // ==== missions ==== the end-of-challenge screen (hudComponents/endchallenge_small).
     // A loss opens hudComponents/challengefailed_small instead (FrontEndState_EndChallengeOptions screens 42 / 45; same
@@ -735,8 +741,9 @@ public:
         std::stable_sort(items.begin(),items.end(),[&](const auto& a,const auto& b){
             return std::lexicographical_compare(a.name.begin(),a.name.end(),b.name.begin(),b.name.end(),[&](char x,char y){return lower(static_cast<unsigned char>(x))<lower(static_cast<unsigned char>(y));});});
     }
-    std::size_t set_park_catalog(const std::vector<assets::DropperCatalogItem>& recipes){
-        if(catalog_is_park_&&!park_edit_.supers.empty())return 0;
+    // `force`: build it again (a challenge's SetCatalogFilter changed the rows; ==== career story ====)
+    std::size_t set_park_catalog(const std::vector<assets::DropperCatalogItem>& recipes,bool force=false){
+        if(catalog_is_park_&&!park_edit_.supers.empty()&&!force)return 0;
         park_edit_.supers.clear();park_edit_.catalog.clear();park_edit_.super_index=park_edit_.sub_index=park_edit_.item_index=0;catalog_is_park_=true;
         const auto* db_=park_db?park_db:sound_db.get();
         if(!db_)return 0;
@@ -1323,6 +1330,18 @@ public:
         if(cutscene_){pause_vertices.clear();pause_batches.clear();} // ==== cutscenes ==== nothing of the HUD above
         // ==== career story ==== the photo scene's snapshot (FrontEndState_NIS's PhotoTreatment screen: part of the scene, over it)
         if(photo_treatment_&&!loading_outro){photo_treatment_->update(dt);photo_treatment_->render(pause_vertices,pause_batches);}
+        if(map_tutorial_on_&&map_tutorial_){ // ==== career story ==== the map tutorial over the game (FE state 71)
+            map_tutorial_->update(dt);map_tutorial_seconds_+=dt;
+            // the world behind it: the FE background blur at its normal floors, dark (the user's retail clip of the tutorial after
+            // First Thrasher Photo shows the blurred, darkened game behind the menus; as Party Play's FE state 32)
+            if(!pause_fe->active())pause_fe->hold_pause_blur(false);
+            map_tutorial_->render(pause_vertices,pause_batches);
+            for(const auto& cue:map_tutorial_->sounds)dispatch_sound(cue);map_tutorial_->sounds.clear();
+            for(const auto& r:map_tutorial_->requests)std::cout<<"MAP_TUTORIAL request "<<r<<" (narration not ported)"<<std::endl;map_tutorial_->requests.clear();
+            if(map_tutorial_->outro_complete()||map_tutorial_seconds_>60.){ // (60 s: a safety net; the movie is ~1400 frames, ~22 s)
+                std::cout<<"MAP_TUTORIAL ended at frame "<<map_tutorial_->root_frame()<<" after "<<map_tutorial_seconds_<<" s"<<(map_tutorial_->outro_complete()?" (OutroComplete)":" (timeout)")<<std::endl;
+                for(const auto& m:map_tutorial_->missing())std::cout<<"MAP_TUTORIAL native not answered: "<<m<<std::endl;
+                map_tutorial_->hide();map_tutorial_on_=false;if(!pause_fe->active())pause_fe->release_pause_blur();}}
         pause_fe->render(pause_vertices,pause_batches);
         if(chyron&&!loading_outro){chyron->update(dt);chyron->render(pause_vertices,pause_batches);} // ==== music ==== now playing, over the menus too
         watch_save_screens();
@@ -1766,6 +1785,7 @@ private:
         // ==== career story ==== the photo scene's snapshot (screen 39 PhotoTreatment): SetState(1) = FE_SOUND_PHOTO_FLYTHROUGH + the
         // `snapshot` flash with the viewfinder frame (photo-viewfinder-report.md)
         if(const auto photo=load_movie("source/screens/hudComponents/phototreatment"))try{photo_treatment_=std::make_unique<assets::KilledItScreen>(photo,"phototreatment");}catch(const std::exception& e){std::cout<<"PHOTO_TREATMENT unavailable: "<<e.what()<<"\n";}
+        if(const auto tutorial=load_movie("source/screens/tutorial_videos/map_tutorial"))try{map_tutorial_=std::make_unique<assets::KilledItScreen>(tutorial,"map_tutorial");}catch(const std::exception& e){std::cout<<"MAP_TUTORIAL unavailable: "<<e.what()<<"\n";}
         if(const auto central=load_movie("source/screens/hud2/hudcentral"))try{hud_central=std::make_unique<assets::HudCentralScreen>(central);}catch(const std::exception& e){std::cout<<"HUD_CENTRAL unavailable: "<<e.what()<<"\n";}
         if(const auto tutorial=load_movie("source/screens/hud2/hudtutorial"))try{hud_tutorial_=std::make_unique<assets::HudTutorialScreen>(tutorial);hud_tutorial_->textures=[this](std::string_view path)->const assets::AptTextureBinding*{const auto it=fe_images.find(path);return it==fe_images.end()?nullptr:&it->second;};}catch(const std::exception& e){std::cout<<"HUD_TUTORIAL unavailable: "<<e.what()<<"\n";}
         if(const auto objective=load_movie("source/screens/hud2/hudobjective2")){
@@ -2528,6 +2548,8 @@ private:
     std::unique_ptr<assets::KilledItScreen> killed_it_;
     std::unique_ptr<assets::KilledItScreen> owned_it_; // ==== career story ==== OwnedItHUD (screens/challenge/ownthespot)
     std::unique_ptr<assets::KilledItScreen> photo_treatment_; // ==== career story ==== PhotoTreatment (hudComponents/phototreatment)
+    std::unique_ptr<assets::KilledItScreen> map_tutorial_;    // ==== career story ==== FMV_tutorial_map (tutorial_videos/map_tutorial)
+    bool map_tutorial_on_=false;double map_tutorial_seconds_=0.;
     std::unique_ptr<assets::HudTutorialScreen> hud_tutorial_;
     std::unique_ptr<assets::HudObjectiveScreen> hud_objective;
     std::unique_ptr<assets::HudDistanceScreen> hud_distance;

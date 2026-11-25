@@ -173,6 +173,8 @@ public:
     bool marker_set_allowed() const { return !running_ || !marker_set_blocked_; }
     bool marker_use_allowed() const { return !running_ || !marker_use_blocked_; }
     bool take_marker_set() { return std::exchange(marker_set_request_, false); }
+    // AI.RepositionAI(local player, ..., repositionMarker = true): the marker goes to the challenge start once the player stands there.
+    bool take_marker_spawn() { return std::exchange(marker_spawn_request_, false); }
     bool take_marker_clear() { return std::exchange(marker_clear_request_, false); }
     bool component_visible(int component) const { // HUD2.Show (HUD2.eHUDComponent)
         const auto it = components_.find(component);
@@ -353,6 +355,11 @@ public:
                 else note(n);
                 return;
             }
+            // ==== career story ==== the 4th argument, repositionMarker (RECOVERED, marker-on-spawn-report.md): AI.RepositionAI 0x8284A950 ->
+            // cChallengeTeleportManager::TeleportPlayer 0x82D54C90 -> TeleportPlayerNow 0x82D550A8 posts cMsgSetSessionMarker with the
+            // start location after the move when it is 1 (objectives_shared make_objectives passes true): the challenge start becomes
+            // the session marker, forced (PlayerUI::ReceiveSetSessionMarkerMsg 0x82899E08: force 1, on board 1).
+            if (boolean(r, 3)) { marker_spawn_request_ = true; std::cout << "CHALLENGE_HOST the challenge start becomes the session marker (AI.RepositionAI repositionMarker)" << std::endl; }
             // The accept (or a host restart) already placed the player and the leader for this attempt.
             if (std::exchange(placed_, false)) return;
             host_.graph_reposition();
@@ -911,6 +918,7 @@ private:
     std::array<std::string, 2> team_names_;                   // Teams.SetName, without the '#'
     std::optional<float> player_eta_;                         // set_player_eta
     bool marker_set_blocked_ = false, marker_use_blocked_ = false, marker_set_request_ = false, marker_clear_request_ = false; // SessionMarker.*
+    bool marker_spawn_request_ = false; // AI.RepositionAI's repositionMarker
     std::map<const void*, bool> indicator_groups_;            // VisualIndicators groups the graph added an indicator to
     std::vector<MusicTrigger> music_triggers_;                // ChallengeMusic.PlayMusic
     std::map<std::uint64_t, TriggerIndicator> trigger_indicators_; // AddTriggerIndicator, by volume id

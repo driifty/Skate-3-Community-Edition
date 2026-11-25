@@ -31,6 +31,7 @@ inline std::set<sa::GodHandHandle> hidden;
 // TU3 manager behind the bindings at 0x823237E0.. has no recovered symbols); cleared when a challenge ends.
 inline std::set<sa::GodHandHandle> locked;
 inline std::optional<std::set<std::uint64_t>> catalog_filter;
+inline bool catalog_filter_dirty = false; // ==== career story ==== the host rebuilds the open catalogue (SetCatalogFilter acts live)
 inline std::optional<std::array<std::array<float, 3>, 3>> cached_orientation;                    // pieces / objects held in the editor (drawn as the held copy instead)
 struct NewItem { std::uint64_t recipe = 0; std::array<float, 3> tint{1, 1, 1}; bool terrain = true; };
 inline std::map<sa::GodHandHandle, NewItem> fresh;           // held items that are not in the park yet (catalogue / clones)
