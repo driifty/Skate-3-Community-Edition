@@ -42,7 +42,9 @@ port keeps those exactly and adds to them.
 - Skater Trail (modding/src/builtin_mods.cpp SkaterTrail, assets::HostSkaterTrail): its own mod, the first that starts off
   (ModInfo::default_on false; local/mods.txt keeps "on skater-trail" when switched on; config.ini `skater_trail = off`). Rows:
   Trail Colour (HUD Colour, Blue, 15 swatches), Trail Length (2..20 m, 6), Trail Thickness (Thin / Medium / Thick: 2 / 3.5 /
-  5.5 cm), Trail Light. main.cpp records the board body (options.board_body_id) every 10 cm, starts again after a 5 m jump,
+  5.5 cm), Trail Light. main.cpp records the back of the board every 10 cm (0.22 m behind the board body's centre along its
+  smoothed horizontal travel, 0.05 m lower: under the back truck; the travel, not the board's axis, so a spinning board keeps
+  the trail behind the skater; user, 2026-11-25), starts again after a 5 m jump,
   smooths it (Catmull-Rom, 3 samples a span) to the board, fades it by the distance back (length) and by age (2.5 s: a board that
   stops leaves no trail); light share 0.5. Not during the Replay Editor.
 

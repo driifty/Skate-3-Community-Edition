@@ -4313,6 +4313,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::vector<render::NeonPath> neon_paths;
         struct SkaterTrailPoint{std::array<float,3> at;std::chrono::steady_clock::time_point time;};
         std::deque<SkaterTrailPoint> skater_trail; // ==== Skater Trail mod ==== the board's path, oldest first
+        std::array<float,2> skater_trail_dir{0.f,0.f};std::optional<std::array<float,3>> skater_trail_centre; // its travel (x, z) and last centre
         std::map<std::uint64_t,std::pair<std::uint32_t,std::uint32_t>> ribbon_colour_textures; // ==== career story ==== ribbon_spline_colour key -> (front, back)
         std::uint64_t endpoint_guid{};
         std::optional<std::vector<viewer::IndicatorCubic>> endpoint_spline;
@@ -18564,7 +18565,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             }
             if(menu)menu->replay_trace_=replay_trace; // also the BACK_REPLAY refusals while the editor is closed
             { // ==== Skater Trail mod ==== (modding/src/builtin_mods.cpp SkaterTrail, assets::host_skater_trail) a neon trail behind the
-              // player's board: the board's path (a point every 10 cm; a jump over 5 m, a teleport or respawn, starts it again), smoothed
+              // player's board: the path of the back of the board (a point every 10 cm; a jump over 5 m, a teleport or respawn, starts it again), smoothed
               // (Catmull-Rom, as the follow trail's), bright at the board and out at `length` metres back or after kLife seconds (a board
               // that stops leaves no trail). Not while the Replay Editor plays its recording.
                 constexpr float kLife=2.5f;
@@ -18572,8 +18573,25 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const auto trail_now=std::chrono::steady_clock::now();
                 const bool trail_live=trail.on&&!(menu&&menu->replay_active());
                 std::optional<std::array<float,3>> board_at;
-                if(!trail_live)skater_trail.clear();
+                if(!trail_live){skater_trail.clear();skater_trail_centre.reset();}
                 else if((board_at=viewer.body_position(options.board_body_id))){
+                    // The trail comes out of the back of the board, under its back truck: kBack metres behind the board's centre along the
+                    // way it is going and kDown lower. The way it is going, not the board's own axis: a spinning board (a shove-it, a flip)
+                    // keeps it behind the skater (user: "move it to the back of the board under the trucks ... offset from the back so
+                    // when the board spins it needs to stay behind the skater"). The travel is the centre's horizontal motion, smoothed;
+                    // a still board keeps the last. HOST display choices.
+                    constexpr float kBack=0.22f,kDown=0.05f;
+                    const std::array<float,3> centre_now=*board_at;
+                    if(skater_trail_centre){
+                        const float dx=centre_now[0]-(*skater_trail_centre)[0],dz=centre_now[2]-(*skater_trail_centre)[2],moved=std::hypot(dx,dz);
+                        if(moved>0.002f&&moved<5.f){
+                            float nx=dx/moved,nz=dz/moved;
+                            if(skater_trail_dir[0]!=0.f||skater_trail_dir[1]!=0.f){
+                                nx=skater_trail_dir[0]*0.7f+nx*0.3f;nz=skater_trail_dir[1]*0.7f+nz*0.3f;
+                                const float k=std::hypot(nx,nz);if(k>1e-4f){nx/=k;nz/=k;}}
+                            skater_trail_dir={nx,nz};}}
+                    skater_trail_centre=centre_now;
+                    board_at=std::array<float,3>{centre_now[0]-skater_trail_dir[0]*kBack,centre_now[1]-kDown,centre_now[2]-skater_trail_dir[1]*kBack};
                     const auto& q=*board_at;
                     float d2=0.f;
                     if(!skater_trail.empty()){const auto& b=skater_trail.back().at;d2=(q[0]-b[0])*(q[0]-b[0])+(q[1]-b[1])*(q[1]-b[1])+(q[2]-b[2])*(q[2]-b[2]);}
@@ -18588,7 +18606,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
                 if(trail_live&&board_at&&skater_trail.size()>=2){
                     std::vector<SkaterTrailPoint> pts(skater_trail.begin(),skater_trail.end());
-                    pts.push_back({*board_at,trail_now}); // to the board itself
+                    pts.push_back({*board_at,trail_now}); // to the back of the board
                     render::NeonPath path;
                     const auto age=[&](const SkaterTrailPoint& s){return std::chrono::duration<float>(trail_now-s.time).count();};
                     for(std::size_t i=0;i+1<pts.size();++i){
