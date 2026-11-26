@@ -21,6 +21,8 @@
 #include <chrono>
 #include <map>
 #include <mutex>
+#include <set>
+#include <string_view>
 #include <thread>
 #include <cstdint>
 #include <cstdio>
@@ -137,14 +139,36 @@ std::string custom_map_name(const fs::path& map) {
     return lower(map.extension().string()) == ".blend" ? map.stem().string() : assets::skaterxl::map_name(map);
 }
 
+namespace {
+std::vector<fs::path>& skaterxl_linked() { static std::vector<fs::path> folders; return folders; }
+} // namespace
+
+void set_skaterxl_linked_folders(std::string_view list) {
+    auto& folders = skaterxl_linked();
+    folders.clear();
+    while (!list.empty()) {
+        const auto cut = list.find(';');
+        std::string_view one = list.substr(0, cut);
+        list = cut == std::string_view::npos ? std::string_view{} : list.substr(cut + 1);
+        while (!one.empty() && (one.front() == ' ' || one.front() == '\t' || one.front() == '"')) one.remove_prefix(1);
+        while (!one.empty() && (one.back() == ' ' || one.back() == '\t' || one.back() == '"')) one.remove_suffix(1);
+        if (!one.empty()) folders.push_back(fs::path(std::u8string(one.begin(), one.end()))); // config.ini is UTF-8
+    }
+}
+
 std::vector<fs::path> skaterxl_map_folders() {
     std::vector<fs::path> out;
+    std::set<std::string> seen; // a folder named twice (linked and also the Documents one): listed once
+    const auto add = [&](const fs::path& folder) {
+        std::error_code ec;
+        if (!io::is_directory(folder, ec)) return;
+        if (seen.insert(lower(folder.lexically_normal().string())).second) out.push_back(folder);
+    };
+    for (const auto& folder : skaterxl_linked()) add(folder);
     PWSTR documents = nullptr;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &documents)) && documents) {
         const fs::path root = fs::path(documents) / "SkaterXL";
-        std::error_code ec;
-        for (const auto& sub : {fs::path("Maps"), fs::path("mod.io") / "mods"})
-            if (io::is_directory(root / sub, ec)) out.push_back(root / sub);
+        for (const auto& sub : {fs::path("Maps"), fs::path("mod.io") / "mods"}) add(root / sub);
     }
     CoTaskMemFree(documents);
     return out;

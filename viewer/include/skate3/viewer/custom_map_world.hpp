@@ -47,9 +47,13 @@ inline bool is_custom_map(const std::filesystem::path& map) {
 }
 // A custom map's name in the game: a .blend's stem; a Skater XL map's whole file name (dots are part of those names).
 std::string custom_map_name(const std::filesystem::path& map);
-// Where Skater XL keeps the maps players download: Documents\SkaterXL\Maps and Documents\SkaterXL\mod.io\mods (the user's own
-// Documents folder, as Windows reports it). Folders that are not there are left out.
+// Where Skater XL keeps the maps players download: the folders the player linked (set_skaterxl_linked_folders), then
+// Documents\SkaterXL\Maps and Documents\SkaterXL\mod.io\mods (the user's own Documents folder, as Windows reports it). Folders
+// that are not there are left out; a folder named twice is listed once.
 std::vector<std::filesystem::path> skaterxl_map_folders();
+// The player's own Skater XL map folders (config.ini [maps] `skaterxl_maps`, the launcher's Folder... picker; --skaterxl-maps):
+// `list` is one folder or several separated by ';' (spaces and quotes round each are ignored). Replaces the earlier list.
+void set_skaterxl_linked_folders(std::string_view list);
 // "blend|<absolute path>|<size>|<time>": changes whenever the file is saved again. Empty when the file is not there.
 std::string custom_map_identity(const std::filesystem::path& blend);
 

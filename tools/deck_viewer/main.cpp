@@ -2621,6 +2621,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--v10-bounce-pop"){v10_bounce_pop=true;continue;}     // ==== v10 bounce pop ==== the 1.0 KnownAir dismount (F5 toggles in play)
             if(arg=="--no-v10-bounce-pop"){v10_bounce_pop=false;continue;} // TU3 (the default; overrides config.ini)
             if(arg=="--blender"&&i+1<argc){blender_path=argv[++i];continue;} // ==== custom maps ====
+            if(arg=="--skaterxl-maps"&&i+1<argc){skate3::viewer::set_skaterxl_linked_folders(argv[++i]);continue;} // ==== Skater XL maps ==== folders, ';' between
             if(arg=="--mod"&&i+1<argc){ // ==== mods ==== --mod graphics-overhaul=off (the id or its config key; on / off)
                 const std::string v=argv[++i];const auto eq=v.find('=');
                 const auto id=skate3::modding::mod_id(v.substr(0,eq));const auto on=eq==std::string::npos?std::optional<bool>(true):playtest_config::parse_bool(v.substr(eq+1));
@@ -2732,6 +2733,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 exposure_config=argv[i]; // ==== exposure ==== the file Up / Down write back to (and Game Settings > Mods its [mods] keys)
                 for(const auto& [key,on]:config.mods)if(const auto id=skate3::modding::mod_id(key))mod_launcher[*id]=on; // ==== mods ==== [mods]
                 if(config.blender&&!config.blender->empty())blender_path=*config.blender; // ==== custom maps ====
+                if(config.skaterxl_maps)skate3::viewer::set_skaterxl_linked_folders(*config.skaterxl_maps); // ==== Skater XL maps ==== linked folders
                 if(config.exposure_ev)exposure_ev=*config.exposure_ev;
                 if(config.speed_wobble_strength)speed_wobble_strength=*config.speed_wobble_strength; // ==== speed wobble ==== [dev]
                 if(config.speed_wobble_start)speed_wobble_start=*config.speed_wobble_start;

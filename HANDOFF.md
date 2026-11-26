@@ -21,7 +21,13 @@ to add to our skate 3 too", then "in party play points shouldnt have multipliers
 - Checks: game Release build, ctest 227 / 227, launcher pytest 88 / 88; test folder `.TESTING BUILDS\Skate 3 Community Edition -
   cpp sync` (build 980646): root is exactly gamedata, launcher.exe, skate 3.exe; a hidden start moved a root config.ini into
   gamedata, read gamedata\maps / cosmetics, University screenshot fine. NOT played by hand; launcher.exe not opened (windowed);
-  Party Play not run. Not yet merged with main c31d8e2d (Skater XL maps).
+  Party Play not run.
+- Then (user: "in the launcher we need a way to link skater xl map folder, merge the skaterxl shi in if you havent then add
+  that merge it into main and build the playtest folder"): main ed747fe7 (Skater XL maps) merged in (876c0a88; pause menu: the
+  tutorial callout and the menu search both kept). Linked Skater XL folders: config.ini [maps] `skaterxl_maps` (';' between
+  several) or --skaterxl-maps, listed before Documents\SkaterXL\Maps and \mod.io\mods (custom_map_world
+  set_skaterxl_linked_folders; a folder named twice is listed once); the launcher's Settings > Game shows it with a Folder...
+  picker (game_settings_panel PATH_PICKERS); make_playtest adds the key to an existing config.ini. docs/CUSTOM_MAPS.md.
 
 COMMUNITY EDITION: SKATER XL MAPS, READ IN PLACE (2026-11-25, the Community Edition main session working here; user: "ye, go for
 not too bothered about the dlls ... hdrp is goated so if we can support POM in our render only for the better graphics",
