@@ -224,6 +224,7 @@ struct DistrictStream {
     // ==== skate 2 world ==== Skate 2's data folder (content/, db/, big/) when the map is San Vanelona (assets/skate2_world.hpp:
     // map stem SanVanelona, pack = its content/worldbam.big, directory BAM; data_dir stays Skate 3's game data for db.big).
     std::filesystem::path skate2;
+    std::filesystem::path skate1{};
     std::string describe() const;     // the archive (and directory) for logs
 };
 std::optional<DistrictStream> find_district_stream(const std::filesystem::path& map, const std::optional<std::filesystem::path>& game_big_dir = std::nullopt);

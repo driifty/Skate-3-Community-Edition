@@ -264,7 +264,9 @@ struct Rx2Arena {
 };
 
 // Parses one RX2 arena. Throws std::runtime_error("RX2: ...") on structural errors.
+enum class Rx2Layout { retail, skate1 };
 Rx2Arena parse_rx2(std::span<const std::uint8_t>, std::string source_name = {});
+Rx2Arena parse_rx2(std::span<const std::uint8_t>, std::string source_name, Rx2Layout layout);
 
 // Parses one 0x00EB0005 table located at `offset` (size `size`) in `arena`; appends to `out`.
 // Exposed for tests. Throws std::runtime_error("RX2 material table: ...").

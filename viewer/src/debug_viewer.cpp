@@ -3,6 +3,7 @@
 #include "skate3/io/long_path.hpp"
 #include "skate3/game_files.hpp"
 #include "skate3/assets/world_cull.hpp"
+#include "skate3/assets/skate1_world.hpp"
 #include "skate3/assets/skate2_world.hpp" // ==== skate 2 world ====
 #include "skate3/assets/apt_renderer.hpp"
 #include "skate3/assets/skate_map.hpp"
@@ -230,6 +231,7 @@ Mat4 skater_view_projection(const Mat4& view_projection, const BodyTransform& bo
 // under the game data, else a DLC pack (find_dlc_bigs) holding the world stream data/content/world/stream/DIST_<stem> or <stem>
 // (Dist_Zen, DLC_DW_MegaCompund: the directory match is case-insensitive).
 std::string DistrictStream::describe() const {
+    if (!skate1.empty()) return (skate1 / "content" / "world" / "stream" / "BAM.xsf").string();
     return pack.empty() ? (data_dir / "content").string() : pack.string() + ":" + directory;
 }
 std::optional<DistrictStream> find_district_stream(const std::filesystem::path& map, const std::optional<std::filesystem::path>& game_big_dir) {
@@ -237,6 +239,10 @@ std::optional<DistrictStream> find_district_stream(const std::filesystem::path& 
     const std::string stem = map.stem().string();
     std::string key = stem;
     for (auto& c : key) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (key == "sanvanelonaskate1") {
+        if (const auto data = assets::find_skate1_data()) return DistrictStream{{}, {}, {}, {}, *data};
+        return std::nullopt;
+    }
     static std::mutex mutex;
     static std::map<std::string, std::optional<DistrictStream>> cache;
     static std::optional<std::filesystem::path> remembered; // the last game_big_dir given: callers without one (travel lookups) use it
@@ -303,7 +309,8 @@ std::unique_ptr<assets::WorldArchive> open_district_archive(const DistrictStream
 }
 // The archive's identity for the load caches (path, size, time): the cached district / collision tree is reused only for the same file.
 std::string district_identity(const DistrictStream& s, const std::string& stem) {
-    const auto file = s.pack.empty() ? s.data_dir / "content" / ("worldDIST_" + stem + ".big") : s.pack;
+    const auto file = !s.skate1.empty() ? s.skate1 / "content" / "world" / "stream" / "BAM.xsf"
+        : s.pack.empty() ? s.data_dir / "content" / ("worldDIST_" + stem + ".big") : s.pack;
     std::error_code ec;
     const auto size = skate3::io::file_size(file, ec);
     const auto stamp = skate3::io::last_write_time(file, ec).time_since_epoch().count();
@@ -484,8 +491,31 @@ NativeDistrict load_native_district(const DistrictStream& s, const std::string& 
     if (retained && retained_identity == identity) { NativeDistrict copy = *retained; copy.reused = true; return copy; }
     retained.reset(); // one district in memory
     const auto began = std::chrono::steady_clock::now();
-    auto archive = open_district_archive(s, stem);
     auto out = std::make_shared<NativeDistrict>();
+    if (!s.skate1.empty()) {
+        out->district = assets::load_skate1_district(s.skate1);
+        const auto loc = s.skate1 / "content" / "world" / "stream" / "BAM.loc";
+        try {
+            skate3::io::ifstream input(loc);
+            if (input) {
+                const std::string xml((std::istreambuf_iterator<char>(input)), {});
+                const auto locations = assets::parse_skate2_location_table(xml);
+                for (const auto name : {"online_library_freeskate_challengelocator", "ol_artgallery_freeskate_locator"}) {
+                    if (const auto* start = assets::find_skate2_location(locations, name)) {
+                        out->start = assets::skate2_location_start(*start, "Skate 1 BAM.loc");
+                        break;
+                    }
+                }
+            }
+        } catch (const std::exception& e) {
+            std::cout << "SKATE1_WORLD start unreadable: " << e.what() << '\n';
+        }
+        out->ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+        retained = out;
+        retained_identity = identity;
+        return *out;
+    }
+    auto archive = open_district_archive(s, stem);
     assets::WorldCullCollector cull; // ==== culling ==== TU3's islands / anti-frustum quads from the same decode (research/RENDER_CULL_LOD.md)
     assets::DistrictLoadOptions load_options;
     load_options.on_asset = [&](std::string_view stream, const assets::AtocRecord& record, std::span<const std::uint8_t> bytes) {
@@ -1232,7 +1262,7 @@ struct DebugViewer::Impl {
                 std::shared_ptr<const assets::WorldCullData> retail = native_cull;
                 std::string from = "the district read";
                 if (!retail)
-                    if (const auto stream = find_district_stream(options.map, options.game_big_dir)) {
+                    if (const auto stream = find_district_stream(options.map, options.game_big_dir); stream && stream->skate1.empty()) {
                         auto archive = open_district_archive(*stream, options.map.stem().string());
                         retail = std::make_shared<assets::WorldCullData>(assets::read_world_cull_data(*archive, 4));
                         from = archive->big_path().string() + " (slot index)";
@@ -1557,7 +1587,7 @@ struct DebugViewer::Impl {
             const bool stage = stem == "CreateSkater" || stem == assets::trick_guide::kSetName; // sets read from miscload.big (no file)
             if (!stream && !stage && !skate3::io::is_regular_file(options.map, map_ec))
                 throw std::runtime_error("no world stream for " + stem + " (content/worldDIST_" + stem + ".big under the game data, or a DLC pack) and no " + options.map.string());
-            const bool native_district = stream && !options.skate_package;
+            const bool native_district = stream && (!options.skate_package || !stream->skate1.empty());
             bool native_start_unresolved = false;
             assets::WorldTextureStreamOptions texture_options;
             texture_options.stream = options.texture_streaming;
@@ -1627,7 +1657,7 @@ struct DebugViewer::Impl {
                         std::cout << "PROXY_WORLD not used: " << e.what() << '\n';
                     }
                 }
-                if (options.world_textures)
+                if (options.world_textures && stream->skate1.empty())
                     world_textures = offload([&]() -> std::unique_ptr<assets::WorldTextureStream> {
                         try { return std::make_unique<assets::WorldTextureStream>(open_district_archive(*stream, stem), std::move(native.district.textures), texture_options); }
                         catch (const std::exception& e) { std::cout << "WORLD_TEXTURES streaming off: " << e.what() << '\n'; return nullptr; }
