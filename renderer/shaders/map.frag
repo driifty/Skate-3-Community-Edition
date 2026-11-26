@@ -92,7 +92,7 @@ layout(set = 0, binding = 10, std140) uniform ShadowFrame {
     // HOST mod Live Reflections: x 1 while the live cube (binding 15) is complete and in use.
     vec4 host_reflect;
     // HOST mod Atmosphere: x fog (0 off, 1 light, 2 medium, 3 heavy), y Subsurface Skin (0 off, 1 on), z light bloom strength
-    // (0..2, 1 the default).
+    // (0..2, 1 the default); w Surface Detail (1 on: custom maps' normal, mask and height maps, host_detail in main()).
     vec4 host_atmos;
     vec4 host_skater_bounds; // xyz centre, w fit radius, zero when no lamp casting
     uvec4 host_lamp_shadow_indices; // light indices plus one, zero for unused tiles
@@ -159,6 +159,8 @@ const uint FLAG_COLORIZE = 512u; // visual_material_flags::colorize; bits 16..23
 const uint FLAG_CULL_BACK = 1024u; // visual_material_flags::culls_back (TU3 effect rasterizer state, research/CULLING.md)
 const uint FLAG_HOST_EMISSIVE = 67108864u; // visual_material_flags::host_emissive, bit 26 (custom maps: a Principled emission keeps its own light)
 const uint FLAG_HOST_SUN_LIT = 33554432u; // visual_material_flags::host_sun_lit, bit 25 (custom maps: lit live whatever Dynamic Lighting says)
+const uint FLAG_HOST_DETAIL = 134217728u;      // visual_material_flags::host_detail, bit 27 (custom maps' surface detail: m2.y normal, m2.z mask, m3.z height)
+const uint FLAG_HOST_DETAIL_GRAPH = 268435456u; // visual_material_flags::host_detail_graph_mask, bit 28 (the mask is R roughness, G metallic, B occlusion)
 const uint FLAG_SKATE2_LIGHTMAP = 8192u; // ==== skate 2 world ==== visual_material_flags::skate2_lightmap (m3.z = chroma id | channel << 30)
 const uint FLAG_SKATE2_SKY = 16384u;    // ==== skate 2 world ==== visual_material_flags::skate2_sky (m2.x = the sky_detail clouds)
 const uint FLAG_SKATE2_DECAL = 32768u;  // ==== skate 2 world ==== visual_material_flags::skate2_decal (decalzbias: alpha test 16 / 255)
@@ -706,6 +708,51 @@ void main() {
     // pixels needs them skips them. Any pixel that needs them runs them with its whole subgroup, exactly as before (the implicit
     // derivatives stay in uniform control flow: a quad never spans two subgroups).
     const bool stand_in_inputs = !(native_world && !(pc.extra.w != 0u && (m3.x == 13u || m3.x == 16u)) && pc.mode.x == VIEW_LIT);
+    // HOST mod Surface Detail (Graphics Overhaul; custom maps' surface detail, visual_material_flags::host_detail; HOST display
+    // choice, not TU3): the gradients of the colour UVs over the surface (world metres -> UV), from derivatives taken in uniform
+    // control flow, then parallax occlusion from the height map: detail_uv is where the colour, normal and mask are read. The
+    // height is the map's red (1 = the surface, 0 = `depth` below it, reserved[0]: id | depth in mm << 16); a linear search along
+    // the view ray (8 steps looking straight down .. 24 at a grazing angle) and one secant step.
+    const vec3 detail_dp1 = dFdx(world_position), detail_dp2 = dFdy(world_position);
+    const vec2 detail_du1 = dFdx(uv), detail_du2 = dFdy(uv);
+    const bool host_detail = (m2.w & FLAG_HOST_DETAIL) != 0u && s3_frame.host_atmos.w > 0.5 && pc.mode.x == VIEW_LIT;
+    vec2 detail_uv = uv;
+    vec3 detail_gu = vec3(0.0), detail_gv = vec3(0.0);
+    if (host_detail) {
+        vec3 n0 = dot(world_normal, world_normal) > 1e-12 ? normalize(world_normal) : vec3(0.0, 1.0, 0.0);
+        if (!gl_FrontFacing) n0 = -n0;
+        const vec3 p2perp = cross(detail_dp2, n0), p1perp = cross(n0, detail_dp1);
+        const float det = dot(detail_dp1, p2perp);
+        if (abs(det) > 1e-16) {
+            detail_gu = (p2perp * detail_du1.x + p1perp * detail_du2.x) / det; // du = dot(gu, dP) along the surface
+            detail_gv = (p2perp * detail_du1.y + p1perp * detail_du2.y) / det;
+        }
+        const uint height_id = m3.z & 0xFFFFu;
+        const float depth = float(m3.z >> 16) * 0.001;
+        const vec3 ray = normalize(world_position - pc.camera_position.xyz); // into the surface
+        const float facing = -dot(ray, n0);
+        if (height_id != 0u && depth > 0.0 && facing > 0.05 && dot(detail_gu, detail_gu) > 0.0) {
+            const vec3 per_metre = ray / facing; // one metre deeper along the ray
+            const vec2 uv_per_metre = vec2(dot(detail_gu, per_metre), dot(detail_gv, per_metre));
+            const int steps = int(mix(24.0, 8.0, facing));
+            const float step_depth = 1.0 / float(steps);
+            float layer = 0.0;
+            vec2 cur = uv;
+            float below = 1.0 - textureGrad(sampler2D(textures[nonuniformEXT(height_id)], samplers[0]), cur, detail_du1, detail_du2).r;
+            vec2 prev = cur;
+            float prev_layer = 0.0, prev_below = below;
+            for (int i = 0; i < 24 && i < steps && layer < below; ++i) {
+                prev = cur;
+                prev_layer = layer;
+                prev_below = below;
+                layer += step_depth;
+                cur = uv + uv_per_metre * (layer * depth);
+                below = 1.0 - textureGrad(sampler2D(textures[nonuniformEXT(height_id)], samplers[0]), cur, detail_du1, detail_du2).r;
+            }
+            const float above = prev_below - prev_layer, under = below - layer; // above > 0 (the ray over the surface), under <= 0
+            detail_uv = mix(prev, cur, clamp(above / max(above - under, 1e-5), 0.0, 1.0));
+        }
+    }
     vec4 albedo = vec4(0.0), decal = vec4(0.0);
     vec3 lightmap = vec3(0.0), masks = vec3(0.0), normal_texel = vec3(0.0), char_n = vec3(0.0), cube = vec3(0.0);
     vec3 n = normalize(world_normal);
@@ -719,7 +766,8 @@ void main() {
     if (subgroupAny(stand_in_inputs)) {
 #endif
     // Sample before any discard so implicit derivatives stay in uniform control flow.
-    albedo = texture(sampler2D(textures[nonuniformEXT(m.x)], samplers[0]), uv); // id 0 = white
+    albedo = host_detail ? textureGrad(sampler2D(textures[nonuniformEXT(m.x)], samplers[0]), detail_uv, detail_du1, detail_du2)
+                         : texture(sampler2D(textures[nonuniformEXT(m.x)], samplers[0]), uv); // id 0 = white
     // Lightmap atlas cells must not wrap or blend with neighbouring cells through
     // generated/anisotropic mips: the existing recomp's scene.hlsl records this
     // fetch as clamped, bilinear, mip 0 (canopy/awning brightness mismatch).
@@ -790,10 +838,29 @@ void main() {
     // The live light replaces lightmap^2: its luminance goes into the native programs' exposure (s3_host_pc) and is the diagnostic
     // path's lightmap; its colour is applied to the result at the end (host_light_tint).
     vec3 host_light_tint = vec3(1.0);
+    vec3 host_detail_spec = vec3(0.0); // Surface Detail: the sun's highlight (linear, added through the tone curve at the end)
     const float host_lamps_on = pc.mode.x == VIEW_LIT ? host_lamp_strength() : 0.0;
     if (host_dynamic) {
         vec3 hn = dot(world_normal, world_normal) > 1e-8 ? normalize(world_normal) : vec3(0.0, 1.0, 0.0);
         if (!gl_FrontFacing) hn = -hn;
+        // Surface Detail: the normal map (Unity's: x = red x alpha, so DXT5nm (x in alpha, red 1) and BC5 / RGB (alpha 1) both read
+        // right; y along +v) on the UV gradients; the mask's occlusion and smoothness / metallic for a sun highlight
+        float detail_ao = 1.0, detail_smooth = 0.0, detail_metal = 0.0;
+        if (host_detail) {
+            if (m2.y != 0u && dot(detail_gu, detail_gu) > 0.0 && dot(detail_gv, detail_gv) > 0.0) {
+                const vec4 t = textureGrad(sampler2D(textures[nonuniformEXT(m2.y)], samplers[0]), detail_uv, detail_du1, detail_du2);
+                const vec2 xy = vec2(t.r * t.a, t.g) * 2.0 - 1.0;
+                const float z = sqrt(clamp(1.0 - dot(xy, xy), 0.0, 1.0));
+                hn = normalize(xy.x * normalize(detail_gu) + xy.y * normalize(detail_gv) + z * hn);
+            }
+            if (m2.z != 0u) {
+                const vec4 k = textureGrad(sampler2D(textures[nonuniformEXT(m2.z)], samplers[0]), detail_uv, detail_du1, detail_du2);
+                const bool graph = (m2.w & FLAG_HOST_DETAIL_GRAPH) != 0u;
+                detail_ao = graph ? k.b : k.g;
+                detail_smooth = graph ? 1.0 - k.r : k.a;
+                detail_metal = graph ? k.g : k.r;
+            }
+        }
         // no baked value (the diagnostic slot is empty): open, fully sunlit
         // the baked lightmap, read here (explicit mip: any control flow): the stand-in inputs above skip it for native world pixels
         const vec3 host_baked_lightmap = m.y != 0u ? textureLod(sampler2D(textures[nonuniformEXT(m.y)], samplers[1]), lightmap_uv, 0.0).rgb : vec3(0.0);
@@ -801,6 +868,19 @@ void main() {
         const float baked = m.y != 0u ? dot(host_baked_lightmap * host_baked_lightmap, vec3(0.2126, 0.7152, 0.0722)) * (host_sun_lit_material ? 0.12 : 1.0) : 0.45;
         const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
         vec3 light = host_dynamic_light(hn, world_position, baked);
+        if (host_detail) {
+            // occlusion takes the sky's share (the shadow map already takes the sun's)
+            light *= mix(1.0, detail_ao, 1.0 - 0.6 * host_sun_share);
+            vec3 sun_dir = s3_frame.host_sun.xyz;
+            if (sun_dir.y < 0.0) sun_dir = -sun_dir;
+            const float ndl = max(dot(hn, sun_dir), 0.0);
+            if (ndl > 0.0 && detail_smooth > 0.0) { // normalized Blinn-Phong, Schlick's f0: 0.04 dielectric .. 0.5 metal
+                const float gloss = exp2(mix(3.0, 10.0, detail_smooth));
+                const float nh = max(dot(hn, normalize(sun_dir + to_camera)), 0.0);
+                const float spec = (gloss + 8.0) / 25.1327 * pow(nh, gloss) * ndl * mix(0.04, 0.5, detail_metal) * detail_smooth;
+                host_detail_spec = vec3(1.0, 0.95, 0.86) * (0.45 * spec * dot(light, luma) * host_sun_share / max(0.45 * ndl, 1e-3));
+            }
+        }
         const float sun_level = dot(light, luma) * host_sun_share;
         vec3 blocked_lamps = vec3(0.0);
         if (host_lamps_on > 0.0)
@@ -809,6 +889,7 @@ void main() {
         host_light_tint = sqrt(clamp(light / level, vec3(0.5), vec3(1.6)));
         // Each shadow only blocks its own light. Apply both in linear luminance so the shadow cannot add a colour cast.
         const float s = s3_frame.flags.x != 0u ? s3_environment_csm(world_position) : 1.0;
+        host_detail_spec *= s;
         const float shadowed = max(level - sun_level * (1.0 - s) - dot(blocked_lamps, luma), 1e-4);
         lightmap = vec3(sqrt(shadowed));
 #ifdef SKATE3_NATIVE_WORLD
@@ -841,7 +922,7 @@ void main() {
 #ifdef SKATE3_NATIVE_WORLD
     if(native_world){
         vec4 inputs[16];for(int i=0;i<16;++i)inputs[i]=vec4(0);
-        inputs[0]=vec4(uv.x,1.0-uv.y,lightmap_uv.x,1.0-lightmap_uv.y);
+        inputs[0]=vec4(detail_uv.x,1.0-detail_uv.y,lightmap_uv.x,1.0-lightmap_uv.y); // (detail_uv = uv but on the Surface Detail path)
         inputs[1]=vec4(native_n,uintBitsToFloat(s3_world_word(m3.w,material,20)));
         inputs[2]=vec4(native_t,uintBitsToFloat(s3_world_word(m3.w,material,22)));
         inputs[3]=vec4(native_b,uintBitsToFloat(s3_world_word(m3.w,material,21)));
@@ -1168,6 +1249,8 @@ void main() {
     if (host_skin && host_lamps_on > 0.0)
         colour = tone_out(host_tone_in(colour) + host_skin_colour * host_skin_lamps(host_skin_normal, to_camera, world_position, host_lamps_on));
     if (host_dynamic) colour *= host_light_tint;
+    if (dot(host_detail_spec, vec3(1.0)) > 0.0) // Surface Detail: the sun's highlight, through the game's tone curve
+        colour = tone_out(host_tone_in(colour) + host_detail_spec * (exposure * uintBitsToFloat(pc.extra.z)));
     if (host_lamps_on > 0.0 && (m2.w & 128u) == 0u && !host_emissive_material) { // Street Lamps: the lit heads glow
         vec3 hn = dot(world_normal, world_normal) > 1e-8 ? normalize(world_normal) : vec3(0.0);
         if (!gl_FrontFacing) hn = -hn;

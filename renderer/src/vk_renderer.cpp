@@ -144,6 +144,9 @@ const std::uint32_t park_postfx_frag_spv[] =
 const std::uint32_t park_char_mark_frag_spv[] =
 #include "park_char_mark.frag.spv.inc"
     ;
+const std::uint32_t ambient_occlusion_frag_spv[] = // HOST: the Skater XL maps' screen-space ambient occlusion
+#include "ambient_occlusion.frag.spv.inc"
+    ;
 const std::uint32_t shadow_caster_vert_spv[] =
 #include "shadow_caster.vert.spv.inc"
     ;
@@ -766,6 +769,19 @@ struct VulkanRenderer::Impl {
     std::array<VkDescriptorSet, 5> park_post_sets{}; // per stage: visualfx, downsample, tap9dofMotionBlur, tap9dof, uber
     VkPipelineLayout park_post_layout = VK_NULL_HANDLE;
     VkPipeline park_post_pipeline = VK_NULL_HANDLE;
+    // HOST ambient occlusion (FrameParams::ambient_occlusion, ambient_occlusion.frag): two half-size R16G16 targets (occlusion,
+    // distance), the sets [0] (depth, ao_images[1]) and [1] (depth, ao_images[0]), a pipeline for the half-size stages and one that
+    // multiplies the scene by the result. The depth: depth_image when single-sampled, else the scene pass's resolve (park_depth_image).
+    std::array<VkImage, 2> ao_images{};
+    std::array<VkDeviceMemory, 2> ao_memory{};
+    std::array<VkImageView, 2> ao_views{};
+    Extent ao_half{};
+    VkDescriptorSetLayout ao_set_layout = VK_NULL_HANDLE;
+    VkDescriptorPool ao_pool = VK_NULL_HANDLE;
+    std::array<VkDescriptorSet, 2> ao_sets{};
+    VkPipelineLayout ao_layout = VK_NULL_HANDLE;
+    VkPipeline ao_pipeline = VK_NULL_HANDLE, ao_multiply_pipeline = VK_NULL_HANDLE;
+    std::uint32_t ao_frame_counter = 0;
     VkPipeline park_char_mark_pipeline = VK_NULL_HANDLE; // with the map pipelines (map_layout)
     // ==== DMO ghost ==== `ghost` 0xEFCD14BE of the dynamicobject effect (DynamicPropRanges::ghost_first): pass 0 depth only, pass 1
     // the alpha blend (with the map pipelines, map_layout)
@@ -1207,6 +1223,7 @@ struct VulkanRenderer::Impl {
         destroy_image(depth_image, depth_memory, depth_view);
         for (std::size_t i = 0; i < park_post_images.size(); ++i) destroy_image(park_post_images[i], park_post_memory[i], park_post_views[i]);
         destroy_image(park_depth_image, park_depth_memory, park_depth_view);
+        for (std::size_t i = 0; i < ao_images.size(); ++i) destroy_image(ao_images[i], ao_memory[i], ao_views[i]);
         park_prev_valid = false;
         render_size = {};
     }
@@ -1281,6 +1298,7 @@ struct VulkanRenderer::Impl {
         for(std::size_t i=0;i<4;++i){const std::uint32_t divisor=i<2?4u:16u;bloom_sizes[i]={std::max(1u,want.width/divisor),std::max(1u,want.height/divisor)};
             make_image(bloom_sizes[i],render_format,VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT,VK_IMAGE_ASPECT_COLOR_BIT,bloom_images[i],bloom_memory[i],bloom_views[i]);}
         ensure_park_post_targets(want);
+        ensure_ao_targets(want);
         const VkImageView sources[6][2]={{colour_view,colour_view},{bloom_views[0],bloom_views[0]},
           {bloom_views[2],bloom_views[2]},{bloom_views[3],bloom_views[3]},{bloom_views[1],bloom_views[2]},{colour_view,bloom_views[0]}};
         for(std::size_t i=0;i<6;++i)for(std::uint32_t b=0;b<3;++b){const VkDescriptorImageInfo image{blur_sampler,b==2?colour_lut_textures.back().view:sources[i][b],VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
@@ -1318,7 +1336,9 @@ struct VulkanRenderer::Impl {
         std::swap(msaa_image, t.msaa); std::swap(msaa_memory, t.msaa_memory); std::swap(msaa_view, t.msaa_view);
         std::swap(depth_image, t.depth); std::swap(depth_memory, t.depth_memory); std::swap(depth_view, t.depth_view);
         std::swap(render_size, t.size);
+        offscreen_swapped = !offscreen_swapped;
     }
+    bool offscreen_swapped = false; // the photo's targets are in (the AO pass reads the screen's own depth: not drawn then)
 
     // Returns false when the surface currently has zero area.
     bool create_swapchain() {
@@ -1578,6 +1598,7 @@ struct VulkanRenderer::Impl {
         create_blur_pipeline();
         create_bloom_pipeline();
         create_park_postfx();
+        create_ambient_occlusion();
         create_shadow_resources();
         char* timing = nullptr;
         std::size_t timing_length = 0;
@@ -1722,7 +1743,7 @@ struct VulkanRenderer::Impl {
         return view;
     }
 
-    VkPipeline make_shadow_fullscreen(std::span<const std::uint32_t> fs, VkPipelineLayout pipeline_layout, VkFormat format) {
+    VkPipeline make_shadow_fullscreen(std::span<const std::uint32_t> fs, VkPipelineLayout pipeline_layout, VkFormat format, bool multiply = false) {
         const VkShaderModule v = module(shadow_quad_vert_spv), f = module(fs);
         VkPipelineShaderStageCreateInfo stages[2]{};
         stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, v, "main", nullptr};
@@ -1740,6 +1761,15 @@ struct VulkanRenderer::Impl {
         msaa.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
         VkPipelineColorBlendAttachmentState blend{};
         blend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+        if (multiply) { // HOST (ambient occlusion): the target x the shader's colour, its alpha kept
+            blend.blendEnable = VK_TRUE;
+            blend.srcColorBlendFactor = VK_BLEND_FACTOR_ZERO;
+            blend.dstColorBlendFactor = VK_BLEND_FACTOR_SRC_COLOR;
+            blend.colorBlendOp = VK_BLEND_OP_ADD;
+            blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+            blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+            blend.alphaBlendOp = VK_BLEND_OP_ADD;
+        }
         VkPipelineColorBlendStateCreateInfo colour{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
         colour.attachmentCount = 1;
         colour.pAttachments = &blend;
@@ -2584,6 +2614,7 @@ struct VulkanRenderer::Impl {
             u.host_atmos[0] = static_cast<float>(l.fog);
             u.host_atmos[1] = l.skin_scatter;
             u.host_atmos[2] = l.light_bloom;
+            u.host_atmos[3] = l.surface_detail ? 1.f : 0.f; // map.frag host_detail
         }
         std::memcpy(static_cast<std::uint8_t*>(shadow_uniform_mapped) + frame * shadow_uniform_stride, &u, sizeof u);
         return lamp_frame;
@@ -3254,6 +3285,166 @@ struct VulkanRenderer::Impl {
             write.pBufferInfo = &buffer;
             vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
         }
+    }
+    // ==== ambient occlusion ==== (HOST; the Skater XL maps' AmbientOcclusion, ambient_occlusion.frag)
+    void create_ambient_occlusion() {
+        VkDescriptorSetLayoutBinding bindings[2]{};
+        for (std::uint32_t b = 0; b < 2; ++b) bindings[b] = {b, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+        VkDescriptorSetLayoutCreateInfo set_info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        set_info.bindingCount = 2;
+        set_info.pBindings = bindings;
+        check(vkCreateDescriptorSetLayout(device, &set_info, nullptr, &ao_set_layout), "vkCreateDescriptorSetLayout(ambient occlusion)");
+        const VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4};
+        VkDescriptorPoolCreateInfo pool_info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+        pool_info.maxSets = 2;
+        pool_info.poolSizeCount = 1;
+        pool_info.pPoolSizes = &size;
+        check(vkCreateDescriptorPool(device, &pool_info, nullptr, &ao_pool), "vkCreateDescriptorPool(ambient occlusion)");
+        const std::array<VkDescriptorSetLayout, 2> layouts{ao_set_layout, ao_set_layout};
+        VkDescriptorSetAllocateInfo allocate{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        allocate.descriptorPool = ao_pool;
+        allocate.descriptorSetCount = 2;
+        allocate.pSetLayouts = layouts.data();
+        check(vkAllocateDescriptorSets(device, &allocate, ao_sets.data()), "vkAllocateDescriptorSets(ambient occlusion)");
+        const VkPushConstantRange push{VK_SHADER_STAGE_FRAGMENT_BIT, 0, 96};
+        VkPipelineLayoutCreateInfo layout_info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        layout_info.setLayoutCount = 1;
+        layout_info.pSetLayouts = &ao_set_layout;
+        layout_info.pushConstantRangeCount = 1;
+        layout_info.pPushConstantRanges = &push;
+        check(vkCreatePipelineLayout(device, &layout_info, nullptr, &ao_layout), "vkCreatePipelineLayout(ambient occlusion)");
+        ao_pipeline = make_shadow_fullscreen(ambient_occlusion_frag_spv, ao_layout, VK_FORMAT_R16G16_SFLOAT);
+        ao_multiply_pipeline = make_shadow_fullscreen(ambient_occlusion_frag_spv, ao_layout, render_format, true);
+    }
+    void destroy_ambient_occlusion() {
+        if (ao_pipeline) vkDestroyPipeline(device, ao_pipeline, nullptr);
+        if (ao_multiply_pipeline) vkDestroyPipeline(device, ao_multiply_pipeline, nullptr);
+        if (ao_layout) vkDestroyPipelineLayout(device, ao_layout, nullptr);
+        if (ao_pool) vkDestroyDescriptorPool(device, ao_pool, nullptr);
+        if (ao_set_layout) vkDestroyDescriptorSetLayout(device, ao_set_layout, nullptr);
+        ao_pipeline = ao_multiply_pipeline = VK_NULL_HANDLE;
+    }
+    // After ensure_park_post_targets (its park_depth_image is the multisampled scene's depth resolve, read here too).
+    void ensure_ao_targets(Extent want) {
+        if (!ao_set_layout || !park_point_sampler) return;
+        ao_half = {std::max(1u, (want.width + 1) / 2), std::max(1u, (want.height + 1) / 2)};
+        for (std::size_t i = 0; i < ao_images.size(); ++i)
+            make_image(ao_half, VK_FORMAT_R16G16_SFLOAT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
+                       ao_images[i], ao_memory[i], ao_views[i]);
+        const VkImageView depth = samples != VK_SAMPLE_COUNT_1_BIT ? park_depth_view : depth_view;
+        if (!depth) return;
+        for (std::size_t s = 0; s < ao_sets.size(); ++s) {
+            const VkDescriptorImageInfo infos[2] = {{park_point_sampler, depth, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL},
+                                                     {park_point_sampler, ao_views[s == 0 ? 1 : 0], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+            for (std::uint32_t b = 0; b < 2; ++b) {
+                VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+                write.dstSet = ao_sets[s];
+                write.dstBinding = b;
+                write.descriptorCount = 1;
+                write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+                write.pImageInfo = &infos[b];
+                vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+            }
+        }
+    }
+    bool ao_on(const FrameParams& p, bool park_post) const {
+        return p.ambient_occlusion.intensity > 0.f && p.ambient_occlusion.radius > 0.f && !park_post && !offscreen_swapped && p.map_view == MapView::lit &&
+               ao_pipeline && ao_multiply_pipeline && ao_images[0] && ao_images[1] && (samples == VK_SAMPLE_COUNT_1_BIT || park_depth_image) &&
+               host_lighting().ambient_occlusion;
+    }
+    // The passes, after the scene pass (its depth stored or resolved, now in DEPTH_ATTACHMENT_OPTIMAL): occlusion, the two blurs,
+    // then colour_image multiplied by it. The depth is left read-only (the next frame's scene pass starts it from UNDEFINED).
+    void record_ambient_occlusion(VkCommandBuffer cb, const FrameParams& p, VkExtent2D internal) {
+        const VkImage scene_depth = msaa_image ? park_depth_image : depth_image;
+        image_barrier(cb, scene_depth, VK_IMAGE_ASPECT_DEPTH_BIT, VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT |
+                      VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                      VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                      VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+        // the view-projection round the camera (its translation folded in: positions stay small)
+        std::array<float, 16> vp{};
+        {
+            const auto& m = p.view_projection;
+            const double c[3] = {p.camera_position.x, p.camera_position.y, p.camera_position.z};
+            for (int i = 0; i < 16; ++i) vp[static_cast<std::size_t>(i)] = m[static_cast<std::size_t>(i)];
+            for (int row = 0; row < 4; ++row)
+                vp[static_cast<std::size_t>(12 + row)] = static_cast<float>(m[static_cast<std::size_t>(row)] * c[0] + m[static_cast<std::size_t>(4 + row)] * c[1] +
+                                                                            m[static_cast<std::size_t>(8 + row)] * c[2] + m[static_cast<std::size_t>(12 + row)]);
+        }
+        struct { float vp[16]; float a[4]; float b[4]; } push{};
+        std::memcpy(push.vp, vp.data(), sizeof push.vp);
+        // HDRP's radius is the hemisphere's in metres; its largest on screen 40 pixels of a 1080-line image (scaled with the height)
+        push.a[0] = std::clamp(p.ambient_occlusion.radius, 0.1f, 4.f);
+        // (x 2.5: this hemisphere estimate occludes less than HDRP's horizon-based GTAO at the same intensity; matched by eye on
+        // BigCity's corners, curbs and trees, research/SKATERXL_MAPS.md "Ambient occlusion")
+        push.a[1] = std::clamp(p.ambient_occlusion.intensity, 0.f, 4.f) * 2.5f;
+        static const float debug_intensity = [] { char* e = nullptr; std::size_t n = 0; float v = 0.f; if (_dupenv_s(&e, &n, "SKATE3_AO_INTENSITY") == 0 && e) v = static_cast<float>(std::atof(e)); std::free(e); return v; }();
+        if (debug_intensity > 0.f) push.a[1] = debug_intensity;
+        static bool said = false;
+        if (!said) { said = true; std::cout << "AMBIENT_OCCLUSION drawn: radius " << push.a[0] << " m, intensity " << push.a[1] << ", " << ao_half.width << "x" << ao_half.height << '\n'; }
+        push.a[2] = std::max(8.f, 80.f * static_cast<float>(internal.height) / 1080.f);
+        push.a[3] = 80.f;
+        push.b[0] = static_cast<float>(internal.width);
+        push.b[1] = static_cast<float>(internal.height);
+        push.b[3] = static_cast<float>(ao_frame_counter++ % 64u);
+        const auto pass = [&](std::size_t target, std::size_t set, float stage) { // a half-size stage into ao_images[target]
+            image_barrier(cb, ao_images[target], VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0, VK_IMAGE_LAYOUT_UNDEFINED,
+                          VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            VkRenderingAttachmentInfo attachment{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+            attachment.imageView = ao_views[target];
+            attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            attachment.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+            attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            VkRenderingInfo info{VK_STRUCTURE_TYPE_RENDERING_INFO};
+            info.renderArea = {{0, 0}, {ao_half.width, ao_half.height}};
+            info.layerCount = 1;
+            info.colorAttachmentCount = 1;
+            info.pColorAttachments = &attachment;
+            vkCmdBeginRendering(cb, &info);
+            const VkViewport viewport{0.f, 0.f, static_cast<float>(ao_half.width), static_cast<float>(ao_half.height), 0.f, 1.f};
+            const VkRect2D scissor{{0, 0}, {ao_half.width, ao_half.height}};
+            vkCmdSetViewport(cb, 0, 1, &viewport);
+            vkCmdSetScissor(cb, 0, 1, &scissor);
+            vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, ao_pipeline);
+            vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, ao_layout, 0, 1, &ao_sets[set], 0, nullptr);
+            push.b[2] = stage;
+            vkCmdPushConstants(cb, ao_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, &push);
+            vkCmdDraw(cb, 3, 1, 0, 0);
+            vkCmdEndRendering(cb);
+            image_barrier(cb, ao_images[target], VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                          VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                          VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        };
+        // set 0 binds ao_images[1]: it is in a sampled layout whenever a stage draws with it (the first stage does not read it)
+        image_barrier(cb, ao_images[1], VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0, VK_IMAGE_LAYOUT_UNDEFINED,
+                      VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        pass(0, 0, 0.f); // occlusion -> [0]
+        pass(1, 1, 1.f); // across: [0] -> [1]
+        pass(0, 0, 2.f); // down: [1] -> [0]
+        // the scene x the occlusion
+        image_barrier(cb, colour_image, VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                      VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        VkRenderingAttachmentInfo scene{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+        scene.imageView = colour_view;
+        scene.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        scene.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        scene.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        VkRenderingInfo info{VK_STRUCTURE_TYPE_RENDERING_INFO};
+        info.renderArea = {{0, 0}, internal};
+        info.layerCount = 1;
+        info.colorAttachmentCount = 1;
+        info.pColorAttachments = &scene;
+        vkCmdBeginRendering(cb, &info);
+        const VkViewport viewport{0.f, 0.f, static_cast<float>(internal.width), static_cast<float>(internal.height), 0.f, 1.f};
+        const VkRect2D scissor{{0, 0}, internal};
+        vkCmdSetViewport(cb, 0, 1, &viewport);
+        vkCmdSetScissor(cb, 0, 1, &scissor);
+        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, ao_multiply_pipeline);
+        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, ao_layout, 0, 1, &ao_sets[1], 0, nullptr);
+        push.b[2] = 3.f;
+        vkCmdPushConstants(cb, ao_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, &push);
+        vkCmdDraw(cb, 3, 1, 0, 0);
+        vkCmdEndRendering(cb);
     }
     void destroy_park_postfx() {
         if (park_post_mapped) vkUnmapMemory(device, park_post_uniforms.memory);
@@ -3956,12 +4147,16 @@ struct VulkanRenderer::Impl {
         case assets::GpuTextureFormat::b5g6r5: return VK_FORMAT_R5G6B5_UNORM_PACK16;
         case assets::GpuTextureFormat::b8g8r8a8: return VK_FORMAT_B8G8R8A8_UNORM;
         case assets::GpuTextureFormat::r8: return VK_FORMAT_R8_UNORM;
+        case assets::GpuTextureFormat::bc4: return VK_FORMAT_BC4_UNORM_BLOCK;  // HOST: Skater XL maps (assets/skaterxl_map.hpp)
+        case assets::GpuTextureFormat::bc6h: return VK_FORMAT_BC6H_UFLOAT_BLOCK;
+        case assets::GpuTextureFormat::bc7: return VK_FORMAT_BC7_UNORM_BLOCK;
         }
         return VK_FORMAT_UNDEFINED;
     }
     bool format_usable(VkFormat f) {
         if (const auto it = format_usable_cache.find(f); it != format_usable_cache.end()) return it->second;
-        const bool bc = f == VK_FORMAT_BC1_RGBA_UNORM_BLOCK || f == VK_FORMAT_BC2_UNORM_BLOCK || f == VK_FORMAT_BC3_UNORM_BLOCK || f == VK_FORMAT_BC5_UNORM_BLOCK;
+        const bool bc = f == VK_FORMAT_BC1_RGBA_UNORM_BLOCK || f == VK_FORMAT_BC2_UNORM_BLOCK || f == VK_FORMAT_BC3_UNORM_BLOCK || f == VK_FORMAT_BC5_UNORM_BLOCK ||
+                        f == VK_FORMAT_BC4_UNORM_BLOCK || f == VK_FORMAT_BC6H_UFLOAT_BLOCK || f == VK_FORMAT_BC7_UNORM_BLOCK;
         VkFormatProperties props{};
         vkGetPhysicalDeviceFormatProperties(physical, f, &props);
         const VkFormatFeatureFlags need = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
@@ -3988,7 +4183,7 @@ struct VulkanRenderer::Impl {
         u.layers = g.faces;
         u.format = vk_format_of(g.format);
         if (format_usable(u.format)) {
-            u.r8 = g.format == assets::GpuTextureFormat::r8;
+            u.r8 = g.format == assets::GpuTextureFormat::r8 || g.format == assets::GpuTextureFormat::bc4; // (BC4: one channel, as k_8)
             u.bytes = g.data.data();
             u.size = g.data.size();
             for (std::uint32_t l = 0; l < u.levels; ++l) {
@@ -4424,9 +4619,12 @@ struct VulkanRenderer::Impl {
     VisualMapStats upload_visual_map(const VisualMapData& data, std::span<const assets::SkateTexture> source, const std::function<void()>& presentation) {
         auto last=std::chrono::steady_clock::now(), began=last;
         const char* phase="retire old district";
+        // ==== loading times ==== the loading screen is drawn between upload steps at most every 33 ms (HOST speed, 2026-11-26: a
+        // frame after every 16 MB of textures, a frame every few ms of work, was most of a Skater XL map's 1.8 s texture upload)
         const std::function<void()> progress=presentation?std::function<void()>([&]{
             const auto now=std::chrono::steady_clock::now();
             const auto gap=std::chrono::duration<double,std::milli>(now-last).count();
+            if(gap<33.)return;
             if(gap>40.)std::cout<<"LOADING gpu gap_ms="<<gap<<" phase="<<phase<<'\n';
             presentation();last=std::chrono::steady_clock::now();
         }):std::function<void()>{};
@@ -4497,7 +4695,8 @@ struct VulkanRenderer::Impl {
             throw std::runtime_error("Vulkan: too many map textures for one descriptor array on this device");
         for (const VisualMaterial& m : data.materials)
             if (m.albedo >= actual_slots || m.lightmap >= actual_slots || m.decal >= actual_slots || m.normal >= actual_slots || m.specular >= actual_slots ||
-                m.environment >= cube_slots || ((m.flags & visual_material_flags::skate2_lightmap) ? (m.reserved[0] & 0x3FFFFFFFu) : m.reserved[0])>=actual_slots || // ==== skate 2 world ==== chroma id | channel << 30
+                m.environment >= cube_slots || ((m.flags & visual_material_flags::skate2_lightmap) ? (m.reserved[0] & 0x3FFFFFFFu)
+                                                : (m.flags & visual_material_flags::host_detail) ? (m.reserved[0] & 0xFFFFu) : m.reserved[0])>=actual_slots || // ==== skate 2 world ==== chroma id | channel << 30; surface detail: height id | depth << 16
                 m.reserved[1]>=actual_slots)
                 throw std::runtime_error("Vulkan: material references a missing texture");
         for (const std::uint32_t id : data.environment_textures) {
@@ -5854,8 +6053,9 @@ struct VulkanRenderer::Impl {
         // Park worlds (post-effect set 286, record_park_postfx): the post effects read the scene depth (f_depth_texture): kept when
         // single-sampled, resolved into park_depth_image when multisampled.
         const bool park_post = park_post_on(p);
+        const bool ambient_occlusion = ao_on(p, park_post); // HOST: the Skater XL maps' AO reads the depth after the pass
         if (!park_post) park_prev_valid = false; // the blur matrices restart from a still camera when set 286 resumes
-        if (park_post) {
+        if (park_post || ambient_occlusion) {
             if (!msaa_image) depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
             else if (park_depth_image) {
                 image_barrier(cb, park_depth_image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT,
@@ -6286,6 +6486,7 @@ struct VulkanRenderer::Impl {
         }
         vkCmdEndRendering(cb); // scene (resolved into colour_image when multisampled)
         checkpoint(16);
+        if (ambient_occlusion) record_ambient_occlusion(cb, p, internal);
         // The stencil-128 silhouettes (HOST: a colour mark in blur_images[1], free until the FE blur; bloom does not touch it) of the
         // items in technique 0x14D5E4F4 `selectededges` (states 2 / 5) and 0x1202B885 (state 4), read by
         // postfx_edgedetectstencilPS (PostFX 0x827F7928, active effect 0x200 = RenderMan+0xDDF) and by the masked FE blur
@@ -6804,6 +7005,7 @@ struct VulkanRenderer::Impl {
             if (blur_pipeline) vkDestroyPipeline(device, blur_pipeline, nullptr);
             if (park_edge_pipeline) vkDestroyPipeline(device, park_edge_pipeline, nullptr);
             destroy_park_postfx();
+            destroy_ambient_occlusion();
             if (fisheye_pipeline) vkDestroyPipeline(device, fisheye_pipeline, nullptr);
             if (fisheye_layout) vkDestroyPipelineLayout(device, fisheye_layout, nullptr);
             if (fisheye_pool) vkDestroyDescriptorPool(device, fisheye_pool, nullptr);

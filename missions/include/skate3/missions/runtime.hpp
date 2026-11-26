@@ -136,7 +136,8 @@ struct Mission {
 };
 struct MapFilter { std::string id,label,helper,source; };
 struct MapLocation { std::string id,title,description,locator; std::array<float,16> transform{}; };
-struct MapDistrict { std::string world,title,helper; std::vector<MapLocation> locations; };
+// group (HOST): the Locations tab's category the district is listed under ("" = the tab itself; "Skater XL Maps" for those maps)
+struct MapDistrict { std::string world,title,helper; std::vector<MapLocation> locations; std::string group; };
 struct ProgressionOperation { std::string method,target; };
 // Observatory::tObservatoryTrigger (RECOVERED 82C1CA48; research/SAVE_CAREER.md 3.1): kind 2 = challenge ids[0] completed at any tier,
 // kind 1 = at least `value` of the progression_group members `ids` completed, kinds 0/4/5 = RewardData board sales / lifetime cash /

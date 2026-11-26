@@ -64,6 +64,12 @@ struct HostLighting {
     // and a red glow through thin edges lit from behind, from the sun and the street lamps (map.frag host_skin_scatter). 0 off,
     // 1 the default strength.
     float skin_scatter = 0.f;
+    // Surface Detail (custom maps that carry them: Skater XL maps): their materials' normal maps, mask maps (occlusion, a sun
+    // highlight by smoothness) and parallax occlusion from their height maps (map.frag host_detail; visual_material_flags::host_detail).
+    bool surface_detail = false;
+    // Ambient Occlusion (the Skater XL maps whose post-processing has it): darkening in corners, under ledges and round objects,
+    // from the depth of the drawn image (ambient_occlusion.frag; FrameParams::ambient_occlusion has the map's strength).
+    bool ambient_occlusion = false;
 };
 inline std::mutex& host_sky_mutex() { static std::mutex m; return m; }
 inline HostLighting& host_lighting_storage() { static HostLighting l; return l; }

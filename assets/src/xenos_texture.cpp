@@ -122,6 +122,16 @@ void decode_unit(GpuTextureFormat f, const std::uint8_t* s, Px* out) {
         for (unsigned p = 0; p < 16; ++p) out[p] = {r[p], g[p], 0, 255};
         break;
     }
+    case GpuTextureFormat::bc4: {
+        std::uint8_t r[16];
+        alpha_block(s, r);
+        for (unsigned p = 0; p < 16; ++p) out[p] = {r[p], r[p], r[p], 255};
+        break;
+    }
+    case GpuTextureFormat::bc6h: // HOST: no CPU decoder (every desktop GPU samples these): mid grey on the fallback path
+    case GpuTextureFormat::bc7:
+        for (unsigned p = 0; p < 16; ++p) out[p] = {128, 128, 128, 255};
+        break;
     }
 }
 
@@ -154,12 +164,15 @@ void flip_block(GpuTextureFormat f, std::uint8_t* b, unsigned rows) {
 } // namespace
 
 std::uint32_t gpu_format_block_dim(GpuTextureFormat f) {
-    return f == GpuTextureFormat::bc1 || f == GpuTextureFormat::bc2 || f == GpuTextureFormat::bc3 || f == GpuTextureFormat::bc5 ? 4u : 1u;
+    return f == GpuTextureFormat::bc1 || f == GpuTextureFormat::bc2 || f == GpuTextureFormat::bc3 || f == GpuTextureFormat::bc5 ||
+                   f == GpuTextureFormat::bc4 || f == GpuTextureFormat::bc6h || f == GpuTextureFormat::bc7
+               ? 4u
+               : 1u;
 }
 std::uint32_t gpu_format_block_bytes(GpuTextureFormat f) {
     switch (f) {
-    case GpuTextureFormat::bc1: return 8;
-    case GpuTextureFormat::bc2: case GpuTextureFormat::bc3: case GpuTextureFormat::bc5: return 16;
+    case GpuTextureFormat::bc1: case GpuTextureFormat::bc4: return 8;
+    case GpuTextureFormat::bc2: case GpuTextureFormat::bc3: case GpuTextureFormat::bc5: case GpuTextureFormat::bc6h: case GpuTextureFormat::bc7: return 16;
     case GpuTextureFormat::b5g6r5: return 2;
     case GpuTextureFormat::b8g8r8a8: return 4;
     case GpuTextureFormat::r8: return 1;
@@ -175,6 +188,9 @@ const char* gpu_format_name(GpuTextureFormat f) {
     case GpuTextureFormat::b5g6r5: return "565";
     case GpuTextureFormat::b8g8r8a8: return "8888";
     case GpuTextureFormat::r8: return "8";
+    case GpuTextureFormat::bc4: return "BC4";
+    case GpuTextureFormat::bc6h: return "BC6H";
+    case GpuTextureFormat::bc7: return "BC7";
     }
     return "?";
 }

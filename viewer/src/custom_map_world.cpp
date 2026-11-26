@@ -3,6 +3,7 @@
 #include "skate3/viewer/custom_map_world.hpp"
 #include "skate3/assets/attrib_vlt.hpp"
 #include "skate3/assets/game_data.hpp"
+#include "skate3/assets/skaterxl_map.hpp"
 #include "skate3/io/long_path.hpp"
 #include "skate3/park_collision.hpp"
 #ifndef NOMINMAX
@@ -12,8 +13,15 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <shlobj.h>
+#include <wincodec.h>
+#include <wrl/client.h>
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <map>
+#include <mutex>
+#include <thread>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -120,6 +128,28 @@ std::string custom_map_identity(const fs::path& blend) {
     return "blend|" + lower(path.generic_string()) + "|" + std::to_string(size) + "|" + std::to_string(time.time_since_epoch().count());
 }
 
+bool is_skaterxl_map(const fs::path& map) {
+    std::error_code ec;
+    return io::is_regular_file(map, ec) && assets::skaterxl::is_map(map);
+}
+
+std::string custom_map_name(const fs::path& map) {
+    return lower(map.extension().string()) == ".blend" ? map.stem().string() : assets::skaterxl::map_name(map);
+}
+
+std::vector<fs::path> skaterxl_map_folders() {
+    std::vector<fs::path> out;
+    PWSTR documents = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &documents)) && documents) {
+        const fs::path root = fs::path(documents) / "SkaterXL";
+        std::error_code ec;
+        for (const auto& sub : {fs::path("Maps"), fs::path("mod.io") / "mods"})
+            if (io::is_directory(root / sub, ec)) out.push_back(root / sub);
+    }
+    CoTaskMemFree(documents);
+    return out;
+}
+
 std::optional<fs::path> find_blender(const fs::path& configured) {
     if (auto p = existing_exe(configured)) return p;
     if (auto p = existing_exe(env("SKATE3_BLENDER"))) return p;
@@ -172,13 +202,200 @@ std::vector<fs::path> exports_of(const fs::path& blend_in, const fs::path& cache
 }
 } // namespace
 
+namespace {
+// A Skater XL map's picture file: the image beside it with its name (+ .png / .jpg), else the only image in its folder (mod.io
+// puts one beside each map); empty when it has none.
+fs::path skaterxl_picture_file(const fs::path& map) {
+    std::error_code ec;
+    fs::path image;
+    for (const char* ext : {".png", ".jpg", ".jpeg"}) {
+        fs::path candidate = map;
+        candidate += ext;
+        if (io::is_regular_file(candidate, ec)) { image = candidate; break; }
+    }
+    if (image.empty()) {
+        std::vector<fs::path> images;
+        for (io::directory_iterator it(map.parent_path(), ec), end; !ec && it != end; it.increment(ec)) {
+            const auto ext = lower(it->path().extension().string());
+            if (ext == ".png" || ext == ".jpg" || ext == ".jpeg") images.push_back(it->path());
+        }
+        if (images.size() == 1) image = images.front();
+    }
+    return image;
+}
+// A Skater XL map's picture (skaterxl_picture_file), decoded with Windows' own codecs, at most 512 pixels a side. Rows top-down, RGBA8.
+std::optional<assets::custom_map::Texture> skaterxl_picture(const fs::path& map) {
+    const fs::path image = skaterxl_picture_file(map);
+    if (image.empty()) return std::nullopt;
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    std::optional<assets::custom_map::Texture> out;
+    {
+        using Microsoft::WRL::ComPtr;
+        ComPtr<IWICImagingFactory> factory;
+        ComPtr<IWICBitmapDecoder> decoder;
+        ComPtr<IWICBitmapFrameDecode> frame;
+        ComPtr<IWICBitmapScaler> scaler;
+        ComPtr<IWICFormatConverter> converter;
+        UINT w = 0, h = 0;
+        if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(factory.GetAddressOf()))) &&
+            SUCCEEDED(factory->CreateDecoderFromFilename(io::long_path(image).c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &decoder)) &&
+            SUCCEEDED(decoder->GetFrame(0, &frame)) && SUCCEEDED(frame->GetSize(&w, &h)) && w && h) {
+            const double fit = std::min(1.0, 512.0 / std::max(w, h));
+            const UINT fw = std::max(1u, static_cast<UINT>(w * fit + 0.5)), fh = std::max(1u, static_cast<UINT>(h * fit + 0.5));
+            std::vector<std::uint8_t> pixels(std::size_t(fw) * fh * 4);
+            if (SUCCEEDED(factory->CreateBitmapScaler(&scaler)) && SUCCEEDED(scaler->Initialize(frame.Get(), fw, fh, WICBitmapInterpolationModeFant)) &&
+                SUCCEEDED(factory->CreateFormatConverter(&converter)) &&
+                SUCCEEDED(converter->Initialize(scaler.Get(), GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)) &&
+                SUCCEEDED(converter->CopyPixels(nullptr, fw * 4, static_cast<UINT>(pixels.size()), pixels.data()))) {
+                assets::custom_map::Texture t;
+                t.name = "skaterxl_picture";
+                t.width = fw;
+                t.height = fh;
+                t.rgba = std::move(pixels);
+                out = std::move(t);
+            }
+        }
+    }
+    if (SUCCEEDED(com)) CoUninitialize();
+    return out;
+}
+} // namespace
+
 std::optional<assets::custom_map::Texture> custom_map_picture(const fs::path& blend, const fs::path& cache_dir) {
+    if (is_skaterxl_map(blend)) return skaterxl_picture(blend);
     for (const auto& file : exports_of(blend, cache_dir))
         if (auto picture = assets::custom_map::load_picture(file)) return picture;
     return std::nullopt;
 }
 
+std::vector<std::optional<assets::custom_map::Texture>> custom_map_pictures(const std::vector<fs::path>& maps, const fs::path& cache_dir) {
+    // HOST speed (2026-11-26): every load lists every map with its picture (the Challenge Map's Locations, New Park); decoding the
+    // 106 Skater XL maps' pictures one at a time was 3.3 s of each load. Kept for the run, keyed by the image file and its time.
+    struct Kept { fs::path image; fs::file_time_type stamp; std::optional<assets::custom_map::Texture> picture; };
+    static std::mutex lock;
+    static std::map<fs::path, Kept> kept;
+    std::vector<std::optional<assets::custom_map::Texture>> out(maps.size());
+    std::vector<std::size_t> todo;
+    std::vector<std::pair<fs::path, fs::file_time_type>> sources(maps.size());
+    for (std::size_t i = 0; i < maps.size(); ++i) {
+        if (!is_skaterxl_map(maps[i])) { out[i] = custom_map_picture(maps[i], cache_dir); continue; } // (.blend maps: their export's)
+        std::error_code ec;
+        sources[i].first = skaterxl_picture_file(maps[i]);
+        if (!sources[i].first.empty()) sources[i].second = io::last_write_time(sources[i].first, ec);
+        std::lock_guard guard(lock);
+        if (const auto it = kept.find(maps[i]); it != kept.end() && it->second.image == sources[i].first && it->second.stamp == sources[i].second)
+            out[i] = it->second.picture;
+        else todo.push_back(i);
+    }
+    std::atomic<std::size_t> next{0};
+    const auto work = [&] {
+        for (std::size_t k; (k = next++) < todo.size();) {
+            const auto i = todo[k];
+            out[i] = sources[i].first.empty() ? std::nullopt : skaterxl_picture(maps[i]);
+            std::lock_guard guard(lock);
+            kept[maps[i]] = Kept{sources[i].first, sources[i].second, out[i]};
+        }
+    };
+    std::vector<std::thread> pool;
+    const auto threads = std::min<std::size_t>(std::clamp(std::thread::hardware_concurrency(), 1u, 8u), todo.size());
+    for (std::size_t t = 1; t < threads; ++t) pool.emplace_back(work);
+    work();
+    for (auto& t : pool) t.join();
+    return out;
+}
+
+assets::SkateTexture custom_map_grade_lut(const assets::custom_map::ColourGrade& g) {
+    using V = std::array<double, 3>;
+    const auto luma = [](const V& c) { return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+    const auto apply = [](const double* m, const V& c) {
+        return V{m[0] * c[0] + m[1] * c[1] + m[2] * c[2], m[3] * c[0] + m[4] * c[1] + m[5] * c[2], m[6] * c[0] + m[7] * c[1] + m[8] * c[2]};
+    };
+    // white balance: HDRP's ColorUtils.ColorBalanceToLMSCoeffs, applied in LMS (Unity's Colors.hlsl matrices)
+    static constexpr double to_lms[9] = {3.90405e-1, 5.49941e-1, 8.92632e-3, 7.08416e-2, 9.63172e-1, 1.35775e-3, 2.31082e-2, 1.28021e-1, 9.36245e-1};
+    static constexpr double from_lms[9] = {2.85847e+0, -1.62879e+0, -2.48910e-2, -2.10182e-1, 1.15820e+0, 3.24281e-4, -4.18120e-2, -1.18169e-1, 1.06867e+0};
+    V balance{1.0, 1.0, 1.0};
+    if (g.temperature != 0.f || g.tint != 0.f) {
+        const double t1 = g.temperature / 65.0, t2 = g.tint / 65.0;
+        const double x = 0.31271 - t1 * (t1 < 0.0 ? 0.1 : 0.05);
+        const double y = 2.87 * x - 3.0 * x * x - 0.27509507 + t2 * 0.05;
+        const double X = x / y, Y = 1.0, Z = (1.0 - x - y) / y;
+        const V lms{0.7328 * X + 0.4296 * Y - 0.1624 * Z, -0.7036 * X + 1.6975 * Y + 0.0061 * Z, 0.0030 * X + 0.0136 * Y + 0.9834 * Z};
+        balance = {0.949237 / lms[0], 1.03542 / lms[1], 1.08728 / lms[2]};
+    }
+    // contrast in LogC (ALEXA, HDRP's grading space) about its middle grey
+    const auto to_logc = [](double v) { return v > 0.011361 ? 0.244161 * std::log10(5.555556 * v + 0.047996) + 0.386036 : 5.301883 * v + 0.092819; };
+    const auto from_logc = [](double v) {
+        return v > 5.301883 * 0.011361 + 0.092819 ? (std::pow(10.0, (v - 0.386036) / 0.244161) - 0.047996) / 5.555556 : (v - 0.092819) / 5.301883;
+    };
+    constexpr double kMidGrey = 0.4135884;
+    const double contrast = g.contrast / 100.0 + 1.0, saturation = g.saturation / 100.0 + 1.0;
+    // lift / gamma / gain: HDRP's ColorUtils.PrepareLiftGammaGain
+    const auto prepare = [&](const std::array<float, 4>& v, double offset) {
+        V c{v[0], v[1], v[2]};
+        const double l = luma(c);
+        for (auto& x : c) x = x - l + offset;
+        return c;
+    };
+    const V lift = prepare(g.lift, g.lift[3]), gain = prepare(g.gain, g.gain[3] + 1.0);
+    V inverse_gamma = prepare(g.gamma, g.gamma[3] + 1.0);
+    for (auto& x : inverse_gamma) x = 1.0 / std::max(x, 1e-3);
+    const V filter{std::pow(std::max(g.colour_filter[0], 0.f), 2.2), std::pow(std::max(g.colour_filter[1], 0.f), 2.2), std::pow(std::max(g.colour_filter[2], 0.f), 2.2)};
+    const auto soft_light = [](double base, double blend) {
+        return blend < 0.5 ? 2.0 * base * blend + base * base * (1.0 - 2.0 * blend) : std::sqrt(base) * (2.0 * blend - 1.0) + 2.0 * base * (1.0 - blend);
+    };
+    const auto grade = [&](V c) {
+        for (auto& x : c) x = std::pow(x, 2.2);                    // the game's image to linear light
+        c = apply(from_lms, [&] { V l = apply(to_lms, c); for (int k = 0; k < 3; ++k) l[static_cast<std::size_t>(k)] *= balance[static_cast<std::size_t>(k)]; return l; }());
+        for (auto& x : c) x = from_logc((to_logc(x) - kMidGrey) * contrast + kMidGrey);
+        for (int k = 0; k < 3; ++k) c[static_cast<std::size_t>(k)] = std::max(0.0, c[static_cast<std::size_t>(k)] * filter[static_cast<std::size_t>(k)]);
+        if (g.split_toning) { // (in gamma space, as HDRP and Adobe do it)
+            V gamma_c = c;
+            for (auto& x : gamma_c) x = std::pow(x, 1.0 / 2.2);
+            const double l = std::clamp(luma({std::clamp(gamma_c[0], 0.0, 1.0), std::clamp(gamma_c[1], 0.0, 1.0), std::clamp(gamma_c[2], 0.0, 1.0)}) + g.split_balance / 100.0, 0.0, 1.0);
+            for (int k = 0; k < 3; ++k) {
+                const auto i = static_cast<std::size_t>(k);
+                gamma_c[i] = soft_light(gamma_c[i], 0.5 + (g.split_shadows[i] - 0.5) * (1.0 - l));
+                gamma_c[i] = soft_light(gamma_c[i], 0.5 + (g.split_highlights[i] - 0.5) * l);
+            }
+            for (int k = 0; k < 3; ++k) c[static_cast<std::size_t>(k)] = std::pow(std::max(gamma_c[static_cast<std::size_t>(k)], 0.0), 2.2);
+        }
+        for (int k = 0; k < 3; ++k) {
+            const auto i = static_cast<std::size_t>(k);
+            const double v = c[i] * gain[i] + lift[i];
+            c[i] = (v < 0.0 ? -1.0 : 1.0) * std::pow(std::abs(v), inverse_gamma[i]);
+        }
+        if (g.hue_shift != 0.f) { // a turn of the hue about the grey axis
+            const double a = g.hue_shift * 3.14159265358979 / 180.0, cs = std::cos(a), sn = std::sin(a), k = (1.0 - cs) / 3.0, q = std::sqrt(1.0 / 3.0) * sn;
+            const double m[9] = {cs + k, k - q, k + q, k + q, cs + k, k - q, k - q, k + q, cs + k};
+            c = apply(m, c);
+        }
+        const double l = luma(c);
+        for (auto& x : c) x = l + saturation * (x - l);
+        for (auto& x : c) {
+            x = std::max(x, 0.0);
+            if (x > 0.8) x = 0.8 + 0.2 * std::tanh((x - 0.8) / 0.2); // (a shoulder: what HDRP's tone mapping does past white)
+            x = std::pow(x, 1.0 / 2.2);
+        }
+        return c;
+    };
+    assets::SkateTexture out;
+    out.name = "custom_map_grade";
+    out.width = 1024;
+    out.height = 32;
+    out.rgba.resize(std::size_t{1024} * 32 * 4);
+    for (std::uint32_t y = 0; y < 32; ++y)
+        for (std::uint32_t z = 0; z < 32; ++z)
+            for (std::uint32_t x = 0; x < 32; ++x) {
+                const V c = grade({1.0 - y / 31.0, x / 31.0, z / 31.0}); // (bloom.frag: column g + 32 b, row 1 - r)
+                auto* d = out.rgba.data() + (std::size_t{y} * 1024 + z * 32 + x) * 4;
+                for (std::size_t k = 0; k < 3; ++k) d[k] = static_cast<std::uint8_t>(std::lround(std::clamp(c[k], 0.0, 1.0) * 255.0));
+                d[3] = 255;
+            }
+    return out;
+}
+
 std::optional<assets::custom_map::File> custom_map_last_markers(const fs::path& blend, const fs::path& cache_dir) {
+    if (is_skaterxl_map(blend)) return std::nullopt; // (read only when loaded: listing ~200 bundles would read them all)
     for (const auto& file : exports_of(blend, cache_dir))
         try { return assets::custom_map::load(file, true); } catch (const std::exception&) {}
     return std::nullopt;
@@ -193,6 +410,17 @@ std::shared_ptr<const CustomMapWorld> load_custom_map(const fs::path& blend_in, 
     world->name = blend.stem().string();
     world->blend = blend;
     world->identity = custom_map_identity(blend);
+    if (is_skaterxl_map(blend)) { // ==== Skater XL maps ==== read in place every load (no Blender, no cache)
+        world->name = custom_map_name(blend);
+        assets::skaterxl::LoadOptions options;
+        options.log = settings.log;
+        try {
+            world->file = assets::skaterxl::load_map(blend, options);
+        } catch (const std::exception& e) {
+            throw CustomMapError("The Skater XL map " + world->name + " could not be read: " + e.what());
+        }
+        return world;
+    }
     const std::string script = custom_map_exporter_script();
     const fs::path dir = fs::absolute(settings.cache_dir, ec);
     io::create_directories(dir, ec);
@@ -258,15 +486,34 @@ std::shared_ptr<const CustomMapWorld> load_custom_map(const fs::path& blend_in, 
 std::vector<fs::path> find_custom_maps(const fs::path& dir) {
     std::vector<fs::path> out;
     std::error_code ec;
-    const auto add = [&](const fs::path& p) { if (is_custom_map(p) && io::is_regular_file(p, ec)) out.push_back(io::plain_path(p)); }; // (no \\?\ prefix: Blender is given this path)
-    for (io::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
-        if (it->is_directory(ec)) {
-            if (lower(it->path().filename().string()) == "backup") continue;
-            std::error_code inner;
-            for (io::directory_iterator sub(it->path(), inner), sub_end; !inner && sub != sub_end; sub.increment(inner)) add(sub->path());
-        } else add(it->path());
-    }
-    std::sort(out.begin(), out.end(), [](const fs::path& a, const fs::path& b) { return lower(a.stem().string()) < lower(b.stem().string()); });
+    // a Skater XL map file has no extension of its own (a dot in its name is part of the name): pictures, archives, notes and
+    // the C# assemblies some maps carry beside them are not opened
+    const auto skaterxl_candidate = [](const fs::path& p) {
+        static const char* const skip[] = {".png", ".jpg", ".jpeg", ".txt", ".zip", ".dll", ".json", ".xml", ".rar", ".7z", ".pdb", ".data", ".md", ".blend1"};
+        const auto ext = lower(p.extension().string());
+        return std::none_of(std::begin(skip), std::end(skip), [&](const char* e) { return ext == e; });
+    };
+    const auto add = [&](const fs::path& p) {
+        std::error_code e;
+        if (!io::is_regular_file(p, e)) return;
+        if (lower(p.extension().string()) == ".blend") out.push_back(io::plain_path(p)); // (no \\?\ prefix: Blender is given this path)
+        else if (skaterxl_candidate(p) && is_skaterxl_map(p)) out.push_back(io::plain_path(p));
+    };
+    const auto scan = [&](const fs::path& folder) {
+        for (io::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+            if (it->is_directory(ec)) {
+                const auto name = lower(it->path().filename().string());
+                if (name == "backup" || name == "__macosx") continue;
+                std::error_code inner;
+                for (io::directory_iterator sub(it->path(), inner), sub_end; !inner && sub != sub_end; sub.increment(inner)) add(sub->path());
+            } else add(it->path());
+        }
+        ec.clear();
+    };
+    scan(dir);
+    for (const auto& folder : skaterxl_map_folders()) scan(folder);
+    std::sort(out.begin(), out.end(), [](const fs::path& a, const fs::path& b) { return lower(custom_map_name(a)) < lower(custom_map_name(b)); });
+    out.erase(std::unique(out.begin(), out.end()), out.end());
     return out;
 }
 

@@ -21,6 +21,32 @@ stair set and one challenge of every type.
 
 If Blender is not installed, or the map has an error, the game says why in a popup and loads University instead.
 
+## Skater XL maps
+
+Maps you downloaded for Skater XL work too, with no converting: the game reads them where Skater XL keeps them.
+
+- Every map in `Documents\SkaterXL\Maps` and `Documents\SkaterXL\mod.io\mods` is listed in Challenge Map > Locations under
+  **Skater XL Maps** (and in skate.Park > New Park > Custom Maps), with the picture that came with it.
+- In the Challenge Map, the Music Player and Edit Skater's item lists, press **Tab** to search (type, then Enter) and
+  **Backspace** to clear the search (the keys show at the top right wherever search works). In Edit Skater the search finds an item by its name or its brand (adidas finds the Trefoil
+  Tee); tattoos and graphics have no names in the game, so they are found by their file names (tribal).
+- Very heavy maps (a city full of plants) are drawn with fewer details far from the skating, so they load and run.
+- Maps that come with baked lighting (most do) use it: corners, undersides and shaded walls get the depth the map maker baked.
+- A map's own colour settings (its post-processing: contrast, saturation, warmth) are used for its picture, and its ambient
+  occlusion (the soft darkening in corners, under ledges and round objects) is drawn as the map maker set it: the Graphics
+  Overhaul's **Ambient Occlusion** switch (Renderer Settings) turns it off and on.
+- Big maps load in seconds (BerlinXL about 5 s from Teleport).
+- Or start the game on one: `skate3_deck_viewer retail "<the map file>" --physical-skater` (the map file is the one with no
+  extension next to its picture).
+- You get the map's look (its textures, Crunched ones included), its colliders as the ground, its terrain (hills, painted
+  ground and the trees on it), its grind splines as rails, its spawn point, and its lights as night lamps with the Graphics
+  Overhaul. With the Graphics Overhaul's **Surface Detail** on, its normal maps, mask maps and height maps (parallax
+  occlusion) are drawn too.
+- Not carried over: a map's own code (the `.dll` some maps have), animated or scripted props, particles, HDRP's post effects.
+  The sky is University's.
+
+How it works and what is still open: `research/SKATERXL_MAPS.md`.
+
 ## Install the add-on
 
 The add-on is the folder `tools/blender/skate3_map_tools`. The test folder refresh (`MAKE_TEST_FOLDER.cmd`) writes it as

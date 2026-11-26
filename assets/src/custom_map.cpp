@@ -301,6 +301,7 @@ SkateMap visual_map(const File& file, std::string name) {
         out.width = t.width;
         out.height = t.height;
         out.rgba = t.rgba;
+        out.original = t.original; // a Skater XL map's stored BC data (skaterxl_map.hpp)
         map.textures.push_back(std::move(out));
     }
     // A plain colour is a 1 x 1 texture (the world path multiplies albedo by nothing else).
@@ -358,6 +359,13 @@ SkateMap visual_map(const File& file, std::string name) {
         out.alpha_mode = m.alpha_mode;
         out.alpha_cutoff = m.cutoff;
         out.physics = surface(m.surface).physics;
+        // surface detail (Skater XL maps): the Graphics Overhaul's Surface Detail path draws it (map.frag host_detail)
+        const auto one_based = [&](std::int32_t t) { return t >= 0 && static_cast<std::size_t>(t) < file.textures.size() ? static_cast<std::uint32_t>(t) + 1 : 0u; };
+        out.host_detail_normal = one_based(m.normal_texture);
+        out.host_detail_mask = one_based(m.mask_texture);
+        out.host_detail_height = one_based(m.height_texture);
+        out.host_parallax = m.parallax;
+        out.host_mask_layout = m.mask_layout;
         if (m.emissive() && m.alpha_mode != 2) {
             // ==== emission ==== a Principled BSDF's emission: the retail lit signs' program (material_incandescent default, effect
             // baseincandescent: i_diffuse x its authored m_params, unlit: bright by day and by night; viewer/src/retail_world.cpp

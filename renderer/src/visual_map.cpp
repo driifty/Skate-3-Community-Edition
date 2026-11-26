@@ -57,6 +57,17 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
         if (m.host_dynamic_lit) v.flags |= visual_material_flags::dynamic_lit;
         if (m.host_sun_lit) v.flags |= visual_material_flags::host_sun_lit;
         if (m.host_emissive) v.flags |= visual_material_flags::host_emissive;
+        // HOST surface detail (custom maps): set again after the retail bindings below (which have no normal / specular roles here)
+        const auto apply_detail = [&] {
+            if (!m.host_detail_normal && !m.host_detail_mask && !m.host_detail_height) return;
+            v.flags |= visual_material_flags::host_detail;
+            if (m.host_mask_layout == 1) v.flags |= visual_material_flags::host_detail_graph_mask;
+            v.normal = m.host_detail_normal;
+            v.specular = m.host_detail_mask;
+            const std::uint32_t depth_mm = static_cast<std::uint32_t>(std::clamp(m.host_parallax * 1000.f, 0.f, 65535.f));
+            if (m.host_detail_height && m.host_detail_height < 65536u && depth_mm) v.reserved[0] = m.host_detail_height | (depth_mm << 16);
+        };
+        apply_detail();
         if (!m.retail) continue;
         const auto texture = [&](std::string_view role) {
             const auto* b = m.retail->binding(role);
@@ -65,6 +76,7 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
         v.decal = texture("decal");
         v.normal = texture("normal");
         v.specular = texture("specular");
+        apply_detail();
         if (const auto* d = m.retail->binding("decal"); d && (d->clamp_u || d->clamp_v))
             v.flags |= visual_material_flags::decal_clamp;
         if (m.retail->shader.starts_with("environment.decal")) v.flags |= visual_material_flags::decal_shader;

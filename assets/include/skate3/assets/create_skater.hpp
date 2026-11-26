@@ -4,6 +4,7 @@
 // cas/createskater movie, with the part database, record, filters and menu tables it uses. Evidence and addresses:
 // research/CREATE_A_SKATER.md. Data, read at run time: the part database (createacharacter.big + DLC, cas_sources.hpp) and the
 // Attrib collections (db.big, AttribDb below); the thumbnails private/menu/cas/thumbs/ (tools/cas/cas_export.py).
+#include "skate3/assets/menu_search.hpp"
 #include "skate3/assets/retail_screen.hpp"
 #include "skate3/assets/save_cac.hpp"
 #include <array>
@@ -277,6 +278,13 @@ struct CasSession {
         std::array<int, 4> gesture_slots{};      // +6156..+6168
         std::vector<int> gesture_list;           // +6172
         int preset = 0;                          // the preset instance (+7200) number: 0 custom
+        // ==== menu search ==== (HOST) the words in force on an item list (CreateSkaterScreen::set_search), the list menu they
+        // belong to (-1 none), that list as it was built before the search (part or stamp indices) and the highlighted row
+        // before the search began (restored when it is cleared)
+        std::string search;
+        int search_menu = -1, unsearched_menu = -1;
+        std::vector<int> unsearched;
+        int search_from_current = 0, search_from_window = 0;
     } fe;
 };
 
@@ -299,9 +307,16 @@ private:
     bool armed_ = false, shown_ = false;
 };
 
-class CreateSkaterScreen final : public RetailScreen {
+class CreateSkaterScreen final : public RetailScreen, public MenuSearch {
 public:
     CreateSkaterScreen(std::shared_ptr<const AptMovieContext>, CasSession&);
+    // ==== menu search ==== (HOST, menu_search.hpp) The item lists (Merchandise's part thumbnails, the tattoo, brand graphic and team
+    // graphic thumbnails) hold the entries whose name (or brand) has every word; the title shows the words. Words that match no
+    // entry are not taken (the list stays as it was). The search lasts while its list is on the menu stack (Edit Clothing and
+    // Filters over it keep it; entering a list again starts unfiltered); clearing it gives back the row highlighted before.
+    const std::string& search() const override { static const std::string none; return s_.fe.search_menu == top() ? s_.fe.search : none; }
+    void set_search(std::string words) override;
+    bool searchable() const override;
     ConfirmPopup* popup_screen = nullptr; // the host's sk8popup (drawn over this screen while a popup is open)
     // (the colour rows' swatches: RetailScreen::solid_texture)
     void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const override;
@@ -336,6 +351,11 @@ private:
     bool accept(int filter, const cac::Part&) const;
     bool filter_slot(int filter, int slot) const;
     std::string part_status(int part) const; // GetPartStatus 0x825FF5E8
+    std::string part_description(int part) const; // the part's ID_CAC_PART_ key (GetDescriptionText's part branch)
+    static bool search_list(int menu);
+    std::u16string search_text(int menu, int entry) const; // what an entry of the list is found by
+    void apply_search(int menu, std::vector<int>& list); // the list as built: kept for set_search, then filtered by the search
+    void end_search();
     std::string item_text(int index) const;
     std::string description(int index) const;
     std::string option_type(int index) const;

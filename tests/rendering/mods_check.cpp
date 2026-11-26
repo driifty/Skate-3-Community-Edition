@@ -240,6 +240,24 @@ int main() {
         press(assets::FeInput::right);
         assets::host_graphics_tick();
         check(assets::host_graphics().subsurface_skin && skate3::render::host_lighting().skin_scatter == 1.f, "Right turns it on again");
+        press(assets::FeInput::down); // Surface Detail (Skater XL maps' normal / mask / height maps; on by default)
+        assets::host_graphics_tick();
+        check(assets::host_graphics().surface_detail && skate3::render::host_lighting().surface_detail, "Surface Detail is on by default, in the renderer too");
+        press(assets::FeInput::left);
+        assets::host_graphics_tick();
+        check(!assets::host_graphics().surface_detail && !skate3::render::host_lighting().surface_detail, "Left on Surface Detail turns it off");
+        press(assets::FeInput::right);
+        assets::host_graphics_tick();
+        check(assets::host_graphics().surface_detail, "Right turns Surface Detail on again");
+        press(assets::FeInput::down); // Ambient Occlusion (the Skater XL maps' own; on by default)
+        assets::host_graphics_tick();
+        check(assets::host_graphics().ambient_occlusion && skate3::render::host_lighting().ambient_occlusion, "Ambient Occlusion is on by default, in the renderer too");
+        press(assets::FeInput::left);
+        assets::host_graphics_tick();
+        check(!assets::host_graphics().ambient_occlusion && !skate3::render::host_lighting().ambient_occlusion, "Left on Ambient Occlusion turns it off");
+        press(assets::FeInput::right);
+        assets::host_graphics_tick();
+        check(assets::host_graphics().ambient_occlusion, "Right turns Ambient Occlusion on again");
         press(assets::FeInput::down); // Sky & Fog (a row that opens a page)
         press(assets::FeInput::select);
         tick(90);
@@ -255,7 +273,7 @@ int main() {
         check(assets::host_graphics().fog == 2 && has(u"Medium"), "Right on Fog picks Medium");
         press(assets::FeInput::left);
         open_mod(2);
-        for (int k = 0; k < 6; ++k) press(assets::FeInput::down); // Night Lights
+        for (int k = 0; k < 8; ++k) press(assets::FeInput::down); // Night Lights (after Surface Detail, Ambient Occlusion and Sky & Fog)
         press(assets::FeInput::select);
         tick(90);
         print_shown("in Graphics Overhaul > Night Lights");
@@ -269,7 +287,7 @@ int main() {
         check(assets::host_graphics().street_lamps == 1, "Left goes back to Auto");
 
         open_mod(2);
-        for (int k = 0; k < 7; ++k) press(assets::FeInput::down);
+        for (int k = 0; k < 9; ++k) press(assets::FeInput::down); // Lamp Editor (after Surface Detail, Ambient Occlusion, Sky & Fog, Night Lights)
         press(assets::FeInput::select);
         tick(90);
         press(assets::FeInput::right);

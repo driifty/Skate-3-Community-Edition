@@ -657,6 +657,37 @@ void MusicPlayerScreen::load() {
     auto sorted = settings_.music_playlist, all = songs;
     std::sort(sorted.begin(), sorted.end()); std::sort(all.begin(), all.end());
     if (sorted != all || settings_.music_count <= 0 || settings_.music_count > static_cast<int>(songs.size())) restore();
+    search_.clear(); // ==== menu search ==== every open starts unfiltered
+    shown_ = matching({});
+}
+std::vector<std::size_t> MusicPlayerScreen::matching(const std::string& words) const {
+    const auto want = search_words(words);
+    std::vector<std::size_t> out;
+    for (std::size_t i = 0; i < songs.size(); ++i) {
+        if (!want.empty()) {
+            std::u16string text = u"Unknown Artist Unknown Title Unknown Album"; // (as GetSongInfo shows a song without the music system)
+            if (backend_ && backend_->song_info) { text.clear(); for (const auto& part : backend_->song_info(songs[i])) text += part + u" "; }
+            if (!search_matches(text, want)) continue;
+        }
+        out.push_back(i);
+    }
+    return out;
+}
+void MusicPlayerScreen::set_search(std::string words) {
+    const auto first = words.find_first_not_of(' ');
+    words = first == std::string::npos ? std::string() : words.substr(first, words.find_last_not_of(' ') - first + 1);
+    auto shown = matching(words);
+    if (shown.empty()) { play_sound("FE sound 0x4CC8B818"); events.push_back("music search \"" + words + "\": no song"); return; }
+    search_ = std::move(words);
+    shown_ = std::move(shown);
+    highlighted_ = 0;
+    events.push_back(search_.empty() ? std::string("music search cleared") : "music search \"" + search_ + "\": " + std::to_string(shown_.size()) + " songs");
+    if (!ready()) return;
+    edit_ = false; // the song list tab, built again from GetDefaultSongList
+    settings_.music_mode = 2;
+    tab_ = 1;
+    set_state(1);
+    set_state(63);
 }
 bool MusicPlayerScreen::enabled(std::size_t song) const {
     if (song >= songs.size()) return false;
@@ -711,8 +742,8 @@ bool MusicPlayerScreen::on_input(FeInput in) { // ReceiveInput 0x8260B6F0
         queue_state(tab_ == 0 ? 61 : 60);
         return false;
     case FeInput::select: // A on a song: Play (825E44F8)
-        if (tab_ == 1 && edit_ && highlighted_ >= 0 && static_cast<std::size_t>(highlighted_) < songs.size()) {
-            const auto id = songs[static_cast<std::size_t>(highlighted_)];
+        if (tab_ == 1 && edit_ && song_at(highlighted_) < songs.size()) {
+            const auto id = songs[song_at(highlighted_)]; // ==== menu search ==== the listed row's song
             const auto& list = settings_.music_playlist;
             if (const auto it = std::find(list.begin(), list.end(), id); it != list.end()) settings_.music_song_index = static_cast<int>(it - list.begin());
             if (backend_ && backend_->play) backend_->play(id);
@@ -722,7 +753,7 @@ bool MusicPlayerScreen::on_input(FeInput in) { // ReceiveInput 0x8260B6F0
     case FeInput::option: // X: ToggleSongInPlayList 0x8260B5D0 (the last enabled song stays on)
         if (tab_ == 1 && edit_ && highlighted_ >= 0) {
             play_sound("FE sound 0x55E36C95");
-            toggle(static_cast<std::size_t>(highlighted_));
+            toggle(song_at(highlighted_));
             update_input(keys("AptMisc")); // the movie refreshes the row's checkbox on AptMisc
             queue_state(63);
         }
@@ -746,11 +777,11 @@ std::optional<AptValue> MusicPlayerScreen::native(std::string_view object, std::
         return array(std::move(ids));
     };
     if (object == "MusicPlayer") {
-        if (method == "GetDefaultSongList") { std::vector<AptValue> ids; for (auto s : songs) ids.push_back(song_value(s)); return array(std::move(ids)); }
+        if (method == "GetDefaultSongList") { std::vector<AptValue> ids; for (const auto i : shown_) ids.push_back(song_value(songs[i])); return array(std::move(ids)); } // ==== menu search ==== the listed songs
         if (method == "GetSongInfo") return info(song_id(arg_number(args, 0))); // [artist, title, album]
         if (method == "GetCurrentSongInfo") return info(current_id());
-        if (method == "IsSongInPlayList") return AptValue::of(enabled(static_cast<std::size_t>(std::max(0.0, arg_number(args, 0)))));
-        if (method == "ToggleSongInPlayList") { toggle(static_cast<std::size_t>(std::max(0.0, arg_number(args, 0)))); return AptValue{}; }
+        if (method == "IsSongInPlayList") return AptValue::of(enabled(song_at(static_cast<int>(arg_number(args, 0)))));
+        if (method == "ToggleSongInPlayList") { toggle(song_at(static_cast<int>(arg_number(args, 0)))); return AptValue{}; }
         if (method == "SetEditMode") { edit_ = args.size() && args[0].to_boolean(); queue_state(edit_ ? 2 : (tab_ == 0 ? 61 : 60)); return AptValue{}; }
         if (method == "GetMusicPlayerSong" || method == "GetCurrentSongId") return song_value(current_id());
         if (method == "GetMusicVolume") return AptValue::of(static_cast<double>(settings_.music_volume));

@@ -21,9 +21,12 @@
 // long, 0.31 m^2 underside, 5.5 m up) are the reference; the other districts' lamps were not checked one by one.
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <exception>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -50,7 +53,15 @@ inline std::vector<HostLamp> find_host_lamps(const assets::SkateMap& map, const 
                           sh.find("transparent") != std::string::npos || sh.find("glass") != std::string::npos;
         drawn[m + 1] = skip ? 0 : 1;
     }
-    for (std::size_t t = 0; t + 2 < ix.size(); t += 3) {
+    // HOST speed (2026-11-26): each triangle's rays on several threads, in chunks whose finds are put together in triangle order
+    // (the same list as one pass: 0.8 s of BerlinXL's load before)
+    const std::size_t triangles = ix.size() / 3, grain = 16384, chunks = (triangles + grain - 1) / grain;
+    std::vector<std::vector<Tri>> found(chunks);
+    std::vector<std::exception_ptr> failed(chunks);
+    std::atomic<std::size_t> next_chunk{0};
+    const auto scan = [&] { for (std::size_t chunk; (chunk = next_chunk++) < chunks;) try {
+    auto& hits = found[chunk];
+    for (std::size_t t = chunk * grain * 3; t + 2 < ix.size() && t < (chunk + 1) * grain * 3; t += 3) {
         const auto& a = v[ix[t]];
         const auto& b = v[ix[t + 1]];
         const auto& c = v[ix[t + 2]];
@@ -85,8 +96,18 @@ inline std::vector<HostLamp> find_host_lamps(const assets::SkateMap& map, const 
             }
             if (open >= 3) continue;
         }
-        tris.push_back(tr);
+        hits.push_back(tr);
     }
+    } catch (...) { failed[chunk] = std::current_exception(); } };
+    {
+        std::vector<std::thread> pool;
+        const auto threads = std::min<std::size_t>(std::clamp(std::thread::hardware_concurrency(), 1u, 16u), chunks);
+        for (std::size_t k = 1; k < threads; ++k) pool.emplace_back(scan);
+        scan();
+        for (auto& th : pool) th.join();
+    }
+    for (const auto& e : failed) if (e) std::rethrow_exception(e);
+    for (auto& f : found) tris.insert(tris.end(), f.begin(), f.end());
     // group within 0.6 m (a 0.6 m grid: neighbours are in the 27 cells around)
     const auto cell = [](float x) { return static_cast<std::int64_t>(std::floor(x / 0.6f)); };
     const auto key = [](std::int64_t x, std::int64_t y, std::int64_t z) {

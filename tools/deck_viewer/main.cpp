@@ -3105,8 +3105,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 options.shadow_location=location;}
             if(const auto* marker=custom_map->file.default_spawn();marker&&!spawn_yaw)spawn_yaw=marker->heading()*57.29578f;
             std::cout<<"CUSTOM_MAP "<<custom_map->name<<" '"<<custom_map->file.title<<"': sky "<<options.custom_map_sky<<(donor?"":" (not a world of this game)")
-                     <<", render location "<<options.shadow_location<<", "<<custom_map->file.objects.size()<<" markers, Blender "<<custom_map->file.blender_version
-                     <<(custom_map->exported?", exported now":", from the cache")<<std::endl;
+                     <<", render location "<<options.shadow_location<<", "<<custom_map->file.objects.size()<<" markers, "
+                     <<(custom_map->file.blender_version.empty()?std::string("a Skater XL map read in place"):"Blender "+custom_map->file.blender_version
+                        +(custom_map->exported?", exported now":", from the cache"))<<std::endl;
         }
         menu_options.game_big_dir=options.game_big_dir;
         // ==== xex reader ==== The TU3 image every executable-only table comes from (stats definitions, crossbar, scoring and
@@ -3765,7 +3766,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const bool here=custom_map&&skate3::io::equivalent(blend,custom_map->blend,ec);
                     const auto last=here?std::nullopt:viewer::custom_map_last_markers(blend);
                     const auto district=worlds.district_of(blend);
-                    catalog.map_districts.push_back(viewer::host::custom_challenges::map_district(blend.stem().string(),district,here?&custom_map->file:last?&*last:nullptr));
+                    auto listed=viewer::host::custom_challenges::map_district(viewer::custom_map_name(blend),district,here?&custom_map->file:last?&*last:nullptr);
+                    // ==== Skater XL maps ==== listed together under one category of their own (the user: "show them in a sub catagory
+                    // in the menu called "skater xl maps" and then in there a list that you can click so its better organised")
+                    if(viewer::is_skaterxl_map(blend)){listed.group="Skater XL Maps";listed.helper="Skater XL map";}
+                    catalog.map_districts.push_back(std::move(listed));
                     custom_districts[district]=blend;
                 }
                 if(!custom_districts.empty())std::cout<<"CUSTOM_MAP locations: "<<custom_districts.size()<<" custom map(s) in the Challenge Map's Locations list"<<std::endl;
@@ -4030,7 +4035,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 menu->party_play_locations=[big=*options.game_big_dir]{auto lists=party_play::locations(big);
                     // ==== custom maps ==== the S.K.A.T.E. boxes of every custom map that has been loaded once (its last export)
                     for(const auto& blend:viewer::find_custom_maps(viewer::custom_maps_folder()))if(const auto file=viewer::custom_map_last_markers(blend))
-                        for(auto& row:party_play::custom_locations(*file,blend.stem().string(),blend))lists[1].push_back(std::move(row));
+                        for(auto& row:party_play::custom_locations(*file,viewer::custom_map_name(blend),blend))lists[1].push_back(std::move(row));
                     return lists;};
 #endif
             // ==== cheat codes ==== Options > Extras > Enter Cheat Code (assets/cheat_codes.hpp, research/CHEAT_CODES.md): the text
@@ -4953,8 +4958,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         if(menu){
             const bool same=preloader&&loading_host&&menu->same_ui_textures(*loading_host);
             const std::size_t ui_texture_count_before_trail=menu->texture_count();
-            if(menu->custom_maps)for(const auto& m:menu->custom_maps()) // ==== custom maps ==== each map's picture for New Park (from its last export)
-                if(const auto picture=viewer::custom_map_picture(m[2]))menu->add_custom_map_picture(m[0],picture->width,picture->height,picture->rgba);
+            if(menu->custom_maps){ // ==== custom maps ==== each map's picture for New Park (from its last export) and the Locations rows
+                const auto maps=menu->custom_maps();
+                std::vector<std::filesystem::path> paths;for(const auto& m:maps)paths.emplace_back(m[2]);
+                const auto pictures=viewer::custom_map_pictures(paths); // (decoded once a run, on several threads)
+                for(std::size_t k=0;k<maps.size();++k)if(const auto& picture=pictures[k])menu->add_custom_map_picture(maps[k][0],picture->width,picture->height,picture->rgba);
+            }
             // ==== button prompts ==== the PlayStation pad's pictures: read once from the player's PS3 copy of the game (never kept or
             // converted), then put beside the Xbox ones in every scene's table. button_prompts = xbox never needs them.
             if(!ps3_buttons_tried&&button_prompts!=skate3::input::pad::ButtonStyleSetting::xbox){
@@ -15335,6 +15344,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // keyboard through the window's key queue, in the order typed and with the system's key repeat (a held key
                     // repeats): characters as the layout gives them, Backspace / Delete, Left / Right / Home / End (Shift selects),
                     // Ctrl+A, Ctrl+C / X / V. Enter accepts (A), Esc or pad B cancels. The viewer's own keys are suspended meanwhile.
+                    // ==== menu search ==== (HOST) Tab over a list that can be searched (the Challenge Map) opens its "Search" entry,
+                    // Backspace clears the search (PauseMenuHost::open_search / clear_search).
+                    if(!menu->typing()){if(viewer.key_pressed(VK_TAB))menu->open_search();else if(viewer.key_pressed(VK_BACK))menu->clear_search();}
                     auto* entry=menu->typing();
                     viewer.set_text_input(entry!=nullptr);
                     if(entry){
@@ -15387,6 +15399,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             std::free(e);}
                         else if(action=="replay"){if(!menu->active())menu->toggle();menu->open_screen("ReplayEditor");} // ==== replay editor ==== Create > Replay Editor (StartHub option 0)
                         else if(action.starts_with("screen=")){if(!menu->active())menu->toggle();if(!menu->open_screen(action.substr(7)))std::cout<<"MENU_INPUT no screen "<<action.substr(7)<<'\n';} // a crossbar row's screen (e.g. Extras)
+                        else if(action=="challenge_map"){if(!menu->active())menu->toggle();std::cout<<"MENU_INPUT challenge map "<<(menu->pause_frontend().open_challenge_map()?"open":"refused")<<'\n';}
+                        else if(action=="search")std::cout<<"MENU_INPUT search "<<(menu->open_search()?"open":"refused (no list to search)")<<'\n'; // ==== menu search ==== Tab
+                        else if(action=="clear_search")menu->clear_search(); // ==== menu search ==== Backspace
                         else if(action=="spawn_picker"){if(!menu->active())menu->toggle();menu->open_spawn_picker();} // Career > Free Play's skater picker (SoloFreeskate): A enters Free Play
                         else if(action.starts_with("rpad=")){ // ==== replay editor ==== held editor pad: buttons hex; LT; RT; LX; LY; RX; RY; frames
                             std::istringstream values(action.substr(5));std::string v;std::vector<std::string> f;while(std::getline(values,v,';'))f.push_back(v);
