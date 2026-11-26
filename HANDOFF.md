@@ -89,10 +89,14 @@ research/DEMO_FILES.md "Version 2", research/COMMUNITY_EDITION_SESSION.md checkp
   never in the repo). replay/editor controller_cam.hpp / .cpp (the one table of places), ctest controller_cam_tests;
   research/DEMO_FILES.md "The controller cam". Hidden checks: Xbox over the editor, PlayStation in a rendered video (cross and
   the left stick follow the inputs).
+- DONE (2026-11-26): the controller cam's real art. The user's SVGs were byte-for-byte GamePad Viewer's; asked, the user:
+  "Repo, I have rights". The 14 SVGs + their PNGs are in replay/editor/art/controller (README: source, the user's word, how to
+  change them), built into the game (cmake/embed_files.cmake -> controller_art_file); tools/make_controller_art.py makes the
+  PNGs (was fetch_controller_images.py). The placeholders / GDI+ are gone; `controller\` beside the exe still replaces sheets.
 - TEST FOLDER: build 699308 = main e9b60d98 + the controller cam (no controller\ folder there: the drawn placeholders). The
   user tests the functionality by hand.
 - OPEN: F9 / F10 rebinding in the launcher (later); the take's speed / colour in renders; the presentation track; the
-  controller cam's real art (the user gets it), its place / size (fixed bottom right, 22 % of the height).
+  controller cam's place / size (fixed bottom right, 22 % of the height).
 
 COMMUNITY EDITION: DEMO FILES (.s3demo): RECORD, PLAY, VERIFY, RENDER TO VIDEO (2026-11-24, the Community Edition session; user:
 "you know demo files from source games how they can play them back and render them?", "Yes, build it", and "i want to able to

@@ -2732,7 +2732,7 @@ private:
                 }catch(const std::exception& e){std::cerr<<"FE screen Swap Skater unavailable: "<<e.what()<<'\n';swap_skater_.reset();}
             }
         }
-        { // ==== controller cam ==== its pictures: the controller folder's PNGs where there are some, else the drawn placeholders
+        { // ==== controller cam ==== its pictures: the controller folder's PNGs where there are some, else the game's own (built in)
             controller_cam_source_=controller_cam_.load(replay::controller_images_folder(),pause_textures);
             std::cout<<"CONTROLLER_CAM "<<controller_cam_source_<<'\n';
         }

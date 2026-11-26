@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // ==== controller cam ==== GamePad Viewer's classic overlay layout as quads (controller_cam.hpp), the pictures as UI textures: the
-// player's PNGs where there are some, else the game's own placeholder drawing of each sheet (GDI+).
+// PNGs built into the game (editor/art/controller), or the player's own where there are some.
 #include "skate3/replay/controller_cam.hpp"
 
 #include "skate3/io/long_path.hpp"
@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
+#include <string_view>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -18,17 +19,17 @@
 #include <windows.h>
 #include <wincodec.h>
 #include <wrl/client.h>
-namespace Gdiplus {
-using std::max;
-using std::min;
-} // namespace Gdiplus (its headers want min / max, NOMINMAX takes the macros away)
-#include <objidl.h>
-#include <gdiplus.h>
 #endif
 
 namespace skate3::replay {
 
+// The PNGs of editor/art/controller built into the game ("xbox/base.png", ...; cmake/embed_files.cmake, replay/CMakeLists.txt).
+std::span<const unsigned char> controller_art_file(std::string_view path);
+
 namespace {
+
+// The built-in PNGs' pixels per SVG pixel (tools/make_controller_art.py SCALE).
+constexpr float kBuiltInScale = 2.f;
 
 // The SVGs' root sizes (overlay.gamepadviewer.com/loader/xbox-assets/*.svg, ps4-assets/*.svg, fetched 2026-11-26).
 constexpr std::array<ControllerSheetInfo, 7> kXbox{{{"base", 750.f, 630.46f},
@@ -140,7 +141,7 @@ std::vector<ControllerQuad> controller_quads(ControllerSkin skin, const Controll
 }
 
 std::filesystem::path controller_images_folder() {
-    { // test hook: SKATE3_CONTROLLER_DIR=<folder> (e.g. an empty one: the placeholders)
+    { // test hook: SKATE3_CONTROLLER_DIR=<folder> (an empty one: the game's own)
         char* e = nullptr;
         std::size_t n = 0;
         std::string v;
@@ -163,24 +164,34 @@ std::filesystem::path controller_images_folder() {
         exe.resize(exe.size() * 2);
     }
 #endif
-    return std::filesystem::absolute("local/controller");
+    return {};
 }
 
 #ifdef _WIN32
 namespace {
-bool read_png(const std::filesystem::path& file, assets::SkateTexture& out) {
+// A PNG through WIC as straight RGBA: from a file, or from bytes in memory (the built-in art).
+bool read_png(const std::filesystem::path* file, std::span<const unsigned char> bytes, assets::SkateTexture& out) {
     using Microsoft::WRL::ComPtr;
     const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     const bool uninit = SUCCEEDED(com);
     bool ok = false;
     {
         ComPtr<IWICImagingFactory> factory;
+        ComPtr<IWICStream> stream;
         ComPtr<IWICBitmapDecoder> decoder;
         ComPtr<IWICBitmapFrameDecode> frame;
         ComPtr<IWICFormatConverter> converter;
         UINT w = 0, h = 0;
-        if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(factory.GetAddressOf()))) &&
-            SUCCEEDED(factory->CreateDecoderFromFilename(skate3::io::long_path(file).c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &decoder)) &&
+        const auto open = [&]() -> bool {
+            if (file)
+                return SUCCEEDED(factory->CreateDecoderFromFilename(skate3::io::long_path(*file).c_str(), nullptr, GENERIC_READ,
+                                                                    WICDecodeMetadataCacheOnDemand, &decoder));
+            // WIC only reads the buffer; its parameter is not const
+            return !bytes.empty() && SUCCEEDED(factory->CreateStream(&stream)) &&
+                   SUCCEEDED(stream->InitializeFromMemory(const_cast<BYTE*>(bytes.data()), static_cast<DWORD>(bytes.size()))) &&
+                   SUCCEEDED(factory->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand, &decoder));
+        };
+        if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(factory.GetAddressOf()))) && open() &&
             SUCCEEDED(decoder->GetFrame(0, &frame)) && SUCCEEDED(frame->GetSize(&w, &h)) && w && h && w <= 8192 && h <= 8192 &&
             SUCCEEDED(factory->CreateFormatConverter(&converter)) &&
             SUCCEEDED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom))) {
@@ -193,244 +204,14 @@ bool read_png(const std::filesystem::path& file, assets::SkateTexture& out) {
     if (uninit) CoUninitialize();
     return ok;
 }
-
-// ---- the placeholders: each sheet drawn at kPlaceholderScale with the sprites where GamePad Viewer's sheets have them ----
-constexpr float kPlaceholderScale = 2.f;
-Gdiplus::Color rgb(int r, int g, int b, int a = 255) {
-    return Gdiplus::Color(static_cast<BYTE>(a), static_cast<BYTE>(r), static_cast<BYTE>(g), static_cast<BYTE>(b));
-}
-struct Painter {
-    Gdiplus::Bitmap bitmap;
-    Gdiplus::Graphics g;
-    Painter(float w, float h)
-        : bitmap(static_cast<INT>(std::ceil(w * kPlaceholderScale)), static_cast<INT>(std::ceil(h * kPlaceholderScale)), PixelFormat32bppARGB),
-          g(&bitmap) {
-        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-        g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
-        g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAlias);
-        g.Clear(rgb(0, 0, 0, 0));
-        g.ScaleTransform(kPlaceholderScale, kPlaceholderScale);
-    }
-    void round_rect(float x, float y, float w, float h, float r, Gdiplus::Color c) {
-        Gdiplus::GraphicsPath p;
-        r = std::min(r, std::min(w, h) / 2.f);
-        const float d = 2.f * r;
-        if (d <= 0.f) p.AddRectangle(Gdiplus::RectF(x, y, w, h));
-        else {
-            p.AddArc(x, y, d, d, 180.f, 90.f);
-            p.AddArc(x + w - d, y, d, d, 270.f, 90.f);
-            p.AddArc(x + w - d, y + h - d, d, d, 0.f, 90.f);
-            p.AddArc(x, y + h - d, d, d, 90.f, 90.f);
-            p.CloseFigure();
-        }
-        Gdiplus::SolidBrush b(c);
-        g.FillPath(&b, &p);
-    }
-    void ellipse(float x, float y, float w, float h, Gdiplus::Color c) {
-        Gdiplus::SolidBrush b(c);
-        g.FillEllipse(&b, x, y, w, h);
-    }
-    void circle(float cx, float cy, float r, Gdiplus::Color c) { ellipse(cx - r, cy - r, 2.f * r, 2.f * r, c); }
-    void ring(float cx, float cy, float r, float width, Gdiplus::Color c) {
-        Gdiplus::Pen p(c, width);
-        g.DrawEllipse(&p, cx - r, cy - r, 2.f * r, 2.f * r);
-    }
-    void line(float x0, float y0, float x1, float y1, float width, Gdiplus::Color c) {
-        Gdiplus::Pen p(c, width);
-        p.SetStartCap(Gdiplus::LineCapRound);
-        p.SetEndCap(Gdiplus::LineCapRound);
-        g.DrawLine(&p, x0, y0, x1, y1);
-    }
-    void square(float cx, float cy, float half, float width, Gdiplus::Color c) {
-        Gdiplus::Pen p(c, width);
-        p.SetLineJoin(Gdiplus::LineJoinRound);
-        g.DrawRectangle(&p, cx - half, cy - half, 2.f * half, 2.f * half);
-    }
-    void triangle(float cx, float cy, float r, float width, Gdiplus::Color c) {
-        const Gdiplus::PointF pts[3] = {Gdiplus::PointF(cx, cy - r), Gdiplus::PointF(cx + r * 0.866f, cy + r * 0.5f), Gdiplus::PointF(cx - r * 0.866f, cy + r * 0.5f)};
-        Gdiplus::Pen p(c, width);
-        p.SetLineJoin(Gdiplus::LineJoinRound);
-        g.DrawPolygon(&p, pts, 3);
-    }
-    void text(const wchar_t* s, float cx, float cy, float size, Gdiplus::Color c) {
-        Gdiplus::FontFamily family(L"Arial");
-        Gdiplus::Font font(&family, size, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-        Gdiplus::StringFormat f;
-        f.SetAlignment(Gdiplus::StringAlignmentCenter);
-        f.SetLineAlignment(Gdiplus::StringAlignmentCenter);
-        Gdiplus::SolidBrush b(c);
-        g.DrawString(s, -1, &font, Gdiplus::RectF(cx - size * 2.f, cy - size, size * 4.f, size * 2.f), &f, &b);
-    }
-    bool take(assets::SkateTexture& out) {
-        g.Flush(Gdiplus::FlushIntentionSync);
-        const UINT w = bitmap.GetWidth(), h = bitmap.GetHeight();
-        Gdiplus::BitmapData data{};
-        Gdiplus::Rect all(0, 0, static_cast<INT>(w), static_cast<INT>(h));
-        if (bitmap.LockBits(&all, Gdiplus::ImageLockModeRead, PixelFormat32bppARGB, &data) != Gdiplus::Ok) return false;
-        out.width = w;
-        out.height = h;
-        out.rgba.resize(std::size_t(w) * h * 4);
-        for (UINT y = 0; y < h; ++y) {
-            const auto* row = static_cast<const std::uint8_t*>(data.Scan0) + static_cast<std::ptrdiff_t>(y) * data.Stride;
-            auto* o = out.rgba.data() + std::size_t(y) * w * 4;
-            for (UINT x = 0; x < w; ++x) { // BGRA -> RGBA (straight alpha)
-                o[x * 4 + 0] = row[x * 4 + 2];
-                o[x * 4 + 1] = row[x * 4 + 1];
-                o[x * 4 + 2] = row[x * 4 + 0];
-                o[x * 4 + 3] = row[x * 4 + 3];
-            }
-        }
-        bitmap.UnlockBits(&data);
-        return true;
-    }
-};
-
-// The placeholder of one sheet (controller_sheets order). The Xbox face colours: A green, B red, X blue, Y yellow; the
-// PlayStation symbols: cross blue, circle red, square pink, triangle green.
-bool placeholder(ControllerSkin skin, std::size_t sheet, assets::SkateTexture& out) {
-    const auto& info = controller_sheets(skin)[sheet];
-    Painter p(info.css_w, info.css_h);
-    const auto body = rgb(40, 42, 47), edge = rgb(70, 73, 79), well = rgb(22, 23, 26), part = rgb(54, 57, 63), lit = rgb(236, 238, 241, 245),
-               cap = rgb(48, 50, 55), cap_ring = rgb(78, 81, 87), glyph = rgb(30, 32, 36);
-    if (skin == ControllerSkin::xbox) {
-        switch (sheet) {
-        case 0: // the base: unlit triggers and bumpers, the body, the wells, the unlit d-pad and back / start
-            p.round_rect(152.f, 4.f, 88.f, 117.f, 34.f, part);
-            p.round_rect(510.f, 4.f, 88.f, 117.f, 34.f, part);
-            p.round_rect(107.f, 129.f, 170.f, 61.f, 30.f, part);
-            p.round_rect(473.f, 129.f, 170.f, 61.f, 30.f, part);
-            p.round_rect(36.f, 161.f, 678.f, 298.f, 144.f, edge);
-            p.ellipse(16.f, 286.f, 278.f, 338.f, edge);
-            p.ellipse(456.f, 286.f, 278.f, 338.f, edge);
-            p.round_rect(40.f, 165.f, 670.f, 290.f, 140.f, body);
-            p.ellipse(20.f, 290.f, 270.f, 330.f, body);
-            p.ellipse(460.f, 290.f, 270.f, 330.f, body);
-            p.circle(375.f, 205.f, 30.f, part);
-            p.ring(375.f, 205.f, 30.f, 3.f, edge);
-            p.circle(185.5f, 280.5f, 54.f, well);
-            p.circle(473.5f, 393.5f, 54.f, well);
-            p.circle(278.f, 400.5f, 62.f, well);
-            p.round_rect(261.f, 347.f, 34.f, 107.f, 6.f, part);
-            p.round_rect(225.f, 383.f, 106.f, 35.f, 6.f, part);
-            p.circle(322.5f, 280.5f, 15.f, part);
-            p.circle(430.5f, 280.5f, 15.f, part);
-            p.circle(564.5f, 273.5f, 86.f, well);
-            break;
-        case 1: p.round_rect(0.f, 4.f, 88.f, 117.f, 34.f, lit); break; // a trigger
-        case 2: p.round_rect(0.f, 0.f, 170.f, 61.f, 30.f, lit); break; // a bumper
-        case 3: // back (two windows) at 0, start (three lines) at 34.41
-            p.circle(16.5f, 16.5f, 15.f, lit);
-            p.square(14.f, 14.f, 4.5f, 2.f, glyph);
-            p.square(19.f, 19.f, 4.5f, 2.f, glyph);
-            p.circle(34.41f + 16.5f, 16.5f, 15.f, lit);
-            for (int i = 0; i < 3; ++i) p.line(34.41f + 10.f, 11.5f + 5.f * static_cast<float>(i), 34.41f + 23.f, 11.5f + 5.f * static_cast<float>(i), 2.f, glyph);
-            break;
-        case 4: { // A B X Y: their colour on dark (row 0), dark on their colour (row 1, pressed)
-            const float xs[4] = {0.f, 49.f, 98.f, 147.57f};
-            const Gdiplus::Color colours[4] = {rgb(107, 189, 69), rgb(226, 69, 60), rgb(60, 143, 224), rgb(240, 195, 48)};
-            const wchar_t* letters[4] = {L"A", L"B", L"X", L"Y"};
-            for (int i = 0; i < 4; ++i) {
-                const float cx = xs[i] + 24.f;
-                p.circle(cx, 24.f, 22.f, cap);
-                p.ring(cx, 24.f, 21.f, 2.f, colours[i]);
-                p.text(letters[i], cx, 25.f, 26.f, colours[i]);
-                p.circle(cx, 72.f, 22.f, colours[i]);
-                p.text(letters[i], cx, 73.f, 26.f, rgb(255, 255, 255));
-            }
-            break;
-        }
-        case 5: // a stick: pressed (clicked) at 0, at rest at 85
-            for (const float x : {0.f, 85.f}) {
-                p.circle(x + 41.5f, 41.5f, 40.f, cap);
-                p.ring(x + 41.5f, 41.5f, 27.f, 3.f, cap_ring);
-            }
-            p.ring(41.5f, 41.5f, 38.f, 4.f, lit);
-            p.circle(41.5f, 41.5f, 12.f, lit);
-            break;
-        default: // the d-pad's lit arms: down, up (36.66), right (y 57), left (y 93)
-            p.round_rect(0.f, 0.f, 34.f, 56.f, 6.f, lit);
-            p.round_rect(36.66f, 0.f, 34.f, 56.f, 6.f, lit);
-            p.round_rect(0.f, 57.f, 55.f, 35.f, 6.f, lit);
-            p.round_rect(0.f, 93.f, 55.f, 35.f, 6.f, lit);
-            break;
-        }
-        return p.take(out);
-    }
-    switch (sheet) {
-    case 0: // the base: unlit L2 / R2 and L1 / R1, the body, the touchpad, share / options, the PS button, the wells
-        p.round_rect(109.f, 4.f, 99.f, 86.f, 28.f, part);
-        p.round_rect(598.f, 4.f, 99.f, 86.f, 28.f, part);
-        p.round_rect(109.f, 94.f, 99.f, 23.f, 10.f, part);
-        p.round_rect(598.f, 94.f, 99.f, 23.f, 10.f, part);
-        p.round_rect(66.f, 121.f, 674.f, 253.f, 114.f, edge);
-        p.ellipse(41.f, 236.f, 258.f, 353.f, edge);
-        p.ellipse(507.f, 236.f, 258.f, 353.f, edge);
-        p.round_rect(70.f, 125.f, 666.f, 245.f, 110.f, body);
-        p.ellipse(45.f, 240.f, 250.f, 345.f, body);
-        p.ellipse(511.f, 240.f, 250.f, 345.f, body);
-        p.round_rect(272.f, 122.f, 262.f, 151.f, 18.f, part);
-        p.round_rect(227.f, 142.f, 28.f, 46.f, 10.f, part);
-        p.round_rect(551.f, 142.f, 28.f, 46.f, 10.f, part);
-        p.circle(403.f, 361.f, 18.f, part);
-        p.circle(275.f, 355.f, 56.f, well);
-        p.circle(531.f, 355.f, 56.f, well);
-        p.circle(154.5f, 244.f, 72.f, well);
-        p.circle(652.f, 244.5f, 94.f, well);
-        break;
-    case 1: // L2 at 0, R2 at 101
-        p.round_rect(0.f, 4.f, 99.f, 86.f, 28.f, lit);
-        p.round_rect(101.f, 4.f, 99.f, 86.f, 28.f, lit);
-        break;
-    case 2: p.round_rect(0.f, 0.f, 98.9f, 22.4f, 10.f, lit); break; // L1 / R1
-    case 3: p.round_rect(0.f, 0.f, 28.4f, 46.7f, 10.f, lit); break; // share / options
-    case 4: { // cross, circle, square, triangle: on dark (row 0), on light (row 1 at 57.4, pressed)
-        const float xs[4] = {0.f, 57.f, 113.f, 169.f};
-        const Gdiplus::Color colours[4] = {rgb(124, 169, 224), rgb(232, 106, 106), rgb(210, 127, 192), rgb(95, 195, 154)};
-        for (int row = 0; row < 2; ++row)
-            for (int i = 0; i < 4; ++i) {
-                const float cx = xs[i] + 27.5f, cy = (row ? 57.4f : 0.f) + 27.5f;
-                p.circle(cx, cy, 25.f, row ? lit : cap);
-                const auto c = colours[i];
-                if (i == 0) {
-                    p.line(cx - 10.f, cy - 10.f, cx + 10.f, cy + 10.f, 4.f, c);
-                    p.line(cx - 10.f, cy + 10.f, cx + 10.f, cy - 10.f, 4.f, c);
-                } else if (i == 1) p.ring(cx, cy, 11.f, 4.f, c);
-                else if (i == 2) p.square(cx, cy, 9.5f, 4.f, c);
-                else p.triangle(cx, cy + 2.f, 13.f, 4.f, c);
-            }
-        break;
-    }
-    case 5: // sticks: at rest at 0, the left clicked at 96, the right clicked at 192
-        for (const float x : {0.f, 96.f, 192.f}) {
-            p.circle(x + 47.f, 47.f, 44.f, cap);
-            p.ring(x + 47.f, 47.f, 30.f, 3.f, cap_ring);
-        }
-        for (const float x : {96.f, 192.f}) {
-            p.ring(x + 47.f, 47.f, 42.f, 4.f, lit);
-            p.circle(x + 47.f, 47.f, 13.f, lit);
-        }
-        break;
-    default: // the d-pad: down 0, up 37, left 74.53, right 126.53; at rest (row 0) and pressed (row 1 at 51.93)
-        for (int row = 0; row < 2; ++row) {
-            const float y = row ? 51.93f : 0.f;
-            const auto c = row ? lit : part;
-            p.round_rect(0.f, y, 36.f, 52.f, 6.f, c);
-            p.round_rect(37.f, y, 36.f, 52.f, 6.f, c);
-            p.round_rect(74.53f, y, 52.f, 36.f, 6.f, c);
-            p.round_rect(126.53f, y, 52.f, 36.f, 6.f, c);
-        }
-        break;
-    }
-    return p.take(out);
-}
 } // namespace
 #endif
 
 std::string ControllerCam::load(const std::filesystem::path& folder, std::vector<assets::SkateTexture>& textures) {
     for (auto& s : sheets_) s.clear();
-    float folder_scale = 2.f;
+    float folder_scale = kBuiltInScale;
     bool have_folder = false;
-    {
+    if (!folder.empty()) {
         std::ifstream manifest(skate3::io::long_path(folder / "controller.txt"));
         if (manifest) {
             have_folder = true;
@@ -444,22 +225,21 @@ std::string ControllerCam::load(const std::filesystem::path& folder, std::vector
         }
     }
 #ifdef _WIN32
-    Gdiplus::GdiplusStartupInput startup;
-    ULONG_PTR token = 0;
-    const bool gdiplus = Gdiplus::GdiplusStartup(&token, &startup, nullptr) == Gdiplus::Ok;
-    int pictures = 0, drawn = 0;
+    int pictures = 0, built_in = 0;
     for (const auto skin : {ControllerSkin::xbox, ControllerSkin::playstation}) {
         const auto sheets = controller_sheets(skin);
         std::vector<std::pair<assets::SkateTexture, float>> made;
-        for (std::size_t i = 0; i < sheets.size(); ++i) {
+        for (const auto& sheet : sheets) {
+            const std::string file = std::string(sheet.name) + ".png";
             assets::SkateTexture t;
-            t.name = std::string("controller:") + controller_skin_folder(skin) + "/" + sheets[i].name;
-            if (have_folder && read_png(folder / controller_skin_folder(skin) / (std::string(sheets[i].name) + ".png"), t)) {
+            t.name = std::string("controller:") + controller_skin_folder(skin) + "/" + sheet.name;
+            const auto own = folder / controller_skin_folder(skin) / file;
+            if (have_folder && read_png(&own, {}, t)) {
                 made.emplace_back(std::move(t), folder_scale);
                 ++pictures;
-            } else if (gdiplus && placeholder(skin, i, t)) {
-                made.emplace_back(std::move(t), kPlaceholderScale);
-                ++drawn;
+            } else if (read_png(nullptr, controller_art_file(std::string(controller_skin_folder(skin)) + "/" + file), t)) {
+                made.emplace_back(std::move(t), kBuiltInScale);
+                ++built_in;
             } else break;
         }
         if (made.size() != sheets.size()) continue; // this skin cannot be drawn
@@ -469,15 +249,14 @@ std::string ControllerCam::load(const std::filesystem::path& folder, std::vector
             textures.push_back(std::move(t));
         }
     }
-    if (gdiplus) Gdiplus::GdiplusShutdown(token);
-    if (!ready(ControllerSkin::xbox) || !ready(ControllerSkin::playstation)) return "the controller pictures could not be made";
-    if (!pictures) return "drawn placeholders (no pictures in " + folder.string() + ")";
-    return std::to_string(pictures) + " picture(s) from " + folder.string() + (drawn ? ", the rest drawn placeholders" : "");
+    if (!ready(ControllerSkin::xbox) || !ready(ControllerSkin::playstation)) return "the controller pictures could not be read";
+    if (!pictures) return "the game's own pictures";
+    return std::to_string(pictures) + " picture(s) from " + folder.string() + (built_in ? ", the rest the game's own" : "");
 #else
     (void)textures;
     (void)have_folder;
     (void)folder_scale;
-    return "the controller pictures are not made on this platform";
+    return "the controller pictures are not read on this platform";
 #endif
 }
 

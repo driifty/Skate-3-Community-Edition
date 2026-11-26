@@ -79,10 +79,11 @@ In a demo's editor the menu also has:
 Every Replay Editor's menu (a demo's or your own game's) also has **Controller: Off / Xbox / PlayStation**, the controller cam: a
 controller in the bottom right corner showing what was pressed at the moment on screen (buttons and bumpers light up,
 triggers fill in, sticks move), like a streamer's GamePad Viewer overlay. Render Video puts it into the video too (also with
-the HUD off). The controllers are placeholders the game draws itself. Pictures in a `controller` folder beside `skate 3.exe`
-replace them, one sheet at a time (`xbox\<sheet>.png`, `ps4\<sheet>.png` and a `controller.txt` with `scale 2`; the sheet names
-and places are in replay/editor/src/controller_cam.cpp). `python tools\fetch_controller_images.py --out "<game folder>\controller"`
-fills it with GamePad Viewer's own controllers (https://gamepadviewer.com/, its art: downloaded onto your PC, never shipped).
+the HUD off). The controllers are GamePad Viewer's (https://gamepadviewer.com/), built into the game: the art is in
+replay/editor/art/controller (its README says how to change it). Pictures in a `controller` folder beside `skate 3.exe` replace
+the game's own, one sheet at a time (`xbox\<sheet>.png`, `ps4\<sheet>.png` and a `controller.txt` with `scale 2`; the sheet
+names and places are in replay/editor/src/controller_cam.cpp). `python tools\make_controller_art.py --out "<game folder>\controller"`
+makes that folder from the repository's SVGs.
 
 When a played demo ends, the Replay Editor opens on its clip: scrub it, move the start and end heads to trim it (LB with
 the left stick / the right stick), place cameras as in the editor in the game. Open the editor's menu and pick **Render Video**:

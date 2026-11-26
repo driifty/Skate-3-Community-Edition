@@ -6,10 +6,11 @@
 // The look is GamePad Viewer's classic overlay (https://gamepadviewer.com/; overlay.gamepadviewer.com/loader/style.css
 // `.controller.xbox` / `.controller.ds4` for the places, tester.js for the behaviour: buttons light when pressed past 0.25, the
 // triggers fade in with their value, the sticks move 22 CSS pixels at full tilt outside a 0.25 dead zone).
-// THE ART (the user, 2026-11-26: "Draw your own placeholders then I'll get assets after the fact"): the game draws its own
-// placeholder of every sheet (controller_cam.cpp `placeholder`, GDI+); a PNG of the same name in the controller folder
-// (controller_images_folder(): <folder>/xbox/<sheet>.png, <folder>/ps4/<sheet>.png + controller.txt "scale N") replaces it,
-// sheet by sheet. tools/fetch_controller_images.py puts GamePad Viewer's own pictures there (its art, kept off the repository).
+// THE ART: GamePad Viewer's classic overlay SVGs, in the repository at the user's word that they have the rights (2026-11-26:
+// "Repo, I have rights"; replay/editor/art/controller/README.md). tools/make_controller_art.py turns each SVG into the PNG beside
+// it (2 pixels per SVG pixel) and the build puts those PNGs inside the game (cmake/embed_files.cmake -> controller_art_file).
+// A PNG of the same name in a controller folder beside the exe (controller_images_folder(): <folder>/xbox/<sheet>.png,
+// <folder>/ps4/<sheet>.png + controller.txt "scale N") replaces the game's own, sheet by sheet, with no build.
 // THE PLACES: one table, controller_cam.cpp (kXbox / kPs4 sheet sizes, `controller_quads`): art drawn to GamePad Viewer's sheet
 // layout drops in as it is; other art changes the table there.
 #include "skate3/assets/skate_map.hpp"
@@ -58,16 +59,15 @@ std::array<float, 2> controller_size(ControllerSkin);
 // The quads for these inputs in drawing order (the overlay's DOM order), the base first; nothing that is not shown.
 std::vector<ControllerQuad> controller_quads(ControllerSkin, const ControllerInput&);
 
-// Where the pictures are: the `controller` folder beside the game's exe (the test folder / a release), else local\controller (the dev
-// game, run from the repository).
+// Where pictures that replace the game's own are: SKATE3_CONTROLLER_DIR, else the `controller` folder beside the game's exe when it
+// holds a controller.txt; else none (empty).
 std::filesystem::path controller_images_folder();
 
 class ControllerCam {
 public:
     // Makes both skins' sheets and appends them to `textures` (the UI texture list: their slots are its indexes): each sheet's PNG
     // from `folder` when it is there (<folder>/xbox/<sheet>.png, <folder>/ps4/<sheet>.png, at controller.txt's "scale" pixels per
-    // CSS pixel: GamePad Viewer's pictures, or the art that replaces the placeholders), else the game's own placeholder drawing of
-    // it. Returns a line for the log: where the pictures came from.
+    // CSS pixel), else the game's own (built in). Returns a line for the log: where the pictures came from.
     std::string load(const std::filesystem::path& folder, std::vector<assets::SkateTexture>& textures);
     bool ready(ControllerSkin skin) const;
     // The controller for `input`, `height` clip units tall (the screen is 2), its right / bottom edge at (right, bottom) in clip
