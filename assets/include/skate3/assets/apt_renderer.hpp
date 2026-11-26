@@ -172,6 +172,10 @@ public:
         std::vector<render::UiBatch>& batches;
     };
     virtual bool custom_control(std::string_view /*type*/, const CustomControlDraw&) const { return false; }
+    // HOST: draw something else in place of a shape instance (same slot of the display list, same world matrix through `place`
+    // in the shape's own units, same concatenated alpha). Return true when the host drew it; the shape is then not drawn.
+    // (The Media Controls mod's album cover in place of the now-playing popup's EA logo.)
+    virtual bool shape_override(const AptInstance&, const CustomControlDraw&) const { return false; }
     // Trace output from the movies.
     virtual void trace(std::string_view) {}
     // ==== FE text ==== true: every string this host's movies put in a text field is drawn by TU3's rule (AptInstance::

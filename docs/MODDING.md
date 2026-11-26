@@ -15,6 +15,7 @@ carry over.
 | Custom Logos | `custom-logos` | `custom_logos` | Your own PNG, JPEG and MP4 graphics in Edit Skater (Merchandise > Add Team Logo > Custom Logos): drop them on the game window while Edit Skater is open. Adds Control Settings > Mouse Lock. |
 | Graphics Overhaul | `graphics-overhaul` | `graphics_overhaul` | Dynamic lighting and shadows, live reflections, skin that scatters light, challenge arrows as glowing neon tubes, custom HDRI skies (drop an `.hdr` or `.exr` on the window), street lamps that light up at night with a lamp and spotlight editor, fog and light bloom. Adds Control Settings > Debug Camera. |
 | HUD Colours | `hud-colours` | `hud_colours` | Customizes HUD and menu text colour, glow colour, and glow strength. Pause-menu icons and trick metric strips use the glow swatch. The blue challenge arrows and race markers in the world take the glow colour (or the text colour when only that is picked). |
+| Media Controls | `media-controls` | `media_controls` | Off by default. The game's music controls play your own music: whatever plays in Windows (Spotify, a browser, any app your keyboard's media keys reach). In the LB quick menu, D-pad Left goes back a track and D-pad Right skips to the next, and LB + A plays or pauses. The now-playing popup shows the Windows track. Its rows: Now Playing (what Windows plays), Game Music (the game's own soundtrack: Muted, When Paused, On) and Now Playing Popup. See below. |
 | Party Play+ | `party-play-plus` | `party_play_plus` | Drifty's party mod (the recomp's "1 player party play" patch) in the game: Party Play for 1 to 4 players (1 to start with), The Legend (your own skater, with your gestures, stance and style) as every player's first skater, Easy physics, and no ready screen between turns when you play alone. |
 | Regular Board Catch | `regular-board-catch` | `regular_board_catch` | Off by default. In your natural regular stance, the automatic board catch out of an off-board jump only takes a jump already headed for the deck, so a board that is merely near does not pull you off your jump. Goofy, held-board mounts and hippy jumps keep the stock catch. From Drifty's `mount-assist` branch (a Lua drop-in there). |
 | Skater Trail | `skater-trail` | `skater_trail` | A glowing neon trail behind your board, like the trail behind a leader you follow. Starts off. Its colour (your HUD colour by default, or one of 16), length (2 to 20 m), thickness and whether it lights the ground are its rows. |
@@ -34,6 +35,7 @@ clean_replays = on
 party_play_plus = on
 regular_board_catch = off
 skater_trail = off
+media_controls = off
 ```
 
 `off` stops that mod for the next start. A key that is not in the file leaves the choice that is saved in the game. The
@@ -44,8 +46,8 @@ key; several `--mod` are fine) and `--mods off` / `--mods on` for all of them. T
 (switching off puts the retail look back; switching on brings the mod's saved settings back). The choice is saved in
 `local/mods.txt` and written back to the launcher's `config.ini`, so the two always agree.
 
-Every mod is on unless it was switched off, except Regular Board Catch and the Skater Trail, which are off until they are
-switched on.
+Every mod is on unless it was switched off, except Media Controls, Regular Board Catch and the Skater Trail, which are off
+until they are switched on.
 
 ## Where a mod keeps its things
 
@@ -57,6 +59,32 @@ All under `local/` (the player's own folder, next to the profile and the caches;
 | `local/mod-data/<id>/storage.txt` | the mod's saved settings, one `key<TAB>value` per line (`n:5` a number, `b:1` a switch, `s:text`) |
 | `local/mod-data/graphics-overhaul/skies/` | the skies you dropped on the game |
 | `local/mod-data/graphics-overhaul/lamps/<District>.txt` | your own street lamp list for a district (the Lamp Editor writes it) |
+
+## Media Controls
+
+Windows keeps one media session for the app that plays (the one its volume flyout shows and the keyboard's play / next /
+previous keys reach). With Media Controls on, the game's music controls drive that session instead of the game's own
+music:
+
+| Controller | Does |
+| --- | --- |
+| Hold LB (the quick menu), D-pad Left (Restart Song) | Previous track, one a press. Most apps first go back to the start of the song when it is a few seconds in, as their media key does. |
+| Hold LB, D-pad Right (Next Track) | Next track, one a press |
+| Hold LB, A (Pause Music / Play Music) | Play / pause. While LB is held the skater does not push on A. |
+
+The quick menu's music rows show while an app has a media session, with a third row for A that says Pause Music or Play
+Music (not in a skate park, where the menu's last row is Reset All Props; LB + A still plays and pauses there). Each new
+track, and the music starting again after a pause, raises the game's now-playing popup with the track's title, artist and
+album, and its album cover in place of the EA logo when the app gives one (a video's picture is cut to a square). Game
+Settings > Mods > Media Controls:
+
+- Now Playing: what Windows plays now (Nothing Playing, or Paused: ... when it is paused).
+- Game Music: the game's own soundtrack while the mod is on. Muted (the default), When Paused (it plays while nothing plays
+  in Windows, and fades out when your music starts), On (both).
+- Now Playing Popup: On / Off.
+
+It works with any app that registers with Windows' media controls (Windows 10 1809 or later). LB + A keeps its other jobs:
+the Lamp Editor's paste and the Park Editor's and object dropper's duplicate, and it does nothing to your music there.
 
 ## Graphics Overhaul's menus
 
@@ -134,7 +162,8 @@ All Mart uses sharpened, upscaled copies of its storefront atlases, shop neon an
 
 ## For developers
 
-- The code lives in `modding/src/builtin_mods.cpp` and `modding/include/skate3/modding/mod_manager.hpp`.
+- The code lives in `modding/src/builtin_mods.cpp` and `modding/include/skate3/modding/mod_manager.hpp`. Media Controls'
+  connection to Windows is `modding/src/windows_media.cpp` (`windows_media.hpp`, research/modding/MEDIA_CONTROLS.md).
   The engine side they drive is where it always was: `assets/host_graphics`, `render/host_sky.hpp`, `assets/local_cas_graphics`,
   `assets/apt_renderer` (the HUD palette), `assets/host_settings.hpp` (the Game Settings rows).
 - A mod is a class derived from `Mod`: `start()` reads its saved settings, applies them and builds its menu rows;

@@ -209,8 +209,16 @@ public:
     // ==== music ==== the music system behind the Music Player screen (set by the gameplay host; empty = settings only).
     assets::MusicPlayerBackend music_backend;
     // ==== music ==== Chyron::Display (the now-playing popup), strings as "#literal" text.
-    void show_now_playing(const std::u16string& title,const std::u16string& artist,const std::u16string& album){
-        if(chyron){chyron->display(title,artist,album);std::cout<<"CHYRON display (state "<<static_cast<int>(chyron->state())<<")"<<std::endl;}}
+    // ==== Media Controls mod ==== cover: draw album_art_slot() (the Windows track's cover the host put there) in place of the EA logo.
+    void show_now_playing(const std::u16string& title,const std::u16string& artist,const std::u16string& album,bool cover=false){
+        if(chyron){chyron->set_cover(cover&&album_art_slot_?std::optional{assets::AptTextureBinding{*album_art_slot_,kAlbumArtSize,kAlbumArtSize}}:std::nullopt);
+            chyron->display(title,artist,album);std::cout<<"CHYRON display (state "<<static_cast<int>(chyron->state())<<")"<<(chyron->has_cover()?" with the album cover":"")<<std::endl;}}
+    // ==== Media Controls mod ==== a reserved kAlbumArtSize square UI texture for the now-playing popup's album cover (main.cpp fills it)
+    static constexpr std::uint32_t kAlbumArtSize=256;
+    std::optional<std::uint32_t> album_art_slot()const{return album_art_slot_;}
+    // The card on screen takes the cover now (it came after the title); and whether the popup is up at all.
+    void set_now_playing_cover(bool cover){if(chyron)chyron->set_cover(cover&&album_art_slot_?std::optional{assets::AptTextureBinding{*album_art_slot_,kAlbumArtSize,kAlbumArtSize}}:std::nullopt);}
+    bool now_playing_up()const{return chyron&&chyron->state()!=assets::ChyronScreen::State::hidden;}
     void queue_fe_sound(std::uint32_t hash){char b[24];std::snprintf(b,sizeof b,"FE sound 0x%08X",hash);native_sounds_.emplace_back(b);}
     // ==== startup sequence ==== an fe sound record by name (e.g. titlescreen_start), through the FE sound queue
     void queue_fe_record(std::string_view record){std::string cue="FE_SOUND_";for(const char c:record)cue+=static_cast<char>(std::toupper(static_cast<unsigned char>(c)));native_sounds_.push_back(std::move(cue));}
@@ -1984,6 +1992,11 @@ private:
         }
         if(const auto hud=load_movie("source/screens/hud2/trickdisplay2"))trick_display=std::make_unique<assets::TrickDisplayScreen>(hud);
         if(const auto movie=load_movie("source/screens/main/chyron"))try{chyron=std::make_unique<assets::ChyronScreen>(movie);}catch(const std::exception& e){std::cout<<"CHYRON unavailable: "<<e.what()<<"\n";}
+        if(chyron){ // ==== Media Controls mod ==== the album cover's slot (transparent until the host fills it)
+            album_art_slot_=static_cast<std::uint32_t>(pause_textures.size());
+            assets::SkateTexture art;art.name="media:album_art";art.width=art.height=kAlbumArtSize;
+            art.rgba.assign(static_cast<std::size_t>(kAlbumArtSize)*kAlbumArtSize*4,0);
+            pause_textures.push_back(std::move(art));}
         if(const auto killed=load_movie("source/screens/challenge/killedit"))try{killed_it_=std::make_unique<assets::KilledItScreen>(killed);}catch(const std::exception& e){std::cout<<"KILLED_IT unavailable: "<<e.what()<<"\n";}
         if(const auto owned=load_movie("source/screens/challenge/ownthespot"))try{owned_it_=std::make_unique<assets::KilledItScreen>(owned,"ownthespot");}catch(const std::exception& e){std::cout<<"OWNED_IT unavailable: "<<e.what()<<"\n";}
         // ==== career story ==== the photo scene's snapshot (screen 39 PhotoTreatment): SetState(1) = FE_SOUND_PHOTO_FLYTHROUGH + the
@@ -3052,6 +3065,7 @@ private:
     std::function<void()> park_popup_elapsed_;            // PopupWait::elapsed (cleared when the popup is chosen / cancelled)
     std::unique_ptr<assets::ImportSkaterScreen> import_skater_;
     std::optional<std::uint32_t> portrait_slot_;
+    std::optional<std::uint32_t> album_art_slot_; // ==== Media Controls mod ==== (album_art_slot())
     bool cutscene_=false;float screen_fade_=0.f;bool screen_fade_white_=false;
     std::unique_ptr<BootScreen> boot_legal_,boot_press_;bool boot_black_=false; // ==== startup sequence ====
     std::unique_ptr<BootScreen> boot_language_;std::unique_ptr<assets::ChoicePopup> boot_warning_,boot_scan_;std::unique_ptr<BootWheel> boot_wheel_;bool boot_wheel_on_=false;

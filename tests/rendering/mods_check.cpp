@@ -14,6 +14,7 @@
 #include "skate3/assets/host_settings.hpp"
 #include "skate3/assets/local_cas_graphics.hpp"
 #include "skate3/modding/mod_manager.hpp"
+#include "skate3/modding/windows_media.hpp"
 #include "skate3/render/host_sky.hpp"
 #include <algorithm>
 #include <cmath>
@@ -72,18 +73,18 @@ int main() {
         fs::create_directories(root);
         {
             const auto all = modding::builtin_mods();
-            check(all.size() == 7 && all[0].id == "clean-replays" && all[1].id == "custom-logos" &&
-                      all[2].id == "graphics-overhaul" && all[3].id == "hud-colours" && all[4].id == "party-play-plus" &&
-                      all[5].id == "regular-board-catch" && all[6].id == "skater-trail",
-                  "the game has seven built-in mods");
+            check(all.size() == 8 && all[0].id == "clean-replays" && all[1].id == "custom-logos" &&
+                      all[2].id == "graphics-overhaul" && all[3].id == "hud-colours" && all[4].id == "media-controls" &&
+                      all[5].id == "party-play-plus" && all[6].id == "regular-board-catch" && all[7].id == "skater-trail",
+                  "the game has eight built-in mods");
             check(all[0].config_key == "clean_replays" && all[1].config_key == "custom_logos" &&
                       all[2].config_key == "graphics_overhaul" && all[3].config_key == "hud_colours" &&
-                      all[4].config_key == "party_play_plus" && all[5].config_key == "regular_board_catch" &&
-                      all[6].config_key == "skater_trail",
+                      all[4].config_key == "media_controls" && all[5].config_key == "party_play_plus" &&
+                      all[6].config_key == "regular_board_catch" && all[7].config_key == "skater_trail",
                   "each has its on / off key for the launcher's config.ini");
-            check(all[0].default_on && all[1].default_on && all[2].default_on && all[3].default_on && all[4].default_on &&
-                      !all[5].default_on && !all[6].default_on,
-                  "every mod starts on but Regular Board Catch and the Skater Trail");
+            check(all[0].default_on && all[1].default_on && all[2].default_on && all[3].default_on && !all[4].default_on &&
+                      all[5].default_on && !all[6].default_on && !all[7].default_on,
+                  "every mod starts on but Media Controls, Regular Board Catch and the Skater Trail");
             check(modding::mod_id("Graphics_Overhaul") == std::optional<std::string>("graphics-overhaul") && !modding::mod_id("nope"),
                   "--mod takes a mod's id or its config key, any case");
         }
@@ -148,6 +149,25 @@ int main() {
         check(choices.size() == 2 && choices[0] == std::pair<std::string, bool>("skater-trail", true) &&
                   choices[1] == std::pair<std::string, bool>("skater-trail", false),
               "both Skater Trail switches are reported for the launcher's config");
+        choices.clear();
+        // ---- Media Controls: off by default; it only tells the game what to do (main.cpp connects to Windows, never this check)
+        check(!info("media-controls").loaded && !modding::media_controls().on && !modding::windows_media::is_open(),
+              "Media Controls starts off, and nothing connects to Windows' media session");
+        mm.set_enabled("media-controls", true);
+        pump();
+        check(modding::media_controls() == modding::MediaControlsSettings{true, 0, true} &&
+                  read(priv / "mods.txt").find("on media-controls") != std::string::npos && !modding::windows_media::is_open(),
+              "switched on, the game is told: the soundtrack Muted, the now-playing popup On (and the mod opens no connection itself)");
+        mm.set_enabled("media-controls", false);
+        pump();
+        check(!modding::media_controls().on && read(priv / "mods.txt").find("media-controls") == std::string::npos,
+              "switched off again, the game's music controls are its own again");
+        {
+            const std::string got = modding::windows_media::utf8(u"Caf\x00E9 \U0001F3B5");
+            std::string bytes;
+            for (const char c : got) { char b[4]; std::snprintf(b, sizeof b, "%02X ", static_cast<unsigned char>(c)); bytes += b; }
+            check(got == "Caf\xC3\xA9 \xF0\x9F\x8E\xB5", "Windows track names reach the rows as UTF-8 (" + bytes + ")");
+        }
         choices.clear();
         check(assets::local_cas_graphics_enabled() && assets::host_graphics().mouse_lock, "Custom Logos turns on the picker and the mouse lock");
         check(assets::apt_hud_palette() == assets::AptHudPalette{}, "HUD Colours starts at Retail (nothing saved yet)");
@@ -246,6 +266,26 @@ int main() {
         check(read(priv / "mod-data" / "hud-colours" / "storage.txt").find("text\tn:2") != std::string::npos, "the choice is in the mod's saved values");
         tick(30);
         check(has(u"White"), "the row shows White at once");
+
+        // Media Controls' page (the fifth mod): Enabled, Now Playing, Game Music, Now Playing Popup.
+        mm.set_enabled("media-controls", true);
+        pump();
+        open_mod(4);
+        print_shown("in Media Controls");
+        check(has(u"Now Playing") && has(u"Starting") && has(u"Game Music") && has(u"Muted") && has(u"Now Playing Popup") && has(u"Version"),
+              "Media Controls' page: what Windows plays (not connected in this check), Game Music Muted, the popup switch");
+        for (int k = 0; k < kOwnRows + 1; ++k) press(assets::FeInput::down); // Game Music
+        press(assets::FeInput::right);
+        check(modding::media_controls().game_music == 1 && has(u"When Paused") &&
+                  read(priv / "mod-data" / "media-controls" / "storage.txt").find("game_music\tn:2") != std::string::npos,
+              "Right on Game Music picks When Paused, and it is saved");
+        press(assets::FeInput::down); // Now Playing Popup
+        press(assets::FeInput::left);
+        check(!modding::media_controls().popup, "Left on Now Playing Popup turns it off");
+        press(assets::FeInput::right);
+        mm.set_enabled("media-controls", false);
+        pump();
+        check(!modding::media_controls().on, "switched off from the check again");
 
         open_mod(2);
         print_shown("in Graphics Overhaul");

@@ -4,6 +4,7 @@
 // They were Lua scripts under mods/ until 2026-11-23; the ids, names, menus, saved keys and log lines are the same, so a
 // player's settings carry over.
 #include "skate3/modding/mod_manager.hpp"
+#include "skate3/modding/windows_media.hpp"
 #include "lamp_lists.hpp"
 #include "glow_painter.hpp"
 #include "skate3/assets/apt_renderer.hpp"
@@ -1580,6 +1581,65 @@ public:
     void stop() override { assets::set_host_skater_trail({}); }
 };
 
+// ==== Media Controls ==== (user 2026-11-26: "the windows playing protocol that lets you have multimedia keys, have it pull from that
+// and let skate 3s music controls control windows multi media add LB + A to to pause"). The game's music controls drive the media
+// session Windows shows (Spotify, a browser, any app the keyboard's media keys reach): the LB quick menu's Restart Song (D-pad Left)
+// goes back a track, Next Track (D-pad Right) skips, LB + A plays / pauses, and the now-playing popup shows the Windows track.
+// main.cpp does that through windows_media.hpp while media_controls().on; this mod owns the switch and its rows. Off by default.
+class MediaControls final : public Mod {
+    static constexpr const char* kGameMusic[] = {"Muted", "When Paused", "On"};
+    int game_music_ = 1; // 1-based: Muted
+    bool popup_ = true;
+
+    void apply() const {
+        MediaControlsSettings s;
+        s.on = true;
+        s.game_music = game_music_ - 1;
+        s.popup = popup_;
+        set_media_controls(s);
+    }
+    void save() {
+        storage.set("game_music", static_cast<double>(game_music_));
+        storage.set("popup", popup_);
+        storage.save();
+    }
+    // The Now Playing row: what Windows plays now, cut to fit the value column (whole UTF-8 characters).
+    static std::string status() {
+        if (!windows_media::is_open()) return "Starting";
+        const auto now = windows_media::now();
+        if (!now.connected) return "Not Available";
+        if (!now.session || now.title.empty()) return "Nothing Playing";
+        std::string s = windows_media::utf8(now.title);
+        if (!now.artist.empty()) s += " - " + windows_media::utf8(now.artist);
+        if (!now.playing) s = "Paused: " + s;
+        constexpr std::size_t kMax = 34;
+        std::size_t chars = 0, cut = 0;
+        for (std::size_t i = 0; i < s.size(); ++i)
+            if ((static_cast<unsigned char>(s[i]) & 0xC0) != 0x80 && ++chars > kMax) { cut = i; break; }
+        if (cut) s = s.substr(0, cut) + "...";
+        return s;
+    }
+
+public:
+    void start() override {
+        const double v = storage.number("game_music", 1);
+        const int i = static_cast<int>(v);
+        game_music_ = i >= 1 && i <= 3 && static_cast<double>(i) == v ? i : 1;
+        popup_ = storage.flag("popup", true);
+        apply();
+        assets::HostSettingRow playing;
+        playing.title = "Now Playing";
+        playing.text = [] { return status(); };
+        screens.push_back(screen("media", "Media Controls", {
+            playing,
+            selector_row("Game Music", [] { return std::vector<std::string>(std::begin(kGameMusic), std::end(kGameMusic)); },
+                         [this] { return game_music_; }, [this](int n) { game_music_ = n; save(); apply(); }),
+            toggle_row("Now Playing Popup", [this] { return popup_; }, [this](bool on) { popup_ = on; save(); apply(); }),
+        }));
+    }
+    void stop() override { set_media_controls({}); }
+};
+
 // ==== Party Play+ ==== (user 2026-11-24: Drifty's party mod, PP.CT / the launcher's "extended pp" patch for the recomp exe,
 // brought into the game: "Yes, build it"). The game reads the switch itself (main.cpp party_play_plus_on,
 // PartyPlayScreen::party_plus, party_play::Host::min_players): nothing to start or stop here.
@@ -1640,6 +1700,12 @@ const std::vector<Entry>& entries() {
             make_mod<GraphicsOverhaul>);
         add("hud-colours", "hud_colours", "HUD Colours", "1.0.0",
             "Recolour the HUD and every menu: text colour, glow colour and glow strength (Game Settings > Mods > HUD Colours).", make_mod<HudColours>);
+        add("media-controls", "media_controls", "Media Controls", "1.0.0",
+            "The game's music controls play your own music: whatever plays in Windows (Spotify, a browser, any app your keyboard's media "
+            "keys reach). In the LB quick menu D-pad Left goes back a track and D-pad Right skips to the next one, LB + A plays or "
+            "pauses, and the now-playing popup shows the Windows track. The game's own soundtrack is muted while it runs (Game "
+            "Settings > Mods > Media Controls). Starts off.",
+            make_mod<MediaControls>, false);
         add("party-play-plus", "party_play_plus", "Party Play+", "1.0.0",
             "Party Play for 1 to 4 players (1 to start with), with The Legend (your own skater: your look, gestures, stance and style) as every player's first skater, Easy physics, and no ready screen between turns when you play alone.", make_mod<PartyPlayPlus>);
         add("regular-board-catch", "regular_board_catch", "Regular Board Catch", "1.0.0",

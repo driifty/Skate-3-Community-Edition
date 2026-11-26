@@ -935,6 +935,7 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
     if (c->kind == AptCharacter::Kind::shape || c->kind == AptCharacter::Kind::bitmap) {
         const auto* shape = inst.movie_->geometry ? inst.movie_->geometry->shape(static_cast<std::int32_t>(inst.character_id_)) : nullptr;
         if (!shape) return;
+        if (host_ && host_->shape_override(inst, AptHost::CustomControlDraw{colour.mul[3], clip, vertices, batches})) return; // HOST art in a shape's place
         if (x_scale < 1.f) { // wider than 16:9: an untextured shape covering the whole stage (a dimmer) is widened to the whole image
             float x0 = stage_w, x1 = 0.f, y0 = stage_h, y1 = 0.f;
             bool solid = true;

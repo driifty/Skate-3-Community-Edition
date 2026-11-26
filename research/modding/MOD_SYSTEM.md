@@ -68,6 +68,10 @@ modding/
 `on_choice`, `load_all`; then `frame()` each frame and `file_drop()` for dropped files. The Game Settings registry
 (`assets/host_settings.hpp`) is rebuilt only between frames, never from inside a row's callback.
 
+Mods added since as built-in C++: Party Play+, Regular Board Catch, Skater Trail (research/modding/NEON_INDICATORS.md) and
+Media Controls (2026-11-26, research/modding/MEDIA_CONTROLS.md: the game's music controls drive Windows' media session;
+`src/windows_media.cpp` is its WinRT worker).
+
 ## Ideas that were on the Lua roadmap
 
 Physics / trick tuning values, missions and challenges, living world density, audio mixes, camera profiles, new Edit

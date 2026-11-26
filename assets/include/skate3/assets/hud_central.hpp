@@ -64,9 +64,15 @@ public:
     AptPlayer* player() const { return player_.get(); }
     AptValue global(std::string_view) override;
     AptValue invoke(const AptValue&, std::string_view, std::span<const AptValue>) override;
+    // ==== Media Controls mod ==== HOST: an album cover (a UI texture the host fills) drawn in the dark square instead of the
+    // EA logo, sliding with the card; nullopt = the movie's own logo (the game's songs).
+    void set_cover(std::optional<AptTextureBinding> cover) { cover_ = cover; }
+    bool has_cover() const { return cover_.has_value(); }
+    bool shape_override(const AptInstance&, const CustomControlDraw&) const override;
 private:
     std::shared_ptr<const AptMovieContext> movie_;
     std::unique_ptr<AptPlayer> player_;
+    std::optional<AptTextureBinding> cover_;
     State state_{State::hidden};
     bool visible_{true};
     double shown_ms_{}, clock_{};
