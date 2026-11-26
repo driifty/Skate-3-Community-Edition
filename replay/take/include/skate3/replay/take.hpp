@@ -91,6 +91,7 @@ struct Channel {
     bool hard_cut_after(int i) const;           // boundary between i and i + 1
     Key value(double param) const { return value_in(at(param), param); } // ICELITETake::SetParameter (channel) 0x82C89A50
     Key value_in(int interval, double param) const;
+    bool can_insert(double param, double frame_delta) const;
     bool insert(double param, bool hard, double frame_delta); // ICELITETake::Insert 0x82C892D8
     void harden(int i);                         // ICELITETake::Harden 0x82C89698: interval i shares no key
     void remove_boundary(int i);                // the boundary between i and i + 1

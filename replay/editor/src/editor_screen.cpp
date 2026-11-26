@@ -108,7 +108,11 @@ enum Mode {
 };
 constexpr double kTick = 1.0 / 60.0;       // FrontEndManager::Update(1666) once per GameModule::Update (60 Hz, OnUpdate dT = 16)
 constexpr double kRenderRate = 30.0;       // INFERRED: UpdateCameras runs once per rendered frame (TU3 renders at 30 fps)
-constexpr double kMarkerEdge = 0.0089, kMarkerEdgeHigh = 0.9911; // 825084C8: 822428EC (0.0089) / 822F8F74 (0x3F7DB8BB)
+double frame_parameter(const Take& take) { return take.length > 0.0 ? 1.0 / (take.length * kRenderRate) : 1.0; }
+bool cursor_inside_take(const Take& take) {
+    const double half_frame = 0.5 * frame_parameter(take);
+    return take.param > half_frame && take.param < 1.0 - half_frame;
+}
 constexpr float kDegToBubble = 182.04445f; // 65536 / 360 (0x43360B61)
 constexpr float kTiltLimit = 15473.f;      // +-85 degrees
 // Internal edit index -> effects row id (table 0x8302CCE0): 0 Follow, 1 Tripod, 2 Free, 3 Game, 4..6 advanced, 7 Speed, 8 Shake.
@@ -260,7 +264,7 @@ void EditorScreen::set_mode(int m) { // SetCurrentEditorMode 0x82508930
         show_markers_ = false;
     } else if (m == kEditSimpleEffects) {
         read_effects();
-        edit_index_ = 0;
+        edit_index_ = tab_ == 0 ? camera_edit_index() : 0;
     }
 }
 void EditorScreen::move_cursor(double delta) { // ICELITEController::MoveCursor 0x82C7EF90
@@ -271,13 +275,17 @@ void EditorScreen::move_cursor(double delta) { // ICELITEController::MoveCursor 
 }
 // The marker functions read the CURRENT ICE channel (sub_82C7F3D8 / sub_82C7F4B0 / sub_82C7F440 use mCurrentChannel): the
 // camera channel in the stock editor, the tab's channel with Skate.Create.
-int EditorScreen::marker_at_cursor() const { // sub_825084C8: an interval start within +-0.0089 of the playhead
+int EditorScreen::marker_at_cursor() const {
+    if (!cursor_inside_take(take_)) return -1;
     return on_channel(take_, tab_, [&](const auto& c) {
+        // A tolerance in source frames keeps adjacent keys selectable even on a long take.
+        double closest = 0.5 * frame_parameter(take_);
+        int marker = -1;
         for (int i = 1; i < c.count(); ++i) {
-            const double s = c.start(i);
-            if (take_.param >= std::max(s - kMarkerEdge, kMarkerEdge) && take_.param <= std::min(s + kMarkerEdge, kMarkerEdgeHigh)) return i;
+            const double distance = std::abs(c.start(i) - take_.param);
+            if (distance < closest) { closest = distance; marker = i; }
         }
-        return -1;
+        return marker;
     });
 }
 int EditorScreen::over_marker() const { // IsOverMarker 0x82508D88
@@ -312,15 +320,19 @@ void EditorScreen::jump_key(int direction) { // ICELITEAuthor::JumpToNextKey / J
     marker_ = 3; // Reset
 }
 void EditorScreen::insert_clip_marker() { // ICELITEController::InsertKeys 0x82C7F610: a hard cut on channels 0, 5, 4 (and 1)
-    const double frame = take_.length > 0.0 ? 1.0 / (take_.length * 30.0) : 1.0;
-    if (skate_create) { // 0x825083E0 Skate.Create: ICELITEAuthor::Insert(hard) in the current channel only (no cursor step)
-        on_channel(take_, tab_, [&](auto& c) { c.insert(take_.param, true, frame); });
+    const double frame = frame_parameter(take_);
+    if (skate_create) { // 0x825083E0 Skate.Create: ICELITEAuthor::Insert(hard) in the current channel only
+        on_channel(take_, tab_, [&](auto& c) {
+            const int right = c.at(take_.param) + 1;
+            if (c.insert(take_.param, true, frame)) take_.param = c.start(right);
+        });
         return;
     }
+    const int right = take_.camera.at(take_.param) + 1;
     if (!take_.camera.insert(take_.param, true, frame)) return;
     take_.time.insert(take_.param, true, frame);
     take_.shake.insert(take_.param, true, frame);
-    move_cursor(0.0001);
+    take_.param = take_.camera.start(right);
 }
 void EditorScreen::delete_marker() { // 0x825086F0 -> ICELITEController::DeleteMarker 0x82C7FD60
     const int i = marker_at_cursor();
@@ -499,7 +511,7 @@ bool EditorScreen::setup_camera(CameraType type, bool advanced, bool edit) { // 
         if (type != CameraType::game) to_bubble();
         return true;
     }
-    const double frame = 1.0 / (take_.length * 30.0);
+    const double frame = frame_parameter(take_);
     // ICELITETake::Insert 0x82C892D8 / ChangeSize: index i stays the LEFT part [a, p], the new interval i + 1 is [p, b]; the
     // cursor stays at p on the left part's end (IsEditorOn keeps the old interval). State 16 writes the END key of the left
     // part: the new soft key (advanced) or the temporary hard cut's left key, which EndSetup spreads over the clip.
@@ -579,11 +591,12 @@ void EditorScreen::end_setup() { // ICELITEController::EndSetup 0x82C7F0A8
                 c.intervals.erase(c.intervals.begin() + i + 1); // a soft right end: the next interval now starts at p (the cut survives)
             }
             take_.param = setup_param_;
-        } else { // 82C7F1B8..: cursor p + 0.0001; a hard clip end takes E (the pose holds to the clip's end)
-            take_.param = setup_param_;
-            move_cursor(0.0001);
-            const int r = c.at(take_.param);
-            if (c.hard_cut_after(r)) c.keys[static_cast<std::size_t>(c.intervals[static_cast<std::size_t>(r)].key1)] = e;
+        } else { // Hold the last pose to the clip end. Commit at the exact stored key, without stepping past it.
+            const int r = i + 1;
+            if (r < c.count() && !c.hard_cut_after(i)) {
+                take_.param = c.start(r);
+                if (c.hard_cut_after(r)) c.keys[static_cast<std::size_t>(c.intervals[static_cast<std::size_t>(r)].key1)] = e;
+            }
         }
     }
     setup_inserted_ = false;
@@ -707,12 +720,12 @@ void EditorScreen::apply_channel(bool soft) {
     if (tab_ == 0) return;
     const int over = over_marker();
     if (over == 1) return;
-    const double frame = take_.length > 0.0 ? 1.0 / (take_.length * 30.0) : 1.0;
+    const double frame = frame_parameter(take_);
     const auto put = [&](auto& c, auto&& set) {
         if (over == 0 && soft) {
+            const int right = c.at(take_.param) + 1;
             if (!c.insert(take_.param, false, frame)) return;
-            const int right = c.at(take_.param);
-            if (right < 1) return;
+            take_.param = c.start(right);
             set(c.keys[static_cast<std::size_t>(c.intervals[static_cast<std::size_t>(right)].key0)]);
             if (c.hard_cut_after(right)) set(c.keys[static_cast<std::size_t>(c.intervals[static_cast<std::size_t>(right)].key1)]);
             return;
@@ -806,7 +819,7 @@ void EditorScreen::refresh_cursor() { // 0x826144C0
     movie_state(kMovePlayHead);
     if (instant_ || mode_ == kInstantReplay) return;
     const int previous = marker_;
-    if (take_.param > kMarkerEdge && take_.param < kMarkerEdgeHigh) {
+    if (cursor_inside_take(take_)) {
         if (mode_ != kPlay) {
             const int m = over_marker();
             marker_ = m;
@@ -847,15 +860,23 @@ void EditorScreen::open_help() { // 0x82613ED8: FE state 13 (replay_help)
     if (help_screen) help_screen->open();
 }
 void EditorScreen::enable_camera(CameraType type, bool advanced, bool overwrite, bool edit) {
-    camera_edit_active_ = true; // byte_83037414
-    const auto zero = [&] { cam_a_ = cam_b_ = cam_c_ = cam_height_ = free_d_ = free_e_ = free_f_ = free_g_ = zoom_delta_ = 0.f; free_height_ = 0.f; };
-    if (overwrite && !edit) { // ClearSoftMarkers; a plain clip of the type; ResetToGameCam (lens 24, speed 100); EndSetup merges the cut
-        clear_soft_markers();
-        zero();
-        if (setup_camera(type, false, false)) { reset_to_game_cam(); end_setup(); }
+    auto& camera = take_.camera;
+    if (!edit && !camera.can_insert(take_.param, frame_parameter(take_))) {
+        play_sound("FE sound 0x2F2CAED4");
+        return;
     }
-    zero();
+    cam_a_ = cam_b_ = cam_c_ = cam_height_ = free_d_ = free_e_ = free_f_ = free_g_ = zoom_delta_ = free_height_ = 0.f;
+    if (overwrite && !edit) clear_soft_markers();
+    if (advanced && !edit && camera_type(camera.intervals[static_cast<std::size_t>(camera.at(take_.param))].selectors) != type) {
+        // Convert the whole clip first. Both sides of a shared key must
+        // interpret its position and target in the same camera space.
+        if (!setup_camera(type, false, false)) return;
+        if (overwrite) reset_to_game_cam();
+        end_setup();
+    }
     if (!setup_camera(type, advanced, edit)) return;
+    if (overwrite && !advanced && !edit) reset_to_game_cam();
+    camera_edit_active_ = true; // byte_83037414
     switch (type) {
     case CameraType::follow: set_mode(kEditOrbitCam); movie_state(advanced ? kAdvancedFollowEditMode : kFollowEditMode); break;
     case CameraType::tripod: set_mode(kEditTripodCam); movie_state(advanced ? kAdvancedTripodEditMode : kTripodEditMode); break;
@@ -880,21 +901,24 @@ void EditorScreen::set_new_camera(bool overwrite) { // 0x82614330
 void EditorScreen::check_camera_overwrite() { // 0x82614148
     const int sel = selected_row();
     const auto cam = camera_type(take_.camera.intervals[static_cast<std::size_t>(take_.camera.at(take_.param))].selectors);
-    bool overwrite = false, same = true;
-    if (sel <= 3) overwrite = static_cast<int>(cam) != sel || any_soft_markers_in_clip();
-    else if (sel <= 6) {
-        const auto want = sel == 4 ? CameraType::follow : sel == 5 ? CameraType::tripod : CameraType::free;
-        if (cam != want) { same = false; overwrite = true; }
-    }
-    if (marker_limit() && !same) { show_marker_limit(); return; }
-    if (overwrite && (take_.camera.count() != 1 || cam != CameraType::game)) {
+    const bool advanced = sel >= 4 && sel <= 6;
+    const auto wanted = advanced ? static_cast<CameraType>(sel - 4) : static_cast<CameraType>(sel);
+    const bool has_keys = any_soft_markers_in_clip();
+    const auto& clip = take_.camera.intervals[static_cast<std::size_t>(take_.camera.at(take_.param))];
+    const auto edited_key = [](const CameraKey& k) { return k.lens != 24.f || k.dutch != 0.f; };
+    const bool authored = cam != CameraType::game || has_keys ||
+        edited_key(take_.camera.keys[static_cast<std::size_t>(clip.key0)]) ||
+        edited_key(take_.camera.keys[static_cast<std::size_t>(clip.key1)]);
+    const bool overwrite = authored && (cam != wanted || (!advanced && has_keys));
+    if (advanced && !overwrite && marker_limit()) { show_marker_limit(); return; }
+    if (overwrite) {
         open_popup({"ID_COMMON_NO", "ID_COMMON_YES"}, "ID_REPLAY_EDITOR_REPLACE_CAMERA_DESC", [this](int option) { // OverwriteCameraCallback 0x826142F8
             if (option == 1) set_new_camera(true);
             refresh_cursor();
         }, false);
         return;
     }
-    set_new_camera(overwrite);
+    set_new_camera(false);
     refresh_cursor();
 }
 
@@ -978,7 +1002,7 @@ void EditorScreen::timeline_key(int k) { // ProcessEditTimeLineInput 0x82612C28 
             movie_state(kEffectsMode);
             return;
         }
-        if (marker_at_cursor() != -1 || take_.param <= kMarkerEdge || take_.param >= kMarkerEdgeHigh) { play_sound("FE sound 0x2F2CAED4"); return; } // buzz: core_error
+        if (marker_at_cursor() != -1 || !cursor_inside_take(take_)) { play_sound("FE sound 0x2F2CAED4"); return; } // buzz: core_error
         play_sound("FE sound 0xEA314C92"); // editor_edit_clip
         set_mode(kEditSimpleEffects);
         movie_state(kHideToggle); // 0x82614DC8
@@ -998,7 +1022,7 @@ void EditorScreen::timeline_key(int k) { // ProcessEditTimeLineInput 0x82612C28 
         }
         return;
     case 33: // D-pad down released: a clip marker
-        if (marker_at_cursor() != -1 || take_.param <= kMarkerEdge || take_.param >= kMarkerEdgeHigh) { play_sound("FE sound 0x2F2CAED4"); return; } // core_error
+        if (marker_at_cursor() != -1 || !cursor_inside_take(take_)) { play_sound("FE sound 0x2F2CAED4"); return; } // core_error
         if (marker_limit()) { show_marker_limit(); return; }
         play_sound("FE sound 0x0CEBD1E8"); // editor_down_marker
         if (any_soft_markers_in_clip()) {
@@ -1007,6 +1031,12 @@ void EditorScreen::timeline_key(int k) { // ProcessEditTimeLineInput 0x82612C28 
             return;
         }
         insert_clip_marker();
+        refresh_cursor();
+        return;
+    case 22: case 23: // HOST: right stick left/right steps one source frame in the edit timeline.
+        trigger_v_ = 0.f;
+        cursor_v_ = 0.0;
+        move_cursor((k == 22 ? -1.0 : 1.0) * frame_parameter(take_));
         refresh_cursor();
         return;
     case 34: play_sound("FE sound 0xD7C5D294"); jump_key(-1); refresh_cursor(); return; // D-pad left released (editor_left_marker)
@@ -1354,7 +1384,7 @@ void EditorScreen::tick(const Pad& p) {
         cursor_v_ = trigger_v_;
         if (mode_ == kInstantReplay) { // the one-shot follow camera of the instant replay (sticks while not scrubbing)
             const bool input = l[1] != 0.f || r[0] != 0.f || r[1] != 0.f || dpu || dpd || dpl || dpr;
-            const bool in_range = take_.param > kMarkerEdge && take_.param < kMarkerEdgeHigh;
+            const bool in_range = cursor_inside_take(take_);
             if (trigger_v_ == 0.f && in_range && input && !orbit_active_) {
                 orbit_active_ = true;
                 cam_a_ = cam_b_ = cam_c_ = cam_height_ = 0.f;
@@ -1370,7 +1400,7 @@ void EditorScreen::tick(const Pad& p) {
     }
     case kEditOrbitCam:
     case kEditTripodCam: { // 82610C08 / inline: degrees per render frame, metres per frame
-        const bool gate = mode_ == kEditTripodCam || (take_.param > kMarkerEdge && take_.param < kMarkerEdgeHigh);
+        const bool gate = mode_ == kEditTripodCam || (cursor_inside_take(take_));
         cam_a_ = gate ? clamp(r[0] * 2.5f, 3.f) : 0.f;
         cam_b_ = gate ? clamp(r[1] * 2.5f, 3.f) : 0.f;
         cam_c_ = gate ? -clamp(l[1], 0.2f) : 0.f;
