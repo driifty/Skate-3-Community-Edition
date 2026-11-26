@@ -18,6 +18,7 @@ struct SplineBlock {
     vec4 clip_values;
     vec4 pos_offset[6];
     vec4 cp[142];
+    vec4 host_tube[4]; // HOST: Neon Indicators (ribbon_tube.vert); not read here
 };
 layout(std430, set = 2, binding = 0) readonly buffer SplineBlocks { SplineBlock blocks[]; };
 layout(push_constant) uniform RibbonPush { mat4 view_projection; uint sampler_id; uint program; uint mask; uint block; } pc;

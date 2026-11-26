@@ -198,12 +198,14 @@ int main() {
         config = pc::load(prompts);
         require(!config.button_prompts, "a bad button_prompts is ignored");
 
-        // ==== mods ==== [mods] graphics_overhaul / hud_colours / custom_logos: the default file has all three on; a file names
-        // only the ones it wants to set; save_mod changes one line, adds a missing key under [mods], or adds the block.
+        // ==== mods ==== [mods] (pc::mod_keys: graphics_overhaul / hud_colours / custom_logos / clean_replays): the default file
+        // has every one on; a file names only the ones it wants to set; save_mod changes one line, adds a missing key under
+        // [mods], or adds the block.
         config = pc::load(fresh);
-        require(config.mods.size() == 6, "default file names the six mods");
+        require(config.mods.size() == pc::mod_keys.size(), "default file names every built-in mod");
         for (const auto& [key, on] : config.mods)
-            require(on == (key != "regular_board_catch"), "default file has every mod on but Regular Board Catch (off by default)");
+            require(on == (key != "regular_board_catch" && key != "skater_trail" && key != "media_controls"),
+                    "default file has every mod on but Regular Board Catch, the Skater Trail and Media Controls (off by default)");
         const auto mods = dir / "mods.ini";
         write_bytes(mods, "max_fps = 120\n[mods]\nhud_colours = off  # no recolour\n[dev]\ndebug_camera = on\n");
         config = pc::load(mods);

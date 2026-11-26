@@ -75,12 +75,18 @@ inline constexpr std::uint32_t skate2_decal = 1u << 15;
 // actor blend range (actor_blend_depth_count) and draw with the char blend pipeline that writes depth (research/CHARACTER_BLEND.md).
 // Bit 24 since the online merge of 2026-11-18 (main had 13, which the Skate 2 world flags hold; a CPU-only flag).
 inline constexpr std::uint32_t blend_depth_write = 1u << 24;
-// HOST (custom maps' surface detail, SkateMaterial::host_detail_*): drawn with the Graphics Overhaul's Surface Detail on
+inline constexpr std::uint32_t water_surface = 1u << 27; // HOST ripple shading on retail water and ocean surfaces
+// HOST street-light response, keyed by the actual retail CAS slot. The two
+// bits encode deck, truck and wheel so the harder surfaces keep their sheen.
+inline constexpr std::uint32_t board_deck = 1u << 28;
+inline constexpr std::uint32_t board_truck = 2u << 28;
+inline constexpr std::uint32_t board_wheel = 3u << 28;
+// HOST, bits 30 / 31 since the merge with main of 2026-11-26 (27 is water_surface, 28..29 the board parts) (custom maps' surface detail, SkateMaterial::host_detail_*): drawn with the Graphics Overhaul's Surface Detail on
 // (map.frag host_detail): `normal` a tangent-space normal map, `specular` a mask map, reserved[0] the height map's id (bits
 // 0..15) and its depth in millimetres (bits 16..31) for parallax occlusion. host_detail_graph_mask: the mask is Skater XL's
 // graph layout (R roughness, G metallic, B occlusion), else HDRP's (R metallic, G occlusion, A smoothness).
-inline constexpr std::uint32_t host_detail = 1u << 27;
-inline constexpr std::uint32_t host_detail_graph_mask = 1u << 28;
+inline constexpr std::uint32_t host_detail = 1u << 30;
+inline constexpr std::uint32_t host_detail_graph_mask = 1u << 31;
 inline constexpr std::uint32_t actor_slot_shift = 16;
 } // namespace visual_material_flags
 

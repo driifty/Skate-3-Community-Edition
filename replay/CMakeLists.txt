@@ -18,10 +18,26 @@ add_library(skate3_replay_capture INTERFACE)
 target_include_directories(skate3_replay_capture INTERFACE capture/include)
 target_link_libraries(skate3_replay_capture INTERFACE skate3_replay_take skate3_debug_viewer)
 
-add_library(skate3_replay_editor STATIC editor/src/editor_screen.cpp)
+# The controller cam's art (editor/art/controller: the SVGs and the PNGs tools/make_controller_art.py makes of them) is built
+# into the game: the PNGs as a C++ source (controller_art_file in controller_cam.cpp).
+set(SKATE3_CONTROLLER_ART_DIR "${CMAKE_CURRENT_LIST_DIR}/editor/art/controller")
+file(GLOB_RECURSE SKATE3_CONTROLLER_ART CONFIGURE_DEPENDS "${SKATE3_CONTROLLER_ART_DIR}/*.png")
+set(SKATE3_CONTROLLER_ART_SOURCE "${CMAKE_CURRENT_BINARY_DIR}/generated/controller_art.cpp")
+add_custom_command(
+  OUTPUT "${SKATE3_CONTROLLER_ART_SOURCE}"
+  COMMAND "${CMAKE_COMMAND}" "-DDIR=${SKATE3_CONTROLLER_ART_DIR}" "-DGLOB=*.png" "-DOUTPUT=${SKATE3_CONTROLLER_ART_SOURCE}"
+          -DNAMESPACE=skate3::replay -DFUNCTION=controller_art_file -P "${CMAKE_CURRENT_LIST_DIR}/../cmake/embed_files.cmake"
+  DEPENDS ${SKATE3_CONTROLLER_ART} "${CMAKE_CURRENT_LIST_DIR}/../cmake/embed_files.cmake"
+  COMMENT "controller art PNGs -> controller_art.cpp"
+  VERBATIM)
+add_library(skate3_replay_editor STATIC editor/src/editor_screen.cpp editor/src/controller_cam.cpp "${SKATE3_CONTROLLER_ART_SOURCE}")
 target_include_directories(skate3_replay_editor PUBLIC editor/include)
 target_link_libraries(skate3_replay_editor PUBLIC skate3_replay_capture skate3_assets)
 target_compile_features(skate3_replay_editor PUBLIC cxx_std_20)
+if(WIN32)
+  # controller_cam.cpp: the controller cam's pictures (PNG) through WIC
+  target_link_libraries(skate3_replay_editor PUBLIC windowscodecs ole32)
+endif()
 
 add_library(skate3_replay_demo STATIC demo/src/demo_file.cpp demo/src/video_writer.cpp)
 target_include_directories(skate3_replay_demo PUBLIC demo/include)
@@ -67,8 +83,12 @@ if(BUILD_TESTING)
   add_executable(skate3_demo_render_settings_tests tests/render_settings_tests.cpp)
   target_link_libraries(skate3_demo_render_settings_tests PRIVATE skate3_replay_demo)
   add_test(NAME demo_render_settings_tests COMMAND skate3_demo_render_settings_tests)
+  # editor: the controller cam's layout (GamePad Viewer's classic overlay) for a tick's inputs
+  add_executable(skate3_controller_cam_tests tests/controller_cam_tests.cpp)
+  target_link_libraries(skate3_controller_cam_tests PRIVATE skate3_replay_editor)
+  add_test(NAME controller_cam_tests COMMAND skate3_controller_cam_tests)
   if(MSVC)
-    foreach(_replay_test skate3_replay_take_tests skate3_demo_file_tests skate3_video_writer_tests skate3_demo_render_settings_tests)
+    foreach(_replay_test skate3_replay_take_tests skate3_demo_file_tests skate3_video_writer_tests skate3_demo_render_settings_tests skate3_controller_cam_tests)
       target_compile_options(${_replay_test} PRIVATE /W4 /WX /permissive-)
     endforeach()
   endif()

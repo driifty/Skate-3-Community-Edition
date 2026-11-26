@@ -873,33 +873,41 @@ void set_apt_hud_palette(const AptHudPalette& palette) {
 }
 
 void AptPlayer::render(std::vector<render::UiVertex>& vertices, std::vector<render::UiBatch>& batches) const {
-    emit(*root_, AptMatrix{}, AptColourTransform{}, vertices, batches);
+    const AptHudPalette palette = hud_colours ? apt_hud_palette() : AptHudPalette{};
+    emit(*root_, AptMatrix{}, AptColourTransform{}, vertices, batches, palette, PaletteLayer::authored);
 }
 
 void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, const AptColourTransform& parent_colour,
-                     std::vector<render::UiVertex>& vertices, std::vector<render::UiBatch>& batches, bool glow) const {
+                     std::vector<render::UiVertex>& vertices, std::vector<render::UiBatch>& batches,
+                     const AptHudPalette& palette, PaletteLayer layer) const {
     if (!inst.visible_ || inst.clip_depth_ > 0) return;
-    // HUD colour picker (apt_hud_palette): a clip named *glow* (menu_part_glow and its layers) marks its whole subtree.
-    if (!glow) {
-        constexpr std::string_view needle = "glow";
-        glow = std::search(inst.name_.begin(), inst.name_.end(), needle.begin(), needle.end(), [](char a, char b) {
-                   return std::tolower(static_cast<unsigned char>(a)) == b;
-               }) != inst.name_.end();
+    // core_menu's category tabs and row icons are authored theme accents. Match their instance
+    // paths so other icons (including controller prompts) keep their own palette.
+    if (inst.parent_ && movie_->asset->source.ends_with("core_menu.apt")) {
+        const auto& parent_name = inst.parent_->name_;
+        const bool tab_icon = (inst.name_ == "mIconSelected" || inst.name_ == "mIconUnselected") &&
+                              parent_name.starts_with("cat") && inst.parent_->parent_ == root_.get();
+        // The row symbol is cut out of mIcon's tile. Core_menu places sprites 82 and 85
+        // behind it to supply the unselected fill and selected glow seen through that cutout.
+        const bool row_icon_layer = inst.name_ == "mIcon" ||
+                                    (inst.name_.empty() && (inst.character_id_ == 82 || inst.character_id_ == 85));
+        const bool row_icon = row_icon_layer && parent_name.starts_with("mSubcat") &&
+                              inst.parent_->parent_ && inst.parent_->parent_->name_ == "mColumn";
+        if (tab_icon || row_icon) layer = PaletteLayer::accent;
     }
-    const AptHudPalette palette = hud_colours ? apt_hud_palette() : AptHudPalette{}; // {} = Retail, full glow
-    // Text glyphs: text colour (blue theme + bright neutral text). Glow (glow fonts, *glow* clips): glow colour, always,
-    // alpha x strength. Other textured shapes (the multiplier ring, panel trim): glow colour, blue theme only. Other
-    // untextured shapes (slider notches): text colour, blue theme only. Textured vertices are swapped per pixel by ui.frag.
-    enum class Part { text, glow, accent };
-    const auto recolour = [&](render::UiVertex& v, Part part) {
-        const bool textured = v.texture != std::numeric_limits<std::uint32_t>::max();
-        if (part == Part::glow) v.colour[3] *= static_cast<float>(palette.glow_strength) / 10.f;
-        const bool glow_palette = part == Part::glow || (part == Part::accent && textured);
-        if ((glow_palette ? palette.glow : palette.text) < 0) return; // Retail
-        std::uint32_t flags = render::ui_recolour | (glow_palette ? render::ui_recolour_glow : 0u);
-        if (part == Part::glow) flags |= render::ui_recolour_always;
-        if (part == Part::text) flags |= render::ui_recolour_text;
-        if (textured) v.texture |= flags;
+    // The manual distance and other context metrics use the same backing shape in trickdisplay2.
+    if (inst.character_id_ == 82 && inst.parent_ && inst.parent_->name_ == "dmo1_mc" &&
+        inst.movie_->asset->source.ends_with("trickdisplay2.apt"))
+        layer = PaletteLayer::accent;
+
+    const auto tint = [&](render::UiVertex& v, PaletteLayer text_or_effect) {
+        if (text_or_effect == PaletteLayer::glow_effect)
+            v.colour[3] *= static_cast<float>(palette.glow_strength) / 10.f;
+        const bool use_glow_colour = text_or_effect != PaletteLayer::authored;
+        if ((use_glow_colour ? palette.glow : palette.text) < 0) return;
+        const auto flags = render::ui_recolour |
+            (use_glow_colour ? render::ui_recolour_glow | render::ui_recolour_always : render::ui_recolour_text);
+        if (v.texture != std::numeric_limits<std::uint32_t>::max()) v.texture |= flags;
         else render::recolour_ui_colour(v.colour, flags);
     };
     const bool is_root = &inst == root_.get();
@@ -927,6 +935,7 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
     if (c->kind == AptCharacter::Kind::shape || c->kind == AptCharacter::Kind::bitmap) {
         const auto* shape = inst.movie_->geometry ? inst.movie_->geometry->shape(static_cast<std::int32_t>(inst.character_id_)) : nullptr;
         if (!shape) return;
+        if (host_ && host_->shape_override(inst, AptHost::CustomControlDraw{colour.mul[3], clip, vertices, batches})) return; // HOST art in a shape's place
         if (x_scale < 1.f) { // wider than 16:9: an untextured shape covering the whole stage (a dimmer) is widened to the whole image
             float x0 = stage_w, x1 = 0.f, y0 = stage_h, y1 = 0.f;
             bool solid = true;
@@ -952,7 +961,7 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
             }
             if (g_draw_trace) {
                 render::UiVertex probe; shade(e.colour, probe);
-                g_draw_trace({&inst, false, glow, {}, textured ? binding.slot : std::numeric_limits<std::uint32_t>::max(), {probe.colour[0], probe.colour[1], probe.colour[2], probe.colour[3]}});
+                g_draw_trace({&inst, false, layer == PaletteLayer::glow_effect, {}, textured ? binding.slot : std::numeric_limits<std::uint32_t>::max(), {probe.colour[0], probe.colour[1], probe.colour[2], probe.colour[3]}});
             }
             render::UiBatch batch{static_cast<std::uint32_t>(vertices.size()), 0, e.kind == AptGeometryElement::Kind::texture_wrapped};
             for (const auto& pt : e.positions) {
@@ -963,7 +972,7 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
                 v.uv[1] = (t.b * pt.x + t.d * pt.y + t.ty) / static_cast<float>(std::max(1u, binding.height));
                 shade(e.colour, v);
                 v.texture = textured ? binding.slot : std::numeric_limits<std::uint32_t>::max();
-                recolour(v, glow ? Part::glow : Part::accent);
+                if (layer != PaletteLayer::authored) tint(v, layer);
                 vertices.push_back(v);
             }
             batch.vertex_count = static_cast<std::uint32_t>(vertices.size()) - batch.first_vertex;
@@ -984,11 +993,13 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
             const auto heavy=inst.movie_->fonts.find("Futura Std Medium");
             if(heavy!=inst.movie_->fonts.end())foreground=&heavy->second;
         }
-        const auto glow_font = inst.movie_->fonts.find("Futura Glow");
+        const auto inner_glow = inst.movie_->fonts.find("Futura Glow");
+        const auto outer_glow = inst.movie_->fonts.find("FuturaOuterGlow");
         for(unsigned pass=0;pass<(foreground?2u:1u);++pass){
         const auto* font=pass==0?primary_font:foreground;
         const bool shadow_pass=foreground&&pass==0;
-        const bool glow_text = glow || (glow_font != inst.movie_->fonts.end() && font->atlas.slot == glow_font->second.atlas.slot);
+        const bool glow_text = (inner_glow != inst.movie_->fonts.end() && font == &inner_glow->second) ||
+                               (outer_glow != inst.movie_->fonts.end() && font == &outer_glow->second);
         const auto& field = c->text;
         const auto formatted = format_apt_button_text(inst.text_);
         const float height=inst.font_size_?*inst.font_size_:field.height;
@@ -1063,7 +1074,7 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
                     v.uv[1] = q[3];
                     shade(rgba, v);
                     v.texture = font->atlas.slot;
-                    if (!shadow_pass) recolour(v, glow_text ? Part::glow : Part::text);
+                    if (!shadow_pass) tint(v, glow_text ? PaletteLayer::glow_effect : layer);
                     vertices.push_back(v);
                 }
                 batches.push_back(batch);
@@ -1170,7 +1181,16 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
             if (kind.ends_with("Component") || kind == "CustomButton") return;
         }
     }
-    for (const auto& [depth, child] : inst.children_) emit(*child, m, colour, vertices, batches, glow);
+    // The trick HUD's multiplier movie also contains its face and timer artwork. They share the halo's
+    // swatch and retain their alpha. Glow strength only applies to its two dedicated glow clips.
+    const bool multiplier = inst.parent_ == root_.get() && inst.name_ == "multiplier_mc" &&
+                            inst.movie_->asset->source.ends_with("trickdisplay2.apt");
+    if (multiplier) layer = PaletteLayer::accent;
+    if (inst.movie_->export_name(inst.character_id_) == "glow") layer = PaletteLayer::glow_effect;
+    for (const auto& [depth, child] : inst.children_) {
+        const bool multiplier_halo = multiplier && (child->name_ == "mBlueGlow" || child->name_ == "mGlow");
+        emit(*child, m, colour, vertices, batches, palette, multiplier_halo ? PaletteLayer::glow_effect : layer);
+    }
 }
 
 } // namespace skate3::assets

@@ -55,14 +55,9 @@ double apt_screen_edge_offset();
 const std::string& apt_language();
 void set_apt_language(std::string language);
 
-// HOST (the HUD Colours mod, research/modding/MOD_SYSTEM.md): HUD / menu recolour. Retail's HUD and menus use one
-// family of blues (render/ui.hpp lists them); every APT movie is drawn by AptPlayer::emit, which marks what to recolour, and ui.frag
-// swaps those blues to the given colours, keeping their light / dark structure:
-//  - text colour: text glyphs (the blue theme, plus bright white / cream text) and untextured blue shapes (slider notches);
-//  - glow colour: text in the Futura Glow fonts and everything under a clip named *glow* (menu_part_glow's layers, the
-//    multiplier's mBlueGlow), always swapped and its alpha scaled by the strength (0..10, 10 = retail); and other
-//    textured shapes where their pixels are in the blue theme (the multiplier ring, the menus' blue trim).
-// A colour of -1 is retail (unchanged); the default palette is retail everywhere.
+// HUD Colours applies the text swatch to blue and bright neutral glyphs. The glow swatch and alpha
+// strength apply to glow fonts and authored highlight effects. Crossbar icons and the multiplier
+// face take the glow swatch at their authored opacity. Other artwork keeps its authored colours. A swatch of -1 uses the retail colour, and a strength of 10 uses the retail alpha.
 struct AptHudPalette {
     std::int64_t text = -1, glow = -1; // 0xRRGGBB, or -1 = retail
     int glow_strength = 10;
@@ -177,6 +172,10 @@ public:
         std::vector<render::UiBatch>& batches;
     };
     virtual bool custom_control(std::string_view /*type*/, const CustomControlDraw&) const { return false; }
+    // HOST: draw something else in place of a shape instance (same slot of the display list, same world matrix through `place`
+    // in the shape's own units, same concatenated alpha). Return true when the host drew it; the shape is then not drawn.
+    // (The Media Controls mod's album cover in place of the now-playing popup's EA logo.)
+    virtual bool shape_override(const AptInstance&, const CustomControlDraw&) const { return false; }
     // Trace output from the movies.
     virtual void trace(std::string_view) {}
     // ==== FE text ==== true: every string this host's movies put in a text field is drawn by TU3's rule (AptInstance::
@@ -358,7 +357,7 @@ public:
     void flush_actions(); // run frame scripts queued by gotos since the last flush
     // Appends this movie's triangles; positions map the movie stage onto clip space.
     void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const;
-    // HOST mod: false draws this movie with the retail colours whatever the HUD colour picker holds (the loading screens).
+    // Startup and loading movies set this to false to keep their authored colours.
     bool hud_colours = true;
 
     // Diagnostics: unsupported features met while playing (masks, unknown opcodes...).
@@ -388,8 +387,9 @@ private:
     void queue_actions(AptInstance&, std::uint32_t frame);
     void run_action(AptInstance&, std::uint32_t offset);
     void warn(std::string);
+    enum class PaletteLayer { authored, glow_effect, accent };
     void emit(const AptInstance&, const AptMatrix&, const AptColourTransform&,
-              std::vector<render::UiVertex>&, std::vector<render::UiBatch>&, bool glow = false) const;
+              std::vector<render::UiVertex>&, std::vector<render::UiBatch>&, const AptHudPalette&, PaletteLayer) const;
 
     std::shared_ptr<const AptMovieContext> movie_;
     AptHost* host_{};

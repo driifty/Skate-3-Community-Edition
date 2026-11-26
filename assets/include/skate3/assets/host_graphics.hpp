@@ -15,10 +15,14 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace skate3::assets {
+
+inline constexpr int kMinLightTemperature = 2000;
+inline constexpr int kMaxLightTemperature = 12000;
 
 struct HostGraphics {
     bool dynamic_lighting = false;
@@ -31,16 +35,56 @@ struct HostGraphics {
     bool mouse_lock = false;   // click-to-lock mouse (main.cpp)
     int street_lamps = 0;      // Street Lamps: 0 off, 1 auto (lit below dusk with a custom sky), 2 always on (render/host_sky.hpp)
     float lamp_brightness = 1.f; // their light, x (0..4)
+    int sun_temperature_kelvin = 0, lamp_temperature_kelvin = 0; // 0 = the light's original colour
     bool live_reflections = false; // reflections rendered live around the camera instead of the baked cube maps
     int fog = 0;                   // 0 off, 1 light, 2 medium, 3 heavy
     float light_bloom = 0.f;       // halos around lit lights: 0 off, 1 default, up to 2
     bool subsurface_skin = false;  // the skater's skin scatters light (render/host_sky.hpp HostLighting::skin_scatter)
     bool surface_detail = false;   // custom maps' normal, mask and height maps (render/host_sky.hpp HostLighting::surface_detail)
     bool ambient_occlusion = false; // the Skater XL maps' screen-space ambient occlusion (render/host_sky.hpp HostLighting::ambient_occlusion)
+    bool neon_indicators = false;  // location ribbons as glowing tubes (render/host_sky.hpp HostLighting::neon_indicators)
     bool operator==(const HostGraphics&) const = default;
 };
 HostGraphics host_graphics();
 void set_host_graphics(const HostGraphics&);
+// HOST (the Skater Trail mod, modding/src/builtin_mods.cpp): a neon light trail behind the player's board; main.cpp records the board's
+// path and draws it as a neon path (render/ui.hpp NeonPath) with its bloom and light. Off until the mod turns it on.
+struct HostSkaterTrail {
+    bool on = false;
+    std::int64_t colour = -2; // 0xRRGGBB; -1 the indicators' blue; -2 the HUD colour (the blue when HUD Colours has none)
+    float length = 6.f;       // metres behind the board (2..20)
+    float radius = 0.035f;    // m
+    bool light = true;        // it lights the ground round it
+    bool operator==(const HostSkaterTrail&) const = default;
+};
+HostSkaterTrail host_skater_trail();
+void set_host_skater_trail(const HostSkaterTrail&);
+struct LampEditorRect {
+    float x = 0.f, y = 0.f, width = 0.f, height = 0.f;
+    bool contains(float px, float py) const { return px >= x && py >= y && px < x + width && py < y + height; }
+};
+enum class LampEditorWidgetKind { row, slider, swatch, wheel, button };
+struct LampEditorWidget {
+    LampEditorRect rect;
+    LampEditorWidgetKind kind = LampEditorWidgetKind::row;
+    std::string label, value, glyph;
+    std::array<float, 3> colour{};
+    float fraction = 0.f;
+    bool highlighted = false, enabled = true;
+};
+struct LampEditorPanel {
+    std::string title, detail;
+    std::vector<LampEditorWidget> widgets;
+    std::optional<std::array<float, 2>> marker, aim_marker;
+    bool modal = false, grabbing = false, pointer = false, colour_wheel = false, paint_mode = false;
+    float brush_radius = 0.f;
+    float hue = 0.f, saturation = 0.f, value = 1.f;
+};
+std::array<float, 3> lamp_editor_rgb(float hue, float saturation, float value);
+const LampEditorPanel& lamp_editor_panel();
+void set_lamp_editor_panel(LampEditorPanel);
+void request_debug_camera_state(bool open);
+std::optional<bool> take_debug_camera_state();
 void request_debug_camera_toggle(); // a mod's toggle (both stick clicks): main.cpp toggles the debug camera on the next frame
 void set_debug_camera_active(bool);  // main.cpp, every frame: the debug camera is flying (the Lamp Editor works only then)
 bool debug_camera_active();

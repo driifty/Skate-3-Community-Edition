@@ -6,6 +6,7 @@
 #include "skate3/render/debug_draw.hpp"
 #include "skate3/render/snapshot.hpp"
 #include "skate3/render/vk_renderer.hpp"
+#include "skate3/render/host_glow_paint.hpp"
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -431,6 +432,8 @@ public:
     void set_park_gizmo(std::vector<render::RibbonVertex>);
     // The constant blocks of the RibbonBatch::spline_block ribbons (FrameParams::ribbon_splines), kept until changed.
     void set_ribbon_splines(std::vector<render::SplineBlock>);
+    // HOST (Neon Indicators, the Skater Trail mod): this frame's glowing tubes along centre lines (render/ui.hpp NeonPath).
+    void set_neon_paths(std::vector<render::NeonPath>);
     // The skate.Park ribbon labels (FrameParams::park_labels: after the gizmo, depth tested and written), kept until changed.
     void set_park_labels(std::vector<render::LabelVertex>);
     void set_screen_blur(const render::ScreenBlur&); // FE background blur under the UI
@@ -439,6 +442,7 @@ public:
     void set_preview_visible(bool);
     bool character_pose_ready() const;
     std::optional<RayHit> last_pick() const;
+    std::optional<render::GlowPaintHit> pick_paint_texture(const render::Ray&) const;
 
     // Capture the next frame's internal render image to a PNG.
     void request_screenshot(std::filesystem::path);
@@ -492,6 +496,8 @@ public:
     void request_close();
 
     std::uint64_t presented_frames() const;
+    // The world position of a body of the published snapshot (the board: options.board_body_id), nullopt when it has none.
+    std::optional<std::array<float, 3>> body_position(std::uint32_t stable_id) const;
     double frames_per_second() const;
     std::uint64_t validation_messages() const;
 

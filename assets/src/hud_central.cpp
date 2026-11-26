@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Original hud2/hudcentral APT script API (see hud_central.hpp). No host-drawn art: the movie draws everything.
+// Original hud2/hudcentral APT script API (see hud_central.hpp). No host-drawn art: the movie draws everything (HOST exception:
+// the Media Controls mod's album cover in the chyron's logo square, ChyronScreen::shape_override).
 #include "skate3/assets/hud_central.hpp"
 #include "skate3/assets/apt_script.hpp"
+#include "skate3/assets/apt.hpp"
+#include <algorithm>
 #include <functional>
 #include <iostream>
 #include <iomanip>
@@ -92,6 +95,35 @@ void ChyronScreen::display(const std::u16string& title, const std::u16string& ar
     shown_ms_ = 0.0;
 }
 void ChyronScreen::set_visible(bool visible) { visible_ = visible; player_->root().set_visible(visible); }
+// ==== Media Controls mod ==== the EA logo is mcChyron's small sprite over the left dark square (its one shape: a single textured
+// quad of the 64 x 32 logo texture, -32..32 x -16..16 about the sprite, which rests at 49, 64 in mcChyron). The square is the
+// inner panel's left box, 7..95 x 24..104 in mcChyron (centre 51, 64). The cover fills a 72 x 72 square at that centre, in the
+// logo shape's own units, so it follows the card's intro and outro.
+bool ChyronScreen::shape_override(const AptInstance& inst, const CustomControlDraw& draw) const {
+    if (!cover_) return false;
+    const auto* sprite = inst.parent();
+    if (!sprite || !sprite->parent() || sprite->parent()->name() != "mcChyron" || !inst.movie().geometry) return false;
+    const auto* shape = inst.movie().geometry->shape(static_cast<std::int32_t>(inst.character_id()));
+    if (!shape || shape->elements.size() != 1 || shape->elements.front().kind == AptGeometryElement::Kind::solid) return false;
+    const auto slot = inst.movie().texture_slots.find(shape->elements.front().texture_id);
+    if (slot == inst.movie().texture_slots.end() || slot->second.width != 64 || slot->second.height != 32) return false;
+    constexpr float cx = 51.f - 49.f, cy = 0.f, half = 36.f;
+    const std::uint32_t first = static_cast<std::uint32_t>(draw.vertices.size());
+    const auto corner = [&](float u, float v) {
+        render::UiVertex vertex;
+        draw.place(cx - half + 2.f * half * u, cy - half + 2.f * half * v, vertex);
+        vertex.uv[0] = u;
+        vertex.uv[1] = v;
+        for (int k = 0; k < 3; ++k) vertex.colour[k] = 1.f;
+        vertex.colour[3] = std::clamp(draw.alpha, 0.f, 1.f);
+        vertex.texture = cover_->slot;
+        draw.vertices.push_back(vertex);
+    };
+    corner(0.f, 0.f); corner(1.f, 0.f); corner(1.f, 1.f);
+    corner(0.f, 0.f); corner(1.f, 1.f); corner(0.f, 1.f);
+    draw.batches.push_back(render::UiBatch{first, 6, false});
+    return true;
+}
 void ChyronScreen::update(double seconds) {
     const auto step = std::max(1u, player_->milliseconds_per_frame()) / 1000.;
     clock_ += std::max(0., seconds);

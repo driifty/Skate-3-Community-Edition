@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <span>
+#include <vector>
 
 namespace skate3::render {
 
@@ -100,6 +101,25 @@ struct SplineBlock {
     float clip_values[4]{};
     float pos_offset[6][4]{};
     float cp[142][4]{};
+    // HOST (Graphics Overhaul's Neon Indicators, ribbon_tube.vert): the renderer fills these when it uploads the blocks (callers leave
+    // them 0). [0] xyz the shape's plane normal (world), w the tube radius (0: no tube); [1] x / y the first / last spline parameter of
+    // the tube, z its rings, w the colour texture (uint bits); [2] xyz the camera position, w the ribbon's front intensity; [3] x the
+    // strength of the tube's bloom (Graphics Overhaul's Light Bloom, 0..2).
+    float host_tube[4][4]{};
+};
+// HOST (Graphics Overhaul's Neon Indicators, the Skater Trail mod): a glowing tube along a centre line, drawn as the location ribbons'
+// tubes are (vk_renderer.cpp neon paths: neon_path.vert + ribbon_tube.frag, their bloom, their light): the follow-the-leader trail,
+// the follow endpoint arrow and the objective splines (tools/deck_viewer/follow_trail.hpp), a skater's own trail.
+struct NeonPathPoint {
+    float position[3]{};
+    float fade = 1.f; // 0..1: its opacity (and light); the tube thins to 35 % where it fades out
+};
+struct NeonPath {
+    std::vector<NeonPathPoint> points;   // the centre line in order (a closed shape repeats its first point)
+    std::uint32_t texture = 0xFFFFFFFFu; // a ribbon texture (UI slot) the colour is read from, swapped to the HUD colour as the ribbons'
+    float colour[4]{};                   // or this colour (w > 0), as it is
+    float radius = 0.03f;                // m, at full fade
+    float light = 1.f;                   // how strongly it lights its surroundings (0 none, 1 as a challenge arrow)
 };
 // One vertex of a skate.Park ribbon label (0x82869488 -> 0x82805B68 -> 0x82805938 -> cFont CenterText 0x82806B48 / Text 0x828064B8 /
 // 0x82808388, RECOVERED, research/park_editor/remaining.md 6.3.2): the glyph quad corner `offset` (TU3 1280 x 720 back-buffer pixels,

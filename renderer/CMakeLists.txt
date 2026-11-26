@@ -14,7 +14,8 @@ add_library(skate3_render_scene STATIC
   src/debug_draw.cpp
   src/snapshot.cpp
   src/shadows.cpp
-  src/visibility.cpp)
+  src/visibility.cpp
+  src/host_glow_paint.cpp)
 target_include_directories(skate3_render_scene PUBLIC include)
 target_link_libraries(skate3_render_scene PUBLIC skate3_core skate3_assets)
 
@@ -25,12 +26,14 @@ set(SKATE3_SHADER_SOURCES
   shaders/shadow_caster.vert shaders/shadow_quad.vert shaders/shadow_alias.frag shaders/shadow_post.frag
   shaders/ui.vert shaders/ui.frag
   shaders/ribbon.vert shaders/ribbon.frag shaders/ribbon_spline.frag shaders/ribbon_mark.frag shaders/ribbon_spline.vert shaders/particle.frag
+  shaders/ribbon_tube.vert shaders/ribbon_tube.frag shaders/neon_path.vert
   shaders/font_label.vert shaders/font_label.frag
-  shaders/blur.vert shaders/blur.frag shaders/bloom.frag shaders/present.frag
+  shaders/blur.vert shaders/blur.frag shaders/bloom.frag shaders/paint_emission.frag shaders/present.frag
   shaders/park_mask.frag shaders/park_edge.frag shaders/blur_masked.frag shaders/fisheye.frag
   shaders/park_postfx.frag shaders/park_char_mark.frag shaders/ambient_occlusion.frag
   shaders/shadow_caster_alpha.vert shaders/shadow_caster_alpha.frag)
 set(SKATE3_SHADER_OUT "${CMAKE_CURRENT_BINARY_DIR}/shaders")
+set(SKATE3_PAINT_GLSL "${CMAKE_CURRENT_SOURCE_DIR}/shaders/paint_glow.glsl")
 set(SKATE3_SHADER_HEADERS)
 # Native shader equations (game-derived GLSL that map.frag / shadow_post.frag include; never committed).
 # World, shadow and character: the build makes them from your own shaders_final.big (tools/setup/generate_native_shaders.py,
@@ -104,12 +107,16 @@ list(APPEND SKATE3_NATIVE_CHARACTER_FLAGS ${SKATE3_NATIVE_INCLUDE_FLAGS})
 foreach(shader IN LISTS SKATE3_SHADER_SOURCES)
   get_filename_component(name "${shader}" NAME)
   set(out "${SKATE3_SHADER_OUT}/${name}.spv.inc")
+  set(_shader_dependencies ${SKATE3_NATIVE_CHARACTER_DEPENDENCY})
+  if(name STREQUAL "paint_emission.frag")
+    list(APPEND _shader_dependencies "${SKATE3_PAINT_GLSL}")
+  endif()
   add_custom_command(
     OUTPUT "${out}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${SKATE3_SHADER_OUT}"
     COMMAND Vulkan::glslc --target-env=vulkan1.3 -O -Werror -mfmt=c ${SKATE3_NATIVE_CHARACTER_FLAGS}
             "${CMAKE_CURRENT_SOURCE_DIR}/${shader}" -o "${out}"
-    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${shader}" ${SKATE3_NATIVE_CHARACTER_DEPENDENCY}
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${shader}" ${_shader_dependencies}
     COMMENT "glslc ${name}"
     VERBATIM)
   list(APPEND SKATE3_SHADER_HEADERS "${out}")
@@ -148,6 +155,7 @@ foreach(variant_shader IN ITEMS world:map.frag character:map.frag world:map.vert
     COMMAND Vulkan::glslc --target-env=vulkan1.3 -O -Werror -mfmt=c ${SKATE3_MAP_${variant}_FLAGS}
             "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader}" -o "${out}"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader}" ${SKATE3_MAP_${variant}_DEPENDENCY}
+            "${SKATE3_PAINT_GLSL}"
     COMMENT "glslc ${shader} (${variant} variant)"
     VERBATIM)
   list(APPEND SKATE3_SHADER_HEADERS "${out}")

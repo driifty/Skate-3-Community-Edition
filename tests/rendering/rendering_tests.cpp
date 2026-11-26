@@ -742,6 +742,8 @@ void test_rigid_board() {
     const auto prepared = build_visual_map(map, &model);
     require(prepared.model_vertex_first == 3 && prepared.model_vertex_count == 3, "Dynamic board base is map-relative");
     require(prepared.board_opaque_count == 3 && prepared.actor_opaque_count == 0, "Cross-body triangle retained once");
+    require((prepared.materials[1].flags & visual_material_flags::board_wheel) == visual_material_flags::board_truck,
+            "The retail truck slot retains the metal lamp response");
     require(prepared.opaque_indices == std::vector<std::uint32_t>{0,1,2,3,4,5}, "Board indices preserve topology after map offset");
 
     const auto path = std::filesystem::temp_directory_path() / "skate3-rigid-board-test.s3skater";
@@ -961,6 +963,9 @@ void test_hair_pass_routing() {
     require(prepared.hair_indices==std::vector<std::uint32_t>{6,7,8},"Hair has one mesh-ordered range reused by opposite-cull passes");
     require(prepared.actor_hair_first==9&&prepared.actor_hair_count==3,"Hair index offset follows opaque and ordinary blend buffers");
     require(prepared.actor_opaque_count==3&&prepared.board_opaque_count==3,"Hair route preserves actor/board opaque boundaries");
+    require((prepared.materials[4].flags & visual_material_flags::board_wheel) == visual_material_flags::board_deck &&
+            (prepared.materials[2].flags & visual_material_flags::board_wheel) == 0,
+            "The board gets its own lamp response without changing adjacent skater materials");
     require(prepared.materials[3].alpha_mode==2&&(prepared.materials[3].flags&visual_material_flags::hair_passes),"Native hair output keeps continuous alpha rather than fixed cutoff");
     require(prepared.hair_indices[0]-prepared.model_vertex_first==3,"Dynamic actor hair rebases into the shared model stream");
 }

@@ -54,6 +54,7 @@ static bool open_controller_settings(const std::filesystem::path& input_configs,
 #include "skate3/replay/render_cover.hpp" // ==== demo render ==== the black screen of a render started in the Replay Editor
 #include "skate3/replay/track.hpp" // ==== demo player ==== a clip's recorded frames (the demo file's state data)
 #include "skate3/replay/inputs.hpp" // ==== demo player ==== View Inputs: a demo's inputs as text
+#include "skate3/replay/controller_cam.hpp" // ==== controller cam ==== the controller over the replay and in rendered videos
 #include "skate3/replay/render_settings.hpp" // ==== demo render ==== the export settings of a render started inside the game
 #include "manual_cam.hpp" // ==== debug camera ==== TU3's Manual Cam (CameraPresentation::UpdateManualCam 827A0490), the F2 debug camera
 #include "grind_trick.hpp" // ==== grind trick ==== PhysState 202 (82D335F8 / 82D33678 / 82D336F8 / 82D33A70)
@@ -101,6 +102,7 @@ namespace party_ghost = skate3::viewer::party_ghost;
 #include "custom_logo_drop.hpp"
 #include "skate3/assets/host_graphics.hpp" // HOST: lighting, custom skies, debug camera and mouse lock (driven by mods)
 #include "skate3/modding/mod_manager.hpp"   // HOST: the Community Edition mods (docs/MODDING.md)
+#include "skate3/modding/windows_media.hpp" // HOST: the Media Controls mod's connection to Windows' media session
 #include "skate3/viewer/custom_map_world.hpp" // HOST: custom maps from .blend files (research/CUSTOM_MAPS.md)
 #include "trick_dump.hpp"                      // HOST: --dump-tricks, the Blender add-on's trick picker list
 #include "../../viewer/examples/custom_challenges.hpp" // HOST: a custom map's challenge boxes on retail challenges
@@ -643,6 +645,8 @@ static std::optional<DemoRestart> g_demo_restart;
 static std::vector<std::string> g_demo_restart_arguments;
 // ==== demo render ==== a headless render reads the editor's take (--render-take): its cameras over the clip.
 static std::optional<skate3::replay::Take> g_render_take;
+// ==== controller cam ==== --render-controller xbox|ps: a headless render draws that controller with the demo's inputs
+static skate3::replay::ControllerSkin g_render_controller=skate3::replay::ControllerSkin::off;
 static std::string g_demo_notice_next; // a notice for the next run (a re-run demo's result)
 static bool g_demo_child=false;   // --demo-child: a headless copy another game started (it reads "cancel" from its input)
 static bool g_game_layout=false;  // the game's own layout (skate 3.exe beside gamedata\): a headless copy starts the same way
@@ -2413,6 +2417,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::filesystem::path camera_profile_path=retail_cache?retail_cache->camera_profile:std::filesystem::path("private/camera.s3cam");bool retail_camera=true,camera_goofy=false,camera_shake=true;std::uint64_t camera_trace_every=0;
         std::filesystem::path retail_xex, retail_update;
         bool menu_enabled=true,open_menu=false,open_freeskate_options=false,scene_picker=false;int scene_row=1;bool cas_scene=false,cas_resume=false,trick_guide_scene=false,call_skater_scene=false,swap_skater_scene=false;viewer::host::PauseMenuOptions menu_options;std::string open_menu_screen,menu_inputs,party_play_arg;bool replay_trace=false;XINPUT_GAMEPAD replay_test_pad{};int replay_test_frames=0;
+        std::optional<std::array<float,3>> menu_test_lamp_pointer;
         std::array<std::array<float,2>,2> menu_test_sticks{}; // --menu-input lstick= / rstick= (the park editor's cursor and camera)
         // --menu-input "F:pad=lt+a/N": buttons / triggers held for N frames (default 1), OR-ed into the pad the FE (menu_buttons +
         // pad_triggers: TU3's key codes, presses and releases) and the GodHand (park_editor::read_input: D-pad elevate / zoom, LT the
@@ -2436,6 +2441,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // ==== discord ==== the Discord status (discord_presence.hpp): --discord / --no-discord, else config.ini discord_status
         // (unset = on), never in a --hidden run; --build-id N stands in for launch.bat's BUILD_ID
         std::optional<bool> discord_arg,discord_config;std::string discord_build_id;
+        bool media_send_arg=false; // ==== Media Controls mod ==== --media-send: send its commands even in a --hidden run
         for (int i = 3; i < argc; ++i) {
             const std::string arg = argv[i];
             // Rendering only: physics stays on the profile's fixed timestep (accumulator below).
@@ -2443,6 +2449,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--hidden"){options.hidden=true;continue;} // never show the window (scripted runs / screenshots / --record)
             if(arg=="--discord"){discord_arg=true;continue;}    // ==== discord ==== the Discord status even in a --hidden run
             if(arg=="--no-discord"){discord_arg=false;continue;} // ==== discord ==== no Discord status (overrides config.ini)
+            if(arg=="--media-send"){media_send_arg=true;continue;} // ==== Media Controls mod ==== only for a test that owns the media session
             if(arg=="--build-id"&&i+1<argc){discord_build_id=argv[++i];continue;} // ==== discord ==== the playtest number it shows
             if(arg=="--aspect"){ // widescreen fix (render_resolution.hpp): fill = the image takes the window's aspect (default), pillarbox = 16:9 with bars
                 const std::string v=i+1<argc?argv[++i]:"";
@@ -2549,6 +2556,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 std::ostringstream text;{skate3::io::ifstream in(take_file);text<<in.rdbuf();}
                 g_render_take=replay::take_from_text(text.str());
                 std::cout<<"DEMO render take "<<take_file.string()<<(g_render_take?": "+std::to_string(g_render_take->camera.count())+" camera clip(s)":std::string(": not a take"))<<'\n';continue;}
+            if(arg=="--render-controller"&&i+1<argc){const std::string skin=argv[++i]; // ==== controller cam ==== the editor's pick (a headless render)
+                g_render_controller=skin=="xbox"?replay::ControllerSkin::xbox:skin=="ps"?replay::ControllerSkin::playstation:replay::ControllerSkin::off;continue;}
             if(arg=="--demo-child"){g_demo_child=true;continue;} // ==== demo render / validate ==== a headless copy another game started
             if(arg=="--render-in-game"){render_in_game=true;continue;} // ==== demo render ==== asked in the Replay Editor: the black cover, its cameras, back to it after
             if(arg=="--render-trim"&&i+1<argc){const std::string v=argv[++i];const auto comma=v.find(','); // ticks FROM,TO of the run: the editor's trim
@@ -2600,7 +2609,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--mod"&&i+1<argc){ // ==== mods ==== --mod graphics-overhaul=off (the id or its config key; on / off)
                 const std::string v=argv[++i];const auto eq=v.find('=');
                 const auto id=skate3::modding::mod_id(v.substr(0,eq));const auto on=eq==std::string::npos?std::optional<bool>(true):playtest_config::parse_bool(v.substr(eq+1));
-                if(!id||!on)throw std::invalid_argument("--mod expects <mod>=on|off (clean-replays, custom-logos, graphics-overhaul, hud-colours, party-play-plus, regular-board-catch): "+v);
+                if(!id||!on)throw std::invalid_argument("--mod expects <mod>=on|off (clean-replays, custom-logos, graphics-overhaul, hud-colours, media-controls, party-play-plus, regular-board-catch, skater-trail): "+v);
                 mod_launcher[*id]=*on;continue;}
             if(arg=="--mods"&&i+1<argc){ // ==== mods ==== --mods off / on: every built-in mod
                 const auto on=playtest_config::parse_bool(argv[++i]);if(!on)throw std::invalid_argument(std::string("--mods expects on or off: ")+argv[i]);
@@ -4396,6 +4405,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::uint64_t leader_accepts=0,leader_follow_next=0;float leader_start_countdown=0.f;std::optional<lw::ChallengeLines> leader_lines;std::deque<std::array<float,3>> leader_trail;
         bool leader_wiping=false;std::optional<int> leader_indicator;
         ftl_ribbon::Trail ftl_trail;ftl_ribbon::Style trail_style;bool trail_textures=false; // ==== missions ==== follow trail
+        // ==== neon paths ==== this frame's glowing tubes (render/ui.hpp NeonPath): the follow trails' (follow_trail.hpp neon_sink, Graphics
+        // Overhaul's Neon Indicators) and the Skater Trail mod's, handed to the viewer once a frame (set_neon_paths)
+        std::vector<render::NeonPath> neon_paths;
+        struct SkaterTrailPoint{std::array<float,3> at;std::chrono::steady_clock::time_point time;};
+        std::deque<SkaterTrailPoint> skater_trail; // ==== Skater Trail mod ==== the board's path, oldest first
+        std::array<float,2> skater_trail_dir{0.f,0.f};std::optional<std::array<float,3>> skater_trail_centre; // its travel (x, z) and last centre
         std::map<std::uint64_t,std::pair<std::uint32_t,std::uint32_t>> ribbon_colour_textures; // ==== career story ==== ribbon_spline_colour key -> (front, back)
         std::uint64_t endpoint_guid{};
         std::optional<std::vector<viewer::IndicatorCubic>> endpoint_spline;
@@ -4718,7 +4733,25 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                   if (!hit) return std::nullopt;
                                   return std::array<float, 6>{hit->point.x, hit->point.y, hit->point.z, hit->normal.x, hit->normal.y, hit->normal.z};
                               },
-                              [&](bool hidden) { if (menu) menu->set_replay_show_prompt_hidden(hidden); }});
+                              [&](bool hidden) { if (menu) menu->set_replay_show_prompt_hidden(hidden); },
+                              [&]() -> std::optional<std::array<float, 7>> {
+                                  if (!debug_cam) return std::nullopt;
+                                  const auto& c = debug_cam->camera;
+                                  const auto view = c.view();
+                                  return std::array<float,7>{view[0],view[4],view[8],view[1],view[5],view[9],std::tan(c.fov_y * .5f)};
+                              },
+                              [&](float x,float y,float width) -> std::optional<skate3::modding::ModPaintPick> {
+                                  if (!debug_cam) return {};
+                                  const auto& camera = debug_cam->camera;
+                                  const auto view = camera.view();
+                                  const float scale = std::tan(camera.fov_y*.5f)/360.f;
+                                  const auto dir = normalize(camera.forward()
+                                      + Vec3{view[0],view[4],view[8]}*((x-width*.5f)*scale)
+                                      + Vec3{view[1],view[5],view[9]}*((360.f-y)*scale));
+                                  const auto hit = viewer.pick_paint_texture({camera.position,dir});
+                                  if (!hit) return {};
+                                  return skate3::modding::ModPaintPick{std::string(hit->texture),hit->uv,hit->clamp_uv};
+                              }});
         mod_manager.load_all();
         { // ==== demo render ==== the export settings screen (Render Video), kept for the session: opened from the Replay Editor's menu
           // over a played demo (PauseMenuHost::open_render_settings); SKATE3_TEST_RENDER_SETTINGS=1 also lists it under Game Settings.
@@ -13031,7 +13064,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // (measured: +21 ms at 60 frames a second, +7 at 240).
                     if(render_paced)render_sound_owed+=render_frames*replay::video::sound_rate/render_fps-(render_frames-1)*replay::video::sound_rate/render_fps;
                 }catch(const std::exception& e){render_failed=true;render_problem=e.what();}
-            },render_no_hud);
+            },render_no_hud&&g_render_controller==replay::ControllerSkin::off); // (no HUD but a controller: the UI layer holds the controller only)
         }
         // ==== demo render ==== a render started in the Replay Editor: a black screen with its progress in place of the game's window
         std::unique_ptr<replay::demo::RenderCover> render_cover;bool render_cancelled=false,demo_render_requested=false;
@@ -13042,7 +13075,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // ==== demo player ==== the demo file the Replay Editor shows (its recorded frames from the file's track, or the played demo's
         // own run): what Render Video and Validate work on
         std::optional<std::filesystem::path> editor_demo_file;std::optional<std::pair<std::uint64_t,std::uint64_t>> editor_demo_clip;std::uint64_t editor_demo_rows=0;
-        struct EditorDemoPending{std::filesystem::path file;std::vector<replay::Sample> frames;replay::demo::Header header;std::uint64_t rows=0;};
+        std::vector<replay::demo::Row> editor_demo_inputs_rows; // ==== controller cam ==== the inputs of the demo in the editor (its rows)
+        struct EditorDemoPending{std::filesystem::path file;std::vector<replay::Sample> frames;replay::demo::Header header;std::uint64_t rows=0;std::vector<replay::demo::Row> inputs;};
         std::optional<EditorDemoPending> editor_demo_pending; // taken by the frame loop (not inside the editor's own input)
         std::deque<std::string> editor_messages;              // lines the editor shows in its popup (EditorModel::take_message)
         // ==== demo render / validate ==== a headless copy of the game (start_headless_game): Validate re-runs the demo there and says
@@ -13055,7 +13089,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             std::vector<std::string> a(argv,argv+argc);
             for(std::size_t i=3;i<a.size();){const auto& x=a[i];
                 const bool value=x=="--demo-play"||x=="--demo-verify"||x=="--demo-record"||x=="--demo-start-at"||x=="--demo-buffer-at"||x=="--render"||x=="--fps"
-                                 ||x=="--output"||x=="--quality"||x=="--bitrate"||x=="--encoder"||x=="--render-trim"||x=="--render-take"||x=="--audio-out"||x=="--frames"
+                                 ||x=="--output"||x=="--quality"||x=="--bitrate"||x=="--encoder"||x=="--render-trim"||x=="--render-take"||x=="--render-controller"||x=="--audio-out"||x=="--frames"
                                  ||x=="--menu-input"||x=="--menu-open"||x=="--menu-screen"||x=="--script-input"||x=="--screenshot";
                 const bool flag=x=="--render-in-game"||x=="--no-hud"||x=="--no-sound"||x=="--startup-sequence"||x=="--hidden"||x=="--mute-audio"||x=="--demo-child"
                                 ||x=="--script-realtime"||x=="--script-live"||x=="--replay-trace";
@@ -13105,6 +13139,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                            "--output",video.string(),"--render-trim",std::to_string(from)+","+std::to_string(to),"--render-take",take_file.string()};
             if(!c.hud)extra.push_back("--no-hud");
             if(!c.sound)extra.push_back("--no-sound");
+            if(const auto skin=menu->controller_skin();skin!=replay::ControllerSkin::off){extra.push_back("--render-controller");extra.push_back(skin==replay::ControllerSkin::xbox?"xbox":"ps");}
             render_job=RenderJob{headless_arguments(std::move(extra)),video,take_file,(to-from)*c.fps/60};
             std::cout<<"DEMO render asked in the editor: "<<c.width<<'x'<<c.height<<" at "<<c.fps<<" fps, quality "<<c.quality<<", HUD "<<(c.hud?"on":"off")<<", sound "<<(c.sound?"on":"off")
                      <<", ticks "<<from<<" to "<<to<<" (trim "<<take.start_head<<" .. "<<take.end_head<<"), "<<take.camera.count()<<" camera clip(s), into "<<video.string()<<std::endl;
@@ -13113,6 +13148,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         if(menu&&!demo_verify&&!demo_render){ // ==== demo player ==== Load Demo (the Replay Editor's menu): the demos folder, newest first
             auto& model=menu->replay_editor().model;
             model.take_message=[&]{if(editor_messages.empty())return std::string();auto line=std::move(editor_messages.front());editor_messages.pop_front();return line;};
+            // ==== controller cam ==== the editor's "Controller" row: Off / Xbox / PlayStation over the replay (and into Render Video)
+            model.controller_cam=[&]{return static_cast<int>(menu->controller_skin());};
+            model.set_controller_cam=[&](int pick)->std::string{
+                const auto skin=static_cast<replay::ControllerSkin>(std::clamp(pick,0,2));
+                if(auto problem=menu->controller_cam_problem(skin);!problem.empty())return problem;
+                menu->set_controller_skin(skin);
+                std::cout<<"CONTROLLER_CAM "<<replay::controller_skin_name(skin)<<'\n';
+                return {};};
             model.demo_list=[&]{
                 demo_listed.clear();std::vector<std::string> labels;
                 std::vector<std::pair<std::filesystem::file_time_type,std::filesystem::path>> found;std::error_code ec;
@@ -13140,7 +13183,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         return "This demo was recorded on "+std::filesystem::path(f.header.map).stem().string()+". Load that map and play it there? Your game loads again.";
                     try{auto frames=replay::decode_track(f.track);
                         std::cout<<"DEMO load asked in the editor: "<<file.string()<<" ("<<frames.size()<<" recorded frames, in this game)\n";
-                        editor_demo_pending=EditorDemoPending{file,std::move(frames),f.header,f.rows.size()};}
+                        editor_demo_pending=EditorDemoPending{file,std::move(frames),f.header,f.rows.size(),std::move(f.rows)};}
                     catch(const std::exception& e){editor_messages.push_back("This demo's recorded frames cannot be read: "+std::string(e.what()));}
                     return {};}
                 g_demo_load_request=file;demo_load_requested=true; // the frame loop ends here; the main loop plays it (the game loads again)
@@ -13271,7 +13314,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // Edit Skater, Graphics Overhaul takes .hdr / .exr).
             logo_drop.set_enabled(true);
             logo_drop.set_skies_enabled(true);
-            mouse_lock.set_enabled(assets::host_graphics().mouse_lock);
+            mouse_lock.set_enabled(assets::host_graphics().mouse_lock && assets::lamp_editor_panel().title.empty());
             mouse_lock.tick();
             for (auto file = logo_drop.next_sky(); file; file = logo_drop.next_sky())
                 if (!mod_manager.file_drop(*file)) std::cout << "MOD no mod took the dropped file " << file->filename().string() << '\n';
@@ -13279,6 +13322,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if (!mod_manager.file_drop(*file)) std::cout << "MOD no mod took the dropped file " << file->filename().string() << '\n';
             for (const auto& message : assets::host_graphics_tick()) std::cout << "HOST_SKY " << message << '\n';
             for (const auto& line : mod_manager.take_log()) std::cout << line << '\n';
+            { // ==== Media Controls mod ==== (modding/windows_media.hpp) the connection to Windows' media session while the mod runs. A
+              // --hidden run connects read only: it never pauses or skips the music of whoever is at the PC (--media-send
+              // overrides that, for a test that plays its own silent session; see research/modding/MEDIA_CONTROLS.md).
+                namespace wm=skate3::modding::windows_media;
+                const bool want=skate3::modding::media_controls().on;
+                if(want&&!wm::is_open())wm::open(!options.hidden||media_send_arg);
+                else if(!want&&wm::is_open())wm::close();
+                for(const auto& line:wm::take_log())std::cout<<line<<'\n';
+            }
             if (menu && menu->cas_open() && assets::local_cas_graphics_enabled() && viewer.key_pressed(VK_DELETE)) menu->create_skater()->delete_highlighted_logo();
             { // HOST diagnostic (SKATE3_FRAME_PROFILE): the frame = top of the loop to the next top
                 namespace fp=skate3::viewer::frame_profile;static auto top=std::chrono::steady_clock::now();const auto t=std::chrono::steady_clock::now();
@@ -13374,6 +13426,26 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     frame_pads[slot]=gs::PadState{g.buttons,g.left_trigger,g.right_trigger,g.left_x,g.left_y,g.right_x,g.right_y,slots[slot]->subtype_7};
                     if(found_slot<0){found_slot=static_cast<int>(slot);pad_state.Gamepad=XINPUT_GAMEPAD{g.buttons,g.left_trigger,g.right_trigger,g.left_x,g.left_y,g.right_x,g.right_y};}
                 }
+            }
+            // ==== Media Controls mod ==== LB + A plays / pauses the Windows music (the LB quick menu below sends it). While LB holds the
+            // quick menu up, A is the mod's: taken out of the pad before the frame's readers see it, so the skater does not push on it.
+            // Not in a menu (the Park Editor and the object dropper are menu screens: their LB + A duplicates), a challenge's modal
+            // screen (A answers it), the Lamp Editor (LB + A pastes a light), the debug camera, a demo playing back or a cutscene
+            // (no quick menu there either, see the session marker block).
+            bool media_lb_a=false;
+            if(skate3::modding::media_controls().on&&found_slot>=0&&(pad_state.Gamepad.wButtons&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0&&
+               menu&&!menu->active()&&!menu->freeskate_open()&&!online_chat_keys&&assets::lamp_editor_panel().title.empty()&&!debug_cam
+               &&!(demo_file&&!demo_done)
+#if defined(SKATE3_HAS_MISSIONS)
+               &&!(mission_host&&mission_host->modal())
+#endif
+#if defined(SKATE3_HAS_CHALLENGE)
+               &&!(story_movie||(story_nis&&!story_nis->held)||nis_fade_out>0.)
+#endif
+               ){
+                media_lb_a=(pad_state.Gamepad.wButtons&XINPUT_GAMEPAD_A)!=0;
+                pad_state.Gamepad.wButtons&=static_cast<WORD>(~XINPUT_GAMEPAD_A);
+                for(auto& fp:frame_pads)if(fp&&(fp->buttons&XINPUT_GAMEPAD_LEFT_SHOULDER))fp->buttons&=static_cast<std::uint16_t>(~XINPUT_GAMEPAD_A);
             }
             { // ==== button prompts ==== the pad used last decides which buttons the screen shows (button_style.hpp)
                 namespace pad=skate3::input::pad;
@@ -13482,12 +13554,63 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const bool test_f2=debug_camera_test&&test_frame==debug_camera_test->first,test_b=debug_camera_test&&test_frame==debug_camera_test->second;
                 // Keep the editor's input before Manual Cam clears the pad for the gameplay readers below.
                 const auto& mod_gamepad = pad_state.Gamepad;
-                const skate3::modding::ModPad mod_pad = found_slot >= 0
-                    ? skate3::modding::ModPad{mod_gamepad.wButtons, mod_gamepad.bLeftTrigger, mod_gamepad.bRightTrigger}
+                skate3::modding::ModPad mod_pad = found_slot >= 0
+                    ? skate3::modding::ModPad{mod_gamepad.wButtons, mod_gamepad.bLeftTrigger, mod_gamepad.bRightTrigger,
+                                              viewer::host::axis(mod_gamepad.sThumbRX,0), viewer::host::axis(mod_gamepad.sThumbRY,0),
+                                              viewer::host::axis(mod_gamepad.sThumbLX,0), viewer::host::axis(mod_gamepad.sThumbLY,0)}
                     : skate3::modding::ModPad{};
+                const auto& light_panel = assets::lamp_editor_panel();
+                if (!light_panel.title.empty()) {
+                    if (viewer.key_down(VK_ESCAPE)) mod_pad.buttons |= XINPUT_GAMEPAD_B;
+                    if (viewer.key_down(VK_RETURN)) mod_pad.buttons |= XINPUT_GAMEPAD_A;
+                    if (viewer.key_down(VK_TAB)) mod_pad.buttons |= XINPUT_GAMEPAD_RIGHT_SHOULDER;
+                    if (viewer.key_down('G')) mod_pad.buttons |= XINPUT_GAMEPAD_X;
+                    if (viewer.key_down('Y')) mod_pad.buttons |= XINPUT_GAMEPAD_Y;
+                    if (viewer.key_down('F')) mod_pad.buttons |= XINPUT_GAMEPAD_LEFT_SHOULDER;
+                    if (viewer.key_down(VK_DELETE)) mod_pad.buttons |= XINPUT_GAMEPAD_RIGHT_THUMB;
+                    if (viewer.key_down(VK_UP)) mod_pad.buttons |= XINPUT_GAMEPAD_DPAD_UP;
+                    if (viewer.key_down(VK_DOWN)) mod_pad.buttons |= XINPUT_GAMEPAD_DPAD_DOWN;
+                    if (viewer.key_down(VK_LEFT)) mod_pad.buttons |= XINPUT_GAMEPAD_DPAD_LEFT;
+                    if (viewer.key_down(VK_RIGHT)) mod_pad.buttons |= XINPUT_GAMEPAD_DPAD_RIGHT;
+                    if (menu_test_pad.frames > 0) mod_pad.buttons |= menu_test_pad.buttons;
+                    if (options.hidden && !menu_inputs.empty()) {
+                        mod_pad.move_x = menu_test_sticks[0][0]; mod_pad.move_y = menu_test_sticks[0][1];
+                        mod_pad.look_x = menu_test_sticks[1][0]; mod_pad.look_y = menu_test_sticks[1][1];
+                        if (menu_test_pad.frames > 0) {
+                            mod_pad.left_trigger = menu_test_pad.lt;
+                            mod_pad.right_trigger = menu_test_pad.rt;
+                        }
+                    }
+                    const auto stage = assets::apt_screen();
+                    if (stage.height) mod_pad.view_width = 720.f * stage.width / stage.height;
+                    if (menu_test_lamp_pointer) {
+                        const auto [x,y,pressed] = *menu_test_lamp_pointer;
+                        mod_pad.pointer = std::array{x,y};
+                        mod_pad.pointer_down = pressed > 0.f;
+                    } else if (!options.hidden && win32) {
+                        const auto window = static_cast<HWND>(win32->native().hwnd);
+                        RECT area{};
+                        POINT cursor{};
+                        if (GetForegroundWindow() == window && GetClientRect(window, &area) &&
+                            GetCursorPos(&cursor) && ScreenToClient(window, &cursor) && area.right > 0 && area.bottom > 0) {
+                            const float scale = std::min(area.right / mod_pad.view_width, area.bottom / 720.f);
+                            const float x = (cursor.x - (area.right - mod_pad.view_width * scale) * .5f) / scale;
+                            const float y = (cursor.y - (area.bottom - 720.f * scale) * .5f) / scale;
+                            if (x >= 0.f && x < mod_pad.view_width && y >= 0.f && y < 720.f)
+                                mod_pad.pointer = std::array{x,y};
+                            mod_pad.pointer_down = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+                        }
+                    }
+                }
                 namespace mc=viewer::manual_cam;
                 const bool mod_toggle=assets::take_debug_camera_toggle(); // HOST mod: Graphics Overhaul's stick-click toggle acts like F2
-                if((debug_cam||debug_camera_enabled||assets::host_graphics().debug_camera)&&(viewer.key_pressed(VK_F2)||test_f2||mod_toggle)&&(debug_cam||!menu_up)){
+                const auto requested_camera = assets::take_debug_camera_state();
+                if (requested_camera == true && menu && menu->active()) menu->toggle(); // opening the editor dismisses the pause stack
+                const bool apply_camera_request = requested_camera && *requested_camera != debug_cam.has_value();
+                const bool manual_camera_toggle = !requested_camera &&
+                    (viewer.key_pressed(VK_F2) || test_f2 || mod_toggle) && (debug_cam || !menu_up);
+                if ((debug_cam || debug_camera_enabled || assets::host_graphics().debug_camera) &&
+                    (apply_camera_request || manual_camera_toggle)) {
                     if(debug_cam){debug_cam_fov=debug_cam->frame.fov_degrees;debug_cam.reset();std::cout<<"DEBUG_CAMERA off (F2), the skater stays\n";}
                     else{
                         if(!debug_cam_tuning&&options.game_big_dir)try{ // CameraPresentation::mDebugAttribs (ctor 8279FB38..50)
@@ -13521,7 +13644,22 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     p.dpad_ud=held(XINPUT_GAMEPAD_DPAD_UP)-held(XINPUT_GAMEPAD_DPAD_DOWN);
                     p.zoom=held(XINPUT_GAMEPAD_DPAD_RIGHT)-held(XINPUT_GAMEPAD_DPAD_LEFT);
                     p.speed=debug_camera_test?.5f:static_cast<float>(g.bRightTrigger)/255.f;
-                    mc::step(debug_cam->frame,p,*debug_cam_tuning,static_cast<float>(frame_seconds)*30.f,false); // INFERRED 30 Hz presentation
+                    if (!light_panel.title.empty()) {
+                        p.ls_ud = mod_pad.move_y; p.ls_lr = mod_pad.move_x;
+                        p.rs_ud = mod_pad.look_y; p.rs_lr = mod_pad.look_x;
+                        p.speed = static_cast<float>(mod_pad.right_trigger) / 255.f;
+                        if (found_slot < 0 && !options.hidden) {
+                            const auto key = [&](int code) { return viewer.key_down(code) ? 1.f : 0.f; };
+                            p.ls_ud = key('W') - key('S');
+                            p.ls_lr = key('D') - key('A');
+                            p.rs_ud = key('I') - key('K');
+                            p.rs_lr = key('L') - key('J');
+                            p.dpad_ud = key(VK_SPACE) - key(VK_CONTROL);
+                            p.speed = key(VK_SHIFT);
+                        }
+                    }
+                    if (!light_panel.modal)
+                        mc::step(debug_cam->frame,p,*debug_cam_tuning,static_cast<float>(frame_seconds)*30.f,false); // INFERRED 30 Hz presentation
                     { // the view the renderer draws (sub_82672178: mManualCam; GetFOVY 827A0DD8: its mFOV)
                         const auto an=mc::angles(debug_cam->frame);auto& v=debug_cam->camera;debug_cam->previous=v;
                         v.position={debug_cam->frame.w[0],debug_cam->frame.w[1],debug_cam->frame.w[2]};v.yaw=an.yaw;v.pitch=an.pitch;v.roll=an.roll;
@@ -13529,10 +13667,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     }
                     const bool b_pressed=(g.wButtons&XINPUT_GAMEPAD_B)&&!(debug_cam->previous_buttons&XINPUT_GAMEPAD_B);
                     debug_cam->previous_buttons=g.wButtons;
-                    if(b_pressed||test_b||viewer.key_pressed(VK_ESCAPE)){
+                    if ((b_pressed || test_b || viewer.key_pressed(VK_ESCAPE)) && light_panel.title.empty()) {
                         const auto& c=debug_cam->camera;
                         debug_cam_fov=debug_cam->frame.fov_degrees;
-                        if(respawn&&wipeout&&graph&&lab.skater()){
+                        if (respawn && wipeout && graph && lab.skater()) {
                             const float sn=std::sin(c.yaw),cs=std::cos(c.yaw);
                             viewer::marker::Mark t=rf::kIdentity;t[0]={cs,0.f,-sn,0.f};t[2]={sn,0.f,cs,0.f};t[3]={c.position.x,c.position.y,c.position.z,1.f}; // Ri, Up, At (the view's heading)
                             const rf::V4 start{t[3][0],t[3][1]+0.75f,t[3][2],0.f},end{start[0],start[1]-500.f,start[2],0.f};
@@ -15010,6 +15148,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     auto path=*mission_complete_shot;path.replace_filename(path.stem().string()+"-timer.png");viewer.request_screenshot(path);std::cout<<"MISSION_TIMER screenshot "<<path.string()<<" at "<<*left5<<" s ("<<(menu&&menu->hud_timer_screen()?menu->hud_timer_screen()->describe():std::string("none"))<<")"<<'\n';}
                 if(!mission_host->follow_remaining())timer_logged=timer_shot=false;
                 if(trail_textures){ // ==== missions ==== the follow trail ribbon (follow_trail.hpp), rebuilt each frame against the camera
+                    ftl_ribbon::neon_sink=assets::host_graphics().neon_indicators?&neon_paths:nullptr; // Neon Indicators: each strip as a neon tube too
                     std::vector<render::RibbonVertex> ribbon;std::vector<render::RibbonBatch> ribbon_batches;
                     const auto& cam=viewer.camera().position;
                     ftl_trail.build(trail_style,{cam.x,cam.y,cam.z},ribbon,ribbon_batches);
@@ -15163,7 +15302,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             frame.add(spline,rs,axes,e->at,trail_style.colour_texture,trail_style.background_texture); // location_ribbon.hpp
                         }
                         frame.append_to(ribbon,ribbon_batches); // 0x827AFC80: every back (darken) pass, then every front (default) pass
-                        static std::size_t last_drawn=~std::size_t{0};if(frame.blocks.size()!=last_drawn){last_drawn=frame.blocks.size();std::cout<<"SIGNUP_INDICATORS drawn "<<frame.blocks.size()<<" of "<<visible.size()<<" within 400 m\n";}
+                        static std::size_t last_drawn=~std::size_t{0};if(frame.blocks.size()!=last_drawn){last_drawn=frame.blocks.size();std::cout<<"SIGNUP_INDICATORS drawn "<<frame.blocks.size()<<" of "<<visible.size()<<" within 400 m\n";
+                            for(const auto& [d2,e]:visible)std::cout<<"SIGNUP_INDICATOR "<<e->id<<" at "<<e->at[0]<<','<<e->at[1]<<','<<e->at[2]<<" ("<<std::sqrt(d2)<<" m)\n";}
                         viewer.set_ribbon_splines(std::move(frame.blocks));
                     }
 #if defined(SKATE3_HAS_CHALLENGE)
@@ -15276,6 +15416,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #endif
                     else if(options.game_big_dir&&!park_session::live)viewer.set_ribbon_splines({});
                     for(const auto& shot:mission_shots)if(viewer.presented_frames()==shot.first&&!ribbon.empty())std::cout<<"MISSION_TRAIL ribbon "<<ribbon.size()<<" vertices, "<<ribbon_batches.size()<<" batches, first "<<ribbon.front().position[0]<<","<<ribbon.front().position[1]<<","<<ribbon.front().position[2]<<" texture "<<ribbon.front().texture<<" camera "<<cam.x<<","<<cam.y<<","<<cam.z<<" leader "<<(lw_system&&lw_system->leader_position()?(*lw_system->leader_position())[0]:0.f)<<std::endl;
+                    ftl_ribbon::neon_sink=nullptr;
                     viewer.set_world_ribbons(std::move(ribbon),std::move(ribbon_batches));}
                 // ==== missions ==== --mission-follow-diag: HOST stand-in for a human following the leader (scripted pad input
                 // cannot steer the route): every 2 s the T-reset teleport puts the skater on the leader's trail.
@@ -15447,6 +15588,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         else if(action.starts_with("lstick=")||action.starts_with("rstick=")){ // the park editor's sticks, held until changed ("lstick=0/1")
                             auto& stick=action[0]=='l'?menu_test_sticks[0]:menu_test_sticks[1];
                             sscanf_s(action.c_str()+7,"%f/%f",&stick[0],&stick[1]);
+                        }
+                        else if (action.starts_with("lamp-pointer=") && options.hidden) {
+                            if (action == "lamp-pointer=off") menu_test_lamp_pointer.reset();
+                            else {
+                                std::array<float,3> pointer{};
+                                if (sscanf_s(action.c_str() + 13, "%f/%f/%f", &pointer[0], &pointer[1], &pointer[2]) == 3)
+                                    menu_test_lamp_pointer = pointer;
+                            }
                         }
                         else if(action.starts_with("pad=")){ // the editors' held buttons / triggers (FE key codes + the GodHand's held actions)
                             static const std::map<std::string,WORD,std::less<>> bits{{"a",XINPUT_GAMEPAD_A},{"b",XINPUT_GAMEPAD_B},{"x",XINPUT_GAMEPAD_X},{"y",XINPUT_GAMEPAD_Y},
@@ -15635,6 +15784,21 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     menu->pad_triggers={std::max(menu->pad_triggers[0],menu_test_pad.lt),std::max(menu->pad_triggers[1],menu_test_pad.rt)};}
                 menu->park_edit().trace_keys=!menu_inputs.empty(); // the editors' key-code trace for the controls tests
                 menu->set_challenge_active(mission_host&&mission_host->follow_active());
+                { // ==== controller cam ==== the inputs of the tick on screen: the editor's playhead (the rows of the demo in it, else this
+                  // run's history), a rendered demo's last tick (as the HUD, the frame before this frame's ticks)
+                    const replay::demo::Row* row=nullptr;
+                    static const auto test_controller=[]{char* e=nullptr;std::size_t n=0;std::string v;if(_dupenv_s(&e,&n,"SKATE3_TEST_CONTROLLER")==0&&e)v=e;std::free(e);return v;}();
+                    if(!test_controller.empty()&&menu->replay_active()&&menu->controller_skin()==replay::ControllerSkin::off&&menu->replay_editor().model.set_controller_cam){ // test hook: SKATE3_TEST_CONTROLLER=xbox|ps
+                        const auto said=menu->replay_editor().model.set_controller_cam(test_controller=="ps"?2:1);if(!said.empty())std::cout<<"CONTROLLER_CAM "<<said<<'\n';}
+                    if(demo_render&&g_render_controller!=replay::ControllerSkin::off&&menu->controller_skin()!=g_render_controller){
+                        menu->set_controller_skin(g_render_controller);menu->set_controller_only(render_no_hud);}
+                    if(menu->controller_skin()!=replay::ControllerSkin::off){
+                        if(menu->replay_active()){const auto t=menu->replay_editor().shown_tick();
+                            if(editor_demo_file){if(t<editor_demo_inputs_rows.size())row=&editor_demo_inputs_rows[static_cast<std::size_t>(t)];}
+                            else row=history.row(t);}
+                        else if(demo_render&&demo_file&&demo_tick>0&&demo_tick-1<demo_file->rows.size())row=&demo_file->rows[static_cast<std::size_t>(demo_tick-1)];}
+                    if(row)menu->set_controller_input(replay::ControllerInput{row->buttons,row->left_trigger,row->right_trigger,row->left_x,row->left_y,row->right_x,row->right_y});
+                    else menu->set_controller_input(std::nullopt);}
                 {const skate3::viewer::frame_profile::Scope profile_hud(skate3::viewer::frame_profile::hud);menu->frame(viewer,menu_buttons,options.screenshot?1.0/60.0:frame_seconds);} // HOST diagnostic scope
                 if(pad_trace){ // ==== pad poll rate ==== each button press the menus got (their `pressed`: down now, up last frame)
                     if(const WORD pressed=static_cast<WORD>(menu_buttons&~pad_trace_menu_buttons))
@@ -15698,8 +15862,18 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(world_emitters)music_system->set_zone(world_emitters->music_zone(),music_speed_kmh,music_bailed,static_cast<float>(frame_seconds));
                     if(board_audio)board_audio->set_music_inputs(music_system->playing(),gs.music_volume,music_system->zone_inside(),music_system->zone_latched());
                     held_mixer_tick(); // ==== volume sliders ==== (above) before the Music object's output is read
-                    const auto level=board_audio?board_audio->music_volume_level(static_cast<std::size_t>(music_system->vol_type()))
-                                                :static_cast<std::int32_t>(std::clamp(gs.music_volume,0.f,1.f)*32767.f);
+                    const auto mix_level=board_audio?board_audio->music_volume_level(static_cast<std::size_t>(music_system->vol_type()))
+                                                    :static_cast<std::int32_t>(std::clamp(gs.music_volume,0.f,1.f)*32767.f);
+                    // ==== Media Controls mod ==== the game's own soundtrack under the Windows music (its Game Music row: Muted, When
+                    // Paused = only while nothing plays in Windows, On). It keeps playing underneath, silent; When Paused fades over
+                    // half a second each way. Challenge and race music too.
+                    static float media_music=-1.f;
+                    const auto& media_settings=skate3::modding::media_controls();
+                    const float media_want=!media_settings.on||media_settings.game_music==2?1.f:media_settings.game_music==0?0.f
+                                           :(skate3::modding::windows_media::now().playing?0.f:1.f);
+                    if(media_music<0.f||(media_settings.on&&media_settings.game_music==0))media_music=media_want; // (no fade into a fixed mute)
+                    else{const float fade=static_cast<float>(frame_seconds)*2.f;media_music=std::clamp(media_want,media_music-fade,media_music+fade);}
+                    const auto level=static_cast<std::int32_t>(static_cast<float>(mix_level)*media_music);
 #if defined(SKATE3_HAS_MISSIONS)
                     { // ==== music ==== challenge music (TriggerMissionMusic -> MusicSystem::ChallengeTrigger) on the challenge runtime's edges.
                       // HOST bridge: the port has no challenge Lua; accept = Countdown + Start, completion = AlmostOver (3 s fade),
@@ -15752,7 +15926,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     music_system->update(static_cast<float>(frame_seconds),level);
                     // MusicSystem per-frame hook 8249A7E8: a new song in the player state (7) with the FE music volume above
                     // 0.05 raises the now-playing popup (Chyron::Display). Free-skate (state 4) songs: not seen in the code read.
-                    if(const auto started=music_system->take_song_started();started&&music_system->player_state()&&gs.music_volume>0.05f){
+                    // (not a song the Media Controls mod keeps silent: the popup is the Windows track's then)
+                    if(const auto started=music_system->take_song_started();started&&music_system->player_state()&&gs.music_volume>0.05f&&media_want>0.f){
                         const auto info=music_system->song_info(*started);
                         menu->show_now_playing(info.title,info.artist,info.album);
                     }
@@ -15762,6 +15937,32 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     static int last_vol_type=-1; // diagnostics: the level each time the volume type changes (DJ 3, FE 5, player 6)
                     if(music_system->playing()&&music_system->vol_type()!=last_vol_type){last_vol_type=music_system->vol_type();
                         std::cout<<"MUSIC volume type now "<<last_vol_type<<" level "<<level<<'\n';}
+                }
+                { // ==== Media Controls mod ==== the now-playing popup (Chyron::Display, as a new Music Player song raises it) for the
+                  // Windows music: a new track, or the music starting again after a pause (LB + A, a media key, the app). A new track
+                  // waits while a menu or the Replay Editor is up; one that changes while paused shows when it plays.
+                    namespace wm=skate3::modding::windows_media;
+                    static std::uint64_t media_shown_track=0,media_cover_serial=0;static bool media_was_playing=false,media_popup_up=false;
+                    static_assert(viewer::host::PauseMenuHost::kAlbumArtSize==wm::cover_size);
+                    const auto& mc=skate3::modding::media_controls();
+                    if(mc.on&&wm::is_open()){
+                        const auto now_playing=wm::now();
+                        // The album cover (the session's thumbnail) into the popup's reserved texture, once per new picture. One that
+                        // arrives after its track's popup went up is put on that card.
+                        const bool cover=now_playing.cover&&menu->album_art_slot();
+                        if(cover&&now_playing.cover_serial!=media_cover_serial){
+                            assets::SkateTexture art;art.name="media:album_art";art.width=art.height=wm::cover_size;art.rgba=*now_playing.cover;
+                            viewer.update_ui_texture(*menu->album_art_slot(),art);media_cover_serial=now_playing.cover_serial;
+                            if(media_popup_up&&now_playing.track==media_shown_track)menu->set_now_playing_cover(true);}
+                        const bool new_track=now_playing.track!=media_shown_track,resumed=now_playing.playing&&!media_was_playing;
+                        if((new_track||resumed)&&!menu->active()&&!menu->replay_active()){
+                            if(mc.popup&&now_playing.playing&&!now_playing.title.empty()){
+                                menu->show_now_playing(now_playing.title,now_playing.artist,now_playing.album,cover);media_popup_up=true;
+                                std::cout<<"MEDIA popup: "<<wm::utf8(now_playing.title)<<(cover?" (with its album cover)":"")<<'\n';}
+                            media_shown_track=now_playing.track;}
+                        if(media_popup_up&&!menu->now_playing_up())media_popup_up=false;
+                        media_was_playing=now_playing.playing;
+                    }else media_was_playing=false;
                 }
                 held_mixer_tick(); // ==== volume sliders ==== no music: the world's sounds still follow the SFX slider
                 session.settings=menu->freeskate_options_model();
@@ -16561,7 +16762,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(menu&&editor_demo_pending){ // ==== demo player ==== a demo's recorded frames into the editor (Load Demo), this game as it is
                 auto pending=std::move(*editor_demo_pending);editor_demo_pending.reset();
                 if(menu->show_in_editor(std::move(pending.frames))){
-                    editor_demo_file=pending.file;editor_demo_clip=pending.header.clip;editor_demo_rows=pending.rows;
+                    editor_demo_file=pending.file;editor_demo_clip=pending.header.clip;editor_demo_rows=pending.rows;editor_demo_inputs_rows=std::move(pending.inputs);
                     auto& model=menu->replay_editor().model;model.render_video=[&]{menu->open_render_settings();};model.validate=editor_demo_validate;model.view_inputs=editor_demo_inputs;
                     std::cout<<"DEMO_EDITOR shows "<<pending.file.string()<<" from its recorded frames\n";}
                 else editor_messages.push_back("This demo's recorded frames could not be shown");}
@@ -16570,7 +16771,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(!demo_editor_armed&&demo_tick>=clip_start){demo_editor_armed=true;auto& recorder=menu->replay_editor().recorder;
                     recorder.clear();recorder.set_capacity(static_cast<std::size_t>(demo_file->rows.size()-clip_start)+120);}
                 if(demo_done&&!demo_editor_opened){demo_editor_opened=true;
-                    editor_demo_file=*demo_play_path;editor_demo_clip=demo_file->header.clip;editor_demo_rows=demo_file->rows.size();
+                    editor_demo_file=*demo_play_path;editor_demo_clip=demo_file->header.clip;editor_demo_rows=demo_file->rows.size();editor_demo_inputs_rows=demo_file->rows;
                     auto& model=menu->replay_editor().model;
                     model.render_video=[&]{menu->open_render_settings();};model.validate=editor_demo_validate;model.view_inputs=editor_demo_inputs; // the editor menu's Render Video / Validate / View Inputs
                     if(!menu->open_replay_editor())std::cout<<"DEMO_EDITOR could not open (no editor movie or no recording)\n";}
@@ -16866,8 +17067,20 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         const bool can_use=session_marker.mark().has_value();
                         if(model.can_use_marker!=can_use){model.can_use_marker=can_use;quick->refresh();}
                         // ==== LB quick menu ==== the music rows (GetPhoneListCanShowMusicOption 826611A8): Restart Song / Next Track
-                        const bool music_rows=music_system&&music_system->quick_menu_music_available(menu->game_settings().music_volume);
+                        // ==== Media Controls mod ==== with the mod on they are the Windows music's: shown while an app has a media session,
+                        // D-pad Left = previous track (an app restarts the song first when it is a few seconds in, as its media key does),
+                        // D-pad Right = next track, and LB + A = play / pause (fe select).
+                        namespace wm=skate3::modding::windows_media;
+                        const bool media_rows=skate3::modding::media_controls().on&&wm::is_open();
+                        const bool music_rows=media_rows?wm::now().session
+                                                        :music_system&&music_system->quick_menu_music_available(menu->game_settings().music_volume);
                         if(model.music!=music_rows){model.music=music_rows;quick->refresh();std::cout<<"QUICK_MENU music rows "<<(music_rows?"on":"off")<<'\n';}
+                        { // ==== Media Controls mod ==== the A row (Pause Music / Play Music) under the music rows: the movie's sixth row
+                            const bool play_row=media_rows&&music_rows,playing=play_row&&wm::now().playing;
+                            if(model.play_pause!=play_row){model.play_pause=play_row;model.music_playing=playing;quick->refresh();
+                                std::cout<<"QUICK_MENU play/pause row "<<(quick->play_pause_row()?"on":play_row?"off (no room: the reset row)":"off")<<'\n';}
+                            else if(model.music_playing!=playing){model.music_playing=playing;quick->relabel();}
+                        }
                         static int restart_ticks=-1,next_ticks=-1;
                         if(lb&&!menu->active()){
                             if(!quick->is_open())menu->queue_fe_sound(0x61F19941u); // PhoneList ReceiveInput 826682B0: fe cellphone_activate on opening
@@ -16879,10 +17092,23 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 if(!held){ticks=-1;return false;}
                                 if(ticks<0){ticks=0;return true;}
                                 ticks+=steps;if(ticks>=12){ticks-=12;return true;}return false;};
-                            const bool restart=pulse((marker_buttons&XINPUT_GAMEPAD_DPAD_LEFT)!=0,restart_ticks);
-                            const bool next=pulse((marker_buttons&XINPUT_GAMEPAD_DPAD_RIGHT)!=0,next_ticks);
-                            if(music_rows&&restart){menu->queue_fe_sound(0xDB6349B1u);music_system->restart_song();std::cout<<"QUICK_MENU restart song\n";}
-                            if(music_rows&&next){menu->queue_fe_sound(0xAEC71C38u);music_system->next_song();std::cout<<"QUICK_MENU next track\n";}
+                            // The Windows music takes one track a press (no repeat: a press of a fifth of a second already
+                            // reached the 12-tick pulse and skipped two tracks in the fake-session run, MEDIA_CONTROLS.md).
+                            const bool left_held=(marker_buttons&XINPUT_GAMEPAD_DPAD_LEFT)!=0,right_held=(marker_buttons&XINPUT_GAMEPAD_DPAD_RIGHT)!=0;
+                            const bool left_press=left_held&&restart_ticks<0,right_press=right_held&&next_ticks<0;
+                            const bool restart=pulse(left_held,restart_ticks);
+                            const bool next=pulse(right_held,next_ticks);
+                            if(music_rows&&(media_rows?left_press:restart)){menu->queue_fe_sound(0xDB6349B1u);
+                                if(media_rows){wm::send(wm::Command::previous);std::cout<<"QUICK_MENU previous track (Windows media)\n";}
+                                else{music_system->restart_song();std::cout<<"QUICK_MENU restart song\n";}}
+                            if(music_rows&&(media_rows?right_press:next)){menu->queue_fe_sound(0xAEC71C38u);
+                                if(media_rows){wm::send(wm::Command::next);std::cout<<"QUICK_MENU next track (Windows media)\n";}
+                                else{music_system->next_song();std::cout<<"QUICK_MENU next track\n";}}
+                            static bool media_a_held=false;
+                            if(media_rows&&media_lb_a&&!media_a_held){
+                                if(music_rows)menu->queue_fe_sound(0xEA167A71u);
+                                wm::send(wm::Command::toggle_play_pause);std::cout<<"QUICK_MENU play/pause (Windows media, LB + A)\n";}
+                            media_a_held=media_lb_a;
                         }else{quick->close();restart_ticks=next_ticks=-1;}
                     }
                     menu->set_teleport_progress(marker_progress);
@@ -19178,6 +19404,79 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                                   options.screenshot?1.0/60.0:frame_seconds,steps/60.0});
             }
             if(menu)menu->replay_trace_=replay_trace; // also the BACK_REPLAY refusals while the editor is closed
+            { // ==== Skater Trail mod ==== (modding/src/builtin_mods.cpp SkaterTrail, assets::host_skater_trail) a neon trail behind the
+              // player's board: the path of the back of the board (a point every 10 cm; a jump over 5 m, a teleport or respawn, starts it again), smoothed
+              // (Catmull-Rom, as the follow trail's), bright at the board and out at `length` metres back or after kLife seconds (a board
+              // that stops leaves no trail). Not while the Replay Editor plays its recording.
+                constexpr float kLife=2.5f;
+                const auto trail=assets::host_skater_trail();
+                const auto trail_now=std::chrono::steady_clock::now();
+                const bool trail_live=trail.on&&!(menu&&menu->replay_active());
+                std::optional<std::array<float,3>> board_at;
+                if(!trail_live){skater_trail.clear();skater_trail_centre.reset();}
+                else if((board_at=viewer.body_position(options.board_body_id))){
+                    // The trail comes out of the back of the board, under its back truck: kBack metres behind the board's centre along the
+                    // way it is going and kDown lower. The way it is going, not the board's own axis: a spinning board (a shove-it, a flip)
+                    // keeps it behind the skater (user: "move it to the back of the board under the trucks ... offset from the back so
+                    // when the board spins it needs to stay behind the skater"). The travel is the centre's horizontal motion, smoothed;
+                    // a still board keeps the last. HOST display choices.
+                    constexpr float kBack=0.22f,kDown=0.05f;
+                    const std::array<float,3> centre_now=*board_at;
+                    if(skater_trail_centre){
+                        const float dx=centre_now[0]-(*skater_trail_centre)[0],dz=centre_now[2]-(*skater_trail_centre)[2],moved=std::hypot(dx,dz);
+                        if(moved>0.002f&&moved<5.f){
+                            float nx=dx/moved,nz=dz/moved;
+                            if(skater_trail_dir[0]!=0.f||skater_trail_dir[1]!=0.f){
+                                nx=skater_trail_dir[0]*0.7f+nx*0.3f;nz=skater_trail_dir[1]*0.7f+nz*0.3f;
+                                const float k=std::hypot(nx,nz);if(k>1e-4f){nx/=k;nz/=k;}}
+                            skater_trail_dir={nx,nz};}}
+                    skater_trail_centre=centre_now;
+                    board_at=std::array<float,3>{centre_now[0]-skater_trail_dir[0]*kBack,centre_now[1]-kDown,centre_now[2]-skater_trail_dir[1]*kBack};
+                    const auto& q=*board_at;
+                    float d2=0.f;
+                    if(!skater_trail.empty()){const auto& b=skater_trail.back().at;d2=(q[0]-b[0])*(q[0]-b[0])+(q[1]-b[1])*(q[1]-b[1])+(q[2]-b[2])*(q[2]-b[2]);}
+                    if(d2>25.f)skater_trail.clear();
+                    if(skater_trail.empty()||d2>0.01f)skater_trail.push_back({q,trail_now});
+                    float back=0.f; // drop what is past its length and its life
+                    for(std::size_t i=skater_trail.size();i-->1;){
+                        const auto& a=skater_trail[i].at;const auto& b=skater_trail[i-1].at;
+                        back+=std::sqrt((a[0]-b[0])*(a[0]-b[0])+(a[1]-b[1])*(a[1]-b[1])+(a[2]-b[2])*(a[2]-b[2]));
+                        if(back>trail.length+0.5f){skater_trail.erase(skater_trail.begin(),skater_trail.begin()+static_cast<std::ptrdiff_t>(i-1));break;}}
+                    while(skater_trail.size()>1&&std::chrono::duration<float>(trail_now-skater_trail.front().time).count()>kLife)skater_trail.pop_front();
+                }
+                if(trail_live&&board_at&&skater_trail.size()>=2){
+                    std::vector<SkaterTrailPoint> pts(skater_trail.begin(),skater_trail.end());
+                    pts.push_back({*board_at,trail_now}); // to the back of the board
+                    render::NeonPath path;
+                    const auto age=[&](const SkaterTrailPoint& s){return std::chrono::duration<float>(trail_now-s.time).count();};
+                    for(std::size_t i=0;i+1<pts.size();++i){
+                        const auto& a=pts[i>0?i-1:i].at;const auto& b=pts[i].at;const auto& c=pts[i+1].at;const auto& e=pts[i+2<pts.size()?i+2:i+1].at;
+                        const float age0=age(pts[i]),age1=age(pts[i+1]);
+                        for(int k=0;k<3;++k){
+                            const float t=static_cast<float>(k)/3.f,t2=t*t,t3=t2*t;
+                            render::NeonPathPoint np;
+                            for(int r=0;r<3;++r)np.position[r]=0.5f*(2.f*b[r]+(-a[r]+c[r])*t+(2.f*a[r]-5.f*b[r]+4.f*c[r]-e[r])*t2+(-a[r]+3.f*b[r]-3.f*c[r]+e[r])*t3);
+                            np.fade=age0+(age1-age0)*t; // the age for trail_now: the fade below
+                            path.points.push_back(np);}
+                    }
+                    {render::NeonPathPoint np;for(int r=0;r<3;++r)np.position[r]=pts.back().at[r];np.fade=0.f;path.points.push_back(np);}
+                    float back=0.f; // fade: by the distance back from the board and by the age
+                    for(std::size_t i=path.points.size();i-->0;){
+                        if(i+1<path.points.size()){const auto& a=path.points[i+1].position;const auto& b=path.points[i].position;
+                            back+=std::sqrt((a[0]-b[0])*(a[0]-b[0])+(a[1]-b[1])*(a[1]-b[1])+(a[2]-b[2])*(a[2]-b[2]));}
+                        const float by_length=std::clamp(1.f-back/trail.length,0.f,1.f),by_age=std::clamp(1.f-path.points[i].fade/kLife,0.f,1.f);
+                        const float x=std::min(by_length,by_age);
+                        path.points[i].fade=x*x*(3.f-2.f*x);}
+                    if(trail.colour==-2&&trail_textures)path.texture=trail_style.colour_texture; // the HUD colour: the indicators' blue, swapped as theirs
+                    else{const auto rgb=trail.colour>=0?static_cast<std::uint32_t>(trail.colour):0x4D99FFu; // -1 (or no textures): the blue
+                        path.colour[0]=static_cast<float>((rgb>>16)&0xFFu)/255.f;path.colour[1]=static_cast<float>((rgb>>8)&0xFFu)/255.f;
+                        path.colour[2]=static_cast<float>(rgb&0xFFu)/255.f;path.colour[3]=1.f;}
+                    path.radius=trail.radius;
+                    path.light=trail.light?0.5f:0.f;
+                    neon_paths.push_back(std::move(path));
+                }
+            }
+            viewer.set_neon_paths(std::exchange(neon_paths,{})); // ==== neon paths ==== this frame's (the follow trails' and the Skater Trail's)
             viewer.set_replay_stream_focus(std::nullopt);
             if(menu&&menu->replay_active()){ // ==== replay editor ==== the editor's pad, then the take at the playhead replaces this frame's presentation
                 const bool test=replay_test_frames>0;if(test)--replay_test_frames;
@@ -19269,7 +19568,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(demo_render&&!render_status.empty())viewer.set_status(render_status); // ==== demo render ==== the progress in the title
         }
         g_render_video_asked=nullptr; // ==== demo render ==== (it holds this run's state)
-        if(menu){auto& model=menu->replay_editor().model;model.render_video=nullptr;model.demo_list=nullptr;model.load_demo=nullptr;model.validate=nullptr;model.view_inputs=nullptr;model.take_message=nullptr;} // (as do these: a carried menu outlives the run)
+        if(menu){auto& model=menu->replay_editor().model;model.render_video=nullptr;model.demo_list=nullptr;model.load_demo=nullptr;model.validate=nullptr;model.view_inputs=nullptr;model.take_message=nullptr;
+            model.controller_cam=nullptr;model.set_controller_cam=nullptr;menu->set_controller_input(std::nullopt);} // (as do these: a carried menu outlives the run)
         if(validate_job){TerminateProcess(validate_job->process,1);close_headless(*validate_job);validate_job.reset();} // ==== demo validate ==== a check still running goes with the run
         if(history.on()&&history.clip_from()){ // ==== demo files v2 ==== the run ends with a clip open (F9 not pressed again, --demo-record): it is saved
             if(const auto saved=save_clip(*history.clip_from(),history.ticks(),demo_record_path.value_or(std::filesystem::path()),""))std::cout<<"DEMO the open clip is saved as the run ends\n";
@@ -20049,7 +20349,11 @@ int main(int argc,char** argv){
     try{
         if(!playtest_layout::vulkan_available())
             throw std::runtime_error("Vulkan was not found (vulkan-1.dll).\n\nUpdate your graphics driver (NVIDIA / AMD / Intel) and try again.");
-        playtest_layout::prepare(*layout,hidden);
+        std::filesystem::path dlc_override;
+        for (int i = 1; i + 1 < argc; ++i) {
+            if (std::string_view(argv[i]) == "--dlc-dir") dlc_override = argv[++i];
+        }
+        playtest_layout::prepare(*layout,hidden,dlc_override);
         if(viewer_arguments){args.assign(argv,argv+argc);} // a recording's restart: the viewer's arguments as the first process had them
         else args=playtest_layout::arguments(*layout,argc,argv);
         // ==== custom maps ==== the player's maps beside skate 3.exe (the game works in gamedata\cache\files)

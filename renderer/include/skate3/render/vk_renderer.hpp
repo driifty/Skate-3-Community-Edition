@@ -2,6 +2,7 @@
 #include "skate3/render/camera.hpp"
 #include "skate3/render/collision_mesh.hpp"
 #include "skate3/render/gizmos.hpp"
+#include "skate3/render/host_glow_paint.hpp"
 #include "skate3/render/render_resolution.hpp"
 #include "skate3/render/shadows.hpp"
 #include "skate3/render/visual_map.hpp"
@@ -278,6 +279,8 @@ struct FrameParams {
     std::span<const RibbonVertex> backdrop;
     // The constant blocks of the RibbonBatch::spline_block batches (spline_defaultVS run on the GPU, ribbon_spline.vert).
     std::span<const SplineBlock> ribbon_splines;
+    // HOST (Neon Indicators, the Skater Trail mod): glowing tubes along centre lines (render/ui.hpp NeonPath), with their bloom and light.
+    std::span<const NeonPath> neon_paths;
     // The skate.Park ribbon labels (0x82869488, after the gizmo in 0x8277F838: the scene target, before the post effects): glyph quads as
     // triangle lists, font technique 0x77D60133 (depth 8307DDA8 LESSEQUAL + z write, blend 8307DEBC SRC_ALPHA / INV_SRC_ALPHA, raster
     // 830782E4 none, font_FontVS / font_FontPS). Needs upload_ui_textures.
@@ -345,6 +348,7 @@ public:
     // Progress runs on the render thread between completed transfer batches.
     // It may present UI-only frames; it must not start another scene upload.
     VisualMapStats upload_visual_map(const VisualMapData&, std::span<const assets::SkateTexture>, const std::function<void()>& progress = {});
+    void set_automatic_glow_paint(GlowPaintLayers, std::vector<SignGlowLight>);
     // ---- world texture streaming (research/WORLD_STREAMING_TEXTURES.md)
     // Shows `texture` (the original stored format and mips) for map texture `id` (one-based, as the materials use it) instead of
     // the copy upload_visual_map uploaded; nullptr returns to that copy. The upload runs inside the next frames' command buffers

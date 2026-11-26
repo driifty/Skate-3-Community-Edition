@@ -410,7 +410,7 @@ def main() -> int:
         say("  config.ini: the defaults")
     else:
         added = add_missing_keys(config, "dev", ["startup_sequence"])
-        added += add_missing_keys(config, "mods", ["clean_replays"])
+        added += add_missing_keys(config, "mods", ["clean_replays", "skater_trail", "media_controls"])
         say("  config.ini: kept" + (f", added {', '.join(added)}" if added else ""))
     (out / "pak.bat").write_bytes(PAK_BAT.replace("\n", "\r\n").encode("ascii"))
     say("  pak.bat: zips this folder (--zip-only)")

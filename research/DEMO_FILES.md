@@ -523,6 +523,41 @@ inputs to flag macroing")
   %TEMP%\Skate 3 demo inputs\<demo> inputs.txt and opened with ShellExecute "open" (the player's .txt program; not in hidden
   runs).
 
+### The controller cam (2026-11-26; the user: "inside the same menu add a controller cam per se, pull your images from gamepad
+viewer, allow the user to toggle between ps and Xbox controller", then "Pull from here - https://gamepadviewer.com/")
+
+- The pictures: GamePad Viewer's classic overlay (gamepadviewer.com redirects to its beta; the classic one is
+  overlay.gamepadviewer.com/?p=1&s=0, an iframe of /loader/index.html). Skins `.controller.xbox` (xbox-assets/*.svg, 750 x 630)
+  and `.controller.ds4` (ps4-assets/*.svg, 806 x 598): Illustrator SVGs with <style> sheets (so not Direct2D's SVG: no CSS),
+  the Xbox base with an embedded PNG.
+- THE ART: first drawn placeholders (GDI+; the user through the CE main session: "Draw your own placeholders then I'll get
+  assets after the fact"). Then the user sent "their" SVGs (2026-11-26, PS4 then Xbox): all 15 were byte-for-byte GamePad
+  Viewer's served files (hash-compared with overlay.gamepadviewer.com/loader/*-assets/); asked whether they may go in the
+  repository, the user: "Repo, I have rights". So the 14 SVGs the layout uses are in replay/editor/art/controller/{xbox,ps4}
+  (README.md there: source, the user's word, how to change them; the Xbox quadrant.svg is not used, so not there).
+  `tools/make_controller_art.py` (was fetch_controller_images.py) turns each into the PNG beside it with Edge headless
+  (`--screenshot`, transparent background, 2 device pixels per SVG pixel: base 1500 x 1262 / 1614 x 1198; 407 KB of PNG in
+  all). The build puts them in the game: cmake/embed_files.cmake (cmake -P, a build step in replay/CMakeLists.txt) writes
+  generated/controller_art.cpp, `controller_art_file("xbox/base.png")` -> the PNG's bytes; `ControllerCam::load` decodes them
+  through WIC (a memory stream). A PNG in a controller folder still replaces a sheet (per sheet, at controller.txt's scale):
+  `controller\` beside the exe (with controller.txt), `SKATE3_CONTROLLER_DIR` overrides (tests: an empty folder = the game's
+  own); no local\controller fallback any more. The placeholders and GDI+ are gone.
+- The layout (replay/editor controller_cam.cpp `controller_quads`, ctest controller_cam_tests) is style.css's places and
+  background positions (a background repeats: a positive position x shows the sheet from width - x), and tester.js's
+  behaviour: a button is pressed past 0.25 (`pressed`: bumpers / back / start / Xbox d-pad shown, face buttons and the DS4
+  d-pad switch to their lit row, Xbox face buttons 5 px lower), triggers' opacity = their value, sticks move 22 CSS px per
+  unit outside a 0.25 dead zone (its 3D tilt is left out), rotateY(180deg) = mirrored. The Xbox quadrant (player number) and
+  the DS4 touchpad / PS button have no input in a demo: not drawn.
+- In the game: `ControllerCam::load` makes the sheets (the folder's PNGs, else the built-in ones, through WIC) into the pause host's UI textures
+  at start-up (UI textures get mips); `PauseMenuHost::draw_controller_cam` puts it bottom right, 22 % of the screen's height, over the replay and under
+  the editor's screens. The inputs: main.cpp each frame before the menu's frame: in the editor the row of
+  `EditorHost::shown_tick()` (the history tick of the sample at the playhead, `Recorder::sample` now carries it) from the
+  demo in the editor (its rows) or this run's `History::row`; in a headless render the demo's last tick (the HUD's timing).
+- The editor's menu row "Controller: <skin>" opens Off / Xbox / PlayStation (`EditorModel::controller_cam` /
+  `set_controller_cam`). Render Video passes `--render-controller xbox|ps`;
+  with the HUD off the UI layer is kept but holds the controller only (`set_controller_only`). Test hook:
+  `SKATE3_TEST_CONTROLLER=xbox|ps` turns it on as soon as an editor is open.
+
 ### The code's own folder (step 5, 2026-11-24)
 
 The user: the Replay Editor's code goes into a folder of its own ("in the code forsure"), laid out for a rebuild with proper

@@ -51,6 +51,7 @@ struct HostLighting {
     // sky's light level is below dusk), 2 always on. lamp_brightness scales their light (1 = the default).
     int street_lamps = 0;
     float lamp_brightness = 1.f;
+    std::array<float, 4> sun_temperature{}, lamp_temperature{}; // linear RGB at unit luminance, w = override enabled
     // Live Reflections: every reflective material (glass, water, shiny props) reflects a 256 x 256 cube rendered around the camera
     // (one face a frame, the world's opaque geometry) instead of the retail baked cube maps (vk_renderer.cpp record_reflect_face).
     bool live_reflections = false;
@@ -70,6 +71,10 @@ struct HostLighting {
     // Ambient Occlusion (the Skater XL maps whose post-processing has it): darkening in corners, under ledges and round objects,
     // from the depth of the drawn image (ambient_occlusion.frag; FrameParams::ambient_occlusion has the map's strength).
     bool ambient_occlusion = false;
+    // Neon Indicators: every location ribbon (challenge sign-up arrows, race chevrons and gates, Party Play / online indicators) gets a
+    // round glowing tube along its curve under its retail glow strips (vk_renderer.cpp neon_tubes, ribbon_tube.vert / .frag), and the
+    // arrows nearest the camera light their surroundings in their colour (map.frag host_neon_light).
+    bool neon_indicators = false;
 };
 inline std::mutex& host_sky_mutex() { static std::mutex m; return m; }
 inline HostLighting& host_lighting_storage() { static HostLighting l; return l; }
@@ -81,12 +86,23 @@ inline std::shared_ptr<const HostSkyImage>& host_sky_image_storage() { static st
 // spots: spotlights from a mod's list (entries with a direction): x, y, z, the direction it shines and its
 // size. Sizes (a mod's list; detected lamps are 1): the light's reach x size and its strength x size^2 (Lamp Size: Small 0.5,
 // Medium 1, Large 2). head_sizes runs beside heads, light_sizes beside lights (empty: all 1).
+enum class HostLampForm : std::uint8_t { radial, flood, softbox, tube };
+
+struct HostLampStyle {
+    std::array<float, 3> colour{1.f, 1.f, 1.f}; // linear RGB
+    float intensity = 1.f, cone = 0.82f;
+    bool custom_colour = false;
+    HostLampForm form = HostLampForm::radial;
+    float range = 0.f; // metres; zero derives the original radius from size
+};
+
 struct HostLamps {
     std::string district;
     std::vector<std::array<float, 4>> lights;
     std::vector<std::array<float, 3>> heads;
     std::vector<std::array<float, 7>> spots;
     std::vector<float> head_sizes, light_sizes;
+    std::vector<HostLampStyle> head_styles, light_styles, spot_styles;
     // A custom map's emissive objects (GLOW): centre xyz, radius, colour rgb (brightest channel 1), Emission Strength: map.frag draws
     // a halo in that colour around each (host_emissive_halo), soft by day, strong when the street lamps are lit.
     std::vector<std::array<float, 8>> glows;

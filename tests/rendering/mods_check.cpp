@@ -14,6 +14,7 @@
 #include "skate3/assets/host_settings.hpp"
 #include "skate3/assets/local_cas_graphics.hpp"
 #include "skate3/modding/mod_manager.hpp"
+#include "skate3/modding/windows_media.hpp"
 #include "skate3/render/host_sky.hpp"
 #include <algorithm>
 #include <cmath>
@@ -72,14 +73,18 @@ int main() {
         fs::create_directories(root);
         {
             const auto all = modding::builtin_mods();
-            check(all.size() == 6 && all[0].id == "clean-replays" && all[1].id == "custom-logos" &&
-                      all[2].id == "graphics-overhaul" && all[3].id == "hud-colours" && all[4].id == "party-play-plus" &&
-                      all[5].id == "regular-board-catch",
-                  "the game has six built-in mods");
+            check(all.size() == 8 && all[0].id == "clean-replays" && all[1].id == "custom-logos" &&
+                      all[2].id == "graphics-overhaul" && all[3].id == "hud-colours" && all[4].id == "media-controls" &&
+                      all[5].id == "party-play-plus" && all[6].id == "regular-board-catch" && all[7].id == "skater-trail",
+                  "the game has eight built-in mods");
             check(all[0].config_key == "clean_replays" && all[1].config_key == "custom_logos" &&
                       all[2].config_key == "graphics_overhaul" && all[3].config_key == "hud_colours" &&
-                      all[4].config_key == "party_play_plus" && all[5].config_key == "regular_board_catch",
+                      all[4].config_key == "media_controls" && all[5].config_key == "party_play_plus" &&
+                      all[6].config_key == "regular_board_catch" && all[7].config_key == "skater_trail",
                   "each has its on / off key for the launcher's config.ini");
+            check(all[0].default_on && all[1].default_on && all[2].default_on && all[3].default_on && !all[4].default_on &&
+                      all[5].default_on && !all[6].default_on && !all[7].default_on,
+                  "every mod starts on but Media Controls, Regular Board Catch and the Skater Trail");
             check(modding::mod_id("Graphics_Overhaul") == std::optional<std::string>("graphics-overhaul") && !modding::mod_id("nope"),
                   "--mod takes a mod's id or its config key, any case");
         }
@@ -88,10 +93,21 @@ int main() {
         std::vector<std::pair<std::string, bool>> choices;
         bool hide_show_prompt = false;
         std::array<float, 6> editor_camera{0.f, 5.f, 0.f, 0.f, 0.f, 1.f};
+        std::optional<float> wall_z;
         modding::ModManager mm(priv);
         mm.set_host({[] { return false; }, [&](const fs::path& p) { imported_logos.push_back(p); return true; },
-                     [&] { return std::optional{editor_camera}; }, {},
-                     [&](bool hidden) { hide_show_prompt = hidden; }});
+                     [&] { return std::optional{editor_camera}; },
+                     [&](std::array<float,3> from, std::array<float,3> dir, float reach) -> std::optional<std::array<float,6>> {
+                         if (!wall_z || std::abs(dir[2]) < 1e-4f) return std::nullopt;
+                         const float depth = (*wall_z - from[2]) / dir[2];
+                         if (depth < 0.f || depth > reach) return std::nullopt;
+                         return std::array<float,6>{from[0] + depth*dir[0], from[1] + depth*dir[1], *wall_z, 0.f, 0.f, 1.f};
+                     },
+                     [&](bool hidden) { hide_show_prompt = hidden; }, {},
+                     [](float x,float y,float) -> std::optional<modding::ModPaintPick> {
+                         return modding::ModPaintPick{x < 600.f ? "downtown/neon-sign" : "downtown/wall",
+                                                      {x/600.f,y/420.f},false};
+                     }});
         mm.on_choice([&](const modding::ModInfo& m) { choices.emplace_back(m.id, m.enabled); });
         mm.load_all();
         for (const auto& line : mm.take_log()) std::cout << "    " << line << '\n';
@@ -119,11 +135,47 @@ int main() {
         check(!mm.is_running("regular-board-catch") && read(priv / "mods.txt").find("regular-board-catch") == std::string::npos,
               "switched off again, it stops and mods.txt no longer names it (off is its default)");
         choices.clear(); // the checks below count their own reports
+        check(!info("skater-trail").loaded && !info("skater-trail").enabled && !assets::host_skater_trail().on,
+              "the Skater Trail starts off (a mod that starts off)");
+        mm.set_enabled("skater-trail", true);
+        pump();
+        check(info("skater-trail").loaded && assets::host_skater_trail().on && assets::host_skater_trail().colour == -2 &&
+                  assets::host_skater_trail().length == 6.f && read(priv / "mods.txt").find("on skater-trail") != std::string::npos,
+              "switched on, the Skater Trail draws (HUD colour, 6 m) and local/mods.txt keeps it on");
+        mm.set_enabled("skater-trail", false);
+        pump();
+        check(!assets::host_skater_trail().on && read(priv / "mods.txt").find("skater-trail") == std::string::npos,
+              "switched off again, no trail and nothing about it in local/mods.txt (it starts off)");
+        check(choices.size() == 2 && choices[0] == std::pair<std::string, bool>("skater-trail", true) &&
+                  choices[1] == std::pair<std::string, bool>("skater-trail", false),
+              "both Skater Trail switches are reported for the launcher's config");
+        choices.clear();
+        // ---- Media Controls: off by default; it only tells the game what to do (main.cpp connects to Windows, never this check)
+        check(!info("media-controls").loaded && !modding::media_controls().on && !modding::windows_media::is_open(),
+              "Media Controls starts off, and nothing connects to Windows' media session");
+        mm.set_enabled("media-controls", true);
+        pump();
+        check(modding::media_controls() == modding::MediaControlsSettings{true, 0, true} &&
+                  read(priv / "mods.txt").find("on media-controls") != std::string::npos && !modding::windows_media::is_open(),
+              "switched on, the game is told: the soundtrack Muted, the now-playing popup On (and the mod opens no connection itself)");
+        mm.set_enabled("media-controls", false);
+        pump();
+        check(!modding::media_controls().on && read(priv / "mods.txt").find("media-controls") == std::string::npos,
+              "switched off again, the game's music controls are its own again");
+        {
+            const std::string got = modding::windows_media::utf8(u"Caf\x00E9 \U0001F3B5");
+            std::string bytes;
+            for (const char c : got) { char b[4]; std::snprintf(b, sizeof b, "%02X ", static_cast<unsigned char>(c)); bytes += b; }
+            check(got == "Caf\xC3\xA9 \xF0\x9F\x8E\xB5", "Windows track names reach the rows as UTF-8 (" + bytes + ")");
+        }
+        choices.clear();
         check(assets::local_cas_graphics_enabled() && assets::host_graphics().mouse_lock, "Custom Logos turns on the picker and the mouse lock");
         check(assets::apt_hud_palette() == assets::AptHudPalette{}, "HUD Colours starts at Retail (nothing saved yet)");
         check(assets::host_graphics().fog == 1 && assets::host_graphics().light_bloom == 1.f && assets::host_graphics().street_lamps == 1 &&
-                  assets::host_graphics().live_reflections && assets::host_graphics().subsurface_skin && !assets::host_graphics().dynamic_lighting,
-              "Graphics Overhaul's defaults reach the engine: Fog Light, Light Bloom, Street Lamps Auto, Live Reflections, Subsurface Skin");
+                  assets::host_graphics().live_reflections && assets::host_graphics().subsurface_skin && assets::host_graphics().neon_indicators &&
+                  !assets::host_graphics().dynamic_lighting,
+              "Graphics Overhaul's defaults reach the engine: Fog Light, Light Bloom, Street Lamps Auto, Live Reflections, Subsurface Skin, "
+              "Neon Indicators");
 
         // ---- street lamp lists: the ones built into the game, the player's own, "auto"
         {
@@ -152,7 +204,7 @@ int main() {
             pump();
             mm.set_enabled("graphics-overhaul", false);
             check(!render::host_lamps_overridden() && !render::host_lamp_cursor() && assets::host_graphics().fog == 0 && !assets::host_graphics().live_reflections &&
-                      !assets::host_graphics().subsurface_skin,
+                      !assets::host_graphics().subsurface_skin && !assets::host_graphics().neon_indicators,
                   "switching Graphics Overhaul off drops its lamp list and puts the retail renderer settings back");
             mm.set_enabled("graphics-overhaul", true);
             pump();
@@ -215,9 +267,30 @@ int main() {
         tick(30);
         check(has(u"White"), "the row shows White at once");
 
+        // Media Controls' page (the fifth mod): Enabled, Now Playing, Game Music, Now Playing Popup.
+        mm.set_enabled("media-controls", true);
+        pump();
+        open_mod(4);
+        print_shown("in Media Controls");
+        check(has(u"Now Playing") && has(u"Starting") && has(u"Game Music") && has(u"Muted") && has(u"Now Playing Popup") && has(u"Version"),
+              "Media Controls' page: what Windows plays (not connected in this check), Game Music Muted, the popup switch");
+        for (int k = 0; k < kOwnRows + 1; ++k) press(assets::FeInput::down); // Game Music
+        press(assets::FeInput::right);
+        check(modding::media_controls().game_music == 1 && has(u"When Paused") &&
+                  read(priv / "mod-data" / "media-controls" / "storage.txt").find("game_music\tn:2") != std::string::npos,
+              "Right on Game Music picks When Paused, and it is saved");
+        press(assets::FeInput::down); // Now Playing Popup
+        press(assets::FeInput::left);
+        check(!modding::media_controls().popup, "Left on Now Playing Popup turns it off");
+        press(assets::FeInput::right);
+        mm.set_enabled("media-controls", false);
+        pump();
+        check(!modding::media_controls().on, "switched off from the check again");
+
         open_mod(2);
         print_shown("in Graphics Overhaul");
-        check(has(u"Enabled") && has(u"Dynamic Lighting") && has(u"Live Reflections") && has(u"Subsurface Skin") && has(u"Sky & Fog") && has(u"Night Lights") &&
+        check(has(u"Enabled") && has(u"Dynamic Lighting") && has(u"Live Reflections") && has(u"Subsurface Skin") && has(u"Neon Indicators") &&
+                  has(u"Sky & Fog") && has(u"Night Lights") &&
                   has(u"Lamp Editor") && has(u"Version") && has(u"By Skate 3 Community Edition") && !has(u"Sky Brightness"),
               "Graphics Overhaul's page: the main switches and its pages (Sky & Fog, Night Lights, Lamp Editor; their rows are not on it)");
         std::vector<skate3::render::UiVertex> graphics_vertices;
@@ -258,11 +331,20 @@ int main() {
         press(assets::FeInput::right);
         assets::host_graphics_tick();
         check(assets::host_graphics().ambient_occlusion, "Right turns Ambient Occlusion on again");
+        press(assets::FeInput::down); // Neon Indicators
+        press(assets::FeInput::left);
+        assets::host_graphics_tick();
+        check(!assets::host_graphics().neon_indicators && !skate3::render::host_lighting().neon_indicators,
+              "Left on Neon Indicators turns the tubes off, in the renderer too");
+        press(assets::FeInput::right);
+        assets::host_graphics_tick();
+        check(assets::host_graphics().neon_indicators && skate3::render::host_lighting().neon_indicators, "Right turns them on again");
         press(assets::FeInput::down); // Sky & Fog (a row that opens a page)
         press(assets::FeInput::select);
         tick(90);
         print_shown("in Graphics Overhaul > Sky & Fog");
-        check(has(u"Sky Rotation") && has(u"Sky Brightness") && has(u"Fog") && has(u"Light") && !has(u"Dynamic Lighting"),
+        check(has(u"Sky Rotation") && has(u"Sky Brightness") && has(u"Fog") && has(u"Light") &&
+              has(u"Sun Temperature") && has(u"Default") && !has(u"Dynamic Lighting"),
               "selecting Sky & Fog opens its own page");
         for (int k = 0; k < 2; ++k) press(assets::FeInput::down); // Sky Rotation
         press(assets::FeInput::right);
@@ -272,8 +354,14 @@ int main() {
         press(assets::FeInput::right);
         check(assets::host_graphics().fog == 2 && has(u"Medium"), "Right on Fog picks Medium");
         press(assets::FeInput::left);
+        press(assets::FeInput::down); // Sun Temperature
+        press(assets::FeInput::right);
+        const auto warm_light = render::host_lighting();
+        check(has(u"2000 K") && assets::host_graphics().sun_temperature_kelvin == 2000 &&
+              warm_light.sun_temperature[0] > warm_light.sun_temperature[2] && warm_light.lamp_temperature[3] == 0.f,
+              "Sun Temperature warms sunlight independently of the lamps");
         open_mod(2);
-        for (int k = 0; k < 8; ++k) press(assets::FeInput::down); // Night Lights (after Surface Detail, Ambient Occlusion and Sky & Fog)
+        for (int k = 0; k < 9; ++k) press(assets::FeInput::down); // Night Lights (after Surface Detail, Ambient Occlusion, Neon Indicators and Sky & Fog)
         press(assets::FeInput::select);
         tick(90);
         print_shown("in Graphics Overhaul > Night Lights");
@@ -285,33 +373,370 @@ int main() {
         check(skate3::render::host_lighting().street_lamps == 2, "the renderer gets Street Lamps On");
         press(assets::FeInput::left);
         check(assets::host_graphics().street_lamps == 1, "Left goes back to Auto");
+        check(has(u"Lamp Temperature") && has(u"Default"), "Night Lights lists Lamp Temperature at Default");
+        for (int k = 0; k < 3; ++k) press(assets::FeInput::down);
+        press(assets::FeInput::left);
+        const auto split_temperatures = render::host_lighting();
+        check(has(u"12000 K") && assets::host_graphics().lamp_temperature_kelvin == 12000 &&
+              split_temperatures.lamp_temperature[2] > split_temperatures.lamp_temperature[0] &&
+              split_temperatures.sun_temperature == warm_light.sun_temperature,
+              "Lamp Temperature cools lamps independently of sunlight");
+
 
         open_mod(2);
-        for (int k = 0; k < 9; ++k) press(assets::FeInput::down); // Lamp Editor (after Surface Detail, Ambient Occlusion, Sky & Fog, Night Lights)
+        for (int k = 0; k < 10; ++k) press(assets::FeInput::down); // Lamp Editor (after Surface Detail, Ambient Occlusion, Neon Indicators, Sky & Fog, Night Lights)
         press(assets::FeInput::select);
         tick(90);
         press(assets::FeInput::right);
-        check(assets::host_graphics().debug_camera && has(u"Lamp Size"), "Lamp Editor opens and makes Manual Cam available");
+        check(assets::take_debug_camera_state() == true, "enabling Lamp Editor requests freecam");
         load_district("EditorTest", 0);
         assets::set_debug_camera_active(true);
         pump();
-        check(render::host_lamp_cursor().has_value(), "an unobstructed camera ray still gives a cursor");
-        mm.frame(1. / 60., {0x1000, 0, 0}); // A
-        check(render::host_lamps()->heads.size() == 1, "A adds a lamp at the cursor");
+        const auto frame = [&](modding::ModPad pad) { mm.frame(1. / 60., pad); };
+        const auto tap = [&](std::uint16_t button) { frame({button}); pump(); };
+        const auto mouse = [&](float x, float y, bool down) {
+            modding::ModPad pad;
+            pad.pointer = std::array{x,y};
+            pad.pointer_down = down;
+            frame(pad);
+        };
+        const auto click = [&](float x, float y) { mouse(x,y,true); mouse(x,y,false); };
+        constexpr std::uint16_t a = 0x1000, b = 0x2000, y = 0x8000, lb = 0x0100, rb = 0x0200;
+        tap(rb);
+        check(assets::lamp_editor_panel().title == "Add light" && assets::lamp_editor_panel().widgets.size() == 7,
+              "a short RB opens the five-fixture library");
+        click(100.f, 145.f);
+        check(assets::lamp_editor_panel().grabbing && render::host_lamps()->heads[0][2] == 6.f,
+              "a fixture tracks the crosshair six metres ahead in open air");
+        wall_z = 12.f;
+        tap(a);
+        check(render::host_lamps()->heads[0] == std::array{0.f, 5.f, 11.75f},
+              "Place samples the current collision surface and offsets the light out of the wall");
+        tap(y);
+        check(assets::lamp_editor_panel().title == "Point", "Y inspects the selected fixture");
+        click(100.f, 175.f);
+        check(assets::lamp_editor_panel().colour_wheel, "the Colour button opens the editor");
+        mouse(209.f, 258.f, true);
+        mouse(87.1f, 258.f, true);
+        mouse(87.1f, 258.f, false);
+        const auto cyan = render::host_lamps()->head_styles.front();
+        check(cyan.custom_colour && cyan.colour[0] < .001f && cyan.colour[1] > .99f && cyan.colour[2] > .99f,
+              "dragging the wheel previews cyan rather than resetting the thumbstick hue");
+        click(380.f, 670.f);
+        check(!render::host_lamps()->head_styles.front().custom_colour, "clicking Cancel restores the previous colour");
+        click(100.f, 175.f);
+        click(87.1f, 258.f);
+        click(195.f, 490.f);
+        check(assets::lamp_editor_panel().value > .43f && assets::lamp_editor_panel().value < .51f,
+              "the brightness slider can be clicked directly without changing hue");
+        click(76.f, 670.f);
+        tap(b);
+        const auto lamp_file = priv / "mod-data" / "graphics-overhaul" / "lamps" / "EditorTest.txt";
+        auto saved_text = [&] {
+            std::ifstream in(lamp_file, std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>{});
+        };
+        const std::string original = saved_text();
+        const auto source = render::host_lamps()->heads[0];
+        frame({lb});
+        check(assets::lamp_editor_panel().title == "Paste light" && render::host_lamps()->heads.size() == 1 && saved_text() == original,
+              "holding LB copies the source immediately without creating a saved light");
+        editor_camera[0] = 2.f;
+        frame({lb});
+        const auto retargeted = render::host_lamps();
+        check(retargeted->heads.size() == 2 && retargeted->heads[0] == source &&
+              retargeted->heads[1] == std::array{2.f, 5.f, 11.75f} && saved_text() == original,
+              "the paste preview follows the moving camera's crosshair");
+        frame({lb | a});
+        const auto first_paste = saved_text();
+        check(assets::lamp_editor_panel().grabbing && render::host_lamps()->heads.size() == 2 && first_paste != original,
+              "LB and A save a paste and leave the copied fixture in hand");
+        frame({lb | a});
+        check(first_paste == saved_text(), "holding A does not repeat a paste");
+        frame({lb});
+        editor_camera[0] = 4.f;
+        frame({lb | a});
+        const std::string after_copy = saved_text();
+        const auto placed = render::host_lamps();
+        check(assets::lamp_editor_panel().grabbing && placed->heads.size() == 3 &&
+              placed->heads[0] == source && placed->heads[1] == std::array{2.f, 5.f, 11.75f} &&
+              placed->heads[2] == std::array{4.f, 5.f, 11.75f} &&
+              placed->head_styles[0].colour == placed->head_styles[2].colour &&
+              placed->head_styles[0].range == placed->head_styles[2].range && after_copy != first_paste,
+              "a second A press pastes the same fixture at the new target without refreshing LB");
+        editor_camera[0] = 5.f;
+        frame({lb});
+        check(render::host_lamps()->heads.size() == 4 && after_copy == saved_text(),
+              "the preview after two pastes is still transient");
+        frame({a});
+        check(!assets::lamp_editor_panel().grabbing && render::host_lamps()->heads.size() == 3 && after_copy == saved_text(),
+              "releasing LB discards the preview without turning a simultaneous A press into a fresh fixture");
         pump();
-        mm.frame(1. / 60., {0x4000, 0, 0}); // X
-        check(render::host_lamps()->heads.empty(), "X removes the lamp at the cursor");
+        frame({lb});
+        frame({lb | b});
+        frame({lb});
+        frame({lb | a});
+        check(!assets::lamp_editor_panel().grabbing && after_copy == saved_text(),
+              "B ends a paste session and held LB cannot start a new fixture");
         pump();
-        mm.frame(1. / 60., {0x8000, 0, 0}); // Y: spotlight origin
+        editor_camera[0] = 6.f;
+        click(640.f, 670.f);
+        check(assets::lamp_editor_panel().title == "Paste light", "clicking Copy enters a mouse paste session");
+        mouse(640.f, 360.f, true);
+        mouse(700.f, 320.f, true);
+        mouse(700.f, 320.f, false);
+        check(assets::lamp_editor_panel().grabbing && render::host_lamps()->heads.size() == 4 &&
+              render::host_lamps()->heads[3][1] > source[1], "releasing a mouse drag pastes and leaves the copy in hand");
+        tap(b);
         editor_camera[0] = 8.f;
+        tap(a);
+        check(!assets::lamp_editor_panel().grabbing && render::host_lamps()->heads.size() == 5 &&
+              render::host_lamps()->heads.back() == std::array{8.f, 5.f, 11.75f},
+              "A in freecam places the active fixture immediately outside a paste session");
+
+        const std::array forms{render::HostLampForm::radial, render::HostLampForm::flood,
+                               render::HostLampForm::softbox, render::HostLampForm::tube};
+        const std::array ranges{28.f, 55.f, 9.f, 12.f};
+        for (std::size_t i = 0; i < forms.size(); ++i) {
+            editor_camera[0] += 2.f;
+            tap(rb);
+            click(100.f, 150.f + 62.f * static_cast<float>(i + 1));
+            tap(a);
+            const auto fixture = render::host_lamps()->spot_styles.back();
+            check(fixture.form == forms[i] && fixture.range == ranges[i], "fixture sends its own emission form and reach to the renderer");
+            if (i == 0) {
+                const auto at_surface = render::host_lamps()->spots.front();
+                check(at_surface[5] == -1.f, "a new spotlight faces into the scene when placed on a wall");
+                tap(y);
+                click(100.f, 410.f);
+                check(assets::lamp_editor_panel().title == "Aim light", "the inspector starts aiming a directional fixture in freecam");
+                wall_z = 5.f;
+                editor_camera[0] += 1.f;
+                tap(a);
+                const auto aimed = render::host_lamps()->spots.front();
+                check(aimed[0] == at_surface[0] && aimed[2] == at_surface[2] && aimed[3] > .1f && aimed[5] < -.5f,
+                      "confirming aim points the beam at the camera's target while keeping the light in place");
+                wall_z = 12.f;
+            }
+        }
+        // The selected fixture is still a tube. Quick delete finds the nearest
+        // point by world distance without depending on selection or aim.
+        constexpr std::uint16_t r3 = 0x0080;
+        editor_camera = {2.f, 5.f, 11.70f, 0.f, 0.f, -1.f};
+        const std::array<float, 3> nearest{2.f, 5.f, 11.75f};
+        frame({r3});
+        const auto first_delete = saved_text();
+        const auto after_delete = render::host_lamps();
+        check(after_delete->heads.size() == 4 && after_delete->spots.size() == 4 &&
+              std::find(after_delete->heads.begin(), after_delete->heads.end(), nearest) == after_delete->heads.end(),
+              "R3 deletes the light closest to the camera even when a different light is selected");
+        frame({r3});
+        check(saved_text() == first_delete && render::host_lamps()->heads.size() == 4,
+              "holding the delete shortcut deletes only one fixture");
         pump();
-        mm.frame(1. / 60., {0x8000, 0, 0}); // Y: spotlight aim
-        check(render::host_lamps()->spots.size() == 1, "Y places the spotlight in two steps");
-        press(assets::FeInput::left);
+        editor_camera[0] = 4.f;
+        const auto& buttons = assets::lamp_editor_panel().widgets;
+        const auto delete_button = std::find_if(buttons.begin(), buttons.end(), [](const auto& item) {
+            return item.label == "Delete nearest";
+        });
+        check(delete_button != buttons.end(), "the world toolbar exposes a mouse action for nearest-light deletion");
+        if (delete_button != buttons.end())
+            click(delete_button->rect.x + 37.f, delete_button->rect.y + 18.f);
+        check(render::host_lamps()->heads.size() == 3 && saved_text() != first_delete,
+              "clicking Delete nearest saves the second deletion immediately");
+
+        const auto blocked = lamp_file.parent_path() / "BlockedLamps.txt";
+        const auto recovery = lamp_file.parent_path() / "BlockedLamps.txt.recovery";
+        std::filesystem::create_directory(blocked); // force atomic replacement to fail
+        load_district("BlockedLamps", 0);
+        pump();
+        editor_camera = {7.001f, 5.f, 0.f, 0.f, 0.f, 1.f};
+        tap(rb);
+        click(100.f, 145.f);
+        tap(a);
+        check(std::filesystem::is_regular_file(recovery) && render::host_lamps()->heads.size() == 1,
+              "a failed primary write saves the new light in the district recovery file");
+        if (std::filesystem::is_regular_file(recovery)) {
+            const auto restart_file = lamp_file.parent_path() / "RecoveredLamps.txt.recovery";
+            std::filesystem::copy_file(recovery, restart_file);
+            load_district("RecoveredLamps", 0); // no in-memory edit for this district
+            pump();
+            const auto lamps = render::host_lamps();
+            check(lamps->heads.size() == 1 && lamps->heads[0] == std::array{7.001f, 5.f, 11.75f},
+                  "a district can reload and promote a durable recovery file with exact placement");
+            std::filesystem::remove(blocked); // remove only the test's empty obstruction
+            mm.frame(1.1, {});
+            check(std::filesystem::is_regular_file(blocked) && !std::filesystem::exists(recovery),
+                  "the primary save is retried even after leaving the edited district");
+
+            tap(r3);
+            load_district("Plain", 0);
+            pump();
+            load_district("RecoveredLamps", 1);
+            pump();
+            check(render::host_lamps()->heads.empty() && render::host_lamps()->spots.empty(),
+                  "deleting the last light persists an empty list across district reload");
+        }
+        load_district("EditorTest", 0);
+        pump();
+        tap(b);
+        check(assets::take_debug_camera_state() == false && assets::lamp_editor_panel().title.empty(),
+              "exiting leaves the editor-owned camera and clears the toolbar");
         assets::set_debug_camera_active(false);
+        load_district("Plain", 0);
+        pump();
+        load_district("EditorTest", 0);
+        pump();
+        const auto restored = render::host_lamps();
+        check(restored->heads.size() == 3 && restored->spots.size() == 4 && restored->spot_styles[1].form == render::HostLampForm::flood &&
+              restored->spot_styles[3].form == render::HostLampForm::tube && restored->head_styles[1].custom_colour,
+              "district reload preserves fixture forms, deletions, and the applied colour");
         render::set_host_lamps(nullptr);
         pump();
-        check(!render::host_lamp_cursor() && !assets::host_graphics().debug_camera, "leaving Lamp Editor clears the cursor");
+        check(!assets::host_graphics().debug_camera && assets::host_graphics().street_lamps == 1,
+              "leaving Lamp Editor restores Street Lamps Auto");
+
+
+        // The visual picker uses the rendered face, so thin signs do not need collision.
+        {
+            render::VisualMapData scene;
+            scene.materials.resize(3);
+            scene.materials[1].albedo = 1;
+            scene.materials[1].flags = render::visual_material_flags::culls_back;
+            scene.materials[2].albedo = 2;
+            const std::array positions{std::array{-1.f,-1.f},std::array{0.f,1.f},std::array{1.f,-1.f}};
+            const std::array texcoords{std::array{0.f,0.f},std::array{.5f,1.f},std::array{1.f,0.f}};
+            for (std::uint32_t face = 0; face < 2; ++face) for (std::size_t i = 0; i < 3; ++i) {
+                assets::SkateVertex point{};
+                point.position[0] = positions[i][0]; point.position[1] = positions[i][1];
+                point.position[2] = face ? 4.f : 8.f;
+                point.material = face ? 1 : 2;
+                point.uv[0] = texcoords[i][0]; point.uv[1] = texcoords[i][1];
+                scene.opaque_indices.push_back(static_cast<std::uint32_t>(scene.vertices.size()));
+                scene.vertices.push_back(point);
+            }
+            scene.map_opaque_count = 6;
+            std::array<assets::SkateTexture,2> targets{};
+            targets[0].name = "bright sign"; targets[1].name = "back wall";
+            render::GlowPaintPicker picker;
+            picker.reset(scene,targets);
+            const auto picked = picker.pick({{0,0,0},{0,0,1}});
+            check(picked && picked->texture == "bright sign" && picked->uv == std::array{.5f,.5f},
+                  "the visual ray selects the front sign and interpolates the UV coordinates");
+            check(!picker.pick({{4,4,0},{0,0,1}}), "rays outside the geometry hit no texture");
+            const auto wrap = std::make_unique<render::GlowMask>();
+            render::paint_glow(*wrap,{0.f,.5f},8.f,1.f,false,false,0x0000ff00u);
+            const std::size_t mid = (render::glow_mask_size/2) * render::glow_mask_size;
+            check(((*wrap)[mid] >> 24) > 200 && ((*wrap)[mid+render::glow_mask_size-1] >> 24) > 200,
+                  "brush wraps smoothly across a tiled texture boundary");
+            render::paint_glow(*wrap,{0.f,.5f},8.f,1.f,false,false,0x000000ffu);
+            check(((*wrap)[mid] & 0x00ffffffu) == 0x000000ffu, "a new colour can paint over full-strength glow");
+            assets::SkateTexture sign;
+            sign.width = 4; sign.height = 2;
+            for (int row = 0; row < 2; ++row) {
+                for (int col = 0; col < 4; ++col) {
+                    const unsigned char red = col < 2 ? 0 : 144;
+                    sign.rgba.insert(sign.rgba.end(),{red,0,0,255});
+                }
+            }
+            const auto sign_mask = render::refine_sign_texture(sign,nullptr,.67f);
+            check(sign_mask && sign.width == 16 && sign.height == 8, "a small sign is upscaled from its loaded texels");
+            const auto panel = (*sign_mask)[mid+500];
+            check((*sign_mask)[mid] == 0 && (panel & 0x00ffffffu) == 144u && (panel >> 24) > 0 && (panel >> 24) < 65,
+                  "automatic sign glow preserves broad panel colour, caps its bloom and skips the dark backing");
+            sign.name = "panel";
+            assets::SkateMap sign_map;
+            sign_map.textures.push_back(std::move(sign));
+            sign_map.materials.emplace_back().textures[0] = 1;
+            for (const auto& pos : {std::array{0.f,0.f,0.f},std::array{2.f,0.f,0.f},std::array{0.f,2.f,0.f}}) {
+                assets::SkateVertex v{};
+                std::copy(pos.begin(),pos.end(),v.position);
+                v.uv[0] = .90f; v.uv[1] = .5f;
+                v.material = 1;
+                sign_map.geometry.vertices.push_back(v);
+            }
+            sign_map.geometry.indices = {0,1,2};
+            const auto lights = render::sign_glow_lights(sign_map,{{"panel",sign_mask}});
+            check(lights.size() == 1 && lights.front().normal.z > .99f && lights.front().radiance.x > 0.f &&
+                  lights.front().radiance.y == 0.f && lights.front().range > 4.f,
+                  "sign light follows the illuminated texture colour and the front of its world geometry");
+        }
+
+        load_district("PaintTest",0);
+        pump();
+        open_mod(2);
+        for (int k = 0; k < 11; ++k) press(assets::FeInput::down); // Glow Painter (below Surface Detail, Ambient Occlusion, Neon Indicators and the three pages)
+        press(assets::FeInput::select);
+        tick(90);
+        check(has(u"Glow Painter"), "Graphics Overhaul lists the Glow Painter");
+        press(assets::FeInput::right);
+        check(assets::take_debug_camera_state() == true, "Glow Painter requests freecam");
+        assets::set_debug_camera_active(true);
+        pump();
+        check(assets::lamp_editor_panel().widgets.front().value == "4 px", "Glow Painter starts with a fine brush");
+        click(39.f,511.f);
+        check(assets::lamp_editor_panel().widgets.front().value == "1 px", "the size slider reaches a one-texel radius");
+        click(150.f,511.f);
+        click(100.f,200.f);
+        check(assets::lamp_editor_panel().paint_mode && !render::glow_paint_layers(),
+              "first click selects a texture without painting");
+        click(531.f,513.f);
+        check(assets::lamp_editor_panel().modal && assets::lamp_editor_panel().title == "Glow colour",
+              "Colour opens the mouse colour picker");
+        mouse(150.f,175.f,true);
+        mouse(340.f,177.f,true);
+        mouse(340.f,177.f,false);
+        check(assets::lamp_editor_panel().widgets[1].fraction > .90f && !render::glow_paint_layers(),
+              "dragging the Hue slider chooses a custom colour without painting the scene");
+        click(184.f,371.f); // Pink preset
+        const auto preview = assets::lamp_editor_panel().widgets.front().colour;
+        check(preview[0] > .98f && preview[1] < .18f && preview[2] > .5f && !render::glow_paint_layers(),
+              "the pink swatch updates the preview without painting through the settings");
+        click(97.f,442.f);
+        const auto glow_file = priv / "mod-data" / "graphics-overhaul" / "glow-paint" / "PaintTest.s3glow";
+        mouse(100.f,200.f,true);
+        mouse(145.f,200.f,true);
+        const auto painted = render::glow_paint_layers();
+        check(painted && painted->contains("downtown/neon-sign") && !fs::exists(glow_file),
+              "mouse drag edits the glow preview before saving the stroke");
+        mouse(145.f,200.f,false);
+        const auto bridge = static_cast<std::size_t>(200.f/420.f*render::glow_mask_size)*render::glow_mask_size +
+            static_cast<std::size_t>(122.f/600.f*render::glow_mask_size);
+        const auto mask = render::glow_paint_layers()->at("downtown/neon-sign");
+        check(((*mask)[bridge] >> 24) > 180 && fs::is_regular_file(glow_file),
+              "the brush fills gaps along the stroke and saves on mouse up");
+        check(((*mask)[bridge] & 255u) == 255u && (((*mask)[bridge] >> 8) & 255u) < 50u,
+              "the saved stroke uses the selected colour");
+        click(800.f,200.f);
+        check(render::glow_paint_layers()->size() == 1, "the brush cannot paint the neighbouring texture");
+        click(196.f,670.f); // Erase
+        click(122.f,200.f);
+        check((*render::glow_paint_layers()->at("downtown/neon-sign"))[bridge] == 0, "eraser removes the stroke at the pointer");
+        click(357.f,670.f); // Undo
+        check((*render::glow_paint_layers()->at("downtown/neon-sign"))[bridge] == (*mask)[bridge], "Undo restores the erased glow");
+        tap(b);
+        check(assets::take_debug_camera_state() == false && !assets::lamp_editor_panel().paint_mode &&
+              render::glow_paint_layers()->contains("downtown/neon-sign"), "leaving the editor keeps the glow active");
+        assets::set_debug_camera_active(false);
+        load_district("Plain",0);
+        pump();
+        check(!render::glow_paint_layers(), "district changes drop the previous district's mask");
+        load_district("PaintTest",0);
+        pump();
+        check(*render::glow_paint_layers()->at("downtown/neon-sign") == *mask, "the saved mask reloads without touching the retail texture");
+        std::string legacy{"S3GLOW1\0",8};
+        legacy.append({1,4,0});
+        legacy += "sign";
+        legacy.resize(legacy.size()+mask->size(), '\0');
+        legacy.back() = static_cast<char>(190);
+        write(glow_file.parent_path() / "OldPaint.s3glow",legacy);
+        load_district("OldPaint",0);
+        pump();
+        const auto old = render::glow_paint_layers();
+        check(old && old->at("sign")->back() >> 24 == 190,
+              "existing uncoloured masks load with their original intensity");
+        render::set_host_lamps(nullptr);
+        pump();
 
         // the .hdr drop: imported into the mod's data folder and shown
         write(root / "drop" / "zz sky.hdr", make_hdr());
@@ -377,6 +802,9 @@ int main() {
             check(hud && assets::apt_hud_palette().text == 0xFFFFFF, "the launcher's on wins over a saved off (HUD Colours runs, White again)");
             check(!logos && !assets::local_cas_graphics_enabled(), "the launcher's off wins over a saved on (Custom Logos does not run)");
             check(graphics, "a mod the launcher does not name follows the saved choice");
+            check(assets::host_graphics().sun_temperature_kelvin == 2000 &&
+                  assets::host_graphics().lamp_temperature_kelvin == 12000,
+                  "both Kelvin choices reload from their own saved settings");
         }
 
         cleanup();

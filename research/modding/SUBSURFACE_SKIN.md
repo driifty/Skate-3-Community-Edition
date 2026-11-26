@@ -142,3 +142,27 @@ checks the default, the row and that the switch reaches the renderer.
   sun's direction), and where that sun is shadowed on him the lamp light is under-counted (the lamps multiply the
   program's result). Only the three nearest lamps shadow him; the rest light him unshadowed.
 - (Fixed the same day: PIZ-compressed .exr skies were not read and showed the retail sky, research/modding/SKY_FILES.md.)
+
+## Material-specific street-lamp highlights (2026-11-24)
+
+The old lamp overlay used one Blinn exponent and a minimum skin gloss. It treated the
+approximate material map's red channel as gloss for every skater surface. The native
+character shaders use a different split: the direct lobe exponent is m_params[2].w
+in the character, cloth, and skin programs; m_params[2].rgb supplies its colour.
+The texture mask is squared and comes from diffuse alpha or the separate red specular
+channel, according to the program's texture bindings. Create-a-Skater hair instead
+uses a tangent-based highlight with that exponent, diffuse RGB squared, and
+i_modulateColor2. See the direct lobe in cac_cloth_defaultPS (74-104),
+cac_face_defaultPS (specular fetch at 13 and mask at 103), and the strand terms
+in cac_hair_defaultPS (17-43), generated from the user's shaders_final.big.
+
+The host street-lamp shader now uses those material inputs for its primary lobe
+with the original DXT5nm alpha/green normal map, native vertex basis, and the actual
+lamp direction and shadow. The register lookup uses the programs' CTAB constants
+and the existing material bank layout. Lamp intensity, the
+existing diffuse and ground bounce, and the independent subsurface lighting are
+still host lighting settings. The old standalone Blinn path is for approximate
+materials; native skaters use their supplied masks or hair tint without a skin floor.
+This is a host adaptation of the original material response to the additional
+lights. The native character shader itself still supplies its original daylight
+and secondary lobe.

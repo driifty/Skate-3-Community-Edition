@@ -82,6 +82,8 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
         if (m.retail->shader.starts_with("environment.decal")) v.flags |= visual_material_flags::decal_shader;
         if (m.retail->render_flags & 4u) v.flags |= visual_material_flags::two_sided;
         if (retail_material_culls_back(m.retail->shader)) v.flags |= visual_material_flags::culls_back;
+        if (m.retail->shader.starts_with("water.") || m.retail->shader == "ocean.default")
+            v.flags |= visual_material_flags::water_surface;
         v.family = m.retail->family;
         // REFERENCE state: Skate 2 simple_materials.wgsl foliage_colour; S3 native state pending.
         if(v.family==9u||v.family==10u||m.retail->shader=="environmentsimple.alphatest")v.alpha_cutoff=30.f/255.f;
@@ -164,6 +166,9 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
             material.reserved[0] = source.params ? texture_base + source.params : 0; // character parameter strip
             material.reserved[1] = source.native_params ? texture_base + source.native_params : 0;
             if (source.dynamic_lit) material.flags |= visual_material_flags::dynamic_lit;
+            if (source.name == "Retail_SkateBoard") material.flags |= visual_material_flags::board_deck;
+            else if (source.name == "Retail_SkateTruck") material.flags |= visual_material_flags::board_truck;
+            else if (source.name == "Retail_SkateWheel") material.flags |= visual_material_flags::board_wheel;
             if (source.native_frame) material.flags |= visual_material_flags::native_frame;
             if (source.blend_depth_write) material.flags |= visual_material_flags::blend_depth_write;
             if (source.hair_passes) {

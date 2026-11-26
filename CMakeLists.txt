@@ -77,6 +77,11 @@ add_subdirectory(xex)
 if(WIN32)
   add_executable(skate3_perf_sampler EXCLUDE_FROM_ALL tools/perf_sampler/perf_sampler.cpp)
   target_compile_options(skate3_perf_sampler PRIVATE /W4 /WX /permissive-)
+  # HOST test helper: a silent fake Windows media session for the Media Controls mod's hidden runs
+  # (research/modding/MEDIA_CONTROLS.md). Not built by default: --target skate3_fake_media_session
+  add_executable(skate3_fake_media_session EXCLUDE_FROM_ALL tools/media_session_fake/fake_media_session.cpp)
+  target_compile_options(skate3_fake_media_session PRIVATE /W4 /WX /permissive- /utf-8)
+  target_link_libraries(skate3_fake_media_session PRIVATE runtimeobject user32 ole32 oleaut32)
 endif()
 if(BUILD_TESTING)
   # Long paths: the skate3::io wrappers on a > 300-character folder chain, and no plain opens left in the shipped code

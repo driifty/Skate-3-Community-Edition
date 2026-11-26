@@ -18,7 +18,29 @@
     "local_street_lamp_shadows": {
       "entry": "Optional Graphics Overhaul presentation in the native viewer.",
       "inputs": [],
-      "notes": "PROVISIONAL display settings: lamp atlas resolution and light selection in renderer/src/vk_renderer.cpp, projection padding in viewer/src/debug_viewer.cpp, and depth bias, coverage cutoff, filtering and receiver fade in renderer/shaders/shadow_caster_alpha.frag and map.frag. Uses the existing posed skater and board meshes and lamp positions."
+      "notes": "PROVISIONAL display settings: board lamp sheen and response by the retail CAS board, truck and wheel slots in renderer/shaders/map.frag, lamp atlas resolution and light selection in renderer/src/vk_renderer.cpp, projection padding in viewer/src/debug_viewer.cpp, and depth bias, coverage cutoff, filtering and receiver fade in renderer/shaders/shadow_caster_alpha.frag and map.frag. Uses the existing posed skater and board meshes and lamp positions."
+    },
+    "local_glow_paint": {
+      "entry": "Optional mouse-controlled texture glow editor under Graphics Overhaul.",
+      "inputs": [
+        {
+          "path": "local/mod-data/graphics-overhaul/glow-paint/<District>.s3glow (optional)",
+          "status": "runtime-generated",
+          "producer": "Glow Painter saves the user's 512 x 512 colour and intensity maps keyed by the loaded world's original texture name; modding/src/glow_painter.hpp",
+          "verification": "skate3_mods_check picks a rendered triangle and verifies coloured strokes, erase, undo, district reload and legacy intensity-mask loading"
+        }
+      ],
+      "notes": "HOST presentation feature. The renderer blends texture-space emission and renders a filtered screen-space halo from visible painted surfaces. Its brush, halo gain and intensity curve are provisional host settings."
+    },
+    "all_mart_signs": {
+      "entry": "All Mart storefront signs and mall banners in Downtown.",
+      "inputs": [],
+      "notes": "The game's resident and Tex textures and sign meshes are the inputs. viewer/src/debug_viewer.cpp selects the five sign textures and their mall material instances. renderer/src/host_glow_paint.cpp upscales the image in memory, limits bloom on broad fills and derives emission masks and directional lights from the sign texels and geometry. Filter strength, local bounds, glow levels and light reach are provisional host presentation choices."
+    },
+    "local_water_reflections": {
+      "entry": "Graphics Overhaul > Live Reflections on retail water surfaces.",
+      "inputs": [],
+      "notes": "Uses retail water material names, water geometry and the existing presentation clock. Nearby horizontal surfaces sample a mirrored scene texture. The wave frequencies, reflection blend, glint, distance and render resolution are provisional host presentation settings."
     },
     "local_custom_graphics": {
       "entry": "Optional native viewer mod. Drop PNG, JPEG, or MP4 files into the window or place them in custom-graphics/ relative to the working directory.",
