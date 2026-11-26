@@ -18,9 +18,10 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Iterable
 
 from .errors import ValidationError
+from .game_folder import gamedata_of
 
 COSMETICS_TYPE = "cosmetics_texture"
-COSMETICS_FOLDER = "cosmetics"          # beside skate 3.exe
+COSMETICS_FOLDER = "cosmetics"          # in gamedata\ (cosmetics_folder), beside skate 3.exe in an older folder
 MANAGED_MARKER = ".sce-launcher.json"   # in each pack folder the launcher put there
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg")
 MAX_ITEMS = 256
@@ -294,11 +295,18 @@ def _marker(folder: Path) -> dict[str, Any] | None:
     return value if isinstance(value, dict) and value.get("schema_version") == 1 else None
 
 
+def cosmetics_folder(game_dir: Path) -> Path:
+    """The folder the game reads cosmetics from: gamedata\\cosmetics in a Community Edition game folder (the game's playtest layout
+    passes it as --cosmetics-dir), else `cosmetics` beside skate 3.exe."""
+    data = gamedata_of(game_dir)
+    return (data if data is not None else game_dir) / COSMETICS_FOLDER
+
+
 def sync_cosmetics(game_dir: Path, mods_root: Path, enabled: Iterable[tuple[str, str]]) -> CosmeticsSync:
-    """Makes `<game_dir>/cosmetics` hold exactly the launcher's enabled cosmetics mods (`enabled`: (mod id, version) pairs, each
+    """Makes the game's cosmetics folder (cosmetics_folder) hold exactly the launcher's enabled cosmetics mods (`enabled`: (mod id, version) pairs, each
     installed under `mods_root/<id>`): copies new or changed ones (only info.json, thumb.png and mod/), removes launcher packs no
     longer enabled, and never touches a folder without the launcher's marker."""
-    target = game_dir / COSMETICS_FOLDER
+    target = cosmetics_folder(game_dir)
     wanted = dict(enabled)
     staged, copied, removed, blocked = [], [], [], []
     if target.is_dir():

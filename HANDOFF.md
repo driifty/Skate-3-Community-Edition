@@ -1,3 +1,28 @@
+COMMUNITY EDITION: SKATE 3 CPP SYNC, PARTY PLAY WITHOUT MULTIPLIER, TWO-EXE GAME FOLDER (2026-11-26, CE main session; branch
+`cpp-sync`, worktree ..\skate3-ce-cpp-sync, from main 783dcea9; user: "build/playtest should have a launcher.exe and skate 3.exe
+all other shi is stored in the exe par gamedata, that should be a folder alongside the exe like the skate cpp exe but before you do
+that some minor fixes skate 3 cpp already did but you missed partyplay doesnt have multiplier, pull down any changes to skate 3 cpp
+to add to our skate 3 too", then "in party play points shouldnt have multipliers").
+- skate 3 cpp main 3d6545c4 merged in (16 commits since d46853d8: hurt bounce, Free Play without ambient pros, the ~0.4 s black-load
+  freeze (UI textures kept by identity), career story DIY Skate Park / map tutorial / New Teammate rows, the stairs climb).
+  Conflicts: vk_renderer (Neon hues + UI identity both kept), main.cpp (load gap probes; the debug camera stays where the mods
+  moved it; ribbon keep + neon sink; CE's lw_sim kept and cpp's free_play / ai_skaters put into lw_settings_now),
+  pause_menu_host (controller cam + map tutorial), this file (both).
+- Party Play: no cpp commit differs here (every multiplier commit was already in CE). New rule: a running local party scores without
+  the multiplier, like online Spot Battle / 1-Up (main.cpp score_feed.multiplier_active; the trick display shows none).
+- Two-exe folder: the root is `launcher.exe` + `skate 3.exe`; config.ini, sce-build.json, maps, demos, videos, cosmetics and the
+  launcher's data / mods are in gamedata\ (docs/TEST_FOLDER.md). Launcher: backend/game_folder.py, paths.py (gamedata\launcher),
+  verification / game_settings / cosmetics, launcher_onefile.spec + `build.bat onefile` (dist\launcher.exe; launcher.spec's
+  onedir build is unchanged), tests/test_game_folder.py. Tools: make_playtest.py (config in gamedata, migrate_layout / merge_move of
+  an older folder, no pak.bat / controller config.bat: `--zip-only` and the launcher's Controllers page replace them),
+  make_test_folder.py (launcher.exe, old launcher\data / mods -> gamedata\launcher). Game: playtest_layout config ->
+  gamedata\config.ini (moves an old one), --cosmetics-dir gamedata\cosmetics; main.cpp maps / demos / videos / cosmetics in
+  gamedata (moves old ones), F8 opens launcher.exe, PlayStation prompts also from <exe>\gamedata\ps3.
+- Checks: game Release build, ctest 227 / 227, launcher pytest 88 / 88; test folder `.TESTING BUILDS\Skate 3 Community Edition -
+  cpp sync` (build 980646): root is exactly gamedata, launcher.exe, skate 3.exe; a hidden start moved a root config.ini into
+  gamedata, read gamedata\maps / cosmetics, University screenshot fine. NOT played by hand; launcher.exe not opened (windowed);
+  Party Play not run. Not yet merged with main c31d8e2d (Skater XL maps).
+
 COMMUNITY EDITION: CUSTOM COSMETICS (2026-11-26, branch `custom-cosmetics`, worktree ..\skate3-ce-custom-cosmetics, from main
 163e8848; mods session C; user: "make custom cosmetics work where you can pick either a model name like 0x****** or a alias like
 skateboard ... Make the mods show up in the mods section in the launcher and allow them to be installed through the launcher too").

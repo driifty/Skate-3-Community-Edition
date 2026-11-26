@@ -5039,12 +5039,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 std::vector<std::filesystem::path> places;
                 if(!ps3_files.empty())places.push_back(ps3_files);
                 {char* e=nullptr;std::size_t n=0;if(_dupenv_s(&e,&n,"SKATE3_PS3_FILES")==0&&e&&*e)places.emplace_back(e);std::free(e);}
-                places.emplace_back("gamedata/ps3");places.emplace_back("ps3");
+                // the default places: gamedata\ps3 beside the exe (the playtest works in gamedata\cache\files, so the relative
+                // "gamedata/ps3" alone never found it there), then the working folder's
+                const auto exe_ps3=playtest_layout::executable_path().parent_path()/"gamedata"/"ps3";
+                places.push_back(exe_ps3);places.emplace_back("gamedata/ps3");places.emplace_back("ps3");
                 std::string tried;
                 for(const auto& place:places){
                     std::string why;
                     if(auto found=assets::load_ps3_buttons(place,&why)){ps3_buttons=std::move(found);break;}
-                    if(place==ps3_files||(place!="gamedata/ps3"&&place!="ps3"))tried+=why; // the places the player named; the default ones are simply absent
+                    if(place==ps3_files||(place!=exe_ps3&&place!="gamedata/ps3"&&place!="ps3"))tried+=why; // the places the player named; the default ones are simply absent
                 }
                 if(ps3_buttons)std::cout<<"BUTTON_PROMPTS PlayStation buttons: "<<ps3_buttons->glyphs.size()<<" pictures from "<<ps3_buttons->source.string()<<'\n';
                 else{
@@ -9665,7 +9668,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     assets::TrickDisplayEvents events{};
 #if defined(SKATE3_HAS_MISSIONS)
                     score_feed.manuals_are_connectors=!(online_host&&online_host->running())||online_host->manuals_connect(); // ==== online ==== the running round's rule for the local skater
-                    score_feed.multiplier_active=!(online_host&&online_host->running())||online_host->multiplier_active(); // ==== online ==== Spot Battle and 1-Up score without the multiplier
+                    // ==== online ==== Spot Battle and 1-Up score without the multiplier. ==== Party Play ==== a local party's game
+                    // too (user, 2026-11-26: "in party play points shouldnt have multipliers"; the trick display shows none)
+                    score_feed.multiplier_active=!(party&&party->running())&&(!(online_host&&online_host->running())||online_host->multiplier_active());
 #endif
                     if(score_feed.tick(out,frame,hud_input,events)&&!online_hud_watching)menu->trick_display_screen()->publish(hud_input,events);
                     online_play::Session::instance().set_local_hud(online_hud::encode(score_feed.hud_record())); // ==== online ==== this tick's trick HUD record for the frames
@@ -13074,8 +13079,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             std::cout<<"DEMO recording the whole run into "<<demo_record_path->string()<<" (written when the run ends)\n";
         }
         // ==== demo files v2 ==== a clip of the history, [from, to): the header, the ticks up to `to`, the events before it; marked
-        // unverifiable when the run did something a re-run cannot repeat before its end. The folder: demos\ beside the game's exe (the
-        // dev viewer: local\demos). `file` empty: <map>-<date>-<time><suffix>.s3demo there.
+        // unverifiable when the run did something a re-run cannot repeat before its end. The folder: demos\ beside the maps folder
+        // (the playtest: gamedata\demos; the dev viewer: local\demos). `file` empty: <map>-<date>-<time><suffix>.s3demo there.
         const auto demos_folder=[&]{return skate3::viewer::custom_maps_folder().has_parent_path()&&skate3::viewer::custom_maps_folder().is_absolute()
             ?skate3::viewer::custom_maps_folder().parent_path()/"demos":std::filesystem::absolute("local/demos");};
         // The file is written on a worker (packing the clip's recorded frames takes seconds): `done` is the notice once it is on disk.
@@ -13206,7 +13211,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     std::cout<<"DEMO render test: a tripod at "<<av.hips.x+4.f<<','<<av.hips.y<<','<<av.hips.z+1.5f<<" (ICE), looking at the hips\n";}
                 std::free(e);}
             const auto folder=skate3::viewer::custom_maps_folder().has_parent_path()&&skate3::viewer::custom_maps_folder().is_absolute()
-                ?skate3::viewer::custom_maps_folder().parent_path()/"videos":std::filesystem::absolute("local/videos"); // videos\ beside the game (the dev viewer: local\videos)
+                ?skate3::viewer::custom_maps_folder().parent_path()/"videos":std::filesystem::absolute("local/videos"); // videos\ beside the maps folder (the playtest: gamedata\videos; the dev viewer: local\videos)
             std::error_code folder_error;skate3::io::create_directories(folder,folder_error);
             const auto video=replay::demo::video_path(folder,c,editor_demo_file->stem().string(),[](const std::filesystem::path& f){std::error_code e;return skate3::io::exists(f,e);});
             const auto take_file=std::filesystem::temp_directory_path()/("skate3-render-take-"+std::to_string(GetCurrentProcessId())+".txt");
@@ -20373,14 +20378,15 @@ static int deck_viewer_main(int argc,char** argv){
 }
 
 // ==== iso playtest ==== F8 in the game: the controller settings on the game's input_configs folder; the game picks a saved change
-// up within two seconds. ==== launcher ==== The Community Edition launcher's Controllers page (launcher\Skate3CommunityEdition.exe
-// --controllers --input-configs <folder>, launcher/gui/controllers_page.py: RPCS3's Gamepad Settings in the launcher) when the game
-// folder has the launcher; else the old window (tools/controller_config), packed into skate 3.exe or next to a dev build's exe.
-// dry_run (`-controller --hidden`, tests): only says which window it would open.
+// up within two seconds. ==== launcher ==== The Community Edition launcher's Controllers page (launcher.exe beside skate 3.exe, or
+// an older folder's launcher\Skate3CommunityEdition.exe; --controllers --input-configs <folder>, launcher/gui/controllers_page.py:
+// RPCS3's Gamepad Settings in the launcher) when the game folder has the launcher; else the old window (tools/controller_config),
+// packed into skate 3.exe or next to a dev build's exe. dry_run (`-controller --hidden`, tests): only says which window it would open.
 static bool open_controller_settings(const std::filesystem::path& input_configs,bool dry_run){
-    for(const auto& launcher:{playtest_layout::executable_path().parent_path()/"launcher"/"Skate3CommunityEdition.exe"}){
+    const auto exe_dir=playtest_layout::executable_path().parent_path();
+    for(const auto& launcher:{exe_dir/"launcher.exe",exe_dir/"launcher"/"Skate3CommunityEdition.exe"}){
         std::error_code ec;
-        if(!skate3::io::is_regular_file(launcher,ec))break;
+        if(!skate3::io::is_regular_file(launcher,ec))continue;
         std::wstring command=L"\""+launcher.wstring()+L"\" --controllers";
         if(!input_configs.empty())command+=L" --input-configs \""+std::filesystem::absolute(input_configs).wstring()+L"\"";
         if(dry_run){std::cout<<"CONTROLLER_SETTINGS would open "<<launcher.string()<<" --controllers --input-configs "<<input_configs.string()<<" (dry run)\n"<<std::flush;return true;}
@@ -20502,7 +20508,7 @@ int main(int argc,char** argv){
         try{playtest_layout::prepare_files(*layout);}
         catch(const std::exception& e){if(!hidden)playtest_layout::message_box(e.what(),true);return 1;}
         if(open_controller_settings(layout->input_configs,hidden))return 0;
-        if(!hidden)playtest_layout::message_box("The controller settings are not in this build (no launcher\\Skate3CommunityEdition.exe, no skate3_controller_config.exe).",true);
+        if(!hidden)playtest_layout::message_box("The controller settings are not in this build (no launcher.exe, no skate3_controller_config.exe).",true);
         return 1;
     }
     playtest_layout::redirect_output(*layout);
@@ -20517,8 +20523,15 @@ int main(int argc,char** argv){
         playtest_layout::prepare(*layout,hidden,dlc_override);
         if(viewer_arguments){args.assign(argv,argv+argc);} // a recording's restart: the viewer's arguments as the first process had them
         else args=playtest_layout::arguments(*layout,argc,argv);
-        // ==== custom maps ==== the player's maps beside skate 3.exe (the game works in gamedata\cache\files)
-        skate3::viewer::custom_maps_folder()=layout->root/"maps";
+        // ==== custom maps ==== the player's maps in gamedata\maps (the game works in gamedata\cache\files); demos\ and videos\ go
+        // beside that folder: gamedata\demos, gamedata\videos (==== two-exe folder ==== user, 2026-11-26: only launcher.exe and
+        // skate 3.exe beside gamedata\). An older folder's maps\, demos\, videos\ and cosmetics\ beside the exe are moved there
+        // first (one already in gamedata\ is left as it is; tools/make_playtest.py merges them when it refreshes a folder).
+        for(const char* name:{"maps","demos","videos","cosmetics"}){std::error_code ec;
+            const auto old_place=layout->root/name,place=layout->gamedata/name;
+            if(skate3::io::is_directory(old_place,ec)&&!skate3::io::exists(place,ec)){skate3::io::rename(old_place,place,ec);
+                if(!ec)std::cout<<"PLAYTEST moved "<<name<<"\\ into gamedata\\"<<name<<'\n';}}
+        skate3::viewer::custom_maps_folder()=layout->gamedata/"maps";
     }catch(const std::exception& e){
         std::cout<<"PLAYTEST cannot start: "<<e.what()<<'\n'<<std::flush;
         if(!hidden)playtest_layout::message_box(e.what(),true);

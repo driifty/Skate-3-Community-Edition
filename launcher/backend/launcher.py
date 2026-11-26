@@ -125,9 +125,10 @@ class GameLauncher:
             return self._process
 
     def adopt_bundled_game(self, root: Path) -> Path | None:
-        """The Community Edition game folder holds the launcher (`<game folder>/launcher/`, tools/make_test_folder.py): when
-        no game is chosen yet, or the chosen one is gone (the folder was moved), take the stamped game beside it. A game the
-        player chose that still exists is left alone; launching verifies it as always."""
+        """The Community Edition game folder holds the launcher (`launcher.exe` beside `skate 3.exe`, or the older
+        `<game folder>/launcher/`; tools/make_test_folder.py): when no game is chosen yet, or the chosen one is gone (the folder
+        was moved), take the stamped game beside it. A game the player chose that still exists is left alone; launching
+        verifies it as always."""
         configured = str(self.settings.get("game.executable") or "")
         if configured and Path(configured).is_file():
             return None
