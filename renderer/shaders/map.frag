@@ -206,6 +206,7 @@ const uint FLAG_HOST_SUN_LIT = 33554432u; // visual_material_flags::host_sun_lit
 const uint FLAG_SKATE2_LIGHTMAP = 8192u; // ==== skate 2 world ==== visual_material_flags::skate2_lightmap (m3.z = chroma id | channel << 30)
 const uint FLAG_SKATE2_SKY = 16384u;    // ==== skate 2 world ==== visual_material_flags::skate2_sky (m2.x = the sky_detail clouds)
 const uint FLAG_SKATE2_DECAL = 32768u;  // ==== skate 2 world ==== visual_material_flags::skate2_decal (decalzbias: alpha test 16 / 255)
+const uint FLAG_HOST_PBR = 1073741824u; // visual_material_flags::host_pbr, bit 30 (Custom Cosmetics: a pack item's own PBR maps)
 
 uint hash(uint x) {
     x ^= x >> 16; x *= 0x7feb352du;
@@ -218,6 +219,11 @@ float strip(uint id, int i) {
     return uintBitsToFloat(packUnorm4x8(texelFetch(sampler2D(textures[nonuniformEXT(id)], samplers[0]), ivec2(i, 0), 0)));
 }
 vec4 strip4(uint id, int i) { return vec4(strip(id, i), strip(id, i + 1), strip(id, i + 2), strip(id, i + 3)); }
+// HOST (Custom Cosmetics, assets/custom_cosmetics.cpp pbr_strip): the PBR strip's words (0 magic, 1 flags: 1 normal map, 2 its
+// green is OpenGL's (up), 4 an occlusion / roughness / metallic map, 8 an emissive map; 2 the emissive map and 3 the strip's own
+// texture id at attachment, so the emissive map is m3.z - word 3 + word 2 wherever the skater's textures landed; 4 the emissive
+// strength as a float).
+uint s3_pbr_word(uint id, int i) { return packUnorm4x8(texelFetch(sampler2D(textures[nonuniformEXT(id)], samplers[0]), ivec2(i, 0), 0)); }
 #if defined(SKATE3_NATIVE_CHARACTER) || defined(SKATE3_NATIVE_WORLD)
 uint s3_native_word(uint id,int index){return packUnorm4x8(texelFetch(sampler2D(textures[nonuniformEXT(id)],samplers[0]),ivec2(index,0),0));}
 uint s3_native_texture(uint id,int role){uint local=s3_native_word(id,role);return local==0u?0u:id-s3_native_word(id,6)+local;}
@@ -955,6 +961,11 @@ void main() {
     const bool stand_in_inputs = !(native_world && !(pc.extra.w != 0u && (m3.x == 13u || m3.x == 16u)) && pc.mode.x == VIEW_LIT);
     vec4 albedo = vec4(0.0), decal = vec4(0.0);
     vec3 lightmap = vec3(0.0), masks = vec3(0.0), normal_texel = vec3(0.0), char_n = vec3(0.0), cube = vec3(0.0);
+    // HOST (Custom Cosmetics PBR): the surface's tangent frame (T = dP/du, B = dP/dv) and the uv gradients, from the uniform block
+    // below; the PBR branch's normal and emissive lookups use them.
+    vec3 pbr_t = vec3(0.0), pbr_b = vec3(0.0), pbr_normal = vec3(0.0), pbr_emissive = vec3(0.0);
+    vec2 pbr_uv_dx = vec2(0.0), pbr_uv_dy = vec2(0.0);
+    const bool pbr_material = (m2.w & FLAG_HOST_PBR) != 0u && (m2.w & FLAG_DYNAMIC_LIT) != 0u && m3.z != 0u;
     vec3 n = normalize(world_normal);
     vec3 to_camera = normalize(pc.camera_position.xyz - world_position);
 #ifdef SKATE3_NATIVE_LAMP_SPECULAR
@@ -1002,6 +1013,7 @@ void main() {
         vec3 bb = cross(dp2, n0) * du1.y + cross(n0, dp1) * du2.y;
         tt *= -inversesqrt(max(dot(tt, tt), 1e-12));
         bb *= inversesqrt(max(dot(bb, bb), 1e-12));
+        pbr_t = -tt; pbr_b = bb; pbr_uv_dx = du1; pbr_uv_dy = du2;
         vec2 nm = normal_texel.xy * 2.0 - 1.0;
         char_n = normalize(nm.x * tt + nm.y * bb + n0 * sqrt(clamp(1.0 - dot(nm, nm), 0.0, 1.0)));
     }
@@ -1205,7 +1217,65 @@ void main() {
         if((m2.w & FLAG_HAIR_PASSES)==0u&&m.z==1u&&native_alpha<uintBitsToFloat(m.w))discard;
     }else
 #endif
-    if ((m2.w & FLAG_DYNAMIC_LIT) != 0u && m3.z != 0u) {
+    if (pbr_material) {
+        // HOST (Custom Cosmetics, assets/custom_cosmetics.hpp): a pack item drawn from its own PBR maps instead of a translated TU3
+        // character program: base colour (m.x), tangent-space normal map (m2.y; DirectX green unless the strip says OpenGL), packed
+        // occlusion / roughness / metallic (m2.z: R / G / B) and emissive (the strip). Metal / roughness GGX (Smith-Schlick, Schlick
+        // Fresnel) under the scene's sun (its cascade shadow) and a sky / ground ambient with a split-sum environment term, in the
+        // squared space the game lights in, then the game's exposure and tone chain like the native programs. The tail of main()
+        // (sky tint, lamps, neon, fog) treats it as any skater pixel. Light levels are HOST display choices, not retail data.
+        const uint pbr_flags = s3_pbr_word(m3.z, 1);
+        vec3 nn = n;
+        if ((pbr_flags & 1u) != 0u && m2.y != 0u && dot(pbr_t, pbr_t) > 0.5 && dot(pbr_b, pbr_b) > 0.5) {
+            vec3 tn = normal_texel * 2.0 - 1.0;
+            if ((pbr_flags & 2u) != 0u) tn.y = -tn.y; // an OpenGL map: green points up the image (-v here)
+            const vec3 mapped = pbr_t * tn.x + pbr_b * tn.y + n * tn.z;
+            if (dot(mapped, mapped) > 1e-8) nn = normalize(mapped);
+        }
+        if (!gl_FrontFacing) nn = -nn;
+        pbr_normal = nn;
+        vec3 sun_dir = s3_frame.host_sun.y < 0.0 ? -s3_frame.host_sun.xyz : s3_frame.host_sun.xyz;
+        sun_dir = dot(sun_dir, sun_dir) > 1e-6 ? normalize(sun_dir) : normalize(vec3(0.35, 0.85, 0.40));
+        dynamic_sun = sun_dir;
+        const vec3 sun_colour = host_source_colour(vec3(1.0, 0.95, 0.86), pc.mode.x == VIEW_LIT ? s3_frame.host_sun_temperature : vec4(0.0)) * 0.55;
+        const vec3 sky_light = vec3(0.22, 0.24, 0.28), ground_light = vec3(0.10, 0.09, 0.08);
+        const vec3 orm = (pbr_flags & 4u) != 0u && m2.z != 0u ? masks : vec3(1.0, 0.8, 0.0);
+        const float occlusion = orm.r, roughness = clamp(orm.g, 0.045, 1.0), metallic = clamp(orm.b, 0.0, 1.0);
+        const vec3 albedo_linear = base * base;
+        const vec3 f0 = mix(vec3(0.04), albedo_linear, metallic);
+        const vec3 v = to_camera;
+        const float ndv = max(dot(nn, v), 1e-4);
+        const float ndl = max(dot(nn, sun_dir), 0.0);
+        const vec3 h = normalize(sun_dir + v);
+        const float ndh = max(dot(nn, h), 0.0), vdh = max(dot(v, h), 0.0);
+        const float a = roughness * roughness, a2 = a * a;
+        const float dd = ndh * ndh * (a2 - 1.0) + 1.0;
+        const float distribution = a2 / (3.14159265 * dd * dd);
+        const float k = (roughness + 1.0) * (roughness + 1.0) / 8.0;
+        const float geometry = (ndv / (ndv * (1.0 - k) + k)) * (ndl / (ndl * (1.0 - k) + k));
+        const vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - vdh, 5.0);
+        const vec3 specular = distribution * geometry * fresnel / max(4.0 * ndv * ndl, 1e-4);
+        // the sun's cascade shadow (the static world and the actors in its atlas), offset along the normal against self-shadowing
+        const float shadow = s3_frame.flags.x != 0u ? s3_environment_csm(world_position + n * 0.03) : 1.0;
+        const vec3 direct = ((1.0 - fresnel) * (1.0 - metallic) * albedo_linear + specular * 3.14159265) * sun_colour * (ndl * shadow);
+        // ambient: the sky / ground hemisphere for the diffuse, along the reflection for the specular (Karis' analytic split sum)
+        const vec3 reflected_dir = reflect(-v, nn);
+        const vec3 ambient_diffuse = mix(ground_light, sky_light, nn.y * 0.5 + 0.5);
+        const vec3 ambient_specular = mix(ground_light, sky_light, reflected_dir.y * 0.5 + 0.5);
+        const vec4 r = roughness * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
+        const float a004 = min(r.x * r.x, exp2(-9.28 * ndv)) * r.x + r.y;
+        const vec2 env = vec2(-1.04, 1.04) * a004 + r.zw;
+        const vec3 ambient = ((1.0 - metallic) * albedo_linear * ambient_diffuse + (f0 * env.x + env.y) * ambient_specular) * occlusion;
+        lit = tone_out((direct + ambient) * exposure * s3_frame.host_exposure.x);
+        // emissive: added after the scene's light (end of main()), so a sky or night does not dim it
+        const uint emissive_local = s3_pbr_word(m3.z, 2);
+        if ((pbr_flags & 8u) != 0u && emissive_local != 0u) {
+            const uint emissive_id = m3.z - s3_pbr_word(m3.z, 3) + emissive_local;
+            const vec3 e = textureGrad(sampler2D(textures[nonuniformEXT(emissive_id)], samplers[0]), uv, pbr_uv_dx, pbr_uv_dy).rgb;
+            pbr_emissive = e * e * uintBitsToFloat(s3_pbr_word(m3.z, 4));
+        }
+        character = true;
+    } else if ((m2.w & FLAG_DYNAMIC_LIT) != 0u && m3.z != 0u) {
         // Port of the existing retail character shading (retail_character_common.wgsl
         // shade_character): native per-material rows, default SH, authored map sun and
         // retail scene exposure 2.5 from the parameter strip. No dynamic shadow term.
@@ -1387,8 +1457,9 @@ void main() {
         else {
             // the normal map's detail and the gloss map where this pixel's path sampled them (not a translated world program's)
             const bool detail = !native_world && m2.y != 0u && dot(char_n, char_n) > 0.5;
-            const vec3 dn = detail ? (gl_FrontFacing ? char_n : -char_n) : hn;
-            const float gloss = m2.z != 0u ? masks.r : 0.3;
+            // a Custom Cosmetics PBR item: its own mapped normal, and its gloss from its roughness
+            const vec3 dn = pbr_material && dot(pbr_normal, pbr_normal) > 0.5 ? pbr_normal : detail ? (gl_FrontFacing ? char_n : -char_n) : hn;
+            const float gloss = pbr_material ? 1.0 - clamp(masks.g, 0.0, 1.0) : m2.z != 0u ? masks.r : 0.3;
             vec4 specular = native_world ? vec4(0.0) : vec4(vec3(2.0 * gloss * gloss), 28.0);
             bool native_specular = false;
             vec3 spec_normal = dn, strand = vec3(0.0);
@@ -1545,6 +1616,9 @@ void main() {
         colour = host_water_colour(colour, surface, to_camera, dynamic_sun, alpha);
     }
 #endif
+    // Custom Cosmetics PBR: the item's emissive map, its own light (not dimmed by the sky or the night), before the fog veils it
+    if (pbr_material && pc.mode.x == VIEW_LIT && dot(pbr_emissive, vec3(1.0)) > 0.0)
+        colour = tone_out(host_tone_in(colour) + pbr_emissive * (exposure * s3_frame.host_exposure.x));
     if (pc.mode.x == VIEW_LIT) { // HOST mod Atmosphere: light bloom, then fog (the fog veils it)
         if ((m2.w & 128u) == 0u) {
             if (s3_frame.host_atmos.z > 0.0 && host_lamps_on > 0.0) colour += host_light_halo(world_position, host_lamps_on * s3_frame.host_atmos.z);

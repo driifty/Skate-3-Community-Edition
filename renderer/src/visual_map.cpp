@@ -159,6 +159,7 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
             else if (source.name == "Retail_SkateWheel") material.flags |= visual_material_flags::board_wheel;
             if (source.native_frame) material.flags |= visual_material_flags::native_frame;
             if (source.blend_depth_write) material.flags |= visual_material_flags::blend_depth_write;
+            if (source.host_pbr) material.flags |= visual_material_flags::host_pbr;
             if (source.hair_passes) {
                 material.flags |= visual_material_flags::hair_passes;
                 material.alpha_mode = 2;

@@ -81,6 +81,9 @@ inline constexpr std::uint32_t water_surface = 1u << 27; // HOST ripple shading 
 inline constexpr std::uint32_t board_deck = 1u << 28;
 inline constexpr std::uint32_t board_truck = 2u << 28;
 inline constexpr std::uint32_t board_wheel = 3u << 28;
+// HOST (Custom Cosmetics, assets/custom_cosmetics.hpp): a pack item with its own PBR maps (SkaterMaterial::host_pbr), drawn by
+// map.frag's PBR branch: reserved[0] is its PBR strip, specular its occlusion / roughness / metallic map.
+inline constexpr std::uint32_t host_pbr = 1u << 30;
 inline constexpr std::uint32_t actor_slot_shift = 16;
 } // namespace visual_material_flags
 

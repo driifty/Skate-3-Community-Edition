@@ -572,7 +572,10 @@ inline std::vector<std::string> arguments(const Layout& l, int argc, char** argv
                                   "--dlc-dir", u8(l.dlc),
                                   "--profile-dir", u8(l.profile),
                                   "--career-progress-save", u8(l.profile / "career-progress.s3host"),
-                                  "--input-configs", u8(l.input_configs)};
+                                  "--input-configs", u8(l.input_configs),
+                                  // ==== Custom Cosmetics ==== the packs folder beside the exe (the launcher keeps its enabled
+                                  // cosmetics_texture mods there; packs can be put there by hand too)
+                                  "--cosmetics-dir", u8(l.root / "cosmetics")};
     // config.ini next to the exe, unless the start names its own (a .TESTING_BUILDS launcher passes the shared one).
     bool own_config = false;
     for (int i = 1; i < argc; ++i) own_config = own_config || std::string_view(argv[i]) == "--config";

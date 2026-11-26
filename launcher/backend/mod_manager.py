@@ -5,6 +5,7 @@ import os
 import shutil
 import tempfile
 import uuid
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -76,6 +77,26 @@ class ModManager:
                 shutil.rmtree(staging_root, ignore_errors=True)
         self.activity.add("mod_replaced" if existing else "mod_installed", f"{'Replaced' if existing else 'Installed'} {metadata.name}", {"id": metadata.id, "version": metadata.version})
         return metadata
+
+    def install_folder(self, folder: Path, replace: bool = False) -> ModMetadata:
+        """A mod folder as a modder has it before packing (info.json, thumb.png, mod/): packed into a temporary .sce and installed
+        like one (the same checks)."""
+        if not folder.is_dir() or not (folder / "info.json").is_file():
+            raise ValidationError("A mod folder needs an info.json (with thumb.png and mod/ beside it).")
+        staging = Path(tempfile.mkdtemp(prefix="sce-pack-", dir=self.paths.root))
+        try:
+            package = staging / f"{folder.name}.sce"
+            with zipfile.ZipFile(package, "w", zipfile.ZIP_DEFLATED) as archive:
+                for path in sorted(folder.rglob("*")):
+                    if path.is_file() and not path.name.startswith(".sce-"):
+                        archive.write(path, path.relative_to(folder).as_posix())
+            return self.install(package, replace)
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+
+    def install_path(self, path: Path, replace: bool = False) -> ModMetadata:
+        """An .sce / .zip package or a mod folder."""
+        return self.install_folder(path, replace) if path.is_dir() else self.install(path, replace)
 
     def removal_impact(self, mod_id: str) -> dict[str, list[str]]:
         self.get(mod_id)

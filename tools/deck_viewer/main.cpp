@@ -26,6 +26,7 @@
 #include "cas_bank.hpp" // ==== Create-A-Skater ==== the CAS banks decoded at run time
 #include "skate3/assets/trick_guide.hpp" // ==== trick guide ==== the stage, ViewScene camera tracks and clips (research/TRICK_GUIDE.md)
 #include "skate3/assets/cas_set.hpp"
+#include "skate3/assets/custom_cosmetics.hpp" // ==== Custom Cosmetics ==== the packs folder (--cosmetics-dir)
 #include "skate3/assets/ropa.hpp" // ==== cloth / hair ==== the ROPA sidecars of the built skaters
 #include "../../viewer/src/character_scene_lighting.hpp"
 #include "graph_skater.hpp"
@@ -1942,6 +1943,7 @@ static const viewer::host::CasBank* cas_gesture_bank(const std::string& stem,con
 // ==== Create-A-Skater ==== a saved build whose native banks predate the scene bindings (word 16, tools/cas/upgrade_scene_bindings.py)
 // is refused by the set's lighting (apply_character_scene_lighting): such a build is not shown, the set rebuilds the record anyway
 static bool cas_banks_current(std::filesystem::path skater){
+    if(!assets::custom_cosmetics_build_current(skater))return false; // ==== Custom Cosmetics ==== a pack item changed since the build
     skater.replace_extension(".native.s3matx");
     skate3::io::ifstream in(skater,std::ios::binary);
     if(!in)return true; // no banks of its own: the shared (upgraded) banks are used
@@ -2850,6 +2852,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             else if(arg=="--swap-skater") swap_skater_scene=true; // ==== skater setups ==== (with --scene-picker) the set runs Swap Skater
             else if(arg=="--call-skater") call_skater_scene=true; // ==== Call Skater ==== (with --scene-picker) the set runs Call Skater, not the Free Play picker
             else if(arg=="--dlc-dir") assets::set_dlc_root(argv[++i]); // ==== Create-A-Skater / DLC ==== the DLC packs' .big folder (cas_sources.hpp)
+            else if(arg=="--cosmetics-dir") ++i; // ==== Custom Cosmetics ==== read at the start of deck_viewer_main
             else if(arg=="--all-skaters") menu_options.all_skaters=true; // Explicit extracted-content inspection; normal FreePlay uses profile admission.
             else if(arg=="--scene-picker") {scene_picker=true;viewer::scene_sun_yaw_degrees=90.f;char* e=nullptr;std::size_t len=0;if(_dupenv_s(&e,&len,"SKATE3_SCENE_SUN_YAW")==0&&e&&*e)viewer::scene_sun_yaw_degrees=std::stof(e);std::free(e);} // started on the character-creator set with the Free Play skater picker open
             else if(arg=="--freeskate-options") open_freeskate_options=true; // opens the Free Play options screen (no crossbar route traced yet)
@@ -19706,6 +19709,12 @@ static int deck_viewer_main(int argc,char** argv){
         if(!keep){PROCESS_POWER_THROTTLING_STATE state{};state.Version=PROCESS_POWER_THROTTLING_CURRENT_VERSION;
             state.ControlMask=PROCESS_POWER_THROTTLING_EXECUTION_SPEED|PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;state.StateMask=0;
             SetProcessInformation(GetCurrentProcess(),ProcessPowerThrottling,&state,sizeof state);}
+    }
+    { // ==== Custom Cosmetics ==== (HOST, assets/custom_cosmetics.hpp) the cosmetics packs Edit Skater lists: local/cosmetics, or the
+      // folder --cosmetics-dir names (the playtest's: `cosmetics` beside skate 3.exe, which the launcher fills); --no-cosmetics: none.
+        std::filesystem::path dir=std::filesystem::path("local")/"cosmetics";
+        for(int i=1;i<argc;++i){const std::string_view a=argv[i];if(a=="--no-cosmetics")dir.clear();else if(a=="--cosmetics-dir"&&i+1<argc)dir=argv[++i];}
+        assets::set_custom_cosmetics_dir(dir);
     }
     // --find-guid BIG_DIR GUID (research tool): every entry of the game's boot / load / park / missions archives and the DLC packs
     // whose bytes hold the 64-bit big-endian GUID, then exit (used to locate the skate.Park marker ribbon splines).

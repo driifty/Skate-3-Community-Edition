@@ -8,6 +8,7 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
+from .cosmetics import COSMETICS_TYPE, sync_cosmetics
 from .errors import LauncherError
 from .mod_manager import ModManager
 from .patch_format import validate_patch_file
@@ -22,6 +23,13 @@ class RuntimePreparation:
     patch_files: int
     proxy_installed: bool
     not_applied: tuple[str, ...] = ()  # enabled patch mods left out (a Community Edition build: they target the recomp exe)
+    # ==== custom cosmetics ==== (backend/cosmetics.py) the enabled cosmetics mods now in the Community Edition game's cosmetics
+    # folder, those copied this launch, and enabled ones whose folder there is the player's own (not replaced). A recomp build has
+    # no Edit Skater items: its enabled cosmetics mods are listed in cosmetics_not_applied.
+    cosmetic_mods: tuple[str, ...] = ()
+    cosmetics_copied: tuple[str, ...] = ()
+    cosmetics_blocked: tuple[str, ...] = ()
+    cosmetics_not_applied: tuple[str, ...] = ()
 
 
 def _sha256(path: Path) -> str:
@@ -57,7 +65,10 @@ class RuntimeManager:
             profile = self.profiles.get(profile_id)
             installed = self.mods.list()
             skipped = tuple(m for m in profile.enabled_mods if m in installed and installed[m].type == "patch")
-            return RuntimePreparation(profile.id, (), 0, False, skipped)
+            # its Edit Skater items: the enabled cosmetics mods copied into the cosmetics folder beside the exe
+            cosmetics = [(m, installed[m].version) for m in profile.enabled_mods if m in installed and installed[m].type == COSMETICS_TYPE]
+            synced = sync_cosmetics(executable.resolve().parent, self.paths.mods, cosmetics)
+            return RuntimePreparation(profile.id, (), 0, False, skipped, synced.staged, synced.copied, synced.blocked)
         game_dir = executable.resolve().parent
         proxy_source = self.runtime_assets / "XInput1_4.dll"
         runtime_source = self.runtime_assets / "SCEPatchRuntime.dll"
@@ -126,7 +137,8 @@ class RuntimeManager:
         finally:
             shutil.rmtree(stage, ignore_errors=True)
             shutil.rmtree(backup, ignore_errors=True)
-        return RuntimePreparation(profile.id, tuple(patch_mods), patch_count, proxy_installed)
+        cosmetics_skipped = tuple(m for m in ordered_ids if m in installed and installed[m].type == COSMETICS_TYPE)
+        return RuntimePreparation(profile.id, tuple(patch_mods), patch_count, proxy_installed, cosmetics_not_applied=cosmetics_skipped)
 
     def _ensure_proxy(self, game_dir: Path, source: Path) -> bool:
         destination = game_dir / "XInput1_4.dll"

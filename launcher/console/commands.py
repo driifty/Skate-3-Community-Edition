@@ -60,7 +60,7 @@ def dispatch(args: argparse.Namespace, services: Services) -> Any:
     if args.command == "mods":
         if args.mods_command == "list": return list(services.mods.list().values())
         if args.mods_command == "info": return services.mods.get(args.id)
-        if args.mods_command == "install": return services.mods.install(args.package, replace=args.yes)
+        if args.mods_command == "install": return services.mods.install_path(args.package, replace=args.yes)  # an .sce / .zip or a mod folder
         if args.mods_command == "remove": services.mods.remove(args.id, confirmed=args.yes); return f"Removed {args.id}"
         profile_id = args.profile or services.settings.get("active_profile")
         return services.mods.set_enabled(args.id, profile_id, args.mods_command == "enable", confirmed=args.yes)

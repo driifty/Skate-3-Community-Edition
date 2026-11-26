@@ -1,3 +1,31 @@
+COMMUNITY EDITION: CUSTOM COSMETICS (2026-11-26, branch `custom-cosmetics`, worktree ..\skate3-ce-custom-cosmetics, from main
+163e8848; mods session C; user: "make custom cosmetics work where you can pick either a model name like 0x****** or a alias like
+skateboard ... Make the mods show up in the mods section in the launcher and allow them to be installed through the launcher too").
+research/modding/CUSTOM_COSMETICS.md, docs/MODDING.md "Custom cosmetics".
+- HOST. `cosmetics_texture` packs (the user's launcher example layout: info.json `cosmetic_data` items with image_file, model,
+  name, thumbnail, category) become Edit Skater parts: the retail model, one of its variants' maps, the image as diffuse
+  (assets/custom_cosmetics.{hpp,cpp}; hooks in cas_sources open, CasSession::ensure_loaded, description, the grid thumbnail
+  pool, CasLiveSkater::texture). 56 aliases checked against the game data (skateboard, tops, pants, hats, shoes, socks).
+- Game folder: `cosmetics` beside skate 3.exe (playtest `--cosmetics-dir`), `local/cosmetics` in a checkout.
+- Launcher: the type is validated on import (.sce, .zip or a folder), shown with its items, and the enabled ones are synced into
+  the game's cosmetics folder at a Community Edition launch (backend/cosmetics.py). Launcher pytest 75 / 75.
+- Tool `skate3_cosmetics_tool` (aliases, list, template, check); ctest `custom_cosmetics`.
+- PBR items (user: "make possible to put direct x style file types eg _normal _roughness etc ... adding a new shader is a cleaner
+  idea"): `_normal` / `_roughness` / `_metallic` / `_ao` / `_emissive` maps (named, or found beside the image) draw the item with
+  a new PBR branch in map.frag (visual_material_flags::host_pbr, bit 30; map kinds 11..15, SkaterMaterial::host_pbr), not the
+  translated TU3 program. DirectX normals by default (`normal_format` opengl). research/modding/CUSTOM_COSMETICS.md 1b.
+- User play test: "the board is shiny". Cause: the retail programs read the diffuse alpha as gloss and the pack image had
+  none (255). Fix: the item takes its base variant's diffuse alpha (copy_custom_cosmetic_gloss); built skaters carry a
+  <stem>.cosmetics.txt stamp so caches rebuild when a pack's files or the rules change.
+- User: "why dont this load i linked it in the launcher". Not a code fault: that install was in the Skater XL test folder,
+  whose launcher and game predate custom cosmetics (no --cosmetics-dir, nothing copied). In the Custom Cosmetics folder the
+  user's own 4096 PBR shirt (normal / metallic / ao) loads and draws (PBR at 2048 a side). One hidden scratch run of 7 lost the
+  Vulkan device on its first frame (vkQueueSubmit2 -4); 5 reruns of the same setup were clean, not chased.
+- User: "the thumb.png should also be the image you see in the edit skater". A one-item pack's thumb.png is now its Edit
+  Skater picture unless the item names a thumbnail; bigger packs keep each item's image (any item can name thumb.png). The
+  PBR example's thumb is now its tee stripes. Checked in a hidden Edit Skater run (T-Shirts grid). Test folder: build 597569.
+- Not checked yet: the rest of the user's play test (the PBR look by hand in a window).
+
 COMMUNITY EDITION: NEON INDICATORS (2026-11-24, branch `lighting`, worktree ..\skate3-ce-lighting; user: "make them render as like
 actual tubes that glow and make the color of them follow the color custom hud color if its on", "give them a small amount of bloom
 too cause its meant to be like a neon sign"). research/modding/NEON_INDICATORS.md.

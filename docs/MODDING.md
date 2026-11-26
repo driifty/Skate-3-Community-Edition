@@ -2,6 +2,7 @@
 
 The Community Edition mods are part of the game: they are C++ code in the exe, not files beside it. There is no `mods/`
 folder, no script loader and nothing to install. Each mod can be switched on or off, from the launcher or in the game.
+The one kind of mod you install is a cosmetics pack: your own textures as Edit Skater items ([Custom cosmetics](#custom-cosmetics)).
 
 Until 2026-11-23 the same three mods were Lua scripts loaded from a `mods/` folder (a sandboxed `game` API, zip
 installs). That loader is gone. The mods kept their names, menus, saved settings and log lines, so a player's settings
@@ -132,8 +133,83 @@ Materials that share the same texture within the district share the paint. Finis
 
 All Mart uses sharpened, upscaled copies of its storefront atlases, shop neon and mall banners. Their colored lettering and graphics glow automatically when the district loads. Large filled panels emit less bloom so their graphics stay readable. The sign faces also cast short-range colored light onto nearby surfaces and skaters. Hand-painted strokes can still override the automatic glow where they overlap.
 
+## Custom cosmetics
+
+Your own textures on the game's decks, shirts, pants, hats, shoes and socks, as new items in Edit Skater. A cosmetics pack is a
+launcher mod of type `cosmetics_texture`:
+
+```text
+info.json
+thumb.png              the launcher's picture of the pack (and a one-item pack's picture in Edit Skater)
+mod/
+  my_deck.png          the item images (PNG or JPEG), and any thumbnails
+```
+
+```json
+{
+  "id": "my_decks", "name": "My Decks", "version": "1.0.0", "author": "you",
+  "type": "cosmetics_texture",
+  "cosmetic_data": [
+    { "image_file": "my_deck.png", "model": "skateboard", "name": "Skull Deck",
+      "cosmetic_category": "skateboard", "thumbnail": "my_deck_thumb.png" }
+  ]
+}
+```
+
+One entry per item:
+
+| Field | |
+| --- | --- |
+| `image_file` | The texture, under `mod/`. It replaces the model's diffuse map, so it uses the same layout: a deck is the grip on the top half, the graphic on the bottom half and the ply edge in a strip down the right. Any size (it is scaled to at most 2048 a side); the game's own are 512 x 512. Only its colour is used: with the game's shading the item keeps the retail item's gloss (the game keeps that in the diffuse map's alpha), so a deck stays matte wood and grip; for your own gloss use PBR maps. |
+| `model` | What it goes on: an alias (below), the game's model name (e.g. `windbreaker_closed_male`) or its id (`0x9ca4448c26d404ce`). |
+| `name` | The name in Edit Skater (default: the image's file name). |
+| `thumbnail` | Optional: the picture in Edit Skater's grid. Default: the pack's `thumb.png` when the pack has one item, else the image itself (so the items of a bigger pack stay told apart); any item can name `thumb.png` too. |
+| `cosmetic_category` | Optional: a check that the model is that kind of item (`skateboard`, `shirt`, `pants`, `hat`, `shoes`, `socks` ...). `comsetic_category` is read too. |
+| `material` | Optional: which of the model's own variants gives the other maps and the fit (an id from `skate3_cosmetics_tool list`). |
+| `id` | Optional: keeps the item the same when you rename its image (a saved skater wearing it finds it by pack id + this). |
+| `normal_file`, `roughness_file`, `metallic_file`, `ao_file`, `emissive_file` | Optional PBR maps (below). |
+| `normal_format` | `directx` (default: green points down) or `opengl` (green up). |
+| `shading` | `pbr` or `game`. Default: `pbr` when the item has any PBR map, else `game`. |
+
+**PBR maps.** Give an item the maps a PBR texture set comes with (Substance Painter, Blender, Quixel ...) and it is drawn with
+the game's PBR material instead of the retail character shader: physically based metal / roughness shading with your normal map,
+under the scene's sun, shadow and sky, then the game's own exposure and tone curve, so it sits with the rest of the skater.
+Name them after the image and they are picked up without listing them in info.json: for `tee_basecolor.png` (or `tee.png`):
+`tee_normal.png` (also `_normal_dx`, `_nrm`; `_normal_gl` / `_normal_opengl` = OpenGL green), `tee_roughness.png` (`_rough`),
+`tee_metallic.png` (`_metalness`, `_metal`), `tee_ao.png` (`_occlusion`), `tee_emissive.png` (`_emission`). The colour suffix
+(`_basecolor`, `_base_color`, `_albedo`, `_diffuse`, `_color`, `_col`) is dropped from the name. Grey maps (roughness, metallic,
+ao) are read from their red channel. A missing map means: flat (no normal map), roughness 0.8, not metallic, no occlusion, no
+glow. The emissive map glows with its own light (night and sky do not dim it). The base colour's alpha cuts the item out where
+it is under half opaque. `"shading": "game"` keeps the retail shader with your image as its colour instead.
+
+The aliases: `skateboard` (or `deck`), `wheels`, `trucks`; tops `shortsleeve_*`, `longsleeve_*`, `tanktop_*`, `polo_*`,
+`buttonshirt_*`, `longsleeve_buttonshirt_*`, `hoodie_*`, `zip_hoodie_*`, `sweater_*`, `jacket_*`, `windbreaker_male`; pants
+`jeans_*`, `skinny_jeans_*`, `baggy_jeans_male`, `cargo_pants_male`, `sweatpants_female`, `shorts_*`, `cargo_shorts_*`; hats
+`cap_*`, `cap_backwards_*`, `snapback_*`, `trucker_hat_*`, `beanie_*`, `bucket_hat_*`, `helmet_*`; `shoes`, `hightops`; socks
+`socks_*`, `knee_socks_*` (`*` = `male` or `female`: Edit Skater shows an item only to that gender). The table with each one's
+model is in `research/modding/CUSTOM_COSMETICS.md`.
+
+**Installing.** In the launcher's Mods page: Import SCE (an `.sce`, a `.zip` of the same layout, or drop the pack's folder on
+the window), then tick it. At the next launch the launcher copies the enabled cosmetics mods into the `cosmetics` folder beside
+`skate 3.exe`, and takes out the ones you switched off or uninstalled. The items are in Edit Skater > Merchandise, first in the grid
+of their kind (Decks, T-Shirts, Pants, Hats ...), with their own name and thumbnail; they are never tinted or locked. A pack
+folder you put in `cosmetics` yourself (without the launcher) is read too, and the launcher leaves it alone. A skater saved
+wearing an item whose pack is gone wears that slot's default part instead.
+
+**Making one.** `skate3_cosmetics_tool` (built with the game) works on your own game files:
+`aliases` (each alias's model), `list [text]` (every model, its id and its variants), `template <model> out.png` (the texture an
+item of that model replaces, to paint over), `check <pack folder>` (what the game makes of a pack). Packing:
+`python launcher/tools/sce_tool.py pack <folder> my_pack.sce`. The examples: `launcher/examples/example_texture_asset_mod` (a
+deck) and `launcher/examples/example_pbr_cosmetics` (a test-pattern tee with PBR maps found by name).
+
+The game reads `local/cosmetics` when started from a checkout, the `cosmetics` folder beside the exe in a game folder, or
+`--cosmetics-dir DIR`; `--no-cosmetics` reads none. The game log says what each pack gave (`CUSTOM_COSMETICS ...`).
+
 ## For developers
 
+- Custom cosmetics: `assets/include/skate3/assets/custom_cosmetics.hpp` (the game), `launcher/backend/cosmetics.py` (the
+  launcher), ctest `custom_cosmetics`, launcher `tests/test_cosmetics.py`, `research/modding/CUSTOM_COSMETICS.md`. A new alias
+  goes in both alias lists (a launcher test keeps them equal) and the table in the research note.
 - The code lives in `modding/src/builtin_mods.cpp` and `modding/include/skate3/modding/mod_manager.hpp`.
   The engine side they drive is where it always was: `assets/host_graphics`, `render/host_sky.hpp`, `assets/local_cas_graphics`,
   `assets/apt_renderer` (the HUD palette), `assets/host_settings.hpp` (the Game Settings rows).

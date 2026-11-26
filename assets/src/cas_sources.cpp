@@ -5,6 +5,7 @@
 #include "skate3/io/long_path.hpp"
 #include "skate3/game_files.hpp"
 #include "skate3/assets/native_unlock_save.hpp"
+#include "skate3/assets/custom_cosmetics.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdlib>
@@ -215,7 +216,9 @@ std::shared_ptr<const CasSources> open_cas_sources(const std::filesystem::path& 
     if (!xml) xml = s->find(xml_path, &xml_in);
     if (!xml) throw std::runtime_error("cas_db " + pick.name + " has no .xml twin");
     const auto bytes = xml_in->read(*xml);
-    s->db = std::make_shared<const CasDb>(parse_cas_db(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size())));
+    auto db = parse_cas_db(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+    apply_custom_cosmetics(db); // ==== Custom Cosmetics ==== (HOST) the packs' items as materials of their models; none unless the game set a folder
+    s->db = std::make_shared<const CasDb>(std::move(db));
     if (const BigEntry* recipe = s->archives[pick.archive]->find(std::string(dir) + pick.name + ".recipe"))
         s->part_recipe = std::make_shared<const std::vector<std::uint8_t>>(s->archives[pick.archive]->read(*recipe));
     // the DLC's unlock grants (LoadUnlocksFromFiles: data\unlocks\*.unlock on every device; the base data has none)

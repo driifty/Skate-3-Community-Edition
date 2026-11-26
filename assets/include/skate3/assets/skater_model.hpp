@@ -19,6 +19,10 @@ struct SkaterMaterial {
     bool native_frame = false;
     // Last on purpose: materials are brace-initialised positionally (cas_part_geometry.cpp); HOST presentation, not stored.
     bool blend_depth_write = false; // TU3 cac_alpha: alpha blended AND depth written (depth state 8307DDAC), drawn before the other blends
+    // ==== Custom Cosmetics PBR ==== (HOST, custom_cosmetics.hpp) drawn by map.frag's PBR branch (visual_material_flags::host_pbr):
+    // albedo = base colour, normal = tangent-space normal map, specular = packed occlusion / roughness / metallic, params = the
+    // PBR strip (its emissive map, relative to its own id). Set by attach_material_maps from map kinds 11..15.
+    bool host_pbr = false;
 };
 
 // Local renderer bundle produced from owned assets/GLB. It preserves geometry,
@@ -76,7 +80,13 @@ SkaterModel load_skater_model(const std::filesystem::path&);
 // Native PS adapter: 4 input bank, 5 diffuse, 6 raw AG normal, 7 specular,
 // 8 alpha, 9 decal, 10 decal2. Bank header carries stable program id/schema
 // and required-texture mask; local texture ids are patched on attachment.
+// ==== Custom Cosmetics PBR ==== (HOST) 11 PBR strip (custom_cosmetics.cpp: magic, flags, the emissive map's and its own id,
+// patched on attachment, emissive strength), 12 base colour, 13 normal (RGB, tangent space), 14 occlusion / roughness / metallic
+// (R / G / B), 15 emissive.
 struct MaterialMap { std::string material; std::uint32_t kind{}; SkateTexture texture; };
+inline constexpr std::uint32_t material_map_kind_max = 15;
+inline constexpr std::uint32_t pbr_strip_magic = 0x42503353u; // "S3PB"
+inline constexpr std::uint32_t pbr_strip_words = 8;
 std::vector<MaterialMap> load_material_maps(const std::filesystem::path&);
 // Appends matching maps to the model's textures, marks every material
 // dynamically lit. Legacy bundles receive UV-derived int8 tangents; V5/V7 keep

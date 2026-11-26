@@ -9,6 +9,7 @@
 #include "skate3/assets/cas_parts.hpp"
 #include "skate3/assets/cas_sources.hpp"
 #include "skate3/assets/cas_unlock_policy.hpp"
+#include "skate3/assets/custom_cosmetics.hpp"
 #include "skate3/assets/local_cas_graphics.hpp"
 #include "skate3/assets/native_unlock_save.hpp"
 #include "skate3/assets/profile_save.hpp"
@@ -1199,6 +1200,7 @@ bool CasSession::ensure_loaded() {
             from = ".xml";
         }
         if (!recipe_db) recipe_db = sources->db;
+        if (from_db) add_custom_cosmetic_parts(parts); // ==== Custom Cosmetics ==== (HOST) the packs' items (custom_cosmetics.hpp)
         std::size_t dlc = 0, listed = 0;
         for (const auto& p : parts.parts) if (!parts.text(p, dlc_id).empty()) { ++dlc; listed += parts.dlc_owned(p) ? 1 : 0; }
         std::cout << "CAS_PARTS part database " << name << from << ": " << parts.parts.size()
@@ -1267,6 +1269,14 @@ bool CasSession::ensure_loaded() {
     // default part (GetDefaultPartID, as a new player's), so the skater keeps a torso; Finish writes it into the save.
     for (const auto& [s, model, material] : saved_parts) {
         if (record.installed[static_cast<std::size_t>(s)] >= 0 || parts.find(model, material) || !sources || !sources->db) continue;
+        // ==== Custom Cosmetics ==== (HOST) an item of a cosmetics pack that is gone (switched off in the launcher, deleted): the
+        // same, so the skater keeps a top / pants / deck
+        if (is_custom_cosmetic_material(std::strtoull(material.c_str(), nullptr, 16))) {
+            record.installed[static_cast<std::size_t>(s)] = Assembler{parts}.default_part(s, record.male);
+            std::cout << "CAS_RECORD " << slot_name(s) << " custom cosmetic " << material
+                      << " is not loaded (its pack is off or gone): the slot's default part instead\n";
+            continue;
+        }
         const auto m = sources->db->models.find(std::strtoull(model.c_str(), nullptr, 16));
         if (m == sources->db->models.end()) continue;
         const auto want = std::strtoull(material.c_str(), nullptr, 16);
@@ -1867,6 +1877,10 @@ void CreateSkaterScreen::sort_parts(std::vector<int>& list) const { // SortPartL
     list.insert(list.end(), rest.begin(), rest.end());
     list.insert(list.end(), skate.begin(), skate.end());
     list.insert(list.end(), unbranded.begin(), unbranded.end());
+    // ==== Custom Cosmetics ==== (HOST) the packs' items first in their grid, in pack order, so a player finds them at once
+    std::stable_partition(list.begin(), list.end(), [&](int i) {
+        return i >= 0 && is_custom_cosmetic_material(std::strtoull(db.parts[static_cast<std::size_t>(i)].material.c_str(), nullptr, 16));
+    });
 }
 std::vector<int> CreateSkaterScreen::wear_alternates(int part) const { // CASSimManager::GetWearStyleAlternates 0x82538D38
     std::vector<int> out;
@@ -2114,6 +2128,7 @@ std::string CreateSkaterScreen::description(int index) const { // GetDescription
         // WearStyleHandler::GetCASPartDescriptionHALID 0x82605528: the first ID_CAC_PART_<MODEL>_<MATERIAL> of the part's wear-style
         // group that is localized, else ID_CAC_COMPONENT_TYPE_<SLOT>
         const auto& part = s_.parts.parts[static_cast<std::size_t>(p)];
+        if (const auto* c = custom_cosmetic_by_material(part.material)) return "#" + c->name; // ==== Custom Cosmetics ==== its own name
         // 0x825FF160: the material id's low word (CACPart +4 -> pMaterialID) of the Holborn long-sleeve tees
         const auto low = part.material.size() >= 8 ? std::strtoul(part.material.substr(part.material.size() - 8).c_str(), nullptr, 16) : 0ul;
         if (low == 1521031ul || low == 132646ul) return "#Bryant";
