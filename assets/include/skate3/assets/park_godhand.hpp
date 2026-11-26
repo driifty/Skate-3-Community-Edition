@@ -224,6 +224,11 @@ public:
     void set_catalogue_budget(bool on) { catalogue_budget_ = on; }
     bool catalogue_budget() const { return catalogue_budget_; }
     void set_provider_mask(std::uint32_t mask) { provider_mask_ = mask; } // cursor+512 (bit i = provider i not picked)
+    // ==== career story ==== ObjectDropper.SetCachedOrientation (82C62E08 -> E+60 vt+36 825CDA28, RECOVERED): the locator's rotation
+    // rows, orthonormalised (rw::math::vpu::OrthoNormalize 8286CAF0), stored at G+5424..+5471 = cursor+224..256, the placed rotation
+    // the next catalogue item is created with (0x82888FE8). The held item is not moved.
+    void set_cached_rotation(const std::array<GodHandVec3, 3>& rows);
+    const std::array<GodHandVec3, 3>& cached_rotation() const { return last_rotation_; }
 
     void tick(const GodHandInput&);              // 0x8288BAF0
 

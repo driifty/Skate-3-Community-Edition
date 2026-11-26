@@ -58,6 +58,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <limits>
 #include <optional>
@@ -376,7 +378,12 @@ inline void sort(std::vector<ContactSample>& points) {
                      [](const ContactSample& a, const ContactSample& b) { return a.sort_distance < b.sort_distance; });
 }
 // 82D830A8: returns (obstruction, active count).
-inline std::pair<float, std::size_t> simplify(const Input& input, std::vector<ContactSample>& points) {
+// RECOVERED (IDA on a copy of sk83_tu3.i64): an incoming length under 0.02 drops the sample (82D83248 blt -> 82D833B4, the
+// drop store), an outgoing length under 0.02 KEEPS it (82D8325C blt -> 82D833BC, past both the collinearity test and the
+// drop). The Rust reference drops both; `rust_reference` replays that for the vs_rust traces only. Stairs whose step nosings
+// are grind primitives (Hartley Stadium) put an edge sample 2 mm past each riser's top corner: the reference rule dropped
+// every top corner, the flight became a ramp (no step candidates, flat classification, ballistic launches mid-flight).
+inline std::pair<float, std::size_t> simplify(const Input& input, std::vector<ContactSample>& points, bool rust_reference = false) {
     using namespace detail;
     float obstruction = 1e10f;
     if (points.size() < 2) return {obstruction, points.size()};
@@ -393,9 +400,10 @@ inline std::pair<float, std::size_t> simplify(const Input& input, std::vector<Co
         const float a = length(incoming);
         const float b = length(outgoing);
         const bool discard =
-            a < 0.02f || b < 0.02f ||
-            (!(dot(incoming, outgoing) < 0.f && dot(incoming, input.up) >= 0.f) &&
-             length(cross(scale(incoming, analyzer_math::reciprocal(a)), scale(outgoing, analyzer_math::reciprocal(b)))) < 0.05f);
+            a < 0.02f ||
+            (b < 0.02f ? rust_reference
+                       : (!(dot(incoming, outgoing) < 0.f && dot(incoming, input.up) >= 0.f) &&
+                          length(cross(scale(incoming, analyzer_math::reciprocal(a)), scale(outgoing, analyzer_math::reciprocal(b)))) < 0.05f));
         if (discard) {
             points[i].sort_distance = removed;
             count -= 1;
@@ -1149,16 +1157,47 @@ public:
         Samples samples = collection::collect(batch, layout_, results);
         infill::insert_obstacles(batch.input, samples);
         infill::correct_normals(batch.input, samples);
-        const auto [obstruction, active_count] = profile::simplify(batch.input, samples.ground);
+        const auto [obstruction, active_count] = profile::simplify(batch.input, samples.ground, rust_reference_simplify);
         published.distance_172 = obstruction;
         const profile::Profile built =
             profile::build(batch.input, std::span<const ContactSample>(samples.ground.data(), active_count));
         std::vector<candidate::Candidate> candidates = generation::generate(batch.input, built, published, obstruction, candidate_.flags);
+        // HOST diagnostic (SKATE3_OB_CONTACT_DUMP=1): the analyzer's ground profile, candidates and publication per refresh.
+        static const bool dump = [] { char* e = nullptr; std::size_t n = 0; const bool v = _dupenv_s(&e, &n, "SKATE3_OB_CONTACT_DUMP") == 0 && e && e[0] == '1'; std::free(e); return v; }();
+        std::vector<candidate::Candidate> dumped;
+        if (dump) dumped = candidates;
         publication::publish(batch.input, built, samples, candidates, obstruction, candidate_, history_, published);
+        if (dump) {
+            using namespace detail;
+            const Vector& p = batch.input.position; const Vector& f = batch.input.forward; const Vector& v = batch.input.velocity;
+            std::printf("OBC pos %.3f %.3f %.3f fwd %.3f %.3f %.3f vel %.2f %.2f %.2f obstruction %.3f active %zu/%zu edges %zu\n", p[0], p[1], p[2], f[0], f[1], f[2], v[0], v[1], v[2],
+                        obstruction, active_count, samples.ground.size(), results.edges.size());
+            for (const auto& e : results.edges)
+                std::printf("OBC  edge %.3f %.3f %.3f -> %.3f %.3f %.3f\n", e[0][0], e[0][1], e[0][2], e[1][0], e[1][1], e[1][2]);
+            for (const ContactSample& s : samples.other)
+                std::printf("OBC  other fd %.3f h %.3f flags 0x%x\n", s.forward_distance, s.height, s.flags);
+            for (std::size_t k = 0; k < samples.ground.size(); ++k) {
+                const ContactSample& s = samples.ground[k];
+                std::printf("OBC  pt%zu fd %.3f h %.3f flags 0x%x n %.2f %.2f %.2f%s\n", k, s.forward_distance, s.height, s.flags, s.normal[0], s.normal[1], s.normal[2],
+                            k < active_count ? "" : " (dropped)");
+            }
+            for (std::size_t k = 0; k < built.segments.size(); ++k) {
+                const auto& s = built.segments[k];
+                std::printf("OBC  seg%zu kind %u fd %.3f..%.3f h %.3f..%.3f len %.3f%s\n", k, s.kind, dot(sub(s.start, p), f), dot(sub(s.end, p), f),
+                            dot(sub(s.start, p), batch.input.up), dot(sub(s.end, p), batch.input.up), s.length, k + 1 == built.last_ground ? " last_ground" : "");
+            }
+            for (const auto& c : dumped)
+                std::printf("OBC  cand kind %u seg %d flags 0x%x order %.3f fd %.3f h %.3f low %.3f high %.3f\n", c.kind, c.segment, c.flags, c.order,
+                            dot(sub(c.position, p), f), dot(sub(c.position, p), batch.input.up), c.low, c.high);
+            std::printf("OBC  publish flags 0x%x kind %u slope %.3f d168 %.3f target fd %.3f h %.3f\n", published.flags_176, published.kind_164, published.scalar_160,
+                        published.distance_168, dot(sub(published.target_position, p), f), dot(sub(published.target_position, p), batch.input.up));
+        }
         prefix_ = published;
         return Collected{std::move(batch), std::move(results), published, std::move(samples)};
     }
     bool has_pending() const { return pending_.has_value(); }
+    // true only in offboard_contacts_vs_rust: profile::simplify with the Rust reference's short-outgoing drop (TU3 keeps it).
+    bool rust_reference_simplify{};
     std::uint32_t readiness() const { return readiness_; }
     // Inspection only (private state of the Rust Owner, used by the differential test).
     const ProbeLayout& layout() const { return layout_; }

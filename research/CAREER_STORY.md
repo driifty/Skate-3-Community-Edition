@@ -1657,3 +1657,39 @@ on the bench in 03). Not done: the scenes the story never plays (01_Reda_Welcome
     and the held frame under the picker; off for the magazine page's capture frame (HOST).
 * Open: retail's two short colour wide shots between the B&W shots and the picker (not resolved in the trace); the picker's
   darkened left / right thirds; other story cutscenes do not take the NIS fisheye pass yet.
+
+## 47. The user's list of 2026-11-25 (session notes: marker-on-spawn-report.md, menu-tutorial-tsm-report.md, diy-park-report.md)
+
+* Session marker at the challenge start (RECOVERED): AI.RepositionAI 0x8284A950's 4th argument repositionMarker ->
+  cChallengeTeleportManager::TeleportPlayer 0x82D54C90 -> TeleportPlayerNow 0x82D550A8 posts cMsgSetSessionMarker after the move;
+  PlayerUI::ReceiveSetSessionMarkerMsg 0x82899E08 sets it forced, on board. objectives_shared make_objectives passes true. Port:
+  ChallengeBridge::take_marker_spawn -> marker_step places it 3 marker steps later (the accept's respawn restarts the tick count).
+* Map tutorial (RECOVERED): photo_univ_05 (First Thrasher Photo) -> Events type 68 ShowMapTutorial -> FE state 71 -> screen 99
+  tutorial_videos/map_tutorial (no input, ~1395 frames, ends at ScreenManager.OutroComplete; Progression.TriggerMapTutorialSpeech
+  not ported). Port: "mapt:" in the story queue, PauseMenuHost::start_map_tutorial over the FE blur (dark), the game held.
+* Second skater (RECOVERED): photo_univ_02's payout fires milestone_01_complete -> milestone_1: UnlockTeammate, the New Teammate
+  screen, ActivateChallenge(photo_anyw_11) + SetAutoSignUp(photo_anyw_11) (Billboard Photo 1, an Anywhere team challenge) and a
+  type 8 teleport. The port dropped the auto sign-up (no start locator); now it starts in place after the teleport, as from the
+  Challenge Map. NOT DONE: the New Teammate rows Customize Teammate (FE 15 Create-A-Skater on CAC slot t) and Preset Skaters
+  (FE 68 ImportSkater, ID_TEAMMATE_PRESET_01..10); the port still installs a random preset after the name.
+* DIY Skate Park (film_skpk_univ_01; RECOVERED director commands, init 82F905D0): 55 / 56 / 57 Clear / AddAll /
+  RemoveObjectDropperInputFilter on E+536 (bits fe.md 6.2), 53 / 54 Show / HideObjectDropperUI, 60 / 61 Disable / Enable, 69
+  HideObjectDropperCursor; entering the dropper in a challenge sets E+536 = -1. Port: MissionHost keeps them, ParkEditModel::
+  input_filter gates dropper_tu3_input per mode / key and the GodHand pan / elevate; Start does not leave in a challenge;
+  SetCatalogFilter rebuilds the open catalogue (one row: the ramp); the challenge graph ticks inside the dropper; a hint starts
+  its presentation once while it stays true (INFERRED edge); the challenge's ribbons stay under the editor's marker ribbons.
+
+## 48. New Teammate rows and the DIY target (2026-11-25; teammate-rows-report.md, isinvolume-report.md)
+
+* New Teammate (FE 66) rows, reported by the movie through Game.OnMenuSelect: 0 ID_CREATE_CUSTOM_TEAMMATE, 1
+  ID_PRESET_LISTING_TITLE, 2 ID_COMMON_CONTINUE (RECOVERED OnMenuSelect 0x8264FB90).
+  * Preset Skaters: FE 68 ImportSkater (TeamSkater_Selection/import_skater) in mode 1: the Presets group (header + ID_TEAMMATE_PRESET_01..10);
+    a pick installs data/cacrecipes/SavedRecipe<row-1>.bin in CAC slot t; pick or B returns to the New Teammate screen with no second
+    name prompt. HOST: the confirm popup 293 and the thumbnail / team photo refresh are not done.
+  * Customize Teammate: CasSession::cac_slot / switch_slot(t) (FrontEndState_CaC +6004 = slot, mode 0); the character-creator set
+    shows the teammate's record; Finish writes slot t (no record.txt mirror, no CAS statistics, no team photo: INFERRED as TU3) and
+    the game resumes as the player (switch_slot(0)). HOST: the New Teammate screen is not shown again after it.
+* Terrain.IsInVolume (adapter 0x8255D768, RECOVERED): the piece's local AABB as an oriented box by its matrix, in when its world
+  centre is inside or it overlaps the volume (Volume::overlaps_box, 15-axis SAT). ObjectDropper.Is*SimilarToSelectedItem: dot > 0.999
+  on rows 0 / 1, |dy| < 0.15, distance under arg 3 (default 0.1). With these the DIY ramp (lowered with Elevate onto the outlined pad)
+  passes hint 5 and places.

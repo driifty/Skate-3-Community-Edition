@@ -315,6 +315,119 @@ driftys lua system rework the mods directly into the codebase and have the[m] st
   Lua drop-in mod that the removed loader would have run). Pushed with custom maps on 2026-11-23 (see the entry above).
 - Next in this checkout: custom maps from .blend files and the Blender add-on (branch custom-maps, research/CUSTOM_MAPS.md).
   Session notes: research/COMMUNITY_EDITION_SESSION.md.
+BUGFIX-NOV20B ROUNDS 6-7 MERGED INTO MAIN 22661f8c + PLAYTEST 371347 (2026-11-26, bugfix-nov20b side session; user: "works
+  perfectly merge into main and rebuild playtest").
+- Branch first took main (career-story c295dda6; HANDOFF conflict only, both entries kept) as a520e1ed, built + ctest 223 / 223 in
+  its test build; merged --no-ff into main 22661f8c (tree = branch). build-main rebuilt, ctest 223 / 223. Branch fast-forwarded.
+  Brings: no ~0.4 s freeze on short black loads (UI textures kept by identity, pipelines kept) and the stairs fix (TU3 82D830A8
+  keeps a short-outgoing profile sample: the Hartley Stadium flights are steps again).
+- Playtest: `cmake --preset playtest` + `cmake --build --preset playtest`, then `python tools/make_playtest.py
+  build-dist\Skate3-playtest --build-id 371347`: 29.4 MB program + 72 MB pack (1421 files); config.ini, ISO, TU3, 9 DLC and
+  gamedata\profile kept. NOT zipped. Discord notes build-dist\playtest-371347-discord.md: everything since 684194.
+- Checked in stand-ins outside the repo (M:\S3T\pc: hard links to the ISO / TU3 / DLC, copies of the user's profile and
+  input configs; deleted afterwards), the playtest exe started with Start-Process -Wait (it is a windowed app): 684194 vs
+  371347 at the University spawn and the stadium fixed camera (300,82,-300 -> 415,88,-60): same picture, no magenta,
+  validation_messages=0, clean shutdowns; the stadium climb script: 684194 6 ticks of 501 + 25 landing ticks + Run_Flat only,
+  371347 no 501, no landing, 292 ticks of Run_StairUpShallow. (--no-character fails with the playtest config: living world on.)
+- Also today: Native build\recomp build was deleted by the user by accident (not in the Recycle Bin); every .TESTING BUILDS
+  launcher now passes the bare University.skate and no --anim-assets (the game reads skate 3 files; research/DEV_SETUP.md
+  step 5). Nothing pushed.
+
+PLAYTEST BUG PASS bugfix-nov20b, round 7 (2026-11-26, same side session; NOT merged, not pushed). User: "walking up stairs, is
+  extremely broken bro" (retail clip + ours: the Hartley Stadium flights, University).
+- Cause: those steps' nosings are grind primitives, which TU3's contact toolkit takes as level edges (BoxTest 82C1EAD8); each puts
+  a ground sample 2 mm past the riser's top corner and profile::simplify dropped the corner (outgoing < 0.02 m, the Rust
+  reference's rule), so the flight became a ramp: Run_Flat, ground-alternate launches -> 501 -> land into stand -> stop.
+  TU3 82D830A8 (IDA): incoming < 0.02 drops, outgoing < 0.02 KEEPS. Fix in offboard_contacts.hpp; the reference rule stays
+  only for offboard_contacts_vs_rust (Owner::rust_reference_simplify).
+- Checks: stadium up (both lanes) Run_StairUpShallow, no air; down Run_StairDnShallow; the other University flight unchanged;
+  ctest 223 / 223 (vs_rust 0 mismatched words). Diagnostics SKATE3_OB_CONTACT_DUMP=1, extended 500 --offboard-trace.
+  research/BUGFIX_NOV20B.md round 7. The first-try fall beside an ambient pro did not reproduce (living world off headless).
+
+PLAYTEST BUG PASS bugfix-nov20b, round 6 (2026-11-25, same side session, branch at main fbdcdc09; NOT merged, not pushed). User:
+  "loading screens drop fps weirdly with short blackscreen loads like the ones that happen when you go into edit skater".
+- Cause: every scene change re-uploaded the whole UI texture table (~1250 images freed + re-created, ~20 pipelines rebuilt) on the
+  main thread with no loading frame: 0.36-0.43 s frozen; the University side also built physical Reda (~140 + ~115 ms) and the
+  living world's bindings (~95 ms) on the main thread.
+- Fix: vk_renderer.cpp upload_ui_textures keeps images by identity (name / size / texel hash), descriptor array in steps of 256,
+  pipelines kept while the size matches (UI step 430 -> 13-18 ms; HOST A/B SKATE3_UI_FULL_UPLOAD=1); main.cpp runs Reda's
+  create / grinds and the lw bind in loading_work. Diagnostic SKATE3_LOADING_GAPS=1 (LOADING_GAP lines).
+- A/B hidden: entering Edit Skater worst freeze ~400 -> 77 ms; back out 455-583 -> ~190 ms. ctest 223 / 223. research/BUGFIX_NOV20B.md
+  round 6 (what is left: the story NIS cast ~190 ms, the end of the viewer build ~150 ms on the back-out).
+
+CAREER-STORY MERGED INTO MAIN c295dda6 (2026-11-26, career-story side session; user: "Merge into main", then "dont delete your
+workspace tho").
+- Main had not moved since fbdcdc09, so no catch-up merge; merged --no-ff, the merged tree equals career-story 113fb3e6.
+- Brings: session marker at a challenge's start (AI.RepositionAI repositionMarker), the map tutorial after the first photo into the
+  bank (Events 68), Billboard Photo auto sign-up in place, New Teammate rows (Customize Teammate = Edit Skater on the teammate's
+  CAC slot, Preset Skaters = the ten presets), and the DIY Skate Park like TU3: the dropper input filter E+536, the one-ramp
+  catalogue, UI hide / cursor / enable commands, Terrain.IsInVolume box test, the similar-to-locator tolerances, indicator lines
+  kept in the editor, Coach Frank's callout in the editor, the ramp spawned turned to the pad (SetCachedOrientation = the
+  GodHand's placed rotation, cursor+224). Detail: research/CAREER_STORY.md sections 46-48.
+- Checks: build-main Release rebuilt, ctest 223 / 223; a 500-frame hidden muted start-up on build-main: clean shutdown,
+  validation_messages=0. The user has not played these items yet. Branch, worktree and test build KEPT (user). Playtest not
+  rebuilt, nothing pushed.
+
+PLAYTEST 684194 = MAIN 0a5dec67 (2026-11-24, Main Session; user: "with all the fixes weve done to the cpp build can you merge em
+all and rebuild the playtest exe / make sure theres nothing on the github driftys done too").
+- Nothing left to merge: bugfix-nov20b, career-story and pad-60hz have no commits main lacks; pop-hunt and render-pass-dump stay
+  out (research only / never merge unasked). git fetch: GitHub skate3-cpp main = local main, nothing new from Drifty. His fork
+  (driifty/Skate-3-Community-Edition) has only the two branches the CE session left unmerged on purpose: origin/mount-assist
+  (cb8e4af, 2026-11-20, regular-board-catch Lua drop-in + off-board air) and origin/codex/mods-2026-11-22 (d3dbac5, 2026-11-22,
+  Nate pop touchdown / grab release / replay capture HOST work and the lamp scan fix the CE already took). Not merged here.
+- Code = f49a9cb3 (only HANDOFF commits since; build-main ctest 223 / 223 there). `cmake --preset playtest` + `cmake --build
+  --preset playtest`, then `python tools/make_playtest.py build-dist\Skate3-playtest --build-id 684194` (the first try hit a brief
+  file lock on the old exe, Defender; the rerun went through): 29.4 MB program + 72 MB pack (1421 files), config.ini kept with
+  startup_sequence added to [dev], ISO / TU3 / 9 DLC kept. NOT zipped.
+- Checked in a stand-in folder outside the repo (M:\S3T\playtest-check: hard links to the ISO / TU3 / DLC, a COPY of the user's
+  profile; deleted afterwards): 903107 and 684194 hidden at the University spawn with the user's skater, same picture, no magenta,
+  validation_messages=0, clean shutdown; 684194 with push_ollie_kickflip_tre180.txt (Easy, --script-live): launches=3
+  landings=4 diagnostics=0, no bail.
+- Discord notes: build-dist\playtest-684194-discord.md, everything since 268869 (the last build the user posted about; 903107 was
+  never announced), so it repeats 903107's story / Free Play items.
+
+MAIN PUSHED TO GITHUB (2026-11-23, the bugfix-nov20b side session; user: "Push to GitHub" after the rounds 4-5 merge).
+- git fetch: GitHub main had nothing local main lacked (d46853d8), so no merge. Pushed d46853d8..4d6b9c62 (7 commits: the hurt
+  bounce, the Free Play pros, the trace mod's no-pad XInput answers, notes) and then this entry. No force.
+- Checked first: no tracked file under private/, local/ or work/, 7 small text files, no e-mail / key / password / webhook / user
+  path in the added lines. build-main ctest 223 / 223 at f49a9cb3. Playtest (build-dist) not rebuilt.
+
+BUGFIX-NOV20B ROUNDS 4-5 MERGED INTO MAIN f49a9cb3 (2026-11-23, same side session; user: "works merge ts right now" after playing
+the hurt bounce tester exe).
+- Main had not moved since the branch took it (d46853d8), so no catch-up merge; merged --no-ff as f49a9cb3. Brings: the hurt
+  bounce (Processed2468 bit 15), no ambient pros in Free Play (HOST), the trace mod's no-pad XInput answers, notes.
+- Checks: build-main Release rebuilt, ctest 223 / 223; the user's hurt bounce replay (research/private/tu3/hurtbounce-realrun/
+  user/replay_from_8556.txt, SkateSchool) on build-main: 201 -> 200 at 214, 200 -> 201 at 224, as the branch build.
+- Merged locally, NOT pushed to GitHub. Playtest (build-dist) not rebuilt. Branch bugfix-nov20b, its worktree, test builds
+  (bugfix-nov20b, bugfix-nov20b-playtest), launcher and .TESTING BUILDS/hurt_bounce_test.exe are kept.
+
+PLAYTEST BUG PASS bugfix-nov20b, round 5 (2026-11-23, same side session; NOT merged, not pushed). User: a retail clip,
+  "this doesnt work on ours, its called a hurt bounce" (Bean Plant -> both triggers -> B Superdude; the feet touch down, the
+  board carries the skater 7.2 m up). research/BUGFIX_NOV20B.md round 5.
+- RECOVERED and ported: Processed2468 bit 15 = PhysOut Collision 3478 = SkeletonCollision+4070 (FillPhysOut
+  82BE2274, ProcessInput 82DB4C10), a compliant body part touching the world; main.cpp never set it (state_selector.hpp /
+  air_trajectory.cpp already read it). Now KnownAir -> PhysicsAir on the touchdown as in TU3. --host-body-contact = old.
+- (First looked unfixed: on my reconstruction of the clip's input the port bails, and so does TU3, see below.) TU3 numbers for the
+  input (pad line in the notes folder bugfix-nov20b-hurtbounce/hb_line.txt). Unattended real-game runs could not play it:
+  in game the pad was read only every ~67 ticks with no controller on. tools/recomp_trace_mod now fakes XInput
+  capabilities / keystroke / battery for user 0 under TU3_TRACE_NO_PAD (front end fixed, in game not); README caveat.
+- Checks: 42 stock scripts fix vs --host-body-contact identical; ctest 223 / 223. Test build + launcher item 2 updated.
+- FIXED after all: the user's recording (research/private/tu3/hurtbounce-realrun/user) bounces at 8710; replayed in the port
+  with this fix it bounces the same (deck peak 6.12 m vs TU3 6.04, launch 10.9 vs 10.8 m/s); without it, no bounce. The clip
+  reconstruction lacked the marker speed, the D-pad right taps and B + LT at takeoff. Clip: port_hurt_bounce.mp4 there.
+- TESTER EXE: .TESTING BUILDS/hurt_bounce_test.exe = build 694939, branch 26b1c15d (playtest preset, packed, renamed; loose,
+  dropped next to skate 3.exe). Packed exe = dev build on the same run (509 identical trace lines); renders right.
+- Later (controller on): TU3 runs of that input do NOT bounce either; the port matches them tick for tick (notes table;
+  recordings research/private/tu3/hurtbounce-realrun). Needs the user's own recording of a hurt bounce.
+
+PLAYTEST BUG PASS bugfix-nov20b, round 4 (2026-11-23, same side session, branch at main d46853d8; NOT merged, not pushed).
+- User: "going into freeplay does not get rid of ai skaters" (asked: the pros riding around) and "peds should dissapear in cutscenes"
+  (asked: already fine; their run was on the test build from before main's cutscene ped hiding 1214b0f1).
+- Free Play: lw::Settings::free_play (main.cpp session.active) turns the ambient pros off; Call Skater skaters stay. HOST rule per
+  the user: two TU3 traces found no such code (side notes bugfix-nov20b-freeplayai / -freeplayamb.md). The Free Play AI byte now
+  counts only in Free Play (aiOption 8245C708). Test key SKATE3_LW_DIAG free_play=1.
+- research/LIVING_WORLD.md R7 corrected: ShouldPreventAmbientSkatersCurrently has no cutscene condition (it is the zombie cheat).
+- Checks: ctest 223 / 223; hidden runs fpa / fpb (no pros; a called skater rides). Free Play arrivals hold the sim headless.
 
 MAIN PUSHED TO GITHUB (2026-11-22, the nate-pop side session; user: "Yes, push" to "Push main to GitHub as well?").
 - GitHub main had one commit local main lacked, Drifty's 6de388fb (water is not solid, the camera ignores it). Merged into

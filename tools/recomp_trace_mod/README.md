@@ -127,3 +127,10 @@ button at a session tick: the menus), `line PATH` (the pad script, started once 
 process ends this long after the script), `poke ADDR VALUE` / `pokeptr PTR OFFSET VALUE` (guest words kept at a value,
 hex). Run it through `run_hidden.ps1` on a stand-in copy of the recomp, never on the user's folder. Example files and
 the two recordings of 2026-11-22: `research/private/tu3/natepop-realrun/` (see research/NATE_POP_TIMING.md section 18).
+
+Check the recording's `.script.txt` before trusting a run: it holds the pad the game last read before each tick. With no
+controller switched on (2026-11-23) the runtime probes XInput about once a second; under `TU3_TRACE_NO_PAD` the mod now also
+answers XInputGetCapabilities / GetKeystroke / GetBatteryInformation for user 0, which brings the front end back to a read on
+every poll (the 6-tick menu presses work), but in game the pad was still taken only every ~67 ticks (the sim runs ~170 ticks a
+second there), too coarse for tricks. The 2026-11-22 runs did not show this; a switched-on controller is the untested guess
+(research/BUGFIX_NOV20B.md round 5).

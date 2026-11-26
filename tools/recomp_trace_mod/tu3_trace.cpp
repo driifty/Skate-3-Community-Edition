@@ -700,6 +700,71 @@ bool install_xinput_hook() {
     return true;
 }
 
+// HOST test switch (TU3_TRACE_NO_PAD with TU3_TRACE_AUTO): the runtime asks XInputGetCapabilities whether a pad is there and,
+// while none is, reads XInputGetState only about once a second (2026-11-23: 9 reads per 10 s with no controller switched on,
+// so the auto run's presses and line were sampled every ~60 ticks). User 0 answers as a connected gamepad, the others as
+// unplugged. rexruntime.dll loads XInput at run time (GetProcAddress on the proxy), so the proxy export's function-local slot
+// is swapped, as for XInputGetState. Without TU3_TRACE_NO_PAD nothing changes.
+using XInputGetCapabilitiesFn = DWORD(WINAPI*)(DWORD, DWORD, XINPUT_CAPABILITIES*);
+DWORD WINAPI hooked_xinput_get_capabilities(DWORD user, DWORD, XINPUT_CAPABILITIES* caps) {
+    if (user != 0 || !g_auto.on) return ERROR_DEVICE_NOT_CONNECTED;
+    if (caps) {
+        *caps = XINPUT_CAPABILITIES{};
+        caps->Type = XINPUT_DEVTYPE_GAMEPAD;
+        caps->SubType = XINPUT_DEVSUBTYPE_GAMEPAD;
+        caps->Gamepad.wButtons = 0xF3FF;
+        caps->Gamepad.bLeftTrigger = caps->Gamepad.bRightTrigger = 0xFF;
+        caps->Gamepad.sThumbLX = caps->Gamepad.sThumbLY = caps->Gamepad.sThumbRX = caps->Gamepad.sThumbRY = static_cast<SHORT>(0xFFC0);
+        caps->Vibration.wLeftMotorSpeed = caps->Vibration.wRightMotorSpeed = 0xFF;
+    }
+    return ERROR_SUCCESS;
+}
+// The keystroke and battery queries answer for the same connected pad (no keystrokes queued, a wired pad).
+DWORD WINAPI hooked_xinput_get_keystroke(DWORD user, DWORD, XINPUT_KEYSTROKE* key) {
+    if (key) *key = XINPUT_KEYSTROKE{};
+    return (user == 0 || user == XUSER_INDEX_ANY) && g_auto.on ? ERROR_EMPTY : ERROR_DEVICE_NOT_CONNECTED;
+}
+DWORD WINAPI hooked_xinput_get_battery(DWORD user, BYTE, XINPUT_BATTERY_INFORMATION* info) {
+    if (info) *info = XINPUT_BATTERY_INFORMATION{BATTERY_TYPE_WIRED, BATTERY_LEVEL_FULL};
+    return user == 0 && g_auto.on ? ERROR_SUCCESS : ERROR_DEVICE_NOT_CONNECTED;
+}
+// Swap the function-local static slot of a proxy export (`mov rax,[rip+disp32]` / `test rax,rax` in its first 0x80
+// bytes); `init` runs the export once so the static is filled.
+template <class Fn, class Init>
+bool swap_proxy_slot(HMODULE proxy, const char* name, Fn replacement, Init init) {
+    auto* fn = reinterpret_cast<std::uint8_t*>(GetProcAddress(proxy, name));
+    if (!fn) { log(std::string("xinput: no export ") + name); return false; }
+    for (int at = 0; at < 0x80; ++at) {
+        if (fn[at] != 0x48 || fn[at + 1] != 0x8B || fn[at + 2] != 0x05 || fn[at + 7] != 0x48 || fn[at + 8] != 0x85 || fn[at + 9] != 0xC0) continue;
+        std::int32_t disp;
+        std::memcpy(&disp, fn + at + 3, 4);
+        auto** slot = reinterpret_cast<Fn*>(fn + at + 7 + disp);
+        init(reinterpret_cast<Fn>(fn));
+        if (!*slot) { log(std::string("xinput: slot of ") + name + " empty after init"); return false; }
+        *slot = replacement;
+        return true;
+    }
+    log(std::string("xinput: unexpected proxy code in ") + name);
+    return false;
+}
+bool install_capabilities_hook() {
+    wchar_t exe[MAX_PATH];
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    HMODULE proxy = GetModuleHandleW((std::filesystem::path(exe).parent_path() / L"XInput1_4.dll").c_str());
+    if (!proxy) { log("xinput caps: proxy not loaded"); return false; }
+    using KeystrokeFn = DWORD(WINAPI*)(DWORD, DWORD, XINPUT_KEYSTROKE*);
+    using BatteryFn = DWORD(WINAPI*)(DWORD, BYTE, XINPUT_BATTERY_INFORMATION*);
+    const bool caps = swap_proxy_slot<XInputGetCapabilitiesFn>(proxy, "XInputGetCapabilities", &hooked_xinput_get_capabilities,
+                                                               [](XInputGetCapabilitiesFn f) { XINPUT_CAPABILITIES d{}; f(0, 0, &d); });
+    const bool keys = swap_proxy_slot<KeystrokeFn>(proxy, "XInputGetKeystroke", &hooked_xinput_get_keystroke,
+                                                   [](KeystrokeFn f) { XINPUT_KEYSTROKE d{}; f(0, 0, &d); });
+    const bool battery = swap_proxy_slot<BatteryFn>(proxy, "XInputGetBatteryInformation", &hooked_xinput_get_battery,
+                                                    [](BatteryFn f) { XINPUT_BATTERY_INFORMATION d{}; f(0, 0, &d); });
+    log(std::string("xinput caps: user 0 answers as a connected pad (TU3_TRACE_NO_PAD): capabilities ") + (caps ? "on" : "FAILED") +
+        ", keystroke " + (keys ? "on" : "FAILED") + ", battery " + (battery ? "on" : "FAILED"));
+    return caps;
+}
+
 bool load_replay(const std::filesystem::path& path) {
     std::ifstream in(path);
     if (!in) { log("replay: cannot read " + path.string()); return false; }
@@ -1390,6 +1455,7 @@ DWORD WINAPI worker(void*) {
     g_save_path = find_save();
     log(g_save_path.empty() ? std::string("save: no SKATER.P found") : "save: " + g_save_path.string());
     install_xinput_hook();
+    if (g_no_pad) install_capabilities_hook();
     install_pad_hook();
     install_context_hook();
     if (!install_tick_hooks()) log("no tick hook installed: nothing will be recorded");
