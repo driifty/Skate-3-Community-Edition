@@ -1,3 +1,18 @@
+COMMUNITY EDITION: DRIFTY'S feature/ce-mods-nov26 MERGED INTO MAIN, NOT BUILT YET (2026-11-26 late, session ce-skaterxl; user:
+"right driftys shit is now there pull it", then "note down where your at quickly i gotta go sleep right now").
+- Drifty pushed origin/feature/ce-mods-nov26 (387c4c03, 3 commits on old main e9b60d98: CE night lighting, fog and Mods menu with
+  Graphics Overhaul pages + presets; replay camera selection / one-frame key fix; Skate 1 preview map from the data folder).
+- Merged in worktree ..\skate3-ce-drifty-merge (branch merge-drifty-nov26): 307e6bdf (Drifty's branch), then 6f6b74f1 (main
+  3b56e38a, the cpp sync + Skater XL folders; clean). main FAST-FORWARDED to 6f6b74f1 locally. NOT PUSHED (origin/main is ed747fe7;
+  main is ahead by the cpp sync too). NOT BUILT, NOT TESTED: next step is `cmake --build --preset game` + ctest in this checkout.
+- Conflict resolutions to check: water_horizon (Drifty's bit 30 = host_pbr) moved to bit 28, set only with water_surface; map.frag
+  board_part reads 0 on water. Surface Detail's switch moved to host_glow_params.w (Drifty's Scene Refinements took host_atmos.w).
+  Surface Detail + Ambient Occlusion are the last two rows of Graphics Overhaul > Enhancements, saved in storage.txt but NOT in
+  presets (load_preset requires every appearance key). mods_check: Drifty's Graphics Overhaul test + new Surface Detail / AO checks
+  in Enhancements, main's Media Controls block kept (Drifty's test predates Media Controls: open_mod indices may be off by one).
+  pause_menu_host: search_entry_ and mods_entry_ both in the typed-entry list. map.frag dn: PBR normal, else Drifty's no-deck rule.
+- After it builds and passes: remove worktree ..\skate3-ce-drifty-merge and branch merge-drifty-nov26; push only on the user's word.
+
 COMMUNITY EDITION: SKATE 3 CPP SYNC, PARTY PLAY WITHOUT MULTIPLIER, TWO-EXE GAME FOLDER (2026-11-26, CE main session; branch
 `cpp-sync`, worktree ..\skate3-ce-cpp-sync, from main 783dcea9; user: "build/playtest should have a launcher.exe and skate 3.exe
 all other shi is stored in the exe par gamedata, that should be a folder alongside the exe like the skate cpp exe but before you do
