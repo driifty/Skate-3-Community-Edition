@@ -1,5 +1,5 @@
 // ==== controller cam ==== controller_cam.hpp: GamePad Viewer's classic overlay layout for one tick's inputs (which pictures, where,
-// how opaque), and a folder without the pictures says so.
+// how opaque), and the art built into the game.
 #include "skate3/replay/controller_cam.hpp"
 
 #include <cmath>
@@ -64,11 +64,12 @@ int main() {
         ControllerCam cam;
         std::vector<skate3::assets::SkateTexture> textures;
         const auto said = cam.load(std::filesystem::temp_directory_path() / "skate3-no-controller-here", textures);
-        check(said.find("placeholders") != std::string::npos, "no pictures: the drawn placeholders");
+        check(said == "the game's own pictures", "no pictures in the folder: the built-in art");
         check(cam.ready(ControllerSkin::xbox) && cam.ready(ControllerSkin::playstation) && textures.size() == 14, "both skins, seven sheets each");
-        // the Xbox base: transparent in its corner, the body opaque in its middle; each sheet twice its CSS size
+        // the Xbox base: transparent in its corner, the body opaque in its middle; each sheet twice its SVG size (rounded up)
         const auto& base = textures.front();
-        check(base.width == 1500 && base.height == 1261, "the Xbox base at 2 pixels per CSS pixel");
+        check(base.width == 1500 && base.height == 1262, "the Xbox base at 2 pixels per SVG pixel");
+        check(textures[7].width == 1614 && textures[7].height == 1198, "the PlayStation base after the Xbox's seven sheets");
         const auto alpha = [&](std::uint32_t x, std::uint32_t y) { return base.rgba[(std::size_t(y) * base.width + x) * 4 + 3]; };
         check(alpha(2, 2) == 0 && alpha(750, 700) == 255, "the base: a clear corner, an opaque body");
         std::vector<skate3::render::UiVertex> vertices;

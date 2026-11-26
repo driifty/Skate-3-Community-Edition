@@ -26,6 +26,27 @@ research/modding/CUSTOM_COSMETICS.md, docs/MODDING.md "Custom cosmetics".
   PBR example's thumb is now its tee stripes. Checked in a hidden Edit Skater run (T-Shirts grid). Test folder: build 597569.
 - Not checked yet: the rest of the user's play test (the PBR look by hand in a window).
 
+COMMUNITY EDITION: MEDIA CONTROLS MOD (2026-11-26, branch `media-controls`, worktree ..\skate3-ce-media-controls; user: "the windows
+playing protocol that lets you have multimedia keys, have it pull from that and let skate 3s music controls control windows multi
+media add LB + A to to pause"). research/modding/MEDIA_CONTROLS.md, docs/MODDING.md "Media Controls".
+- HOST. New built-in mod `media-controls` (config key `media_controls`, OFF by default). modding/src/windows_media.cpp: a WinRT
+  worker (Windows.Media.Control, C++/WinRT from the SDK, runtimeobject.lib) reads Windows' current media session twice a second
+  and sends play/pause / next / previous; the frame only reads a copy. --hidden runs connect read only (commands logged, never sent).
+- main.cpp: LB quick menu music rows = the Windows session's (D-pad Left previous, Right next), LB + A = play / pause (A taken from
+  the skater while LB is held; not in menus, Lamp Editor, debug camera, challenge modals), the game's soundtrack Muted / When Paused
+  / On (Game Music row), the now-playing popup for each new Windows track or resume. D-pad Left / Right send one command a press
+  (no 12-tick repeat: a fifth-of-a-second press skipped two tracks). LB + A stays out of cutscenes and demo playback too (the
+  Park Editor / object dropper are pause_fe screens, so menu->active() already keeps their LB + A duplicate).
+- mods_builtin walks 8 mods now (Media Controls is the 5th, alphabetical); playtest_config mod_keys 8.
+- Testing the commands: `skate3_fake_media_session` (tools/media_session_fake, EXCLUDE_FROM_ALL; silent SMTC session, refuses to
+  run if any other session exists) + deck viewer `--media-send` (send even in --hidden). Verified 2026-11-26: read, popup, pause /
+  play, next / previous all reached the fake. No game soundtrack here (Game Music untestable).
+- User hand test (YouTube Music): "works prefectly". Then added: the quick menu's A row "Pause Music" / "Play Music" (the movie's
+  sixth row: the host answers GetPhoneListCanResetAllObjectsOption true so it lays out 6 rows, then relabels rows 3..5; not in
+  skate park worlds, where the reset row is real) and the album cover in the now-playing popup (session Thumbnail -> WinRT
+  BitmapDecoder 256 x 256 centre crop -> PauseMenuHost::album_art_slot -> ChyronScreen draws it over the EA logo through the new
+  AptHost::shape_override). Verified read-only with the user's YouTube Music: screenshot shows both.
+
 COMMUNITY EDITION: NEON INDICATORS (2026-11-24, branch `lighting`, worktree ..\skate3-ce-lighting; user: "make them render as like
 actual tubes that glow and make the color of them follow the color custom hud color if its on", "give them a small amount of bloom
 too cause its meant to be like a neon sign"). research/modding/NEON_INDICATORS.md.
@@ -96,10 +117,14 @@ research/DEMO_FILES.md "Version 2", research/COMMUNITY_EDITION_SESSION.md checkp
   never in the repo). replay/editor controller_cam.hpp / .cpp (the one table of places), ctest controller_cam_tests;
   research/DEMO_FILES.md "The controller cam". Hidden checks: Xbox over the editor, PlayStation in a rendered video (cross and
   the left stick follow the inputs).
+- DONE (2026-11-26): the controller cam's real art. The user's SVGs were byte-for-byte GamePad Viewer's; asked, the user:
+  "Repo, I have rights". The 14 SVGs + their PNGs are in replay/editor/art/controller (README: source, the user's word, how to
+  change them), built into the game (cmake/embed_files.cmake -> controller_art_file); tools/make_controller_art.py makes the
+  PNGs (was fetch_controller_images.py). The placeholders / GDI+ are gone; `controller\` beside the exe still replaces sheets.
 - TEST FOLDER: build 699308 = main e9b60d98 + the controller cam (no controller\ folder there: the drawn placeholders). The
   user tests the functionality by hand.
 - OPEN: F9 / F10 rebinding in the launcher (later); the take's speed / colour in renders; the presentation track; the
-  controller cam's real art (the user gets it), its place / size (fixed bottom right, 22 % of the height).
+  controller cam's place / size (fixed bottom right, 22 % of the height).
 
 COMMUNITY EDITION: DEMO FILES (.s3demo): RECORD, PLAY, VERIFY, RENDER TO VIDEO (2026-11-24, the Community Edition session; user:
 "you know demo files from source games how they can play them back and render them?", "Yes, build it", and "i want to able to

@@ -103,6 +103,7 @@ namespace party_ghost = skate3::viewer::party_ghost;
 #include "custom_logo_drop.hpp"
 #include "skate3/assets/host_graphics.hpp" // HOST: lighting, custom skies, debug camera and mouse lock (driven by mods)
 #include "skate3/modding/mod_manager.hpp"   // HOST: the Community Edition mods (docs/MODDING.md)
+#include "skate3/modding/windows_media.hpp" // HOST: the Media Controls mod's connection to Windows' media session
 #include "skate3/viewer/custom_map_world.hpp" // HOST: custom maps from .blend files (research/CUSTOM_MAPS.md)
 #include "trick_dump.hpp"                      // HOST: --dump-tricks, the Blender add-on's trick picker list
 #include "../../viewer/examples/custom_challenges.hpp" // HOST: a custom map's challenge boxes on retail challenges
@@ -2442,6 +2443,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // ==== discord ==== the Discord status (discord_presence.hpp): --discord / --no-discord, else config.ini discord_status
         // (unset = on), never in a --hidden run; --build-id N stands in for launch.bat's BUILD_ID
         std::optional<bool> discord_arg,discord_config;std::string discord_build_id;
+        bool media_send_arg=false; // ==== Media Controls mod ==== --media-send: send its commands even in a --hidden run
         for (int i = 3; i < argc; ++i) {
             const std::string arg = argv[i];
             // Rendering only: physics stays on the profile's fixed timestep (accumulator below).
@@ -2449,6 +2451,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--hidden"){options.hidden=true;continue;} // never show the window (scripted runs / screenshots / --record)
             if(arg=="--discord"){discord_arg=true;continue;}    // ==== discord ==== the Discord status even in a --hidden run
             if(arg=="--no-discord"){discord_arg=false;continue;} // ==== discord ==== no Discord status (overrides config.ini)
+            if(arg=="--media-send"){media_send_arg=true;continue;} // ==== Media Controls mod ==== only for a test that owns the media session
             if(arg=="--build-id"&&i+1<argc){discord_build_id=argv[++i];continue;} // ==== discord ==== the playtest number it shows
             if(arg=="--aspect"){ // widescreen fix (render_resolution.hpp): fill = the image takes the window's aspect (default), pillarbox = 16:9 with bars
                 const std::string v=i+1<argc?argv[++i]:"";
@@ -2608,7 +2611,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--mod"&&i+1<argc){ // ==== mods ==== --mod graphics-overhaul=off (the id or its config key; on / off)
                 const std::string v=argv[++i];const auto eq=v.find('=');
                 const auto id=skate3::modding::mod_id(v.substr(0,eq));const auto on=eq==std::string::npos?std::optional<bool>(true):playtest_config::parse_bool(v.substr(eq+1));
-                if(!id||!on)throw std::invalid_argument("--mod expects <mod>=on|off (clean-replays, custom-logos, graphics-overhaul, hud-colours, party-play-plus, regular-board-catch, skater-trail): "+v);
+                if(!id||!on)throw std::invalid_argument("--mod expects <mod>=on|off (clean-replays, custom-logos, graphics-overhaul, hud-colours, media-controls, party-play-plus, regular-board-catch, skater-trail): "+v);
                 mod_launcher[*id]=*on;continue;}
             if(arg=="--mods"&&i+1<argc){ // ==== mods ==== --mods off / on: every built-in mod
                 const auto on=playtest_config::parse_bool(argv[++i]);if(!on)throw std::invalid_argument(std::string("--mods expects on or off: ")+argv[i]);
@@ -13313,6 +13316,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if (!mod_manager.file_drop(*file)) std::cout << "MOD no mod took the dropped file " << file->filename().string() << '\n';
             for (const auto& message : assets::host_graphics_tick()) std::cout << "HOST_SKY " << message << '\n';
             for (const auto& line : mod_manager.take_log()) std::cout << line << '\n';
+            { // ==== Media Controls mod ==== (modding/windows_media.hpp) the connection to Windows' media session while the mod runs. A
+              // --hidden run connects read only: it never pauses or skips the music of whoever is at the PC (--media-send
+              // overrides that, for a test that plays its own silent session; see research/modding/MEDIA_CONTROLS.md).
+                namespace wm=skate3::modding::windows_media;
+                const bool want=skate3::modding::media_controls().on;
+                if(want&&!wm::is_open())wm::open(!options.hidden||media_send_arg);
+                else if(!want&&wm::is_open())wm::close();
+                for(const auto& line:wm::take_log())std::cout<<line<<'\n';
+            }
             if (menu && menu->cas_open() && assets::local_cas_graphics_enabled() && viewer.key_pressed(VK_DELETE)) menu->create_skater()->delete_highlighted_logo();
             { // HOST diagnostic (SKATE3_FRAME_PROFILE): the frame = top of the loop to the next top
                 namespace fp=skate3::viewer::frame_profile;static auto top=std::chrono::steady_clock::now();const auto t=std::chrono::steady_clock::now();
@@ -13408,6 +13420,26 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     frame_pads[slot]=gs::PadState{g.buttons,g.left_trigger,g.right_trigger,g.left_x,g.left_y,g.right_x,g.right_y,slots[slot]->subtype_7};
                     if(found_slot<0){found_slot=static_cast<int>(slot);pad_state.Gamepad=XINPUT_GAMEPAD{g.buttons,g.left_trigger,g.right_trigger,g.left_x,g.left_y,g.right_x,g.right_y};}
                 }
+            }
+            // ==== Media Controls mod ==== LB + A plays / pauses the Windows music (the LB quick menu below sends it). While LB holds the
+            // quick menu up, A is the mod's: taken out of the pad before the frame's readers see it, so the skater does not push on it.
+            // Not in a menu (the Park Editor and the object dropper are menu screens: their LB + A duplicates), a challenge's modal
+            // screen (A answers it), the Lamp Editor (LB + A pastes a light), the debug camera, a demo playing back or a cutscene
+            // (no quick menu there either, see the session marker block).
+            bool media_lb_a=false;
+            if(skate3::modding::media_controls().on&&found_slot>=0&&(pad_state.Gamepad.wButtons&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0&&
+               menu&&!menu->active()&&!menu->freeskate_open()&&!online_chat_keys&&assets::lamp_editor_panel().title.empty()&&!debug_cam
+               &&!(demo_file&&!demo_done)
+#if defined(SKATE3_HAS_MISSIONS)
+               &&!(mission_host&&mission_host->modal())
+#endif
+#if defined(SKATE3_HAS_CHALLENGE)
+               &&!(story_movie||(story_nis&&!story_nis->held)||nis_fade_out>0.)
+#endif
+               ){
+                media_lb_a=(pad_state.Gamepad.wButtons&XINPUT_GAMEPAD_A)!=0;
+                pad_state.Gamepad.wButtons&=static_cast<WORD>(~XINPUT_GAMEPAD_A);
+                for(auto& fp:frame_pads)if(fp&&(fp->buttons&XINPUT_GAMEPAD_LEFT_SHOULDER))fp->buttons&=static_cast<std::uint16_t>(~XINPUT_GAMEPAD_A);
             }
             { // ==== button prompts ==== the pad used last decides which buttons the screen shows (button_style.hpp)
                 namespace pad=skate3::input::pad;
@@ -15818,8 +15850,18 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(world_emitters)music_system->set_zone(world_emitters->music_zone(),music_speed_kmh,music_bailed,static_cast<float>(frame_seconds));
                     if(board_audio)board_audio->set_music_inputs(music_system->playing(),gs.music_volume,music_system->zone_inside(),music_system->zone_latched());
                     held_mixer_tick(); // ==== volume sliders ==== (above) before the Music object's output is read
-                    const auto level=board_audio?board_audio->music_volume_level(static_cast<std::size_t>(music_system->vol_type()))
-                                                :static_cast<std::int32_t>(std::clamp(gs.music_volume,0.f,1.f)*32767.f);
+                    const auto mix_level=board_audio?board_audio->music_volume_level(static_cast<std::size_t>(music_system->vol_type()))
+                                                    :static_cast<std::int32_t>(std::clamp(gs.music_volume,0.f,1.f)*32767.f);
+                    // ==== Media Controls mod ==== the game's own soundtrack under the Windows music (its Game Music row: Muted, When
+                    // Paused = only while nothing plays in Windows, On). It keeps playing underneath, silent; When Paused fades over
+                    // half a second each way. Challenge and race music too.
+                    static float media_music=-1.f;
+                    const auto& media_settings=skate3::modding::media_controls();
+                    const float media_want=!media_settings.on||media_settings.game_music==2?1.f:media_settings.game_music==0?0.f
+                                           :(skate3::modding::windows_media::now().playing?0.f:1.f);
+                    if(media_music<0.f||(media_settings.on&&media_settings.game_music==0))media_music=media_want; // (no fade into a fixed mute)
+                    else{const float fade=static_cast<float>(frame_seconds)*2.f;media_music=std::clamp(media_want,media_music-fade,media_music+fade);}
+                    const auto level=static_cast<std::int32_t>(static_cast<float>(mix_level)*media_music);
 #if defined(SKATE3_HAS_MISSIONS)
                     { // ==== music ==== challenge music (TriggerMissionMusic -> MusicSystem::ChallengeTrigger) on the challenge runtime's edges.
                       // HOST bridge: the port has no challenge Lua; accept = Countdown + Start, completion = AlmostOver (3 s fade),
@@ -15872,7 +15914,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     music_system->update(static_cast<float>(frame_seconds),level);
                     // MusicSystem per-frame hook 8249A7E8: a new song in the player state (7) with the FE music volume above
                     // 0.05 raises the now-playing popup (Chyron::Display). Free-skate (state 4) songs: not seen in the code read.
-                    if(const auto started=music_system->take_song_started();started&&music_system->player_state()&&gs.music_volume>0.05f){
+                    // (not a song the Media Controls mod keeps silent: the popup is the Windows track's then)
+                    if(const auto started=music_system->take_song_started();started&&music_system->player_state()&&gs.music_volume>0.05f&&media_want>0.f){
                         const auto info=music_system->song_info(*started);
                         menu->show_now_playing(info.title,info.artist,info.album);
                     }
@@ -15882,6 +15925,32 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     static int last_vol_type=-1; // diagnostics: the level each time the volume type changes (DJ 3, FE 5, player 6)
                     if(music_system->playing()&&music_system->vol_type()!=last_vol_type){last_vol_type=music_system->vol_type();
                         std::cout<<"MUSIC volume type now "<<last_vol_type<<" level "<<level<<'\n';}
+                }
+                { // ==== Media Controls mod ==== the now-playing popup (Chyron::Display, as a new Music Player song raises it) for the
+                  // Windows music: a new track, or the music starting again after a pause (LB + A, a media key, the app). A new track
+                  // waits while a menu or the Replay Editor is up; one that changes while paused shows when it plays.
+                    namespace wm=skate3::modding::windows_media;
+                    static std::uint64_t media_shown_track=0,media_cover_serial=0;static bool media_was_playing=false,media_popup_up=false;
+                    static_assert(viewer::host::PauseMenuHost::kAlbumArtSize==wm::cover_size);
+                    const auto& mc=skate3::modding::media_controls();
+                    if(mc.on&&wm::is_open()){
+                        const auto now_playing=wm::now();
+                        // The album cover (the session's thumbnail) into the popup's reserved texture, once per new picture. One that
+                        // arrives after its track's popup went up is put on that card.
+                        const bool cover=now_playing.cover&&menu->album_art_slot();
+                        if(cover&&now_playing.cover_serial!=media_cover_serial){
+                            assets::SkateTexture art;art.name="media:album_art";art.width=art.height=wm::cover_size;art.rgba=*now_playing.cover;
+                            viewer.update_ui_texture(*menu->album_art_slot(),art);media_cover_serial=now_playing.cover_serial;
+                            if(media_popup_up&&now_playing.track==media_shown_track)menu->set_now_playing_cover(true);}
+                        const bool new_track=now_playing.track!=media_shown_track,resumed=now_playing.playing&&!media_was_playing;
+                        if((new_track||resumed)&&!menu->active()&&!menu->replay_active()){
+                            if(mc.popup&&now_playing.playing&&!now_playing.title.empty()){
+                                menu->show_now_playing(now_playing.title,now_playing.artist,now_playing.album,cover);media_popup_up=true;
+                                std::cout<<"MEDIA popup: "<<wm::utf8(now_playing.title)<<(cover?" (with its album cover)":"")<<'\n';}
+                            media_shown_track=now_playing.track;}
+                        if(media_popup_up&&!menu->now_playing_up())media_popup_up=false;
+                        media_was_playing=now_playing.playing;
+                    }else media_was_playing=false;
                 }
                 held_mixer_tick(); // ==== volume sliders ==== no music: the world's sounds still follow the SFX slider
                 session.settings=menu->freeskate_options_model();
@@ -16986,8 +17055,20 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         const bool can_use=session_marker.mark().has_value();
                         if(model.can_use_marker!=can_use){model.can_use_marker=can_use;quick->refresh();}
                         // ==== LB quick menu ==== the music rows (GetPhoneListCanShowMusicOption 826611A8): Restart Song / Next Track
-                        const bool music_rows=music_system&&music_system->quick_menu_music_available(menu->game_settings().music_volume);
+                        // ==== Media Controls mod ==== with the mod on they are the Windows music's: shown while an app has a media session,
+                        // D-pad Left = previous track (an app restarts the song first when it is a few seconds in, as its media key does),
+                        // D-pad Right = next track, and LB + A = play / pause (fe select).
+                        namespace wm=skate3::modding::windows_media;
+                        const bool media_rows=skate3::modding::media_controls().on&&wm::is_open();
+                        const bool music_rows=media_rows?wm::now().session
+                                                        :music_system&&music_system->quick_menu_music_available(menu->game_settings().music_volume);
                         if(model.music!=music_rows){model.music=music_rows;quick->refresh();std::cout<<"QUICK_MENU music rows "<<(music_rows?"on":"off")<<'\n';}
+                        { // ==== Media Controls mod ==== the A row (Pause Music / Play Music) under the music rows: the movie's sixth row
+                            const bool play_row=media_rows&&music_rows,playing=play_row&&wm::now().playing;
+                            if(model.play_pause!=play_row){model.play_pause=play_row;model.music_playing=playing;quick->refresh();
+                                std::cout<<"QUICK_MENU play/pause row "<<(quick->play_pause_row()?"on":play_row?"off (no room: the reset row)":"off")<<'\n';}
+                            else if(model.music_playing!=playing){model.music_playing=playing;quick->relabel();}
+                        }
                         static int restart_ticks=-1,next_ticks=-1;
                         if(lb&&!menu->active()){
                             if(!quick->is_open())menu->queue_fe_sound(0x61F19941u); // PhoneList ReceiveInput 826682B0: fe cellphone_activate on opening
@@ -16999,10 +17080,23 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 if(!held){ticks=-1;return false;}
                                 if(ticks<0){ticks=0;return true;}
                                 ticks+=steps;if(ticks>=12){ticks-=12;return true;}return false;};
-                            const bool restart=pulse((marker_buttons&XINPUT_GAMEPAD_DPAD_LEFT)!=0,restart_ticks);
-                            const bool next=pulse((marker_buttons&XINPUT_GAMEPAD_DPAD_RIGHT)!=0,next_ticks);
-                            if(music_rows&&restart){menu->queue_fe_sound(0xDB6349B1u);music_system->restart_song();std::cout<<"QUICK_MENU restart song\n";}
-                            if(music_rows&&next){menu->queue_fe_sound(0xAEC71C38u);music_system->next_song();std::cout<<"QUICK_MENU next track\n";}
+                            // The Windows music takes one track a press (no repeat: a press of a fifth of a second already
+                            // reached the 12-tick pulse and skipped two tracks in the fake-session run, MEDIA_CONTROLS.md).
+                            const bool left_held=(marker_buttons&XINPUT_GAMEPAD_DPAD_LEFT)!=0,right_held=(marker_buttons&XINPUT_GAMEPAD_DPAD_RIGHT)!=0;
+                            const bool left_press=left_held&&restart_ticks<0,right_press=right_held&&next_ticks<0;
+                            const bool restart=pulse(left_held,restart_ticks);
+                            const bool next=pulse(right_held,next_ticks);
+                            if(music_rows&&(media_rows?left_press:restart)){menu->queue_fe_sound(0xDB6349B1u);
+                                if(media_rows){wm::send(wm::Command::previous);std::cout<<"QUICK_MENU previous track (Windows media)\n";}
+                                else{music_system->restart_song();std::cout<<"QUICK_MENU restart song\n";}}
+                            if(music_rows&&(media_rows?right_press:next)){menu->queue_fe_sound(0xAEC71C38u);
+                                if(media_rows){wm::send(wm::Command::next);std::cout<<"QUICK_MENU next track (Windows media)\n";}
+                                else{music_system->next_song();std::cout<<"QUICK_MENU next track\n";}}
+                            static bool media_a_held=false;
+                            if(media_rows&&media_lb_a&&!media_a_held){
+                                if(music_rows)menu->queue_fe_sound(0xEA167A71u);
+                                wm::send(wm::Command::toggle_play_pause);std::cout<<"QUICK_MENU play/pause (Windows media, LB + A)\n";}
+                            media_a_held=media_lb_a;
                         }else{quick->close();restart_ticks=next_ticks=-1;}
                     }
                     menu->set_teleport_progress(marker_progress);
