@@ -241,16 +241,21 @@ static void career_story_load_team(skate3::viewer::host::RetailCareer& career){
 // CACRecord) is installed in CAC slot t (827D5288). So just pressing Continue leaves the teammate with that preset; the
 // rows Customize Teammate (Create-A-Skater on slot t), Preset Skaters (the list) and the name keyboard are NOT ported yet
 // (session notes tu3-teammate-unlock.md).
-static void career_story_assign_teammate(const std::optional<std::filesystem::path>& game_big_dir,int t){
+// ==== career story ==== the teammate whose Create-A-Skater slot the character-creator set edits (the New Teammate screen's
+// Customize Teammate row; 0 = the player). File scope: it lives across the scene loads into and out of the set.
+static int teammate_cas_slot=0;
+// `chosen`: the Preset Skaters list's pick (0..9; ImportSkater mode 1 installs it over the slot's skater), else a random preset
+// into an empty slot.
+static void career_story_assign_teammate(const std::optional<std::filesystem::path>& game_big_dir,int t,std::optional<int> chosen=std::nullopt){
     using namespace skate3::assets;
     auto& profile=skate3::viewer::host::PauseMenuHost::profile_save();
     if(t<1||t>4||!game_big_dir||profile.path().empty())return;
     try{
         auto cac=profile.skaters().value_or(CacBackEndData{});
         auto& slot=cac.records[static_cast<std::size_t>(t)];
-        if(slot&&cac_record_valid(*slot)){std::cout<<"CAREER_TEAM teammate "<<t<<": the save already has a skater in slot "<<t<<std::endl;return;}
+        if(!chosen&&slot&&cac_record_valid(*slot)){std::cout<<"CAREER_TEAM teammate "<<t<<": the save already has a skater in slot "<<t<<std::endl;return;}
         static std::mt19937 rng{std::random_device{}()};
-        const int preset=std::uniform_int_distribution<int>(0,9)(rng);
+        const int preset=chosen?std::clamp(*chosen,0,9):std::uniform_int_distribution<int>(0,9)(rng);
         const BigArchive big(*game_big_dir/"miscload.big");
         std::string name="data/cacrecipes/SavedRecipe"+std::to_string(preset)+".bin";
         const auto* entry=big.find(name);
@@ -2406,6 +2411,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             else if(arg=="--challenge-trace")challenge_trace=true;
             else if(arg=="--mission-leader-model") mission_leader_model=argv[++i]; // ==== missions ==== override the leader .s3skater
             else if(arg=="--mission-shot-at"&&i+2<argc){const auto frame=std::stoull(argv[++i]);mission_shots.emplace_back(frame,argv[++i]);} // ==== missions ==== PNG at a presented frame (repeatable)
+            else if(arg=="--mission-shot-every"&&i+4<argc){ // ==== career story ==== FROM TO STEP DIR: dir/fNNNN.png every STEP frames (a clip's frames)
+                const auto from=std::stoull(argv[++i]),to=std::stoull(argv[++i]),step=std::max<std::uint64_t>(1,std::stoull(argv[++i]));const std::filesystem::path dir=argv[++i];
+                skate3::io::create_directories(dir);std::size_t k=0;
+                for(auto frame=from;frame<=to;frame+=step){char name[32];std::snprintf(name,sizeof name,"f%05zu.png",k++);mission_shots.emplace_back(frame,dir/name);}}
             else if(arg=="--mission-complete-shot") mission_complete_shot=argv[++i]; // ==== missions ==== PNG 1 s after the challenge-complete message
             else if(arg=="--mission-follow-diag") mission_follow_diag=std::stof(argv[++i]); // ==== missions ==== HOST diagnostic: stand in for a following player
             else if(arg=="--profile-dir") native_profile_dir=argv[++i];
@@ -3640,6 +3649,28 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(!scenes.empty())std::cout<<"STORY_NIS cast: "<<cutscene_cast.size()<<" actors of "<<scenes.size()<<" scene(s), "<<built<<" character models, "<<board_models<<" boards, "<<peds<<" pedestrians"<<std::endl;
         }
         std::unique_ptr<viewer::StartupMovie> story_movie;double story_movie_seconds=0;WORD story_movie_buttons=0;std::string story_movie_name;
+        bool map_tutorial_wait=false; // ==== career story ==== the story tail waits for the map tutorial screen (Events type 68)
+        // ==== career story ==== SetCatalogFilter acts on the open catalogue (82C62CC8 hands the id list over at once; INFERRED live):
+        // the DIY Skate Park's list holds only the ramp (diy-park-report.md); the size / style filters do not hide a filtered row
+        const auto rebuild_filtered_catalogue=[&]{
+            if(!menu||!park_session::live)return;
+            park_editor::catalog_filter_dirty=false;
+            const auto rows=menu->set_park_catalog(park_session::recipes,true);
+            if(park_editor::catalog_filter){auto& pe=menu->park_edit();
+                pe.size_filter=0;pe.refilter();
+                for(int style=0;pe.supers.empty()&&style<static_cast<int>(pe.visual_types.size());++style){pe.style_index=style;pe.refilter();}}
+            std::size_t shown=0;for(const auto& s:menu->park_edit().supers)for(const auto& b:s.subs)shown+=b.items.size();
+            std::cout<<"MISSION_DROPPER catalogue rebuilt for "<<(park_editor::catalog_filter?"the challenge's filter":"no filter")<<": "<<rows<<" rows, "<<shown<<" shown"<<'\n';};
+#if defined(SKATE3_HAS_MISSIONS)
+        // ==== career story ==== a park piece for the objectives' world view, with its axes and its model's local bounds
+        // (Terrain.IsInVolume tests that box: isinvolume-report.md)
+        const auto bounded_piece=[](std::uint32_t handle,std::uint64_t recipe,const auto& r){
+            viewer::host::MissionWorldView::Piece p{handle,recipe,{r[3][0],r[3][1],r[3][2]}};
+            for(int i=0;i<3;++i)for(int k=0;k<3;++k)p.axes[i][k]=r[i][k];
+            if(const auto* vm=park_session::validity_model(park_session::arena_of(recipe));vm&&vm->bounds_max[0]>=vm->bounds_min[0]){
+                for(int k=0;k<3;++k){p.lo[k]=vm->bounds_min[k];p.hi[k]=vm->bounds_max[k];}p.bounded=true;}
+            return p;};
+#endif
         // ==== startup sequence ==== stage 0 ESRB, 1 the EA / Black Box movie, 2 Press Start, 3 its outro (the game held until it ends)
         struct BootSequence{int stage=10;double ms=0,ready_ms=0;WORD buttons=0;bool entered=false,ready=false,outro=false;int row=0;double idle_ms=0; // stage 10: the language select first
                             std::unique_ptr<viewer::StartupMovie> movie;double interrupt_ms=0;assets::SkateTexture picture;};
@@ -3693,7 +3724,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             std::array<std::array<float,4>,3> rows{};
             for(int i=0;i<3;++i){float w=0.f;for(int j=0;j<3;++j){rows[i][j]=c*sat[i][j];w+=sat[i][j]*(b+m*(1.f-c));}rows[i][3]=w;}
             return rows;}();
-        bool leader_band_loaded=false;std::uint64_t central_completions=0;double hud_clock=0.0,central_hide_at=0.0;bool complete_shot_taken=false; /* hud_clock: seconds */std::set<std::string> central_missing; // ==== missions ==== hudcentral
+        bool leader_band_loaded=false;std::vector<render::RibbonVertex> mission_ribbon_keep;std::vector<render::RibbonBatch> mission_batches_keep;std::vector<render::SplineBlock> mission_splines_keep;std::uint64_t mission_ribbon_frame=~0ull; // ==== career story ==== this frame's challenge ribbons for the park editor pass
+        std::uint64_t central_completions=0;double hud_clock=0.0,central_hide_at=0.0;bool complete_shot_taken=false; /* hud_clock: seconds */std::set<std::string> central_missing; // ==== missions ==== hudcentral
         struct CareerCheckpoint {
             std::unique_ptr<viewer::host::MissionHost>& host;
             std::optional<missions::CareerProgression::Snapshot>& saved;
@@ -9539,10 +9571,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(grind&&air==Air::grind){const auto& g=grind->output().spline_guids_224_232;view.grind_guids=g;}
                     if(menu&&menu->object_dropper_open()&&park_editor::hand&&park_editor::hand->active()){
                         view.in_dropper=true;view.fe_mode=menu->park_edit().fe_mode;
-                        for(const auto& h:park_editor::hand->held_items()){const auto& r=h.rows;view.held.push_back({static_cast<std::uint32_t>(h.handle),park_editor::recipe_of(h.handle),{r[3][0],r[3][1],r[3][2]}});}
+                        for(const auto& h:park_editor::hand->held_items())view.held.push_back(bounded_piece(static_cast<std::uint32_t>(h.handle),park_editor::recipe_of(h.handle),h.rows));
                         if(const auto& hv=park_editor::hand->hover()){const auto& r=hv->rows;view.highlighted.push_back({static_cast<std::uint32_t>(hv->handle),park_editor::recipe_of(hv->handle),{r[3][0],r[3][1],r[3][2]}});}
                     }
-                    for(const auto& pc:park_session::park.pieces)view.pieces.push_back({pc.serial,pc.id,{pc.rows[3][0],pc.rows[3][1],pc.rows[3][2]}});
+                    for(const auto& pc:park_session::park.pieces)view.pieces.push_back(bounded_piece(pc.serial,pc.id,pc.rows));
                     for(const auto& ob:park_session::park.objects)if(ob.enabled){viewer::host::MissionWorldView::Prop p;p.name="#"+std::to_string(ob.serial);
                         p.at={ob.rows[3][0],ob.rows[3][1],ob.rows[3][2]};p.lo={p.at[0]-1.f,p.at[1],p.at[2]-1.f};p.hi={p.at[0]+1.f,p.at[1]+1.f,p.at[2]+1.f};view.park_objects.push_back(std::move(p));}
                     if(menu)view.quick_menu_sub=menu->park_quick_menu_sub();
@@ -9595,20 +9627,32 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 return V{std::map<std::string,double>{{"r",1.0},{"g",1.0},{"b",1.0},{"a",1.0}}};}
                             if(api=="ObjectDropper.SetCatalogFilter"){std::set<std::uint64_t> ids;std::string list=text(0);std::size_t at=0;
                                 while(at<=list.size()){const auto c=list.find(',',at);const auto item=list.substr(at,c==std::string::npos?std::string::npos:c-at);try{if(!item.empty())ids.insert(std::stoull(item));}catch(...){}if(c==std::string::npos)break;at=c+1;}
-                                park_editor::catalog_filter=ids;return V{true};}
-                            if(api=="ObjectDropper.SetCachedOrientation"){if(const auto rows=locator(text(0)))park_editor::cached_orientation=std::array<std::array<float,3>,3>{(*rows)[0],(*rows)[1],(*rows)[2]};return V{true};}
+                                if(park_editor::catalog_filter!=ids){park_editor::catalog_filter=ids;park_editor::catalog_filter_dirty=true;}return V{true};}
+                            if(api=="ObjectDropper.SetCachedOrientation"){ // ==== career story ==== RECOVERED: cursor+224..256, the rotation the next catalogue item gets
+                                const auto rows=locator(text(0));const std::array<std::array<float,3>,3> r=rows?std::array<std::array<float,3>,3>{(*rows)[0],(*rows)[1],(*rows)[2]}
+                                    :std::array<std::array<float,3>,3>{{{1.f,0.f,0.f},{0.f,1.f,0.f},{0.f,0.f,1.f}}}; // nil / unknown locator: TU3's default matrix
+                                park_editor::cached_orientation=r;if(park_editor::hand)park_editor::hand->set_cached_rotation(r);
+                                std::cout<<"MISSION_DROPPER cached orientation from "<<text(0)<<(rows?"":" (not found: identity)")<<": x "<<r[0][0]<<','<<r[0][1]<<','<<r[0][2]<<" z "<<r[2][0]<<','<<r[2][1]<<','<<r[2][2]<<(park_editor::hand?"":" (no GodHand yet)")<<'\n';
+                                return V{true};}
                             if(api=="ObjectDropper.IsOrientationSimilarToSelectedItem"||api=="ObjectDropper.IsLocatorHeightSimilarToSelectedItem"||api=="ObjectDropper.IsTransformSimilarToSelectedItem"){
                                 const auto rows=locator(text(0));if(!rows)return std::nullopt;
                                 if(!park_editor::hand||!park_editor::hand->holding())return V{false};
                                 const auto held=park_editor::hand->held_items();const auto index=static_cast<std::size_t>(std::max(0.,num(1)));if(index>=held.size())return V{false};
                                 const auto& m=held[index].rows;
-                                const auto dot=[](const std::array<float,3>& a,const std::array<float,3>& b){return a[0]*b[0]+a[1]*b[1]+a[2]*b[2];};
-                                const bool orient=dot(m[2],(*rows)[2])>=0.966f&&dot(m[1],(*rows)[1])>=0.966f;  // PROVISIONAL: within 15 deg
-                                const bool height=std::fabs(m[3][1]-(*rows)[3][1])<=0.25f;                       // PROVISIONAL: 0.25 m
-                                const float dx=m[3][0]-(*rows)[3][0],dz=m[3][2]-(*rows)[3][2];const bool close_xz=dx*dx+dz*dz<=0.5f*0.5f; // PROVISIONAL: 0.5 m
+                                // ==== career story ==== RECOVERED (E+60 vtable 0x82301B70 slots 56 / 60 / 64, isinvolume-report.md): the held
+                                // item's matrix, orthonormalised, against the locator: orientation = dot(row 0) > 0.999 and dot(row 1) > 0.999;
+                                // height = |dy| < 0.15; transform = both dots and the 3D distance under arg 3 (default 0.1)
+                                const auto unit=[](std::array<float,3> v){const float l=std::sqrt(v[0]*v[0]+v[1]*v[1]+v[2]*v[2]);if(l>0.f)for(auto& c:v)c/=l;return v;};
+                                const auto dot=[&](const std::array<float,3>& a,const std::array<float,3>& b){const auto x=unit(a),y=unit(b);return x[0]*y[0]+x[1]*y[1]+x[2]*y[2];};
+                                const bool orient=dot(m[0],(*rows)[0])>0.999f&&dot(m[1],(*rows)[1])>0.999f;
+                                const bool height=std::fabs(m[3][1]-(*rows)[3][1])<0.15f;
+                                const float tol=args.size()>2?static_cast<float>(num(2)):0.1f;
+                                const float dx=m[3][0]-(*rows)[3][0],dy=m[3][1]-(*rows)[3][1],dz=m[3][2]-(*rows)[3][2];const bool close=dx*dx+dy*dy+dz*dz<tol*tol;
+                                {static std::string last;const std::string now=std::string(api)+(height?" height ok":" height off")+(orient?", orientation ok":", orientation off");
+                                 if(now!=last){last=now;std::cout<<"MISSION_DROPPER "<<api<<" "<<text(0)<<": held y "<<m[3][1]<<" locator y "<<(*rows)[3][1]<<", "<<now<<'\n';}}
                                 if(api=="ObjectDropper.IsOrientationSimilarToSelectedItem")return V{orient};
                                 if(api=="ObjectDropper.IsLocatorHeightSimilarToSelectedItem")return V{height};
-                                return V{orient&&height&&close_xz};}
+                                return V{orient&&close};}
                             if(api=="WorldScripting.GetSharedVars"){ // the park's world-scripted DMOs (Connect the Pipes): handles 1.. of its DMO list (PROVISIONAL)
                                 std::map<std::string,double> vars;std::size_t n=0;for(const auto& ob:park_session::park.objects)if(ob.enabled){++n;vars["dmoHandle"+std::to_string(n)]=static_cast<double>(n);}
                                 if(vars.empty())return std::nullopt;return V{vars};}
@@ -9617,7 +9661,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
                 mission_host->step({player_at[0],player_at[1],player_at[2]},lab.ticks(),score_feed.loaded()?&telemetry:nullptr);
                 if(!mission_host->active_mission()&&(!park_editor::locked.empty()||park_editor::catalog_filter||park_editor::cached_orientation)){ // challenge over: the editor is the player's again
+                    if(park_editor::catalog_filter)park_editor::catalog_filter_dirty=true;
                     park_editor::locked.clear();park_editor::catalog_filter.reset();park_editor::cached_orientation.reset();std::cout<<"MISSION_TERRAIN editor controls released (challenge over)"<<'\n';}
+                // ==== career story ==== SetCatalogFilter acts on the open catalogue (82C62CC8 hands the id list over at once; INFERRED live):
+                // the DIY Skate Park's list holds only the ramp (diy-park-report.md); the size / style filters do not hide a filtered row
+                if(park_editor::catalog_filter_dirty)rebuild_filtered_catalogue();
                 for(const auto& [api,args]:mission_host->take_requests()){ // ==== career chain ==== the scripts' dropper / terrain requests
                     static std::set<std::string> logged;std::string line=api;for(const auto& a:args){line+=' ';if(const auto* t=std::get_if<std::string>(&a))line+=*t;else if(const auto* d=std::get_if<double>(&a))line+=std::to_string(*d);else if(const auto* bb=std::get_if<bool>(&a))line+=*bb?"true":"false";}
                     if(logged.insert(line).second)std::cout<<"MISSION_REQUEST "<<line<<" (script request)"<<'\n';
@@ -11085,8 +11133,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // (research/SESSION_MARKER.md). Second: true when it ran the HOST return (no respawn owner: the T reset at the mark).
         const auto marker_step=[&](bool set,bool use)->std::pair<viewer::marker::SessionMarker::Result,bool>{
 #if defined(SKATE3_HAS_CHALLENGE)
+            bool spawn_mark=false; // ==== career story ==== the challenge start as the marker (AI.RepositionAI repositionMarker)
             if(challenge_bridge){ // ==== career story ==== the running challenge's marker overrides and requests (ChallengeBridge)
-                if(set&&!challenge_bridge->marker_set_allowed()){set=false;static std::uint64_t told=0;if(told!=lab.ticks()/600){told=lab.ticks()/600;std::cout<<"MARKER set refused: the challenge disables it (DisableSetSessionMarker)"<<std::endl;}}
+                // TeleportPlayerNow posts cMsgSetSessionMarker after the move: here a few ticks after the request, once the accept /
+                // restart has put the player at the start (the marked transform is the player's there; TU3: the raw spawn matrix)
+                static int spawn_mark_wait=0; // marker steps to go (the accept's respawn restarts the tick count, so steps, not ticks)
+                if(challenge_bridge->take_marker_spawn()){spawn_mark_wait=3;std::cout<<"MARKER the challenge start asked for (AI.RepositionAI repositionMarker) at tick "<<lab.ticks()<<std::endl;}
+                if(spawn_mark_wait>0&&--spawn_mark_wait==0)spawn_mark=true;
+                if(set&&!spawn_mark&&!challenge_bridge->marker_set_allowed()){set=false;static std::uint64_t told=0;if(told!=lab.ticks()/600){told=lab.ticks()/600;std::cout<<"MARKER set refused: the challenge disables it (DisableSetSessionMarker)"<<std::endl;}}
                 if(use&&!challenge_bridge->marker_use_allowed())use=false;
                 if(challenge_bridge->take_marker_clear()){session_marker.clear();std::cout<<"MARKER cleared by the challenge (ClearSessionMarker)"<<std::endl;}
                 if(challenge_bridge->take_marker_set()){set=true;std::cout<<"MARKER set by the challenge (SetSessionMarker)"<<std::endl;}
@@ -11101,7 +11155,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // reset (State69) and, while wiping out (State59), the bail's auto reset not armed yet (PhysOut Skeleton+604 = the
             // Wipeout300 Fill's copy of wipeoutState+569, set by ShouldTeleport 82D3E980 with the 0.5 s fade-out timer). A bail
             // still flailing / sliding may return; once it has settled into its auto respawn it may not (RECOVERED).
-            const bool safe=state!=PS::Teleporting&&!wipeout_teleport_pending&&!(publication.state_59&&wipeout_reset_armed_604);
+            const bool safe=spawn_mark||(state!=PS::Teleporting&&!wipeout_teleport_pending&&!(publication.state_59&&wipeout_reset_armed_604));
+            if(spawn_mark){set=true;use=false;} // force 1 (PlayerUI::ReceiveSetSessionMarkerMsg 0x82899E08): no refusal
             const auto r=session_marker.tick(set,use,here,safe);
             if(menu){ // UpdateSessionMarker 82898FC8 -> GlobalFEPlaySound: fe cellphone_place_marker / cellphone_marker_error / cellphone_goto_marker
                 using E=viewer::marker::SessionMarker::Event;
@@ -11110,8 +11165,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 else if(r.event==E::teleport)menu->queue_fe_sound(0xD28F7F21u);
             }
             if(r.event==viewer::marker::SessionMarker::Event::placed){
-                if(tu3){marker_return=*tu3;marker_return->on_board=!off_board;}else marker_return.reset();
-                std::cout<<"MARKER tick "<<lab.ticks()<<" placed at "<<here[3][0]<<','<<here[3][1]<<','<<here[3][2]<<(tu3?(off_board?" (off board)":" (on board)"):" (HOST deck)")<<'\n';
+                if(tu3){marker_return=*tu3;marker_return->on_board=spawn_mark||!off_board;}else marker_return.reset(); // (the spawn mark is stored on board)
+                std::cout<<"MARKER tick "<<lab.ticks()<<" placed at "<<here[3][0]<<','<<here[3][1]<<','<<here[3][2]<<(tu3?(off_board?" (off board)":" (on board)"):" (HOST deck)")
+                         <<(spawn_mark?" (the challenge start: AI.RepositionAI repositionMarker)":"")<<'\n';
 #if defined(SKATE3_HAS_MISSIONS)
                 if(mission_host)mission_host->note_session_marker_set(); // ==== career chain ==== ObjectiveSessionMarker.JustSetSessionMarker (cMsgSetMarker)
 #endif
@@ -12324,13 +12380,31 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     std::optional<assets::FeInput> in;
                     if(edge(XINPUT_GAMEPAD_A)||action=="accept")in=assets::FeInput::select;
                     else if(edge(XINPUT_GAMEPAD_B)||action=="decline")in=assets::FeInput::back; // (cancels the name keyboard)
-                    else if(edge(XINPUT_GAMEPAD_DPAD_UP))in=assets::FeInput::up;else if(edge(XINPUT_GAMEPAD_DPAD_DOWN))in=assets::FeInput::down;
+                    else if(edge(XINPUT_GAMEPAD_DPAD_UP)||action=="up")in=assets::FeInput::up;else if(edge(XINPUT_GAMEPAD_DPAD_DOWN)||action=="down")in=assets::FeInput::down;
                     teammate_buttons=pad;
                     if((in&&menu->teammate_unlock_input(*in))||menu->teammate_unlock_poll()){
                         std::cout<<"REWARDS unlock_teammate closed"<<std::endl;
                         if(const auto named=menu->take_teammate_name())career_story_name_teammate(named->first,named->second);
                         if(auto* screen=menu->teammate_unlock())for(const auto& m:screen->missing())std::cout<<"REWARDS unlock_teammate native not answered: "<<m<<'\n';
-                        if(retail_career)retail_career->shown_rewards_done();}
+                        // ==== career story ==== the row (TU3 OnMenuSelect 0x8264FB90, teammate-rows-report.md): 1 Preset Skaters pushes
+                        // FE 68 ImportSkater (mode 1, slot t) and comes back here; 0 Customize Teammate pushes FE 15 Create-A-Skater on
+                        // CAC slot t (the character-creator set; HOST: the story goes on after it, the screen is not shown again)
+                        const int row=menu->teammate_chosen_row();
+                        if(row==1&&menu->open_teammate_presets())std::cout<<"REWARDS unlock_teammate: Preset Skaters (ImportSkater, teammate "<<menu->teammate_index()<<")"<<std::endl;
+                        else{
+                            if(row==0){teammate_cas_slot=menu->teammate_index();menu->request_cas_enter();
+                                std::cout<<"REWARDS unlock_teammate: Customize Teammate (Create-A-Skater on CAC slot "<<teammate_cas_slot<<")"<<std::endl;}
+                            if(retail_career)retail_career->shown_rewards_done();}}
+                }
+                if(menu&&menu->teammate_presets_running()){ // ==== career story ==== the Preset Skaters list: a pick installs it; both return
+                    menu->keep_presets_over_world();
+                    if(menu->teammate_preset_picked())menu->close_teammate_presets();
+                    if(!menu->teammate_presets_open()){
+                        const auto preset=menu->take_teammate_preset();
+                        if(preset)career_story_assign_teammate(options.game_big_dir,menu->teammate_index(),*preset);
+                        else std::cout<<"REWARDS Preset Skaters left with B: the teammate keeps his skater"<<std::endl;
+                        if(menu->reopen_teammate_unlock())std::cout<<"REWARDS unlock_teammate shown again (teammate "<<menu->teammate_index()<<")"<<std::endl;
+                        else if(retail_career)retail_career->shown_rewards_done();}
                 }
 #endif
                 // ==== career story ==== the Continue tail (rewards overlay, auto sign-up): at the end screen's Continue on the host's own flow;
@@ -12494,6 +12568,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(story_nis->replay){story_nis->white=true;story_nis->lead=1.;}
                     return true;}()){
                     continue_tail=false;
+                }else if(map_tutorial_wait&&menu){ // ==== career story ==== the map tutorial runs; the story goes on when it ends
+                    if(!menu->map_tutorial_running()){map_tutorial_wait=false;menu->set_cutscene(false);graph_continue_frames=1;}
+                    continue_tail=false;
                 }else if(story_movie&&menu){
                     story_movie_seconds+=options.screenshot?1.0/60.0:frame_seconds;
                     const WORD pad=pad_state.Gamepad.wButtons;
@@ -12606,6 +12683,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             }
                             menu->set_cutscene(true);continue_tail=false;break;
                         }
+                        if(*name=="mapt:"){ // ==== career story ==== ShowMapTutorial (Events type 68): the map tutorial screen
+                            if(menu->start_map_tutorial()){map_tutorial_wait=true;menu->set_cutscene(true);continue_tail=false;break;}
+                            std::cout<<"MAP_TUTORIAL not shown: no tutorial_videos/map_tutorial movie"<<std::endl;continue;}
                         // the fe_movie record named by the event (data/db/skatercollections): FileName, volume
                         const auto record=retail_challenges->db->find("data/db/skatercollections","fe_movie",*name);
                         const auto* file=record?retail_challenges->db->field(record,assets::attrib_hash64("FileName")):nullptr;
@@ -12710,7 +12790,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         // ==== career story ==== the story's teleport (progression Events type 8: locator, world). With an auto sign-up
                         // pending the sign-up arrival below places the player (TU3 shows the poster next); else the player goes to the
                         // locator: in this world Actor::Teleport, in another one a world load (as a walk-in teleport).
-                        if(retail_career&&retail_challenges)if(const auto event=retail_career->take_event_teleport();event&&!mission_host->pending_auto_signup()){
+                        // (an Anywhere auto sign-up starts where the player stands: the story's teleport goes first)
+                        const auto pending_signup=mission_host->pending_auto_signup();
+                        if(retail_career&&retail_challenges)if(const auto event=retail_career->take_event_teleport();event&&(!pending_signup||mission_host->is_anywhere(*pending_signup))){
                             const auto* entry=worlds.find(event->world);
                             const std::string stream=entry&&!entry->stream.empty()?entry->stream:event->world;
                             const skate3::challenge::RetailCatalogStats::GlobalLocator* found=nullptr;
@@ -12740,6 +12822,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #endif
                         if(const auto next=mission_host->pending_auto_signup()){
                             const auto district=mission_host->destination_district(*next);
+                            if(mission_host->is_anywhere(*next)){ // ==== career story ==== no location: it starts here, as from the Challenge Map
+                                mission_host->consume_auto_signup();
+                                std::cout<<"MISSION_ENTRY auto sign-up "<<*next<<" (SignUp.SetAutoSignUp, Anywhere: started in place)"
+                                         <<(mission_host->start_anywhere(*next)?"":": not startable")<<'\n';
+                            }else
                             if(!viewer::host::MissionHost::iequals(district,mission_host->active_district())){
                                 const auto map=mission_host->district_map(district);
                                 if(map.empty()||!viewer::map_available(map,options.game_big_dir)) // a converted map or the district's retail world stream (worldDIST_StartPark.big)
@@ -13013,7 +13100,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(challenge_bridge){ // ==== career story ==== one 60 Hz step of the running challenge's retail state graph, then what it asked for
                     // Not while the pause menu holds the game (TU3 does not update the challenge system in a paused simulation); the end
                     // dialog is the graph's own pause and its answer is a message, so the graph keeps running under it.
-                    if(!menu||!menu->active()||menu->end_challenge_active())challenge_bridge->advance(static_cast<std::uint64_t>(lab.ticks()),static_cast<float>(frame_seconds));
+                    // ==== career story ==== the object dropper is not a pause: a challenge's objectives drive the dropper (DIY Skate Park's
+                    // "Open the Park Editor" completes inside it and its next objective opens New Object; diy-park-report.md)
+                    if(!menu||!menu->active()||menu->end_challenge_active()||menu->object_dropper_open())challenge_bridge->advance(static_cast<std::uint64_t>(lab.ticks()),static_cast<float>(frame_seconds));
                     while(const auto message=challenge_bridge->take_central()){ // HUD2.Show*CentralMessage (eMessageColour Red 1; eMessageAudioHook Fail 1, Success 2, Owned 3)
                         if(menu&&menu->hud_central_screen()&&!message->key.empty()){
                             // A text with {0}, {1:points} ... placeholders (ShowCustomCentralMessage and the argument forms): the game's
@@ -13160,6 +13249,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(!mission_host->follow_remaining())timer_logged=timer_shot=false;
                 if(trail_textures){ // ==== missions ==== the follow trail ribbon (follow_trail.hpp), rebuilt each frame against the camera
                     std::vector<render::RibbonVertex> ribbon;std::vector<render::RibbonBatch> ribbon_batches;
+                    mission_splines_keep.clear();
                     const auto& cam=viewer.camera().position;
                     ftl_trail.build(trail_style,{cam.x,cam.y,cam.z},ribbon,ribbon_batches);
                     // Indicator shape (visual_indicators_sk82) in its locator frame. INFERRED (user retail observation,
@@ -13420,11 +13510,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         for(auto b:front_b){b.first_vertex+=base_front;ribbon_batches.push_back(b);}
                         static std::pair<std::size_t,std::size_t> last{~std::size_t{0},0};
                         if(last!=std::pair{gates_drawn,ribbons_drawn}){last={gates_drawn,ribbons_drawn};std::cout<<"RACE_GATES drawn "<<gates_drawn<<" of "<<gates_wanted<<" gates, "<<ribbons_drawn<<" location ribbons"<<std::endl;}
+                        mission_splines_keep=blocks;
                         viewer.set_ribbon_splines(std::move(blocks));
                     }
 #endif
                     else if(options.game_big_dir&&!park_session::live)viewer.set_ribbon_splines({});
                     for(const auto& shot:mission_shots)if(viewer.presented_frames()==shot.first&&!ribbon.empty())std::cout<<"MISSION_TRAIL ribbon "<<ribbon.size()<<" vertices, "<<ribbon_batches.size()<<" batches, first "<<ribbon.front().position[0]<<","<<ribbon.front().position[1]<<","<<ribbon.front().position[2]<<" texture "<<ribbon.front().texture<<" camera "<<cam.x<<","<<cam.y<<","<<cam.z<<" leader "<<(lw_system&&lw_system->leader_position()?(*lw_system->leader_position())[0]:0.f)<<std::endl;
+                    // ==== career story ==== kept for the park editor's ribbon pass, which draws later this frame (draw_marker_ribbons)
+                    mission_ribbon_keep=ribbon;mission_batches_keep=ribbon_batches;mission_ribbon_frame=viewer.presented_frames();
                     viewer.set_world_ribbons(std::move(ribbon),std::move(ribbon_batches));}
                 // ==== missions ==== --mission-follow-diag: HOST stand-in for a human following the leader (scripted pad input
                 // cannot steer the route): every 2 s the T-reset teleport puts the skater on the leader's trail.
@@ -14064,6 +14157,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         auto& cas=viewer::host::PauseMenuHost::cas_session();cas.ensure_loaded();
                         const std::filesystem::path shown=skate3::io::exists(cas_custom)&&cas_banks_current(cas_custom)?std::filesystem::absolute(cas_custom):character_model;
                         cas_shown_revision=cas.revision;cas.shown_revision=cas.revision;cas_live_initial=true;
+                        // ==== career story ==== Customize Teammate: the set edits CAC slot t (FrontEndState_CaC +6004 = t, mode 0); the
+                        // set opens with the player's model and the live builder swaps in the teammate's skater (a revision not shown yet)
+                        if(teammate_cas_slot>0){
+                            if(cas.switch_slot(teammate_cas_slot))cas_shown_revision=cas.revision-1;
+                            else{std::cout<<"CAS teammate "<<teammate_cas_slot<<": slot holds no skater, Create-A-Skater edits the player"<<std::endl;teammate_cas_slot=0;}}
                         carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
                         MapTravelRequest to{};to.map=cas_set;to.scene=true;to.cas=true;to.character=shown;
                         next_map=to;carried_loader=std::move(menu);
@@ -14145,6 +14243,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(!cas_live.ready()&&cas.loaded&&cas.active&&cas.revision!=cas_shown_revision){ // no live builder: nothing rebuilds the skater
                         std::cout<<"CAS revision "<<cas.revision<<" not built: the live skater needs the game's content/createacharacter.big, big/db.big and big/shaders_final.big\n";
                         cas_shown_revision=cas.revision;cas.shown_revision=cas.revision; // FECASCallback: Edit Skater takes input again
+                    }
+                    if(teammate_cas_slot>0&&menu->take_cas_exit()){ // ==== career story ==== a teammate's skater: saved into slot t (save_record);
+                        // no team photo / player build (TU3 Customize does not refresh the photo, INFERRED); back to the game as the player
+                        std::cout<<"CAS teammate "<<teammate_cas_slot<<" saved in CAC slot "<<cas.cac_slot<<"; back to the game"<<std::endl;
+                        cas.switch_slot(0);teammate_cas_slot=0;
+                        assets::save_icon::set_central(false);
+                        carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
+                        MapTravelRequest leave{};leave.leave_scene=true;
+                        next_map=leave;carried_loader=std::move(menu);break;
                     }
                     if(menu->take_cas_exit()){ // ==== skater photo ==== Finish: 825372F8 requests the player's team photo first
                         auto& job=cas_photo();job=CasPhotoJob{};job.exit_after=true;
@@ -14445,6 +14552,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(settle_frames>0){--settle_frames;poster_settling=true;}}
 #endif
             const bool held = paused || (menu_open && !poster_settling) || scene_picker || debug_cam.has_value() || boot_seq.has_value() // the debug camera freezes the game; ==== startup sequence ==== the boot holds it
+                              || map_tutorial_wait // ==== career story ==== FrontEndState_MapTutorial over the game
                               || (menu && menu->presentation_locked()); // ==== challenge result ==== LockForPresentation: PauseMan::Push(6) under the result card
             pad_sim_held=held; // ==== pad poll rate ==== the next frame reads on the tick (not held) or on the timer clock (held)
             // ==== pause ==== the world sounds go quiet while the game is held (the MixMap Pause object's gate, AudioEngine::set_world_open);
@@ -14693,7 +14801,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const bool test_open=!test_opened&&dropper_open_at&&viewer.presented_frames()==*dropper_open_at;test_opened|=test_open;
                     if(!script_path)park_commit_due(viewer.presented_frames()); // ==== park grinds ==== --park-commit-test at a presented frame
                     bool place_photographer=false;
+                    bool dropper_blocked=false; // ==== career story ==== the running challenge disabled the dropper (event 60)
 #if defined(SKATE3_HAS_MISSIONS)
+                    dropper_blocked=mission_host&&mission_host->dropper_enabled()==false;
                     if(menu){ // ==== Anywhere photos ==== the quick menu's photographer row (hudphonelist B row: ID_PHONELIST_PLACE_PHOTOGRAPHER)
                         auto& quick=menu->phone_list_model();const bool want=mission_host&&mission_host->photographer_option();
                         if(quick.photographer!=want){quick.photographer=want;if(auto* q=menu->phone_list_screen())q->refresh();}}
@@ -14704,6 +14814,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(place_photographer){}
                     else if(((lb&&b&&!dropper_b_held)||test_open)&&menu&&menu->park_edit().world_spawner&&menu->park_edit().sim)
                         world_spawner::request_entry(); // ==== world spawner ==== the phone's edit entry outside a park: flow message 122 (8270A5F0)
+                    else if(((lb&&b&&!dropper_b_held)||test_open)&&menu&&dropper_blocked)
+                        std::cout<<"DROPPER not opened: the challenge disabled it (DisableObjectDropper)"<<'\n'; // ==== career story ==== events 60 / 61
                     else if(((lb&&b&&!dropper_b_held)||test_open)&&menu){
                         // a skate.Park with the editor keeps the catalogue set_park_catalog built at load (FE state 53 over the GodHand,
                         // flow 121 -> PushState(53), fe.md 7); the DMO catalogue is the HOST object dropper's, for a park without the editor
@@ -15478,6 +15590,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     menu->park_edit().options|=0xC0;
                     park_editor::hand->set_options(menu->park_edit().options,menu->park_edit().cursor_speed);
                     park_editor::hand->enter(enter);
+#if defined(SKATE3_HAS_MISSIONS)
+                    if(mission_host)mission_host->dropper_entered(); // ==== career story ==== FE state 53 OnEnter in a challenge: E+536 = -1
+                    menu->park_edit().ui_enabled=true; // (the movie starts with its UI: a challenge's hide is sent again)
+#endif
                     std::cout<<"PARK_EDITOR enter at "<<enter.start[0]<<','<<enter.start[1]<<','<<enter.start[2]<<", start spot "<<enter.saved_eye[0]<<','
                              <<enter.saved_eye[1]<<','<<enter.saved_eye[2]<<", "<<enter.volumes.size()<<" park volumes\n";
                 }
@@ -15651,12 +15767,31 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         ribbon.insert(ribbon.end(),front_vertices.begin(),front_vertices.end());
                         for(auto b:front_batches){b.first_vertex+=front_base;ribbon_batches.push_back(b);}
                         if(log_now!=ribbon_log){ribbon_log=log_now;std::cout<<"PARK location ribbons ("<<location_ribbons<<"):"<<(log_line.empty()?std::string(" none"):log_line)<<'\n';}
+                        // ==== career story ==== the running challenge's indicators of this frame stay under the editor (the DIY Skate
+                        // Park ramp outline, film_skpk_univ_01 objective 2: user play 2026-11-25 "the lines that show where the ramps go
+                        // goes away"); before, this pass replaced the mission block's ribbons and splines
+                        if(mission_ribbon_frame==viewer.presented_frames()&&!mission_batches_keep.empty()){
+                            const auto vertex_base=static_cast<std::uint32_t>(ribbon.size());
+                            const auto block_base=static_cast<std::uint32_t>(spline_blocks.size());
+                            ribbon.insert(ribbon.end(),mission_ribbon_keep.begin(),mission_ribbon_keep.end());
+                            for(auto b:mission_batches_keep){b.first_vertex+=vertex_base;if(b.spline_block!=0xFFFFFFFFu)b.spline_block+=block_base;ribbon_batches.push_back(b);}
+                            spline_blocks.insert(spline_blocks.end(),mission_splines_keep.begin(),mission_splines_keep.end());
+                        }
                         viewer.set_ribbon_splines(std::move(spline_blocks));
                         viewer.set_world_ribbons(std::move(ribbon),std::move(ribbon_batches));
                     }
                 };
                 if(open){
                     auto& pe=menu->park_edit();
+#if defined(SKATE3_HAS_MISSIONS)
+                    if(mission_host){ // ==== career story ==== the running challenge's dropper controls (MissionHost::play_presentation)
+                        pe.input_filter=mission_host->dropper_filter();pe.in_challenge=mission_host->dropper_in_challenge();
+                        // 53 / 54 Show / HideObjectDropperUI: E+552 and the movie's SetState(20 EnableUI / 21 DisableUI) (diy-park-report.md)
+                        if(const bool ui=mission_host->dropper_ui();ui!=pe.ui_enabled){pe.ui_enabled=ui;if(pe.send_state)pe.send_state(ui?20:21);
+                            std::cout<<"PARK_EDITOR UI "<<(ui?"shown (SetState 20)":"hidden (SetState 21)")<<'\n';}
+                        pe.cursor_shown=mission_host->dropper_cursor();}
+#endif
+                    if(park_editor::catalog_filter_dirty)rebuild_filtered_catalogue(); // (SetCatalogFilter runs inside the editor)
                     const double dt=options.screenshot?1.0/60.0:frame_seconds;
                     if(park_session::poll_collision()&&park_editor::rebuild)park_editor::rebuild(true); // a finished fuserJob (park_session.hpp)
                     XINPUT_GAMEPAD editor_pad{};if(found_slot>=0)editor_pad=pad_state.Gamepad;
@@ -15670,6 +15805,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // (825C8E20 / 825C8F10 / 825C6458: G.SetMode(0), the callback 825C9568 restores it; the quick menu: SetMode 6);
                     // the port keeps the mode and feeds no input instead (HOST: the same stand-still, nothing to restore).
                     if(!menu->park_editor_on_top())input={};
+                    // ==== career story ==== the challenge's input filter on the GodHand (825C9580: E+536 General_Pan bit 19 and
+                    // General_Elevate bit 20 -> G+6000; fe.md 1.2): a blocked pan does not move the cursor, a blocked elevate does not raise it
+                    if(pe.filtered(19)){input.move_left=input.move_right=input.move_forward=input.move_back=0.f;
+                        input.simple_move_left=input.simple_move_right=input.simple_move_forward=input.simple_move_back=false;}
+                    if(pe.filtered(20)){input.elevate_up=input.elevate_down=0.f;input.simple_elevate_up=input.simple_elevate_down=false;}
                     // ==== frame rate ==== the 60 Hz ticks of this frame (at most 4: a long frame's backlog is dropped). A scripted run
                     // (--menu-input) and a screenshot run tick once per frame as before, so their evidence stays frame-exact.
                     const bool editor_fixed=options.screenshot||(!menu_inputs.empty()&&!park_edit_realtime);
@@ -15712,9 +15852,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         auto view=mission_host->world_view();
                         view.in_dropper=park_editor::hand->active();view.fe_mode=pe.fe_mode;view.held.clear();view.highlighted.clear();view.pieces.clear();view.park_objects.clear();
                         view.grabbing=false;view.grind_guids.reset();
-                        for(const auto& h:park_editor::hand->held_items()){const auto& r=h.rows;view.held.push_back({static_cast<std::uint32_t>(h.handle),park_editor::recipe_of(h.handle),{r[3][0],r[3][1],r[3][2]}});}
+                        for(const auto& h:park_editor::hand->held_items())view.held.push_back(bounded_piece(static_cast<std::uint32_t>(h.handle),park_editor::recipe_of(h.handle),h.rows));
                         if(const auto& hv=park_editor::hand->hover()){const auto& r=hv->rows;view.highlighted.push_back({static_cast<std::uint32_t>(hv->handle),park_editor::recipe_of(hv->handle),{r[3][0],r[3][1],r[3][2]}});}
-                        for(const auto& pc:park_session::park.pieces)view.pieces.push_back({pc.serial,pc.id,{pc.rows[3][0],pc.rows[3][1],pc.rows[3][2]}});
+                        for(const auto& pc:park_session::park.pieces)view.pieces.push_back(bounded_piece(pc.serial,pc.id,pc.rows));
                         for(const auto& ob:park_session::park.objects)if(ob.enabled){viewer::host::MissionWorldView::Prop pr;pr.name="#"+std::to_string(ob.serial);
                             pr.at={ob.rows[3][0],ob.rows[3][1],ob.rows[3][2]};pr.lo={pr.at[0]-1.f,pr.at[1],pr.at[2]-1.f};pr.hi={pr.at[0]+1.f,pr.at[1]+1.f,pr.at[2]+1.f};view.park_objects.push_back(std::move(pr));}
                         view.quick_menu_sub=menu->park_quick_menu_sub();

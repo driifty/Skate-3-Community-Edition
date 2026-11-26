@@ -301,6 +301,14 @@ public:
                     std::cout << "CAREER_EVENT " << where << " cutscene " << text(at + 1) << std::endl;
                     continue;
                 }
+                // Type 68: ShowMapTutorial (RECOVERED, menu-tutorial-tsm-report.md: photo_univ_05_stategraph/initial, the only one in the
+                // career): FE state 71 FrontEndState_MapTutorial -> screen 99 FMV_tutorial_map = tutorial_videos/map_tutorial. In order
+                // with the movies, as "mapt:".
+                if (number(at) == 68) {
+                    event_movies_.push_back("mapt:");
+                    std::cout << "CAREER_EVENT " << where << " map tutorial (tutorial_videos/map_tutorial)" << std::endl;
+                    continue;
+                }
                 if (number(at) == 8) {
                     event_movies_.push_back("tp:" + text(at + 1) + "|" + text(at + 2)); // in order with the movies / cutscenes
                     std::cout << "CAREER_EVENT " << where << " teleport to " << text(at + 1) << " in " << text(at + 2) << std::endl;

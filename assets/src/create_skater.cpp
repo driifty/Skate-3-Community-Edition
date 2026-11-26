@@ -1118,12 +1118,34 @@ bool CasSession::saved() const {
     }
 }
 
+bool CasSession::switch_slot(int s) {
+    if (s < 0 || s > 4 || !ensure_loaded() || !profile) return false;
+    try {
+        const auto cac = profile->skaters();
+        if (!cac || !cac->records[static_cast<std::size_t>(s)] || !cac->records[static_cast<std::size_t>(s)]->unparsed.empty()) return false;
+        Record defaults;
+        defaults.morphs = default_morphs;
+        record = record_from_save(*cac->records[static_cast<std::size_t>(s)], parts, attrib, defaults);
+        undo = record;
+        closet = {};
+        preview = -1;
+        cac_slot = s;
+        dirty = false;
+        ++revision;
+        std::cout << "CAS_SAVE editing CAC slot " << s << " of " << profile->path().string() << '\n';
+        return true;
+    } catch (const std::exception& e) {
+        std::cout << "CAS_SAVE slot " << s << " not read: " << e.what() << '\n';
+        return false;
+    }
+}
+
 void CasSession::save_record() {
-    record.save(record_path, parts);
+    if (cac_slot == 0) record.save(record_path, parts); // (the readable mirror is the player's)
     if (!profile) return;
     try {
         auto cac = profile->skaters().value_or(CacBackEndData{});
-        auto& slot = cac.records[0];
+        auto& slot = cac.records[static_cast<std::size_t>(cac_slot)];
         if (!slot || !slot->unparsed.empty()) slot = CacRecordData::fresh(record.male);
         const bool prior_gender = slot->male;
         const auto old_parts = slot->installed;
@@ -1142,17 +1164,19 @@ void CasSession::save_record() {
         }
         profile->set_skaters(cac);
         // FrontEndState_CaC::UpdateStatsAndAchievements 82603128 and PartCount 82DDF2E0.
-        auto& stats = profile->statistics();
-        if (prior_gender != slot->male) stats.add(Statistic::gender_changes, 1.f);
-        const auto board_count = slot->owned[skate_board].size() + (slot->installed[skate_board].valid() ? 1u : 0u);
-        stats.set(Statistic::boards_owned, static_cast<float>(board_count));
+        if (cac_slot == 0) { // (the player's statistics)
+            auto& stats = profile->statistics();
+            if (prior_gender != slot->male) stats.add(Statistic::gender_changes, 1.f);
+            const auto board_count = slot->owned[skate_board].size() + (slot->installed[skate_board].valid() ? 1u : 0u);
+            stats.set(Statistic::boards_owned, static_cast<float>(board_count));
+        }
         profile->write();
         // CASShutdownOperation::OnCompleteImpl 82544828 requests the profile save only when the CAS record changed (+29 from
         // the record's changed byte, CASSimManager::Shutdown 825361A0): the centred icon only then.
         const bool edited = look || prior_gender != slot->male;
         if (edited) save_icon::notify_write();
-        from_save = true;
-        std::cout << "CAS_SAVE slot 0 written to " << profile->path().string() << " (recipe " << recipe << ")"
+        if (cac_slot == 0) from_save = true;
+        std::cout << "CAS_SAVE slot " << cac_slot << " written to " << profile->path().string() << " (recipe " << recipe << ")"
                   << (edited ? "" : ", unchanged: no save icon") << '\n';
     } catch (const std::exception& e) {
         std::cout << "CAS_SAVE not written to the profile save: " << e.what() << '\n';

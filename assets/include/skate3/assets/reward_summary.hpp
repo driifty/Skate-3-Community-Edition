@@ -76,15 +76,22 @@ public:
     explicit TeammateUnlockScreen(std::shared_ptr<const AptMovieContext>);
     void setup(TeammateUnlockModel model) { model_ = std::move(model); }
     bool done() const { return done_; }
+    // ==== career story ==== the row A chose, as the movie reports it (Game.OnMenuSelect(menu, value, text) -> TU3 OnMenuSelect
+    // 0x8264FB90: Customize Teammate pushes FE 15 on CAC slot t, Preset Skaters FE 68 ImportSkater, Continue leaves;
+    // teammate-rows-report.md). -1 before a row is chosen; `chosen_text` the row's label id.
+    int chosen() const { return chosen_; }
+    const std::string& chosen_text() const { return chosen_text_; }
     std::vector<std::string> sounds;
 protected:
-    void on_prepare() override { done_ = false; }
+    void on_prepare() override { done_ = false; chosen_ = -1; chosen_text_.clear(); }
     void on_open() override;
     bool on_input(FeInput) override;
     std::optional<AptValue> native(std::string_view object, std::string_view method, std::span<const AptValue> args) override;
 private:
     TeammateUnlockModel model_;
     bool done_ = false;
+    int chosen_ = -1;
+    std::string chosen_text_;
 };
 
 class RewardSummaryScreen final : public RetailScreen {
