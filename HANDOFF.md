@@ -81,9 +81,18 @@ research/DEMO_FILES.md "Version 2", research/COMMUNITY_EDITION_SESSION.md checkp
   Open: the track's size (~11.8 KB a frame packed with a busy street: ~11 MB for 31 s); a demo of another map still reloads.
 - DONE b700b977: Validate behind the same black progress screen as Render; View Inputs (the demo's inputs with times, a per-button
   summary for macro checks) opened in the player's text editor.
-- TEST FOLDER: build 430228 = ef1a65e9 (main with Drifty's mods merged on top of all of the above; ctest 226 / 226). The user
-  tests the functionality by hand.
-- OPEN: F9 / F10 rebinding in the launcher (later); the take's speed / colour in renders; the presentation track.
+- DONE (2026-11-26, the user: "add a controller cam ... toggle between ps and Xbox controller", then "Draw your own placeholders
+  then I'll get assets after the fact"): the Replay Editor's menu row "Controller: Off / Xbox / PlayStation" draws a controller
+  bottom right over the replay and into Render Video (also with the HUD off) from the demo's (or this run's) inputs of the tick
+  on screen. GamePad Viewer's classic overlay layout; the art is the game's own drawn placeholders, a PNG per sheet in
+  `controller\` beside the exe replaces them (tools/fetch_controller_images.py fetches GamePad Viewer's own there; their art,
+  never in the repo). replay/editor controller_cam.hpp / .cpp (the one table of places), ctest controller_cam_tests;
+  research/DEMO_FILES.md "The controller cam". Hidden checks: Xbox over the editor, PlayStation in a rendered video (cross and
+  the left stick follow the inputs).
+- TEST FOLDER: build 699308 = main e9b60d98 + the controller cam (no controller\ folder there: the drawn placeholders). The
+  user tests the functionality by hand.
+- OPEN: F9 / F10 rebinding in the launcher (later); the take's speed / colour in renders; the presentation track; the
+  controller cam's real art (the user gets it), its place / size (fixed bottom right, 22 % of the height).
 
 COMMUNITY EDITION: DEMO FILES (.s3demo): RECORD, PLAY, VERIFY, RENDER TO VIDEO (2026-11-24, the Community Edition session; user:
 "you know demo files from source games how they can play them back and render them?", "Yes, build it", and "i want to able to

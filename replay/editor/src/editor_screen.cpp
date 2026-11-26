@@ -1137,6 +1137,18 @@ void EditorScreen::demo_list_popup(int page) { // HOST: Load Demo (EditorModel::
         } else if (pages > 1) demo_list_popup(page + 1);
     }, true);
 }
+void EditorScreen::controller_popup() { // HOST: the controller cam (EditorModel::controller_cam / set_controller_cam)
+    const int now = model_.controller_cam ? model_.controller_cam() : 0;
+    static constexpr const char* kNames[3]{"Off", "Xbox", "PlayStation"};
+    std::vector<std::string> options;
+    for (int i = 0; i < 3; ++i) options.push_back(std::string("#") + kNames[i] + (i == now ? "  (on)" : ""));
+    open_popup(std::move(options), "#Controller Cam", [this](int picked) {
+        if (picked < 0 || picked > 2 || !model_.set_controller_cam) return;
+        events.push_back(std::string("ReplayEditor: Controller ") + kNames[picked]);
+        const std::string line = model_.set_controller_cam(picked);
+        if (!line.empty()) open_popup({"ID_COMMON_OK"}, "#" + line, nullptr, false);
+    }, true);
+}
 void EditorScreen::editor_menu() { // 0x82614F38 (title ID_REPLAYEDITOR_TITLE, description "#", cancellable, callback 0x82616270)
     // Option ids (dword_830672C0; labels 0x8302732C..): 1 Upload / 2 Save Replay need a signed-in saved profile (CanSaveMedia; the
     // port has none, HOST), 3 Take Photo the same; Skate.Create adds (offline) 4 Replay Mode, 5 Reset Current Channel, 6 Reset
@@ -1148,6 +1160,11 @@ void EditorScreen::editor_menu() { // 0x82614F38 (title ID_REPLAYEDITOR_TITLE, d
     if (model_.demo_list && model_.load_demo) host.emplace_back("#Load Demo", [this] { demo_list_popup(0); });
     if (model_.validate) host.emplace_back("#Validate", [this] { events.push_back("ReplayEditor: Validate"); model_.validate(); });
     if (model_.view_inputs) host.emplace_back("#View Inputs", [this] { events.push_back("ReplayEditor: View Inputs"); model_.view_inputs(); });
+    if (model_.controller_cam && model_.set_controller_cam) {
+        static constexpr const char* kNames[3]{"Off", "Xbox", "PlayStation"};
+        const int now = std::clamp(model_.controller_cam(), 0, 2);
+        host.emplace_back(std::string("#Controller: ") + kNames[now], [this] { controller_popup(); });
+    }
     const int shift = static_cast<int>(host.size());
     if (!skate_create && host.empty()) { quit_popup(); return; }
     if (!skate_create) {

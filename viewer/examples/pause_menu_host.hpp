@@ -53,6 +53,7 @@
 #include "skate3/assets/game_data.hpp"
 #include "skate3/assets/object_dropper.hpp"
 #include "skate3/replay/editor_host.hpp" // ==== replay ==== the Replay Editor (replay/: take, capture, editor)
+#include "skate3/replay/controller_cam.hpp" // ==== controller cam ==== the controller over the replay
 #include "skate3/camera_sweep.hpp"
 #include "../src/startup_fe_sound.hpp"
 #include <windows.h>
@@ -1121,6 +1122,18 @@ public:
     }
     void close_render_settings(){if(render_over_editor_&&options_&&options_->is_open())pause_fe->input(assets::FeInput::back);}
     bool render_settings_open()const{return render_over_editor_;}
+    // ==== controller cam ==== (replay/editor controller_cam.hpp) the controller drawn over the replay with the inputs of the tick on
+    // screen: which one (the editor's menu, Render Video's copy), the inputs (main.cpp sets them each frame; none = not drawn) and
+    // why it cannot be drawn ("" = it can).
+    void set_controller_skin(replay::ControllerSkin skin){controller_skin_=skin;}
+    replay::ControllerSkin controller_skin()const{return controller_skin_;}
+    void set_controller_input(std::optional<replay::ControllerInput> input){controller_input_=input;}
+    // A video rendered with no HUD but a controller: the UI layer holds the controller only.
+    void set_controller_only(bool on){controller_only_=on;}
+    std::string controller_cam_problem(replay::ControllerSkin skin)const{
+        if(skin==replay::ControllerSkin::off||controller_cam_.ready(skin))return {};
+        return "The "+std::string(replay::controller_skin_name(skin))+" controller cannot be drawn: "+controller_cam_source_;
+    }
     // One rendered frame with the editor open (EditorHost::frame); the editor leaving closes the pause stack under it.
     void replay_frame(DebugViewer& viewer,const XINPUT_GAMEPAD& g,bool has_pad,double seconds){
         replay::Pad pad{};
@@ -1515,6 +1528,9 @@ public:
         if(cutscene_){pause_vertices.clear();pause_batches.clear();} // ==== cutscenes ==== nothing of the HUD above
         // ==== career story ==== the photo scene's snapshot (FrontEndState_NIS's PhotoTreatment screen: part of the scene, over it)
         if(photo_treatment_&&!loading_outro){photo_treatment_->update(dt);photo_treatment_->render(pause_vertices,pause_batches);}
+        // ==== controller cam ==== over the replay (and the video), under the editor's own screens and popups: bottom right, 22 % of
+        // the screen's height, like a stream's GamePad Viewer overlay
+        if(!controller_only_)draw_controller_cam();
         pause_fe->render(pause_vertices,pause_batches);
         if(chyron&&!loading_outro){chyron->update(dt);chyron->render(pause_vertices,pause_batches);} // ==== music ==== now playing, over the menus too
         watch_save_screens();
@@ -1561,6 +1577,7 @@ public:
             render_fps_counter(viewer.frames_per_second());
         if (!pause_fe->active() && !loading_outro && !boot_black_ && !movie_overlay_)
             render_lamp_editor(assets::lamp_editor_panel());
+        if(controller_only_){pause_vertices.clear();pause_batches.clear();draw_controller_cam();} // ==== controller cam ==== a video with no HUD
         viewer.set_ui_frame(pause_vertices,pause_batches);
         const auto& fe_blur=pause_fe->blur();
         render::ScreenBlur screen_blur;
@@ -2715,6 +2732,10 @@ private:
                 }catch(const std::exception& e){std::cerr<<"FE screen Swap Skater unavailable: "<<e.what()<<'\n';swap_skater_.reset();}
             }
         }
+        { // ==== controller cam ==== its pictures: the controller folder's PNGs where there are some, else the drawn placeholders
+            controller_cam_source_=controller_cam_.load(replay::controller_images_folder(),pause_textures);
+            std::cout<<"CONTROLLER_CAM "<<controller_cam_source_<<'\n';
+        }
         std::cout << "FrontEnd screen registry: " << crossbar_tables->screen_templates.size() << " templates";
         for(const auto& screen : crossbar_tables->screen_templates) if(screen.name=="TeamManagement"||screen.name=="OfflineProfile"||screen.name=="FreeSkateOption"||screen.name=="PartyPlay") std::cout << " [" << screen.name << "=" << screen.movie << "]";
         std::cout << std::endl;
@@ -2725,6 +2746,17 @@ private:
     assets::MissionEntryModel entry_model;
     std::shared_ptr<assets::AptLocalization> pause_localization;
     std::vector<assets::SkateTexture> pause_textures;
+    // ==== controller cam ==== its pictures (UI slots in pause_textures), the skin picked, this frame's inputs
+    replay::ControllerCam controller_cam_;std::string controller_cam_source_;
+    replay::ControllerSkin controller_skin_=replay::ControllerSkin::off;std::optional<replay::ControllerInput> controller_input_;bool controller_only_=false;
+    // Bottom right, 22 % of the screen's height, like a stream's GamePad Viewer overlay; over the replay, under the editor's screens.
+    void draw_controller_cam(){
+        if(controller_skin_==replay::ControllerSkin::off||!controller_input_||loading_outro||boot_black_||movie_overlay_||cutscene_)return;
+        const auto screen=assets::apt_screen();
+        if(!screen.width||!screen.height)return;
+        const float aspect=static_cast<float>(screen.width)/static_cast<float>(screen.height),margin=0.06f;
+        controller_cam_.draw(controller_skin_,*controller_input_,1.f-margin/aspect,1.f-margin,0.44f,aspect,pause_vertices,pause_batches);
+    }
     std::map<std::uint32_t, std::array<float,4>> lamp_glyph_bounds_;
     std::map<std::string,assets::AptFontBinding> pause_fonts;
     std::vector<render::UiVertex> pause_vertices;

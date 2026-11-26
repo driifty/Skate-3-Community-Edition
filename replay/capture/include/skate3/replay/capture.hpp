@@ -317,6 +317,7 @@ public:
         const float f = static_cast<float>((t - a.time) / std::max(1e-9, b.time - a.time));
         Sample out;
         out.time = t;
+        out.tick = f < 0.5f ? a.tick : b.tick; // HOST: the history tick nearest the playhead (the controller cam's inputs)
         out.extra = b.extra;
         out.extra_prev = a.extra;
         out.extra_percent = f;

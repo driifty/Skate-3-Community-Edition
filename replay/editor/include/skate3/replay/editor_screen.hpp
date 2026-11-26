@@ -54,6 +54,10 @@ struct EditorModel {
     std::function<void()> validate;
     // HOST: "View Inputs" (set with validate): the demo's inputs with their times, opened in the player's text editor.
     std::function<void()> view_inputs;
+    // HOST: "Controller" (the controller cam, controller_cam.hpp): the controller drawn over the replay with the recorded inputs,
+    // 0 off, 1 Xbox, 2 PlayStation. set_controller_cam picks one and returns a line for the player ("" = nothing to say).
+    std::function<int()> controller_cam;
+    std::function<std::string(int)> set_controller_cam;
     // HOST: a line the game has for the player (a check's verdict, a video saved): the editor shows it in its popup. "" = none.
     std::function<std::string()> take_message;
 };
@@ -120,6 +124,7 @@ private:
     void quit_or_menu();                      // 0x82614E58: Skate.Create the quit popup, else the editor menu
     void quit_popup();                        // ID_REPLAY_EDITOR_QUIT No / Yes (callback 0x82616798)
     void demo_list_popup(int page);           // HOST: Load Demo, the demo files a page at a time
+    void controller_popup();                  // HOST: Controller (Off / Xbox / PlayStation)
     void reset_channels(bool all);            // 0x82C7F728: every key deleted, one fresh interval (the current channel / all)
     void apply_channel(bool soft);            // 0x82507438 Skate.Create branch: the current channel's value at the cursor
     void set_mode(int mode);                  // ReplayEditorBackEnd::SetCurrentEditorMode 0x82508930

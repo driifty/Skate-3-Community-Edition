@@ -523,6 +523,38 @@ inputs to flag macroing")
   %TEMP%\Skate 3 demo inputs\<demo> inputs.txt and opened with ShellExecute "open" (the player's .txt program; not in hidden
   runs).
 
+### The controller cam (2026-11-26; the user: "inside the same menu add a controller cam per se, pull your images from gamepad
+viewer, allow the user to toggle between ps and Xbox controller", then "Pull from here - https://gamepadviewer.com/")
+
+- The pictures: GamePad Viewer's classic overlay (gamepadviewer.com redirects to its beta; the classic one is
+  overlay.gamepadviewer.com/?p=1&s=0, an iframe of /loader/index.html). Skins `.controller.xbox` (xbox-assets/*.svg, 750 x 630)
+  and `.controller.ds4` (ps4-assets/*.svg, 806 x 598): Illustrator SVGs with <style> sheets (so not Direct2D's SVG: no CSS),
+  the Xbox base with an embedded PNG. GamePad Viewer's terms keep all rights to its content: nothing of theirs is in the
+  repository. `tools/fetch_controller_images.py` downloads the 14 SVGs (~89 KB) and turns each into a PNG with Edge headless
+  (`--screenshot`, transparent background, 2 device pixels per CSS pixel) into local\controller (git-ignored) or `--out DIR`;
+  `controller.txt` says the scale.
+- THE ART (the user's answer through the CE main session: "Draw your own placeholders then I'll get assets after the fact"):
+  the game draws its own placeholder of every sheet with GDI+ (controller_cam.cpp `placeholder`: the same sheet sizes and
+  sprite places as GamePad Viewer's, so its pictures or art drawn to that layout drop in), a PNG in the controller folder
+  replaces a sheet (`ControllerCam::load`, per sheet, at controller.txt's scale). The folder: `controller\` beside the exe,
+  else local\controller (dev runs; this PC's has GamePad Viewer's pictures), `SKATE3_CONTROLLER_DIR` overrides (tests). The
+  test folder gets no pictures: the placeholders.
+- The layout (replay/editor controller_cam.cpp `controller_quads`, ctest controller_cam_tests) is style.css's places and
+  background positions (a background repeats: a positive position x shows the sheet from width - x), and tester.js's
+  behaviour: a button is pressed past 0.25 (`pressed`: bumpers / back / start / Xbox d-pad shown, face buttons and the DS4
+  d-pad switch to their lit row, Xbox face buttons 5 px lower), triggers' opacity = their value, sticks move 22 CSS px per
+  unit outside a 0.25 dead zone (its 3D tilt is left out), rotateY(180deg) = mirrored. The Xbox quadrant (player number) and
+  the DS4 touchpad / PS button have no input in a demo: not drawn.
+- In the game: `ControllerCam::load` makes the sheets (PNGs through WIC, else placeholders) into the pause host's UI textures
+  at start-up (UI textures get mips); `PauseMenuHost::draw_controller_cam` puts it bottom right, 22 % of the screen's height, over the replay and under
+  the editor's screens. The inputs: main.cpp each frame before the menu's frame: in the editor the row of
+  `EditorHost::shown_tick()` (the history tick of the sample at the playhead, `Recorder::sample` now carries it) from the
+  demo in the editor (its rows) or this run's `History::row`; in a headless render the demo's last tick (the HUD's timing).
+- The editor's menu row "Controller: <skin>" opens Off / Xbox / PlayStation (`EditorModel::controller_cam` /
+  `set_controller_cam`). Render Video passes `--render-controller xbox|ps`;
+  with the HUD off the UI layer is kept but holds the controller only (`set_controller_only`). Test hook:
+  `SKATE3_TEST_CONTROLLER=xbox|ps` turns it on as soon as an editor is open.
+
 ### The code's own folder (step 5, 2026-11-24)
 
 The user: the Replay Editor's code goes into a folder of its own ("in the code forsure"), laid out for a rebuild with proper
