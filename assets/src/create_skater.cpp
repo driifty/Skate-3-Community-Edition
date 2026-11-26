@@ -9,6 +9,7 @@
 #include "skate3/assets/cas_parts.hpp"
 #include "skate3/assets/cas_sources.hpp"
 #include "skate3/assets/cas_unlock_policy.hpp"
+#include "skate3/assets/fe_format.hpp"
 #include "skate3/assets/custom_cosmetics.hpp"
 #include "skate3/assets/local_cas_graphics.hpp"
 #include "skate3/assets/native_unlock_save.hpp"
@@ -1661,6 +1662,8 @@ void CreateSkaterScreen::on_open() { // OnEnter 0x825FB0F8, then SetScreenState(
         stack_.assign(1, m_main);
         s_.undo = s_.record;
         s_.morph_undo = s_.record.morphs;
+        s_.fe.search.clear(); // ==== menu search ==== every Edit Skater starts unfiltered
+        s_.fe.search_menu = -1;
     }
     resume = false;
     set_screen_state(top());
@@ -1752,6 +1755,7 @@ void CreateSkaterScreen::update_logo_footer() {
     logo_buttons_unlimited_ = s_.fe.unlimited_logo_scaling;
 }
 void CreateSkaterScreen::push(int menu) {
+    if (menu == s_.fe.search_menu) end_search(); // ==== menu search ==== a list entered again starts unfiltered
     stack_.push_back(menu);
     menus_[static_cast<std::size_t>(menu)].current = menus_[static_cast<std::size_t>(menu)].window = 0;
     set_screen_state(menu);
@@ -1974,6 +1978,8 @@ std::vector<int> CreateSkaterScreen::stamp_parts(bool brand, bool team, bool tat
     return out;
 }
 void CreateSkaterScreen::set_screen_state(int menu) { // SetScreenState 0x82600AF8
+    // ==== menu search ==== the search ends with its list (backed out of, or left for Merchandise after a pick)
+    if (s_.fe.search_menu >= 0 && std::find(stack_.begin(), stack_.end(), s_.fe.search_menu) == stack_.end()) end_search();
     const auto& db = s_.parts;
     const int old_banner = banner_;
     auto& options = menus_[static_cast<std::size_t>(menu)].options;
@@ -2024,6 +2030,7 @@ void CreateSkaterScreen::set_screen_state(int menu) { // SetScreenState 0x82600A
             if (at != parts_.end()) { parts_.erase(at); parts_.insert(parts_.begin(), worn); } // the worn part first
             if (nullable) parts_.insert(parts_.begin(), kRemove);
         }
+        apply_search(menu, parts_); // ==== menu search ====
         { // ==== DLC ==== what the list holds (scripted checks): DLC parts and the PORT POLICY code-gated ones, by list position
             std::ostringstream dlc, code;
             std::size_t n_dlc = 0, n_code = 0;
@@ -2061,6 +2068,7 @@ void CreateSkaterScreen::set_screen_state(int menu) { // SetScreenState 0x82600A
         }
         stamps_ = stamp_parts(false, false, true, category);
         stamps_.insert(stamps_.begin(), kRemove);
+        apply_search(menu, stamps_); // ==== menu search ====
         // the zone's own camera (cac_stamp_zone Hash_6BCC8ED2FE4DA46F): upper_tattoo / lower_tattoo
         s_.camera_key = s_.fe.tattoo_lower ? 0x369493F5528C6161ull : 0x732BFDDF02869F89ull;
         break;
@@ -2080,10 +2088,12 @@ void CreateSkaterScreen::set_screen_state(int menu) { // SetScreenState 0x82600A
         std::sort(stamps_.begin(), stamps_.end(), [&](int a, int b) {
             return db.text(db.parts[static_cast<std::size_t>(a)], material_variant_name) < db.text(db.parts[static_cast<std::size_t>(b)], material_variant_name);
         });
+        apply_search(menu, stamps_); // ==== menu search ====
         break;
     }
     case m_team_graphics:
         stamps_ = stamp_parts(false, true, false, nullptr);
+        apply_search(menu, stamps_); // ==== menu search ====
         break;
     case m_custom_logos: {
         s_.fe.local_graphics = local_cas_graphics();
@@ -2149,20 +2159,7 @@ std::string CreateSkaterScreen::description(int index) const { // GetDescription
         const int p = index >= 0 && static_cast<std::size_t>(index) < parts_.size() ? parts_[static_cast<std::size_t>(index)] : -1;
         if (p == kRemove) return "ID_CAC_REMOVE_PART";
         if (p < 0) return "#";
-        // WearStyleHandler::GetCASPartDescriptionHALID 0x82605528: the first ID_CAC_PART_<MODEL>_<MATERIAL> of the part's wear-style
-        // group that is localized, else ID_CAC_COMPONENT_TYPE_<SLOT>
-        const auto& part = s_.parts.parts[static_cast<std::size_t>(p)];
-        if (const auto* c = custom_cosmetic_by_material(part.material)) return "#" + c->name; // ==== Custom Cosmetics ==== its own name
-        // 0x825FF160: the material id's low word (CACPart +4 -> pMaterialID) of the Holborn long-sleeve tees
-        const auto low = part.material.size() >= 8 ? std::strtoul(part.material.substr(part.material.size() - 8).c_str(), nullptr, 16) : 0ul;
-        if (low == 1521031ul || low == 132646ul) return "#Bryant";
-        const auto upper = [](std::string t) { for (auto& c : t) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c))); return t; };
-        for (const int g : s_.parts.wear_style_parts(part)) {
-            const auto& q = s_.parts.parts[static_cast<std::size_t>(g)];
-            const auto key = upper("ID_CAC_PART_" + s_.parts.text(q, model_name) + "_" + s_.parts.text(q, material_variant_name));
-            if (localize && localize(key) != std::u16string(key.begin(), key.end())) return key;
-        }
-        return upper(std::string("ID_CAC_COMPONENT_TYPE_") + slot_name(part.slot));
+        return part_description(p);
     }
     if (menu == m_tattoo_thumbs) { // the placeholder, else the stamp's mLocalizedID ID_CAC_PART_<MODEL>_<VARIANT> (sub_8253DEA0)
         const int p = index >= 0 && static_cast<std::size_t>(index) < stamps_.size() ? stamps_[static_cast<std::size_t>(index)] : -1;
@@ -2182,6 +2179,109 @@ std::string CreateSkaterScreen::description(int index) const { // GetDescription
     const int o = option_at(menu, index);
     return o >= 0 && kOptions[o].desc ? kOptions[o].desc : "#";
 }
+std::string CreateSkaterScreen::part_description(int p) const {
+    // WearStyleHandler::GetCASPartDescriptionHALID 0x82605528: the first ID_CAC_PART_<MODEL>_<MATERIAL> of the part's wear-style
+    // group that is localized, else ID_CAC_COMPONENT_TYPE_<SLOT>
+    const auto& part = s_.parts.parts[static_cast<std::size_t>(p)];
+    if (const auto* c = custom_cosmetic_by_material(part.material)) return "#" + c->name; // ==== Custom Cosmetics ==== its own name
+    // 0x825FF160: the material id's low word (CACPart +4 -> pMaterialID) of the Holborn long-sleeve tees
+    const auto low = part.material.size() >= 8 ? std::strtoul(part.material.substr(part.material.size() - 8).c_str(), nullptr, 16) : 0ul;
+    if (low == 1521031ul || low == 132646ul) return "#Bryant";
+    const auto upper = [](std::string t) { for (auto& c : t) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c))); return t; };
+    for (const int g : s_.parts.wear_style_parts(part)) {
+        const auto& q = s_.parts.parts[static_cast<std::size_t>(g)];
+        const auto key = upper("ID_CAC_PART_" + s_.parts.text(q, model_name) + "_" + s_.parts.text(q, material_variant_name));
+        if (localize && localize(key) != std::u16string(key.begin(), key.end())) return key;
+    }
+    return upper(std::string("ID_CAC_COMPONENT_TYPE_") + slot_name(part.slot));
+}
+
+// ==== menu search ==== (HOST, menu_search.hpp)
+bool CreateSkaterScreen::search_list(int menu) {
+    return menu == m_part_thumbs || menu == m_tattoo_thumbs || menu == m_brand_graphics || menu == m_team_graphics;
+}
+bool CreateSkaterScreen::searchable() const { return is_open() && !popup && !s_.swapping() && search_list(top()); }
+std::u16string CreateSkaterScreen::search_text(int menu, int p) const {
+    if (p < 0) return {}; // the remove entry: not found by a search
+    const auto shown = [&](const std::string& key) -> std::u16string {
+        if (key.starts_with("#")) return std::u16string(key.begin() + 1, key.end());
+        return localize ? localize(key) : std::u16string(key.begin(), key.end());
+    };
+    const auto& part = s_.parts.parts[static_cast<std::size_t>(p)];
+    std::u16string text;
+    if (menu == m_part_thumbs) {
+        text = shown(part_description(p)); // the name under the thumbnail
+        // and the brand: its ManufacturerID and the sponsor's shown name (the logo beside the thumbnail)
+        const auto& brand = s_.parts.text(part, manufacturer_id);
+        if (!brand.empty()) {
+            text += u' ';
+            text += std::u16string(brand.begin(), brand.end());
+            const auto at = std::find_if(s_.brands.begin(), s_.brands.end(), [&](const Collection* c) { return s_.attrib.field(*c, "name") == brand; });
+            if (at != s_.brands.end()) { text += u' '; text += shown(s_.attrib.field(**at, "halId")); }
+        }
+        return text;
+    }
+    // a stamp: a tattoo's ID_CAC_PART_ name where the text table has one (none of TU3's tattoos do: the grid shows no names), and
+    // every stamp's MaterialVariantName in words (tattoo_tribal02_mat: tattoo tribal02 mat)
+    if (menu == m_tattoo_thumbs) {
+        auto key = "ID_CAC_PART_" + s_.parts.text(part, model_name) + "_" + s_.parts.text(part, material_variant_name);
+        for (auto& c : key) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        if (const auto name = shown(key); name != std::u16string(key.begin(), key.end())) text = name + u' ';
+    }
+    for (const char c : s_.parts.text(part, material_variant_name)) text += c == '_' ? u' ' : static_cast<char16_t>(static_cast<unsigned char>(c));
+    return text;
+}
+void CreateSkaterScreen::apply_search(int menu, std::vector<int>& list) {
+    s_.fe.unsearched_menu = menu;
+    s_.fe.unsearched = list;
+    if (s_.fe.search_menu != menu || s_.fe.search.empty()) return;
+    const auto words = search_words(s_.fe.search);
+    std::erase_if(list, [&](int p) { return !search_matches(search_text(menu, p), words); });
+}
+void CreateSkaterScreen::end_search() { // the list's row from before the search back
+    if (s_.fe.search_menu >= 0) {
+        auto& rec = menus_[static_cast<std::size_t>(s_.fe.search_menu)];
+        rec.current = s_.fe.search_from_current;
+        rec.window = s_.fe.search_from_window;
+    }
+    s_.fe.search.clear();
+    s_.fe.search_menu = -1;
+}
+void CreateSkaterScreen::set_search(std::string words) {
+    const auto first = words.find_first_not_of(' ');
+    words = first == std::string::npos ? std::string() : words.substr(first, words.find_last_not_of(' ') - first + 1);
+    const int menu = top();
+    if (!searchable() || s_.fe.unsearched_menu != menu) return;
+    auto& rec = menus_[static_cast<std::size_t>(menu)];
+    if (words.empty()) {
+        if (s_.fe.search_menu != menu) return;
+        end_search();
+        events.push_back("cas search cleared");
+    } else {
+        const auto want = search_words(words);
+        const auto found = std::count_if(s_.fe.unsearched.begin(), s_.fe.unsearched.end(), [&](int p) { return search_matches(search_text(menu, p), want); });
+        if (found == 0) { // (the event names the first entries' text: what a list is found by)
+            play_sound("FE sound 0x4CC8B818");
+            std::string seen;
+            for (std::size_t k = 0, n = 0; k < s_.fe.unsearched.size() && n < 4; ++k)
+                if (const auto t = search_text(menu, s_.fe.unsearched[k]); !t.empty()) { seen += (n++ ? ", \"" : " (\"") + fe_utf8(t) + "\""; }
+            events.push_back("cas search \"" + words + "\": nothing" + (seen.empty() ? std::string() : seen + " ...)"));
+            return;
+        }
+        if (s_.fe.search_menu != menu) { // a new search (another list's ends: Edit Clothing's graphics over a searched list)
+            end_search();
+            s_.fe.search_from_current = rec.current;
+            s_.fe.search_from_window = rec.window;
+        }
+        s_.fe.search = words;
+        s_.fe.search_menu = menu;
+        rec.current = rec.window = 0;
+        events.push_back("cas search \"" + words + "\": " + std::to_string(found) + " of " + std::to_string(s_.fe.unsearched.size()));
+    }
+    set_screen_state(menu); // the list built again (filtered) and the movie's list state queued
+    flush_states();
+}
+
 std::string CreateSkaterScreen::option_type(int index) const { // GetOptionType 0x825FF4C8
     const int menu = top();
     if (menu == m_part_thumbs) {
@@ -2903,6 +3003,11 @@ std::optional<AptValue> CreateSkaterScreen::native(std::string_view object, std:
     const int menu = top();
     auto& rec = menus_[static_cast<std::size_t>(menu)];
     if (method == "CAC_GetTitleText") {
+        if (!s_.fe.search.empty() && menu == s_.fe.search_menu) { // ==== menu search ==== the list's title and the words
+            const std::string title = menu == m_part_thumbs ? (thumbs_title_ ? thumbs_title_ : "") : kMenus[menu].title;
+            const auto shown = title.starts_with("#") ? title.substr(1) : localize ? fe_utf8(localize(title)) : title;
+            return AptValue::of("#" + shown + ": " + s_.fe.search);
+        }
         if (menu == m_part_thumbs) return AptValue::of(thumbs_title_);
         if (menu == m_wear_styles && current_part_ >= 0 && s_.parts.parts[static_cast<std::size_t>(current_part_)].slot == skate_board) return AptValue::of("ID_CUSTOM_EDITDECK");
         return AptValue::of(kMenus[menu].title);

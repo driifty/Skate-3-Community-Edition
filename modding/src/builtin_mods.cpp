@@ -314,6 +314,8 @@ class GraphicsOverhaul final : public Mod {
     struct Settings {
         bool lighting = false, shadows = true, sky_lighting = true, debug_camera = false, reflections = true;
         bool skin = true;            // Subsurface Skin: the skater's skin scatters light (map.frag host_skin_scatter)
+        bool detail = true;          // Surface Detail: custom maps' normal, mask and height maps (parallax occlusion; map.frag host_detail)
+        bool occlusion = true;       // Ambient Occlusion: the Skater XL maps' own (their post-processing profile; ambient_occlusion.frag)
         bool neon = true;            // Neon Indicators: the location ribbons (challenge arrows) as glowing tubes (ribbon_tube.vert)
         std::string sky;             // a file in skies/, "" = the game's sky
         double rotation = 0;         // degrees
@@ -400,6 +402,8 @@ class GraphicsOverhaul final : public Mod {
         storage.set("lamp_temperature_kelvin", static_cast<double>(cfg_.lamp_kelvin));
         storage.set("fog", cfg_.fog); storage.set("bloom_level", cfg_.bloom);
         storage.set("subsurface_skin", cfg_.skin);
+        storage.set("surface_detail", cfg_.detail);
+        storage.set("ambient_occlusion", cfg_.occlusion);
         storage.set("neon_indicators", cfg_.neon);
         storage.save();
     }
@@ -414,6 +418,8 @@ class GraphicsOverhaul final : public Mod {
         g.sky_lighting = cfg_.sky_lighting;
         g.live_reflections = cfg_.reflections;
         g.subsurface_skin = cfg_.skin;
+        g.surface_detail = cfg_.detail;
+        g.ambient_occlusion = cfg_.occlusion;
         g.neon_indicators = cfg_.neon;
         g.light_bloom = static_cast<float>(std::clamp(cfg_.bloom / 5.0, 0.0, 2.0));
         g.fog = index_of(kFogModes, cfg_.fog, g.fog);
@@ -1418,6 +1424,8 @@ public:
         cfg_.fog = storage.text("fog", "light");
         cfg_.bloom = storage.number("bloom_level", 5);
         cfg_.skin = storage.flag("subsurface_skin", true);
+        cfg_.detail = storage.flag("surface_detail", true);
+        cfg_.occlusion = storage.flag("ambient_occlusion", true);
         cfg_.neon = storage.flag("neon_indicators", true);
         apply();
 
@@ -1429,6 +1437,8 @@ public:
             toggle("Dynamic Shadows", &Settings::shadows),
             toggle("Live Reflections", &Settings::reflections),
             toggle("Subsurface Skin", &Settings::skin),
+            toggle("Surface Detail", &Settings::detail),
+            toggle("Ambient Occlusion", &Settings::occlusion),
             toggle("Neon Indicators", &Settings::neon),
             submenu_row("Sky & Fog", "sky"),
             submenu_row("Night Lights", "night"),
@@ -1476,6 +1486,7 @@ public:
         g.street_lamps = retail.street_lamps; g.lamp_brightness = retail.lamp_brightness;
         g.sun_temperature_kelvin = retail.sun_temperature_kelvin; g.lamp_temperature_kelvin = retail.lamp_temperature_kelvin;
         g.live_reflections = retail.live_reflections; g.subsurface_skin = retail.subsurface_skin; g.neon_indicators = retail.neon_indicators;
+        g.surface_detail = retail.surface_detail; g.ambient_occlusion = retail.ambient_occlusion;
         g.fog = retail.fog; g.light_bloom = retail.light_bloom;
         g.debug_camera = false;
         assets::set_host_graphics(g);

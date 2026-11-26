@@ -641,8 +641,9 @@ public:
     std::function<std::vector<std::array<std::string,3>>()> custom_maps=[]{
         std::vector<std::array<std::string,3>> out;
         for(const auto& blend:viewer::find_custom_maps(viewer::custom_maps_folder())){
-            std::string title=blend.stem().string();std::replace(title.begin(),title.end(),'_',' ');
-            out.push_back({blend.stem().string(),title,blend.string()});}
+            const std::string name=viewer::custom_map_name(blend); // (a Skater XL map: its whole file name)
+            std::string title=name;std::replace(title.begin(),title.end(),'_',' ');
+            out.push_back({name,title,blend.string()});}
         return out;};
     // Save Park's images: capture a frame and hand back (screenshot JPEG <= 153600 B, 160 x 90 thumbnail JPEG <= 15360 B).
     std::function<void(std::function<void(std::vector<std::uint8_t>,std::vector<std::uint8_t>)>)> park_capture;
@@ -771,7 +772,7 @@ public:
     // the one taking keys now (null: none); the host feeds it the window's key queue (TextEntryPopup::key). A new typed entry
     // goes in this list, not into its own key handling.
     assets::TextEntryPopup* typing()const{
-        for(auto* entry:{cheat_entry_.get(),name_entry_.get(),save_park_.get(),chat_entry_.get(),swap_name_.get(),settings_entry_.get()})if(entry&&entry->entering())return entry; // ==== skater setups ==== a setup's name; a settings row's text
+        for(auto* entry:{cheat_entry_.get(),name_entry_.get(),save_park_.get(),chat_entry_.get(),swap_name_.get(),settings_entry_.get(),search_entry_.get()})if(entry&&entry->entering())return entry; // ==== skater setups ==== a setup's name; a settings row's text
         return nullptr;}
     // Extras > Enter Cheat Code: the accepted text reaches extras_screen()->on_code.
     assets::ExtrasScreen* extras_screen()const{return extras_;}
@@ -806,6 +807,28 @@ public:
     // pad keeps playing. A pause state opening takes it down. chat_accepted gets the line as typed.
     std::function<void(const std::string&)> chat_accepted;
     bool has_chat()const{return chat_entry_!=nullptr;}
+    // ==== menu search ==== (HOST, PC addition; the user, 2026-11-25: "a key you press then it brings up the input thing lets you
+    // type, and then a key to clear the search too"). main.cpp: Tab over a list screen that can be searched (assets::MenuSearch:
+    // the Challenge Map) opens the same keyboard stand-in as the cheat code's, titled "Search", with the words in force; Enter
+    // filters the screen's rows by what was typed, Esc leaves them as they were. Backspace (no entry up) clears the search.
+    assets::MenuSearch* menu_search()const{
+        if(!pause_fe->active())return nullptr;
+        if(pause_fe->in_challenge_map()&&challenge_map&&challenge_map->ready())return challenge_map.get();
+        auto* screen=dynamic_cast<assets::MenuSearch*>(const_cast<assets::FeScreen*>(pause_fe->current_screen()));
+        return screen&&screen->searchable()?screen:nullptr;} // (Edit Skater: on its item lists only)
+    bool searching()const{return search_entry_&&search_entry_->is_open();}
+    bool open_search(){
+        auto* target=menu_search();
+        if(!target||!search_entry_||search_entry_->is_open()||typing())return false;
+        search_target_=target;
+        search_entry_->initial_text=[words=target->search()]{return words;};
+        search_entry_->open();
+        std::cout<<"MENU_SEARCH open"<<(target->search().empty()?std::string():" (\""+target->search()+"\")")<<'\n';
+        return true;}
+    bool clear_search(){
+        auto* target=menu_search();
+        if(!target||searching()||target->search().empty())return false;
+        target->set_search({});queue_fe_sound(0x394015B6u);std::cout<<"MENU_SEARCH cleared\n";return true;}
     bool open_chat(){if(!chat_entry_||chat_entry_->is_open()||pause_fe->active())return false;chat_entry_->open();return true;}
     bool chat_typing()const{return chat_entry_&&chat_entry_->entering();}
     void chat_input(assets::FeInput in){if(chat_typing()&&chat_entry_->input(in))chat_entry_->close();}
@@ -1342,7 +1365,9 @@ public:
     void open_spawn_picker(){pause_fe->open_spawn_picker();}
     void toggle() { pause_fe->toggle(); }
     void update_for_test(double seconds){pause_fe->update(seconds);}
-    void input(assets::FeInput key){pause_fe->input(key); }
+    void input(assets::FeInput key){
+        if(searching()){if((key==assets::FeInput::select||key==assets::FeInput::back)&&search_entry_->input(key))search_entry_->close();return;} // ==== menu search ====
+        pause_fe->input(key);}
     assets::MissionEntryModel& mission_entry_model(){return entry_model;}
     // An Apt key table code (CrossbarTables::apt_keys: AptUp, AptDown, AptNext ...); 0 when the table has no such key.
     std::uint32_t apt_key(std::string_view name)const{
@@ -1355,6 +1380,7 @@ public:
     assets::ChallengeMapModel& mission_map_model(){return challenge_map_model;}
     assets::ChallengeMapScreen* mission_map_screen(){return challenge_map.get();}
     bool in_challenge_map() const { return pause_fe->in_challenge_map(); }
+    assets::PauseFrontEnd& pause_frontend(){return *pause_fe;} // test scripts (--menu-input challenge_map)
     std::string selected_crossbar_item()const{const auto* i=crossbar->selected_item();return i?i->name:std::string{};}
     bool in_free_skate_options()const{return pause_fe->in_free_skate_options();}
     bool freeskate_open() const { return freeskate_options&&freeskate_options->is_open()&&!pause_fe->active(); }
@@ -1407,6 +1433,11 @@ public:
                 std::cout<<"BACK_REPLAY open (Flow message 144, FE state 12 alone; FE sound editor_select; "
                          <<replay_editor_.recorder.size()<<" recorded frames)\n";}
         }
+        if(searching()){ // ==== menu search ==== the entry over the list: A (Enter) filters, B (Esc) leaves the list as it was
+            if(!pause_fe->active()){search_entry_->cancel();search_entry_->close();search_target_=nullptr;}
+            else{if(pressed(XINPUT_GAMEPAD_A)&&search_entry_->input(FeInput::select))search_entry_->close();
+                 else if(pressed(XINPUT_GAMEPAD_B)&&search_entry_->input(FeInput::back))search_entry_->close();}
+        } else
         if (!tu3_editor&&pause_fe->active()&&(!replay_active()||render_over_editor_)) { // the replay editor reads the pad itself (replay_frame); not under the Render Video settings
             if (pressed(XINPUT_GAMEPAD_A)) pause_fe->input(FeInput::select);
             if (pressed(XINPUT_GAMEPAD_B)) pause_fe->input(FeInput::back);
@@ -1581,6 +1612,8 @@ public:
         // ==== career story ==== a challenge's tutorial callout stays up over the object dropper (DIY Skate Park: "Create a new ramp",
         // "Select the ramp" with the button glyphs while the dropper's own legend is hidden; user play 2026-11-25)
         if(hud_tutorial_&&hud_off&&object_dropper_open()&&!loading_outro){hud_tutorial_->update(dt);hud_tutorial_->render(pause_vertices,pause_batches);}
+        if(search_entry_&&search_entry_->is_open()){search_entry_->update(dt);if(pause_fe->active())search_entry_->render(pause_vertices,pause_batches);} // ==== menu search ====
+        else if(!loading_outro&&!cutscene_)render_search_hint(); // ==== menu search ==== the keys, over a list that can be searched
         if(chyron&&!loading_outro){chyron->update(dt);chyron->render(pause_vertices,pause_batches);} // ==== music ==== now playing, over the menus too
         watch_save_screens();
         update_save_indicator(dt);
@@ -2403,6 +2436,14 @@ private:
                 chat_entry_->max_length=200;for(char c=0x20;c<0x7f;++c)chat_entry_->valid_characters+=c;
                 chat_entry_->accepted=[this](const std::string& line){if(chat_accepted)chat_accepted(line);};
             }catch(const std::exception& e){std::cerr<<"FE screen Popup (chat) unavailable: "<<e.what()<<'\n';}
+            try{ // ==== menu search ==== Tab over a list (open_search): 64 printable characters
+                search_entry_=std::make_unique<assets::TextEntryPopup>(context);configure_screen(*search_entry_);
+                search_entry_->title_id="#Search";
+                search_entry_->max_length=64;for(char c=0x20;c<0x7f;++c)search_entry_->valid_characters+=c;
+                search_entry_->accepted=[this](const std::string& words){ // (the screen is still the one it was opened over)
+                    if(search_target_&&search_target_==menu_search()){search_target_->set_search(words);std::cout<<"MENU_SEARCH \""<<search_target_->search()<<"\"\n";}
+                    search_target_=nullptr;};
+            }catch(const std::exception& e){std::cerr<<"FE screen Popup (menu search) unavailable: "<<e.what()<<'\n';}
             if(!o.map_stem.empty())try{
                 save_park_=std::make_unique<assets::TextEntryPopup>(context);configure_screen(*save_park_);
                 save_park_->title_id="ID_SKATEPARK_NAME_PARK";
@@ -2869,6 +2910,72 @@ private:
         if(loading_screen)loading_screen->set_wheel_visible(!save_indicator_->visible());
     }
     void render_save_indicator(){if(save_indicator_)save_indicator_->render(pause_vertices,pause_batches);} // on top of everything
+    // ==== menu search ==== (HOST; the user, 2026-11-26: "when search is available can you add a hint somewhere on the screen") The
+    // keys at the top right while the screen has a list to search (menu_search): a Tab keycap and "Search", and with a search in
+    // force a Backspace keycap and "Clear search". The game's Futura Std Medium (as the FPS counter); the keycaps are light boxes
+    // with rounded corners (the user: "round the corners") and the key's name in dark (the game has no keyboard glyphs: its button pictures are the pad's).
+    void render_search_hint(){
+        const auto* target=menu_search();
+        if(!target)return;
+        const auto font=pause_fonts.find("Futura Std Medium");
+        if(font==pause_fonts.end())return;
+        const auto& metrics=font->second.metrics;
+        const auto& atlas=font->second.atlas;
+        const auto screen=assets::apt_screen();
+        if(!atlas.width||!atlas.height||!screen.width||!screen.height)return;
+        const float width=720.f*screen.width/screen.height;
+        const float scale=22.f/std::max(1.f,metrics.line_height),key_scale=18.f/std::max(1.f,metrics.line_height);
+        const auto advance=[&](std::string_view text,float s){float w=0.f;for(const unsigned char ch:text)if(const auto* g=metrics.mapped_glyph(ch))w+=g->advance*s;return w;};
+        struct Item{std::string key,label;};
+        std::vector<Item> items{{"Tab","Search"}};
+        if(!target->search().empty())items.push_back({"Backspace","Clear search"});
+        constexpr float pad=6.f,key_gap=8.f,item_gap=22.f,top=20.f,box_h=26.f;
+        float total=0.f;
+        for(std::size_t i=0;i<items.size();++i)total+=(i?item_gap:0.f)+advance(items[i].key,key_scale)+2.f*pad+key_gap+advance(items[i].label,scale);
+        float x=width-24.f-total;
+        const auto to_clip=[&](float px,float py,render::UiVertex& v){v.position[0]=2.f*px/width-1.f;v.position[1]=2.f*py/720.f-1.f;};
+        const auto box=[&](float x0,float y0,float x1,float y1,float radius,const float rgba[4]){ // rounded: a fan over the outline
+            constexpr int steps=6; // per quarter circle
+            std::vector<std::array<float,2>> outline;
+            const std::array<std::array<float,3>,4> arcs{{{x1-radius,y0+radius,-.5f},{x1-radius,y1-radius,0.f},{x0+radius,y1-radius,.5f},{x0+radius,y0+radius,1.f}}};
+            for(const auto& a:arcs)for(int k=0;k<=steps;++k){const float t=3.14159265f*(a[2]+.5f*static_cast<float>(k)/steps);
+                outline.push_back({a[0]+radius*std::cos(t),a[1]+radius*std::sin(t)});}
+            const auto first=static_cast<std::uint32_t>(pause_vertices.size());
+            const float cx=.5f*(x0+x1),cy=.5f*(y0+y1);
+            const auto put=[&](float px,float py){render::UiVertex v;to_clip(px,py,v);for(int k=0;k<4;++k)v.colour[k]=rgba[k];
+                v.texture=std::numeric_limits<std::uint32_t>::max();pause_vertices.push_back(v);};
+            for(std::size_t k=0;k<outline.size();++k){const auto& a=outline[k];const auto& b=outline[(k+1)%outline.size()];put(cx,cy);put(a[0],a[1]);put(b[0],b[1]);}
+            pause_batches.push_back({first,static_cast<std::uint32_t>(pause_vertices.size())-first,false});};
+        const auto text=[&](std::string_view s,float pen,float baseline,float sc,const float rgba[4],bool shadow){
+            const auto first=static_cast<std::uint32_t>(pause_vertices.size());
+            for(const bool back:{true,false}){
+                if(back&&!shadow)continue;
+                const float offset=back?1.5f:0.f;float at=pen+offset;
+                for(const unsigned char ch:s){
+                    const auto* g=metrics.mapped_glyph(ch);
+                    if(!g)continue;
+                    if(g->width>0.f&&g->height>0.f){
+                        constexpr int corners[6][2]={{0,0},{1,0},{1,1},{0,0},{1,1},{0,1}};
+                        for(const auto& c:corners){render::UiVertex v;
+                            to_clip(at+g->x_offset*sc+c[0]*g->width*sc,baseline+g->y_offset*sc+offset+c[1]*g->height*sc,v);
+                            v.uv[0]=(g->u+c[0]*g->width)/atlas.width;v.uv[1]=(g->v+c[1]*g->height)/atlas.height;v.texture=atlas.slot;
+                            if(back){v.colour[0]=v.colour[1]=v.colour[2]=0.f;v.colour[3]=.85f;}else for(int k=0;k<4;++k)v.colour[k]=rgba[k];
+                            pause_vertices.push_back(v);}}
+                    at+=g->advance*sc;}}
+            const auto count=static_cast<std::uint32_t>(pause_vertices.size())-first;
+            if(count)pause_batches.push_back({first,count,false});};
+        constexpr float cap_edge[4]={.08f,.08f,.08f,.85f},cap_face[4]={.92f,.92f,.9f,1.f},cap_text[4]={.1f,.1f,.12f,1.f},label[4]={1.f,1.f,1.f,1.f};
+        for(std::size_t i=0;i<items.size();++i){
+            if(i)x+=item_gap;
+            const float key_w=advance(items[i].key,key_scale)+2.f*pad;
+            box(x-1.5f,top-1.5f,x+key_w+1.5f,top+box_h+1.5f,7.5f,cap_edge);
+            box(x,top,x+key_w,top+box_h,6.f,cap_face);
+            text(items[i].key,x+pad,top+box_h*.5f+.36f*metrics.ascent*key_scale,key_scale,cap_text,false); // (the capitals centred)
+            x+=key_w+key_gap;
+            text(items[i].label,x,top+box_h*.5f+.36f*metrics.ascent*scale,scale,label,true);
+            x+=advance(items[i].label,scale);
+        }
+    }
     void draw_hud_label(std::string_view label, float left, float top, float line_height, bool add_shadow = false,
                         float opacity = 1.f) {
         const auto font = pause_fonts.find("Futura Std Medium");
@@ -3137,6 +3244,8 @@ private:
     std::unique_ptr<assets::TextEntryPopup> settings_entry_; // ==== text entry ==== owned here, opened and drawn by OptionsScreen (text_popup)
     int teammate_index_=1;bool teammate_named_=false,teammate_row_ran_=false;std::optional<std::string> teammate_name_; // ==== career story ==== the New Teammate screen's typed name
     std::unique_ptr<assets::TextEntryPopup> name_entry_;  // ==== text entry ==== the team / teammate name, TeamManagementScreen::name_popup
+    std::unique_ptr<assets::TextEntryPopup> search_entry_; // ==== menu search ==== the words of a list's search (open_search)
+    assets::MenuSearch* search_target_=nullptr;            // the screen it was opened over
     std::unique_ptr<assets::TextEntryPopup> chat_entry_;  // ==== online chat ==== the chat prompt over the running game (open_chat)
     std::unique_ptr<assets::ChoicePopup> park_popup_;     // ==== skate.Park ==== the TU3 option popups of the park flows
     std::unique_ptr<assets::ChoicePopup> end_popup_;      // ==== Party Play ==== 0xD5 / 0xD9 over the end options (open_end_popup)

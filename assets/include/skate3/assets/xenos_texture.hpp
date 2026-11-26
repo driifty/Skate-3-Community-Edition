@@ -29,6 +29,10 @@ enum class GpuTextureFormat : std::uint8_t {
     b5g6r5,   // k_5_6_5    -> R5G6B5_UNORM_PACK16 (R in bits 11..15)
     b8g8r8a8, // k_8_8_8_8  -> B8G8R8A8_UNORM (A in the high byte of the 32-bit word)
     r8,       // k_8        -> R8_UNORM, sampled as RRRR (the converter's replication)
+    // HOST (Skater XL maps, skaterxl_map.hpp): desktop formats no Xenos texture has. Never produced by extract_xenos_texture.
+    bc4,      // BC4_UNORM (one channel, sampled as RRR1)
+    bc6h,     // BC6H_UFLOAT (HDR: lightmaps, skies)
+    bc7,      // BC7_UNORM
 };
 
 std::uint32_t gpu_format_block_dim(GpuTextureFormat);   // 4 for BCn, else 1
@@ -56,6 +60,9 @@ GpuTexture extract_xenos_texture(std::span<const std::uint8_t> rx2, const Rx2Tex
 // map_writer.packed_texture stores 2D textures with their rows flipped (the converted UVs are flipped to match) and cube strips
 // as decoded. This does the same to every level of an original texture, block-exactly (BC rows inside blocks too). Cubes: no-op.
 void flip_texture_rows(GpuTexture&);
+
+// HOST (assets/src/bc6h.cpp): one BC6H_UF16 block (16 bytes) to 16 texels of linear RGB, row-major (the Skater XL maps' lightmaps).
+void decode_bc6h_block(const std::uint8_t* block, float rgb[16][3]);
 
 // Decodes one level / face to RGBA8 (rows as held). Test and fallback path; BC decoded like park_models' reference decoder.
 std::vector<std::uint8_t> decode_texture_level(const GpuTexture&, std::uint32_t level, std::uint32_t face = 0);

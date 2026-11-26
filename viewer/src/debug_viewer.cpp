@@ -2558,7 +2558,20 @@ struct DebugViewer::Impl {
                 lens_warp={number(0x03D419B25E35E90Cull),number(0xC83E225B09FC3D00ull),number(0xD35E9A015DF6C989ull)};
                 std::cout<<"LENS fisheye warp ("<<(*lens_warp)[0]<<", "<<(*lens_warp)[1]<<", "<<(*lens_warp)[2]<<") from postfx/main\n";
             }catch(const std::exception& e){std::cout<<"LENS no fisheye warp: "<<e.what()<<'\n';}
-            try{if(options.colour_grade){renderer->set_colour_lut_texture(load_retail_colour_lut(*options.game_big_dir,options.shadow_location,options.shipped_cube_candidate));params.bloom.colour_grade=true;}}catch(const std::exception& e){std::cout<<"COLOUR_GRADE off: "<<e.what()<<'\n';}
+            // ==== custom maps ==== a Skater XL map's own colour grade (its HDRP Volume profile, custom_map_grade_lut) in place of the
+            // district's colour cube
+            if(options.colour_grade&&options.custom_map&&options.custom_map->file.grade.present){
+                renderer->set_colour_lut_texture(custom_map_grade_lut(options.custom_map->file.grade));params.bloom.colour_grade=true;
+                std::cout<<"COLOUR_GRADE the map's own (its Skater XL post-processing profile)\n";
+            }
+            // ==== custom maps ==== a Skater XL map's ambient occlusion (its profile's AmbientOcclusion; the renderer draws it with the
+            // Graphics Overhaul's Ambient Occlusion on)
+            params.ambient_occlusion = {};
+            if(options.custom_map&&options.custom_map->file.grade.ao_intensity>0.f){
+                params.ambient_occlusion={options.custom_map->file.grade.ao_intensity,options.custom_map->file.grade.ao_radius};
+                std::cout<<"AMBIENT_OCCLUSION the map's own: intensity "<<params.ambient_occlusion.intensity<<", radius "<<params.ambient_occlusion.radius<<" m\n";
+            }
+            else try{if(options.colour_grade){renderer->set_colour_lut_texture(load_retail_colour_lut(*options.game_big_dir,options.shadow_location,options.shipped_cube_candidate));params.bloom.colour_grade=true;}}catch(const std::exception& e){std::cout<<"COLOUR_GRADE off: "<<e.what()<<'\n';}
             // ==== skate 2 world ==== Skate 2 lights its world at g_envattributes[2].x = 1 (its Vault default; the Rust port's
             // envattributes2.x) with no auto exposure: Skate 2's lightmap / sky programs are authored for it, where University's
             // authored maximum (2.5) washed San Vanelona out. PROVISIONAL: Skate 2's WorldPainter exposure layer (eExposure 17) is not read.

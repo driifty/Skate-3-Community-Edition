@@ -23,6 +23,119 @@ to add to our skate 3 too", then "in party play points shouldnt have multipliers
   gamedata, read gamedata\maps / cosmetics, University screenshot fine. NOT played by hand; launcher.exe not opened (windowed);
   Party Play not run. Not yet merged with main c31d8e2d (Skater XL maps).
 
+COMMUNITY EDITION: SKATER XL MAPS, READ IN PLACE (2026-11-25, the Community Edition main session working here; user: "ye, go for
+not too bothered about the dlls ... hdrp is goated so if we can support POM in our render only for the better graphics",
+"start it here and we'll move it when I'm home"). Branch `skaterxl-maps` (from main ef1a65e9), worktree `Native build\skate3-ce-skaterxl`.
+- A player's Skater XL maps (Unity 2019.3 scene bundles in Documents\SkaterXL\Maps and \mod.io\mods) load as custom maps:
+  read in place at every load into the same custom_map::File a .blend becomes (no conversion, no cache). research/SKATERXL_MAPS.md,
+  docs/CUSTOM_MAPS.md "Skater XL maps". Feasibility survey and scripts: side-session-notes\local_381e03af-...\skaterxl-maps-feasibility.md.
+- Code: assets/unity_bundle (UnityFS, SerializedFile v17-22, type-tree Values, own LZ4 + LZMA), assets/unity_crunch (Unity's
+  crunch transcoder, third_party/crunch, zlib, fetched with the user's OK), assets/skaterxl_map (scene -> render, colliders with
+  tag surfaces, kill floor, rails from Dreamteck / GrindSpline objects, SpawnPoint tags, lights), viewer custom_map_world
+  (is_skaterxl_map, custom_map_name, skaterxl_map_folders, pictures via WIC), GpuTextureFormat bc4 / bc6h / bc7.
+- Surface Detail (Graphics Overhaul toggle, default on): normal maps, HDRP / graph masks (occlusion + sun highlight) and parallax
+  occlusion from HDRP height maps, map.frag host_detail (flag bit 27/28, host_atmos.w).
+- Checks: ctest 227 / 227 (fresh build/game Release; unity_bundle_tests, mods_builtin's Surface Detail rows); skate3_skaterxl_inspect
+  on Tampa / Primitive / Palm Lane (0.8-1.4 / 0.7 / 6 s with every texture; winding 100 %); hidden runs at each map's spawn, Graphics
+  Overhaul on and off (screens checked). TEST FOLDER: `<clone>\.TESTING BUILDS\Skate 3 Community Edition - Skater XL`, build 296451
+  (boots clean, 106 custom maps listed). NOT played by hand yet; grinds not tried in a run.
+- AFTER THE USER'S FIRST TEST (session ce-skaterxl; user: "a 1 way to search in menus ... a key you press then it brings up the
+  input thing lets you type, and then a key to clear the search too", Skater XL maps "in a sub catagory in the menu called "skater
+  xl maps"", "your missing terrain rendering"):
+  - MENU SEARCH: Challenge Map: Tab opens a "Search" entry (the cheat code's keyboard stand-in), Enter filters the tab's rows
+    (every word, case ignored; categories kept whole when their name matches, else with their matching rows; "Search: ..." as the
+    list title; a "No matches" row), Backspace clears; tab changes keep the filter, opening the map clears it. assets::MenuSearch
+    (now menu_search.hpp) on ChallengeMapScreen; PauseMenuHost search_entry_ / open_search / clear_search; main.cpp keys. Also on
+    the Music Player and Edit Skater (DAY 2). --menu-input actions challenge_map, search, clear_search.
+  - SKATER XL MAPS CATEGORY: MapDistrict::group; every Skater XL map under Locations > "Skater XL Maps" (a single-Start map is
+    its own row).
+  - TERRAIN: Unity Terrain / TerrainCollider / TerrainData read (height grid, holes, layers baked to one texture per terrain within a
+    32 M-texel map budget, trees from prototype prefabs with a 3 M-triangle budget, lowest LOD when over). 14 of the user's 99 maps
+    have terrain. Renderers etc. only from the scene file now (prefabs in .sharedAssets were drawn at their origin).
+  - FOUND STARTS: a map with no SpawnPoint gets a start near the middle of its rails (research/SKATERXL_MAPS.md).
+  - Checks: ctest 227 / 227; hidden runs: search (tampa / Skater XL Maps / clear / no match, screens), Cardiff, Bralunit Lane,
+    Applewood, BigCity, 90s Kids at their starts. One Applewood run lost the Vulkan device 2 frames in (VkResult -4) and did not
+    repeat. Survey of all 99 maps with the inspector: all load.
+  - TEST FOLDER refreshed: build 350128 (same folder; launcher reused, not rebuilt). Not smoke-booted after the refresh.
+- DAY 2 (2026-11-26, user: "just keep doing what you doing yesterday so both fix heavy mans search and terrain"):
+  - HEAVY MAPS: a LOD budget (8 M triangles: groups step down, then the smallest-looking far groups are left out) and a fast
+    collision weld (distinct positions first) for the custom maps' bake. The Courts NYC 163 M -> 8 M triangles, load 182 -> 32 s;
+    Bralunit Park and Lane 28.8 -> 8 M; Bralunit Lane load ~74 -> 21 s. research/SKATERXL_MAPS.md "Heavy maps".
+  - SEARCH in the Music Player too (MusicPlayerScreen : MenuSearch; artist / title / album; a search shows Playlist Mode).
+    Not seen narrowing the list by eye: muted runs have no music system (every song "Unknown").
+  - Found starts: up-facing floors only (The Courts' skater fell through a ceiling's top).
+  - Checks: ctest 227 / 227; hidden runs: The Courts NYC (32 s load, rides off), Bralunit Park and Lane, Bralunit Lane, Music Player
+    search (popup, Playlist Mode after a search, clear). TEST FOLDER: build 407561, smoke-booted hidden (106 custom maps, clean exit).
+  - EDIT SKATER SEARCH (user: "ye edit skater search would be cool asf"): CreateSkaterScreen : MenuSearch on the part thumbnails
+    (Merchandise lists), tattoo, brand graphic and team graphic thumbnails. A part is found by its shown name and its brand
+    (ManufacturerID + the sponsor's halId text); a stamp by its MaterialVariantName in words (TU3's tattoos have no localized
+    names). The list title shows "<title>: <words>"; words matching nothing are refused (back sound, the event names the first
+    entries' text). The search lives in CasSession::FeState (survives the set's reload after a pick), lasts while its list is on
+    the menu stack, and clearing it restores the row highlighted before. MenuSearch moved to assets/menu_search.hpp and gained
+    searchable() (Edit Skater: only on those lists, no popup, no swap pending). Hidden runs (`retail private/cas/CreateSkater.skate
+    --scene-picker --cas`): T-Shirts "adidas" 2 of 230 (Gonz Tee, Trefoil Tee), "white tank" 1, clear back to 230 with the
+    White Tank highlighted, re-entry unfiltered, wearing from a searched list (Edit Clothing, then Merchandise), tattoos "tribal"
+    27 of 76. Brand / team graphic lists not opened in a run. ctest 227 / 227. TEST FOLDER: build 135263, smoke-booted hidden
+    (106 custom maps, clean exit).
+  - SEARCH HINT (user: "when search is available can you add a hint somewhere on the screen"): PauseMenuHost::render_search_hint
+    draws "[Tab] Search" (and "[Backspace] Clear search" with a search in force) at the top right whenever menu_search() has a
+    target: light keycap boxes + Futura Std Medium (as the FPS counter). Seen in hidden runs on Edit Skater's T-Shirts (not on
+    Merchandise), the Challenge Map and the Music Player. ctest 227 / 227. TEST FOLDER: build 342807, smoke-booted hidden (106
+    custom maps, clean exit).
+  - KEYCAPS rounded (user: "round the corners").
+  - BAKED LIGHTING (user: "Yes, do the lighting"): the Skater XL maps' lightmaps (55 of 99 ship them; all bake their sun as Mixed
+    Baked Indirect / Shadowmask, so they hold sky + bounce only) become the occlusion images of the custom-map lightmap slot
+    (map.frag unchanged): CPU BC6H decoder (assets/src/bc6h.cpp), normalized by the map's open-sky level (90th percentile), BC4,
+    holes dilated, 128 M-texel budget; materials copied per lightmap; uv1 x tiling / offset (static batches pre-placed, tested per
+    renderer); terrains too. research/SKATERXL_MAPS.md "Baked lighting". `SKATERXL_NO_LIGHTMAPS=1` = without (comparison aid);
+    inspector `--lightmaps`, `--dump-lightmaps DIR`. Seen: Applewood / BigCity clearly less flat in shade; open sunlit parks
+    barely change. Still open: Summerdale's concrete blown out to white (exposure / albedo, not lightmaps); maps without lightmaps.
+  - FOLIAGE (user: alpha cards "looked off ... not doing alphas at all"): Shader Graph foliage found no colour texture (generated
+    slot names, texture names the suffix rule missed) and drew solid cards (Bralunit Park and Lane: white elderberries / grass).
+    Graph colour slots by name + texture names by word; cut-out shader names win over "transparent" (Salaj's Soft Edge bushes);
+    impostors left out. research/SKATERXL_MAPS.md "Foliage". `SKATERXL_DIAG=1` prints every material's alpha setup.
+  - Checks (lighting + foliage + keycaps): ctest 227 / 227; hidden runs above. TEST FOLDER: build 635785, smoke-booted hidden.
+  - LOAD TIME (user: "large maps like Berlin take at least a minute to load try and speed it up"): BerlinXL from the Challenge
+    Map's Teleport to skating 16.5 -> 4.8 s (hidden, warm cache; the user's minute not reproduced); the game's start 11 -> 6.1 s.
+    Collision bake 4-5x (park_fuse_weld: the cells the tolerance reaches, a flat cell table, threads; distinct_weld flat hash;
+    resting edges / vertex disable on threads; flat incident lists: stats identical on 5 maps, park_collision + world bake tests);
+    map pictures decoded once a run on threads (custom_map_pictures; was 3.3 s of every load); loading-screen frames at most every
+    33 ms during the GPU upload (1.76 -> 0.22 s); street-lamp scan on threads (0.77 -> 0.13 s, same lamps); the reader reads
+    renderers / counts / meshes / textures ahead on 16 threads, bundle blocks decoded outside the lock (Berlin 2.2 -> 1.0 s, The
+    Courts ~14 -> 5.8 s; inspector checksum of the loaded map identical on 6 maps). research/SKATERXL_MAPS.md "Load time".
+  - WHITE CONCRETE (user: "Def look why that concrete shows up pure white"): Summerdale's "UV World" Shader Graphs name their
+    slots Texture2D_<hash>; the shader's own property descriptions (m_ParsedForm.m_PropInfo) say Top / Sides / Normal Map /
+    Scale: the reader now takes a graph's colour by description (Top drawn triplanar by world position, 1 / Scale m), and RGB565
+    normal maps (33 on Summerdale, "not drawn") as BC5 / RGBA8. Floor: stone tiles, walls: wood (hidden run). Inspector `--shaders`.
+  - COLOUR GRADE (user: "Lighting still kinda looks flat ... somethings missing"): 98 of 99 maps carry HDRP post-processing
+    (inspector `--volumes`; AO on 62, ColorAdjustments 41, WhiteBalance 38, ACES 35). The colour grading (contrast, saturation, hue,
+    filter, white balance, lift / gamma / gain, split toning) is read from the Volume profiles (custom_map::ColourGrade) and drawn
+    as the post effect's colour lookup (custom_map_grade_lut). Subtle (BigCity, Berlin seen). NOT DONE, the likely rest of "flat":
+    the maps' screen-space ambient occlusion (needs a renderer pass), ACES, smoothness / sky reflections. research "Colour grade".
+  - Checks: ctest 227 / 227; inspector --bake over all 99 maps (all load, 0 textures not drawn, 82 with a grade); hidden runs (Berlin
+    via the menu 4.8 s, Summerdale, BigCity, The Courts NYC 13 s). TEST FOLDER: build 625906, smoke-booted hidden (106 custom maps;
+    Berlin from the Challenge Map 4.8 s with its grade; clean exit).
+  - AMBIENT OCCLUSION (user: "Ambient occlusion"): a HOST screen-space pass (renderer/shaders/ambient_occlusion.frag,
+    vk_renderer.cpp record_ambient_occlusion: half-size occlusion from the scene depth, depth-aware blur, a multiply onto the image
+    before bloom) at each map's own AmbientOcclusion intensity / radius (62 maps; x 2.5 calibrated by eye, INFERRED). Graphics
+    Overhaul > Renderer Settings > Ambient Occlusion (on by default; mods_check rows updated). Not with the park post effects or the
+    skater photo. research/SKATERXL_MAPS.md "Ambient occlusion". Checks: ctest 227 / 227; hidden runs BigCity (x5 clean, 1 earlier
+    device loss 3 frames in, as seen once before AO on Applewood), BerlinXL with and without MSAA, El Sereno, Embarcadero.
+    TEST FOLDER: build 117417, smoke-booted hidden (106 custom maps; Berlin from the Challenge Map 4.8 s, grade + AO; clean exit).
+- OPEN: still-slow loads: LZMA maps (The Town 40 s, Farm, Architectural Dreams, Park Rosemont: the LZMA
+  decoder) and suburbs_bykarkurr (6.8 M collision triangles, 50 s bake); the graph's vertex-colour blend layers; texture memory for city maps (116 Highschool 2.4 GB);
+  grinds not tried by hand.
+- MERGE (user 2026-11-26: "push it all to main and clean up workspace", then "wait for cosmetics to be done then merge"): committed
+  1c7dcd21 on `skaterxl-maps`, main 36ad1f7d merged in (Media Controls, Neon Indicators, Controller cam). Surface Detail's material
+  flags moved to bits 30 / 31 (main's water_surface took 27 and the board parts 28..29); make_shadow_fullscreen takes additive and
+  multiply; Graphics Overhaul's Renderer Settings rows: ... Subsurface Skin, Surface Detail, Ambient Occlusion, Neon Indicators, Sky
+  & Fog (mods_check down-presses 9 / 10, Glow Painter 11).
+  Then main 783dcea9 (Custom Cosmetics) merged in: its host_pbr took bit 30, so Surface Detail is bit 31 and the graph mask
+  layout is reserved[0]'s bit 31 (height depth 15 bits, 32 m); a cosmetics pack item's own name is in part_description (so the
+  Edit Skater search finds it by name).
+  Checks: ctest 229 / 229; BigCity hidden (grade, AO drawn, validation 0). main fast-forwarded to 969ced56 and pushed to origin;
+  worktree `skate3-ce-skaterxl` and branch `skaterxl-maps` removed. Test folder `.TESTING BUILDS\Skate 3 Community Edition -
+  Skater XL` removed too (user: "clean up your testing folder please"; sent to the Recycle Bin, with the user's test profile).
 COMMUNITY EDITION: CUSTOM COSMETICS (2026-11-26, branch `custom-cosmetics`, worktree ..\skate3-ce-custom-cosmetics, from main
 163e8848; mods session C; user: "make custom cosmetics work where you can pick either a model name like 0x****** or a alias like
 skateboard ... Make the mods show up in the mods section in the launcher and allow them to be installed through the launcher too").

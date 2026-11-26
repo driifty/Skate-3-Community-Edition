@@ -84,6 +84,13 @@ inline constexpr std::uint32_t board_wheel = 3u << 28;
 // HOST (Custom Cosmetics, assets/custom_cosmetics.hpp): a pack item with its own PBR maps (SkaterMaterial::host_pbr), drawn by
 // map.frag's PBR branch: reserved[0] is its PBR strip, specular its occlusion / roughness / metallic map.
 inline constexpr std::uint32_t host_pbr = 1u << 30;
+// HOST (custom maps' surface detail, SkateMaterial::host_detail_*), bit 31 since the merges with main of 2026-11-26 (27 is
+// water_surface, 28..29 the board parts, 30 host_pbr): drawn with the Graphics Overhaul's Surface Detail on (map.frag host_detail):
+// `normal` a tangent-space normal map, `specular` a mask map, reserved[0] the height map's id (bits 0..15), its depth in
+// millimetres (bits 16..30) for parallax occlusion and host_detail_graph_mask (bit 31): the mask is Skater XL's graph layout
+// (R roughness, G metallic, B occlusion), else HDRP's (R metallic, G occlusion, A smoothness).
+inline constexpr std::uint32_t host_detail = 1u << 31;
+inline constexpr std::uint32_t host_detail_graph_mask = 1u << 31; // in reserved[0], not in flags
 inline constexpr std::uint32_t actor_slot_shift = 16;
 } // namespace visual_material_flags
 

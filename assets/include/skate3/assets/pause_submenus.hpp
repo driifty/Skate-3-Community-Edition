@@ -204,12 +204,17 @@ struct MusicPlayerBackend {
     std::function<void(int)> step;                                      // PlayNextSong (+1) / PlayPrevSong (-1)
     std::function<std::uint32_t()> current_song;                        // GetCurrentSongId (0 outside the player state)
 };
-class MusicPlayerScreen final : public RetailScreen {
+class MusicPlayerScreen final : public RetailScreen, public MenuSearch {
 public:
     // `backend` is the host's (it may be filled in after the screen exists; null = settings only).
     MusicPlayerScreen(std::shared_ptr<const AptMovieContext>, GameSettings&, const MusicPlayerBackend* backend = nullptr);
     std::vector<std::uint32_t> songs; // GetDefaultSongList order (the static IPOD list)
     bool enabled(std::size_t song) const;  // IsSongInPlayList: in the first music_count playlist slots
+    // ==== menu search ==== (HOST, challenge_map.hpp MenuSearch) The song list (the second tab) holds the songs whose artist, title or
+    // album has every word; a search shows that tab. Words that match no song are not taken (the list stays as it was). Every open
+    // starts unfiltered.
+    const std::string& search() const override { return search_; }
+    void set_search(std::string words) override;
 protected:
     void on_prepare() override { load(); } // every open: the song list comes from the music system once it exists
     void on_open() override;
@@ -224,6 +229,10 @@ private:
     bool loaded_ = false;
     int tab_ = 0, highlighted_ = 0;
     bool edit_ = false;
+    std::string search_;              // ==== menu search ====
+    std::vector<std::size_t> shown_;  // the listed songs (indices into songs): all of them, or the search's
+    std::vector<std::size_t> matching(const std::string& words) const;
+    std::size_t song_at(int row) const { return row >= 0 && static_cast<std::size_t>(row) < shown_.size() ? shown_[static_cast<std::size_t>(row)] : songs.size(); }
 };
 
 // Options > Game Settings: options/options.swf (FE state 45, template 90). Screens and rows are the TU3 tables

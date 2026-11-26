@@ -683,6 +683,9 @@ public:
             if(!done_category.children.empty())model.listings[1].items.push_back(std::move(done_category));
         }
         const auto lower=[](std::string v){for(auto& c:v)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));return v;};
+        // ==== Skater XL maps ==== districts with a group (MapDistrict::group) are listed under one category of that name at the end
+        // of the tab, in title order; a map whose only row is its Start is that row itself (one press less: the list is the maps)
+        std::vector<std::pair<std::string,assets::ChallengeMapModel::Item>> groups;
         for(const auto& d:catalog_.map_districts){ // retail listing order; destinations in another district need cross-district travel (not wired for locations yet)
             assets::ChallengeMapModel::Item district;district.text=text(d.title);district.helper=text(d.helper);
             // A location row has no helper text (HasHelper 826485A0: map_filter / map_listing only); its description and photo
@@ -694,8 +697,19 @@ public:
                 row.map_icon="teleport"; // fe_locations.Icon default
                 district.children.push_back(std::move(row));}
             std::stable_sort(district.children.begin(),district.children.end(),[](const auto& a,const auto& b){return a.text<b.text;});
-            if(!district.children.empty())model.listings[2].items.push_back(std::move(district));
+            if(district.children.empty())continue;
+            if(!d.group.empty()){
+                auto group=std::find_if(groups.begin(),groups.end(),[&](const auto& g){return g.first==d.group;});
+                if(group==groups.end()){groups.push_back({d.group,{}});group=std::prev(groups.end());group->second.text=text(d.group);}
+                if(district.children.size()==1){auto row=std::move(district.children.front());row.text=district.text;group->second.children.push_back(std::move(row));}
+                else group->second.children.push_back(std::move(district));
+                continue;}
+            model.listings[2].items.push_back(std::move(district));
         }
+        for(auto& entry:groups){auto& group=entry.second;
+            const auto folded=[](std::u16string v){for(auto& c:v)if(c<128)c=static_cast<char16_t>(std::tolower(static_cast<int>(c)));return v;};
+            std::stable_sort(group.children.begin(),group.children.end(),[&](const auto& a,const auto& b){return folded(a.text)<folded(b.text);});
+            model.listings[2].items.push_back(std::move(group));}
         // Original map_listing progression_active/completed predicates reject
         // NoProfileFreeSkate and ProfileFreeSkate. Completed also needs genuine
         // completed challenges. Content inspection deliberately shows all data.

@@ -313,6 +313,24 @@ int main() {
         press(assets::FeInput::right);
         assets::host_graphics_tick();
         check(assets::host_graphics().subsurface_skin && skate3::render::host_lighting().skin_scatter == 1.f, "Right turns it on again");
+        press(assets::FeInput::down); // Surface Detail (Skater XL maps' normal / mask / height maps; on by default)
+        assets::host_graphics_tick();
+        check(assets::host_graphics().surface_detail && skate3::render::host_lighting().surface_detail, "Surface Detail is on by default, in the renderer too");
+        press(assets::FeInput::left);
+        assets::host_graphics_tick();
+        check(!assets::host_graphics().surface_detail && !skate3::render::host_lighting().surface_detail, "Left on Surface Detail turns it off");
+        press(assets::FeInput::right);
+        assets::host_graphics_tick();
+        check(assets::host_graphics().surface_detail, "Right turns Surface Detail on again");
+        press(assets::FeInput::down); // Ambient Occlusion (the Skater XL maps' own; on by default)
+        assets::host_graphics_tick();
+        check(assets::host_graphics().ambient_occlusion && skate3::render::host_lighting().ambient_occlusion, "Ambient Occlusion is on by default, in the renderer too");
+        press(assets::FeInput::left);
+        assets::host_graphics_tick();
+        check(!assets::host_graphics().ambient_occlusion && !skate3::render::host_lighting().ambient_occlusion, "Left on Ambient Occlusion turns it off");
+        press(assets::FeInput::right);
+        assets::host_graphics_tick();
+        check(assets::host_graphics().ambient_occlusion, "Right turns Ambient Occlusion on again");
         press(assets::FeInput::down); // Neon Indicators
         press(assets::FeInput::left);
         assets::host_graphics_tick();
@@ -343,7 +361,7 @@ int main() {
               warm_light.sun_temperature[0] > warm_light.sun_temperature[2] && warm_light.lamp_temperature[3] == 0.f,
               "Sun Temperature warms sunlight independently of the lamps");
         open_mod(2);
-        for (int k = 0; k < 7; ++k) press(assets::FeInput::down); // Night Lights
+        for (int k = 0; k < 9; ++k) press(assets::FeInput::down); // Night Lights (after Surface Detail, Ambient Occlusion, Neon Indicators and Sky & Fog)
         press(assets::FeInput::select);
         tick(90);
         print_shown("in Graphics Overhaul > Night Lights");
@@ -366,7 +384,7 @@ int main() {
 
 
         open_mod(2);
-        for (int k = 0; k < 8; ++k) press(assets::FeInput::down); // Lamp Editor
+        for (int k = 0; k < 10; ++k) press(assets::FeInput::down); // Lamp Editor (after Surface Detail, Ambient Occlusion, Neon Indicators, Sky & Fog, Night Lights)
         press(assets::FeInput::select);
         tick(90);
         press(assets::FeInput::right);
@@ -647,7 +665,7 @@ int main() {
         load_district("PaintTest",0);
         pump();
         open_mod(2);
-        for (int k = 0; k < 9; ++k) press(assets::FeInput::down); // Glow Painter (below Neon Indicators and the three pages)
+        for (int k = 0; k < 11; ++k) press(assets::FeInput::down); // Glow Painter (below Surface Detail, Ambient Occlusion, Neon Indicators and the three pages)
         press(assets::FeInput::select);
         tick(90);
         check(has(u"Glow Painter"), "Graphics Overhaul lists the Glow Painter");

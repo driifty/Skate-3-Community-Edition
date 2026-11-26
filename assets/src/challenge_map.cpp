@@ -6,6 +6,7 @@
 #include "skate3/assets/retail_screen.hpp"
 #include <algorithm>
 #include <cstdio>
+#include <cwctype>
 #include <stdexcept>
 #include <utility>
 
@@ -69,6 +70,7 @@ void ChallengeMapScreen::open() {
     events_.push_back("ScreenManager.OpenScreen map/challengemap.swf");
     closing_ = destroy_pending_ = intro_complete_ = legend_ = details_ = false;
     provider_ready_=false;parent_listings_.clear();
+    search_.clear();unsearched_.reset(); // ==== menu search ==== every opening starts unfiltered (the host has just filled the model)
     model_.teleport_request.clear();model_.signup_request=false;
     clock_ = 0.0;
     images_.clear();
@@ -86,8 +88,99 @@ void ChallengeMapScreen::open() {
 }
 void ChallengeMapScreen::initialize_listing(){
     set_screen_state(model_.selected>=0&&static_cast<std::size_t>(model_.selected)<model_.items.size()&&!model_.items[static_cast<std::size_t>(model_.selected)].helper.empty()?show_helper_text:hide_info_component);
-    for(int state:{refresh_stuff_menu,update_district_title,show_stuff_menu,load_default_map_texture,model_.sub_listing?show_stuff_title:hide_stuff_title,update_current_super_tab})set_screen_state(state);
+    for(int state:{refresh_stuff_menu,update_district_title,show_stuff_menu,load_default_map_texture,model_.sub_listing||!search_.empty()?show_stuff_title:hide_stuff_title,update_current_super_tab})set_screen_state(state);
     provider_ready_=true;
+}
+void ChallengeMapScreen::refresh_listing(){
+    // sub_826294A8 / sub_8262A250 / sub_8262D110 / sub_8262CE40, reduced to the states an
+    // empty listing reaches (the per-listing branches need MapListing data).
+    set_screen_state(model_.selected>=0&&static_cast<std::size_t>(model_.selected)<model_.items.size()&&!model_.items[static_cast<std::size_t>(model_.selected)].helper.empty()?show_helper_text:hide_info_component);
+    set_screen_state(refresh_stuff_menu);
+    set_screen_state(show_stuff_menu);
+    set_screen_state(update_current_super_tab);
+    set_screen_state(update_district_title);
+    set_screen_state(model_.sub_listing||!search_.empty() ? show_stuff_title : hide_stuff_title); // ==== menu search ==== the words as the title
+    refresh_map_cursor();
+    set_screen_state(update_cursor);
+}
+
+// ==== menu search ==== (HOST)
+std::vector<std::u16string> search_words(std::string_view words) {
+    std::vector<std::u16string> out;
+    std::u16string word;
+    // UTF-8 in, one UTF-16 unit per BMP character (the menus' text), lower case
+    for (std::size_t i = 0; i <= words.size(); ++i) {
+        char32_t c = i < words.size() ? static_cast<unsigned char>(words[i]) : U' ';
+        if (c >= 0xC0 && i + 1 < words.size()) {
+            const int extra = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : 1;
+            c &= extra == 3 ? 0x07u : extra == 2 ? 0x0Fu : 0x1Fu;
+            for (int k = 0; k < extra && i + 1 < words.size(); ++k) c = (c << 6) | (static_cast<unsigned char>(words[++i]) & 0x3Fu);
+        }
+        if (c == U' ' || c == U'\t') { if (!word.empty()) out.push_back(std::exchange(word, {})); continue; }
+        if (c < 0x10000) word.push_back(static_cast<char16_t>(std::towlower(static_cast<wint_t>(c))));
+    }
+    return out;
+}
+bool search_matches(std::u16string_view shown, const std::vector<std::u16string>& words) {
+    std::u16string lower(shown);
+    for (auto& c : lower) c = static_cast<char16_t>(std::towlower(static_cast<wint_t>(c)));
+    for (const auto& w : words) if (lower.find(w) == std::u16string::npos) return false;
+    return true;
+}
+std::u16string ChallengeMapScreen::shown_text(const std::u16string& text) const {
+    if (!text.empty() && text.front() == u'#') return text.substr(1);
+    if (movie_->localization && text.starts_with(u"ID_")) if (auto translated = movie_->localization->find(utf8(text))) return *translated;
+    return text;
+}
+std::vector<ChallengeMapModel::Item> ChallengeMapScreen::searched(const std::vector<ChallengeMapModel::Item>& rows) const {
+    const auto words = search_words(search_);
+    std::vector<ChallengeMapModel::Item> out;
+    const ChallengeMapModel::Item* header = nullptr; // a section's header goes in with the first row kept under it
+    for (const auto& row : rows) {
+        if (row.header) { header = &row; continue; }
+        std::optional<ChallengeMapModel::Item> kept;
+        if (search_matches(shown_text(row.text), words)) kept = row; // (a category whose name matches: all of it)
+        else if (!row.children.empty()) {
+            auto children = searched(row.children);
+            const auto listed = std::count_if(children.begin(), children.end(), [](const auto& c) { return !c.header && c.selectable; });
+            if (listed > 0) { kept = row; kept->children = std::move(children); kept->listed = static_cast<int>(listed); }
+        }
+        if (!kept) continue;
+        if (header) { out.push_back(*header); header = nullptr; }
+        out.push_back(std::move(*kept));
+    }
+    return out;
+}
+void ChallengeMapScreen::show_listing(const ChallengeMapModel::Listing& listing) {
+    if (search_.empty()) { model_.items = listing.items; model_.selected = listing.selected; return; }
+    model_.items = searched(listing.items);
+    model_.selected = 0;
+    for (std::size_t i = 0; i < model_.items.size(); ++i) if (!model_.items[i].header) { model_.selected = static_cast<int>(i); break; }
+    if (model_.items.empty()) { // one row that says so (an empty listing would leave the list as it was)
+        ChallengeMapModel::Item none;
+        none.text = u"No matches. Backspace clears the search";
+        none.selectable = false; none.can_travel = false;
+        model_.items.push_back(std::move(none));
+    }
+}
+void ChallengeMapScreen::set_search(std::string words) {
+    const auto first = words.find_first_not_of(' ');
+    words = first == std::string::npos ? std::string() : words.substr(first, words.find_last_not_of(' ') - first + 1);
+    if (words == search_) return;
+    const std::size_t tab = static_cast<std::size_t>(model_.super_category);
+    if (search_.empty()) { // where the player was before searching: back there when the search is cleared
+        const auto& top_items = parent_listings_.empty() ? model_.items : parent_listings_.front().items;
+        const int top_selected = parent_listings_.empty() ? model_.selected : parent_listings_.front().selected;
+        if (tab < model_.listings.size()) model_.listings[tab].selected = top_selected;
+        else unsearched_ = ChallengeMapModel::Listing{top_items, top_selected};
+    }
+    search_ = std::move(words);
+    events_.push_back(search_.empty() ? std::string("menu search cleared") : "menu search \"" + search_ + "\"");
+    if (tab < model_.listings.size()) show_listing(model_.listings[tab]);
+    else if (unsearched_) { show_listing(*unsearched_); if (search_.empty()) unsearched_.reset(); }
+    parent_listings_.clear(); model_.sub_listing = false; model_.stuff_title.clear(); details_ = false;
+    if (legend_) { set_screen_state(hide_legend); legend_ = false; }
+    if (provider_ready_ && ready()) refresh_listing();
 }
 
 void ChallengeMapScreen::close() {
@@ -108,18 +201,7 @@ void ChallengeMapScreen::set_screen_state(int state) {
 
 bool ChallengeMapScreen::input(FeInput input) {
     if (!ready()) return false;
-    auto refresh = [&] {
-        // sub_826294A8 / sub_8262A250 / sub_8262D110 / sub_8262CE40, reduced to the states an
-        // empty listing reaches (the per-listing branches need MapListing data).
-        set_screen_state(model_.selected>=0&&static_cast<std::size_t>(model_.selected)<model_.items.size()&&!model_.items[static_cast<std::size_t>(model_.selected)].helper.empty()?show_helper_text:hide_info_component);
-        set_screen_state(refresh_stuff_menu);
-        set_screen_state(show_stuff_menu);
-        set_screen_state(update_current_super_tab);
-        set_screen_state(update_district_title);
-        set_screen_state(model_.sub_listing ? show_stuff_title : hide_stuff_title);
-        refresh_map_cursor();
-        set_screen_state(update_cursor);
-    };
+    auto refresh = [&] { refresh_listing(); };
     switch (input) {
     case FeInput::select:
         if(legend_ || model_.selected<0 || static_cast<std::size_t>(model_.selected)>=model_.items.size())return false;
@@ -166,8 +248,8 @@ bool ChallengeMapScreen::input(FeInput input) {
         const int next = model_.super_category + (input == FeInput::tab_next ? 1 : -1);
         if (next >= 0 && next < count) {
             if(!model_.listings.empty()){
-                model_.listings.at(static_cast<std::size_t>(model_.super_category)).selected=parent_listings_.empty()?model_.selected:parent_listings_.front().selected;
-                const auto& listing=model_.listings.at(static_cast<std::size_t>(next));model_.items=listing.items;model_.selected=listing.selected;
+                if(search_.empty())model_.listings.at(static_cast<std::size_t>(model_.super_category)).selected=parent_listings_.empty()?model_.selected:parent_listings_.front().selected;
+                show_listing(model_.listings.at(static_cast<std::size_t>(next))); // ==== menu search ==== the next tab filtered too
             }
             parent_listings_.clear();model_.sub_listing=false;details_=false;model_.super_category=next;refresh();
         }
@@ -402,7 +484,8 @@ AptValue ChallengeMapScreen::fe_challenge_map(std::string_view method, std::span
                       array(std::move(icon)), array(std::move(second))});
     }
     if (method == "GetStuffMenuChallengeFilterType") return AptValue::of(1);  // sub_8262E4D8
-    if (method == "GetStuffTitleText") return AptValue::of(utf8(m.stuff_title)); // sub_8262E4E0
+    if (method == "GetStuffTitleText") // sub_8262E4E0 (==== menu search ==== at the top of a searched tab: the words)
+        return AptValue::of(m.sub_listing || search_.empty() ? utf8(m.stuff_title) : "#Search: " + search_);
     if (method == "GetMapDistrictText") return AptValue::of("#GetMapDistrictText"); // sub_8262E598: a literal in retail
     if (method == "IsUsingDefaultMap") return AptValue::of(m.map_texture.empty()); // sub_8262E5A8
     if (method == "GetDefaultMapTexture") return AptValue::of(m.default_map);   // sub_8262E5C8
@@ -483,6 +566,15 @@ void PauseFrontEnd::open_spawn_picker() {
     events.push_back("FE push spawn skater (scene)");
 }
 
+bool PauseFrontEnd::open_challenge_map() {
+    if (!map_ || map_->is_open()) return false;
+    if (crossbar_.is_open()) crossbar_.leave(sound_hash(sound_crossbar_leave));
+    if (map_opening) map_opening(false);
+    map_->open();
+    state_ = State::challenge_map;
+    events.push_back("FE push challenge map");
+    return true;
+}
 bool PauseFrontEnd::open_screen(std::string_view row) {
     const auto found = screens_.find(row);
     if (found == screens_.end() || !found->second) return false;

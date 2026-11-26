@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -24,6 +25,9 @@ struct Texture {
     std::uint32_t width{}, height{};
     std::uint32_t kind{};            // 0 colour, 1 lightmap
     std::vector<std::uint8_t> rgba;  // RGBA8, rows bottom-up (Blender's order: the renderer samples it as stored)
+    // HOST, not in the S3CM file: the texture as its source stores it (a Skater XL map's BC data and mips, skaterxl_map.hpp), rows
+    // bottom-up like `rgba`. When set the renderer uploads it (SkateTexture::original) and `rgba` may be empty.
+    std::shared_ptr<const GpuTexture> original;
 };
 struct Material {
     std::string name;
@@ -38,6 +42,13 @@ struct Material {
     float emission_strength = 0.f;
     std::int32_t emission_texture = -1;
     bool emissive() const { return emission_strength > 0.f; }
+    // HOST, not in the S3CM file (Skater XL maps, skaterxl_map.hpp): surface detail drawn only on the Graphics Overhaul's
+    // Surface Detail path (map.frag host_detail): a tangent-space normal map (Unity's: x in red x alpha, y in green), a mask map
+    // and a height map for parallax occlusion, `parallax` metres deep. mask_layout 0: HDRP's MaskMap (R metallic, G occlusion,
+    // A smoothness); 1: Skater XL's graph (R roughness, G metallic, B occlusion).
+    std::int32_t normal_texture = -1, mask_texture = -1, height_texture = -1;
+    float parallax = 0.f;
+    std::uint32_t mask_layout = 0;
 };
 // LITE: a light for the Graphics Overhaul's night lamps: an emissive object's (its faces' centre) or a Blender light's. size: 0.5 Small
 // .. 1 Medium .. 2 Large (reach x size, strength x size^2); a spotlight shines along `direction`.
@@ -89,8 +100,25 @@ struct Object {
     float heading() const;
 };
 
+// HOST, not in the S3CM file (Skater XL maps, skaterxl_map.hpp): the colour grading of the map's HDRP post-processing, as its author
+// set it in its Volume profiles (the overridden values; the rest keep HDRP's neutral defaults). Drawn as a colour lookup on the
+// game's own image (viewer custom_map_grade_lut). present: the map has one.
+struct ColourGrade {
+    bool present = false;
+    float contrast = 0.f, saturation = 0.f, hue_shift = 0.f;      // ColorAdjustments (-100..100, -100..100, -180..180)
+    std::array<float, 3> colour_filter{1.f, 1.f, 1.f};            // ColorAdjustments colorFilter (linear)
+    float temperature = 0.f, tint = 0.f;                          // WhiteBalance (-100..100)
+    std::array<float, 4> lift{1.f, 1.f, 1.f, 0.f}, gamma{1.f, 1.f, 1.f, 0.f}, gain{1.f, 1.f, 1.f, 0.f}; // LiftGammaGain
+    bool split_toning = false;
+    std::array<float, 3> split_shadows{0.5f, 0.5f, 0.5f}, split_highlights{0.5f, 0.5f, 0.5f};
+    float split_balance = 0.f;
+    int tonemapping = -1;                                         // HDRP Tonemapping mode (0 none, 1 neutral, 2 ACES ...), -1 unset
+    float ao_intensity = 0.f, ao_radius = 2.f;                    // AmbientOcclusion (HDRP's defaults: 0, 2 m; drawn by the renderer)
+};
+
 struct File {
     std::string title, sky, blend, blender_version;
+    ColourGrade grade;              // HOST (Skater XL maps)
     std::vector<Texture> textures;
     std::vector<Material> materials;
     std::vector<Vertex> vertices;
