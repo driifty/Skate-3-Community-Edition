@@ -8292,7 +8292,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                  <<" vel "<<r.velocity[0]<<','<<r.velocity[1]<<','<<r.velocity[2]<<" contact "<<std::hex<<offboard->contact.flags_176<<std::dec
                                  <<" ready "<<offboard->toolkit.readiness()<<" cadence "<<cs.cadence.phase.phase<<'/'<<cs.cadence.locomotion_index
                                  <<" mag "<<offboard_p.attributes.offboard_magnitude_2684<<" 448 "<<offboard->fields.state_448<<(u.applied_board?" apply_board":"")
-                                 <<(u.launch?" LAUNCH":"")<<" | "<<out.state<<'\n';}
+                                 <<" obstacle "<<cs.contact.active<<" speed "<<cs.intent.speed;
+                        if(wipeout){const auto& e=wipeout->collision_extra_errors;std::cout<<" extra "<<e[0][0]<<','<<e[0][1]<<','<<e[0][2]<<" / "<<e[1][0]<<','<<e[1][1]<<','<<e[1][2];}
+                        std::cout<<(u.launch?" LAUNCH":"")<<" | "<<out.state<<'\n';}
                 }
                 break;
             case PS::BipedAir: case PS::LandingOnDeck: // ==== offboard ==== biped_air update.rs 82D2EF38 / landing_on_deck.rs advance 82D4D838 (offboard_owner.hpp)

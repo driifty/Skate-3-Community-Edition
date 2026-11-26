@@ -1,3 +1,14 @@
+PLAYTEST BUG PASS bugfix-nov20b, round 7 (2026-11-26, same side session; NOT merged, not pushed). User: "walking up stairs, is
+  extremely broken bro" (retail clip + ours: the Hartley Stadium flights, University).
+- Cause: those steps' nosings are grind primitives, which TU3's contact toolkit takes as level edges (BoxTest 82C1EAD8); each puts
+  a ground sample 2 mm past the riser's top corner and profile::simplify dropped the corner (outgoing < 0.02 m, the Rust
+  reference's rule), so the flight became a ramp: Run_Flat, ground-alternate launches -> 501 -> land into stand -> stop.
+  TU3 82D830A8 (IDA): incoming < 0.02 drops, outgoing < 0.02 KEEPS. Fix in offboard_contacts.hpp; the reference rule stays
+  only for offboard_contacts_vs_rust (Owner::rust_reference_simplify).
+- Checks: stadium up (both lanes) Run_StairUpShallow, no air; down Run_StairDnShallow; the other University flight unchanged;
+  ctest 223 / 223 (vs_rust 0 mismatched words). Diagnostics SKATE3_OB_CONTACT_DUMP=1, extended 500 --offboard-trace.
+  research/BUGFIX_NOV20B.md round 7. The first-try fall beside an ambient pro did not reproduce (living world off headless).
+
 PLAYTEST BUG PASS bugfix-nov20b, round 6 (2026-11-25, same side session, branch at main fbdcdc09; NOT merged, not pushed). User:
   "loading screens drop fps weirdly with short blackscreen loads like the ones that happen when you go into edit skater".
 - Cause: every scene change re-uploaded the whole UI texture table (~1250 images freed + re-created, ~20 pipelines rebuilt) on the

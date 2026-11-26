@@ -366,3 +366,50 @@ User: "she still doesnt have the tazer in her hand also, when you get tazered th
 - Left (back out / district loads): the story NIS cast (17 actors) at the start of the viewer build ~190 ms, the end of the viewer
   build ~150 ms, and 65-130 ms pieces of setup (park hooks / world spawner ~55-78 ms, extra UI textures ~55 ms, the physical
   skater attach ~45 ms).
+
+## Round 7 (2026-11-26; user: "walking up stairs, is extremely broken bro", retail clip Downloads\stairs.mp4 + ours M:\videos\Videos\2026-11-26 17-59-22.mp4)
+
+- The stairs: University, the long flight at x 444..454, z -206.5 -> -194, y 68.03 -> 73.0 (28 steps of 0.167 m, 0.42 m run,
+  stairs surface 8), centre handrail at x ~449 (its bottom post at z ~-207, 0.88 m tall). Both clips climb right of the rail.
+- Ours (user clip): at the first step the skater is knocked flat (ragdoll) while an ambient pro with a green board walks beside
+  him; on the next try he climbs with Walk/Run_StairUpShallow. Frame pacing is fine (60 distinct frames a second).
+- Hidden repro (scratchpad stairs_run.ps1 + climb_*.txt): `0 spawn X 69 -224`, `0 launch 3` (rolls the board up the slope so the
+  follow camera turns +Z: stick-forward follows the camera, which otherwise keeps the district start heading ~114 deg),
+  `90 hold Y 6`, `100 left 0 1 400`. --spawn-yaw / --fixed-camera do not change the stick heading.
+- Lane x 448.85 ran into the handrail's bottom post (velocity 6 -> -2 m/s at tick 312, then WalkToStand): a fair collision, not
+  the bug. HOST diagnostic added: `SKATE3_OB_CONTACT_DUMP=1` prints the contact toolkit's ground samples, profile segments,
+  candidates and publication per refresh (OBC lines); the 500 trace line now carries the contact-correction obstacle flag,
+  intent speed and Skeleton 16288 / 16304 extra errors.
+- Correction: the clips are the Hartley Stadium flights (two, z ~-85 and z ~-31; x 328 -> 354.7, y 64.2 -> 74.9: 64 steps
+  of 0.167 / 0.417 m, blue rail at z ~-84.5; both clips climb on the +z side of it). Found from a map-wide stairs-surface
+  tread cluster (scratchpad stair_clusters.py) and stills from each candidate's bottom.
+- Port on the stadium flight (lane z -87.5): Run_Flat all the way (classification 0, contact flags 0x37, never 0x40), and
+  three mid-flight LAUNCHes (ground_branch alternate, the output velocity's component off the target line > 4 m/s) ->
+  501 InAir.FromStand -> BR_LAND_SML_UP_0_INTO_STAND -> stand -> StandToRun. That is the "extremely broken" climb.
+- Why: the toolkit's ground samples hold every riser (infill corners, flags 0x4, at the riser bottom and top) plus the edge
+  point of each step nosing (insert_obstacles, flags 0x1) 2 mm past the top corner. profile::simplify (82D830A8, checked in
+  IDA on a copy: incoming / outgoing use the ORIGINAL neighbours r11 -/+ 0x40, as ported) drops the top corner (its outgoing
+  vector to the nosing point is < 0.02 m) and the nosing point (incoming < 0.02), so the flight becomes a 21.8 deg ramp of
+  riser-bottom points: no rise segments, no step candidates (0x40), classification flat. The test flight at x 444..454 has
+  no nosing edges and steps right (Walk / Run_StairUpShallow).
+- The nosing edges reach the toolkit through the grind BoxTest drop-in (main.cpp attach_grind_edges, d7cf213f): TU3's
+  82D81610 queries GrindData::BoxTest 82C1EAD8 (research/DROP_INS.md, PARK_GRINDS.md).
+- Confirmed with edges in the dump: the stadium's grind data has a spline along every step nosing (full width z -89.78 ..
+  -79.79, 2 mm in front of / 5 mm above the nosing); TU3's 82D81610 calls the same BoxTest (eIgnoreVerticalGrindPrimitives
+  and the debug-draw flag only), so TU3 sees these edges too.
+- The divergence is in 82D830A8 (IDA, fresh copy per batch): `incoming < 0.02` drops (82D83248 blt -> 82D833B4, the drop
+  store); `outgoing < 0.02` KEEPS the sample (82D8325C blt -> 82D833BC, past the collinearity test and the drop). The Rust
+  reference (and the port) dropped both. Fix: profile::simplify keeps a short-outgoing sample; `rust_reference` /
+  Owner::rust_reference_simplify keep the reference rule for offboard_contacts_vs_rust only. With TU3's rule each riser's top
+  corner survives (only the nosing point after it goes), so the stadium flight is steps again.
+- Results (hidden, same scripts; scratchpad stairs_run.ps1 / stadium*.txt): stadium up, the user's lane (z -82): BipedGround
+  throughout, Run_StairUpShallow from the 2nd step to the top, ~5.5 m/s forward + ~2.4 m/s up, no 501 / launch / landing
+  (before: 3 launches, Run_Flat); the other lane (z -87.5): the same; stadium DOWN: Run_StairDnShallow, no 501; a diagonal
+  full-speed approach into the first step: steps up, slides along the blue rail when it drifts into it (fair contact);
+  the x 444..454 flight: unchanged (Run_StairUpShallow). Frames of the fixed stadium climb match the retail clip's view.
+- ctest 223 / 223; offboard_contacts_vs_rust 38496 records, 0 mismatched words (replays with the reference rule).
+- Not changed (no evidence of a difference): the slope speed scale (physics_biped 31309236050A8F09: 1.0 to 6 deg, 0.58 at
+  35 deg) never sees a stair's slope in either game because the tread normal wins in surface_frame::update_surface.
+- Not reproduced: the user's first fall at the bottom step happened beside an ambient pro walking with his board; with
+  living-world skaters off in the hidden runs no fall reproduces, before or after the fix. If it comes back, check the AI
+  skater contact / knockdown path, not the stairs.
