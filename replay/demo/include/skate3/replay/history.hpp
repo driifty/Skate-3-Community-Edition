@@ -38,6 +38,8 @@ public:
     const Header& header() const { return header_; }
     std::uint64_t ticks() const { return rows_.size(); }
     void record(const Row& row) { rows_.push_back(row); }
+    // The row of a tick (nullptr past the end): the controller cam shows a tick's inputs.
+    const Row* row(std::uint64_t tick) const { return tick < rows_.size() ? &rows_[static_cast<std::size_t>(tick)] : nullptr; }
     void note(const Teleport& event) { events_.push_back(event); }
 
     // The first tick a re-run cannot repeat, and why; a later one changes nothing. True when this call set it.

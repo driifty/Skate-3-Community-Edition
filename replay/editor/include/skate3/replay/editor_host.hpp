@@ -101,6 +101,8 @@ public:
     std::function<void(viewer::DebugViewer&, const Sample&, const render::FreeFlyCamera&)> extras;
 
     bool active() const { return screen && screen->is_open(); }
+    // HOST (the controller cam): the history tick of the frame the editor showed last (Recorder::stamp; 0 when never stamped).
+    std::uint64_t shown_tick() const { return shown_tick_; }
     // One sample of the presentation (Recorder::capture); the take's length follows the recording.
     void capture(double time, bool cut, const render::TransformSnapshot& snapshot, const std::vector<render::Mat4>& joints,
                  const std::optional<render::FreeFlyCamera>& camera, Vec3 hips, const viewer::DebugViewer* actors_from,
@@ -136,6 +138,7 @@ public:
         if (recorder.empty()) return false;
         const auto& take = screen->take();
         const auto s = recorder.sample(recorder.first() + take.param * take.length);
+        shown_tick_ = s.tick;
         viewer.publish(s.snapshot);
         viewer.set_character_joint_poses(s.joints);
         Recorder::apply_actors(viewer, s.actors); // ==== living world in replays ==== the recorded pedestrians / traffic / AI skaters
@@ -208,6 +211,7 @@ private:
     bool exit_ = false;                     // Flow message 145 asked
     bool pad_seeded_ = false;               // frame() has handed the editor the pad it opened with
     std::uint64_t frames_ = 0;
+    std::uint64_t shown_tick_ = 0;
     std::vector<std::uint64_t> shots_;
     std::string shot_dir_;
 };
