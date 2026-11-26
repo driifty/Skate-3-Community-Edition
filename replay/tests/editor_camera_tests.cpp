@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "skate3/assets/create_skater.hpp"
+#include "skate3/replay/editor_screen.hpp"
+
+#include <cmath>
+#include <cstdio>
+#include <stdexcept>
+
+using namespace skate3;
+
+namespace {
+std::shared_ptr<const assets::AptMovieContext> test_movie() {
+    auto asset = std::make_shared<assets::AptAsset>();
+    asset->width = 1280;
+    asset->height = 720;
+    asset->milliseconds_per_frame = 33;
+    auto& root = asset->characters.emplace_back().emplace();
+    root.kind = assets::AptCharacter::Kind::sprite;
+    root.frames.emplace_back();
+    auto movie = std::make_shared<assets::AptMovieContext>();
+    movie->asset = asset;
+    return movie;
+}
+
+void expect(bool value, const char* detail) {
+    if (!value) throw std::runtime_error(detail);
+}
+
+void check_advanced_free(double duration) {
+    const auto movie = test_movie();
+    replay::EditorModel model;
+    model.seconds = duration;
+    model.avatars = [](double) { return replay::Avatars{{-4.f, 0.f, 1.f}, {0.f, 0.f, 1.f}, {0.f, 0.f, 1.f}}; };
+    assets::ConfirmPopup popup(movie);
+    replay::EditorScreen editor(movie, model, true);
+    editor.popup_screen = &popup;
+    editor.open();
+    const auto press = [&](replay::Pad pad) {
+        editor.pad(pad, 0.1);
+        editor.pad({}, 0.1);
+    };
+    const auto select = [&] { press({.buttons = 0x1000}); };
+    const auto step_back = [&] { press({.rx = -32767}); };
+    const auto answer = [&](int choice) {
+        const auto chosen = popup.chosen;
+        expect(bool(chosen), "confirmation callback was registered");
+        popup.close();
+        popup.update(1.0);
+        chosen(choice);
+    };
+
+    select(); // enter the edit timeline
+    step_back();
+    select(); // open the picker on the clip's Follow Camera
+    press({.buttons = 0x0001}); // wrap to Advanced Free Camera
+    select();
+    expect(popup.is_open(), "changing the clip from Follow to Free asks before replacing its camera");
+    answer(1);
+    expect(editor.take().camera.count() == 2, "Advanced Free Camera created a shared key");
+    select(); // commit
+    for (const auto& interval : editor.take().camera.intervals)
+        expect(replay::camera_type(interval.selectors) == replay::CameraType::free, "both sides of the key use Free Camera");
+    const double first_key = editor.take().param;
+
+    step_back();
+    expect(std::abs((first_key - editor.take().param) * duration * 30.0 - 1.0) < 1e-6,
+           "right-stick step moves one source frame");
+    select(); // the picker starts on Advanced Free Camera
+    select(); // put another key in the same clip
+    expect(!popup.is_open(), "adding a second Advanced Free key did not ask to replace the camera");
+    expect(editor.take().camera.count() == 3, "one-frame spacing created a second key");
+    select();
+    const auto& channel = editor.take().camera;
+    expect(!channel.hard_cut_after(0) && !channel.hard_cut_after(1), "both keys are in the same clip");
+    for (const auto& interval : channel.intervals)
+        expect(replay::camera_type(interval.selectors) == replay::CameraType::free, "the second key preserves the clip's camera");
+
+    // A real camera change still prompts, and declining leaves both keys.
+    step_back();
+    select();
+    press({.buttons = 0x0002}); // Advanced Free wraps to Follow
+    select();
+    expect(popup.is_open(), "switching cameras with keys requires confirmation");
+    answer(0);
+    expect(channel.count() == 3, "declining a camera change preserves both keys");
+}
+} // namespace
+
+int main() {
+    try {
+        check_advanced_free(5.0);
+        check_advanced_free(180.0);
+        return 0;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "Replay camera regression: %s\n", e.what());
+        return 1;
+    }
+}

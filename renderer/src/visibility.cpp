@@ -316,11 +316,14 @@ StreamCell residency_focus_cell(const MapResidency& m, Vec3 focus) {
 }
 
 void residency_wanted_cells(const MapResidency& m, Vec3 focus, float reach, std::vector<std::uint8_t>& out,
-                            std::optional<Vec3> second_focus) {
+                            std::optional<Vec3> second_focus, bool continuous_focus) {
     out.assign(m.cells.size(), 0);
     if (m.cells.empty()) return;
-    const StreamCell f = residency_focus_cell(m, focus);
-    const StreamCell second = second_focus ? residency_focus_cell(m, *second_focus) : f;
+    const auto centre = [&](Vec3 p) {
+        return continuous_focus ? StreamCell{p.x, p.z} : residency_focus_cell(m, p);
+    };
+    const StreamCell f = centre(focus);
+    const StreamCell second = second_focus ? centre(*second_focus) : f;
     const bool two_cells = second.x != f.x || second.z != f.z;
     const float half = m.cell_size * 0.5f;
     for (std::size_t c = 0; c < m.cells.size(); ++c) {
@@ -328,8 +331,8 @@ void residency_wanted_cells(const MapResidency& m, Vec3 focus, float reach, std:
         const bool boxed = cell.max_x > cell.min_x && cell.max_z > cell.min_z;
         const float x0 = boxed ? cell.min_x : cell.x - half, x1 = boxed ? cell.max_x : cell.x + half;
         const float z0 = boxed ? cell.min_z : cell.z - half, z1 = boxed ? cell.max_z : cell.z + half;
-        const auto overlaps = [&](const StreamCell& centre) {
-            return x0 <= centre.x + reach && x1 >= centre.x - reach && z0 <= centre.z + reach && z1 >= centre.z - reach;
+        const auto overlaps = [&](const StreamCell& point) {
+            return x0 <= point.x + reach && x1 >= point.x - reach && z0 <= point.z + reach && z1 >= point.z - reach;
         };
         out[c] = overlaps(f) || (two_cells && overlaps(second)) ? 1 : 0;
     }
@@ -352,24 +355,34 @@ void select_residency_sets(const MapResidency& m, std::span<const std::uint8_t> 
         const ResidencySet& set = m.sets[k];
         bool any = false;
         for (const std::uint32_t c : set.cells) any = any || (c < out.cell_resident.size() && out.cell_resident[c]);
+        const bool full = set.kind == ResidencySet::full || set.kind == ResidencySet::full_water;
         bool drawn = true;
-        if (set.kind == ResidencySet::full) drawn = !proxy_world || any;
+        if (full) drawn = !proxy_world || any;
         else if (set.kind == ResidencySet::proxy) drawn = proxy_world && !any;
         out.set_drawn[k] = drawn ? 1 : 0;
-        if (drawn && set.kind == ResidencySet::full) ++out.full_sets_drawn;
+        if (drawn && full) ++out.full_sets_drawn;
         if (drawn && set.kind == ResidencySet::proxy) ++out.proxy_sets_drawn;
     }
 }
 
-void pump_cells(const MapResidency& m, Vec3 focus, CellStreamPump& p) {
+void pump_cells(const MapResidency& m, Vec3 focus, CellStreamPump& p, bool stable_presentation) {
     p.requests = p.pending = 0;
     p.teleported = false;
     const std::size_t n = m.cells.size();
     if (!n) return;
     std::vector<std::uint8_t> want_pres, want_sim;
-    residency_wanted_cells(m, focus, m.reach, want_pres);
-    residency_wanted_cells(m, focus, m.sim_reach, want_sim);
     const bool jump = p.primed && std::hypot(focus.x - p.last_focus.x, focus.z - p.last_focus.z) > m.cell_size;
+    // PROVISIONAL CE: keep the presentation cell across small boundary
+    // oscillations without increasing the residency budget. Snap on cuts.
+    const float switch_distance = 0.58f * m.cell_size;
+    const auto next = residency_focus_cell(m, focus);
+    if (!stable_presentation || !p.primed || jump) p.presentation_focus = {next.x, focus.y, next.z};
+    else {
+        if (std::abs(focus.x - p.presentation_focus.x) > switch_distance) p.presentation_focus.x = next.x;
+        if (std::abs(focus.z - p.presentation_focus.z) > switch_distance) p.presentation_focus.z = next.z;
+    }
+    residency_wanted_cells(m, p.presentation_focus, m.reach, want_pres);
+    residency_wanted_cells(m, focus, m.sim_reach, want_sim);
     p.last_focus = focus;
     if (!p.primed || jump || p.pres.size() != n || p.sim.size() != n) {
         p.pres = std::move(want_pres);

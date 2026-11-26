@@ -4,6 +4,7 @@
 // vendor/university/.../prepare_hawaiian_dream.py, retail_lightmap_uv.py, retail_grind_splines.py, skate3_streams.py,
 // vendor/utt/mdl_parser/parser.py. The SHA-256 and float-repr helpers are the ones park_models.cpp uses.
 #include "skate3/assets/world_district.hpp"
+#include "skate3/assets/skate1_world.hpp"
 #include "skate3/io/long_path.hpp"
 #include "skate3/assets/attrib_vlt.hpp"
 #include "skate3/assets/big_archive.hpp"
@@ -274,9 +275,9 @@ std::string first_value(const std::vector<RetailParameter>& params, std::string_
 }
 
 // retail_frames false: every mesh takes the face-averaged normals and a zero frame (the converter path without frame decoding).
-ModelOut process_model(std::span<const std::uint8_t> data, std::uint64_t asset_id, bool retail_frames = true) {
+ModelOut process_model(std::span<const std::uint8_t> data, std::uint64_t asset_id, bool retail_frames = true, Rx2Layout layout = Rx2Layout::retail) {
     ModelOut out;
-    const Rx2Arena arena = parse_rx2(data);
+    const Rx2Arena arena = parse_rx2(data, {}, layout);
     const std::string asset = hex_upper(asset_id);
     // material groups over every material table in arena order, split at each Name record; values: the string at table + w6, the
     // five scalar names as repr(float) (prepare_hawaiian_dream._group_material_parameters / mdl_parser)
@@ -296,7 +297,8 @@ ModelOut process_model(std::span<const std::uint8_t> data, std::uint64_t asset_i
             if (groups.empty()) continue;
             auto& g = groups.back().params;
             std::string value;
-            if (scalar.contains(p.name)) value = python_repr(double(std::bit_cast<float>(p.words[4])));
+            if (layout == Rx2Layout::skate1) value = p.string_value;
+            else if (scalar.contains(p.name)) value = python_repr(double(std::bit_cast<float>(p.words[4])));
             else {
                 const std::size_t at = table + p.words[6];
                 if (at < data.size()) {
@@ -592,7 +594,48 @@ ModelOut process_model(std::span<const std::uint8_t> data, std::uint64_t asset_i
     return out;
 }
 
-SimOut process_sim(std::span<const std::uint8_t> data, std::uint64_t asset_id, std::vector<std::string>& notes) {
+// Skate 1 stores the cluster table pointer relative to the arena and omits
+// each cluster's size. Normalize the header in memory for CE's collision decoder.
+std::vector<std::uint8_t> skate1_clustered_mesh(std::span<const std::uint8_t> bytes, std::uint32_t arena_offset) {
+    if (bytes.size() < 0x70) fail("Skate 1 collision mesh header is truncated");
+    const auto size = be32(bytes, 0x4C);
+    const auto table_ptr = be32(bytes, 0x34);
+    const auto count = be32(bytes, 0x38);
+    if (size != bytes.size() || table_ptr < arena_offset || !count)
+        fail("invalid Skate 1 collision mesh header");
+    const auto table = table_ptr - arena_offset;
+    const std::uint64_t table_end = table + 4ull * count;
+    if (table < 0x70 || table_end > size) fail("Skate 1 collision cluster table out of range");
+
+    std::vector<std::uint8_t> mesh(bytes.begin(), bytes.end());
+    const auto put32 = [&](std::size_t at, std::uint32_t v) {
+        for (std::uint32_t i = 0; i < 4; ++i) mesh[at + i] = static_cast<std::uint8_t>(v >> (24 - i * 8));
+    };
+    put32(52, table);
+    put32(56, be32(bytes, 0x48));
+    mesh[60] = bytes[0x50];
+    mesh[61] = bytes[0x51];
+    mesh[62] = 2;
+    mesh[63] = bytes[0x57];
+    put32(64, count);
+    put32(80, size);
+    std::uint64_t previous_end = table_end;
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const auto off = be32(bytes, table + 4ull * i);
+        const auto end = i + 1 < count ? be32(bytes, table + 4ull * (i + 1)) : size;
+        if (off < previous_end || end > size || end < off || end - off < 16 || end - off > 65535)
+            fail("invalid Skate 1 collision cluster range");
+        const auto length = end - off;
+        mesh[off + 8] = static_cast<std::uint8_t>(length >> 8);
+        mesh[off + 9] = static_cast<std::uint8_t>(length);
+        mesh[off + 10] = bytes[off + 8];
+        mesh[off + 12] = bytes[off + 10];
+        previous_end = end;
+    }
+    return mesh;
+}
+
+SimOut process_sim(std::span<const std::uint8_t> data, std::uint64_t asset_id, std::vector<std::string>& notes, bool skate1 = false) {
     SimOut out;
     if (data.size() < 0x34 || std::memcmp(data.data() + 1, "RW4", 3) != 0) return out;
     const auto dict = dictionary(data);
@@ -600,7 +643,12 @@ SimOut process_sim(std::span<const std::uint8_t> data, std::uint64_t asset_id, s
     for (std::size_t di = 0; di < dict.size(); ++di) {
         const auto& d = dict[di];
         if (d.ptr > data.size() || d.size > data.size() - d.ptr) continue;
-        if (d.type == 0x00080006u) { out.collision.emplace_back(data.begin() + d.ptr, data.begin() + d.ptr + d.size); continue; }
+        if (d.type == 0x00080006u) {
+            const auto bytes = data.subspan(d.ptr, d.size);
+            if (skate1) out.collision.push_back(skate1_clustered_mesh(bytes, d.ptr));
+            else out.collision.emplace_back(bytes.begin(), bytes.end());
+            continue;
+        }
         if (d.type != 0x00EB0004u || d.size < 16) continue;
         // tSplineData (retail_grind_splines.decode_grind_splines; park_models.cpp)
         const std::span<const std::uint8_t> sec(data.data() + d.ptr, d.size);
@@ -715,7 +763,7 @@ std::string converter_texture_name(std::span<const std::uint8_t> asset, std::uin
     return index == 0 ? base : base + "_" + std::to_string(index);
 }
 
-District load_district(WorldArchive& world, const DistrictLoadOptions& options) {
+static District load_district_impl(WorldArchive* world, const std::filesystem::path& skate1_data, const DistrictLoadOptions& options) {
     const auto began = Clock::now();
     District district;
     SkateMap& map = district.map;
@@ -726,7 +774,52 @@ District load_district(WorldArchive& world, const DistrictLoadOptions& options) 
     std::unordered_map<std::uint64_t, std::string> first_cell; // asset -> first cell file ("cSim_..._high.xsf")
     std::vector<std::string> errors;
     double read_ms = 0;
-    {
+    std::vector<AtocRecord> skate1_records;
+    const auto process = [&](std::span<const std::uint8_t> data, const AtocRecord& rec, bool sim, bool model, bool texture) {
+        const auto layout = world ? Rx2Layout::retail : Rx2Layout::skate1;
+        if (options.on_asset) options.on_asset(sim && !model ? "Sim" : "Pres", rec, data);
+        if (sim) {
+            std::vector<std::string> notes;
+            auto r = process_sim(data, rec.asset_id, notes, layout == Rx2Layout::skate1);
+            std::lock_guard l(mutex);
+            sims.emplace(rec.asset_id, std::move(r));
+            district.notes.insert(district.notes.end(), notes.begin(), notes.end());
+        }
+        if (model) {
+            auto r = process_model(data, rec.asset_id, true, layout);
+            std::lock_guard l(mutex);
+            models.emplace(rec.asset_id, std::move(r));
+        }
+        if (texture) {
+            TextureOut r;
+            const Rx2Arena arena = parse_rx2(data, {}, layout);
+            for (std::size_t ti = 0; ti < arena.textures.size(); ++ti) {
+                const auto& t = arena.textures[ti];
+                auto g = std::make_shared<GpuTexture>(extract_xenos_texture(data, t));
+                if (options.flip_rows) flip_texture_rows(*g);
+                r.dims.push_back({t.width, t.dimension == 3 ? t.height * 6 : t.height, t.dimension});
+                r.textures.emplace_back(converter_texture_name(data, rec.asset_id, ti), std::move(g));
+                r.guids.push_back(t.guid.value_or(0));
+            }
+            std::lock_guard l(mutex);
+            textures.emplace(rec.asset_id, std::move(r));
+        }
+    };
+    if (!world) {
+        const auto result = visit_skate1_world(skate1_data, [&](const AtocRecord& rec, std::span<const std::uint8_t> bytes) {
+            skate1_records.push_back(rec);
+            const bool model = rec.asset_type == kAtocModel;
+            const bool sim = options.collision && (rec.asset_type == kAtocSimulation || model);
+            first_cell.emplace(rec.asset_id, "BAM.xsf");
+            try {
+                process(bytes, rec, sim, model && options.models, rec.asset_type == kAtocTexture && options.textures);
+            } catch (const std::exception& e) {
+                errors.push_back(hex_upper(rec.asset_id) + ": " + e.what());
+            }
+        });
+        district.stats.pres_cells = result.cells;
+        district.stats.bytes_read = result.bytes_read;
+    } else {
         Pool pool(options.workers);
         const auto pass = [&](WorldArchive& world, const char* stream) -> std::size_t { // ==== skate 2 world ==== any of the streams
             const AtocTable& table = world.table(stream);
@@ -756,31 +849,7 @@ District load_district(WorldArchive& world, const DistrictLoadOptions& options) 
                     pool.push([&, bytes, e, total, sim, model, texture, rec = rec->second] {
                         try {
                             const auto data = decode_sfil_asset(*bytes, e, total);
-                            if (options.on_asset) options.on_asset(sim ? "Sim" : "Pres", *rec, data);
-                            if (sim) {
-                                std::vector<std::string> notes;
-                                auto r = process_sim(data, e.asset_id, notes);
-                                std::lock_guard l(mutex);
-                                sims.emplace(e.asset_id, std::move(r));
-                                district.notes.insert(district.notes.end(), notes.begin(), notes.end());
-                            } else if (model) {
-                                auto r = process_model(data, e.asset_id);
-                                std::lock_guard l(mutex);
-                                models.emplace(e.asset_id, std::move(r));
-                            } else if (texture) {
-                                TextureOut r;
-                                const Rx2Arena arena = parse_rx2(data);
-                                for (std::size_t ti = 0; ti < arena.textures.size(); ++ti) {
-                                    const auto& t = arena.textures[ti];
-                                    auto g = std::make_shared<GpuTexture>(extract_xenos_texture(data, t));
-                                    if (options.flip_rows) flip_texture_rows(*g);
-                                    r.dims.push_back({t.width, t.dimension == 3 ? t.height * 6 : t.height, t.dimension});
-                                    r.textures.emplace_back(converter_texture_name(data, e.asset_id, ti), std::move(g));
-                                    r.guids.push_back(t.guid.value_or(0));
-                                }
-                                std::lock_guard l(mutex);
-                                textures.emplace(e.asset_id, std::move(r));
-                            }
+                            process(data, *rec, sim, !sim && model, !sim && texture);
                         } catch (const std::exception& ex) {
                             std::lock_guard l(mutex);
                             errors.push_back(hex_upper(e.asset_id) + ": " + ex.what());
@@ -790,8 +859,8 @@ District load_district(WorldArchive& world, const DistrictLoadOptions& options) 
             }
             return cells.size();
         };
-        district.stats.pres_cells = pass(world, "Pres");
-        if (options.collision) district.stats.sim_cells = pass(world, "Sim");
+        district.stats.pres_cells = pass(*world, "Pres");
+        if (options.collision) district.stats.sim_cells = pass(*world, "Sim");
         for (WorldArchive* extra : options.extra_streams) { // ==== skate 2 world ==== the dynamic hulls
             pass(*extra, "Pres");
             if (options.collision) pass(*extra, "Sim");
@@ -806,7 +875,13 @@ District load_district(WorldArchive& world, const DistrictLoadOptions& options) 
     // ==== skate 2 world ==== the records of a stream across the main stream and the extra streams, in that order
     const auto records_of = [&](const char* stream) {
         std::vector<const AtocRecord*> out;
-        for (const auto& r : world.table(stream).records) out.push_back(&r);
+        if (!world) {
+            const bool sim = std::string_view(stream) == "Sim";
+            for (const auto& r : skate1_records)
+                if (!sim || r.asset_type != kAtocTexture) out.push_back(&r);
+            return out;
+        }
+        for (const auto& r : world->table(stream).records) out.push_back(&r);
         for (WorldArchive* extra : options.extra_streams)
             for (const auto& r : extra->table(stream).records) out.push_back(&r);
         return out;
@@ -865,7 +940,7 @@ District load_district(WorldArchive& world, const DistrictLoadOptions& options) 
     };
     // geometry and materials: models in ATOC order, meshes in order
     map.version = 14;
-    std::string label = world.district();
+    std::string label = world ? world->district() : "SanVanelonaSkate1";
     for (const char* p : {"DIST_", "Dist_"}) if (label.starts_with(p)) { label = label.substr(5); break; }
     map.name = label;
     map.environment.assign(std::begin(kEnvironment), std::end(kEnvironment));
@@ -960,6 +1035,14 @@ District load_district(WorldArchive& world, const DistrictLoadOptions& options) 
     district.stats.assemble_ms = ms_since(assemble_began);
     district.stats.total_ms = ms_since(began);
     return district;
+}
+
+District load_district(WorldArchive& world, const DistrictLoadOptions& options) {
+    return load_district_impl(&world, {}, options);
+}
+
+District load_skate1_district(const std::filesystem::path& data_dir, const DistrictLoadOptions& options) {
+    return load_district_impl(nullptr, data_dir, options);
 }
 
 std::optional<District> load_proxy_district(const std::filesystem::path& data_dir, std::string_view district_stem, const District* full, unsigned workers,
@@ -1375,6 +1458,25 @@ WorldWater build_world_water(const std::string& model_name, const std::vector<st
     water.texture_set = texture_set_name;
     const ModelOut mesh = process_model(model_bytes, 0);
     water.map = world_model_map(mesh, texture_bytes, water.model, std::nullopt, &water.unresolved);
+    // Downtown and University store their horizon sea in the world water model
+    // as a flat reflective-simple mesh. The same model can hold props and ships.
+    for (std::size_t i = 0; i < mesh.meshes.size(); ++i) {
+        auto& material = water.map.materials[i];
+        const auto& vertices = mesh.meshes[i].vertices;
+        if (!material.retail || material.retail->shader != "environment.reflective_simple" || vertices.empty()) continue;
+        const auto& first = vertices.front().position;
+        std::array<float, 3> low{first[0], first[1], first[2]};
+        auto high = low;
+        for (const auto& vertex : vertices) {
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                low[axis] = std::min(low[axis], vertex.position[axis]);
+                high[axis] = std::max(high[axis], vertex.position[axis]);
+            }
+        }
+        // Keep the renderer's provisional classification out of the retail definition.
+        if (high[1] - low[1] <= 0.10f && high[0] - low[0] > 64.f && high[2] - low[2] > 64.f)
+            material.retail->parameters.push_back({"__world_water_horizon", {}});
+    }
     water.notes = mesh.notes;
     if (water.map.materials.empty()) fail("water: " + water.model + " has no mesh");
     return water;

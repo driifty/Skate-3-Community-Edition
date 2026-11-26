@@ -15,10 +15,27 @@
     "implemented_by": "tools/prepare_game.py (ISO via pinned extract-xiso; --game uses the folder unmodified) and tools/prepare_tu3.py (identity checks; independent STFS reader extracts default.xexp)"
   },
   "groups": {
+    "optional_skate1_preview_world": {
+      "entry": "San Vanelona (Skate 1 Preview), enabled by SKATE1_DATA.",
+      "inputs": [
+        {
+          "path": "SKATE1_DATA/content/world/stream/BAM.xst, BAM.xsm, BAM.xsf and optional BAM.loc",
+          "status": "retail-direct",
+          "producer": "User-provided Xbox 360 Skate (2007) preview data folder. This input is independent of the Skate 3 installer.",
+          "verification": "skate3_district_check --skate1-district <data dir>"
+        }
+      ],
+      "notes": "Tested with the August 7, 2007 preview. The runtime reads the original files in place. Material, collision and rail decoding use the original assets with CE's renderer and physics. No assets are shipped."
+    },
+    "ce_mods_menu_icon": {
+      "entry": "Mods row in the pause menu Options tab.",
+      "inputs": [],
+      "notes": "PROVISIONAL CE presentation. viewer/examples/ce_mods_icon.hpp rasterizes the user-supplied CE emblem outline into an antialiased monochrome cutout. The existing crossbar tile supplies its placement, animation and backing. A clean checkout needs no external logo file."
+    },
     "local_street_lamp_shadows": {
       "entry": "Optional Graphics Overhaul presentation in the native viewer.",
       "inputs": [],
-      "notes": "PROVISIONAL display settings: board lamp sheen and response by the retail CAS board, truck and wheel slots in renderer/shaders/map.frag, lamp atlas resolution and light selection in renderer/src/vk_renderer.cpp, projection padding in viewer/src/debug_viewer.cpp, and depth bias, coverage cutoff, filtering and receiver fade in renderer/shaders/shadow_caster_alpha.frag and map.frag. Uses the existing posed skater and board meshes and lamp positions."
+      "notes": "PROVISIONAL display settings: printed wood lamp diffuse gain and separate wheel and truck sheen by the retail CAS material slots in renderer/shaders/map.frag, lamp atlas resolution and light selection in renderer/src/vk_renderer.cpp, projection padding in viewer/src/debug_viewer.cpp, and depth bias, coverage cutoff, filtering and receiver fade in renderer/shaders/shadow_caster_alpha.frag and map.frag. Uses the existing posed skater and board meshes and lamp positions. The lamp halo view ray uses the projected dome placement when the sky is behind the fixture."
     },
     "local_glow_paint": {
       "entry": "Optional mouse-controlled texture glow editor under Graphics Overhaul.",
@@ -38,9 +55,26 @@
       "notes": "The game's resident and Tex textures and sign meshes are the inputs. viewer/src/debug_viewer.cpp selects the five sign textures and their mall material instances. renderer/src/host_glow_paint.cpp upscales the image in memory, limits bloom on broad fills and derives emission masks and directional lights from the sign texels and geometry. Filter strength, local bounds, glow levels and light reach are provisional host presentation choices."
     },
     "local_water_reflections": {
-      "entry": "Graphics Overhaul > Live Reflections on retail water surfaces.",
+      "entry": "Graphics Overhaul > Enhancements > Live Reflections on retail water surfaces.",
       "inputs": [],
-      "notes": "Uses retail water material names, water geometry and the existing presentation clock. Nearby horizontal surfaces sample a mirrored scene texture. The wave frequencies, reflection blend, glint, distance and render resolution are provisional host presentation settings."
+      "notes": "Uses retail material names, district water models, water geometry and the existing presentation clock. The two nearest visible horizontal levels can sample separate mirrored scene tiles. Flowing, steep and distant surfaces receive travelling waves and can sample the live cube. Water draw sets remain eligible when their surrounding scenery streams out. The generic horizon-plane geometry filter, wave frequencies, pixel filtering, flow speed, water colour and transmission, reflection blend, glint, distance and resolution are provisional host presentation settings."
+    },
+    "local_graphics_presets": {
+      "entry": "Graphics Overhaul > Presets.",
+      "inputs": [
+        {
+          "path": "local/mod-data/graphics-overhaul/presets/*.txt (optional)",
+          "status": "runtime-generated",
+          "producer": "The Graphics Overhaul Save New Preset action writes the named appearance atomically.",
+          "verification": "skate3_mods_check saves two looks, restarts the mod and loads the saved values without changing lamp saves."
+        }
+      ],
+      "notes": "Presets reference any selected imported sky by its existing file name. There are no bundled sky or fixture assets."
+    },
+    "scene_appearance": {
+      "entry": "Graphics Overhaul > Enhancements > Scene Refinements and Foliage Season.",
+      "inputs": [],
+      "notes": "PROVISIONAL host presentation. Uses the retail tree and animated tree material families for seasonal colour and mip filtering, the existing reflection cube for angular glazing, stock cloth and board material identifiers for lamp sheen, the existing fog and water parameters, and the current presentation cell budget."
     },
     "local_custom_graphics": {
       "entry": "Optional native viewer mod. Drop PNG, JPEG, or MP4 files into the window or place them in custom-graphics/ relative to the working directory.",

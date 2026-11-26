@@ -120,14 +120,23 @@ K Channel<K, S>::value_in(int i, double param) const {
     return out;
 }
 template <class K, class S>
-bool Channel<K, S>::insert(double param, bool hard, double frame_delta) {
-    // ICELITETake::Insert 0x82C892D8: refused within one 30 fps frame of any boundary, 0 and 1 included.
-    for (int b = 0; b <= count(); ++b) {
-        const double at_b = b == 0 ? 0.0 : b == count() ? 1.0 : end(b - 1);
-        if (std::abs(param - at_b) <= frame_delta) return false;
-    }
+bool Channel<K, S>::can_insert(double param, double frame_delta) const {
+    if (intervals.empty() || !std::isfinite(param) || param <= 0.0 || param >= 1.0) return false;
+    // ICELITETake stores boundaries as u16. Allow a full frame even if rounding
+    // the two endpoints reduced their stored separation by one parameter unit.
+    const auto point = quantize(param);
     const int i = at(param);
-    const K v = value(param);
+    const double begin = i == 0 ? 0.0 : intervals[static_cast<std::size_t>(i - 1)].end;
+    const double finish = intervals[static_cast<std::size_t>(i)].end;
+    const double gap = std::min(point - begin, finish - point);
+    return gap > 0.0 && gap + 1.0 >= frame_delta * kParamScale;
+}
+template <class K, class S>
+bool Channel<K, S>::insert(double param, bool hard, double frame_delta) {
+    if (!can_insert(param, frame_delta)) return false;
+    param = quantize(param) / kParamScale;
+    const int i = at(param);
+    const K v = value_in(i, param);
     auto& in = intervals[static_cast<std::size_t>(i)];
     Interval right = in;
     const int left_end = static_cast<int>(keys.size());

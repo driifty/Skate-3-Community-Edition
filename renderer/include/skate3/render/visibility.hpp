@@ -202,9 +202,10 @@ void cull_clusters(std::span<const DrawCluster>, std::span<const ClusterGroup>, 
 // box, the octree box sub_8247C888 tests; min == max: centre +- cell_size / 2).
 struct StreamCell { float x{}, z{}; float min_x{}, min_z{}, max_x{}, max_z{}; };
 struct ResidencySet {
-    enum Kind : std::uint8_t { always, full, proxy };
+    enum Kind : std::uint8_t { always, full, proxy, full_water };
     Kind kind = always;
-    // full: drawn while any of these cells is resident (an asset is in every cell that holds a copy of it). proxy: the full cell it
+    // full and full_water: drawn while any of these cells is resident. Graphics Overhaul can retain full_water for distant views.
+    // proxy: the full cell it
     // stands in for, drawn while that cell is not resident (none: a proxy without a full cell, never deregistered).
     std::vector<std::uint32_t> cells;
 };
@@ -232,7 +233,7 @@ void select_residency(const MapResidency&, Vec3 focus, bool proxy_world, Residen
 // The focus cell's centre (sub_8247D9B0, as select_residency) and the cells whose square overlaps it +- `reach` (sub_8247CB80).
 StreamCell residency_focus_cell(const MapResidency&, Vec3 focus);
 void residency_wanted_cells(const MapResidency&, Vec3 focus, float reach, std::vector<std::uint8_t>& out,
-                            std::optional<Vec3> second_focus = {});
+                            std::optional<Vec3> second_focus = {}, bool continuous_focus = false);
 // The drawn sets for a given resident cell set (MapResidency::cells order); `out.focus_cell` is left as it is.
 void select_residency_sets(const MapResidency&, std::span<const std::uint8_t> cell_resident, bool proxy_world, ResidencyFrame& out);
 
@@ -250,10 +251,11 @@ struct CellStreamPump {
     std::vector<std::uint8_t> pres, sim; // loaded cells, MapResidency::cells order
     bool primed = false;
     Vec3 last_focus{};
+    Vec3 presentation_focus{};
     std::uint32_t requests = 0; // issued this update (0 or 1)
     std::uint32_t pending = 0;  // requests still waiting after this update
     bool teleported = false;    // this update snapped to the wanted set
 };
-void pump_cells(const MapResidency&, Vec3 focus, CellStreamPump&);
+void pump_cells(const MapResidency&, Vec3 focus, CellStreamPump&, bool stable_presentation = false);
 
 } // namespace skate3::render

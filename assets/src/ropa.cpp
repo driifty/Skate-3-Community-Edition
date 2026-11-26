@@ -529,11 +529,20 @@ void SkaterCloth::apply(const SkaterModel& model, std::span<const std::array<flo
         // so the cloth never trails the interpolated body.
         const auto& ps = effect.particles();
         const bool carried = b.at_update.size() == current.size();
+        const auto material = model.vertices[part.first_vertex].material;
+        const bool outer_torso = material > 0 && material <= model.materials.size() &&
+            model.materials[material - 1].name == "Retail_OuterTorso";
+        // HOST presentation adjustment for the shirt's loose hem. Blend its
+        // rendered displacement toward the skinned body without feeding it back into ROPA.
+        constexpr float shirt_displacement = 0.55f;
         for (std::uint32_t v = 0; v < part.vertex_count; ++v) {
             const auto i = part.particle[v];
             const auto& pp = ps[i].pos;
             auto& out = skinned[part.first_vertex + v];
-            for (unsigned c = 0; c < 3; ++c) out.position[c] = pp[c] + (carried ? current[i].pos[c] - b.at_update[i].pos[c] : 0.f);
+            for (unsigned c = 0; c < 3; ++c) {
+                const float simulated = pp[c] + (carried ? current[i].pos[c] - b.at_update[i].pos[c] : 0.f);
+                out.position[c] = outer_torso ? std::lerp(out.position[c], simulated, shirt_displacement) : simulated;
+            }
         }
     }
     started_ = true;

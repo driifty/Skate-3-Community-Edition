@@ -85,6 +85,12 @@ struct Storage {
         io::ofstream f(file);
         for (const auto& [k, v] : values) f << k << '\t' << v << '\n';
     }
+    void save_atomic() const {
+        std::ostringstream out;
+        for (const auto& [key, value] : values) out << key << '\t' << value << '\n';
+        const auto text = out.str();
+        assets::write_file_atomic(file, {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()});
+    }
     const std::string* find(const std::string& key, char type) const {
         const auto it = values.find(key);
         return it != values.end() && it->second.size() >= 2 && it->second[0] == type && it->second[1] == ':' ? &it->second : nullptr;
@@ -102,6 +108,7 @@ struct Context {
     ModHost host;
     ModPad pad, previous_pad;
     std::vector<std::string> log;
+    bool settings_changed = false;
     bool down(std::uint16_t bit) const { return (pad.buttons & bit) != 0; }
     bool pressed(std::uint16_t bit) const { return (pad.buttons & bit) != 0 && (previous_pad.buttons & bit) == 0; }
 };
@@ -263,11 +270,7 @@ public:
 };
 
 // ==== Graphics Overhaul ==== dynamic lighting, dynamic shadows, custom HDRI skies, street lamps and a debug camera.
-//  * Game Settings > Mods > Graphics Overhaul: Dynamic Lighting, Dynamic Shadows, Live Reflections, Subsurface Skin (the skater's
-//    skin scatters light: a soft, red-tinged terminator and a glow through thin edges lit from behind), and three pages:
-//      Sky & Fog     Sky, Sky Lighting, Sky Rotation, Sky Brightness, Fog
-//      Night Lights  Street Lamps (Auto: lit when a custom sky is dark; On; Off), Lamp Brightness, Light Bloom
-//      Lamp Editor   Lamp Editor
+//  * Game Settings > Mods > Graphics Overhaul groups lighting, sky, enhancements, editing tools and saved presets.
 //  * Control Settings > Debug Camera: when On, clicking both sticks together (or F2) flies the free camera (TU3's Manual Cam).
 //  * An .hdr or .exr panorama dropped on the game window is copied into local/mod-data/graphics-overhaul/skies and shown at once.
 //  * Street lamp lists per district: the game finds street lamps by shape when a map loads; a list replaces them. The player's own
@@ -316,6 +319,8 @@ class GraphicsOverhaul final : public Mod {
         bool skin = true;            // Subsurface Skin: the skater's skin scatters light (map.frag host_skin_scatter)
         bool detail = true;          // Surface Detail: custom maps' normal, mask and height maps (parallax occlusion; map.frag host_detail)
         bool occlusion = true;       // Ambient Occlusion: the Skater XL maps' own (their post-processing profile; ambient_occlusion.frag)
+        bool scene_refinements = true;
+        std::string foliage_season = "original";
         bool neon = true;            // Neon Indicators: the location ribbons (challenge arrows) as glowing tubes (ribbon_tube.vert)
         std::string sky;             // a file in skies/, "" = the game's sky
         double rotation = 0;         // degrees
@@ -329,7 +334,13 @@ class GraphicsOverhaul final : public Mod {
     } cfg_;
     static constexpr int kTemperatureStep = 500;
     static constexpr const char* kLampModes[] = {"auto", "on", "off"};
+    static constexpr const char* kSeasons[] = {"original", "spring", "summer", "autumn", "winter"};
     static constexpr const char* kFogModes[] = {"off", "light", "medium", "heavy"};
+    struct SavedPreset { std::string name; fs::path file; };
+    static constexpr std::size_t kPresetNameLength = 24;
+    std::vector<SavedPreset> presets_;
+    std::size_t selected_preset_ = 0;
+    std::string preset_status_;
 
     std::optional<std::string> district_; // the map the lamps below belong to (nullopt: not looked at yet)
     std::optional<Lights> lamps_;         // this district's list, nullopt = the detected lamps
@@ -393,20 +404,187 @@ class GraphicsOverhaul final : public Mod {
     bool editor_was_on_ = false, owns_camera_ = false, pointer_ui_ = false, pointer_mode_ = false;
     double check_clock_ = 0;
 
+    void write_appearance(Storage& file) const {
+        file.set("dynamic_lighting", cfg_.lighting); file.set("dynamic_shadows", cfg_.shadows); file.set("sky", cfg_.sky);
+        file.set("sky_lighting", cfg_.sky_lighting); file.set("sky_rotation", cfg_.rotation); file.set("sky_brightness", cfg_.brightness);
+        file.set("street_lamps", cfg_.lamps); file.set("lamp_brightness", cfg_.lamp_level); file.set("live_reflections", cfg_.reflections);
+        file.set("sun_temperature_kelvin", static_cast<double>(cfg_.sun_kelvin));
+        file.set("lamp_temperature_kelvin", static_cast<double>(cfg_.lamp_kelvin));
+        file.set("fog", cfg_.fog); file.set("bloom_level", cfg_.bloom);
+        file.set("subsurface_skin", cfg_.skin);
+        file.set("neon_indicators", cfg_.neon);
+        file.set("scene_refinements", cfg_.scene_refinements);
+        file.set("foliage_season", cfg_.foliage_season);
+    }
+    void read_appearance(const Storage& file) {
+        const auto number = [&](const char* key, double fallback) {
+            const double value = file.number(key, fallback);
+            return std::isfinite(value) ? value : fallback;
+        };
+        cfg_.lighting = file.flag("dynamic_lighting", false);
+        cfg_.shadows = file.flag("dynamic_shadows", true);
+        cfg_.sky = file.text("sky", "");
+        cfg_.sky_lighting = file.flag("sky_lighting", true);
+        cfg_.rotation = std::clamp(number("sky_rotation", 0), 0.0, 345.0);
+        cfg_.brightness = std::clamp(number("sky_brightness", 0), -10.0, 4.0);
+        cfg_.lamps = file.text("street_lamps", "auto");
+        cfg_.reflections = file.flag("live_reflections", true);
+        cfg_.lamp_level = number("lamp_brightness", 5);
+        cfg_.sun_kelvin = load_temperature(file.number("sun_temperature_kelvin", 0));
+        cfg_.lamp_kelvin = load_temperature(file.number("lamp_temperature_kelvin", 0));
+        cfg_.fog = file.text("fog", "light");
+        cfg_.bloom = number("bloom_level", 5);
+        cfg_.skin = file.flag("subsurface_skin", true);
+        cfg_.neon = file.flag("neon_indicators", true);
+        cfg_.scene_refinements = file.flag("scene_refinements", true);
+        cfg_.foliage_season = file.text("foliage_season", "original");
+    }
     void save() {
-        storage.set("dynamic_lighting", cfg_.lighting); storage.set("dynamic_shadows", cfg_.shadows); storage.set("sky", cfg_.sky);
-        storage.set("sky_lighting", cfg_.sky_lighting); storage.set("sky_rotation", cfg_.rotation); storage.set("sky_brightness", cfg_.brightness);
+        write_appearance(storage);
         storage.set("debug_camera", cfg_.debug_camera);
-        storage.set("street_lamps", cfg_.lamps); storage.set("lamp_brightness", cfg_.lamp_level); storage.set("live_reflections", cfg_.reflections);
-        storage.set("sun_temperature_kelvin", static_cast<double>(cfg_.sun_kelvin));
-        storage.set("lamp_temperature_kelvin", static_cast<double>(cfg_.lamp_kelvin));
-        storage.set("fog", cfg_.fog); storage.set("bloom_level", cfg_.bloom);
-        storage.set("subsurface_skin", cfg_.skin);
-        storage.set("surface_detail", cfg_.detail);
-        storage.set("ambient_occlusion", cfg_.occlusion);
-        storage.set("neon_indicators", cfg_.neon);
+        storage.set("surface_detail", cfg_.detail); storage.set("ambient_occlusion", cfg_.occlusion); // not in presets
         storage.save();
     }
+
+    static bool valid_preset_name(const std::string& name) {
+        return !name.empty() && name.size() <= kPresetNameLength &&
+               std::all_of(name.begin(), name.end(), [](unsigned char c) {
+                   return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ';
+               }) && name.find_first_not_of(' ') != std::string::npos;
+    }
+
+    assets::HostSettingsScreen preset_screen() {
+        assets::HostSettingRow save_preset_row;
+        save_preset_row.title = "Save New Preset";
+        save_preset_row.text = [this] { return preset_status_; };
+        save_preset_row.typed_initial = [] { return std::string(); };
+        save_preset_row.typed = [this](const std::string& name) { save_preset(name); };
+        save_preset_row.max_length = kPresetNameLength;
+        auto page = screen("presets", "Presets", {std::move(save_preset_row)});
+        if (!presets_.empty()) {
+            page.rows.push_back(selector_row("Saved Preset", [this] {
+                std::vector<std::string> labels;
+                for (const auto& preset : presets_) labels.push_back(preset.name);
+                return labels;
+            }, [this] { return static_cast<int>(selected_preset_) + 1; },
+            [this](int selected) {
+                selected_preset_ = static_cast<std::size_t>(selected - 1);
+                preset_status_.clear();
+            }));
+            assets::HostSettingRow load_preset_row;
+            load_preset_row.title = "Load Preset";
+            load_preset_row.activate = [this] { load_preset(); };
+            page.rows.push_back(std::move(load_preset_row));
+        }
+        return page;
+    }
+
+    void read_presets(const fs::path& select = {}) {
+        presets_.clear();
+        std::error_code ec;
+        for (io::directory_iterator it(data_dir / "presets", ec), end; !ec && it != end; it.increment(ec)) {
+            std::error_code item_error;
+            if (it->path().extension() != ".txt" || !it->is_regular_file(item_error)) continue;
+            Storage preset;
+            preset.file = it->path();
+            preset.load();
+            if (preset.number("format", 0.0) != 1.0) continue;
+            auto name = preset.text("name", "");
+            if (name.empty()) {
+                const auto stem = to_utf8(preset.file.stem());
+                if (stem == "day-1") name = "Day 1";
+                else if (stem == "day-2") name = "Day 2";
+                else if (stem == "night-1") name = "Night 1";
+                else if (stem == "night-2") name = "Night 2";
+            }
+            if (valid_preset_name(name)) presets_.push_back({std::move(name), preset.file});
+        }
+        std::sort(presets_.begin(), presets_.end(), [](const SavedPreset& a, const SavedPreset& b) {
+            return lower(a.name) < lower(b.name);
+        });
+        const auto chosen = std::find_if(presets_.begin(), presets_.end(), [&](const SavedPreset& p) { return p.file.filename() == select.filename(); });
+        selected_preset_ = chosen == presets_.end() ? 0 : static_cast<std::size_t>(chosen - presets_.begin());
+    }
+
+    void refresh_preset_menu() {
+        const auto page = std::find_if(screens.begin(), screens.end(), [](const auto& item) { return item.id == "presets"; });
+        page->rows = preset_screen().rows;
+        game->settings_changed = true;
+    }
+
+    void save_preset(const std::string& entered) {
+        const auto first = entered.find_first_not_of(' ');
+        if (first == std::string::npos) return;
+        const auto name = entered.substr(first, entered.find_last_not_of(' ') - first + 1);
+        if (!valid_preset_name(name)) { preset_status_ = "Invalid name"; return; }
+        const auto key = lower(name);
+        const auto path = data_dir / "presets" / ("look-" + key + ".txt");
+        std::error_code ec;
+        if (io::exists(path, ec) || std::any_of(presets_.begin(), presets_.end(), [&](const auto& entry) { return lower(entry.name) == key; })) {
+            preset_status_ = "Name already used";
+            return;
+        }
+        if (ec) { preset_status_ = "Save failed"; return; }
+        try {
+            Storage preset;
+            preset.file = path;
+            write_appearance(preset);
+            preset.set("format", 1.0);
+            preset.set("name", name);
+            preset.save_atomic();
+            read_presets(path);
+            preset_status_ = "Saved";
+            refresh_preset_menu();
+        } catch (const std::exception& e) {
+            preset_status_ = "Save failed";
+            say("could not save graphics preset: " + std::string(e.what()));
+        }
+    }
+
+    void load_preset() {
+        if (selected_preset_ >= presets_.size()) return;
+        Storage preset;
+        preset.file = presets_[selected_preset_].file;
+        preset.load();
+        if (preset.values.empty()) {
+            read_presets(preset.file);
+            preset_status_ = "Read failed";
+            refresh_preset_menu();
+            return;
+        }
+        Storage expected;
+        write_appearance(expected);
+        if (preset.number("format", 0.0) != 1.0 ||
+            !std::all_of(expected.values.begin(), expected.values.end(), [&](const auto& entry) {
+                return preset.find(entry.first, entry.second.front()) != nullptr;
+            })) {
+            preset_status_ = "Invalid preset";
+            return;
+        }
+        const auto sky = from_utf8(preset.text("sky", ""));
+        std::error_code ec;
+        if (!sky.empty() && (sky != sky.filename() || !assets::is_custom_sky_file(sky) ||
+                             !io::is_regular_file(data_dir / "skies" / sky, ec))) {
+            preset_status_ = "Sky missing";
+            return;
+        }
+        const auto previous = cfg_;
+        read_appearance(preset);
+        auto updated = storage;
+        write_appearance(updated);
+        try {
+            updated.save_atomic();
+        } catch (const std::exception& e) {
+            cfg_ = previous;
+            preset_status_ = "Load failed";
+            say("could not apply graphics preset: " + std::string(e.what()));
+            return;
+        }
+        storage = std::move(updated);
+        apply();
+        preset_status_ = "Loaded";
+    }
+
     template <std::size_t N> static int index_of(const char* const (&names)[N], const std::string& value, int fallback) {
         for (std::size_t i = 0; i < N; ++i) if (value == names[i]) return static_cast<int>(i);
         return fallback;
@@ -421,6 +599,8 @@ class GraphicsOverhaul final : public Mod {
         g.surface_detail = cfg_.detail;
         g.ambient_occlusion = cfg_.occlusion;
         g.neon_indicators = cfg_.neon;
+        g.scene_refinements = cfg_.scene_refinements;
+        g.foliage_season = index_of(kSeasons, cfg_.foliage_season, 0);
         g.light_bloom = static_cast<float>(std::clamp(cfg_.bloom / 5.0, 0.0, 2.0));
         g.fog = index_of(kFogModes, cfg_.fog, g.fog);
         const int mode = cfg_.lamp_editor && !painting_glow_ ? 1 : index_of(kLampModes, cfg_.lamps, 0); // kLampModes order -> street_lamps 1 auto, 2 on, 0 off
@@ -1382,8 +1562,7 @@ class GraphicsOverhaul final : public Mod {
                             [this, field, list](int i) { if (i >= 1 && i <= static_cast<int>(N)) { cfg_.*field = list[i - 1]; save(); apply(); } });
     }
 
-    int load_temperature(const char* key) {
-        const double value = storage.number(key, 0);
+    static int load_temperature(double value) {
         if (!std::isfinite(value) || value <= 0.0) return 0;
         const int kelvin = static_cast<int>(std::lround(std::clamp(
             value, static_cast<double>(assets::kMinLightTemperature), static_cast<double>(assets::kMaxLightTemperature))));
@@ -1409,41 +1588,31 @@ class GraphicsOverhaul final : public Mod {
 public:
     void start() override {
         cfg_ = {};
-        cfg_.lighting = storage.flag("dynamic_lighting", false);
-        cfg_.shadows = storage.flag("dynamic_shadows", true);
-        cfg_.sky = storage.text("sky", "");
-        cfg_.sky_lighting = storage.flag("sky_lighting", true);
-        cfg_.rotation = storage.number("sky_rotation", 0);
-        cfg_.brightness = storage.number("sky_brightness", 0);
+        read_appearance(storage);
         cfg_.debug_camera = storage.flag("debug_camera", false);
-        cfg_.lamps = storage.text("street_lamps", "auto");
-        cfg_.reflections = storage.flag("live_reflections", true);
-        cfg_.lamp_level = storage.number("lamp_brightness", 5);
-        cfg_.sun_kelvin = load_temperature("sun_temperature_kelvin");
-        cfg_.lamp_kelvin = load_temperature("lamp_temperature_kelvin");
-        cfg_.fog = storage.text("fog", "light");
-        cfg_.bloom = storage.number("bloom_level", 5);
-        cfg_.skin = storage.flag("subsurface_skin", true);
         cfg_.detail = storage.flag("surface_detail", true);
         cfg_.occlusion = storage.flag("ambient_occlusion", true);
-        cfg_.neon = storage.flag("neon_indicators", true);
+        read_presets();
+        render::set_automatic_sign_glow_enabled(true);
         apply();
 
         std::vector<std::string> rotations;
         for (int i = 0; i < 24; ++i) rotations.push_back(std::to_string(i * 15) + "\xC2\xB0"); // "0°", "15°", ...
-        // The mod's page: the main switches, then a page per group (each opened by its row).
-        screens.push_back(screen("renderer", "Renderer Settings", {
+        screens.push_back(screen("renderer", "Graphics Overhaul", {
+            submenu_row("Lighting & Shadows", "lighting"),
+            submenu_row("Sky & Fog", "sky"),
+            submenu_row("Enhancements", "enhancements"),
+            submenu_row("Editing Tools", "tools"),
+            submenu_row("Presets", "presets"),
+        }));
+        screens.push_back(screen("lighting", "Lighting & Shadows", {
             toggle("Dynamic Lighting", &Settings::lighting),
             toggle("Dynamic Shadows", &Settings::shadows),
-            toggle("Live Reflections", &Settings::reflections),
-            toggle("Subsurface Skin", &Settings::skin),
-            toggle("Surface Detail", &Settings::detail),
-            toggle("Ambient Occlusion", &Settings::occlusion),
-            toggle("Neon Indicators", &Settings::neon),
-            submenu_row("Sky & Fog", "sky"),
-            submenu_row("Night Lights", "night"),
-            submenu_row("Lamp Editor", "editor"),
-            submenu_row("Glow Painter", "glow-painter"),
+            temperature_row("Sun Temperature", &Settings::sun_kelvin),
+            mode_row("Street Lamps", &Settings::lamps, kLampModes, {"Auto", "On", "Off"}),
+            slider_row("Lamp Brightness", 0, 10, 1, [this] { return cfg_.lamp_level; }, [this](double n) { cfg_.lamp_level = n; save(); apply(); }),
+            temperature_row("Lamp Temperature", &Settings::lamp_kelvin),
+            slider_row("Light Bloom", 0, 10, 1, [this] { return cfg_.bloom; }, [this](double n) { cfg_.bloom = n; save(); apply(); }),
         }));
         screens.push_back(screen("sky", "Sky & Fog", {
             selector_row("Sky", // "Retail" then each installed sky
@@ -1457,26 +1626,29 @@ public:
             slider_row("Sky Brightness", -8, 2, 1, [this] { return cfg_.brightness; }, // 0 (automatic) at 80 %: above it was blinding
                        [this](double n) { cfg_.brightness = n; save(); apply(); }),
             mode_row("Fog", &Settings::fog, kFogModes, {"Off", "Light", "Medium", "Heavy"}),
-            temperature_row("Sun Temperature", &Settings::sun_kelvin),
         }));
-        screens.push_back(screen("night", "Night Lights", {
-            mode_row("Street Lamps", &Settings::lamps, kLampModes, {"Auto", "On", "Off"}),
-            slider_row("Lamp Brightness", 0, 10, 1, [this] { return cfg_.lamp_level; }, [this](double n) { cfg_.lamp_level = n; save(); apply(); }),
-            slider_row("Light Bloom", 0, 10, 1, [this] { return cfg_.bloom; }, [this](double n) { cfg_.bloom = n; save(); apply(); }),
-            temperature_row("Lamp Temperature", &Settings::lamp_kelvin),
+        screens.push_back(screen("enhancements", "Enhancements", {
+            toggle("Scene Refinements", &Settings::scene_refinements),
+            toggle("Live Reflections", &Settings::reflections),
+            mode_row("Foliage Season", &Settings::foliage_season, kSeasons,
+                     {"Original", "Spring", "Summer", "Autumn", "Winter"}),
+            toggle("Subsurface Skin", &Settings::skin),
+            toggle("Neon Indicators", &Settings::neon),
+            toggle("Surface Detail", &Settings::detail),       // custom maps (Skater XL): normal, mask and height maps
+            toggle("Ambient Occlusion", &Settings::occlusion), // the Skater XL maps' own
         }));
-        screens.push_back(screen("editor", "Lamp Editor", {
+        screens.push_back(screen("tools", "Editing Tools", {
             toggle_row("Lamp Editor", [this] { return cfg_.lamp_editor && !painting_glow_; }, [this](bool enabled) { set_editor(enabled); }),
-        }));
-        screens.push_back(screen("glow-painter", "Glow Painter", {
             toggle_row("Glow Painter", [this] { return painting_glow_; }, [this](bool enabled) { set_editor(enabled,true); }),
         }));
+        screens.push_back(preset_screen());
         control_rows.push_back(toggle("Debug Camera", &Settings::debug_camera));
     }
     void stop() override {
         set_editor(false);
         flush_lamp_saves();
         glow_painter_.district({},{});
+        render::set_automatic_sign_glow_enabled(false);
         render::set_host_lamp_override(nullptr);
         render::set_host_lamp_cursor(std::nullopt);
         auto g = assets::host_graphics();
@@ -1488,6 +1660,7 @@ public:
         g.live_reflections = retail.live_reflections; g.subsurface_skin = retail.subsurface_skin; g.neon_indicators = retail.neon_indicators;
         g.surface_detail = retail.surface_detail; g.ambient_occlusion = retail.ambient_occlusion;
         g.fog = retail.fog; g.light_bloom = retail.light_bloom;
+        g.scene_refinements = retail.scene_refinements; g.foliage_season = retail.foliage_season;
         g.debug_camera = false;
         assets::set_host_graphics(g);
     }
@@ -1818,11 +1991,12 @@ struct ModManager::Impl {
         return m.enabled && m.loaded ? "On" : "Off";
     }
 
-    // Game Settings > Mods (listed after Video Settings): one `option` row per mod, opening that mod's page (not listed): Enabled
+    // Options > Mods: one `option` row per mod, opening that mod's page (not listed): Enabled
     // (On / Off), the rows of the mod's own screens, Version, and "By <author>" as plain text at the bottom. A screen of the mod that
     // one of its rows opens is a page of its own. Control Settings gets the running mods' control rows. Rebuilt whenever a mod
     // starts or stops, between frames (never from inside a row's callback: the menu is running it).
     void register_mods_screen() {
+        game.settings_changed = false;
         auto& reg = assets::host_settings();
         reg.screens.clear();
         reg.control_rows.clear();
@@ -1830,6 +2004,7 @@ struct ModManager::Impl {
         list.owner = "core:mods";
         list.id = "mods";
         list.title = "Mods";
+        list.listed = false;
         std::vector<assets::HostSettingsScreen> screens;
         for (const auto& m : mods) {
             const std::string id = m.id;
@@ -1960,6 +2135,7 @@ void ModManager::frame(double dt, const ModPad& pad) {
         if (const auto* i = impl_->info(id); i && i->enabled != on) set_enabled(id, on);
     impl_->game.pad = pad;
     for (const auto& m : impl_->running) m->frame(dt);
+    if (impl_->game.settings_changed) impl_->register_mods_screen();
     impl_->game.previous_pad = pad;
 }
 

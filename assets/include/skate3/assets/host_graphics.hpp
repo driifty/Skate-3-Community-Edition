@@ -43,6 +43,8 @@ struct HostGraphics {
     bool surface_detail = false;   // custom maps' normal, mask and height maps (render/host_sky.hpp HostLighting::surface_detail)
     bool ambient_occlusion = false; // the Skater XL maps' screen-space ambient occlusion (render/host_sky.hpp HostLighting::ambient_occlusion)
     bool neon_indicators = false;  // location ribbons as glowing tubes (render/host_sky.hpp HostLighting::neon_indicators)
+    bool scene_refinements = false;
+    int foliage_season = 0; // original, spring, summer, autumn, winter
     bool operator==(const HostGraphics&) const = default;
 };
 HostGraphics host_graphics();

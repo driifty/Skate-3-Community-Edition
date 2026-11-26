@@ -69,6 +69,7 @@ struct District {
 
 // Reads the district. Throws std::runtime_error on structural errors in the stream.
 District load_district(WorldArchive&, const DistrictLoadOptions& = {});
+District load_skate1_district(const std::filesystem::path& data_dir, const DistrictLoadOptions& = {});
 
 // The district's proxy world: content/proxy<D>_100_Proxy.big, stream directory <D>_100_Proxy (University, Downtown, Industrial; one
 // low-detail model per 100 m Pres cell, cPres_<x>_<z>_high_proxy.xsf, materials proxyworld.default + tree / alpha-tested models).

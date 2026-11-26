@@ -75,7 +75,7 @@ AtocTable parse_atoc(std::span<const std::uint8_t> data) {
     if (data.size() < 24 || std::memcmp(data.data(), "ATOC", 4) != 0) r.fail("not an ATOC table");
     AtocTable t;
     t.version = r.u32(4);
-    if (t.version != 3) r.fail("unsupported version " + std::to_string(t.version));
+    if (t.version != 2 && t.version != 3) r.fail("unsupported version " + std::to_string(t.version));
     t.table_id = r.u32(12);
     const std::uint32_t count = r.u32(16);
     if (24ull + std::uint64_t(count) * 64 != data.size()) r.fail("size does not match record count");
@@ -305,8 +305,9 @@ Rx2VertexDeclaration parse_rx2_vertex_declaration(std::span<const std::uint8_t> 
 }
 
 void parse_rx2_material_table(std::span<const std::uint8_t> arena, std::uint64_t offset, std::uint32_t size,
-                              std::uint32_t dict_index, std::vector<Rx2Material>& out) {
+                              std::uint32_t dict_index, std::vector<Rx2Material>& out, bool skate1) {
     const Be r{arena, "RX2 material table"};
+    const std::uint32_t record_size = skate1 ? 24 : 32;
     r.need(offset, size, "table");
     if (size < 20) r.fail("table too small");
     const std::uint64_t end = offset + size;
@@ -317,25 +318,33 @@ void parse_rx2_material_table(std::span<const std::uint8_t> arena, std::uint64_t
     const std::uint32_t strings_off = r.u32(offset + 16);
     if (material_count > 100000 || param_count > 1000000) r.fail("implausible counts");
     if (std::uint64_t(entries_off) + 12ull * material_count > size) r.fail("material entries out of range");
-    if (std::uint64_t(params_off) + 32ull * param_count > size) r.fail("parameter records out of range");
-    if (param_count && strings_off != params_off + 32 * param_count) r.fail("string area does not follow the records");
+    if (std::uint64_t(params_off) + std::uint64_t(record_size) * param_count > size) r.fail("parameter records out of range");
+    if (param_count && strings_off != params_off + record_size * param_count) r.fail("string area does not follow the records");
     std::uint32_t covered = 0;
     for (std::uint32_t m = 0; m < material_count; ++m) {
         const std::uint64_t eo = offset + entries_off + 12ull * m;
         const std::uint32_t n = r.u32(eo);
         const std::uint32_t first = r.u32(eo + 8);
-        if (first < params_off || (first - params_off) % 32 != 0 ||
-            std::uint64_t(first) + 32ull * n > std::uint64_t(params_off) + 32ull * param_count)
+        if (first < params_off || (first - params_off) % record_size != 0 ||
+            std::uint64_t(first) + std::uint64_t(record_size) * n > std::uint64_t(params_off) + std::uint64_t(record_size) * param_count)
             r.fail("material entry " + std::to_string(m) + " points outside the records");
         Rx2Material mat;
         mat.table_dict_index = dict_index;
         mat.index_in_table = m;
         mat.entry_offset = eo;
         for (std::uint32_t i = 0; i < n; ++i) {
-            const std::uint64_t po = offset + first + 32ull * i;
+            const std::uint64_t po = offset + first + std::uint64_t(record_size) * i;
             Rx2MaterialParam p;
             p.record_offset = po;
-            for (std::size_t w = 0; w < 8; ++w) p.words[w] = r.u32(po + 4 * w);
+            if (skate1) {
+                p.words[0] = r.u32(po);
+                p.words[6] = r.u32(po + 4);
+                p.words[4] = r.u32(po + 8);
+                p.words[5] = r.u32(po + 12);
+                p.words[1] = kRx2ParamReference;
+            } else {
+                for (std::size_t w = 0; w < 8; ++w) p.words[w] = r.u32(po + 4 * w);
+            }
             p.type_word = p.words[1];
             p.name = r.cstr(offset + p.words[0], end);
             if (p.type_word == kRx2ParamFloat) {
@@ -352,12 +361,21 @@ void parse_rx2_material_table(std::span<const std::uint8_t> arena, std::uint64_t
             } else if (p.type_word == kRx2ParamReference && *p.reference != 0) {
                 mat.texture_refs.emplace(p.name, *p.reference);
             }
+            if (skate1 && p.name.starts_with("lightmap")) {
+                const auto channel = r.u32(po + 20);
+                if (channel < 4) p.type_word = channel;
+            }
             mat.params.push_back(std::move(p));
         }
         covered += n;
         out.push_back(std::move(mat));
     }
     if (covered != param_count) r.fail("material entries do not cover every parameter record");
+}
+
+void parse_rx2_material_table(std::span<const std::uint8_t> arena, std::uint64_t offset, std::uint32_t size,
+                              std::uint32_t dict_index, std::vector<Rx2Material>& out) {
+    parse_rx2_material_table(arena, offset, size, dict_index, out, false);
 }
 
 namespace {
@@ -426,7 +444,12 @@ void parse_references(const Be& r, Rx2Arena& a, const Rx2DictEntry& e) {
 } // namespace
 
 Rx2Arena parse_rx2(std::span<const std::uint8_t> data, std::string source_name) {
+    return parse_rx2(data, std::move(source_name), Rx2Layout::retail);
+}
+
+Rx2Arena parse_rx2(std::span<const std::uint8_t> data, std::string source_name, Rx2Layout layout) {
     const Be r{data, "RX2"};
+    const bool skate1 = layout == Rx2Layout::skate1;
     static constexpr std::uint8_t magic[7] = {0x89, 'R', 'W', '4', 'x', 'b', '2'};
     if (data.size() < 0x5C || std::memcmp(data.data(), magic, 7) != 0) r.fail("not an Xbox 360 RW4 arena");
     Rx2Arena a;
@@ -464,6 +487,20 @@ Rx2Arena parse_rx2(std::span<const std::uint8_t> data, std::string source_name) 
         break;
     }
 
+    // The Skate 1 scene node holds (mesh dictionary index, material handle) pairs.
+    std::map<std::uint32_t, std::uint32_t> skate1_materials;
+    if (skate1) for (const auto& node : a.dictionary) {
+        if (node.type_id != 0x00EB0001 || node.size < 0x34) continue;
+        const auto offset = r.u32(node.ptr + 0x24);
+        const auto count = r.u16(node.ptr + 0x30);
+        if (offset < 0x34 || std::uint64_t(offset) + 8ull * count > node.size)
+            r.fail("Skate 1 scene material bindings out of range");
+        for (std::uint32_t i = 0; i < count; ++i) {
+            const auto entry = std::uint64_t(node.ptr) + offset + 8ull * i;
+            skate1_materials.emplace(r.u32(entry), r.u32(entry + 4));
+        }
+    }
+
     std::map<std::uint32_t, std::uint32_t> decl_by_dict;     // dict index -> declarations index
     std::map<std::uint32_t, std::uint32_t> table_first;      // material table dict index -> first material index
     for (std::uint32_t i = 0; i < a.dictionary.size(); ++i) {
@@ -478,7 +515,7 @@ Rx2Arena parse_rx2(std::span<const std::uint8_t> data, std::string source_name) 
         }
         case kRx2MaterialTable:
             table_first[i] = static_cast<std::uint32_t>(a.materials.size());
-            parse_rx2_material_table(data, e.ptr, e.size, i, a.materials);
+            parse_rx2_material_table(data, e.ptr, e.size, i, a.materials, skate1);
             break;
         case kRx2References: parse_references(r, a, e); break;
         default: break;
@@ -508,22 +545,35 @@ Rx2Arena parse_rx2(std::span<const std::uint8_t> data, std::string source_name) 
                 a.warnings.push_back("texture " + std::to_string(i) + ": base address field is not a base resource index");
             }
             for (const auto& ref : a.references)
-                if (ref.handle == i && !ref.name.empty()) { t.name = ref.name; t.guid = ref.guid; break; }
+                if (ref.handle == i && (!ref.name.empty() || (skate1 && ref.type_id == 0xAC462E4Au))) {
+                    t.name = ref.name; t.guid = ref.guid; break;
+                }
             a.textures.push_back(std::move(t));
-        } else if (e.type_id == kRx2MeshDescriptor) {
-            if (e.size < 0x64) r.fail("mesh descriptor too small");
+        } else if (e.type_id == (skate1 ? 0x00EB0000u : kRx2MeshDescriptor)) {
+            if (e.size < (skate1 ? 0x50u : 0x64u)) r.fail("mesh descriptor too small");
             Rx2Mesh m;
             m.descriptor_dict_index = i;
             m.descriptor_offset = e.ptr;
             for (std::uint32_t w = 0; w < e.size / 4; ++w) m.descriptor_words.push_back(r.u32(e.ptr + 4ull * w));
             for (std::size_t w = 0; w < 8; ++w) m.bounds[w] = std::bit_cast<float>(m.descriptor_words[w]);
-            m.material_handle = m.descriptor_words[9];
-            m.declaration_dict = m.descriptor_words[10];
-            m.buffer_set_dict = m.descriptor_words[11];
-            m.index_buffer_dict = m.descriptor_words[12];
-            m.vertex_buffer_dict = m.descriptor_words[13];
-            m.range_count = m.descriptor_words[14];
-            m.range_offset = m.descriptor_words[17];
+            if (skate1) {
+                if (const auto binding = skate1_materials.find(i); binding != skate1_materials.end())
+                    m.material_handle = binding->second;
+                m.declaration_dict = m.descriptor_words[8];
+                m.buffer_set_dict = m.descriptor_words[9];
+                m.index_buffer_dict = m.descriptor_words[10];
+                m.vertex_buffer_dict = m.descriptor_words[11];
+                m.range_count = m.descriptor_words[15];
+                m.range_offset = m.descriptor_words[13];
+            } else {
+                m.material_handle = m.descriptor_words[9];
+                m.declaration_dict = m.descriptor_words[10];
+                m.buffer_set_dict = m.descriptor_words[11];
+                m.index_buffer_dict = m.descriptor_words[12];
+                m.vertex_buffer_dict = m.descriptor_words[13];
+                m.range_count = m.descriptor_words[14];
+                m.range_offset = m.descriptor_words[17];
+            }
             if (m.range_count == 0 || m.range_count > 4096 || m.range_offset % 4 != 0 ||
                 std::uint64_t(m.range_offset) + 16ull * m.range_count > e.size)
                 r.fail("mesh " + std::to_string(i) + ": primitive ranges out of range");

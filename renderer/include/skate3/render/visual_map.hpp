@@ -91,6 +91,10 @@ inline constexpr std::uint32_t host_pbr = 1u << 30;
 // (R roughness, G metallic, B occlusion), else HDRP's (R metallic, G occlusion, A smoothness).
 inline constexpr std::uint32_t host_detail = 1u << 31;
 inline constexpr std::uint32_t host_detail_graph_mask = 1u << 31; // in reserved[0], not in flags
+// HOST world water drawn as the sea backdrop (the live cube): only together with water_surface, so it shares bit 28 with the
+// board parts (skater materials, never water; map.frag reads board_part only without water_surface). Bit 30 in Drifty's
+// feature/ce-mods-nov26; 28 since its merge into main (30 is host_pbr, 31 host_detail: no free bit left).
+inline constexpr std::uint32_t water_horizon = 1u << 28;
 inline constexpr std::uint32_t actor_slot_shift = 16;
 } // namespace visual_material_flags
 

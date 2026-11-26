@@ -8,6 +8,7 @@
 namespace skate3::render {
 namespace {
 std::atomic<std::shared_ptr<const GlowPaintLayers>> glow_layers;
+std::atomic<bool> sign_glow_enabled{false};
 
 bool ray_box(const Ray& ray, Vec3 low, Vec3 high, float limit) {
     float near = 0.f;
@@ -61,6 +62,9 @@ void publish_glow_paint(const GlowPaintLayers& layers) {
     glow_layers.store(layers.empty() ? nullptr : std::make_shared<const GlowPaintLayers>(layers));
 }
 std::shared_ptr<const GlowPaintLayers> glow_paint_layers() { return glow_layers.load(); }
+
+void set_automatic_sign_glow_enabled(bool enabled) { sign_glow_enabled.store(enabled); }
+bool automatic_sign_glow_enabled() { return sign_glow_enabled.load(); }
 
 std::shared_ptr<const GlowMask> refine_sign_texture(assets::SkateTexture& texture, const assets::GpuTexture* detail, float glow) {
     glow = std::clamp(glow,0.f,1.f);

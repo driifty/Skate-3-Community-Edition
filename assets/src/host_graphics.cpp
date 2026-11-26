@@ -403,6 +403,8 @@ void publish() {
     l.surface_detail = g.surface_detail;
     l.ambient_occlusion = g.ambient_occlusion;
     l.neon_indicators = g.neon_indicators;
+    l.scene_refinements = g.scene_refinements;
+    l.foliage_season = std::clamp(g.foliage_season, 0, 4);
     const auto& cache = jobs().cache;
     const auto found = g.sky.empty() ? cache.end() : cache.find(g.sky);
     if (found != cache.end()) {

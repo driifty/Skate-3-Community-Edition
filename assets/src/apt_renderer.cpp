@@ -930,6 +930,27 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
     auto shade = [&](const float rgba[4], render::UiVertex& v) {
         for (std::size_t k = 0; k < 4; ++k) v.colour[k] = std::clamp(rgba[k] * colour.mul[k] + colour.add[k], 0.f, 1.f);
     };
+    const auto draw_image = [&](const AptTextureBinding& image, const AptInstance::Bounds& b, PaletteLayer image_layer) {
+        if (b.empty) return;
+        const float white[4] = {1.f, 1.f, 1.f, 1.f};
+        const std::array<std::array<float, 4>, 6> quad{{{b.x0, b.y0, 0.f, 0.f}, {b.x1, b.y0, 1.f, 0.f}, {b.x1, b.y1, 1.f, 1.f},
+                                                        {b.x0, b.y0, 0.f, 0.f}, {b.x1, b.y1, 1.f, 1.f}, {b.x0, b.y1, 0.f, 1.f}}};
+        batches.push_back({static_cast<std::uint32_t>(vertices.size()), 6, false});
+        for (const auto& q : quad) {
+            render::UiVertex v;
+            clip(q[0], q[1], v);
+            v.uv[0] = q[2];
+            v.uv[1] = q[3];
+            shade(white, v);
+            v.texture = image.slot;
+            if (image_layer != PaletteLayer::authored) tint(v, image_layer);
+            vertices.push_back(v);
+        }
+    };
+    if (inst.image_override) {
+        draw_image(*inst.image_override, inst.local_bounds(), layer);
+        return;
+    }
     const auto* c = inst.character();
     if (!c) return;
     if (c->kind == AptCharacter::Kind::shape || c->kind == AptCharacter::Kind::bitmap) {
@@ -1111,19 +1132,7 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
                 // half texture dimensions, offset by half(width/height -48).
                 // This yields (-24,-24)..(texture_width-24,texture_height-24).
                 if(kind=="CustomButton"){b.x0=b.y0=-24.f;b.x1=static_cast<float>(image->width)-24.f;b.y1=static_cast<float>(image->height)-24.f;}
-                const float white[4] = {1.f, 1.f, 1.f, 1.f};
-                const std::array<std::array<float, 4>, 6> quad{{{b.x0, b.y0, 0.f, 0.f}, {b.x1, b.y0, 1.f, 0.f}, {b.x1, b.y1, 1.f, 1.f},
-                                                                {b.x0, b.y0, 0.f, 0.f}, {b.x1, b.y1, 1.f, 1.f}, {b.x0, b.y1, 0.f, 1.f}}};
-                batches.push_back({static_cast<std::uint32_t>(vertices.size()), 6, false});
-                for (const auto& q : quad) {
-                    render::UiVertex v;
-                    clip(q[0], q[1], v);
-                    v.uv[0] = q[2];
-                    v.uv[1] = q[3];
-                    shade(white, v);
-                    v.texture = image->slot;
-                    vertices.push_back(v);
-                }
+                draw_image(*image, b, PaletteLayer::authored);
             }
             if (kind == "MapRenderComponent" && host_) { // the icon group at the clip's stage origin, unscaled (8268D960)
                 const float white[4] = {1.f, 1.f, 1.f, 1.f};
