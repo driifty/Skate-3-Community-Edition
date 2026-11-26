@@ -109,8 +109,8 @@ not too bothered about the dlls ... hdrp is goated so if we can support POM in o
   layout is reserved[0]'s bit 31 (height depth 15 bits, 32 m); a cosmetics pack item's own name is in part_description (so the
   Edit Skater search finds it by name).
   Checks: ctest 229 / 229; BigCity hidden (grade, AO drawn, validation 0). main fast-forwarded to 969ced56 and pushed to origin;
-  worktree `skate3-ce-skaterxl` and branch `skaterxl-maps` removed. The test folder `... - Skater XL` stays at build 117417
-  (from before the merges with main).
+  worktree `skate3-ce-skaterxl` and branch `skaterxl-maps` removed. Test folder `.TESTING BUILDS\Skate 3 Community Edition -
+  Skater XL` removed too (user: "clean up your testing folder please"; sent to the Recycle Bin, with the user's test profile).
 COMMUNITY EDITION: CUSTOM COSMETICS (2026-11-26, branch `custom-cosmetics`, worktree ..\skate3-ce-custom-cosmetics, from main
 163e8848; mods session C; user: "make custom cosmetics work where you can pick either a model name like 0x****** or a alias like
 skateboard ... Make the mods show up in the mods section in the launcher and allow them to be installed through the launcher too").
