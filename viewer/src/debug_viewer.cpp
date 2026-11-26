@@ -1199,6 +1199,25 @@ struct DebugViewer::Impl {
     std::uint32_t cell_pump_updates = 0; // updates since the last settled state, for the PROXY_STREAM log
     void attach_residency(VisualMapData& data) {
         data.residency = map_residency;
+        // No proxy stream carries the real lake and river meshes. Give water its
+        // own draw set so it can stay visible without making the old cell resident.
+        auto& sets = data.residency.sets;
+        auto& materials = data.residency.material_set;
+        std::vector<std::uint16_t> water_sets(sets.size());
+        for (std::size_t i = 1; i < std::min(materials.size(), data.materials.size()); ++i) {
+            const auto id = materials[i];
+            if (!(data.materials[i].flags & visual_material_flags::water_surface) ||
+                id >= water_sets.size() || sets[id].kind != render::ResidencySet::full) continue;
+            auto& water = water_sets[id];
+            if (!water) {
+                if (sets.size() >= render::ClusterGroup::mixed_residency)
+                    throw std::runtime_error("proxy world: too many water residency sets");
+                water = static_cast<std::uint16_t>(sets.size());
+                render::ResidencySet retained{render::ResidencySet::full_water, sets[id].cells};
+                sets.push_back(std::move(retained));
+            }
+            materials[i] = water;
+        }
         for (auto& q : data.curtains) {
             const auto it = map_asset_sets.find(q.asset);
             q.residency = it == map_asset_sets.end() ? 0 : it->second;
@@ -2947,14 +2966,17 @@ struct DebugViewer::Impl {
             params.has_stream_focus = true;
             params.stream_focus = {f[0], f[1], f[2]};
             params.resident_cells = {};
+            const bool stable_presentation = map_residency.active() && options.proxy_world &&
+                                             render::host_lighting().scene_refinements;
             if (map_residency.active() && options.proxy_world && replay_stream_focus) {
-                // The geometry is already in memory. Apply both replay areas immediately even when scrubbing or cutting.
+                // Keep both the camera and skater covered. With refinements,
+                // follow their positions rather than jumping whole grid cells.
                 render::residency_wanted_cells(map_residency, params.stream_focus, map_residency.reach,
-                                               replay_resident_cells, (*replay_stream_focus)[1]);
+                                               replay_resident_cells, (*replay_stream_focus)[1], stable_presentation);
                 params.resident_cells = replay_resident_cells;
             } else if (map_residency.active() && options.proxy_world) {
                 const bool was_pending = cell_pump.pending > 0 || cell_pump.requests > 0;
-                render::pump_cells(map_residency, params.stream_focus, cell_pump);
+                render::pump_cells(map_residency, params.stream_focus, cell_pump, stable_presentation);
                 params.resident_cells = cell_pump.pres;
                 if (cell_pump.requests || cell_pump.pending) ++cell_pump_updates;
                 if (was_pending && !cell_pump.requests && !cell_pump.pending) { // a cell crossing has finished streaming

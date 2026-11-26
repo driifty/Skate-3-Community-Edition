@@ -232,7 +232,8 @@ class VideoCalibrationScreen;
 struct HostSettingRow; // host_settings.hpp
 class OptionsScreen final : public RetailScreen {
 public:
-    OptionsScreen(std::shared_ptr<const AptMovieContext>, const CrossbarTables&, GameSettings&);
+    OptionsScreen(std::shared_ptr<const AptMovieContext>, const CrossbarTables&, GameSettings&,
+                  std::string name = "GameSettings", std::string initial_host_screen = {});
     void set_video_calibration(VideoCalibrationScreen* screen) { calibration_ = screen; }
     void set_fps_counter(bool enabled, std::function<void(bool)> save) {
         fps_counter_ = enabled;
@@ -261,6 +262,7 @@ private:
     void change(int row, int direction);
     const CrossbarTables& tables_;
     GameSettings& settings_;
+    std::string initial_host_screen_;
     VideoCalibrationScreen* calibration_ = nullptr;
     bool fps_counter_ = false;
     std::function<void(bool)> save_fps_counter_;

@@ -70,8 +70,11 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
         if (m.retail->shader.starts_with("environment.decal")) v.flags |= visual_material_flags::decal_shader;
         if (m.retail->render_flags & 4u) v.flags |= visual_material_flags::two_sided;
         if (retail_material_culls_back(m.retail->shader)) v.flags |= visual_material_flags::culls_back;
-        if (m.retail->shader.starts_with("water.") || m.retail->shader == "ocean.default")
+        if (m.retail->shader.starts_with("water.") || m.retail->shader.starts_with("ocean.default"))
             v.flags |= visual_material_flags::water_surface;
+        if (std::any_of(m.retail->parameters.begin(), m.retail->parameters.end(),
+                        [](const auto& parameter) { return parameter.name == "__world_water_horizon"; }))
+            v.flags |= visual_material_flags::water_surface | visual_material_flags::water_horizon;
         v.family = m.retail->family;
         // REFERENCE state: Skate 2 simple_materials.wgsl foliage_colour; S3 native state pending.
         if(v.family==9u||v.family==10u||m.retail->shader=="environmentsimple.alphatest")v.alpha_cutoff=30.f/255.f;

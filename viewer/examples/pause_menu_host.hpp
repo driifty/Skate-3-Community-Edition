@@ -13,6 +13,7 @@
 #include "skate3/assets/big_archive.hpp"
 #include "skate3/assets/apt_renderer.hpp"
 #include "skate3/assets/host_graphics.hpp"
+#include "ce_mods_icon.hpp"
 #include "skate3/assets/crossbar_menu.hpp"
 #include "skate3/assets/challenge_map.hpp"
 #include "skate3/assets/mission_entry.hpp"
@@ -730,7 +731,7 @@ public:
     // the one taking keys now (null: none); the host feeds it the window's key queue (TextEntryPopup::key). A new typed entry
     // goes in this list, not into its own key handling.
     assets::TextEntryPopup* typing()const{
-        for(auto* entry:{cheat_entry_.get(),name_entry_.get(),save_park_.get(),chat_entry_.get(),swap_name_.get(),settings_entry_.get()})if(entry&&entry->entering())return entry; // ==== skater setups ==== a setup's name; a settings row's text
+        for(auto* entry:{cheat_entry_.get(),name_entry_.get(),save_park_.get(),chat_entry_.get(),swap_name_.get(),settings_entry_.get(),mods_entry_.get()})if(entry&&entry->entering())return entry; // ==== skater setups ==== a setup's name; a settings row's text
         return nullptr;}
     // Extras > Enter Cheat Code: the accepted text reaches extras_screen()->on_code.
     assets::ExtrasScreen* extras_screen()const{return extras_;}
@@ -2022,7 +2023,8 @@ private:
         const char* replay_movie=skate_create?"source/screens/replay2/replay_editor3":"source/screens/replay2/replay_editor2";
         std::cout<<"REPLAY_EDITOR "<<(skate_create?"Skate.Create (CCF0007) granted: replay_editor3 + replay_help2":"stock: replay_editor2 + replay_help")<<'\n';
         for(const auto& [row,movie]:std::initializer_list<std::pair<const char*,const char*>>{
-                {"GameSettings","source/screens/options/options"},{"TrickGuide","source/screens/tricks/trickguide"},
+                {"GameSettings","source/screens/options/options"},{"Mods","source/screens/options/options"},
+                {"TrickGuide","source/screens/tricks/trickguide"},
                 {"MusicPlayer","source/screens/musicplayer/musicplayertest"},{"Extras","source/screens/main/extras"},
                 {"SkateProfileOffline","source/screens/profile/offline_skateProfile"},{"MyCareerTeam","source/screens/TeamSkater_Selection/team_management"},
                 {"ReplayEditor",replay_movie},{"EnterSkatePark","source/screens/skatepark/parksetup"},
@@ -2037,6 +2039,11 @@ private:
                     if(o.game_big_dir)guide->db_big=*o.game_big_dir/"db.big";screen=std::move(guide);}
                 else if(name=="MusicPlayer"){auto player=std::make_unique<assets::MusicPlayerScreen>(context,settings_,&music_backend);music_player_screen_=player.get();screen=std::move(player);}
                 else if(name=="GameSettings"){auto options=std::make_unique<assets::OptionsScreen>(context,*crossbar_tables,settings_);options_=options.get();screen=std::move(options);}
+                else if(name=="Mods"){
+                    auto mods=std::make_unique<assets::OptionsScreen>(context,*crossbar_tables,settings_,"Mods","core:mods/mods");
+                    mods_=mods.get();
+                    screen=std::move(mods);
+                }
                 else if(name=="SkateProfileOffline"){
                     auto profile = std::make_unique<assets::ProfileScreen>(context, profile_save(), career_progression());
                     profile->statistics=[this](bool bests){return profile_save().statistics().rows(bests,settings_.units);};
@@ -2317,6 +2324,11 @@ private:
             if(options_)try{ // ==== text entry ==== a settings screen's typed row (HostSettingRow::typed: a video's file name), over the list
                 settings_entry_=std::make_unique<assets::TextEntryPopup>(context);configure_screen(*settings_entry_);options_->text_popup=settings_entry_.get();
             }catch(const std::exception& e){std::cerr<<"FE screen Popup (settings entry) unavailable: "<<e.what()<<'\n';}
+            if(mods_)try{
+                mods_entry_=std::make_unique<assets::TextEntryPopup>(context);
+                configure_screen(*mods_entry_);
+                mods_->text_popup=mods_entry_.get();
+            }catch(const std::exception& e){std::cerr<<"FE screen Popup (mods entry) unavailable: "<<e.what()<<'\n';}
             try{ // ==== online chat ==== T in an online game: the server's limits (1 to 200 printable ASCII characters)
                 chat_entry_=std::make_unique<assets::TextEntryPopup>(context);configure_screen(*chat_entry_);
                 chat_entry_->title_id="#Lobby Chat"; // the Rust port's heading; otherwise the cheat code entry's prompt as it is
@@ -2505,6 +2517,10 @@ private:
         if(freeskate_options)freeskate_options->textures=fe_lookup;
         pause_fe->set_free_skate_options(freeskate_options.get());
         for(const auto& s:submenus_)pause_fe->add_screen(s->name(),s.get());
+        if(mods_){
+            crossbar_model->facts.mods_available=true;
+            crossbar->mods_icon={add_texture(ce_mods_icon::make_texture()),ce_mods_icon::size,ce_mods_icon::size};
+        }
         pause_fe->player_list_ready=[this]{return player_list_&&player_list_->players&&!player_list_->players().empty();}; // ==== online ====
         // Crossbar sub-options (StartHub OnMenuSelect 0x8261E4A0). Learn > On Screen Help (kind 4): sub 0 toggles the Trick
         // Analyzer (+0x9F) and turns the Manual Meter (+0xA1) off, sub 1 the reverse; then PopToState(0) closes the pause menu.
@@ -3377,6 +3393,8 @@ private:
     assets::TrickAnalyzerInput analyzer_input_; // ==== trick analyzer ==== GameInputManager + 112
     bool trace_analyzer_=false;
     assets::OptionsScreen* options_=nullptr;
+    assets::OptionsScreen* mods_=nullptr;
+    std::unique_ptr<assets::TextEntryPopup> mods_entry_;
     assets::GameSettings settings_;
     bool trace_screens_=false,goofy_=false;
     assets::ExtrasScreen* extras_=nullptr;

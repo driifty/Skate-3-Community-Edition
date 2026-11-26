@@ -822,8 +822,10 @@ std::u16string literal_utf16(const std::string& value) {
 }
 } // namespace
 
-OptionsScreen::OptionsScreen(std::shared_ptr<const AptMovieContext> movie, const CrossbarTables& tables, GameSettings& settings)
-    : RetailScreen(std::move(movie), "GameSettings", {}), tables_(tables), settings_(settings) {
+OptionsScreen::OptionsScreen(std::shared_ptr<const AptMovieContext> movie, const CrossbarTables& tables,
+                             GameSettings& settings, std::string name, std::string initial_host_screen)
+    : RetailScreen(std::move(movie), name, {}), tables_(tables), settings_(settings),
+      initial_host_screen_(std::move(initial_host_screen)) {
     if (tables_.settings_rows.empty() || tables_.settings_screens.empty()) events.push_back("GameSettings: no settings tables in the executable image");
 }
 bool OptionsScreen::is_open() const { return RetailScreen::is_open() || (calibration_ && calibration_->is_open()) || (text_popup && text_popup->is_open()); }
@@ -931,10 +933,11 @@ void OptionsScreen::on_open() { // OnEnter 0x8260BF58 (+68 = 0) and intro comple
     host_stack_.clear();                       // HOST
     host_revision_ = host_settings().revision; // HOST
     direct_ = false;
-    if (!open_on.empty()) { // HOST: straight to that host screen
-        if (const int k = host_settings().find(open_on); k >= 0) { screen_ = kHostScreen + k; direct_ = true; }
-        open_on.clear();
+    const auto& entry = open_on.empty() ? initial_host_screen_ : open_on;
+    if (!entry.empty()) {
+        if (const int k = host_settings().find(entry); k >= 0) { screen_ = kHostScreen + k; direct_ = true; }
     }
+    open_on.clear();
     queue_state(1);
 }
 void OptionsScreen::change(int row, int direction) { // ReceiveInput 0x8260C258, left / right on the highlighted row

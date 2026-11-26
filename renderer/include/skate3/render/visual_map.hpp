@@ -81,6 +81,7 @@ inline constexpr std::uint32_t water_surface = 1u << 27; // HOST ripple shading 
 inline constexpr std::uint32_t board_deck = 1u << 28;
 inline constexpr std::uint32_t board_truck = 2u << 28;
 inline constexpr std::uint32_t board_wheel = 3u << 28;
+inline constexpr std::uint32_t water_horizon = 1u << 30; // world-water sea backdrop uses the live cube
 inline constexpr std::uint32_t actor_slot_shift = 16;
 } // namespace visual_material_flags
 

@@ -91,6 +91,7 @@ layout(set = 0, binding = 10, std140) uniform ShadowFrame {
     vec4 host_lamp_dirs[64];
     // HOST mod Live Reflections: x 1 while the live cube (binding 15) is complete and in use.
     vec4 host_reflect;
+    vec4 host_water_planes; // count, then waterline heights in atlas order
     // HOST mod Atmosphere: x fog (0 off, 1 light, 2 medium, 3 heavy), y Subsurface Skin (0 off, 1 on), z light bloom strength
     // (0..2, 1 the default).
     vec4 host_atmos;
@@ -101,7 +102,7 @@ layout(set = 0, binding = 10, std140) uniform ShadowFrame {
     vec4 host_glows[16];        // HOST (custom maps): an emissive object's halo: xyz centre, w radius
     vec4 host_glow_colours[16]; // rgb its colour (brightest channel 1), w its Emission Strength
     vec4 host_glow_params;      // x custom halos from the front, y All Mart sign lights from the back
-    vec4 host_lamp_grid;        // origin X/Z and inverse cell size
+    vec4 host_lamp_grid;        // local origin X/Z, inverse light and head cell sizes
     uvec4 host_lamp_cells[256]; // 16 x 16: light bits, then head bits
     vec4 host_halo_screen;      // framebuffer pixel to band scale
     uvec4 host_halo_masks[32];  // horizontal bands in xy, vertical bands in zw
@@ -161,6 +162,7 @@ layout(set = 0, binding = 15) uniform textureCube host_reflect_map;
 #ifdef SKATE3_NATIVE_WORLD
 layout(set = 0, binding = 18) uniform texture2D host_water_reflection;
 const uint FLAG_WATER_SURFACE = 1u << 27;
+const uint FLAG_WATER_HORIZON = 1u << 30;
 #endif
 // Set in main(): the live cube replaces every reflection cube lookup. Off in the capture pass itself (pc.camera_position.w = 1),
 // which keeps the retail cubes: the cube is never read while it is drawn.
@@ -255,12 +257,14 @@ vec4 s3_native_constant(uint id,int guest){
 #endif
 #endif
 #ifdef SKATE3_NATIVE_WORLD
-#define s3_world_grad(image,p,dx,dy) textureGrad(image,vec2((p).x,1.0-(p).y),vec2((dx).x,-(dx).y),vec2((dy).x,-(dy).y))
+float s3_world_footprint = 1.0;
+float s3_live_cube_weight = 1.0;
+#define s3_world_grad(image,p,dx,dy) textureGrad(image,vec2((p).x,1.0-(p).y),vec2((dx).x,-(dx).y)*s3_world_footprint,vec2((dy).x,-(dy).y)*s3_world_footprint)
 #define s3_world_lod(image,p,lod) textureLod(image,vec2((p).x,1.0-(p).y),lod)
 #define s3_world_atlas_grad(image,p,dx,dy) textureGrad(image,(p).xy,dx,dy)
 #define s3_world_atlas_lod(image,p,lod) textureLod(image,(p).xy,lod)
-#define s3_world_cube_grad(image,p,dx,dy) (s3_host_live_reflect ? textureGrad(samplerCube(host_reflect_map,samplers[2]),s3_host_reflect_dir(p),s3_host_reflect_dir(dx),s3_host_reflect_dir(dy)) : textureGrad(image,p,dx,dy))
-#define s3_world_cube_lod(image,p,lod) (s3_host_live_reflect ? textureLod(samplerCube(host_reflect_map,samplers[2]),s3_host_reflect_dir(p),lod) : textureLod(image,p,lod))
+#define s3_world_cube_grad(image,p,dx,dy) (s3_host_live_reflect ? textureGrad(samplerCube(host_reflect_map,samplers[2]),s3_host_reflect_dir(p),s3_host_reflect_dir(dx),s3_host_reflect_dir(dy)) * s3_live_cube_weight : textureGrad(image,p,dx,dy))
+#define s3_world_cube_lod(image,p,lod) (s3_host_live_reflect ? textureLod(samplerCube(host_reflect_map,samplers[2]),s3_host_reflect_dir(p),lod) * s3_live_cube_weight : textureLod(image,p,lod))
 // Dynamic Lighting supplies the lightmap and the near cascade's attenuation through exposure.
 // The translated program reads a white lightmap (bank word 33) and zero coverage in the blurred cascade.
 bool s3_host_dynamic_lighting = false;
@@ -328,14 +332,17 @@ vec3 host_sky_radiance(vec3 d) {
     st.y = clamp(st.y, 0.5 / rows, 1.0 - 0.5 / rows); // no wrap across the poles (u repeats: the seam filters across)
     return textureLod(sampler2D(host_sky_map, samplers[0]), st, 0.0).rgb;
 }
-vec3 host_sky_irradiance(vec3 n) { // normalised: the mean irradiance has luminance 1
+vec3 host_sky_diffuse(vec3 n) { // unnormalised linear irradiance
     n = host_sky_rotate(n);
     vec3 e = s3_frame.host_sky_sh[0].rgb * 0.282095
            + s3_frame.host_sky_sh[1].rgb * (0.488603 * n.y) + s3_frame.host_sky_sh[2].rgb * (0.488603 * n.z) + s3_frame.host_sky_sh[3].rgb * (0.488603 * n.x)
            + s3_frame.host_sky_sh[4].rgb * (1.092548 * n.x * n.y) + s3_frame.host_sky_sh[5].rgb * (1.092548 * n.y * n.z)
            + s3_frame.host_sky_sh[6].rgb * (0.315392 * (3.0 * n.z * n.z - 1.0)) + s3_frame.host_sky_sh[7].rgb * (1.092548 * n.x * n.z)
            + s3_frame.host_sky_sh[8].rgb * (0.546274 * (n.x * n.x - n.y * n.y));
-    return max(e, vec3(0.0)) * s3_frame.host_sky_sh[0].w;
+    return max(e, vec3(0.0));
+}
+vec3 host_sky_irradiance(vec3 n) { // normalised: the mean irradiance has luminance 1
+    return host_sky_diffuse(n) * s3_frame.host_sky_sh[0].w;
 }
 // How much light the custom sky gives against the retail day: its sky (the upper hemisphere's median) at its scale over the retail
 // sky level 0.35, 0.02..1. A night sky (or Sky Brightness turned down) darkens the scene; a day sky leaves it as it is.
@@ -358,7 +365,7 @@ float host_night() {
 }
 float host_lamp_strength() {
     const float mode = s3_frame.host_lamp_params.y;
-    if (mode == 0.0 || s3_frame.host_lamp_params.x == 0.0) return 0.0;
+    if (mode == 0.0 || (s3_frame.host_lamp_params.x == 0.0 && s3_frame.host_lamp_params.w == 0.0)) return 0.0;
     if (mode == 2.0) return 1.0;
     return s3_frame.host_sky.x != 0.0 ? 1.0 - smoothstep(0.25, 0.5, host_sky_level()) : 0.0;
 }
@@ -415,10 +422,15 @@ float host_lamp_occlusion(vec3 p, uint lamp, float bias) {
     }
     return blocked / 9.0;
 }
-uvec4 host_lamp_cell(vec3 p) {
-    const vec2 cell = floor((p.xz - s3_frame.host_lamp_grid.xy) * s3_frame.host_lamp_grid.z);
-    if (any(lessThan(cell, vec2(0.0))) || any(greaterThanEqual(cell, vec2(16.0)))) return uvec4(0u);
-    return s3_frame.host_lamp_cells[int(cell.y) * 16 + int(cell.x)];
+uvec2 host_lamp_mask(vec3 p, bool heads) {
+    const vec4 grid = s3_frame.host_lamp_grid;
+    if (grid.z <= 0.0 || (heads && grid.w <= 0.0)) return uvec2(0u);
+    // Both grids are centred on the main camera, including when a reflection renders.
+    const vec2 local = p.xz - grid.xy;
+    const vec2 cell = floor(heads ? (local - 8.0 / grid.z) * grid.w + 8.0 : local * grid.z);
+    if (any(lessThan(cell, vec2(0.0))) || any(greaterThanEqual(cell, vec2(16.0)))) return uvec2(0u);
+    const uvec4 mask = s3_frame.host_lamp_cells[int(cell.y) * 16 + int(cell.x)];
+    return heads ? mask.zw : mask.xy;
 }
 // Visit the same lamps in the same order as the full list.
 int host_next_light(inout uvec2 mask) {
@@ -487,7 +499,7 @@ vec3 host_lamp_light(vec3 n, vec3 p, float strength, bool world_receiver, out ve
     const vec3 to_skater = s3_frame.host_skater_bounds.xyz - p;
     const float shadow_range = world_receiver && s3_frame.host_skater_bounds.w > 0.0
         ? 1.0 - smoothstep(14.0 * 14.0, 18.0 * 18.0, dot(to_skater, to_skater)) : 0.0;
-    uvec2 lamps = host_lamp_cell(p).xy;
+    uvec2 lamps = host_lamp_mask(p, false);
     while ((lamps.x | lamps.y) != 0u) {
         const int i = host_next_light(lamps);
         vec3 l;
@@ -531,7 +543,7 @@ void host_lamp_dynamic(vec3 n, vec3 g, vec3 v, vec3 p, float strength, vec4 spec
     const vec3 lamp_base = host_source_colour(vec3(1.0, 0.78, 0.52), s3_frame.host_lamp_temperature);
     const vec3 to_skater = s3_frame.host_skater_bounds.xyz - p;
     const float shadow_range = s3_frame.host_skater_bounds.w > 0.0 ? 1.0 - smoothstep(14.0 * 14.0, 18.0 * 18.0, dot(to_skater, to_skater)) : 0.0;
-    uvec2 lamps = host_lamp_cell(p).xy;
+    uvec2 lamps = host_lamp_mask(p, false);
     while ((lamps.x | lamps.y) != 0u) {
         const int i = host_next_light(lamps);
         vec3 l;
@@ -598,7 +610,7 @@ vec3 host_skin_response(vec3 n, vec3 v, vec3 l, float base_wrap) {
 vec3 host_skin_lamps(vec3 n, vec3 v, vec3 p, float strength) {
     vec3 sum = vec3(0.0);
     const vec3 lamp_base = host_source_colour(vec3(1.0, 0.78, 0.52), s3_frame.host_lamp_temperature);
-    uvec2 lamps = host_lamp_cell(p).xy;
+    uvec2 lamps = host_lamp_mask(p, false);
     while ((lamps.x | lamps.y) != 0u) {
         const int i = host_next_light(lamps);
         vec3 l;
@@ -679,23 +691,34 @@ vec3 host_tone_in(vec3 c) {
 }
 // HOST mod Atmosphere (render/host_sky.hpp). HOST display choices throughout, not retail data.
 // Fog: a haze with the distance from the camera (from 60 m; Light / Medium / Heavy reach 63 % of their most at 400 / 200 / 100 m
-// more, at most 60 / 75 / 88 %; toned down after the first test) in the colour of the horizon in that direction: the custom sky just above the horizon (as the sky dome shows it
-// there), else a retail-day haze. The world's edge and the line where it meets the sky fade into it.
+// more, at most 60 / 75 / 88 %). Use the sky's broad directional tint so the world fades into the horizon smoothly.
 vec3 host_fog_colour(vec3 view) {
     if (s3_frame.host_sky.x == 0.0) return vec3(0.62, 0.66, 0.72);
-    const vec3 d = vec3(view.x, 0.03 * length(view.xz) + 1e-3, view.z);
-    return tone_out(host_sky_radiance(d) * s3_frame.host_sky.z);
+    // A sharp sample at a fixed panorama latitude stretches cloud and horizon details into vertical bands.
+    // Use the already filtered sky irradiance. Tilt toward the sky to reduce ground bounce in the haze.
+    const vec3 d = normalize(vec3(view.x, 0.6 * length(view.xz) + 1e-3, view.z));
+    const vec3 average_radiance = host_sky_diffuse(d) * (1.0 / 3.14159265358979);
+    return tone_out(average_radiance * s3_frame.host_sky.z);
 }
-float host_fog_amount(float distance) {
+bool host_scene_refinements() { return s3_frame.host_atmos.w > 0.0; }
+float host_fog_amount(vec3 view) {
+    const float distance = length(view);
     const int mode = int(s3_frame.host_atmos.x);
     if (mode <= 0) return 0.0;
     const float reach = mode == 1 ? 400.0 : mode == 2 ? 200.0 : 100.0;
     const float most = mode == 1 ? 0.6 : mode == 2 ? 0.75 : 0.88;
-    return most * (1.0 - exp(-max(distance - 60.0, 0.0) / reach));
+    float optical_depth = max(distance - 60.0, 0.0) / reach;
+    if (host_scene_refinements()) {
+        // Favor low sight lines. Nearby obstacles stay outside the haze.
+        const float low_angle = 1.0 - smoothstep(0.03, 0.32, abs(view.y) / max(distance, 1.0));
+        const float dusk = 1.0 - abs(2.0 * host_night() - 1.0);
+        optical_depth += max(distance - 28.0, 0.0) / 420.0 * low_angle * (0.30 + 0.65 * dusk);
+    }
+    return most * (1.0 - exp(-optical_depth));
 }
-// Light bloom: the soft glow in the air around a lit lamp head or spotlight, along the view ray to this pixel (only where the light
-// is in front of the surface): exp(-(miss / r)^2), r growing with the distance so a far lamp keeps a visible halo.
-vec3 host_light_halo(vec3 p, float strength) {
+// Street lamp bloom follows the viewing ray. Its radius grows slowly with distance.
+// The sky provides a ray direction but never occludes the halo.
+vec3 host_light_halo(vec3 view, float strength, bool sky) {
     const int count = min(int(s3_frame.host_lamp_params.w), 64);
     uvec2 heads;
     if (pc.camera_position.w == 0.0) {
@@ -708,10 +731,9 @@ vec3 host_light_halo(vec3 p, float strength) {
     }
     if ((heads.x | heads.y) == 0u) return vec3(0.0);
     const vec3 cam = pc.camera_position.xyz;
-    const vec3 v = p - cam;
-    const float len = length(v);
+    const float len = length(view);
     if (len < 1e-3) return vec3(0.0);
-    const vec3 dir = v / len;
+    const vec3 dir = view / len;
     float halo = 0.0;
     vec3 halo_colour = vec3(0.0);
     const vec3 fallback = host_lamp_display_colour(vec3(1.0, 0.86, 0.62));
@@ -719,13 +741,17 @@ vec3 host_light_halo(vec3 p, float strength) {
         const int i = host_next_light(heads);
         const vec3 to = s3_frame.host_lamp_heads[i].xyz - cam;
         const float t = dot(to, dir);
-        if (t <= 0.2 || t > len) continue;
+        if (t <= 0.2 || (!sky && t >= len)) continue;
         const vec3 offset = to - dir * t;
         const float miss2 = dot(offset, offset);
-        const float radius = 0.22 + 0.008 * t; // tighter after the first test (0.35 + 0.015 t read as blobs)
+        const float radius = 0.22 + 0.008 * t;
         const float radius2 = radius * radius;
         if (miss2 > 16.0 * radius2) continue; // beyond four radii the Gaussian tail is below 1.2e-7
-        const float weight = exp(-miss2 / radius2) * s3_frame.host_lamp_heads[i].w;
+        // A nearby foreground surface clips the halo over its physical radius.
+        // The ramp also keeps lighting steady when the head crosses the near plane.
+        const float depth_fade = sky ? 1.0 : smoothstep(0.0, radius, len - t);
+        const float near_fade = smoothstep(0.2, 0.55, t);
+        const float weight = exp(-miss2 / radius2) * depth_fade * near_fade * s3_frame.host_lamp_heads[i].w;
         halo += weight;
         halo_colour += host_head_display_colour(i, fallback) * weight;
     }
@@ -762,7 +788,7 @@ float host_lamp_glow(vec3 n, vec3 p, float strength, out vec3 colour) {
     float glow = 0.0;
     const vec3 fallback = host_lamp_display_colour(vec3(1.0, 0.9, 0.7));
     colour = fallback;
-    uvec2 heads = host_lamp_cell(p).zw;
+    uvec2 heads = host_lamp_mask(p, true);
     while ((heads.x | heads.y) != 0u) {
         const int i = host_next_light(heads);
         const vec3 to = s3_frame.host_lamp_heads[i].xyz - p;
@@ -830,7 +856,8 @@ vec3 host_dynamic_light(vec3 n, vec3 p, float baked) {
         const vec3 sun = dot(s3_frame.host_sky_sun.rgb, vec3(1.0)) > 0.0 ? min(s3_frame.host_sky_sun.rgb * s * (0.45 / (4.0 * 3.14159265 * 0.35)), vec3(0.9))
                                                                        : vec3(1.0, 0.95, 0.86) * (0.45 * host_sky_level());
         const vec3 direct = host_source_colour(sun, s3_frame.host_sun_temperature) * (ndl * shadow * crease);
-        const vec3 indirect = sky * occlusion;
+        const vec3 sky_fill = host_scene_refinements() ? vec3(0.005, 0.007, 0.010) * host_night() : vec3(0.0);
+        const vec3 indirect = (sky + sky_fill) * occlusion;
         host_sun_share = dot(direct, vec3(0.2126, 0.7152, 0.0722)) / max(dot(direct + indirect, vec3(0.2126, 0.7152, 0.0722)), 1e-5);
         return direct + indirect;
     }
@@ -844,27 +871,55 @@ vec3 host_dynamic_light(vec3 n, vec3 p, float baked) {
 #ifdef SKATE3_NATIVE_WORLD
 // HOST water appearance, deliberately layered over the retail material. Use
 // gradients of travelling waves so the reflection bends with the surface.
-vec2 host_water_slope(vec2 position, float seconds, float distance_to_eye) {
-    const vec2 fine_a = vec2(0.91, 0.41), fine_b = vec2(-0.52, 0.85);
-    const vec2 broad_a = vec2(0.33, 0.94), broad_b = vec2(0.82, -0.57);
-    const float fine = 1.0 - smoothstep(6.0, 35.0, distance_to_eye);
-    return broad_a * (0.088 * cos(dot(position, broad_a) * 2.4 - seconds * 2.1))
-         + broad_b * (0.046 * cos(dot(position, broad_b) * 4.1 - seconds * 2.7))
-         + fine * (fine_a * (0.044 * cos(dot(position, fine_a) * 12.2 - seconds * 5.1))
-                 + fine_b * (0.029 * cos(dot(position, fine_b) * 17.3 - seconds * 6.2)));
+vec2 host_water_wave(vec2 direction, float amplitude, float frequency, float speed,
+                     vec2 position, vec2 dx, vec2 dy, float seconds) {
+    // Fade waves whose phase changes too far within one pixel. In particular,
+    // ocean swells seen near the horizon should not turn into screen-size bands.
+    const float phase_width = frequency * (abs(dot(dx, direction)) + abs(dot(dy, direction)));
+    const float weight = 1.0 - smoothstep(0.75, 3.14, phase_width);
+    return direction * (amplitude * weight * cos(dot(position, direction) * frequency - seconds * speed));
 }
 
-vec3 host_water_colour(vec3 colour, vec3 normal, vec3 to_eye, vec3 sun, inout float alpha) {
+vec2 host_water_slope(vec2 position, float seconds, float distance_to_eye) {
+    const vec2 dx = dFdx(position), dy = dFdy(position);
+    const float fine = 1.0 - smoothstep(6.0, 35.0, distance_to_eye);
+    return host_water_wave(vec2(0.33, 0.94), 0.088, 2.4, 2.1, position, dx, dy, seconds)
+         + host_water_wave(vec2(0.82, -0.57), 0.046, 4.1, 2.7, position, dx, dy, seconds)
+         + fine * (host_water_wave(vec2(0.91, 0.41), 0.044, 12.2, 5.1, position, dx, dy, seconds)
+                 + host_water_wave(vec2(-0.52, 0.85), 0.029, 17.3, 6.2, position, dx, dy, seconds));
+}
+
+vec3 host_water_colour(vec3 colour, vec3 normal, vec3 to_eye, vec3 sun, bool flowing, bool horizon, inout float alpha) {
     const float distance_to_eye = length(pc.camera_position.xyz - world_position);
-    const vec2 slope = host_water_slope(world_position.xz, s3_frame.water_time.x, distance_to_eye);
-    const vec3 surface = normalize(normal + vec3(-slope.x, 0.0, -slope.y));
+    const vec3 axis = abs(normal.x) < 0.9 ? vec3(1, 0, 0) : vec3(0, 0, 1);
+    const vec3 tangent = normalize(axis - normal * dot(axis, normal));
+    const vec3 bitangent = cross(tangent, normal);
+    vec3 sample_position = world_position;
+    if (flowing) {
+        // Transport ripples with gravity projected into the surface. On level
+        // water this term vanishes and the travelling waves supply motion.
+        const vec3 downhill = normal * normal.y - vec3(0, 1, 0);
+        sample_position -= downhill * (1.4 * s3_frame.water_time.x);
+    }
+    const vec2 plane_position = vec2(dot(sample_position, tangent), dot(sample_position, bitangent));
+    // The backdrop covers kilometres. Use slower, longer swells to keep
+    // fine pool ripples from shimmering at the horizon.
+    const vec2 wave_position = plane_position * (horizon ? 0.12 : 1.0);
+    const float wave_time = s3_frame.water_time.x * (horizon ? 0.45 : 1.0);
+    const vec2 slope = host_water_slope(wave_position, wave_time, distance_to_eye) * (horizon ? 0.65 : 1.0);
+    const vec3 surface = normalize(normal - tangent * slope.x - bitangent * slope.y);
     const vec3 ray = reflect(-to_eye, surface);
     const float incidence = clamp(dot(surface, to_eye), 0.0, 1.0);
     // Schlick Fresnel for an air-to-water boundary (IOR approximately 1.33).
     const float grazing = pow(1.0 - incidence, 5.0);
     const float fresnel = 0.0204 + (1.0 - 0.0204) * grazing;
     const float daylight = 1.0 - host_night();
-    vec3 result = mix(colour, colour * vec3(0.76, 0.94, 1.02) + vec3(0.012, 0.044, 0.050) * daylight, 0.44);
+    // PROVISIONAL CE presentation. Use the retail surface's brightness to keep
+    // its texture and shadows, and shift the water beneath the reflections to blue.
+    const float water_luminance = dot(colour, vec3(0.2126, 0.7152, 0.0722));
+    const vec3 water_tint = water_luminance * vec3(0.78, 0.94, 1.02)
+                          + daylight * vec3(0.012, 0.020, 0.032);
+    vec3 result = mix(colour, water_tint, mix(0.10, 0.24, daylight));
     result *= 1.0 + 0.13 * dot(slope, vec2(4.0, 3.0));
     vec3 reflection = result;
     float weight = 0.0;
@@ -872,22 +927,48 @@ vec3 host_water_colour(vec3 colour, vec3 normal, vec3 to_eye, vec3 sun, inout fl
         reflection = textureLod(samplerCube(host_reflect_map, samplers[2]), ray, 0.0).rgb;
         weight = 0.24 + fresnel * 0.62;
     }
-    const float height = s3_frame.host_reflect.y;
-    const float on_plane = 1.0 - smoothstep(0.10, 0.32, abs(world_position.y - height));
-    if (s3_frame.host_reflect.z > 0.0 && on_plane > 0.0) {
+    int plane = -1;
+    float gap = 0.32;
+    const int plane_count = horizon ? 0 : int(s3_frame.host_water_planes.x);
+    for (int i = 0; i < plane_count; ++i) {
+        const float candidate_gap = abs(world_position.y - s3_frame.host_water_planes[i + 1]);
+        if (candidate_gap >= gap) continue;
+        gap = candidate_gap;
+        plane = i;
+    }
+    const float planar_weight = (1.0 - smoothstep(0.10, 0.32, gap))
+                              * smoothstep(0.90, 0.99, normal.y)
+                              * (1.0 - smoothstep(90.0, 110.0, distance_to_eye));
+    if (plane >= 0 && planar_weight > 0.0) {
         // Same projection as the main view with a Y mirror around the surface.
+        const float height = s3_frame.host_water_planes[plane + 1];
         const vec4 clip = pc.view_projection * vec4(world_position.x, 2.0 * height - world_position.y, world_position.z, 1.0);
-        vec2 sample_uv = clip.xy / clip.w * 0.5 + 0.5;
+        vec2 sample_uv = clip.xy / max(clip.w, 0.0001) * 0.5 + 0.5;
         const vec3 reflected_flat = reflect(-to_eye, normal);
         const vec4 ripple_clip = pc.view_projection * vec4(ray - reflected_flat, 0.0);
         sample_uv += ripple_clip.xy * (0.13 + grazing * 0.065);
         const vec2 border = min(sample_uv, 1.0 - sample_uv);
-        const float valid = on_plane * smoothstep(0.0, 0.045, min(border.x, border.y));
-        const vec3 local = textureLod(sampler2D(host_water_reflection, samplers[2]), sample_uv, 0.0).rgb;
+        const float valid = planar_weight * smoothstep(0.0, 0.045, min(border.x, border.y));
+        // Clamp within the selected tile so bilinear filtering cannot mix waterlines.
+        const vec2 inset = vec2(1.0, 0.5) / vec2(textureSize(sampler2D(host_water_reflection, samplers[2]), 0));
+        const vec2 tile_uv = clamp(sample_uv, inset, 1.0 - inset);
+        const vec2 atlas_uv = vec2((float(plane) + tile_uv.x) * 0.5, tile_uv.y);
+        const vec3 local = textureLod(sampler2D(host_water_reflection, samplers[2]), atlas_uv, 0.0).rgb;
         reflection = mix(reflection, local, valid);
         weight = mix(weight, 0.39 + fresnel * 0.49, valid);
     }
     const float glint = pow(max(0.0, dot(ray, sun)), 120.0) * max(sun.y, 0.0) * daylight;
+    // Where the retail material already blends, a face-on view lets more of
+    // the bed through. Reflections still build opacity at grazing angles.
+    float transmission = (flowing ? 0.07 : 0.14) * daylight * incidence;
+    if (host_scene_refinements() && !horizon) {
+        // A translucent bank stays shallow while a solid surface keeps its
+        // own opacity. Reuse the existing ripples for the small edge detail.
+        const float margin = smoothstep(0.08, 0.30, alpha) * (1.0 - smoothstep(0.42, 0.90, alpha));
+        transmission += 0.11 * margin * incidence * daylight;
+        result *= 1.0 + margin * daylight * clamp(dot(slope, vec2(0.8, -0.5)), -0.09, 0.09);
+    }
+    alpha = mix(alpha, alpha * (1.0 - transmission), 1.0 - fresnel);
     alpha = mix(alpha, 1.0, weight * 0.66);
     return mix(result, reflection, weight) + vec3(1.0, 0.91, 0.76) * glint * 0.21;
 }
@@ -905,10 +986,25 @@ void main() {
     uvec4 m = materials[3u * material];
     uvec4 m2 = materials[3u * material + 1u];
     uvec4 m3 = materials[3u * material + 2u];
+    const bool sky_pixel = (m2.w & 128u) != 0u;
+    vec3 sky_view = vec3(0.0);
+    if (sky_pixel && pc.mode.x == VIEW_LIT) {
+        // map.vert projects dome-local coordinates around (eye.x, anchor,
+        // eye.z). Use that same ray for any world-space glow over the dome.
+        float anchor = 0.0;
+#ifdef SKATE3_NATIVE_WORLD
+        if (m3.w != 0u) anchor = uintBitsToFloat(s3_world_word(m3.w, material, 20));
+#endif
+        if ((m2.w & FLAG_SKATE2_SKY) != 0u) anchor = pc.camera_position.y;
+        sky_view = world_position + vec3(0.0, anchor - pc.camera_position.y, 0.0);
+    }
 #ifdef SKATE3_NATIVE_WORLD
     const bool water_surface = (m2.w & FLAG_WATER_SURFACE) != 0u;
-    if (pc.camera_position.w == 2.0 && (water_surface ||
-        ((m2.w & 128u) == 0u && world_position.y < s3_frame.host_reflect.y - 0.015))) discard;
+    if (pc.camera_position.w >= 2.0) {
+        const int waterline = int(pc.camera_position.w) - 1;
+        if (water_surface || ((m2.w & 128u) == 0u && world_position.y < s3_frame.host_water_planes[waterline] - 0.015))
+            discard;
+    }
 #endif
     // HOST: a live skate.Park prop carries its item-state technique in the vertex (native_uv2.y = b8 + 256 technique,
     // park_session::append_geometry; 0 default, 1 highlight, 2 0x14D5E4F4 selectededges, 3 foreground, 4 0x1202B885). Lightmap and
@@ -1015,6 +1111,18 @@ void main() {
     // Defer alpha rejection until native texture gradients have been evaluated.
     // Terminating lanes here makes subsequent native derivatives undefined.
     bool glass = pc.extra.w != 0u && (m3.x == 13u || m3.x == 16u);
+    const bool foliage = m3.x == 9u || m3.x == 10u; // retail tree.default and animated.tree
+#ifdef SKATE3_NATIVE_WORLD
+    if (host_scene_refinements() && pc.mode.x == VIEW_LIT) {
+        // Less high-frequency detail on distant leaves, without another fetch.
+        if (foliage) s3_world_footprint += 0.45 * smoothstep(30.0, 130.0, distance(world_position, pc.camera_position.xyz));
+        if (m3.x == 13u && s3_host_live_reflect) {
+            const float facing = abs(dot(normalize(world_normal), to_camera));
+            const float edge = 1.0 - facing;
+            s3_live_cube_weight = mix(0.68, 1.30, edge * edge);
+        }
+    }
+#endif
     // Back faces of materials TU3 culls (glass included). The opaque pipeline culls them in the rasterizer; the sorted blend draw is
     // unculled and drops them here, the same image. One primitive covers a whole quad, so this never splits a derivative quad.
     if ((m2.w & FLAG_CULL_BACK) != 0u && !gl_FrontFacing) discard;
@@ -1324,6 +1432,19 @@ void main() {
         // so the input scale is approximate; characters already feed it directly.
         colour = (character || glass || (m2.w & FLAG_DYNAMIC_LIT) != 0u) ? lit : tone_out(lit * lit * uintBitsToFloat(pc.extra.z));
     }
+    const int season = int(s3_frame.host_glow_params.z);
+    if (pc.mode.x == VIEW_LIT && foliage && season > 0) {
+        // Keep bark and baked lighting. Recolour the green portion of the
+        // native result, before night lighting, so it also appears in mirrors.
+        const float lum = dot(colour, vec3(0.2126, 0.7152, 0.0722));
+        const float leaf = smoothstep(0.01, 0.21, (colour.g - colour.r) / max(colour.g, 0.035));
+        const float green = clamp((colour.g - colour.b) / max(colour.g, 0.035), 0.0, 1.0);
+        const vec3 palette = season == 1 ? vec3(0.93, 1.20, 0.61)
+                           : season == 2 ? vec3(0.69, 1.08, 0.57)
+                           : season == 3 ? mix(vec3(1.74, 0.64, 0.28), vec3(1.58, 1.02, 0.33), green)
+                                         : vec3(0.77, 0.91, 0.94);
+        colour = mix(colour, lum * palette, leaf * (season == 3 ? 0.92 : 0.66));
+    }
     // ==== skate 2 world ==== Skate 2's sky (effect `sky`, RECOVERED: Rust environment_shading.rs SKY_PS from sky_defaultPS.updb):
     // gradient desaturated by P1.w and tinted by P1.xyz, plus the clouds - 0.5, squared; the sun glow from the sun table's first row at
     // sin(angle to the sun) / P0.x; sqrt(tonemap(x P0.y x exposure)). P0 / P1 = Skate 2's material_sky/default m_params (0.75, 1.6, 0, 0) /
@@ -1375,6 +1496,7 @@ void main() {
 #endif
     // Street Lamps outside Dynamic Lighting's own path: their light as a share of the light this pixel's finished shading took as
     // full (host_full_light), for the two formulas below; a dynamic pixel also gets their highlight.
+    const uint board_part = (m2.w >> 28u) & 3u;
     vec3 host_lamp_share = vec3(0.0), host_lamp_highlight = vec3(0.0);
     // (and Neon Indicators' light, added to the lamps')
     if ((host_lamps_on > 0.0 || host_neon_on) && !host_dynamic && !host_emissive_material && (m2.w & 128u) == 0u &&
@@ -1387,7 +1509,7 @@ void main() {
         else {
             // the normal map's detail and the gloss map where this pixel's path sampled them (not a translated world program's)
             const bool detail = !native_world && m2.y != 0u && dot(char_n, char_n) > 0.5;
-            const vec3 dn = detail ? (gl_FrontFacing ? char_n : -char_n) : hn;
+            const vec3 dn = detail && board_part != BOARD_DECK ? (gl_FrontFacing ? char_n : -char_n) : hn;
             const float gloss = m2.z != 0u ? masks.r : 0.3;
             vec4 specular = native_world ? vec4(0.0) : vec4(vec3(2.0 * gloss * gloss), 28.0);
             bool native_specular = false;
@@ -1396,7 +1518,8 @@ void main() {
             if (native_character) {
                 native_specular = true;
                 specular = vec4(0.0);
-                const ivec2 registers = s3_native_lamp_registers(s3_native_word(m3.w, 7));
+                const uint program = s3_native_word(m3.w, 7);
+                const ivec2 registers = s3_native_lamp_registers(program);
                 if (registers.x >= 0) {
                     const vec4 direct = strip4(m3.w, 32 + 4 * registers.x);
                     const uint normal_map = s3_native_texture(m3.w, 1);
@@ -1422,18 +1545,34 @@ void main() {
                         const float mask = has_specular_map ? material_texel.r : material_texel.a;
                         specular = vec4(max(direct.rgb, vec3(0.0)) * mask * mask, direct.w);
                     }
+                    // Ordinary and stamped CAC cloth, including ROPA, use fabric.
+                    // Soften the added lamp sheen while preserving the material mask.
+                    if (program == 3487750300u || program == 4115354230u ||
+                        program == 3035638672u || program == 3800798820u) {
+                        specular.rgb *= 0.24;
+                        specular.w = min(specular.w, 18.0);
+                    } else if (host_skin_program(program)) {
+                        specular.rgb *= 0.45;
+                        specular.w = min(specular.w, 35.0);
+                    }
                 }
             }
 #endif
-            const uint board_part = (m2.w >> 28u) & 3u;
             // HOST: only the added lamp sheen is softened. The retail board's
             // sunlight and its diffuse, normal and graphic maps stay in the native program.
-            if (board_part == BOARD_DECK || board_part == BOARD_WHEEL) {
+            if (board_part == BOARD_DECK) {
+                specular = vec4(0.0);
+            } else if (board_part == BOARD_WHEEL) {
                 spec_normal = normalize(mix(hn, spec_normal, 0.55));
-                specular.rgb *= board_part == BOARD_DECK ? 0.18 : 0.25;
+                specular.rgb *= 0.25;
                 specular.w = min(specular.w, 30.0);
             } else if (board_part == BOARD_TRUCK) {
                 specular.rgb *= 0.55;
+                if (host_scene_refinements()) {
+                    const float distance_to_eye = distance(world_position, pc.camera_position.xyz);
+                    specular.rgb *= 1.0 - 0.70 * smoothstep(5.0, 20.0, distance_to_eye);
+                    specular.w = min(specular.w, 44.0);
+                }
             }
             vec3 lamp_diffuse = vec3(0.0);
             if (host_lamps_on > 0.0)
@@ -1450,19 +1589,24 @@ void main() {
             host_lamp_highlight *= exposure * uintBitsToFloat(pc.extra.z);
         }
     }
+    const vec3 deck_base = colour;
+    // The existing board-space frame follows flips and carried poses. Treat only
+    // the grip-facing surface as matte tape, independent of its world orientation.
+    float matte_grip = 0.0;
+    if (board_part == BOARD_DECK && s3_frame.flags.y != 0u && dot(world_normal, world_normal) > 1e-8 &&
+        !host_emissive_material && pc.mode.x == VIEW_LIT &&
+        dot(s3_frame.deck_row[1].xyz, s3_frame.deck_row[1].xyz) > 1e-8) {
+        const float facing = dot(normalize(world_normal), normalize(s3_frame.deck_row[1].xyz));
+        const float pigment = max(base.r, max(base.g, base.b)) - min(base.r, min(base.g, base.b));
+        matte_grip = smoothstep(0.30, 0.65, facing) * (1.0 - smoothstep(0.10, 0.25, pigment));
+    }
     bool host_lamp_done = false; // the Street Lamps' light went in with the sky tint
     if (s3_frame.host_sky.x != 0.0 && pc.mode.x == VIEW_LIT) { // HOST mod: the custom HDRI sky (render/host_sky.hpp)
-        if ((m2.w & 128u) != 0u) {
-            // The retail dome (family 40) is drawn around (camera x, skyAnchor, camera z) (map.vert): the view direction is the vertex
-            // offset with the anchor height relative to the camera.
-            float anchor = 0.0;
-#ifdef SKATE3_NATIVE_WORLD
-            if (m3.w != 0u) anchor = uintBitsToFloat(s3_world_word(m3.w, material, 20));
-#endif
+        if (sky_pixel) {
             // Below the horizon the HDRI is not shown (many skies, the "puresky" ones, have a flat dark band there that read as a hard
             // line): every direction under 1 degree keeps the colour just above the horizon, like haze, so the sky meets the world
             // without a seam.
-            vec3 sky_dir = world_position + vec3(0.0, anchor - pc.camera_position.y, 0.0);
+            vec3 sky_dir = sky_view;
             sky_dir.y = max(sky_dir.y, 0.0175 * length(sky_dir.xz));
             colour = tone_out(host_sky_radiance(sky_dir) * s3_frame.host_sky.z);
             alpha = 1.0;
@@ -1475,11 +1619,17 @@ void main() {
             // goes in: its program's result is a tone-mapped picture of full daylight, bright and pale, and scaling that picture
             // down for the night left skin a flat grey-brown (the curve's shoulder had already squeezed lit against shaded and
             // washed the colour out). Scaled in the curve's input, a dark skater keeps the contrast and colour a dark scene has.
-            if (world_receiver) colour *= sqrt(t * t + host_lamp_share);
+            const vec3 sky_fill = host_scene_refinements() ? vec3(0.006, 0.009, 0.014) * host_night() : vec3(0.0);
+            if (world_receiver) colour *= sqrt(t * t + sky_fill + host_lamp_share);
             // At night the skater also takes more of the sky's light than the world does (x 2.5 at full night, HOST display choice):
             // at a spawn point 20 m from the nearest lamp the moonlight is all that shapes him, and at the world's level he was a
             // dark figure on a dark street (the lamps-off test showed good form, too dark to read). Films light actors at night
             // the same way.
+            else if (board_part == BOARD_DECK) {
+                const vec3 sky_energy = t * t;
+                const float neutral = dot(sky_energy, vec3(0.2126, 0.7152, 0.0722));
+                colour = tone_out(host_tone_in(colour) * mix(sky_energy, vec3(neutral), matte_grip));
+            }
             else colour = tone_out(host_tone_in(colour) * (t * t * mix(1.0, 2.5, host_night()) + host_lamp_share));
             host_lamp_done = true;
         }
@@ -1487,10 +1637,25 @@ void main() {
     // Street Lamps where the sky tint above did not run (no custom sky, or Sky Lighting off), outside Dynamic Lighting
     if ((host_lamps_on > 0.0 || host_neon_on) && !host_lamp_done) {
         if (world_receiver) colour *= sqrt(1.0 + host_lamp_share);
-        else colour = tone_out(host_tone_in(colour) * (1.0 + host_lamp_share));
+        else if (board_part != BOARD_DECK) colour = tone_out(host_tone_in(colour) * (1.0 + host_lamp_share));
     }
-    // the lamps' highlight on a dynamic pixel, through the game's tone curve with the rest
-    if (dot(host_lamp_highlight, vec3(1.0)) > 0.0) colour = tone_out(host_tone_in(colour) + host_lamp_highlight);
+    // PROVISIONAL CE: lift the printed wood with a uniform diffuse gain.
+    // Per-channel boosts through the tone curve push saturated ink towards white.
+    if (!world_receiver && board_part == BOARD_DECK) {
+        const float lamp_energy = dot(host_lamp_share, vec3(0.2126, 0.7152, 0.0722));
+        const float gain = mix(0.55, 0.28, matte_grip) * sqrt(lamp_energy / (1.0 + lamp_energy));
+        const float peak = max(colour.r, max(colour.g, colour.b));
+        const float base_peak = max(deck_base.r, max(deck_base.g, deck_base.b));
+        const float headroom = max(0.88 - peak, 0.0);
+        // Use the original print's brightness so a nearby lamp can still
+        // reveal the artwork when the night sky contributes almost nothing.
+        const vec3 ink = peak > 1e-5 ? colour * (base_peak / peak) : deck_base;
+        colour += ink * (gain * headroom);
+        const float neutral_blue = max(colour.r, colour.g);
+        colour.b = mix(colour.b, min(colour.b, neutral_blue), matte_grip);
+    }
+    if (dot(host_lamp_highlight, vec3(1.0)) > 0.0)
+        colour = tone_out(host_tone_in(colour) + host_lamp_highlight);
     // Subsurface Skin: the street lamps' share (the sun's went in above)
     if (host_skin && host_lamps_on > 0.0)
         colour = tone_out(host_tone_in(colour) + host_skin_colour * host_skin_lamps(host_skin_normal, to_camera, world_position, host_lamps_on));
@@ -1504,16 +1669,11 @@ void main() {
         const float glow = host_lamp_glow(hn, world_position, host_lamps_on, glow_colour);
         colour = mix(colour, glow_colour, glow);
     }
-    if (pc.mode.x == VIEW_LIT && (m2.w & 128u) != 0u) {
+    if (pc.mode.x == VIEW_LIT && sky_pixel) {
         // HOST mod: the void below the horizon. The sky dome under the horizon shows through cracks and seams in the ground; it kept the
         // horizon's pale colour (the haze below the horizon), so every crack read as a bright line. It fades to a dark void colour
         // from 2 to 12 degrees below the horizon: a crack seen from above is near black, the horizon itself is unchanged.
-        float void_anchor = 0.0;
-#ifdef SKATE3_NATIVE_WORLD
-        if (m3.w != 0u) void_anchor = uintBitsToFloat(s3_world_word(m3.w, material, 20));
-#endif
-        const vec3 vd = world_position + vec3(0.0, void_anchor - pc.camera_position.y, 0.0);
-        const float void_elevation = vd.y / max(length(vd), 1e-3);
+        const float void_elevation = sky_view.y / max(length(sky_view), 1e-3);
         colour = mix(colour, vec3(0.035, 0.035, 0.04), smoothstep(-0.035, -0.2, void_elevation));
     }
     if (pc.mode.x == VIEW_LIT && s3_frame.host_glow_params.x > 0.0 && !host_emissive_material) // custom maps: the emissive objects' glow
@@ -1542,28 +1702,26 @@ void main() {
     if (water_surface && pc.mode.x == VIEW_LIT && pc.camera_position.w == 0.0 && s3_frame.host_reflect.w > 0.0) {
         const vec3 water_normal = dot(world_normal,world_normal) > 1e-8 ? normalize(world_normal) : vec3(0.0,1.0,0.0);
         const vec3 surface = water_normal.y < 0.0 ? -water_normal : water_normal;
-        colour = host_water_colour(colour, surface, to_camera, dynamic_sun, alpha);
+        colour = host_water_colour(colour, surface, to_camera, dynamic_sun, m3.x == 30u,
+                                   (m2.w & FLAG_WATER_HORIZON) != 0u, alpha);
     }
 #endif
     if (pc.mode.x == VIEW_LIT) { // HOST mod Atmosphere: light bloom, then fog (the fog veils it)
-        if ((m2.w & 128u) == 0u) {
-            if (s3_frame.host_atmos.z > 0.0 && host_lamps_on > 0.0) colour += host_light_halo(world_position, host_lamps_on * s3_frame.host_atmos.z);
+        const vec3 view = sky_pixel ? sky_view : world_position - pc.camera_position.xyz;
+        if (s3_frame.host_atmos.z > 0.0 && host_lamps_on > 0.0)
+            colour += host_light_halo(view, host_lamps_on * s3_frame.host_atmos.z, sky_pixel);
+        if (!sky_pixel) {
             if (s3_frame.host_atmos.x != 0.0) {
-                const vec3 view = world_position - pc.camera_position.xyz;
-                colour = mix(colour, host_fog_colour(view), host_fog_amount(length(view)));
+                const float fog = host_fog_amount(view);
+                if (fog > 0.0) colour = mix(colour, host_fog_colour(view), fog);
             }
         } else if (s3_frame.host_atmos.x != 0.0) {
             // The sky dome: drawn around (camera x, skyAnchor, camera z); near the horizon it takes the same haze, so the fogged world
             // and the sky meet without a line.
-            float anchor = 0.0;
-#ifdef SKATE3_NATIVE_WORLD
-            if (m3.w != 0u) anchor = uintBitsToFloat(s3_world_word(m3.w, material, 20));
-#endif
-            const vec3 d = world_position + vec3(0.0, anchor - pc.camera_position.y, 0.0);
-            const float elevation = d.y / max(length(d), 1e-3);
+            const float elevation = view.y / max(length(view), 1e-3);
             const int mode = int(s3_frame.host_atmos.x);
             const float most = mode == 1 ? 0.6 : mode == 2 ? 0.75 : 0.88;
-            colour = mix(colour, host_fog_colour(d), most * (1.0 - smoothstep(-0.02, 0.1, elevation)));
+            colour = mix(colour, host_fog_colour(view), most * (1.0 - smoothstep(-0.02, 0.1, elevation)));
         }
     }
     out_colour = vec4(min(colour, vec3(1.0)), alpha);

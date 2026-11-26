@@ -285,6 +285,7 @@ struct ShadowUniform {
     float host_lamp_dirs[host_max_lamps][4];
     // HOST mod Live Reflections (render/host_sky.hpp): x 1 while the live cube (map binding 15) is complete and in use.
     float host_reflect[4];
+    float host_water_planes[4]; // count, then waterline heights in atlas order
     // HOST mod Atmosphere (render/host_sky.hpp): x fog (0 off, 1 light, 2 medium, 3 heavy), y Subsurface Skin (0 off, 1 on), z light bloom strength (0..2).
     float host_atmos[4];
     float host_skater_bounds[4];
@@ -296,7 +297,7 @@ struct ShadowUniform {
     float host_glows[host_max_glows][4];
     float host_glow_colours[host_max_glows][4];
     float host_glow_params[4];
-    float host_lamp_grid[4]; // origin X/Z and inverse cell size
+    float host_lamp_grid[4]; // local origin X/Z, inverse light and head cell sizes
     std::uint32_t host_lamp_cells[host_lamp_grid_size * host_lamp_grid_size][4]; // light bits, then head bits
     float host_halo_screen[4]; // framebuffer pixel to band scale
     std::uint32_t host_halo_masks[host_halo_bands][4]; // horizontal bands in xy, vertical bands in zw
@@ -900,9 +901,10 @@ struct VulkanRenderer::Impl {
     std::uint32_t reflect_face = 0, reflect_faces_done = 0; // the face drawn this frame; faces drawn since live reflections came on
     bool reflect_capture = false;                          // this frame records a face
     Mat4 reflect_view_projection{};
-    // HOST planar water reflection. Render to a separate attachment, then copy into
-    // the sampled image so neither reflection pass can sample its own attachment.
+    // Render each waterline to a reusable attachment, then copy it to a tile
+    // in the sampled atlas. All water outside these two planes uses the live cube.
     static constexpr VkExtent2D water_reflection_extent{640, 360};
+    static constexpr std::uint32_t max_water_reflections = 2;
     VkImage water_reflection_target = VK_NULL_HANDLE, water_reflection = VK_NULL_HANDLE, water_reflection_depth = VK_NULL_HANDLE;
     VkDeviceMemory water_reflection_target_memory = VK_NULL_HANDLE, water_reflection_memory = VK_NULL_HANDLE;
     VkDeviceMemory water_reflection_depth_memory = VK_NULL_HANDLE;
@@ -913,12 +915,16 @@ struct VulkanRenderer::Impl {
         float elevation() const { return (minimum.y + maximum.y) * 0.5f; }
     };
     std::vector<WaterPatch> water_patches;
-    CulledRanges water_reflection_visible;
-    Mat4 water_reflection_matrix{};
-    Vec3 water_reflection_eye{};
-    float water_reflection_height = 0.f;
-    std::size_t water_indirect_first = 0;
-    bool water_reflection_active = false, water_reflection_recorded = false;
+    struct WaterReflectionPass {
+        CulledRanges visible;
+        Mat4 matrix{};
+        Vec3 eye{};
+        float height{};
+    };
+    std::array<WaterReflectionPass, max_water_reflections> water_reflections;
+    std::uint32_t water_reflection_count = 0, water_reflections_logged = 0;
+    std::size_t water_indirect_stride = 0;
+    bool distant_water_logged = false;
     std::uint64_t host_sky_uploaded = ~std::uint64_t{0};
     std::vector<Texture> vignette_textures;        // the fisheye pass's f_vignette_texture (empty: no fisheye pass)
     std::array<VkSampler, 2> ui_samplers{};
@@ -2266,7 +2272,8 @@ struct VulkanRenderer::Impl {
         const Extent water_size{water_reflection_extent.width, water_reflection_extent.height};
         make_image(water_size, render_format, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
                    VK_IMAGE_ASPECT_COLOR_BIT, water_reflection_target, water_reflection_target_memory, water_reflection_target_view);
-        make_image(water_size, render_format, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+        const Extent water_atlas{water_size.width * max_water_reflections, water_size.height};
+        make_image(water_atlas, render_format, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                    VK_IMAGE_ASPECT_COLOR_BIT, water_reflection, water_reflection_memory, water_reflection_view);
         make_image(water_size, depth_format, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_IMAGE_ASPECT_DEPTH_BIT,
                    water_reflection_depth, water_reflection_depth_memory, water_reflection_depth_view);
@@ -2708,18 +2715,22 @@ struct VulkanRenderer::Impl {
             half_width = std::max(half_width, std::max(std::abs(at[0] - camera.x), std::abs(at[2] - camera.z)) + range + 0.05f);
         };
         for (int i = 0; i < lights; ++i) if (u.host_lamps[i][3] > 0.f) extend(u.host_lamps[i], ranges[i]);
+        const float light_half_width = half_width;
         for (int i = 0; i < heads; ++i) if (u.host_lamp_heads[i][3] > 0.f) extend(u.host_lamp_heads[i], head_range);
-        u.host_lamp_grid[0] = camera.x - half_width;
-        u.host_lamp_grid[1] = camera.z - half_width;
-        u.host_lamp_grid[2] = host_lamp_grid_size / (2.f * half_width);
+        u.host_lamp_grid[0] = camera.x - light_half_width;
+        u.host_lamp_grid[1] = camera.z - light_half_width;
+        u.host_lamp_grid[2] = host_lamp_grid_size / (2.f * light_half_width);
+        u.host_lamp_grid[3] = host_lamp_grid_size / (2.f * half_width);
         const auto stamp = [&](const float* at, float range, int slot, int group) {
             if (at[3] <= 0.f) return;
-            const auto cell = [&](float position, int axis) {
-                const float coord = (position - u.host_lamp_grid[axis]) * u.host_lamp_grid[2];
+            const float width = group == 0 ? light_half_width : half_width;
+            const float scale = u.host_lamp_grid[group == 0 ? 2 : 3];
+            const auto cell = [&](float position, float centre) {
+                const float coord = (position - (centre - width)) * scale;
                 return std::clamp(static_cast<int>(std::floor(coord)), 0, host_lamp_grid_size - 1);
             };
-            const int min_x = cell(at[0] - range, 0), max_x = cell(at[0] + range, 0);
-            const int min_z = cell(at[2] - range, 1), max_z = cell(at[2] + range, 1);
+            const int min_x = cell(at[0] - range, camera.x), max_x = cell(at[0] + range, camera.x);
+            const int min_z = cell(at[2] - range, camera.z), max_z = cell(at[2] + range, camera.z);
             const auto bit = std::uint32_t{1} << (slot % 32);
             for (int z = min_z; z <= max_z; ++z)
                 for (int x = min_x; x <= max_x; ++x)
@@ -2768,9 +2779,9 @@ struct VulkanRenderer::Impl {
         }
     }
 
-    bool write_glow_paint() {
+    bool write_glow_paint(bool sign_glow_enabled) {
         auto layers = glow_paint_layers();
-        if (automatic_glow) {
+        if (sign_glow_enabled && automatic_glow) {
             if (layers && (merged_manual_glow != layers || !merged_glow)) {
                 auto combined = std::make_shared<GlowPaintLayers>(*automatic_glow);
                 for (auto& [name,mask] : *combined) {
@@ -2856,8 +2867,9 @@ struct VulkanRenderer::Impl {
         std::memcpy(u.deck_colour, p.deck_occlusion.colour.data(), sizeof u.deck_colour);
         u.flags[0] = p.shadows.enabled ? 1u : 0u;
         u.flags[1] = p.deck_occlusion.enabled ? 1u : 0u;
-        u.flags[3] = write_glow_paint() ? 1u : 0u;
-        if (p.show_map && !automatic_sign_lights.empty()) {
+        const bool sign_glow_enabled = automatic_sign_glow_enabled();
+        u.flags[3] = write_glow_paint(sign_glow_enabled) ? 1u : 0u;
+        if (p.show_map && sign_glow_enabled && !automatic_sign_lights.empty()) {
             std::vector<std::pair<float,std::size_t>> nearby;
             for (std::size_t i = 0; i < automatic_sign_lights.size(); ++i) {
                 const auto delta = automatic_sign_lights[i].position-p.camera_position;
@@ -2865,7 +2877,9 @@ struct VulkanRenderer::Impl {
                 if (d2 < 45.f*45.f) nearby.emplace_back(d2,i);
             }
             const auto count = std::min(nearby.size(), host_sign_light_limit);
-            std::partial_sort(nearby.begin(),nearby.begin()+count,nearby.end());
+            const auto sorted = std::min(nearby.size(), count + 1);
+            std::partial_sort(nearby.begin(), nearby.begin() + sorted, nearby.end());
+            const float cut = nearby.size() > count ? std::sqrt(nearby[count].first) : 45.f;
             u.host_glow_params[1] = static_cast<float>(count);
             for (std::size_t i = 0; i < count; ++i) {
                 const auto& light = automatic_sign_lights[nearby[i].second];
@@ -2876,7 +2890,10 @@ struct VulkanRenderer::Impl {
                 };
                 put(u.host_glows[slot],light.position);
                 u.host_glows[slot][3] = light.range;
-                put(u.host_glow_colours[slot],light.radiance);
+                // Sign spill also fades to zero where the camera's light list ends.
+                const float x = std::clamp((cut - std::sqrt(nearby[i].first)) / std::max(0.3f * cut, 0.001f),
+                                           0.f, 1.f);
+                put(u.host_glow_colours[slot], light.radiance * (x * x * (3.f - 2.f * x)));
                 // Three 7-bit components fit exactly in a float and share the custom halo's strength channel.
                 u.host_glow_colours[slot][3] = static_cast<float>(encode(light.normal.x) |
                     (encode(light.normal.y) << 7) | (encode(light.normal.z) << 14));
@@ -2963,27 +2980,52 @@ struct VulkanRenderer::Impl {
                 u.host_glow_params[0] = static_cast<float>(ng);
             }
             if (l.street_lamps != 0) {
-                // The nearest lamps (up to 64) and heads (up to 32, the glow). Each fades by its distance against the cut-off (the distance of the
-                // first one left out, smoothed over frames, at most 150 m): one joining or leaving the set is at the cut-off, so it
-                // fades in and out instead of switching. Smoothed state lives here: one renderer per process.
-                static float lamp_cut = 150.f, head_cut = 150.f;
-                const auto pick = [&](auto&& points, std::size_t count, std::size_t most, float& cut, auto&& write) {
-                    std::vector<std::pair<float, std::size_t>> nearby;
+                // A lamp crossing the selection boundary must have zero weight.
+                // Use the current camera's first excluded distance for the fade.
+                const auto pick = [&](auto&& points, std::size_t count, std::size_t most, bool heads, auto&& write) {
+                    constexpr float head_limit = 320.f;
+                    constexpr float light_limit = 150.f;
+                    const float limit = heads ? head_limit : light_limit;
+                    const auto& vp = p.view_projection;
+                    const auto clip = [&](const auto& q, int row) {
+                        return vp[row] * q[0] + vp[4 + row] * q[1] + vp[8 + row] * q[2] + vp[12 + row];
+                    };
+                    struct Candidate { float priority, distance; std::size_t index; };
+                    std::vector<Candidate> nearby;
                     for (std::size_t i = 0; i < count; ++i) {
                         const auto& q = points(i);
                         const float dx = q[0] - p.camera_position.x, dy = q[1] - p.camera_position.y, dz = q[2] - p.camera_position.z;
                         const float d2 = dx * dx + dy * dy + dz * dz;
-                        if (d2 < 150.f * 150.f) nearby.emplace_back(d2, i);
+                        if (d2 >= limit * limit) continue;
+                        const float distance = std::sqrt(d2);
+                        float priority = distance;
+                        if (heads && distance > 24.f) {
+                            // Keep nearby fixtures for reflections. At a distance, prefer lamps in view over
+                            // fixtures behind the camera. The ranking changes continuously as the camera turns.
+                            const float outside = std::max(std::abs(clip(q, 0)), std::abs(clip(q, 1))) - clip(q, 3);
+                            const float offscreen = std::clamp(outside / distance, 0.f, 1.f);
+                            priority += 3.f * offscreen * (distance - 24.f);
+                        }
+                        nearby.push_back({priority, distance, i});
                     }
                     const std::size_t n = std::min(nearby.size(), most);
-                    std::partial_sort(nearby.begin(), nearby.begin() + static_cast<std::ptrdiff_t>(n), nearby.end());
-                    const float target = nearby.size() > n ? std::sqrt(nearby[n].first) : 150.f;
-                    cut += (target - cut) * (target < cut ? 0.25f : 0.05f); // in fast (none may stay past it), out slowly
-                    // fade over the outer 60 % of the cut-off: a lamp comes in gradually from far away, not just before you reach it
-                    // (0.35 popped visibly once Light Bloom made far lamps show; user test)
+                    const std::size_t sorted = std::min(nearby.size(), n + 1);
+                    std::partial_sort(nearby.begin(), nearby.begin() + static_cast<std::ptrdiff_t>(sorted), nearby.end(),
+                                      [](const Candidate& a, const Candidate& b) {
+                                          return a.priority == b.priority ? a.index < b.index : a.priority < b.priority;
+                                      });
+                    const auto fade = [](float distance, float cutoff, float fraction) {
+                        const float x = std::clamp((cutoff - distance) / std::max(fraction * cutoff, 0.001f), 0.f, 1.f);
+                        return x * x * (3.f - 2.f * x);
+                    };
+                    const bool budget_limited = nearby.size() > n;
+                    const float cut = budget_limited ? nearby[n].priority : limit;
                     for (std::size_t k = 0; k < n; ++k) {
-                        const float x = std::clamp((cut - std::sqrt(nearby[k].first)) / (0.6f * cut), 0.f, 1.f);
-                        write(k, nearby[k].second, x * x * (3.f - 2.f * x));
+                        const auto& q = nearby[k];
+                        const float weight = heads
+                            ? fade(q.distance, limit, 0.30f) * (budget_limited ? fade(q.priority, cut, 0.32f) : 1.f)
+                            : fade(q.distance, cut, 0.60f);
+                        write(k, q.index, weight);
                     }
                     return n;
                 };
@@ -3007,7 +3049,7 @@ struct VulkanRenderer::Impl {
                     }
                     std::vector<std::array<float, 3>> glows = lamps->heads;
                     for (const auto& s : lamps->spots) glows.push_back({s[0], s[1], s[2]});
-                    const std::size_t n = pick([&](std::size_t i) { return lights[i].at; }, lights.size(), host_max_lamps, lamp_cut,
+                    const std::size_t n = pick([&](std::size_t i) { return lights[i].at; }, lights.size(), host_max_lamps, false,
                                                [&](std::size_t k, std::size_t i, float fade) {
                                                    const auto& q = lights[i];
                                                    u.host_lamps[k][0] = q.at[0]; u.host_lamps[k][1] = q.at[1]; u.host_lamps[k][2] = q.at[2]; u.host_lamps[k][3] = q.at[3] * fade * q.style.intensity;
@@ -3015,7 +3057,7 @@ struct VulkanRenderer::Impl {
                                                    set_lamp_range(u, k, q.style.range);
                                                    std::memcpy(u.host_lamp_dirs[k], q.dir.data(), sizeof u.host_lamp_dirs[k]);
                                                });
-                    const std::size_t h = pick([&](std::size_t i) { return glows[i]; }, glows.size(), host_max_lamp_heads, head_cut,
+                    const std::size_t h = pick([&](std::size_t i) { return glows[i]; }, glows.size(), host_max_lamp_heads, true,
                                                [&](std::size_t k, std::size_t i, float fade) {
                                                    const auto& q = glows[i];
                                                    u.host_lamp_heads[k][0] = q[0]; u.host_lamp_heads[k][1] = q[1]; u.host_lamp_heads[k][2] = q[2];
@@ -3044,7 +3086,7 @@ struct VulkanRenderer::Impl {
                 u.host_lamp_params[2] = l.lamp_brightness;
                 const bool lamps_lit = l.street_lamps == 2 || (u.host_sky[0] != 0.f && l.sky_median * l.sky_scale < 0.175f);
                 if ((l.street_lamps == 2 || (u.host_sky[0] != 0.f && l.sky_median * l.sky_scale <= 0.1751f)) &&
-                    u.host_lamp_params[0] > 0.f) {
+                    (u.host_lamp_params[0] > 0.f || u.host_lamp_params[3] > 0.f)) {
                     build_lamp_grid(u, p.camera_position);
                     if (l.light_bloom > 0.f) build_halo_bands(u, p);
                 }
@@ -3150,12 +3192,15 @@ struct VulkanRenderer::Impl {
                 u.host_neon_params[2] = neon_light_soft;
             }
             if (reflect_capture && reflect_faces_done >= 6) u.host_reflect[0] = 1.f; // every face drawn at least once
-            u.host_reflect[1] = water_reflection_height;
-            u.host_reflect[2] = water_reflection_active ? 1.f : 0.f;
+            u.host_water_planes[0] = static_cast<float>(water_reflection_count);
+            for (std::uint32_t i = 0; i < water_reflection_count; ++i)
+                u.host_water_planes[i + 1] = water_reflections[i].height;
             u.host_reflect[3] = l.live_reflections ? 1.f : 0.f;
             u.host_atmos[0] = static_cast<float>(l.fog);
             u.host_atmos[1] = l.skin_scatter;
             u.host_atmos[2] = l.light_bloom;
+            u.host_atmos[3] = l.scene_refinements ? 1.f : 0.f;
+            u.host_glow_params[2] = static_cast<float>(l.foliage_season);
             std::copy(l.sun_temperature.begin(), l.sun_temperature.end(), u.host_sun_temperature);
             std::copy(l.lamp_temperature.begin(), l.lamp_temperature.end(), u.host_lamp_temperature);
         }
@@ -3263,7 +3308,9 @@ struct VulkanRenderer::Impl {
     // shadow_*blur_exp_* programs into shadowAtlasExponential; iteration 1 is the near set.
     // Both reflected views use the same single-sampled, mirrored world pipeline.
     // The pass number in camera_position.w disables reflection sampling during capture.
-    void record_reflection(VkCommandBuffer cb, const FrameParams& p, bool planar) {
+    void record_reflection(VkCommandBuffer cb, const FrameParams& p, const WaterReflectionPass* water = nullptr,
+                           std::uint32_t water_index = 0) {
+        const bool planar = water != nullptr;
         const VkExtent2D capture_size = planar ? water_reflection_extent : VkExtent2D{reflect_size, reflect_size};
         const VkImage capture_depth_image = planar ? water_reflection_depth : reflect_depth_image;
         const auto shader = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
@@ -3320,13 +3367,13 @@ struct VulkanRenderer::Impl {
         vkCmdSetViewport(cb, 0, 1, &viewport);
         vkCmdSetScissor(cb, 0, 1, &scissor);
         PushConstants push{};
-        const auto& matrix = planar ? water_reflection_matrix : reflect_view_projection;
-        const Vec3 eye = planar ? water_reflection_eye : p.camera_position;
+        const auto& matrix = planar ? water->matrix : reflect_view_projection;
+        const Vec3 eye = planar ? water->eye : p.camera_position;
         std::memcpy(push.view_projection, matrix.data(), sizeof push.view_projection);
         push.camera_position[0] = eye.x;
         push.camera_position[1] = eye.y;
         push.camera_position[2] = eye.z;
-        push.camera_position[3] = planar ? 2.f : 1.f;
+        push.camera_position[3] = planar ? 2.f + static_cast<float>(water_index) : 1.f;
         push.mode[0] = static_cast<std::uint32_t>(p.map_view);
         push.mode[1] = static_cast<std::uint32_t>(p.wire);
         push.mode[2] = p.picked_triangle;
@@ -3342,8 +3389,8 @@ struct VulkanRenderer::Impl {
         const std::uint32_t frame_offset = static_cast<std::uint32_t>(frame * shadow_uniform_stride);
         vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, map_layout, 0, 1, &map_set, 1, &frame_offset);
         vkCmdPushConstants(cb, map_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, &push);
-        const auto& ranges = planar ? water_reflection_visible.ranges : reflect_visible.ranges;
-        const std::size_t first = planar ? water_indirect_first : 0;
+        const auto& ranges = planar ? water->visible.ranges : reflect_visible.ranges;
+        const std::size_t first = planar ? water_indirect_stride * (water_index + 1) : 0;
         const VkDeviceSize stride = sizeof(VkDrawIndexedIndirectCommand);
         for (std::size_t r = 0; r < ranges.size();) {
             std::size_t end = r + 1;
@@ -3366,6 +3413,7 @@ struct VulkanRenderer::Impl {
                       copied, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         VkImageCopy region{};
         region.srcSubresource = region.dstSubresource = {colour_aspect, 0, 0, 1};
+        region.dstOffset.x = static_cast<std::int32_t>(water_index * capture_size.width);
         region.extent = {capture_size.width, capture_size.height, 1};
         vkCmdCopyImage(cb, water_reflection_target, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                        water_reflection, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
@@ -5172,6 +5220,7 @@ struct VulkanRenderer::Impl {
         // Use only rendered water triangles. Group near-coplanar triangles by spatial
         // cell so one distant coast cannot activate a pass for the entire district.
         std::map<std::array<int, 3>, WaterPatch> by_cell;
+        std::size_t water_triangles = 0;
         const auto position = [&](std::uint32_t index) {
             const auto& p = data.vertices[index].position;
             return Vec3{p[0], p[1], p[2]};
@@ -5180,7 +5229,12 @@ struct VulkanRenderer::Impl {
             for (std::size_t i = 0; i + 2 < indices.size(); i += 3) {
                 const auto material = data.vertices[indices[i]].material;
                 if (material >= data.materials.size() || !(data.materials[material].flags & visual_material_flags::water_surface)) continue;
+                ++water_triangles;
+                if (data.materials[material].flags & visual_material_flags::water_horizon) continue;
                 const Vec3 a = position(indices[i]), b = position(indices[i + 1]), c = position(indices[i + 2]);
+                const Vec3 face = cross(b - a, c - a);
+                const float area_sq = dot(face, face);
+                if (area_sq <= 1e-8f || face.y * face.y < 0.99f * area_sq) continue;
                 const Vec3 low{std::min({a.x,b.x,c.x}), std::min({a.y,b.y,c.y}), std::min({a.z,b.z,c.z})};
                 const Vec3 high{std::max({a.x,b.x,c.x}), std::max({a.y,b.y,c.y}), std::max({a.z,b.z,c.z})};
                 if (high.y - low.y > 0.16f) continue; // steep spillways use the live environment cube
@@ -5197,9 +5251,12 @@ struct VulkanRenderer::Impl {
         collect(std::span(data.opaque_indices).first(data.map_opaque_count));
         collect(std::span(data.blend_indices).first(data.map_blend_count));
         water_patches.clear();
-        water_reflection_recorded = false;
+        water_reflections_logged = 0;
+        distant_water_logged = false;
         for (const auto& entry : by_cell) water_patches.push_back(entry.second);
-        if (!water_patches.empty()) std::cout << "WATER_SURFACES " << water_patches.size() << " planar regions\n";
+        if (water_triangles)
+            std::cout << "WATER_SURFACES " << water_patches.size() << " planar regions, " << water_triangles
+                      << " water triangles\n";
     }
 
     VisualMapStats upload_visual_map(const VisualMapData& data, std::span<const assets::SkateTexture> source, const std::function<void()>& presentation) {
@@ -5380,9 +5437,9 @@ struct VulkanRenderer::Impl {
             map_curtains = data.curtains;
             actor_instance_runs = data.actor_instances;
             map_blend_drawn = data.map_blend_count;
-            water_indirect_first = std::max<std::size_t>(map_opaque_clusters.size(), 1);
-            const VkDeviceSize indirect_size = water_indirect_first * sizeof(VkDrawIndexedIndirectCommand);
-            const VkDeviceSize reflection_size = indirect_size * (water_patches.empty() ? 1 : 2);
+            water_indirect_stride = std::max<std::size_t>(map_opaque_clusters.size(), 1);
+            const VkDeviceSize indirect_size = water_indirect_stride * sizeof(VkDrawIndexedIndirectCommand);
+            const VkDeviceSize reflection_size = indirect_size * (water_patches.empty() ? 1 : 1 + max_water_reflections);
             for (std::uint32_t f = 0; f < frames_in_flight; ++f) {
                 map_indirect[f] = make_buffer(indirect_size, VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
                                               VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
@@ -5403,7 +5460,10 @@ struct VulkanRenderer::Impl {
                       << (multi_draw_indirect ? "on" : "off") << '\n';
             if (map_residency.active()) {
                 std::size_t full = 0, proxy = 0, proxy_clusters = 0;
-                for (const auto& s : map_residency.sets) full += s.kind == ResidencySet::full, proxy += s.kind == ResidencySet::proxy;
+                for (const auto& s : map_residency.sets) {
+                    full += s.kind == ResidencySet::full || s.kind == ResidencySet::full_water;
+                    proxy += s.kind == ResidencySet::proxy;
+                }
                 for (const DrawCluster& c : map_opaque_clusters)
                     proxy_clusters += c.residency && map_residency.sets[c.residency].kind == ResidencySet::proxy;
                 std::cout << "MAP_RESIDENCY " << map_residency.cells.size() << " Pres cells, " << full << " full-detail cell sets, " << proxy
@@ -6249,6 +6309,7 @@ struct VulkanRenderer::Impl {
         // ==== proxy world ==== this frame's resident Pres cells around the stream focus, and which sets draw (research/RENDER_CULL_LOD.md
         // 1.6); the clusters, curtains and world-shadow blocks of the other sets are left out.
         map_residency_on = map_residency.active();
+        const bool live_reflections = host_lighting().live_reflections;
         if (map_residency_on) {
             const Vec3 focus = p.has_stream_focus ? p.stream_focus : p.camera_position;
             const bool proxies = p.proxy_world && !(proxy_ab && ab_off);
@@ -6256,6 +6317,19 @@ struct VulkanRenderer::Impl {
                 residency_frame.focus_cell = residency_focus_cell(map_residency, focus);
                 select_residency_sets(map_residency, p.resident_cells, proxies, residency_frame);
             } else select_residency(map_residency, focus, proxies, residency_frame);
+            if (p.show_map && live_reflections) {
+                std::uint32_t retained = 0;
+                for (std::size_t i = 1; i < map_residency.sets.size(); ++i) {
+                    if (map_residency.sets[i].kind != ResidencySet::full_water || residency_frame.set_drawn[i]) continue;
+                    residency_frame.set_drawn[i] = 1;
+                    ++retained;
+                }
+                residency_frame.full_sets_drawn += retained;
+                if (retained && !distant_water_logged) {
+                    distant_water_logged = true;
+                    std::cout << "WATER_LOD retained " << retained << " water sets beyond full-detail cells\n";
+                }
+            }
             cull_options.resident = residency_frame.set_drawn;
             world_shadow_resident.clear();
             for (const WorldShadowBlock& b : world_shadow_blocks)
@@ -6311,10 +6385,10 @@ struct VulkanRenderer::Impl {
                 commands_out[r] = {map_opaque_visible.ranges[r].count, 1, map_opaque_visible.ranges[r].first, 0, 0};
         } else map_opaque_visible = {};
         { // HOST mod Live Reflections: this frame's cube face, culled like the scene (no anti-frustums: they are the camera's)
-            const bool live = host_lighting().live_reflections && p.show_map && map_opaque_indices && reflect_pipeline && reflect_image &&
+            const bool live = live_reflections && p.show_map && map_opaque_indices && reflect_pipeline && reflect_image &&
                               reflect_indirect_mapped[frame] && map_set;
             reflect_capture = live;
-            water_reflection_active = false;
+            water_reflection_count = 0;
             if (!live) reflect_faces_done = 0;
             else {
                 reflect_face = (reflect_face + 1) % 6;
@@ -6326,31 +6400,40 @@ struct VulkanRenderer::Impl {
                 VkDrawIndexedIndirectCommand* out = reflect_indirect_mapped[frame];
                 for (std::size_t k = 0; k < reflect_visible.ranges.size(); ++k) out[k] = {reflect_visible.ranges[k].count, 1, reflect_visible.ranges[k].first, 0, 0};
                 reflect_faces_done = std::min<std::uint32_t>(reflect_faces_done + 1, 6);
-                // An offscreen or distant body does not justify a second scene render.
-                float closest = 65.f * 65.f;
-                for (const auto& patch : water_patches) {
-                    const float height = patch.elevation();
-                    const Vec3 eye = p.camera_position;
-                    if (eye.y < height + 0.08f || !box_in_frustum(view, patch.minimum, patch.maximum, 0.5f)) continue;
-                    const Vec3 nearest{std::clamp(eye.x,patch.minimum.x,patch.maximum.x), height,
-                                       std::clamp(eye.z,patch.minimum.z,patch.maximum.z)};
-                    const auto delta = eye - nearest;
-                    const float distance = dot(delta,delta);
-                    if (distance >= closest) continue;
-                    closest = distance;
-                    water_reflection_height = height;
-                    water_reflection_active = true;
-                }
-                if (water_reflection_active) {
-                    Mat4 mirror{1,0,0,0, 0,-1,0,0, 0,0,1,0, 0,2.f*water_reflection_height,0,1};
-                    water_reflection_matrix = multiply(p.view_projection, mirror);
-                    water_reflection_eye = {p.camera_position.x, 2.f*water_reflection_height-p.camera_position.y, p.camera_position.z};
-                    const auto reflected_view = view_frustum(water_reflection_matrix, water_reflection_eye);
-                    cull_clusters(map_opaque_clusters, map_opaque_groups, reflected_view, face_options, water_reflection_visible);
-                    for (std::size_t k = 0; k < water_reflection_visible.ranges.size(); ++k) {
-                        const auto& range = water_reflection_visible.ranges[k];
-                        out[water_indirect_first + k] = {range.count, 1, range.first, 0, 0};
+                // Planes consume a scene render each. Pick distinct, nearby visible waterlines;
+                // the reflected cube still covers every other water surface in the view.
+                const Vec3 eye = p.camera_position;
+                for (std::uint32_t i = 0; i < max_water_reflections; ++i) {
+                    const WaterPatch* selected = nullptr;
+                    float closest = 110.f * 110.f;
+                    for (const auto& patch : water_patches) {
+                        const float height = patch.elevation();
+                        // Separate the shader's 0.32 m blend bands so a surface
+                        // between planes cannot switch abruptly between atlas tiles.
+                        if (i > 0 && std::abs(water_reflections[0].height - height) < 0.64f) continue;
+                        if (eye.y < height + 0.08f || !box_in_frustum(view, patch.minimum, patch.maximum, 0.5f)) continue;
+                        const Vec3 nearest{std::clamp(eye.x, patch.minimum.x, patch.maximum.x), height,
+                                           std::clamp(eye.z, patch.minimum.z, patch.maximum.z)};
+                        const Vec3 delta = eye - nearest;
+                        const float distance = dot(delta, delta);
+                        if (distance >= closest) continue;
+                        closest = distance;
+                        selected = &patch;
                     }
+                    if (!selected) break;
+                    auto& water = water_reflections[i];
+                    water.height = selected->elevation();
+                    const Mat4 mirror{1,0,0,0, 0,-1,0,0, 0,0,1,0, 0,2.f*water.height,0,1};
+                    water.matrix = multiply(p.view_projection, mirror);
+                    water.eye = {eye.x, 2.f * water.height - eye.y, eye.z};
+                    const auto reflected_view = view_frustum(water.matrix, water.eye);
+                    cull_clusters(map_opaque_clusters, map_opaque_groups, reflected_view, face_options, water.visible);
+                    const std::size_t indirect_first = water_indirect_stride * (i + 1);
+                    for (std::size_t k = 0; k < water.visible.ranges.size(); ++k) {
+                        const auto& range = water.visible.ranges[k];
+                        out[indirect_first + k] = {range.count, 1, range.first, 0, 0};
+                    }
+                    ++water_reflection_count;
                 }
             }
         }
@@ -6729,15 +6812,15 @@ struct VulkanRenderer::Impl {
                           VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         }
 
-        if (reflect_capture) record_reflection(cb, p, false);
-        if (water_reflection_active) {
-            record_reflection(cb, p, true);
-            if (!water_reflection_recorded) {
-                water_reflection_recorded = true;
-                std::cout << "WATER_REFLECTION y=" << water_reflection_height << ", "
-                          << water_reflection_visible.ranges.size() << " reflected draw ranges\n";
-            }
+        if (reflect_capture) record_reflection(cb, p);
+        for (std::uint32_t i = 0; i < water_reflection_count; ++i) {
+            const auto& water = water_reflections[i];
+            record_reflection(cb, p, &water, i);
+            if (i >= water_reflections_logged)
+                std::cout << "WATER_REFLECTION y=" << water.height << ", " << water.visible.ranges.size()
+                          << " reflected draw ranges\n";
         }
+        water_reflections_logged = std::max(water_reflections_logged, water_reflection_count);
         // ---- Scene: every pass renders at the internal resolution ----
         // Internal targets are shared by frames in flight: order after the previous
         // frame's present blit or upscale pass / capture copy and depth tests.

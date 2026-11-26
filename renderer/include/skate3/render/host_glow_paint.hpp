@@ -15,6 +15,8 @@ using GlowMask = std::array<std::uint32_t, glow_mask_size * glow_mask_size>;
 using GlowPaintLayers = std::map<std::string, std::shared_ptr<const GlowMask>, std::less<>>;
 void publish_glow_paint(const GlowPaintLayers&);
 std::shared_ptr<const GlowPaintLayers> glow_paint_layers();
+void set_automatic_sign_glow_enabled(bool enabled);
+bool automatic_sign_glow_enabled();
 // Improve a sign's loaded retail image in memory and derive its coloured emission from the same texels.
 std::shared_ptr<const GlowMask> refine_sign_texture(assets::SkateTexture&, const assets::GpuTexture* detail, float glow);
 struct SignGlowLight { Vec3 position, normal, radiance; float range; };

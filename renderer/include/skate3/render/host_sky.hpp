@@ -69,6 +69,8 @@ struct HostLighting {
     // round glowing tube along its curve under its retail glow strips (vk_renderer.cpp neon_tubes, ribbon_tube.vert / .frag), and the
     // arrows nearest the camera light their surroundings in their colour (map.frag host_neon_light).
     bool neon_indicators = false;
+    bool scene_refinements = false;
+    int foliage_season = 0;
 };
 inline std::mutex& host_sky_mutex() { static std::mutex m; return m; }
 inline HostLighting& host_lighting_storage() { static HostLighting l; return l; }

@@ -401,6 +401,8 @@ void publish() {
     l.light_bloom = std::clamp(g.light_bloom, 0.f, 2.f);
     l.skin_scatter = g.subsurface_skin ? 1.f : 0.f;
     l.neon_indicators = g.neon_indicators;
+    l.scene_refinements = g.scene_refinements;
+    l.foliage_season = std::clamp(g.foliage_season, 0, 4);
     const auto& cache = jobs().cache;
     const auto found = g.sky.empty() ? cache.end() : cache.find(g.sky);
     if (found != cache.end()) {

@@ -1,10 +1,10 @@
 // HOST check: the built-in Community Edition mods (docs/MODDING.md) against the real front end, with no window or GPU:
 //  - the built-in mods start with nothing on disk and their defaults reach the engine;
-//  - Game Settings: Mods, each mod's page after Video Settings, their rows in Control Settings;
+//  - Options > Mods: direct access to mod pages, and mod control rows under Control Settings;
 //  - HUD Colours (rows -> the HUD palette, saved values), Graphics Overhaul (rows -> the renderer, the .hdr drop import, the debug
 //    camera combo, the street lamp lists built into the game and the player's own), Custom Logos (the picker switch, the mouse
 //    lock, PNG drops outside Edit Skater);
-//  - Game Settings > Mods > Enabled: switching a mod off undoes what it set, on restores it from its saved values;
+//  - Options > Mods > Enabled: switching a mod off undoes what it set, on restores it from its saved values;
 //  - the launcher's word (config.ini [mods] / --mod) wins over the saved choice at start.
 // Run with the working directory set to a folder with the front end's game data; it writes only to its temporary folder.
 #include "../../viewer/examples/pause_menu_host.hpp"
@@ -207,11 +207,20 @@ int main() {
         options->free_play = true;
         auto tick = [&](int n = 45) { for (int i = 0; i < n; ++i) host->update_for_test(1. / 60.); };
         auto press = [&](assets::FeInput in) { host->input(in); tick(20); };
-        auto shown = [&] { std::vector<std::u16string> t; texts(options->player()->root(), t); return t; };
+        const auto mod_screen = std::find_if(host->submenus().begin(), host->submenus().end(),
+            [](const auto& screen) { return screen->name() == "Mods"; });
+        if (mod_screen == host->submenus().end()) throw std::runtime_error("Mods screen unavailable");
+        auto* mods = static_cast<assets::OptionsScreen*>(mod_screen->get());
+        auto shown = [&] {
+            std::vector<std::u16string> t;
+            auto* screen = mods->is_open() ? mods : options;
+            texts(screen->player()->root(), t);
+            return t;
+        };
         auto has = [&](std::u16string_view w) { for (const auto& t : shown()) if (t.find(w) != std::u16string::npos) return true; return false; };
         auto print_shown = [&](const char* when) { std::cout << "visible texts " << when << ":"; for (const auto& t : shown()) std::cout << " [" << narrow(t) << ']'; std::cout << '\n'; };
         auto open_entry = [&](int downs) { // Game Settings from the top, `downs` entries down, A
-            for (int k = 0; k < 4 && options->is_open(); ++k) press(assets::FeInput::back);
+            for (int k = 0; k < 4 && (options->is_open() || mods->is_open()); ++k) press(assets::FeInput::back);
             tick(60);
             host->open_screen("GameSettings");
             tick(120);
@@ -221,20 +230,40 @@ int main() {
         };
 
         // The Mods list: Clean Replays, Custom Logos, Graphics Overhaul, HUD Colours.
-        auto open_mod = [&](int index) { open_entry(3); for (int k = 0; k < index; ++k) press(assets::FeInput::down); press(assets::FeInput::select); tick(90); };
+        auto open_mod = [&](int index) {
+            for (int k = 0; k < 4 && (options->is_open() || mods->is_open()); ++k) press(assets::FeInput::back);
+            tick(60);
+            host->open_screen("Mods");
+            tick(120);
+            for (int k = 0; k < index; ++k) press(assets::FeInput::down);
+            press(assets::FeInput::select);
+            tick(90);
+        };
         auto count = [&](std::u16string_view w) { int n = 0; for (const auto& t : shown()) if (t == w) ++n; return n; };
         constexpr int kOwnRows = 1; // Enabled (Version is the last row)
 
         host->open_screen("GameSettings");
         tick(120);
         print_shown("in Game Settings");
-        check(has(u"Mods") && !has(u"HUD Settings") && !has(u"Renderer Settings"), "Game Settings lists Mods after Video Settings (the mods' settings are inside it)");
-
-        open_entry(3);
+        check(!has(u"Mods") && !has(u"HUD Settings") && !has(u"Renderer Settings"), "Game Settings has no Mods entry");
+        press(assets::FeInput::back);
+        tick(120);
+        // Free Play's Options is the last tab. Game Settings is first, and Mods is directly below it.
+        press(assets::FeInput::left);
+        press(assets::FeInput::down);
+        press(assets::FeInput::select);
+        tick(120);
+        check(mods->is_open() && !options->is_open(), "Options opens Mods directly via the pause menu");
         print_shown("in Mods");
         check(has(u"HUD Colours") && has(u"Graphics Overhaul") && has(u"Custom Logos") && has(u"Clean Replays"),
               "Mods lists the mods by name");
 
+        press(assets::FeInput::back);
+        tick(120);
+        check(!mods->is_open(), "Back closes the Mods page");
+        press(assets::FeInput::select);
+        tick(120);
+        check(mods->is_open() && has(u"Graphics Overhaul"), "Back returns to the Mods row in Options");
         open_mod(3);
         print_shown("in HUD Colours");
         check(has(u"Enabled") && has(u"Version") && has(u"1.0.0") && has(u"HUD Text Colour") && has(u"HUD Glow Strength"),
@@ -247,47 +276,65 @@ int main() {
         tick(30);
         check(has(u"White"), "the row shows White at once");
 
+        enum class GraphicsSection { lighting, sky, enhancements, tools, presets };
+        auto open_graphics_section = [&](GraphicsSection section) {
+            open_mod(2);
+            for (int k = 0; k < kOwnRows + static_cast<int>(section); ++k) press(assets::FeInput::down);
+            press(assets::FeInput::select);
+            tick(90);
+        };
+        auto graphics_panel_fits = [&] {
+            std::vector<render::UiVertex> vertices;
+            std::vector<render::UiBatch> batches;
+            mods->render(vertices, batches);
+            return !vertices.empty() && std::all_of(vertices.begin(), vertices.end(), [](const auto& v) {
+                return std::abs(v.position[1]) <= 0.95f;
+            });
+        };
+
         open_mod(2);
         print_shown("in Graphics Overhaul");
-        check(has(u"Enabled") && has(u"Dynamic Lighting") && has(u"Live Reflections") && has(u"Subsurface Skin") && has(u"Neon Indicators") &&
-                  has(u"Sky & Fog") && has(u"Night Lights") &&
-                  has(u"Lamp Editor") && has(u"Version") && has(u"By Skate 3 Community Edition") && !has(u"Sky Brightness"),
-              "Graphics Overhaul's page: the main switches and its pages (Sky & Fog, Night Lights, Lamp Editor; their rows are not on it)");
-        std::vector<skate3::render::UiVertex> graphics_vertices;
-        std::vector<skate3::render::UiBatch> graphics_batches;
-        options->render(graphics_vertices, graphics_batches);
-        check(!graphics_vertices.empty() && std::all_of(graphics_vertices.begin(), graphics_vertices.end(), [](const auto& v) {
-            return std::abs(v.position[1]) <= 0.95f;
-        }), "Graphics Overhaul's full panel fits within the viewport");
-        for (int k = 0; k < kOwnRows; ++k) press(assets::FeInput::down);
+        check(has(u"Enabled") && has(u"Lighting & Shadows") && has(u"Sky & Fog") && has(u"Enhancements") &&
+                  has(u"Editing Tools") && has(u"Presets") && has(u"Version") && has(u"By Skate 3 Community Edition") &&
+                  !has(u"Dynamic Lighting") && !has(u"Scene Refinements") && !has(u"Lamp Editor"),
+              "Graphics Overhaul opens to its groups, Presets and Enabled switch");
+        check(graphics_panel_fits(), "Graphics Overhaul's full panel fits within the viewport");
+
+        open_graphics_section(GraphicsSection::lighting);
+        check(has(u"Dynamic Lighting") && has(u"Dynamic Shadows") && has(u"Sun Temperature") && has(u"Lamp Brightness") &&
+                  has(u"Lamp Temperature") && has(u"Light Bloom") && graphics_panel_fits(),
+              "Lighting & Shadows groups the world lighting and lamp controls within the viewport");
         const int on_before = count(u"On");
         press(assets::FeInput::right);
-        check(assets::host_graphics().dynamic_lighting, "Right on Dynamic Lighting turns it on");
-        check(count(u"On") == on_before + 1, "the toggle shows On at once");
+        check(assets::host_graphics().dynamic_lighting && count(u"On") == on_before + 1, "Right on Dynamic Lighting turns it on");
         press(assets::FeInput::left);
-        check(!assets::host_graphics().dynamic_lighting && count(u"On") == on_before, "Left turns it off again, and it shows Off");
-        for (int k = 0; k < 3; ++k) press(assets::FeInput::down); // Subsurface Skin
-        press(assets::FeInput::left);
-        assets::host_graphics_tick();
-        check(!assets::host_graphics().subsurface_skin && skate3::render::host_lighting().skin_scatter == 0.f, "Left on Subsurface Skin turns it off, in the renderer too");
+        check(!assets::host_graphics().dynamic_lighting && count(u"On") == on_before, "Left turns Dynamic Lighting off again");
+        press(assets::FeInput::down); // Dynamic Shadows
+        press(assets::FeInput::down); // Sun Temperature
         press(assets::FeInput::right);
-        assets::host_graphics_tick();
-        check(assets::host_graphics().subsurface_skin && skate3::render::host_lighting().skin_scatter == 1.f, "Right turns it on again");
-        press(assets::FeInput::down); // Neon Indicators
-        press(assets::FeInput::left);
-        assets::host_graphics_tick();
-        check(!assets::host_graphics().neon_indicators && !skate3::render::host_lighting().neon_indicators,
-              "Left on Neon Indicators turns the tubes off, in the renderer too");
+        const auto warm_light = render::host_lighting();
+        check(has(u"2000 K") && assets::host_graphics().sun_temperature_kelvin == 2000 &&
+                  warm_light.sun_temperature[0] > warm_light.sun_temperature[2] && warm_light.lamp_temperature[3] == 0.f,
+              "Sun Temperature warms sunlight independently of the lamps");
+        press(assets::FeInput::down); // Street Lamps
+        check(has(u"Auto") && assets::host_graphics().street_lamps == 1, "Street Lamps starts on Auto");
         press(assets::FeInput::right);
-        assets::host_graphics_tick();
-        check(assets::host_graphics().neon_indicators && skate3::render::host_lighting().neon_indicators, "Right turns them on again");
-        press(assets::FeInput::down); // Sky & Fog (a row that opens a page)
-        press(assets::FeInput::select);
-        tick(90);
-        print_shown("in Graphics Overhaul > Sky & Fog");
+        check(assets::host_graphics().street_lamps == 2 && render::host_lighting().street_lamps == 2,
+              "Right on Street Lamps turns them On in the renderer");
+        press(assets::FeInput::left);
+        check(assets::host_graphics().street_lamps == 1, "Left goes back to Auto");
+        press(assets::FeInput::down); // Lamp Brightness
+        press(assets::FeInput::down); // Lamp Temperature
+        press(assets::FeInput::left);
+        const auto split_temperatures = render::host_lighting();
+        check(has(u"12000 K") && assets::host_graphics().lamp_temperature_kelvin == 12000 &&
+                  split_temperatures.lamp_temperature[2] > split_temperatures.lamp_temperature[0] &&
+                  split_temperatures.sun_temperature == warm_light.sun_temperature,
+              "Lamp Temperature cools lamps independently of sunlight");
+
+        open_graphics_section(GraphicsSection::sky);
         check(has(u"Sky Rotation") && has(u"Sky Brightness") && has(u"Fog") && has(u"Light") &&
-              has(u"Sun Temperature") && has(u"Default") && !has(u"Dynamic Lighting"),
-              "selecting Sky & Fog opens its own page");
+                  !has(u"Sun Temperature") && graphics_panel_fits(), "Sky & Fog groups sky and fog controls within the viewport");
         for (int k = 0; k < 2; ++k) press(assets::FeInput::down); // Sky Rotation
         press(assets::FeInput::right);
         check(assets::host_graphics().sky_rotation == 15, "Sky Rotation steps 15 degrees");
@@ -296,39 +343,46 @@ int main() {
         press(assets::FeInput::right);
         check(assets::host_graphics().fog == 2 && has(u"Medium"), "Right on Fog picks Medium");
         press(assets::FeInput::left);
-        press(assets::FeInput::down); // Sun Temperature
+
+        open_graphics_section(GraphicsSection::enhancements);
+        check(has(u"Scene Refinements") && has(u"Live Reflections") && has(u"Foliage Season") && has(u"Original") &&
+                  has(u"Subsurface Skin") && has(u"Neon Indicators") && graphics_panel_fits(),
+              "Enhancements groups rendering upgrades and foliage palettes within the viewport");
         press(assets::FeInput::right);
-        const auto warm_light = render::host_lighting();
-        check(has(u"2000 K") && assets::host_graphics().sun_temperature_kelvin == 2000 &&
-              warm_light.sun_temperature[0] > warm_light.sun_temperature[2] && warm_light.lamp_temperature[3] == 0.f,
-              "Sun Temperature warms sunlight independently of the lamps");
-        open_mod(2);
-        for (int k = 0; k < 7; ++k) press(assets::FeInput::down); // Night Lights
-        press(assets::FeInput::select);
-        tick(90);
-        print_shown("in Graphics Overhaul > Night Lights");
-        check(has(u"Street Lamps") && has(u"Auto") && has(u"Light Bloom") && assets::host_graphics().street_lamps == 1,
-              "Night Lights: Street Lamps shows Auto and reaches the engine");
-        press(assets::FeInput::right); // Street Lamps
-        check(assets::host_graphics().street_lamps == 2, "Right on Street Lamps turns them On");
-        assets::host_graphics_tick();
-        check(skate3::render::host_lighting().street_lamps == 2, "the renderer gets Street Lamps On");
+        check(!render::host_lighting().scene_refinements, "Scene Refinements can be switched off");
+        press(assets::FeInput::right);
+        check(render::host_lighting().scene_refinements, "Scene Refinements can be switched back on");
+        press(assets::FeInput::down); // Live Reflections
+        press(assets::FeInput::right);
+        check(!render::host_lighting().live_reflections, "Live Reflections can be switched off");
+        press(assets::FeInput::right);
+        check(render::host_lighting().live_reflections, "Live Reflections can be switched back on");
+        press(assets::FeInput::down); // Foliage Season
+        for (int step = 0; step < 3; ++step) press(assets::FeInput::right);
+        check(has(u"Autumn") && render::host_lighting().foliage_season == 3 &&
+                  read(priv / "mod-data" / "graphics-overhaul" / "storage.txt").find("foliage_season\ts:autumn") != std::string::npos,
+              "Autumn reaches the renderer and persists with the Graphics Overhaul settings");
+        press(assets::FeInput::right);
+        press(assets::FeInput::right);
+        check(render::host_lighting().foliage_season == 0, "The season selector wraps back to Original");
+        press(assets::FeInput::down); // Subsurface Skin
         press(assets::FeInput::left);
-        check(assets::host_graphics().street_lamps == 1, "Left goes back to Auto");
-        check(has(u"Lamp Temperature") && has(u"Default"), "Night Lights lists Lamp Temperature at Default");
-        for (int k = 0; k < 3; ++k) press(assets::FeInput::down);
+        check(!assets::host_graphics().subsurface_skin && render::host_lighting().skin_scatter == 0.f,
+              "Subsurface Skin turns off in the renderer");
+        press(assets::FeInput::right);
+        check(render::host_lighting().skin_scatter == 1.f, "Subsurface Skin turns on again");
+        press(assets::FeInput::down); // Neon Indicators
         press(assets::FeInput::left);
-        const auto split_temperatures = render::host_lighting();
-        check(has(u"12000 K") && assets::host_graphics().lamp_temperature_kelvin == 12000 &&
-              split_temperatures.lamp_temperature[2] > split_temperatures.lamp_temperature[0] &&
-              split_temperatures.sun_temperature == warm_light.sun_temperature,
-              "Lamp Temperature cools lamps independently of sunlight");
+        check(!assets::host_graphics().neon_indicators && !render::host_lighting().neon_indicators,
+              "Neon Indicators turns off in the renderer");
+        press(assets::FeInput::right);
+        check(render::host_lighting().neon_indicators, "Neon Indicators turns on again");
+        press(assets::FeInput::back);
+        check(has(u"Lighting & Shadows") && has(u"Editing Tools") && !has(u"Scene Refinements"),
+              "Back from Enhancements returns to the Graphics Overhaul overview");
 
-
-        open_mod(2);
-        for (int k = 0; k < 8; ++k) press(assets::FeInput::down); // Lamp Editor
-        press(assets::FeInput::select);
-        tick(90);
+        open_graphics_section(GraphicsSection::tools);
+        check(has(u"Lamp Editor") && has(u"Glow Painter") && graphics_panel_fits(), "Editing Tools puts both editors on one page");
         press(assets::FeInput::right);
         check(assets::take_debug_camera_state() == true, "enabling Lamp Editor requests freecam");
         load_district("EditorTest", 0);
@@ -606,11 +660,8 @@ int main() {
 
         load_district("PaintTest",0);
         pump();
-        open_mod(2);
-        for (int k = 0; k < 9; ++k) press(assets::FeInput::down); // Glow Painter (below Neon Indicators and the three pages)
-        press(assets::FeInput::select);
-        tick(90);
-        check(has(u"Glow Painter"), "Graphics Overhaul lists the Glow Painter");
+        open_graphics_section(GraphicsSection::tools);
+        press(assets::FeInput::down); // Glow Painter
         press(assets::FeInput::right);
         check(assets::take_debug_camera_state() == true, "Glow Painter requests freecam");
         assets::set_debug_camera_active(true);
@@ -690,11 +741,75 @@ int main() {
         check(assets::host_sky_status() == "ready", "the sky decodes (status ready)");
         check(mm.file_drop(root / "drop" / "zz sky.hdr") && !fs::exists(priv / "mod-data" / "graphics-overhaul" / "skies" / "zz sky (2).hdr"),
               "dropping the same file again reuses the copy");
+        const auto night_look = assets::host_graphics();
+        const auto graphics_data = priv / "mod-data" / "graphics-overhaul";
+        const auto lamp_save = read(graphics_data / "lamps" / "Nowhere.txt");
+        const auto save_named_preset = [&](std::string_view name) {
+            press(assets::FeInput::select);
+            auto* entry = host->typing();
+            check(entry != nullptr, "Save New Preset opens the name entry popup");
+            tick(90);
+            for (char c : name) entry->type(c);
+            press(assets::FeInput::select);
+            tick(90);
+            pump();
+            tick(90);
+        };
+        open_graphics_section(GraphicsSection::presets);
+        check(has(u"Save New Preset") && !has(u"Saved Preset") && !has(u"Load Preset") && graphics_panel_fits(),
+              "A fresh profile shows just Save New Preset");
+        const auto night_preset = graphics_data / "presets" / "look-campus night.txt";
+        press(assets::FeInput::select);
+        check(host->typing() != nullptr, "The save row opens text entry");
+        tick(90);
+        press(assets::FeInput::back);
+        tick(90);
+        check(!host->typing() && !fs::exists(night_preset) && !has(u"Load Preset"), "Cancelling name entry adds nothing");
+        save_named_preset("Campus Night");
+        check(fs::is_regular_file(night_preset), "Accepting a name saves the preset file");
+        check(has(u"Saved Preset") && has(u"Campus Night") && has(u"Load Preset"),
+              "A saved name appears in the menu immediately");
+        const auto night_file = read(night_preset);
+
+        open_graphics_section(GraphicsSection::sky);
+        press(assets::FeInput::left); // Sky: the imported HDRI back to Retail
+        open_graphics_section(GraphicsSection::lighting);
+        press(assets::FeInput::right); // Dynamic Lighting
+        const auto day_look = assets::host_graphics();
+        check(day_look.sky.empty() && day_look.dynamic_lighting && night_look != day_look, "The day and night looks differ");
+        open_graphics_section(GraphicsSection::presets);
+        save_named_preset("CAMPUS NIGHT");
+        check(has(u"Name already used") && read(night_preset) == night_file, "A duplicate name preserves the existing preset");
+        save_named_preset("Clear Day");
+        check(fs::is_regular_file(graphics_data / "presets" / "look-clear day.txt"), "A second named preset is saved independently");
+        print_shown("after saving Clear Day");
+        check(has(u"Clear Day"), "The just-saved preset is selected");
+        press(assets::FeInput::down); // Saved Preset
+        press(assets::FeInput::right);
+        check(has(u"Campus Night"), "The selector cycles through the saved names");
+        press(assets::FeInput::right);
+        check(has(u"Clear Day"), "The selector returns to the second saved name");
+
+        mm.set_enabled("graphics-overhaul", false);
+        mm.set_enabled("graphics-overhaul", true);
+        pump();
+        open_graphics_section(GraphicsSection::presets);
+        check(has(u"Campus Night") && !has(u"Day 1") && !has(u"Night 1"), "After restart only the saved names are listed");
+        press(assets::FeInput::down);
+        press(assets::FeInput::down); // Load Preset
+        press(assets::FeInput::select);
+        check(has(u"Loaded") && assets::host_graphics() == night_look,
+              "Loading Campus Night restores the saved settings after Graphics Overhaul restarts");
+        check(read(graphics_data / "lamps" / "Nowhere.txt") == lamp_save, "Presets leave authored lamp saves untouched");
+        mm.set_enabled("graphics-overhaul", false);
+        mm.set_enabled("graphics-overhaul", true);
+        pump();
+        check(assets::host_graphics() == night_look, "The loaded look becomes the current settings on restart");
         write(root / "drop" / "logo.png", "not really a png");
         check(mm.file_drop(root / "drop" / "logo.png") && imported_logos.empty(), "a PNG outside Edit Skater is taken by Custom Logos but not imported");
         check(!mm.file_drop(root / "drop" / "notes.txt"), "a file no mod wants is left alone");
 
-        open_entry(4);
+        open_entry(3);
         print_shown("in Control Settings");
         check(has(u"Debug Camera") && has(u"Mouse Lock"), "Control Settings has the mods' Debug Camera and Mouse Lock rows");
         check(!assets::host_graphics().debug_camera, "Debug Camera starts off");

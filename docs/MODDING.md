@@ -40,7 +40,7 @@ skater_trail = off
 same from the command line, for a launcher that wants to force it: `--mod graphics-overhaul=off` (the id or the config
 key; several `--mod` are fine) and `--mods off` / `--mods on` for all of them. The command line wins over the file.
 
-**In the game.** Game Settings > Mods lists the mods. Select one, then `Enabled`: On / Off. It takes effect at once
+**In the game.** Options > Mods lists the mods. Select one, then `Enabled`: On / Off. It takes effect at once
 (switching off puts the retail look back; switching on brings the mod's saved settings back). The choice is saved in
 `local/mods.txt` and written back to the launcher's `config.ini`, so the two always agree.
 
@@ -60,31 +60,22 @@ All under `local/` (the player's own folder, next to the profile and the caches;
 
 ## Graphics Overhaul's menus
 
-Game Settings > Mods > Graphics Overhaul:
+Open **Options > Mods > Graphics Overhaul**. Enabled controls the whole mod. Its settings are grouped by purpose.
 
-- Dynamic Lighting, Dynamic Shadows, Live Reflections. Live Reflections adds travelling ripples and mirrored scenery to nearby pools and canals. Distant water and steep spillways use the live environment cube.
-- Subsurface Skin (On by default): the skater's skin scatters light, as real skin does. The shadow edge on an arm or a
-  face turns soft and a little red instead of a hard grey line, and thin edges lit from behind (an ear, fingers) glow.
-  A cheap stand-in, not real subsurface scattering: it costs next to nothing. Off = the game's own skin shading only.
-- Neon Indicators (On by default): the glowing markers in the world (the arrows over challenges, race chevrons and gates,
-  the trail behind a leader you follow, the arrow at the end of a follow, the glowing grind lines, Party Play and online
-  markers) become round neon tubes along the game's own shapes, white-hot in the middle, inside the
-  game's own glow, with a small bloom round them (Night Lights > Light Bloom sets how much; 0 = none). They are real lights
-  too: the ground, walls, your skater and people near an arrow take its colour (strongest at night, faint by day). Their
-  colour is the game's (blue; a race finish stays red), or your HUD colour when HUD Colours has one. Off = the game's flat
-  glowing strips.
-- Sky & Fog: Sky (Retail, then each sky you dropped), Sky Lighting, Sky Rotation, Sky Brightness, Fog, Sun Temperature
-  - Sun Temperature sets the direct light. Enable Dynamic Lighting to see it on terrain with baked lightmaps.
-  - Sky files: `.hdr`, or `.exr` saved as scanline with no compression, RLE, ZIP, ZIPS or PIZ (what most HDRI sites
-    offer). Any size: a panorama over 8192 x 4096 is shrunk while it loads. A file the game cannot read shows the retail
-    sky and the log says why (`HOST_SKY ... could not be read`).
-- Night Lights: Street Lamps (Auto: lit when a custom sky is dark; On; Off), Lamp Brightness, Light Bloom (the halo round
-  lit lamps and the neon markers' bloom), Lamp Temperature
-  - Lamp Temperature sets the light from street lamps and spotlights, including their glow.
-- Each temperature can be set from 2000 K to 12000 K in 500 K increments. Default uses the original light colour.
-  Both settings use a [blackbody colour approximation](https://tannerhelland.com/2012/09/18/convert-temperature-rgb-algorithm-code.html).
-- Lamp Editor: Lamp Editor (On / Off)
-- Glow Painter: Glow Painter (On / Off)
+- **Lighting & Shadows** holds Dynamic Lighting, Dynamic Shadows, Sun Temperature, Street Lamps, Lamp Brightness, Lamp Temperature and Light Bloom.
+  - Dynamic Lighting lights the scene from the active sun and sky. Turn it on to see Sun Temperature on terrain with baked lightmaps.
+  - Street Lamps can be Auto, On or Off. Auto turns them on under a dark custom sky. Lamp Brightness sets their output and Lamp Temperature sets their colour, including the glow. Light Bloom controls the halos around lamps and neon markers.
+  - Both temperatures go from 2000 K to 12000 K in 500 K steps and offer the original colour as Default. [Colour temperature approximation](https://tannerhelland.com/2012/09/18/convert-temperature-rgb-algorithm-code.html)
+- **Sky & Fog** holds Sky, Sky Lighting, Sky Rotation, Sky Brightness and Fog.
+  - Sky lists Retail and the panoramas you imported. It accepts `.hdr` and scanline `.exr` with no compression or RLE, ZIP, ZIPS or PIZ. The game shrinks panoramas over 8192 x 4096 while loading. A file it cannot read falls back to the retail sky and logs `HOST_SKY ... could not be read`.
+- **Enhancements**
+  - **Scene Refinements** reduce shimmer on distant foliage and help scenery keep its detail as you move across streaming boundaries. They also soften cloth shine, tame distant truck highlights, vary window reflections with viewing angle, and add subtle haze, night sky fill and ripples along translucent water. They use the existing render passes.
+  - **Live Reflections** reflect nearby scenery in water and other reflective surfaces. Ripples follow spillways and waterfalls. The two closest visible water levels can show mirrored scenery, while steep and distant water use the live environment cube. Water remains visible when surrounding scenery switches to low detail.
+  - **Foliage Season** recolours retail foliage with Original, Spring, Summer, Autumn or Winter palettes. Winter gives foliage a muted colour. The same trees and leaf animation carry through each season.
+  - **Subsurface Skin** softens the transitions from light to shadow on skin. Thin edges such as ears and fingers pick up a reddish tint from backlighting.
+  - **Neon Indicators** give challenge arrows, race markers and other location guides a tube glow. Nearby surfaces and characters catch their colour. The indicators follow the HUD glow colour where applicable. Light Bloom sets the halo strength.
+- **Editing Tools** holds Lamp Editor and Glow Painter. Lamp Editor works with placed lights. Glow Painter adds emission to textures.
+- **Presets** starts with **Save New Preset**. Give the current look a name to add it to the saved list. Choose a saved name and press A on **Load Preset** to restore it. Presets store the sky, lighting, shadows, fog, bloom, foliage and enhancement settings. Saved fixtures and painted glow stay in the district. Presets that use an imported sky need that sky to stay in the profile.
 
 **Street lamp lists.** The game finds street lamps by their shape when a map loads. A list replaces them for one
 district. The lists that come with the game are in `modding/data/lamps/<District>.txt` and are compiled into the exe;
@@ -99,7 +90,7 @@ x y z dx dy dz size
 auto                  alone in the file: use the detected lamps
 ```
 
-**Lamp Editor.** Turn it on in Game Settings > Mods > Graphics Overhaul to enter freecam. The editor lights the scene during the session and restores Street Lamps when you leave.
+**Lamp Editor.** Turn it on in Options > Mods > Graphics Overhaul > Editing Tools to enter freecam. The editor lights the scene during the session and restores Street Lamps when you leave.
 
 | Controller | Keyboard or mouse | Action |
 | --- | --- | --- |
@@ -124,7 +115,7 @@ Each placement and paste saves immediately to the playtest profile's district fi
 
 ### Glow Painter
 
-In the district, open Game Settings > Mods > Graphics Overhaul > Glow Painter and turn it on. The game opens freecam. Click a world texture to select it, then hold the left mouse button and paint directly on the surface. Brush radius starts at four mask texels and goes down to one for thin strokes. Glow sets the strength. Use Pick texture to switch targets, Erase to remove paint, and Undo to reverse the last stroke. Done or Esc closes the painter.
+In the district, open Options > Mods > Graphics Overhaul > Editing Tools and turn on Glow Painter. The game opens freecam. Click a world texture to select it, then hold the left mouse button and paint directly on the surface. Brush radius starts at four mask texels and goes down to one for thin strokes. Glow sets the strength. Use Pick texture to switch targets, Erase to remove paint, and Undo to reverse the last stroke. Done or Esc closes the painter.
 
 Click **Colour** to choose a swatch or drag Hue, Saturation and Brightness for a custom colour. The preview shows the colour of your next stroke. You can paint different colours on one texture. The brush paints a bright core and a halo that spreads around the visible stroke, including when the game's regular bloom is off. The upper end of the Glow slider gives a stronger halo.
 

@@ -1375,6 +1375,25 @@ WorldWater build_world_water(const std::string& model_name, const std::vector<st
     water.texture_set = texture_set_name;
     const ModelOut mesh = process_model(model_bytes, 0);
     water.map = world_model_map(mesh, texture_bytes, water.model, std::nullopt, &water.unresolved);
+    // Downtown and University store their horizon sea in the world water model
+    // as a flat reflective-simple mesh. The same model can hold props and ships.
+    for (std::size_t i = 0; i < mesh.meshes.size(); ++i) {
+        auto& material = water.map.materials[i];
+        const auto& vertices = mesh.meshes[i].vertices;
+        if (!material.retail || material.retail->shader != "environment.reflective_simple" || vertices.empty()) continue;
+        const auto& first = vertices.front().position;
+        std::array<float, 3> low{first[0], first[1], first[2]};
+        auto high = low;
+        for (const auto& vertex : vertices) {
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                low[axis] = std::min(low[axis], vertex.position[axis]);
+                high[axis] = std::max(high[axis], vertex.position[axis]);
+            }
+        }
+        // Keep the renderer's provisional classification out of the retail definition.
+        if (high[1] - low[1] <= 0.10f && high[0] - low[0] > 64.f && high[2] - low[2] > 64.f)
+            material.retail->parameters.push_back({"__world_water_horizon", {}});
+    }
     water.notes = mesh.notes;
     if (water.map.materials.empty()) fail("water: " + water.model + " has no mesh");
     return water;
