@@ -121,8 +121,8 @@ research/DEMO_FILES.md "Version 2", research/COMMUNITY_EDITION_SESSION.md checkp
   "Repo, I have rights". The 14 SVGs + their PNGs are in replay/editor/art/controller (README: source, the user's word, how to
   change them), built into the game (cmake/embed_files.cmake -> controller_art_file); tools/make_controller_art.py makes the
   PNGs (was fetch_controller_images.py). The placeholders / GDI+ are gone; `controller\` beside the exe still replaces sheets.
-- TEST FOLDER: build 699308 = main e9b60d98 + the controller cam (no controller\ folder there: the drawn placeholders). The
-  user tests the functionality by hand.
+- TEST FOLDER: build 843885 = main 36ad1f7d (the controller cam with GamePad Viewer's art built in; no controller\ folder
+  there). The user tests the functionality by hand.
 - OPEN: F9 / F10 rebinding in the launcher (later); the take's speed / colour in renders; the presentation track; the
   controller cam's place / size (fixed bottom right, 22 % of the height).
 
