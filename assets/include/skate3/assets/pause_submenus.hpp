@@ -301,6 +301,12 @@ private:
 class ImportSkaterScreen final : public RetailScreen {
 public:
     explicit ImportSkaterScreen(std::shared_ptr<const AptMovieContext>);
+    // ==== career story ==== mode 1 (the New Teammate screen's Preset Skaters row, TU3 OnEnter 82653460 with +784 = 1): the list is
+    // the Presets listing group (GetSkaters 825C3E20: header ID_PRESET_LISTING_TITLE + ID_TEAMMATE_PRESET_01..10, the
+    // data/cacrecipes/SavedRecipe<n>.bin records); A reports the row through Game.OnMenuSelect (OnMenuSelect 826536D0). HOST: the
+    // confirm popup 293 is not shown. teammate-rows-report.md.
+    bool preset_mode = false;
+    std::function<void(int row)> preset_chosen; // the list row (0 = the header)
 protected:
     void on_open() override;
     bool on_input(FeInput) override;
@@ -633,6 +639,17 @@ struct ParkEditModel {
     bool y_deleting = false;    // E+555
     int y_repeat_ticks = 60, y_ticks = 0; // E+696 / E+692
     float lockout_ms = 0.f;     // E+712 (B ignored for 300 ms after the catalog / a popup)
+    // ==== career story ==== E+536: the input filter (a set bit = that action is disabled; research/park_editor/fe.md 6.2 bit order:
+    // 0 General_Back, 1 General_QuickMenu, 2 General_Delete, 3 General_NewObject, 4 Manipulate_Place, 5 Manipulate_Rotate,
+    // 6 / 7 Manipulate_LockAxesLR / UD, 8 Manipulate_Reset, 9 Manipulate_PlaceAndClone, 10 Catalog_Browse, 11 Catalog_Select,
+    // 12 FreeCam_PickUp, 13 FreeCam_GroupSelect, 14 FreeCam_Clone, 15-18 GroupSelect_*, 19 General_Pan, 20 General_Elevate, ...).
+    // Entering the dropper in a challenge sets it to -1 (FE state 53 OnEnter, entry_exit.md 2.6); the challenge's presentation
+    // events 55 / 56 / 57 clear / set all / clear one (diy-park-report.md). `in_challenge`: Start does not leave (TU3 825C8D38 opens
+    // the restart / quit popup instead; HOST: the key is dropped).
+    std::uint64_t input_filter = 0;
+    bool in_challenge = false;
+    bool ui_enabled = true, cursor_shown = true; // a challenge's 53 / 54 Show / HideObjectDropperUI, 69 HideObjectDropperCursor
+    bool filtered(int bit) const { return (input_filter >> bit) & 1u; }
     std::uint8_t options = 0xC0; float cursor_speed = 1.f; // G+6060 / +6064 (GetCurrentSnapState ...)
     bool dirty = false;         // P1+661 set by the edit actions
     bool trace_keys = false;    // diagnostics (the host's controls tests): log each TU3 key code, the mode / control / hint / duplicate

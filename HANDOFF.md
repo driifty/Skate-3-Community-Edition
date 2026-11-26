@@ -20,6 +20,19 @@ PLAYTEST BUG PASS bugfix-nov20b, round 6 (2026-11-25, same side session, branch 
 - A/B hidden: entering Edit Skater worst freeze ~400 -> 77 ms; back out 455-583 -> ~190 ms. ctest 223 / 223. research/BUGFIX_NOV20B.md
   round 6 (what is left: the story NIS cast ~190 ms, the end of the viewer build ~150 ms on the back-out).
 
+CAREER-STORY MERGED INTO MAIN c295dda6 (2026-11-26, career-story side session; user: "Merge into main", then "dont delete your
+workspace tho").
+- Main had not moved since fbdcdc09, so no catch-up merge; merged --no-ff, the merged tree equals career-story 113fb3e6.
+- Brings: session marker at a challenge's start (AI.RepositionAI repositionMarker), the map tutorial after the first photo into the
+  bank (Events 68), Billboard Photo auto sign-up in place, New Teammate rows (Customize Teammate = Edit Skater on the teammate's
+  CAC slot, Preset Skaters = the ten presets), and the DIY Skate Park like TU3: the dropper input filter E+536, the one-ramp
+  catalogue, UI hide / cursor / enable commands, Terrain.IsInVolume box test, the similar-to-locator tolerances, indicator lines
+  kept in the editor, Coach Frank's callout in the editor, the ramp spawned turned to the pad (SetCachedOrientation = the
+  GodHand's placed rotation, cursor+224). Detail: research/CAREER_STORY.md sections 46-48.
+- Checks: build-main Release rebuilt, ctest 223 / 223; a 500-frame hidden muted start-up on build-main: clean shutdown,
+  validation_messages=0. The user has not played these items yet. Branch, worktree and test build KEPT (user). Playtest not
+  rebuilt, nothing pushed.
+
 PLAYTEST 684194 = MAIN 0a5dec67 (2026-11-24, Main Session; user: "with all the fixes weve done to the cpp build can you merge em
 all and rebuild the playtest exe / make sure theres nothing on the github driftys done too").
 - Nothing left to merge: bugfix-nov20b, career-story and pad-60hz have no commits main lacks; pop-hunt and render-pass-dump stay
