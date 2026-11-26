@@ -12,18 +12,28 @@ settings, profiles and installed mods are kept.
 
 ## What is in it
 
+Two exes and `gamedata\` (user, 2026-11-26: "build/playtest should have a launcher.exe and skate 3.exe all other shi is stored
+in the exe par gamedata, that should be a folder alongside the exe like the skate cpp exe"):
+
 | | |
 |---|---|
-| `Launcher.bat` | starts `launcher\Skate3CommunityEdition.exe` |
-| `launcher\` | the launcher (built from `launcher/`); it finds `skate 3.exe` in the folder above by itself |
+| `launcher.exe` | the launcher, one file (built from `launcher/`: `build.bat onefile`); it finds `skate 3.exe` beside it by itself |
 | `skate 3.exe` | the game (`cmake --preset playtest`), its data files packed onto its end (tools/make_playtest.py) |
-| `sce-build.json` | the build stamp: the exe's SHA-256 and build id. The launcher plays only the exe that matches it |
-| `config.ini` | the game's settings (`[mods]` turns the built-in mods on and off) |
-| `gamedata\` | your ISO, Title Update 3 and DLC, hard-linked from "skate 3 files" (no copies on the same drive) |
-| `controller config.bat` | the controller settings window on its own |
-| `pak.bat` | zips the folder for testers (the default config.ini, none of this PC's saves or launcher state) |
-| `maps\` | the repository's example custom map (`maps\ExamplePlaza\ExamplePlaza.blend`; your other maps there are kept): pause > Challenge Map > Locations |
-| `demos\` | appears with your first recording (F9 in the game): demo files to play back, verify or render to video (docs/DEMOS.md); left out of pak.bat's zip |
+| `gamedata\` | everything else: |
+| `gamedata\config.ini` | the game's settings (`[mods]` turns the built-in mods on and off) |
+| `gamedata\sce-build.json` | the build stamp: the exe's SHA-256 and build id. The launcher plays only the exe that matches it |
+| `gamedata\<iso>`, `<TU3>`, `DLC\` | your ISO, Title Update 3 and DLC, hard-linked from "skate 3 files" (no copies on the same drive) |
+| `gamedata\launcher\` | the launcher's settings, profiles, logs (`data\`) and installed mods (`mods\`) |
+| `gamedata\maps\` | the repository's example custom map (`maps\ExamplePlaza\ExamplePlaza.blend`; your other maps there are kept): pause > Challenge Map > Locations |
+| `gamedata\demos\`, `videos\` | appear with your first recording (F9 in the game) and render: demo files to play back, verify or render to video (docs/DEMOS.md); left out of the testers' zip |
+| `gamedata\cosmetics\` | the launcher's enabled cosmetics mods (docs/MODDING.md "Custom cosmetics") |
+| `gamedata\profile\`, `input_configs\`, `cache\`, `last_run.log` | the save, the controller settings, the game's caches (its working folder is `cache\files`), the last run's log |
+
+The testers' zip (the old `pak.bat`): `python tools/make_playtest.py "<folder>" --zip-only`, written next to the folder (the
+default config.ini, none of this PC's saves, demos, videos or launcher state). The controller settings on their own (the old
+`controller config.bat`): the launcher's **Controllers** page, or `skate 3.exe -controller`. A folder made before this
+layout (config.ini, maps, `launcher\`, `Launcher.bat`, `pak.bat` ... beside the exe) is moved into it at the next refresh:
+nothing already in `gamedata\` is replaced.
 
 In the launcher: **Game Settings > Game** switches the game's `config.ini` settings (mods, online, controllers, ...),
 **Controllers** sets up the pads (the game's F8 window, now in the launcher). If the launcher is open while you refresh
@@ -40,9 +50,10 @@ The game reads only this folder: nothing in it uses the repository, so it plays 
    (research/DEV_SETUP.md Tier 3: `private/`, `work/`); a clean clone has none, so they are read from the local checkout it
    was cloned from (a git remote that is a folder on this PC with a `private/` folder: here `skate 3 cpp`, remote `cpp`),
    or from `--source-root CHECKOUT`.
-3. **The launcher**: `launcher/build.bat` (its patch-runtime DLL, the UI, its tests, PyInstaller) into `launcher/dist`, then
-   copied to `OUT\launcher`.
-4. **The stamp**: `OUT\sce-build.json`.
+3. **The launcher**: `launcher/build.bat onefile` (its patch-runtime DLL, the UI, its tests, PyInstaller with
+   `launcher_onefile.spec`) into `launcher/dist/launcher.exe`, then copied to `OUT\launcher.exe`. (`build.bat` alone still
+   makes the portable two-exe launcher folder, `launcher.spec`.)
+4. **The stamp**: `OUT\gamedata\sce-build.json`.
 
 The launcher needs a Python 3.10+ with `launcher/requirements.txt`. Once:
 
@@ -63,6 +74,7 @@ launcher\.venv\Scripts\python -m pip install -r launcher\requirements.txt
 
 ## How the launcher and the game fit together
 
-`launcher/README.md` "Supported executables": a Community Edition build is verified against `sce-build.json`; nothing is
-staged into its folder (the game's mods are built in and switched in `config.ini`); the recomp build's `.cea` patch mods
-are reported as not applied.
+`launcher/README.md` "Supported executables": a Community Edition build is verified against `gamedata\sce-build.json` (or
+an older folder's `sce-build.json` beside the exe); nothing is staged into its folder (the game's mods are built in and
+switched in `gamedata\config.ini`); the recomp build's `.cea` patch mods are reported as not applied. The launcher's
+paths: `launcher/backend/game_folder.py`, `paths.py` (its own state in `gamedata\launcher` when the folder has `gamedata\`).

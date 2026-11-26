@@ -555,6 +555,17 @@ void GodHand::leave() {
     active_ = false;
 }
 
+// ==== career story ==== ObjectDropper.SetCachedOrientation -> cursor+224..256 (see the header). OrthoNormalize as Gram-Schmidt on the
+// rows (row 0 kept, row 1 made orthogonal, row 2 = row 0 x row 1): INFERRED for 8286CAF0's order; a locator's rows are already
+// orthonormal, so the order does not change the result there.
+void GodHand::set_cached_rotation(const std::array<GodHandVec3, 3>& rows) {
+    const auto unit = [](V3 v) { const float l2 = dot(v, v); return l2 > 0.f ? mul(v, 1.f / std::sqrt(l2)) : v; };
+    const V3 x = unit(rows[0]);
+    const V3 y = unit(sub(rows[1], mul(x, dot(x, rows[1]))));
+    const V3 z{x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]};
+    last_rotation_ = {x, y, dot(z, rows[2]) < 0.f ? mul(z, -1.f) : z};
+}
+
 // 0x8288B4E0 RECOVERED: leaving 2 finishes the rotation step; leaving 3 clears +140, finishes the move step and the counter;
 // entering 2 refreshes the rotate axes (reset) and bakes the snap; entering 3 sets the step axes and bakes.
 void GodHand::set_mode(int m) {

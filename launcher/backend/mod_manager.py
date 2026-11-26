@@ -53,7 +53,7 @@ class ModManager:
             relation = "upgrade" if Version(metadata.version) > Version(existing.version) else "downgrade" if Version(metadata.version) < Version(existing.version) else "same-version replacement"
             raise ConfirmationRequired(f"{metadata.id} is already installed; {relation} requires --yes.")
         with data_lock(self.registry_path, 60):
-            staging_root = Path(tempfile.mkdtemp(prefix="sce-", dir=self.paths.root))
+            staging_root = Path(tempfile.mkdtemp(prefix="sce-", dir=self.paths.data))  # beside the mods (same drive), not in the game folder
             staged = staging_root / metadata.id
             target = self.paths.mods / metadata.id
             backup = self.paths.mods / f".{metadata.id}.backup-{uuid.uuid4().hex}"
@@ -83,7 +83,7 @@ class ModManager:
         like one (the same checks)."""
         if not folder.is_dir() or not (folder / "info.json").is_file():
             raise ValidationError("A mod folder needs an info.json (with thumb.png and mod/ beside it).")
-        staging = Path(tempfile.mkdtemp(prefix="sce-pack-", dir=self.paths.root))
+        staging = Path(tempfile.mkdtemp(prefix="sce-pack-", dir=self.paths.data))
         try:
             package = staging / f"{folder.name}.sce"
             with zipfile.ZipFile(package, "w", zipfile.ZIP_DEFLATED) as archive:

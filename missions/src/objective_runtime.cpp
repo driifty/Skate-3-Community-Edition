@@ -366,6 +366,9 @@ struct ObjectiveGroupRuntime {
     // objective went live". Cleared when it is (re)activated / reset, and for sequence-gated (mode 5) objectives at each sequence
     // begin and after its completion (OnSequenceBegin / OnSequenceComplete reset them; INFERRED list clear).
     std::vector<std::set<std::uint64_t>> entered_since;
+    // ==== career story ==== per objective, the hint that fired last tick: a hint whose predicate stays true starts its presentation
+    // once, not every tick (DIY Skate Park's IsInCatalogMode hint restarted its callout / dropper filters 650 times; INFERRED edge)
+    std::vector<std::string> firing_hint;
     bool was_in_sequence{};
     std::vector<RuntimeEvent> events;
     void start_events(std::size_t i,std::string_view source,const std::vector<PresentationEvent>& list){
@@ -405,6 +408,7 @@ struct ObjectiveGroupRuntime {
         status.assign(definition.objectives.size(),ObjectiveStatus::disabled);
         script_disabled.assign(definition.objectives.size(),false);
         entered_since.assign(definition.objectives.size(),{});
+        firing_hint.assign(definition.objectives.size(),{});
         scripts.resize(definition.objectives.size());
         for(auto i:members)if(i<definition.objectives.size()&&std::find(group.begin(),group.end(),i)==group.end())group.push_back(i);
         // No authored group (a synthetic probe, a definition the packer found no ObjectivesOwned for): every objective is evaluated,
@@ -504,12 +508,16 @@ std::vector<PredicateResult> ObjectiveGroupRuntime::update(const Frame& frame){
         const auto& entered_list=im.entered_since[i];
         // ExecuteHintObjectives 0x82C755B8: in order, the first hint returning true starts its presentation group, the rest wait.
         const auto hints=[&]{
+            bool any=false;
             for(std::size_t h=0;h<objective.hints.size();++h){
                 auto r=script.run(h+1,objective.hints[h].name,frame,inside,entered_list);
                 const bool fired=r.error.empty()&&r.value.value_or(false);
                 results.push_back(std::move(r));
-                if(fired){im.start_events(i,objective.hints[h].name,objective.hints[h].events);break;}
+                if(fired){any=true;
+                    if(im.firing_hint[i]!=objective.hints[h].name){im.firing_hint[i]=objective.hints[h].name;im.start_events(i,objective.hints[h].name,objective.hints[h].events);}
+                    break;}
             }
+            if(!any)im.firing_hint[i].clear();
         };
         // EvaluateFailureObjectives 0x82C75490: the first failure handler returning true fails the objective (objectivefailed).
         const auto failures=[&]()->bool{

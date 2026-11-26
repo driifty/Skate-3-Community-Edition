@@ -1393,15 +1393,29 @@ std::optional<AptValue> TeamManagementScreen::native(std::string_view object, st
 }
 
 // ================================================================ Edit Skaters > Import Skater
-ImportSkaterScreen::ImportSkaterScreen(std::shared_ptr<const AptMovieContext> movie) : RetailScreen(std::move(movie), "ImportSkater", {"ImportSkaters"}) {}
+ImportSkaterScreen::ImportSkaterScreen(std::shared_ptr<const AptMovieContext> movie) : RetailScreen(std::move(movie), "ImportSkater", {"ImportSkaters", "Game"}) {}
 void ImportSkaterScreen::on_open() { queue_state(10); } // kState_UpdateSkaters
 bool ImportSkaterScreen::on_input(FeInput in) { // ReceiveInput 0x82654270: B pops when nothing is loading
     if (in == FeInput::back) return true;
     update_input(key_of(in));
     return false;
 }
-std::optional<AptValue> ImportSkaterScreen::native(std::string_view object, std::string_view method, std::span<const AptValue>) {
+std::optional<AptValue> ImportSkaterScreen::native(std::string_view object, std::string_view method, std::span<const AptValue> args) {
+    if (object == "Game" && method == "OnMenuSelect") { // (menu, value, text)
+        if (preset_mode && preset_chosen && args.size() > 1) preset_chosen(static_cast<int>(args[1].to_number()));
+        return AptValue{};
+    }
     if (object != "ImportSkaters") return std::nullopt;
+    if (method == "GetSkaters" && preset_mode) { // the Presets group: a header and the ten preset skaters
+        std::vector<AptValue> names{AptValue::of("ID_PRESET_LISTING_TITLE")}, header{AptValue::of(true)};
+        for (int p = 1; p <= 10; ++p) {
+            char id[32];
+            std::snprintf(id, sizeof id, "ID_TEAMMATE_PRESET_%02d", p);
+            names.push_back(AptValue::of(id));
+            header.push_back(AptValue::of(false));
+        }
+        return array({AptValue::of(11), array(std::move(names)), array(std::move(header))});
+    }
     if (method == "GetSkaters") return array({AptValue::of(0), array({}), array({})}); // [count, names, isHeader]: no other profiles' skaters
     if (method == "IsPreviewPhotoLoaded") return AptValue::of(false);
     if (method == "GetPreviewPhotoAssetId") return AptValue::of("0");
@@ -2063,8 +2077,64 @@ void ParkEditModel::set_fe_mode(int next) { // SetMode 825CC4F8
     default: if (sim->set_mode) sim->set_mode(0); break;
     }
 }
+// ==== career story ==== the E+536 input filter per mode and key (research/park_editor/fe.md 2.1-2.4; diy-park-report.md): true =
+// the key's action is disabled. Release / repeat keys that only end an action (46 / 48 / 50 / 51 / 53 / 54) are never dropped.
+static bool dropper_key_filtered(const ParkEditModel& m, int key) {
+    if (!m.input_filter && !m.in_challenge) return false;
+    const auto f = [&](int bit) { return m.filtered(bit); };
+    switch (m.fe_mode) {
+    case 1: // free cam
+        switch (key) {
+        case 0: return m.in_challenge; // Start: no leave in a challenge
+        case 3: return f(0);
+        case 1: return f(1);
+        case 4: return f(2);
+        case 5: return f(3);
+        case 9: return f(14);
+        case 2: return f(12) && f(13) && f(14);
+        case 46: return m.lb_held ? f(14) : f(12);
+        }
+        return false;
+    case 2: // catalogue
+        switch (key) {
+        case 3: return f(0);
+        case 1: return f(1);
+        case 2: return f(11);
+        case 7: case 10: return f(10);
+        case 5: return f(10); // (the size step: INFERRED with Catalog_Browse)
+        }
+        return false;
+    case 3: // manipulate
+        switch (key) {
+        case 3: return f(0);
+        case 1: return f(1);
+        case 4: return f(2);
+        case 5: return f(3);
+        case 2: return m.lb_held ? f(9) : f(4);
+        case 9: return f(9);
+        case 7: return f(5);
+        case 6: return f(6) && f(7);
+        case 11: return f(8);
+        }
+        return false;
+    case 4: // group select
+        switch (key) {
+        case 3: return f(0);
+        case 1: return f(1);
+        case 2: return f(16);
+        case 4: return f(17);
+        case 5: return m.lb_held ? f(18) : f(15);
+        }
+        return false;
+    }
+    return false;
+}
 static bool dropper_tu3_input(ParkEditModel& m, int key, const std::function<void(int)>& send) {
     auto& s = *m.sim;
+    if (dropper_key_filtered(m, key)) {
+        if (m.trace_keys) std::cout << "PARK_EDITOR key " << key << " filtered (mode " << m.fe_mode << ", E+536 0x" << std::hex << m.input_filter << std::dec << ")\n";
+        return false;
+    }
     const auto sound = [&](std::uint32_t h) { if (s.sound) s.sound(snd(h)); };
     const auto call = [](const std::function<bool()>& f) { return f && f(); };
     const int supers = static_cast<int>(m.supers.size());
@@ -2481,8 +2551,11 @@ std::optional<AptValue> ObjectDropperScreen::native(std::string_view object, std
         }
         return AptValue::of(method == "GetCurrentCollisionState" || method == "IsCollisionUnlocked");
     }
+    // ==== career story ==== a challenge's HideObjectDropperUI (54, E+552 = 0) / HideObjectDropperCursor (69)
+    if (method == "IsUIEnabled") return AptValue::of(m.ui_enabled);
+    if (method == "IsCursorVisible" && !m.cursor_shown) return AptValue::of(false);
     if (method == "IsCursorVisible" && m.sim && m.sim->cursor_visible) return AptValue::of(m.sim->cursor_visible()); // G mailbox +112 (53 / 55)
-    if (method == "IsUIEnabled" || method == "IsCursorVisible" || method == "IsObjectDropperEnabled") return AptValue::of(true);
+    if (method == "IsCursorVisible" || method == "IsObjectDropperEnabled") return AptValue::of(true);
     if (method == "GetSuperCategories" || method == "GetTopLevelIconTabs") {
         std::vector<AptValue> out;
         for (const auto& s : m.supers) out.push_back(AptValue::of(method == "GetTopLevelIconTabs" ? s.icon : category_id(s.label)));

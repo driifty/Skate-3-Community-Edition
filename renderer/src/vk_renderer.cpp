@@ -26,6 +26,7 @@
 #include <chrono>
 #include <optional>
 #include <map>
+#include <unordered_map>
 #include <deque>
 #include <stdexcept>
 #include "skate3/render/visibility.hpp"
@@ -866,6 +867,7 @@ struct VulkanRenderer::Impl {
         std::uint64_t allocation_bytes=0;
         std::int32_t pool_block=-1;         // streamed images: sub-allocated from stream_pool (memory is the block's, not owned)
         VkDeviceSize pool_offset=0,pool_size=0;
+        std::uint64_t ui_identity=0;        // ==== loading frames ==== UI images: name / size / texel identity (0 = unknown, never reused)
     };
     using TextureCacheKey=std::tuple<std::string,std::uint32_t,std::uint32_t>;
     std::multimap<TextureCacheKey,Texture> retained_textures;
@@ -883,6 +885,7 @@ struct VulkanRenderer::Impl {
     std::vector<std::pair<std::uint32_t,std::uint32_t>> ui_sizes;
     std::vector<Texture> ui_textures; // [0] = white, then the original frontend RX2 textures
     std::vector<std::array<float, 3>> ui_hues; // HOST Neon Indicators: each UI texture's colour (neon_hue_of), by slot
+    std::uint32_t ui_descriptor_count = 0; // ==== loading frames ==== the UI set's image array size (0 = no set; upload_ui_textures)
     std::vector<Texture> colour_lut_textures;
     std::vector<Texture> board_occlusion_textures; // [0] = white, [1] = board_occlusion once set
     // HOST mod: the custom HDRI sky (render/host_sky.hpp), map binding 14: RGB9E5 equirectangular, a 1 x 1 black stand-in without one.
@@ -4718,6 +4721,13 @@ struct VulkanRenderer::Impl {
 
 
     void destroy_ui() {
+        destroy_ui_pipelines();
+        for (Texture& t : ui_textures) destroy_image(t.image, t.memory, t.view);
+        ui_textures.clear();
+    }
+    // ==== loading frames ==== everything of the UI but its images: the pipelines, layouts, descriptor sets and samplers
+    void destroy_ui_pipelines() {
+        ui_descriptor_count = 0;
         for (VkPipeline* p : {&ribbon_blend, &ribbon_add, &particle_pipeline, &gizmo_pipeline, &overlay_pipeline, &ribbon_mark_pipeline,
                               &ribbon_spline_pipelines[0][0],
                               &ribbon_spline_pipelines[0][1], &ribbon_spline_pipelines[1][0], &ribbon_spline_pipelines[1][1]}) {
@@ -4752,8 +4762,6 @@ struct VulkanRenderer::Impl {
         ui_pool = VK_NULL_HANDLE;
         ui_set_layout = VK_NULL_HANDLE;
         ui_set = VK_NULL_HANDLE;
-        for (Texture& t : ui_textures) destroy_image(t.image, t.memory, t.view);
-        ui_textures.clear();
         for (VkSampler& sampler : ui_samplers) {
             if (sampler) vkDestroySampler(device, sampler, nullptr);
             sampler = VK_NULL_HANDLE;
@@ -6099,11 +6107,34 @@ struct VulkanRenderer::Impl {
         });
         destroy(staging);
         if(slot<ui_hues.size())ui_hues[slot]=neon_hue_of(source);
+        ui_textures[slot+1].ui_identity=0; // ==== loading frames ==== its texels changed in place: never kept by the next table upload
+    }
+
+    // ==== loading frames ==== A UI image's identity: its name, size and texels (64-bit word hash, ~7 ms for the whole ~47 MB APT table).
+    static std::uint64_t ui_texture_identity(const assets::SkateTexture& t) {
+        std::uint64_t h = 0x9E3779B97F4A7C15ull ^ ((std::uint64_t{t.width} << 32) | t.height);
+        const auto mix = [&h](std::uint64_t v) { h ^= v; h *= 0xFF51AFD7ED558CCDull; h ^= h >> 33; };
+        for (const char c : t.name) mix(static_cast<unsigned char>(c));
+        mix(t.name.size());
+        const std::uint8_t* p = t.rgba.data();
+        const std::size_t n = t.rgba.size();
+        std::size_t i = 0;
+        for (; i + 8 <= n; i += 8) { std::uint64_t v; std::memcpy(&v, p + i, 8); mix(v); }
+        std::uint64_t tail = 0;
+        if (i < n) std::memcpy(&tail, p + i, n - i);
+        mix(tail ^ n);
+        return h ? h : 1;
     }
 
     void upload_ui_textures(std::span<const assets::SkateTexture> source) {
+        const auto began = std::chrono::steady_clock::now();
         vkDeviceWaitIdle(device);
-        destroy_ui();
+        // ==== loading frames ==== The images of the table this one replaces are kept when the new table repeats them (same name, size
+        // and texels, ui_texture_identity), only the rest is freed / uploaded. A district or Create-A-Skater travel re-uploaded all
+        // ~1250 APT images: ~185 ms of frees and ~170 ms of allocations on the main thread with no loading frame between (the short
+        // black loads hitched ~0.4 s; 2026-11-25), while only a few dozen differ between two tables.
+        std::vector<Texture> previous = std::move(ui_textures);
+        ui_textures.clear();
         const std::uint64_t image_count = source.size() + 1ull;
         if (image_count > limits.maxPerStageDescriptorSampledImages || image_count > limits.maxDescriptorSetSampledImages)
             throw std::runtime_error("Vulkan: too many APT textures for one descriptor array on this device");
@@ -6112,9 +6143,62 @@ struct VulkanRenderer::Impl {
             if (!texture.width || !texture.height || expected != texture.rgba.size())
                 throw std::runtime_error("Vulkan: invalid decoded APT texture '" + texture.name + "'");
         }
-        upload_textures(source, false, true);
+        std::vector<std::uint64_t> identities(source.size());
+        for (std::size_t i = 0; i < source.size(); ++i) identities[i] = ui_texture_identity(source[i]);
+        // HOST A/B switch SKATE3_UI_FULL_UPLOAD=1: every image freed and uploaded again and the pipelines rebuilt (the old behaviour)
+        static const bool full_upload = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_UI_FULL_UPLOAD") == 0 && v && *v == '1'; std::free(v); return on; }();
+        std::unordered_multimap<std::uint64_t, std::size_t> kept;
+        for (std::size_t k = 1; k < previous.size() && !full_upload; ++k)
+            if (previous[k].image && previous[k].ui_identity) kept.emplace(previous[k].ui_identity, k);
+        ui_textures.resize(source.size() + 1);
+        std::vector<std::uint32_t> missing; // 1-based source indices (= slots) still to upload
+        for (std::size_t i = 0; i < source.size(); ++i) {
+            const auto it = kept.find(identities[i]);
+            if (it == kept.end()) { missing.push_back(static_cast<std::uint32_t>(i + 1)); continue; }
+            ui_textures[i + 1] = std::move(previous[it->second]);
+            previous[it->second] = Texture{};
+            kept.erase(it);
+        }
+        const bool white_kept = !full_upload && !previous.empty() && previous[0].image;
+        if (white_kept) { ui_textures[0] = std::move(previous[0]); previous[0] = Texture{}; }
+        std::size_t freed = 0;
+        for (Texture& t : previous) if (t.image) { destroy_image(t.image, t.memory, t.view); ++freed; }
+        if (!missing.empty() || !white_kept) {
+            std::vector<Texture> fresh; // [0] = white, then the missing slots in order
+            if (missing.empty()) upload_textures({}, false, true, &fresh);
+            else upload_textures(source, false, true, &fresh, {}, missing);
+            if (white_kept) destroy_image(fresh[0].image, fresh[0].memory, fresh[0].view);
+            else ui_textures[0] = std::move(fresh[0]);
+            for (std::size_t k = 0; k < missing.size(); ++k) ui_textures[missing[k]] = std::move(fresh[k + 1]);
+        }
+        ui_textures[0].ui_identity = 0;
+        for (std::size_t i = 0; i < source.size(); ++i) ui_textures[i + 1].ui_identity = identities[i];
         ui_sizes.clear();for(const auto& t:source)ui_sizes.emplace_back(t.width,t.height);
         ui_hues.clear();for(const auto& t:source)ui_hues.push_back(neon_hue_of(t));
+
+        // ==== loading frames ==== The descriptor array is sized in steps of 256 (the tail holds the white image; the shaders index an
+        // unsized array). While that size is the current set's, the set layout, the pipeline layouts, the samplers and the UI / ribbon /
+        // particle / label pipelines stay and only the image descriptors are written again: every table upload used to rebuild ~20
+        // pipelines (~110 ms when entering Create-A-Skater, a few ms on a driver-cache hit).
+        const std::uint64_t descriptor_limit = (std::min)(limits.maxPerStageDescriptorSampledImages, limits.maxDescriptorSetSampledImages);
+        const std::uint32_t count = static_cast<std::uint32_t>(
+            (std::max<std::uint64_t>)(ui_textures.size(), (std::min<std::uint64_t>)((ui_textures.size() + 255) / 256 * 256, descriptor_limit)));
+        std::vector<VkDescriptorImageInfo> descriptor_images(count);
+        for (std::uint32_t i = 0; i < count; ++i)
+            descriptor_images[i] = {VK_NULL_HANDLE, (i < ui_textures.size() ? ui_textures[i] : ui_textures[0]).view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        const bool keep_pipelines = !full_upload && ui_set && ui_pipeline && count == ui_descriptor_count;
+        std::printf("UI_TEXTURES %zu images: %zu kept, %zu uploaded, %zu freed, pipelines %s (%.1f ms)\n", source.size(),
+                    source.size() - missing.size(), missing.size(), freed, keep_pipelines ? "kept" : "rebuilt",
+                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count());
+        std::fflush(stdout);
+        if (keep_pipelines) {
+            const VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, ui_set, 0, 0, count, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                                             descriptor_images.data(), nullptr, nullptr};
+            vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+            return;
+        }
+        destroy_ui_pipelines(); // the old pipelines, layouts, sets and samplers (the images are this table's now)
+        ui_descriptor_count = count;
 
         VkSamplerCreateInfo sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
         sampler.magFilter = sampler.minFilter = VK_FILTER_LINEAR;
@@ -6125,7 +6209,6 @@ struct VulkanRenderer::Impl {
         sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
         check(vkCreateSampler(device, &sampler, nullptr, &ui_samplers[1]), "vkCreateSampler(APT wrap)");
 
-        const std::uint32_t count = static_cast<std::uint32_t>(ui_textures.size());
         const VkDescriptorSetLayoutBinding bindings[] = {
             {0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, count, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
             {1, VK_DESCRIPTOR_TYPE_SAMPLER, static_cast<std::uint32_t>(ui_samplers.size()), VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}};
@@ -6145,9 +6228,6 @@ struct VulkanRenderer::Impl {
         allocate.descriptorSetCount = 1;
         allocate.pSetLayouts = &ui_set_layout;
         check(vkAllocateDescriptorSets(device, &allocate, &ui_set), "vkAllocateDescriptorSets(APT)");
-        std::vector<VkDescriptorImageInfo> descriptor_images(count);
-        for (std::uint32_t i = 0; i < count; ++i)
-            descriptor_images[i] = {VK_NULL_HANDLE, ui_textures[i].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         std::array<VkDescriptorImageInfo, 2> descriptor_samplers{};
         for (std::size_t i = 0; i < descriptor_samplers.size(); ++i) descriptor_samplers[i].sampler = ui_samplers[i];
         const VkWriteDescriptorSet writes[] = {

@@ -424,7 +424,7 @@ void KilledItScreen::state(int value) {
 }
 // Show 8266A520: SetState(0), SetState(1) (1 = the movie's "Start"; the kIntro_* / kOutro constants are only numbers the movie
 // compares with 1: any other value hides it). Hide 8266A588: SetState(0).
-void KilledItScreen::show() { state(0); state(1); showing_ = true; }
+void KilledItScreen::show() { outro_complete_ = false; state(0); state(1); showing_ = true; }
 void KilledItScreen::hide() { if (!showing_) return; state(0); showing_ = false; }
 void KilledItScreen::update(double seconds) {
     const auto step = std::max(1u, player_->milliseconds_per_frame()) / 1000.;
@@ -432,6 +432,7 @@ void KilledItScreen::update(double seconds) {
     for (int n = 0; clock_ >= step && n < 16; ++n) { clock_ -= step; player_->advance(); }
 }
 void KilledItScreen::render(std::vector<render::UiVertex>& v, std::vector<render::UiBatch>& b) const { player_->render(v, b); }
+std::uint32_t KilledItScreen::root_frame() const { return player_->root().current_frame(); }
 std::string KilledItScreen::describe() const {
     auto& root = player_->root();
     std::string out = name_ + " root frame " + std::to_string(root.current_frame()) + (root.playing() ? " playing" : " stopped") + " visible " +
@@ -445,14 +446,17 @@ std::string KilledItScreen::describe() const {
     return out;
 }
 AptValue KilledItScreen::global(std::string_view name) {
-    for (const char* object : {"ScreenManager", "Audio", "Mission", "Render", "FELanguage"}) if (name == object) return AptValue::path("_global." + std::string(name));
+    for (const char* object : {"ScreenManager", "Audio", "Mission", "Render", "FELanguage", "Progression"}) if (name == object) return AptValue::path("_global." + std::string(name));
     if (name == "Screen_EdgeOffset") return AptValue::of(apt_hud_edge_offset());
     if (name.starts_with("FE_SOUND_")) return AptValue::of(std::string(name));
     return {};
 }
 AptValue KilledItScreen::invoke(const AptValue& object, std::string_view method, std::span<const AptValue> args) {
     if (object.text == "_global.ScreenManager" && method == "OnLoaded") { if (args.size() > 1) screen_ = args[1]; return {}; }
+    if (object.text == "_global.ScreenManager" && method == "OutroComplete") { outro_complete_ = true; return {}; } // (map_tutorial: its end)
     if (object.text == "_global.ScreenManager") return {};
+    // ==== career story ==== map_tutorial's constructor: Progression.TriggerMapTutorialSpeech (the narration; body not traced)
+    if (object.text == "_global.Progression") { requests.push_back("Progression." + std::string(method)); return {}; }
     if (object.text == "_global.FELanguage" && method == "GetLanguage") return AptValue::of(apt_language());
     if (object.text == "_global.Audio" && method == "PlaySound") { if (!args.empty()) sounds.push_back(args[0].to_string()); return {}; }
     if (object.text.starts_with("_global.Render") || (object.text == "_global.Mission" && method == "SetKilledItShakeActivation")) {

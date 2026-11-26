@@ -27,6 +27,10 @@ struct Volume {
     // a vertical capsule of `radius` from `below` under to `above` over the tracked point, swept from `from` to `to`. PROVISIONAL
     // sizes. Thin authored volumes (photo_univ_05_volume_1 is a 0.4 m slab) are missed by a per-tick point test.
     bool overlaps(Point from, Point to, float radius, float below, float above) const;
+    // ==== career story ==== an oriented box (centre, unit axes, half extents) touching this volume (separating axis test).
+    // Terrain.IsInVolume (adapter 0x8255D768, RECOVERED in isinvolume-report.md): a piece is in the volume when its local AABB's
+    // world centre is inside (82DD87A8) or the AABB box overlaps the volume's shape (82DD8498, eps 0).
+    bool overlaps_box(Point box_center, const std::array<Point,3>& box_axes, Point box_half) const;
 };
 // The TU3 objective constructor defaults its HUD row type to checkbox (1), then clears it to
 // fraction/value (0) when the authored challenge_objective Int16 field exceeds 1.

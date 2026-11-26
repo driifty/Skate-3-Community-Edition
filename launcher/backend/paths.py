@@ -20,7 +20,11 @@ class AppPaths:
             root = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent
         root = root.resolve()
         resources = Path(getattr(sys, "_MEIPASS", root)).resolve()
-        obj = cls(root, resources, root / "data", root / "data" / "profiles", root / "data" / "logs", root / "mods")
+        # The Community Edition game folder (launcher.exe beside skate 3.exe and gamedata\): the launcher's settings, profiles,
+        # logs and installed mods live in gamedata\launcher, so the folder itself holds only the two exes and gamedata.
+        gamedata = root / "gamedata"
+        home = gamedata / "launcher" if gamedata.is_dir() else root
+        obj = cls(root, resources, home / "data", home / "data" / "profiles", home / "data" / "logs", home / "mods")
         for folder in (obj.data, obj.profiles, obj.logs, obj.mods):
             folder.mkdir(parents=True, exist_ok=True)
         return obj
