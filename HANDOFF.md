@@ -1,3 +1,21 @@
+BUGFIX-NOV20B ROUNDS 6-7 MERGED INTO MAIN 22661f8c + PLAYTEST 371347 (2026-11-26, bugfix-nov20b side session; user: "works
+  perfectly merge into main and rebuild playtest").
+- Branch first took main (career-story c295dda6; HANDOFF conflict only, both entries kept) as a520e1ed, built + ctest 223 / 223 in
+  its test build; merged --no-ff into main 22661f8c (tree = branch). build-main rebuilt, ctest 223 / 223. Branch fast-forwarded.
+  Brings: no ~0.4 s freeze on short black loads (UI textures kept by identity, pipelines kept) and the stairs fix (TU3 82D830A8
+  keeps a short-outgoing profile sample: the Hartley Stadium flights are steps again).
+- Playtest: `cmake --preset playtest` + `cmake --build --preset playtest`, then `python tools/make_playtest.py
+  build-dist\Skate3-playtest --build-id 371347`: 29.4 MB program + 72 MB pack (1421 files); config.ini, ISO, TU3, 9 DLC and
+  gamedata\profile kept. NOT zipped. Discord notes build-dist\playtest-371347-discord.md: everything since 684194.
+- Checked in stand-ins outside the repo (M:\S3T\pc: hard links to the ISO / TU3 / DLC, copies of the user's profile and
+  input configs; deleted afterwards), the playtest exe started with Start-Process -Wait (it is a windowed app): 684194 vs
+  371347 at the University spawn and the stadium fixed camera (300,82,-300 -> 415,88,-60): same picture, no magenta,
+  validation_messages=0, clean shutdowns; the stadium climb script: 684194 6 ticks of 501 + 25 landing ticks + Run_Flat only,
+  371347 no 501, no landing, 292 ticks of Run_StairUpShallow. (--no-character fails with the playtest config: living world on.)
+- Also today: Native build\recomp build was deleted by the user by accident (not in the Recycle Bin); every .TESTING BUILDS
+  launcher now passes the bare University.skate and no --anim-assets (the game reads skate 3 files; research/DEV_SETUP.md
+  step 5). Nothing pushed.
+
 PLAYTEST BUG PASS bugfix-nov20b, round 7 (2026-11-26, same side session; NOT merged, not pushed). User: "walking up stairs, is
   extremely broken bro" (retail clip + ours: the Hartley Stadium flights, University).
 - Cause: those steps' nosings are grind primitives, which TU3's contact toolkit takes as level edges (BoxTest 82C1EAD8); each puts
