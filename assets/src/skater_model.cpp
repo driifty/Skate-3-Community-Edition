@@ -175,12 +175,13 @@ std::vector<MaterialMap> load_material_maps(const std::filesystem::path& path) {
         m.material = r.string();
         auto reference = video ? r.string() : std::string{};
         m.kind = r.scalar<std::uint32_t>();
-        m.texture.name = m.material + (m.kind == 1 ? "_normal" : m.kind == 2 ? "_specular" : "_params");
+        m.texture.name = m.material + (m.kind == 1 || m.kind == 13 ? "_normal" : m.kind == 2 ? "_specular" : m.kind == 12 ? "_base"
+                                       : m.kind == 14 ? "_orm" : m.kind == 15 ? "_emissive" : "_params");
         if (m.kind == 9 && is_local_cas_video(reference)) m.texture.name = std::move(reference);
         m.texture.width = r.scalar<std::uint32_t>();
         m.texture.height = r.scalar<std::uint32_t>();
         const auto bytes = r.scalar<std::uint32_t>();
-        if ((m.kind < 1 || m.kind > 10) || !m.texture.width || !m.texture.height ||
+        if ((m.kind < 1 || m.kind > material_map_kind_max) || !m.texture.width || !m.texture.height ||
             static_cast<std::uint64_t>(m.texture.width) * m.texture.height * 4u != bytes || bytes > r.remaining())
             throw std::runtime_error("material maps: invalid entry");
         m.texture.rgba.resize(bytes);
@@ -194,13 +195,29 @@ void attach_material_maps(SkaterModel& model, const std::vector<MaterialMap>& ma
     for (auto& material : model.materials) {
         material.dynamic_lit = true;
         std::array<std::uint32_t,6> native_textures{material.albedo,0,0,0,0,0};
+        std::uint32_t pbr_strip=0,pbr_emissive=0; // ==== Custom Cosmetics PBR ==== kinds 11..15
         for (const auto& m : maps) {
             if (m.material != material.name) continue;
+            if (m.kind < 1 || m.kind > material_map_kind_max) continue;
             model.textures.push_back(m.texture);
             const auto id=static_cast<std::uint32_t>(model.textures.size());
             if(m.kind<=3)(m.kind == 1 ? material.normal : m.kind == 2 ? material.specular : material.params)=id;
             else if(m.kind==4)material.native_params=id;
-            else native_textures[m.kind-5]=id;
+            else if(m.kind<=10)native_textures[m.kind-5]=id;
+            else if(m.kind==11)pbr_strip=id;
+            else if(m.kind==12)material.albedo=id;
+            else if(m.kind==13)material.normal=id;
+            else if(m.kind==14)material.specular=id;
+            else pbr_emissive=id;
+        }
+        if(pbr_strip){ // the PBR strip: word 2 = the emissive map, word 3 = the strip itself (the shader rebases word 2 by them)
+            auto& strip=model.textures[pbr_strip-1];
+            const auto get=[&](unsigned word){std::uint32_t value=0;for(unsigned byte=0;byte<4;++byte)value|=std::uint32_t(strip.rgba[word*4+byte])<<(byte*8);return value;};
+            if(strip.height!=1||strip.width!=pbr_strip_words||strip.rgba.size()!=pbr_strip_words*4u||get(0)!=pbr_strip_magic)
+                throw std::runtime_error("Invalid custom cosmetic PBR strip");
+            const auto put=[&](unsigned word,std::uint32_t value){for(unsigned byte=0;byte<4;++byte)strip.rgba[word*4+byte]=static_cast<std::uint8_t>(value>>(byte*8));};
+            put(2,pbr_emissive);put(3,pbr_strip);
+            material.params=pbr_strip;material.host_pbr=true;material.native_params=0;
         }
         if(material.native_params){auto& profile=model.textures[material.native_params-1];
             if(profile.height!=1||profile.width!=1064||profile.rgba.size()!=1064u*4u)throw std::runtime_error("Native character input profile truncated");

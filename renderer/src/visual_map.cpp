@@ -61,11 +61,11 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
         const auto apply_detail = [&] {
             if (!m.host_detail_normal && !m.host_detail_mask && !m.host_detail_height) return;
             v.flags |= visual_material_flags::host_detail;
-            if (m.host_mask_layout == 1) v.flags |= visual_material_flags::host_detail_graph_mask;
             v.normal = m.host_detail_normal;
             v.specular = m.host_detail_mask;
-            const std::uint32_t depth_mm = static_cast<std::uint32_t>(std::clamp(m.host_parallax * 1000.f, 0.f, 65535.f));
+            const std::uint32_t depth_mm = static_cast<std::uint32_t>(std::clamp(m.host_parallax * 1000.f, 0.f, 32767.f));
             if (m.host_detail_height && m.host_detail_height < 65536u && depth_mm) v.reserved[0] = m.host_detail_height | (depth_mm << 16);
+            if (m.host_mask_layout == 1) v.reserved[0] |= visual_material_flags::host_detail_graph_mask; // reserved[0]'s top bit
         };
         apply_detail();
         if (!m.retail) continue;
@@ -171,6 +171,7 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
             else if (source.name == "Retail_SkateWheel") material.flags |= visual_material_flags::board_wheel;
             if (source.native_frame) material.flags |= visual_material_flags::native_frame;
             if (source.blend_depth_write) material.flags |= visual_material_flags::blend_depth_write;
+            if (source.host_pbr) material.flags |= visual_material_flags::host_pbr;
             if (source.hair_passes) {
                 material.flags |= visual_material_flags::hair_passes;
                 material.alpha_mode = 2;

@@ -1,22 +1,21 @@
 {
-  "id": "example_mod",
-  "name": "Example Mod",
+  "id": "example_cosmetics",
+  "name": "Example Cosmetics",
   "version": "1.0.0",
   "author": "Example Developer",
-  "description": "Custom Character Item",
+  "description": "Custom Character Item: a deck graphic in Edit Skater (Merchandise > Decks).",
   "type": "cosmetics_texture",
   "dependencies": [],
   "conflicts": [],
   "min_launcher_version": "1.0.0",
-  "tags": ["Example"],
+  "tags": ["Example", "Cosmetics"],
   "cosmetic_data":[
     {
       "image_file": "custom_skateboard.png",
-      "comsetic_category": "skateboard",
+      "cosmetic_category": "skateboard",
       "model": "skateboard",
       "name": "example skateboard",
       "thumbnail": "thumb.png"
     }
   ]
 }
-

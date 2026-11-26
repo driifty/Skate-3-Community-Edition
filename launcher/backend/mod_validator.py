@@ -13,6 +13,7 @@ from packaging.version import InvalidVersion, Version
 
 from . import __version__
 from .errors import ValidationError
+from .cosmetics import COSMETICS_TYPE, check_cosmetics
 from .models import ModMetadata
 from .patch_format import MAX_PATCH_FILE, parse_patch_text
 
@@ -20,6 +21,8 @@ ID_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{1,63}$")
 MAX_ARCHIVE = 512 * 1024 * 1024
 MAX_EXPANDED = 1024 * 1024 * 1024
 MAX_FILES = 10_000
+PACKAGE_SUFFIXES = (".sce", ".zip")  # an .sce is a ZIP; a .zip of the same layout installs the same way
+KNOWN_TYPES = {"wasm", "patch", "files", COSMETICS_TYPE}
 
 
 @dataclass
@@ -79,8 +82,8 @@ def _safe_name(info: zipfile.ZipInfo) -> str:
 
 
 def inspect_package(path: Path) -> PackageInspection:
-    if not path.is_file() or path.suffix.lower() != ".sce":
-        raise ValidationError("Package must be an existing .sce file.")
+    if not path.is_file() or path.suffix.lower() not in PACKAGE_SUFFIXES:
+        raise ValidationError("Package must be an existing .sce (or .zip) file.")
     if path.stat().st_size > MAX_ARCHIVE:
         raise ValidationError("Package exceeds the 512 MiB compressed size limit.")
     try:
@@ -110,7 +113,7 @@ def inspect_package(path: Path) -> PackageInspection:
     metadata = validate_metadata(raw)
     if Version(metadata.min_launcher_version) > Version(__version__):
         raise ValidationError(f"Package requires launcher {metadata.min_launcher_version} or newer.")
-    warnings = [] if metadata.type in {"wasm", "patch", "files"} else [f"Unknown mod type: {metadata.type}"]
+    warnings = [] if metadata.type in KNOWN_TYPES else [f"Unknown mod type: {metadata.type}"]
     if metadata.type == "patch":
         patch_names = [name for name in names if name.casefold().startswith("mod/") and name.casefold().endswith(".cea")]
         if not patch_names:
@@ -125,6 +128,10 @@ def inspect_package(path: Path) -> PackageInspection:
                 except UnicodeDecodeError as exc:
                     raise ValidationError(f"Patch file must be UTF-8: {name}") from exc
                 parse_patch_text(text, name)
+    elif metadata.type == COSMETICS_TYPE:
+        # custom cosmetics (backend/cosmetics.py): every item's image present and readable, its model an alias / name / id
+        with zipfile.ZipFile(path) as archive:
+            warnings.extend(check_cosmetics(raw, names, archive.read).warnings)
     else:
         warnings.append(f"Runtime for {metadata.type!r} mods is not implemented; files will be managed but not executed.")
     return PackageInspection(metadata, names, warnings)

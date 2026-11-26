@@ -85,6 +85,10 @@ public:
     std::uint16_t wear_style_group(const Part&) const; // GetWearStyleGroupID: StyleSubcategory (hats: their material variant)
     std::vector<int> wear_style_parts(const Part&) const; // GetAllPartsInWearStyleGroup
     bool empty() const { return parts.empty(); }
+    // ==== Custom Cosmetics ==== (custom_cosmetics.hpp, HOST) a part added after the load: appended to its slot's list; and a
+    // string of its own (an existing one keeps its id).
+    void add_part(Part p) { add(std::move(p)); }
+    std::uint16_t add_string(const std::string& v) { return intern(v); }
 private:
     void clear();
     void add(Part p);

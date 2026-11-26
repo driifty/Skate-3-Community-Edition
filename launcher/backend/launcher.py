@@ -98,6 +98,16 @@ class GameLauncher:
                 log.warning("Patch mods not applied to a Community Edition build: %s", ", ".join(prepared.not_applied))
                 self.activity.add("patch_mods_skipped", "Patch mods are for the recomp build: not applied to Community Edition",
                                   {"mods": list(prepared.not_applied)})
+            if prepared.cosmetic_mods or prepared.cosmetics_copied:
+                log.info("Custom cosmetics in the game's cosmetics folder: %s (copied now: %s)", ", ".join(prepared.cosmetic_mods) or "none",
+                         ", ".join(prepared.cosmetics_copied) or "none")
+            if prepared.cosmetics_blocked:
+                log.warning("Cosmetics mods not copied (a pack of the same name is already in the game's cosmetics folder): %s",
+                            ", ".join(prepared.cosmetics_blocked))
+                self.activity.add("cosmetics_blocked", "Cosmetics mods not copied: the game's cosmetics folder has its own pack of that name",
+                                  {"mods": list(prepared.cosmetics_blocked)})
+            if prepared.cosmetics_not_applied:
+                log.warning("Cosmetics mods are for the Community Edition game: not applied to the recomp: %s", ", ".join(prepared.cosmetics_not_applied))
             raw_args = arguments if arguments is not None else str(self.settings.get("game.launch_arguments"))
             try:
                 args = [str(executable), *shlex.split(raw_args, posix=False)]

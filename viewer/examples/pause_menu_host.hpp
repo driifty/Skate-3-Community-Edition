@@ -39,6 +39,7 @@
 #include "skate3/assets/create_skater.hpp"
 #include "skate3/assets/cas_sources.hpp"
 #include "skate3/assets/local_cas_graphics.hpp"
+#include "skate3/assets/custom_cosmetics.hpp" // ==== Custom Cosmetics ==== the items' thumbnails
 #include "skate3/assets/skate2_world.hpp" // ==== skate 2 world ==== find_skate2_data
 #include "skate3/assets/profile_save.hpp"
 #include "skate3/assets/save_hooks.hpp"
@@ -3342,6 +3343,7 @@ private:
                                                         const assets::AptTextureBinding& slot){
         const auto reference=std::string_view(key).substr(0,key.find('\t'));
         if(dir==cas_thumb_dir_&&assets::is_local_cas_graphic(reference))return assets::load_local_cas_graphic(reference,slot.width,slot.height);
+        if(dir==cas_thumb_dir_&&assets::is_custom_cosmetic_thumbnail(reference))return assets::load_custom_cosmetic_thumbnail(reference,slot.width,slot.height);
         std::vector<std::uint8_t> bytes;
         if(!cas_image_bytes(dir,key,bytes))return std::nullopt;
         auto decoded=assets::decode_rx2_ui_textures(bytes,key);

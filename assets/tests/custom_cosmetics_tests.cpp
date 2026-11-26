@@ -1,0 +1,298 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// ==== Custom Cosmetics ==== (custom_cosmetics.hpp) skate3_custom_cosmetics_tests <game data> <dlc root>:
+//  1. info.json: the fields, both spellings of the category, unicode escapes, every refusal (no items, no image, a file outside
+//     the pack, an unknown category, another type), the folder reader skipping a broken pack.
+//  2. with the game data (an empty argument skips it): every alias names a model of the game; test packs (PNG images written to a
+//     temporary folder) become cas_db materials (the retail variant with the diffuse swapped) and Edit Skater parts (own wear-style
+//     group, never tinted, never locked, the base's slot / gender / menu); the texture loads at powers of two, the thumbnail at the
+//     grid's size; the ids are the same on a second load; a model that does not exist is left out with a reason.
+#include "skate3/assets/cas_parts.hpp"
+#include "skate3/assets/cas_sources.hpp"
+#include "skate3/assets/create_skater.hpp"
+#include "skate3/assets/custom_cosmetics.hpp"
+#include "skate3/assets/skater_model.hpp"
+#include "skate3/io/long_path.hpp"
+
+#include <algorithm>
+#include <bit>
+#include <chrono>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+namespace fs = std::filesystem;
+using namespace skate3::assets;
+
+namespace {
+int failures = 0;
+void check(bool ok, const std::string& what) {
+    std::printf("%s %s\n", ok ? "ok  " : "FAIL", what.c_str());
+    failures += ok ? 0 : 1;
+}
+std::string hex16(std::uint64_t v) { char b[17]; std::snprintf(b, sizeof b, "%016llx", static_cast<unsigned long long>(v)); return b; }
+void write_text(const fs::path& p, const std::string& text) {
+    fs::create_directories(p.parent_path());
+    std::ofstream(p, std::ios::binary) << text;
+}
+SkateTexture gradient(std::uint32_t w, std::uint32_t h) {
+    SkateTexture t;
+    t.width = w; t.height = h;
+    t.rgba.resize(std::size_t(w) * h * 4);
+    for (std::uint32_t y = 0; y < h; ++y)
+        for (std::uint32_t x = 0; x < w; ++x) {
+            auto* p = &t.rgba[(std::size_t(y) * w + x) * 4];
+            p[0] = static_cast<std::uint8_t>(x * 255 / (w - 1)); p[1] = static_cast<std::uint8_t>(y * 255 / (h - 1)); p[2] = 40; p[3] = 255;
+        }
+    return t;
+}
+template <class F> bool throws(F f) { try { f(); } catch (const std::exception&) { return true; } return false; }
+} // namespace
+
+int main(int argc, char** argv) {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    const fs::path game = argc > 1 ? fs::path(argv[1]) : fs::path(), dlc = argc > 2 ? fs::path(argv[2]) : fs::path();
+    const fs::path tmp = fs::temp_directory_path() /
+                         ("skate3-custom-cosmetics-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
+    try {
+        // ---- 1. info.json
+        const fs::path pack = tmp / "packs" / "test_pack";
+        check(write_png_file(pack / "mod" / "deck.png", gradient(64, 128)), "write_png_file writes a PNG");
+        check(write_png_file(pack / "mod" / "thumbs" / "deck_thumb.png", gradient(16, 16)), "a thumbnail in a sub folder");
+        const auto decoded = decode_image_file(pack / "mod" / "deck.png");
+        check(decoded && decoded->width == 64 && decoded->height == 128 && decoded->rgba[4 * 63] == 255 && decoded->rgba[2] == 40,
+              "decode_image_file reads it back (RGBA, top-down)");
+        {   // the game's shading: the retail variant's gloss (its diffuse alpha) resampled onto the image, the colour kept
+            SkateTexture retail = gradient(2, 2), image = gradient(4, 4);
+            const std::uint8_t alphas[4] = {0, 100, 200, 40};
+            for (int i = 0; i < 4; ++i) retail.rgba[std::size_t(i) * 4 + 3] = alphas[i];
+            const auto colour = image.rgba;
+            copy_custom_cosmetic_gloss(image, retail);
+            const auto a = [&](int x, int y) { return int(image.rgba[(std::size_t(y) * 4 + std::size_t(x)) * 4 + 3]); };
+            bool rgb = true;
+            for (std::size_t i = 0; i < colour.size(); ++i) rgb = rgb && (i % 4 == 3 || image.rgba[i] == colour[i]);
+            check(rgb && a(0, 0) == 0 && a(3, 0) == 100 && a(1, 0) == 25 && a(0, 3) == 200 && a(3, 3) == 40,
+                  "copy_custom_cosmetic_gloss: the retail alpha, bilinear at the image's size; the colour unchanged");
+        }
+        const auto parsed = parse_custom_cosmetic_pack(R"({"id":"test_pack","name":"Test é","version":"1.0.0","type":"cosmetics_texture",
+            "cosmetic_data":[{"image_file":"deck.png","comsetic_category":"skateboard","model":"skateboard","name":"Deck A","thumbnail":"thumbs/deck_thumb.png"},
+                             {"image_file":"deck.png","cosmetic_category":"Deck","model":"0x0000157803E38811","id":"second"}]})", pack);
+        check(parsed.id == "test_pack" && parsed.name == "Test \xc3\xa9" && parsed.items.size() == 2, "a pack with two items (unicode name)");
+        check(parsed.items[0].category == "skateboard" && parsed.items[1].category == "deck", "both spellings of cosmetic_category");
+        check(parsed.items[0].image == pack / "mod" / "deck.png" && parsed.items[0].thumbnail == pack / "mod" / "thumbs" / "deck_thumb.png",
+              "images are found under mod/");
+        check(parsed.items[1].name == "deck" && parsed.items[1].key == "second" && parsed.items[1].model == "0x0000157803e38811",
+              "a missing name is the image's; the id is the key; the model is lower case");
+        const auto refused = [&](const char* json, const char* what) { check(throws([&] { parse_custom_cosmetic_pack(json, pack); }), what); };
+        refused(R"({"id":"x","type":"cosmetics_texture","cosmetic_data":[]})", "refused: no items");
+        refused(R"({"id":"x","type":"patch","cosmetic_data":[{"image_file":"deck.png","model":"skateboard"}]})", "refused: another type");
+        refused(R"({"id":"x","type":"cosmetics_texture","cosmetic_data":[{"model":"skateboard"}]})", "refused: no image_file");
+        refused(R"({"id":"x","type":"cosmetics_texture","cosmetic_data":[{"image_file":"deck.png"}]})", "refused: no model");
+        refused(R"({"id":"x","type":"cosmetics_texture","cosmetic_data":[{"image_file":"../deck.png","model":"skateboard"}]})", "refused: outside the pack");
+        refused(R"({"id":"x","type":"cosmetics_texture","cosmetic_data":[{"image_file":"nope.png","model":"skateboard"}]})", "refused: a missing image");
+        refused(R"({"id":"x","type":"cosmetics_texture","cosmetic_data":[{"image_file":"deck.png","model":"skateboard","cosmetic_category":"spaceship"}]})",
+                "refused: an unknown category");
+        refused(R"({"id":"x","type":"cosmetics_texture","cosmetic_data":[{"image_file":"deck.png","model":"skateboard"}],})", "refused: not JSON");
+        write_text(pack / "info.json", R"({"id":"test_pack","name":"Test","version":"1.0.0","type":"cosmetics_texture","cosmetic_data":[
+            {"image_file":"deck.png","model":"skateboard","name":"Test Deck","cosmetic_category":"skateboard"},
+            {"image_file":"deck.png","model":"longsleeve_male","name":"Test Longsleeve","id":"ls"},
+            {"image_file":"deck.png","model":"jeans_male","name":"Test Jeans","id":"jeans"},
+            {"image_file":"deck.png","model":"cap_male","name":"Test Cap","id":"cap"},
+            {"image_file":"deck.png","model":"no_such_model_at_all","name":"Missing","id":"missing"}]})");
+        write_text(tmp / "packs" / "broken" / "info.json", "{ not json");
+        { // every alias once (its own id: deck and skateboard are the same model)
+            std::string all = R"({"id":"all_aliases","name":"All","version":"1.0.0","type":"cosmetics_texture","cosmetic_data":[)";
+            bool first = true;
+            for (const auto& a : custom_cosmetic_aliases()) {
+                all += std::string(first ? "" : ",") + R"({"image_file":"deck.png","model":")" + std::string(a.alias) + R"(","id":")" +
+                       std::string(a.alias) + R"(","name":"Alias )" + std::string(a.alias) + R"("})";
+                first = false;
+            }
+            write_text(tmp / "packs" / "all_aliases" / "info.json", all + "]}");
+            check(write_png_file(tmp / "packs" / "all_aliases" / "mod" / "deck.png", gradient(64, 128)), "the all-aliases pack's image");
+        }
+        // ---- PBR maps: found by name beside the base colour, or named; "shading" and "normal_format"
+        const fs::path pbr = tmp / "packs" / "pbr_pack";
+        for (const char* f : {"tee_basecolor.png", "tee_normal_gl.png", "tee_roughness.png", "tee_metallic.png", "tee_emissive.png"})
+            check(write_png_file(pbr / "mod" / f, gradient(64, 128)), std::string("pbr pack image ") + f);
+        check(write_png_file(pbr / "mod" / "plain.png", gradient(32, 32)), "pbr pack: an image without maps");
+        const auto found_maps = find_custom_cosmetic_maps(pbr / "mod" / "tee_basecolor.png");
+        check(found_maps.normal.filename() == "tee_normal_gl.png" && found_maps.normal_opengl && found_maps.roughness.filename() == "tee_roughness.png" &&
+                  found_maps.metallic.filename() == "tee_metallic.png" && found_maps.emissive.filename() == "tee_emissive.png" && found_maps.ao.empty(),
+              "maps found by name beside the base colour (_basecolor dropped; _normal_gl is OpenGL)");
+        check(!find_custom_cosmetic_maps(pbr / "mod" / "plain.png").any(), "an image without maps has none");
+        const auto shading = parse_custom_cosmetic_pack(R"({"id":"s","type":"cosmetics_texture","cosmetic_data":[
+            {"image_file":"tee_basecolor.png","model":"shortsleeve_male"},
+            {"image_file":"tee_basecolor.png","model":"shortsleeve_male","shading":"game","id":"g"},
+            {"image_file":"plain.png","model":"shortsleeve_male","shading":"pbr"},
+            {"image_file":"plain.png","model":"shortsleeve_male","normal_file":"tee_normal_gl.png","normal_format":"directx","id":"n"}]})", pbr);
+        check(shading.items[0].pbr && !shading.items[1].pbr && shading.items[2].pbr && !shading.items[2].maps.any() &&
+                  shading.items[3].pbr && !shading.items[3].maps.normal_opengl && shading.items[3].maps.roughness.empty(),
+              "maps make an item PBR; shading game / pbr overrides; named maps replace the found ones; normal_format");
+        refused(R"({"id":"x","type":"cosmetics_texture","cosmetic_data":[{"image_file":"deck.png","model":"skateboard","normal_file":"nope.png"}]})",
+                "refused: a named map that is not there");
+        refused(R"({"id":"x","type":"cosmetics_texture","cosmetic_data":[{"image_file":"deck.png","model":"skateboard","normal_format":"vulkan"}]})",
+                "refused: an unknown normal_format");
+        refused(R"({"id":"x","type":"cosmetics_texture","cosmetic_data":[{"image_file":"deck.png","model":"skateboard","shading":"toon"}]})",
+                "refused: an unknown shading");
+        {   // the pack's thumb.png (the launcher's picture) is a one-item pack's Edit Skater picture, unless the item names its own
+            const fs::path tp = tmp / "thumb_pack";
+            check(write_png_file(tp / "mod" / "tee.png", gradient(64, 128)) && write_png_file(tp / "mod" / "own.png", gradient(16, 16)) &&
+                      write_png_file(tp / "thumb.png", gradient(32, 32)), "thumb pack images");
+            const auto one = parse_custom_cosmetic_pack(R"({"id":"t","type":"cosmetics_texture","cosmetic_data":[
+                {"image_file":"tee.png","model":"shortsleeve_male"}]})", tp);
+            const auto own = parse_custom_cosmetic_pack(R"({"id":"t","type":"cosmetics_texture","cosmetic_data":[
+                {"image_file":"tee.png","model":"shortsleeve_male","thumbnail":"own.png"}]})", tp);
+            const auto two = parse_custom_cosmetic_pack(R"({"id":"t","type":"cosmetics_texture","cosmetic_data":[
+                {"image_file":"tee.png","model":"shortsleeve_male"},
+                {"image_file":"tee.png","model":"longsleeve_male","thumbnail":"thumb.png"}]})", tp);
+            check(one.items[0].thumbnail == tp / "thumb.png", "a one-item pack: thumb.png is its Edit Skater picture");
+            check(own.items[0].thumbnail == tp / "mod" / "own.png", "an item's own thumbnail wins over thumb.png");
+            check(two.items[0].thumbnail.empty() && two.items[1].thumbnail == tp / "thumb.png",
+                  "a pack of several items: each its image, unless it names thumb.png");
+            fs::remove(tp / "thumb.png", ec);
+            check(parse_custom_cosmetic_pack(R"({"id":"t","type":"cosmetics_texture","cosmetic_data":[
+                {"image_file":"tee.png","model":"shortsleeve_male"}]})", tp).items[0].thumbnail.empty(), "no thumb.png: the image");
+        }
+        write_text(pbr / "info.json", R"({"id":"pbr_pack","name":"PBR","version":"1.0.0","type":"cosmetics_texture","cosmetic_data":[
+            {"image_file":"tee_basecolor.png","model":"shortsleeve_male","name":"PBR Tee"}]})");
+        std::vector<std::string> log;
+        const auto packs = read_custom_cosmetic_packs(tmp / "packs", &log);
+        check(packs.size() == 3 && packs[0].items.size() == custom_cosmetic_aliases().size() && packs[1].items.size() == 1 &&
+                  packs[1].items[0].pbr && packs[2].items.size() == 5,
+              "the folder reader keeps the good packs (folder order)");
+        check(log.size() == 1 && log[0].find("broken") != std::string::npos, "and names the broken one");
+
+        // ---- 2. the game data
+        const auto cac = game / "content" / "createacharacter.big";
+        if (game.empty() || !fs::exists(cac, ec)) {
+            std::printf("SKIP: the game data part (no createacharacter.big)\n");
+        } else {
+            set_custom_cosmetics_dir({});
+            const auto retail = open_cas_sources(cac, dlc.empty() ? std::vector<fs::path>{} : dlc_bigs_in(dlc));
+            for (const auto& a : custom_cosmetic_aliases()) {
+                bool found = false;
+                for (const auto name : a.models)
+                    for (const auto& [id, m] : retail->db->models)
+                        found = found || (m.name == name && m.slot == a.slot);
+                check(found, "alias " + std::string(a.alias) + " names a " + std::string(a.slot) + " model of the game");
+            }
+            check(custom_cosmetics().empty(), "no folder: no items (tools and tests see the retail data)");
+            set_custom_cosmetics_dir(tmp / "packs");
+            const auto sources = open_cas_sources(cac, dlc.empty() ? std::vector<fs::path>{} : dlc_bigs_in(dlc));
+            const auto items = custom_cosmetics();
+            const auto want = custom_cosmetic_aliases().size() + 5;
+            check(items.size() == want, "every alias item, the PBR tee and 4 of the test pack's 5 load (the missing model is left out): " +
+                                            std::to_string(items.size()) + " of " + std::to_string(want));
+            // ---- the PBR tee's material: the maps, attached to a skater material, and through a .s3matx save / load
+            const auto tee = std::find_if(items.begin(), items.end(), [](const CustomCosmetic& c) { return c.name == "PBR Tee"; });
+            check(tee != items.end() && tee->pbr && tee->slot == "OuterTorso", "the PBR tee loads as a PBR item");
+            if (tee != items.end()) {
+                const auto built = build_custom_cosmetic_pbr_material(*tee, tee->slot);
+                std::vector<std::uint32_t> kinds;
+                for (const auto& m : built.maps) kinds.push_back(m.kind);
+                check(kinds == std::vector<std::uint32_t>{11, 12, 13, 14, 15} && built.albedo.width == 64 && built.albedo.height == 128,
+                      "PBR maps: strip, base colour, normal, occlusion / roughness / metallic, emissive; albedo = the base colour");
+                const auto& strip = built.maps[0].texture;
+                const auto word = [&](const SkateTexture& t, std::size_t w) {
+                    std::uint32_t v = 0;
+                    for (int b = 0; b < 4; ++b) v |= std::uint32_t(t.rgba[w * 4 + std::size_t(b)]) << (8 * b);
+                    return v;
+                };
+                check(strip.width == pbr_strip_words && word(strip, 0) == pbr_strip_magic && word(strip, 1) == (1u | 2u | 4u | 8u) &&
+                          std::bit_cast<float>(word(strip, 4)) == 1.0f,
+                      "the strip: magic, flags (normal, OpenGL green, packed maps, emissive), emissive strength 1");
+                const auto& orm = built.maps[3].texture;
+                const auto& rough = gradient(64, 128);
+                bool packed = orm.width == 64 && orm.height == 128;
+                for (std::size_t i = 0; packed && i < orm.rgba.size(); i += 4)
+                    packed = orm.rgba[i] == 255 && orm.rgba[i + 1] == rough.rgba[i] && orm.rgba[i + 2] == rough.rgba[i] && orm.rgba[i + 3] == 255;
+                check(packed, "packed map: no occlusion map = 1, roughness and metallic from their maps' red");
+                SkaterModel model;
+                model.materials.push_back(SkaterMaterial{"Retail_OuterTorso"});
+                model.materials.push_back(SkaterMaterial{"Retail_Arm"});
+                attach_material_maps(model, built.maps);
+                const auto& mat = model.materials[0];
+                check(mat.host_pbr && mat.albedo && mat.normal && mat.specular && mat.params && !mat.native_params && !model.materials[1].host_pbr,
+                      "attached: PBR material, base colour / normal / packed / strip ids; the other part untouched");
+                const auto& placed = model.textures[mat.params - 1];
+                check(word(placed, 3) == mat.params && word(placed, 2) == mat.params + 4 && model.textures[word(placed, 2) - 1].name.ends_with("_emissive"),
+                      "attached strip: its own id and the emissive map's (the shader rebases them)");
+                const auto saved = tmp / "pbr.native.s3matx";
+                save_material_maps(built.maps, saved);
+                const auto loaded = load_material_maps(saved);
+                bool same = loaded.size() == built.maps.size();
+                for (std::size_t i = 0; same && i < loaded.size(); ++i)
+                    same = loaded[i].kind == built.maps[i].kind && loaded[i].material == built.maps[i].material && loaded[i].texture.rgba == built.maps[i].texture.rgba;
+                check(same, "the PBR maps survive a .s3matx save and load (kinds 11..15)");
+            }
+            cac::PartDb parts;
+            std::vector<int> mounted;
+            for (const auto& r : sources->recipes) mounted.push_back(r.version);
+            parts.load_recipe(*sources->part_recipe, mounted, sources->version());
+            const auto before = parts.parts.size();
+            check(add_custom_cosmetic_parts(parts) == items.size() && parts.parts.size() == before + items.size(), "every item is an Edit Skater part");
+            for (const auto& c : items) {
+                const auto what = c.name + " (" + c.slot + " " + c.model_name + ")";
+                check(is_custom_cosmetic_material(c.material) && is_custom_cosmetic_texture(c.texture), what + ": marked ids");
+                const auto m = sources->db->materials.find(c.material);
+                const auto base = sources->db->materials.find(c.base_material);
+                bool swapped = m != sources->db->materials.end() && base != sources->db->materials.end() &&
+                               m->second.textures.size() == base->second.textures.size() && m->second.shader == base->second.shader;
+                if (swapped)
+                    for (std::size_t k = 0; k < m->second.textures.size(); ++k)
+                        swapped = swapped && m->second.textures[k].first == base->second.textures[k].first &&
+                                  (m->second.textures[k].first == "diffuse" ? m->second.textures[k].second == c.texture
+                                                                             : m->second.textures[k].second == base->second.textures[k].second);
+                check(swapped, what + ": the retail variant's maps, the diffuse swapped");
+                const auto* p = parts.find(hex16(c.model), hex16(c.material));
+                check(p && !p->flag(cac::is_colourizable) && !p->flag(cac::is_used_in_game) && p->flag(cac::is_default_wear_style) &&
+                          p->fields[cac::unlock] == cac::missing16 && p->thumbnail == "cosmetic-" + hex16(c.material),
+                      what + ": a listed part, not tinted, not locked, its own thumbnail");
+                if (p) {
+                    check(cac::slot_name(p->slot) == c.slot, what + ": in its model's slot");
+                    check(parts.wear_style_parts(*p) == std::vector<int>{p->index}, what + ": alone in its wear-style group");
+                    check(custom_cosmetic_by_material(p->material) == &c, what + ": found by its part's material");
+                }
+                const auto t = load_custom_cosmetic_texture(c.texture);
+                check(t && t->width == 64 && t->height == 128 && t->rgba.size() == 64u * 128u * 4u, what + ": its texture loads");
+                const auto thumb = load_custom_cosmetic_thumbnail("cosmetic-" + hex16(c.material), 128, 128);
+                check(thumb && thumb->width == 128 && thumb->height == 128 && thumb->rgba[3] == 0 && thumb->rgba[(64 * 128 + 64) * 4 + 3] == 255,
+                      what + ": its thumbnail, fitted on a transparent square");
+            }
+            {   // cached builds: the stamp beside a built skater, and when it goes out of date
+                const auto& c = items.front();
+                const fs::path skater = tmp / "skaters" / "custom.s3skater", stamp = tmp / "skaters" / "custom.cosmetics.txt",
+                               profile = tmp / "skaters" / "custom.profile.txt";
+                fs::create_directories(skater.parent_path());
+                const std::uint64_t base_id = c.base_material;
+                check(custom_cosmetics_build_stamp(std::vector<std::uint64_t>{base_id}).empty(), "stamp: a build without custom items has none");
+                save_custom_cosmetics_build_stamp(skater, std::vector<std::uint64_t>{base_id, c.material, c.material});
+                check(fs::is_regular_file(stamp) && custom_cosmetics_build_current(skater), "stamp: written beside the skater, and current");
+                fs::last_write_time(c.image, fs::last_write_time(c.image) + std::chrono::hours(1));
+                check(!custom_cosmetics_build_current(skater), "stamp: a changed image makes the build out of date");
+                save_custom_cosmetics_build_stamp(skater, std::vector<std::uint64_t>{base_id});
+                check(!fs::exists(stamp) && custom_cosmetics_build_current(skater), "stamp: removed for a build without custom items");
+                write_text(profile, "select\tSkateBoard\t" + hex16(c.model) + '\t' + hex16(c.material) + "\nscalar\ttruck\t0.7\n");
+                check(!custom_cosmetics_build_current(skater), "stamp: none, and the profile names a custom item: built before the stamps");
+                write_text(profile, "select\tSkateBoard\t" + hex16(c.model) + '\t' + hex16(base_id) + "\n");
+                check(custom_cosmetics_build_current(skater), "stamp: none, and the profile names retail parts only: current");
+            }
+            const auto first = std::vector<CustomCosmetic>(items.begin(), items.end());
+            const auto again = open_cas_sources(cac, {});
+            bool stable = custom_cosmetics().size() == first.size();
+            for (std::size_t i = 0; stable && i < first.size(); ++i) stable = custom_cosmetics()[i].material == first[i].material;
+            check(stable, "the same ids on another load");
+            check(!load_custom_cosmetic_texture(0xCE5D000000000001ull), "an unknown item texture does not load");
+            set_custom_cosmetics_dir({});
+        }
+    } catch (const std::exception& e) {
+        check(false, std::string("exception: ") + e.what());
+    }
+    fs::remove_all(tmp, ec);
+    std::printf("%s (%d failures)\n", failures ? "FAILED" : "PASSED", failures);
+    return failures ? 1 : 0;
+}

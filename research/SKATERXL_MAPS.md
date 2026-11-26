@@ -111,7 +111,7 @@ storage `surface_detail`): `HostGraphics::surface_detail` -> `HostLighting::surf
   G occlusion, A smoothness; or the graph's `T_MainRgMtAo`: R roughness, G metallic, B occlusion) and HDRP's `_HeightMap` when
   its displacement mode is 1 (vertex: drawn as POM `_HeightAmplitude` deep) or 2 (pixel, HDRP's own POM: `_HeightPoMAmplitude`
   cm), at most 10 cm. They ride `VisualMaterial::normal`, `::specular` and `reserved[0]` (height id | depth in mm << 16), flag
-  bit 27 `host_detail` (bit 28: the graph's mask layout).
+  bit 31 `host_detail` (since the merges with main of 2026-11-26; the graph's mask layout: reserved[0]'s bit 31).
 - Shader (`map.frag`, before the texture fetches): the UV gradients over the surface from screen derivatives (no tangents
   needed: custom maps have none, and the frame follows the UVs whatever the mirror did), then parallax occlusion: a linear
   search along the view ray in the height map (8 steps looking straight down .. 24 grazing) and a secant step. The colour (the

@@ -8,6 +8,7 @@
 #include "skate3/assets/cas_parts.hpp"
 #include "skate3/assets/cas_sources.hpp"
 #include "skate3/assets/local_cas_graphics.hpp"
+#include "skate3/assets/custom_cosmetics.hpp"
 #include "skate3/assets/ropa.hpp"
 #include <algorithm>
 #include <chrono>
@@ -147,6 +148,10 @@ public:
             const auto base = (out.parent_path() / out.stem()).string();
             assets::save_material_maps(built.maps, base + ".native.s3matx");
             assets::save_material_maps({}, base + ".materials.s3matx");
+            // ==== Custom Cosmetics ==== what its pack items were built from (custom_cosmetics_build_current: the caches rebuild on a change)
+            std::vector<std::uint64_t> materials;
+            for (const auto& p : r.parts) materials.push_back(p.material);
+            assets::save_custom_cosmetics_build_stamp(out, materials);
             return true;
         } catch (const std::exception& e) { std::cout << "CAS save failed: " << e.what() << '\n'; return false; }
     }
@@ -223,7 +228,22 @@ private:
             std::lock_guard lock(cache_mutex_);
             if (const auto it = textures_.find(id); it != textures_.end()) return *it->second;
         }
-        auto t = std::make_shared<assets::SkateTexture>(assets::decode_cas_texture(read(assets::cas_texture_path(id)), name));
+        std::shared_ptr<assets::SkateTexture> t;
+        if (assets::is_custom_cosmetic_texture(id)) { // ==== Custom Cosmetics ==== (HOST) a pack item's image (custom_cosmetics.hpp)
+            auto image = assets::load_custom_cosmetic_texture(id);
+            if (!image) throw std::runtime_error("the custom cosmetic image for texture " + std::to_string(id) + " cannot be read");
+            // the game's shading reads the diffuse alpha as gloss: the retail variant's (copy_custom_cosmetic_gloss), not the image's
+            if (const auto* item = assets::custom_cosmetic_by_texture(id))
+                if (const auto base = db_->materials.find(item->base_material); base != db_->materials.end())
+                    for (const auto& [channel, retail] : base->second.textures)
+                        if (channel == "diffuse" && !assets::is_custom_cosmetic_texture(retail)) {
+                            assets::copy_custom_cosmetic_gloss(*image, texture(retail, name));
+                            break;
+                        }
+            image->name = name;
+            std::cout << "CUSTOM_COSMETICS " << name << ": " << image->width << " x " << image->height << '\n';
+            t = std::make_shared<assets::SkateTexture>(std::move(*image));
+        } else t = std::make_shared<assets::SkateTexture>(assets::decode_cas_texture(read(assets::cas_texture_path(id)), name));
         std::lock_guard lock(cache_mutex_);
         return *textures_.emplace(id, std::move(t)).first->second;
     }
@@ -242,6 +262,13 @@ private:
         {
             std::lock_guard lock(cache_mutex_);
             if (const auto it = materials_.find(key.str()); it != materials_.end()) return it->second;
+        }
+        // ==== Custom Cosmetics PBR ==== (HOST) a pack item with its own maps: the host PBR material (map.frag's PBR branch), not a
+        // translated TU3 program
+        if (const auto* item = assets::custom_cosmetic_by_material(p.material); item && item->pbr) {
+            auto built = std::make_shared<const assets::CasPartMaterial>(assets::build_custom_cosmetic_pbr_material(*item, p.slot));
+            std::lock_guard lock(cache_mutex_);
+            return materials_.emplace(key.str(), std::move(built)).first->second;
         }
         const auto m = db_->materials.find(p.material);
         if (m == db_->materials.end()) throw std::runtime_error("cas_db has no material " + std::to_string(p.material));
@@ -298,7 +325,14 @@ private:
             try {
                 const auto m = material(r, p, *g);
                 maps.insert(maps.end(), m->maps.begin(), m->maps.end());
-                albedo.emplace_back("Retail_" + p.slot, m->albedo);
+                // ==== Custom Cosmetics PBR ==== its maps carry the base colour (kind 12: attach_material_maps sets it), and its own
+                // alpha decides the cutout: a pixel under half opacity is cut, as for a retail alpha map
+                if (std::any_of(m->maps.begin(), m->maps.end(), [](const assets::MaterialMap& x) { return x.kind == 11; })) {
+                    const auto name = "Retail_" + p.slot;
+                    std::erase(masked, name);
+                    for (std::size_t i = 3; i < m->albedo.rgba.size(); i += 4)
+                        if (m->albedo.rgba[i] < 128) { masked.push_back(name); break; }
+                } else albedo.emplace_back("Retail_" + p.slot, m->albedo);
             } catch (const std::exception& e) { std::cout << "CAS material " << p.slot << ": " << e.what() << " (approximate shading)\n"; }
             const auto cm = db_->materials.find(p.material);
             ropa.push_back(cm != db_->materials.end() && cm->second.shader.size() > 5 && cm->second.shader.ends_with("_ropa"));

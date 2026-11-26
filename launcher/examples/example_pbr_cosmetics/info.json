@@ -1,0 +1,20 @@
+{
+  "id": "example_pbr_cosmetics",
+  "name": "Example PBR Cosmetics",
+  "version": "1.0.0",
+  "author": "Community Edition",
+  "description": "A test-pattern tee drawn with the PBR material: its maps are found by name beside pbr_tee_basecolor.png (_normal, _roughness, _metallic, _emissive; DirectX normal map).",
+  "type": "cosmetics_texture",
+  "dependencies": [],
+  "conflicts": [],
+  "min_launcher_version": "1.0.0",
+  "tags": ["Example", "Cosmetics", "PBR"],
+  "cosmetic_data": [
+    {
+      "image_file": "pbr_tee_basecolor.png",
+      "model": "shortsleeve_male",
+      "cosmetic_category": "shirt",
+      "name": "Example PBR Tee"
+    }
+  ]
+}

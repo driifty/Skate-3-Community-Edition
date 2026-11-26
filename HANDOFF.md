@@ -104,7 +104,38 @@ not too bothered about the dlls ... hdrp is goated so if we can support POM in o
   1c7dcd21 on `skaterxl-maps`, main 36ad1f7d merged in (Media Controls, Neon Indicators, Controller cam). Surface Detail's material
   flags moved to bits 30 / 31 (main's water_surface took 27 and the board parts 28..29); make_shadow_fullscreen takes additive and
   multiply; Graphics Overhaul's Renderer Settings rows: ... Subsurface Skin, Surface Detail, Ambient Occlusion, Neon Indicators, Sky
-  & Fog (mods_check down-presses 9 / 10).
+  & Fog (mods_check down-presses 9 / 10, Glow Painter 11).
+  Then main 783dcea9 (Custom Cosmetics) merged in: its host_pbr took bit 30, so Surface Detail is bit 31 and the graph mask
+  layout is reserved[0]'s bit 31 (height depth 15 bits, 32 m); a cosmetics pack item's own name is in part_description (so the
+  Edit Skater search finds it by name).
+COMMUNITY EDITION: CUSTOM COSMETICS (2026-11-26, branch `custom-cosmetics`, worktree ..\skate3-ce-custom-cosmetics, from main
+163e8848; mods session C; user: "make custom cosmetics work where you can pick either a model name like 0x****** or a alias like
+skateboard ... Make the mods show up in the mods section in the launcher and allow them to be installed through the launcher too").
+research/modding/CUSTOM_COSMETICS.md, docs/MODDING.md "Custom cosmetics".
+- HOST. `cosmetics_texture` packs (the user's launcher example layout: info.json `cosmetic_data` items with image_file, model,
+  name, thumbnail, category) become Edit Skater parts: the retail model, one of its variants' maps, the image as diffuse
+  (assets/custom_cosmetics.{hpp,cpp}; hooks in cas_sources open, CasSession::ensure_loaded, description, the grid thumbnail
+  pool, CasLiveSkater::texture). 56 aliases checked against the game data (skateboard, tops, pants, hats, shoes, socks).
+- Game folder: `cosmetics` beside skate 3.exe (playtest `--cosmetics-dir`), `local/cosmetics` in a checkout.
+- Launcher: the type is validated on import (.sce, .zip or a folder), shown with its items, and the enabled ones are synced into
+  the game's cosmetics folder at a Community Edition launch (backend/cosmetics.py). Launcher pytest 75 / 75.
+- Tool `skate3_cosmetics_tool` (aliases, list, template, check); ctest `custom_cosmetics`.
+- PBR items (user: "make possible to put direct x style file types eg _normal _roughness etc ... adding a new shader is a cleaner
+  idea"): `_normal` / `_roughness` / `_metallic` / `_ao` / `_emissive` maps (named, or found beside the image) draw the item with
+  a new PBR branch in map.frag (visual_material_flags::host_pbr, bit 30; map kinds 11..15, SkaterMaterial::host_pbr), not the
+  translated TU3 program. DirectX normals by default (`normal_format` opengl). research/modding/CUSTOM_COSMETICS.md 1b.
+- User play test: "the board is shiny". Cause: the retail programs read the diffuse alpha as gloss and the pack image had
+  none (255). Fix: the item takes its base variant's diffuse alpha (copy_custom_cosmetic_gloss); built skaters carry a
+  <stem>.cosmetics.txt stamp so caches rebuild when a pack's files or the rules change.
+- User: "why dont this load i linked it in the launcher". Not a code fault: that install was in the Skater XL test folder,
+  whose launcher and game predate custom cosmetics (no --cosmetics-dir, nothing copied). In the Custom Cosmetics folder the
+  user's own 4096 PBR shirt (normal / metallic / ao) loads and draws (PBR at 2048 a side). One hidden scratch run of 7 lost the
+  Vulkan device on its first frame (vkQueueSubmit2 -4); 5 reruns of the same setup were clean, not chased.
+- User: "the thumb.png should also be the image you see in the edit skater". A one-item pack's thumb.png is now its Edit
+  Skater picture unless the item names a thumbnail; bigger packs keep each item's image (any item can name thumb.png). The
+  PBR example's thumb is now its tee stripes. Checked in a hidden Edit Skater run (T-Shirts grid). Test folder: build 597569.
+- Not checked yet: the rest of the user's play test (the PBR look by hand in a window).
+
 COMMUNITY EDITION: MEDIA CONTROLS MOD (2026-11-26, branch `media-controls`, worktree ..\skate3-ce-media-controls; user: "the windows
 playing protocol that lets you have multimedia keys, have it pull from that and let skate 3s music controls control windows multi
 media add LB + A to to pause"). research/modding/MEDIA_CONTROLS.md, docs/MODDING.md "Media Controls".
@@ -200,8 +231,8 @@ research/DEMO_FILES.md "Version 2", research/COMMUNITY_EDITION_SESSION.md checkp
   "Repo, I have rights". The 14 SVGs + their PNGs are in replay/editor/art/controller (README: source, the user's word, how to
   change them), built into the game (cmake/embed_files.cmake -> controller_art_file); tools/make_controller_art.py makes the
   PNGs (was fetch_controller_images.py). The placeholders / GDI+ are gone; `controller\` beside the exe still replaces sheets.
-- TEST FOLDER: build 699308 = main e9b60d98 + the controller cam (no controller\ folder there: the drawn placeholders). The
-  user tests the functionality by hand.
+- TEST FOLDER: build 843885 = main 36ad1f7d (the controller cam with GamePad Viewer's art built in; no controller\ folder
+  there). The user tests the functionality by hand.
 - OPEN: F9 / F10 rebinding in the launcher (later); the take's speed / colour in renders; the presentation track; the
   controller cam's place / size (fixed bottom right, 22 % of the height).
 

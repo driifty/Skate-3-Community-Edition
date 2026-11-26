@@ -72,9 +72,13 @@ mod/
   ...
 ```
 
-Required metadata fields are `id`, `name`, `version`, and `type`. Dependency expressions use a lowercase mod ID followed by an optional PEP 440 constraint, for example `physics_core>=1.2,<2`. Unknown metadata fields are preserved. Classification names are `wasm`, `patch`, and `files`; `patch` is currently executable while `wasm` and `files` remain managed but unavailable.
+Required metadata fields are `id`, `name`, `version`, and `type`. Dependency expressions use a lowercase mod ID followed by an optional PEP 440 constraint, for example `physics_core>=1.2,<2`. Unknown metadata fields are preserved. Classification names are `wasm`, `patch`, `files` and `cosmetics_texture`; `patch` runs on the recomp build, `cosmetics_texture` on the Community Edition game, while `wasm` and `files` remain managed but unavailable.
 
-The validator rejects malformed archives, duplicate case-insensitive names, absolute/traversal paths, symlinks, invalid metadata/versions, non-PNG thumbnails, more than 10,000 entries, compressed packages over 512 MiB, and expanded packages over 1 GiB. Patch packages must contain at least one valid `.cea` file. Extraction occurs in staging and installation/replacement is transactional.
+The validator rejects malformed archives, duplicate case-insensitive names, absolute/traversal paths, symlinks, invalid metadata/versions, non-PNG thumbnails, more than 10,000 entries, compressed packages over 512 MiB, and expanded packages over 1 GiB. Patch packages must contain at least one valid `.cea` file. Cosmetics packages must name a present PNG / JPEG image and a model (an alias, a model name or a `0x` id) for every `cosmetic_data` item. Extraction occurs in staging and installation/replacement is transactional. A `.zip` of the same layout and an unpacked mod folder (Import, drag and drop, or `cli.py mods install FOLDER`) install the same way.
+
+## Custom cosmetics
+
+A `cosmetics_texture` mod adds Edit Skater items: your own textures on the game's decks, shirts, pants, hats, shoes and socks (format, aliases and the modder's tool: `docs/MODDING.md` "Custom cosmetics" at the repository root; example: `examples/example_texture_asset_mod`). When the Community Edition game is launched, the launcher makes the `cosmetics` folder beside `skate 3.exe` hold exactly the active profile's enabled cosmetics mods (`backend/cosmetics.py` `sync_cosmetics`): new or changed ones are copied, switched-off or uninstalled ones removed. Each pack it copies carries `.sce-launcher.json`; a pack folder without it is the player's own and is never changed. The recomp build has no Edit Skater items, so its launches skip them (logged).
 
 Developer utility:
 
@@ -83,6 +87,8 @@ python tools/sce_tool.py pack examples\example_mod example.sce
 python tools/sce_tool.py validate example.sce
 python tools/sce_tool.py inspect example.sce
 python tools/sce_tool.py pack examples\example_patch_mod example_patch.sce
+python tools/sce_tool.py pack examples\example_texture_asset_mod example_cosmetics.sce
+python tools/sce_tool.py pack examples\example_pbr_cosmetics example_pbr_cosmetics.sce
 ```
 
 The example thumbnail is a generated license-free placeholder. Run `python tools/generate_placeholders.py` if it is absent.

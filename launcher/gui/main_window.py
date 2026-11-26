@@ -6,6 +6,8 @@ from PyQt5.QtCore import QByteArray, QDir, QEasingCurve, QEvent, QFileSystemWatc
 from PyQt5.QtGui import QCloseEvent, QDesktopServices, QIcon, QMouseEvent, QPainterPath, QPixmap, QRegion, QResizeEvent
 from PyQt5.QtWidgets import QFileDialog, QInputDialog, QListView, QListWidgetItem, QMainWindow, QMessageBox, QSizePolicy, QWidget
 
+from backend import cosmetics
+from backend.cosmetics import COSMETICS_TYPE
 from backend.errors import ConfirmationRequired, LauncherError, ValidationError
 from backend.services import Services
 from generated.mainui import Ui_MainWindowForm
@@ -211,8 +213,14 @@ class MainWindow(QMainWindow):
             return
         mod = self.services.mods.get(self.selected_mod)
         self.ui.detailTitle.setText(f"{mod.name}  ·  v{mod.version}")
-        runtime = "native memory-patch runtime" if mod.type == "patch" else "runtime unavailable"
-        self.ui.detailBody.setText(f"{mod.description or 'No description.'}\n\nAuthor: {mod.author}\nType: {mod.type} ({runtime})\nTags: {', '.join(mod.tags) or 'None'}\nDependencies: {', '.join(mod.dependencies) or 'None'}\nConflicts: {', '.join(mod.conflicts) or 'None'}\nWebsite: {mod.website or '—'}")
+        runtime = ("native memory-patch runtime" if mod.type == "patch" else
+                   "Edit Skater items in the Community Edition game" if mod.type == COSMETICS_TYPE else "runtime unavailable")
+        items = ""
+        if mod.type == COSMETICS_TYPE:  # each item: its name and the model it goes on (backend/cosmetics.py)
+            listed = cosmetics.items_of(mod.extra, self.services.paths.mods / mod.id)
+            items = "\n\nItems:\n" + "\n".join(f"  {i.name}: {i.model_label}, {i.shading_label}" for i in listed[:12]) + (f"\n  … and {len(listed) - 12} more" if len(listed) > 12 else "")
+            items += "\nEnabled, they are in Edit Skater (Merchandise) from the next launch."
+        self.ui.detailBody.setText(f"{mod.description or 'No description.'}\n\nAuthor: {mod.author}\nType: {mod.type} ({runtime})\nTags: {', '.join(mod.tags) or 'None'}\nDependencies: {', '.join(mod.dependencies) or 'None'}\nConflicts: {', '.join(mod.conflicts) or 'None'}\nWebsite: {mod.website or '—'}{items}")
         enabled = self.selected_mod in self.services.profiles.get(self.services.settings.get("active_profile")).enabled_mods
         self.ui.toggleModButton.setText("Disable" if enabled else "Enable")
         self.ui.toggleModButton.setEnabled(True); self.ui.removeModButton.setEnabled(True)
@@ -277,7 +285,7 @@ class MainWindow(QMainWindow):
         if profile_id: self.services.profiles.select(profile_id); self.services.activity.add("profile_selected", f"Selected profile {profile_id}"); self.refresh()
 
     def import_mod(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Import SCE package", "", "Skate 3 mod (*.sce)")
+        path, _ = QFileDialog.getOpenFileName(self, "Import SCE package", "", "Skate 3 mod (*.sce *.zip)")
         if path: self._install_mod(Path(path))
 
     def _install_mod(self, path: Path) -> None:
@@ -287,9 +295,9 @@ class MainWindow(QMainWindow):
         def failed(exc: Exception) -> None:
             self.ui.importModButton.setEnabled(True); self.ui.importModButton.setText("Import SCE")
             if isinstance(exc, ConfirmationRequired) and QMessageBox.question(self, "Replace installed mod", str(exc)) == QMessageBox.Yes:
-                self.ui.importModButton.setEnabled(False); self._work(lambda: self.services.mods.install(path, replace=True), done, lambda inner: QMessageBox.critical(self, "Import failed", str(inner))); return
+                self.ui.importModButton.setEnabled(False); self._work(lambda: self.services.mods.install_path(path, replace=True), done, lambda inner: QMessageBox.critical(self, "Import failed", str(inner))); return
             QMessageBox.critical(self, "Import failed", str(exc))
-        self._work(lambda: self.services.mods.install(path), done, failed)
+        self._work(lambda: self.services.mods.install_path(path), done, failed)
 
     def toggle_mod(self) -> None:
         if not self.selected_mod: return
@@ -385,12 +393,16 @@ class MainWindow(QMainWindow):
             path, _ = QFileDialog.getSaveFileName(self, "Export profile", f"{pid}.json", "JSON (*.json)")
             if path: self.services.profiles.export_profile(pid, Path(path))
 
+    @staticmethod
+    def _installable(local: str) -> bool:  # an .sce / .zip package, or a mod folder (info.json inside)
+        return bool(local) and (local.lower().endswith((".sce", ".zip")) or (Path(local).is_dir() and (Path(local) / "info.json").is_file()))
+
     def dragEnterEvent(self, event: object) -> None:
-        if any(url.toLocalFile().lower().endswith(".sce") for url in event.mimeData().urls()): event.acceptProposedAction()
+        if any(self._installable(url.toLocalFile()) for url in event.mimeData().urls()): event.acceptProposedAction()
 
     def dropEvent(self, event: object) -> None:
         for url in event.mimeData().urls():
-            if url.toLocalFile().lower().endswith(".sce"): self._install_mod(Path(url.toLocalFile()))
+            if self._installable(url.toLocalFile()): self._install_mod(Path(url.toLocalFile()))
 
     def _restore_geometry(self) -> None:
         settings = self.services.settings.load()["ui"]

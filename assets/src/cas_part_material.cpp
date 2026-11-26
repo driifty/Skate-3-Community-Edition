@@ -534,7 +534,7 @@ void save_material_maps(std::span<const MaterialMap> maps, const std::filesystem
     u32(std::uint32_t(maps.size()));
     for (const auto& m : maps) {
         const auto& t = m.texture;
-        if (m.material.size() > 65535 || m.kind < 1 || m.kind > 10 || !t.width || !t.height || std::uint64_t(t.width) * t.height * 4 != t.rgba.size())
+        if (m.material.size() > 65535 || m.kind < 1 || m.kind > material_map_kind_max || !t.width || !t.height || std::uint64_t(t.width) * t.height * 4 != t.rgba.size())
             throw std::runtime_error("material maps: invalid entry " + m.material);
         str(m.material);
         if (video) str(m.kind == 9 && is_local_cas_video(t.name) ? std::string_view(t.name) : std::string_view{});

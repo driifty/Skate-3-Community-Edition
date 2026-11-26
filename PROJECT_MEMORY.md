@@ -680,3 +680,26 @@ game's `ONLINE_CHALLENGE @tick STATE` lines (theirs count from 1).
 - Custom maps are districts of the Challenge Map's Locations tab (`custom_challenges::map_district`, ids `fe:cm_<map>_<spawn>`).
 - A fresh clone has no `private/retail-board/board.s3skater`: no visible skater and no AI skaters (leader, racers) until it
   is there. Hidden in-game checks need it in the working folder and `--character private/npcs/pros_f/<pro>.s3skater`.
+
+## Custom cosmetics (2026-11-26, Community Edition, branch `custom-cosmetics`; research/modding/CUSTOM_COSMETICS.md)
+- A `cosmetics_texture` pack (the user's launcher layout: info.json `cosmetic_data` items with `image_file`, `model`, `name`,
+  optional `thumbnail` / `cosmetic_category` (also `comsetic_category`) / `material` / `id`) adds Edit Skater items: a retail
+  model with the image as its diffuse, the other maps from one of its own variants. `model` = an alias, a cas_db model name or
+  a 0x model id. Aliases name retail model NAMES and live in TWO lists kept equal by a launcher test: `kAliases`
+  (assets/src/custom_cosmetics.cpp) and `MODEL_ALIASES` (launcher/backend/cosmetics.py).
+- Item ids are marked (material 0xCE5C.., texture 0xCE5D..) and stable (FNV-1a of pack id + item key + model); a saved skater
+  wearing an item whose pack is gone wears the slot's default part.
+- The game reads packs from `local/cosmetics` (checkout) or `<exe folder>\cosmetics` (playtest, `--cosmetics-dir`); the
+  library reads none until `set_custom_cosmetics_dir`, so tools and tests see retail data only. The launcher syncs its enabled
+  cosmetics mods into the game's `cosmetics` folder at a Community Edition launch (marker `.sce-launcher.json`; other folders
+  there are the player's and are never touched).
+- `skate3_cosmetics_tool aliases | list [text] | template MODEL OUT.png | check FOLDER` (built with the game). Retail deck,
+  shirt and jeans diffuse maps are 512 x 512, caps 256 x 256; a deck is grip on the top half, graphic on the bottom half, ply
+  edge in a strip on the right.
+- PBR items: any `_normal` / `_roughness` / `_metallic` / `_ao` / `_emissive` map (named in info.json or found beside the image by
+  that suffix) draws the item with map.frag's PBR branch (flag bit 30 `host_pbr`, map kinds 11..15: strip `S3PB`, base, normal,
+  packed occlusion / roughness / metallic, emissive). DirectX normal maps by default (green = +v = down the image with the game's
+  UVs); `normal_format: opengl` flips green. `"shading": "game"` keeps the retail program. The .s3matx kinds go up to 15.
+- With the game's shading an item takes its base variant's diffuse ALPHA (the retail programs read it as gloss; retail keeps
+  it at ~16..32 of 255) resampled onto the pack image: an image without alpha read as full gloss ("the board is shiny").
+  Built skaters keep `<stem>.cosmetics.txt` (custom items' files and rules version); `cas_banks_current` rebuilds on a change.
