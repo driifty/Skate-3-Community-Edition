@@ -157,6 +157,36 @@ the graphic on the bottom half, the ply edge in a strip at the right: the same l
 image), `shortsleeve_male` 0x2c7f381700171971 (512 x 512), `jeans_male` 0x2c7f3817000209a9 (512 x 512), `cap_male`
 0x00004fcb03e38817 (256 x 256).
 
+## 2b. Cosmetic Builder previews (P: HOST, user 2026-11-26: "a dev toggle to the launcher ... cosmetic builder ... a place to put
+## your images a place to fill out all the metadata feilds and a thing that renders the previews with the actual game 3d models")
+
+- Launcher: developer mode (settings.json `ui.developer_mode`) shows the Cosmetic Builder page (gui/cosmetic_builder_page.py,
+  backend/cosmetic_builder.py): the form and image slots write a pack folder (files named after the item, maps named in info.json,
+  `id` kept from an opened pack so the material ids do not change), checked with `check_cosmetics` + `validate_metadata`.
+- Preview: the selected item alone is staged as a pack in a scratch `cosmetics` folder, with an empty scratch profile, and the
+  launcher runs `skate 3.exe --hidden --mute-audio --no-controller --window-size 1280,720 --cosmetics-dir <scratch>
+  --profile-dir <scratch> --cosmetic-preview <out> --cosmetic-preview-angles 8`.
+- Game (tools/deck_viewer/main.cpp `cosmetic_preview_frame`): deck_viewer_main rewrites the arguments as the crossbar's Edit
+  Skater arrival does (map private/cas/CreateSkater.skate, `--scene-picker --cas`, spawn -0.05,0,-2.5); launch_player_skater
+  gives the set its skater (the default one: the profile is empty). Each frame in the set, once Edit Skater's session is loaded and
+  active: `CasSession::dress_new_player(part)` (InitializePlayer's new skater of the part's gender, `new_player`, shared with the
+  gender switch, plus the part in its slot), `camera_key` = the cac_camera of the slot's grid (create_skater.cpp kOptions: Hats
+  0x256799DCA03F926D, tops 0x1CDBC33D837B77BF, Legs 0xDB2F5ED81CBD0EEB, Shoes / Socks 0xBFA91A11EC028D11, Boards
+  0xA9A4A1C434A3E055), `rotation` = the LT / RT turn. After the live rebuild (`shown_revision`) and 45 frames (8 between turns),
+  `request_capture(.., without_ui)` -> `item<i>_<k>.png`; after the last item `request_close`. About 11 s for 8 views.
+- Edit Skater pictures (user 2026-11-27: "a button that makes the thumbnail so renders it like as the object with a transparent bg
+  like the game does"). R: the retail ones are fedynamic.big data/fe/cas/<gender>/<slot>/<model>_<material>.rx2, 128 x 128 RGBA:
+  the item worn by the skater (arms, hands, neck show), no set, alpha = the skater, close on the item (a tee neck to waist, jeans
+  waist to ankles, shoes with the turn-ups); a deck alone, turned diagonal (top left to bottom right), close on its graphic.
+  `--cosmetic-thumbnail OUT`: the same set run, the standing camera (a board part: Boards), then the skater photo's draw
+  (DebugViewer::PhotoFrame: no set, shadows, UI or post) with `matte` (drawn on black and on white in one frame: alpha =
+  1 - max(white - black), colour = black / alpha) and the board's / the skater's ranges left out (FrameParams board_ranges /
+  actor_ranges: in the set the skater rides the board stream, board_stream_includes_actor). main.cpp cosmetic_thumbnail_image
+  crops the slot's share of the skater's height (cosmetic_thumbnail_band, P: read off the retail pictures) and writes
+  item<i>_thumb.png at 256 x 256 (4 x 4 samples a pixel, premultiplied). About 6 s.
+- Checked 2026-11-26: the user's 4096 PBR shirt (8 views, torso camera), the example deck (Boards camera: graphic, then grip),
+  showcase jeans (legs) and cap (head); the launcher page drives the same run through QProcess (offscreen capture).
+
 ## 3. Checks
 
 - ctest `custom_cosmetics` (`assets/tests/custom_cosmetics_tests.cpp`): info.json parsing and refusals; with the game data,

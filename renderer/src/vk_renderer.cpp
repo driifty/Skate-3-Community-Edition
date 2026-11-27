@@ -7001,13 +7001,13 @@ struct VulkanRenderer::Impl {
                         stream(run.count, run.first);
                     }
                 };
-                if (board_opaque_indices) stream_runs(board_opaque_runs);
-                if (board_blend_indices) {
+                if (board_opaque_indices && p.board_ranges) stream_runs(board_opaque_runs);
+                if (board_blend_indices && p.board_ranges) {
                     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, char_blend_pipeline);
                     vkCmdPushConstants(cb, map_layout, stages, 0, sizeof map_push, &map_push);
                     stream(board_blend_indices, board_blend_first);
                 }
-                if (p.board_stream_includes_actor && !p.board_vertices.empty()) {
+                if (p.board_stream_includes_actor && p.actor_ranges && !p.board_vertices.empty()) {
                     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, char_opaque_pipeline);
                     vkCmdPushConstants(cb, map_layout, stages, 0, sizeof map_push, &map_push);
                     if (actor_opaque_indices) stream_runs(actor_opaque_runs);
@@ -7340,8 +7340,8 @@ struct VulkanRenderer::Impl {
                         if (dynamic_board) vkCmdBindVertexBuffers(cb, 0, 1, &board_vertices[frame].buffer, &zero);
                         std::memcpy(char_push.view_projection, p.board_view_projection.data(), sizeof char_push.view_projection);
                         vkCmdPushConstants(cb, map_layout, stages, 0, sizeof char_push, &char_push);
-                        ranges(board_base, true); // material_character `default_skateboard` (I: the character effects)
-                        if (p.board_stream_includes_actor && !p.board_vertices.empty()) ranges(board_base, false);
+                        if (p.board_ranges) ranges(board_base, true); // material_character `default_skateboard` (I: the character effects)
+                        if (p.board_stream_includes_actor && p.actor_ranges && !p.board_vertices.empty()) ranges(board_base, false);
                     }
                     vkCmdEndRendering(cb);
                     mark.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;

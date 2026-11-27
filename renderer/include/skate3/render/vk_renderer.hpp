@@ -175,6 +175,9 @@ struct FrameParams {
     // board_vertices also covers the character (actor) ranges of the model:
     // draw them from the same dynamic stream with board_view_projection.
     bool board_stream_includes_actor = false;
+    // ==== Cosmetic Builder ==== (HOST, the skater photo's thumbnail cut-out) within show_board: the board's own ranges / the actor
+    // ranges the stream carries; false leaves them out (the skater without its board, the board without the skater).
+    bool board_ranges = true, actor_ranges = true;
     // Skate 3 cascade shadow map (research/SHADOWS.md; fit_cascade_shadows in
     // shadows.hpp). Casters are the dynamic board stream (board + actor ranges).
     // Disabled: the atlas stays cleared, so every receiver is lit.

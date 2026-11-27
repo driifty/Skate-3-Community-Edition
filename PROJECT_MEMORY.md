@@ -703,3 +703,9 @@ game's `ONLINE_CHALLENGE @tick STATE` lines (theirs count from 1).
 - With the game's shading an item takes its base variant's diffuse ALPHA (the retail programs read it as gloss; retail keeps
   it at ~16..32 of 255) resampled onto the pack image: an image without alpha read as full gloss ("the board is shiny").
   Built skaters keep `<stem>.cosmetics.txt` (custom items' files and rules version); `cas_banks_current` rebuilds on a change.
+- Cosmetic Builder (branch `cosmetic-builder`): launcher developer mode (settings.json ui.developer_mode) -> a sidebar page
+  that writes packs from a form and image slots (backend/cosmetic_builder.py). Its previews are the game's: `skate 3.exe
+  --cosmetic-preview OUT --cosmetics-dir DIR` starts in Edit Skater's set, dresses a new skater of the item's gender
+  (CasSession::dress_new_player), uses the slot's Edit Skater camera and captures 8 turn steps without UI, then exits.
+  `--cosmetic-thumbnail OUT` makes Edit Skater pictures like the retail fe/cas ones (the item worn, cut out by drawing the photo on
+  black and white in one frame: DebugViewer::PhotoFrame::matte; FrameParams board_ranges / actor_ranges hide the board or skater).

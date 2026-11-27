@@ -764,6 +764,149 @@ struct CasPhotoJob {
     std::optional<std::vector<std::uint8_t>> photo; // the finished photo (spec width x height RGBA)
 };
 static CasPhotoJob& cas_photo(){static CasPhotoJob j;return j;}
+// ==== Cosmetic Builder ==== (launcher/backend/cosmetic_builder.py, HOST) --cosmetic-preview OUT: the run starts in Edit Skater's
+// set (deck_viewer_main) and shows each loaded custom item on a new skater of its gender (CasSession::dress_new_player) under the
+// Edit Skater camera of its grid (create_skater.cpp kOptions: Hats, T-Shirts .., Legs, Shoes, Boards), turned in `angles` steps of
+// the LT / RT turn; each step is the scene without UI (request_capture) as OUT/item<i>_<k>.png; then the run ends. OUT/preview.log
+// says what was made or why not.
+// --cosmetic-thumbnail OUT: instead, each item's Edit Skater picture as the retail fe/cas ones are made (fedynamic.big data/fe/cas,
+// 128 x 128 RGBA): the item worn by the skater, cut out on a transparent background, close on the item. The skater photo's draw
+// (no set, shadows, UI or post) under the standing camera, without the board (a board part: the Boards camera, the board alone),
+// matted on black and white (PhotoFrame::matte); cropped to the slot's share of the skater's height (cosmetic_thumbnail_band), a
+// deck turned diagonal and close on its graphic as the retail ones are; OUT/item<i>_thumb.png at 256 x 256.
+struct CosmeticPreview {
+    std::filesystem::path out;
+    int angles = 8;
+    bool thumbnail = false;
+    std::size_t item = 0;
+    int angle = 0, wait = 0;
+    bool dressed = false, capturing = false, done = false;
+    std::uint64_t revision = 0;
+};
+static CosmeticPreview& cosmetic_preview(){static CosmeticPreview p;return p;}
+static void cosmetic_preview_log(const std::string& line){
+    std::cout<<"COSMETIC_PREVIEW "<<line<<'\n';
+    if(auto& p=cosmetic_preview();!p.out.empty()){skate3::io::ofstream log(p.out/"preview.log",std::ios::app);log<<line<<'\n';}
+}
+static std::uint64_t cosmetic_preview_camera(std::string_view slot){ // the cac_camera of the slot's Edit Skater grid
+    if(slot=="Hat")return 0x256799DCA03F926Dull;                                         // Hats
+    if(slot=="OuterTorso"||slot=="InnerTorso")return 0x1CDBC33D837B77BFull;              // T-Shirts, Hoodies, Jackets ..
+    if(slot=="Pants")return 0xDB2F5ED81CBD0EEBull;                                       // Legs
+    if(slot=="Feet"||slot=="Socks")return 0xBFA91A11EC028D11ull;                         // Shoes, Socks
+    if(slot=="SkateBoard"||slot=="SkateTruck"||slot=="SkateWheel")return 0xA9A4A1C434A3E055ull; // Boards
+    return 0xAD454A0ECD0E2EDFull;                                                         // standing
+}
+static bool cosmetic_board_slot(std::string_view slot){return slot=="SkateBoard"||slot=="SkateTruck"||slot=="SkateWheel";}
+// The slot's share of the standing skater's height, top to bottom (P: read off the retail fe/cas pictures: a tee from the neck to
+// the waist with the arms, jeans from the waist to the ankles, shoes with the turn-ups above them).
+static std::array<float,2> cosmetic_thumbnail_band(std::string_view slot){
+    if(slot=="Hat")return {0.f,.17f};
+    if(slot=="OuterTorso"||slot=="InnerTorso")return {.13f,.53f};
+    if(slot=="Pants")return {.42f,.97f};
+    if(slot=="Feet")return {.86f,1.f};
+    if(slot=="Socks")return {.78f,1.f};
+    return {0.f,1.f};
+}
+// The cut-out (matted photo, straight alpha) as the item's Edit Skater picture: N x N, the slot's band of the skater (a board: the
+// board turned 40 degrees, close on its middle), 4 x 4 samples a pixel in premultiplied alpha. Empty when nothing was drawn.
+static std::vector<std::uint8_t> cosmetic_thumbnail_image(const render::Capture& c,std::string_view slot,std::uint32_t n){
+    const int w=static_cast<int>(c.width),h=static_cast<int>(c.height);
+    const auto alpha=[&](int x,int y){return int(c.rgba[(std::size_t(y)*w+x)*4+3]);};
+    int x0=w,y0=h,x1=-1,y1=-1;
+    for(int y=0;y<h;++y)for(int x=0;x<w;++x)if(alpha(x,y)>16){x0=std::min(x0,x);x1=std::max(x1,x);y0=std::min(y0,y);y1=std::max(y1,y);}
+    if(x1<0)return {};
+    const auto band=cosmetic_thumbnail_band(slot);
+    const float height=float(y1-y0+1);
+    const int by0=y0+int(band[0]*height),by1=std::min(y1,y0+int(band[1]*height));
+    int bx0=w,bx1=-1; // the columns the skater covers inside the band
+    for(int y=by0;y<=by1;++y)for(int x=x0;x<=x1;++x)if(alpha(x,y)>16){bx0=std::min(bx0,x);bx1=std::max(bx1,x);}
+    if(bx1<0)return {};
+    const bool board=cosmetic_board_slot(slot);
+    float cx=(bx0+bx1+1)*.5f,cy=(by0+by1+1)*.5f;
+    float side=std::max(float(by1-by0+1),float(bx1-bx0+1))*1.06f,turn=0.f;
+    if(board){ // the board's own axis (alpha moments: it is held at a slant) turned to run top left to bottom right, as the retail decks
+        double m=0,sx=0,sy=0;
+        for(int y=y0;y<=y1;++y)for(int x=x0;x<=x1;++x){const double a=alpha(x,y);m+=a;sx+=a*x;sy+=a*y;}
+        cx=float(sx/m)+.5f;cy=float(sy/m)+.5f;
+        double xx=0,yy=0,xy=0;
+        for(int y=y0;y<=y1;++y)for(int x=x0;x<=x1;++x){const double a=alpha(x,y),dx=x+.5-cx,dy=y+.5-cy;xx+=a*dx*dx;yy+=a*dy*dy;xy+=a*dx*dy;}
+        xx/=m;yy/=m;xy/=m;
+        const double axis=.5*std::atan2(2*xy,xx-yy),spread=std::sqrt((xx-yy)*(xx-yy)+4*xy*xy);
+        const double width=std::sqrt(std::max(0.,12.*((xx+yy)-spread)/2.)); // the short side of a uniform rectangle: var = w^2 / 12
+        turn=float(axis-3.14159265/4.);side=float(width)*1.85f;          // the board across the diagonal, its trucks at the corners
+    }
+    const float co=std::cos(turn),si=std::sin(turn);
+    const auto sample=[&](float sx,float sy,std::array<float,4>& acc){ // bilinear, premultiplied
+        sx-=.5f;sy-=.5f;const int ix=int(std::floor(sx)),iy=int(std::floor(sy));const float fx=sx-ix,fy=sy-iy;
+        for(int k=0;k<4;++k){const int px=ix+(k&1),py=iy+(k>>1);if(px<0||py<0||px>=w||py>=h)continue;
+            const float wt=((k&1)?fx:1.f-fx)*((k>>1)?fy:1.f-fy);const auto* s=&c.rgba[(std::size_t(py)*w+px)*4];const float a=s[3]/255.f;
+            acc[0]+=wt*s[0]*a;acc[1]+=wt*s[1]*a;acc[2]+=wt*s[2]*a;acc[3]+=wt*a;}
+    };
+    std::vector<std::uint8_t> out(std::size_t(n)*n*4,0);
+    constexpr int ss=4;
+    for(std::uint32_t oy=0;oy<n;++oy)for(std::uint32_t ox=0;ox<n;++ox){
+        std::array<float,4> acc{};
+        for(int j=0;j<ss;++j)for(int i=0;i<ss;++i){
+            const float dx=((ox+(i+.5f)/ss)/n-.5f)*side,dy=((oy+(j+.5f)/ss)/n-.5f)*side;
+            sample(cx+co*dx-si*dy,cy+si*dx+co*dy,acc);
+        }
+        const float a=acc[3]/(ss*ss);auto* d=&out[(std::size_t(oy)*n+ox)*4];
+        if(a>0.f)for(int k=0;k<3;++k)d[k]=static_cast<std::uint8_t>(std::clamp(acc[k]/(ss*ss)/a,0.f,255.f));
+        d[3]=static_cast<std::uint8_t>(std::clamp(a*255.f+.5f,0.f,255.f));
+    }
+    return out;
+}
+// Once a frame in the set, before its camera is read.
+static void cosmetic_preview_frame(viewer::DebugViewer& viewer){
+    auto& p=cosmetic_preview();
+    if(p.out.empty()||p.done)return;
+    auto& cas=viewer::host::PauseMenuHost::cas_session();
+    if(!cas.loaded||!cas.active)return;
+    const auto items=assets::custom_cosmetics();
+    const auto hex=[](std::uint64_t v){char s[17];std::snprintf(s,sizeof s,"%016llx",static_cast<unsigned long long>(v));return std::string(s);};
+    if(p.item>=items.size()){
+        if(items.empty())cosmetic_preview_log("no custom item loaded (the game log's CUSTOM_COSMETICS lines say why)");
+        p.done=true;viewer.request_close();return;
+    }
+    const auto& c=items[p.item];
+    if(!p.dressed){
+        const auto* part=cas.parts.find(hex(c.model),hex(c.material));
+        if(!part||!cas.dress_new_player(static_cast<int>(part-cas.parts.parts.data()))){
+            cosmetic_preview_log("item "+std::to_string(p.item)+" \""+c.name+"\": "+c.model_name+" is not in Edit Skater's part table");
+            ++p.item;return;
+        }
+        cas.camera_key=p.thumbnail&&!cosmetic_board_slot(c.slot)?0xAD454A0ECD0E2EDFull:cosmetic_preview_camera(c.slot);cas.rotation=0.f;
+        p.revision=cas.revision;p.dressed=true;p.angle=0;p.wait=0;
+        cosmetic_preview_log("item "+std::to_string(p.item)+" \""+c.name+"\": "+c.slot+" "+c.model_name+(c.pbr?" (PBR)":""));
+        return;
+    }
+    if(cas.shown_revision<p.revision||p.capturing)return; // the live skater is being rebuilt / a capture is on its way
+    if(++p.wait<(p.angle==0?45:8))return;                // the pose, shadows and textures settle (longer for a new skater)
+    p.capturing=true;
+    if(p.thumbnail){ // the cut-out: the skater photo's draw, matted, no board (a board part: the board alone)
+        const bool board=cosmetic_board_slot(c.slot);
+        viewer::DebugViewer::PhotoFrame frame;
+        frame.matte=true;frame.skater=!board;frame.board=board;
+        frame.done=[path=p.out/("item"+std::to_string(p.item)+"_thumb.png"),slot=c.slot](const render::Capture& image){
+            auto& p=cosmetic_preview();
+            const auto picture=image.width&&image.height?cosmetic_thumbnail_image(image,slot,256):std::vector<std::uint8_t>{};
+            if(picture.empty())cosmetic_preview_log("nothing drawn for "+path.filename().string());
+            else render::write_png_rgba(path,picture,256,256);
+            p.capturing=false;p.wait=0;p.dressed=false;++p.item;
+        };
+        viewer.set_photo_frame(std::move(frame));
+        return;
+    }
+    const auto path=p.out/("item"+std::to_string(p.item)+"_"+std::to_string(p.angle)+".png");
+    viewer.request_capture([path](const render::Capture& image){
+        auto& p=cosmetic_preview();
+        if(image.width&&image.height)render::write_png_rgba(path,image.rgba,image.width,image.height);
+        else cosmetic_preview_log("empty capture for "+path.filename().string());
+        p.capturing=false;p.wait=0;
+        if(++p.angle>=p.angles){p.angle=0;p.dressed=false;++p.item;}
+        viewer::host::PauseMenuHost::cas_session().rotation=6.2831853f*static_cast<float>(p.angle)/static_cast<float>(p.angles);
+    },true);
+}
 // The photo's data, pose and background from the retail files (db.big, data/anim/cac_edit_*.abin, fedynamic.big).
 static void start_cas_photo(CasPhotoJob& job,const std::filesystem::path& big_dir,const std::vector<std::string>& bones,bool male,
                             std::uint32_t slot_width,std::uint32_t slot_height){
@@ -2856,6 +2999,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             else if(arg=="--call-skater") call_skater_scene=true; // ==== Call Skater ==== (with --scene-picker) the set runs Call Skater, not the Free Play picker
             else if(arg=="--dlc-dir") assets::set_dlc_root(argv[++i]); // ==== Create-A-Skater / DLC ==== the DLC packs' .big folder (cas_sources.hpp)
             else if(arg=="--cosmetics-dir") ++i; // ==== Custom Cosmetics ==== read at the start of deck_viewer_main
+            else if(arg=="--cosmetic-preview") {cosmetic_preview().out=argv[++i];std::error_code ec;skate3::io::create_directories(cosmetic_preview().out,ec);} // ==== Cosmetic Builder ==== (deck_viewer_main starts the set)
+            else if(arg=="--cosmetic-preview-angles") cosmetic_preview().angles=std::clamp(std::stoi(argv[++i]),1,64);
+            else if(arg=="--cosmetic-thumbnail") {cosmetic_preview().out=argv[++i];cosmetic_preview().thumbnail=true;std::error_code ec;skate3::io::create_directories(cosmetic_preview().out,ec);} // the Edit Skater pictures instead
             else if(arg=="--all-skaters") menu_options.all_skaters=true; // Explicit extracted-content inspection; normal FreePlay uses profile admission.
             else if(arg=="--scene-picker") {scene_picker=true;viewer::scene_sun_yaw_degrees=90.f;char* e=nullptr;std::size_t len=0;if(_dupenv_s(&e,&len,"SKATE3_SCENE_SUN_YAW")==0&&e&&*e)viewer::scene_sun_yaw_degrees=std::stof(e);std::free(e);} // started on the character-creator set with the Free Play skater picker open
             else if(arg=="--freeskate-options") open_freeskate_options=true; // opens the Free Play options screen (no crossbar route traced yet)
@@ -17300,6 +17446,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(scene_picker&&cas_scene){ // ==== Create-A-Skater ==== the state's cac_camera (CasCamera::SetTargetState 0x82531868): position and look-at
                 // in CAS space, up, FOV. The set was packed at (x -3.5, y 200, z -7) turned 90 degrees (tools/cas/pack_createskater.py), so a CAS
                 // point p shows at (p.z + 7, p.y, -(p.x + 3.5)). A new state's camera cuts (retail snaps between menus).
+                cosmetic_preview_frame(viewer); // ==== Cosmetic Builder ==== (--cosmetic-preview) its skater, camera and turn
                 const auto& cas=viewer::host::PauseMenuHost::cas_session();
                 static std::array<float,7> shot{-0.6f,0.88f,0.3f,-2.f,0.7f,-52.5f,35.f};
                 std::array<float,7> want=shot;
@@ -20002,6 +20149,14 @@ static int deck_viewer_main(int argc,char** argv){
     FreePlaySession session;
     std::vector<std::string> arguments(argv,argv+argc);std::optional<MapTravelRequest> arrival;std::vector<std::string> saved_arguments;std::shared_ptr<void> carried_window,carried_renderer;std::unique_ptr<viewer::host::PauseMenuHost> carried_loader;
     if(const int code=demo_launch(arguments);code>=0)return code; // ==== demo files ==== a demo starts the game its own way
+    // ==== Cosmetic Builder ==== --cosmetic-preview: straight into Edit Skater's set, as the crossbar's Edit Skater opens it (the
+    // arrival->cas arguments below). The set's skater is launch_player_skater's (--character: the launcher gives an empty profile,
+    // so the default skater); the live builder then dresses it as cosmetic_preview_frame asks.
+    if(arguments.size()>=3&&std::any_of(arguments.begin()+3,arguments.end(),[](const std::string& a){return a=="--cosmetic-preview"||a=="--cosmetic-thumbnail";})){
+        arguments[2]="private/cas/CreateSkater.skate";
+        arguments.insert(arguments.begin()+3,{"--scene-picker","--cas"});
+        arguments.insert(arguments.end(),{"--spawn","-0.05,0,-2.5","--mission-bundle","private/none.s3mission","--menu-open","0"});
+    }
     if(arguments.size()>=3)try{if(const auto skater=launch_player_skater(arguments))arguments.insert(arguments.end(),{"--character",skater->string()});}
     catch(const std::exception& e){std::cerr<<"CAS_SAVE the saved skater is not used: "<<e.what()<<'\n';}
     for(;;){std::vector<char*> raw;for(auto& arg:arguments)raw.push_back(arg.data());std::optional<MapTravelRequest> next;

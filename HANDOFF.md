@@ -1,3 +1,28 @@
+COMMUNITY EDITION: COSMETIC BUILDER (2026-11-26, branch `cosmetic-builder`, worktree ..\skate3-ce-custom-cosmetics, from main
+783dcea9 = Custom Cosmetics merged and pushed; mods session C; user: "add a dev toggle to the launcher where when turned on it shows
+our buttons that says like cosmetic builder, it should have a place to put your images a place to fill out all the metadata feilds
+and a thing that renders the previews with the actual game 3d models"). research/modding/CUSTOM_COSMETICS.md 2b, docs/MODDING.md.
+- Launcher: Settings > Developer > Developer mode (settings.json ui.developer_mode) shows a sidebar Cosmetic Builder button and
+  page (gui/cosmetic_builder_page.py, backend/cosmetic_builder.py): pack fields, items list, per item name / model (alias combo or
+  a model name / 0x id) / category / id / variant / shading / normal format and seven image slots (drop or click), live checks,
+  Install & Enable, Export .sce, Save / Open Project (.cosmetic.json), Open Pack (.sce / .zip / folder; item ids kept).
+- Game: `--cosmetic-preview OUT [--cosmetic-preview-angles N]` (tools/deck_viewer/main.cpp cosmetic_preview_frame): starts in
+  Edit Skater's set, CasSession::dress_new_player (new) puts each loaded custom item on a new skater of its gender, the slot's
+  Edit Skater camera, 8 LT / RT turn steps captured without UI -> item<i>_<k>.png, then exits (~11 s). CasSession::new_player is
+  the gender switch's InitializePlayer, now shared.
+- Checked: ctest 228/228, launcher pytest 92/92 (tests/test_cosmetic_builder.py 11), real previews of the user's shirt, the example
+  deck, showcase jeans and cap; the launcher page driven offscreen end to end (developer mode -> open the user's .sce -> Render
+  Preview -> 8 game views).
+- User on the preview: "cool asf keep that". 2026-11-27 ("a button that makes the thumbnail so renders it like as the object
+  with a transparent bg like the game does"): Make Edit Skater Picture. The retail pictures (fedynamic.big data/fe/cas, 128 x 128
+  RGBA) are the item WORN, cut out, close on it; a deck alone, diagonal. Game `--cosmetic-thumbnail OUT`: standing camera (board
+  parts: Boards), the skater photo draw matted on black + white in one frame (PhotoFrame::matte, skater / board flags ->
+  FrameParams board_ranges / actor_ranges), cropped to the slot's band of the skater (cosmetic_thumbnail_band) -> item0_thumb.png
+  256 x 256; the launcher puts it in the item's picture slot (and the pack picture when empty). Checked: the user's shirt, the
+  example deck (its axis from the cut-out's moments, turned to the retail diagonal), showcase jeans and cap; side by side with
+  the retail tee / jeans / deck. Test folder (Custom Cosmetics) build 489991 with the new launcher. ctest 228/228, pytest 93/93.
+- Not checked yet: the user using it by hand in the test folder. Nothing committed on cosmetic-builder (no word to commit yet).
+
 COMMUNITY EDITION: CUSTOM COSMETICS (2026-11-26, branch `custom-cosmetics`, worktree ..\skate3-ce-custom-cosmetics, from main
 163e8848; mods session C; user: "make custom cosmetics work where you can pick either a model name like 0x****** or a alias like
 skateboard ... Make the mods show up in the mods section in the launcher and allow them to be installed through the launcher too").

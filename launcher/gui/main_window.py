@@ -4,7 +4,8 @@ from pathlib import Path
 
 from PyQt5.QtCore import QByteArray, QDir, QEasingCurve, QEvent, QFileSystemWatcher, QObject, QPropertyAnimation, QRectF, QRunnable, QSize, QThreadPool, QTimer, Qt, QUrl, pyqtSignal
 from PyQt5.QtGui import QCloseEvent, QDesktopServices, QIcon, QMouseEvent, QPainterPath, QPixmap, QRegion, QResizeEvent
-from PyQt5.QtWidgets import QFileDialog, QInputDialog, QListView, QListWidgetItem, QMainWindow, QMessageBox, QSizePolicy, QWidget
+from PyQt5.QtWidgets import (QCheckBox, QFileDialog, QInputDialog, QLabel, QListView, QListWidgetItem, QMainWindow, QMessageBox, QPushButton,
+                             QSizePolicy, QVBoxLayout, QWidget)
 
 from backend import cosmetics
 from backend.cosmetics import COSMETICS_TYPE
@@ -13,6 +14,7 @@ from backend.services import Services
 from generated.mainui import Ui_MainWindowForm
 from . import ui_scale
 from .controllers_page import ControllersPage, input_configs_for
+from .cosmetic_builder_page import CosmeticBuilderPage
 from .game_settings_panel import GameSettingsPanel
 from backend.game_settings import GameSettings, config_for
 from .titlebar import TitleBar
@@ -60,6 +62,7 @@ class MainWindow(QMainWindow):
         self.controllers = ControllersPage(); self.ui.controllersHostLayout.addWidget(self.controllers); self.controllers_override = None
         self.controllers.contents_changed.connect(lambda: self._fit_timer.start())  # other boxes (a keyboard's): fit again
         self.game_settings = GameSettingsPanel(); self.ui.settingsTabs.insertTab(0, self.game_settings, "Game"); self.ui.settingsTabs.setCurrentIndex(0)
+        self._add_cosmetic_builder()
         # one scale for the whole window (gui/ui_scale.py): a small window is the full-screen look made smaller
         self.ui_scale = 1.0; self._ui_needs = {}; self._mod_view = "grid"; self.scaler = ui_scale.WindowScaler(self.content, self._base_qss)
         self.ui.modDetails.setProperty(ui_scale.SKIP, True)  # its width is animated (show_mod)
@@ -107,7 +110,8 @@ class MainWindow(QMainWindow):
         self.setMask(QRegion(path.toFillPolygon().toPolygon()))
 
     def _connect(self) -> None:
-        self.nav = [(self.ui.homeButton, 0), (self.ui.modsButton, 1), (self.ui.profilesButton, 2), (self.ui.settingsButton, self.SETTINGS_PAGE), (self.ui.controllersButton, self.CONTROLLERS_PAGE)]
+        self.nav = [(self.ui.homeButton, 0), (self.ui.modsButton, 1), (self.ui.profilesButton, 2), (self.ui.settingsButton, self.SETTINGS_PAGE), (self.ui.controllersButton, self.CONTROLLERS_PAGE),
+                    (self.cosmetic_builder_button, self.COSMETIC_BUILDER_PAGE)]
         for button, page in self.nav:
             button.setCheckable(True); button.clicked.connect(lambda _=False, i=page: self.navigate(i))
         self.ui.manageProfilesButton.clicked.connect(lambda: self.navigate(2)); self.ui.playButton.clicked.connect(self.launch_game)
@@ -127,6 +131,35 @@ class MainWindow(QMainWindow):
     def navigate(self, index: int) -> None:
         self.ui.pages.setCurrentIndex(index)
         for button, page in self.nav: button.setChecked(page == index)
+
+    # ==== Cosmetic Builder ==== developer mode (Settings > Developer, settings.json ui.developer_mode): the builder's sidebar button
+    # and page (gui/cosmetic_builder_page.py, backend/cosmetic_builder.py)
+    def _add_cosmetic_builder(self) -> None:
+        work = self.services.paths.data / "cosmetic_builder"; work.mkdir(parents=True, exist_ok=True)
+        self.cosmetic_builder = CosmeticBuilderPage(lambda: str(self.services.settings.get("game.executable") or ""), self._install_built_pack, work)
+        self.COSMETIC_BUILDER_PAGE = self.ui.pages.addWidget(self.cosmetic_builder)
+        self.cosmetic_builder_button = QPushButton("✎  Cosmetic Builder")
+        self.ui.sideLayout.insertWidget(self.ui.sideLayout.indexOf(self.ui.controllersButton) + 1, self.cosmetic_builder_button)
+        developer = QWidget(); layout = QVBoxLayout(developer); layout.setContentsMargins(18, 18, 18, 18); layout.setSpacing(10)
+        self.developer_mode_box = QCheckBox("Developer mode: show the Cosmetic Builder")
+        note = QLabel("Tools for making mods. The Cosmetic Builder makes a cosmetics pack from your images and a form, previews each item "
+                      "on the game's own skater (the game renders it, hidden) and installs the pack here or exports it as an .sce.")
+        note.setWordWrap(True); layout.addWidget(self.developer_mode_box); layout.addWidget(note); layout.addStretch(1)
+        self.ui.settingsTabs.addTab(developer, "Developer")
+        self.developer_mode_box.setChecked(bool(self.services.settings.load()["ui"].get("developer_mode", False)))
+        self.developer_mode_box.toggled.connect(self.set_developer_mode)
+        self.cosmetic_builder_button.setVisible(self.developer_mode_box.isChecked())
+
+    def set_developer_mode(self, on: bool) -> None:
+        settings = self.services.settings.load(); settings["ui"]["developer_mode"] = bool(on); self.services.settings.save(settings)
+        self.cosmetic_builder_button.setVisible(bool(on))
+        if not on and self.ui.pages.currentIndex() == self.COSMETIC_BUILDER_PAGE: self.navigate(self.SETTINGS_PAGE)
+
+    def _install_built_pack(self, folder: Path) -> str:
+        metadata = self.services.mods.install_folder(folder, replace=True)
+        self.services.mods.set_enabled(metadata.id, self.services.settings.get("active_profile"), True, confirmed=True)
+        self.refresh()
+        return f"Installed and enabled {metadata.name} ({metadata.id}): its items are in Edit Skater from the next launch."
 
     def show_controllers(self, input_configs: str | None = None) -> None:
         """The Controllers page in front (the game's F8 / `skate 3.exe -controller`), on `input_configs` when given."""

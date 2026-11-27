@@ -3278,6 +3278,8 @@ struct DebugViewer::Impl {
             q.actor_instances = photo_hidden_actors;
             q.clear_colour = photo_frame->clear_colour;
             q.backdrop = photo_frame->backdrop;
+            q.show_skater = q.show_skater && photo_frame->skater; // ==== Cosmetic Builder ==== a thumbnail's cut-out (the set's skater
+            q.board_ranges = photo_frame->board; q.actor_ranges = photo_frame->skater; // rides the board stream: board_stream_includes_actor)
         }
         if (!photo_frame && replay_look) { // ==== replay-camera-menu ==== the Replay Editor's look, this frame only (set_replay_look)
             const auto look = *std::exchange(replay_look, std::nullopt);
@@ -3441,7 +3443,24 @@ struct DebugViewer::Impl {
         if (photo_frame && photo_params) { // ==== skater photo ==== its own off-screen target (TU3 RenderMan +664); nothing presented
             // (photo_params without photo_frame is the Replay Editor's look for this frame: drawn and presented below)
             Capture photo;
-            const bool drawn = renderer->draw_offscreen(*photo_params, renderer->render_extent(), photo);
+            bool drawn = false;
+            if (photo_frame->matte) { // ==== Cosmetic Builder ==== the same frame on black and on white: coverage from the difference
+                auto on_black = *photo_params, on_white = *photo_params;
+                on_black.backdrop = {}; on_white.backdrop = {};
+                on_black.clear_colour = {0.f, 0.f, 0.f}; on_white.clear_colour = {1.f, 1.f, 1.f};
+                Capture white;
+                drawn = renderer->draw_offscreen(on_black, renderer->render_extent(), photo) &&
+                        renderer->draw_offscreen(on_white, renderer->render_extent(), white) && white.rgba.size() == photo.rgba.size();
+                if (drawn)
+                    for (std::size_t i = 0; i + 3 < photo.rgba.size(); i += 4) {
+                        int spread = 0; // the background's part of the pixel: white - black, per channel
+                        for (int c = 0; c < 3; ++c) spread = std::max(spread, int(white.rgba[i + c]) - int(photo.rgba[i + c]));
+                        const int alpha = std::clamp(255 - spread, 0, 255);
+                        for (int c = 0; c < 3; ++c)
+                            photo.rgba[i + c] = alpha ? static_cast<std::uint8_t>(std::min(255, int(photo.rgba[i + c]) * 255 / alpha)) : 0;
+                        photo.rgba[i + 3] = static_cast<std::uint8_t>(alpha);
+                    }
+            } else drawn = renderer->draw_offscreen(*photo_params, renderer->render_extent(), photo);
             auto done = std::move(photo_frame->done);
             photo_frame.reset();
             if (dump_presented) { ++present_dump.held; std::cout << "PRESENT_DUMP photo drawn off screen after presented frame " << presented << '\n'; }

@@ -12,7 +12,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "setup_complete": False,
     "game": {"executable": "", "launch_arguments": ""},
     "active_profile": "default",
-    "ui": {"mod_view": "grid", "geometry": "", "maximized": False},
+    "ui": {"mod_view": "grid", "geometry": "", "maximized": False, "developer_mode": False},
 }
 
 

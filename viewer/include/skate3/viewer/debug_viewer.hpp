@@ -464,6 +464,10 @@ public:
         std::array<float, 3> clear_colour{};
         std::vector<render::RibbonVertex> backdrop;
         std::function<void(const render::Capture&)> done;
+        // ==== Cosmetic Builder ==== (HOST) a thumbnail cut-out: the skater / the board left out, and `matte`: the photo drawn
+        // twice in this frame, on black and on white (no backdrop): the capture's alpha is the coverage (1 - (white - black)) and
+        // its colour the black draw un-premultiplied by it.
+        bool skater = true, board = true, matte = false;
     };
     void set_photo_frame(std::optional<PhotoFrame>);
     // ==== replay-camera-menu ==== the Replay Editor's look for the NEXT frame only (the host sets it every frame the editor shows the

@@ -1,0 +1,147 @@
+"""Cosmetic Builder (developer mode): the pack it writes passes the launcher's checks, exports as an installable .sce, round trips
+through a project file and an opened pack, previews with the game's --cosmetic-preview command, and its page only shows in
+developer mode."""
+from __future__ import annotations
+
+import json
+import zipfile
+from pathlib import Path
+
+import pytest
+
+from backend import cosmetic_builder as cb
+from backend.errors import ValidationError
+from backend.services import Services
+from conftest import PNG
+
+
+def images(tmp_path: Path, *names: str) -> dict[str, str]:
+    out = {}
+    for name in names:
+        path = tmp_path / "art" / f"{name}.png"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(PNG)
+        out[name] = str(path)
+    return out
+
+
+def tee_pack(tmp_path: Path) -> cb.BuilderPack:
+    art = images(tmp_path, "tee", "tee_n", "tee_r", "thumb", "deck")
+    return cb.BuilderPack(name="My Tees!", author="me", thumb=art["thumb"], items=[
+        cb.BuilderItem(name="Night Tee", model="shortsleeve_male", images={"image": art["tee"], "normal": art["tee_n"], "roughness": art["tee_r"]}),
+        cb.BuilderItem(name="Deck", model="skateboard", images={"image": art["deck"]})])
+
+
+def test_the_pack_it_writes_passes_the_launchers_checks(tmp_path: Path) -> None:
+    pack = tee_pack(tmp_path)
+    assert pack.pack_id == "my-tees"
+    result, notes = cb.check(pack)
+    assert [i.name for i in result.items] == ["Night Tee", "Deck"] and notes == []
+    assert result.items[0].pbr and result.items[0].maps == ("normal", "roughness") and not result.items[1].pbr
+    folder = cb.stage(pack, tmp_path / "staged")
+    info = json.loads((folder / "info.json").read_text(encoding="utf-8"))
+    tee, deck = info["cosmetic_data"]
+    assert tee == {"image_file": "night_tee.png", "model": "shortsleeve_male", "name": "Night Tee", "cosmetic_category": "shirt",
+                   "normal_file": "night_tee_normal.png", "roughness_file": "night_tee_roughness.png"}
+    assert deck["cosmetic_category"] == "skateboard" and (folder / "thumb.png").is_file()
+    assert sorted(p.name for p in (folder / "mod").iterdir()) == ["deck.png", "night_tee.png", "night_tee_normal.png", "night_tee_roughness.png"]
+
+
+@pytest.mark.parametrize("change, message", [
+    (lambda p: p.items[0].images.pop("image"), "base colour"),
+    (lambda p: setattr(p.items[1], "name", "Night Tee"), "same name"),
+    (lambda p: setattr(p, "id", "Bad Id!"), "Pack id"),
+    (lambda p: setattr(p.items[0], "model", "no such model!"), "not an alias"),
+    (lambda p: p.items.clear(), "Add an item"),
+])
+def test_problems_are_reported(tmp_path: Path, change, message: str) -> None:
+    pack = tee_pack(tmp_path)
+    change(pack)
+    with pytest.raises(ValidationError, match=message):
+        cb.check(pack)
+
+
+def test_the_exported_sce_installs(services: Services, tmp_path: Path) -> None:
+    sce = cb.export_sce(tee_pack(tmp_path), tmp_path / "out" / "my-tees.sce")
+    with zipfile.ZipFile(sce) as archive:
+        assert {"info.json", "thumb.png", "mod/night_tee.png", "mod/deck.png"} <= set(archive.namelist())
+    metadata = services.mods.install(sce)
+    assert metadata.id == "my-tees" and metadata.type == "cosmetics_texture"
+
+
+def test_a_project_and_an_opened_pack_round_trip(tmp_path: Path) -> None:
+    pack = tee_pack(tmp_path)
+    cb.save_project(pack, tmp_path / f"tees{cb.PROJECT_SUFFIX}")
+    assert cb.load_project(tmp_path / f"tees{cb.PROJECT_SUFFIX}") == pack
+    opened = cb.open_pack(cb.export_sce(pack, tmp_path / "my-tees.sce"), tmp_path / "work")
+    assert opened.pack_id == "my-tees" and [i.name for i in opened.items] == ["Night Tee", "Deck"]
+    assert set(opened.items[0].images) == {"image", "normal", "roughness"} and opened.thumb
+    # the ids the game gave the items (no "id": the image_file in lower case) are written out: a re-export keeps them
+    assert [i.key for i in opened.items] == ["night_tee.png", "deck.png"]
+    again = cb.info_json(opened)
+    assert [e["id"] for e in again["cosmetic_data"]] == ["night_tee.png", "deck.png"]
+    assert [e["image_file"] for e in again["cosmetic_data"]] == ["night_tee.png", "deck.png"]
+    assert {k: v for k, v in again.items() if k != "cosmetic_data"} == {k: v for k, v in cb.info_json(pack).items() if k != "cosmetic_data"}
+
+
+def test_an_example_pack_opens_with_its_maps_found_by_name(tmp_path: Path) -> None:
+    example = Path(__file__).resolve().parents[1] / "examples" / "example_pbr_cosmetics"
+    opened = cb.open_pack(example, tmp_path)
+    assert set(opened.items[0].images) == {"image", "normal", "roughness", "metallic", "emissive"}
+    cb.check(opened)
+
+
+def test_a_preview_runs_the_game_on_that_item_alone(tmp_path: Path) -> None:
+    game = tmp_path / "game" / "skate 3.exe"
+    game.parent.mkdir(); game.write_bytes(b"MZ")
+    run = cb.preview_run(tee_pack(tmp_path), game, 1, tmp_path / "work", angles=6)
+    assert run.command[0] == str(game) and run.cwd == game.parent
+    for flag, value in (("--cosmetic-preview", run.out), ("--cosmetics-dir", run.work / "cosmetics"), ("--profile-dir", run.work / "profile")):
+        assert run.command[run.command.index(flag) + 1] == str(value)
+    assert "--hidden" in run.command and run.command[run.command.index("--cosmetic-preview-angles") + 1] == "6"
+    staged = json.loads((run.work / "cosmetics" / "my-tees" / "info.json").read_text(encoding="utf-8"))
+    assert [i["name"] for i in staged["cosmetic_data"]] == ["Deck"]  # only the previewed item: the game's item 0
+    for k in (0, 1, 2, 10):
+        (run.out / f"item0_{k}.png").write_bytes(PNG)
+    assert [p.name for p in cb.preview_images(run)] == ["item0_0.png", "item0_1.png", "item0_2.png", "item0_10.png"]
+    with pytest.raises(ValidationError, match="Settings"):
+        cb.preview_run(tee_pack(tmp_path), tmp_path / "nope.exe", 0, tmp_path / "work")
+
+
+def test_the_edit_skater_picture_is_made_by_the_game(qtbot, services: Services, tmp_path: Path) -> None:
+    game = tmp_path / "game" / "skate 3.exe"
+    game.parent.mkdir(); game.write_bytes(b"MZ")
+    run = cb.thumbnail_run(tee_pack(tmp_path), game, 0, tmp_path / "work")
+    assert run.command[-2:] == ["--cosmetic-thumbnail", str(run.out)] and "1920,1080" in run.command
+    assert cb.thumbnail_image(run) is None
+    (run.out / "item0_thumb.png").write_bytes(PNG)
+    assert cb.thumbnail_image(run) == run.out / "item0_thumb.png"
+    # the page keeps the picture, puts it in the item's slot and, with no pack picture yet, in the pack's
+    from gui.cosmetic_builder_page import CosmeticBuilderPage
+    page = CosmeticBuilderPage(lambda: str(game), lambda folder: "", tmp_path / "builder")
+    qtbot.addWidget(page)
+    page.pack = tee_pack(tmp_path); page.pack.thumb = ""; page.load_pack_into_form()
+    page._thumbnail_finished(run, 0, 0)
+    kept = Path(page.pack.items[0].images["thumbnail"])
+    assert kept.is_file() and kept.parent == tmp_path / "builder" / "thumbnails" and page.pack.thumb == str(kept)
+    assert page.slots["thumbnail"].path == str(kept) and page.pack_thumb.path == str(kept)
+    assert cb.info_json(page.pack)["cosmetic_data"][0]["thumbnail"] == "night_tee_thumb.png"
+
+
+def test_the_builder_page_shows_only_in_developer_mode(qtbot, services: Services, tmp_path: Path) -> None:
+    from gui.main_window import MainWindow
+    window = MainWindow(services)
+    qtbot.addWidget(window)
+    assert not window.cosmetic_builder_button.isVisibleTo(window)
+    window.developer_mode_box.setChecked(True)
+    assert services.settings.load()["ui"]["developer_mode"] and window.cosmetic_builder_button.isVisibleTo(window)
+    window.cosmetic_builder_button.click()
+    assert window.ui.pages.currentWidget() is window.cosmetic_builder
+    page = window.cosmetic_builder
+    page.pack = tee_pack(tmp_path); page.load_pack_into_form()
+    assert page.run_check() and page.item_list.count() == 2
+    page.install()
+    assert "my-tees" in services.mods.list()
+    assert "my-tees" in services.profiles.get(services.settings.get("active_profile")).enabled_mods
+    window.developer_mode_box.setChecked(False)
+    assert not window.cosmetic_builder_button.isVisibleTo(window) and window.ui.pages.currentIndex() == window.SETTINGS_PAGE

@@ -1398,6 +1398,34 @@ std::string record_profile_text(const PartDb& parts, const AttribDb& attrib, con
 std::string CasSession::profile_text(bool going_into_game) const { return record_profile_text(parts, attrib, built(going_into_game)); }
 // The same choice as CreateSkaterScreen::remove(outer_torso) (CASSimManager::RemovePart 0x825377E0): the first skinned torso of the
 // skater's gender, in the arm's skin tone and body; isTopless set; the shirt's graphic goes with the shirt.
+void CasSession::new_player(bool male) {
+    auto& rec = record;
+    rec.male = male;
+    const Assembler a{parts};
+    for (int slot = 0; slot < slot_count; ++slot) rec.installed[static_cast<std::size_t>(slot)] = a.default_part(slot, male);
+    for (std::size_t c = 0; c < rec.colours.size(); ++c) rec.colours[c] = default_colour(static_cast<int>(c)); // each zone's default
+    rec.morphs = default_morphs;
+    rec.truck = rec.wheel = .7f;
+    rec.stamps.clear(); // I: a new player carries no stamps
+    rec.locations.fill(-1);
+    rec.topless = false;
+    rec.body = "average";
+    if (const int arm_part = rec.installed[arm]; arm_part >= 0) { // the body name SetSkinNormal keeps (ensure_loaded's rule)
+        const auto& body = parts.text(parts.parts[static_cast<std::size_t>(arm_part)], skin_normal);
+        if (!body.empty()) rec.body = body;
+    }
+}
+
+bool CasSession::dress_new_player(int part) {
+    if (!loaded || part < 0 || static_cast<std::size_t>(part) >= parts.parts.size()) return false;
+    const auto& p = parts.parts[static_cast<std::size_t>(part)];
+    new_player(parts.gender(p) != PartDb::female);
+    record.installed[static_cast<std::size_t>(p.slot)] = part;
+    preview = -1;
+    ++revision;
+    return true;
+}
+
 bool CasSession::bare_torso() {
     const Assembler a{parts};
     const Part* ref = a.part(record.installed[arm]);
@@ -2467,20 +2495,7 @@ void CreateSkaterScreen::select(int index) { // OnMenuSelect 0x825FE3C0
                 rec.style = stored->style;
                 rec.male = male;
             } else {
-                rec.male = male;
-                const Assembler a{s_.parts};
-                for (int slot = 0; slot < slot_count; ++slot) rec.installed[static_cast<std::size_t>(slot)] = a.default_part(slot, male);
-                for (std::size_t c = 0; c < rec.colours.size(); ++c) rec.colours[c] = s_.default_colour(static_cast<int>(c)); // each zone's default
-                rec.morphs = s_.default_morphs;
-                rec.truck = rec.wheel = .7f;
-                rec.stamps.clear(); // I: a new player carries no stamps
-                rec.locations.fill(-1);
-                rec.topless = false;
-                rec.body = "average";
-                if (const int arm_part = rec.installed[arm]; arm_part >= 0) { // the body name SetSkinNormal keeps (ensure_loaded's rule)
-                    const auto& body = s_.parts.text(s_.parts.parts[static_cast<std::size_t>(arm_part)], skin_normal);
-                    if (!body.empty()) rec.body = body;
-                }
+                s_.new_player(male);
                 s_.closet[to] = rec;
             }
             s_.preview = -1;

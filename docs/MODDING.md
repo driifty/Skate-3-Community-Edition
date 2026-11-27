@@ -224,6 +224,21 @@ of their kind (Decks, T-Shirts, Pants, Hats ...), with their own name and thumbn
 folder you put in `cosmetics` yourself (without the launcher) is read too, and the launcher leaves it alone. A skater saved
 wearing an item whose pack is gone wears that slot's default part instead.
 
+**Cosmetic Builder.** The launcher makes packs for you in developer mode (Settings > Developer > Developer mode, then the
+Cosmetic Builder button in the sidebar): name the pack, add items, pick each item's model from the alias list, drop its images
+on the Base colour / Normal / Roughness / Metallic / Ambient occlusion / Emissive / Edit Skater picture slots and the pack picture
+on its slot. The form is checked as you type (the launcher's own pack checks). Render Preview has the game draw the item: it
+starts `skate 3.exe` hidden in Edit Skater's set, puts the item on a new skater of its gender under the camera of its Edit Skater
+grid and saves eight views as the skater turns (about ten seconds; the slider turns the skater). Make Edit Skater Picture has the
+game make the item's grid picture as its own are made: the item worn by the skater, cut out on a transparent background and close
+on the item (a deck on its own, turned diagonal), 256 x 256, into the item's Edit Skater picture slot (and the pack picture when
+that is empty). Install & Enable installs the
+pack in the launcher and ticks it; Export .sce writes the file to share; Save Project keeps the form with your images where they
+are; Open Pack loads an `.sce`, `.zip` or pack folder to change it (its items keep their ids, so skaters wearing them still find
+them). The game side is `skate 3.exe --cosmetic-preview OUT [--cosmetic-preview-angles N] --cosmetics-dir DIR`: every item of
+the packs in DIR as `OUT/item<i>_<k>.png`, with `OUT/preview.log`; `--cosmetic-thumbnail OUT` instead writes each item's picture
+as `OUT/item<i>_thumb.png`.
+
 **Making one.** `skate3_cosmetics_tool` (built with the game) works on your own game files:
 `aliases` (each alias's model), `list [text]` (every model, its id and its variants), `template <model> out.png` (the texture an
 item of that model replaces, to paint over), `check <pack folder>` (what the game makes of a pack). Packing:

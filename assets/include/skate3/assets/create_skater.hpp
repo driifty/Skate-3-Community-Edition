@@ -234,6 +234,12 @@ struct CasSession {
     // HOST test hook (main.cpp --skater-bare-torso, for skin shading checks): the record's shirt taken off as Edit Skater does
     // (CreateSkaterScreen::remove on the outer torso). In memory only: nothing is saved. False when no bare torso part fits.
     bool bare_torso();
+    // ==== gender switch ==== CASPlayerInitializer::InitializePlayer 0x8253D470 for `male` on the record: every slot's default part
+    // (the board too), every colour zone's default, the authored morphs, truck / wheel 0.7, no stamps, the average body.
+    void new_player(bool male);
+    // ==== Cosmetic Builder ==== (main.cpp --cosmetic-preview) a new skater of the part's gender (new_player) wearing `part` in its
+    // slot, rebuilt live (revision bumped). In memory only: nothing is saved. False before ensure_loaded or for no such part.
+    bool dress_new_player(int part);
     // ==== Call Skater ==== another CAC slot of the profile (1..4: the teammates, research/CALL_SKATER.md) as profile text, built
     // like profile_text(true) for slot 0 (TU3 loads any of the five records as a playable skater, research/SAVE_SKATER_TEAM_GRAPHICS.md
     // 2.3); nullopt without a profile, before ensure_loaded or when the slot holds no skater (IsCharacterValid 0x82519BD0).
