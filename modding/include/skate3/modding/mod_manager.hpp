@@ -82,6 +82,7 @@ public:
     // Whether the mod `id` runs now (the game asks this of the mods whose effect it applies itself: Regular Board Catch).
     bool is_running(const std::string& id) const;
     bool party_play_skip_countdown() const;
+    bool party_play_skip_cutscenes() const;
     // Switches a mod on (starts it now) or off (stops it now: what it changed goes back to retail) and saves the choice.
     void set_enabled(const std::string& id, bool enabled);
     // Once a frame: the mods' own frame work with this frame's pad.

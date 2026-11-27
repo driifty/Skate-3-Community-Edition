@@ -1755,14 +1755,17 @@ public:
 };
 
 // ==== Party Play+ ==== (user 2026-11-24: Drifty's party mod, PP.CT / the launcher's "extended pp" patch for the recomp exe,
-// brought into the game: "Yes, build it"). The Party Play host reads the saved countdown preference when a match starts.
+// brought into the game: "Yes, build it"). The Party Play host reads the saved match preferences when a match starts.
 class PartyPlayPlus final : public Mod {
 public:
     static constexpr const char* skip_countdown_key = "skip_countdown";
+    static constexpr const char* skip_cutscenes_key = "skip_cutscenes";
     void start() override {
         screens.push_back(screen("party-play", "Party Play+", {
             toggle_row("Skip 3-2-1 Countdown", [this] { return storage.flag(skip_countdown_key, false); },
                        [this](bool skip) { storage.set(skip_countdown_key, skip); storage.save(); }),
+            toggle_row("Skip Cutscenes", [this] { return storage.flag(skip_cutscenes_key, false); },
+                       [this](bool skip) { storage.set(skip_cutscenes_key, skip); storage.save(); }),
         }));
     }
     void stop() override {}
@@ -1820,7 +1823,7 @@ const std::vector<Entry>& entries() {
         add("hud-colours", "hud_colours", "HUD Colours", "1.0.0",
             "Recolour the HUD and every menu: text colour, glow colour and glow strength (Game Settings > Mods > HUD Colours).", make_mod<HudColours>);
         add("party-play-plus", "party_play_plus", "Party Play+", "1.0.0",
-            "Party Play for 1 to 4 players (1 to start with), with The Legend (your own skater: your look, gestures, stance and style) as every player's first skater, Easy physics, and no ready screen between turns when you play alone.", make_mod<PartyPlayPlus>);
+            "Party Play for 1 to 4 players (1 to start with), with The Legend (your own skater: your look, gestures, stance and style) as every player's first skater, Easy physics, and optional countdown and cutscene skips.", make_mod<PartyPlayPlus>);
         add("regular-board-catch", "regular_board_catch", "Regular Board Catch", "1.0.0",
             "In your natural regular stance, the automatic board catch out of an off-board jump only takes a jump already headed for the deck (a board that is merely near does not pull you off your jump). Goofy, held-board mounts and hippy jumps keep the stock catch. Off unless you switch it on.",
             make_mod<RegularBoardCatch>, false);
@@ -2028,6 +2031,10 @@ bool ModManager::is_running(const std::string& id) const {
 bool ModManager::party_play_skip_countdown() const {
     const auto* mod = impl_->mod("party-play-plus");
     return mod && mod->storage.flag(PartyPlayPlus::skip_countdown_key, false);
+}
+bool ModManager::party_play_skip_cutscenes() const {
+    const auto* mod = impl_->mod("party-play-plus");
+    return mod && mod->storage.flag(PartyPlayPlus::skip_cutscenes_key, false);
 }
 std::vector<std::string> ModManager::take_log() { return std::exchange(impl_->game.log, {}); }
 

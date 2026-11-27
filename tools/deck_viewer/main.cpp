@@ -13784,6 +13784,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     party=std::make_unique<party_play::Host>();
                     party->min_players=party_play_plus_on(mod_launcher)?1:2; // ==== Party Play+ ====
                     party->skip_countdown=mod_manager.party_play_skip_countdown();
+                    party->skip_cutscenes=mod_manager.party_play_skip_cutscenes();
                     party->scorable=[&](int id){return score_feed.loaded()?score_feed.catalog().info(id):nullptr;};
                     party->trick_label=[&](int id)->std::string{const auto* i=score_feed.loaded()?score_feed.catalog().info(id):nullptr;return i?i->name:std::to_string(id);};
                     // ABDHUDData's trick: TrickScoringSettings(trick)'s HAL name and its first input's gesture (research/PARTY_PLAY.md 14)

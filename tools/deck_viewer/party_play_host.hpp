@@ -338,6 +338,7 @@ public:
     std::string error;
     int min_players = 2; // ==== Party Play+ ==== 1 with the built-in mod (TU3: 2..4)
     bool skip_countdown = false;
+    bool skip_cutscenes = false;
     bool running() const { return runtime_ != nullptr; }
     const sm::ChallengeContext& context() const { return *context_; }
     sm::ChallengeContext& context() { return *context_; }
@@ -680,6 +681,7 @@ private:
             pending_done_ = std::move(done);
         };
         if (scene.empty()) return complete("no scene, done at once");
+        if (skip_cutscenes) return complete("skipped by Party Play+ setting");
         if (custom_) return complete("a custom map's game: the retail place's scene is not played");
         const auto info = skate1_scene_big_.empty() ? scene_info(scene) : SceneInfo{};
         if (info.found && info.entities > 0) return complete("a scene with characters (type " + std::to_string(info.type) + "), not played");
