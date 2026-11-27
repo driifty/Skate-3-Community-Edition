@@ -57,6 +57,17 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
         if (m.host_dynamic_lit) v.flags |= visual_material_flags::dynamic_lit;
         if (m.host_sun_lit) v.flags |= visual_material_flags::host_sun_lit;
         if (m.host_emissive) v.flags |= visual_material_flags::host_emissive;
+        // HOST surface detail (custom maps): set again after the retail bindings below (which have no normal / specular roles here)
+        const auto apply_detail = [&] {
+            if (!m.host_detail_normal && !m.host_detail_mask && !m.host_detail_height) return;
+            v.flags |= visual_material_flags::host_detail;
+            v.normal = m.host_detail_normal;
+            v.specular = m.host_detail_mask;
+            const std::uint32_t depth_mm = static_cast<std::uint32_t>(std::clamp(m.host_parallax * 1000.f, 0.f, 32767.f));
+            if (m.host_detail_height && m.host_detail_height < 65536u && depth_mm) v.reserved[0] = m.host_detail_height | (depth_mm << 16);
+            if (m.host_mask_layout == 1) v.reserved[0] |= visual_material_flags::host_detail_graph_mask; // reserved[0]'s top bit
+        };
+        apply_detail();
         if (!m.retail) continue;
         const auto texture = [&](std::string_view role) {
             const auto* b = m.retail->binding(role);
@@ -65,13 +76,17 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
         v.decal = texture("decal");
         v.normal = texture("normal");
         v.specular = texture("specular");
+        apply_detail();
         if (const auto* d = m.retail->binding("decal"); d && (d->clamp_u || d->clamp_v))
             v.flags |= visual_material_flags::decal_clamp;
         if (m.retail->shader.starts_with("environment.decal")) v.flags |= visual_material_flags::decal_shader;
         if (m.retail->render_flags & 4u) v.flags |= visual_material_flags::two_sided;
         if (retail_material_culls_back(m.retail->shader)) v.flags |= visual_material_flags::culls_back;
-        if (m.retail->shader.starts_with("water.") || m.retail->shader == "ocean.default")
+        if (m.retail->shader.starts_with("water.") || m.retail->shader.starts_with("ocean.default"))
             v.flags |= visual_material_flags::water_surface;
+        if (std::any_of(m.retail->parameters.begin(), m.retail->parameters.end(),
+                        [](const auto& parameter) { return parameter.name == "__world_water_horizon"; }))
+            v.flags |= visual_material_flags::water_surface | visual_material_flags::water_horizon;
         v.family = m.retail->family;
         // REFERENCE state: Skate 2 simple_materials.wgsl foliage_colour; S3 native state pending.
         if(v.family==9u||v.family==10u||m.retail->shader=="environmentsimple.alphatest")v.alpha_cutoff=30.f/255.f;

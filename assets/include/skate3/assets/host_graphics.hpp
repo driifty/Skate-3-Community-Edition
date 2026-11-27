@@ -40,7 +40,11 @@ struct HostGraphics {
     int fog = 0;                   // 0 off, 1 light, 2 medium, 3 heavy
     float light_bloom = 0.f;       // halos around lit lights: 0 off, 1 default, up to 2
     bool subsurface_skin = false;  // the skater's skin scatters light (render/host_sky.hpp HostLighting::skin_scatter)
+    bool surface_detail = false;   // custom maps' normal, mask and height maps (render/host_sky.hpp HostLighting::surface_detail)
+    bool ambient_occlusion = false; // the Skater XL maps' screen-space ambient occlusion (render/host_sky.hpp HostLighting::ambient_occlusion)
     bool neon_indicators = false;  // location ribbons as glowing tubes (render/host_sky.hpp HostLighting::neon_indicators)
+    bool scene_refinements = false;
+    int foliage_season = 0; // original, spring, summer, autumn, winter
     bool operator==(const HostGraphics&) const = default;
 };
 HostGraphics host_graphics();

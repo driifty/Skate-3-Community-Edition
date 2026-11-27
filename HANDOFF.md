@@ -22,8 +22,177 @@ and a thing that renders the previews with the actual game 3d models"). research
   example deck (its axis from the cut-out's moments, turned to the retail diagonal), showcase jeans and cap; side by side with
   the retail tee / jeans / deck. Test folder (Custom Cosmetics) build 489991 with the new launcher. ctest 228/228, pytest 93/93.
 - Not checked yet: the user using it by hand in the test folder. Committed on cosmetic-builder as b2e249f7 (user: "Commit it
-  now"); not pushed, not merged into main (main has moved on to c31d8e2d+, so merge main in first).
+  now"). User: "Merge and push": main f357c206 (Drifty's night lighting / fog / Mods menu, the cpp sync, two-exe folder)
+  merged into cosmetic-builder; the CE main session fast-forwards main and pushes.
 
+COMMUNITY EDITION: DRIFTY'S feature/ce-mods-nov26 MERGED INTO MAIN, BUILT AND CHECKED, NOT PUSHED (2026-11-26 late / 11-27,
+session ce-skaterxl; user: "right driftys shit is now there pull it", "note down where your at quickly i gotta go sleep right now",
+then "get back to it").
+- 11-27: the first build stopped on map.frag (FLAG_WATER_SURFACE was declared only in the native-world variant; board_part reads it
+  in every variant): both water flags moved out of the #ifdef. Then: build clean, ctest 230 / 230; hidden runs University (retail,
+  world water 89 regions) and BigCity (Skater XL: grade, AO drawn) clean, validation 0, screens normal. Worktree
+  ..\skate3-ce-drifty-merge and branch merge-drifty-nov26 removed. Water horizon not seen by eye (no sea in the shots).
+- 11-27 (user: "Yup push all to main and clean up workspaces"): main b25dfc34 pushed to origin (ed747fe7..b25dfc34). Worktree
+  ..\skate3-ce-cpp-sync and branch cpp-sync removed (merged; its private junction removed first). KEPT: ..\skate3-ce-custom-cosmetics
+  (branch cosmetic-builder, session ce-mods-c): uncommitted Cosmetic Builder work (launcher/backend/cosmetic_builder.py + 14 files).
+- History below kept as written the night before.
+- Drifty pushed origin/feature/ce-mods-nov26 (387c4c03, 3 commits on old main e9b60d98: CE night lighting, fog and Mods menu with
+  Graphics Overhaul pages + presets; replay camera selection / one-frame key fix; Skate 1 preview map from the data folder).
+- Merged in worktree ..\skate3-ce-drifty-merge (branch merge-drifty-nov26): 307e6bdf (Drifty's branch), then 6f6b74f1 (main
+  3b56e38a, the cpp sync + Skater XL folders; clean). main FAST-FORWARDED to 6f6b74f1 locally. NOT PUSHED (origin/main is ed747fe7;
+  main is ahead by the cpp sync too). NOT BUILT, NOT TESTED: next step is `cmake --build --preset game` + ctest in this checkout.
+- Conflict resolutions to check: water_horizon (Drifty's bit 30 = host_pbr) moved to bit 28, set only with water_surface; map.frag
+  board_part reads 0 on water. Surface Detail's switch moved to host_glow_params.w (Drifty's Scene Refinements took host_atmos.w).
+  Surface Detail + Ambient Occlusion are the last two rows of Graphics Overhaul > Enhancements, saved in storage.txt but NOT in
+  presets (load_preset requires every appearance key). mods_check: Drifty's Graphics Overhaul test + new Surface Detail / AO checks
+  in Enhancements, main's Media Controls block kept (Drifty's test predates Media Controls: open_mod indices may be off by one).
+  pause_menu_host: search_entry_ and mods_entry_ both in the typed-entry list. map.frag dn: PBR normal, else Drifty's no-deck rule.
+- Push only on the user's word.
+
+COMMUNITY EDITION: SKATE 3 CPP SYNC, PARTY PLAY WITHOUT MULTIPLIER, TWO-EXE GAME FOLDER (2026-11-26, CE main session; branch
+`cpp-sync`, worktree ..\skate3-ce-cpp-sync, from main 783dcea9; user: "build/playtest should have a launcher.exe and skate 3.exe
+all other shi is stored in the exe par gamedata, that should be a folder alongside the exe like the skate cpp exe but before you do
+that some minor fixes skate 3 cpp already did but you missed partyplay doesnt have multiplier, pull down any changes to skate 3 cpp
+to add to our skate 3 too", then "in party play points shouldnt have multipliers").
+- skate 3 cpp main 3d6545c4 merged in (16 commits since d46853d8: hurt bounce, Free Play without ambient pros, the ~0.4 s black-load
+  freeze (UI textures kept by identity), career story DIY Skate Park / map tutorial / New Teammate rows, the stairs climb).
+  Conflicts: vk_renderer (Neon hues + UI identity both kept), main.cpp (load gap probes; the debug camera stays where the mods
+  moved it; ribbon keep + neon sink; CE's lw_sim kept and cpp's free_play / ai_skaters put into lw_settings_now),
+  pause_menu_host (controller cam + map tutorial), this file (both).
+- Party Play: no cpp commit differs here (every multiplier commit was already in CE). New rule: a running local party scores without
+  the multiplier, like online Spot Battle / 1-Up (main.cpp score_feed.multiplier_active; the trick display shows none).
+- Two-exe folder: the root is `launcher.exe` + `skate 3.exe`; config.ini, sce-build.json, maps, demos, videos, cosmetics and the
+  launcher's data / mods are in gamedata\ (docs/TEST_FOLDER.md). Launcher: backend/game_folder.py, paths.py (gamedata\launcher),
+  verification / game_settings / cosmetics, launcher_onefile.spec + `build.bat onefile` (dist\launcher.exe; launcher.spec's
+  onedir build is unchanged), tests/test_game_folder.py. Tools: make_playtest.py (config in gamedata, migrate_layout / merge_move of
+  an older folder, no pak.bat / controller config.bat: `--zip-only` and the launcher's Controllers page replace them),
+  make_test_folder.py (launcher.exe, old launcher\data / mods -> gamedata\launcher). Game: playtest_layout config ->
+  gamedata\config.ini (moves an old one), --cosmetics-dir gamedata\cosmetics; main.cpp maps / demos / videos / cosmetics in
+  gamedata (moves old ones), F8 opens launcher.exe, PlayStation prompts also from <exe>\gamedata\ps3.
+- Checks: game Release build, ctest 227 / 227, launcher pytest 88 / 88; test folder `.TESTING BUILDS\Skate 3 Community Edition -
+  cpp sync` (build 980646): root is exactly gamedata, launcher.exe, skate 3.exe; a hidden start moved a root config.ini into
+  gamedata, read gamedata\maps / cosmetics, University screenshot fine. NOT played by hand; launcher.exe not opened (windowed);
+  Party Play not run.
+- Then (user: "in the launcher we need a way to link skater xl map folder, merge the skaterxl shi in if you havent then add
+  that merge it into main and build the playtest folder"): main ed747fe7 (Skater XL maps) merged in (876c0a88; pause menu: the
+  tutorial callout and the menu search both kept). Linked Skater XL folders: config.ini [maps] `skaterxl_maps` (';' between
+  several) or --skaterxl-maps, listed before Documents\SkaterXL\Maps and \mod.io\mods (custom_map_world
+  set_skaterxl_linked_folders; a folder named twice is listed once); the launcher's Settings > Game shows it with a Folder...
+  picker (game_settings_panel PATH_PICKERS); make_playtest adds the key to an existing config.ini. docs/CUSTOM_MAPS.md.
+
+COMMUNITY EDITION: SKATER XL MAPS, READ IN PLACE (2026-11-25, the Community Edition main session working here; user: "ye, go for
+not too bothered about the dlls ... hdrp is goated so if we can support POM in our render only for the better graphics",
+"start it here and we'll move it when I'm home"). Branch `skaterxl-maps` (from main ef1a65e9), worktree `Native build\skate3-ce-skaterxl`.
+- A player's Skater XL maps (Unity 2019.3 scene bundles in Documents\SkaterXL\Maps and \mod.io\mods) load as custom maps:
+  read in place at every load into the same custom_map::File a .blend becomes (no conversion, no cache). research/SKATERXL_MAPS.md,
+  docs/CUSTOM_MAPS.md "Skater XL maps". Feasibility survey and scripts: side-session-notes\local_381e03af-...\skaterxl-maps-feasibility.md.
+- Code: assets/unity_bundle (UnityFS, SerializedFile v17-22, type-tree Values, own LZ4 + LZMA), assets/unity_crunch (Unity's
+  crunch transcoder, third_party/crunch, zlib, fetched with the user's OK), assets/skaterxl_map (scene -> render, colliders with
+  tag surfaces, kill floor, rails from Dreamteck / GrindSpline objects, SpawnPoint tags, lights), viewer custom_map_world
+  (is_skaterxl_map, custom_map_name, skaterxl_map_folders, pictures via WIC), GpuTextureFormat bc4 / bc6h / bc7.
+- Surface Detail (Graphics Overhaul toggle, default on): normal maps, HDRP / graph masks (occlusion + sun highlight) and parallax
+  occlusion from HDRP height maps, map.frag host_detail (flag bit 27/28, host_atmos.w).
+- Checks: ctest 227 / 227 (fresh build/game Release; unity_bundle_tests, mods_builtin's Surface Detail rows); skate3_skaterxl_inspect
+  on Tampa / Primitive / Palm Lane (0.8-1.4 / 0.7 / 6 s with every texture; winding 100 %); hidden runs at each map's spawn, Graphics
+  Overhaul on and off (screens checked). TEST FOLDER: `<clone>\.TESTING BUILDS\Skate 3 Community Edition - Skater XL`, build 296451
+  (boots clean, 106 custom maps listed). NOT played by hand yet; grinds not tried in a run.
+- AFTER THE USER'S FIRST TEST (session ce-skaterxl; user: "a 1 way to search in menus ... a key you press then it brings up the
+  input thing lets you type, and then a key to clear the search too", Skater XL maps "in a sub catagory in the menu called "skater
+  xl maps"", "your missing terrain rendering"):
+  - MENU SEARCH: Challenge Map: Tab opens a "Search" entry (the cheat code's keyboard stand-in), Enter filters the tab's rows
+    (every word, case ignored; categories kept whole when their name matches, else with their matching rows; "Search: ..." as the
+    list title; a "No matches" row), Backspace clears; tab changes keep the filter, opening the map clears it. assets::MenuSearch
+    (now menu_search.hpp) on ChallengeMapScreen; PauseMenuHost search_entry_ / open_search / clear_search; main.cpp keys. Also on
+    the Music Player and Edit Skater (DAY 2). --menu-input actions challenge_map, search, clear_search.
+  - SKATER XL MAPS CATEGORY: MapDistrict::group; every Skater XL map under Locations > "Skater XL Maps" (a single-Start map is
+    its own row).
+  - TERRAIN: Unity Terrain / TerrainCollider / TerrainData read (height grid, holes, layers baked to one texture per terrain within a
+    32 M-texel map budget, trees from prototype prefabs with a 3 M-triangle budget, lowest LOD when over). 14 of the user's 99 maps
+    have terrain. Renderers etc. only from the scene file now (prefabs in .sharedAssets were drawn at their origin).
+  - FOUND STARTS: a map with no SpawnPoint gets a start near the middle of its rails (research/SKATERXL_MAPS.md).
+  - Checks: ctest 227 / 227; hidden runs: search (tampa / Skater XL Maps / clear / no match, screens), Cardiff, Bralunit Lane,
+    Applewood, BigCity, 90s Kids at their starts. One Applewood run lost the Vulkan device 2 frames in (VkResult -4) and did not
+    repeat. Survey of all 99 maps with the inspector: all load.
+  - TEST FOLDER refreshed: build 350128 (same folder; launcher reused, not rebuilt). Not smoke-booted after the refresh.
+- DAY 2 (2026-11-26, user: "just keep doing what you doing yesterday so both fix heavy mans search and terrain"):
+  - HEAVY MAPS: a LOD budget (8 M triangles: groups step down, then the smallest-looking far groups are left out) and a fast
+    collision weld (distinct positions first) for the custom maps' bake. The Courts NYC 163 M -> 8 M triangles, load 182 -> 32 s;
+    Bralunit Park and Lane 28.8 -> 8 M; Bralunit Lane load ~74 -> 21 s. research/SKATERXL_MAPS.md "Heavy maps".
+  - SEARCH in the Music Player too (MusicPlayerScreen : MenuSearch; artist / title / album; a search shows Playlist Mode).
+    Not seen narrowing the list by eye: muted runs have no music system (every song "Unknown").
+  - Found starts: up-facing floors only (The Courts' skater fell through a ceiling's top).
+  - Checks: ctest 227 / 227; hidden runs: The Courts NYC (32 s load, rides off), Bralunit Park and Lane, Bralunit Lane, Music Player
+    search (popup, Playlist Mode after a search, clear). TEST FOLDER: build 407561, smoke-booted hidden (106 custom maps, clean exit).
+  - EDIT SKATER SEARCH (user: "ye edit skater search would be cool asf"): CreateSkaterScreen : MenuSearch on the part thumbnails
+    (Merchandise lists), tattoo, brand graphic and team graphic thumbnails. A part is found by its shown name and its brand
+    (ManufacturerID + the sponsor's halId text); a stamp by its MaterialVariantName in words (TU3's tattoos have no localized
+    names). The list title shows "<title>: <words>"; words matching nothing are refused (back sound, the event names the first
+    entries' text). The search lives in CasSession::FeState (survives the set's reload after a pick), lasts while its list is on
+    the menu stack, and clearing it restores the row highlighted before. MenuSearch moved to assets/menu_search.hpp and gained
+    searchable() (Edit Skater: only on those lists, no popup, no swap pending). Hidden runs (`retail private/cas/CreateSkater.skate
+    --scene-picker --cas`): T-Shirts "adidas" 2 of 230 (Gonz Tee, Trefoil Tee), "white tank" 1, clear back to 230 with the
+    White Tank highlighted, re-entry unfiltered, wearing from a searched list (Edit Clothing, then Merchandise), tattoos "tribal"
+    27 of 76. Brand / team graphic lists not opened in a run. ctest 227 / 227. TEST FOLDER: build 135263, smoke-booted hidden
+    (106 custom maps, clean exit).
+  - SEARCH HINT (user: "when search is available can you add a hint somewhere on the screen"): PauseMenuHost::render_search_hint
+    draws "[Tab] Search" (and "[Backspace] Clear search" with a search in force) at the top right whenever menu_search() has a
+    target: light keycap boxes + Futura Std Medium (as the FPS counter). Seen in hidden runs on Edit Skater's T-Shirts (not on
+    Merchandise), the Challenge Map and the Music Player. ctest 227 / 227. TEST FOLDER: build 342807, smoke-booted hidden (106
+    custom maps, clean exit).
+  - KEYCAPS rounded (user: "round the corners").
+  - BAKED LIGHTING (user: "Yes, do the lighting"): the Skater XL maps' lightmaps (55 of 99 ship them; all bake their sun as Mixed
+    Baked Indirect / Shadowmask, so they hold sky + bounce only) become the occlusion images of the custom-map lightmap slot
+    (map.frag unchanged): CPU BC6H decoder (assets/src/bc6h.cpp), normalized by the map's open-sky level (90th percentile), BC4,
+    holes dilated, 128 M-texel budget; materials copied per lightmap; uv1 x tiling / offset (static batches pre-placed, tested per
+    renderer); terrains too. research/SKATERXL_MAPS.md "Baked lighting". `SKATERXL_NO_LIGHTMAPS=1` = without (comparison aid);
+    inspector `--lightmaps`, `--dump-lightmaps DIR`. Seen: Applewood / BigCity clearly less flat in shade; open sunlit parks
+    barely change. Still open: Summerdale's concrete blown out to white (exposure / albedo, not lightmaps); maps without lightmaps.
+  - FOLIAGE (user: alpha cards "looked off ... not doing alphas at all"): Shader Graph foliage found no colour texture (generated
+    slot names, texture names the suffix rule missed) and drew solid cards (Bralunit Park and Lane: white elderberries / grass).
+    Graph colour slots by name + texture names by word; cut-out shader names win over "transparent" (Salaj's Soft Edge bushes);
+    impostors left out. research/SKATERXL_MAPS.md "Foliage". `SKATERXL_DIAG=1` prints every material's alpha setup.
+  - Checks (lighting + foliage + keycaps): ctest 227 / 227; hidden runs above. TEST FOLDER: build 635785, smoke-booted hidden.
+  - LOAD TIME (user: "large maps like Berlin take at least a minute to load try and speed it up"): BerlinXL from the Challenge
+    Map's Teleport to skating 16.5 -> 4.8 s (hidden, warm cache; the user's minute not reproduced); the game's start 11 -> 6.1 s.
+    Collision bake 4-5x (park_fuse_weld: the cells the tolerance reaches, a flat cell table, threads; distinct_weld flat hash;
+    resting edges / vertex disable on threads; flat incident lists: stats identical on 5 maps, park_collision + world bake tests);
+    map pictures decoded once a run on threads (custom_map_pictures; was 3.3 s of every load); loading-screen frames at most every
+    33 ms during the GPU upload (1.76 -> 0.22 s); street-lamp scan on threads (0.77 -> 0.13 s, same lamps); the reader reads
+    renderers / counts / meshes / textures ahead on 16 threads, bundle blocks decoded outside the lock (Berlin 2.2 -> 1.0 s, The
+    Courts ~14 -> 5.8 s; inspector checksum of the loaded map identical on 6 maps). research/SKATERXL_MAPS.md "Load time".
+  - WHITE CONCRETE (user: "Def look why that concrete shows up pure white"): Summerdale's "UV World" Shader Graphs name their
+    slots Texture2D_<hash>; the shader's own property descriptions (m_ParsedForm.m_PropInfo) say Top / Sides / Normal Map /
+    Scale: the reader now takes a graph's colour by description (Top drawn triplanar by world position, 1 / Scale m), and RGB565
+    normal maps (33 on Summerdale, "not drawn") as BC5 / RGBA8. Floor: stone tiles, walls: wood (hidden run). Inspector `--shaders`.
+  - COLOUR GRADE (user: "Lighting still kinda looks flat ... somethings missing"): 98 of 99 maps carry HDRP post-processing
+    (inspector `--volumes`; AO on 62, ColorAdjustments 41, WhiteBalance 38, ACES 35). The colour grading (contrast, saturation, hue,
+    filter, white balance, lift / gamma / gain, split toning) is read from the Volume profiles (custom_map::ColourGrade) and drawn
+    as the post effect's colour lookup (custom_map_grade_lut). Subtle (BigCity, Berlin seen). NOT DONE, the likely rest of "flat":
+    the maps' screen-space ambient occlusion (needs a renderer pass), ACES, smoothness / sky reflections. research "Colour grade".
+  - Checks: ctest 227 / 227; inspector --bake over all 99 maps (all load, 0 textures not drawn, 82 with a grade); hidden runs (Berlin
+    via the menu 4.8 s, Summerdale, BigCity, The Courts NYC 13 s). TEST FOLDER: build 625906, smoke-booted hidden (106 custom maps;
+    Berlin from the Challenge Map 4.8 s with its grade; clean exit).
+  - AMBIENT OCCLUSION (user: "Ambient occlusion"): a HOST screen-space pass (renderer/shaders/ambient_occlusion.frag,
+    vk_renderer.cpp record_ambient_occlusion: half-size occlusion from the scene depth, depth-aware blur, a multiply onto the image
+    before bloom) at each map's own AmbientOcclusion intensity / radius (62 maps; x 2.5 calibrated by eye, INFERRED). Graphics
+    Overhaul > Renderer Settings > Ambient Occlusion (on by default; mods_check rows updated). Not with the park post effects or the
+    skater photo. research/SKATERXL_MAPS.md "Ambient occlusion". Checks: ctest 227 / 227; hidden runs BigCity (x5 clean, 1 earlier
+    device loss 3 frames in, as seen once before AO on Applewood), BerlinXL with and without MSAA, El Sereno, Embarcadero.
+    TEST FOLDER: build 117417, smoke-booted hidden (106 custom maps; Berlin from the Challenge Map 4.8 s, grade + AO; clean exit).
+- OPEN: still-slow loads: LZMA maps (The Town 40 s, Farm, Architectural Dreams, Park Rosemont: the LZMA
+  decoder) and suburbs_bykarkurr (6.8 M collision triangles, 50 s bake); the graph's vertex-colour blend layers; texture memory for city maps (116 Highschool 2.4 GB);
+  grinds not tried by hand.
+- MERGE (user 2026-11-26: "push it all to main and clean up workspace", then "wait for cosmetics to be done then merge"): committed
+  1c7dcd21 on `skaterxl-maps`, main 36ad1f7d merged in (Media Controls, Neon Indicators, Controller cam). Surface Detail's material
+  flags moved to bits 30 / 31 (main's water_surface took 27 and the board parts 28..29); make_shadow_fullscreen takes additive and
+  multiply; Graphics Overhaul's Renderer Settings rows: ... Subsurface Skin, Surface Detail, Ambient Occlusion, Neon Indicators, Sky
+  & Fog (mods_check down-presses 9 / 10, Glow Painter 11).
+  Then main 783dcea9 (Custom Cosmetics) merged in: its host_pbr took bit 30, so Surface Detail is bit 31 and the graph mask
+  layout is reserved[0]'s bit 31 (height depth 15 bits, 32 m); a cosmetics pack item's own name is in part_description (so the
+  Edit Skater search finds it by name).
+  Checks: ctest 229 / 229; BigCity hidden (grade, AO drawn, validation 0). main fast-forwarded to 969ced56 and pushed to origin;
+  worktree `skate3-ce-skaterxl` and branch `skaterxl-maps` removed. Test folder `.TESTING BUILDS\Skate 3 Community Edition -
+  Skater XL` removed too (user: "clean up your testing folder please"; sent to the Recycle Bin, with the user's test profile).
 COMMUNITY EDITION: CUSTOM COSMETICS (2026-11-26, branch `custom-cosmetics`, worktree ..\skate3-ce-custom-cosmetics, from main
 163e8848; mods session C; user: "make custom cosmetics work where you can pick either a model name like 0x****** or a alias like
 skateboard ... Make the mods show up in the mods section in the launcher and allow them to be installed through the launcher too").
@@ -341,6 +510,119 @@ driftys lua system rework the mods directly into the codebase and have the[m] st
   Lua drop-in mod that the removed loader would have run). Pushed with custom maps on 2026-11-23 (see the entry above).
 - Next in this checkout: custom maps from .blend files and the Blender add-on (branch custom-maps, research/CUSTOM_MAPS.md).
   Session notes: research/COMMUNITY_EDITION_SESSION.md.
+BUGFIX-NOV20B ROUNDS 6-7 MERGED INTO MAIN 22661f8c + PLAYTEST 371347 (2026-11-26, bugfix-nov20b side session; user: "works
+  perfectly merge into main and rebuild playtest").
+- Branch first took main (career-story c295dda6; HANDOFF conflict only, both entries kept) as a520e1ed, built + ctest 223 / 223 in
+  its test build; merged --no-ff into main 22661f8c (tree = branch). build-main rebuilt, ctest 223 / 223. Branch fast-forwarded.
+  Brings: no ~0.4 s freeze on short black loads (UI textures kept by identity, pipelines kept) and the stairs fix (TU3 82D830A8
+  keeps a short-outgoing profile sample: the Hartley Stadium flights are steps again).
+- Playtest: `cmake --preset playtest` + `cmake --build --preset playtest`, then `python tools/make_playtest.py
+  build-dist\Skate3-playtest --build-id 371347`: 29.4 MB program + 72 MB pack (1421 files); config.ini, ISO, TU3, 9 DLC and
+  gamedata\profile kept. NOT zipped. Discord notes build-dist\playtest-371347-discord.md: everything since 684194.
+- Checked in stand-ins outside the repo (M:\S3T\pc: hard links to the ISO / TU3 / DLC, copies of the user's profile and
+  input configs; deleted afterwards), the playtest exe started with Start-Process -Wait (it is a windowed app): 684194 vs
+  371347 at the University spawn and the stadium fixed camera (300,82,-300 -> 415,88,-60): same picture, no magenta,
+  validation_messages=0, clean shutdowns; the stadium climb script: 684194 6 ticks of 501 + 25 landing ticks + Run_Flat only,
+  371347 no 501, no landing, 292 ticks of Run_StairUpShallow. (--no-character fails with the playtest config: living world on.)
+- Also today: Native build\recomp build was deleted by the user by accident (not in the Recycle Bin); every .TESTING BUILDS
+  launcher now passes the bare University.skate and no --anim-assets (the game reads skate 3 files; research/DEV_SETUP.md
+  step 5). Nothing pushed.
+
+PLAYTEST BUG PASS bugfix-nov20b, round 7 (2026-11-26, same side session; NOT merged, not pushed). User: "walking up stairs, is
+  extremely broken bro" (retail clip + ours: the Hartley Stadium flights, University).
+- Cause: those steps' nosings are grind primitives, which TU3's contact toolkit takes as level edges (BoxTest 82C1EAD8); each puts
+  a ground sample 2 mm past the riser's top corner and profile::simplify dropped the corner (outgoing < 0.02 m, the Rust
+  reference's rule), so the flight became a ramp: Run_Flat, ground-alternate launches -> 501 -> land into stand -> stop.
+  TU3 82D830A8 (IDA): incoming < 0.02 drops, outgoing < 0.02 KEEPS. Fix in offboard_contacts.hpp; the reference rule stays
+  only for offboard_contacts_vs_rust (Owner::rust_reference_simplify).
+- Checks: stadium up (both lanes) Run_StairUpShallow, no air; down Run_StairDnShallow; the other University flight unchanged;
+  ctest 223 / 223 (vs_rust 0 mismatched words). Diagnostics SKATE3_OB_CONTACT_DUMP=1, extended 500 --offboard-trace.
+  research/BUGFIX_NOV20B.md round 7. The first-try fall beside an ambient pro did not reproduce (living world off headless).
+
+PLAYTEST BUG PASS bugfix-nov20b, round 6 (2026-11-25, same side session, branch at main fbdcdc09; NOT merged, not pushed). User:
+  "loading screens drop fps weirdly with short blackscreen loads like the ones that happen when you go into edit skater".
+- Cause: every scene change re-uploaded the whole UI texture table (~1250 images freed + re-created, ~20 pipelines rebuilt) on the
+  main thread with no loading frame: 0.36-0.43 s frozen; the University side also built physical Reda (~140 + ~115 ms) and the
+  living world's bindings (~95 ms) on the main thread.
+- Fix: vk_renderer.cpp upload_ui_textures keeps images by identity (name / size / texel hash), descriptor array in steps of 256,
+  pipelines kept while the size matches (UI step 430 -> 13-18 ms; HOST A/B SKATE3_UI_FULL_UPLOAD=1); main.cpp runs Reda's
+  create / grinds and the lw bind in loading_work. Diagnostic SKATE3_LOADING_GAPS=1 (LOADING_GAP lines).
+- A/B hidden: entering Edit Skater worst freeze ~400 -> 77 ms; back out 455-583 -> ~190 ms. ctest 223 / 223. research/BUGFIX_NOV20B.md
+  round 6 (what is left: the story NIS cast ~190 ms, the end of the viewer build ~150 ms on the back-out).
+
+CAREER-STORY MERGED INTO MAIN c295dda6 (2026-11-26, career-story side session; user: "Merge into main", then "dont delete your
+workspace tho").
+- Main had not moved since fbdcdc09, so no catch-up merge; merged --no-ff, the merged tree equals career-story 113fb3e6.
+- Brings: session marker at a challenge's start (AI.RepositionAI repositionMarker), the map tutorial after the first photo into the
+  bank (Events 68), Billboard Photo auto sign-up in place, New Teammate rows (Customize Teammate = Edit Skater on the teammate's
+  CAC slot, Preset Skaters = the ten presets), and the DIY Skate Park like TU3: the dropper input filter E+536, the one-ramp
+  catalogue, UI hide / cursor / enable commands, Terrain.IsInVolume box test, the similar-to-locator tolerances, indicator lines
+  kept in the editor, Coach Frank's callout in the editor, the ramp spawned turned to the pad (SetCachedOrientation = the
+  GodHand's placed rotation, cursor+224). Detail: research/CAREER_STORY.md sections 46-48.
+- Checks: build-main Release rebuilt, ctest 223 / 223; a 500-frame hidden muted start-up on build-main: clean shutdown,
+  validation_messages=0. The user has not played these items yet. Branch, worktree and test build KEPT (user). Playtest not
+  rebuilt, nothing pushed.
+
+PLAYTEST 684194 = MAIN 0a5dec67 (2026-11-24, Main Session; user: "with all the fixes weve done to the cpp build can you merge em
+all and rebuild the playtest exe / make sure theres nothing on the github driftys done too").
+- Nothing left to merge: bugfix-nov20b, career-story and pad-60hz have no commits main lacks; pop-hunt and render-pass-dump stay
+  out (research only / never merge unasked). git fetch: GitHub skate3-cpp main = local main, nothing new from Drifty. His fork
+  (driifty/Skate-3-Community-Edition) has only the two branches the CE session left unmerged on purpose: origin/mount-assist
+  (cb8e4af, 2026-11-20, regular-board-catch Lua drop-in + off-board air) and origin/codex/mods-2026-11-22 (d3dbac5, 2026-11-22,
+  Nate pop touchdown / grab release / replay capture HOST work and the lamp scan fix the CE already took). Not merged here.
+- Code = f49a9cb3 (only HANDOFF commits since; build-main ctest 223 / 223 there). `cmake --preset playtest` + `cmake --build
+  --preset playtest`, then `python tools/make_playtest.py build-dist\Skate3-playtest --build-id 684194` (the first try hit a brief
+  file lock on the old exe, Defender; the rerun went through): 29.4 MB program + 72 MB pack (1421 files), config.ini kept with
+  startup_sequence added to [dev], ISO / TU3 / 9 DLC kept. NOT zipped.
+- Checked in a stand-in folder outside the repo (M:\S3T\playtest-check: hard links to the ISO / TU3 / DLC, a COPY of the user's
+  profile; deleted afterwards): 903107 and 684194 hidden at the University spawn with the user's skater, same picture, no magenta,
+  validation_messages=0, clean shutdown; 684194 with push_ollie_kickflip_tre180.txt (Easy, --script-live): launches=3
+  landings=4 diagnostics=0, no bail.
+- Discord notes: build-dist\playtest-684194-discord.md, everything since 268869 (the last build the user posted about; 903107 was
+  never announced), so it repeats 903107's story / Free Play items.
+
+MAIN PUSHED TO GITHUB (2026-11-23, the bugfix-nov20b side session; user: "Push to GitHub" after the rounds 4-5 merge).
+- git fetch: GitHub main had nothing local main lacked (d46853d8), so no merge. Pushed d46853d8..4d6b9c62 (7 commits: the hurt
+  bounce, the Free Play pros, the trace mod's no-pad XInput answers, notes) and then this entry. No force.
+- Checked first: no tracked file under private/, local/ or work/, 7 small text files, no e-mail / key / password / webhook / user
+  path in the added lines. build-main ctest 223 / 223 at f49a9cb3. Playtest (build-dist) not rebuilt.
+
+BUGFIX-NOV20B ROUNDS 4-5 MERGED INTO MAIN f49a9cb3 (2026-11-23, same side session; user: "works merge ts right now" after playing
+the hurt bounce tester exe).
+- Main had not moved since the branch took it (d46853d8), so no catch-up merge; merged --no-ff as f49a9cb3. Brings: the hurt
+  bounce (Processed2468 bit 15), no ambient pros in Free Play (HOST), the trace mod's no-pad XInput answers, notes.
+- Checks: build-main Release rebuilt, ctest 223 / 223; the user's hurt bounce replay (research/private/tu3/hurtbounce-realrun/
+  user/replay_from_8556.txt, SkateSchool) on build-main: 201 -> 200 at 214, 200 -> 201 at 224, as the branch build.
+- Merged locally, NOT pushed to GitHub. Playtest (build-dist) not rebuilt. Branch bugfix-nov20b, its worktree, test builds
+  (bugfix-nov20b, bugfix-nov20b-playtest), launcher and .TESTING BUILDS/hurt_bounce_test.exe are kept.
+
+PLAYTEST BUG PASS bugfix-nov20b, round 5 (2026-11-23, same side session; NOT merged, not pushed). User: a retail clip,
+  "this doesnt work on ours, its called a hurt bounce" (Bean Plant -> both triggers -> B Superdude; the feet touch down, the
+  board carries the skater 7.2 m up). research/BUGFIX_NOV20B.md round 5.
+- RECOVERED and ported: Processed2468 bit 15 = PhysOut Collision 3478 = SkeletonCollision+4070 (FillPhysOut
+  82BE2274, ProcessInput 82DB4C10), a compliant body part touching the world; main.cpp never set it (state_selector.hpp /
+  air_trajectory.cpp already read it). Now KnownAir -> PhysicsAir on the touchdown as in TU3. --host-body-contact = old.
+- (First looked unfixed: on my reconstruction of the clip's input the port bails, and so does TU3, see below.) TU3 numbers for the
+  input (pad line in the notes folder bugfix-nov20b-hurtbounce/hb_line.txt). Unattended real-game runs could not play it:
+  in game the pad was read only every ~67 ticks with no controller on. tools/recomp_trace_mod now fakes XInput
+  capabilities / keystroke / battery for user 0 under TU3_TRACE_NO_PAD (front end fixed, in game not); README caveat.
+- Checks: 42 stock scripts fix vs --host-body-contact identical; ctest 223 / 223. Test build + launcher item 2 updated.
+- FIXED after all: the user's recording (research/private/tu3/hurtbounce-realrun/user) bounces at 8710; replayed in the port
+  with this fix it bounces the same (deck peak 6.12 m vs TU3 6.04, launch 10.9 vs 10.8 m/s); without it, no bounce. The clip
+  reconstruction lacked the marker speed, the D-pad right taps and B + LT at takeoff. Clip: port_hurt_bounce.mp4 there.
+- TESTER EXE: .TESTING BUILDS/hurt_bounce_test.exe = build 694939, branch 26b1c15d (playtest preset, packed, renamed; loose,
+  dropped next to skate 3.exe). Packed exe = dev build on the same run (509 identical trace lines); renders right.
+- Later (controller on): TU3 runs of that input do NOT bounce either; the port matches them tick for tick (notes table;
+  recordings research/private/tu3/hurtbounce-realrun). Needs the user's own recording of a hurt bounce.
+
+PLAYTEST BUG PASS bugfix-nov20b, round 4 (2026-11-23, same side session, branch at main d46853d8; NOT merged, not pushed).
+- User: "going into freeplay does not get rid of ai skaters" (asked: the pros riding around) and "peds should dissapear in cutscenes"
+  (asked: already fine; their run was on the test build from before main's cutscene ped hiding 1214b0f1).
+- Free Play: lw::Settings::free_play (main.cpp session.active) turns the ambient pros off; Call Skater skaters stay. HOST rule per
+  the user: two TU3 traces found no such code (side notes bugfix-nov20b-freeplayai / -freeplayamb.md). The Free Play AI byte now
+  counts only in Free Play (aiOption 8245C708). Test key SKATE3_LW_DIAG free_play=1.
+- research/LIVING_WORLD.md R7 corrected: ShouldPreventAmbientSkatersCurrently has no cutscene condition (it is the zombie cheat).
+- Checks: ctest 223 / 223; hidden runs fpa / fpb (no pros; a called skater rides). Free Play arrivals hold the sim headless.
 
 MAIN PUSHED TO GITHUB (2026-11-22, the nate-pop side session; user: "Yes, push" to "Push main to GitHub as well?").
 - GitHub main had one commit local main lacked, Drifty's 6de388fb (water is not solid, the camera ignores it). Merged into

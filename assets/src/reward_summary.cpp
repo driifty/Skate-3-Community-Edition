@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include <iostream>
 #include "skate3/assets/reward_summary.hpp"
 #include "skate3/assets/crossbar_menu.hpp"
 #include <algorithm>
@@ -28,13 +29,18 @@ std::optional<AptValue> MilestoneUnlockScreen::native(std::string_view object, s
 }
 
 TeammateUnlockScreen::TeammateUnlockScreen(std::shared_ptr<const AptMovieContext> movie)
-    : RetailScreen(std::move(movie), "UnlockTeammate", {"TeamManagement", "FERewardSummary", "Mission", "coremenu", "Audio", "FELanguage"}) {}
+    : RetailScreen(std::move(movie), "UnlockTeammate", {"TeamManagement", "FERewardSummary", "Mission", "coremenu", "Audio", "FELanguage", "Game"}) {}
 void TeammateUnlockScreen::on_open() {
     set_state(1); // State_SetUpScreenForNextTeammate: visible, the intro
     set_state(0); // State_SignTeamMember: FillInfoSignTeamMember
 }
 bool TeammateUnlockScreen::on_input(FeInput input) {
-    if (input == FeInput::select) { done_ = true; return true; } // HOST: every menu row continues
+    if (input == FeInput::select) { // the movie's menu takes A and reports its row (Game.OnMenuSelect, below); the screen then leaves
+        RetailScreen::on_input(input);
+        done_ = true;
+        std::cout << "REWARDS unlock_teammate row " << chosen_ << (chosen_text_.empty() ? "" : " (" + chosen_text_ + ")") << " chosen\n";
+        return true;
+    }
     if (input == FeInput::back) return true;
     return RetailScreen::on_input(input); // up / down move the menu
 }
@@ -51,6 +57,11 @@ std::optional<AptValue> TeammateUnlockScreen::native(std::string_view object, st
     }
     if (object == "Mission" && (method == "GetIsOnlineMission" || method == "GetIsRankedMission" || method == "GetIsInTeamChallenge")) return AptValue::of(false);
     if (object == "Audio" && method == "PlaySound") { if (!args.empty()) sounds.push_back(args[0].to_string()); return AptValue{}; }
+    if (object == "Game" && method == "OnMenuSelect") { // (menu, value, text): the chosen row (TU3 OnMenuSelect 0x8264FB90)
+        if (args.size() > 1) chosen_ = static_cast<int>(args[1].to_number());
+        if (args.size() > 2) chosen_text_ = args[2].to_string();
+        return AptValue{};
+    }
     return RetailScreen::native(object, method, args);
 }
 

@@ -204,12 +204,17 @@ struct MusicPlayerBackend {
     std::function<void(int)> step;                                      // PlayNextSong (+1) / PlayPrevSong (-1)
     std::function<std::uint32_t()> current_song;                        // GetCurrentSongId (0 outside the player state)
 };
-class MusicPlayerScreen final : public RetailScreen {
+class MusicPlayerScreen final : public RetailScreen, public MenuSearch {
 public:
     // `backend` is the host's (it may be filled in after the screen exists; null = settings only).
     MusicPlayerScreen(std::shared_ptr<const AptMovieContext>, GameSettings&, const MusicPlayerBackend* backend = nullptr);
     std::vector<std::uint32_t> songs; // GetDefaultSongList order (the static IPOD list)
     bool enabled(std::size_t song) const;  // IsSongInPlayList: in the first music_count playlist slots
+    // ==== menu search ==== (HOST, challenge_map.hpp MenuSearch) The song list (the second tab) holds the songs whose artist, title or
+    // album has every word; a search shows that tab. Words that match no song are not taken (the list stays as it was). Every open
+    // starts unfiltered.
+    const std::string& search() const override { return search_; }
+    void set_search(std::string words) override;
 protected:
     void on_prepare() override { load(); } // every open: the song list comes from the music system once it exists
     void on_open() override;
@@ -224,6 +229,10 @@ private:
     bool loaded_ = false;
     int tab_ = 0, highlighted_ = 0;
     bool edit_ = false;
+    std::string search_;              // ==== menu search ====
+    std::vector<std::size_t> shown_;  // the listed songs (indices into songs): all of them, or the search's
+    std::vector<std::size_t> matching(const std::string& words) const;
+    std::size_t song_at(int row) const { return row >= 0 && static_cast<std::size_t>(row) < shown_.size() ? shown_[static_cast<std::size_t>(row)] : songs.size(); }
 };
 
 // Options > Game Settings: options/options.swf (FE state 45, template 90). Screens and rows are the TU3 tables
@@ -232,7 +241,8 @@ class VideoCalibrationScreen;
 struct HostSettingRow; // host_settings.hpp
 class OptionsScreen final : public RetailScreen {
 public:
-    OptionsScreen(std::shared_ptr<const AptMovieContext>, const CrossbarTables&, GameSettings&);
+    OptionsScreen(std::shared_ptr<const AptMovieContext>, const CrossbarTables&, GameSettings&,
+                  std::string name = "GameSettings", std::string initial_host_screen = {});
     void set_video_calibration(VideoCalibrationScreen* screen) { calibration_ = screen; }
     void set_fps_counter(bool enabled, std::function<void(bool)> save) {
         fps_counter_ = enabled;
@@ -261,6 +271,7 @@ private:
     void change(int row, int direction);
     const CrossbarTables& tables_;
     GameSettings& settings_;
+    std::string initial_host_screen_;
     VideoCalibrationScreen* calibration_ = nullptr;
     bool fps_counter_ = false;
     std::function<void(bool)> save_fps_counter_;
@@ -359,6 +370,12 @@ private:
 class ImportSkaterScreen final : public RetailScreen {
 public:
     explicit ImportSkaterScreen(std::shared_ptr<const AptMovieContext>);
+    // ==== career story ==== mode 1 (the New Teammate screen's Preset Skaters row, TU3 OnEnter 82653460 with +784 = 1): the list is
+    // the Presets listing group (GetSkaters 825C3E20: header ID_PRESET_LISTING_TITLE + ID_TEAMMATE_PRESET_01..10, the
+    // data/cacrecipes/SavedRecipe<n>.bin records); A reports the row through Game.OnMenuSelect (OnMenuSelect 826536D0). HOST: the
+    // confirm popup 293 is not shown. teammate-rows-report.md.
+    bool preset_mode = false;
+    std::function<void(int row)> preset_chosen; // the list row (0 = the header)
 protected:
     void on_open() override;
     bool on_input(FeInput) override;
@@ -696,6 +713,17 @@ struct ParkEditModel {
     bool y_deleting = false;    // E+555
     int y_repeat_ticks = 60, y_ticks = 0; // E+696 / E+692
     float lockout_ms = 0.f;     // E+712 (B ignored for 300 ms after the catalog / a popup)
+    // ==== career story ==== E+536: the input filter (a set bit = that action is disabled; research/park_editor/fe.md 6.2 bit order:
+    // 0 General_Back, 1 General_QuickMenu, 2 General_Delete, 3 General_NewObject, 4 Manipulate_Place, 5 Manipulate_Rotate,
+    // 6 / 7 Manipulate_LockAxesLR / UD, 8 Manipulate_Reset, 9 Manipulate_PlaceAndClone, 10 Catalog_Browse, 11 Catalog_Select,
+    // 12 FreeCam_PickUp, 13 FreeCam_GroupSelect, 14 FreeCam_Clone, 15-18 GroupSelect_*, 19 General_Pan, 20 General_Elevate, ...).
+    // Entering the dropper in a challenge sets it to -1 (FE state 53 OnEnter, entry_exit.md 2.6); the challenge's presentation
+    // events 55 / 56 / 57 clear / set all / clear one (diy-park-report.md). `in_challenge`: Start does not leave (TU3 825C8D38 opens
+    // the restart / quit popup instead; HOST: the key is dropped).
+    std::uint64_t input_filter = 0;
+    bool in_challenge = false;
+    bool ui_enabled = true, cursor_shown = true; // a challenge's 53 / 54 Show / HideObjectDropperUI, 69 HideObjectDropperCursor
+    bool filtered(int bit) const { return (input_filter >> bit) & 1u; }
     std::uint8_t options = 0xC0; float cursor_speed = 1.f; // G+6060 / +6064 (GetCurrentSnapState ...)
     bool dirty = false;         // P1+661 set by the edit actions
     bool trace_keys = false;    // diagnostics (the host's controls tests): log each TU3 key code, the mode / control / hint / duplicate

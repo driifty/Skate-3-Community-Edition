@@ -8,19 +8,21 @@ folder together for this". Double-click MAKE_TEST_FOLDER.cmd in the repo root, o
                                            [--online-key-dir DIR] [--build-id N] [--no-game-files] [--copy]
                                            [--source-root CHECKOUT]
 
-OUT (default: .TESTING BUILDS\\Skate 3 Community Edition, git-ignored) gets:
+OUT (default: .TESTING BUILDS\\Skate 3 Community Edition, git-ignored) gets two exes and gamedata\\ (user, 2026-11-26: "build/
+playtest should have a launcher.exe and skate 3.exe all other shi is stored in the exe par gamedata"):
 
-    skate 3.exe, config.ini, gamedata\\ (ISO, TU3, DLC), pak.bat, controller config.bat
-                            tools/make_playtest.py's playtest layout (research/ISO_PLAYTEST.md); config.ini is kept when
-                            OUT already has one, so your settings survive a refresh
-    sce-build.json          the build stamp: skate 3.exe's SHA-256 and build id. The launcher verifies the game against it
+    skate 3.exe             the game, its files packed onto its end (tools/make_playtest.py, research/ISO_PLAYTEST.md)
+    launcher.exe            the launcher, one file (launcher/build.bat onefile, launcher_onefile.spec); it finds the game
+                            beside it by itself and keeps its settings, profiles, logs and installed mods in gamedata\\launcher
+                            (kept across refreshes, left out of the testers' zip)
+    gamedata\\               ISO, TU3, DLC, profile, input_configs, caches (make_playtest.py) and:
+      config.ini            the game's settings; kept when OUT already has one, so your settings survive a refresh
+      sce-build.json        the build stamp: skate 3.exe's SHA-256 and build id. The launcher verifies the game against it
                             before every launch (launcher/backend/verification.py)
-    launcher\\               the launcher (launcher/build.bat: Skate3CommunityEdition.exe + its console twin); it finds the
-                            game in the folder above it by itself. Its own state (launcher\\data, launcher\\mods) is kept
-                            across refreshes and left out of pak.bat's zip
-    Launcher.bat            starts launcher\\Skate3CommunityEdition.exe
-    maps\\                   the repository's example custom maps (maps/: ExamplePlaza.blend), copied over the folder's own
+      maps\\                 the repository's example custom maps (maps/: ExamplePlaza.blend), copied over the folder's own
                             (your other .blend maps there are kept); the game lists them under Challenge Map > Locations
+      demos\\, videos\\, cosmetics\\   made by the game / the launcher
+An older folder (config.ini, maps\\, launcher\\, Launcher.bat, pak.bat ... beside the exe) is moved into this layout.
 
 The playtest packs converted files (research/DEV_SETUP.md Tier 3, private/ and work/): a clean clone takes them from the
 local checkout it was cloned from (its git remote, e.g. skate 3 cpp) or --source-root. Steps: 1. the game (cmake --preset playtest + build; the online key folder of your game build is reused: --online-key-dir,
@@ -48,11 +50,11 @@ sys.path.insert(0, str(REPO / "tools" / "setup"))
 sys.path.insert(0, str(LAUNCHER))
 from setup import find_cmake  # noqa: E402  (tools/setup/setup.py: on PATH, else Visual Studio's own copy)
 from backend.verification import write_build_stamp  # noqa: E402  (the launcher's own stamp format)
+sys.path.insert(0, str(REPO / "tools"))
+from make_playtest import merge_move  # noqa: E402  (an older folder's files into gamedata\, nothing there replaced)
 
-LAUNCHER_BAT = r"""@echo off
-rem Starts the Skate 3 Community Edition launcher of this folder (it finds skate 3.exe here by itself).
-start "" "%~dp0launcher\Skate3CommunityEdition.exe"
-"""
+LAUNCHER_EXE = "launcher.exe"  # the launcher, one file, beside skate 3.exe
+OLD_LAUNCHER_EXES = ("Skate3CommunityEdition.exe", "Skate3CommunityEditionConsole.exe")  # the older launcher\ folder's
 
 
 def say(text: str) -> None:
@@ -103,11 +105,11 @@ def launcher_python(given: Path | None) -> Path:
 
 def build_launcher(python: Path) -> Path:
     env = dict(os.environ, SCE_PYTHON=str(python))
-    run(["cmd", "/c", str(LAUNCHER / "build.bat")], cwd=LAUNCHER, env=env)
-    dist = LAUNCHER / "dist" / "Skate3CommunityEdition"
-    if not (dist / "Skate3CommunityEdition.exe").is_file():
-        raise SystemExit(f"the launcher build left no {dist / 'Skate3CommunityEdition.exe'}")
-    return dist
+    run(["cmd", "/c", str(LAUNCHER / "build.bat"), "onefile"], cwd=LAUNCHER, env=env)
+    built = LAUNCHER / "dist" / LAUNCHER_EXE
+    if not built.is_file():
+        raise SystemExit(f"the launcher build left no {built}")
+    return built
 
 
 def in_use(path: Path) -> bool:
@@ -124,26 +126,29 @@ def in_use(path: Path) -> bool:
 
 def launcher_running(out: Path) -> bool:
     """The folder's launcher is open: its files cannot be replaced now."""
-    return any(in_use(out / "launcher" / exe) for exe in ("Skate3CommunityEdition.exe", "Skate3CommunityEditionConsole.exe"))
+    return in_use(out / LAUNCHER_EXE) or any(in_use(out / "launcher" / exe) for exe in OLD_LAUNCHER_EXES)
 
 
-def place_launcher(dist: Path, out: Path) -> None:
-    """The new launcher into OUT\\launcher, keeping its portable state (data\\: settings, profiles, logs; mods\\)."""
-    target = out / "launcher"
-    target.mkdir(parents=True, exist_ok=True)
-    keep = {"data", "mods"}
-    for old in target.iterdir():
-        if old.name in keep:
-            continue
-        shutil.rmtree(old) if old.is_dir() else old.unlink()
-    for item in dist.iterdir():
-        if item.name in keep and (target / item.name).exists():
-            continue
-        if item.is_dir():
-            shutil.copytree(item, target / item.name)
+def place_launcher(built: Path, out: Path) -> None:
+    """The new launcher.exe beside skate 3.exe. Its state (settings, profiles, logs, installed mods) lives in gamedata\\launcher:
+    an older folder's launcher\\data and launcher\\mods move there, then the older launcher\\ (its program) and Launcher.bat go."""
+    old = out / "launcher"
+    home = out / "gamedata" / "launcher"
+    for name in ("data", "mods"):
+        if (old / name).exists():
+            merge_move(old / name, home / name)
+    if old.is_dir():
+        left = [p for p in old.rglob("*") if p.is_file() and p.relative_to(old).parts[0] in ("data", "mods")]
+        if left:  # something of its state was already in gamedata\launcher: the older copy stays for the player to look at
+            say(f"  launcher: {len(left)} file(s) of the old launcher\\data / mods were already in gamedata\\launcher; left in {old}")
+            for p in old.iterdir():
+                if p.name not in ("data", "mods"):
+                    shutil.rmtree(p) if p.is_dir() else p.unlink()
         else:
-            shutil.copy2(item, target / item.name)
-    (out / "Launcher.bat").write_bytes(LAUNCHER_BAT.replace("\n", "\r\n").encode("ascii"))
+            shutil.rmtree(old)
+    (out / "Launcher.bat").unlink(missing_ok=True)
+    home.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(built, out / LAUNCHER_EXE)
 
 
 def addon_zip(folder: Path) -> Path:
@@ -188,10 +193,10 @@ def install_addon(package: Path, blender: Path) -> bool:
 
 
 def copy_maps(out: Path) -> int:
-    """The repository's example maps into OUT/maps (one already there is replaced; other maps are left alone)."""
+    """The repository's example maps into OUT/gamedata/maps (one already there is replaced; other maps are left alone)."""
     count = 0
     for blend in sorted((REPO / "maps").rglob("*.blend")):
-        target = out / "maps" / blend.relative_to(REPO / "maps")
+        target = out / "gamedata" / "maps" / blend.relative_to(REPO / "maps")
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(blend, target)
         count += 1
@@ -242,19 +247,19 @@ def main() -> int:
         say(f"  maps: {copy_maps(out)} example map(s) from the repository's maps folder")
         say("== 3/4 the build stamp")  # before the launcher step: the launcher accepts the new game even if that step stops
         stamp = write_build_stamp(out / "skate 3.exe", build_id)
-        say(f"  sce-build.json: build {build_id}, SHA-256 {stamp['sha256'][:16]}...")
+        say(f"  gamedata\\sce-build.json: build {build_id}, SHA-256 {stamp['sha256'][:16]}...")
 
     say("== 4/4 the launcher")
-    dist = LAUNCHER / "dist" / "Skate3CommunityEdition"
+    built = LAUNCHER / "dist" / LAUNCHER_EXE
     if python is not None:
-        dist = build_launcher(python)
-    elif not (dist / "Skate3CommunityEdition.exe").is_file():
-        raise SystemExit(f"--skip-launcher-build, but there is no built launcher in {dist}")
+        built = build_launcher(python)
+    elif not built.is_file():
+        raise SystemExit(f"--skip-launcher-build, but there is no built launcher at {built} (launcher\\build.bat onefile)")
     if launcher_running(out):
         say("  launcher: NOT replaced, it is open. Close it and run this again (--skip-game-build is enough).")
     else:
-        place_launcher(dist, out)
-        say(f"  launcher: from {dist}")
+        place_launcher(built, out)
+        say(f"  launcher.exe: from {built}")
     say("== the Blender add-on")
     package = addon_zip(out.parent)
     say(f"  add-on: {package}")
@@ -264,8 +269,8 @@ def main() -> int:
             say("  add-on: no Blender 4.2 or later found to install it into (Install from Disk the zip above)")
         elif install_addon(package, blender):
             say(f"  add-on: installed and enabled in {blender.parent.name} (restart Blender if it is open)")
-    say(f"done: {out}\n  play: Launcher.bat (or skate 3.exe directly); refresh: run this again (config.ini and the launcher's "
-        f"settings are kept)")
+    say(f"done: {out}\n  play: launcher.exe (or skate 3.exe directly); refresh: run this again (gamedata\\config.ini and the "
+        f"launcher's settings are kept)")
     return 0
 
 

@@ -283,7 +283,7 @@ struct Replay {
     std::map<std::uint32_t, std::size_t> skipped;
     std::uint32_t current_world = 0;
     bool world_available = false;
-    ct::Owner owner;
+    ct::Owner owner = [] { ct::Owner o; o.rust_reference_simplify = true; return o; }(); // the reference's 82D830A8 short-outgoing drop
     std::optional<ob::ground_geometry::State> geometry;
     Coverage coverage;
 
@@ -514,6 +514,7 @@ void replay(Replay& R, const std::string& tag, Line& L) {
         R.current_world = r.u();
         R.world_available = R.current_world == 0xFFFFFFFFu || R.available(R.current_world);
         R.owner = ct::Owner{};
+        R.owner.rust_reference_simplify = true;
     } else if (tag == "TB" || tag == "TR" || tag == "TF" || tag == "DR") {
         Writer w;
         if (tag == "DR") {
@@ -566,7 +567,7 @@ void replay(Replay& R, const std::string& tag, Line& L) {
         w(samples);
         ct::infill::correct_normals(batch.input, samples);
         w(samples);
-        const auto [obstruction, active] = ct::profile::simplify(batch.input, samples.ground);
+        const auto [obstruction, active] = ct::profile::simplify(batch.input, samples.ground, true);
         w(samples);
         w(obstruction);
         w(static_cast<std::uint32_t>(active));

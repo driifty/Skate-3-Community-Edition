@@ -45,7 +45,10 @@ struct GameplayTelemetry {
 // park editor, live props and grind owner; the native calls themselves are the retail scripts').
 struct MissionWorldView {
     struct Prop { std::string name; std::array<float,3> at{}, lo{}, hi{}; std::uint64_t guid{}; }; // the challenge's placed props (world AABB; guid: the script's name for it)
-    struct Piece { std::uint32_t handle{}; std::uint64_t recipe{}; std::array<float,3> at{}; };
+    struct Piece { std::uint32_t handle{}; std::uint64_t recipe{}; std::array<float,3> at{};
+        // ==== career story ==== the piece's axes (rows 0..2, scaled as placed) and its model's local bounds (Terrain.IsInVolume
+        // tests that box, isinvolume-report.md); `bounded` false: only `at` is known
+        std::array<std::array<float,3>,3> axes{{{1.f,0.f,0.f},{0.f,1.f,0.f},{0.f,0.f,1.f}}}; std::array<float,3> lo{}, hi{}; bool bounded=false; };
     std::vector<Prop> props;
     std::vector<Prop> park_objects;                   // the park's DMOs (park_session::park.objects), in list order
     int quick_menu_sub{-1};                           // the editor's quick menu submenu while open (0 main, 2 colour, 3 branding, 4 style)
@@ -481,7 +484,11 @@ public:
         const auto* mission=active_mission();
         const auto volume_has=[&](std::uint64_t id,const std::array<float,3>& at)->std::optional<bool>{
             if(!mission)return std::nullopt;
-            for(const auto& v:mission->volumes)if(v.id==id){if(!v.supported)return std::nullopt;return v.contains({at[0],at[1],at[2]});}
+            for(const auto& v:mission->volumes)if(v.id==id){if(!v.supported)return std::nullopt;
+                static std::set<std::uint64_t> told;if(told.insert(id).second)std::cout<<"MISSION_VOLUME "<<v.name<<" ("<<id<<") centre "<<v.center[0]<<','<<v.center[1]<<','<<v.center[2]<<" half "<<v.half[0]<<','<<v.half[1]<<','<<v.half[2]<<'\n';
+                return v.contains({at[0],at[1],at[2]});}
+            {static std::set<std::uint64_t> missing;if(missing.insert(id).second){std::cout<<"MISSION_VOLUME "<<id<<" is not among the challenge's "<<mission->volumes.size()<<" volumes:";
+                for(const auto& v:mission->volumes)std::cout<<' '<<v.name<<'='<<v.id<<(v.supported?"":"(unsupported)")<<'@'<<v.center[0]<<','<<v.center[1]<<','<<v.center[2];std::cout<<'\n';}}
             return std::nullopt;};
         const auto entity=[](const std::string& name,int type){ // Sk8::Score::EEntityType by the prop's catalogue name (PROVISIONAL)
             std::string n;for(char c:name)n+=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -537,7 +544,21 @@ public:
         if(api=="ObjectDropper.GetHighlightedItemTerrainID")return V{view_.highlighted.empty()?0.:static_cast<double>(view_.highlighted.front().handle)};
         if(api=="Terrain.IsInVolume"){
             const auto handle=static_cast<std::uint32_t>(number(0));const auto volume=u64(1);
-            for(const auto* list:{&view_.held,&view_.pieces})for(const auto& p:*list)if(handle&&p.handle==handle){if(const auto in=volume_has(volume,p.at))return V{*in};return std::nullopt;}
+            for(const auto* list:{&view_.held,&view_.pieces})for(const auto& p:*list)if(handle&&p.handle==handle){
+                // ==== career story ==== TU3 (adapter 0x8255D768, RECOVERED): the piece's local AABB as an oriented box by the piece
+                // matrix: in when its world centre is inside (82DD87A8) or the box overlaps the volume (82DD8498). The port used the
+                // piece origin alone: DIY Skate Park's 0.47 m target sits at the ramp's base, 0.67 m under the origin (never in).
+                if(p.bounded&&mission)for(const auto& v:mission->volumes)if(v.id==volume&&v.supported){
+                    std::array<float,3> c{p.at};std::array<std::array<float,3>,3> unit{};std::array<float,3> half{};
+                    for(int i=0;i<3;++i){const float mid=(p.lo[i]+p.hi[i])*0.5f;for(int k=0;k<3;++k)c[k]+=mid*p.axes[i][k];
+                        const float len=std::sqrt(p.axes[i][0]*p.axes[i][0]+p.axes[i][1]*p.axes[i][1]+p.axes[i][2]*p.axes[i][2]);
+                        for(int k=0;k<3;++k)unit[i][k]=len>0.f?p.axes[i][k]/len:(i==k?1.f:0.f);half[i]=(p.hi[i]-p.lo[i])*0.5f*len;}
+                    const bool in_now=v.contains({c[0],c[1],c[2]})||v.overlaps_box({c[0],c[1],c[2]},{missions::Point{unit[0][0],unit[0][1],unit[0][2]},missions::Point{unit[1][0],unit[1][1],unit[1][2]},missions::Point{unit[2][0],unit[2][1],unit[2][2]}},{half[0],half[1],half[2]});
+                    {static std::optional<bool> last;if(last!=in_now){last=in_now;std::cout<<"MISSION_VOLUME piece "<<handle<<" box centre "<<c[0]<<','<<c[1]<<','<<c[2]<<" half "<<half[0]<<','<<half[1]<<','<<half[2]<<(in_now?" in ":" not in ")<<v.name<<'\n';}}
+                    return V{v.contains({c[0],c[1],c[2]})||v.overlaps_box({c[0],c[1],c[2]},{missions::Point{unit[0][0],unit[0][1],unit[0][2]},missions::Point{unit[1][0],unit[1][1],unit[1][2]},missions::Point{unit[2][0],unit[2][1],unit[2][2]}},{half[0],half[1],half[2]})};}
+                if(const auto in=volume_has(volume,p.at))return V{*in};return std::nullopt;}
+            {static std::uint32_t told=~0u;if(told!=handle){told=handle;std::cout<<"MISSION_VOLUME Terrain.IsInVolume: no piece "<<handle<<" held or placed ("<<view_.held.size()<<" held";
+                for(const auto& h:view_.held)std::cout<<' '<<h.handle;std::cout<<")\n";}}
             return V{false};}
         if(api=="Grind.IsGrindingGUID"){const auto g=u64(0);return V{view_.grind_guids&&((*view_.grind_guids)[0]==g||(*view_.grind_guids)[1]==g)};}
         if(native_host_)return native_host_(api,args);
@@ -557,6 +578,20 @@ public:
             {"General_Pan","Stick_Left"},{"General_Elevate","DPad_UpDown"},{"QuickMenu_Back","B"},{"ColorMenu_Select","A"},{"ColorMenu_Apply","A"},
             {"ColorMenu_Back","B"},{"ColorMenu_ApplyAll","X"},{"General_AdvancedModifier","L_Trigger"}};
         const auto it=table.find(a);return it==table.end()?std::string{}:it->second;}
+    // The action's E+536 bit (research/park_editor/fe.md 6.2, the table order at 0x8302C56C), -1 for an unknown name.
+    static int editor_action_bit(std::string_view a){
+        static constexpr std::string_view names[]{"General_Back","General_QuickMenu","General_Delete","General_NewObject","Manipulate_Place","Manipulate_Rotate",
+            "Manipulate_LockAxesLR","Manipulate_LockAxesUD","Manipulate_Reset","Manipulate_PlaceAndClone","Catalog_Browse","Catalog_Select","FreeCam_PickUp",
+            "FreeCam_GroupSelect","FreeCam_Clone","GroupSelect_Confirm","GroupSelect_Add","GroupSelect_Remove","GroupSelect_Clone","General_Pan","General_Elevate"};
+        for(int i=0;i<static_cast<int>(std::size(names));++i)if(names[i]==a)return i;
+        return -1;}
+    // ==== career story ==== the running challenge's control of the object dropper (see play_presentation)
+    void dropper_entered(){if(runtime_){dropper_filter_=~0ull;std::cout<<"MISSION_DROPPER entered in a challenge: every input filtered (E+536 = -1)\n";}} // FE state 53 OnEnter
+    std::uint64_t dropper_filter()const{return runtime_?dropper_filter_:0;}
+    bool dropper_in_challenge()const{return runtime_!=nullptr;}
+    std::optional<bool> dropper_enabled()const{return runtime_?dropper_enabled_:std::nullopt;} // nullopt: the challenge does not gate it
+    bool dropper_ui()const{return !runtime_||dropper_ui_;}
+    bool dropper_cursor()const{return !runtime_||dropper_cursor_;}
     std::vector<std::pair<std::string,std::vector<missions::NativeValue>>> take_requests(){return std::exchange(requests_,{});}
     // The objective status of a running challenge's objective (by index into Mission::objectives).
     std::optional<missions::ObjectiveStatus> objective_status(std::size_t index)const{if(!runtime_)return std::nullopt;return runtime_->status(index);}
@@ -648,6 +683,9 @@ public:
             if(!done_category.children.empty())model.listings[1].items.push_back(std::move(done_category));
         }
         const auto lower=[](std::string v){for(auto& c:v)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));return v;};
+        // ==== Skater XL maps ==== districts with a group (MapDistrict::group) are listed under one category of that name at the end
+        // of the tab, in title order; a map whose only row is its Start is that row itself (one press less: the list is the maps)
+        std::vector<std::pair<std::string,assets::ChallengeMapModel::Item>> groups;
         for(const auto& d:catalog_.map_districts){ // retail listing order; destinations in another district need cross-district travel (not wired for locations yet)
             assets::ChallengeMapModel::Item district;district.text=text(d.title);district.helper=text(d.helper);
             // A location row has no helper text (HasHelper 826485A0: map_filter / map_listing only); its description and photo
@@ -659,8 +697,19 @@ public:
                 row.map_icon="teleport"; // fe_locations.Icon default
                 district.children.push_back(std::move(row));}
             std::stable_sort(district.children.begin(),district.children.end(),[](const auto& a,const auto& b){return a.text<b.text;});
-            if(!district.children.empty())model.listings[2].items.push_back(std::move(district));
+            if(district.children.empty())continue;
+            if(!d.group.empty()){
+                auto group=std::find_if(groups.begin(),groups.end(),[&](const auto& g){return g.first==d.group;});
+                if(group==groups.end()){groups.push_back({d.group,{}});group=std::prev(groups.end());group->second.text=text(d.group);}
+                if(district.children.size()==1){auto row=std::move(district.children.front());row.text=district.text;group->second.children.push_back(std::move(row));}
+                else group->second.children.push_back(std::move(district));
+                continue;}
+            model.listings[2].items.push_back(std::move(district));
         }
+        for(auto& entry:groups){auto& group=entry.second;
+            const auto folded=[](std::u16string v){for(auto& c:v)if(c<128)c=static_cast<char16_t>(std::tolower(static_cast<int>(c)));return v;};
+            std::stable_sort(group.children.begin(),group.children.end(),[&](const auto& a,const auto& b){return folded(a.text)<folded(b.text);});
+            model.listings[2].items.push_back(std::move(group));}
         // Original map_listing progression_active/completed predicates reject
         // NoProfileFreeSkate and ProfileFreeSkate. Completed also needs genuine
         // completed challenges. Content inspection deliberately shows all data.
@@ -876,7 +925,9 @@ public:
     std::optional<std::string> pending_auto_signup()const{
         if(freeplay_)return std::nullopt;
         const auto id=retail_career_?retail_career_->pending_auto_signup():career_.pending_auto_signup();if(!id)return std::nullopt;
-        const auto* m=catalog_.find(*id);if(!m||!m->start)return std::nullopt;
+        // ==== career story ==== an Anywhere challenge has no start locator but is still the auto sign-up (milestone_1 ->
+        // SetAutoSignUp(photo_anyw_11), Billboard Photo 1: it was dropped here; menu-tutorial-tsm-report.md)
+        const auto* m=catalog_.find(*id);if(!m||(!m->start&&!anywhere(*m)))return std::nullopt;
         return id;
     }
     void consume_auto_signup(){if(retail_career_)retail_career_->consume_auto_signup();else (void)career_.take_auto_signup();}
@@ -902,7 +953,7 @@ public:
     // mChallengeInfo, mState_UpdateObjectives, ID_COMMON_BACK). The game stays paused while it is open.
     bool objectives_view_open()const{return objectives_view_;}
     void open_objectives_view(){if(runtime_){objectives_view_=true;std::cout<<"MISSION_PAUSE Challenge Objectives "<<runtime_->mission().id<<std::endl;}}
-    void reset(){endpoint_event_=false;result_in_=false;if(runtime_)runtime_->reset();owned_pending_tick_.reset();callout_.reset();presentations_.clear();requests_.clear();testers_.clear();tester_guids_.clear();results_.clear();error_.clear();last_tick_=(std::numeric_limits<std::uint64_t>::max)();completed_groups_.clear();latched_.clear();completed_names_.clear();acc_={};follow_remaining_.reset();leader_end_volume_reached_=false;endpoint_event_=false;result_in_=false;sequence_active_=false;}
+    void reset(){dropper_filter_=0;dropper_enabled_.reset();dropper_ui_=dropper_cursor_=true;endpoint_event_=false;result_in_=false;if(runtime_)runtime_->reset();owned_pending_tick_.reset();callout_.reset();presentations_.clear();requests_.clear();testers_.clear();tester_guids_.clear();results_.clear();error_.clear();last_tick_=(std::numeric_limits<std::uint64_t>::max)();completed_groups_.clear();latched_.clear();completed_names_.clear();acc_={};follow_remaining_.reset();leader_end_volume_reached_=false;endpoint_event_=false;result_in_=false;sequence_active_=false;}
     bool input(WORD buttons,bool key_accept,bool key_decline,bool paused,std::string_view scripted={},bool suppress_actions=false){
         if(freeplay_)return false;
         const auto pressed=[&](WORD bit){return (buttons&bit)&&!(previous_buttons_&bit);};
@@ -1167,8 +1218,19 @@ public:
             if(g.wait>0.f){g.wait-=dt;if(g.wait>0.f)continue;}
             while(g.next<g.events.size()){
                 const auto& ev=g.events[g.next++];
-                if(ev.type==56u){callout_buttons_.clear();continue;}
-                if(ev.type==57u){const auto b=editor_action_button(ev.arg1.empty()?ev.arg2:ev.arg1);if(!b.empty())callout_buttons_.push_back(b);continue;}
+                // ==== career story ==== the object dropper's director commands (RECOVERED enum, init 82F905D0; diy-park-report.md): 55
+                // ClearObjectDropperInputFilters, 56 AddAll..., 57 RemoveObjectDropperInputFilter(name) work on E+536 (main.cpp applies
+                // dropper_filter() to the editor); 53 / 54 Show / HideObjectDropperUI, 60 / 61 Disable / EnableObjectDropper, 69
+                // HideObjectDropperCursor. The callout's glyph row follows the same 56 / 57 events.
+                if(ev.type==55u){dropper_filter_=0;std::cout<<"MISSION_DROPPER filters cleared ("<<g.objective<<' '<<g.source<<")\n";continue;}
+                if(ev.type==56u){callout_buttons_.clear();dropper_filter_=~0ull;std::cout<<"MISSION_DROPPER every input filtered ("<<g.objective<<' '<<g.source<<")\n";continue;}
+                if(ev.type==57u){const auto& name=ev.arg1.empty()?ev.arg2:ev.arg1;const auto b=editor_action_button(name);if(!b.empty())callout_buttons_.push_back(b);
+                    if(const int bit=editor_action_bit(name);bit>=0){dropper_filter_&=~(1ull<<bit);std::cout<<"MISSION_DROPPER "<<name<<" allowed ("<<g.objective<<' '<<g.source<<")\n";}
+                    else std::cout<<"MISSION_DROPPER unknown filter "<<name<<'\n';
+                    continue;}
+                if(ev.type==53u||ev.type==54u){dropper_ui_=ev.type==53u;std::cout<<"MISSION_DROPPER UI "<<(dropper_ui_?"shown":"hidden")<<" ("<<g.objective<<' '<<g.source<<")\n";continue;}
+                if(ev.type==60u||ev.type==61u){dropper_enabled_=ev.type==61u;std::cout<<"MISSION_DROPPER "<<(*dropper_enabled_?"enabled":"disabled")<<" ("<<g.objective<<' '<<g.source<<")\n";continue;}
+                if(ev.type==69u){dropper_cursor_=false;std::cout<<"MISSION_DROPPER cursor hidden ("<<g.objective<<' '<<g.source<<")\n";continue;}
                 if(ev.type==20u){if(g.source=="activate"||!callout_)callout_buttons_.clear();callout_=ev.arg2.empty()?ev.arg1:ev.arg2;std::cout<<"MISSION_CALLOUT show "<<*callout_<<" ("<<g.objective<<" "<<g.source<<")\n";}
                 else if(ev.type==21u){if(callout_)std::cout<<"MISSION_CALLOUT hide ("<<g.objective<<" "<<g.source<<")\n";callout_.reset();callout_buttons_.clear();}
                 else if(ev.type==3u){last_speech_=ev.arg1+" "+ev.arg2;presentation_speech_.push_back({ev.arg1,std::atoi(ev.arg2.c_str())}); // -> the game's speech (main.cpp)
@@ -1285,6 +1347,7 @@ private:
     std::optional<RetailCareer> retail_career_;
     bool graph_flow_{};
     std::vector<std::string> graph_rows_;
+    std::uint64_t dropper_filter_=0;std::optional<bool> dropper_enabled_;bool dropper_ui_=true,dropper_cursor_=true; // ==== career story ==== (play_presentation)
     std::function<void()> accept_hook_;std::uint64_t accept_hook_seen_{};
     std::uint64_t presented_wins_{};
 public:

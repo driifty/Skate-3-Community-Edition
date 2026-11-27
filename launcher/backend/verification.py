@@ -6,6 +6,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from .game_folder import game_file, gamedata_of
+
 # The recomp build (Skate3Recomp-Windows skate3.exe): the one exact build the launcher first supported. Its patch mods (.cea)
 # are written against this exe's offsets.
 RECOMP_GAME_SHA256 = "7AC30ABCFDA538112BB051BDDEC5F4E69DF3F8E1FA06E5034EB9A6D94F1BBFDB"
@@ -40,9 +42,14 @@ def sha256_file(path: Path, chunk_size: int = 1024 * 1024) -> str:
     return digest.hexdigest().upper()
 
 
+def build_stamp_path(executable: Path) -> Path:
+    """The build stamp of `executable`: gamedata\\sce-build.json in a Community Edition game folder, else beside the exe."""
+    return game_file(executable.parent, BUILD_STAMP_NAME)
+
+
 def read_build_stamp(executable: Path) -> dict | None:
-    """The Community Edition build stamp beside `executable`, when there is one that names it; else None."""
-    stamp = executable.parent / BUILD_STAMP_NAME
+    """The Community Edition build stamp of `executable` (build_stamp_path), when there is one that names it; else None."""
+    stamp = build_stamp_path(executable)
     try:
         value = json.loads(stamp.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -60,7 +67,11 @@ def write_build_stamp(executable: Path, build_id: str = "") -> dict:
     """Stamp `executable` as a Community Edition build (used by the tools that make a game folder)."""
     value = {"schema_version": 1, "game": "Skate 3 Community Edition", "executable": executable.name,
              "sha256": sha256_file(executable), "build_id": build_id}
-    (executable.parent / BUILD_STAMP_NAME).write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
+    data = gamedata_of(executable.parent)
+    stamp = (data if data is not None else executable.parent) / BUILD_STAMP_NAME
+    stamp.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
+    if data is not None:
+        (executable.parent / BUILD_STAMP_NAME).unlink(missing_ok=True)  # the older copy beside the exe
     return value
 
 

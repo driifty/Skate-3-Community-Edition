@@ -218,6 +218,9 @@ public:
     void play() { playing_ = true; }
     void stop() { playing_ = false; }
 
+    // Optional host artwork in place of this clip's authored content, using its local bounds.
+    std::optional<AptTextureBinding> image_override;
+
     // Display properties. Writing a transform property detaches it from the timeline.
     float x() const { return matrix_.tx; }
     float y() const { return matrix_.ty; }

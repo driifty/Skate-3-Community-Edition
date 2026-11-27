@@ -2,10 +2,13 @@
 
 #include "skate3/assets/apt_renderer.hpp"
 #include "skate3/assets/crossbar_menu.hpp"
+#include "skate3/assets/menu_search.hpp"
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace skate3::assets {
@@ -83,12 +86,14 @@ enum class FeInput { select = 2, back = 3, legend = 4, option = 5, tab_next = 7,
     start = 0, quick_menu = 1, rb = 6, rt = 7, rclick = 8, lb = 9, lt = 10, lclick = 11,
     a_released = 46, b_released = 47, y_released = 48, x_released = 49, rb_released = 50, rt_released = 51, lb_released = 53, lt_released = 54 };
 
+// (menu search: MenuSearch, search_words, search_matches in menu_search.hpp; defined in challenge_map.cpp)
+
 // ---------------------------------------------------------------- challenge map screen
 // FrontEndState_ChallengeMap plus native ports of screenmanager.apt for the ChallengeMap
 // template (map/challengemap.swf). challengemap.apt and every control it uses (menu_picker,
 // tabs, panel, button_menu, scrollbar, image_renderer, challenge_info, pick_teammate) run as
 // ActionScript in AptPlayer.
-class ChallengeMapScreen final : public AptHost {
+class ChallengeMapScreen final : public AptHost, public MenuSearch {
 public:
     using TextureLookup = std::function<const AptTextureBinding*(std::string_view path)>;
     ChallengeMapScreen(std::shared_ptr<const AptMovieContext> movie, ChallengeMapModel&, const CrossbarTables*, TextureLookup);
@@ -113,6 +118,10 @@ public:
     // The image name of a row (by Item::mission_id) when Item::image is empty: the host reads the fe_locations record's image
     // field from db.big at run time (challenge_map_location_image). Unset or "" = no image.
     std::function<std::string(std::string_view mission_id)> location_image;
+    // MenuSearch: the open tab's rows (and every tab the player moves to) filtered by the words; the words show as the list's
+    // title ("Search: ..."). Opening the screen clears them.
+    const std::string& search() const override { return search_; }
+    void set_search(std::string words) override;
 
     // AptHost
     AptValue global(std::string_view name) override;
@@ -142,6 +151,13 @@ private:
     bool details_ = false, provider_ready_=false;
     std::vector<ChallengeMapModel::Listing> parent_listings_;
     void initialize_listing();
+    void refresh_listing(); // the movie's list, title, helper box and cursor from the model (after the rows changed)
+    // ==== menu search ====
+    std::string search_;
+    std::optional<ChallengeMapModel::Listing> unsearched_; // a model without listings: its rows before the search
+    std::vector<ChallengeMapModel::Item> searched(const std::vector<ChallengeMapModel::Item>&) const;
+    void show_listing(const ChallengeMapModel::Listing&); // a tab's rows (filtered while searching) as the top listing
+    std::u16string shown_text(const std::u16string&) const; // a row's text as drawn (its ID_ localized, a leading '#' dropped)
     int next_image_index_ = 0;
     std::map<std::string, const AptTextureBinding*, std::less<>> images_; // by render clip name
     // CIC.RefreshData's globals (82640380): byte_830B88B0 image enabled, byte_830B88B1 image name (256), byte_830B89B1
@@ -166,6 +182,8 @@ public:
     bool open_screen(std::string_view row);
     // The row's screen as its own FE state, with no crossbar under it (Edit Skater: FrontEndState_CaC, not a pause screen).
     bool open_screen_alone(std::string_view row);
+    // The Challenge Map as its crossbar row opens it (test scripts: --menu-input "F:challenge_map"); false without one.
+    bool open_challenge_map();
     // ==== Call Skater ==== the row's screen over the character-creator set (the set is its own scene here): when it closes the
     // front end closes too, and the host returns to the world with the crossbar (TU3 827064D8 pops state 62 to the crossbar).
     bool open_screen_over_set(std::string_view row);

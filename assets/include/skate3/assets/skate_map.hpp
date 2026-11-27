@@ -92,6 +92,12 @@ struct SkateMaterial {
     // HOST, not a wire field (custom maps): a Principled emission material: keeps its own light (map.frag: no sky tint, no Dynamic
     // Lighting, no lamp light on it), so it stays bright at night and blooms (visual_material_flags::host_emissive).
     bool host_emissive = false;
+    // HOST, not wire fields (custom maps' surface detail, custom_map::Material): one-based texture ids of a normal map, a mask map
+    // and a height map, the height's depth in metres and the mask's layout, drawn only with the Graphics Overhaul's Surface Detail
+    // (render::visual_material_flags::host_detail, map.frag).
+    std::uint32_t host_detail_normal = 0, host_detail_mask = 0, host_detail_height = 0;
+    float host_parallax = 0.f;
+    std::uint32_t host_mask_layout = 0;
 };
 
 struct GpuTexture; // xenos_texture.hpp

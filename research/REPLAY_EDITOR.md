@@ -257,3 +257,9 @@ forwarders: `replay_capture`, `replay_frame`, `replay_editor()`).
   and a clip's frames (the presentation track of step 4) are capture samples. A keyframed camera over a demo clip needs only
   the clip's samples (the avatars: the skater's hips, the game camera) at a time.
 - `editor_camera` (take camera -> renderer camera, the shake takes) is where a new camera model meets the renderer.
+
+### Community Edition camera keys (2026-11-26)
+
+Camera picker confirmation is scoped to the active clip. Before the first advanced key of a different camera type is inserted, the editor converts the clip as a whole. Both intervals sharing the key then interpret the same camera data. The picker highlights the current clip's camera and confirms a change that would discard authored camera data. Returning to the same advanced camera preserves the earlier keys.
+
+Marker selection uses half a source frame at 30 Hz. Adjacent keys can be one frame apart, with allowance for rounding the stored u16 positions. The editor snaps to stored key and cut boundaries after placement. In the edit timeline, right stick left or right steps one source frame. The triggers still scrub. These are Community Edition input and authoring choices.

@@ -5,7 +5,13 @@
 // /DLC folder".
 //
 //   skate 3.exe            this program; the files the game cannot read from the ISO yet are packed onto its end (below)
-//   config.ini             the testers' settings (playtest_config.hpp; written with the defaults when missing)
+//   launcher.exe           ==== two-exe folder ==== the Community Edition launcher (tools/make_test_folder.py; user, 2026-11-26:
+//                          "build/playtest should have a launcher.exe and skate 3.exe all other shi is stored in the exe par
+//                          gamedata"). Everything else is in gamedata\:
+//   gamedata\config.ini    the testers' settings (playtest_config.hpp; written with the defaults when missing; an older
+//                          folder's config.ini beside the exe is moved here)
+//   gamedata\maps, demos, videos, cosmetics, launcher, sce-build.json   custom maps, recordings, renders, cosmetics packs, the
+//                          launcher's own state and its build stamp
 //   gamedata\<any>.iso     the player's Skate 3 disc image, read in place (assets::mount_container, nothing extracted)
 //   gamedata\<TU package>  ==== xex reader ==== the Title Update 3 package as it comes off the console
 //                          (TU_12K2276_000000C000000.00000000000O3) or a bare default.xexp (a package also in DLC\). The
@@ -287,7 +293,13 @@ inline std::optional<Layout> detect(int argc, char** argv, bool make_gamedata = 
         if (!skate3::io::is_directory(l.gamedata, ec)) return std::nullopt;
     }
     l.dlc = l.gamedata / "DLC";
-    l.config = l.root / "config.ini";
+    // ==== two-exe folder ==== (user, 2026-11-26: "build/playtest should have a launcher.exe and skate 3.exe all other shi is
+    // stored in the exe par gamedata") config.ini is gamedata\config.ini; an older folder's copy beside the exe moves there.
+    l.config = l.gamedata / "config.ini";
+    if (!skate3::io::exists(l.config, ec) && skate3::io::is_regular_file(l.root / "config.ini", ec)) {
+        skate3::io::rename(l.root / "config.ini", l.config, ec);
+        if (ec) l.config = l.root / "config.ini"; // could not move it (read-only?): read it where it is
+    }
     l.profile = l.gamedata / "profile";
     l.input_configs = l.gamedata / "input_configs";
     l.cache = l.gamedata / "cache";
@@ -573,10 +585,11 @@ inline std::vector<std::string> arguments(const Layout& l, int argc, char** argv
                                   "--profile-dir", u8(l.profile),
                                   "--career-progress-save", u8(l.profile / "career-progress.s3host"),
                                   "--input-configs", u8(l.input_configs),
-                                  // ==== Custom Cosmetics ==== the packs folder beside the exe (the launcher keeps its enabled
-                                  // cosmetics_texture mods there; packs can be put there by hand too)
-                                  "--cosmetics-dir", u8(l.root / "cosmetics")};
-    // config.ini next to the exe, unless the start names its own (a .TESTING_BUILDS launcher passes the shared one).
+                                  // ==== Custom Cosmetics ==== the packs folder gamedata\cosmetics (the launcher keeps its
+                                  // enabled cosmetics_texture mods there, launcher/backend/cosmetics.py; packs can be put there
+                                  // by hand too)
+                                  "--cosmetics-dir", u8(l.gamedata / "cosmetics")};
+    // gamedata\config.ini, unless the start names its own (a .TESTING_BUILDS launcher passes the shared one).
     bool own_config = false;
     for (int i = 1; i < argc; ++i) own_config = own_config || std::string_view(argv[i]) == "--config";
     if (!own_config) { args.push_back("--config"); args.push_back(u8(l.config)); }

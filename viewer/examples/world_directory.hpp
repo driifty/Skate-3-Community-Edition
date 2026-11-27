@@ -9,6 +9,7 @@
 #include "skate3/io/long_path.hpp"
 #include "skate3/assets/cas_sources.hpp"  // find_dlc_bigs
 #include "skate3/assets/world_list.hpp"   // load_world_rows
+#include "skate3/assets/skate1_world.hpp"
 #include "skate3/assets/skate2_world.hpp" // ==== skate 2 world ==== San Vanelona's row
 #include <algorithm>
 #include <array>
@@ -49,6 +50,12 @@ class WorldDirectory {
         for (const auto& r : rows) if (lower(r.stream) == lower(assets::kSkate2WorldStem)) return;
         rows.push_back(WorldEntry{"skate2_sanvanelona", "skate2", std::string(assets::kSkate2WorldStem), "university", {}, "San Vanelona", {}, false, false, std::nullopt});
     }
+    static void add_skate1(std::vector<WorldEntry>& rows) {
+        if (!assets::find_skate1_data()) return;
+        for (const auto& row : rows) if (lower(row.stream) == "sanvanelonaskate1") return;
+        rows.push_back(WorldEntry{"skate1_sanvanelona", "skate1", std::string(assets::kSkate1WorldStem), "university",
+                                  {}, "San Vanelona (Skate 1 Preview)", {}, false, false, std::nullopt});
+    }
 public:
     static bool same(std::string_view a, std::string_view b) { return lower(a) == lower(b); }
     // The converter's map name for a stream: DIST_ dropped (any case: Dist_Zen -> Zen), other prefixes kept (DLC_DW_MegaCompund).
@@ -72,6 +79,7 @@ public:
             loaded_from = data_dir;
         }
         d.worlds_ = rows;
+        add_skate1(d.worlds_);
         return d;
     }
     // Missing table: an empty directory (every lookup fails and callers keep their old behaviour).
@@ -98,6 +106,7 @@ public:
             d.worlds_.push_back(std::move(w));
         }
         if (!d.worlds_.empty()) add_skate2(d.worlds_);
+        add_skate1(d.worlds_);
         return d;
     }
     bool empty() const { return worlds_.empty(); }

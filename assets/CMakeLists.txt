@@ -6,6 +6,7 @@ add_library(skate3_assets STATIC
   src/apt_renderer.cpp
   src/apt_script.cpp
   src/crossbar_menu.cpp
+  src/bc6h.cpp
   src/challenge_map.cpp
   src/mission_entry.cpp
   src/loading_screen.cpp
@@ -71,6 +72,9 @@ add_library(skate3_assets STATIC
   src/zlib_inflate.cpp
   src/skate_map.cpp
   src/custom_map.cpp
+  src/unity_bundle.cpp
+  src/unity_crunch.cpp
+  src/skaterxl_map.cpp
   src/object_dropper.cpp
   src/park.cpp
   src/park_budget.cpp
@@ -84,6 +88,7 @@ add_library(skate3_assets STATIC
   src/big_archive.cpp
   src/skate2_data.cpp
   src/skate2_world.cpp
+  src/skate1_world.cpp
   src/attrib_vlt.cpp
   src/xenos_shader.cpp
   src/game_data.cpp
@@ -96,6 +101,8 @@ add_library(skate3_assets STATIC
   src/world_frames.cpp
   src/particles.cpp)
 target_include_directories(skate3_assets PUBLIC include ../renderer/include)
+# Unity's crunch transcoder (third_party/crunch, zlib licence): Skater XL maps' Crunched textures (src/unity_crunch.cpp only)
+set_source_files_properties(src/unity_crunch.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/crunch")
 # The Replay Editor's take (replay/take: keys, channels, the ICE camera): the trick guide reads the retail game's takes into it.
 if(NOT TARGET skate3_replay_take)
   include("${CMAKE_CURRENT_LIST_DIR}/../replay/take/take.cmake")
@@ -109,6 +116,13 @@ if(MSVC)
   target_compile_options(skate3_assets PRIVATE /W4 /WX /permissive-)
 else()
   target_compile_options(skate3_assets PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+
+# ==== Skater XL maps ==== (research/SKATERXL_MAPS.md) reads Skater XL map bundles the way the game does and prints what it found.
+add_executable(skate3_skaterxl_inspect tools/skaterxl_inspect.cpp)
+target_link_libraries(skate3_skaterxl_inspect PRIVATE skate3_assets skate3_core) # skate3_core: --bake (the custom maps' collision bake)
+if(MSVC)
+  target_compile_options(skate3_skaterxl_inspect PRIVATE /W4 /WX /permissive-)
 endif()
 
 # Read-only inventory of materials/shaders/decals in a .skate package.
@@ -303,6 +317,14 @@ if(MSVC)
   target_compile_options(skate3_loading_tips_tests PRIVATE /W4 /WX /permissive-)
 endif()
 add_test(NAME loading_tips_tests COMMAND skate3_loading_tips_tests "${_cas_game_data}")
+
+# ==== Skater XL maps ==== the Unity bundle reader's block codecs (LZ4, LZMA). No game data or map needed.
+add_executable(skate3_unity_bundle_tests tests/unity_bundle_tests.cpp)
+target_link_libraries(skate3_unity_bundle_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_unity_bundle_tests PRIVATE /W4 /WX /permissive-)
+endif()
+add_test(NAME unity_bundle_tests COMMAND skate3_unity_bundle_tests)
 
 # ==== custom maps ==== how a custom map's materials reach the renderer (transparency: glass with an image, unseen helpers). No game
 # data needed.

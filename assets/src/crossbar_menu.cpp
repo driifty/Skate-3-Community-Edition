@@ -541,6 +541,7 @@ CrossbarMenuModel::CrossbarMenuModel(const CrossbarTables& tables, const AptLoca
     : tables_(&tables), localization_(localization), mode_(tables.mode(mode_key)) {
     if (!mode_) throw std::runtime_error("crossbar mode not found: " + mode_key);
     option_.assign(mode_->tabs.size(), 0);
+    if (const auto* settings = tables.item("GameSettings")) mods_item_.icon = settings->icon;
     // Mission-only rows are based on the supplied retail Career Challenge pause
     // reference. Reuse the retail icons while keeping their host action IDs distinct.
     if (const auto* objective_source = tables.item("SkateProfileOffline")) challenge_objectives_item_ = *objective_source;
@@ -620,6 +621,7 @@ std::vector<const CrossbarItem*> CrossbarMenuModel::rows(int menu) const {
         if (name == "Project10" && !facts.project10_unlocked) continue;
         if (!leave_listed && name == "QuitSession") { out.push_back(&leave_challenge_item_); leave_listed = true; } // above Quit Session
         if (const auto* item = tables_->item(name)) out.push_back(item);
+        if (facts.mods_available && name == "GameSettings") out.push_back(&mods_item_);
     }
     if (!leave_listed) out.push_back(&leave_challenge_item_);
     if (online_tab && facts.online_options && !facts.online_round) { // ==== online 0.3.6 ==== after Host Options, else above the quit rows
@@ -705,9 +707,14 @@ std::u16string CrossbarMenuModel::option_name(int option, int menu) const {
     const auto r = rows(menu);
     return option >= 0 && static_cast<std::size_t>(option) < r.size() ? localize(r[static_cast<std::size_t>(option)]->label) : std::u16string();
 }
-std::string CrossbarMenuModel::option_icon_name(int option, int menu) const {
+const CrossbarItem* CrossbarMenuModel::option_item(int option, int menu) const {
     const auto r = rows(menu);
-    return option >= 0 && static_cast<std::size_t>(option) < r.size() ? r[static_cast<std::size_t>(option)]->icon : std::string();
+    return option >= 0 && static_cast<std::size_t>(option) < r.size() ? r[static_cast<std::size_t>(option)] : nullptr;
+}
+
+std::string CrossbarMenuModel::option_icon_name(int option, int menu) const {
+    const auto* item = option_item(option, menu);
+    return item ? item->icon : std::string();
 }
 bool CrossbarMenuModel::item_enabled(int option, int menu) const {
     const auto r = rows(menu);
@@ -1060,7 +1067,12 @@ struct CrossbarScreen::CoreMenu final : NativeClass {
             else if (i == option_index) { row->goto_label("selected", true); if (text) text->set_state("selected"); }
             else { row->goto_label("stopunselected", false); if (text) text->set_state("unselected"); }
             if (text) text->set_title(model.option_name(i, category));
-            if (auto* icon = row->child("mIcon")) icon->goto_label(model.option_icon_name(i, category), true);
+            if (auto* icon = row->child("mIcon")) {
+                const auto* item = model.option_item(i, category);
+                // The Mods tile uses the Game Settings frame's bounds and the row's own themed backing.
+                icon->goto_label(item->icon, true);
+                icon->image_override = item->name == "Mods" ? owner.mods_icon : std::nullopt;
+            }
         }
         if (auto* column = at("mColumnAnim.mColumn"))
             if (auto* c = cat(category)) column->set_x(c->x());

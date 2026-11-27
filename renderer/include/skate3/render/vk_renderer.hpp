@@ -226,6 +226,10 @@ struct FrameParams {
     // Per-frame debug geometry (e.g. DebugDraw::tested()/on_top()); copied during draw_frame.
     std::span<const LineVertex> debug_tested, debug_on_top;
     BloomParams bloom;
+    // HOST (Skater XL maps; ambient_occlusion.frag): screen-space ambient occlusion as the map's HDRP profile asks for it
+    // (AmbientOcclusion intensity and radius in metres); intensity 0 = none. Drawn with the Graphics Overhaul's Ambient Occlusion
+    // on (host_sky.hpp HostLighting::ambient_occlusion), in the lit view, not with the park post effects.
+    struct AmbientOcclusion { float intensity = 0.f, radius = 0.f; } ambient_occlusion;
     // ==== Killed It effect ==== (Effects.StartKilledItEffect 82D5B8B8 -> cMsgKilledItEffect 0xD9F0E119 -> 82727E50 -> PostFX+0xD46..0xD58;
     // VisualFX_Animation 827F607C, RECOVERED): while on, the FxMatrix is lerped from the default rows to ApplyFX_NEW 827F13D8 of the
     // challenge's tKilledItEffect (saturation, add, contrast, frames) by min(frames since on / its frame count, 1). killed_it_rows are

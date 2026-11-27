@@ -130,6 +130,7 @@ struct Diagnostics {
     bool ai_graph = true; // ai_graph=off: the ambient AI skaters keep the clip state machine (no stock-graph pose), to compare snaps=1
     float ahead = 0.f, side = 0.f, face = 0.f, stand_in = 0.f, stand_in_heading = 0.f, toward = 0.f;
     bool drive = false, events = false, no_give_way = false, no_avoid = false, zombie = false, snaps = false;
+    bool free_play = false; // free_play=1: the living world as in a Free Play session (no ambient pros; headless Free Play arrivals hold the sim)
     float snap_bone = 0.f, snap_turn = 0.f, snap_root = 0.f; // 0: the per-kind defaults (System::note_snap)
     float car_ahead = 0.f;
     int zombie_trace_every = 0;
@@ -182,6 +183,7 @@ struct Diagnostics {
             else if (key == "ped_toward") d.toward = std::stof(value);
             else if (key == "zombie_trace") d.zombie_trace_every = std::stoi(value);
             else if (key == "zombie") d.zombie = value == "1";
+            else if (key == "free_play") d.free_play = value == "1";
             else if (key == "car_ahead") d.car_ahead = std::stof(value);
             else if (key == "snaps") d.snaps = value == "1";
             else if (key == "float") d.floating = value == "1";
@@ -282,7 +284,9 @@ struct Policy {
 struct Settings { int traffic = 10, pedestrians = 10; bool ai_skaters = true; bool zombie = false, miniskaters = false, hoverboards = false;
                   // The marquee recipe the player rides as ("player" / a file stem that is no recipe: none). RECOVERED: such a character
                   // is not usable as an ambient skater (SkaterAssetManager::IsRecipeUsable 82461878 -> IsRecipeUsedByPlayer 82461790).
-                  std::string player_character; };
+                  std::string player_character;
+                  // ==== Free Play ==== the session is Free Play (TU3 gameMode 3, GM_ProfileFreeSkate): no ambient pros ride (see update()).
+                  bool free_play = false; };
 // Height of the first surface below (x, y, z), searching `depth` metres down; nullopt when there is none.
 using GroundProbe = std::function<std::optional<float>(float x, float y, float z, float depth)>;
 // Distance to the first collision surface from `from` along the unit `direction` within `length`; nullopt when clear.
@@ -915,6 +919,11 @@ public:
         hover_ = settings.hoverboards;
         Settings effective = settings;
         if (zombie_) effective.ai_skaters = false;
+        // ==== Free Play ==== no ambient pros ride in Free Play (HOST rule, the user's retail call 2026-11-23: "going into freeplay does not
+        // get rid of ai skaters", the pros riding around). Two TU3 traces found no code for it (bugfix-nov20b-freeplayai / -freeplayamb.md):
+        // by the code the ambient pass runs in gameMode 3 as in Career when the Free Play AI byte (sGameInfo+340) is 1. Called skaters
+        // (reserved Call Skater slots) and the challenge AI are not ambient and stay, as with the option Off (maintenance 8245A9B8).
+        if (settings.free_play || diag_.free_play) effective.ai_skaters = false;
         const float ped_scale = zombie_ ? 1.f : slider_scale(settings.pedestrians), car_scale = zombie_ ? 0.f : slider_scale(settings.traffic);
         for (auto& p : peds_) // a pending removal (a knocked-down zombie, or one beyond 15 when the mode went off): 0.5 s (+5988)
             if (p.active && p.remove_in >= 0.f && (p.remove_in -= dt) < 0.f) { p.active = false; p.gone = p.remove_reason; p.remove_in = -1.f; }

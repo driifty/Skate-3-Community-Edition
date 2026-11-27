@@ -13,6 +13,7 @@
 #include "skate3/assets/big_archive.hpp"
 #include "skate3/assets/apt_renderer.hpp"
 #include "skate3/assets/host_graphics.hpp"
+#include "ce_mods_icon.hpp"
 #include "skate3/assets/crossbar_menu.hpp"
 #include "skate3/assets/challenge_map.hpp"
 #include "skate3/assets/mission_entry.hpp"
@@ -325,6 +326,12 @@ public:
     assets::KilledItScreen* killed_it_screen()const{return killed_it_.get();} // ==== career chain ==== KilledItHUD (screens/challenge/killedit)
     assets::KilledItScreen* owned_it_screen()const{return owned_it_.get();}   // ==== career story ==== OwnedItHUD (screens/challenge/ownthespot)
     assets::KilledItScreen* photo_treatment_screen()const{return photo_treatment_.get();} // ==== career story ==== hudComponents/phototreatment
+    // ==== career story ==== the story's map tutorial (Events type 68 ShowMapTutorial -> FE state 71 FrontEndState_MapTutorial ->
+    // screen 99 FMV_tutorial_map = tutorial_videos/map_tutorial, RECOVERED in menu-tutorial-tsm-report.md): a timed Challenge Map
+    // walkthrough with no input (its UpdateInput is empty); it ends at ScreenManager.OutroComplete (frame 1395). False: no movie.
+    bool start_map_tutorial(){if(!map_tutorial_)return false;map_tutorial_->show();map_tutorial_on_=true;map_tutorial_seconds_=0.;
+        std::cout<<"MAP_TUTORIAL started (tutorial_videos/map_tutorial SetState 0, 1)"<<std::endl;return true;}
+    bool map_tutorial_running()const{return map_tutorial_on_;}
     assets::HudTutorialScreen* hud_tutorial_screen()const{return hud_tutorial_.get();} // ==== career chain ==== tutorial callouts
     // ==== missions ==== the end-of-challenge screen (hudComponents/endchallenge_small).
     // A loss opens hudComponents/challengefailed_small instead (FrontEndState_EndChallengeOptions screens 42 / 45; same
@@ -442,7 +449,32 @@ public:
         if(!teammate_unlock_)return false;
         if(team_){model.team_name=team_->team_name();model.logo_asset=team_->logo_asset();}
         teammate_index_=model.index;teammate_named_=false;teammate_row_ran_=false;teammate_name_.reset();
+        teammate_model_=model;
         teammate_unlock_->setup(std::move(model));teammate_unlock_->open();return true;}
+    // ==== career story ==== back on the New Teammate screen after Preset Skaters (TU3 pops FE 68 back to state 66): the name is
+    // already in the team record, so A runs the row at once (no keyboard).
+    bool reopen_teammate_unlock(){
+        if(!teammate_unlock_)return false;
+        teammate_named_=true;teammate_row_ran_=true;teammate_name_.reset();
+        teammate_unlock_->setup(teammate_model_);teammate_unlock_->open();return true;}
+    int teammate_chosen_row()const{return teammate_unlock_?teammate_unlock_->chosen():-1;} // 0 Customize, 1 Preset Skaters, 2 Continue
+    int teammate_index()const{return teammate_index_;}
+    // ==== career story ==== Preset Skaters: ImportSkater (FE 68) in its preset mode over the game; take_teammate_preset gives the
+    // chosen preset (0..9) once; teammate_presets_open is false once the list has left (a pick or B)
+    bool open_teammate_presets(){
+        if(!import_skater_)return false;
+        import_skater_->preset_mode=true;teammate_preset_.reset();
+        import_skater_->preset_chosen=[this](int row){if(row>=1&&row<=10)teammate_preset_=row-1;};
+        const bool opened=pause_fe->open_screen_alone("ImportSkater");
+        if(opened)pause_fe->pop_to_world(); // leaving it goes back to the game (and the New Teammate screen), not the pause menu
+        teammate_presets_=opened;return opened;}
+    bool teammate_presets_open()const{return teammate_presets_&&import_skater_&&import_skater_->is_open();}
+    bool teammate_preset_picked()const{return teammate_preset_.has_value();}
+    void close_teammate_presets(){if(teammate_presets_open()){pause_fe->pop_to_world();pause_fe->input(assets::FeInput::back);}} // the pick leaves the list as B does (TU3: the install runs, then PopState to 66)
+    // each frame while the list is open: its B goes back to the game (pop_to_world lasts one input, an up / down drops it)
+    void keep_presets_over_world(){if(teammate_presets_open())pause_fe->pop_to_world();}
+    bool teammate_presets_running()const{return teammate_presets_;}
+    std::optional<int> take_teammate_preset(){teammate_presets_=false;if(import_skater_){import_skater_->preset_mode=false;import_skater_->preset_chosen=nullptr;}return std::exchange(teammate_preset_,std::nullopt);}
     bool teammate_unlock_active()const{return teammate_unlock_&&teammate_unlock_->is_open();}
     // TU3 OnMenuSelect 8264FB90: every row, Continue too, first asks the teammate's name with the keyboard (the entry popup,
     // text_entry framework); the row runs once a name is accepted (HOST: every row continues), B on the keyboard stays on the
@@ -610,8 +642,9 @@ public:
     std::function<std::vector<std::array<std::string,3>>()> custom_maps=[]{
         std::vector<std::array<std::string,3>> out;
         for(const auto& blend:viewer::find_custom_maps(viewer::custom_maps_folder())){
-            std::string title=blend.stem().string();std::replace(title.begin(),title.end(),'_',' ');
-            out.push_back({blend.stem().string(),title,blend.string()});}
+            const std::string name=viewer::custom_map_name(blend); // (a Skater XL map: its whole file name)
+            std::string title=name;std::replace(title.begin(),title.end(),'_',' ');
+            out.push_back({name,title,blend.string()});}
         return out;};
     // Save Park's images: capture a frame and hand back (screenshot JPEG <= 153600 B, 160 x 90 thumbnail JPEG <= 15360 B).
     std::function<void(std::function<void(std::vector<std::uint8_t>,std::vector<std::uint8_t>)>)> park_capture;
@@ -740,7 +773,7 @@ public:
     // the one taking keys now (null: none); the host feeds it the window's key queue (TextEntryPopup::key). A new typed entry
     // goes in this list, not into its own key handling.
     assets::TextEntryPopup* typing()const{
-        for(auto* entry:{cheat_entry_.get(),name_entry_.get(),save_park_.get(),chat_entry_.get(),swap_name_.get(),settings_entry_.get()})if(entry&&entry->entering())return entry; // ==== skater setups ==== a setup's name; a settings row's text
+        for(auto* entry:{cheat_entry_.get(),name_entry_.get(),save_park_.get(),chat_entry_.get(),swap_name_.get(),settings_entry_.get(),search_entry_.get(),mods_entry_.get()})if(entry&&entry->entering())return entry; // ==== skater setups ==== a setup's name; a settings row's text
         return nullptr;}
     // Extras > Enter Cheat Code: the accepted text reaches extras_screen()->on_code.
     assets::ExtrasScreen* extras_screen()const{return extras_;}
@@ -775,6 +808,28 @@ public:
     // pad keeps playing. A pause state opening takes it down. chat_accepted gets the line as typed.
     std::function<void(const std::string&)> chat_accepted;
     bool has_chat()const{return chat_entry_!=nullptr;}
+    // ==== menu search ==== (HOST, PC addition; the user, 2026-11-25: "a key you press then it brings up the input thing lets you
+    // type, and then a key to clear the search too"). main.cpp: Tab over a list screen that can be searched (assets::MenuSearch:
+    // the Challenge Map) opens the same keyboard stand-in as the cheat code's, titled "Search", with the words in force; Enter
+    // filters the screen's rows by what was typed, Esc leaves them as they were. Backspace (no entry up) clears the search.
+    assets::MenuSearch* menu_search()const{
+        if(!pause_fe->active())return nullptr;
+        if(pause_fe->in_challenge_map()&&challenge_map&&challenge_map->ready())return challenge_map.get();
+        auto* screen=dynamic_cast<assets::MenuSearch*>(const_cast<assets::FeScreen*>(pause_fe->current_screen()));
+        return screen&&screen->searchable()?screen:nullptr;} // (Edit Skater: on its item lists only)
+    bool searching()const{return search_entry_&&search_entry_->is_open();}
+    bool open_search(){
+        auto* target=menu_search();
+        if(!target||!search_entry_||search_entry_->is_open()||typing())return false;
+        search_target_=target;
+        search_entry_->initial_text=[words=target->search()]{return words;};
+        search_entry_->open();
+        std::cout<<"MENU_SEARCH open"<<(target->search().empty()?std::string():" (\""+target->search()+"\")")<<'\n';
+        return true;}
+    bool clear_search(){
+        auto* target=menu_search();
+        if(!target||searching()||target->search().empty())return false;
+        target->set_search({});queue_fe_sound(0x394015B6u);std::cout<<"MENU_SEARCH cleared\n";return true;}
     bool open_chat(){if(!chat_entry_||chat_entry_->is_open()||pause_fe->active())return false;chat_entry_->open();return true;}
     bool chat_typing()const{return chat_entry_&&chat_entry_->entering();}
     void chat_input(assets::FeInput in){if(chat_typing()&&chat_entry_->input(in))chat_entry_->close();}
@@ -814,6 +869,7 @@ public:
     // ==== saves ==== the player's profile, one real SKATER.P (assets/profile_save.hpp); main.cpp opens it once (--profile-dir)
     static assets::ProfileSave& profile_save(){static assets::ProfileSave s;return s;}
     bool take_cas_enter(){return std::exchange(cas_enter_request_,false);}
+    void request_cas_enter(){cas_enter_request_=true;} // ==== career story ==== the New Teammate screen's Customize Teammate
     bool take_cas_exit(){return std::exchange(cas_exit_request_,false);}
     // Edit Skater runs as its own FE state (FrontEndState_CaC): no crossbar opens or plays its leave under it (that showed through
     // the createskater intro whenever the set loaded)
@@ -867,8 +923,9 @@ public:
         std::stable_sort(items.begin(),items.end(),[&](const auto& a,const auto& b){
             return std::lexicographical_compare(a.name.begin(),a.name.end(),b.name.begin(),b.name.end(),[&](char x,char y){return lower(static_cast<unsigned char>(x))<lower(static_cast<unsigned char>(y));});});
     }
-    std::size_t set_park_catalog(const std::vector<assets::DropperCatalogItem>& recipes){
-        if(catalog_is_park_&&!park_edit_.supers.empty())return 0;
+    // `force`: build it again (a challenge's SetCatalogFilter changed the rows; ==== career story ====)
+    std::size_t set_park_catalog(const std::vector<assets::DropperCatalogItem>& recipes,bool force=false){
+        if(catalog_is_park_&&!park_edit_.supers.empty()&&!force)return 0;
         park_edit_.supers.clear();park_edit_.catalog.clear();park_edit_.super_index=park_edit_.sub_index=park_edit_.item_index=0;catalog_is_park_=true;
         const auto* db_=park_db?park_db:sound_db.get();
         if(!db_)return 0;
@@ -1309,7 +1366,9 @@ public:
     void open_spawn_picker(){pause_fe->open_spawn_picker();}
     void toggle() { pause_fe->toggle(); }
     void update_for_test(double seconds){pause_fe->update(seconds);}
-    void input(assets::FeInput key){pause_fe->input(key); }
+    void input(assets::FeInput key){
+        if(searching()){if((key==assets::FeInput::select||key==assets::FeInput::back)&&search_entry_->input(key))search_entry_->close();return;} // ==== menu search ====
+        pause_fe->input(key);}
     assets::MissionEntryModel& mission_entry_model(){return entry_model;}
     // An Apt key table code (CrossbarTables::apt_keys: AptUp, AptDown, AptNext ...); 0 when the table has no such key.
     std::uint32_t apt_key(std::string_view name)const{
@@ -1322,6 +1381,7 @@ public:
     assets::ChallengeMapModel& mission_map_model(){return challenge_map_model;}
     assets::ChallengeMapScreen* mission_map_screen(){return challenge_map.get();}
     bool in_challenge_map() const { return pause_fe->in_challenge_map(); }
+    assets::PauseFrontEnd& pause_frontend(){return *pause_fe;} // test scripts (--menu-input challenge_map)
     std::string selected_crossbar_item()const{const auto* i=crossbar->selected_item();return i?i->name:std::string{};}
     bool in_free_skate_options()const{return pause_fe->in_free_skate_options();}
     bool freeskate_open() const { return freeskate_options&&freeskate_options->is_open()&&!pause_fe->active(); }
@@ -1374,6 +1434,11 @@ public:
                 std::cout<<"BACK_REPLAY open (Flow message 144, FE state 12 alone; FE sound editor_select; "
                          <<replay_editor_.recorder.size()<<" recorded frames)\n";}
         }
+        if(searching()){ // ==== menu search ==== the entry over the list: A (Enter) filters, B (Esc) leaves the list as it was
+            if(!pause_fe->active()){search_entry_->cancel();search_entry_->close();search_target_=nullptr;}
+            else{if(pressed(XINPUT_GAMEPAD_A)&&search_entry_->input(FeInput::select))search_entry_->close();
+                 else if(pressed(XINPUT_GAMEPAD_B)&&search_entry_->input(FeInput::back))search_entry_->close();}
+        } else
         if (!tu3_editor&&pause_fe->active()&&(!replay_active()||render_over_editor_)) { // the replay editor reads the pad itself (replay_frame); not under the Render Video settings
             if (pressed(XINPUT_GAMEPAD_A)) pause_fe->input(FeInput::select);
             if (pressed(XINPUT_GAMEPAD_B)) pause_fe->input(FeInput::back);
@@ -1532,7 +1597,24 @@ public:
         // ==== controller cam ==== over the replay (and the video), under the editor's own screens and popups: bottom right, 22 % of
         // the screen's height, like a stream's GamePad Viewer overlay
         if(!controller_only_)draw_controller_cam();
+        if(map_tutorial_on_&&map_tutorial_){ // ==== career story ==== the map tutorial over the game (FE state 71)
+            map_tutorial_->update(dt);map_tutorial_seconds_+=dt;
+            // the world behind it: the FE background blur at its normal floors, dark (the user's retail clip of the tutorial after
+            // First Thrasher Photo shows the blurred, darkened game behind the menus; as Party Play's FE state 32)
+            if(!pause_fe->active())pause_fe->hold_pause_blur(false);
+            map_tutorial_->render(pause_vertices,pause_batches);
+            for(const auto& cue:map_tutorial_->sounds)dispatch_sound(cue);map_tutorial_->sounds.clear();
+            for(const auto& r:map_tutorial_->requests)std::cout<<"MAP_TUTORIAL request "<<r<<" (narration not ported)"<<std::endl;map_tutorial_->requests.clear();
+            if(map_tutorial_->outro_complete()||map_tutorial_seconds_>60.){ // (60 s: a safety net; the movie is ~1400 frames, ~22 s)
+                std::cout<<"MAP_TUTORIAL ended at frame "<<map_tutorial_->root_frame()<<" after "<<map_tutorial_seconds_<<" s"<<(map_tutorial_->outro_complete()?" (OutroComplete)":" (timeout)")<<std::endl;
+                for(const auto& m:map_tutorial_->missing())std::cout<<"MAP_TUTORIAL native not answered: "<<m<<std::endl;
+                map_tutorial_->hide();map_tutorial_on_=false;if(!pause_fe->active())pause_fe->release_pause_blur();}}
         pause_fe->render(pause_vertices,pause_batches);
+        // ==== career story ==== a challenge's tutorial callout stays up over the object dropper (DIY Skate Park: "Create a new ramp",
+        // "Select the ramp" with the button glyphs while the dropper's own legend is hidden; user play 2026-11-25)
+        if(hud_tutorial_&&hud_off&&object_dropper_open()&&!loading_outro){hud_tutorial_->update(dt);hud_tutorial_->render(pause_vertices,pause_batches);}
+        if(search_entry_&&search_entry_->is_open()){search_entry_->update(dt);if(pause_fe->active())search_entry_->render(pause_vertices,pause_batches);} // ==== menu search ====
+        else if(!loading_outro&&!cutscene_)render_search_hint(); // ==== menu search ==== the keys, over a list that can be searched
         if(chyron&&!loading_outro){chyron->update(dt);chyron->render(pause_vertices,pause_batches);} // ==== music ==== now playing, over the menus too
         watch_save_screens();
         update_save_indicator(dt);
@@ -2020,6 +2102,7 @@ private:
         // ==== career story ==== the photo scene's snapshot (screen 39 PhotoTreatment): SetState(1) = FE_SOUND_PHOTO_FLYTHROUGH + the
         // `snapshot` flash with the viewfinder frame (photo-viewfinder-report.md)
         if(const auto photo=load_movie("source/screens/hudComponents/phototreatment"))try{photo_treatment_=std::make_unique<assets::KilledItScreen>(photo,"phototreatment");}catch(const std::exception& e){std::cout<<"PHOTO_TREATMENT unavailable: "<<e.what()<<"\n";}
+        if(const auto tutorial=load_movie("source/screens/tutorial_videos/map_tutorial"))try{map_tutorial_=std::make_unique<assets::KilledItScreen>(tutorial,"map_tutorial");}catch(const std::exception& e){std::cout<<"MAP_TUTORIAL unavailable: "<<e.what()<<"\n";}
         if(const auto central=load_movie("source/screens/hud2/hudcentral"))try{hud_central=std::make_unique<assets::HudCentralScreen>(central);}catch(const std::exception& e){std::cout<<"HUD_CENTRAL unavailable: "<<e.what()<<"\n";}
         if(const auto tutorial=load_movie("source/screens/hud2/hudtutorial"))try{hud_tutorial_=std::make_unique<assets::HudTutorialScreen>(tutorial);hud_tutorial_->textures=[this](std::string_view path)->const assets::AptTextureBinding*{const auto it=fe_images.find(path);return it==fe_images.end()?nullptr:&it->second;};}catch(const std::exception& e){std::cout<<"HUD_TUTORIAL unavailable: "<<e.what()<<"\n";}
         if(const auto objective=load_movie("source/screens/hud2/hudobjective2")){
@@ -2053,7 +2136,8 @@ private:
         const char* replay_movie=skate_create?"source/screens/replay2/replay_editor3":"source/screens/replay2/replay_editor2";
         std::cout<<"REPLAY_EDITOR "<<(skate_create?"Skate.Create (CCF0007) granted: replay_editor3 + replay_help2":"stock: replay_editor2 + replay_help")<<'\n';
         for(const auto& [row,movie]:std::initializer_list<std::pair<const char*,const char*>>{
-                {"GameSettings","source/screens/options/options"},{"TrickGuide","source/screens/tricks/trickguide"},
+                {"GameSettings","source/screens/options/options"},{"Mods","source/screens/options/options"},
+                {"TrickGuide","source/screens/tricks/trickguide"},
                 {"MusicPlayer","source/screens/musicplayer/musicplayertest"},{"Extras","source/screens/main/extras"},
                 {"SkateProfileOffline","source/screens/profile/offline_skateProfile"},{"MyCareerTeam","source/screens/TeamSkater_Selection/team_management"},
                 {"ReplayEditor",replay_movie},{"EnterSkatePark","source/screens/skatepark/parksetup"},
@@ -2068,6 +2152,11 @@ private:
                     if(o.game_big_dir)guide->db_big=*o.game_big_dir/"db.big";screen=std::move(guide);}
                 else if(name=="MusicPlayer"){auto player=std::make_unique<assets::MusicPlayerScreen>(context,settings_,&music_backend);music_player_screen_=player.get();screen=std::move(player);}
                 else if(name=="GameSettings"){auto options=std::make_unique<assets::OptionsScreen>(context,*crossbar_tables,settings_);options_=options.get();screen=std::move(options);}
+                else if(name=="Mods"){
+                    auto mods=std::make_unique<assets::OptionsScreen>(context,*crossbar_tables,settings_,"Mods","core:mods/mods");
+                    mods_=mods.get();
+                    screen=std::move(mods);
+                }
                 else if(name=="SkateProfileOffline"){
                     auto profile = std::make_unique<assets::ProfileScreen>(context, profile_save(), career_progression());
                     profile->statistics=[this](bool bests){return profile_save().statistics().rows(bests,settings_.units);};
@@ -2348,12 +2437,25 @@ private:
             if(options_)try{ // ==== text entry ==== a settings screen's typed row (HostSettingRow::typed: a video's file name), over the list
                 settings_entry_=std::make_unique<assets::TextEntryPopup>(context);configure_screen(*settings_entry_);options_->text_popup=settings_entry_.get();
             }catch(const std::exception& e){std::cerr<<"FE screen Popup (settings entry) unavailable: "<<e.what()<<'\n';}
+            if(mods_)try{
+                mods_entry_=std::make_unique<assets::TextEntryPopup>(context);
+                configure_screen(*mods_entry_);
+                mods_->text_popup=mods_entry_.get();
+            }catch(const std::exception& e){std::cerr<<"FE screen Popup (mods entry) unavailable: "<<e.what()<<'\n';}
             try{ // ==== online chat ==== T in an online game: the server's limits (1 to 200 printable ASCII characters)
                 chat_entry_=std::make_unique<assets::TextEntryPopup>(context);configure_screen(*chat_entry_);
                 chat_entry_->title_id="#Lobby Chat"; // the Rust port's heading; otherwise the cheat code entry's prompt as it is
                 chat_entry_->max_length=200;for(char c=0x20;c<0x7f;++c)chat_entry_->valid_characters+=c;
                 chat_entry_->accepted=[this](const std::string& line){if(chat_accepted)chat_accepted(line);};
             }catch(const std::exception& e){std::cerr<<"FE screen Popup (chat) unavailable: "<<e.what()<<'\n';}
+            try{ // ==== menu search ==== Tab over a list (open_search): 64 printable characters
+                search_entry_=std::make_unique<assets::TextEntryPopup>(context);configure_screen(*search_entry_);
+                search_entry_->title_id="#Search";
+                search_entry_->max_length=64;for(char c=0x20;c<0x7f;++c)search_entry_->valid_characters+=c;
+                search_entry_->accepted=[this](const std::string& words){ // (the screen is still the one it was opened over)
+                    if(search_target_&&search_target_==menu_search()){search_target_->set_search(words);std::cout<<"MENU_SEARCH \""<<search_target_->search()<<"\"\n";}
+                    search_target_=nullptr;};
+            }catch(const std::exception& e){std::cerr<<"FE screen Popup (menu search) unavailable: "<<e.what()<<'\n';}
             if(!o.map_stem.empty())try{
                 save_park_=std::make_unique<assets::TextEntryPopup>(context);configure_screen(*save_park_);
                 save_park_->title_id="ID_SKATEPARK_NAME_PARK";
@@ -2536,6 +2638,10 @@ private:
         if(freeskate_options)freeskate_options->textures=fe_lookup;
         pause_fe->set_free_skate_options(freeskate_options.get());
         for(const auto& s:submenus_)pause_fe->add_screen(s->name(),s.get());
+        if(mods_){
+            crossbar_model->facts.mods_available=true;
+            crossbar->mods_icon={add_texture(ce_mods_icon::make_texture()),ce_mods_icon::size,ce_mods_icon::size};
+        }
         pause_fe->player_list_ready=[this]{return player_list_&&player_list_->players&&!player_list_->players().empty();}; // ==== online ====
         // Crossbar sub-options (StartHub OnMenuSelect 0x8261E4A0). Learn > On Screen Help (kind 4): sub 0 toggles the Trick
         // Analyzer (+0x9F) and turns the Manual Meter (+0xA1) off, sub 1 the reverse; then PopToState(0) closes the pause menu.
@@ -2633,6 +2739,7 @@ private:
                 try{
                     import_skater_=std::make_unique<assets::ImportSkaterScreen>(context);configure_screen(*import_skater_);
                     team_->set_import(import_skater_.get());
+                    pause_fe->add_screen("ImportSkater",import_skater_.get()); // ==== career story ==== the New Teammate screen's Preset Skaters (FE 68)
                 }catch(const std::exception& e){std::cerr<<"FE screen ImportSkater unavailable: "<<e.what()<<'\n';}
             }
         }
@@ -2819,6 +2926,72 @@ private:
         if(loading_screen)loading_screen->set_wheel_visible(!save_indicator_->visible());
     }
     void render_save_indicator(){if(save_indicator_)save_indicator_->render(pause_vertices,pause_batches);} // on top of everything
+    // ==== menu search ==== (HOST; the user, 2026-11-26: "when search is available can you add a hint somewhere on the screen") The
+    // keys at the top right while the screen has a list to search (menu_search): a Tab keycap and "Search", and with a search in
+    // force a Backspace keycap and "Clear search". The game's Futura Std Medium (as the FPS counter); the keycaps are light boxes
+    // with rounded corners (the user: "round the corners") and the key's name in dark (the game has no keyboard glyphs: its button pictures are the pad's).
+    void render_search_hint(){
+        const auto* target=menu_search();
+        if(!target)return;
+        const auto font=pause_fonts.find("Futura Std Medium");
+        if(font==pause_fonts.end())return;
+        const auto& metrics=font->second.metrics;
+        const auto& atlas=font->second.atlas;
+        const auto screen=assets::apt_screen();
+        if(!atlas.width||!atlas.height||!screen.width||!screen.height)return;
+        const float width=720.f*screen.width/screen.height;
+        const float scale=22.f/std::max(1.f,metrics.line_height),key_scale=18.f/std::max(1.f,metrics.line_height);
+        const auto advance=[&](std::string_view text,float s){float w=0.f;for(const unsigned char ch:text)if(const auto* g=metrics.mapped_glyph(ch))w+=g->advance*s;return w;};
+        struct Item{std::string key,label;};
+        std::vector<Item> items{{"Tab","Search"}};
+        if(!target->search().empty())items.push_back({"Backspace","Clear search"});
+        constexpr float pad=6.f,key_gap=8.f,item_gap=22.f,top=20.f,box_h=26.f;
+        float total=0.f;
+        for(std::size_t i=0;i<items.size();++i)total+=(i?item_gap:0.f)+advance(items[i].key,key_scale)+2.f*pad+key_gap+advance(items[i].label,scale);
+        float x=width-24.f-total;
+        const auto to_clip=[&](float px,float py,render::UiVertex& v){v.position[0]=2.f*px/width-1.f;v.position[1]=2.f*py/720.f-1.f;};
+        const auto box=[&](float x0,float y0,float x1,float y1,float radius,const float rgba[4]){ // rounded: a fan over the outline
+            constexpr int steps=6; // per quarter circle
+            std::vector<std::array<float,2>> outline;
+            const std::array<std::array<float,3>,4> arcs{{{x1-radius,y0+radius,-.5f},{x1-radius,y1-radius,0.f},{x0+radius,y1-radius,.5f},{x0+radius,y0+radius,1.f}}};
+            for(const auto& a:arcs)for(int k=0;k<=steps;++k){const float t=3.14159265f*(a[2]+.5f*static_cast<float>(k)/steps);
+                outline.push_back({a[0]+radius*std::cos(t),a[1]+radius*std::sin(t)});}
+            const auto first=static_cast<std::uint32_t>(pause_vertices.size());
+            const float cx=.5f*(x0+x1),cy=.5f*(y0+y1);
+            const auto put=[&](float px,float py){render::UiVertex v;to_clip(px,py,v);for(int k=0;k<4;++k)v.colour[k]=rgba[k];
+                v.texture=std::numeric_limits<std::uint32_t>::max();pause_vertices.push_back(v);};
+            for(std::size_t k=0;k<outline.size();++k){const auto& a=outline[k];const auto& b=outline[(k+1)%outline.size()];put(cx,cy);put(a[0],a[1]);put(b[0],b[1]);}
+            pause_batches.push_back({first,static_cast<std::uint32_t>(pause_vertices.size())-first,false});};
+        const auto text=[&](std::string_view s,float pen,float baseline,float sc,const float rgba[4],bool shadow){
+            const auto first=static_cast<std::uint32_t>(pause_vertices.size());
+            for(const bool back:{true,false}){
+                if(back&&!shadow)continue;
+                const float offset=back?1.5f:0.f;float at=pen+offset;
+                for(const unsigned char ch:s){
+                    const auto* g=metrics.mapped_glyph(ch);
+                    if(!g)continue;
+                    if(g->width>0.f&&g->height>0.f){
+                        constexpr int corners[6][2]={{0,0},{1,0},{1,1},{0,0},{1,1},{0,1}};
+                        for(const auto& c:corners){render::UiVertex v;
+                            to_clip(at+g->x_offset*sc+c[0]*g->width*sc,baseline+g->y_offset*sc+offset+c[1]*g->height*sc,v);
+                            v.uv[0]=(g->u+c[0]*g->width)/atlas.width;v.uv[1]=(g->v+c[1]*g->height)/atlas.height;v.texture=atlas.slot;
+                            if(back){v.colour[0]=v.colour[1]=v.colour[2]=0.f;v.colour[3]=.85f;}else for(int k=0;k<4;++k)v.colour[k]=rgba[k];
+                            pause_vertices.push_back(v);}}
+                    at+=g->advance*sc;}}
+            const auto count=static_cast<std::uint32_t>(pause_vertices.size())-first;
+            if(count)pause_batches.push_back({first,count,false});};
+        constexpr float cap_edge[4]={.08f,.08f,.08f,.85f},cap_face[4]={.92f,.92f,.9f,1.f},cap_text[4]={.1f,.1f,.12f,1.f},label[4]={1.f,1.f,1.f,1.f};
+        for(std::size_t i=0;i<items.size();++i){
+            if(i)x+=item_gap;
+            const float key_w=advance(items[i].key,key_scale)+2.f*pad;
+            box(x-1.5f,top-1.5f,x+key_w+1.5f,top+box_h+1.5f,7.5f,cap_edge);
+            box(x,top,x+key_w,top+box_h,6.f,cap_face);
+            text(items[i].key,x+pad,top+box_h*.5f+.36f*metrics.ascent*key_scale,key_scale,cap_text,false); // (the capitals centred)
+            x+=key_w+key_gap;
+            text(items[i].label,x,top+box_h*.5f+.36f*metrics.ascent*scale,scale,label,true);
+            x+=advance(items[i].label,scale);
+        }
+    }
     void draw_hud_label(std::string_view label, float left, float top, float line_height, bool add_shadow = false,
                         float opacity = 1.f) {
         const auto font = pause_fonts.find("Futura Std Medium");
@@ -3065,6 +3238,8 @@ private:
     std::unique_ptr<assets::KilledItScreen> killed_it_;
     std::unique_ptr<assets::KilledItScreen> owned_it_; // ==== career story ==== OwnedItHUD (screens/challenge/ownthespot)
     std::unique_ptr<assets::KilledItScreen> photo_treatment_; // ==== career story ==== PhotoTreatment (hudComponents/phototreatment)
+    std::unique_ptr<assets::KilledItScreen> map_tutorial_;    // ==== career story ==== FMV_tutorial_map (tutorial_videos/map_tutorial)
+    bool map_tutorial_on_=false;double map_tutorial_seconds_=0.;
     std::unique_ptr<assets::HudTutorialScreen> hud_tutorial_;
     std::unique_ptr<assets::HudObjectiveScreen> hud_objective;
     std::unique_ptr<assets::HudDistanceScreen> hud_distance;
@@ -3085,6 +3260,8 @@ private:
     std::unique_ptr<assets::TextEntryPopup> settings_entry_; // ==== text entry ==== owned here, opened and drawn by OptionsScreen (text_popup)
     int teammate_index_=1;bool teammate_named_=false,teammate_row_ran_=false;std::optional<std::string> teammate_name_; // ==== career story ==== the New Teammate screen's typed name
     std::unique_ptr<assets::TextEntryPopup> name_entry_;  // ==== text entry ==== the team / teammate name, TeamManagementScreen::name_popup
+    std::unique_ptr<assets::TextEntryPopup> search_entry_; // ==== menu search ==== the words of a list's search (open_search)
+    assets::MenuSearch* search_target_=nullptr;            // the screen it was opened over
     std::unique_ptr<assets::TextEntryPopup> chat_entry_;  // ==== online chat ==== the chat prompt over the running game (open_chat)
     std::unique_ptr<assets::ChoicePopup> park_popup_;     // ==== skate.Park ==== the TU3 option popups of the park flows
     std::unique_ptr<assets::ChoicePopup> end_popup_;      // ==== Party Play ==== 0xD5 / 0xD9 over the end options (open_end_popup)
@@ -3097,6 +3274,8 @@ private:
     double park_popup_wait_ms_=-1.0;                      // PopupWait::after_ms left while the popup is shown
     std::function<void()> park_popup_elapsed_;            // PopupWait::elapsed (cleared when the popup is chosen / cancelled)
     std::unique_ptr<assets::ImportSkaterScreen> import_skater_;
+    assets::TeammateUnlockModel teammate_model_;        // ==== career story ==== the New Teammate screen's model (reopened after the presets)
+    std::optional<int> teammate_preset_;bool teammate_presets_=false;
     std::optional<std::uint32_t> portrait_slot_;
     std::optional<std::uint32_t> album_art_slot_; // ==== Media Controls mod ==== (album_art_slot())
     bool cutscene_=false;float screen_fade_=0.f;bool screen_fade_white_=false;
@@ -3425,6 +3604,8 @@ private:
     assets::TrickAnalyzerInput analyzer_input_; // ==== trick analyzer ==== GameInputManager + 112
     bool trace_analyzer_=false;
     assets::OptionsScreen* options_=nullptr;
+    assets::OptionsScreen* mods_=nullptr;
+    std::unique_ptr<assets::TextEntryPopup> mods_entry_;
     assets::GameSettings settings_;
     bool trace_screens_=false,goofy_=false;
     assets::ExtrasScreen* extras_=nullptr;

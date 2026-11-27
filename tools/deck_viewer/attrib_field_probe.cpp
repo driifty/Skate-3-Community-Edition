@@ -131,7 +131,8 @@ int main(int argc, char** argv) {
                 };
                 std::printf("%016llX class=%s coll=%s type=%s:", static_cast<unsigned long long>(key), db.name(c.class_key).c_str(),
                             db.name(c.key).c_str(), db.name(v->type).c_str());
-                if (v->array) for (const auto& item : v->array->items) print(item); else print(v->raw);
+                if (v->array) for (const auto& item : v->array->items) print(item);
+                else for (std::size_t o = 0; o + 4 <= v->raw.size(); o += 4) print(v->raw.subspan(o, 4)); // every word (graphs, vectors)
                 std::printf("\n");
             }
     return 0;

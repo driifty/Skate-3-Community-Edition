@@ -19,6 +19,8 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .game_folder import game_file
+
 _KEY = re.compile(r"^(\s*)([A-Za-z0-9_.]+)(\s*=\s*)(.*?)(\s*)$")
 _SECTION = re.compile(r"^\s*\[([^\]]+)\]\s*$")
 _RANGE = re.compile(r"(-?\d+(?:\.\d+)?)\s+to\s+(-?\d+(?:\.\d+)?)")
@@ -166,5 +168,6 @@ class GameSettings:
 
 
 def config_for(executable: str) -> Path | None:
-    """The game's config.ini: beside skate 3.exe."""
-    return Path(executable).parent / "config.ini" if executable else None
+    """The game's config.ini: gamedata\\config.ini in a Community Edition game folder (backend/game_folder.py), else beside
+    skate 3.exe."""
+    return game_file(Path(executable).parent, "config.ini") if executable else None

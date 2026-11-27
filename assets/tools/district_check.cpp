@@ -4,6 +4,7 @@
 //
 //   skate3_district_check <data dir> <District> MAP.skate [--dump N]   N materials: package fields next to the raw RX2 elements
 #include "skate3/assets/rx2_world.hpp"
+#include "skate3/assets/skate1_world.hpp"
 #include "skate3/assets/skate_map.hpp"
 #include "skate3/assets/world_district.hpp"
 #include "skate3/assets/world_frames.hpp"
@@ -174,6 +175,37 @@ int compare_native(const char* data_dir, const char* district_name, const SkateM
 }
 
 int main(int argc, char** argv) try {
+    if (argc == 3 && std::string_view(argv[1]) == "--skate1-data") {
+        std::map<std::uint32_t, std::size_t> assets;
+        std::map<std::string, std::size_t> errors;
+        std::size_t meshes = 0, textures = 0;
+        const auto stats = visit_skate1_world(argv[2], [&](const AtocRecord& record, std::span<const std::uint8_t> bytes) {
+            ++assets[record.asset_type];
+            try {
+                const auto arena = parse_rx2(bytes, {}, Rx2Layout::skate1);
+                meshes += arena.meshes.size();
+                textures += arena.textures.size();
+            } catch (const std::exception& e) {
+                ++errors[e.what()];
+            }
+        });
+        std::printf("Skate 1 BAM: %zu cells, %zu slots, %zu unique assets\n", stats.cells, stats.slots, stats.unique_assets);
+        std::printf("  %zu models, %zu simulation assets, %zu texture assets\n",
+                    assets[kAtocModel], assets[kAtocSimulation], assets[kAtocTexture]);
+        std::printf("  current RX2 decoder: %zu meshes, %zu textures\n", meshes, textures);
+        for (const auto& [error, count] : errors) std::printf("  %zu rejected: %s\n", count, error.c_str());
+        return meshes == 0 || !errors.empty() ? 1 : 0;
+    }
+    if (argc == 3 && std::string_view(argv[1]) == "--skate1-district") {
+        const auto district = load_skate1_district(argv[2]);
+        const auto& st = district.stats;
+        std::printf("Skate 1 district: %zu models, %zu meshes, %zu textures, %zu collision meshes, %zu rails\n",
+                    st.models, st.meshes, st.textures, st.collision_meshes, st.rails);
+        std::printf("  %zu vertices, %zu triangles, %zu notes, %.0f ms\n", district.map.geometry.vertices.size(),
+                    district.map.geometry.indices.size() / 3, district.notes.size(), st.total_ms);
+        for (std::size_t i = 0; i < district.notes.size() && i < 5; ++i) std::printf("  %s\n", district.notes[i].c_str());
+        return district.map.geometry.indices.empty() || st.collision_meshes == 0 ? 1 : 0;
+    }
     if (argc < 4) { std::fprintf(stderr, "usage: skate3_district_check <data dir> <District> MAP.skate [--dump N] [--native]\n"); return 2; }
     int dump = 3;
     bool native = false;

@@ -69,6 +69,7 @@ struct CrossbarProgression {
 };
 
 struct CrossbarFacts {
+    bool mods_available = false;     // CE Mods has a host screen registered
     bool project10_unlocked = false; // retail row getter skips Project10 until unlocked
     bool dlc_enabled = false;        // IsDLCEnabled: shows the DLC banner panel
     bool demo = false;               // GetIsDemo: hides the DLC panel
@@ -101,6 +102,7 @@ public:
     int num_options(int menu) const;
     std::u16string option_name(int option, int menu) const;
     std::string option_icon_name(int option, int menu) const;
+    const CrossbarItem* option_item(int option, int menu) const;
     bool item_enabled(int option, int menu) const;
     std::u16string option_helper_description() const;
     std::u16string mode_title() const;
@@ -138,6 +140,7 @@ private:
     const CrossbarMode* mode_;
     CrossbarItem challenge_objectives_item_, quit_challenge_item_;
     CrossbarItem leave_challenge_item_; // ==== online ==== Leave Challenge (the Skate 2 Rust port's row; TU3 has none)
+    CrossbarItem mods_item_{"Mods", "##Mods", {}, "##Manage Community Edition mods"};
     CrossbarItem challenge_options_item_, end_challenge_item_; // ==== online 0.3.6 ==== the Skate 2 Rust port's host rows
     int menu_ = 0, level_ = 1, sub_option_ = 0;
     std::vector<int> option_;
@@ -175,6 +178,7 @@ public:
         std::shared_ptr<const AptMovieContext> dimmer; // optional
     };
     CrossbarScreen(Movies, CrossbarMenuModel&);
+    std::optional<AptTextureBinding> mods_icon;
     ~CrossbarScreen() override;
 
     // FE state 7 entered/left: OpenScreen + ActivateDimmer(true) / CloseScreen + ActivateDimmer(false).

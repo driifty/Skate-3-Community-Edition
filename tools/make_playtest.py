@@ -1,18 +1,23 @@
 #!/usr/bin/env python3
-"""==== iso playtest ==== Make the playtest folder: skate 3.exe, config.ini and gamedata (research/ISO_PLAYTEST.md).
+"""==== iso playtest ==== Make the playtest folder: skate 3.exe and gamedata (research/ISO_PLAYTEST.md).
 
 User, 2026-11-17: "the playtest should literally be just the iso file and pack all the dlls and shi into the exe have the
 root folder just have skate 3.exe", "have a gamedata folder ... with the iso in and then in that folder also have a /DLC folder".
+User, 2026-11-26 (Community Edition): "build/playtest should have a launcher.exe and skate 3.exe all other shi is stored in the
+exe par gamedata, that should be a folder alongside the exe": the folder's root is the two exes (launcher.exe:
+tools/make_test_folder.py), everything else is in gamedata\\.
 
-    OUT\\skate 3.exe          the playtest build (cmake --preset playtest), with the files of tools/playtest_files.txt and the
-                             controller settings window packed onto its end (tools/deck_viewer/playtest_layout.hpp)
-    OUT\\config.ini           the game's default settings (kept when OUT already has one)
-    OUT\\gamedata\\<iso>       your Skate 3 ISO (hard link when it is on the same drive, else a copy; --no-game-files: left out)
-    OUT\\gamedata\\<TU3>       ==== xex reader ==== your Title Update 3 package (or its bare default.xexp): the game maps the
-                             ISO's default.xex + TU3 itself (research/XEX_READER.md)
-    OUT\\gamedata\\DLC\\<pkg>   your DLC packages, as they came off the console
-    OUT\\pak.bat              double-click to zip this folder for testers (runs this script with --zip-only; not in the zip)
-    OUT\\controller config.bat  the controller settings window without the game (skate 3.exe -controller; in the zip)
+    OUT\\skate 3.exe                the playtest build (cmake --preset playtest), with the files of tools/playtest_files.txt and
+                                   the controller settings window packed onto its end (tools/deck_viewer/playtest_layout.hpp)
+    OUT\\gamedata\\config.ini       the game's default settings (kept when OUT already has one; an older OUT\\config.ini is moved here)
+    OUT\\gamedata\\<iso>             your Skate 3 ISO (hard link when it is on the same drive, else a copy; --no-game-files: left out)
+    OUT\\gamedata\\<TU3>             ==== xex reader ==== your Title Update 3 package (or its bare default.xexp): the game maps the
+                                   ISO's default.xex + TU3 itself (research/XEX_READER.md)
+    OUT\\gamedata\\DLC\\<pkg>         your DLC packages, as they came off the console
+    OUT\\gamedata\\maps, demos, videos, cosmetics   custom maps, recorded demos, rendered videos, the launcher's cosmetics
+                                   (the game makes them; an older folder's copies beside the exe are moved here)
+The zip for testers: `python tools/make_playtest.py OUT --zip-only` (the old pak.bat); the controller settings: the launcher's
+Controllers page, or `skate 3.exe -controller` (the old controller config.bat). Neither .bat is written any more.
 
 Usage:
     python tools/make_playtest.py OUT [--exe PATH] [--build-id N] [--iso PATH] [--title-update PATH] [--dlc DIR]
@@ -21,7 +26,7 @@ Usage:
 
 Defaults: the exe from build/playtest, the ISO, title update and DLC from "skate 3 files" (SKATE3_FILES or the checkout's), a random 6-digit
 build id. --zip also writes OUT-<build id>.zip next to OUT: the folder as it is with the default config.ini, minus this PC's saves,
-controller settings, log, caches and pak.bat. --zip-only makes that zip of an existing OUT without touching it. Nothing is
+controller settings, log, caches, demos, videos, cosmetics and the launcher's own state. --zip-only makes that zip of an existing OUT without touching it. Nothing is
 converted: the game reads the ISO, the title update and the DLC packages in place.
 """
 from __future__ import annotations
@@ -272,50 +277,54 @@ def looks_like_package(p: Path) -> bool:
     return len(head) >= 0x380 and head[:4] in (b"LIVE", b"PIRS", b"CON ") and head[0x379] == 0x24
 
 
-# OUT\pak.bat: zips the playtest it sits in (user, 2026-11-18: "Yes, add pak.bat"; the old _internal playtest had one too).
-# It only works inside the repo (it runs this script) and is left out of the zip.
-PAK_BAT = r"""@echo off
-rem Makes a clean zip of this playtest to send to testers: the default config.ini, and none of this PC's own files (saves,
-rem controller settings, caches, last_run.log). The zip goes next to this folder: ..\<this folder>-<build id>.zip. The repo's
-rem tools\make_playtest.py --zip-only does the work; this file itself is not in the zip.
-setlocal
-set "HERE=%~dp0"
-set "HERE=%HERE:~0,-1%"
-set "SCRIPT=%HERE%\..\..\tools\make_playtest.py"
-if not exist "%SCRIPT%" (
-    echo Could not find tools\make_playtest.py: pak.bat only works in the playtest folder inside the repo.
-    pause
-    exit /b 1
-)
-set "PY="
-where python >nul 2>&1 && set "PY=python"
-if not defined PY where py >nul 2>&1 && set "PY=py -3"
-if not defined PY (
-    echo Python was not found.
-    pause
-    exit /b 1
-)
-echo Packing a clean zip of this playtest (no save, default settings). This takes a few minutes...
-%PY% -I "%SCRIPT%" "%HERE%" --zip-only
-if errorlevel 1 (
-    echo.
-    echo Packing failed: see the message above.
-    pause
-    exit /b 1
-)
-echo.
-echo Done: send the zip above.
-pause
-"""
+# ==== two-exe folder ==== (user, 2026-11-26: "build/playtest should have a launcher.exe and skate 3.exe all other shi is stored
+# in the exe par gamedata"). What an older folder kept beside the exe moves into gamedata\ (merged: nothing there is replaced):
+MOVED_INTO_GAMEDATA = ("config.ini", "sce-build.json", "maps", "demos", "videos", "cosmetics")
+OLD_ROOT_FILES = ("pak.bat", "controller config.bat")  # this script wrote them; the zip command and the launcher replace them
+# Caches a run made beside the exe when its working directory was not gamedata\cache\files (they are made again there):
+ROOT_CACHES = (("local", "cache"), ("private", "cas", "marquee"))
 
 
-# OUT\controller config.bat (shipped in the zip): the controller settings window without starting the game, the same window
-# as F8 in play (user, 2026-11-18: "a command argument for the skate3.exe thats -controller and a bat file in the same folder
-# called controller config").
-CONTROLLER_BAT = r"""@echo off
-rem Opens the controller settings (the same window as F8 in the game) without starting the game.
-start "" "%~dp0skate 3.exe" -controller
-"""
+def merge_move(source: Path, target: Path) -> None:
+    """`source` into `target`: moved whole when `target` is not there, else its entries one by one (an entry already in
+    `target` is kept and the source's copy stays where it is)."""
+    if not target.exists():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(source, target)
+        return
+    if source.is_dir() and target.is_dir():
+        for child in sorted(source.iterdir()):
+            merge_move(child, target / child.name)
+        try:
+            source.rmdir()
+        except OSError:
+            pass  # something in it was already in the target: left beside the exe for the player to look at
+
+
+def migrate_layout(out: Path) -> list[str]:
+    """An older folder (config.ini, maps, demos ... beside skate 3.exe) into the two-exe layout. Returns what it did."""
+    done = []
+    gamedata = out / "gamedata"
+    gamedata.mkdir(parents=True, exist_ok=True)
+    for name in MOVED_INTO_GAMEDATA:
+        if (out / name).exists():
+            merge_move(out / name, gamedata / name)
+            done.append(f"{name} -> gamedata\\{name}")
+    for name in OLD_ROOT_FILES:
+        if (out / name).is_file():
+            (out / name).unlink()
+            done.append(f"{name} removed")
+    for parts in ROOT_CACHES:
+        cache = out.joinpath(*parts)
+        if cache.is_dir():
+            shutil.rmtree(cache, ignore_errors=True)
+            done.append("\\".join(parts) + " (a run's cache beside the exe) removed")
+    for name in ("local", "private"):  # what is left of those two: next to the game's own copies in its working directory
+        if (out / name).is_dir():
+            merge_move(out / name, gamedata / "cache" / "files" / name)
+            if not (out / name).exists():
+                done.append(f"{name} -> gamedata\\cache\\files\\{name}")
+    return done
 
 
 def read_build_id(exe: Path) -> str | None:
@@ -340,16 +349,19 @@ def make_zip(folder: Path) -> Path:
     partial = zip_path.with_name(zip_path.name + ".partial")
     top = Path(folder.name)
     skip_dirs = {("gamedata", "profile"), ("gamedata", "cache"), ("gamedata", "input_configs"),
-                 ("launcher", "data"), ("launcher", "mods")}  # the launcher's own state on this PC (tools/make_test_folder.py)
+                 ("gamedata", "launcher"),  # the launcher's own state on this PC (settings, profiles, logs, installed mods)
+                 ("gamedata", "demos"), ("gamedata", "videos"),  # this PC's own recordings and renders (docs/DEMOS.md)
+                 ("gamedata", "cosmetics"),  # the launcher's copies of this PC's enabled cosmetics mods
+                 ("launcher", "data"), ("launcher", "mods")}  # (an older folder's launcher\)
     count = 0
     with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED, compresslevel=6, allowZip64=True) as z:
-        z.writestr(str(top / "config.ini"), default_config())  # the testers get the defaults, not this PC's settings
+        z.writestr(str(top / "gamedata" / "config.ini"), default_config())  # the testers get the defaults, not this PC's settings
         count += 1
         for p in sorted(folder.rglob("*")):
             rel = p.relative_to(folder)
             if not p.is_file() or rel.parts[:2] in skip_dirs or rel.name in ("last_run.log",) or rel.suffix in (".partial", ".zip") \
-                    or rel.parts[:1] == ("demos",) \
-                    or rel.as_posix().lower() in ("config.ini", "pak.bat"):  # demos\: this PC's own recordings (docs/DEMOS.md)
+                    or rel.parts[:1] in (("demos",), ("videos",)) \
+                    or rel.as_posix().lower() in ("config.ini", "gamedata/config.ini", "pak.bat"):
                 continue
             z.write(p, top / rel)
             count += 1
@@ -371,7 +383,7 @@ def main() -> int:
     ap.add_argument("--no-game-files", action="store_true", help="leave the ISO, title update and DLC out (the tester adds their own)")
     ap.add_argument("--copy", action="store_true", help="copy the ISO, title update and DLC instead of hard-linking them")
     ap.add_argument("--zip", action="store_true")
-    ap.add_argument("--zip-only", action="store_true", help="only zip an existing OUT (what OUT\\pak.bat runs)")
+    ap.add_argument("--zip-only", action="store_true", help="only zip an existing OUT (what the old OUT\\pak.bat ran)")
     ap.add_argument("--source-root", type=Path, action="append", default=[],
                     help="another checkout to take the playtest's converted files (private/, work/) from when this one lacks "
                          "them (default: a local checkout this one is cloned from, found by its git remote)")
@@ -404,18 +416,17 @@ def main() -> int:
     n, total = write_exe(a.exe, files, build_id, out / "skate 3.exe")
     say(f"  skate 3.exe: {a.exe.stat().st_size / 1e6:.1f} MB program + {total / 1e6:.0f} MB packed ({n} files)")
 
-    config = out / "config.ini"
+    for line in migrate_layout(out):
+        say(f"  {line}")
+    config = out / "gamedata" / "config.ini"
     if not config.exists():
         config.write_bytes(default_config())
-        say("  config.ini: the defaults")
+        say("  gamedata\\config.ini: the defaults")
     else:
         added = add_missing_keys(config, "dev", ["startup_sequence"])
         added += add_missing_keys(config, "mods", ["clean_replays", "skater_trail", "media_controls"])
+        added += add_missing_keys(config, "maps", ["skaterxl_maps"])
         say("  config.ini: kept" + (f", added {', '.join(added)}" if added else ""))
-    (out / "pak.bat").write_bytes(PAK_BAT.replace("\n", "\r\n").encode("ascii"))
-    say("  pak.bat: zips this folder (--zip-only)")
-    (out / "controller config.bat").write_bytes(CONTROLLER_BAT.replace("\n", "\r\n").encode("ascii"))
-    say("  controller config.bat: skate 3.exe -controller")
 
     gamedata = out / "gamedata"
     (gamedata / "DLC").mkdir(parents=True, exist_ok=True)

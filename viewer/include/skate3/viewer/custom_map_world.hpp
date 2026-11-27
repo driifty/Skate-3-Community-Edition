@@ -35,11 +35,25 @@ struct CustomMapWorld {
     assets::custom_map::File file;
 };
 
+// ==== Skater XL maps ==== (research/SKATERXL_MAPS.md) a map file of Skater XL's (a Unity bundle, no extension) read in place
+// (assets/skaterxl_map.hpp): the first 8 bytes of an existing file are read. Never Blender, never a cache.
+bool is_skaterxl_map(const std::filesystem::path& map);
 inline bool is_custom_map(const std::filesystem::path& map) {
     auto ext = map.extension().string();
     for (char& c : ext) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c + 32 : c);
-    return ext == ".blend";
+    if (ext == ".blend") return true;
+    if (ext == ".skate" || ext == ".big" || ext == ".s3cm" || ext == ".s3demo") return false;
+    return is_skaterxl_map(map);
 }
+// A custom map's name in the game: a .blend's stem; a Skater XL map's whole file name (dots are part of those names).
+std::string custom_map_name(const std::filesystem::path& map);
+// Where Skater XL keeps the maps players download: the folders the player linked (set_skaterxl_linked_folders), then
+// Documents\SkaterXL\Maps and Documents\SkaterXL\mod.io\mods (the user's own Documents folder, as Windows reports it). Folders
+// that are not there are left out; a folder named twice is listed once.
+std::vector<std::filesystem::path> skaterxl_map_folders();
+// The player's own Skater XL map folders (config.ini [maps] `skaterxl_maps`, the launcher's Folder... picker; --skaterxl-maps):
+// `list` is one folder or several separated by ';' (spaces and quotes round each are ignored). Replaces the earlier list.
+void set_skaterxl_linked_folders(std::string_view list);
 // "blend|<absolute path>|<size>|<time>": changes whenever the file is saved again. Empty when the file is not there.
 std::string custom_map_identity(const std::filesystem::path& blend);
 
@@ -57,7 +71,8 @@ struct CustomMapSettings {
 std::shared_ptr<const CustomMapWorld> load_custom_map(const std::filesystem::path& blend, const CustomMapSettings& = {});
 
 // The .blend files under `dir` (itself and one folder deep: maps/Name.blend, maps/Name/Name.blend), sorted by name. Blender's
-// own backups (.blend1) and files of a folder called "backup" are not listed.
+// own backups (.blend1) and files of a folder called "backup" are not listed. Skater XL maps are listed too: those under `dir`
+// and those in skaterxl_map_folders() (themselves and one folder deep).
 std::vector<std::filesystem::path> find_custom_maps(const std::filesystem::path& dir);
 // The folder players put their maps in: "maps" in the working folder (a checkout); the game folder's start-up sets it to
 // <game folder>\maps (that exe works in gamedata\cache\files, where no maps are).
@@ -66,6 +81,17 @@ inline std::filesystem::path& custom_maps_folder() { static std::filesystem::pat
 // The picture of a map for the map list: the one in its current export, else in the last export still in the cache (the
 // .blend was saved since); nullopt for a map that was never loaded (it has no export yet).
 std::optional<assets::custom_map::Texture> custom_map_picture(const std::filesystem::path& blend, const std::filesystem::path& cache_dir = "local/cache/maps");
+// A Skater XL map's colour grade (custom_map::ColourGrade, its HDRP Volume profile) as the post effect's 32 x 32 x 32 colour lookup
+// (render::VulkanRenderer::set_colour_lut_texture; bloom.frag's layout: 1024 x 32, texel (g + 32 b, 1 - r)). HDRP grades the scene's
+// linear light before its tone mapping; here the game's own image (after its tone curve) is taken back to linear light (2.2),
+// graded in HDRP's order (white balance, contrast in LogC, colour filter, split toning, lift / gamma / gain, hue, saturation) and
+// returned, values above 0.8 rolled off instead of clipped. INFERRED equivalence: the author's tone mapper is not reproduced.
+assets::SkateTexture custom_map_grade_lut(const assets::custom_map::ColourGrade& grade);
+
+// The pictures of many maps (custom_map_picture of each, in order), for the map lists every load builds: a Skater XL map's picture is
+// decoded once a run (again only when its image file changes) and the ones not decoded yet are decoded on several threads.
+std::vector<std::optional<assets::custom_map::Texture>> custom_map_pictures(const std::vector<std::filesystem::path>& maps,
+                                                                            const std::filesystem::path& cache_dir = "local/cache/maps");
 
 // The title and markers (spawns, challenge boxes) of a map as it was last exported (its current export, else another one
 // still in the cache); nullopt for a map that was never loaded. For lists that name a map's places without loading it (the

@@ -13,6 +13,18 @@ void check(bool ok, const char* what) {
 
 int main() {
     using namespace skate3::replay;
+    for (const double seconds : {5.0, 180.0}) {
+        Take spaced;
+        const double frame = 1.0 / (seconds * 30.0);
+        check(spaced.camera.insert(frame, false, frame), "insert on the first interior replay frame");
+        const double first = spaced.camera.start(1);
+        check(!spaced.camera.can_insert(first, frame), "reject a duplicate key at the same boundary");
+        check(!spaced.camera.can_insert(first + 0.5 * frame, frame), "reject a key inside one frame");
+        check(spaced.camera.insert(first + frame, false, frame), "insert a key one frame from the previous key");
+        check(spaced.camera.count() == 3 && !spaced.camera.hard_cut_after(0) && !spaced.camera.hard_cut_after(1),
+              "adjacent advanced keys remain on a single camera clip");
+        check(spaced.camera.insert(1.0 - frame, true, frame), "insert on the last interior replay frame");
+    }
     Take t;
     t.length = 20.316;
     t.param = 0.4;

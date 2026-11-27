@@ -1576,6 +1576,17 @@ void test_frustum_cull() {
         pump_cells(m, {-400.f, 0.f, -400.f}, pump);
         require(pump.teleported && pump.pres[cell(-450, -450)] && !pump.pres[cell(350, 50)], "A jump of more than one cell is a teleport (all at once)");
 
+        CellStreamPump stable;
+        pump_cells(m, {99.f, 0.f, 20.f}, stable, true);
+        const auto original_pres = stable.pres;
+        for (int update = 0; update < 12; ++update)
+            pump_cells(m, {update % 2 == 0 ? 101.f : 99.f, 0.f, 20.f}, stable, true);
+        require(stable.pres == original_pres, "Presentation residency is stable on either side of a nearby boundary");
+        pump_cells(m, {110.f, 0.f, 20.f}, stable, true);
+        require(stable.pres != original_pres && stable.requests == 1, "A committed crossing starts the normal presentation pump");
+        pump_cells(m, {-400.f, 0.f, -400.f}, stable, true);
+        require(stable.teleported && stable.pres[cell(-450, -450)], "Stabilized presentation still primes after a teleport");
+
         // The .xss boxes and origin (sub_8247C888 / sub_8247D9B0): a cell's own box decides, the first record's min x sets the grid.
         MapResidency boxes = m;
         boxes.origin_x = -500.f;

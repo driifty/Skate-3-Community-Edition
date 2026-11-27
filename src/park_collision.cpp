@@ -3,6 +3,13 @@
 // (0x82875B20 / 0x82875CA8), [plane / underside stages 0x82874248 / 0x82873EA0: NOT ported, constants not recovered], edge bytes
 // (0x82AC2438), vertex disable (0x82875200). Labels per stage in research/PARK_EDITOR.md "Collision bake".
 #include "skate3/park_collision.hpp"
+#include <atomic>
+#include <chrono>
+#include <thread>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <numeric>
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -59,6 +66,24 @@ std::uint8_t park_fuse_edge_byte(float m, bool matched) { // 0x82AC2438 -> 0x82A
     return b;
 }
 
+namespace {
+// HOST speed: body(begin, end) over [0, n) in chunks of `grain` (begin is a multiple of it) on up to 16 threads, each taking the next
+// chunk in turn (the dense parts of a map balance out). The bodies write only their own chunk's results.
+template <class F> void parallel_ranges(std::size_t n, std::size_t grain, F&& body) {
+    const std::size_t chunks = (n + grain - 1) / grain;
+    const auto threads = static_cast<unsigned>(std::min<std::size_t>(std::clamp(std::thread::hardware_concurrency(), 1u, 16u), chunks));
+    if (threads <= 1) {
+        for (std::size_t c = 0; c < chunks; ++c) body(c * grain, std::min(n, (c + 1) * grain));
+        return;
+    }
+    std::atomic<std::size_t> next{0};
+    std::vector<std::thread> pool;
+    for (unsigned t = 0; t < threads; ++t)
+        pool.emplace_back([&] { for (std::size_t c; (c = next++) < chunks;) body(c * grain, std::min(n, (c + 1) * grain)); });
+    for (auto& t : pool) t.join();
+}
+} // namespace
+
 std::vector<std::uint32_t> park_fuse_weld(std::span<const Vec3> pos, float tol) {
     std::vector<std::uint32_t> map(pos.size());
     for (std::uint32_t i = 0; i < map.size(); ++i) map[i] = i;
@@ -78,39 +103,86 @@ std::vector<std::uint32_t> park_fuse_weld(std::span<const Vec3> pos, float tol) 
     const int bx = bits(static_cast<int>(dx * inv)), by = bits(static_cast<int>(dy * inv));
     const auto cell = [&](float p, float o) { return static_cast<std::int64_t>(static_cast<int>((p - o) * inv)); };
     const auto key_of = [&](std::int64_t cx, std::int64_t cy, std::int64_t cz) { return (cz << (bx + by)) + (cy << bx) + cx; };
-    // The builder's cells are its keys (two cells whose key collides are one cell, and the cube walk then visits it twice).
+    // The builder's cells are its keys (two cells whose key collides are one cell, and the cube walk then visits it twice). The last
+    // pass asks only whether a key holds any vertex: the distinct keys, sorted.
     std::vector<std::int64_t> key(pos.size());
-    std::unordered_set<std::int64_t> keys;
-    for (std::uint32_t i = 0; i < pos.size(); ++i) {
-        key[i] = key_of(cell(pos[i].x, origin.x), cell(pos[i].y, origin.y), cell(pos[i].z, origin.z));
-        keys.insert(key[i]);
-    }
-    // Every vertex's partners within tol (d2 < tol2), ascending: a pair that close is less than tol apart on each axis, so it lies in
-    // neighbouring cells of a grid of 4 tol (double precision floor). Scanning a builder cell in its list order (key, then index)
-    // and keeping the vertices within tol gives the same vertices in the same (ascending) order.
+    for (std::uint32_t i = 0; i < pos.size(); ++i) key[i] = key_of(cell(pos[i].x, origin.x), cell(pos[i].y, origin.y), cell(pos[i].z, origin.z));
+    std::vector<std::int64_t> keys(key);
+    std::sort(keys.begin(), keys.end());
+    keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
+    // Every vertex's partners within tol (d2 < tol2), ascending: a pair that close is less than tol apart on each axis (the float
+    // d2 rounds by far less than the 1e-4 margin below), so it lies in the cells of a grid of 4 tol (double precision floor) that the
+    // span pos +- tol covers: one or two a side. HOST speed (2026-11-26, Skater XL maps: 4.9 s of BerlinXL's 6 s bake was this weld
+    // over 27 hashed neighbour cells a vertex): the vertices sorted by fine cell, the cells found in a flat table; the partners are
+    // still every vertex within tol, sorted, so the passes below see the same lists.
     struct FineKey { std::int64_t x, y, z; bool operator==(const FineKey&) const = default; };
-    struct FineHash { std::size_t operator()(const FineKey& k) const {
-        return std::hash<std::int64_t>{}(k.x * 73856093ll ^ k.y * 19349663ll ^ k.z * 83492791ll); } };
-    const double g = 4.0 * static_cast<double>(tol);
-    const auto fine = [&](const Vec3& p) {
-        return FineKey{static_cast<std::int64_t>(std::floor(static_cast<double>(p.x) / g)), static_cast<std::int64_t>(std::floor(static_cast<double>(p.y) / g)),
-                       static_cast<std::int64_t>(std::floor(static_cast<double>(p.z) / g))};
+    const double g = 4.0 * static_cast<double>(tol), reach = static_cast<double>(tol) * 1.0001;
+    const auto floor_cell = [&](double v) { return static_cast<std::int64_t>(std::floor(v / g)); };
+    const auto fine = [&](const Vec3& p) { return FineKey{floor_cell(p.x), floor_cell(p.y), floor_cell(p.z)}; };
+    std::vector<FineKey> fine_of(pos.size());
+    for (std::uint32_t i = 0; i < pos.size(); ++i) fine_of[i] = fine(pos[i]);
+    std::vector<std::uint32_t> by_cell(pos.size());
+    std::iota(by_cell.begin(), by_cell.end(), 0u);
+    std::sort(by_cell.begin(), by_cell.end(), [&](std::uint32_t a, std::uint32_t b) {
+        const auto& p = fine_of[a]; const auto& q = fine_of[b];
+        if (p.z != q.z) return p.z < q.z;
+        if (p.y != q.y) return p.y < q.y;
+        if (p.x != q.x) return p.x < q.x;
+        return a < b;
+    });
+    std::vector<std::uint32_t> cell_begin; // into by_cell, one more than the cells
+    for (std::uint32_t i = 0; i < by_cell.size(); ++i)
+        if (i == 0 || !(fine_of[by_cell[i]] == fine_of[by_cell[i - 1]])) cell_begin.push_back(i);
+    const auto cells = cell_begin.size();
+    cell_begin.push_back(static_cast<std::uint32_t>(by_cell.size()));
+    std::size_t slots = 16;
+    while (slots < cells * 2) slots <<= 1;
+    std::vector<std::int32_t> table(slots, -1); // open addressing: a cell's index, -1 = empty
+    const auto slot_of = [&](const FineKey& k) {
+        std::uint64_t h = static_cast<std::uint64_t>(k.x) * 0x9E3779B97F4A7C15ull ^ static_cast<std::uint64_t>(k.y) * 0xC2B2AE3D27D4EB4Full ^
+                          static_cast<std::uint64_t>(k.z) * 0x165667B19E3779F9ull;
+        h ^= h >> 29;
+        return static_cast<std::size_t>(h) & (slots - 1);
     };
-    std::unordered_map<FineKey, std::vector<std::uint32_t>, FineHash> grid;
-    grid.reserve(pos.size());
-    for (std::uint32_t i = 0; i < pos.size(); ++i) grid[fine(pos[i])].push_back(i);
-    std::vector<std::uint32_t> first(pos.size() + 1, 0), partners;
-    for (std::uint32_t v = 0; v < pos.size(); ++v) {
-        first[v] = static_cast<std::uint32_t>(partners.size());
-        const auto f = fine(pos[v]);
-        for (std::int64_t z = -1; z <= 1; ++z) for (std::int64_t y = -1; y <= 1; ++y) for (std::int64_t x = -1; x <= 1; ++x) {
-            const auto it = grid.find(FineKey{f.x + x, f.y + y, f.z + z});
-            if (it == grid.end()) continue;
-            for (const auto w : it->second) if (w != v && d2(v, w) < tol2) partners.push_back(w);
-        }
-        std::sort(partners.begin() + first[v], partners.end());
+    for (std::size_t c = 0; c < cells; ++c) {
+        auto at = slot_of(fine_of[by_cell[cell_begin[c]]]);
+        while (table[at] != -1) at = (at + 1) & (slots - 1);
+        table[at] = static_cast<std::int32_t>(c);
     }
-    first[pos.size()] = static_cast<std::uint32_t>(partners.size());
+    const auto find_cell = [&](const FineKey& k) -> std::int64_t {
+        for (auto at = slot_of(k);; at = (at + 1) & (slots - 1)) {
+            const auto c = table[at];
+            if (c == -1) return -1;
+            if (fine_of[by_cell[cell_begin[static_cast<std::size_t>(c)]]] == k) return c;
+        }
+    };
+    // (each vertex's list on its own: worked out on several threads in chunks of vertices, then laid end to end in vertex order)
+    constexpr std::size_t kGrain = 8192;
+    std::vector<std::vector<std::uint32_t>> chunk_partners((pos.size() + kGrain - 1) / kGrain);
+    std::vector<std::uint32_t> first(pos.size() + 1, 0), partners;
+    parallel_ranges(pos.size(), kGrain, [&](std::size_t begin, std::size_t end) {
+        auto& out = chunk_partners[begin / kGrain];
+        for (auto v = static_cast<std::uint32_t>(begin); v < end; ++v) {
+            const auto from = out.size();
+            const double px = pos[v].x, py = pos[v].y, pz = pos[v].z;
+            const auto x0 = floor_cell(px - reach), x1 = floor_cell(px + reach);
+            const auto y0 = floor_cell(py - reach), y1 = floor_cell(py + reach);
+            const auto z0 = floor_cell(pz - reach), z1 = floor_cell(pz + reach);
+            for (auto z = z0; z <= z1; ++z) for (auto y = y0; y <= y1; ++y) for (auto x = x0; x <= x1; ++x) {
+                const auto c = find_cell(FineKey{x, y, z});
+                if (c < 0) continue;
+                for (auto at = cell_begin[static_cast<std::size_t>(c)]; at < cell_begin[static_cast<std::size_t>(c) + 1]; ++at) {
+                    const auto w = by_cell[at];
+                    if (w != v && d2(v, w) < tol2) out.push_back(w);
+                }
+            }
+            std::sort(out.begin() + static_cast<std::ptrdiff_t>(from), out.end());
+            first[v + 1] = static_cast<std::uint32_t>(out.size() - from); // (a count until the sums below)
+        }
+    });
+    for (std::size_t v = 0; v < pos.size(); ++v) first[v + 1] += first[v];
+    partners.reserve(first[pos.size()]);
+    for (auto& chunk : chunk_partners) { partners.insert(partners.end(), chunk.begin(), chunk.end()); chunk = {}; }
     // 0x82AC0CE0: per cell, each vertex takes the first earlier vertex of its cell within tol (cells are independent; ascending index
     // within a cell is the builder's list order).
     for (std::uint32_t v = 0; v < pos.size(); ++v)
@@ -129,7 +201,7 @@ std::vector<std::uint32_t> park_fuse_weld(std::span<const Vec3> pos, float tol) 
         const auto z0 = cell(pos[v].z - tol, origin.z), z1 = cell(pos[v].z + tol, origin.z);
         for (auto cz = z0; cz <= z1; ++cz) for (auto cy = y0; cy <= y1; ++cy) for (auto cx = x0; cx <= x1; ++cx) {
             const auto k = key_of(cx, cy, cz);
-            if (!keys.count(k)) continue;
+            if (!std::binary_search(keys.begin(), keys.end(), k)) continue;
             for (auto at = first[v]; at < first[v + 1]; ++at) {
                 const auto w = partners[at];
                 if (key[w] != k) continue;
@@ -142,18 +214,70 @@ std::vector<std::uint32_t> park_fuse_weld(std::span<const Vec3> pos, float tol) 
 }
 
 namespace {
+// HOST (custom maps' bake_world_collision only): park_fuse_weld over the distinct positions. bake_world_collision gives every triangle
+// its own three vertices, so a corner comes 6 to 16 times over (more where slivers meet), and park_fuse_weld's cell scans compare the
+// copies with each other: 114 s of a 118 s bake on Bralunit Lane (7.8 M positions, 2026-11-26). An exact copy takes its first
+// occurrence's representative, which is the weld's own answer for it (a copy's earliest partner within tol in its cell is that
+// occurrence or one before it); the distinct positions keep their order of first occurrence and the bounding box, so the weld's cells
+// and "lowest index" are the same.
+std::vector<std::uint32_t> distinct_weld(std::span<const Vec3> pos, float tol) {
+    using Bits = std::array<std::uint32_t, 3>;
+    std::vector<Bits> bits(pos.size());
+    for (std::size_t i = 0; i < pos.size(); ++i) {
+        std::memcpy(&bits[i][0], &pos[i].x, 4);
+        std::memcpy(&bits[i][1], &pos[i].y, 4);
+        std::memcpy(&bits[i][2], &pos[i].z, 4);
+    }
+    // each position's first occurrence (identical bits), in one pass over a flat hash table of the first occurrences
+    std::vector<std::uint32_t> first_of(pos.size());
+    std::size_t slots = 16;
+    while (slots < pos.size() * 2) slots <<= 1;
+    std::vector<std::uint32_t> table(slots, 0); // a first occurrence + 1, 0 = empty
+    for (std::uint32_t i = 0; i < pos.size(); ++i) {
+        std::uint64_t h = (static_cast<std::uint64_t>(bits[i][0]) * 0x9E3779B97F4A7C15ull) ^ (static_cast<std::uint64_t>(bits[i][1]) * 0xC2B2AE3D27D4EB4Full) ^
+                          (static_cast<std::uint64_t>(bits[i][2]) * 0x165667B19E3779F9ull);
+        h ^= h >> 31;
+        for (auto s = static_cast<std::size_t>(h) & (slots - 1);; s = (s + 1) & (slots - 1)) {
+            if (table[s] == 0) { table[s] = i + 1; first_of[i] = i; break; }
+            if (bits[table[s] - 1] == bits[i]) { first_of[i] = table[s] - 1; break; }
+        }
+    }
+    std::vector<std::uint32_t> distinct_index(pos.size(), 0), distinct_first;
+    std::vector<Vec3> distinct;
+    for (std::uint32_t i = 0; i < pos.size(); ++i)
+        if (first_of[i] == i) {
+            distinct_index[i] = static_cast<std::uint32_t>(distinct.size());
+            distinct.push_back(pos[i]);
+            distinct_first.push_back(i);
+        }
+    const auto welded = park_fuse_weld(distinct, tol);
+    std::vector<std::uint32_t> map(pos.size());
+    for (std::uint32_t i = 0; i < pos.size(); ++i) map[i] = distinct_first[welded[distinct_index[first_of[i]]]];
+    return map;
+}
+
 // The builder's stages after its meshes are in: weld, degenerate removal, coincident faces, edge matching, the plane and underside
 // stages, edge bytes, vertex disable, output. `park`: the skate.Park's ground plane (y = 0) stage runs (a custom map has no such
 // plane: its floor is ordinary geometry).
 std::vector<Triangle> fuse_core(std::vector<Vec3> pos, std::vector<Tri> tris, float tol, ParkFuseStats* stats, bool park) {
     ParkFuseStats st;
     st.vertices = pos.size();
+    // HOST diagnostic: SKATE3_BAKE_TIMING (environment) prints each stage's time (the custom maps' big bakes, research/SKATERXL_MAPS.md)
+    static const bool timing = [] { char* e = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&e, &n, "SKATE3_BAKE_TIMING") == 0 && e; std::free(e); return on; }();
+    auto stage_began = std::chrono::steady_clock::now();
+    const auto stage = [&](const char* name) {
+        if (!timing) return;
+        const auto now = std::chrono::steady_clock::now();
+        std::printf("BAKE_TIMING %s %.1f ms\n", name, std::chrono::duration<double, std::milli>(now - stage_began).count());
+        stage_began = now;
+    };
 
     // ---- 0x82AC10E8: weld (lowest index within tol, one pass over a cell hash) -------------------------------------------------
-    const std::vector<std::uint32_t> map = park_fuse_weld(pos, tol);
+    const std::vector<std::uint32_t> map = park ? park_fuse_weld(pos, tol) : distinct_weld(pos, tol); // (custom maps: the copies merged first)
     for (auto& t : tris) for (auto& v : t.v) v = map[v];
     for (std::uint32_t i = 0; i < map.size(); ++i) st.welded += map[i] != i;
 
+    stage("weld");
     // ---- 0x82AC2010: degenerate triangles (cross^2 == 0), stable ------------------------------------------------------------------
     const auto raw_cross = [&](const Tri& t) { return cross(sub(pos[t.v[1]], pos[t.v[0]]), sub(pos[t.v[2]], pos[t.v[0]])); };
     {
@@ -171,12 +295,26 @@ std::vector<Triangle> fuse_core(std::vector<Vec3> pos, std::vector<Tri> tris, fl
         const float inv = 1.0f / std::sqrt(std::fma(c.z, c.z, std::fma(c.y, c.y, c.x * c.x)));
         return Vec3{c.x * inv, c.y * inv, c.z * inv};
     };
+    stage("degenerate");
     // vertex -> triangles, ascending (0x82AC21D8)
-    std::vector<std::vector<std::uint32_t>> incident(pos.size());
-    for (std::uint32_t i = 0; i < tris.size(); ++i)
-        for (const auto v : tris[i].v) if (incident[v].empty() || incident[v].back() != i) incident[v].push_back(i);
+    // (one list end to end, a vertex's run found by its offset: a vector per vertex was millions of allocations on a Skater XL map)
+    struct Incident {
+        std::vector<std::uint32_t> first, list;
+        std::span<const std::uint32_t> operator[](std::size_t v) const { return {list.data() + first[v], first[v + 1] - first[v]}; }
+    } incident;
+    {
+        const auto distinct_corner = [](const Tri& t, std::size_t k) { for (std::size_t j = 0; j < k; ++j) if (t.v[j] == t.v[k]) return false; return true; };
+        incident.first.assign(pos.size() + 1, 0);
+        for (const auto& t : tris) for (std::size_t k = 0; k < 3; ++k) if (distinct_corner(t, k)) ++incident.first[t.v[k] + 1];
+        for (std::size_t v = 0; v < pos.size(); ++v) incident.first[v + 1] += incident.first[v];
+        incident.list.resize(incident.first.back());
+        std::vector<std::uint32_t> fill(incident.first.begin(), incident.first.end() - 1);
+        for (std::uint32_t i = 0; i < tris.size(); ++i)
+            for (std::size_t k = 0; k < 3; ++k) if (distinct_corner(tris[i], k)) incident.list[fill[tris[i].v[k]]++] = i;
+    }
     const auto index_in = [](const Tri& t, std::uint32_t v) { for (int k = 0; k < 3; ++k) if (t.v[static_cast<std::size_t>(k)] == v) return k; return -1; };
 
+    stage("incident");
     // ---- 0x828755B8: coincident opposite-facing faces of different pieces ----------------------------------------------------------
     const auto quad_partner = [&](std::uint32_t self, std::uint32_t x, std::uint32_t y) -> std::pair<std::int64_t, std::uint32_t> {
         // 0x82875438: a live triangle of the same piece (not `self`) with the directed edge y -> x; returns it and its third vertex
@@ -214,6 +352,7 @@ std::vector<Triangle> fuse_core(std::vector<Vec3> pos, std::vector<Tri> tris, fl
         }
     }
 
+    stage("coincident");
     // ---- 0x82875B20 / 0x82875CA8: edge matching (welded ids, reversed direction, the largest edge value wins) ------------------------
     std::vector<Vec3> normals(tris.size());
     for (std::uint32_t i = 0; i < tris.size(); ++i) if (!tris[i].dead) normals[i] = unit_normal(tris[i]);
@@ -246,6 +385,7 @@ std::vector<Triangle> fuse_core(std::vector<Vec3> pos, std::vector<Tri> tris, fl
         }
     }
 
+    stage("edge_matching");
     // ---- HOST (custom maps only, not TU3): resting edges. A map made in a modelling program has edges the builder cannot match: a
     // ramp standing on the floor without sharing its vertices, a wall on a floor tile, floor tiles that meet in a T. Such an edge
     // lies in the face of another triangle. It takes that face as its neighbour (the builder's edge value against the face's
@@ -253,10 +393,14 @@ std::vector<Triangle> fuse_core(std::vector<Vec3> pos, std::vector<Tri> tris, fl
     // it looks like instead of an open boundary for the wheels to catch on.
     if (!park) {
         struct Cell { std::int64_t x, y, z; bool operator==(const Cell&) const = default; };
-        struct CellHash { std::size_t operator()(const Cell& c) const { return std::hash<std::int64_t>{}(c.x * 73856093ll ^ c.y * 19349663ll ^ c.z * 83492791ll); } };
         constexpr float cell = 2.0f, plane_tol = 0.01f, slack = 0.002f;
         const auto cell_of = [&](float v) { return static_cast<std::int64_t>(std::floor(v / cell)); };
-        std::unordered_map<Cell, std::vector<std::uint32_t>, CellHash> grid;
+        // the live triangles of each 2 m cell their box (+ plane_tol) touches: (cell, triangle) pairs sorted by cell, the cells in a
+        // flat hash table (HOST speed, 2026-11-26: a hashed vector per cell was 0.6 s of BerlinXL's bake; a cell's triangles are still
+        // tried in ascending order)
+        struct Entry { Cell cell; std::uint32_t tri; };
+        std::vector<Entry> entries;
+        entries.reserve(tris.size() * 2);
         for (std::uint32_t c = 0; c < tris.size(); ++c) {
             if (tris[c].dead) continue;
             Vec3 lo = pos[tris[c].v[0]], hi = lo;
@@ -266,19 +410,56 @@ std::vector<Triangle> fuse_core(std::vector<Vec3> pos, std::vector<Tri> tris, fl
             }
             for (auto z = cell_of(lo.z - plane_tol); z <= cell_of(hi.z + plane_tol); ++z)
                 for (auto y = cell_of(lo.y - plane_tol); y <= cell_of(hi.y + plane_tol); ++y)
-                    for (auto x = cell_of(lo.x - plane_tol); x <= cell_of(hi.x + plane_tol); ++x) grid[Cell{x, y, z}].push_back(c);
+                    for (auto x = cell_of(lo.x - plane_tol); x <= cell_of(hi.x + plane_tol); ++x) entries.push_back({Cell{x, y, z}, c});
         }
-        for (std::uint32_t t = 0; t < tris.size(); ++t) {
+        std::sort(entries.begin(), entries.end(), [](const Entry& p, const Entry& q) {
+            if (p.cell.z != q.cell.z) return p.cell.z < q.cell.z;
+            if (p.cell.y != q.cell.y) return p.cell.y < q.cell.y;
+            if (p.cell.x != q.cell.x) return p.cell.x < q.cell.x;
+            return p.tri < q.tri;
+        });
+        std::vector<std::uint32_t> run_begin; // into entries, one more than the cells
+        for (std::uint32_t i = 0; i < entries.size(); ++i)
+            if (i == 0 || !(entries[i].cell == entries[i - 1].cell)) run_begin.push_back(i);
+        const auto runs = run_begin.size();
+        run_begin.push_back(static_cast<std::uint32_t>(entries.size()));
+        std::size_t slots = 16;
+        while (slots < runs * 2) slots <<= 1;
+        std::vector<std::int32_t> table(slots, -1);
+        const auto slot_of = [&](const Cell& k) {
+            std::uint64_t h = static_cast<std::uint64_t>(k.x) * 0x9E3779B97F4A7C15ull ^ static_cast<std::uint64_t>(k.y) * 0xC2B2AE3D27D4EB4Full ^
+                              static_cast<std::uint64_t>(k.z) * 0x165667B19E3779F9ull;
+            h ^= h >> 29;
+            return static_cast<std::size_t>(h) & (slots - 1);
+        };
+        for (std::size_t r = 0; r < runs; ++r) {
+            auto s = slot_of(entries[run_begin[r]].cell);
+            while (table[s] != -1) s = (s + 1) & (slots - 1);
+            table[s] = static_cast<std::int32_t>(r);
+        }
+        const auto find_run = [&](const Cell& k) -> std::int64_t {
+            for (auto s = slot_of(k);; s = (s + 1) & (slots - 1)) {
+                const auto r = table[s];
+                if (r == -1) return -1;
+                if (entries[run_begin[static_cast<std::size_t>(r)]].cell == k) return r;
+            }
+        };
+        // (each open edge on its own, on several threads: a triangle's own edges are the only ones it writes)
+        std::atomic<std::size_t> resting{0};
+        parallel_ranges(tris.size(), 4096, [&](std::size_t begin, std::size_t end) {
+        std::size_t found_here = 0;
+        for (auto t = static_cast<std::uint32_t>(begin); t < end; ++t) {
             if (tris[t].dead) continue;
             for (std::size_t k = 0; k < 3; ++k) {
                 if (tris[t].nbr[k] != -1) continue;
                 const Vec3 a = pos[tris[t].v[k]], b = pos[tris[t].v[(k + 1) % 3]];
                 const Vec3 mid{(a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f, (a.z + b.z) * 0.5f};
-                const auto at = grid.find(Cell{cell_of(mid.x), cell_of(mid.y), cell_of(mid.z)});
-                if (at == grid.end()) continue;
+                const auto run = find_run(Cell{cell_of(mid.x), cell_of(mid.y), cell_of(mid.z)});
+                if (run < 0) continue;
                 bool found = false;
                 float best = 0.f;
-                for (const auto c : at->second) {
+                for (auto e = run_begin[static_cast<std::size_t>(run)]; e < run_begin[static_cast<std::size_t>(run) + 1]; ++e) {
+                    const auto c = entries[e].tri;
                     if (c == t) continue;
                     const Vec3 n = normals[c], p0 = pos[tris[c].v[0]];
                     if (std::fabs(dot(n, sub(a, p0))) > plane_tol || std::fabs(dot(n, sub(b, p0))) > plane_tol) continue; // the edge is in the face's plane
@@ -292,11 +473,15 @@ std::vector<Triangle> fuse_core(std::vector<Vec3> pos, std::vector<Tri> tris, fl
                     const float m = park_fuse_edge_value(normals[t], n, sub(b, a));
                     if (!found || m > best) { best = m; found = true; }
                 }
-                if (found) { tris[t].val[k] = best; tris[t].rest[k] = true; ++st.resting_edges; }
+                if (found) { tris[t].val[k] = best; tris[t].rest[k] = true; ++found_here; }
             }
         }
+        resting += found_here;
+        });
+        st.resting_edges += resting;
     }
 
+    stage("resting_edges");
     // ---- 0x82874070 refit: an edge re-evaluated against a plane normal in place of this triangle's -----------------------------------
     const auto refit_edge = [&](std::uint32_t t, std::size_t k, std::int32_t nb_signed, Vec3 plane_n) {
         const auto nb = static_cast<std::size_t>(nb_signed);
@@ -371,6 +556,7 @@ std::vector<Triangle> fuse_core(std::vector<Vec3> pos, std::vector<Tri> tris, fl
         }
     }
 
+    stage("plane_underside");
     // ---- 0x82AC2438: edge bytes ---------------------------------------------------------------------------------------------------
     for (auto& t : tris) {
         if (t.dead) continue;
@@ -381,11 +567,15 @@ std::vector<Triangle> fuse_core(std::vector<Vec3> pos, std::vector<Tri> tris, fl
         }
     }
 
+    stage("edge_bytes");
     // ---- 0x82875200: vertex disable (flat fan, or a neighbour vertex on the front side of the first triangle) ----------------------
     const auto normalize = [](Vec3 v) { const float l = std::sqrt(std::fma(v.z, v.z, std::fma(v.y, v.y, v.x * v.x))); return l > 0.f ? Vec3{v.x / l, v.y / l, v.z / l} : v; };
     const auto add = [](Vec3 a, Vec3 b) { return Vec3{a.x + b.x, a.y + b.y, a.z + b.z}; };
-    for (std::uint32_t v = 0; v < pos.size(); ++v) {
-        std::vector<std::uint32_t> fan;
+    // (each vertex on its own, on several threads: a vertex sets only its own corner's byte of each triangle of its fan)
+    parallel_ranges(pos.size(), 16384, [&](std::size_t begin, std::size_t end) {
+    std::vector<std::uint32_t> fan;
+    for (auto v = static_cast<std::uint32_t>(begin); v < end; ++v) {
+        fan.clear();
         for (const auto t : incident[v]) if (!tris[t].dead) fan.push_back(t);
         if (fan.empty()) continue;
         const auto n0 = normals[fan[0]];
@@ -412,7 +602,9 @@ std::vector<Triangle> fuse_core(std::vector<Vec3> pos, std::vector<Tri> tris, fl
         }
         if (disable) for (const auto t : fan) tris[t].bytes[static_cast<std::size_t>(index_in(tris[t], v))] |= 0x40;
     }
+    });
 
+    stage("vertex_disable");
     // ---- output: one-sided triangles with edge bytes and surfaces (unit 0xA1; group 0) ------------------------------------------------
     std::vector<Triangle> out;
     for (const auto& t : tris) {
