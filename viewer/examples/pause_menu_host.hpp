@@ -2526,6 +2526,8 @@ private:
         if(const auto context=load_movie("source/screens/cas/createskater")){
             try{
                 create_skater_=std::make_unique<assets::CreateSkaterScreen>(context,cas_session());configure_screen(*create_skater_);
+                // ==== Custom Cosmetics ==== a custom item's tile shows the S3CE badge where a DLC item's shows the DLC icon
+                create_skater_->custom_item_icon=assets::AptTextureBinding{add_texture(ce_mods_icon::make_badge_texture()),ce_mods_icon::size,ce_mods_icon::size};
                 if(const auto popup=load_movie("source/screens/popup/sk8popup")){ // Edit Skater's confirmations (OpenPopup)
                     cas_popup_=std::make_unique<assets::ConfirmPopup>(popup);configure_screen(*cas_popup_);create_skater_->popup_screen=cas_popup_.get();}
                 // Colour swatches (SwatchRenderer_SetColour): solid 4x4 UI textures, one reserved slot per distinct colour on show.

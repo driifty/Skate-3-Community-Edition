@@ -222,8 +222,11 @@ on its slot. The form is checked as you type (the launcher's own pack checks). R
 starts `skate 3.exe` hidden in Edit Skater's set, puts the item on a new skater of its gender under the camera of its Edit Skater
 grid and saves eight views as the skater turns (about ten seconds; the slider turns the skater). Make Edit Skater Picture has the
 game make the item's grid picture as its own are made: the item worn by the skater, cut out on a transparent background and close
-on the item (a deck on its own, turned diagonal), 256 x 256, into the item's Edit Skater picture slot (and the pack picture when
-that is empty). Install & Enable installs the
+on the item (arms hanging, no board; a hat with the head bowed so the crown shows; shoes from the front left; a deck on its own,
+turned diagonal), 256 x 256, into the item's Edit Skater picture slot (and the pack picture when that is empty). Each kind
+of item has its own camera, set up in Blender against the game's own pictures (`tools/blender/cosmetic_picture_cameras.py`). In Edit
+Skater's grid a custom item's tile shows the S3CE badge where a DLC item's shows the DLC icon (the tick once it is worn).
+Install & Enable installs the
 pack in the launcher and ticks it; Export .sce writes the file to share; Save Project keeps the form with your images where they
 are; Open Pack loads an `.sce`, `.zip` or pack folder to change it (its items keep their ids, so skaters wearing them still find
 them). The game side is `skate 3.exe --cosmetic-preview OUT [--cosmetic-preview-angles N] --cosmetics-dir DIR`: every item of

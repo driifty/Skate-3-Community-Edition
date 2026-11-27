@@ -20,10 +20,13 @@
 #include <bit>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <tuple>
@@ -1965,7 +1968,90 @@ std::string CreateSkaterScreen::part_status(int part) const { // GetPartStatus 0
     if (worn >= 0) for (const int alt : wear_alternates(worn)) if (alt == part) return "owned";
     if (accept(f_locked, p)) return "locked";
     if (accept(f_dlc, p)) return "dlc";
+    if (is_custom_cosmetic_thumbnail(p.thumbnail)) return "dlc"; // ==== Custom Cosmetics ==== its icon: the S3CE mark (shape_override)
     return "none";
+}
+
+// ==== Custom Cosmetics ==== (HOST) A thumbnail tile (mThumbnails.mThumb<n>) holds its picture (an ImageRenderComponent named by its
+// image index, loaded by Game.ImageRenderer_Load from CAC_GetThumbnailFileName) and its status icon, mIcon, which the movie puts on
+// the frame labelled with CAC_GetInfoPanelType ("owned" tick, "locked", "dlc", "new"). On a custom item's tile in the "dlc" state
+// the icon's shapes are replaced by the S3CE mark: drawn once (for mIcon's first shape) over the box the glyph occupies, the rest
+// left out; the tile's own transform and fades apply (draw.place, draw.alpha).
+bool CreateSkaterScreen::shape_override(const AptInstance& inst, const CustomControlDraw& draw) const {
+    if (!custom_item_icon) return false;
+    static const bool trace = [] { // HOST diagnostic: SKATE3_CAS_ICON_TRACE=1 logs the tile shapes seen (once each) and the badges drawn
+        char* e = nullptr; std::size_t n = 0;
+        const bool on = _dupenv_s(&e, &n, "SKATE3_CAS_ICON_TRACE") == 0 && e && *e;
+        std::free(e);
+        return on;
+    }();
+    const auto note = [&](std::string_view why) {
+        if (!trace) return;
+        std::string chain;
+        for (const AptInstance* at = &inst; at; at = at->parent()) chain += (chain.empty() ? "" : "<") + at->name() + "#" + std::to_string(at->current_frame());
+        if (chain.find("mThumb") == std::string::npos) return;
+        static std::set<std::string> seen;
+        if (seen.insert(chain + std::string(why)).second) std::cout << "CAS_ICON_CHAIN " << why << ' ' << chain << '\n';
+    };
+    const AptInstance* icon = inst.parent();
+    for (int up = 0; icon && icon->name() != "mIcon" && up < 6; ++up) icon = icon->parent();
+    if (!icon || icon->name() != "mIcon" || !icon->parent()) { note("no-mIcon"); return false; }
+    { // the "dlc" segment: from its label to the next state's label (the glyph animates, frame 15 on)
+        const auto dlc = icon->frame_of_label("dlc");
+        std::uint32_t end = icon->frame_count();
+        for (const char* label : {"none", "owned", "locked", "new"})
+            if (const auto f = icon->frame_of_label(label); f && dlc && *f > *dlc) end = std::min(end, *f);
+        if (!dlc || icon->current_frame() < *dlc || icon->current_frame() >= end) {
+            note(dlc ? "not-dlc-frame(dlc=" + std::to_string(*dlc) + ".." + std::to_string(end) + ")" : std::string("no-dlc-label"));
+            return false;
+        }
+    }
+    std::string asset; // the tile's picture
+    const std::function<void(const AptInstance&)> find = [&](const AptInstance& at) {
+        if (!asset.empty()) return;
+        if (at.script)
+            if (const auto type = at.script->props.find("_type"); type != at.script->props.end() && type->second.kind == AptValue::Kind::string &&
+                                                                type->second.text == "ImageRenderComponent")
+                if (const auto a = image_assets_.find(at.name()); a != image_assets_.end()) { asset = a->second; return; }
+        at.for_each_child(find);
+    };
+    find(*icon->parent());
+    const auto slash = asset.find_last_of("\\/");
+    if (asset.empty() || !is_custom_cosmetic_thumbnail(slash == std::string::npos ? asset : asset.substr(slash + 1))) {
+        note("not-custom(" + asset + ")");
+        return false;
+    }
+    const AptInstance* first = nullptr; // mIcon's lowest shape draws the mark; the others are dropped
+    const std::function<void(const AptInstance&)> lowest = [&](const AptInstance& at) {
+        if (first) return;
+        if (at.movie().geometry && at.movie().geometry->shape(static_cast<std::int32_t>(at.character_id()))) { first = &at; return; }
+        at.for_each_child(lowest);
+    };
+    icon->for_each_child(lowest);
+    if (&inst != first) return true;
+    const auto* shape = inst.movie().geometry->shape(static_cast<std::int32_t>(inst.character_id()));
+    float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+    for (const auto& e : shape->elements)
+        for (const auto& v : e.positions) { x0 = std::min(x0, v.x); y0 = std::min(y0, v.y); x1 = std::max(x1, v.x); y1 = std::max(y1, v.y); }
+    if (x1 < x0) return true;
+    const float cx = (x0 + x1) * .5f, cy = (y0 + y1) * .5f, half = std::max(x1 - x0, y1 - y0) * .5f;
+    if (trace)
+        std::cout << "CAS_ICON " << icon->parent()->name() << ' ' << asset << " shape " << inst.character_id() << " box " << x0 << ',' << y0
+                  << ' ' << x1 << ',' << y1 << " elements " << shape->elements.size() << '\n';
+    const std::uint32_t start = static_cast<std::uint32_t>(draw.vertices.size());
+    const auto corner = [&](float u, float v) {
+        render::UiVertex vertex;
+        draw.place(cx - half + 2.f * half * u, cy - half + 2.f * half * v, vertex);
+        vertex.uv[0] = u; vertex.uv[1] = v;
+        for (int k = 0; k < 3; ++k) vertex.colour[k] = 1.f;
+        vertex.colour[3] = std::clamp(draw.alpha, 0.f, 1.f);
+        vertex.texture = custom_item_icon->slot;
+        draw.vertices.push_back(vertex);
+    };
+    corner(0.f, 0.f); corner(1.f, 0.f); corner(1.f, 1.f);
+    corner(0.f, 0.f); corner(1.f, 1.f); corner(0.f, 1.f);
+    draw.batches.push_back(render::UiBatch{start, 6, false});
+    return true;
 }
 
 std::vector<const Collection*> CreateSkaterScreen::presets() const { // GetCollections(cac_presets): the leaf presets by key

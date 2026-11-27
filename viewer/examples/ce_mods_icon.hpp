@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <span>
+#include <vector>
 
 namespace skate3::viewer::host::ce_mods_icon {
 
@@ -43,16 +44,12 @@ inline constexpr Point lower_left[]{
 inline constexpr std::array<std::span<const Point>, 4> contours{upper_left, upper_right, lower_right, lower_left};
 } // namespace artwork
 
-inline assets::SkateTexture make_texture() {
+// The emblem's coverage per pixel, 0..16 (4 x 4 samples), inset by `mark_inset` of the size on each side.
+inline std::vector<std::uint8_t> emblem_coverage(float mark_inset) {
     constexpr int samples = 4;
     constexpr int sample_width = size * samples;
-    constexpr float mark_inset = 0.145f;
-    constexpr float mark_scale = (1.f - 2.f * mark_inset) / 729.f;
-    constexpr float tile_half_width = 0.418f;
-    constexpr float corner_radius = 0.028f;
-    assets::SkateTexture icon{"ce:mods-icon", size, size};
-    icon.rgba.resize(size * size * 4);
-
+    const float mark_scale = (1.f - 2.f * mark_inset) / 729.f;
+    std::vector<std::uint8_t> coverage(size * size, 0);
     for (std::uint32_t y = 0; y < size; ++y) {
         std::array<int, size> cutout{};
         for (int sub_y = 0; sub_y < samples; ++sub_y) {
@@ -78,22 +75,75 @@ inline assets::SkateTexture make_texture() {
                 }
             }
         }
+        for (std::uint32_t x = 0; x < size; ++x) coverage[y * size + x] = static_cast<std::uint8_t>(std::min(cutout[x], 16));
+    }
+    return coverage;
+}
+
+// The rounded tile: 1 inside, 0 outside, antialiased over a pixel.
+inline float tile_cover(std::uint32_t x, std::uint32_t y, float tile_half_width, float corner_radius) {
+    const float u = (x + 0.5f) / size;
+    const float v = (y + 0.5f) / size;
+    const float dx = std::abs(u - 0.5f) - tile_half_width + corner_radius;
+    const float dy = std::abs(v - 0.5f) - tile_half_width + corner_radius;
+    const float edge = std::hypot(std::max(dx, 0.f), std::max(dy, 0.f)) + std::min(std::max(dx, dy), 0.f) - corner_radius;
+    return std::clamp(0.5f - edge * size, 0.f, 1.f);
+}
+
+inline assets::SkateTexture make_texture() {
+    const auto cutout = emblem_coverage(0.145f);
+    assets::SkateTexture icon{"ce:mods-icon", size, size};
+    icon.rgba.resize(size * size * 4);
+    for (std::uint32_t y = 0; y < size; ++y)
         for (std::uint32_t x = 0; x < size; ++x) {
             // The underlying APT artwork supplies the accent and glow through
             // the emblem. Limit the outer tile to the neighboring icons' footprint.
-            const float u = (x + 0.5f) / size;
-            const float v = (y + 0.5f) / size;
-            const float dx = std::abs(u - 0.5f) - tile_half_width + corner_radius;
-            const float dy = std::abs(v - 0.5f) - tile_half_width + corner_radius;
-            const float edge = std::hypot(std::max(dx, 0.f), std::max(dy, 0.f))
-                + std::min(std::max(dx, dy), 0.f) - corner_radius;
-            const float tile = std::clamp(0.5f - edge * size, 0.f, 1.f);
+            const float tile = tile_cover(x, y, 0.418f, 0.028f);
             const auto out = (y * size + x) * 4;
             icon.rgba[out] = 28;
             icon.rgba[out + 1] = 44;
             icon.rgba[out + 2] = 53;
-            icon.rgba[out + 3] = static_cast<std::uint8_t>(std::lround(255.f * tile * (1.f - cutout[x] / 16.f)));
+            icon.rgba[out + 3] = static_cast<std::uint8_t>(std::lround(255.f * tile * (1.f - cutout[y * size + x] / 16.f)));
         }
+    return icon;
+}
+
+// ==== Custom Cosmetics ==== the S3CE badge an Edit Skater tile of a custom item shows where a DLC item's tile shows the DLC icon
+// (CreateSkaterScreen::custom_item_icon). User, 2026-11-27: "make it so its just the blue thing, so it sits like how the dlc icon
+// sits, no border": the emblem alone in the light blue of Edit Skater's own tile glyphs (createskater.rx2's tick / lock / DLC
+// plug), with their soft glow round it, on a transparent square.
+inline assets::SkateTexture make_badge_texture() {
+    const auto mark = emblem_coverage(0.06f);
+    std::vector<float> glow(size * size, 0.f); // the coverage blurred (two box passes, radius 4) for the halo
+    {
+        std::vector<float> a(size * size), b(size * size);
+        for (std::uint32_t i = 0; i < size * size; ++i) a[i] = mark[i] / 16.f;
+        constexpr int r = 4;
+        for (int pass = 0; pass < 2; ++pass) {
+            for (int y = 0; y < int(size); ++y)
+                for (int x = 0; x < int(size); ++x) {
+                    float s = 0.f;
+                    for (int k = -r; k <= r; ++k) s += a[std::size_t(y) * size + std::size_t(std::clamp(x + k, 0, int(size) - 1))];
+                    b[std::size_t(y) * size + std::size_t(x)] = s / (2 * r + 1);
+                }
+            for (int y = 0; y < int(size); ++y)
+                for (int x = 0; x < int(size); ++x) {
+                    float s = 0.f;
+                    for (int k = -r; k <= r; ++k) s += b[std::size_t(std::clamp(y + k, 0, int(size) - 1)) * size + std::size_t(x)];
+                    a[std::size_t(y) * size + std::size_t(x)] = s / (2 * r + 1);
+                }
+        }
+        glow = std::move(a);
+    }
+    assets::SkateTexture icon{"ce:custom-item-icon", size, size};
+    icon.rgba.resize(size * size * 4);
+    constexpr float fill[3]{165.f, 220.f, 255.f}, halo[3]{70.f, 160.f, 255.f};
+    for (std::uint32_t i = 0; i < size * size; ++i) {
+        const float m = mark[i] / 16.f, g = std::clamp(glow[i] * 0.55f, 0.f, 1.f);
+        const float a = m + g * (1.f - m);
+        for (int k = 0; k < 3; ++k)
+            icon.rgba[i * 4 + k] = static_cast<std::uint8_t>(std::lround(a > 0.f ? (fill[k] * m + halo[k] * g * (1.f - m)) / a : 0.f));
+        icon.rgba[i * 4 + 3] = static_cast<std::uint8_t>(std::lround(255.f * a));
     }
     return icon;
 }
