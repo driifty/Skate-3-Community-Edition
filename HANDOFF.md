@@ -20,14 +20,14 @@ intros", research/CUSTOM_MAPS.md "Party Play and online", docs/CUSTOM_MAPS.md "C
   fixed while recording: the custom game's HUD showed the retail template's title ("Wrong Hole"); now title_id "#" + s3_title.
 - Not checked: real players / pads, Wispp's client in a session with ours after the spawn change, custom S.K.A.T.E. / HoM / 1-Up
   ONLINE (Party Play only). Rebuilt after the title fix: ctest 229/229. Test folder (Online Fixes, build 982287) predates the
-  title fix. ALL UNCOMMITTED on online-fixes.
+  title fix.
 - Leaderboard bugs (user: points "listed in the thing as mine and vise versa"; a kick "in a challenge ... the username just gets
   like darkened", the wrong one): research/ONLINE.md "The challenge leaderboard". Reproduced with 2-3 hidden clients (scratchpad
   kick3.ps1 / duo.ps1). Fixed: hud_leaderboard.cpp re-runs SetupScreen when the names by rank change (the movie draws row i under
   mNameArray[i]; scores and the kicked player's dimmed "--" went under stale names; Party Play shares it); main.cpp: on SKATE 2
   graphs the board's highlight ("you") is this game's player, not the turn's; LeaderboardHUDInit highlights network_local_player;
   OnlineChallengeComplete's table row is this game's own. The kick itself was always right (all three screens). Full build,
-  ctest 229/229; test folder Online Fixes refreshed to build 124636 (config.ini kept). Still uncommitted.
+  ctest 229/229; test folder Online Fixes refreshed to build 124636 (config.ini kept).
 - Startup sequence off by default (user: "make the default config for the startup shi to be turned off"): playtest_config.hpp
   default_text `startup_sequence = off`, main.cpp boot_default false in every build, the config test flipped; research/
   BUGFIX_NOV20.md 6. The Online Fixes folder's own config.ini line set to off (other folders keep theirs).
@@ -49,7 +49,7 @@ intros", research/CUSTOM_MAPS.md "Party Play and online", docs/CUSTOM_MAPS.md "C
   Challenge Map opened signed out signs in and refills (ChallengeMapScreen::relist); signing out in a session shows TU3's
   in-session prompt, the server logs the player leaving, the pause menu is the offline one. Launcher window rendered
   offscreen only (not clicked through for real). ctest 229/229; Online Fixes folder build 242518 (config.ini kept: the user
-  had set online_speed on there). ALL UNCOMMITTED on online-fixes.
+  had set online_speed on there).
 - Bare folder (user, "wtf?" + a screenshot: the old "Select and verify" wizard, "Unsupported executable build."): the Online
   Fixes folder's gamedata\ was gone (deleted between 19:06 and 19:10, not by this session; not in the Recycle Bin), and the
   launcher needs gamedata\sce-build.json to know skate 3.exe. Now launcher.exe carries its game's stamp and the default
@@ -64,6 +64,10 @@ intros", research/CUSTOM_MAPS.md "Party Play and online", docs/CUSTOM_MAPS.md "C
   The user's 20:06 run (old build) showed why it locked: the popup over the map, closed with Back, popped the map too.
   Checked hidden: instant sign-in -> map; server started after the click (scratchpad slow_signin.ps1) -> popup, then map;
   no server -> failure popup after 8 s, OK -> crossbar. ctest 229/229.
+- COMMITTED (user: "merge all this shi into main then tell main to build a playtest folder ...uild-dist\playtest"):
+  35580139 (the work) + a8a44b34 (main c622a953 merged in: clean, no conflicts; build, ctest 229/229, launcher 119/119, the
+  slow sign-in run OK). Not pushed. The merge into main and the build-dist\playtest folder are the CE main session's
+  (asked by message; this session never touches the clone's checkout).
 COMMUNITY EDITION: COSMETIC BUILDER (2026-11-26, branch `cosmetic-builder`, worktree ..\skate3-ce-custom-cosmetics, from main
 783dcea9 = Custom Cosmetics merged and pushed; mods session C; user: "add a dev toggle to the launcher where when turned on it shows
 our buttons that says like cosmetic builder, it should have a place to put your images a place to fill out all the metadata feilds
