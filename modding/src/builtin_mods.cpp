@@ -1755,11 +1755,16 @@ public:
 };
 
 // ==== Party Play+ ==== (user 2026-11-24: Drifty's party mod, PP.CT / the launcher's "extended pp" patch for the recomp exe,
-// brought into the game: "Yes, build it"). The game reads the switch itself (main.cpp party_play_plus_on,
-// PartyPlayScreen::party_plus, party_play::Host::min_players): nothing to start or stop here.
+// brought into the game: "Yes, build it"). The Party Play host reads the saved countdown preference when a match starts.
 class PartyPlayPlus final : public Mod {
 public:
-    void start() override {}
+    static constexpr const char* skip_countdown_key = "skip_countdown";
+    void start() override {
+        screens.push_back(screen("party-play", "Party Play+", {
+            toggle_row("Skip 3-2-1 Countdown", [this] { return storage.flag(skip_countdown_key, false); },
+                       [this](bool skip) { storage.set(skip_countdown_key, skip); storage.save(); }),
+        }));
+    }
     void stop() override {}
 };
 
@@ -2019,6 +2024,10 @@ void ModManager::on_choice(std::function<void(const ModInfo&)> saved) { impl_->o
 const std::vector<ModInfo>& ModManager::mods() const { return impl_->mods; }
 bool ModManager::is_running(const std::string& id) const {
     return std::any_of(impl_->running.begin(), impl_->running.end(), [&](const auto& m) { return m->id == id; });
+}
+bool ModManager::party_play_skip_countdown() const {
+    const auto* mod = impl_->mod("party-play-plus");
+    return mod && mod->storage.flag(PartyPlayPlus::skip_countdown_key, false);
 }
 std::vector<std::string> ModManager::take_log() { return std::exchange(impl_->game.log, {}); }
 

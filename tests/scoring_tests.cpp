@@ -119,6 +119,20 @@ int main() {
         CHECK(r.m.state().multiplier >= 2.f && r.m.state().multiplier <= 3.f);
         CHECK(mults()[1] == 1.5f);
     }
+    { // Party Play disables the multiplier while still banking each sequence.
+        Run r;
+        const auto unscaled = [](FrameInput frame) { frame.multiplier_active = false; return frame; };
+        for (int i = 0; i < 8; ++i) {
+            r.ticks(5, unscaled(ground()));
+            r.ticks(40, unscaled(air(i % 2 ? "kickflip" : "inwardheelflip")));
+            r.ticks(1, unscaled(landing(2)));
+            r.ticks(30, unscaled(ground()));
+        }
+        CHECK(r.count(EventType::sequence_finished) == 8);
+        CHECK(r.m.state().multiplier == 1.f);
+        for (const auto& e : r.log)
+            if (e.type == EventType::sequence_finished) CHECK(e.value > 0.f && e.value <= 100.f && e.value2 == 1.f);
+    }
     { // bail: the sequence is scaled by WipeoutSequencePenalty (0), the line ends into the session, multiplier back to 1
         Run r; flip(r); r.ticks(5, ground()); r.ticks(40, air("inwardheelflip"));
         FrameInput w; w.filtered = FilteredState::wipeout; w.physical_state = 300; r.ticks(10, w);

@@ -16,16 +16,28 @@
   },
   "groups": {
     "optional_skate1_preview_world": {
-      "entry": "San Vanelona (Skate 1 Preview), enabled by SKATE1_DATA.",
+      "entry": "San Vanelona (Skate.) under Challenge Map > Locations, enabled by config.ini skate1_data or SKATE1_DATA.",
       "inputs": [
         {
-          "path": "SKATE1_DATA/content/world/stream/BAM.xst, BAM.xsm, BAM.xsf and optional BAM.loc",
+          "path": "SKATE1_DATA/content/world/stream/BAM.xst, BAM.xsm, BAM.xss, BAM.xsf and optional BAM.loc",
           "status": "retail-direct",
-          "producer": "User-provided Xbox 360 Skate (2007) preview data folder. This input is independent of the Skate 3 installer.",
-          "verification": "skate3_district_check --skate1-district <data dir>"
+          "producer": "User-provided Xbox 360 Skate (2007) ISO or data folder. CE opens the ISO in place and skips its unused movie directory.",
+          "verification": "skate3_district_check --skate1-district <ISO or data folder>"
         }
       ],
-      "notes": "Tested with the August 7, 2007 preview. The runtime reads the original files in place. Material, collision and rail decoding use the original assets with CE's renderer and physics. No assets are shipped."
+      "notes": "Tested with the August 7, 2007 preview data folder and an Xbox 360 retail image. CE reads the Free Skate roster from skater.vlt and the destinations from BAM.loc. CSPA flags select the higher detail representation for overlapping cells. CE renders the original world, collision and rails without extracting or shipping these files."
+    },
+    "optional_skate1_party_play": {
+      "entry": "Spot Battle in Party Play when skate1_data or SKATE1_DATA is set. Inspect with skate3_district_check --skate1-spot-battles <ISO or data folder>.",
+      "inputs": [
+        {
+          "path": "data/db/skater.vlt and skater.bin, data/content/world/stream/BAM.loc, data/big/missions.big, english.big, scene.big (data/scene/ice.bin), and miscgame.big (preview: misc.big)",
+          "status": "retail-direct",
+          "producer": "User-provided Xbox 360 Skate (2007) ISO or preview data folder. The catalog reads these files in place.",
+          "verification": "The retail image resolves all 26 local battles' LocationID display strings, attempt and observer locators, volume references and camera tracks."
+        }
+      ],
+      "notes": "The local party roster uses the Skate 3 Spot Battle graph with Skate's authored turn limits, rounds, and scoring boxes. Retail volumes come from the BAM stream, and the preview supplies mission arenas. Compiled RW4 location descriptors provide indexed spawn transforms. Local turns use SkateAttemptSpawnPoint slot 0 for every active rider and the Location slot of each waiting player. The online variants are outside the local implementation."
     },
     "ce_mods_menu_icon": {
       "entry": "Mods row in the pause menu Options tab.",

@@ -852,7 +852,9 @@ struct RangeReader {
 std::vector<StreamCollection> parse_stream_collections(std::span<const std::uint8_t> xss, std::span<const std::uint8_t> xsm) {
     const Be s{xss, "CSPA"};
     if (xss.size() < 24 || std::memcmp(xss.data(), "CSPA", 4) != 0) s.fail("not a .xss");
-    if (s.u32(4) != 3) s.fail("version " + std::to_string(s.u32(4)));
+    // The older CSPA has the same spatial records but a different CMAP layout.
+    const auto version = s.u32(4);
+    if (version != 3 && !(version == 2 && xsm.empty())) s.fail("version " + std::to_string(version));
     const std::uint32_t count = s.u32(16);
     s.need(24, std::uint64_t(count) * 80, "entries");
     std::unordered_map<std::uint64_t, std::size_t> by_id;

@@ -82,6 +82,7 @@ namespace party_ghost = skate3::viewer::party_ghost;
 #include "online_play.hpp" // ==== online ==== online play on the Skate 2 Rust port's servers
 #if defined(SKATE3_HAS_MISSIONS)
 #include "skate2_online_places.hpp" // ==== skate 2 world ==== Skate 2's own online places in San Vanelona
+#include "skate3/assets/skate1_challenges.hpp"
 #endif
 #include "online_looks.hpp" // ==== online ==== which skater each other player's puppet shows
 #include "skate2_skater.hpp" // ==== online ==== a Skate 2 player's skater from Skate 2's own data
@@ -2719,6 +2720,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(config.online_challenge)online_settings.challenge=*config.online_challenge;
                 if(config.skate_barrier_break)skate_barrier_break=*config.skate_barrier_break; // ==== barrier break ====
                 if(config.skate2_data&&!config.skate2_data->empty())_putenv_s("SKATE2_DATA",config.skate2_data->c_str()); // ==== online ==== where online_facts::Skate2Tricks::find_db_big looks first
+                if(config.skate1_data&&!config.skate1_data->empty())_putenv_s("SKATE1_DATA",config.skate1_data->c_str());
                 if(config.living_world)lw_enabled=*config.living_world; // ==== iso playtest ==== living_world = on / off (a later --living-world still turns it on)
                 if(config.input_delay_ms)input_delay_ms=*config.input_delay_ms; // ==== input delay ==== [dev]
                 if(config.pad_poll_hz)pad_poll_hz=*config.pad_poll_hz; // ==== pad poll rate ==== [dev]
@@ -4097,6 +4099,26 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         if(mission_entries_enabled)mission_host=std::make_unique<viewer::host::MissionHost>(viewer::host::resolve_demo_asset(mission_bundle),mission_inspect,worlds.district_of(options.map),false,session.active);
         if(mission_host)mission_host->set_worlds(&worlds); // ==== worlds ====
         if(mission_host)mission_host->set_custom_maps(custom_districts); // ==== custom maps ==== their Locations rows travel to the .blend
+        if(mission_host){
+            static const auto skate1_locations=[]{
+                missions::MapDistrict district;
+                district.title="San Vanelona (Skate.)";
+                district.world=std::string(assets::kSkate1WorldStem);
+                if(const auto data=assets::find_skate1_data())try{
+                    for(const auto& stop:assets::skate1_free_skate_starts(*data)){
+                        const auto& location=stop.location;
+                        missions::MapLocation row{"fe:skate1_"+location.name,stop.title,
+                                                  "Travel to "+stop.title+" in San Vanelona.",location.name};
+                        for(std::size_t i=0;i<4;++i)std::copy(location.rows[i].begin(),location.rows[i].end(),row.transform.begin()+i*4);
+                        row.transform[15]=1.f;
+                        district.locations.push_back(std::move(row));
+                    }
+                }catch(const std::exception& e){std::cout<<"SKATE1_WORLD teleports unavailable: "<<e.what()<<'\n';}
+                std::cout<<"MISSION_MAP San Vanelona (Skate.) locations "<<district.locations.size()<<'\n';
+                return district;
+            }();
+            if(!skate1_locations.locations.empty())mission_host->add_map_district(skate1_locations);
+        }
         // ==== skate 2 world ==== San Vanelona's teleports in the Locations tab: Skate 2's own pause Map groups (Landmarks, Plazas, Skate
         // Parks, Spawn Points: missions/skate2_challenge.hpp skate2_teleport_groups), each place at its start locator in BAM_Sim.loc. A row
         // teleports in San Vanelona and travels there from a Skate 3 district (MissionHost::add_map_district). HOST: the four category
@@ -9596,7 +9618,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     assets::TrickDisplayEvents events{};
 #if defined(SKATE3_HAS_MISSIONS)
                     score_feed.manuals_are_connectors=!(online_host&&online_host->running())||online_host->manuals_connect(); // ==== online ==== the running round's rule for the local skater
-                    score_feed.multiplier_active=!(online_host&&online_host->running())||online_host->multiplier_active(); // ==== online ==== Spot Battle and 1-Up score without the multiplier
+                    score_feed.multiplier_active=party_play_arg.empty()&&(!(online_host&&online_host->running())||online_host->multiplier_active());
 #endif
                     if(score_feed.tick(out,frame,hud_input,events)&&!online_hud_watching)menu->trick_display_screen()->publish(hud_input,events);
                     online_play::Session::instance().set_local_hud(online_hud::encode(score_feed.hud_record())); // ==== online ==== this tick's trick HUD record for the frames
@@ -13761,6 +13783,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(!party&&viewer.presented_frames()>=30&&options.game_big_dir&&(!party_prepared.valid()||party_prepared.wait_for(std::chrono::seconds(0))==std::future_status::ready)){ // the scene has settled (the arrival's own teleport is done) and its data is read
                     party=std::make_unique<party_play::Host>();
                     party->min_players=party_play_plus_on(mod_launcher)?1:2; // ==== Party Play+ ====
+                    party->skip_countdown=mod_manager.party_play_skip_countdown();
                     party->scorable=[&](int id){return score_feed.loaded()?score_feed.catalog().info(id):nullptr;};
                     party->trick_label=[&](int id)->std::string{const auto* i=score_feed.loaded()?score_feed.catalog().info(id):nullptr;return i?i->name:std::to_string(id);};
                     // ABDHUDData's trick: TrickScoringSettings(trick)'s HAL name and its first input's gesture (research/PARTY_PLAY.md 14)
@@ -16401,6 +16424,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     else{
                         carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
                         MapTravelRequest request{};request.map=map;request.spawn_at=party_request->start;request.party_play=true;
+                        if(party_request->arrival_heading)request.spawn_yaw=std::to_string(*party_request->arrival_heading*57.29578f);
                         {std::string pros;for(const auto& r:menu->party_play_recipes())pros+=(pros.empty()?"":",")+r;request.party_play_arg=party_request->challenge+":"+pros;}
                         next_map=request;carried_loader=std::move(menu);
                         std::cout<<"PARTY_PLAY travelling to "<<party_request->challenge<<" ("<<map.string()<<" at "<<party_request->start<<")\n";break;
@@ -19945,6 +19969,7 @@ static int deck_viewer_main(int argc,char** argv){
                 const auto last=std::min(i+2,arguments.size());arguments.erase(arguments.begin()+i,arguments.begin()+last);}else ++i;}
             arguments[2]=arrival->map.string();
             arguments.insert(arguments.end(),{"--spawn",arrival->spawn_at,"--mission-inspect","fe:party_play","--menu-open","0"});
+            if(!arrival->spawn_yaw.empty())arguments.insert(arguments.end(),{"--spawn-yaw",arrival->spawn_yaw});
             for(std::size_t i=3;i+1<arguments.size();){if(arguments[i]=="--party-play"){arguments.erase(arguments.begin()+i,arguments.begin()+i+2);}else ++i;}
             if(!arrival->party_play_arg.empty())arguments.insert(arguments.end(),{"--party-play",arrival->party_play_arg}); // ==== Party Play ==== the rounds run there
             if(!party_play_next_inputs.empty())arguments.insert(arguments.end(),{"--menu-input",party_play_next_inputs}); // a --menu-input script runs one "|" part per scene

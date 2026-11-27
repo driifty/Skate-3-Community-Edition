@@ -581,6 +581,12 @@ ModelOut process_model(std::span<const std::uint8_t> data, std::uint64_t asset_i
                 md.binding_guids.push_back(guid_of(role));
             }
             r.parameters = params;
+            if (layout == Rx2Layout::skate1 && light) {
+                // The preview binds monoLightmap_Dot from the authored channel.
+                // The other channels are lighting for other materials sharing the atlas.
+                const auto channel = first_value(params, kSkate2LightmapChannel);
+                if (!channel.empty()) r.parameters.push_back({"__skate1_mono_lightmap", {channel}});
+            }
             char provenance[256];
             std::snprintf(provenance, sizeof provenance,
                           "{\"asset_id\": \"%s\", \"mesh_index\": %zu, \"source_offsets\": {\"mesh_info\": %llu, \"vertex_buffer\": %llu, \"face_buffer\": %llu}}",
@@ -806,19 +812,22 @@ static District load_district_impl(WorldArchive* world, const std::filesystem::p
         }
     };
     if (!world) {
-        const auto result = visit_skate1_world(skate1_data, [&](const AtocRecord& rec, std::span<const std::uint8_t> bytes) {
+        const auto result = visit_skate1_world(skate1_data, [&](const AtocRecord& rec, std::span<const std::uint8_t> bytes, bool include_model) {
             skate1_records.push_back(rec);
             const bool model = rec.asset_type == kAtocModel;
             const bool sim = options.collision && (rec.asset_type == kAtocSimulation || model);
             first_cell.emplace(rec.asset_id, "BAM.xsf");
             try {
-                process(bytes, rec, sim, model && options.models, rec.asset_type == kAtocTexture && options.textures);
+                process(bytes, rec, sim, model && options.models && include_model, rec.asset_type == kAtocTexture && options.textures);
             } catch (const std::exception& e) {
                 errors.push_back(hex_upper(rec.asset_id) + ": " + e.what());
             }
         });
         district.stats.pres_cells = result.cells;
         district.stats.bytes_read = result.bytes_read;
+        if (result.covered_low_cells)
+            district.notes.push_back("Skate 1 LOD: " + std::to_string(result.covered_low_models) + " low-detail models suppressed across " +
+                                     std::to_string(result.covered_low_cells) + " cells with matching high detail");
     } else {
         Pool pool(options.workers);
         const auto pass = [&](WorldArchive& world, const char* stream) -> std::size_t { // ==== skate 2 world ==== any of the streams
