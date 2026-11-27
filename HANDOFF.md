@@ -21,7 +21,8 @@ and a thing that renders the previews with the actual game 3d models"). research
   256 x 256; the launcher puts it in the item's picture slot (and the pack picture when empty). Checked: the user's shirt, the
   example deck (its axis from the cut-out's moments, turned to the retail diagonal), showcase jeans and cap; side by side with
   the retail tee / jeans / deck. Test folder (Custom Cosmetics) build 489991 with the new launcher. ctest 228/228, pytest 93/93.
-- Not checked yet: the user using it by hand in the test folder. Nothing committed on cosmetic-builder (no word to commit yet).
+- Not checked yet: the user using it by hand in the test folder. Committed on cosmetic-builder as b2e249f7 (user: "Commit it
+  now"); not pushed, not merged into main (main has moved on to c31d8e2d+, so merge main in first).
 
 COMMUNITY EDITION: CUSTOM COSMETICS (2026-11-26, branch `custom-cosmetics`, worktree ..\skate3-ce-custom-cosmetics, from main
 163e8848; mods session C; user: "make custom cosmetics work where you can pick either a model name like 0x****** or a alias like
