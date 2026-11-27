@@ -89,7 +89,16 @@ and a thing that renders the previews with the actual game 3d models"). research
   the retail tee / jeans / deck. Test folder (Custom Cosmetics) build 489991 with the new launcher. ctest 228/228, pytest 93/93.
 - Not checked yet: the user using it by hand in the test folder. Committed on cosmetic-builder as b2e249f7 (user: "Commit it
   now"). User: "Merge and push": main f357c206 (Drifty's night lighting / fog / Mods menu, the cpp sync, two-exe folder)
-  merged into cosmetic-builder; the CE main session fast-forwards main and pushes.
+  merged into cosmetic-builder; the CE main session fast-forwards main and pushes. (Done: origin/main 0eb0d76b.)
+- 2026-11-27 later, committed on cosmetic-builder (user: "Commit it"; earlier: retail is "closer and head tilted down and the arm is still holding the
+  board"; "use the s3ce icon" where the DLC icon goes; "give me a blender file ... cameras for each one ill position it"):
+  picture pose / bow / turn / tip / crops (research note 2b), the S3CE tile badge (CreateSkaterScreen::shape_override), retail
+  comparison (--cosmetic-thumbnail-retail), scene export (DebugViewer::export_posed_obj) and
+  tools/blender/cosmetic_picture_cameras.py (build / render / read; --cosmetic-thumbnail-cameras FILE). The user's file:
+  Custom textures\picture cameras\picture_cameras.blend. User: "Cameras saved": read back, made the defaults
+  (CosmeticPreview::cameras; tee / trucker cap / jeans / shoes / deck). Game and Blender pictures through the same camera have
+  identical cut-out boxes. Checked: game build, ctest 230/230, launcher pytest 100/100, custom items' pictures (the user's shirt
+  and Arch cap, showcase cap and jeans, test shoes, example deck). Test folder (Custom Cosmetics) refreshed to build 419381 (the badge: the blue mark alone, user "no border"), now the two-exe layout (launcher.exe, skate 3.exe, gamedata). Not pushed, not merged into main. Session log: side-session-notes ce-mods-c.md.
 
 COMMUNITY EDITION: DRIFTY'S feature/ce-mods-nov26 MERGED INTO MAIN, BUILT AND CHECKED, NOT PUSHED (2026-11-26 late / 11-27,
 session ce-skaterxl; user: "right driftys shit is now there pull it", "note down where your at quickly i gotta go sleep right now",

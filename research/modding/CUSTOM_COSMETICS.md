@@ -184,6 +184,41 @@ image), `shortsleeve_male` 0x2c7f381700171971 (512 x 512), `jeans_male` 0x2c7f38
   actor_ranges: in the set the skater rides the board stream, board_stream_includes_actor). main.cpp cosmetic_thumbnail_image
   crops the slot's share of the skater's height (cosmetic_thumbnail_band, P: read off the retail pictures) and writes
   item<i>_thumb.png at 256 x 256 (4 x 4 samples a pixel, premultiplied). About 6 s.
+- Picture pose (user 2026-11-27: "the framing seems a little off see how retail is closer and head tilted down and the arm is
+  still holding the board in the shirt photo"). The set's waiting loop CAS_STAND holds the board up in one hand; the retail
+  pictures have the arms hanging. R: cac_edit_male / _female.abin hold CAS_STAND, CAS_STAND_BUFF / _SLOUCH / _STIFF and
+  CAS_SINGLE_POSE_1..8 (`skate3_clip_bank_list`). P: CAS_SINGLE_POSE_1 (arms hanging by the sides, chosen against the retail tee
+  from all eight; 3 tucks them behind) is held for clothing pictures (cas_photo_pose, the photo's reader: the clip's end over CAC_MALE / CAC_FEMALE), a board
+  part keeps the loop. A hat bows the head 40 degrees (NECK a third, HEAD two thirds, about the shoulders' axis;
+  cosmetic_bow_head), turns the skater -25 degrees (the retail caps: the brim to the lower left) and is framed on the whole cap
+  from just above its crown, the face below. Shoes and socks turn the skater 50 degrees (the retail pair is seen from the
+  front left) and fill the picture's width, the turn-ups above. All P, by eye against the retail pictures. Diagnostics:
+  `--cosmetic-thumbnail-pose CLIP`, `--cosmetic-thumbnail-head-pitch DEG`, `--cosmetic-thumbnail-turn DEG`, and
+  `--cosmetic-thumbnail-retail NAME,...` (retail parts by their picture name `<model>_<material>` in place of the custom items:
+  the same item's picture made here beside its retail one; user: "use existing textures and rerender ... to compare"). Compared
+  that way (2026-11-27): the tee, a trucker and a fitted cap, straight-leg jeans, Cardiel shoes, the japan deck.
+- Picture cameras placed by hand (user: "give me a blender file with the models setup with the textures linked and cameras for
+  each one ill position it for you and then you can do it"). `--cosmetic-thumbnail-export` writes each item's posed scene
+  (DebugViewer::export_posed_obj: posed_board's board or skater slice, world space, y up, as OBJ + MTL + PNG; the colour map is
+  the material's albedo, else the native input profile's first picture; map_d only where the game draws coverage, alpha_mode
+  != 0, since an opaque part's texture alpha is its gloss) and camera.json (the set camera and the picture's crop).
+  tools/blender/cosmetic_picture_cameras.py `build` makes a .blend of them (per item an origin empty 3 m apart, the model, a
+  square camera aimed as the crop was, the retail picture as its half transparent background), `render` draws each camera,
+  `read` gives each camera back in game space (eye, look-at, up, vertical fov) as JSON and as the lines
+  `--cosmetic-thumbnail-cameras FILE` reads (`none`: no cameras). Round trip checked: the game's picture through a camera read
+  back from the .blend has the same cut-out box as Blender's render of it (jeans, cap, deck: identical to the pixel).
+  The user's cameras (picture_cameras.blend, 2026-11-27) are the defaults (CosmeticPreview::cameras): OuterTorso (and
+  InnerTorso), Hat (the trucker cap's), Pants, Feet (and Sock), SkateBoard. With one the skater stands as exported (no turn,
+  no tip; the hat bow stays) and the picture is the camera's square (the capture's centre 1080 x 1080). Other slots (trucks,
+  wheels, accessories) keep the band crops. P: one camera for a slot is set on the male skater; a female item is framed by
+  the same camera.
+- The tile icon (user: "yk how theres a dlc icon make a use the s3ce icon for custom cosmetics"). R: createskater.apt's tile
+  (mThumbnails.mThumb<n>) has `mIcon`, put on the frame labelled with CAC_GetInfoPanelType's answer (`owned` tick, `locked`,
+  `dlc`, `new`); its glyphs are small pieces of createskater.rx2 (light blue). HOST: part_status answers `dlc` for a custom
+  item that is not worn (worn: the tick, as a DLC item), and CreateSkaterScreen::shape_override (AptHost's hook, as the Media
+  Controls cover) draws the S3CE badge (ce_mods_icon::make_badge_texture: the Mods menu emblem alone in the tile glyphs'
+  light blue with their soft glow, no tile; user: "just the blue thing ... no border") over the box of mIcon's first shape and drops the others, only on tiles whose picture (the ImageRenderComponent's
+  index -> RetailScreen::image_assets_) is a `cosmetic-` thumbnail. The DLC filter is unchanged (it reads DlcID).
 - Checked 2026-11-26: the user's 4096 PBR shirt (8 views, torso camera), the example deck (Boards camera: graphic, then grip),
   showcase jeans (legs) and cap (head); the launcher page drives the same run through QProcess (offscreen capture).
 

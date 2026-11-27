@@ -192,11 +192,14 @@ AptValue RetailScreen::invoke(const AptValue& object, std::string_view method, s
         if (method == "ImageRenderer_Load" || method == "ImageRenderer_LoadAssetByName") {
             const auto asset = arg(0).to_string();
             const auto index = AptScript::number_to_string(arg(1).to_number());
-            if (const auto* texture = textures ? textures(asset) : nullptr) images_[index] = texture;
-            else events.push_back("image not available: " + asset);
+            if (const auto* texture = textures ? textures(asset) : nullptr) { images_[index] = texture; image_assets_[index] = asset; }
+            else { image_assets_.erase(index); events.push_back("image not available: " + asset); }
             return {};
         }
-        if (method == "ImageRenderer_Unload" || method == "ImageRenderer_FreeImageIndex") { images_.erase(AptScript::number_to_string(arg(0).to_number())); return {}; }
+        if (method == "ImageRenderer_Unload" || method == "ImageRenderer_FreeImageIndex") {
+            const auto index = AptScript::number_to_string(arg(0).to_number());
+            images_.erase(index); image_assets_.erase(index); return {};
+        }
         // swatch_renderer.apt -> Game.SwatchRenderer_SetColour(ImageIndex, red, green, blue), TU3 825A6038 (RECOVERED): the index is
         // toInteger(param 0); GetParamType(1) == 0 (an integer) -> each lane toInteger x 0.003921569 (1 / 255); == 1 (a float) ->
         // toFloat as it is; any other type -> 0. The park editor passes SkatePark.GetColour's 0..255 integers, Create-A-Skater

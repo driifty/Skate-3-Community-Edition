@@ -100,6 +100,7 @@ protected:
     // the first one: for movies whose constructor reads native state once (replay_help's mMode = GetHelpMode()).
     bool rebuild_each_open_ = false;
     std::map<std::string, const AptTextureBinding*, std::less<>> images_; // image_renderer slots (Game.ImageRenderer_*)
+    std::map<std::string, std::string, std::less<>> image_assets_;         // the asset name each slot was loaded from
     int next_image_index_ = 0;
     AptValue screen_;
 

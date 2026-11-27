@@ -709,3 +709,11 @@ game's `ONLINE_CHALLENGE @tick STATE` lines (theirs count from 1).
   (CasSession::dress_new_player), uses the slot's Edit Skater camera and captures 8 turn steps without UI, then exits.
   `--cosmetic-thumbnail OUT` makes Edit Skater pictures like the retail fe/cas ones (the item worn, cut out by drawing the photo on
   black and white in one frame: DebugViewer::PhotoFrame::matte; FrameParams board_ranges / actor_ranges hide the board or skater).
+- Edit Skater pictures are framed by per-slot cameras the user placed in Blender against the retail pictures
+  (CosmeticPreview::cameras in tools/deck_viewer/main.cpp; Custom textures\picture cameras\picture_cameras.blend). To change
+  them: `--cosmetic-thumbnail-export [--cosmetic-thumbnail-retail <model>_<material>,...]` writes the posed scenes (OBJ + camera),
+  tools/blender/cosmetic_picture_cameras.py build / render / read makes the .blend and reads the cameras back
+  (`--cosmetic-thumbnail-cameras FILE` to try them). The picture pose: cac_edit CAS_SINGLE_POSE_1 (arms by the sides; shoes
+  CAS_STAND), a hat bows the head 40 degrees. Exported textures: a part's texture alpha is gloss, not coverage (map_d only for
+  alpha_mode != 0). A custom item's grid tile shows the S3CE badge in the DLC icon's place (part_status "dlc" +
+  CreateSkaterScreen::shape_override on mIcon's "dlc" frames, which animate from frame 15).

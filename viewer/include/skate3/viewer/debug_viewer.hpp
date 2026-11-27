@@ -471,6 +471,12 @@ public:
         bool skater = true, board = true, matte = false;
     };
     void set_photo_frame(std::optional<PhotoFrame>);
+    // ==== Cosmetic Builder ==== (HOST diagnostic, --cosmetic-thumbnail-export) keep a copy of the player's merged model (its
+    // materials and textures) from the next character rebuild on; then write the posed board and / or skater as it was last
+    // skinned to DIR/model.obj + model.mtl + tex<n>.png (world space, the game's axes: y up), for setting up the picture's camera
+    // in Blender (tools/blender/cosmetic_picture_cameras.py). False when there is nothing to write.
+    void keep_scene_for_export(bool);
+    bool export_posed_obj(const std::filesystem::path& dir, bool board, bool character) const;
     // ==== replay-camera-menu ==== the Replay Editor's look for the NEXT frame only (the host sets it every frame the editor shows the
     // take; research/REPLAY_EDITOR_SKATE_CREATE.md 7). TU3 with ICELITE::EditorOn: post-effect set 4414 (FrameParams::ice_postfx);
     // SetParameters 0x827F3D20's ICE branch builds the colour matrix with ApplyFX_NEW from the post-fx block the channels override

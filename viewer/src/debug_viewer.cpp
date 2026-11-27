@@ -14,6 +14,8 @@
 #include "skate3/park_collision.hpp"
 #include "skate3/render/gizmos.hpp"
 #include "skate3/render/png_writer.hpp"
+#include <set>
+#include <fstream>
 #include "skate3/render/shadows.hpp"
 #include "skate3/render/visual_map.hpp"
 #include "retail_shadows.hpp"
@@ -1304,6 +1306,8 @@ struct DebugViewer::Impl {
 
     // Create-A-Skater (options.live_character): the set and the board as loaded, for replace_character.
     std::optional<assets::SkateMap> live_map;
+    bool keep_export = false;                      // ==== Cosmetic Builder ==== (HOST diagnostic) export_model is kept
+    std::optional<assets::SkaterModel> export_model; // the last rebuild's board + character, posed_board's layout and materials
     GlowPaintPicker glow_picker;
     std::optional<assets::SkaterModel> live_board;
     // ==== online ==== (options.live_actor_looks) the player's character as attached, before merge_character took its
@@ -1423,6 +1427,7 @@ struct DebugViewer::Impl {
             for (auto& v : next_rigid->vertices) v.material += static_cast<std::uint32_t>(live_map->materials.size());
         }
         merge_character(merged, next);
+        if (keep_export) export_model = merged; // ==== Cosmetic Builder ==== (before the textures move to the upload)
         // The extra actors (swap_with_extra_actors) after the new character, as the load appends them: each bundle's materials and
         // textures, then every instance's slice (hidden until posed again).
         std::vector<std::uint32_t> actor_first, actor_count;
@@ -3874,6 +3879,80 @@ void DebugViewer::request_capture(std::function<void(const render::Capture&)> do
     impl_->capture_without_ui = without_ui;
 }
 void DebugViewer::set_photo_frame(std::optional<PhotoFrame> photo) { impl_->photo_frame = std::move(photo); } // ==== skater photo ====
+void DebugViewer::keep_scene_for_export(bool on) { impl_->keep_export = on; } // ==== Cosmetic Builder ====
+bool DebugViewer::export_posed_obj(const std::filesystem::path& dir, bool board, bool character) const {
+    const auto& I = *impl_;
+    if (!I.export_model || !I.live_map) return false;
+    const auto& m = *I.export_model;
+    const std::size_t board_size = I.rigid_board ? I.rigid_board->vertices.size() : 0;
+    const std::size_t end = std::min(I.player_vertex_end, I.posed_board.size());
+    if (end == 0 || end > m.vertices.size()) return false;
+    const auto offset = static_cast<std::uint32_t>(I.live_map->materials.size()); // posed_board's GPU ids: the map's materials first
+    std::error_code ec;
+    skate3::io::create_directories(dir, ec);
+    skate3::io::ofstream obj(dir / "model.obj"), mtl(dir / "model.mtl");
+    if (!obj || !mtl) return false;
+    obj << "# Skate 3 CE: the posed " << (board ? "board" : "") << (board && character ? " and " : "") << (character ? "skater" : "")
+        << ", world space (y up)\nmtllib model.mtl\n";
+    for (std::size_t i = 0; i < end; ++i) {
+        const auto& v = I.posed_board[i];
+        obj << "v " << v.position[0] << ' ' << v.position[1] << ' ' << v.position[2] << '\n';
+    }
+    for (std::size_t i = 0; i < end; ++i) obj << "vt " << I.posed_board[i].uv[0] << ' ' << 1.f - I.posed_board[i].uv[1] << '\n';
+    for (std::size_t i = 0; i < end; ++i) {
+        const auto& v = I.posed_board[i];
+        obj << "vn " << v.normal[0] << ' ' << v.normal[1] << ' ' << v.normal[2] << '\n';
+    }
+    std::map<std::uint32_t, std::vector<std::array<std::uint32_t, 3>>> groups; // merged material (one-based) -> triangles
+    for (std::size_t k = 0; k + 2 < m.indices.size(); k += 3) {
+        const std::array<std::uint32_t, 3> tri{m.indices[k], m.indices[k + 1], m.indices[k + 2]};
+        bool keep = true;
+        for (const auto i : tri) keep = keep && i < end && ((board && i < board_size) || (character && i >= board_size));
+        if (!keep) continue;
+        const auto gpu = I.posed_board[tri[0]].material;
+        groups[gpu > offset ? gpu - offset : 0].push_back(tri);
+    }
+    if (groups.empty()) return false;
+    std::set<std::uint32_t> written;
+    for (const auto& [id, tris] : groups) {
+        obj << "usemtl m" << id << '\n';
+        for (const auto& t : tris) {
+            obj << 'f';
+            for (const auto i : t) obj << ' ' << i + 1 << '/' << i + 1 << '/' << i + 1;
+            obj << '\n';
+        }
+        mtl << "newmtl m" << id << '\n' << "Kd 1 1 1\n";
+        if (id == 0 || id > m.materials.size()) continue;
+        const auto& mat = m.materials[id - 1];
+        mtl << "# " << mat.name << " alpha_mode " << mat.alpha_mode << " alpha_cutoff " << mat.alpha_cutoff << '\n';
+        const auto usable = [&](std::uint32_t id) {
+            if (!id || id > m.textures.size()) return false;
+            const auto& x = m.textures[id - 1];
+            return x.width > 1 && x.height > 1 && x.rgba.size() >= std::size_t(x.width) * x.height * 4;
+        };
+        std::uint32_t albedo = usable(mat.albedo) ? mat.albedo : 0; // else the native path's first input with a picture (its base)
+        if (!albedo && mat.native_params && mat.native_params <= m.textures.size()) {
+            const auto& profile = m.textures[mat.native_params - 1];
+            for (unsigned word = 0; word < 6 && !albedo && profile.rgba.size() >= (word + 1) * 4; ++word) {
+                std::uint32_t input = 0;
+                for (unsigned byte = 0; byte < 4; ++byte) input |= std::uint32_t(profile.rgba[word * 4 + byte]) << (byte * 8);
+                if (usable(input)) albedo = input;
+            }
+        }
+        if (!albedo) {
+            std::cout << "COSMETIC_EXPORT " << mat.name << ": no colour texture (albedo " << mat.albedo << ", native " << mat.native_params
+                      << ", params " << mat.params << ", " << m.textures.size() << " textures)\n";
+            continue;
+        }
+        const auto& tex = m.textures[albedo - 1];
+        if (tex.rgba.size() < std::size_t(tex.width) * tex.height * 4 || !tex.width || !tex.height) continue;
+        const std::string file = "tex" + std::to_string(albedo) + ".png";
+        mtl << "map_Kd " << file << '\n'; // (an opaque part's alpha is its gloss, not coverage: no map_d)
+        if (mat.alpha_mode) mtl << "map_d " << file << '\n';
+        if (written.insert(albedo).second) render::write_png_rgba(dir / file, tex.rgba, tex.width, tex.height);
+    }
+    return true;
+}
 void DebugViewer::set_replay_look(std::optional<ReplayLook> look) { impl_->replay_look = std::move(look); } // ==== replay-camera-menu ====
 void DebugViewer::set_zombie_look(bool on) { impl_->zombie_look = on; } // ==== cheat codes ====
 void DebugViewer::set_presentation_held(bool held) { impl_->presentation_held = held; }

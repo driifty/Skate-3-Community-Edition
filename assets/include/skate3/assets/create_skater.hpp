@@ -334,6 +334,10 @@ public:
     void set_search(std::string words) override;
     bool searchable() const override;
     ConfirmPopup* popup_screen = nullptr; // the host's sk8popup (drawn over this screen while a popup is open)
+    // ==== Custom Cosmetics ==== (HOST) a custom item's tile takes the DLC state ("dlc", part_status), and its icon is drawn as this
+    // texture (the S3CE mark, bound by the host) in place of the movie's DLC glyph; unset: the DLC glyph
+    std::optional<AptTextureBinding> custom_item_icon;
+    bool shape_override(const AptInstance&, const CustomControlDraw&) const override;
     // (the colour rows' swatches: RetailScreen::solid_texture)
     void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const override;
     std::function<void()> finished; // B at the top level confirmed (Finish 0x82603290): the record is saved
