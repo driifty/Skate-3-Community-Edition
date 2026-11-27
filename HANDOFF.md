@@ -5,6 +5,9 @@ then "get back to it").
   in every variant): both water flags moved out of the #ifdef. Then: build clean, ctest 230 / 230; hidden runs University (retail,
   world water 89 regions) and BigCity (Skater XL: grade, AO drawn) clean, validation 0, screens normal. Worktree
   ..\skate3-ce-drifty-merge and branch merge-drifty-nov26 removed. Water horizon not seen by eye (no sea in the shots).
+- 11-27 (user: "Yup push all to main and clean up workspaces"): main b25dfc34 pushed to origin (ed747fe7..b25dfc34). Worktree
+  ..\skate3-ce-cpp-sync and branch cpp-sync removed (merged; its private junction removed first). KEPT: ..\skate3-ce-custom-cosmetics
+  (branch cosmetic-builder, session ce-mods-c): uncommitted Cosmetic Builder work (launcher/backend/cosmetic_builder.py + 14 files).
 - History below kept as written the night before.
 - Drifty pushed origin/feature/ce-mods-nov26 (387c4c03, 3 commits on old main e9b60d98: CE night lighting, fog and Mods menu with
   Graphics Overhaul pages + presets; replay camera selection / one-frame key fix; Skate 1 preview map from the data folder).
