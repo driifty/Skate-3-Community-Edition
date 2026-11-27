@@ -4,9 +4,13 @@
 // file is written with the defaults so there is always one to edit.
 //
 //   max_fps = 300        frame-rate cap, 0 = uncapped (F3 still turns the cap off and on in play)
-//   online_speed = off   on: the game's online speed (research/ONLINE_SPEED.md, RECOVERED): with another player in the
+//   online_speed = on    on: the game's online speed (research/ONLINE_SPEED.md, RECOVERED): with another player in the
 //                        session OnlineNetwork::UpdateInputRate 82746FC0 sets the game timer to 62 Hz
-//                        (XBox2ExecutionMan::SetTimerHz 82966910) while every tick still steps 1/60 s: 62 / 60 = 3.33% faster
+//                        (XBox2ExecutionMan::SetTimerHz 82966910) while every tick still steps 1/60 s: 62 / 60 = 3.33% faster.
+//                        On by default and when a config.ini has no such key (the user, 2026-11-27: "have online speed on by
+//                        default"); a run without a config.ini (dev / scripted runs) stays at 60 Hz unless --online-speed.
+//   online = ...         (older files) read and ignored: every game can go online, signing in when the player picks
+//                        something online (online_play.hpp; the user, 2026-11-27: "make it so the online checkbox is gone")
 //   v10_bounce_pop = off on: the 1.0 (unpatched default.xex) KnownAir dismount: getting off the board just before a
 //                        landing leaves the board instead of wiping out (TU3 added that wipeout; research/V10_BOUNCE_POP.md).
 //                        F5 toggles it in play.
@@ -53,9 +57,10 @@
 //                        60 a second while the game is held (menus, pause, the picker); 0 = every presented frame (before
 //                        2026-11-18: up to max_fps); any other value = that many reads a second on a plain clock; 0..1000.
 //                        User, 2026-11-18: "add 60hz polling to the controller instead of the unlimited were doing"
-//   startup_sequence = on  ==== startup sequence ==== the game's boot before play (main.cpp: the ESRB screen, the EA / Black Box
-//                        movie ea_intro, Press Start), as TU3's StateBootFlow shows it; off = straight into the game. Unset = on
-//                        in the playtest exe (SKATE3_PLAYTEST_BUILD), off in dev builds; --hidden / scripted runs never show it.
+//   startup_sequence = off ==== startup sequence ==== the game's boot before play (main.cpp: the ESRB screen, the EA / Black Box
+//                        movie ea_intro, Press Start), as TU3's StateBootFlow shows it; off = straight into the game. Off by
+//                        default and when unset, in every build (the user, 2026-11-27: "make the default config for the startup
+//                        shi to be turned off"; it was on in the playtest exe); --hidden / scripted runs never show it.
 //   [controls] (==== controllers ====, skate3/input/pad_config.hpp)
 //   controller_profile =  a global profile name in _internal\input_configs\global (RPCS3's --input-config); empty = RPCS3's own
 //                        pick (per-game config, the active configuration, Default.yml), or automatic when there is no file
@@ -113,7 +118,7 @@ struct Config {
     std::optional<float> speed_wobble_start;       // [dev] m/s, -20..50
     std::optional<float> speed_camera_shake;       // [dev] 0..5
     std::optional<bool> discord_status;            // ==== discord ==== unset = on
-    std::optional<bool> online;                    // ==== online ==== unset = off
+    std::optional<bool> online;                    // ==== online ==== older files' switch: read, not used (every game can go online)
     std::optional<std::string> online_name;        // 1 to 16 letters, digits, spaces, - _ '
     std::optional<std::string> online_server;      // "host:port"; empty = the build's default server
     std::optional<std::string> online_challenge;   // a challenge to play online (1up_univ_02 ...); empty = online free skate
@@ -122,7 +127,7 @@ struct Config {
     std::optional<bool> living_world;              // ==== iso playtest ==== unset = off
     std::optional<float> input_delay_ms;           // [dev] ==== input delay ==== 0..input_delay_ms_max, unset = 0
     std::optional<int> pad_poll_hz;                // [dev] ==== pad poll rate ==== 0..pad_poll_hz_max, unset = default_pad_poll_hz
-    std::optional<bool> startup_sequence;          // [dev] ==== startup sequence ==== unset = on in the playtest exe
+    std::optional<bool> startup_sequence;          // [dev] ==== startup sequence ==== unset = off (every build)
     std::vector<std::pair<std::string, bool>> mods; // [mods] ==== mods ==== the keys the file has (mod_keys), in file order
     std::optional<std::string> blender;             // [maps] ==== custom maps ==== blender.exe (or its folder); empty = found by the game
     std::optional<std::string> skaterxl_maps;       // [maps] ==== Skater XL maps ==== linked folders (';' between); empty = only Documents'
@@ -147,7 +152,7 @@ inline const char* default_text =
     "fps_counter = off\n"
     "\n"
     "# Online speed (on / off): the game runs 3.3% faster, like the real game online (and the comp community's mod).\n"
-    "online_speed = off\n"
+    "online_speed = on\n"
     "\n"
     "# 1.0 bounce pop (on / off): getting off your board just before you land works like the game's first release\n"
     "# (version 1.0): you leave the board instead of bailing. The title update (TU3) made that a bail. F5 switches it\n"
@@ -200,14 +205,9 @@ inline const char* default_text =
     "# Skater XL maps folder: the game lists the Skater XL maps in Documents\\SkaterXL\\Maps and Documents\\SkaterXL\\mod.io\\mods\n"
     "# by itself. Link the folder your Skater XL maps are in if they are somewhere else (several: put ; between them).\n"
     "skaterxl_maps =\n"
-    "# Online (on / off): skate with other players on the Skate 2 PC port's online servers. The game starts offline, as\n"
-    "# always. To go online: pause, the Multiplayer tab, Online Challenge Map. Its Freeskate and Versus tabs start or\n"
-    "# join a session at a spot (Join Public Game / Create Private Game, Quick Match, Solo Freeskate Here); its Sessions\n"
-    "# tab lists the sessions on the server. In a session the pause menu is the online one (Start Challenge, Online\n"
-    "# Challenge Map to move the session, Player List, Host Actions, Quit Session). Other players show as their own\n"
-    "# skaters under their names; you hear the nearest one within 30 m.\n"
-    "online = off\n"
-    "# Your name online: 1 to 16 letters, digits, spaces, - _ or '.\n"
+    "# Your name online: 1 to 16 letters, digits, spaces, - _ or '. Skate with other players on the Skate 2 PC port's\n"
+    "# online servers: the game starts offline and signed out, and picking something online signs you in to EA Nation\n"
+    "# (pause, the Multiplayer tab, Online Challenge Map; or Options, Sign in to EA Nation, which also signs you out).\n"
     "online_name =\n"
     "# The online server, as host:port. Empty = this build's own server.\n"
     "online_server =\n"
@@ -272,7 +272,7 @@ inline const char* default_text =
     "pad_poll_hz = 60\n"
     "# Startup sequence (on / off): the game's boot screens before you play, like the real game (the ESRB screen, the EA and\n"
     "# Black Box logos, Press Start). off = straight into the game.\n"
-    "startup_sequence = on\n";
+    "startup_sequence = off\n";
 
 inline std::string trim(std::string s) {
     const auto not_space = [](unsigned char c) { return !std::isspace(c); };

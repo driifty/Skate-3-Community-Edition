@@ -663,9 +663,10 @@ const std::vector<std::string>& CrossbarMenuModel::online_rows(const CrossbarTab
 
 // ==== online ==== HOST: rows of the online modes this port has nothing behind (Xbox LIVE contacts and invites), and the
 // ones that would take the player out of the running game's world (the replay editor, the Trick Guide's scene, the career
-// profile). Host Actions is the host's (Make Session Private / Public).
+// profile). Host Actions is the host's (Make Session Private / Public). Sign out of EA Nation works in a session too (it
+// asks first, ID_ONLINE_GAME_SIGNOUT_MESSAGE: the player leaves the session).
 bool CrossbarMenuModel::online_row_enabled(std::string_view name) const {
-    if (name == "Contacts" || name == "XBLPartyInvite" || name == "ViewInvites" || name == "SignIn" || name == "ReplayEditor" || name == "TrickGuide" ||
+    if (name == "Contacts" || name == "XBLPartyInvite" || name == "ViewInvites" || name == "ReplayEditor" || name == "TrickGuide" ||
         name == "SkateProfileOffline") return false;
     if (name == "HostOptions") return facts.online_host;
     return true;
@@ -705,7 +706,13 @@ std::u16string CrossbarMenuModel::menu_name(int menu) const {
 int CrossbarMenuModel::num_options(int menu) const { return static_cast<int>(rows(menu).size()); }
 std::u16string CrossbarMenuModel::option_name(int option, int menu) const {
     const auto r = rows(menu);
-    return option >= 0 && static_cast<std::size_t>(option) < r.size() ? localize(r[static_cast<std::size_t>(option)]->label) : std::u16string();
+    if (option < 0 || static_cast<std::size_t>(option) >= r.size()) return {};
+    const auto* item = r[static_cast<std::size_t>(option)];
+    // ==== EA Nation sign-out ==== the Options tab's SignIn row while signed in: TU3's "Sign out of EA Nation"
+    // (ID_GAMESETTINGS_SIGNOUT; its helper text ID_CROSSBAR_SIGN_IN_OUT_HELPER_TEXT "Sign In or Out of EA Nation" is the
+    // row's either way). INFERRED: which label TU3's row getter shows when; the strings are the game's own.
+    if (item->name == "SignIn" && facts.online_signed_in) return localize("ID_GAMESETTINGS_SIGNOUT");
+    return localize(item->label);
 }
 const CrossbarItem* CrossbarMenuModel::option_item(int option, int menu) const {
     const auto r = rows(menu);
@@ -1079,6 +1086,12 @@ struct CrossbarScreen::CoreMenu final : NativeClass {
         position_column();
     }
 
+    void refresh_labels(int category) { // HOST: only the visible rows' names (no title bounce, no state change)
+        for (int i = 0, options = model.num_options(category); i < max_subcats && i < options; ++i)
+            if (auto* row = sub(i))
+                if (auto* text = highlight(row->child("mText"))) text->set_title(model.option_name(i, category));
+    }
+
     void set_category() { // SetCategory 0xc7c5
         if (auto* c = cat(menu_index)) c->goto_label("unselected", true);
         menu_index = model.current_menu_index();
@@ -1299,6 +1312,12 @@ void CrossbarScreen::navigate_option(int delta) {
         play_native_sound(delta < 0 ? "FE_SOUND_CORE_NAV_UP" : "FE_SOUND_CORE_NAV_DOWN");
         set_screen_state(refresh_option);
     }
+}
+
+void CrossbarScreen::refresh_row_labels() { // HOST: ==== EA Nation sign-out ==== the SignIn row's label follows the sign-in
+    if (!core_ || !core_->initialised || closing_) return;
+    core_->refresh_labels(model_.current_menu_index());
+    if (screen_) screen_->flush_actions();
 }
 
 void CrossbarScreen::open_sub_options() { // 0x8261DA58: level 2, sub-option 0, SetScreenState(InitialiseSubOption)

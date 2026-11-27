@@ -1331,6 +1331,8 @@ public:
     // stack is closed. `mode` empty: not in an online game.
     std::string take_online_action(){if(!online_host_action_.empty())return std::exchange(online_host_action_,{});return pause_fe->take_online_action();}
     std::string online_host_action_; // Host Actions' sub-option ("HostPrivacy")
+    // ==== EA Nation sign-in ==== whether the Online Challenge Map row may open its screen now (PauseFrontEnd::online_map_ready)
+    void set_online_map_ready(std::function<bool()> ready){pause_fe->online_map_ready=std::move(ready);}
     // The Challenge Map screen is about to open (true: by the Online Challenge Map row): the host fills its listings.
     void set_map_opening(std::function<void(bool online)> opening){pause_fe->map_opening=std::move(opening);}
     void set_online_mode(std::string_view mode,bool host,bool round,bool is_private=false,bool can_leave=false){ // can_leave: the Leave Challenge row
@@ -1358,6 +1360,14 @@ public:
         if(crossbar_model->facts.online_options==options&&crossbar_model->facts.online_end==end)return;
         crossbar_model->facts.online_options=options;crossbar_model->facts.online_end=end;
         if(!crossbar_model->mode().variants.empty()){const std::string mode=crossbar_model->mode().key;crossbar_model->set_mode(mode);} // the rows changed
+    }
+    // ==== EA Nation sign-out ==== signed in or not: the Options tab's SignIn row reads Sign in to / Sign out of EA Nation
+    // (CrossbarMenuModel::option_name). Only the label changes, so it is set while the menu is up too: the open column's row
+    // names are drawn again in place.
+    void set_online_signed_in(bool on){
+        if(crossbar_model->facts.online_signed_in==on)return;
+        crossbar_model->facts.online_signed_in=on;
+        if(crossbar&&crossbar->is_open())crossbar->refresh_row_labels();
     }
     // ==== Party Play+ ==== the built-in mod's switch for the Party Play setup screen (1 player, The Legend)
     void set_party_play_plus(bool on){if(party_play_)party_play_->party_plus=on;}

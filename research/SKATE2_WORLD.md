@@ -168,5 +168,7 @@ does it", "no skate 2 skybox".
 - The disc image is not read in place: the world comes from the extracted `skate 2 data` folder (its content\worldbam.big). An
   XDVDFS reader (Rust disc.rs layout: sector 32 volume descriptor, partitions 0 / 0x18300000 / 0x0FD90000 / 0x02080000) would let
   `skate 2 pc\Skate_2\Skate_2.iso` serve the same files.
-- Spawn per player slot: the place's own transform + 1.2 m a slot (as Skate 3's arrivals), not the global locator's 6 sub-locations.
+- Spawn per player slot: DONE 2026-11-27: the arrival takes the global locator's spawn point for the slot (else the place's transform +
+  1.2 m a slot), the round's teleports and sync points the locator's spawn points (ONLINE.md "Spawn points and Skate 2 intros").
+- San Vanelona intros are shown since 2026-11-27 (Skate 2's scene.big; ONLINE.md).
 - Memory: ~5 GB working set in San Vanelona (12 M vertices resident); no cell residency for geometry (the whole city stays loaded).

@@ -20,7 +20,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 
 import skate3_map_tools  # noqa: E402
-from skate3_map_tools import bake, challenges, checks, export_map, overlay, tricks  # noqa: E402
+from skate3_map_tools import bake, challenges, checks, export_map, overlay  # noqa: E402
 
 RESULTS = []
 
@@ -52,7 +52,6 @@ def reselect(obj):
 
 skate3_map_tools.register()
 SCRATCH = tempfile.mkdtemp(prefix="s3tools_")
-tricks.path_override = os.path.join(SCRATCH, "tricks.json")
 print("S3TOOLS Blender", bpy.app.version_string, "scratch", SCRATCH)
 
 
@@ -248,9 +247,13 @@ def every_curve_is_a_rail():
     data, d2, s2 = export_counts()
     assert not rails_of("T_Profile", data) and len(rails_of("T_Curve", data)) == 1 and d2 > drawn
     assert abs(rails_of("T_Curve", data)[0]["points"][0][1] - 0.54) < 1e-4, rails_of("T_Curve", data)
-    # a challenge's route is no rail
-    route = next(o for o in bpy.data.objects if o.type == "CURVE" and o.get("s3_role") == "challenge")
+    # a challenge drawn as a curve is no rail
+    route = challenges.poly_curve(ctx(), "T_Route", [(0, 0, 0), (0, 10, 0)], (50.0, 50.0, 0.0))
+    route["s3_role"], route["s3_challenge"] = "challenge", "skate"
+    ctx().view_layer.update()
+    data, _d, _s = export_counts()
     assert not rails_of(route.name, data)
+    bpy.data.objects.remove(route)
     bpy.data.objects.remove(obj)
     bpy.data.objects.remove(profile)
     _data, d2, s2 = export_counts()
@@ -415,7 +418,7 @@ def add_every_challenge_type():
         assert (main.type == "CURVE") == (info["main"] == "curve")
         for s in info["settings"]:
             assert main["s3_" + s["key"]] == s["default"], (info["key"], s["key"])
-        EXPECTED_PARTS[main.name] = (info, sorted(p["part"] for p in info["parts"] if p["create"]) + (["gate"] if info["key"] == "death_race" else []))
+        EXPECTED_PARTS[main.name] = (info, sorted(p["part"] for p in info["parts"] if p["create"]))
     ctx().view_layer.update()
     data = export_map.collect(ctx(), with_textures=False)
     by_name = {o["name"]: o for o in data.objects}
@@ -424,16 +427,8 @@ def add_every_challenge_type():
         assert o["role"] == "challenge" and o["props"]["s3_challenge"] == info["key"], name
         children = [c for c in data.objects if c["parent"] == name]
         found = sorted(c["props"]["s3_part"] for c in children)
-        if info["key"] == "death_race":
-            found = sorted(set(found))
-            parts = sorted(set(parts))
         assert found == parts, (info["key"], found, parts)
         assert all(c["role"] == "challenge_part" for c in children)
-        if info["key"] == "photo":
-            cam = next(c for c in children if c["props"]["s3_part"] == "camera")
-            assert cam["kind"] == "CAMERA" and cam["fov"] > 0
-        if info["main"] == "curve":
-            assert len(o["points"]) >= 2
     problems = checks.run_checks(ctx())
     errors = [p for p in problems if p.severity == "error"]
     for p in problems:
@@ -441,36 +436,6 @@ def add_every_challenge_type():
             print("S3TOOLS   challenge problem:", p)
     assert not errors, [str(e) for e in errors]
     print("S3TOOLS challenges:", len(EXPECTED_PARTS), "types added")
-
-
-@test
-def generate_gates_replaces_generated_only():
-    race = next(o for o in bpy.data.objects if o.get("s3_challenge") == "death_race")
-    gates = [c for c in race.children if c.get("s3_part") == "gate"]
-    assert len(gates) == 11, len(gates)  # 107 m of line at 10 m: eleven, the last on its end
-    names = [g.name for g in gates]
-    assert names == sorted(names)
-    hand = challenges.add_part(ctx(), race, "gate", name="HandGate")
-    race.s3ui_gate_spacing = 20.0
-    assert race["s3_gate_spacing"] == 20.0
-    reselect(race)
-    bpy.ops.s3.generate_gates()
-    gates = [c for c in race.children if c.get("s3_part") == "gate"]
-    generated = [g for g in gates if g.get("s3_generated")]
-    assert len(generated) == 5, len(generated)
-    assert hand.name in bpy.data.objects and hand in gates
-    ordered = sorted(generated, key=lambda g: g.name)
-    pts = challenges.route_points(race)
-    d = [(g.matrix_world.translation.xy - pts[0].xy).length for g in ordered]
-    assert d == sorted(d)
-    bpy.ops.s3.select_challenge()
-    assert race.select_get() and all(c.select_get() for c in challenges.parts_of(race))
-    # box thinner than 1 m is reported
-    hand.scale = (3, 0.2, 3)
-    ctx().view_layer.update()
-    texts = [str(p) for p in checks.run_checks(ctx())]
-    assert any("thinner than 1 m" in t and "HandGate" in t for t in texts), texts
-    bpy.data.objects.remove(hand)
 
 
 @test
@@ -485,8 +450,17 @@ def extra_checks():
     bad2["s3_role"], bad2["s3_part"] = "challenge_part", "wheel"
     spot = bpy.data.objects.new("NoSettings", None)
     scene.collection.objects.link(spot)
-    spot["s3_role"], spot["s3_challenge"] = "challenge", "own_the_spot"
+    spot["s3_role"], spot["s3_challenge"] = "challenge", "one_up"
     spot.scale = (2, 2, 2)
+    # an older map's story challenge (a removed type) and its camera part: one error for the box, none for the part, not exported
+    story = bpy.data.objects.new("OldPhoto", None)
+    scene.collection.objects.link(story)
+    story["s3_role"], story["s3_challenge"] = "challenge", "photo"
+    story.scale = (2, 2, 2)
+    story_part = bpy.data.objects.new("OldPhoto.Camera", None)
+    scene.collection.objects.link(story_part)
+    story_part["s3_role"], story_part["s3_part"] = "challenge_part", "camera"
+    story_part.parent = story
     # rail with one point
     curve = bpy.data.curves.new("OnePoint", "CURVE")
     sp = curve.splines.new("POLY")
@@ -504,12 +478,15 @@ def extra_checks():
     scene.collection.objects.link(mirror)
     ctx().view_layer.update()
     texts = [str(p) for p in checks.run_checks(ctx())]
-    for needle in ("unknown type", "unknown kind", "needs the setting s3_own_score", "fewer than 2 points", "no solid ground within 5 m",
-                   "spawn points are marked default", "negative non-uniform scale"):
+    for needle in ("unknown type", "unknown kind", "needs the setting s3_time_limit", "fewer than 2 points", "no solid ground within 5 m",
+                   "spawn points are marked default", "negative non-uniform scale", "Photo is not a Party Play / online game"):
         assert any(needle in t for t in texts), (needle, texts)
+    assert not any("OldPhoto.Camera" in t for t in texts), texts
+    names = {o["name"] for o in export_map.collect(ctx(), with_textures=False).objects}
+    assert "OldPhoto" not in names and "OldPhoto.Camera" not in names and "NoSettings" in names, names
     # the example's own spawn has ground
     assert not any("no solid ground" in t and "[Spawn]" in t for t in texts)
-    for o in (bad, bad2, spot, short, far, mirror):
+    for o in (bad, bad2, spot, story_part, story, short, far, mirror):
         bpy.data.objects.remove(o)
     # missing image
     image = bpy.data.images.new("gone", 4, 4)
@@ -551,47 +528,6 @@ def bake_lighting_two_objects():
 
 
 @test
-def tricks_json_picker():
-    assert tricks.from_game() is False
-    assert [i[0] for i in tricks.group_items()] == tricks.FALLBACK_GROUPS
-    import json
-    with open(tricks.tricks_path(), "w", encoding="utf-8") as f:
-        json.dump({"groups": [{"name": "nollie_flips", "members": ["a", "b"]}, {"name": "manual_tricks", "members": ["c"]}],
-                   "tricks": [{"id": "a", "label": "A"}]}, f)
-    assert tricks.from_game()
-    items = tricks.group_items()
-    assert [i[0] for i in items] == ["nollie_flips", "manual_tricks"], items
-    photo = next(o for o in bpy.data.objects if o.get("s3_challenge") == "photo")
-    film = next(o for o in bpy.data.objects if o.get("s3_challenge") == "film")
-    reselect(photo)
-    bpy.ops.s3.pick_trick(target="s3_trick", group="manual_tricks")
-    assert photo["s3_trick"] == "manual_tricks" and photo.s3ui_trick == "manual_tricks"
-    reselect(film)
-    bpy.ops.s3.pick_trick(target="s3_tricks", group="nollie_flips")
-    bpy.ops.s3.pick_trick(target="s3_tricks", group="manual_tricks")
-    bpy.ops.s3.pick_trick(target="s3_tricks", group="manual_tricks")
-    assert film["s3_tricks"] == "nollie_flips,manual_tricks", film["s3_tricks"]
-    bpy.ops.s3.clear_trick(target="s3_tricks")
-    assert film["s3_tricks"] == ""
-    # --dump-tricks through a stand-in exe (a batch file writes the JSON; no game is started)
-    if sys.platform == "win32":
-        bat = os.path.join(SCRATCH, "fake_game.bat")
-        with open(bat, "w") as f:
-            f.write('@echo off\r\nif "%1"=="--dump-tricks" (echo {"groups":[{"name":"fresh","members":[]}],"tricks":[]}> "%2")\r\n')
-        os.remove(tricks.tricks_path())
-        ok, message = tricks.refresh(bat)
-        assert ok and tricks.group_names() == ["fresh"], message
-        bad = os.path.join(SCRATCH, "bad_game.bat")
-        with open(bad, "w") as f:
-            f.write("@echo off\r\necho kaboom 1>&2\r\nexit /b 3\r\n")
-        ok, message = tricks.refresh(bad)
-        assert not ok and "kaboom" in message and "exit 3" in message, message
-    ok, message = tricks.refresh("")
-    assert not ok and "preferences" in message
-    os.remove(tricks.tricks_path())
-
-
-@test
 def overlay_geometry_builders():
     data = overlay.build(ctx())
     colours = {c for c, _w, pts in data["lines"] if pts}
@@ -609,8 +545,7 @@ def overlay_geometry_builders():
     assert not overlay._state["rails"]
     texts = [t[1] for t in data["texts"]]
     assert "spawn (default)" in texts and "Example Plaza" not in texts
-    assert "Ledge Lord" in texts, texts                    # the example's Own the Spot title
-    assert "1" in texts and "10" in texts or "5" in texts, texts   # death race gate numbers
+    assert "Ledge Lord" in texts, texts                    # the example's Spot Battle title
     for colour, width, pts in data["lines"]:
         assert len(pts) % 2 == 0 and width > 0
     assert len(overlay.box_segments(__import__("mathutils").Matrix.Identity(4), (1, 1, 1))) == 24
@@ -733,7 +668,7 @@ def unregister_cleanly():
     skate3_map_tools.unregister()
     assert not hasattr(bpy.types.Object, "s3ui_role") and not hasattr(bpy.types.Material, "s3ui_surface")
     assert not hasattr(bpy.types.Scene, "s3ui_sky") and not hasattr(bpy.types.WindowManager, "s3ui_problems")
-    assert not hasattr(bpy.types.Object, "s3ui_own_score")
+    assert not hasattr(bpy.types.Object, "s3ui_time_limit")
     assert not hasattr(bpy.ops.s3, "check_map") or True
     skate3_map_tools.register()      # registers again without complaint
     skate3_map_tools.unregister()

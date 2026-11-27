@@ -27,6 +27,10 @@ PATH_PICKERS: dict[str, list[tuple[str, str, str]]] = {
 }
 
 
+# Keys of older builds' config.ini that have no switch any more: every game goes online when the player picks something online.
+HIDDEN_KEYS = {"online"}
+
+
 def _title_and_text(setting: Setting) -> tuple[str, str]:
     """'Online speed (on / off): the game runs ...' -> ('Online speed', 'the game runs ...')."""
     d = setting.description
@@ -49,6 +53,11 @@ class GameSettingsPanel(QWidget):
         self.path: Path | None = None
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 8, 0, 0)
+        self.setup_button = QPushButton("Game files and setup...")
+        self.setup_button.setObjectName("gameFilesButton")
+        self.setup_button.setToolTip("Pick the Skate 3 / Skate 2 disc images, Title Update 3 and DLC, and set your online name.")
+        self.setup_button.clicked.connect(self.open_setup)
+        outer.addWidget(self.setup_button, 0, Qt.AlignLeft)
         self.note = QLabel()
         self.note.setObjectName("gameSettingsNote")
         self.note.setWordWrap(True)
@@ -63,6 +72,24 @@ class GameSettingsPanel(QWidget):
         self.watcher = QFileSystemWatcher(self)
         self.watcher.fileChanged.connect(lambda _: QTimer.singleShot(150, self._reload_if_changed))
         self._own_write = False
+
+    def open_setup(self) -> None:
+        """The Game files and setup window for this config.ini's game folder; the panel reloads when it closes."""
+        if self.path is None:
+            return
+        from backend.game_files import GameFileError
+        from gui.first_launch import FirstLaunchDialog
+        window = self.window()
+        services = getattr(window, "services", None)
+        if services is None:
+            return
+        try:
+            FirstLaunchDialog(services, self.path.parent.parent if self.path.parent.name.lower() == "gamedata" else self.path.parent,
+                              self).exec_()
+        except GameFileError as exc:
+            self.note.setText(str(exc))
+            return
+        self._reload()
 
     def set_file(self, path: Path | None) -> None:
         path = Path(path) if path else None
@@ -119,6 +146,8 @@ class GameSettingsPanel(QWidget):
                     grid.addWidget(intro, row, 0, 1, 2)
                     row += 1
                 for setting in section.settings:
+                    if setting.key in HIDDEN_KEYS:
+                        continue
                     title, text = _title_and_text(setting)
                     name = QLabel(title)
                     name.setObjectName("settingName")

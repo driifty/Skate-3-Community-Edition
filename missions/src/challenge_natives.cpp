@@ -136,8 +136,8 @@ void register_challenge_natives(ChallengeRuntime& rt, ChallengeGame& g, Challeng
     add("Online", "GetGhostID", [](ChallengeRuntime&, Args) -> Out { return {num(6)}; }); // 0x82847998
     add("Online", "SwitchCamera", [&g](ChallengeRuntime&, Args a) -> Out { g.set_input_player(geti(a, 0)); return {}; }); // 0x82844960
     add("Online", "OnlineChallengeRoundSyncPoint", [&g, trace](ChallengeRuntime& r, Args a) -> Out { // 0x82846E58: network game only
-        trace("Online.OnlineChallengeRoundSyncPoint " + std::to_string(geti(a, 0)));
-        g.online_round_sync_point(r, geti(a, 0));
+        trace("Online.OnlineChallengeRoundSyncPoint " + std::to_string(geti(a, 0)) + " " + locator_of(a, 1));
+        g.online_round_sync_point(r, geti(a, 0), locator_of(a, 1));
         return {};
     });
     add("Online", "OnlineChallengeComplete", [&g, trace](ChallengeRuntime& r, Args a) -> Out { // 0x82846878: network game only
@@ -347,8 +347,11 @@ void register_challenge_natives(ChallengeRuntime& rt, ChallengeGame& g, Challeng
         lb.menu_type = geti(a, 1); // +556
         lb.count = std::clamp(geti(a, 2), 0, static_cast<int>(lb.rows.size())); // +412
         lb.teams = getb(a, 3, false); // +562
-        // Simulation::GetLocalPlayerID. ==== online ==== a network game: this game's own player, whoever the view is on
-        const int local = g.online() ? g.local_player() : g.input_player();
+        // Simulation::GetLocalPlayerID. ==== online ==== a network game: this game's own player, whoever the view is on. Not
+        // local_player() (Online.GetLocalPlayerID), which follows Online.SwitchCamera: a board set up in the tick the camera went
+        // to the turn player highlighted that player's row on every console (the user, 2026-11-27: "other players points listed
+        // in the thing as mine and vise versa").
+        const int local = g.online() ? g.network_local_player() : g.input_player();
         for (int i = 0; i < lb.count; ++i) {
             auto& r = lb.rows[static_cast<std::size_t>(i)];
             r.name = "#" + g.player_name(i); // "#%s" of the PlayersBackEnd name

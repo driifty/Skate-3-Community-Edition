@@ -10,6 +10,7 @@ from .storage import atomic_write_json, data_lock, read_json
 DEFAULT_SETTINGS: dict[str, Any] = {
     "schema_version": 1,
     "setup_complete": False,
+    "first_launch_done": False,
     "game": {"executable": "", "launch_arguments": ""},
     "active_profile": "default",
     "ui": {"mod_view": "grid", "geometry": "", "maximized": False, "developer_mode": False},

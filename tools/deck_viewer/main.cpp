@@ -449,7 +449,7 @@ static void career_story_save_team(skate3::viewer::host::RetailCareer& career){
 #include "skate3/assets/jpeg.hpp"
 #include "skate3/assets/cheat_codes.hpp" // ==== cheat codes ====
 #include "party_play_host.hpp" // ==== Party Play ==== TU3's party rounds (research/PARTY_PLAY.md)
-#include "custom_party_play.hpp" // HOST: a custom map's S.K.A.T.E. boxes as Party Play games
+#include "custom_party_play.hpp" // HOST: a custom map's challenge boxes as Party Play and online games
 #include "online_challenge.hpp" // ==== online ==== an online challenge round: the same graphs on every player's facts
 #include "online_scenes.hpp"    // ==== online ==== the scenes a Skate 2 port game plays at a Skate 3 spot
 #include "nis_show.hpp"         // ==== online ==== such a scene on show (camera, grade, banner): display only
@@ -2341,7 +2341,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(!(in>>v.x>>c1>>v.y>>c2>>v.z)||c1!=','||c2!=','||!std::isfinite(v.x)||!std::isfinite(v.y)||!std::isfinite(v.z))throw std::invalid_argument("expected X,Y,Z: "+text);return v;};
         float steer_degrees=profile.board?profile.board->truck_twist_angle_degrees:0.f;
         bool start_paused=false;
-        bool online_speed=false; // ==== playtest ==== config.ini online_speed / --online-speed (playtest_config.hpp)
+        bool online_speed=false; // ==== playtest ==== config.ini online_speed (on when the file has no such key) / --online-speed (playtest_config.hpp)
         double online_speed_percent=playtest_config::default_online_speed_percent; // [dev] online_speed_percent / --online-speed-percent
         bool debug_camera_enabled=false; // ==== playtest ==== [dev] debug_camera / --debug-camera: F2 flies a controller camera
         // ==== speed wobble ==== HOST tuning, config.ini [dev] speed_wobble_strength / speed_wobble_start / speed_camera_shake and
@@ -2384,7 +2384,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                               skater_parents=retail_cache?retail_cache->skater_parents:std::filesystem::path("private/skater-parents.s3parents");
         std::filesystem::path character_model="private/skater-skinned.s3skater";bool draw_character=true;
         unsigned actor_test_copies=0; // --actor-test N: diagnostic copies of the posed character (living world actor pool render check)
-        static std::string online_say; /* --online-say, once per process */ static bool online_pick=false; /* --online-pick, once per process */ static bool online_browse_test=false; /* --online-browse */ static std::optional<online_challenge::Host::TurnTrick> online_turn_trick; /* --online-turn-trick PUSH:FLICK[:VOLUME] (HOST test aid) */ static bool skate_barrier_break=false; /* ==== barrier break ==== config.ini skate_barrier_break / --skate-barrier-break */ static bool online_shared_one_up=true; /* --online-1up-own turns it off */ static std::string online_skate2_types="all"; /* --online-skate2 skate,spot,hom|all|none: the types shared with the Skate 2 port over ITS scripts (needs the user's Skate 2 data) */ static bool online_skate2_asked=false; static std::shared_ptr<const skate3::missions::Skate2Database> online_skate2_db; online_play::Settings online_settings;bool online_arg=false,online_trace=false; // ==== online ==== config.ini online / online_name / online_server, --online, --online-trace
+        static std::string online_say; /* --online-say, once per process */ static bool online_pick=false; /* --online-pick, once per process */ static bool online_browse_test=false; /* --online-browse */ static std::optional<online_challenge::Host::TurnTrick> online_turn_trick; /* --online-turn-trick PUSH:FLICK[:VOLUME] (HOST test aid) */ static bool skate_barrier_break=false; /* ==== barrier break ==== config.ini skate_barrier_break / --skate-barrier-break */ static bool online_shared_one_up=true; /* --online-1up-own turns it off */ static std::string online_skate2_types="all"; /* --online-skate2 skate,spot,hom|all|none: the types shared with the Skate 2 port over ITS scripts (needs the user's Skate 2 data) */ static bool online_skate2_asked=false; static std::shared_ptr<const skate3::missions::Skate2Database> online_skate2_db; online_play::Settings online_settings;online_settings.enabled=true; /* every game can go online (online_play.hpp Settings); a --hidden run is offline unless --online */ bool online_arg=false,online_trace=false; // ==== online ==== config.ini online / online_name / online_server, --online, --online-trace
         std::size_t lw_policy_peds=40,lw_policy_ai=3; // --lw-peds N / --lw-ai N: pedestrian pool cap / ambient AI skaters (TU3 40 / 3)
         std::optional<Vec3> fixed_camera_at,fixed_camera_look;
         std::vector<std::array<float,2>> stream_path; float stream_speed=15.f,stream_height=25.f; // ==== world streaming ==== --stream-path test
@@ -2864,7 +2864,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const auto config=playtest_config::load(argv[++i]);
                 if(config.max_fps)options.max_frame_rate=*config.max_fps;
                 if (config.fps_counter) fps_counter = *config.fps_counter;
-                if(config.online_speed)online_speed=*config.online_speed;
+                // ==== playtest ==== online speed is on unless config.ini says off (user, 2026-11-27: "have online speed on by default");
+                // a run without a config.ini (dev / scripted runs) stays at 60 Hz unless --online-speed
+                online_speed=config.online_speed.value_or(true);
                 if(config.world_dmos)world_dmos::enabled=*config.world_dmos; // ==== world DMOs ==== later --world-dmos / --no-world-dmos flags override config
                 if(config.online_speed_percent)online_speed_percent=*config.online_speed_percent;
                 if(config.debug_camera)debug_camera_enabled=*config.debug_camera;
@@ -2882,7 +2884,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(config.speed_wobble_start)speed_wobble_start=*config.speed_wobble_start;
                 if(config.speed_camera_shake)speed_camera_shake=*config.speed_camera_shake;
                 if(config.discord_status)discord_config=*config.discord_status; // ==== discord ====
-                if(config.online)online_settings.enabled=*config.online; // ==== online ====
+                // ==== online ==== config.ini's `online` key is no longer read: every game can go online (online_play.hpp Settings)
                 if(config.online_name&&!config.online_name->empty())online_settings.name=*config.online_name;
                 if(config.online_server)online_settings.server=*config.online_server;
                 if(config.online_challenge)online_settings.challenge=*config.online_challenge;
@@ -3069,10 +3071,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // ==== online ==== HOST: the connection is the process's (map travel runs this again and keeps it). A --hidden (scripted)
         // run stays offline unless --online asks for it: tests must not show up on the server.
         if(online_arg)online_settings.enabled=true;else if(options.hidden)online_settings.enabled=false;
-        // ==== EA Nation sign-in ==== an interactive game signs in once it is in play, behind TU3's EA Nation popup (the frame loop)
-        {static bool online_hold_offered=false; // (the test hook SKATE3_TEST_SIGNIN_POPUP=1 holds a hidden run's too: its popup shows)
-         static const bool online_hold_test=[]{char* e=nullptr;std::size_t n=0;const bool on=_dupenv_s(&e,&n,"SKATE3_TEST_SIGNIN_POPUP")==0&&e&&e[0]=='1';std::free(e);return on;}();
-         if((!options.hidden||online_hold_test)&&!std::exchange(online_hold_offered,true))online_play::Session::instance().hold_sign_in(true);}
+        // ==== EA Nation sign-in ==== an interactive game starts signed out and signs in when the player picks something online,
+        // behind TU3's EA Nation popup (online_play.hpp wait_for_player; user, 2026-11-27: "its right after startup cause its auto
+        // connecting me to ea dont do that"). A game told to go straight into an online game (--online-challenge, --online-join,
+        // config.ini online_challenge) signs in at once. (The test hook SKATE3_TEST_SIGNIN_POPUP=1 makes a hidden run wait too.)
+        {static bool online_wait_offered=false;
+         static const bool online_wait_test=[]{char* e=nullptr;std::size_t n=0;const bool on=_dupenv_s(&e,&n,"SKATE3_TEST_SIGNIN_POPUP")==0&&e&&e[0]=='1';std::free(e);return on;}();
+         if((!options.hidden||online_wait_test)&&online_settings.challenge.empty()&&!online_settings.auto_join&&!std::exchange(online_wait_offered,true))
+             online_play::Session::instance().wait_for_player();}
         // The character-creator set (Edit Skater, the Free Play picker, the Trick Guide's stage) is not a place of the game:
         // the session keeps the game it is in while the set is up (it says Busy from there), as the Skate 2 Rust port
         // keeps a player in the lobby under its Edit Skater.
@@ -3164,6 +3170,19 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     }
                 }
             }catch(const std::exception& online_e){std::cout<<"ONLINE no Skate 2 script games: "<<online_e.what()<<'\n';}
+            // ==== custom maps ==== the Party Play / online boxes of every custom map that has been loaded once (its last export; the
+            // map loaded now has just been exported): games of this port's own key, so only players with the same map meet in them
+            // (custom_party_play.hpp, research/CUSTOM_MAPS.md "Party Play and online").
+            {std::size_t online_custom=0;
+                for(const auto& online_blend:viewer::find_custom_maps(viewer::custom_maps_folder()))if(const auto online_file=viewer::custom_map_last_markers(online_blend)){
+                    std::string online_stem=online_blend.stem().string();for(char& online_ch:online_stem)online_ch=static_cast<char>(std::tolower(static_cast<unsigned char>(online_ch)));
+                    for(const auto& [online_list_index,online_row]:party_play::custom_locations(*online_file,viewer::custom_map_name(online_blend),online_blend)){
+                        const int online_type=party_play::custom_party_list_type(online_list_index);
+                        const auto online_net=online_play::challenge_net_type(online_type);
+                        if(!online_net)continue;
+                        online_play::ChallengeInfo online_c{online_row.challenge,online_play::challenge_wire_key(online_row.challenge,*online_net,&assets::attrib_hash64,false),*online_net,online_stem,online_row.title};
+                        online_c.custom=true;online_c.game_type=online_type;online_list.push_back(std::move(online_c));++online_custom;}}
+                if(online_custom)std::cout<<"ONLINE "<<online_custom<<" custom map challenges (Community Edition players with the same map)\n";}
             std::cout<<"ONLINE "<<online_list.size()<<" challenges playable online (from the game's challenge bank)\n";
             online_play::Session::instance().set_challenges(std::move(online_list));
         }catch(const std::exception& e){std::cout<<"ONLINE no online challenges: "<<e.what()<<'\n';}
@@ -3958,7 +3977,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             std::erase_if(catalog.missions,[](const skate3::missions::Mission& m){return m.id.starts_with("cm_");});
             skate3::challenge::set_challenge_aliases({});retail_challenges->db->clear_overrides();
             lw::challenge_lines_hook()=nullptr;
-            if(custom_map){
+            // ==== custom maps ==== no career (walk-up sign-up) challenges on a custom map any more: its boxes are Party Play and online
+            // games (custom_party_play.hpp; the user, 2026-11-27: "party play and online challenges we dont care for the story at
+            // all"). custom_challenges::build stays (the bridge check's --custom-test-map runs it: ctest custom_challenge_*); developer
+            // switch SKATE3_CUSTOM_CAREER=1 brings the walk-up challenges back.
+            static const bool custom_career_signups=[]{char* e=nullptr;std::size_t n=0;const bool on=_dupenv_s(&e,&n,"SKATE3_CUSTOM_CAREER")==0&&e&&*e=='1';std::free(e);return on;}();
+            if(custom_map&&custom_career_signups){
                 custom_set=viewer::host::custom_challenges::build(custom_map->file,custom_map->name,worlds.district_of(options.map),catalog,retail_challenges->db.get());
                 if(!custom_set.routes.empty()) // the leader's route / the racers' lines of its Follow the Leader and Death Race boxes
                     lw::challenge_lines_hook()=[routes=custom_set.routes](std::string_view id){return lw::custom_challenge_lines(routes,id);};
@@ -4159,11 +4183,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         if(!party_play_arg.empty())menu_options.crossbar_mode="#Party Play";
         // ==== startup sequence ==== the first scene of the process, a normal launch into play: never a travel's arrival, a set, Party
         // Play, nor a hidden / scripted / screenshot run (tests keep starting straight in the game)
-#ifdef SKATE3_PLAYTEST_BUILD
-        const bool boot_default=true;
-#else
+        // Off unless config.ini (or --startup-sequence) turns it on, in every build (the user, 2026-11-27: "make the default config
+        // for the startup shi to be turned off"; it was on by default in the playtest exe).
         const bool boot_default=false;
-#endif
         // Test hook (HOST): SKATE3_TEST_BOOT=1 shows it in a hidden / scripted run too (with --startup-sequence), its presses from
         // --menu-input "F:pad=start/N".
         static const bool boot_test=[]{char* e=nullptr;std::size_t n=0;const bool on=_dupenv_s(&e,&n,"SKATE3_TEST_BOOT")==0&&e&&e[0]=='1';std::free(e);return on;}();
@@ -4211,9 +4233,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #if defined(SKATE3_HAS_MISSIONS)
             if(menu&&!menu->party_play_locations&&options.game_big_dir) // ==== Party Play ==== the setup's locations from the game data
                 menu->party_play_locations=[big=*options.game_big_dir]{auto lists=party_play::locations(big);
-                    // ==== custom maps ==== the S.K.A.T.E. boxes of every custom map that has been loaded once (its last export)
+                    // ==== custom maps ==== the boxes of every custom map that has been loaded once (its last export), each in its type's list
                     for(const auto& blend:viewer::find_custom_maps(viewer::custom_maps_folder()))if(const auto file=viewer::custom_map_last_markers(blend))
-                        for(auto& row:party_play::custom_locations(*file,viewer::custom_map_name(blend),blend))lists[1].push_back(std::move(row));
+                        for(auto& [list,row]:party_play::custom_locations(*file,viewer::custom_map_name(blend),blend))lists[static_cast<std::size_t>(list)].push_back(std::move(row));
                     return lists;};
 #endif
             // ==== cheat codes ==== Options > Extras > Enter Cheat Code (assets/cheat_codes.hpp, research/CHEAT_CODES.md): the text
@@ -6173,10 +6195,22 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // ==== online ==== the round's scene on show (nis_show.hpp: the spot intro's camera, grade and banner): display only, beside
         // the round's own count of the scene; one step per simulation tick of the round (online_show_tick, after each sim_tick).
         nis_show::Show online_show;std::uint32_t online_show_serial=0;int online_show_overlay=0;
+        // ==== skate 2 world ==== the archives the round's scenes are read from: Skate 2's data/big for one of Skate 2's own
+        // challenges in San Vanelona (its intro is a Skate 2 scene: miscboot.big's scene directory, scene.big's ICE takes, BIG4),
+        // else this game's. Before 2026-11-27 always this game's, so a San Vanelona intro was counted but never shown ("scene ...
+        // not in ice_000.bin"; the user: Skate 2's intro flythroughs missing).
+        std::optional<std::filesystem::path> online_show_big;
+        // test aid: SKATE3_ONLINE_SCENE_SHOT=<png> saves one screenshot halfway through the first scene a round shows
+        static const std::string online_show_shot=[]{char* e=nullptr;std::size_t n=0;std::string v;if(_dupenv_s(&e,&n,"SKATE3_ONLINE_SCENE_SHOT")==0&&e)v=e;std::free(e);return v;}();
+        int online_show_shot_in=-1;
         const auto online_show_tick=[&]{
             if(!online_host)return;
+            if(online_show_shot_in>0&&--online_show_shot_in==0&&!online_show_shot.empty()){static bool online_show_shot_taken=false;
+                if(!std::exchange(online_show_shot_taken,true)){viewer.request_screenshot(online_show_shot);std::cout<<"ONLINE_CHALLENGE scene screenshot "<<online_show_shot<<'\n';}}
             if(const auto online_scene=online_host->scene_view();online_scene&&online_scene->serial!=online_show_serial){online_show_serial=online_scene->serial;
-                if(options.game_big_dir)online_show.start(*options.game_big_dir,online_scene->name,online_scene->total-online_scene->elapsed);
+                if(const auto online_scene_big=online_show_big?online_show_big:options.game_big_dir)
+                    online_show.start(*online_scene_big,online_scene->name,online_scene->total-online_scene->elapsed);
+                online_show_shot_in=(online_scene->total-online_scene->elapsed)/2;
                 return;} // the count starts with the next tick
             if(const auto online_show_line=online_show.advance();!online_show_line.empty())std::cout<<"ONLINE_CHALLENGE "<<online_show_line<<'\n';};
         // ==== online ==== the trick display follows the watched player (TU3: the HUD's skater is the local index too): that
@@ -6192,6 +6226,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         struct OnlineMenu{int stage=-1; /* 2 alone in the Player List, 3 the kick confirmation */ bool show=false,open=false,quit=false;
             std::uint64_t kick_id=0;std::string kick_name;bool kick=false; /* the Player List's Kick, once confirmed */
             bool map_listed=false; /* the Challenge Map screen's model holds the online listings */
+            bool map_after_sign_in=false; /* ==== EA Nation sign-in ==== the Online Challenge Map row was picked signed out: it opens once signed in */
             std::optional<std::string> picked;int option=0; /* a row of the Online Challenge Map (mission_host.hpp populate_online_map's ids) and its details option */
             std::optional<int> quick; /* Quick Match waits for the server's list: the game type asked for (-1 any) */
             std::string find;int find_tries=0; /* test aid "online:find:<collection>": join the listed session at that spot or location, never make one */};
@@ -13283,6 +13318,29 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(!std::exchange(render_paced,false))return;
             render_pcm.clear();viewer::audio::AudioOut::get().end_paced(keep?&render_pcm:nullptr);
             if(keep&&render_video&&!render_pcm.empty())render_video->sound(render_pcm.data(),render_pcm.size()/2);};
+        // test aid: SKATE3_CAPTURE_VIDEO=<file.mp4> puts what this run draws into a video (the demo render's offline mode and writer:
+        // a fixed 1/30 s a frame, so the video plays at game speed however slowly a hidden run draws; no sound). A later scene of the
+        // same process (a map travel) writes <file>-2.mp4, -3 ...
+        static const std::filesystem::path capture_video_path=[]{char* e=nullptr;std::size_t n=0;std::string v;if(_dupenv_s(&e,&n,"SKATE3_CAPTURE_VIDEO")==0&&e)v=e;std::free(e);return std::filesystem::path(v);}();
+        static int capture_video_scene=0;
+        // SKATE3_CAPTURE_REALTIME=1: no faster than real time (an online run: the server's countdowns and the other players run on
+        // the clock, so a run drawn faster than 30 frames a second would stretch them in the video)
+        static const bool capture_video_realtime=[]{char* e=nullptr;std::size_t n=0;const bool on=_dupenv_s(&e,&n,"SKATE3_CAPTURE_REALTIME")==0&&e&&*e=='1';std::free(e);return on;}();
+        std::chrono::steady_clock::time_point capture_video_began{};
+        std::unique_ptr<replay::video::Writer> capture_video;
+        if(!capture_video_path.empty()&&!(demo_render&&demo_file)){
+            auto capture_out=capture_video_path;
+            if(++capture_video_scene>1)capture_out.replace_filename(capture_video_path.stem().string()+"-"+std::to_string(capture_video_scene)+capture_video_path.extension().string());
+            viewer.set_offline_render(1.0/30.0,[&capture_video,&capture_video_began,capture_out](const render::Capture& c){
+                try{
+                    if(!capture_video){replay::video::Settings vs;vs.file=capture_out;vs.width=c.width;vs.height=c.height;vs.fps=30;vs.sound=false;vs.encoder="software"; /* (not the graphics card's encoder: beside a second game it lost the device) */
+                        capture_video=std::make_unique<replay::video::Writer>(vs);capture_video_began=std::chrono::steady_clock::now();
+                        std::cout<<"CAPTURE video "<<capture_out.string()<<": "<<capture_video->width()<<'x'<<capture_video->height()<<" at 30 frames a second, "<<capture_video->encoder()
+                                 <<(capture_video_realtime?", real time":"")<<'\n';}
+                    capture_video->frame(c.rgba.data(),c.width,c.height);
+                    if(capture_video_realtime)std::this_thread::sleep_until(capture_video_began+std::chrono::microseconds(static_cast<long long>(capture_video->frames())*1000000/30));
+                }catch(const std::exception& e){std::cout<<"CAPTURE video failed: "<<e.what()<<'\n';}});
+        }
         if(demo_render&&demo_file){
             demo_notice_text.clear(); // no "Playing demo" over the video
             viewer.set_offline_render(1.0/render_fps,[&](const render::Capture& c){
@@ -14080,7 +14138,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const std::string challenge=party_play_arg.substr(0,colon);std::vector<std::string> pros;
                     if(colon!=std::string::npos){std::istringstream in(party_play_arg.substr(colon+1));for(std::string r;std::getline(in,r,',');)pros.push_back(r);}
                     bool started=false;
-                    if(custom_map)party->customs=party_play::custom_games(custom_map->file,custom_map->name); // ==== custom maps ==== its S.K.A.T.E. boxes
+                    if(custom_map)party->customs=party_play::custom_games(custom_map->file,custom_map->name); // ==== custom maps ==== its challenge boxes
                     if(party_prepared.valid())started=party->start(party_prepared.get(),challenge,pros);
                     else{std::vector<std::filesystem::path> packs;try{packs=assets::find_dlc_bigs();}catch(const std::exception&){}
                         const auto big=*options.game_big_dir;started=party->start(big/"db.big",packs,big.parent_path()/"content",challenge,pros);}
@@ -15817,6 +15875,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         else if(action=="replay"){if(!menu->active())menu->toggle();menu->open_screen("ReplayEditor");} // ==== replay editor ==== Create > Replay Editor (StartHub option 0)
                         else if(action.starts_with("screen=")){if(!menu->active())menu->toggle();if(!menu->open_screen(action.substr(7)))std::cout<<"MENU_INPUT no screen "<<action.substr(7)<<'\n';} // a crossbar row's screen (e.g. Extras)
                         else if(action=="challenge_map"){if(!menu->active())menu->toggle();std::cout<<"MENU_INPUT challenge map "<<(menu->pause_frontend().open_challenge_map()?"open":"refused")<<'\n';}
+                        else if(action=="online_map"){if(!menu->active())menu->toggle();std::cout<<"MENU_INPUT online challenge map "<<(menu->pause_frontend().open_challenge_map(true)?"open":"refused")<<'\n';} // test aid: as the Multiplayer tab's Online Challenge Map row
                         else if(action=="search")std::cout<<"MENU_INPUT search "<<(menu->open_search()?"open":"refused (no list to search)")<<'\n'; // ==== menu search ==== Tab
                         else if(action=="clear_search")menu->clear_search(); // ==== menu search ==== Backspace
                         else if(action=="spawn_picker"){if(!menu->active())menu->toggle();menu->open_spawn_picker();} // Career > Free Play's skater picker (SoloFreeskate): A enters Free Play
@@ -17767,6 +17826,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 menu->set_online_mode(online_in?(online_for_menu.challenge_game()?"ONLINE_CHALLENGE":"ONLINE_FREESKATE"):"",online_in&&online_for_menu.is_host(),online_in&&online_for_menu.round_busy(),online_for_menu.game_private(),online_in&&online_for_menu.can_leave_challenge());
                 menu->set_party_play_plus(party_play_plus_on(mod_launcher)); // ==== Party Play+ ====
                 menu->set_online_host_rows(online_in&&online_for_menu.challenge_option_kind()!=0,online_in&&online_for_menu.end_challenge_offered()); // ==== online 0.3.6 ====
+                menu->set_online_signed_in(online_for_menu.connected()); // ==== EA Nation sign-out ==== the Options tab's Sign in / Sign out row
                 if(menu_open&&!online_in)online_for_menu.refresh_sessions(); // the Online Challenge Map's Sessions tab: the server's list while the pause menu is up
                 if(!online_list_hooked){online_list_hooked=true; // the Player List screen (online/friends.swf): the session's other players, by slot
                     if(auto* online_pl=menu->player_list_screen()){
@@ -17780,10 +17840,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // servers have, and the server's sessions); the Challenge Map row opens it with the career's.
                 if(!online_map_hooked){
                     online_map_hooked=true;
+                    // ==== EA Nation sign-in ==== the Online Challenge Map row opens its screen signed in only; signed out it signs
+                    // in first ("OnlineChallengeMapSignIn" below). A game without online (a hidden run without --online) opens it.
+                    menu->set_online_map_ready([]{const auto& online_r=online_play::Session::instance();return !online_r.enabled()||online_r.connected();});
                     menu->set_map_opening([&,online_ms=online_menu_state](bool online_row){
                         if(!mission_host||!menu)return;
                         if(!online_row){if(std::exchange(online_ms->map_listed,false))mission_host->populate_map(menu->mission_map_model());return;}
                         auto& online_s=online_play::Session::instance();
+                        // ==== EA Nation sign-in ==== the row signs in before it opens the map (set_online_map_ready); opened signed out
+                        // any other way (the test aid online_map, a lost connection) it signs in here and fills again once signed in.
+                        if(!online_s.connected()&&!online_s.signing_in()){std::cout<<"ONLINE the Online Challenge Map opened signed out: signing in\n";online_s.sign_in();}
                         viewer::host::MissionHost::OnlineMap online_data;
                         online_data.connected=online_s.enabled()&&online_s.connected();
                         online_data.in_session=online_s.in_game();online_data.host=online_s.is_host();
@@ -17791,7 +17857,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         online_data.types={{"spot","ID_MAP_FILTER_CHALLENGETYPES_SPOTBATTLE","ID_MAP_HELPER_OL_COMP_SPOTBATTLE",{}},{"hom","ID_MAP_FILTER_CHALLENGETYPES_HOMBATTLE","ID_MAP_HELPER_OL_COMP_HOMBATTLE",{}},
                             {"skate","ID_MAP_FILTER_CHALLENGETYPES_SKATE","ID_MAP_HELPER_OL_COMP_SKATE",{}},{"1up","ID_MAP_FILTER_CHALLENGETYPES_1UP","ID_MAP_HELPER_OL_COMP_1UP",{}}};
                         const auto online_type_of=[](std::uint8_t online_net)->int{return online_net==online_play::net::challenge::OWN_THE_SPOT?0:online_net==online_play::net::challenge::HALL_OF_MEAT?1:online_net==online_play::net::challenge::SKATE?2:online_net==online_play::net::challenge::ONE_UP?3:-1;};
-                        for(const auto& online_c:online_s.challenges())if(const int online_t=online_type_of(online_c.net_type);online_t>=0)online_data.types[static_cast<std::size_t>(online_t)].challenges.push_back(online_c.name);
+                        for(const auto& online_c:online_s.challenges()){
+                            if(online_c.custom){ // ==== custom maps ==== their own tab (mission_host.hpp populate_online_map), not the districts'
+                                online_data.custom.push_back({online_c.name,online_c.title_id.starts_with('#')?online_c.title_id.substr(1):online_c.title_id,online_c.map,online_c.net_type});continue;}
+                            if(const int online_t=online_type_of(online_c.net_type);online_t>=0)online_data.types[static_cast<std::size_t>(online_t)].challenges.push_back(online_c.name);}
                         const auto online_world_of=[](std::string_view online_stem){return online_stem=="university"?std::string("DIST_University"):online_stem=="downtown"?std::string("DIST_DownTown"):online_stem=="sanvanelona"?std::string(assets::kSkate2WorldStem):std::string("DIST_Industrial");};
                         for(const auto& online_d:online_play::districts)if(online_play::district_available(online_d))for(const auto online_l:online_d.locations)if(!online_l.empty())online_data.free_skate.push_back({std::string(online_l),online_world_of(online_d.map_stem)});
                         // ==== skate 2 world ==== the Skate 2 tab: San Vanelona's free skate locations and Skate 2's own challenges this build
@@ -17807,12 +17876,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         }
                         for(const auto& online_g:online_s.sessions()){
                             const int online_t=online_type_of(online_g.net_type);
-                            std::string online_place=online_g.title_id.empty()?std::string():menu->localize_utf8(online_g.title_id);
-                            if(online_place.empty()||online_place==online_g.title_id){ // a free skate location: freeskate_<district>_<area>
+                            std::string online_place=online_g.title_id.empty()?std::string():online_g.title_id.starts_with('#')?online_g.title_id.substr(1):menu->localize_utf8(online_g.title_id);
+                            if(online_place.empty()||(online_place==online_g.title_id&&!online_g.title_id.starts_with('#'))){ // a free skate location: freeskate_<district>_<area>
                                 online_place=online_g.name;if(const auto online_cut=online_place.rfind('_');online_cut!=std::string::npos&&online_place.starts_with("freeskate_"))online_place=online_place.substr(online_cut+1);
                                 if(!online_place.empty())online_place[0]=static_cast<char>(std::toupper(static_cast<unsigned char>(online_place[0])));}
                             const std::string online_kind=online_t>=0?menu->localize_utf8(online_data.types[static_cast<std::size_t>(online_t)].label):menu->localize_utf8("ID_FREESKATEOPTION_START");
-                            const std::string online_district=online_g.map=="sanvanelona"?std::string("San Vanelona (Skate 2)"):menu->localize_utf8(online_g.map=="university"?"ID_DISTRICT_UNIVERSITY":online_g.map=="downtown"?"ID_DISTRICT_DOWNTOWN":"ID_DISTRICT_INDUSTRY");
+                            const bool online_custom_map=online_g.map!="sanvanelona"&&online_g.map!="university"&&online_g.map!="downtown"&&online_g.map!="industrial";
+                            const std::string online_district=online_custom_map?online_g.map+" (custom map)":online_g.map=="sanvanelona"?std::string("San Vanelona (Skate 2)"):menu->localize_utf8(online_g.map=="university"?"ID_DISTRICT_UNIVERSITY":online_g.map=="downtown"?"ID_DISTRICT_DOWNTOWN":"ID_DISTRICT_INDUSTRY");
                             online_data.sessions.push_back({"join:"+std::to_string(online_g.game),online_kind+": "+online_place+" ("+std::to_string(online_g.players)+"/"+std::to_string(online_g.max_players)+")",
                                 online_district+". "+std::to_string(online_g.players)+" / "+std::to_string(online_g.max_players)+(online_g.in_progress?". A round is under way: you watch until the next one.":"."),online_g.name});
                         }
@@ -17820,6 +17890,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         online_ms->map_listed=true;
                         std::cout<<"ONLINE the Challenge Map lists the online games ("<<menu->mission_map_model().listings.size()<<" tabs, "<<online_data.sessions.size()<<" session(s), "<<(online_data.in_session?online_data.host?"hosting a session":"in a session":online_data.connected?"not in a session":"not connected")<<")\n";
                     });
+                }
+                { // ==== EA Nation sign-in ==== the Online Challenge Map opened signed out ("Unable to connect to skate online service"):
+                  // its online listings again once the sign-in finishes while it is up
+                    static bool online_map_signed_in=false;
+                    const bool online_map_now=online_for_menu.connected();
+                    if(online_map_now&&!online_map_signed_in&&online_menu_state->map_listed&&menu->in_challenge_map()&&menu->pause_frontend().map_opening){
+                        menu->pause_frontend().map_opening(true);
+                        if(auto* online_map_screen=menu->mission_map_screen())online_map_screen->relist();
+                        std::cout<<"ONLINE signed in with the Online Challenge Map up: its listings again\n";}
+                    online_map_signed_in=online_map_now;
                 }
 #endif
                 }
@@ -18131,19 +18211,34 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     }
 #if defined(SKATE3_HAS_MISSIONS)
                     // A game joined (or moved by its host): the skater goes to the game's location, as every player of an online
-                    // game starts there (TU3 PlayerUI::ResetPlayer at GetSpawnLocation(player index)). PROVISIONAL: the location's
-                    // own locator, 1.2 m further along its right axis per player slot, not the per-index spawn points.
+                    // game starts there (TU3 PlayerUI::ResetPlayer at GetSpawnLocation(player index)). PROVISIONAL for a Skate 3
+                    // place: the location's own locator, 1.2 m further along its right axis per player slot, not the per-index spawn
+                    // points (a Skate 2 place takes its global locator's spawn point, below). A round moves the skater again at its
+                    // sync point and teleports (online_challenge.hpp online_spawn).
                     if(const auto online_arrival=online.take_arrival()){
                         auto online_place=mission_host?mission_host->challenge_start(online_arrival->first):std::nullopt;
-                        // ==== skate 2 world ==== a Skate 2 place in San Vanelona: its BAM_Sim.loc location (skate2_online_places.hpp)
-                        if(!online_place&&assets::is_skate2_world(options.map.stem().string()))
-                            if(const auto* online_s2p=skate2_places::catalog(online_skate2_db).find(online_arrival->first))online_place=online_s2p->transform;
-                        if(online_place){const float side=1.2f*static_cast<float>(online_arrival->second);for(std::size_t axis=0;axis<3;++axis)(*online_place)[12+axis]+=(*online_place)[axis]*side;}
+                        const float side=1.2f*static_cast<float>(online_arrival->second);
+                        if(online_place)for(std::size_t axis=0;axis<3;++axis)(*online_place)[12+axis]+=(*online_place)[axis]*side;
+                        // ==== skate 2 world ==== a Skate 2 place in San Vanelona: as the Rust port's online_spawn, the spawn point of the
+                        // player's slot at the place's Location among Skate 2's global locators, else its BAM_Sim.loc transform
+                        // (skate2_online_places.hpp Catalog::spawn). Before 2026-11-27 always the transform + 1.2 m a slot (the user: a
+                        // Spot Battle "just spawning in the wrong spot").
+                        // ==== custom maps ==== a box of the custom map loaded now (a S.K.A.T.E. box has no career entry): its start marker
+                        if(!online_place&&custom_map)for(const auto& online_g:party_play::custom_games(custom_map->file,custom_map->name))if(online_g.id==online_arrival->first){
+                            std::array<float,16> online_m{};for(std::size_t online_r=0;online_r<4;++online_r)for(std::size_t online_k=0;online_k<3;++online_k)online_m[4*online_r+online_k]=online_g.start[online_r][online_k];
+                            online_m[15]=1.f;for(std::size_t axis=0;axis<3;++axis)online_m[12+axis]+=online_m[axis]*side;online_place=online_m;break;}
+                        if(!online_place&&assets::is_skate2_world(options.map.stem().string())){
+                            const auto& online_places=skate2_places::catalog(online_skate2_db);
+                            if(const auto* online_s2p=online_places.find(online_arrival->first)){
+                                const auto online_spawn=online_places.spawn(*online_s2p,static_cast<int>(online_arrival->second));online_place=online_spawn.transform;
+                                std::cout<<"ONLINE arrival spawn: "<<(online_spawn.from_locator?"global locator ":"the place's own transform (no global locator) ")<<online_s2p->location<<'\n';}}
                         // In the skater's natural stance, as Party Play's turn teleports (the block at party->teleport: TU3's teleport
                         // spawns in PlayerUI's spawn stance through SpawnFootForwardStance, never in the stance being ridden). Without
                         // the foot the teleport kept the current one, so a player who joined while rolling switch or fakie spawned switch.
                         const bool online_moved=online_place&&location_teleport(*online_place,true,graph?std::optional<std::uint32_t>(graph->natural_checkpoint_stance()):std::nullopt);
-                        std::cout<<"ONLINE arrival at "<<online_arrival->first<<(online_moved?"":online_place?": no game owner systems, staying here":": no locator in this district, staying here")<<'\n';}
+                        std::cout<<"ONLINE arrival at "<<online_arrival->first<<" slot "<<static_cast<int>(online_arrival->second);
+                        if(online_place)std::cout<<" ("<<(*online_place)[12]<<", "<<(*online_place)[13]<<", "<<(*online_place)[14]<<')';
+                        std::cout<<(online_moved?"":online_place?": no game owner systems, staying here":": no locator in this district, staying here")<<'\n';}
 #endif
                     // The other players: each one's frames around its moment on show, on its puppet (a skater and a board);
                     // a puppet without a skater this frame is hidden. Names over the hips (TU3 SkaterPresEntity::DrawName's
@@ -18384,7 +18479,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     for(std::size_t k=0;k<online_puppets;++k)if(!online_drawn[k]&&online_first+2*k+1<viewer.extra_actor_count()){viewer.set_extra_actor_poses(online_first+2*k,{});viewer.set_extra_actor_poses(online_first+2*k+1,{});}
                     if(!(park_editor::hand&&park_editor::hand->active())&&(!online_labels.empty()||online_labels_shown)){online_labels_shown=!online_labels.empty();viewer.set_park_labels(std::move(online_labels));}
                     // Joins, leaves, chat and connection notices: one central message at a time (hud2/hudcentral), 2.5 s each.
-                    // ==== EA Nation sign-in ==== (user 2026-11-24, online_play.hpp hold_sign_in): TU3's popup 0x26 ID_EANATION /
+                    // ==== EA Nation sign-in ==== (user 2026-11-24, online_play.hpp sign_in): TU3's popup 0x26 ID_EANATION /
                     // ID_ONLINE_SIGNING_IN "Connecting to EA Nation..." while a sign-in the player sees runs (B cancels: 0x2A
                     // ID_ONLINE_SIGNIN_CANCELLED), closed once signed in (HOST: after a second on screen, so it reads; the Rust port closes
                     // it at once), and a failed sign-in or a lost connection in an EA Nation popup with OK, as the Skate 2 Rust port's hub
@@ -18396,7 +18491,6 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         // test hook (HOST): SKATE3_TEST_SIGNIN_POPUP=1 shows the popups in a hidden run too (a screenshot of them)
                         static const bool online_popup_test=[]{char* e=nullptr;std::size_t n=0;const bool on=_dupenv_s(&e,&n,"SKATE3_TEST_SIGNIN_POPUP")==0&&e&&e[0]=='1';std::free(e);return on;}();
                         const bool online_popups=(!options.hidden||online_popup_test)&&menu&&menu->has_park_popup();
-                        if(!online_popups||menu->front_end_closed())online.hold_sign_in(false); // in play (the boot's screens are front-end screens); no popup: at once
                         if(auto online_notice=online.take_sign_in_notice()){
                             std::cout<<"ONLINE EA Nation popup: "<<*online_notice<<'\n';
                             if(online_popups){online_signin->open=false;online_signin->closing=true; // takes the connecting popup's place when it is up
@@ -18414,6 +18508,17 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         }else if(online_signin->open&&online_signin->shown&&!online_signin->closing&&!online.signing_in()&&online_clock()-online_signin->shown_at>=1.0){
                             online_signin->closing=true;menu->input(assets::FeInput::back); // signed in: closed the way B closes it
                             std::cout<<"ONLINE EA Nation popup closed: "<<(online.connected()?"signed in":"no longer signing in")<<'\n';
+                        }
+                        // ==== EA Nation sign-in ==== (user, 2026-11-27: "wait for the ea nation popup to either work or fail, if it works
+                        // go in online challenge map if it fails give the popup") the Online Challenge Map row picked signed out: once
+                        // the sign-in is over and its popup has closed, signed in opens the map from the crossbar; a failure or B
+                        // leaves the crossbar with the EA Nation popup that says so (take_sign_in_notice above).
+                        if(online_menu_state->map_after_sign_in&&menu&&!online.signing_in()&&!online_signin->open){
+                            online_menu_state->map_after_sign_in=false;
+                            if(online.connected()&&menu->in_crossbar()){
+                                std::cout<<"ONLINE signed in: the Online Challenge Map opens\n";
+                                menu->pause_frontend().open_challenge_map(true);}
+                            else std::cout<<"ONLINE the Online Challenge Map stays shut: "<<(online.connected()?"the pause menu moved on":"not signed in")<<'\n';
                         }
                     }
                     for(auto& line:online.take_messages()){if(menu&&line.starts_with("ID_"))line=menu->localize_utf8(line);online_notices.push_back(std::move(line));}
@@ -18577,6 +18682,26 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 else online_notices.push_back("Challenge Options change in the lobby");}
                             else if(online_action=="HostPrivacy"){if(!online.set_private(!online.game_private()))online_notices.push_back("Only the host changes the session");} // Host Actions: Make Session Private / Public
                             else if(online_action=="OnlineChallengeMap")online_notices.push_back("The Online Challenge Map needs the Challenge Map screen (the game's data)");
+                            // ==== EA Nation sign-in / sign-out ==== (user, 2026-11-27: "make the sign out of ea nation actually do summit")
+                            // the Options tab's row. Signed out ("Sign in to EA Nation"): signs in, the EA Nation popup over the crossbar.
+                            // Signed in ("Sign out of EA Nation", ID_GAMESETTINGS_SIGNOUT): TU3's SIGN OUT popup, No / Yes opening on No
+                            // (in a session its ID_ONLINE_GAME_SIGNOUT_MESSAGE: "Signing out will exit this online game session and
+                            // return you to the Pause Menu"); Yes signs out (Session::sign_out: "You have signed out of EA Nation.").
+                            else if(online_action=="OnlineChallengeMapSignIn"){ // ==== EA Nation sign-in ==== the map opens once signed in (above)
+                                online_menu_state->map_after_sign_in=true;
+                                if(!online.connected()&&!online.signing_in())online.sign_in();}
+                            else if(online_action=="SignIn"){
+                                if(!online.connected()){if(!online.signing_in())online.sign_in();}
+                                else{
+                                    const bool online_was_in=online.in_game();auto* const online_fe=menu.get();
+                                    menu->show_park_popup(online_was_in?"ID_ONLINE_GAME_SIGNOUT_MESSAGE":"ID_ONLINESETTINGS_SIGNOUT_CONFIRM_MESSAGE",{"ID_COMMON_NO","ID_COMMON_YES"},0,
+                                        [online_was_in,online_fe](int online_i){
+                                            if(online_i!=1)return;
+                                            // out of a session: the stack closes first, so the pause menu the "signed out" popup leaves
+                                            // up is the offline one (set_online_mode changes a closed stack only)
+                                            if(online_was_in&&online_fe->active())online_fe->toggle();
+                                            online_play::Session::instance().sign_out();},
+                                        "ID_ONLINESETTINGS_SIGNOUT_CONFIRM_TITLE",assets::PopupWait{true});}}
                         }
                         if(online_menu_state->show&&!online_menu_state->open&&menu->has_park_popup()&&!menu_open){
                             online_menu_state->show=false;online_menu_state->open=true;
@@ -18654,8 +18779,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         }
                         if(const auto online_to=online.take_travel())online_travel_stem=*online_to;
                         if(!online_travel_stem.empty()&&online_travel_stem!=online.map()){ // another district: its map next to this one (as Party Play's travel), else the worlds' / the Challenge Map's
-                            const std::string online_world=online_travel_stem=="university"?"DIST_University":online_travel_stem=="downtown"?"DIST_DownTown":online_travel_stem=="sanvanelona"?std::string(assets::kSkate2WorldStem):"DIST_Industrial";
-                            std::filesystem::path online_map=worlds.map(online_world);
+                            // ==== custom maps ==== a custom map's game: the .blend of that name in the custom maps folder (its stem is the map)
+                            std::filesystem::path online_custom_blend;
+                            if(online_travel_stem!="university"&&online_travel_stem!="downtown"&&online_travel_stem!="industrial"&&online_travel_stem!="sanvanelona")
+                                for(const auto& online_b:viewer::find_custom_maps(viewer::custom_maps_folder())){
+                                    std::string online_s=online_b.stem().string();for(char& online_ch:online_s)online_ch=static_cast<char>(std::tolower(static_cast<unsigned char>(online_ch)));
+                                    if(online_s==online_travel_stem){online_custom_blend=online_b;break;}}
+                            const std::string online_world=!online_custom_blend.empty()?"custom map "+online_travel_stem:online_travel_stem=="university"?"DIST_University":online_travel_stem=="downtown"?"DIST_DownTown":online_travel_stem=="sanvanelona"?std::string(assets::kSkate2WorldStem):"DIST_Industrial";
+                            std::filesystem::path online_map=!online_custom_blend.empty()?online_custom_blend:worlds.map(online_world);
                             if(online_map.empty())online_map=options.map.parent_path()/((online_world.starts_with("DIST_")?online_world.substr(5):online_world)+".skate"); // ==== skate 2 world ==== SanVanelona.skate
 #if defined(SKATE3_HAS_MISSIONS)
                             if(!viewer::map_available(online_map,options.game_big_dir)&&mission_host)online_map=mission_host->district_map(online_world);
@@ -18786,17 +18917,28 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         }
                         std::vector<std::filesystem::path> online_packs;try{online_packs=assets::find_dlc_bigs();}catch(const std::exception&){}
                         bool online_loaded=false;
+                        online_show_big.reset();
                         if(const auto* online_own_info=online.challenge_info(*online_load);online_own_info&&online_own_info->skate2_own){
                             // ==== skate 2 world ==== one of Skate 2's own challenges in San Vanelona: its own script and records, the volumes
                             // and locators of Skate 2's missions.big / globallocators.big / BAM_Sim.loc (online_challenge.hpp load_skate2_own)
                             const auto online_s2_data=assets::find_skate2_data();
                             if(!online_skate2_db||!online_s2_data)online_host->error="the Skate 2 data is not loaded";
-                            else online_loaded=online_host->load_skate2_own(online_skate2_db,*online_s2_data,*online_load);
+                            else{online_loaded=online_host->load_skate2_own(online_skate2_db,*online_s2_data,*online_load);online_show_big=*online_s2_data/"big";}
                             // the scenes: at its own spots the Skate 2 port plays any scene of its own directory (online_scenes.hpp
                             // own_length), so this game waits them out the same way (the presentation leader ends them for everyone)
                             if(online_scene_table_ref&&online_scene_table_ref->own_count())
                                 online_host->scene_length=[online_table=online_scene_table_ref](const std::string& online_scene){return online_table->own_length(online_scene);};
                             else std::cout<<"ONLINE scenes: Skate 2's own scene directory is not loaded: its scenes end at once here (the Skate 2 port waits them out)\n";
+                            for(const auto& online_line:std::exchange(online_host->log,{}))std::cout<<online_line<<'\n';
+                        }else if(const auto* online_cinfo=online.challenge_info(*online_load);online_cinfo&&online_cinfo->custom){
+                            // ==== custom maps ==== a box of the custom map loaded now: the retail game of its type with the box in place, as
+                            // Party Play runs it (custom_party_play.hpp, online_challenge.hpp load_custom); TU3's graph, no scene.
+                            std::optional<party_play::Host::Custom> online_box;
+                            if(custom_map)for(auto& online_g:party_play::custom_games(custom_map->file,custom_map->name))if(online_g.id==*online_load)online_box=std::move(online_g);
+                            if(!online_box)online_host->error="the custom map holding it is not the one loaded";
+                            else if(!options.game_big_dir)online_host->error="no game data";
+                            else{const auto online_big=*options.game_big_dir;
+                                online_loaded=online_host->load_custom(online_big/"db.big",online_packs,online_big.parent_path()/"content",*online_box);}
                             for(const auto& online_line:std::exchange(online_host->log,{}))std::cout<<online_line<<'\n';
                         }else if(options.game_big_dir){const auto online_big=*options.game_big_dir;
                             online_loaded=online_host->load(online_big/"db.big",online_packs,online_big.parent_path()/"content",*online_load);}
@@ -18958,6 +19100,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                  const int online_turn_player=online_host->view_player();
                                  if(!online_any_turn&&online_host->skate2_graph()&&online_turn_player>=0&&static_cast<std::size_t>(online_turn_player)<d.rows.size())
                                     d.rows[static_cast<std::size_t>(online_turn_player)].turn=true;}
+                                // SKATE 2's graphs highlight the turn's player (Skate 2's board has no turn arrow); Skate 3's online board
+                                // draws the highlight as this player's own row (kFONT_COLOR_HIGHLIGHTED), so every game showed whoever
+                                // was skating as "you" (the user, 2026-11-27: "other players points listed in the thing as mine"). The
+                                // arrow above shows the turn; the highlight is this game's player.
+                                if(online_host->skate2_graph())for(std::size_t online_i=0;online_i<d.rows.size();++online_i)d.rows[online_i].highlight=static_cast<int>(online_i)==online_host->local();
                                 // The movie lists its rows by rank (Leaderboard_GetLeaderboardNameBlock 8265E510: the row whose rank is 1,
                                 // 2, ...). TU3's graphs keep the ranks a ranking; SKATE 2's S.K.A.T.E. graph leaves a player's rank 0 until
                                 // the player is out (then CurrentRank, counting down from the last place), which listed one player on
@@ -18970,6 +19117,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                     const auto key=[&](std::size_t i){const int r=d.rows[i].rank;return r>=1&&static_cast<std::size_t>(r)<=n?r:0;};
                                     std::stable_sort(order.begin(),order.end(),[&](std::size_t a,std::size_t b2){return key(a)<key(b2);});
                                     for(std::size_t k=0;k<n;++k)d.rows[order[k]].rank=static_cast<int>(k)+1;}}
+                                {static std::string online_board_rows; // the rows the movie gets (by player), logged when they change
+                                 std::string online_rows_now;
+                                 for(int online_i=0;online_i<d.count&&online_i<static_cast<int>(d.rows.size());++online_i){const auto& online_r=d.rows[static_cast<std::size_t>(online_i)];
+                                    online_rows_now+=" ["+online_r.name.substr(online_r.name.starts_with("#")?1:0)+" rank "+std::to_string(online_r.rank)+" "+std::to_string(online_r.value)+
+                                        (online_r.ignored?" not counted":"")+(online_r.highlight?" you":"")+(online_r.turn?" turn":"")+"]";}
+                                 if(online_rows_now!=online_board_rows){online_board_rows=online_rows_now;std::cout<<"ONLINE_CHALLENGE leaderboard rows"<<online_rows_now<<'\n';}}
                                 board->set(d);
                                 bool on=false;for(const auto& [name,group]:ctx.hud.groups)if(const auto it=group.shown.find(10);it!=group.shown.end()&&it->second)on=true;
                                 if(on!=board->showing()){board->show(on);std::cout<<"ONLINE_CHALLENGE leaderboard "<<(on?"shown":"hidden")<<" ("<<d.count<<" players, layout "<<d.layout<<")\n";}
@@ -19899,6 +20052,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(const auto saved=save_clip(*history.clip_from(),history.ticks(),demo_record_path.value_or(std::filesystem::path()),""))std::cout<<"DEMO the open clip is saved as the run ends\n";
             history.close_clip();}
         finish_saves(true); // ==== demo files v2 ==== every clip on disk (and said) before the run ends
+        if(capture_video){ // test aid SKATE3_CAPTURE_VIDEO: the scene's video is finished as the run ends
+            viewer.set_offline_render(0.0,{});
+            try{capture_video->close();std::cout<<"CAPTURE video finished: "<<capture_video->frames()<<" frames\n";}catch(const std::exception& e){std::cout<<"CAPTURE video not finished: "<<e.what()<<'\n';}
+            capture_video.reset();}
         if(demo_render&&render_video&&!render_result){ // ==== demo render ==== the window was closed part way: what was drawn is kept as a playable file
             try{render_sound_end(true);render_video->close();std::cout<<"DEMO render stopped early: "<<render_frames<<" of about "<<render_expected<<" frames are in "<<render_out->string()<<'\n';}
             catch(const std::exception& e){std::cout<<"DEMO render stopped early; the file was not finished: "<<e.what()<<'\n';}

@@ -116,29 +116,34 @@ lets the trick picker read the trick groups from your own game.
 
 ## Challenges
 
-Add > Add Challenge puts a challenge at the 3D cursor with its parts (start arrow, boundary, camera ...) and its
-settings in the Object panel. Each one runs the real game's own script for that type on your box.
+Add > Add Challenge puts a challenge at the 3D cursor with its parts (start arrow, boundary, waiting spot) and its settings
+in the Object panel. Custom maps have the game's Party Play and online challenges: each runs the real game's own script for
+that type on your box, for two or more players taking turns.
 
 | Type | You place | Settings |
 | --- | --- | --- |
-| Own the Spot | a box around the spot; a boundary box; a start | own score, kill score |
-| Hall of Meat | a box the bail has to pass through; a start | own score, kill score (the bail's Hall of Meat points) |
-| Own the Lot | a box around the lot; a start | points to score, time limit |
-| 1-Up | a box (marks the place); a start | seconds per turn, how strong the pro is |
-| Street / Tranny Contest | a box around the contest area; a start | round time, the best-sequence score to beat (0: taking part wins) |
-| Photo | a box where the trick is done; a camera; a start | trick group (empty: any trick) |
-| Film | a box where the tricks are done; a start | two trick groups, one clip each |
-| Follow the Leader | a curve: the leader's route; a start; an end box | how far behind you may fall, the leader's speed |
-| Death Race | a curve: the race line; gate boxes (the last is the finish); a start | time limit, kill time, racers (0 to 3), their speed |
-| S.K.A.T.E. | a box around the area; a start; a waiting spot | none. It is a Party Play game: pick it in Party Play's S.K.A.T.E. list |
+| S.K.A.T.E. | a box around the area (tricks are set inside it); a start; a waiting spot | none |
+| Spot Battle | a box around the spot; a boundary box (where a line must land; default: the spot + 10 m); a start | none |
+| 1-Up | a box (marks the place); a start; a waiting spot | seconds per turn |
+| Hall of Meat | a box (marks the place); a start (each turn is one bail from there) | none |
 
-Walk onto a challenge's start (it has the game's glowing sign-up marker) and press D-pad up for its poster. Results
-are kept per map in `local/custom-maps/<map>.results`; your career save is never touched.
+**Party Play:** pick the type in Party Play's setup; your maps' challenges are in its list by their titles (a map shows up
+once it has been loaded in the game). Choosing one takes the party to your map.
 
+**Online:** pause > Online Challenge Map > the **Custom Maps** tab lists your maps' challenges by type and map. Join Public
+Game or Create Private Game as for the game's own spots; the host's Move to Challenge works too. It goes through the same
+online servers as everything else, but only Community Edition players who have the **same map** see and join these games:
+the same `.blend` file name and the same challenge object names, in their `maps` folder, loaded in the game at least once.
+Share the `.blend` with the people you play with.
+
+Older maps: Photo, Film, Follow the Leader, Street / Tranny Contest, Own the Lot and Death Race boxes are not Party Play or
+online games, so Check My Map reports them and they are left out of the export.
 ## Limits
 
 - A map is loaded whole: keep it to a size a skate park has, not a city.
 - No pedestrians or traffic.
 - Textures are uploaded uncompressed (with mipmaps): prefer 1024 or 2048 pixel textures.
-- A contest has one round; a film has two clips; a race has at most 12 gates and 3 AI racers; AI skaters ride their
-  line on the ground without tricks.
+- A custom challenge runs on a retail game of its type: its rules (turn time, rounds, letters) are that game's, apart from
+  1-Up's seconds per turn.
+- Online, the list of your maps' challenges is read when the game starts: a map you load for the very first time while
+  already online shows up there after a restart.

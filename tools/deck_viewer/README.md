@@ -2638,7 +2638,7 @@ deck, reckoning and root headings).
 
 Test flags: `--menu-screen ROW` opens a row's screen at start and prints its missing native calls at exit;
 `--menu-input "frame:action,..."` sends FE inputs (up down left right select back option legend tab_next tab_previous pause
-type=TEXT key=NAME paste=TEXT enter_code screen=ROW spawn_picker; a `career/`, `picker/` or `freeplay/` prefix runs a token only
+online_map (the pause menu's online Challenge Map) type=TEXT key=NAME paste=TEXT enter_code screen=ROW spawn_picker; a `career/`, `picker/` or `freeplay/` prefix runs a token only
 in that mode, so one script survives the Free Play picker's trip through the character-creator set). `type=TEXT` types into the
 open text entry (a team / skater name or Save Park's name, where `_` is a space, or the cheat code popup, where the characters go
 in as given), `key=NAME` sends it an editing key (`backspace delete left right home end`, with `shift+` before the last four to

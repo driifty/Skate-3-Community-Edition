@@ -8,7 +8,7 @@ import bpy
 from bpy.props import BoolProperty, EnumProperty, IntProperty, StringProperty
 from mathutils import Matrix, Vector
 
-from . import bake, challenges, checks, export_map, prefs, tricks
+from . import bake, challenges, checks, export_map, prefs
 
 GRIND = export_map.GRIND_ATTRIBUTE
 
@@ -323,7 +323,7 @@ class _ChallengeOperator:
 class S3_OT_add_part(_ChallengeOperator, bpy.types.Operator):
     bl_idname = "s3.add_part"
     bl_label = "Add Part"
-    bl_description = "Add a part (boundary, start, camera, ...) to the active challenge"
+    bl_description = "Add a part (boundary, start, wait, gate) to the active challenge"
     bl_options = {"REGISTER", "UNDO"}
 
     part: EnumProperty(name="Part", items=_part_items)
@@ -375,62 +375,6 @@ class S3_OT_select_parent(_ChallengeOperator, bpy.types.Operator):
     def execute(self, context):
         activate(context, challenges.challenge_root(context.object))
         return {"FINISHED"}
-
-
-# ---- tricks
-class S3_OT_pick_trick(bpy.types.Operator):
-    bl_idname = "s3.pick_trick"
-    bl_label = "Pick Trick Group"
-    bl_description = "Search the trick groups"
-    bl_property = "group"
-    bl_options = {"REGISTER", "UNDO"}
-
-    target: EnumProperty(items=[("s3_trick", "Trick", ""), ("s3_tricks", "Tricks", "")], options={"HIDDEN", "SKIP_SAVE"})
-    group: EnumProperty(name="Trick Group", items=tricks.group_items)
-
-    @classmethod
-    def poll(cls, context):
-        return context.object is not None
-
-    def invoke(self, context, event):
-        context.window_manager.invoke_search_popup(self)
-        return {"RUNNING_MODAL"}
-
-    def execute(self, context):
-        obj = context.object
-        if self.target == "s3_tricks":
-            obj["s3_tricks"] = tricks.append_group(obj.get("s3_tricks", ""), self.group)
-        else:
-            obj["s3_trick"] = self.group
-        return {"FINISHED"}
-
-
-class S3_OT_clear_trick(bpy.types.Operator):
-    bl_idname = "s3.clear_trick"
-    bl_label = "Clear"
-    bl_description = "Empty the trick setting"
-    bl_options = {"REGISTER", "UNDO"}
-
-    target: EnumProperty(items=[("s3_trick", "Trick", ""), ("s3_tricks", "Tricks", "")], options={"HIDDEN", "SKIP_SAVE"})
-
-    @classmethod
-    def poll(cls, context):
-        return context.object is not None
-
-    def execute(self, context):
-        context.object[self.target] = ""
-        return {"FINISHED"}
-
-
-class S3_OT_refresh_tricks(bpy.types.Operator):
-    bl_idname = "s3.refresh_tricks"
-    bl_label = "Refresh Trick List"
-    bl_description = "Ask the game for its trick groups (runs the game exe with --dump-tricks)"
-
-    def execute(self, context):
-        ok, message = tricks.refresh(prefs.exe_path(context))
-        self.report({"INFO"} if ok else {"ERROR"}, message)
-        return {"FINISHED"} if ok else {"CANCELLED"}
 
 
 # ---- check, bake, play
@@ -537,6 +481,5 @@ classes = (
     S3_OT_mark_grind, S3_OT_clear_grind, S3_OT_select_grind,
     S3_OT_add_spawn, S3_OT_add_oob, S3_OT_add_rail, S3_OT_add_collision, S3_OT_show_outliner_toggles,
     S3_OT_add_challenge, S3_MT_add_challenge, S3_OT_add_part, S3_OT_generate_gates, S3_OT_select_challenge, S3_OT_select_parent,
-    S3_OT_pick_trick, S3_OT_clear_trick, S3_OT_refresh_tricks,
     S3_OT_check_map, S3_OT_focus_object, S3_OT_bake_lighting, S3_OT_play,
 )

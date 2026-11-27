@@ -4,8 +4,6 @@ import os
 import bpy
 from bpy.props import StringProperty
 
-from . import tricks
-
 fallback_exe = ""   # used when the add-on is registered by hand (tests) and has no preferences entry
 
 
@@ -23,11 +21,10 @@ class S3_Preferences(bpy.types.AddonPreferences):
     bl_idname = __package__
 
     exe_path: StringProperty(name="Game", subtype="FILE_PATH",
-                             description="skate3_deck_viewer.exe or skate 3.exe: used by Play in Game and Refresh Trick List")
+                             description="skate3_deck_viewer.exe or skate 3.exe: used by Play in Game")
 
     def draw(self, context):
         self.layout.prop(self, "exe_path")
-        self.layout.label(text="Trick list: %s" % tricks.tricks_path())
 
 
 def register():

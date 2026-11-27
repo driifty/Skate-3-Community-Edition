@@ -183,6 +183,17 @@ void ChallengeMapScreen::set_search(std::string words) {
     if (provider_ready_ && ready()) refresh_listing();
 }
 
+void ChallengeMapScreen::relist() {
+    if (!screen_ || closing_) return;
+    const std::size_t tab = static_cast<std::size_t>(model_.super_category);
+    if (tab < model_.listings.size()) show_listing(model_.listings[tab]);
+    parent_listings_.clear(); model_.sub_listing = false; model_.stuff_title.clear(); details_ = false;
+    if (legend_) { set_screen_state(hide_legend); legend_ = false; }
+    events_.push_back("listings filled again");
+    if (ready()) refresh_listing();
+    else initialize_listing(); // still in its intro (a sign-in on the local network finishes that fast): as open() sets it up
+}
+
 void ChallengeMapScreen::close() {
     if (!screen_ || closing_) return;
     set_screen_state(leave_map);
@@ -566,10 +577,10 @@ void PauseFrontEnd::open_spawn_picker() {
     events.push_back("FE push spawn skater (scene)");
 }
 
-bool PauseFrontEnd::open_challenge_map() {
+bool PauseFrontEnd::open_challenge_map(bool online) {
     if (!map_ || map_->is_open()) return false;
     if (crossbar_.is_open()) crossbar_.leave(sound_hash(sound_crossbar_leave));
-    if (map_opening) map_opening(false);
+    if (map_opening) map_opening(online);
     map_->open();
     state_ = State::challenge_map;
     events.push_back("FE push challenge map");
@@ -720,7 +731,11 @@ void PauseFrontEnd::input(FeInput input) {
             // the named cue path so the pause-menu audio host can resolve it.
             crossbar_.play_native_sound("FE_SOUND_CORE_A_BUTTON");
             // ==== online ==== OnlineChallengeMap: the same screen with the online listings (the host fills the model while online).
-            if ((item->name == "ChallengeMap" || item->name == "OnlineChallengeMap") && map_) { // Host route: original ChallengeMap screen; native dispatch address unresolved.
+            if (item->name == "OnlineChallengeMap" && map_ && online_map_ready && !online_map_ready()) {
+                // ==== EA Nation sign-in ==== signed out: the crossbar stays up, the host signs in and opens the map after
+                online_action_ = "OnlineChallengeMapSignIn";
+                events.push_back("FE online action OnlineChallengeMapSignIn (signs in first)");
+            } else if ((item->name == "ChallengeMap" || item->name == "OnlineChallengeMap") && map_) { // Host route: original ChallengeMap screen; native dispatch address unresolved.
                 crossbar_.leave(sound_hash(sound_crossbar_leave)); // OnLeave sub_825FF880
                 if (map_opening) map_opening(item->name == "OnlineChallengeMap"); // ==== online ==== the listings of that map
                 map_->open();                                     // OnEnter sub_82628B28
@@ -743,7 +758,8 @@ void PauseFrontEnd::input(FeInput input) {
                 // global/restartchallenge or global/abandonchallenge handler (objectives_shared / tutorials stategraphs).
                 challenge_action_=item->name;crossbar_.close();state_=State::closed;
                 events.push_back("FE challenge action "+item->name);
-            } else if(item->name=="LeaveChallenge"||item->name=="ChallengeOptions"||item->name=="EndChallenge"){ // ==== online 0.3.6 ==== a popup over the crossbar
+            } else if(item->name=="LeaveChallenge"||item->name=="ChallengeOptions"||item->name=="EndChallenge"||
+                      item->name=="SignIn"){ // ==== online 0.3.6 ==== a popup over the crossbar (==== EA Nation sign-in / sign-out ==== too)
                 // ==== online ==== Leave Challenge asks first, as the Party Play rows do: the crossbar stays up and the host shows the
                 // No / Yes popup over it (confirm_crossbar_row).
                 online_action_=item->name;

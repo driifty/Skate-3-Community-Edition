@@ -70,6 +70,21 @@ SURFACES = (
     "glass", "plastic", "grass", "dirt", "sand", "gravel", "water", "stairs", "slippery",
 )
 ROLES = ("both", "visual", "collision", "out_of_bounds", "grind", "spawn", "challenge", "challenge_part", "ignore")
+# Challenge types custom maps no longer have (the add-on makes Party Play / online types only, 2026-11-27): the story (career)
+# ones, and Own the Lot / Death Race, which the port's Party Play and online games do not run. An older map's boxes of these and
+# their parts are left out of the export (challenges.py REMOVED_TYPES, checks.py says so).
+REMOVED_CHALLENGE_TYPES = {"photo": "Photo", "film": "Film", "follow_the_leader": "Follow the Leader",
+                           "street_contest": "Street Contest", "tranny_contest": "Tranny Contest",
+                           "own_the_lot": "Own the Lot", "death_race": "Death Race"}
+
+
+def story_challenge(obj):
+    """True for a challenge box of a removed story type, or a part of one."""
+    while obj is not None:
+        if str(obj.get("s3_role", "") or "").strip().lower() == "challenge":
+            return str(obj.get("s3_challenge", "") or "").strip().lower() in REMOVED_CHALLENGE_TYPES
+        obj = obj.parent
+    return False
 GEOMETRY_TYPES = {"MESH", "SURFACE", "FONT", "META"}  # drawn and solid by default (a curve is a rail first)
 GRIND_ATTRIBUTE = "s3_grind"
 LIGHTMAP_NAMES = ("lightmap", "light_map", "uvmap_lightmap", "lightmapuv")
@@ -926,6 +941,8 @@ def collect(context=None, with_textures=True):
         if role == "ignore" or restrictions(obj, toggles)[2]:
             continue
         if role in {"spawn", "challenge", "challenge_part"}:
+            if role != "spawn" and story_challenge(obj):
+                continue  # a story type's box (or one of its parts) from an older map: custom maps keep Party Play / online types
             data.objects.append(object_record(obj, role))
             spawns += role == "spawn"
             continue

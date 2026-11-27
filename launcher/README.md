@@ -32,7 +32,12 @@ github.com/l-S4M-l/skate-3-community-launcher at 2536657) and accepts two kinds 
   `7AC30ABCFDA538112BB051BDDEC5F4E69DF3F8E1FA06E5034EB9A6D94F1BBFDB`. The `.cea` patch mods are written against it.
 
 In a Community Edition game folder the launcher sits in `launcher\` and takes the stamped `..\skate 3.exe` by itself when
-no game is chosen yet or the chosen one is gone (the folder was moved): no wizard. Verification is repeated before every
+no game is chosen yet or the chosen one is gone (the folder was moved): no wizard. Instead the **Set up Skate 3 Community
+Edition** window (`gui/first_launch.py`, `backend/game_files.py`) opens on the first start and whenever Skate 3's disc image
+or Title Update 3 is missing: it picks the Skate 3 ISO (remembered in `gamedata\iso.txt`, read in place), Title Update 3 and
+DLC (linked or copied into `gamedata\` / `gamedata\DLC\`), the Skate 2 ISO or folder (`config.ini` `skate2_data`) and Skate 2
+DLC (kept in `gamedata\skate2\DLC\` for later), lists Skate 1 as coming, and sets the online name, Discord status and online
+speed. Settings > Game > Game files and setup... opens it again. Verification is repeated before every
 launch and cannot be bypassed. Hashing is streamed in chunks. The selected absolute executable path and safely parsed launch arguments are portable settings; the game itself is never downloaded or updated.
 
 ## CLI

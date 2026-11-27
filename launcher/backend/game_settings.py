@@ -156,7 +156,10 @@ class GameSettings:
         if setting is None:
             return False
         m = _KEY.match(self.lines[setting.line])
-        self.lines[setting.line] = f"{m.group(1)}{m.group(2)}{m.group(3)}{value}"
+        separator = m.group(3)
+        if value and not separator.endswith((" ", "\t")):
+            separator += " "  # an empty key the game wrote as "key =": "key = value", as the game's own lines read
+        self.lines[setting.line] = f"{m.group(1)}{m.group(2)}{separator}{value}"
         setting.value = value
         return True
 

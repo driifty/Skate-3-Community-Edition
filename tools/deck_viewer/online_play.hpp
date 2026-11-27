@@ -50,10 +50,14 @@ using Mat4 = skate3::render::Mat4;
 inline constexpr std::size_t max_remotes = net::MAX_PLAYERS - 1; // the other players of a full game
 
 struct Settings {
+    // Every game can go online (user, 2026-11-27: "make it so the online checkbox is gone now just make every client work on
+    // online"): main.cpp turns it on for every interactive game; config.ini's old `online` key is ignored. A --hidden run is
+    // offline unless --online.
     bool enabled = false;
     std::string name;      // 1 to 16 letters, digits, spaces, - _ '
     std::string server;    // "host:port"; empty = the build's default server
-    // The game starts OFFLINE, signed in: the player goes online from the pause menu's Online Challenge Map (TU3's flow).
+    // The game starts OFFLINE and SIGNED OUT: the player signs in by picking something online (Session::sign_in) and goes
+    // online from the pause menu's Online Challenge Map (TU3's flow).
     // Test aids, what the game does by itself once signed in: `challenge` = play this challenge (its collection's name,
     // e.g. 1up_univ_02), `auto_join` = join (or make) the district's public online free skate.
     std::string challenge;
@@ -82,6 +86,12 @@ struct ChallengeInfo {
     // Skate 2 game_type): skate2_online_places.hpp; its round runs Skate 2's own graph and records (research/SKATE2_WORLD.md).
     bool skate2_own = false;
     int rounds = 0; // ==== online 0.3.6 ==== a 1-Up's round starts (StartLocationRotation): the host's Round Lock picks one
+    // ==== custom maps ==== a custom map's challenge box (custom_party_play.hpp; research/CUSTOM_MAPS.md "Party Play and online"):
+    // `name` the box's id (cm_<map>_<object>), `map` the map's lower-case .blend stem, `game_type` its Skate 3 type (4, 53, 33,
+    // 32), `title_id` its title as "#" text. Its key is this port's own ("skate3-native/" + id): only Community Edition players
+    // with the same map (file and box names) are offered its games. The round host runs the retail game of its type with the
+    // box in place (online_challenge.hpp load_custom).
+    bool custom = false;
 };
 
 // The challenge types the port runs (TU3's own graphs, as Party Play runs them) and their type on the wire; nullopt for
@@ -836,8 +846,8 @@ public:
     // place of the game. The map, its locations and the game the session is in stay as they are: nothing is sent from
     // the set (update() says Busy), and the district the player comes back to is the one the game is on.
     void configure(const Settings& config, std::string_view map_stem, Hash64 hash, bool scene = false) {
-        // ==== EA Nation sign-in ==== an online row the player picked with config.ini online = off went online for this run
-        // (sign_in): it stays on across map loads.
+        // ==== EA Nation sign-in ==== an online row the player picked in a --no-online run went online for this run (sign_in):
+        // it stays on across map loads.
         Settings settings = config;
         if (asked_online_) settings.enabled = true;
         hash_ = hash;
@@ -861,7 +871,7 @@ public:
             const bool fresh = settings != settings_;
             settings_ = settings;
             stop();
-            if (settings_.enabled && !hold_ && !offline_until_asked_) start(true);
+            if (settings_.enabled && !offline_until_asked_) start(true);
             if (fresh) { // what the game was started to do (a test aid); the player's own choice replaces it
                 wish_ = Wish();
                 if (!settings_.challenge.empty()) {
@@ -973,18 +983,20 @@ public:
     // Popup::SigningIn and its notices; TU3's StateOnlineSignIn popup 0x26, research/park_editor/remaining.md): while a
     // sign-in the player sees is under way the game shows the EA Nation popup ID_EANATION / ID_ONLINE_SIGNING_IN (B
     // cancels: ID_ONLINE_SIGNIN_CANCELLED), it closes once signed in (nothing else is said), and a failure or a lost
-    // connection says so in an EA Nation popup with OK (take_sign_in_notice). main.cpp draws them; a retry after a
-    // failure is silent. HOST: TU3 signs in when an online feature is picked; this game signs in once it is in play.
-    void hold_sign_in(bool hold) { // an interactive game holds the sign-in until it is in play, where the popup can show
-        const bool released = hold_ && !hold;
-        hold_ = hold;
-        if (released && settings_.enabled && !client_ && !offline_until_asked_) start(true);
-    }
+    // connection says so in an EA Nation popup with OK (take_sign_in_notice). main.cpp draws them; a scripted run reconnects
+    // silently after a lost connection (a player's game waits for the player, below).
+    // (user, 2026-11-27: "its right after startup cause its auto connecting me to ea dont do that just connecting to ea nation
+    // when i click anything to do with online"): an interactive game starts signed out (wait_for_player) and signs in when
+    // the player picks something online (sign_in: the Options tab's Sign in to EA Nation row, the Online Challenge Map), as
+    // TU3 signs in when an online feature is picked (82700940 -> StateOnlineSignIn::DoSignIn). Before, it signed in as soon
+    // as it was in play, and the sign-in popup opened the pause menu at every start. A sign-in that fails is offline again
+    // until the player picks something online. HOST: the profile's Auto Sign-In to EA Nation setting is stored only.
+    void wait_for_player() { offline_until_asked_ = player_signs_in_ = true; }
     void sign_in() { // the player asked (an online row while offline): sign in now, with the popup
-        offline_until_asked_ = hold_ = false;
-        if (!settings_.enabled) { // config.ini online = off: picking an online row is the player asking to go online (this run)
+        offline_until_asked_ = false;
+        if (!settings_.enabled) { // a --no-online run: picking an online row is the player asking to go online (this run)
             asked_online_ = settings_.enabled = true;
-            std::cout << "ONLINE the player picked an online row with online off in config.ini: signing in for this run\n";
+            std::cout << "ONLINE the player picked an online row with online off: signing in for this run\n";
         }
         if (!client_) start(true);
         else if (!signed_in_) sign_in_seen_ = true;
@@ -995,6 +1007,21 @@ public:
         stop();
         offline_until_asked_ = true;
         sign_in_seen_ = false;
+    }
+    // ==== EA Nation sign-out ==== (user, 2026-11-27: "make the sign out of ea nation actually do summit"): the Options tab's
+    // row, "Sign out of EA Nation" (ID_GAMESETTINGS_SIGNOUT) while signed in, asks first (main.cpp) and then lands here: out
+    // of the session (the others see this player leave), the connection closed, offline until the player picks something
+    // online again, and TU3's "You have signed out of EA Nation." (ID_ONLINE_DISCONNECT_BY_USER) in the EA Nation popup.
+    void sign_out() {
+        if (!client_) { offline_until_asked_ = true; return; }
+        std::cout << "ONLINE the player signed out of EA Nation" << (in_game_ ? " (leaving the session)" : "") << '\n';
+        wish_ = Wish();
+        pending_join_.reset();
+        if (in_game_) leave_game();
+        stop();
+        offline_until_asked_ = true;
+        sign_in_seen_ = false;
+        sign_in_notice_ = "ID_ONLINE_DISCONNECT_BY_USER";
     }
     bool signing_in() const { return client_ && !signed_in_ && sign_in_seen_; }
     // The EA Nation popup's text after a failed sign-in or a lost connection: a string id, or "#" and literal text.
@@ -1266,7 +1293,7 @@ public:
             client_->set_loading(false);
         }
         if (!client_) {
-            if (now >= retry_at_ && !hold_ && !offline_until_asked_) start(false);
+            if (now >= retry_at_ && !offline_until_asked_) start(false);
             return;
         }
         release_test_burst();
@@ -1853,11 +1880,15 @@ private:
                     sign_in_notice_ = "#Your game doesn't match the server's version. Update the game to play online.";
                 else if (why.kind == net::Disconnect::Kind::Closed && why.code == net::leave::KICKED_FOR_NICKNAME)
                     sign_in_notice_ = "#Nickname not permitted.";
-                else
-                    sign_in_notice_ = "ID_ONLINE_SIGNIN_FAILED_EA_SERVER";
+                else // (user, 2026-11-27: "if it fails give the popup as saying like failed to connect to ea nation")
+                    sign_in_notice_ = "ID_ONLINE_SIGN_IN_FAILED_XBOX2"; // "Failed to sign in to EA Nation, please try again later."
             }
             stop();
             retry_at_ = now_ + retry;
+            // ==== EA Nation sign-in ==== a game the player signs in (wait_for_player) does not sign in again by itself after a
+            // failed sign-in or a lost connection: the popup said so, and the player picks something online to sign in again
+            // (TU3's ID_ONLINE_DISCONNECT_NO_NETWORK_CABLE: "sign back into EA Nation in the pause menu"). Scripted runs retry.
+            if (player_signs_in_) offline_until_asked_ = true;
             break;
         }
         case Kind::Frame:
@@ -2505,8 +2536,9 @@ private:
     std::vector<std::string> messages_;
     std::vector<Event> events_;
     bool chat_enabled_ = false;
-    bool hold_ = false, sign_in_seen_ = false, offline_until_asked_ = false; // EA Nation sign-in (hold_sign_in)
-    bool asked_online_ = false; // the player picked an online row with config.ini online = off (sign_in)
+    bool sign_in_seen_ = false, offline_until_asked_ = false; // EA Nation sign-in (wait_for_player / sign_in / sign_out)
+    bool player_signs_in_ = false; // an interactive game: signs in only when the player picks something online (wait_for_player)
+    bool asked_online_ = false; // the player picked an online row in a --no-online run (sign_in)
     std::optional<std::string> sign_in_notice_;
     bool infinite_rounds_ = false, challenge_ended_ = false, joining_wanted_ = false; // 0.3.6 (ChallengeOption / Ended / Joining)
     std::uint32_t round_lock_ = 0;

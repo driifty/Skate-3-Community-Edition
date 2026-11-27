@@ -38,7 +38,12 @@ def check_challenges(scene, objects):
             key = str(obj.get("s3_challenge", "") or "").strip().lower()
             info = challenges.type_info(key)
             if info is None:
-                out.append(Problem("error", "challenge has %s type \"%s\"" % ("an unknown" if key else "no", key), obj.name))
+                removed = challenges.REMOVED_TYPES.get(key)
+                if removed:
+                    out.append(Problem("error", "%s is not a Party Play / online game, and custom maps now have only those (%s); "
+                                       "it is left out of the export" % (removed, ", ".join(t["label"] for t in challenges.TYPES)), obj.name))
+                else:
+                    out.append(Problem("error", "challenge has %s type \"%s\"" % ("an unknown" if key else "no", key), obj.name))
                 continue
             if info["main"] == "curve" and obj.type != "CURVE":
                 out.append(Problem("error", "%s needs a curve (its route), not a %s" % (info["label"], obj.type.lower()), obj.name))
@@ -60,6 +65,8 @@ def check_challenges(scene, objects):
         elif role == "challenge_part":
             part = str(obj.get("s3_part", "") or "").strip().lower()
             root = challenges.challenge_root(obj.parent) if obj.parent else None
+            if root is not None and str(root.get("s3_challenge", "") or "").strip().lower() in challenges.REMOVED_TYPES:
+                continue  # its challenge's own error says it all (a removed type's camera / end / gate parts)
             if part not in challenges.PARTS:
                 out.append(Problem("error", "challenge part has %s kind \"%s\"" % ("an unknown" if part else "no", part), obj.name))
                 continue
@@ -70,9 +77,7 @@ def check_challenges(scene, objects):
             if info is not None and part not in {p["part"] for p in info["parts"]}:
                 out.append(Problem("error", "%s has no part \"%s\"" % (info["label"], part), obj.name))
             kind = challenges.PARTS[part]["kind"]
-            if kind == "camera" and obj.type != "CAMERA":
-                out.append(Problem("error", "the camera part must be a Camera object", obj.name))
-            elif kind == "box" and obj.type != "CURVE" and min(_dimensions(obj)) < 1.0:
+            if kind == "box" and obj.type != "CURVE" and min(_dimensions(obj)) < 1.0:
                 out.append(Problem("warning", "challenge box is thinner than 1 m", obj.name))
     return out
 

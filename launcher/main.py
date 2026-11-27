@@ -71,6 +71,11 @@ def main() -> int:
         window.refresh()
     window.show()
     if controllers: window.show_controllers(input_configs or None)
+    else:
+        from gui.first_launch import FirstLaunchDialog, needs_first_launch
+        game_dir = needs_first_launch(services)  # a game folder with gamedata\: the first start, or its disc image / TU3 is missing
+        if game_dir is not None:
+            FirstLaunchDialog(services, game_dir, window).exec_(); window.refresh()
     try: return app.exec_()
     except Exception: logging.exception("Unhandled GUI failure"); return 1
 

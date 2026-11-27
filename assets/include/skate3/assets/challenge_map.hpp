@@ -101,6 +101,9 @@ public:
 
     void open();  // OnEnter sub_82628B28: OpenScreen(ChallengeMap)
     void close(); // OnExit sub_82629AF0: SetScreenState(70), CloseScreen
+    // HOST: the model's listings were filled again while the screen is up (==== EA Nation sign-in ==== the Online Challenge
+    // Map opened signed out gets its online rows once the sign-in finishes): the open tab's top listing, drawn again.
+    void relist();
     bool is_open() const { return static_cast<bool>(screen_); }
     bool closing() const { return closing_; }
     bool ready() const { return intro_complete_ && !closing_; }
@@ -183,7 +186,7 @@ public:
     // The row's screen as its own FE state, with no crossbar under it (Edit Skater: FrontEndState_CaC, not a pause screen).
     bool open_screen_alone(std::string_view row);
     // The Challenge Map as its crossbar row opens it (test scripts: --menu-input "F:challenge_map"); false without one.
-    bool open_challenge_map();
+    bool open_challenge_map(bool online = false); // online: as the Online Challenge Map row opens it (map_opening(true))
     // ==== Call Skater ==== the row's screen over the character-creator set (the set is its own scene here): when it closes the
     // front end closes too, and the host returns to the world with the crossbar (TU3 827064D8 pops state 62 to the crossbar).
     bool open_screen_over_set(std::string_view row);
@@ -243,6 +246,12 @@ public:
     // ==== online ==== Called as the Challenge Map screen is about to open, with whether the Online Challenge Map row
     // opened it: the host fills the model with that map's listings (the career's, or the online ones).
     std::function<void(bool online)> map_opening;
+    // ==== EA Nation sign-in ==== The Online Challenge Map row opens its screen when this says the game is signed in (or has
+    // no online at all); otherwise the crossbar stays up and the host signs in first (take_online_action
+    // "OnlineChallengeMapSignIn": the EA Nation popup over the crossbar, then open_challenge_map(true) once signed in, or the
+    // failure popup). User, 2026-11-27: "wait for the ea nation popup to either work or fail, if it works go in online
+    // challenge map if it fails give the popup". Unset = open at once.
+    std::function<bool()> online_map_ready;
     // ==== online ==== The Player List row opens its screen (add_screen "PlayerList") when this says there is someone to
     // list; alone in the session (or without the screen) the row is the host's (take_online_action: TU3's "You are the only
     // player in the session." popup).
