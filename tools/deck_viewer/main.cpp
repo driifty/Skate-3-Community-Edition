@@ -14122,6 +14122,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const WORD pad=pad_state.Gamepad.wButtons;const auto edge=[&](WORD bit){return (pad&bit)&&!(party_buttons&bit);};
                     std::optional<assets::FeInput> party_in;
                     if(edge(XINPUT_GAMEPAD_A))party_in=assets::FeInput::select;else if(edge(XINPUT_GAMEPAD_B))party_in=assets::FeInput::back;else if(edge(XINPUT_GAMEPAD_X))party_in=assets::FeInput::option;
+                    if(edge(XINPUT_GAMEPAD_A)&&party->skip_nis()){
+                        party_in.reset();
+                        std::cout<<"PARTY_PLAY cutscene skipped: A\n";
+                    }
+                    constexpr WORD restart_round_combo=XINPUT_GAMEPAD_LEFT_SHOULDER|XINPUT_GAMEPAD_DPAD_UP;
+                    if((pad&restart_round_combo)==restart_round_combo&&(party_buttons&restart_round_combo)!=restart_round_combo&&
+                       !party->nis_playing()&&!party->finished()&&!menu->active()&&!menu->party_start_active()&&!party_end_open&&ctx.results.dialog.empty()){
+                        std::cout<<"PARTY_PLAY restart round: LB + D-pad Up\n";
+                        party->post("restartchallenge");
+                    }
                     { // the end options' popup (0xD5 / 0xD9) moves No / Yes with the D-pad or the left stick past half way (fe_stick's 0.5)
                         const int stick=pad_state.Gamepad.sThumbLY>16383?1:pad_state.Gamepad.sThumbLY<-16384?-1:0;
                         if(menu->end_popup_active()&&!party_in){

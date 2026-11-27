@@ -441,6 +441,16 @@ public:
         return NisBloom{v[1], v[0]};
     }
     bool nis_playing() const { return nis_.phase != 0; }
+    bool skip_nis() {
+        if (!nis_.phase) return false;
+        const auto scene = nis_.scene;
+        auto done = std::move(nis_.done);
+        nis_ = {};
+        pending_done_ = {};
+        log.push_back("PARTY_PLAY NIS " + scene + " skipped");
+        if (done) done();
+        return true;
+    }
     float loading_fade() const { return fades_.loading_alpha(); }
     // The graph finished (CompleteChallenge / LeaveGame): the host shows the end of Party Play.
     bool finished() const { return context_ && context_->challenge_completed; }
