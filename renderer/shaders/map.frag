@@ -159,10 +159,11 @@ layout(set = 0, binding = 14) uniform texture2D host_sky_map;
 // HOST mod Live Reflections: the cube rendered around the camera, one face a frame (vk_renderer.cpp record_reflect_face), indexed
 // by world direction.
 layout(set = 0, binding = 15) uniform textureCube host_reflect_map;
-#ifdef SKATE3_NATIVE_WORLD
-layout(set = 0, binding = 18) uniform texture2D host_water_reflection;
+// (every variant: board_part reads FLAG_WATER_SURFACE)
 const uint FLAG_WATER_SURFACE = 1u << 27;
 const uint FLAG_WATER_HORIZON = 1u << 28; // visual_material_flags::water_horizon: with FLAG_WATER_SURFACE only (else bit 28 is a board part)
+#ifdef SKATE3_NATIVE_WORLD
+layout(set = 0, binding = 18) uniform texture2D host_water_reflection;
 #endif
 // Set in main(): the live cube replaces every reflection cube lookup. Off in the capture pass itself (pc.camera_position.w = 1),
 // which keeps the retail cubes: the cube is never read while it is drawn.

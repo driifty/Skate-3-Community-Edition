@@ -1,5 +1,11 @@
-COMMUNITY EDITION: DRIFTY'S feature/ce-mods-nov26 MERGED INTO MAIN, NOT BUILT YET (2026-11-26 late, session ce-skaterxl; user:
-"right driftys shit is now there pull it", then "note down where your at quickly i gotta go sleep right now").
+COMMUNITY EDITION: DRIFTY'S feature/ce-mods-nov26 MERGED INTO MAIN, BUILT AND CHECKED, NOT PUSHED (2026-11-26 late / 11-27,
+session ce-skaterxl; user: "right driftys shit is now there pull it", "note down where your at quickly i gotta go sleep right now",
+then "get back to it").
+- 11-27: the first build stopped on map.frag (FLAG_WATER_SURFACE was declared only in the native-world variant; board_part reads it
+  in every variant): both water flags moved out of the #ifdef. Then: build clean, ctest 230 / 230; hidden runs University (retail,
+  world water 89 regions) and BigCity (Skater XL: grade, AO drawn) clean, validation 0, screens normal. Worktree
+  ..\skate3-ce-drifty-merge and branch merge-drifty-nov26 removed. Water horizon not seen by eye (no sea in the shots).
+- History below kept as written the night before.
 - Drifty pushed origin/feature/ce-mods-nov26 (387c4c03, 3 commits on old main e9b60d98: CE night lighting, fog and Mods menu with
   Graphics Overhaul pages + presets; replay camera selection / one-frame key fix; Skate 1 preview map from the data folder).
 - Merged in worktree ..\skate3-ce-drifty-merge (branch merge-drifty-nov26): 307e6bdf (Drifty's branch), then 6f6b74f1 (main
@@ -11,7 +17,7 @@ COMMUNITY EDITION: DRIFTY'S feature/ce-mods-nov26 MERGED INTO MAIN, NOT BUILT YE
   presets (load_preset requires every appearance key). mods_check: Drifty's Graphics Overhaul test + new Surface Detail / AO checks
   in Enhancements, main's Media Controls block kept (Drifty's test predates Media Controls: open_mod indices may be off by one).
   pause_menu_host: search_entry_ and mods_entry_ both in the typed-entry list. map.frag dn: PBR normal, else Drifty's no-deck rule.
-- After it builds and passes: remove worktree ..\skate3-ce-drifty-merge and branch merge-drifty-nov26; push only on the user's word.
+- Push only on the user's word.
 
 COMMUNITY EDITION: SKATE 3 CPP SYNC, PARTY PLAY WITHOUT MULTIPLIER, TWO-EXE GAME FOLDER (2026-11-26, CE main session; branch
 `cpp-sync`, worktree ..\skate3-ce-cpp-sync, from main 783dcea9; user: "build/playtest should have a launcher.exe and skate 3.exe
