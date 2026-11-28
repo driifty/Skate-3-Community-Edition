@@ -40,8 +40,11 @@ Blender has (no add-on registered), so every setting it reads is an ordinary cus
              with Alpha left at 1 is see-through too (opacity 1 - 0.85 x weight)
   Emission   a Principled BSDF with Emission Strength > 0 and a colour (or an image on Emission Color): the material glows in
              the game (the retail lit signs' program) and each object using it is a light for the Graphics Overhaul's night
-             lamps, with a halo in its colour around it (GLOW); Blender point / area / spot lights are lamps / spotlights too
-             (EMIS, LITE)
+             lamps, with a halo in its colour around it (GLOW)
+  Light      a Blender point / spot / area light lights the game as it is set: its colour, Power, Radius, Spot Size / Blend,
+             the area's shape and size and Eevee's Custom Distance (LITE, LITX); s3_night_only on: lit only at night, with the
+             Graphics Overhaul's street lamps (default: day and night). A sun is left out, and so is a light hidden in the
+             viewport (the eye, its own or its collection's) or off for rendering: the game lights as the viewport shows
 
 Coordinates: Blender is Z up, the game Y up, both right handed: (x, y, z) -> (x, z, -y). Metres in both.
 The file is little endian: "S3CM", version, chunk count, then chunks {4-char tag, size, payload} (see write()).
@@ -587,7 +590,7 @@ class MapData:
         self.rails = []       # {name, type, closed, points}; type "auto" = found by the auto-spliner
         self.auto_rails = []  # the auto-spliner's ones (also in rails)
         self.objects = []     # {name, role, parent, kind, origin, x, y, z, centre, half, points, fov, props}
-        self.lights = []      # {position, size, spot, direction} in the game's axes: emissive objects and Blender lights
+        self.lights = []      # {position, size, spot, direction, and a Blender light's own settings (light_record)} in the game's axes
         self.glows = []       # {centre, radius, colour, strength}: each emissive object's halo (GLOW)
         self.problems = []
         self.vertex_count = 0
@@ -864,18 +867,63 @@ def light_size(level, reference):
     return min(2.0, max(0.5, math.sqrt(max(float(level), 0.0) / reference)))
 
 
+LIGHT_KIND_CODES = {"POINT": 0, "SPOT": 1, "AREA": 2}  # LITX
+
+
+def light_shown(obj, view_layer=None):
+    """A light lights the game when Blender's viewport shows its light: not hidden with the eye (its own or its collection's),
+    not disabled in viewports, its collection not excluded; and not off for rendering (the camera toggle). Unlike a mesh, whose
+    eye is only a working view, a light hidden with the eye lights nothing in the viewport's render, so it is left out (user
+    report 2026-11-28: a 10000 W light hidden with the eye still flooded the game while Blender showed the two 0.2 W ones)."""
+    try:
+        shown = obj.visible_get(view_layer=view_layer) if view_layer is not None else obj.visible_get()
+    except (RuntimeError, TypeError):
+        shown = not obj.hide_get()
+    return shown and not restrictions(obj)[0]
+
+
+def _finite(value, fallback=0.0):
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return fallback
+    return value if math.isfinite(value) else fallback
+
+
 def light_record(obj):
-    """A Blender light as a game light: a point or area light shines all round (a lamp), a spot along its -Z axis. 1000 W
-    (Blender's default point light) is a Medium lamp. None for a sun."""
-    kind = obj.data.type
+    """A Blender light as a game light, with its own settings (LITX): its kind, colour, Power (W), the point / spot light's
+    Radius, the spot's cone (Spot Size, Blend), the area light's rectangle (Size / Size Y, Disk and Ellipse as the square /
+    rectangle of the same area, x the object's scale), Eevee's Custom Distance and the light's s3_night_only (lit only at night,
+    with the street lamps; default: day and night). A spot and an area light shine along their -Z axis. None for a sun.
+    LITE keeps the older reading for a game without LITX: a point or area light is a lamp, 1000 W a Medium one."""
+    light = obj.data
+    kind = light.type
     if kind not in LIGHT_KINDS:
         return None
     world = obj.matrix_world
-    direction = (0.0, 0.0, 0.0)
-    if kind == "SPOT":
-        direction = to_game((world.to_3x3() @ Vector((0.0, 0.0, -1.0))).normalized())
-    return {"position": to_game(world.translation), "size": light_size(getattr(obj.data, "energy", 1000.0), 1000.0),
-            "spot": kind == "SPOT", "direction": direction}
+    m3 = world.to_3x3()
+    axis = m3 @ Vector((0.0, 0.0, -1.0))
+    direction = to_game(axis.normalized()) if axis.length > 1e-9 else (0.0, -1.0, 0.0)
+    watts = max(_finite(getattr(light, "energy", 1000.0), 1000.0), 0.0)
+    half_u = half_v = (0.0, 0.0, 0.0)
+    if kind == "AREA":
+        shape = str(getattr(light, "shape", "SQUARE"))
+        width = max(_finite(getattr(light, "size", 1.0), 1.0), 0.0)
+        height = max(_finite(getattr(light, "size_y", width), width), 0.0) if shape in {"RECTANGLE", "ELLIPSE"} else width
+        fill = math.sqrt(math.pi / 4.0) if shape in {"DISK", "ELLIPSE"} else 1.0  # a disk as the square of its area
+        half_u = to_game(m3 @ Vector((0.5 * width * fill, 0.0, 0.0)))
+        half_v = to_game(m3 @ Vector((0.0, 0.5 * height * fill, 0.0)))
+    cutoff = 0.0
+    if getattr(light, "use_custom_distance", False):
+        cutoff = max(_finite(getattr(light, "cutoff_distance", 0.0)), 0.0)
+    colour = tuple(max(_finite(c, 1.0), 0.0) for c in tuple(getattr(light, "color", (1.0, 1.0, 1.0)))[:3])
+    return {"position": to_game(world.translation), "size": light_size(watts, 1000.0),
+            "spot": kind == "SPOT", "direction": direction if kind in {"SPOT", "AREA"} else (0.0, 0.0, 0.0),
+            "blender": True, "night_only": switch_of(obj.get("s3_night_only")) is True, "kind": LIGHT_KIND_CODES[kind],
+            "colour": colour, "watts": watts, "radius": max(_finite(getattr(light, "shadow_soft_size", 0.1), 0.1), 0.0),
+            "spot_angle": _finite(getattr(light, "spot_size", 0.0)) if kind == "SPOT" else 0.0,
+            "spot_blend": _finite(getattr(light, "spot_blend", 0.15), 0.15) if kind == "SPOT" else 0.0,
+            "half_u": half_u, "half_v": half_v, "cutoff": cutoff}
 
 
 def emissive_lights(data, material, game, game_n):
@@ -930,9 +978,9 @@ def collect(context=None, with_textures=True):
     for obj in scene.objects:
         if obj.name not in in_layer:
             continue
-        if obj.type == "LIGHT":  # a lamp / spotlight for the Graphics Overhaul's night lights (not when hidden or off for render)
+        if obj.type == "LIGHT":  # a Blender light (not when hidden in the viewport or off for render: light_shown)
             hidden = restrictions(obj, toggles)
-            if not hidden[0] and not hidden[2] and str(obj.get("s3_role", "") or "").strip().lower() != "ignore":
+            if not hidden[0] and not hidden[2] and light_shown(obj, context.view_layer) and                     str(obj.get("s3_role", "") or "").strip().lower() != "ignore":
                 light = light_record(obj)
                 if light is not None:
                     data.lights.append(light)
@@ -1129,6 +1177,18 @@ def write(data, path):
     for light in data.lights:
         out.append(struct.pack("<4fI3f", *light["position"], light["size"], 1 if light["spot"] else 0, *light["direction"]))
     chunks.append((b"LITE", b"".join(out)))
+    # LITX: beside LITE, in its order: each light's own settings. flags (1 a Blender light, 2 lit only at night), kind (0 point,
+    # 1 spot, 2 area), colour (linear RGB), Power (W), Radius, Spot Size (radians, the whole cone), Spot Blend, the area's half
+    # width and half height as vectors (game axes), Custom Distance (0 none). An emissive object's light is all zero (flags 0: the
+    # LITE lamp as before). A reader that does not know the chunk skips it.
+    out = [struct.pack("<I", len(data.lights))]
+    for light in data.lights:
+        flags = (1 if light.get("blender") else 0) | (2 if light.get("night_only") else 0)
+        out.append(struct.pack("<II3f4f3f3ff", flags, light.get("kind", 0), *light.get("colour", (1.0, 1.0, 1.0)),
+                               light.get("watts", 0.0), light.get("radius", 0.0), light.get("spot_angle", 0.0),
+                               light.get("spot_blend", 0.0), *light.get("half_u", (0.0, 0.0, 0.0)),
+                               *light.get("half_v", (0.0, 0.0, 0.0)), light.get("cutoff", 0.0)))
+    chunks.append((b"LITX", b"".join(out)))
     # GLOW: each emissive object's halo: centre (game axes), radius, colour (linear, brightest channel 1), Emission Strength
     out = [struct.pack("<I", len(data.glows))]
     for g in data.glows:

@@ -4,6 +4,10 @@ import bpy
 from . import challenges, export_map, operators, overlay, props
 
 
+def context_view_layer():
+    return getattr(bpy.context, "view_layer", None)
+
+
 class _View3DPanel:
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
@@ -73,6 +77,9 @@ class S3_PT_object(_View3DPanel, bpy.types.Panel):
 
     def draw(self, context):
         layout, obj = self.layout, context.object
+        if obj.type == "LIGHT":
+            self.draw_light(layout, obj)
+            return
         role = export_map.role_of(obj)
         layout.prop(obj, "s3ui_role")
         layout.label(text=props.ROLE_INFO[role][1], icon="INFO")
@@ -87,6 +94,20 @@ class S3_PT_object(_View3DPanel, bpy.types.Panel):
             self.draw_challenge(layout, obj)
         elif role == "challenge_part":
             self.draw_part(layout, obj)
+
+    def draw_light(self, layout, obj):
+        """A Blender light lights the game as it is set (colour, Power, Radius, spot cone, area shape and size, Custom
+        Distance); Night Only keeps it for the night."""
+        kind = obj.data.type
+        if kind not in export_map.LIGHT_KINDS:
+            layout.label(text="A sun is left out of the game (its sky has its own)", icon="INFO")
+            return
+        if not export_map.light_shown(obj, context_view_layer()) or obj.get("s3_role", "") == "ignore":
+            layout.label(text="Left out: hidden in the viewport (eye), off for rendering, or role Ignore", icon="INFO")
+            return
+        layout.prop(obj, "s3ui_night_only")
+        when = "At night only, with the street lamps" if obj.s3ui_night_only else "Day and night"
+        layout.label(text="%s: %s light, %g W" % (when, kind.title(), obj.data.energy), icon="LIGHT_%s" % kind)
 
     def draw_toggles(self, layout, obj, role):
         """Drawn / solid in the game: Blender's own restriction toggles (the Outliner's camera and arrow columns)."""
@@ -123,6 +144,12 @@ class S3_PT_object(_View3DPanel, bpy.types.Panel):
         layout.prop(obj, "s3ui_description")
         for s in info["settings"]:
             layout.prop(obj, "s3ui_" + s["key"])
+            if challenges.SETTINGS[s["key"]]["type"] == "time":
+                seconds = challenges.seconds_or_none(obj.get("s3_" + s["key"], s["default"]))
+                if seconds is None:
+                    layout.label(text="Not a time: the game's own is used", icon="ERROR")
+                else:
+                    layout.label(text="The timer starts at %s (%d s)" % (challenges.time_text(seconds), seconds), icon="TIME")
         parts = challenges.parts_of(obj)
         box = layout.box()
         box.label(text="Parts: " + (", ".join("%s x%d" % (k, n) for k, n in _count(parts).items()) or "none"))

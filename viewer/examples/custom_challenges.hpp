@@ -739,6 +739,7 @@ inline Set build(const assets::custom_map::File& file, const std::string& map, c
         else if (type == "follow_the_leader") add_follow_the_leader(set, file, object, map, district, retail);
         else if (type == "death_race") add_death_race(set, file, object, map, district, retail, db);
         else if (type == "skate") set.log.push_back("CUSTOM_CHALLENGE " + object.name + ": S.K.A.T.E. is a Party Play game (Party Play lists it under the map's name)");
+        else if (type == "session_spot") set.log.push_back("CUSTOM_CHALLENGE " + object.name + ": a Session Spot is a Party Play / online game (Party Play lists it with the Spot Battles)");
         else set.log.push_back("CUSTOM_CHALLENGE " + object.name + ": type \"" + type + "\" is not known to this build");
     }
     return set;

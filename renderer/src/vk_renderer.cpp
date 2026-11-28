@@ -217,8 +217,8 @@ constexpr std::uint32_t shadow_tile = 512, shadow_atlas_width = 3 * shadow_tile;
 constexpr VkFormat shadow_blur_format = VK_FORMAT_R16G16_UNORM;
 constexpr VkFormat shadow_raw_format = VK_FORMAT_R8G8B8A8_UNORM;
 // The frame block's stride (one per frame in flight) and the most it may hold: past Vulkan's guaranteed 16 384 since the Street
-// Lamps' colours and temperatures and the neon lights (16 944 bytes); every desktop GPU's maxUniformBufferRange is 65 536 or
-// more, and the device is checked at start (device_check below).
+// Lamps' colours and temperatures and the neon lights (16 944 bytes; 17 968 with the custom maps' light shapes); every desktop GPU's
+// maxUniformBufferRange is 65 536 or more, and the device is checked at start (device_check below).
 constexpr VkDeviceSize shadow_uniform_stride = 32768;
 constexpr VkDeviceSize glow_lookup_bytes = glow_texture_slots * sizeof(std::uint32_t);
 constexpr std::size_t runtime_glow_limit = glow_mask_limit + 8;
@@ -234,7 +234,7 @@ constexpr float neon_tube_radius = 0.25f;
 // Their light (map.frag host_neon_light): the arrows nearest the camera, each as points along its tube; a point's reach (m), the
 // inverse square's softening (m^2) and the light of a whole arrow (linear, x its colour; split between its points). HOST display
 // choices.
-constexpr std::size_t host_max_neon = 6, host_neon_points_per = 5; // map.frag host_neon_*: the block's last 688 bytes
+constexpr std::size_t host_max_neon = 6, host_neon_points_per = 5; // map.frag host_neon_*: 688 bytes, before host_lamp_shapes
 constexpr float neon_light_range = 8.f, neon_light_soft = 0.6f, neon_light_strength = 7.5f; // x 2.5 after the user's first look
 // The neon paths' tubes (append_neon_path): quads round a tube, rings in each end cap.
 constexpr int neon_path_sides = 10, neon_path_cap_rings = 3;
@@ -306,7 +306,8 @@ struct ShadowUniform {
     float host_halo_screen[4]; // framebuffer pixel to band scale
     std::uint32_t host_halo_masks[host_halo_bands][4]; // horizontal bands in xy, vertical bands in zw
     float host_sun_temperature[4], host_lamp_temperature[4]; // linear RGB, w = enabled
-    // Packed RGB9, colour override bit, then two form bits. Ranges use half-metre units.
+    // Packed RGB9, colour override bit, then two form bits, then (lamps) bit 30 lit day and night, bit 31 lit as a Blender light
+    // (HostLampStyle::day / physical). Ranges use half-metre units.
     std::uint32_t host_lamp_colours[host_max_lamps / 4][4], host_head_colours[host_max_lamp_heads / 4][4];
     std::uint32_t host_lamp_ranges[host_max_lamps / 16][4];
     // HOST Neon Indicators' light (map.frag host_neon_light): x the arrows, y a point's reach, z the softening; per arrow its centre
@@ -315,6 +316,9 @@ struct ShadowUniform {
     float host_neon_arrows[host_max_neon][4];
     float host_neon_colours[host_max_neon][4];
     float host_neon_points[host_max_neon * host_neon_points_per][4];
+    // per host_lamps entry, a custom map's Blender light (HostLampStyle::shape): an area light's half width (xyz) and half height
+    // (w); a spot light's Spot Blend (w); zero otherwise (map.frag host_lamp_reach)
+    float host_lamp_shapes[host_max_lamps][4];
 };
 static_assert(sizeof(ShadowUniform) <= shadow_uniform_stride);
 // The block is one descriptor range: the device's maxUniformBufferRange must hold it (checked where the device is picked).
@@ -323,7 +327,7 @@ static_assert(offsetof(ShadowUniform, water_time) == 336);
 
 std::uint32_t pack_lamp_colour(const HostLampStyle& style) {
     constexpr std::uint32_t has_colour = 1u << 27;
-    const auto form = static_cast<std::uint32_t>(style.form) << 28;
+    const auto form = (static_cast<std::uint32_t>(style.form) << 28) | (style.day ? 1u << 30 : 0u) | (style.physical ? 1u << 31 : 0u);
     if (!style.custom_colour) return form;
     const auto channel = [](float value) {
         return static_cast<std::uint32_t>(std::lround(std::clamp(value, 0.f, 1.f) * 511.f));
@@ -334,6 +338,8 @@ std::uint32_t pack_lamp_colour(const HostLampStyle& style) {
 HostLampForm lamp_form(const ShadowUniform& u, std::size_t i) {
     return static_cast<HostLampForm>((u.host_lamp_colours[i / 4][i % 4] >> 28) & 3u);
 }
+
+bool lamp_physical(const ShadowUniform& u, std::size_t i) { return (u.host_lamp_colours[i / 4][i % 4] >> 31) != 0u; }
 
 float lamp_range(const ShadowUniform& u, std::size_t i, bool spot, float size) {
     const auto raw = (u.host_lamp_ranges[i / 16][(i / 4) % 4] >> (8 * (i % 4))) & 255u;
@@ -2740,6 +2746,10 @@ struct VulkanRenderer::Impl {
             const bool spot = dir[3] > -0.5f;
             const float size = spot ? std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]) : -dir[3] - 1.f;
             ranges[i] = lamp_range(u, i, spot, size) + (lamp_form(u, i) == HostLampForm::tube ? size : 0.f) + 0.05f;
+            if (lamp_physical(u, i) && lamp_form(u, i) == HostLampForm::softbox) { // an area light reaches from its rectangle's edge
+                const auto& shape = u.host_lamp_shapes[i];
+                ranges[i] += std::sqrt(shape[0] * shape[0] + shape[1] * shape[1] + shape[2] * shape[2] + shape[3] * shape[3]);
+            }
         }
         constexpr float head_range = 0.95f;
         float half_width = 48.f;
@@ -3011,7 +3021,16 @@ struct VulkanRenderer::Impl {
                 }
                 u.host_glow_params[0] = static_cast<float>(ng);
             }
-            if (l.street_lamps != 0) {
+            // Street Lamps: lit by the setting (Auto: while a custom sky's light level is below dusk, map.frag host_lamp_strength; On:
+            // always). A custom map's Blender lights lit day and night (HostLampStyle::day) are sent whatever the setting and the time
+            // of day; the others (every street lamp, a night-only light) only while the street lamps are lit, so a day's 64 lights are
+            // the day lights (map.frag host_lamp_level: a day light at full strength, the others at the street lamps').
+            const auto lit_lamps = host_lamps();
+            const bool night_lit = l.street_lamps == 2 || (l.street_lamps == 1 && u.host_sky[0] != 0.f && l.sky_median * l.sky_scale <= 0.1751f);
+            const auto day_style = [](const HostLampStyle& style) { return style.day; };
+            const bool day_lamps = lit_lamps && (std::any_of(lit_lamps->light_styles.begin(), lit_lamps->light_styles.end(), day_style) ||
+                                                 std::any_of(lit_lamps->spot_styles.begin(), lit_lamps->spot_styles.end(), day_style));
+            if (night_lit || day_lamps) {
                 // A lamp crossing the selection boundary must have zero weight.
                 // Use the current camera's first excluded distance for the fade.
                 const auto pick = [&](auto&& points, std::size_t count, std::size_t most, bool heads, auto&& write) {
@@ -3061,8 +3080,10 @@ struct VulkanRenderer::Impl {
                     }
                     return n;
                 };
-                if (const auto lamps = host_lamps()) {
+                if (const auto& lamps = lit_lamps) {
                     // the lamps and the spotlights (weight 12, a 35 degree cone) as one list of lights; their heads and the spots glow
+                    // (at night only: map.frag's glow and halo follow the street lamps). A Blender light's weight is its Power's
+                    // (style.intensity, debug_viewer.cpp custom_map_lamp), its size the inverse square's softening.
                     struct Light { std::array<float, 4> at; std::array<float, 4> dir; HostLampStyle style; };
                     std::vector<Light> lights;
                     lights.reserve(lamps->lights.size() + lamps->spots.size());
@@ -3071,16 +3092,30 @@ struct VulkanRenderer::Impl {
                         const float size = i < lamps->light_sizes.size() ? lamps->light_sizes[i] : 1.f;
                         const auto& q = lamps->lights[i];
                         const HostLampStyle style = i < lamps->light_styles.size() ? lamps->light_styles[i] : HostLampStyle{};
-                        lights.push_back({{q[0], q[1], q[2], q[3] * size * size}, {0.f, 0.f, 0.f, -(1.f + size)}, style});
+                        if (!night_lit && !style.day) continue;
+                        lights.push_back({{q[0], q[1], q[2], style.physical ? 1.f : q[3] * size * size}, {0.f, 0.f, 0.f, -(1.f + size)}, style});
                     }
                     for (std::size_t i = 0; i < lamps->spots.size(); ++i) {
                         const auto& s = lamps->spots[i];
                         const HostLampStyle style = i < lamps->spot_styles.size() ? lamps->spot_styles[i] : HostLampStyle{};
-                        lights.push_back({{s[0], s[1], s[2], 12.f * s[6] * s[6]},
+                        if (!night_lit && !style.day) continue;
+                        lights.push_back({{s[0], s[1], s[2], style.physical ? 1.f : 12.f * s[6] * s[6]},
                                           {s[3] * s[6], s[4] * s[6], s[5] * s[6], style.cone}, style});
                     }
-                    std::vector<std::array<float, 3>> glows = lamps->heads;
-                    for (const auto& s : lamps->spots) glows.push_back({s[0], s[1], s[2]});
+                    // (a custom map's Blender light has no glow: it is not seen in a render, only its light)
+                    std::vector<std::array<float, 3>> glows;
+                    std::vector<HostLampStyle> glow_styles;
+                    if (night_lit) {
+                        glows = lamps->heads;
+                        for (std::size_t i = 0; i < lamps->heads.size(); ++i)
+                            glow_styles.push_back(i < lamps->head_styles.size() ? lamps->head_styles[i] : HostLampStyle{});
+                        for (std::size_t i = 0; i < lamps->spots.size(); ++i) {
+                            const HostLampStyle style = i < lamps->spot_styles.size() ? lamps->spot_styles[i] : HostLampStyle{};
+                            if (style.physical) continue;
+                            glows.push_back({lamps->spots[i][0], lamps->spots[i][1], lamps->spots[i][2]});
+                            glow_styles.push_back(style);
+                        }
+                    }
                     const std::size_t n = pick([&](std::size_t i) { return lights[i].at; }, lights.size(), host_max_lamps, false,
                                                [&](std::size_t k, std::size_t i, float fade) {
                                                    const auto& q = lights[i];
@@ -3088,15 +3123,13 @@ struct VulkanRenderer::Impl {
                                                    u.host_lamp_colours[k / 4][k % 4] = pack_lamp_colour(q.style);
                                                    set_lamp_range(u, k, q.style.range);
                                                    std::memcpy(u.host_lamp_dirs[k], q.dir.data(), sizeof u.host_lamp_dirs[k]);
+                                                   std::memcpy(u.host_lamp_shapes[k], q.style.shape.data(), sizeof u.host_lamp_shapes[k]);
                                                });
                     const std::size_t h = pick([&](std::size_t i) { return glows[i]; }, glows.size(), host_max_lamp_heads, true,
                                                [&](std::size_t k, std::size_t i, float fade) {
                                                    const auto& q = glows[i];
                                                    u.host_lamp_heads[k][0] = q[0]; u.host_lamp_heads[k][1] = q[1]; u.host_lamp_heads[k][2] = q[2];
-                                                   const bool point = i < lamps->heads.size();
-                                                   const auto& styles = point ? lamps->head_styles : lamps->spot_styles;
-                                                   const auto index = point ? i : i - lamps->heads.size();
-                                                   const HostLampStyle style = index < styles.size() ? styles[index] : HostLampStyle{};
+                                                   const HostLampStyle& style = glow_styles[i];
                                                    u.host_lamp_heads[k][3] = fade * style.intensity;
                                                    u.host_head_colours[k / 4][k % 4] = pack_lamp_colour(style);
                                                });
@@ -3107,6 +3140,7 @@ struct VulkanRenderer::Impl {
                         u.host_lamp_dirs[kl][0] = u.host_lamp_dirs[kl][1] = u.host_lamp_dirs[kl][2] = 0.f; u.host_lamp_dirs[kl][3] = -(1.f + (*c)[3]);
                         u.host_lamp_heads[kh][0] = (*c)[0]; u.host_lamp_heads[kh][1] = (*c)[1]; u.host_lamp_heads[kh][2] = (*c)[2]; u.host_lamp_heads[kh][3] = 1.f;
                         u.host_lamp_colours[kl / 4][kl % 4] = 0;
+                        std::fill(std::begin(u.host_lamp_shapes[kl]), std::end(u.host_lamp_shapes[kl]), 0.f);
                         set_lamp_range(u, kl, 0.f);
                         u.host_head_colours[kh / 4][kh % 4] = 0;
                         nl = kl + 1; nh = kh + 1;
@@ -3117,12 +3151,11 @@ struct VulkanRenderer::Impl {
                 u.host_lamp_params[1] = static_cast<float>(l.street_lamps);
                 u.host_lamp_params[2] = l.lamp_brightness;
                 const bool lamps_lit = l.street_lamps == 2 || (u.host_sky[0] != 0.f && l.sky_median * l.sky_scale < 0.175f);
-                if ((l.street_lamps == 2 || (u.host_sky[0] != 0.f && l.sky_median * l.sky_scale <= 0.1751f)) &&
-                    (u.host_lamp_params[0] > 0.f || u.host_lamp_params[3] > 0.f)) {
+                if (u.host_lamp_params[0] > 0.f || u.host_lamp_params[3] > 0.f) {
                     build_lamp_grid(u, p.camera_position);
-                    if (l.light_bloom > 0.f) build_halo_bands(u, p);
+                    if (night_lit && l.light_bloom > 0.f) build_halo_bands(u, p);
                 }
-                if (draw_lamp_casters && lamps_lit && l.lamp_brightness > 0.f)
+                if (draw_lamp_casters && (lamps_lit || (day_lamps && !night_lit)) && l.lamp_brightness > 0.f && u.host_lamp_params[0] > 0.f)
                     lamp_frame = fit_lamp_shadows(p.host_skater_bounds, u);
             }
             if (!ui_hues.empty() && ((l.neon_indicators && !p.ribbon_splines.empty()) || !p.neon_paths.empty())) {
@@ -3272,8 +3305,11 @@ struct VulkanRenderer::Impl {
                 const float off_axis = std::sqrt(std::max(0.f, 1.f - cosine * cosine - .79f * lateral * lateral));
                 cosine = cosine / std::sqrt(cosine * cosine + off_axis * off_axis);
             }
-            const float cone = spot ? std::clamp((cosine - dir[3]) / ((form == HostLampForm::flood ? 0.58f : 0.35f) * (1.f - dir[3])), 0.f, 1.f) : 1.f;
-            const float falloff = spot ? 0.004f / (1.f + d2 / (625.f * size * size))
+            const bool physical = lamp_physical(u, i); // a custom map's Blender light (map.frag host_lamp_reach)
+            const float edge = physical ? std::max(u.host_lamp_shapes[i][3], 0.01f) : form == HostLampForm::flood ? 0.58f : 0.35f;
+            const float cone = spot ? std::clamp((cosine - dir[3]) / (edge * (1.f - dir[3])), 0.f, 1.f) : 1.f;
+            const float falloff = physical ? 1.f / (d2 + size * size)
+                                : spot ? 0.004f / (1.f + d2 / (625.f * size * size))
                                        : 1.f / (d2 + 16.f * size * size);
             const float score = lamp[3] * fade * fade * falloff * cone;
             if (score > 0.f) candidates[count++] = {score, i};

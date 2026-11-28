@@ -52,11 +52,23 @@ struct Material {
 };
 // LITE: a light for the Graphics Overhaul's night lamps: an emissive object's (its faces' centre) or a Blender light's. size: 0.5 Small
 // .. 1 Medium .. 2 Large (reach x size, strength x size^2); a spotlight shines along `direction`.
+// LITX (beside LITE, in its order; an older export has none) adds a Blender light's own settings: then it lights the game as set
+// in Blender (render/host_sky.hpp HostLampStyle::physical) instead of as a sized night lamp, day and night unless night_only. An
+// area or spot light's `direction` is the way it shines (the light's -Z).
 struct Light {
     std::array<float, 3> position{};
     float size = 1.f;
     bool spot = false;
     std::array<float, 3> direction{};
+    bool blender = false;              // LITX flag 1: a Blender light (else an emissive object's: a night lamp, as LITE alone)
+    bool night_only = false;           // LITX flag 2: lit only at night, with the street lamps (the light's s3_night_only)
+    std::uint32_t kind = 0;            // 0 point, 1 spot, 2 area
+    std::array<float, 3> colour{1.f, 1.f, 1.f}; // linear RGB
+    float watts = 0.f;                 // Power
+    float radius = 0.f;                // a point / spot light's Radius (m)
+    float spot_angle = 0.f, spot_blend = 0.f; // Spot Size (radians, the whole cone), Spot Blend (0..1)
+    std::array<float, 3> half_u{}, half_v{}; // an area light's half width and half height (game axes, m)
+    float cutoff = 0.f;                // Eevee's Custom Distance (m); 0 none
 };
 // GLOW: the halo around an emissive object: the centre and radius of its glowing faces, the emission's colour (linear, brightest
 // channel 1; an image's mean colour) and its Emission Strength.

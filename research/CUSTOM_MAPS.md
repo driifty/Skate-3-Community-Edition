@@ -1,9 +1,9 @@
 # Custom maps from Blender (Community Edition)
 
-Status (2026-11-27, branch `online-fixes`): the add-on makes only the Party Play / online types (S.K.A.T.E., Spot Battle, 1-Up,
-Hall of Meat; the user: "change the challenges that blender plugin has too to be party play and online challenges we dont care
-for the story at all"), and they play in Party Play and online between Community Edition players ("Party Play and online"
-below). The game no longer builds walk-up career challenges from a custom map's boxes (developer switch
+Status (2026-11-28, branch `blender-challenges`): the add-on makes only the Party Play / online types (S.K.A.T.E., Spot Battle,
+Session Spot, 1-Up, Hall of Meat; the user: "change the challenges that blender plugin has too to be party play and online
+challenges we dont care for the story at all"), each with a turn time, and they play in Party Play and online between
+Community Edition players ("Party Play and online" below, "Session Spots and turn times"). The game no longer builds walk-up career challenges from a custom map's boxes (developer switch
 `SKATE3_CUSTOM_CAREER=1`); the career types' sections below are the history of that path (`custom_challenges.hpp` and its
 ctests stay).
 Status (2026-11-23, branch `custom-maps`): maps load, draw, collide and grind; every challenge type of the add-on runs
@@ -326,16 +326,49 @@ list in Blender's user config folder.
 
 The add-on's types (`tools/blender/skate3_map_tools/challenges.py` TYPES): `skate` (S.K.A.T.E., eChallengeTypes 4), `own_the_spot`
 (labelled Spot Battle, 53), `one_up` (32), `hall_of_meat` (33): the four types the port's Party Play (`party_play_host.hpp`
-locations: 53, 4, 33, 32) and online games (`online_play.hpp` challenge_net_type) run. Settings: title, description, and 1-Up's
+locations: 53, 4, 33, 32) and online games (`online_play.hpp` challenge_net_type) run, and since 2026-11-28 `session_spot`
+(Session Spot, 53 with CumulativeScoring). Settings: title, description, and (since 2026-11-28 every type's, before only 1-Up's)
 `s3_time_limit`. Removed: Photo, Film, Follow the Leader, Street / Tranny Contest (career), Own the Lot (no Party Play / online
 game) and Death Race (online Death Race unfinished, ONLINE.md), the own / kill / pro scores, the trick picker
 (`tricks.py`), the camera and end parts. An older map's boxes of those types are an error in Check My Map and left out of the
 export (`export_map.REMOVED_CHALLENGE_TYPES`, `story_challenge`). Add-on tests: 13 / 13 in Blender 4.2 and 5.2 on the
 regenerated `maps/ExamplePlaza/ExamplePlaza.blend` (Spot Battle "Ledge Lord", Hall of Meat, 1-Up, S.K.A.T.E.).
 
+### Session Spots and turn times (2026-11-28, branch `blender-challenges`)
+
+User: "theres 2 kinds of spots in skate 3 a session spot and a spot battle, we need both"; "anything that requires times too,
+eg spot battles games of skate hall of meat 1up, they need the ability to set the time cause some challenges need to be like
+1.05 like megapark just allow the person to enter a number of minutes".
+
+RECOVERED (Skate 3 TU3 db.big, `skate3_challenge_lab <db.big> <name> --fields ...` and `--strings state:message`):
+- The two kinds of spot are one type (eChallengeTypes 53, graph `spot_battle`, net type 0). A **Session Spot**'s record has
+  `CumulativeScoring` (Bool) true; the spot_battle script reads it into `vars.UseCumulativePoints` (the DPO bar's turn score /
+  best total, the leaderboard's ID_VARIANT_SESSIONSPOT line; PARTY_PLAY.md, ONLINE.md). Session Spots: ots_dwtn_05, 10-14,
+  ots_indu_06-11, ots_univ_10-14; the rest of the 31 `ots_*_ol` are Spot Battles (the field unset = false). All 278 names the
+  graph's handlers use were read on Megapark (`ots_univ_10_ol`, Session) and Wrong Hole (`ots_dwtn_02_ol`, Battle): only
+  CumulativeScoring, TimeLimit, the volumes / locators and the fly-through scene differ.
+- Every Party Play / online type's turn time is the record's `TimeLimit` (Float, seconds; read by spot_battle, hall_of_meat,
+  skate and 1up): Spot Battles 15-40 s, Session Spots 20-65 s (Megapark 65 s: the timer's "1:05", so the user's "1.05" is
+  minutes.seconds), S.K.A.T.E. 15 s, Hall of Meat 15 s (hom_dwtn_02 20), 1-Ups 20 s (1up_sksc_01 22). NumRounds 3 (spot, HoM).
+
+The add-on: type `session_spot` (Session Spot, the Spot Battle's parts); `time_limit` on every type, stored as seconds in
+`s3_time_limit`, shown and typed as minutes.seconds (`challenges.seconds_from_clock` / `clock_from_seconds`; .60 and up carry,
+1 s to 99:59), defaults 15 s (S.K.A.T.E., Spot Battle, Hall of Meat), 30 s (Session Spot, the retail median), 25 s (1-Up, as
+before). Check My Map warns on a time that is not a number. The game: `custom_party_type("session_spot")` = 53;
+`custom_games` puts `TimeLimit` (every type, `custom_turn_time`) and a Session Spot's `CumulativeScoring = true` over the
+template's record (`Host::Custom::fields`, ChallengeValue: a Lua number 0 would be true, so the flag is a Bool). The template
+stays the first type-53 game (Wrong Hole). Party Play lists Session Spots with the Spot Battles (as retail); the online Custom
+Maps tab gives them a heading of their own ("Session Spots", `ChallengeInfo::session_spot`, `custom_online`). Online key: a
+box with values of its own hashes them into its key (`Host::custom_rules_key`: `"skate3-native/" + id + "/TimeLimit=65/
+CumulativeScoring=true"`), so a copy of the map with another time, or a build that does not set it, is never put in the same
+game (it would run the round out of step); a box with none keeps the key it had. Side effect: a timed box's games are not
+shared with builds from before 2026-11-28 (a 1-Up box with its 25 s included, though those builds set it too). The example map
+has a Session Spot on the bank ("Bank Session", 65 s).
+
 **One box, both hosts** (`tools/deck_viewer/custom_party_play.hpp`, `party_play_host.hpp` statics):
 - `custom_games(file, map)`: each box as `Host::Custom` (id `cm_<map>_<object>`, type, the box, the boundary part (a Spot
-  Battle without one: the box + 10 m, as the career's Own the Spot), the start / wait markers, `numbers` = 1-Up's TimeLimit).
+  Battle without one: the box + 10 m, as the career's Own the Spot), the start / wait markers, `fields` = the box's TimeLimit
+  and a Session Spot's CumulativeScoring).
 - `Host::custom_template(db, custom)`: the first retail game of the type placed in a world (key order), renamed to the id.
   Seen: Spot Battle on `ots_dwtn_02_ol`, Hall of Meat on `hom_univ_03`, 1-Up on `1up_sksc_01`, S.K.A.T.E. on `skate_indu_02`.
 - `Host::place_custom(custom, self, start_locator, index)`: the record's volume fields take the box (SpotVolumes,
@@ -374,3 +407,45 @@ A string is `u16 length` + UTF-8. Positions are in the game's axes.
 | `RAIL` | `u32 count`; each: name, type, `u8 closed`, `u32 points`, 3 floats per point |
 | `PREV` | optional: `u32 width, height, packed size`, zlib(RGBA8, rows top-down): the map from straight above, drawn by Blender's Workbench at export; the map list's picture |
 | `OBJS` | `u32 count`; each: name, role, parent, kind (Blender type), origin 3f, local x / y / z axes 3f each (with scale), local box centre 3f and half size 3f, `u32 points` + 3 floats each (a curve), `f32 fov` (a camera, degrees), `u32 props` + (key, value) strings |
+| `LITE` | `u32 count`; each: position 3f, `f32 size` (0.5 Small .. 2 Large), `u32 spot`, direction 3f (a spot's; an area light's too since 2026-11-28, with `spot` 0) |
+| `LITX` | (2026-11-28) beside `LITE`, in its order: `u32 flags` (1 a Blender light, 2 Night Only), `u32 kind` (0 point, 1 spot, 2 area), colour 3f (linear), `f32 watts, radius, spot size (radians, whole cone), spot blend`, half width 3f, half height 3f (an area light's, game axes, x scale; a disk or ellipse as the rectangle of its area), `f32 custom distance` (0 none). 64 bytes each; an emissive object's light is all zero |
+
+### Blender lights (2026-11-28, branch `blender-challenges`)
+
+User report: an area light lit like a point light, a 10000 W light barely lit a tunnel, and lights could not be told apart
+for day and night. What it was: `LITE` carried only a size from the power (`sqrt(W / 1000)` clamped 0.5 .. 2, so 4000 W
+and up were all Large), no colour and no shape; the viewer made every light a Street Lamps lamp, lit only at night (Street
+Lamps Auto with a dark custom sky, or On), never by day under the retail sky.
+
+Now (HOST, not retail data; `viewer/src/debug_viewer.cpp custom_map_lamp`, `renderer/shaders/map.frag host_lamp_reach`):
+- A Blender light with `LITX` is a lamp with `HostLampStyle::physical`: its colour, an inverse square `w / (d^2 + r^2)`
+  softened only by its own size (Radius), and a window to its reach. A spot's cone edge is its Spot Blend. An area light is
+  a flat Lambertian emitter, lit by Lambert's polygon formula (the vector irradiance `F = 1/2 sum edge angle x edge-plane
+  normal` over its rectangle's four edges; `w |F| / area`, which far off is `w / d^2`), to its front only. The first version
+  lit from the rectangle's nearest point (softened by `sqrt(area / pi)`): 2.48 x too bright under the user's 25.5 x 0.3 m
+  strip 6.45 m up (checked against the strip's exact line integral, |F| 0.0700 both).
+- Calibration: Blender lights a surface `d` m from a point light of `P` W as a sun of strength `P / (4 pi^2 d^2)`; a sun of
+  strength 1 is taken as the game's full day light on a white surface (0.6 in map.frag's lamp units); the lamps' exposure
+  is 15 x Lamp Brightness. So `w = P / 1000` (P x 0.6 / (4 pi^2 x 15) = P / 987). An area light is 4 x that on its axis
+  (Lambertian, `P / pi^2` against `P / (4 pi^2)`). Reach: Custom Distance, else where the light has fallen to 0.002
+  (`sqrt(15 w / 0.002)`), 0.5 .. 127.5 m.
+- Day and night: a light is lit day and night unless its `s3_night_only` is on (`HostLampStyle::day`, host_lamp_colours bit
+  30). vk_renderer.cpp sends the day lights whatever the Street Lamps setting and the time of day, the other lamps only while
+  the street lamps are lit; map.frag scales each lamp by `host_lamp_level` (1 for a day light, `host_lamp_strength()` for
+  the rest) inside `host_lamp_reach`, so the lamp loops run while any lamp is sent (`host_lamps_lit`). The lamp-head glow,
+  the light halo and the emissive halos still follow the street lamps (night). A Blender light has no lamp-head glow or halo
+  (Blender does not show a light itself in a render; first try drew a round glow disc on the tunnel ceiling over the strip).
+- Seen (hidden, scratch tunnel 8 x 3 x 40 m, retail University sky = day): before, a 10000 W area strip added nothing; now
+  10000 W floods the floor and walls white (as Blender at that power), 500 W gives a long warm band the strip's length with
+  the ceiling behind it unlit; a 500 W point light a round pool that lights the ceiling too; a 500 W spot (70 degrees) a
+  disc on the floor; Night Only: off by day, on with Street Lamps On. University with Street Lamps On: main and this
+  build differ only where things move (skater, leaves, dust).
+- Limits: lamp light is not blocked by the world (only the skater casts lamp shadows, from the three strongest point /
+  spot lamps; area lights cast none), so a light in a room also lights the ground outside it within its reach. At most 64
+  lamps are lit at once, nearest the camera first.
+- Emissive objects' lights are unchanged (night lamps sized by Emission Strength).
+- Hidden lights (user report 2026-11-28, "over exposing it massivly", with a Cycles viewport render nearly black): the user's
+  snow sesh.blend had a 10000 W area strip hidden with the eye and two 0.2 W strips showing; the export sent all three (it
+  checked only the camera and monitor toggles). A light now goes to the game only when `visible_get()` (export_map.py
+  `light_shown`: the eye, the collection's eye, exclusion, the monitor) and not off for rendering; a mesh keeps ignoring the
+  eye (its toggles are the camera and arrow columns).

@@ -745,8 +745,8 @@ public:
         struct Skate2Place{std::string name,title,area;int net_type=-1;};
         std::vector<Skate2Place> skate2;
         // ==== custom maps ==== the Custom Maps tab: every custom map's Party Play / online boxes (online_play.hpp ChallengeInfo::custom),
-        // a category a type, rows by map; rows "online:<id>" as the other tabs'.
-        struct CustomPlace{std::string name,title,map;int net_type=-1;};
+        // a category a type, rows by map; rows "online:<id>" as the other tabs'. `session`: a Spot Battle box that is a Session Spot.
+        struct CustomPlace{std::string name,title,map;int net_type=-1;bool session=false;};
         std::vector<CustomPlace> custom;
     };
     void populate_online_map(assets::ChallengeMapModel& model,const OnlineMap& online)const{
@@ -882,12 +882,14 @@ public:
             if(!online.custom.empty()){ // ---- Custom Maps: the challenge boxes of the player's custom maps (Community Edition players with the same map) ----
                 assets::ChallengeMapModel::Listing listing;
                 listing.items.push_back(header("Custom Maps"));
-                // the Versus tab's types and order (net types: Spot Battle 0, Hall of Meat 7, S.K.A.T.E. 5, 1-Up 4)
-                static constexpr std::array<std::pair<int,std::string_view>,4> types{{{0,"ID_MAP_FILTER_CHALLENGETYPES_SPOTBATTLE"},{7,"ID_MAP_FILTER_CHALLENGETYPES_HOMBATTLE"},
-                    {5,"ID_MAP_FILTER_CHALLENGETYPES_SKATE"},{4,"ID_MAP_FILTER_CHALLENGETYPES_1UP"}}};
-                for(const auto& [net_type,label]:types){
+                // the Versus tab's types and order (net types: Spot Battle 0, Hall of Meat 7, S.K.A.T.E. 5, 1-Up 4); the game's two kinds of
+                // spot (both net type 0) under their own headings, Session Spots after the Spot Battles
+                struct CustomType{int net_type;bool session;std::string_view label;};
+                static constexpr std::array<CustomType,5> types{{{0,false,"ID_MAP_FILTER_CHALLENGETYPES_SPOTBATTLE"},{0,true,"Session Spots"},
+                    {7,false,"ID_MAP_FILTER_CHALLENGETYPES_HOMBATTLE"},{5,false,"ID_MAP_FILTER_CHALLENGETYPES_SKATE"},{4,false,"ID_MAP_FILTER_CHALLENGETYPES_1UP"}}};
+                for(const auto& [net_type,session,label]:types){
                     std::vector<const OnlineMap::CustomPlace*> places;
-                    for(const auto& p:online.custom)if(p.net_type==net_type)places.push_back(&p);
+                    for(const auto& p:online.custom)if(p.net_type==net_type&&p.session==session)places.push_back(&p);
                     if(places.empty())continue;
                     std::stable_sort(places.begin(),places.end(),[](const auto* a,const auto* b){return a->map!=b->map?a->map<b->map:a->title<b->title;});
                     Item category;category.text=text(std::string(label));category.helper=text("Challenges on your custom maps: players need the same map to join");category.listed=0;

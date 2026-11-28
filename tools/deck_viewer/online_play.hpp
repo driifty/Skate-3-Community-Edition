@@ -92,6 +92,7 @@ struct ChallengeInfo {
     // with the same map (file and box names) are offered its games. The round host runs the retail game of its type with the
     // box in place (online_challenge.hpp load_custom).
     bool custom = false;
+    bool session_spot = false; // a custom Spot Battle box that is a Session Spot (CumulativeScoring): its own heading in the list
 };
 
 // The challenge types the port runs (TU3's own graphs, as Party Play runs them) and their type on the wire; nullopt for

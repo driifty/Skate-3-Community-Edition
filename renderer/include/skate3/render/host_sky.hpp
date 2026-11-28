@@ -96,6 +96,15 @@ struct HostLampStyle {
     bool custom_colour = false;
     HostLampForm form = HostLampForm::radial;
     float range = 0.f; // metres; zero derives the original radius from size
+    // A custom map's Blender light (debug_viewer.cpp from LITE + LITX; map.frag host_lamp_reach):
+    //  - day: lit day and night, whatever the Street Lamps setting (its s3_night_only off); otherwise it is lit as the street lamps;
+    //  - physical: lit as Blender lights it: an inverse square softened only by the light's own size (`size`: a point / spot light's
+    //    Radius, an area light's disk-equivalent radius sqrt(area / pi)), intensity from its Power (debug_viewer.cpp custom_map_lamp), a spot's
+    //    cone edge softened by its Spot Blend (shape w), an area light (form softbox) from the nearest point of its rectangle
+    //    (shape xyz its half width, w its half height, about the light's direction), one-sided;
+    //  - shape: as above (zero for a point light).
+    bool day = false, physical = false;
+    std::array<float, 4> shape{};
 };
 
 struct HostLamps {

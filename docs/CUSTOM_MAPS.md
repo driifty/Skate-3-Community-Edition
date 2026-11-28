@@ -109,8 +109,18 @@ lets the trick picker read the trick groups from your own game.
   with a soft halo in its colour around it (faint by day, strong at night); the colour keeps its hue at full brightness,
   a strength below 1 dims it. Each object with such a material is also a light
   for the Graphics Overhaul's night lamps (Street Lamps: Auto with a dark custom sky, or On), at the middle of its glowing
-  faces; Emission Strength 1 is a Medium lamp, 4 or more a Large one. Blender's own point and area lights are lamps there
-  too (1000 W = Medium), spot lights are spotlights; a sun is not used.
+  faces; Emission Strength 1 is a Medium lamp, 4 or more a Large one.
+- **Blender lights:** point, spot and area lights light the game as they are set in Blender: their colour, **Power**
+  (watts: more power is brighter and reaches further, as in Blender), a point or spot light's **Radius**, a spot's
+  **Spot Size** and **Blend**, and an area light's **Shape** and **Size** (it lights from its whole rectangle, to its
+  front only, like a light panel or a strip). Eevee's **Custom Distance** sets how far a light reaches. A sun is not used
+  (the sky has its own), and a light hidden in the viewport (its eye, or its collection's) or turned off for rendering is
+  left out: the game lights the map as Blender's viewport shows it. By default a light is on day and night, whatever the Graphics Overhaul's Street Lamps setting.
+  Tick **Night Only** (Object panel, with the light selected) for a light that should only come on at night with the
+  street lamps (a street lamp, a porch light). Lights do not go through walls in Blender, but in the game they do: a
+  light inside a room also lights the ground outside it within its reach, so keep Power or Custom Distance in check
+  there. A light adds to the sun and sky's light, so how dark a covered room is around it comes from the map's own
+  shading (Bake Lighting, or the Graphics Overhaul's Dynamic Lighting and its shadows).
 - **Check My Map** (Map panel) lists problems before you load: no spawn, nothing solid, a challenge with a missing
   part, objects the Outliner toggles have made not solid or not drawn.
 
@@ -120,17 +130,30 @@ Add > Add Challenge puts a challenge at the 3D cursor with its parts (start arro
 in the Object panel. Custom maps have the game's Party Play and online challenges: each runs the real game's own script for
 that type on your box, for two or more players taking turns.
 
-| Type | You place | Settings |
+| Type | You place | Turn time (default) |
 | --- | --- | --- |
-| S.K.A.T.E. | a box around the area (tricks are set inside it); a start; a waiting spot | none |
-| Spot Battle | a box around the spot; a boundary box (where a line must land; default: the spot + 10 m); a start | none |
-| 1-Up | a box (marks the place); a start; a waiting spot | seconds per turn |
-| Hall of Meat | a box (marks the place); a start (each turn is one bail from there) | none |
+| S.K.A.T.E. | a box around the area (tricks are set inside it); a start; a waiting spot | 0.15 |
+| Spot Battle | a box around the spot; a boundary box (where a line must land; default: the spot + 10 m); a start | 0.15 |
+| Session Spot | the same as a Spot Battle | 0.30 |
+| 1-Up | a box (marks the place); a start; a waiting spot | 0.25 |
+| Hall of Meat | a box (marks the place); a start (each turn is one bail from there) | 0.15 |
+
+**The two kinds of spot.** In a **Spot Battle** a turn scores its best line landed in the spot. In a **Session Spot**
+everything you land in the spot during the turn adds up until the time runs out (the game's own Session Spots are
+Megapark, Rosalita Park and others). The board says "Session Spot" and the bar above it shows your turn's score against
+the best.
+
+**Turn time.** Every type has one. Type it the way the game's timer reads it: minutes, a point, then seconds. **1.05**
+is 1:05 (Megapark's Session Spot), **0.20** is 20 seconds, **2** is 2:00. The line under the field shows what the timer
+will start at. Seconds of .60 or more carry into the minutes (0.75 becomes 1.15). The file keeps the time in seconds
+(`s3_time_limit`), so a box without one plays the retail game's own time.
 
 **Party Play:** pick the type in Party Play's setup; your maps' challenges are in its list by their titles (a map shows up
-once it has been loaded in the game). Choosing one takes the party to your map.
+once it has been loaded in the game; Session Spots are in the Spot Battle list, as the game's own are). Choosing one takes
+the party to your map.
 
-**Online:** pause > Online Challenge Map > the **Custom Maps** tab lists your maps' challenges by type and map. Join Public
+**Online:** pause > Online Challenge Map > the **Custom Maps** tab lists your maps' challenges by type and map (Session
+Spots under their own heading, after the Spot Battles). Join Public
 Game or Create Private Game as for the game's own spots; the host's Move to Challenge works too. It goes through the same
 online servers as everything else, but only Community Edition players who have the **same map** see and join these games:
 the same `.blend` file name and the same challenge object names, in their `maps` folder, loaded in the game at least once.
@@ -143,7 +166,7 @@ online games, so Check My Map reports them and they are left out of the export.
 - A map is loaded whole: keep it to a size a skate park has, not a city.
 - No pedestrians or traffic.
 - Textures are uploaded uncompressed (with mipmaps): prefer 1024 or 2048 pixel textures.
-- A custom challenge runs on a retail game of its type: its rules (turn time, rounds, letters) are that game's, apart from
-  1-Up's seconds per turn.
+- A custom challenge runs on a retail game of its type: its rules (rounds, letters) are that game's, apart from the turn
+  time (and a Session Spot's scoring).
 - Online, the list of your maps' challenges is read when the game starts: a map you load for the very first time while
   already online shows up there after a restart.

@@ -227,6 +227,47 @@ Mat4 skater_view_projection(const Mat4& view_projection, const BodyTransform& bo
     return multiply(view_projection, model);
 }
 
+// ==== custom maps ==== a Blender light (LITE + LITX) as one of the Graphics Overhaul's lamps, lit as Blender lights it
+// (render/host_sky.hpp HostLampStyle::physical, map.frag host_lamp_reach). HOST calibration (not retail data): a point light of P
+// watts lights a surface facing it d metres away as a sun of strength P / (4 pi^2 d^2) does in Blender, and a sun of strength 1 is
+// taken as the game's full day light on a white surface (sun and sky, 0.6 in map.frag's lamp units). The lamps' exposure is
+// 15 x Lamp Brightness, so the weight is P x 0.6 / (4 pi^2 x 15) = P / 987, taken as P / 1000 (1000 W: 15 / d^2, the day's light
+// 4 m off). An area light shines one way, Lambertian: on its axis 4 x a point light of the same Power (P / pi^2 against
+// P / (4 pi^2)). The light's colour is its own (Blender's light Color, linear). Its reach: Eevee's Custom Distance when set, else
+// where it has fallen to 0.002 (sqrt(15 w / 0.002): 1000 W 87 m), 0.5 .. 127.5 m (the packed range's most).
+struct CustomMapLamp {
+    HostLampStyle style;
+    float size = 0.05f; // a point / spot light's Radius, an area light's sqrt(area / pi) (m): the inverse square's softening
+};
+CustomMapLamp custom_map_lamp(const assets::custom_map::Light& l) {
+    CustomMapLamp out;
+    auto& s = out.style;
+    s.physical = true;
+    s.day = !l.night_only;
+    s.custom_colour = true;
+    float weight = l.watts / 1000.f * (l.kind == 2 ? 4.f : 1.f);
+    const float brightest = std::max({l.colour[0], l.colour[1], l.colour[2]});
+    for (std::size_t c = 0; c < 3; ++c) s.colour[c] = brightest > 1.f ? l.colour[c] / brightest : l.colour[c]; // packed 0..1
+    if (brightest > 1.f) weight *= brightest;
+    s.intensity = weight;
+    s.range = std::clamp(l.cutoff > 0.f ? l.cutoff : std::sqrt(15.f * weight / 0.002f), 0.5f, 127.5f);
+    if (l.kind == 2) { // area: a soft box from its rectangle (form softbox), the half width's vector and the half height
+        const float hu = std::sqrt(l.half_u[0] * l.half_u[0] + l.half_u[1] * l.half_u[1] + l.half_u[2] * l.half_u[2]);
+        const float hv = std::sqrt(l.half_v[0] * l.half_v[0] + l.half_v[1] * l.half_v[1] + l.half_v[2] * l.half_v[2]);
+        s.form = HostLampForm::softbox;
+        s.cone = 0.f; // a direction entry (map.frag: w > -0.5); the facing is the area's own
+        s.shape = {l.half_u[0], l.half_u[1], l.half_u[2], hv};
+        out.size = std::max(std::sqrt(4.f * hu * hv / 3.14159265f), 0.05f);
+    } else {
+        out.size = std::max(l.radius, 0.05f);
+        if (l.kind == 1) {
+            s.cone = std::cos(0.5f * std::clamp(l.spot_angle, 0.0175f, 3.14159265f));
+            s.shape = {0.f, 0.f, 0.f, std::clamp(l.spot_blend, 0.01f, 1.f)};
+        }
+    }
+    return out;
+}
+
 } // namespace
 
 // ==== world streaming ==== the district's own world stream (find_district_stream): a base district's content/worldDIST_<map stem>.big
@@ -2381,20 +2422,46 @@ struct DebugViewer::Impl {
                     });
                     if (options.custom_map && !options.custom_map->file.lights.empty()) {
                         // ==== custom maps ==== the map's own lights (LITE: each emissive object's faces' centre, each Blender point /
-                        // area / spot light), with their sizes, beside any lamps found by shape
+                        // area / spot light), with their sizes, beside any lamps found by shape. A Blender light with its settings
+                        // (LITX) lights as it is set in Blender (custom_map_lamp): a point light is a lamp, a spot or area light a
+                        // spotlight entry with its direction; day and night unless its s3_night_only is on.
                         found->head_sizes.assign(found->heads.size(), 1.f);
                         found->light_sizes.assign(found->lights.size(), 1.f);
-                        std::size_t own_lamps = 0, own_spots = 0;
+                        found->head_styles.assign(found->heads.size(), HostLampStyle{});
+                        found->light_styles.assign(found->lights.size(), HostLampStyle{});
+                        found->spot_styles.assign(found->spots.size(), HostLampStyle{});
+                        std::size_t own_lamps = 0, own_spots = 0, blender_lights = 0, day_lights = 0;
                         for (const auto& l : options.custom_map->file.lights) {
+                            if (l.blender) {
+                                // no lamp-head glow or halo (a Blender light is not seen in a render, only its light; the fixture
+                                // is the map's own mesh, an emissive one glows): a lamp without a head, a spot entry whose style
+                                // says physical (vk_renderer.cpp leaves those out of the glows)
+                                const auto lamp = custom_map_lamp(l);
+                                if (l.kind == 0) {
+                                    found->lights.push_back({l.position[0], l.position[1], l.position[2], 1.f});
+                                    found->light_sizes.push_back(lamp.size);
+                                    found->light_styles.push_back(lamp.style);
+                                } else {
+                                    found->spots.push_back({l.position[0], l.position[1], l.position[2], l.direction[0], l.direction[1], l.direction[2], lamp.size});
+                                    found->spot_styles.push_back(lamp.style);
+                                }
+                                ++blender_lights;
+                                day_lights += lamp.style.day ? 1 : 0;
+                                continue;
+                            }
                             const float size = std::clamp(l.size, 0.25f, 4.f);
-                            if (l.spot) { found->spots.push_back({l.position[0], l.position[1], l.position[2], l.direction[0], l.direction[1], l.direction[2], size}); ++own_spots; continue; }
+                            if (l.spot) { found->spots.push_back({l.position[0], l.position[1], l.position[2], l.direction[0], l.direction[1], l.direction[2], size}); found->spot_styles.emplace_back(); ++own_spots; continue; }
                             found->heads.push_back(l.position);
                             found->head_sizes.push_back(size);
+                            found->head_styles.emplace_back();
                             found->lights.push_back({l.position[0], l.position[1], l.position[2], 1.f});
                             found->light_sizes.push_back(size);
+                            found->light_styles.emplace_back();
                             ++own_lamps;
                         }
-                        std::cout << "CUSTOM_MAP lights: " << own_lamps << " lamp(s) and " << own_spots << " spotlight(s) for the Graphics Overhaul's night lights\n";
+                        std::cout << "CUSTOM_MAP lights: " << own_lamps << " lamp(s) and " << own_spots << " spotlight(s) for the Graphics Overhaul's night lights, "
+                                  << blender_lights << " Blender light(s) lit as set in Blender (" << day_lights << " day and night, "
+                                  << blender_lights - day_lights << " at night only)\n";
                     }
                     if (options.custom_map)
                         for (const auto& g : options.custom_map->file.glows)

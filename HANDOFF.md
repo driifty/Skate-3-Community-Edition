@@ -1,3 +1,49 @@
+COMMUNITY EDITION: BLENDER LIGHTS: AREA SHAPES, POWER, NIGHT ONLY (2026-11-28, branch `blender-challenges`, worktree
+..\skate3-ce-blender-challenges, on top of the Session Spots work below; session ce-mods-a; user: "lighting for area lights does
+actually do area lights just does point lights", "lights should be able to specified as night time or not in the skate 3 blender
+plugin", "this light is at 10000.0 it should be filling the room i dont think its taking into concideration the power").
+research/CUSTOM_MAPS.md "Blender lights" and the LITX row; docs/CUSTOM_MAPS.md "Blender lights".
+- Was: LITE gave a light only a size from its power (clamped: 4000 W and up all Large), no colour or shape, and every map light
+  was a Street Lamps night lamp, so by day under the retail sky nothing lit.
+- Now: export_map.py light_record + LITX chunk (kind, colour, watts, radius, spot cone, area half extents, Custom Distance,
+  s3_night_only); custom_map.cpp reads it; debug_viewer.cpp custom_map_lamp (w = P / 1000, area x 4, reach from power);
+  HostLampStyle day / physical / shape; vk_renderer.cpp host_lamp_shapes + colour bits 30 / 31, day lights sent whatever the
+  Street Lamps setting; map.frag host_lamp_reach's physical branch (inverse square, area from its rectangle's nearest point,
+  one-sided) and host_lamp_level per lamp. Blender lights draw no lamp-head glow. Add-on: Night Only on a light (Object
+  panel). Emissive objects' lights unchanged.
+- Seen: hidden tunnel tests (scratchpad lighttest) before / after, point / spot / area / night-only, Street Lamps On; University
+  with Street Lamps On matches main except moving things. Add-on tests 16/16 in Blender 4.2 and 5.2; ctest 229/229.
+- Party Play stance: traced (the user's last_run.log: The Legend set "regular" from SkaterSetup's default with no saved record,
+  free skate rides the default skater's goofy) and fixed, then taken back out on the user's word ("another branch fixes the pp
+  stance thing"). Nothing of it is on this branch.
+- Follow-up (user: "its over exposing it massivly", with a Cycles view of the same scene nearly black): the map had a 10000 W
+  strip hidden with the eye and two 0.2 W strips showing; the export sent all three. Now a light hidden in the viewport (eye,
+  collection, exclusion) is left out (export_map.py light_shown; panel says so; test). Area lights use Lambert's polygon
+  formula (exact; the nearest-point version was 2.48 x too bright under a 25 m strip). The user's map re-exported headless:
+  only the two 0.2 W strips. ctest 229/229, add-on tests 16/16; test folder rebuilt 17:51.
+- Not committed. Not checked: Dynamic Lighting on with these lights, real night skies, the panel by hand in Blender's UI, a
+  side-by-side of the game and a Blender render at the same power.
+
+COMMUNITY EDITION: BLENDER CHALLENGES: SESSION SPOTS + TURN TIMES (2026-11-28, branch `blender-challenges`, worktree
+..\skate3-ce-blender-challenges, from main 6fce1fd9; session ce-mods-a; user: "theres 2 kinds of spots in skate 3 a session spot
+and a spot battle, we need both", "anything that requires times too, eg spot battles games of skate hall of meat 1up, they need
+the ability to set the time cause some challenges need to be like 1.05 like megapark just allow the person to enter a number of
+minutes"). research/CUSTOM_MAPS.md "Session Spots and turn times", docs/CUSTOM_MAPS.md "Challenges".
+- RECOVERED: a Session Spot is a Spot Battle (53) whose record has CumulativeScoring true (Megapark, Rosalita Park ...); every
+  type's turn time is the record's TimeLimit (s; Megapark 65 = the timer's 1:05).
+- Add-on: type `session_spot`; Turn Time (min.sec, stored seconds in s3_time_limit) on every type; ExamplePlaza.blend regenerated
+  (Blender 4.2) with a Session Spot "Bank Session" (65 s). Add-on tests 15/15 in 4.2 and 5.2.
+- Game: custom_party_play.hpp custom_games puts TimeLimit (every type) and CumulativeScoring (Session Spot) over the template's
+  record (Host::Custom::fields); the online Custom Maps tab has a "Session Spots" heading; a box's own rules are in its online key.
+- Seen (hidden Party Play, ExamplePlaza, `--menu-input ready/F:select` answering the ready screens, SKATE3_PARTY_SHOTS):
+  Session Spot "runs on the retail game ots_dwtn_02_ol with TimeLimit 65, CumulativeScoring true", every turn 64.98 s, 4 turns
+  of 2 rounds, board "Bank Session / Session Spot", timer 1:04, DPO "Score 0 / 0"; Spot Battle "Ledge Lord" 15 s and no variant
+  line; on a scratch copy S.K.A.T.E. 40 s, Hall of Meat 30 s, 1-Up 50 s all start at their box's time.
+- Fresh build `--preset game` Release; ctest --preset game 229/229. Test folder: .TESTING BUILDS\Skate 3 Community Edition -
+  Blender Challenges (make_test_folder.py; installs the add-on into the newest Blender).
+- Not committed (the user's word first). Not checked: online with two clients after the key change, real pads, the panel by
+  hand in Blender's UI (only the headless tests).
+
 COMMUNITY EDITION: ONLINE FIXES + CUSTOM CHALLENGES ONLINE (2026-11-27, branch `online-fixes`, worktree ..\skate3-ce-online, from main
 0eb0d76b; session ce-mods-b repurposed for online bug fixes; user: "skate 2 missing custcenes, the spawn locations for skate 2
 starts are incorrect too", "custom challenges from blender should be able to loaded in online too, change the challenges that

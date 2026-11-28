@@ -3315,12 +3315,17 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             {std::size_t online_custom=0;
                 for(const auto& online_blend:viewer::find_custom_maps(viewer::custom_maps_folder()))if(const auto online_file=viewer::custom_map_last_markers(online_blend)){
                     std::string online_stem=online_blend.stem().string();for(char& online_ch:online_stem)online_ch=static_cast<char>(std::tolower(static_cast<unsigned char>(online_ch)));
+                    // a box's own rules (its turn time, a Session Spot's scoring) are part of its key: only the same rules meet
+                    const auto online_boxes=party_play::custom_online(*online_file,viewer::custom_map_name(online_blend));
                     for(const auto& [online_list_index,online_row]:party_play::custom_locations(*online_file,viewer::custom_map_name(online_blend),online_blend)){
                         const int online_type=party_play::custom_party_list_type(online_list_index);
                         const auto online_net=online_play::challenge_net_type(online_type);
                         if(!online_net)continue;
-                        online_play::ChallengeInfo online_c{online_row.challenge,online_play::challenge_wire_key(online_row.challenge,*online_net,&assets::attrib_hash64,false),*online_net,online_stem,online_row.title};
-                        online_c.custom=true;online_c.game_type=online_type;online_list.push_back(std::move(online_c));++online_custom;}}
+                        const auto online_box=online_boxes.find(online_row.challenge);
+                        const std::string online_rules=online_box!=online_boxes.end()?online_box->second.rules:std::string();
+                        online_play::ChallengeInfo online_c{online_row.challenge,online_play::challenge_wire_key(online_row.challenge+online_rules,*online_net,&assets::attrib_hash64,false),*online_net,online_stem,online_row.title};
+                        online_c.custom=true;online_c.game_type=online_type;online_c.session_spot=online_box!=online_boxes.end()&&online_box->second.session_spot;
+                        online_list.push_back(std::move(online_c));++online_custom;}}
                 if(online_custom)std::cout<<"ONLINE "<<online_custom<<" custom map challenges (Community Edition players with the same map)\n";}
             std::cout<<"ONLINE "<<online_list.size()<<" challenges playable online (from the game's challenge bank)\n";
             online_play::Session::instance().set_challenges(std::move(online_list));
@@ -18020,7 +18025,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         const auto online_type_of=[](std::uint8_t online_net)->int{return online_net==online_play::net::challenge::OWN_THE_SPOT?0:online_net==online_play::net::challenge::HALL_OF_MEAT?1:online_net==online_play::net::challenge::SKATE?2:online_net==online_play::net::challenge::ONE_UP?3:-1;};
                         for(const auto& online_c:online_s.challenges()){
                             if(online_c.custom){ // ==== custom maps ==== their own tab (mission_host.hpp populate_online_map), not the districts'
-                                online_data.custom.push_back({online_c.name,online_c.title_id.starts_with('#')?online_c.title_id.substr(1):online_c.title_id,online_c.map,online_c.net_type});continue;}
+                                online_data.custom.push_back({online_c.name,online_c.title_id.starts_with('#')?online_c.title_id.substr(1):online_c.title_id,online_c.map,online_c.net_type,online_c.session_spot});continue;}
                             if(const int online_t=online_type_of(online_c.net_type);online_t>=0)online_data.types[static_cast<std::size_t>(online_t)].challenges.push_back(online_c.name);}
                         const auto online_world_of=[](std::string_view online_stem){return online_stem=="university"?std::string("DIST_University"):online_stem=="downtown"?std::string("DIST_DownTown"):online_stem=="sanvanelona"?std::string(assets::kSkate2WorldStem):std::string("DIST_Industrial");};
                         for(const auto& online_d:online_play::districts)if(online_play::district_available(online_d))for(const auto online_l:online_d.locations)if(!online_l.empty())online_data.free_skate.push_back({std::string(online_l),online_world_of(online_d.map_stem)});

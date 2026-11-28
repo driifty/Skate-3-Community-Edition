@@ -187,11 +187,12 @@ public:
     // `start` (the waiting location: `wait`), each with a spot per player. No retail scene or arena outline is shown.
     // ==== custom maps ==== (2026-11-27, every Party Play / online type: S.K.A.T.E. 4, Spot Battle 53, Hall of Meat 33, 1-Up 32) the
     // challenge boundary (ChallengeBoundary: out of bounds) is the box's boundary part when it has one (a Spot Battle's), else the
-    // box; `numbers` are fields of the box's own over the retail record's (1-Up's TimeLimit).
+    // box; `fields` are values of the box's own over the retail record's fields (every type's TimeLimit, a Session Spot's
+    // CumulativeScoring: custom_party_play.hpp custom_games).
     struct Custom {
         std::string id; int type = 4; sa::ParkRows area{}; std::array<float, 3> half{}; sa::ParkRows start{}, wait{};
         std::optional<sa::ParkRows> boundary; std::array<float, 3> boundary_half{};
-        std::vector<std::pair<std::string, double>> numbers;
+        std::vector<std::pair<std::string, V>> fields;
         std::string title; // the box's s3_title: the game's title in the HUD (the leaderboard's Mission.GetTitle) as "#" text
     };
     std::vector<Custom> customs; // set before start()
@@ -217,21 +218,40 @@ public:
         if (why) *why = "no retail game of type " + std::to_string(custom.type) + " in db.big to run " + custom.id + " on";
         return std::nullopt;
     }
-    // `self` with the box's own numbers over the record's fields.
+    // `self` with the box's own values over the record's fields.
     static std::shared_ptr<const sm::ChallengeDataProvider> custom_data(std::shared_ptr<const sm::ChallengeDataProvider> base, const Custom& custom) {
-        if (custom.numbers.empty()) return base;
+        if (custom.fields.empty()) return base;
         struct Over final : sm::ChallengeDataProvider {
             std::shared_ptr<const sm::ChallengeDataProvider> base;
-            std::vector<std::pair<std::string, double>> numbers;
+            std::vector<std::pair<std::string, V>> fields;
             std::optional<V> field(std::string_view name) const override {
-                for (const auto& [k, n] : numbers) if (k == name) return V::number(n);
+                for (const auto& [k, v] : fields) if (k == name) return v;
                 return base ? base->field(name) : std::nullopt;
             }
         };
         auto over = std::make_shared<Over>();
         over->base = std::move(base);
-        over->numbers = custom.numbers;
+        over->fields = custom.fields;
         return over;
+    }
+    // The box's own values in a log line's words (" with TimeLimit 65, CumulativeScoring true"), empty when it has none.
+    static std::string custom_fields_text(const Custom& custom) {
+        std::string out;
+        for (const auto& [k, v] : custom.fields) out += (out.empty() ? " with " : ", ") + k + ' ' + custom_value_text(v);
+        return out;
+    }
+    // ==== online ==== The same values as part of the box's online key ("/TimeLimit=65/CumulativeScoring=true"; empty without any,
+    // so a box with no settings keeps the key it always had): two players' games meet only when their boxes run the same rules
+    // (a copy of the map with another turn time, or a build that does not set it, would play the round out of step).
+    static std::string custom_rules_key(const Custom& custom) {
+        std::string out;
+        for (const auto& [k, v] : custom.fields) out += '/' + k + '=' + custom_value_text(v);
+        return out;
+    }
+    static std::string custom_value_text(const V& v) {
+        if (v.kind == V::Kind::Bool) return v.b ? "true" : "false";
+        if (v.kind == V::Kind::Number) { char n[32]; std::snprintf(n, sizeof n, "%g", v.n); return n; }
+        return v.s;
     }
     // A location of the box's: a spot per player, side by side (0, +1.5, -1.5, +3 m along its x axis).
     static void custom_location(sa::MissionSpatialIndex& index, const std::string& name, const sa::ParkRows& at) {
@@ -338,7 +358,7 @@ public:
                 std::string why, retail;
                 ch = custom_template(*db_, *custom_, &why, &retail);
                 if (!ch) { error = why; return false; }
-                log.push_back("PARTY_PLAY " + challenge + " runs on the retail game " + retail);
+                log.push_back("PARTY_PLAY " + challenge + " runs on the retail game " + retail + custom_fields_text(*custom_));
             }
             if (!ch) { error = "no challenge " + challenge + " in db.big"; return false; }
             challenge_ = *ch;

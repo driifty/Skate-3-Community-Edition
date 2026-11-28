@@ -4,7 +4,8 @@
     blender -b --factory-startup --python tools/blender/make_example_map.py -- maps/ExamplePlaza/ExamplePlaza.blend
 
 A small plaza: a floor, a manual pad (box), a ledge, a flat rail, a bank, a quarter pipe with coping, a stair set with a
-handrail, a spawn point, an out-of-bounds floor far below and one Own the Spot box on the ledge. Everything is original
+handrail, a spawn point, an out-of-bounds floor far below and one challenge box of every Party Play / online type (Spot
+Battle on the ledge, Session Spot on the bank, Hall of Meat, 1-Up, S.K.A.T.E.), each with its turn time. Everything is original
 (generated shapes and generated textures), so the .blend can live in the repository. It is the test map for the loader and
 the reference for how a map is set up: roles, surfaces, grind edges, the Lightmap UV map and the challenge box.
 """
@@ -346,6 +347,7 @@ def build(path):
     spot["s3_role"] = "challenge"
     spot["s3_challenge"] = "own_the_spot"
     spot["s3_title"] = "Ledge Lord"
+    spot["s3_time_limit"] = 15  # seconds a turn (the add-on shows 0.15)
     area = empty("OwnTheSpot_Ledge.Area", challenges, (0.0, 4.0, 3.0), "CUBE", 1.0)
     area.scale = (9.0, 13.0, 4.0)
     area["s3_role"] = "challenge_part"
@@ -361,7 +363,7 @@ def build(path):
         child.matrix_parent_inverse = spot.matrix_world.inverted()
         child.location = world_location
 
-    # One challenge of every other type (the Party Play / online types: Hall of Meat, 1-Up, S.K.A.T.E.).
+    # One challenge of every other type (the Party Play / online types: Session Spot, Hall of Meat, 1-Up, S.K.A.T.E.).
     def challenge(name, kind, centre, half, settings, parts):
         """A challenge box. parts: (label, part, world location, half sizes or None for a marker, yaw about Z)."""
         main = empty(name, challenges, centre, "CUBE", 1.0)
@@ -385,14 +387,18 @@ def build(path):
             child.matrix_parent_inverse = main.matrix_world.inverted()
 
     right = -math.pi * 0.5  # a marker's yaw: facing +X (0 faces +Y)
+    # A Session Spot on the bank: everything landed in the spot in a turn counts; 65 s a turn, as Megapark's (the add-on: 1.05).
+    challenge("SessionSpot_Bank", "session_spot", (-12.0, 10.5, 1.5), (3.5, 3.5, 2.0),
+              {"title": "Bank Session", "time_limit": 65},
+              [("Area", "boundary", (-12.0, 9.0, 3.0), (8.0, 9.0, 4.0), 0.0), ("Start", "start", (-14.0, 3.0, 0.0), None, 0.0)])
     challenge("HallOfMeat_Stairs", "hall_of_meat", (14.0, -6.0, 2.0), (6.0, 8.0, 3.0),
-              {"title": "Stair Diver"},
+              {"title": "Stair Diver", "time_limit": 15},
               [("Start", "start", (14.0, -11.0, 0.9), None, 0.0)])
     challenge("OneUp_Pad", "one_up", (-6.0, 4.0, 1.5), (4.0, 6.0, 2.5),
               {"title": "Pad 1-Up", "time_limit": 25},
               [("Start", "start", (-8.0, -3.0, 0.0), None, 0.0), ("Wait", "wait", (-11.0, 0.0, 0.0), None, right)])
     challenge("Skate_Plaza", "skate", (0.0, 2.0, 3.0), (16.0, 16.0, 4.0),
-              {"title": "Plaza S.K.A.T.E."},
+              {"title": "Plaza S.K.A.T.E.", "time_limit": 15},
               [("Start", "start", (0.0, -16.0, 0.0), None, 0.0), ("Wait", "wait", (4.0, -18.0, 0.0), None, 0.0)])
 
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)

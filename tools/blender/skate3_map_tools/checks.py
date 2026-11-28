@@ -55,8 +55,11 @@ def check_challenges(scene, objects):
                     if min(dims) < 1.0:
                         out.append(Problem("warning", "challenge box is thinner than 1 m (%.2f x %.2f x %.2f m)" % tuple(dims), obj.name))
             for s in info["settings"]:
-                if s["required"] and ("s3_" + s["key"]) not in obj.keys():
-                    out.append(Problem("warning", "%s needs the setting %s (the game's default is used)" % (info["label"], "s3_" + s["key"]), obj.name))
+                full = "s3_" + s["key"]
+                if s["required"] and full not in obj.keys():
+                    out.append(Problem("warning", "%s needs the setting %s (the game's default is used)" % (info["label"], full), obj.name))
+                elif challenges.SETTINGS[s["key"]]["type"] == "time" and full in obj.keys() and challenges.seconds_or_none(obj[full]) is None:
+                    out.append(Problem("warning", "%s's turn time (%s = %r) is not a number of seconds (the game's own is used)" % (info["label"], full, obj[full]), obj.name))
             parts = challenges.parts_of(obj)
             present = {str(p.get("s3_part", "")).strip().lower() for p in parts}
             for p in info["parts"]:

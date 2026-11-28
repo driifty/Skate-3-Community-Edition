@@ -108,6 +108,8 @@ File parse(std::span<const std::uint8_t> bytes, bool markers_only) {
     if (version != format_version) fail("the file is version " + std::to_string(version) + ", this game reads version " + std::to_string(format_version));
     const auto chunks = in.u32();
     File file;
+    std::vector<std::uint32_t> lite_source; // per kept LITE light: its index in the chunk (LITX is in that order)
+    std::vector<Light> lite_extra;          // LITX's records, applied after the chunks
     for (std::uint32_t c = 0; c < chunks; ++c) {
         const auto tag_bytes = in.take(4);
         const std::string tag(reinterpret_cast<const char*>(tag_bytes.data()), 4);
@@ -223,8 +225,28 @@ File parse(std::span<const std::uint8_t> bytes, bool markers_only) {
                 l.size = chunk.f32();
                 l.spot = chunk.u32() != 0;
                 l.direction = chunk.vec3();
-                if (std::isfinite(l.size) && std::isfinite(l.position[0]) && std::isfinite(l.position[1]) && std::isfinite(l.position[2]))
+                if (std::isfinite(l.size) && std::isfinite(l.position[0]) && std::isfinite(l.position[1]) && std::isfinite(l.position[2])) {
                     file.lights.push_back(l);
+                    lite_source.push_back(i);
+                }
+            }
+        } else if (tag == "LITX") {
+            const auto count = chunk.u32();
+            for (std::uint32_t i = 0; i < count; ++i) {
+                Light x;
+                const auto flags = chunk.u32();
+                x.blender = (flags & 1u) != 0;
+                x.night_only = (flags & 2u) != 0;
+                x.kind = chunk.u32();
+                x.colour = chunk.vec3();
+                x.watts = chunk.f32();
+                x.radius = chunk.f32();
+                x.spot_angle = chunk.f32();
+                x.spot_blend = chunk.f32();
+                x.half_u = chunk.vec3();
+                x.half_v = chunk.vec3();
+                x.cutoff = chunk.f32();
+                lite_extra.push_back(x);
             }
         } else if (tag == "GLOW") {
             const auto count = chunk.u32();
@@ -239,6 +261,26 @@ File parse(std::span<const std::uint8_t> bytes, bool markers_only) {
                     file.glows.push_back(g);
             }
         } // an unknown chunk is skipped (a newer exporter may add some)
+    }
+    for (std::size_t k = 0; k < file.lights.size() && k < lite_source.size(); ++k) { // LITX's settings onto their LITE lights
+        if (lite_source[k] >= lite_extra.size()) continue;
+        const Light& x = lite_extra[lite_source[k]];
+        const auto finite3 = [](const std::array<float, 3>& v) { return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]); };
+        if (!x.blender || x.kind > 2 || !finite3(x.colour) || !finite3(x.half_u) || !finite3(x.half_v) || !std::isfinite(x.watts) ||
+            !std::isfinite(x.radius) || !std::isfinite(x.spot_angle) || !std::isfinite(x.spot_blend) || !std::isfinite(x.cutoff))
+            continue; // an emissive object's (flags 0) or a damaged record: the LITE lamp as before
+        Light& l = file.lights[k];
+        l.blender = true;
+        l.night_only = x.night_only;
+        l.kind = x.kind;
+        for (std::size_t c = 0; c < 3; ++c) l.colour[c] = std::max(x.colour[c], 0.f);
+        l.watts = std::max(x.watts, 0.f);
+        l.radius = std::max(x.radius, 0.f);
+        l.spot_angle = std::clamp(x.spot_angle, 0.f, 3.14159265f);
+        l.spot_blend = std::clamp(x.spot_blend, 0.f, 1.f);
+        l.half_u = x.half_u;
+        l.half_v = x.half_v;
+        l.cutoff = std::max(x.cutoff, 0.f);
     }
     for (const auto& m : file.materials)
         if (m.albedo >= static_cast<std::int32_t>(file.textures.size()) || m.lightmap >= static_cast<std::int32_t>(file.textures.size()) ||

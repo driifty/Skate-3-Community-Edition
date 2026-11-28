@@ -114,6 +114,9 @@ layout(set = 0, binding = 10, std140) uniform ShadowFrame {
     vec4 host_neon_arrows[6];   // xyz the arrow's centre, w its light's reach from there
     vec4 host_neon_colours[6];  // rgb its light per point (linear)
     vec4 host_neon_points[30];  // five points along each arrow's tube
+    // per host_lamps entry, a custom map's Blender light: an area light's half width (xyz) and half height (w), a spot light's
+    // Spot Blend (w); zero otherwise (host_lamp_reach)
+    vec4 host_lamp_shapes[64];
 } s3_frame;
 
 vec3 host_source_colour(vec3 original, vec4 temperature) {
@@ -378,6 +381,11 @@ float host_lamp_strength() {
     if (mode == 2.0) return 1.0;
     return s3_frame.host_sky.x != 0.0 ? 1.0 - smoothstep(0.25, 0.5, host_sky_level()) : 0.0;
 }
+// How lit lamp i is: a custom map's Blender light lit day and night (host_lamp_colours bit 30, HostLampStyle::day) fully, whatever
+// the Street Lamps setting; every other lamp as the street lamps (host_lamp_strength).
+float host_lamp_level(int i) {
+    return (s3_frame.host_lamp_colours[i >> 2][i & 3] & (1u << 30)) != 0u ? 1.0 : host_lamp_strength();
+}
 vec3 host_sign_light(vec3 p, vec3 normal, bool world_receiver) {
     vec3 energy = vec3(0.0);
     const float wrap = world_receiver ? 0.37 : 0.16;
@@ -463,16 +471,66 @@ vec3 host_head_display_colour(int i, vec3 fallback) {
     const uint colour = s3_frame.host_head_colours[i >> 2][i & 3];
     return (colour & (1u << 27)) != 0u ? sqrt(unpack_lamp_colour(colour)) : fallback;
 }
-// Lamp i's light reaching p before any facing (0 = out of its range or cone), and the direction to it.
+// Lamp i's light reaching p before any facing (0 = out of its range or cone), and the direction to it, at its level (day / night:
+// host_lamp_level).
+// A custom map's Blender light (bit 31, HostLampStyle::physical; debug_viewer.cpp custom_map_lamp) is lit as Blender lights it: an
+// inverse square softened only by its own size (a point / spot light's Radius), a spot light's cone edge softened by its Spot
+// Blend, and an area light (form 2) as a flat emitter: the light of its whole rectangle (its half width and half height round the
+// light's direction, host_lamp_shapes; Lambert's polygon formula below), to its front only. HOST (not retail data).
 float host_lamp_reach(int i, vec3 p, out vec3 l) {
     const vec4 dir = s3_frame.host_lamp_dirs[i];
     const bool spot = dir.w > -0.5;
     const float size = spot ? length(dir.xyz) : -dir.w - 1.0;
-    const uint form = (s3_frame.host_lamp_colours[i >> 2][i & 3] >> 28) & 3u;
+    const uint bits = s3_frame.host_lamp_colours[i >> 2][i & 3];
+    const uint form = (bits >> 28) & 3u;
     const uint packed_range = (s3_frame.host_lamp_ranges[i >> 4][(i >> 2) & 3] >> (8 * (i & 3))) & 255u;
     const float range = packed_range != 0u ? 0.5 * float(packed_range) : (spot ? 70.0 : 30.0) * size;
     vec3 to = s3_frame.host_lamps[i].xyz - p;
     const vec3 axis = dir.xyz / size;
+    if ((bits & (1u << 31)) != 0u) {
+        const vec4 shape = s3_frame.host_lamp_shapes[i];
+        if (form == 2u) {
+            // An area light: Lambert's formula for a flat uniform emitter, exact for any size and distance (user report
+            // 2026-11-28: a 25 m strip lit from its nearest point came out about 2.4 x Blender's at 6 m). F = 1/2 sum over the
+            // rectangle's edges of (the angle the edge subtends) x (the unit normal of the plane through p and the edge): a
+            // surface at p facing n takes L dot(n, F), L the emitter's radiance; |F| is the most (facing F), the light's
+            // direction F / |F|. The weight w is 4 x P / 1000 (debug_viewer.cpp custom_map_lamp: on its axis, far off, a flat
+            // emitter gives 4 x a point light of the same Power), and far off |F| = area / d^2, so w |F| / area is the far
+            // field's w / d^2 (the point lights' calibration). Behind its plane nothing (Blender's area light shines one way).
+            if (dot(to, axis) >= 0.0) { l = vec3(0.0); return 0.0; }
+            const float half_u = length(shape.xyz);
+            const vec3 u = half_u > 1e-6 ? shape.xyz / half_u : vec3(1.0, 0.0, 0.0);
+            const vec3 v = normalize(cross(axis, u));
+            const vec3 nearest = to + u * clamp(dot(-to, u), -half_u, half_u) + v * clamp(dot(-to, v), -shape.w, shape.w);
+            const float d2 = dot(nearest, nearest);
+            if (d2 > range * range) { l = vec3(0.0); return 0.0; }
+            const vec3 eu = u * half_u, ev = v * shape.w;
+            const vec3 c0 = normalize(to - eu - ev), c1 = normalize(to + eu - ev), c2 = normalize(to + eu + ev), c3 = normalize(to - eu + ev);
+            vec3 f = vec3(0.0);
+            const vec3 a[4] = vec3[4](c0, c1, c2, c3);
+            for (int k = 0; k < 4; ++k) {
+                const vec3 e = cross(a[k], a[(k + 1) & 3]);
+                const float sine = length(e);
+                if (sine > 1e-7) f += e * (atan(sine, dot(a[k], a[(k + 1) & 3])) / sine);
+            }
+            f *= 0.5;
+            if (dot(f, to) < 0.0) f = -f; // the corners' winding: F points toward the light
+            const float amount = length(f);
+            if (amount <= 0.0) { l = vec3(0.0); return 0.0; }
+            l = f / amount;
+            const float x = d2 / (range * range);
+            const float window = (1.0 - x * x) * (1.0 - x * x);
+            return window * s3_frame.host_lamps[i].w * amount / max(4.0 * half_u * shape.w, 1e-6) * host_lamp_level(i);
+        }
+        float beam = 1.0;
+        const float d2 = dot(to, to);
+        if (d2 > range * range) { l = vec3(0.0); return 0.0; }
+        l = to * inversesqrt(max(d2, 1e-6));
+        if (spot) beam = smoothstep(dir.w, mix(dir.w, 1.0, max(shape.w, 0.01)), dot(-l, axis));
+        const float x = d2 / (range * range);
+        const float window = (1.0 - x * x) * (1.0 - x * x);
+        return window * beam * s3_frame.host_lamps[i].w / (d2 + size * size) * host_lamp_level(i);
+    }
     // A tube lights from the closest point along its length instead of from its centre.
     if (form == 3u) to += axis * clamp(dot(-to, axis), -size, size);
     const float d2 = dot(to, to);
@@ -500,7 +558,7 @@ float host_lamp_reach(int i, vec3 p, out vec3 l) {
     }
     const float x = d2 / (range * range);
     const float window = (1.0 - x * x) * (1.0 - x * x);
-    return window * beam * s3_frame.host_lamps[i].w * falloff;
+    return window * beam * s3_frame.host_lamps[i].w * falloff * host_lamp_level(i);
 }
 vec3 host_lamp_light(vec3 n, vec3 p, float strength, bool world_receiver, out vec3 blocked) {
     vec3 sum = vec3(0.0), shadow = vec3(0.0);
@@ -1211,6 +1269,9 @@ void main() {
     vec3 host_light_tint = vec3(1.0);
     vec3 host_detail_spec = vec3(0.0); // Surface Detail: the sun's highlight (linear, added through the tone curve at the end)
     const float host_lamps_on = pc.mode.x == VIEW_LIT ? host_lamp_strength() : 0.0;
+    // Any lamp's light here: 1 while lamps are sent (vk_renderer.cpp sends the street lamps while they are lit, a custom map's day
+    // lights always); each lamp's own level is in host_lamp_reach (host_lamp_level), so the lamp loops below take 1 as their strength.
+    const float host_lamps_lit = pc.mode.x == VIEW_LIT && s3_frame.host_lamp_params.x > 0.0 ? 1.0 : 0.0;
     const bool host_neon_on = pc.mode.x == VIEW_LIT && s3_frame.host_neon_params.x > 0.0; // Neon Indicators' light
     if (host_dynamic) {
         vec3 hn = dot(world_normal, world_normal) > 1e-8 ? normalize(world_normal) : vec3(0.0, 1.0, 0.0);
@@ -1255,8 +1316,8 @@ void main() {
         }
         const float sun_level = dot(light, luma) * host_sun_share;
         vec3 blocked_lamps = vec3(0.0);
-        if (host_lamps_on > 0.0)
-            light += host_lamp_light(hn, world_position, host_lamps_on, true, blocked_lamps);
+        if (host_lamps_lit > 0.0)
+            light += host_lamp_light(hn, world_position, host_lamps_lit, true, blocked_lamps);
         if (host_neon_on) light += host_neon_light(hn, world_position);
         const float level = max(dot(light, luma), 1e-4);
         host_light_tint = sqrt(clamp(light / level, vec3(0.5), vec3(1.6)));
@@ -1651,12 +1712,12 @@ void main() {
     const uint board_part = (m2.w & FLAG_WATER_SURFACE) != 0u ? 0u : (m2.w >> 28u) & 3u; // water: bit 28 is water_horizon
     vec3 host_lamp_share = vec3(0.0), host_lamp_highlight = vec3(0.0);
     // (and Neon Indicators' light, added to the lamps')
-    if ((host_lamps_on > 0.0 || host_neon_on) && !host_dynamic && !host_emissive_material && (m2.w & 128u) == 0u &&
+    if ((host_lamps_lit > 0.0 || host_neon_on) && !host_dynamic && !host_emissive_material && (m2.w & 128u) == 0u &&
         dot(world_normal, world_normal) > 1e-8) {
         vec3 hn = normalize(world_normal);
         if (!gl_FrontFacing) hn = -hn;
         if (world_receiver)
-            host_lamp_share = ((host_lamps_on > 0.0 ? host_visible_lamp_light(hn, world_position, host_lamps_on, true) : vec3(0.0)) +
+            host_lamp_share = ((host_lamps_lit > 0.0 ? host_visible_lamp_light(hn, world_position, host_lamps_lit, true) : vec3(0.0)) +
                                (host_neon_on ? host_neon_light(hn, world_position) : vec3(0.0))) / host_full_light(hn, dynamic_sun, true);
         else {
             // the normal map's detail and the gloss map where this pixel's path sampled them (not a translated world program's)
@@ -1728,8 +1789,8 @@ void main() {
                 }
             }
             vec3 lamp_diffuse = vec3(0.0);
-            if (host_lamps_on > 0.0)
-                host_lamp_dynamic(dn, hn, to_camera, world_position, host_lamps_on, specular, native_specular,
+            if (host_lamps_lit > 0.0)
+                host_lamp_dynamic(dn, hn, to_camera, world_position, host_lamps_lit, specular, native_specular,
                                   spec_normal, strand, lamp_diffuse, host_lamp_highlight);
             if (host_neon_on) { // Neon Indicators' light, with the same material highlight strength (specular.rgb)
                 vec3 neon_diffuse, neon_highlight;
@@ -1788,7 +1849,7 @@ void main() {
         }
     }
     // Street Lamps where the sky tint above did not run (no custom sky, or Sky Lighting off), outside Dynamic Lighting
-    if ((host_lamps_on > 0.0 || host_neon_on) && !host_lamp_done) {
+    if ((host_lamps_lit > 0.0 || host_neon_on) && !host_lamp_done) {
         if (world_receiver) colour *= sqrt(1.0 + host_lamp_share);
         else if (board_part != BOARD_DECK) colour = tone_out(host_tone_in(colour) * (1.0 + host_lamp_share));
     }
@@ -1810,8 +1871,8 @@ void main() {
     if (dot(host_lamp_highlight, vec3(1.0)) > 0.0)
         colour = tone_out(host_tone_in(colour) + host_lamp_highlight);
     // Subsurface Skin: the street lamps' share (the sun's went in above)
-    if (host_skin && host_lamps_on > 0.0)
-        colour = tone_out(host_tone_in(colour) + host_skin_colour * host_skin_lamps(host_skin_normal, to_camera, world_position, host_lamps_on));
+    if (host_skin && host_lamps_lit > 0.0)
+        colour = tone_out(host_tone_in(colour) + host_skin_colour * host_skin_lamps(host_skin_normal, to_camera, world_position, host_lamps_lit));
     if (host_dynamic) colour *= host_light_tint;
     if (dot(host_detail_spec, vec3(1.0)) > 0.0) // Surface Detail: the sun's highlight, through the game's tone curve
         colour = tone_out(host_tone_in(colour) + host_detail_spec * (exposure * uintBitsToFloat(pc.extra.z)));

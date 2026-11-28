@@ -267,7 +267,7 @@ public:
             index_ = sa::load_mission_spatial_index(content_dir, dlc_bigs);
             self_ = party_play::Host::custom_data(db_->data(challenge_), custom);
             graph_ = db_->graph(challenge_);
-            log.push_back("ONLINE_CHALLENGE " + custom.id + " (custom map) runs on the retail game " + retail + "; " +
+            log.push_back("ONLINE_CHALLENGE " + custom.id + " (custom map) runs on the retail game " + retail + party_play::Host::custom_fields_text(custom) + "; " +
                           party_play::Host::place_custom(custom, *self_, challenge_.start_locator, index_).second);
             loaded_ = true;
             return true;
