@@ -587,6 +587,7 @@ std::size_t apply_custom_cosmetics(CasDb& db, std::span<const CustomCosmeticPack
                 int best = -1;
                 for (const auto& [v, n] : l0->instances[0]) {
                     const auto m = db.materials.find(v);
+                    if (is_custom_cosmetic_material(v)) continue; // an earlier item on this model
                     if (m == db.materials.end() || !has_diffuse(m->second) || m->second.shader == "pedestrian_low") continue;
                     const auto yes = [&](std::string_view k) { const auto a = attribute(*model, m->second, k); return a == "1" || a == "on" || a == "yes"; };
                     const int score = (yes("IsColourizable") ? 0 : 2) + (yes("IsUsedInGame") ? 0 : 1);
@@ -608,7 +609,58 @@ std::size_t apply_custom_cosmetics(CasDb& db, std::span<const CustomCosmeticPack
             auto& model_rw = db.models.at(model_id);
             for (auto& l : model_rw.lods)                    // LOD 0's first <matinst> offers it (the save recipe's decal check)
                 if (l.index == 0 && !l.instances.empty()) { l.instances[0].emplace_back(material, "ce_cosmetic_" + hex16(material)); break; }
+            // ==== wear styles ==== (HOST, user 2026-11-28: "if say someone picks like shortsleeve tshirt it default gives it the
+            // alternate modes cause all of the different "modes" use the same uvs so having the same texture is fine") The base
+            // variant's wear-style group as Edit Skater forms it (PartDb::wear_style_group, CreateSkaterScreen::wear_alternates:
+            // the StyleSubcategory, a hat without one its MaterialVariantName; same slot and gender, not IsUsedInGame) on each
+            // other model of the slot: that model's member variant, its diffuse swapped for this item's image (the same texture
+            // id), as another material of the item. Only the slots Edit Skater folds into one grid entry (PruneWearStyles: tops,
+            // pants, hats); decks have no styles.
+            std::vector<CustomCosmetic::Style> styles;
+            if (model->slot == "OuterTorso" || model->slot == "Pants" || model->slot == "Hat") {
+                const auto present = [](const std::string& v) { return !v.empty() && v != "-"; };
+                const bool hat = model->slot == "Hat";
+                std::string base_name;
+                for (const auto& inst : l0->instances) for (const auto& [v, n] : inst) if (v == base && base_name.empty()) base_name = n;
+                const auto sub = attribute(*model, base_mat->second, "StyleSubcategory");
+                const std::string key = present(sub) ? sub : hat ? base_name : std::string();
+                const auto gender = attribute(*model, base_mat->second, "Gender");
+                const auto yes = [](const std::string& v) { const auto l = lower(v); return l == "1" || l == "true" || l == "yes"; };
+                if (!key.empty())
+                    for (const auto other : db.model_order) {
+                        const auto& om = db.models.at(other);
+                        if (other == model_id || om.slot != model->slot) continue;
+                        const auto* ol = lod0(om);
+                        if (!ol) continue;
+                        std::uint64_t pick = 0;
+                        for (const auto& inst : ol->instances) {
+                            for (const auto& [v, n] : inst) {
+                                const auto m = db.materials.find(v);
+                                if (is_custom_cosmetic_material(v) || m == db.materials.end() || !has_diffuse(m->second)) continue;
+                                if (yes(attribute(om, m->second, "IsUsedInGame")) || attribute(om, m->second, "Gender") != gender) continue;
+                                const auto s = attribute(om, m->second, "StyleSubcategory");
+                                if (hat && !present(sub) ? (present(s) ? s == key : n == key) : s == key) { pick = v; break; }
+                            }
+                            if (pick) break;
+                        }
+                        if (!pick) continue;
+                        const auto style_low = fnv1a64(pack.id + '\n' + item.key + '\n' + hex16(model_id) + "\nstyle\n" + hex16(other)) &
+                                               0x0000FFFFFFFFFFFFull;
+                        const std::uint64_t style = custom_cosmetic_material_tag | style_low;
+                        if (db.materials.contains(style)) continue;
+                        CasDbMaterial copy = db.materials.at(pick);
+                        for (auto& [channel, id] : copy.textures) if (channel == "diffuse") id = texture;
+                        copy.attributes["IsUsedInGame"] = "1";
+                        copy.attributes.erase("AlternateMaterialName");
+                        copy.attributes["IsColourizable"] = "0";
+                        db.materials.emplace(style, std::move(copy));
+                        for (auto& l : db.models.at(other).lods)
+                            if (l.index == 0 && !l.instances.empty()) { l.instances[0].emplace_back(style, "ce_cosmetic_" + hex16(style)); break; }
+                        styles.push_back({other, pick, style, om.name});
+                    }
+            }
             CustomCosmetic c;
+            c.styles = std::move(styles);
             c.pack = pack.id;
             c.pack_name = pack.name;
             c.name = item.name;
@@ -622,8 +674,10 @@ std::size_t apply_custom_cosmetics(CasDb& db, std::span<const CustomCosmeticPack
             c.model_name = model->name;
             c.maps = item.maps;
             c.pbr = item.pbr;
+            std::string style_names;
+            for (const auto& s : c.styles) style_names += (style_names.empty() ? "" : ", ") + s.model_name;
             say("loaded " + where + model->slot + " " + model->name + " (0x" + hex16(model_id) + "), from variant 0x" + hex16(base) +
-                ", item 0x" + hex16(material));
+                ", item 0x" + hex16(material) + (c.styles.empty() ? std::string() : "; wear styles: " + style_names));
             items.push_back(std::move(c));
         }
     auto& r = registry();
@@ -633,6 +687,7 @@ std::size_t apply_custom_cosmetics(CasDb& db, std::span<const CustomCosmeticPack
     r.by_texture.clear();
     for (std::size_t i = 0; i < r.items.size(); ++i) {
         r.by_material[r.items[i].material] = i;
+        for (const auto& s : r.items[i].styles) r.by_material[s.material] = i; // its wear styles: the same item
         r.by_texture[r.items[i].texture] = i;
     }
     return r.items.size();
@@ -642,6 +697,27 @@ std::size_t add_custom_cosmetic_parts(cac::PartDb& parts) {
     auto& r = registry();
     std::lock_guard lock(r.mutex);
     std::size_t added = 0;
+    // the item's part (its wear-style group's default) and its wear styles' (the same group, listed under it in Edit Clothing)
+    const auto add_part = [&](const cac::Part& base, const std::string& material, const std::string& group, bool primary,
+                              const std::string& thumbnail) {
+        cac::Part p = base;
+        p.index = -1;
+        p.material = material;
+        p.cost = 0;
+        p.flags[cac::is_colourizable] = 1; // ==== hex colours ==== (HOST) the colour row tints the whole image (cas_live_skater)
+        p.flags[cac::is_default] = 0;
+        p.flags[cac::is_default_wear_style] = primary ? 1 : 0;
+        p.flags[cac::is_used_in_game] = 0;
+        const auto own = parts.add_string(group);
+        p.fields[cac::style_subcategory] = own;       // the item's own wear-style group: one grid entry, its styles under it
+        p.fields[cac::material_variant_name] = own;
+        p.fields[cac::alternate_material_name] = own; // GetInGamePart finds itself (same ModelName and MaterialVariantName)
+        p.fields[cac::unlock] = cac::missing16;       // never locked
+        p.fields[cac::sponsor_unlock] = cac::missing16;
+        p.fields[cac::description_id] = cac::missing16;
+        p.thumbnail = thumbnail;
+        parts.add_part(std::move(p));
+    };
     for (const auto& c : r.items) {
         const auto model = hex16(c.model), material = hex16(c.material);
         if (parts.find(model, material)) continue;
@@ -654,24 +730,13 @@ std::size_t add_custom_cosmetic_parts(cac::PartDb& parts) {
                       << " is not in Edit Skater's part table (the game never lists it): not added\n";
             continue;
         }
-        cac::Part p = *base;
-        p.index = -1;
-        p.material = material;
-        p.cost = 0;
-        p.flags[cac::is_colourizable] = 0;
-        p.flags[cac::is_default] = 0;
-        p.flags[cac::is_default_wear_style] = 1;
-        p.flags[cac::is_used_in_game] = 0;
-        const auto own = parts.add_string("ce_cosmetic_" + material);
-        p.fields[cac::style_subcategory] = own;       // its own wear-style group: its own grid entry
-        p.fields[cac::material_variant_name] = own;
-        p.fields[cac::alternate_material_name] = own; // GetInGamePart finds itself
-        p.fields[cac::unlock] = cac::missing16;       // never locked
-        p.fields[cac::sponsor_unlock] = cac::missing16;
-        p.fields[cac::description_id] = cac::missing16;
-        p.thumbnail = std::string(custom_cosmetic_thumbnail_prefix) + material;
-        parts.add_part(std::move(p));
+        const auto group = "ce_cosmetic_" + material, thumbnail = std::string(custom_cosmetic_thumbnail_prefix) + material;
+        add_part(*base, material, group, true, thumbnail);
         ++added;
+        for (const auto& s : c.styles) // a style whose retail part is not in the table (a pack not installed) is left out
+            if (const auto* style_base = parts.find(hex16(s.model), hex16(s.base_material));
+                style_base && !parts.find(hex16(s.model), hex16(s.material)))
+                add_part(*style_base, hex16(s.material), group, false, thumbnail);
     }
     if (added) std::cout << "CUSTOM_COSMETICS " << added << " items in Edit Skater\n";
     return added;

@@ -4,6 +4,7 @@
 #include <fstream>
 #include <limits>
 #include <stdexcept>
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 
@@ -189,6 +190,20 @@ std::vector<MaterialMap> load_material_maps(const std::filesystem::path& path) {
     }
     if (r.remaining()) throw std::runtime_error("material maps: trailing data");
     return out;
+}
+
+std::uint32_t host_tint_word(const std::array<float, 3>& rgb) {
+    std::uint32_t w = 0xFF000000u; // A 255: on
+    for (unsigned k = 0; k < 3; ++k)
+        w |= static_cast<std::uint32_t>(std::lround(std::clamp(rgb[k], 0.f, 1.f) * 255.f)) << (8 * k);
+    return w;
+}
+bool patch_material_map_words(SkateTexture& t, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& words) {
+    for (const auto& [word, value] : words) {
+        if (t.height != 1 || word >= t.width || std::size_t(word) * 4 + 4 > t.rgba.size()) return false;
+        for (unsigned b = 0; b < 4; ++b) t.rgba[std::size_t(word) * 4 + b] = static_cast<std::uint8_t>(value >> (8 * b));
+    }
+    return true;
 }
 
 void attach_material_maps(SkaterModel& model, const std::vector<MaterialMap>& maps) {

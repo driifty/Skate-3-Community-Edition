@@ -84,6 +84,10 @@ struct CustomCosmetic {
     std::string model_name;                  // the cas_db model name
     CustomCosmeticMaps maps;
     bool pbr = false;
+    // ==== wear styles ==== (HOST) the base variant's wear-style group on other models (a tee's hems, rolled-cuff jeans, a cap
+    // worn backwards): each the same image on that model's variant of the group, Edit Clothing's styles of this item
+    struct Style { std::uint64_t model = 0, base_material = 0, material = 0; std::string model_name; };
+    std::vector<Style> styles;
 };
 
 // The packs folder: off (empty) until the game turns it on (main.cpp: local/cosmetics), so tools and tests that open the CAS

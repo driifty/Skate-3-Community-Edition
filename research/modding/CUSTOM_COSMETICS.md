@@ -29,6 +29,97 @@ An item is a retail model with the pack's image as its `diffuse` texture, added 
   StyleSubcategory = MaterialVariantName = AlternateMaterialName = `ce_cosmetic_<id>` (its own wear-style group, so
   `PruneWearStyles` keeps it as its own grid entry); Unlock / SponsorUnlock missing (never locked); DescriptionID missing;
   thumbnail `cosmetic-<id>`. DlcID stays the base's (an item on a DLC model is listed only with that pack).
+- **Wear styles** (user, 2026-11-28: "if say someone picks like shortsleeve tshirt it default gives it the alternate modes cause
+  all of the different "modes" use the same uvs so having the same texture is fine"). R: a wear-style group is the parts of a
+  slot and gender with the same StyleSubcategory (a hat without one: its MaterialVariantName), not IsUsedInGame
+  (PartDb::wear_style_group 0x82DDD020, wear_alternates 0x82538D38); PruneWearStyles keeps one grid entry per group for tops,
+  pants, hats and decks and Edit Clothing's wear style row cycles the group. The styles are other MODELS (tee
+  `shortsleeve_tshirt_medium_hem_male` and `_lowHem`; caps `fitted_cap_male` and `_1_pulldown` .. `_5_headphone`). HOST:
+  apply_custom_cosmetics finds the base variant's group on every other model of the slot (the same rule on the cas_db
+  attributes: the model's ud under the material's) and adds that model's member variant with its diffuse swapped for the
+  item's texture (the same 0xCE5D id) as material `0xCE5C | FNV(pack \n key \n model hex \n style \n style model hex)`,
+  listed in the style model's LOD 0 like the item's own (CustomCosmetic::styles, by_material -> the same item: PBR maps,
+  gloss and the build stamp follow it). add_custom_cosmetic_parts adds each as a part in the item's group, not the default
+  (the item is), with the item's thumbnail. Only tops, pants and hats. Checked against the base + DLC data: tee (low hem),
+  long sleeve (sleeves pushed up), button shirt and track jacket (open), hoodie (hood up), zip hoodie (open, hood up), caps,
+  snapbacks and trucker caps (5 each), the female tee (medium); straight-leg, skinny and baggy jeans, shorts, the tank top,
+  polo, sweater and beanie have none (no other model in their group: the rolled-cuff jeans are their own item).
+- **Recolouring and hex colours** (user, 2026-11-28: "make so every type of cosmetic can have recolorable Shi and have proper
+  hex selector instead of just preset colours"; chosen: the whole item tints; sliders and a typed code; every colour row).
+  R: retail colours are cac_colour presets per zone (COLOURIZED_SLOT 0..12; research/CREATE_A_SKATER.md "Colours"), a part
+  is recoloured only when IsColourizable, through i_modulateColor1 / 2 = the preset's base / highlight; eyes (6) and decks
+  (11) swap parts by the preset's value string instead; the profile save keeps per slot the palette id and the rendered
+  base / highlight (CacCustomizations::Colour). HOST:
+  - A record colour may be `#RRGGBB` (cac::hex_colour). It renders as base = the colour, highlight = the colour times the
+    nearest preset's highlight / base (colour_tones); wherever the game reads a colour's value string (hair / skin part
+    correction, eye and deck part swaps) or saves the palette id it stands for its nearest preset (colour_preset). Saved: the
+    nearest preset's id and the hex's tones; read back: a rendered base that is not its palette entry's is a hex colour
+    (eyebrow / facial hair skipped: they hold the hair's while following it). Eyes and retail decks therefore take the
+    nearest preset's part (their colour is another part, not a tint).
+  - Custom items are IsColourizable parts (every slot): the colour multiplies the item's whole image; a pack item takes only a
+    colour picked for it (no zone default: its own colours until then; wearing or previewing another item of the slot clears
+    the slot's colour, its own wear styles keep it). New colour slot 13 for shoes (no zone, no presets; kept in the readable
+    record.txt, read back after the profile save).
+  - Every item (user, 2026-11-28: "make retail shi recolorable too so like EVERY item be recolorable"). HOST: an item "tinted
+    whole" (whole_tint_part: a pack item, or a retail part of a colour slot that is not IsColourizable, not a bare torso) gets
+    the colour rows in Edit Clothing (the zone's presets when it has any, the sliders, the code) and opens Edit Clothing when
+    picked. Retail IsColourizable parts keep the game's two-tone tint (i_modulateColor1 / 2) exactly as before. New colour
+    slots 14..20 (glasses, wrist item, trucks, wheels, necklace, ring, piercing; no zone, no presets, record.txt only, as 13).
+    colour_target: hat / top / socks / pants / shoes any worn part (not a bare torso); deck 11 a deck that is not a colour deck
+    (not IsColourizable: a graphic deck, or a pack deck); a colour deck keeps the retail swap for presets, and a hex colour on
+    one swaps to the lightest colour deck (highest swatch) which the colour then tints, so the code is exact. An item tinted
+    whole (and any deck) takes only a HEX colour (record_profile_text): the UI stores every pick for one as hex (a preset as
+    its preset_rgb), while a preset NAME in its zone is the colour of the zone's masked items (a new skater's zone default, or a
+    save from the original game where the zone colour stayed after a graphic tee was worn), so old saves do not suddenly tint
+    graphic tees and decks. The save keeps a hex as its nearest preset (a hex within 1.5 / 255 of a preset reads back as the
+    preset), so the load takes the readable record's hex for 0..12 too where the save holds that hex's nearest preset.
+  - GPU tint (user, 2026-11-28: "why is i lagging so much when applying the color too to the custom shi just multiply it like
+    the customizable clothes"). Cause: every colour change rebuilt the whole skater on the worker thread and then re-uploaded
+    the whole scene (DebugViewer::replace_character -> rebuild_live_upload, about 0.6 s on the main thread), every 12 ticks while
+    a slider was held; a pack item also multiplied its full image on the CPU into a new texture each time (a 2048 x 2048 image
+    is 16 MB per colour, and each was kept in the material cache). HOST now: the tint is a few words of the part's material
+    map. The whole-item tint is bank word 14 (native_bank_tint_word, RGBA8, A 255 = on) or a PBR item's strip word 5
+    (pbr_strip_tint_word); map.frag multiplies the diffuse fetch by it (tools/generate_character_shader.py rewrites the
+    diffuse map's s3_texture_grad / _lod into s3_diffuse_grad / _lod, a resource bridge outside the ALU like the projected
+    lightmap's; the equation round trip stays exact) or the PBR base colour. A masked tint is i_modulateColor1 / 2 as before
+    (cas_part_tint_words gives both). CasLiveSkater caches each part's material untinted and patches the tint into each build's
+    copy (apply_tint); a recolour of the skater on show (Request::shape_key equal: same parts, stamps, gender, morphs) gives only
+    the changed words (CasLiveSkater::retinted), which DebugViewer::patch_character_maps writes into its copy of the uploaded
+    bank / strip and streams as a one-row B8G8R8A8 texture (VulkanRenderer::stream_map_texture, inside the next frames); no
+    rebuild, no re-upload ("CAS recoloured revision N in place"). Anything else (or a build under way) rebuilds as before. The
+    sliders put their colour into the record every 2 ticks (kColourCommitTicks; was 12).
+  - The preset row's highlight (user, 2026-11-28: "select off the default colors when im not on it cause im scrolling left on
+    the hue and its still tryna pick a default color"). R: createskater's colour row is mItem<n> (character 25) holding item0
+    .. item9 (character 24, one per swatch, mSwatch inside): the movie puts the swatch GetIntegerValue names on frame 8 (with
+    the highlight, character 20) and the others on frame 27. HOST: CreateSkaterScreen::shown_colour_index gives the row the
+    record's preset, the preset a hex colour is exactly (a preset picked for an item tinted whole is kept as its hex), and -1
+    (no swatch) for any other hex colour or for an item tinted whole still in its own colours; checked in the game, the movie
+    then highlights none. Left / right still step from the nearest preset (colour_index); the eyes keep the nearest (their
+    colour is that preset's eye part). ctest cas_material_tests checks every
+    named character variant of db.big: the patched untinted bank equals the tinted build, for the mask and the whole tint.
+  - Edit Skater: rows 116 Hue, 117 Saturation, 118 Brightness ("morph" sliders, 0..122, moved per tick like the morph rows)
+    and 119 Colour Code ("selector": "#RRGGBB"; A opens a TextEntryPopup on popup/sk8popup for RRGGBB / RGB, a typed entry
+    of PauseMenuHost::typing) under the colour row of Skin, Hair, Eyes and Edit Clothing (Edit Clothing without the preset
+    row when the zone has none: the shoes). The sliders' colour goes into the record when the stick is let go and every 12
+    ticks while held (a colour rebuilds the part), on A / B and on leaving the row.
+  - The slider rows (user, 2026-11-28: "can they have colour/brightness they represent and also make it controllable with a
+    mouse along with the controller"). R: a morph row is createskater's mSelection.mMorphmenu.mItem<n> (n from the menu's
+    first shown row, rec.window) holding the line mMorphLine (one textured shape, local 2..238 x 0..9) and the knob mKnob
+    drawn after it; mSelection also holds the description box (mBlurb's LABELTEXT over the unnamed clip of character 75,
+    shape 74), which CAC_GetInfoPanelType does not hide; the morph layout shows every row (no scrolling). HOST
+    (CreateSkaterScreen::colour_bar through shape_override): on rows 116..118 the line is drawn as a bar of what the slider
+    does (Hue: the six hues at full saturation / brightness, RGB linear between them; Saturation: grey to the full colour at
+    the current brightness; Brightness: black to the colour at full brightness) and the knob, at the slider's value, is
+    filled with the current colour (outlined blue on the highlighted row); the movie's knob is not drawn. Each bar's clip
+    rect is kept per frame for the mouse (CreateSkaterScreen::pointer, once per frame from main.cpp: the window's cursor as
+    clip space, the primary button; --menu-input "mouse=x/y/down" in hidden runs): a press on a bar highlights its row
+    (set_screen_state) and the value follows the pointer while held (mouse_sliders, per tick before the stick: into the
+    record every 12 ticks and when let go, then every row redrawn). A menu with these rows hides the description box
+    (hide_blurb, every frame; visibility given back after): Hair has 7 rows, Eyes 9.
+  - Presets that tint nothing (base black: the eyes', the decks'; they swap parts) are seen by their swatch (preset_rgb): the
+    sliders and code row show it, a hex colour's nearest preset and the preset row's pick match against it, and a preset
+    picked for a pack deck is stored as its swatch (by the base every hex eye colour was the first preset, a pack deck's
+    preset black).
 - **Ids.** low 48 bits = FNV-1a 64 of `pack id \n key \n model hex` (key: the item's `id`, else its `image_file` lower case);
   material `0xCE5C << 48 | low`, texture `0xCE5D << 48 | low`. Stable across runs, so a saved skater (`SKATER.P` CAC slot 0,
   `record.txt`) finds the item again. I: no retail id has these top bits (none seen in the base + DLC cas_db listing).

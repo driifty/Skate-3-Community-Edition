@@ -211,7 +211,14 @@ model is in `research/modding/CUSTOM_COSMETICS.md`.
 **Installing.** In the launcher's Mods page: Import SCE (an `.sce`, a `.zip` of the same layout, or drop the pack's folder on
 the window), then tick it. At the next launch the launcher copies the enabled cosmetics mods into the `cosmetics` folder beside
 `skate 3.exe`, and takes out the ones you switched off or uninstalled. The items are in Edit Skater > Merchandise, first in the grid
-of their kind (Decks, T-Shirts, Pants, Hats ...), with their own name and thumbnail; they are never tinted or locked. A pack
+of their kind (Decks, T-Shirts, Pants, Hats ...), with their own name and thumbnail; they are never tinted or locked. An
+item on a model the game has wear styles for gets them with the same image (the styles are other models with the same UVs):
+a tee's low hem, sleeves pushed up, a shirt or jacket open, a hood up, a cap or snapback backwards, 45 degrees left or right,
+pulled down or with headphones. Pick the item, then Edit Clothing's wear style row. Every custom item can be recoloured,
+shoes and decks too: Edit Clothing's colour rows multiply the whole image by the colour (draw an item in white or grey where
+you want the colour to come through; until a colour is picked the item keeps its own colours). The game's own items can be
+recoloured the same way (hats, tops, pants, socks, shoes, decks, trucks, wheels, glasses, wrist items, necklaces, rings and
+piercings); items the original game already colours keep its two-tone colours. A pack
 folder you put in `cosmetics` yourself (without the launcher) is read too, and the launcher leaves it alone. A skater saved
 wearing an item whose pack is gone wears that slot's default part instead.
 

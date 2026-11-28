@@ -134,8 +134,19 @@ struct CasPartMaterialInput {
     std::string shader_variant;                                    // CasPartGeometry::shader_variant
     std::vector<std::pair<std::string, SkateTexture>> textures;    // decoded, by cas_db channel
     std::optional<std::array<std::array<float, 3>, 2>> tint;       // CorrectColours base / highlight RGB, none = white
+    // ==== hex colours ==== (HOST) the tint's base multiplies the whole item (bank word 14, native_bank_tint_word) instead of the
+    // program's i_modulateColor1 / 2 (which stay white): a part without a colour mask of its own (a pack item, a retail part that
+    // is not IsColourizable)
+    bool whole_tint = false;
     std::optional<CasStamp> stamp;
 };
+// ==== hex colours ==== (HOST) the bank words a tint sets on a part of this shader variant: i_modulateColor1 / 2 (the tint, or white
+// for none or a whole tint) and the whole-item tint word (0 unless whole). What build_cas_part_material writes for them, so the
+// shown skater can be recoloured in place (CasLiveSkater::retinted). Empty when the variant or its program is unknown.
+std::vector<std::pair<std::uint32_t, std::uint32_t>> cas_part_tint_words(std::string_view shader_variant,
+    const std::optional<std::array<std::array<float, 3>, 2>>& tint, bool whole_tint, const CasBankContext& ctx);
+// The approximate path's base colour times a tint's base (glb_to_skater's baseColorFactor bake, as build_cas_part_material does).
+void tint_cas_albedo(SkateTexture& albedo, const std::array<float, 3>& base);
 // The part's material maps keyed "Retail_<slot>" as tools/cas/cas_build.py part_profiles wrote them (kind 4 native bank,
 // 5..8 diffuse / normal / specular / alpha, 9 decal (stamp sheet or blank), 10 decal2 (blank)), and the albedo texture the
 // approximate path samples. Throws when the part's program / inputs cannot be built (caller falls back).

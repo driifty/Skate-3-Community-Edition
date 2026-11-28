@@ -127,6 +127,9 @@ Location; New / Owned / Locked / DLC / brand (ManufacturerID == sponsor) as name
 - Render: i_modulateColor1 = cac_colour base (Hash_97462E6ABC78A423), i_modulateColor2 = highlight (Hash_BC3B0D9B2DB64358)
   (I: same-name binding as Skate 2; the default recipe's base / highlight equal the instance_modulate_colors the default banks
   carry). Parts without a colour take white.
+- HOST (2026-11-28): hex colours (`#RRGGBB` record colours, Hue / Saturation / Brightness / Colour Code rows), every item
+  recolourable (an item without a colour mask is tinted whole on the GPU, host colour slots 13..20) and recolours drawn in place
+  without a rebuild: research/modding/CUSTOM_COSMETICS.md "Recolouring and hex colours".
 - Port: CasSession::set_colour (SetColourForZone part swaps), colour_target / zone_colour (CorrectColours), profile `tint
   <slot> base highlight` lines; tools/cas/cas_build.py writes them into each part's native profile and the GLB base factor.
 
