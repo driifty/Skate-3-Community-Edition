@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // HOST (Community Edition): the reader of a custom map exported from Blender (custom_map.hpp, research/CUSTOM_MAPS.md).
 #include "skate3/assets/custom_map.hpp"
+#include "skate3/assets/xenos_texture.hpp"
 #include "skate3/assets/zlib_inflate.hpp"
 #include "skate3/io/long_path.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <stdexcept>
 
 namespace skate3::assets::custom_map {
@@ -101,167 +103,216 @@ std::vector<const Object*> File::children(const Object& parent) const {
     return out;
 }
 
-File parse(std::span<const std::uint8_t> bytes, bool markers_only) {
-    Cursor in{bytes};
-    if (bytes.size() < 12 || std::memcmp(in.take(4).data(), "S3CM", 4) != 0) fail("not a map file (no S3CM header)");
-    const auto version = in.u32();
-    if (version != format_version) fail("the file is version " + std::to_string(version) + ", this game reads version " + std::to_string(format_version));
-    const auto chunks = in.u32();
+namespace {
+// What a map file's chunks build up, one chunk at a time (parse and load read the same chunks).
+struct Reading {
     File file;
+    bool markers_only = false;
     std::vector<std::uint32_t> lite_source; // per kept LITE light: its index in the chunk (LITX is in that order)
     std::vector<Light> lite_extra;          // LITX's records, applied after the chunks
-    for (std::uint32_t c = 0; c < chunks; ++c) {
-        const auto tag_bytes = in.take(4);
-        const std::string tag(reinterpret_cast<const char*>(tag_bytes.data()), 4);
-        const auto size = in.u32();
-        Cursor chunk{in.take(size)};
-        if (markers_only && tag != "INFO" && tag != "OBJS") continue;
-        if (tag == "INFO") {
-            file.title = chunk.string();
-            file.sky = chunk.string();
-            file.blend = chunk.string();
-            file.blender_version = chunk.string();
-        } else if (tag == "TEXS") {
-            const auto count = chunk.u32();
-            for (std::uint32_t i = 0; i < count; ++i) {
-                Texture t;
-                t.name = chunk.string();
-                t.width = chunk.u32();
-                t.height = chunk.u32();
-                t.kind = chunk.u32();
-                const auto packed = chunk.u32();
-                if (t.width == 0 || t.height == 0 || t.width > 16384 || t.height > 16384) fail("texture " + t.name + " has a bad size");
-                t.rgba = zlib_decompress(chunk.take(packed), std::size_t(t.width) * t.height * 4);
-                file.textures.push_back(std::move(t));
-            }
-        } else if (tag == "MATS") {
-            const auto count = chunk.u32();
-            for (std::uint32_t i = 0; i < count; ++i) {
-                Material m;
-                m.name = chunk.string();
-                m.albedo = chunk.pod<std::int32_t>();
-                m.lightmap = chunk.pod<std::int32_t>();
-                for (float& v : m.colour) v = chunk.f32();
-                m.alpha_mode = chunk.u32();
-                m.cutoff = chunk.f32();
-                m.flags = chunk.u32();
-                m.surface = chunk.string();
-                file.materials.push_back(std::move(m));
-            }
-        } else if (tag == "MESH") {
-            const auto vertices = chunk.u32(), indices = chunk.u32();
-            file.vertices.resize(vertices);
-            const auto vb = chunk.take(std::size_t(vertices) * sizeof(Vertex));
-            if (vertices) std::memcpy(file.vertices.data(), vb.data(), vb.size());
-            file.indices.resize(indices);
-            const auto ib = chunk.take(std::size_t(indices) * 4);
-            if (indices) std::memcpy(file.indices.data(), ib.data(), ib.size());
-        } else if (tag == "COLL") {
-            const auto count = chunk.u32();
-            file.collision.resize(count);
-            for (auto& t : file.collision)
-                for (auto& p : t.points) p = chunk.vec3();
-            for (auto& t : file.collision) t.material = chunk.u32();
-            for (auto& t : file.collision) t.object = chunk.u32();
-            for (auto& t : file.collision) t.flags = chunk.u32();
-        } else if (tag == "RAIL") {
-            const auto count = chunk.u32();
-            for (std::uint32_t i = 0; i < count; ++i) {
-                Rail r;
-                r.name = chunk.string();
-                r.type = chunk.string();
-                r.closed = chunk.pod<std::uint8_t>() != 0;
-                const auto points = chunk.u32();
-                r.points.resize(points);
-                for (auto& p : r.points) p = chunk.vec3();
-                file.rails.push_back(std::move(r));
-            }
-        } else if (tag == "OBJS") {
-            const auto count = chunk.u32();
-            for (std::uint32_t i = 0; i < count; ++i) {
-                Object o;
-                o.name = chunk.string();
-                o.role = chunk.string();
-                o.parent = chunk.string();
-                o.kind = chunk.string();
-                o.origin = chunk.vec3();
-                o.x = chunk.vec3();
-                o.y = chunk.vec3();
-                o.z = chunk.vec3();
-                o.centre = chunk.vec3();
-                o.half = chunk.vec3();
-                const auto points = chunk.u32();
-                o.points.resize(points);
-                for (auto& p : o.points) p = chunk.vec3();
-                o.fov = chunk.f32();
-                const auto props = chunk.u32();
-                for (std::uint32_t k = 0; k < props; ++k) {
-                    auto key = chunk.string();
-                    o.props[std::move(key)] = chunk.string();
+};
+// The chunks a markers-only read takes (the title, sky and markers).
+bool wanted(std::string_view tag, bool markers_only) { return !markers_only || tag == "INFO" || tag == "OBJS"; }
+
+void read_chunk(Reading& reading, const std::string& tag, Cursor chunk) {
+    File& file = reading.file;
+    auto& lite_source = reading.lite_source;
+    auto& lite_extra = reading.lite_extra;
+    if (!wanted(tag, reading.markers_only)) return;
+    if (tag == "TEXB") { // a map pack's textures (viewer/map_pack.cpp): stored as the GPU takes them, with their mips
+        const auto count = chunk.u32();
+        for (std::uint32_t i = 0; i < count; ++i) {
+            Texture t;
+            t.name = chunk.string();
+            t.width = chunk.u32();
+            t.height = chunk.u32();
+            t.kind = chunk.u32();
+            const auto format = chunk.u32(), levels = chunk.u32();
+            if (t.width == 0 || t.height == 0 || t.width > 16384 || t.height > 16384) fail("texture " + t.name + " has a bad size");
+            if (levels == 0 || levels > 15) fail("texture " + t.name + " has a bad number of levels");
+            if (format == 0) { // RGBA8, level 0 only (the renderer makes its mips, as for an export's)
+                for (std::uint32_t k = 0; k < levels; ++k) {
+                    const auto w = chunk.u32(), h = chunk.u32(), n = chunk.u32();
+                    const auto bytes = chunk.take(n);
+                    if (k > 0) continue;
+                    if (w != t.width || h != t.height || n != std::size_t(w) * h * 4) fail("texture " + t.name + " has a bad size");
+                    t.rgba.assign(bytes.begin(), bytes.end());
                 }
-                file.objects.push_back(std::move(o));
-            }
-        } else if (tag == "PREV") {
-            file.picture = picture_chunk(chunk);
-        } else if (tag == "EMIS") { // emission per material, in MATS order (an older export has none: nothing glows)
-            const auto count = chunk.u32();
-            for (std::uint32_t i = 0; i < count; ++i) {
-                std::array<float, 3> colour{};
-                for (float& v : colour) v = chunk.f32();
-                const float strength = chunk.f32();
-                const auto texture = chunk.pod<std::int32_t>();
-                if (i < file.materials.size()) {
-                    auto& m = file.materials[i];
-                    m.emission = colour;
-                    m.emission_strength = std::isfinite(strength) ? std::max(strength, 0.f) : 0.f;
-                    m.emission_texture = texture;
+            } else if (format == 1 || format == 2) { // BC1 / BC3, rows bottom-up as Blender's (sampled as stored, like rgba)
+                auto gpu = std::make_shared<GpuTexture>();
+                gpu->format = format == 1 ? GpuTextureFormat::bc1 : GpuTextureFormat::bc3;
+                gpu->width = t.width;
+                gpu->height = t.height;
+                const std::size_t block = format == 1 ? 8 : 16;
+                for (std::uint32_t k = 0; k < levels; ++k) {
+                    const auto w = chunk.u32(), h = chunk.u32(), n = chunk.u32();
+                    if (w != std::max(t.width >> k, 1u) || h != std::max(t.height >> k, 1u) || n != std::size_t((w + 3) / 4) * ((h + 3) / 4) * block)
+                        fail("texture " + t.name + " has a bad level " + std::to_string(k));
+                    const auto bytes = chunk.take(n);
+                    GpuTextureLevel level;
+                    level.width = w;
+                    level.height = h;
+                    level.offset = gpu->data.size();
+                    level.face_size = n;
+                    gpu->data.insert(gpu->data.end(), bytes.begin(), bytes.end());
+                    gpu->data.resize((gpu->data.size() + 15) & ~std::size_t{15}, 0);
+                    gpu->levels.push_back(level);
                 }
+                t.original = std::move(gpu);
+            } else fail("texture " + t.name + " is in a format this game does not know (" + std::to_string(format) + ")");
+            file.textures.push_back(std::move(t));
+        }
+    } else if (tag == "INFO") {
+        file.title = chunk.string();
+        file.sky = chunk.string();
+        file.blend = chunk.string();
+        file.blender_version = chunk.string();
+    } else if (tag == "TEXS") {
+        const auto count = chunk.u32();
+        for (std::uint32_t i = 0; i < count; ++i) {
+            Texture t;
+            t.name = chunk.string();
+            t.width = chunk.u32();
+            t.height = chunk.u32();
+            t.kind = chunk.u32();
+            const auto packed = chunk.u32();
+            if (t.width == 0 || t.height == 0 || t.width > 16384 || t.height > 16384) fail("texture " + t.name + " has a bad size");
+            t.rgba = zlib_decompress(chunk.take(packed), std::size_t(t.width) * t.height * 4);
+            file.textures.push_back(std::move(t));
+        }
+    } else if (tag == "MATS") {
+        const auto count = chunk.u32();
+        for (std::uint32_t i = 0; i < count; ++i) {
+            Material m;
+            m.name = chunk.string();
+            m.albedo = chunk.pod<std::int32_t>();
+            m.lightmap = chunk.pod<std::int32_t>();
+            for (float& v : m.colour) v = chunk.f32();
+            m.alpha_mode = chunk.u32();
+            m.cutoff = chunk.f32();
+            m.flags = chunk.u32();
+            m.surface = chunk.string();
+            file.materials.push_back(std::move(m));
+        }
+    } else if (tag == "MESH") {
+        const auto vertices = chunk.u32(), indices = chunk.u32();
+        file.vertices.resize(vertices);
+        const auto vb = chunk.take(std::size_t(vertices) * sizeof(Vertex));
+        if (vertices) std::memcpy(file.vertices.data(), vb.data(), vb.size());
+        file.indices.resize(indices);
+        const auto ib = chunk.take(std::size_t(indices) * 4);
+        if (indices) std::memcpy(file.indices.data(), ib.data(), ib.size());
+    } else if (tag == "COLL") {
+        const auto count = chunk.u32();
+        file.collision.resize(count);
+        for (auto& t : file.collision)
+            for (auto& p : t.points) p = chunk.vec3();
+        for (auto& t : file.collision) t.material = chunk.u32();
+        for (auto& t : file.collision) t.object = chunk.u32();
+        for (auto& t : file.collision) t.flags = chunk.u32();
+    } else if (tag == "RAIL") {
+        const auto count = chunk.u32();
+        for (std::uint32_t i = 0; i < count; ++i) {
+            Rail r;
+            r.name = chunk.string();
+            r.type = chunk.string();
+            r.closed = chunk.pod<std::uint8_t>() != 0;
+            const auto points = chunk.u32();
+            r.points.resize(points);
+            for (auto& p : r.points) p = chunk.vec3();
+            file.rails.push_back(std::move(r));
+        }
+    } else if (tag == "OBJS") {
+        const auto count = chunk.u32();
+        for (std::uint32_t i = 0; i < count; ++i) {
+            Object o;
+            o.name = chunk.string();
+            o.role = chunk.string();
+            o.parent = chunk.string();
+            o.kind = chunk.string();
+            o.origin = chunk.vec3();
+            o.x = chunk.vec3();
+            o.y = chunk.vec3();
+            o.z = chunk.vec3();
+            o.centre = chunk.vec3();
+            o.half = chunk.vec3();
+            const auto points = chunk.u32();
+            o.points.resize(points);
+            for (auto& p : o.points) p = chunk.vec3();
+            o.fov = chunk.f32();
+            const auto props = chunk.u32();
+            for (std::uint32_t k = 0; k < props; ++k) {
+                auto key = chunk.string();
+                o.props[std::move(key)] = chunk.string();
             }
-        } else if (tag == "LITE") {
-            const auto count = chunk.u32();
-            for (std::uint32_t i = 0; i < count; ++i) {
-                Light l;
-                l.position = chunk.vec3();
-                l.size = chunk.f32();
-                l.spot = chunk.u32() != 0;
-                l.direction = chunk.vec3();
-                if (std::isfinite(l.size) && std::isfinite(l.position[0]) && std::isfinite(l.position[1]) && std::isfinite(l.position[2])) {
-                    file.lights.push_back(l);
-                    lite_source.push_back(i);
-                }
+            file.objects.push_back(std::move(o));
+        }
+    } else if (tag == "PREV") {
+        file.picture = picture_chunk(chunk);
+    } else if (tag == "EMIS") { // emission per material, in MATS order (an older export has none: nothing glows)
+        const auto count = chunk.u32();
+        for (std::uint32_t i = 0; i < count; ++i) {
+            std::array<float, 3> colour{};
+            for (float& v : colour) v = chunk.f32();
+            const float strength = chunk.f32();
+            const auto texture = chunk.pod<std::int32_t>();
+            if (i < file.materials.size()) {
+                auto& m = file.materials[i];
+                m.emission = colour;
+                m.emission_strength = std::isfinite(strength) ? std::max(strength, 0.f) : 0.f;
+                m.emission_texture = texture;
             }
-        } else if (tag == "LITX") {
-            const auto count = chunk.u32();
-            for (std::uint32_t i = 0; i < count; ++i) {
-                Light x;
-                const auto flags = chunk.u32();
-                x.blender = (flags & 1u) != 0;
-                x.night_only = (flags & 2u) != 0;
-                x.kind = chunk.u32();
-                x.colour = chunk.vec3();
-                x.watts = chunk.f32();
-                x.radius = chunk.f32();
-                x.spot_angle = chunk.f32();
-                x.spot_blend = chunk.f32();
-                x.half_u = chunk.vec3();
-                x.half_v = chunk.vec3();
-                x.cutoff = chunk.f32();
-                lite_extra.push_back(x);
+        }
+    } else if (tag == "LITE") {
+        const auto count = chunk.u32();
+        for (std::uint32_t i = 0; i < count; ++i) {
+            Light l;
+            l.position = chunk.vec3();
+            l.size = chunk.f32();
+            l.spot = chunk.u32() != 0;
+            l.direction = chunk.vec3();
+            if (std::isfinite(l.size) && std::isfinite(l.position[0]) && std::isfinite(l.position[1]) && std::isfinite(l.position[2])) {
+                file.lights.push_back(l);
+                lite_source.push_back(i);
             }
-        } else if (tag == "GLOW") {
-            const auto count = chunk.u32();
-            for (std::uint32_t i = 0; i < count; ++i) {
-                Glow g;
-                g.centre = chunk.vec3();
-                g.radius = chunk.f32();
-                g.colour = chunk.vec3();
-                g.strength = chunk.f32();
-                if (std::isfinite(g.radius) && g.radius > 0.f && std::isfinite(g.strength) && std::isfinite(g.centre[0]) &&
-                    std::isfinite(g.centre[1]) && std::isfinite(g.centre[2]))
-                    file.glows.push_back(g);
-            }
-        } // an unknown chunk is skipped (a newer exporter may add some)
-    }
+        }
+    } else if (tag == "LITX") {
+        const auto count = chunk.u32();
+        for (std::uint32_t i = 0; i < count; ++i) {
+            Light x;
+            const auto flags = chunk.u32();
+            x.blender = (flags & 1u) != 0;
+            x.night_only = (flags & 2u) != 0;
+            x.kind = chunk.u32();
+            x.colour = chunk.vec3();
+            x.watts = chunk.f32();
+            x.radius = chunk.f32();
+            x.spot_angle = chunk.f32();
+            x.spot_blend = chunk.f32();
+            x.half_u = chunk.vec3();
+            x.half_v = chunk.vec3();
+            x.cutoff = chunk.f32();
+            lite_extra.push_back(x);
+        }
+    } else if (tag == "GLOW") {
+        const auto count = chunk.u32();
+        for (std::uint32_t i = 0; i < count; ++i) {
+            Glow g;
+            g.centre = chunk.vec3();
+            g.radius = chunk.f32();
+            g.colour = chunk.vec3();
+            g.strength = chunk.f32();
+            if (std::isfinite(g.radius) && g.radius > 0.f && std::isfinite(g.strength) && std::isfinite(g.centre[0]) &&
+                std::isfinite(g.centre[1]) && std::isfinite(g.centre[2]))
+                file.glows.push_back(g);
+        }
+    } // an unknown chunk is skipped (a newer exporter may add some)
+}
+
+File finish(Reading& reading) {
+    File& file = reading.file;
+    const auto& lite_source = reading.lite_source;
+    const auto& lite_extra = reading.lite_extra;
     for (std::size_t k = 0; k < file.lights.size() && k < lite_source.size(); ++k) { // LITX's settings onto their LITE lights
         if (lite_source[k] >= lite_extra.size()) continue;
         const Light& x = lite_extra[lite_source[k]];
@@ -290,30 +341,93 @@ File parse(std::span<const std::uint8_t> bytes, bool markers_only) {
     for (const auto i : file.indices) if (i >= file.vertices.size()) fail("the drawn mesh has an index past its vertices");
     for (const auto& v : file.vertices) if (v.material >= file.materials.size()) fail("a vertex names a material the file does not have");
     for (const auto& t : file.collision) if (t.material >= file.materials.size()) fail("a collision triangle names a material the file does not have");
-    return file;
+    return std::move(file);
+}
+
+// A map file on disk read a chunk at a time, so only the chunks wanted are read: a markers-only read or the picture skips the
+// textures and the mesh. `each` gets each chunk's tag and size with the stream at its payload.
+void each_chunk(const std::filesystem::path& path, const std::function<void(const std::string&, std::uint32_t, io::ifstream&)>& each) {
+    io::ifstream in(path, std::ios::binary);
+    if (!in) fail("cannot open " + path.string());
+    in.seekg(0, std::ios::end);
+    const auto file_size = static_cast<std::uint64_t>(in.tellg());
+    const auto read = [&](std::uint64_t at, std::size_t n) {
+        if (at > file_size || n > file_size - at) fail("the file is cut short");
+        std::vector<std::uint8_t> out(n);
+        in.clear();
+        in.seekg(static_cast<std::streamoff>(at));
+        if (n && !in.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(n))) fail("the file could not be read");
+        return out;
+    };
+    struct { std::uint64_t offset = 0, size = 0; } map{0, file_size};
+    if (map.size < 12) fail("not a map file (no S3CM header)");
+    const auto head = read(map.offset, 12);
+    Cursor h{head};
+    if (std::memcmp(h.take(4).data(), "S3CM", 4) != 0) fail("not a map file (no S3CM header)");
+    const auto version = h.u32();
+    if (version != format_version) fail("the file is version " + std::to_string(version) + ", this game reads version " + std::to_string(format_version));
+    const auto chunks = h.u32();
+    std::uint64_t at = 12;
+    for (std::uint32_t c = 0; c < chunks; ++c) {
+        if (map.size - at < 8) fail("the file is cut short");
+        const auto header = read(map.offset + at, 8);
+        const std::string tag(reinterpret_cast<const char*>(header.data()), 4);
+        std::uint32_t size;
+        std::memcpy(&size, header.data() + 4, 4);
+        at += 8;
+        if (size > map.size - at) fail("the file is cut short");
+        in.clear();
+        in.seekg(static_cast<std::streamoff>(map.offset + at));
+        each(tag, size, in);
+        at += size;
+    }
+}
+std::vector<std::uint8_t> payload(io::ifstream& in, std::size_t size) {
+    std::vector<std::uint8_t> out(size);
+    if (size && !in.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(size))) fail("the file could not be read");
+    return out;
+}
+
+} // namespace
+
+File parse(std::span<const std::uint8_t> bytes, bool markers_only) {
+    Cursor in{bytes};
+    if (bytes.size() < 12 || std::memcmp(in.take(4).data(), "S3CM", 4) != 0) fail("not a map file (no S3CM header)");
+    const auto version = in.u32();
+    if (version != format_version) fail("the file is version " + std::to_string(version) + ", this game reads version " + std::to_string(format_version));
+    const auto chunks = in.u32();
+    Reading r;
+    r.markers_only = markers_only;
+    for (std::uint32_t c = 0; c < chunks; ++c) {
+        const auto tag_bytes = in.take(4);
+        const std::string tag(reinterpret_cast<const char*>(tag_bytes.data()), 4);
+        const auto size = in.u32();
+        read_chunk(r, tag, Cursor{in.take(size)});
+    }
+    return finish(r);
 }
 
 File load(const std::filesystem::path& path, bool markers_only) {
-    io::ifstream in(path, std::ios::binary);
-    if (!in) fail("cannot open " + path.string());
-    const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), {});
-    return parse(bytes, markers_only);
+    Reading r;
+    r.markers_only = markers_only;
+    each_chunk(path, [&](const std::string& tag, std::uint32_t size, io::ifstream& in) {
+        if (!wanted(tag, markers_only)) return;
+        const auto bytes = payload(in, size);
+        read_chunk(r, tag, Cursor{bytes});
+    });
+    return finish(r);
 }
 
 std::optional<Texture> load_picture(const std::filesystem::path& path) {
     try {
-        io::ifstream in(path, std::ios::binary);
-        if (!in) return std::nullopt;
-        const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), {});
-        Cursor file{bytes};
-        if (bytes.size() < 12 || std::memcmp(file.take(4).data(), "S3CM", 4) != 0 || file.u32() != format_version) return std::nullopt;
-        const auto chunks = file.u32();
-        for (std::uint32_t c = 0; c < chunks; ++c) {
-            const auto tag = file.take(4);
-            const auto size = file.u32();
-            Cursor chunk{file.take(size)};
-            if (std::memcmp(tag.data(), "PREV", 4) == 0) return picture_chunk(chunk);
-        }
+        std::optional<Texture> out;
+        each_chunk(path, [&](const std::string& tag, std::uint32_t size, io::ifstream& in) {
+            if (out || tag != "PREV") return;
+            const auto bytes = payload(in, size);
+            Cursor chunk{bytes};
+            out = picture_chunk(chunk);
+        });
+        return out;
     } catch (const std::exception&) {}
     return std::nullopt;
 }

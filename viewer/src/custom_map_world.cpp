@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // HOST (Community Edition): custom maps from .blend files (custom_map_world.hpp, research/CUSTOM_MAPS.md).
 #include "skate3/viewer/custom_map_world.hpp"
+#include "skate3/viewer/map_pack.hpp"
 #include "skate3/assets/attrib_vlt.hpp"
 #include "skate3/assets/game_data.hpp"
 #include "skate3/assets/skaterxl_map.hpp"
@@ -136,7 +137,34 @@ bool is_skaterxl_map(const fs::path& map) {
 }
 
 std::string custom_map_name(const fs::path& map) {
-    return lower(map.extension().string()) == ".blend" ? map.stem().string() : assets::skaterxl::map_name(map);
+    const auto ext = lower(map.extension().string());
+    return ext == ".blend" || ext == ".s3map" ? map.stem().string() : assets::skaterxl::map_name(map);
+}
+
+namespace {
+// The other file of a map's .blend / pack pair in its folder (it may not be there); empty for any other map.
+fs::path pair_of(const fs::path& map) {
+    const auto ext = lower(map.extension().string());
+    if (ext != ".blend" && ext != ".s3map") return {};
+    fs::path other = map;
+    other.replace_extension(ext == ".blend" ? ".s3map" : ".blend");
+    return other;
+}
+} // namespace
+
+fs::path custom_map_newest(const fs::path& map) {
+    const fs::path other = pair_of(map);
+    std::error_code ec, other_ec;
+    if (other.empty() || !io::is_regular_file(other, other_ec)) return map;
+    if (!io::is_regular_file(map, ec)) return other;
+    const auto mine = io::last_write_time(map, ec), theirs = io::last_write_time(other, other_ec);
+    if (ec || other_ec || mine == theirs) return is_map_pack(map) ? map : other; // the same time (Open Map Pack): the pack
+    return mine > theirs ? map : other;
+}
+
+std::string custom_map_watch(const fs::path& map) {
+    const fs::path other = pair_of(map);
+    return custom_map_identity(map) + (other.empty() ? "" : "+" + custom_map_identity(other));
 }
 
 namespace {
@@ -218,6 +246,7 @@ std::vector<fs::path> exports_of(const fs::path& blend_in, const fs::path& cache
     const fs::path dir = fs::absolute(cache_dir, ec);
     const std::string name = blend.stem().string();
     std::vector<fs::path> out;
+    if (is_map_pack(blend)) return out; // (a pack is no export: map_pack.hpp reads it)
     if (const auto identity = custom_map_identity(blend); !identity.empty())
         if (const auto current = cache_file(dir, name, identity); io::is_regular_file(current, ec)) out.push_back(current);
     for (io::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
@@ -287,6 +316,9 @@ std::optional<assets::custom_map::Texture> skaterxl_picture(const fs::path& map)
 
 std::optional<assets::custom_map::Texture> custom_map_picture(const fs::path& blend, const fs::path& cache_dir) {
     if (is_skaterxl_map(blend)) return skaterxl_picture(blend);
+    if (is_map_pack(blend)) {
+        try { return read_map_pack(blend, true, map_pack_key()).picture; } catch (const std::exception&) { return std::nullopt; }
+    }
     for (const auto& file : exports_of(blend, cache_dir))
         if (auto picture = assets::custom_map::load_picture(file)) return picture;
     return std::nullopt;
@@ -420,6 +452,9 @@ assets::SkateTexture custom_map_grade_lut(const assets::custom_map::ColourGrade&
 
 std::optional<assets::custom_map::File> custom_map_last_markers(const fs::path& blend, const fs::path& cache_dir) {
     if (is_skaterxl_map(blend)) return std::nullopt; // (read only when loaded: listing ~200 bundles would read them all)
+    if (is_map_pack(blend)) {
+        try { return read_map_pack(blend, true, map_pack_key()); } catch (const std::exception&) { return std::nullopt; } // (a changed pack: not listed)
+    }
     for (const auto& file : exports_of(blend, cache_dir))
         try { return assets::custom_map::load(file, true); } catch (const std::exception&) {}
     return std::nullopt;
@@ -434,6 +469,22 @@ std::shared_ptr<const CustomMapWorld> load_custom_map(const fs::path& blend_in, 
     world->name = blend.stem().string();
     world->blend = blend;
     world->identity = custom_map_identity(blend);
+    world->watch = custom_map_watch(blend);
+    if (is_map_pack(blend)) { // ==== map packs ==== the map as the game packed it, opened and checked: no Blender, no cache
+        world->cache = blend;
+        const auto began = std::chrono::steady_clock::now();
+        try {
+            world->file = read_map_pack(blend, false, map_pack_key());
+        } catch (const std::exception& e) {
+            throw CustomMapError("The map pack " + blend.filename().string() + " can't be played: " + e.what() + ".");
+        }
+        say("CUSTOM_MAP " + world->name + ": read from its map pack " + blend.string() + " in " +
+            std::to_string(static_cast<int>(std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count() * 1000.0)) + " ms (" +
+            std::to_string(world->file.vertices.size()) + " vertices, " + std::to_string(world->file.textures.size()) + " textures)");
+        if (world->file.vertices.empty()) throw CustomMapError("The map " + world->name + " has nothing to draw.");
+        if (world->file.collision.empty()) throw CustomMapError("The map " + world->name + " has nothing to skate on (no solid mesh).");
+        return world;
+    }
     if (is_skaterxl_map(blend)) { // ==== Skater XL maps ==== read in place every load (no Blender, no cache)
         world->name = custom_map_name(blend);
         assets::skaterxl::LoadOptions options;
@@ -507,21 +558,66 @@ std::shared_ptr<const CustomMapWorld> load_custom_map(const fs::path& blend_in, 
     return world;
 }
 
+std::string custom_map_gameplay_hash(const fs::path& map, const fs::path& cache_dir) {
+    // kept for the run by the file's identity (the online list asks for every map's at each start)
+    static std::mutex lock;
+    static std::map<std::string, std::string> kept;
+    std::string source;
+    if (is_map_pack(map)) source = custom_map_identity(map);
+    else if (!is_skaterxl_map(map)) {
+        const auto exports = exports_of(map, cache_dir);
+        if (exports.empty()) return {};
+        source = custom_map_identity(exports.front());
+    } else return {};
+    if (source.empty()) return {};
+    {
+        std::lock_guard guard(lock);
+        if (const auto it = kept.find(source); it != kept.end()) return it->second;
+    }
+    std::string hash;
+    try {
+        hash = is_map_pack(map) ? map_pack_gameplay_hash(map, map_pack_key()) : gameplay_hash_of_export(exports_of(map, cache_dir).front());
+    } catch (const std::exception&) { return {}; }
+    std::lock_guard guard(lock);
+    kept[source] = hash;
+    return hash;
+}
+
+MapPackReport build_map_pack(const fs::path& blend_in, const fs::path& out, CustomMapSettings settings) {
+    std::error_code ec;
+    const fs::path blend = fs::absolute(blend_in, ec).lexically_normal();
+    if (lower(blend.extension().string()) != ".blend") throw CustomMapError("Pack a map's .blend: " + blend.filename().string() + " is not one.");
+    // Blender's export goes to a folder of its own, gone afterwards (the game's cache is not touched)
+    const fs::path temp = fs::temp_directory_path(ec) / ("s3pack-" + std::to_string(GetCurrentProcessId()) + "-" +
+                                                        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    settings.cache_dir = temp;
+    struct Cleanup { fs::path dir; ~Cleanup() { std::error_code e; io::remove_all(dir, e); } } cleanup{temp};
+    const auto world = load_custom_map(blend, settings);
+    try {
+        return write_map_pack(world->cache, out, world->name, map_pack_key());
+    } catch (const std::exception& e) {
+        throw CustomMapError("The map " + world->name + " could not be packed: " + e.what() + ".");
+    }
+}
+
 std::vector<fs::path> find_custom_maps(const fs::path& dir) {
     std::vector<fs::path> out;
     std::error_code ec;
     // a Skater XL map file has no extension of its own (a dot in its name is part of the name): pictures, archives, notes and
     // the C# assemblies some maps carry beside them are not opened
     const auto skaterxl_candidate = [](const fs::path& p) {
-        static const char* const skip[] = {".png", ".jpg", ".jpeg", ".txt", ".zip", ".dll", ".json", ".xml", ".rar", ".7z", ".pdb", ".data", ".md", ".blend1"};
+        static const char* const skip[] = {".png", ".jpg", ".jpeg", ".txt", ".zip", ".dll", ".json", ".xml", ".rar", ".7z", ".pdb", ".data", ".md", ".blend1",
+                                           ".s3cm", ".tmp"};
         const auto ext = lower(p.extension().string());
         return std::none_of(std::begin(skip), std::end(skip), [&](const char* e) { return ext == e; });
     };
     const auto add = [&](const fs::path& p) {
         std::error_code e;
         if (!io::is_regular_file(p, e)) return;
-        if (lower(p.extension().string()) == ".blend") out.push_back(io::plain_path(p)); // (no \\?\ prefix: Blender is given this path)
-        else if (skaterxl_candidate(p) && is_skaterxl_map(p)) out.push_back(io::plain_path(p));
+        const auto ext = lower(p.extension().string());
+        if (ext == ".blend" || ext == ".s3map") { // (no \\?\ prefix: Blender is given this path)
+            if (custom_map_newest(p) == p) out.push_back(io::plain_path(p)); // a .blend and its pack: the newer one
+        } else if (skaterxl_candidate(p) && is_skaterxl_map(p)) out.push_back(io::plain_path(p));
     };
     const auto scan = [&](const fs::path& folder) {
         for (io::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {

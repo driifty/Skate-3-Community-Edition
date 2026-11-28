@@ -1,3 +1,32 @@
+COMMUNITY EDITION: MAP PACKS (.s3map): ONE-WAY, SEALED, SMALL (2026-11-28, branch `map-packs` from 46d8b47f, worktree
+..\skate3-ce-blender-challenges; session ce-mods-a; user: "want a build system that packs everything for sharing to people ...
+a optimized file format for sharing", then "dont let a user open a map pack this should be a 1 way packing that builds it into
+better data format for both size and loading on speed maybe generate lods, this is for security more than anything so people
+after the fact change it to cheat"). research/CUSTOM_MAPS.md "Map packs"; docs/CUSTOM_MAPS.md "Share a map".
+- The game packs: `skate 3.exe --pack-map <map.blend> [<out.s3map>] [--blender <exe>]` (main.cpp pack_map_command, before
+  the playtest layout; S3PACK lines). custom_map_world build_map_pack: Blender exports into a temp folder, then
+  viewer/map_pack.cpp write_map_pack: TEXS -> TEXB (assets/bc_encode.cpp BC1 / BC3 + every mip; faded-glass and emission
+  images stay RGBA8), MESH welded, INFO keeps the .blend's file name only, the rest byte for byte.
+- Sealed (map_pack.hpp v2): META readable; MARK (INFO, OBJS, PREV, GAME) stored and MAP LZMS-compressed, each AES-256-GCM
+  (bcrypt) with HMAC(map pack key, id), header + META in the associated data. Key: release_gen.cpp
+  SKATE3_MAP_PACK_SECRET = SHA-256("skate3 community edition map pack\0" + release key), online::map_pack_secret(), set by
+  main first thing; no version in it. A changed / foreign / other-version pack is refused with a popup sentence, not listed.
+- Online: custom boxes' wire keys add /map=<gameplay hash> (SHA-256 of MATS, COLL, RAIL, OBJS as exported;
+  custom_map_gameplay_hash: a pack's sealed one, a .blend's from its last export), so only the very same skated map meets.
+- Add-on 0.4.0: Pack for Sharing (Map panel > Share, File > Export) runs the game's --pack-map (needs the game path in the
+  preferences); no Open Map Pack, no .blend in packs; pack.py and the exporter's pack mode gone (export_map.py as on main).
+- Seen: map_pack_tests 26/26 (wrong key, changed byte, changed META, newer version refused; hash follows collision not
+  textures); ctest 231/231; add-on 17/17 in Blender 4.2 and 5.2 with SKATE3_EXE (the real packer). snow sesh (scratch copy):
+  export 69.1 MB -> pack 8.1 MB (LZMS; 11.6 MB XPRESS), read + checked in 267 ms, same picture as the .blend; a pack with one
+  byte flipped: "can't be played ... changed since it was packed", University instead.
+- FOUND: with SKATE3_EXE set, the add-on test play_in_game_messages ran Play in Game, which saves the open file: it wrote the
+  test-modified scene over maps/ExamplePlaza/ExamplePlaza.blend (restored from git; the test now hides SKATE3_EXE there).
+- Test folder Blender Challenges refreshed 22:42 with this build and a launcher rebuilt from it (user: "were missing the new
+  launcher changes": earlier refreshes used --skip-launcher-build, which copies the worktree's launcher\dist as it is, and
+  that was built before main's launcher cleanup was merged). Launcher tests 129/129; SCEPatchRuntime.dll restored.
+- Not committed (the user's word first). Not done: LODs (no level-of-detail switch for custom maps in the renderer yet).
+  Not checked: online with two clients on the new key, the buttons by hand in Blender's UI.
+
 COMMUNITY EDITION: BLENDER LIGHTS: AREA SHAPES, POWER, NIGHT ONLY (2026-11-28, branch `blender-challenges`, worktree
 ..\skate3-ce-blender-challenges, on top of the Session Spots work below; session ce-mods-a; user: "lighting for area lights does
 actually do area lights just does point lights", "lights should be able to specified as night time or not in the skate 3 blender
@@ -22,7 +51,7 @@ research/CUSTOM_MAPS.md "Blender lights" and the LITX row; docs/CUSTOM_MAPS.md "
   formula (exact; the nearest-point version was 2.48 x too bright under a 25 m strip). The user's map re-exported headless:
   only the two 0.2 W strips. ctest 229/229, add-on tests 16/16; test folder rebuilt 17:51.
 - COMMITTED on blender-challenges as 6b1f5111 with the Session Spots work below (user: "commit it merge to main"); main
-  0fb968b6 merged in. Not checked: Dynamic Lighting on with these lights, real night skies, the panel by hand in Blender's UI, a
+  0fb968b6 merged in (46d8b47f), main fast-forwarded to it. Not checked: Dynamic Lighting on with these lights, real night skies, the panel by hand in Blender's UI, a
   side-by-side of the game and a Blender render at the same power.
 
 COMMUNITY EDITION: BLENDER CHALLENGES: SESSION SPOTS + TURN TIMES (2026-11-28, branch `blender-challenges`, worktree

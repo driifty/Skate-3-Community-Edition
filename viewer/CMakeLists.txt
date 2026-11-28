@@ -35,7 +35,15 @@ add_custom_command(
   COMMENT "export_map.py -> custom_map_exporter.cpp"
   VERBATIM)
 add_library(skate3_debug_viewer STATIC src/debug_viewer.cpp src/retail_shadows.cpp src/retail_world.cpp src/character_scene_lighting.cpp src/win32_window.cpp
-            src/custom_map_world.cpp "${SKATE3_MAP_EXPORTER_SOURCE}")
+            src/custom_map_world.cpp src/map_pack.cpp "${SKATE3_MAP_EXPORTER_SOURCE}")
+# ==== map packs ==== (src/map_pack.cpp) sealed with Windows' own crypto and compressed with its own compression
+if(WIN32)
+  target_link_libraries(skate3_debug_viewer PUBLIC bcrypt Cabinet)
+endif()
+# ==== map packs ==== an export built by hand, packed with a test key and read back; changed packs refused; the BC encoder.
+add_executable(skate3_map_pack_tests tests/map_pack_tests.cpp)
+target_link_libraries(skate3_map_pack_tests PRIVATE skate3_debug_viewer)
+add_test(NAME map_pack_tests COMMAND skate3_map_pack_tests)
 add_executable(skate3_character_scene_lighting_tests tests/character_scene_lighting_tests.cpp)
 target_link_libraries(skate3_character_scene_lighting_tests PRIVATE skate3_debug_viewer)
 if(SKATE3_GAME_DATA_DIR AND EXISTS "${SKATE3_GAME_DATA_DIR}/big/db.big")

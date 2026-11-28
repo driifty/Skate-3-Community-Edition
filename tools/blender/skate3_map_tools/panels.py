@@ -43,6 +43,12 @@ class S3_PT_map(_View3DPanel, bpy.types.Panel):
         col.operator("s3.check_map", icon="CHECKMARK")
         col.operator("s3.bake_lighting", icon="LIGHT")
         col.operator("s3.play", icon="PLAY")
+        box = layout.box()
+        box.label(text="Share", icon="PACKAGE")
+        box.operator("s3.pack_map", text="Pack for Sharing", icon="EXPORT")
+        result = context.window_manager.s3ui_pack_result
+        if result:
+            box.label(text=result, icon="ERROR" if result.startswith("Not packed") else "INFO")
 
 
 class S3_UL_problems(bpy.types.UIList):

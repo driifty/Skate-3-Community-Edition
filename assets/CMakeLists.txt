@@ -70,6 +70,7 @@ add_library(skate3_assets STATIC
   src/rx2_ui_textures.cpp
   src/ps3_buttons.cpp
   src/zlib_inflate.cpp
+  src/bc_encode.cpp
   src/skate_map.cpp
   src/custom_map.cpp
   src/unity_bundle.cpp

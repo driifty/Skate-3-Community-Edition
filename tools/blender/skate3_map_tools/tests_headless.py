@@ -772,15 +772,60 @@ def blender_lights_export_their_settings():
 
 
 @test
+def pack_for_sharing():
+    from skate3_map_tools import operators, prefs
+    # the game packs the map: its command, the lines it answers with
+    assert operators.pack_command("g.exe", "m.blend", "m.s3map", "b.exe") == ["g.exe", "--pack-map", "m.blend", "m.s3map", "--blender", "b.exe"]
+    assert operators.pack_command("g.exe", "m.blend", "m.s3map") == ["g.exe", "--pack-map", "m.blend", "m.s3map"]
+    ok, text = operators.pack_result(["S3PACK packing m.blend -> m.s3map", "S3PACK OK m.s3map: 11.2 MB (the game's export of it is 72.0 MB); ..."])
+    assert ok and operators.pack_summary(text) == "m.s3map: 11.2 MB", text
+    assert operators.pack_result(["S3PACK ERROR: The map m could not be read from its .blend: no spawn"]) == (False, "The map m could not be read from its .blend: no spawn")
+    assert operators.pack_result([]) == (False, "the game stopped without packing the map")
+    # no game set: it says so instead of packing
+    prefs.fallback_exe = ""
+    saved = os.environ.pop("SKATE3_EXE", None)
+    try:
+        refused = False
+        try:
+            bpy.ops.s3.pack_map(filepath=os.path.join(SCRATCH, "x.s3map"))
+        except RuntimeError as error:
+            refused = "game's path" in str(error)
+        assert refused
+    finally:
+        if saved is not None:
+            os.environ["SKATE3_EXE"] = saved
+    # one way: nothing in the add-on opens a pack
+    assert not hasattr(bpy.ops.s3, "open_map_pack") or "open_map_pack" not in dir(bpy.ops.s3)
+    # with a game to hand (SKATE3_EXE), the real thing: a sealed pack whose META says the title
+    exe = os.environ.get("SKATE3_EXE", "")
+    if not exe or not os.path.isfile(exe) or not bpy.data.filepath:
+        print("S3TOOLS (pack_for_sharing: no SKATE3_EXE, the game's packer not run)")
+        return
+    out = os.path.join(SCRATCH, "Packed.s3map")
+    run = subprocess.run(operators.pack_command(exe, bpy.data.filepath, out, bpy.app.binary_path), cwd=os.path.dirname(exe), capture_output=True,
+                         text=True, timeout=900, stdin=subprocess.DEVNULL)
+    ok, text = operators.pack_result([l.strip() for l in (run.stdout + run.stderr).splitlines()])
+    assert ok and run.returncode == 0, (text, run.stdout[-800:])
+    with open(out, "rb") as f:
+        head = f.read(4096)
+    assert head[:4] == b"S3MP" and head[4] == 2, head[:8]
+    assert b"title=" in head and b".blend" not in head[32:200], head[32:200]
+
+
+@test
 def play_in_game_messages():
     # no exe and no saved file: the operator reports instead of crashing
     from skate3_map_tools import prefs
     prefs.fallback_exe = ""
+    saved = os.environ.pop("SKATE3_EXE", None)  # (a run that has a game to hand for the pack test must not start it here)
     try:
         bpy.ops.s3.play()
         raise AssertionError("play should have refused")
     except RuntimeError as error:
         assert "game's path" in str(error), error
+    finally:
+        if saved is not None:
+            os.environ["SKATE3_EXE"] = saved
     from skate3_map_tools import operators
     assert operators.play_command("g.exe", "m.blend") == ["g.exe", "retail", "m.blend"]
 

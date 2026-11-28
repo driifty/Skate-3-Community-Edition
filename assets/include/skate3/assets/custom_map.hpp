@@ -19,14 +19,17 @@
 namespace skate3::assets::custom_map {
 
 inline constexpr std::uint32_t format_version = 1;
+// TEXB (a map pack's textures, viewer/map_pack.hpp, in place of TEXS): per texture its name, u32 width, height, kind, format
+// (0 RGBA8, 1 BC1, 2 BC3) and level count, then per level u32 width, height, byte count and the bytes (BC: every mip to 1 x 1,
+// rows bottom-up like TEXS; RGBA8: level 0 only). Read into Texture::original (BC) or Texture::rgba.
 
 struct Texture {
     std::string name;
     std::uint32_t width{}, height{};
     std::uint32_t kind{};            // 0 colour, 1 lightmap
     std::vector<std::uint8_t> rgba;  // RGBA8, rows bottom-up (Blender's order: the renderer samples it as stored)
-    // HOST, not in the S3CM file: the texture as its source stores it (a Skater XL map's BC data and mips, skaterxl_map.hpp), rows
-    // bottom-up like `rgba`. When set the renderer uploads it (SkateTexture::original) and `rgba` may be empty.
+    // HOST: the texture as its source stores it (a Skater XL map's BC data and mips, skaterxl_map.hpp; a map pack's TEXB BC1 / BC3
+    // levels), rows bottom-up like `rgba`. When set the renderer uploads it (SkateTexture::original) and `rgba` may be empty.
     std::shared_ptr<const GpuTexture> original;
 };
 struct Material {
@@ -146,8 +149,10 @@ struct File {
     std::vector<const Object*> children(const Object& parent) const;
 };
 
-// Throws std::runtime_error ("custom map: ...") on a damaged or newer file.
-// `markers_only`: just the title, sky and markers (spawns, challenge boxes); the geometry and textures are not unpacked.
+// Throws std::runtime_error ("custom map: ...") on a damaged or newer file (an S3CM file; a map pack is opened by
+// viewer/map_pack.hpp, which hands its S3CM to parse).
+// `markers_only`: just the title, sky and markers (spawns, challenge boxes); the geometry and textures are not unpacked (load:
+// not even read from the file).
 File parse(std::span<const std::uint8_t> bytes, bool markers_only = false);
 File load(const std::filesystem::path&, bool markers_only = false);
 // Only the map's picture (nothing else of the file is unpacked); nullopt when the file has none or cannot be read.

@@ -24,6 +24,8 @@ Working notes of the session are in `research/COMMUNITY_EDITION_SESSION.md`.
 3. The game reads the cache (`assets/custom_map.hpp`): drawn meshes, materials and textures, collision triangles with a
    surface per material, grind rails, markers (spawns, challenge boxes).
 4. While the map is loaded the game watches the .blend; when it is saved again the map reloads.
+5. Or the map is a map pack (`.s3map`, made by the game: `--pack-map`, the add-on's Pack for Sharing): sealed, read
+   as it is, with no Blender and no cache ("Map packs" below).
 
 Blender is found from, in order: `config.ini` `blender = <path to blender.exe>`, the environment variable
 `SKATE3_BLENDER`, `C:\Program Files\Blender Foundation\Blender <newest>\blender.exe`, `blender` on PATH, the Steam
@@ -449,3 +451,86 @@ Now (HOST, not retail data; `viewer/src/debug_viewer.cpp custom_map_lamp`, `rend
   checked only the camera and monitor toggles). A light now goes to the game only when `visible_get()` (export_map.py
   `light_shown`: the eye, the collection's eye, exclusion, the monitor) and not off for rendering; a mesh keeps ignoring the
   eye (its toggles are the camera and arrow columns).
+
+## Map packs (`.s3map`, 2026-11-28, branch `map-packs`)
+
+User: "want a build system that packs everything for sharing to people ... a optimized file format for sharing", then
+"dont let a user open a map pack this should be a 1 way packing that builds it into better data format for both size and
+loading on speed ... this is for security more than anything so people after the fact change it to cheat".
+
+A pack is the one file a map is shared as: the map ready to play (no Blender, no export), smaller and quicker to load, and
+sealed. It holds no `.blend` and nothing reads a map back out of it. (A first version written by the add-on in Python,
+with the `.blend` inside and an Open Map Pack button, was replaced the same evening on that word: an add-on is open Python,
+so it cannot hold a key; only the game can seal.)
+
+### Made by the game
+
+`skate 3.exe --pack-map <map.blend> [<out.s3map>] [--blender <blender.exe>]` (main.cpp `pack_map_command`, first thing in
+`main`, before the playtest layout: no window, no game files; lines `S3PACK ...`, exit 0 when packed). The add-on's **Pack
+for Sharing** saves the file and runs it (operators.py `pack_command`, its own Blender passed as `--blender`; a modal timer
+waits, Esc kills it); it needs the game's path in the add-on's preferences, as Play in Game does.
+`custom_map_world.cpp build_map_pack`: `load_custom_map` exports the .blend with Blender into a temporary folder of its own
+(not the game's cache; removed afterwards), then `map_pack.cpp write_map_pack` builds the pack from that export:
+
+- `TEXS` -> `TEXB` (custom_map.hpp): BC1 for an opaque image, BC3 when any texel's alpha is below 255, every mip to 1 x 1
+  (`assets/bc_encode.cpp`: each block's principal axis, inset 1/16, one least-squares refinement kept when it fits better,
+  nearest of four colours; BC3 alpha spans the block's range in eight steps; mips are rounded 2 x 2 means). Kept RGBA8: an
+  image `visual_map` changes per material (a blended material's albedo under an Alpha below 1: its faded copy; every
+  emission image: its dimmed copy).
+- `MESH` welded: identical 48-byte vertices made one (first-use order); the exporter writes three per triangle.
+- `INFO` keeps the .blend's file name only (not its folders).
+- Every other chunk byte for byte.
+
+### The file (`viewer/map_pack.hpp`)
+
+`"S3MP"`, `u32 version` (2), `u8 id[16]` (random), `u32 section count`, `u32 META size`, META (UTF-8 `key=value`: name, title,
+packed, gameplay; readable without the key), then on 16-byte boundaries the table (per section: 4-char tag, `u32 packing`
+(0 stored, 1 XPRESS Huffman, 2 LZMS: Windows' Compression API), `u64 size unpacked`, `u64 offset`, `u64 size stored`) and the
+sections. Each is AES-256-GCM (Windows' bcrypt) of its S3CM file, then the 16-byte tag:
+
+- key: HMAC-SHA256(the game's map pack key, `"s3map v2\0"` + id); nonce: SHA-256(id + tag)[0..12); associated data: the
+  header, META, and the section's tag, packing and size. So any change to a section, to META or to the header fails every
+  open; a section cannot be moved to another pack.
+- `MARK` (stored): `INFO`, `OBJS`, `PREV` and `GAME` (the gameplay hash, 32 bytes): what the map lists open (titles, markers,
+  picture), small.
+- `MAP ` (LZMS): `MATS`, `EMIS`, `LITE`, `LITX`, `GLOW`, `TEXB`, `MESH`, `COLL`, `RAIL`. Reading the whole map also checks the
+  sealed `GAME` against the map's own chunks.
+- Refused, with a sentence in the game's popup ("The map pack X can't be played: it has been changed since it was packed, or
+  it was packed by another build of the game, so it cannot be played."): a failed open, a wrong hash, another version. A
+  changed pack is not listed.
+
+The key: `online/tools/release_gen.cpp` writes `SKATE3_MAP_PACK_SECRET` = SHA-256(`"skate3 community edition map pack\0"` +
+the release key, trimmed and lowercase) beside the online build secret (`online::map_pack_secret()`); no version in it, so
+packs survive the Rust port's version raises. The release key itself never reaches the exe; the secret is never printed. A
+build without the release key seals with all zero: its packs open only in such builds (the packer says so). `main` hands the
+key to `viewer::set_map_pack_key` first thing.
+
+### Online: the gameplay hash
+
+SHA-256 of a map's `MATS`, `COLL`, `RAIL` and `OBJS` chunks (each tag, size and payload, in that order) as the export wrote
+them: its surfaces, solid triangles, rails and markers with every challenge setting; not its look (a texture repainted keeps
+it, a wall moved changes it; `map_pack_tests`). A pack keeps those chunks byte for byte, so the .blend it was made from and
+the pack give the same. `custom_map_gameplay_hash`: a pack's sealed one, a .blend's from its last export in the cache (only
+those four chunks read; kept per file identity for the run). main.cpp's online list adds `/map=<first 16 hex digits>` to
+every custom box's rules key, so the wire key differs for any other map. The hash is the game's own reading of what it will
+load: an edited cache file or a rebuilt .blend gives its own hash and meets only copies with the same edits.
+
+What this does not stop: someone who takes the key out of the game's exe can seal anything (as with the online secret); the
+hash still keeps their map out of other players' games. Offline, a player's own copy is theirs to change.
+
+### Measured (2026-11-28, hidden muted runs, Easy)
+
+- Example Plaza: export 0.5 MB, pack 0.3 MB (1,428 vertices welded to 525), packed in 3.6 s (3.6 s of it Blender's export).
+  Earlier v1 runs: the pack and the .blend draw the same picture (mean difference 0.0024), `validation_messages=0`.
+- The user's snow sesh (scratch copy; the original only read): export 69.1 MB; pack 8.1 MB with LZMS (packed in 10.6 s), 11.6 MB
+  with XPRESS Huffman (5.7 s); the game reads, checks and unpacks it in 267 ms (LZMS) / 99 ms (XPRESS) of a load ready in
+  about 5 s, against 9.9 s from the .blend (Blender's export alone 5 s). LZMS kept: 30% smaller for 0.17 s.
+- `map_pack_tests` (26 checks): BC within 12 of a gradient, welded mesh, RGBA8 kept for the faded glass, the .blend's folders
+  gone, markers-only, refused with another key, a changed byte in MAP, a changed META, a newer version; the hash follows a
+  moved wall and not a repainted texture.
+
+### Not done
+
+- LODs ("maybe generate lods"): the map is drawn as one mesh; a pack could carry simplified copies of far-off pieces, but the
+  renderer has no level-of-detail switch for custom maps yet.
+- Baked collision in the pack (the game builds it at load, beside the visual chain: not on the critical path for snow sesh).

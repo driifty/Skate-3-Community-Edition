@@ -156,16 +156,51 @@ the party to your map.
 Spots under their own heading, after the Spot Battles). Join Public
 Game or Create Private Game as for the game's own spots; the host's Move to Challenge works too. It goes through the same
 online servers as everything else, but only Community Edition players who have the **same map** see and join these games:
-the same `.blend` file name and the same challenge object names, in their `maps` folder, loaded in the game at least once.
-Share the `.blend` with the people you play with.
+the same map name (the `.blend`'s or map pack's file name) and the same challenge object names, in their `maps` folder,
+loaded in the game at least once, and the very same map as skated (below). Share it with the people you play with as a map pack.
 
 Older maps: Photo, Film, Follow the Leader, Street / Tranny Contest, Own the Lot and Death Race boxes are not Party Play or
 online games, so Check My Map reports them and they are left out of the export.
+
+## Share a map
+
+**Pack for Sharing** (the add-on's Map panel, under Share; or File > Export > Skate 3 Map Pack) saves the `.blend` and
+has the game pack the map into one file, `<map name>.s3map`, a *map pack*. The add-on needs the game's path for this
+(Edit > Preferences > Add-ons > Skate 3 Map Tools, as for Play in Game): the game does the packing. From a command line:
+`skate 3.exe --pack-map "<map>.blend" "<out>.s3map"`.
+
+- **Ready to play.** The game loads a pack as it is: no Blender needed and nothing to export, so a friend without
+  Blender can play it, and it loads quicker.
+- **Small.** Identical vertices are merged, textures are stored the way the graphics card takes them (compressed, with
+  their mipmaps), and the whole map is compressed: the user's 69 MB test map packs to 8 MB.
+- **One way and sealed.** A pack has no `.blend` in it and nothing opens one back up: keep your `.blend`, it is the only
+  way to change the map. The pack is sealed by the game: a pack that was changed after it was packed (or written by
+  anything but the game) is refused with a message, not played.
+
+Put the pack in the game's `maps` folder (or a folder inside it), or send it to the people you play with: they put it in
+theirs. It is listed in Challenge Map > Locations and skate.Park > New Park > Custom Maps like any map, and its
+challenges are in Party Play and online.
+
+**Online, only the very same map meets.** A custom map's online games are keyed on the map's name, its challenge boxes
+and their settings, and a fingerprint of everything that can be skated: its walls and ground, rails, surfaces and
+markers. Players with the pack and the map maker playing from the `.blend` it was packed from meet; a copy changed in
+any of those, packed or not, only ever meets copies changed the same way.
+
+**A `.blend` and its pack in one folder** are one map: the game plays the one saved last. Pack for Sharing writes the
+pack beside the `.blend` by default, so the game then plays the pack; save the `.blend` again and it plays the `.blend`
+(and reloads it as you save, as usual).
+
+What a pack changes: the textures are compressed the way retail games compress theirs, so a texture with very fine
+detail can look a little softer than from the `.blend`. A pack is made from the file as saved: hidden objects and
+everything Check My Map leaves out are left out of it too. Nothing of your computer is in it: the `.blend`'s folder
+is left out (only its file name is kept).
+
 ## Limits
 
 - A map is loaded whole: keep it to a size a skate park has, not a city.
 - No pedestrians or traffic.
-- Textures are uploaded uncompressed (with mipmaps): prefer 1024 or 2048 pixel textures.
+- Textures of a `.blend` are uploaded uncompressed (with mipmaps): prefer 1024 or 2048 pixel textures. A map pack's are
+  compressed.
 - A custom challenge runs on a retail game of its type: its rules (rounds, letters) are that game's, apart from the turn
   time (and a Session Spot's scoring).
 - Online, the list of your maps' challenges is read when the game starts: a map you load for the very first time while

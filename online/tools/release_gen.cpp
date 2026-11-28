@@ -1,6 +1,7 @@
 // Build step of online play (online/CMakeLists.txt): writes online_release.inc, the build secret of the Skate 2 Rust
 // port release this build joins, derived from the private release key so that the key itself never reaches the
-// executable.
+// executable. Also the map pack secret (Community Edition map packs, viewer/map_pack.hpp): another one-way derivation of
+// the same key, with no version in it, so a pack stays playable when the release version is raised.
 //
 //   skate3_online_release_gen <key folder> <release version> <game version> <output.inc>
 //
@@ -43,9 +44,16 @@ int main(int argc, char** argv) {
     using skate3::online::Build;
     Build build;
     bool release = false;
-    if (const auto derived = Build::release(read_trimmed(folder + "/release-secret.txt"), version)) {
+    skate3::online::Key32 map_pack{};
+    const std::string release_key = read_trimmed(folder + "/release-secret.txt");
+    if (const auto derived = Build::release(release_key, version)) {
         build = *derived;
         release = true;
+        // SHA-256 of "skate3 community edition map pack\0" and the release key (trimmed, lowercase): no version in it
+        skate3::online::Sha256 hash;
+        hash.update(std::string_view("skate3 community edition map pack\0", 34));
+        hash.update(skate3::online::to_hex(*skate3::online::key_from_hex(release_key)));
+        map_pack = hash.finish();
     }
     std::string server = read_trimmed(folder + "/release-server.txt");
     if (server.empty() || !plain(server)) server = "127.0.0.1:32082";
@@ -58,7 +66,8 @@ int main(int argc, char** argv) {
         << "#define SKATE3_ONLINE_BUILD_SECRET \"" << skate3::online::to_hex(build.secret()) << "\"\n"
         << "#define SKATE3_ONLINE_DEFAULT_SERVER \"" << server << "\"\n"
         << "#define SKATE3_ONLINE_RELEASE_VERSION \"" << version << "\"\n"
-        << "#define SKATE3_ONLINE_GAME_VERSION \"" << game_version << "\"\n";
+        << "#define SKATE3_ONLINE_GAME_VERSION \"" << game_version << "\"\n"
+        << "#define SKATE3_MAP_PACK_SECRET \"" << skate3::online::to_hex(map_pack) << "\"\n";
     if (!out) {
         std::cerr << "skate3_online_release_gen: cannot write " << output << "\n";
         return 1;

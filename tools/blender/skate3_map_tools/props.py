@@ -296,6 +296,7 @@ def register():
     _add(W, "s3ui_overlay", BoolProperty(name="Show Overlay", description="Draw rails, spawns, bounds and challenges in the 3D view", default=True))
     _add(W, "s3ui_problems", CollectionProperty(type=S3_Problem))
     _add(W, "s3ui_problem_index", IntProperty())
+    _add(W, "s3ui_pack_result", StringProperty(name="Last Pack", description="What the last Pack for Sharing made"))
 
 
 def unregister():

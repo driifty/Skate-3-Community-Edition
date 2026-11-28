@@ -3312,18 +3312,21 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             }catch(const std::exception& online_e){std::cout<<"ONLINE no Skate 2 script games: "<<online_e.what()<<'\n';}
             // ==== custom maps ==== the Party Play / online boxes of every custom map that has been loaded once (its last export; the
             // map loaded now has just been exported): games of this port's own key, so only players with the same map meet in them
-            // (custom_party_play.hpp, research/CUSTOM_MAPS.md "Party Play and online").
+            // (custom_party_play.hpp, research/CUSTOM_MAPS.md "Party Play and online"). The key holds the map's gameplay hash
+            // (custom_map_gameplay_hash: its walls, rails, surfaces and markers as skated), so a map changed to cheat, packed or
+            // not, only ever meets copies changed the same way (research/CUSTOM_MAPS.md "Map packs").
             {std::size_t online_custom=0;
                 for(const auto& online_blend:viewer::find_custom_maps(viewer::custom_maps_folder()))if(const auto online_file=viewer::custom_map_last_markers(online_blend)){
                     std::string online_stem=online_blend.stem().string();for(char& online_ch:online_stem)online_ch=static_cast<char>(std::tolower(static_cast<unsigned char>(online_ch)));
                     // a box's own rules (its turn time, a Session Spot's scoring) are part of its key: only the same rules meet
                     const auto online_boxes=party_play::custom_online(*online_file,viewer::custom_map_name(online_blend));
+                    const std::string online_map="/map="+viewer::custom_map_gameplay_hash(online_blend).substr(0,16);
                     for(const auto& [online_list_index,online_row]:party_play::custom_locations(*online_file,viewer::custom_map_name(online_blend),online_blend)){
                         const int online_type=party_play::custom_party_list_type(online_list_index);
                         const auto online_net=online_play::challenge_net_type(online_type);
                         if(!online_net)continue;
                         const auto online_box=online_boxes.find(online_row.challenge);
-                        const std::string online_rules=online_box!=online_boxes.end()?online_box->second.rules:std::string();
+                        const std::string online_rules=(online_box!=online_boxes.end()?online_box->second.rules:std::string())+online_map;
                         online_play::ChallengeInfo online_c{online_row.challenge,online_play::challenge_wire_key(online_row.challenge+online_rules,*online_net,&assets::attrib_hash64,false),*online_net,online_stem,online_row.title};
                         online_c.custom=true;online_c.game_type=online_type;online_c.session_spot=online_box!=online_boxes.end()&&online_box->second.session_spot;
                         online_list.push_back(std::move(online_c));++online_custom;}}
@@ -16730,19 +16733,20 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     std::cout<<"CALL_SKATER leaving the character-creator set ("<<what<<"); called skaters now: "<<(joined.empty()?"none":joined)<<'\n';break;
                 }
                 // ==== custom maps ==== the map's .blend was saved again: reload the map in place (Blender exports it on the way in). The
-                // file is looked at about once a second and must read the same twice in a row, so a save in progress is waited out.
+                // file is looked at about once a second and must read the same twice in a row, so a save in progress is waited out. A
+                // .blend's pack beside it (or a pack's .blend) is watched too: the newer of the two is loaded (custom_map_newest).
                 if(custom_map&&!menu->active()){
                     static std::chrono::steady_clock::time_point next_look{};static std::string seen;
                     if(const auto now_look=std::chrono::steady_clock::now();now_look>=next_look){
                         next_look=now_look+std::chrono::milliseconds(800);
-                        const auto identity=viewer::custom_map_identity(custom_map->blend);
-                        if(identity.empty()||identity==custom_map->identity)seen.clear();
+                        const auto identity=viewer::custom_map_watch(custom_map->blend);
+                        if(identity.empty()||identity==custom_map->watch)seen.clear();
                         else if(seen!=identity)seen=identity;
                         else{
                             seen.clear();
                             const auto& d=lab.body();std::ostringstream at;at<<f(d[4])<<','<<f(d[5])<<','<<f(d[6]);
                             carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
-                            MapTravelRequest request{};request.map=custom_map->blend;request.park=true;request.spawn_at=at.str(); // the same map, spot and heading
+                            MapTravelRequest request{};request.map=viewer::custom_map_newest(custom_map->blend);request.park=true;request.spawn_at=at.str(); // the same map, spot and heading
                             request.spawn_yaw=std::to_string(std::atan2(f(d[24]),f(d[26]))*57.29578f);
                             next_map=request;carried_loader=std::move(menu);
                             std::cout<<"CUSTOM_MAP "<<custom_map->name<<" was saved again: reloading it\n";break;
@@ -20455,8 +20459,12 @@ static int demo_launch(std::vector<std::string>& arguments){
         std::filesystem::path wanted=map.parent_path()/header.map; // a retail world: its name is enough (read from the game's own archives)
         if(viewer::is_custom_map(wanted)){ // a custom map: the .blend of that name in the maps folder
             const auto& folder=skate3::viewer::custom_maps_folder();std::error_code ec;bool found=false;
-            for(const auto& candidate:{folder/std::filesystem::path(header.map).stem()/header.map,folder/header.map,wanted})
-                if(!found&&skate3::io::exists(candidate,ec)){wanted=candidate;found=true;}
+            std::vector<std::filesystem::path> names{header.map}; // a map recorded on its .blend plays on its pack too, and the other way
+            if(std::filesystem::path(header.map).extension()==".blend")names.push_back(std::filesystem::path(header.map).replace_extension(".s3map"));
+            else if(std::filesystem::path(header.map).extension()==".s3map")names.push_back(std::filesystem::path(header.map).replace_extension(".blend"));
+            for(const auto& name:names)
+                for(const auto& candidate:{folder/name.stem()/name,folder/name,map.parent_path()/name})
+                    if(!found&&skate3::io::exists(candidate,ec)){wanted=viewer::custom_map_newest(candidate);found=true;}
             if(!found)return refuse("its map "+header.map+" is not in the maps folder ("+folder.string()+")");
         }
         map=wanted;
@@ -21005,7 +21013,37 @@ static int demo_restart_process(const std::vector<std::string>& arguments,bool w
     CloseHandle(pi.hThread);CloseHandle(pi.hProcess);
     return static_cast<int>(code);
 }
+// ==== map packs ==== `skate 3.exe --pack-map <map.blend> [<out.s3map>] [--blender <blender.exe>]` (the add-on's Pack for Sharing;
+// research/CUSTOM_MAPS.md "Map packs"): Blender exports the map as for playing it, then the game packs and seals it
+// (viewer/map_pack.hpp). No window and no game files are needed; lines S3PACK ... on the output; 0 when packed.
+static int pack_map_command(int argc,char** argv){
+    const std::filesystem::path blend=argv[2];std::filesystem::path out,blender;
+    for(int i=3;i<argc;++i){const std::string_view a=argv[i];
+        if(a=="--blender"&&i+1<argc)blender=argv[++i];
+        else if(out.empty()&&!a.starts_with("--"))out=argv[i];}
+    if(out.empty())out=std::filesystem::path(blend).replace_extension(".s3map");
+    skate3::viewer::CustomMapSettings settings;settings.blender=blender;
+    settings.log=[](const std::string& line){std::cout<<line<<'\n'<<std::flush;};
+    const auto& key=skate3::viewer::map_pack_key();
+    const bool development=std::all_of(key.begin(),key.end(),[](std::uint8_t b){return b==0;});
+    std::cout<<"S3PACK packing "<<blend.string()<<" -> "<<out.string()<<'\n'<<std::flush;
+    const auto began=std::chrono::steady_clock::now();
+    try{
+        const auto r=skate3::viewer::build_map_pack(blend,out,settings);
+        char line[512];
+        std::snprintf(line,sizeof line,"S3PACK OK %s: %.1f MB (the game's export of it is %.1f MB); %zu textures compressed, %zu kept as images; %zu vertices welded to %zu; %.1f s",
+                      out.filename().string().c_str(),r.bytes/1048576.0,r.export_bytes/1048576.0,r.textures_bc,r.textures_rgba,r.vertices,r.welded,
+                      std::chrono::duration<double>(std::chrono::steady_clock::now()-began).count());
+        std::cout<<line<<'\n'<<"S3PACK gameplay "<<r.gameplay.substr(0,16)<<'\n';
+        if(development)std::cout<<"S3PACK WARNING: this build has no release key: only builds without one can open this pack\n";
+        std::cout<<std::flush;
+        return 0;
+    }catch(const std::exception& e){std::cout<<"S3PACK ERROR: "<<e.what()<<'\n'<<std::flush;return 1;}
+}
+
 int main(int argc,char** argv){
+    skate3::viewer::set_map_pack_key(skate3::online::map_pack_secret()); // ==== map packs ==== the key packs are sealed and opened with
+    if(argc>=3&&std::string_view(argv[1])=="--pack-map")return pack_map_command(argc,argv);
     // ==== controller config ==== `skate 3.exe -controller` (the playtest's "controller config.bat"; user 2026-11-18: "make it so
     // theres a command argument for the skate3.exe thats -controller and a bat file in the same folder called controller
     // config"): only the controller settings window, as F8 in the game. Taken out of the arguments the game gets.
