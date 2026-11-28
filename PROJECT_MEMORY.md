@@ -717,3 +717,20 @@ game's `ONLINE_CHALLENGE @tick STATE` lines (theirs count from 1).
   CAS_STAND), a hat bows the head 40 degrees. Exported textures: a part's texture alpha is gloss, not coverage (map_d only for
   alpha_mode != 0). A custom item's grid tile shows the S3CE badge in the DLC icon's place (part_status "dlc" +
   CreateSkaterScreen::shape_override on mIcon's "dlc" frames, which animate from frame 15).
+- Custom items take their model's retail wear styles (Edit Clothing's wear style row): wear styles are other MODELS in the
+  base variant's StyleSubcategory group (a hat without one: MaterialVariantName); each gets the item's texture
+  (CustomCosmetic::styles). Tops, pants and hats only; many models have none (jeans: rolled cuff is its own item).
+- Colours: a record colour is a cac_colour name or "#RRGGBB" (HOST). Hex renders as base = the colour, highlight by the nearest
+  preset's ratio; saved as the nearest preset's palette id plus the exact rendered base / highlight (read back as hex when the
+  rendered base differs from the palette's). New skaters store each zone's default NAME explicitly (red tops, black deck ...),
+  so a custom item treats its zone default as "no colour". Shoes colour = slot 13 (record.txt only). Edit Skater options
+  116..119 = Hue / Saturation / Brightness / Colour Code: gradient bars + mouse drag (CreateSkaterScreen::colour_bar /
+  mouse_sliders; createskater morph row = mMorphmenu.mItem<n>.mMorphLine + mKnob; the description box = mSelection.mBlurb +
+  the unnamed clip of character 75, hidden in menus with these rows). Eye and deck presets have base 0,0,0 (part swaps): match
+  them by swatch (preset_rgb).
+- Every item is recolourable (HOST): a part without a colour mask (pack item, retail not IsColourizable) is tinted "whole" =
+  native bank word 14 / PBR strip word 5 (RGBA8, A 255 on), map.frag multiplies the diffuse fetch (the character shader
+  generator routes i_diffuse through s3_diffuse_grad / _lod). It takes only HEX colours (a preset name in its zone belongs to the
+  masked items; the UI stores presets for it as hex). Host colour slots 13..20 = shoes, glasses, wrist, trucks, wheels,
+  necklace, ring, piercing (record.txt only). A recolour of the shown skater never rebuilds: CasLiveSkater::retinted ->
+  DebugViewer::patch_character_maps streams the patched bank (a full swap re-uploads the scene, ~0.6 s).

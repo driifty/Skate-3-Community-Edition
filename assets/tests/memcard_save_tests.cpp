@@ -114,6 +114,24 @@ void check_record_mapping_with(const CacRecordData& d, const cac::PartDb& db, st
     const auto back = cac::record_from_save(copy, db, *g_attrib);
     if (back.truck != 0.25f || back.morphs[3] != edited.morphs[3] || back.colours[11] != edited.colours[11])
         throw std::runtime_error("record mapping: an edit did not land");
+    // ==== hex colours ==== a top in a hex colour: the nearest preset's palette id (the original game's), the colour itself in the
+    // rendered values, and the same hex back
+    auto hexed = r;
+    hexed.colours[9] = "#3A7F21";
+    auto hex_copy = d;
+    if (!cac::record_to_save(hexed, hex_copy, db, *g_attrib)) throw std::runtime_error("record mapping: a hex colour is not a new look");
+    if (hex_copy.colour_ids[9] == ~std::uint64_t(0)) throw std::runtime_error("record mapping: a hex colour saves no palette id");
+    if (cac::record_from_save(hex_copy, db, *g_attrib).colours[9] != "#3A7F21") throw std::runtime_error("record mapping: a hex colour does not come back");
+    // the eyes' presets tint nothing (base black): a hex eye colour stands for the preset whose swatch is nearest (green_eye's
+    // swatch is about #5E6332)
+    if (const auto* green = g_attrib->find("cac_colour", "green_eye")) {
+        auto eyed = r;
+        eyed.colours[6] = "#5A6034";
+        auto eye_copy = d;
+        cac::record_to_save(eyed, eye_copy, db, *g_attrib);
+        if (eye_copy.colour_ids[6] != std::stoull(green->key, nullptr, 16))
+            throw std::runtime_error("record mapping: a hex eye colour does not save its nearest preset (green_eye)");
+    }
     ++mapped;
 }
 void check_record_mapping(const CacRecordData& d) {
@@ -353,6 +371,50 @@ void check_cas_session(const std::filesystem::path& cas_dir, const std::vector<s
         if (!s.ensure_loaded()) throw std::runtime_error("cas session: no part database");
         if (dlc && s.parts.parts.size() != g_dlc_parts_db->parts.size()) throw std::runtime_error("cas session: the part database is not the --cas-db's");
         if (real_save && !s.from_save) throw std::runtime_error("cas session: the save's skater was not read");
+        { // ==== every item recolourable ==== (HOST) a top that is not IsColourizable takes a colour picked for it as a whole-item tint
+          // (never the zone default); an IsColourizable top keeps the game's colour mask; glasses have a colour slot of their own (14)
+            const auto keep = s.record;
+            const auto tint_line = [&](int slot) {
+                const std::string text = s.profile_text(), want = std::string("tint\t") + cac::slot_name(slot) + '\t';
+                const auto at = text.find(want);
+                return at == std::string::npos ? std::string() : text.substr(at, text.find('\n', at) - at);
+            };
+            int plain = -1, masked = -1, specs = -1;
+            const auto gender_of = [&](int i) { return s.parts.parts[static_cast<std::size_t>(i)].fields[cac::gender]; };
+            const auto my_gender = keep.installed[cac::arm] >= 0 ? gender_of(keep.installed[cac::arm]) : cac::missing16;
+            for (const int i : s.parts.by_slot[cac::outer_torso]) {
+                const auto& p = s.parts.parts[static_cast<std::size_t>(i)];
+                if (p.flag(cac::is_skinned) || gender_of(i) != my_gender || p.flag(cac::is_used_in_game)) continue;
+                if (plain < 0 && !p.flag(cac::is_colourizable)) plain = i;
+                if (masked < 0 && p.flag(cac::is_colourizable)) masked = i;
+            }
+            for (const int i : s.parts.by_slot[cac::glasses]) {
+                const auto g = s.parts.gender(s.parts.parts[static_cast<std::size_t>(i)]);
+                if (specs < 0 && (g == cac::PartDb::unisex || gender_of(i) == my_gender)) specs = i;
+            }
+            if (plain >= 0) {
+                s.record.installed[cac::outer_torso] = plain;
+                s.record.colours[9] = s.default_colour(9);
+                if (!tint_line(cac::outer_torso).empty()) throw std::runtime_error("recolour: a top without a colour mask takes the zone default");
+                s.record.colours[9] = "#3A7F21";
+                if (!tint_line(cac::outer_torso).ends_with("\twhole")) throw std::runtime_error("recolour: a top without a colour mask is not tinted whole");
+            }
+            if (masked >= 0) {
+                s.record.installed[cac::outer_torso] = masked;
+                const auto line = tint_line(cac::outer_torso);
+                if (line.empty() || line.ends_with("\twhole")) throw std::runtime_error("recolour: an IsColourizable top lost its colour mask tint");
+            }
+            if (specs >= 0) {
+                s.record.installed[cac::glasses] = specs;
+                s.record.colours[cac::glasses_colour_slot] = "#102030";
+                const auto line = tint_line(cac::glasses);
+                if (line.empty() || line.find("\t0.0627451,0.12549,0.188235") == std::string::npos)
+                    throw std::runtime_error("recolour: glasses in a hex colour are not tinted (" + line + ")");
+            }
+            s.record = keep;
+            std::printf("recolour: a top without a colour mask %s, an IsColourizable top %s, glasses %s\n", plain >= 0 ? "tinted whole" : "(none)",
+                        masked >= 0 ? "keeps its mask" : "(none)", specs >= 0 ? "tinted" : "(none)");
+        }
         s.record.truck = 0.375f;
         s.record.morphs[2] = 0.125f;
         s.record.style = 1;

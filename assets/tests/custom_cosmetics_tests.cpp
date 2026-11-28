@@ -166,6 +166,14 @@ int main(int argc, char** argv) {
               "the folder reader keeps the good packs (folder order)");
         check(log.size() == 1 && log[0].find("broken") != std::string::npos, "and names the broken one");
 
+        {   // ==== hex colours ==== a record colour "#RRGGBB" (either case) and back
+            const auto c = cac::hex_colour("#3a7F21");
+            check(c && std::abs((*c)[0] - 0x3a / 255.f) < 1e-6f && std::abs((*c)[1] - 0x7f / 255.f) < 1e-6f && std::abs((*c)[2] - 0x21 / 255.f) < 1e-6f,
+                  "hex colour: #3a7F21 parses");
+            check(c && cac::hex_colour_name(*c) == "#3A7F21", "hex colour: back to #3A7F21");
+            check(!cac::hex_colour("red_clothing") && !cac::hex_colour("#12345") && !cac::hex_colour("#12345G") && !cac::hex_colour(""),
+                  "hex colour: a preset name, a short code and a bad digit are not hex colours");
+        }
         // ---- 2. the game data
         const auto cac = game / "content" / "createacharacter.big";
         if (game.empty() || !fs::exists(cac, ec)) {
@@ -234,7 +242,19 @@ int main(int argc, char** argv) {
             for (const auto& r : sources->recipes) mounted.push_back(r.version);
             parts.load_recipe(*sources->part_recipe, mounted, sources->version());
             const auto before = parts.parts.size();
-            check(add_custom_cosmetic_parts(parts) == items.size() && parts.parts.size() == before + items.size(), "every item is an Edit Skater part");
+            std::size_t style_count = 0;
+            for (const auto& c : items) style_count += c.styles.size();
+            check(add_custom_cosmetic_parts(parts) == items.size() && parts.parts.size() >= before + items.size() &&
+                      parts.parts.size() <= before + items.size() + style_count,
+                  "every item is an Edit Skater part, and its wear styles are parts too");
+            const auto styled = [&](std::string_view model) {
+                return std::any_of(items.begin(), items.end(), [&](const CustomCosmetic& c) { return c.model_name == model && !c.styles.empty(); });
+            };
+            check(styled("shortsleeve_tshirt_medium_hem_male") && styled("hoodie_zipup_male") && styled("fitted_cap_male") && styled("fitted_cap_male_4_backward"),
+                  "a tee, a zip hoodie and caps get their retail wear styles (user: \"it default gives it the alternate modes\")");
+            check(!styled("denim_straight_leg_pants_male"), "straight-leg jeans have none (retail: no other model in their wear-style group)");
+            check(std::none_of(items.begin(), items.end(), [](const CustomCosmetic& c) { return c.slot == "SkateBoard" && !c.styles.empty(); }),
+                  "a deck has no wear styles");
             for (const auto& c : items) {
                 const auto what = c.name + " (" + c.slot + " " + c.model_name + ")";
                 check(is_custom_cosmetic_material(c.material) && is_custom_cosmetic_texture(c.texture), what + ": marked ids");
@@ -249,12 +269,27 @@ int main(int argc, char** argv) {
                                                                              : m->second.textures[k].second == base->second.textures[k].second);
                 check(swapped, what + ": the retail variant's maps, the diffuse swapped");
                 const auto* p = parts.find(hex16(c.model), hex16(c.material));
-                check(p && !p->flag(cac::is_colourizable) && !p->flag(cac::is_used_in_game) && p->flag(cac::is_default_wear_style) &&
+                check(p && p->flag(cac::is_colourizable) && !p->flag(cac::is_used_in_game) && p->flag(cac::is_default_wear_style) &&
                           p->fields[cac::unlock] == cac::missing16 && p->thumbnail == "cosmetic-" + hex16(c.material),
-                      what + ": a listed part, not tinted, not locked, its own thumbnail");
+                      what + ": a listed part, recolourable (the whole image), not locked, its own thumbnail");
                 if (p) {
                     check(cac::slot_name(p->slot) == c.slot, what + ": in its model's slot");
-                    check(parts.wear_style_parts(*p) == std::vector<int>{p->index}, what + ": alone in its wear-style group");
+                    const auto group = parts.wear_style_parts(*p); // the item (its group's default) and its wear styles, nothing else
+                    bool own_group = std::find(group.begin(), group.end(), p->index) != group.end() && group.size() <= 1 + c.styles.size();
+                    for (const int g : group) {
+                        const auto& q = parts.parts[static_cast<std::size_t>(g)];
+                        own_group = own_group && (g == p->index || (!q.flag(cac::is_default_wear_style) && q.slot == p->slot &&
+                                                                    custom_cosmetic_by_material(q.material) == &c && q.thumbnail == p->thumbnail));
+                    }
+                    check(own_group, what + ": its own wear-style group: the item and its styles");
+                    for (const auto& s : c.styles) {
+                        const auto sm = sources->db->materials.find(s.material);
+                        bool same_image = sm != sources->db->materials.end();
+                        if (same_image)
+                            for (const auto& [channel, id] : sm->second.textures) same_image = same_image && (channel != "diffuse" || id == c.texture);
+                        check(same_image && s.model != c.model && custom_cosmetic_by_material(s.material) == &c,
+                              what + ": wear style " + s.model_name + " is the same image on another model");
+                    }
                     check(custom_cosmetic_by_material(p->material) == &c, what + ": found by its part's material");
                 }
                 const auto t = load_custom_cosmetic_texture(c.texture);

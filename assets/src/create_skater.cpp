@@ -16,6 +16,7 @@
 #include "skate3/assets/profile_save.hpp"
 #include "skate3/assets/save_cac_recipe.hpp"
 #include "skate3/assets/save_icon_state.hpp"
+#include "skate3/assets/pause_submenus.hpp"
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -584,6 +585,12 @@ constexpr OptionDef kOptions[] = {
     {"ID_CAC_CUSTOMGRAPHIC_SHIRT_LEFTARM", nullptr, -1, f_none, "option", 0, 0, 0}, // 113
     {"ID_CAC_CUSTOMGRAPHIC_SHIRT_RIGHTARM", nullptr, -1, f_none, "option", 0, 0, 0}, // 114
     {"#Custom Logos", nullptr, 37, f_none, "option", 0, 0, 0}, // 115 HOST
+    // ==== hex colours ==== (HOST, user 2026-11-28: "have proper hex selector instead of just preset colours") under a menu's colour
+    // row: three sliders (the morph rows' look, 0..122) and the colour as #RRGGBB (a selector row's text; A types a code)
+    {"#Hue", nullptr, -1, f_none, "morph", 0, 0, 0},        // 116 HOST
+    {"#Saturation", nullptr, -1, f_none, "morph", 0, 0, 0}, // 117 HOST
+    {"#Brightness", nullptr, -1, f_none, "morph", 0, 0, 0}, // 118 HOST
+    {"#Colour Code", nullptr, -1, f_none, "selector", 0, 0, 0}, // 119 HOST
 };
 constexpr int kOptionCount = static_cast<int>(std::size(kOptions));
 struct MenuDef { const char* name; const char* title; int layout, shop, a_text, b_type; std::vector<int> options; };
@@ -608,12 +615,12 @@ const std::array<MenuDef, CasSession::FeState::menu_count> kMenus{{
     {"EditSkaterMain", "ID_CAC_EDITSKATER_TITLE", 3, 0, 1, 1, {0, 1, 46, 47, 48}},
     {"EditSkaterStyle", "ID_CAC_SKATE_STYLE_TITLE", 2, 0, 2, 0, {49, 50, 51, 52, 55, 54, 53}},
     {"BackAlleyPete", "ID_CAC_BODY_MODIFICATION_TITLE", 0, 2, 1, 2, {56, 57, 59, 58, 75, 61, 60, 19, 20}},
-    {"Skin", "ID_CAC_SKIN_TITLE", 3, 2, 2, 0, {62, 96}},
+    {"Skin", "ID_CAC_SKIN_TITLE", 3, 2, 2, 0, {62, 116, 117, 118, 119, 96}},
     {"BodyShape", "ID_CAC_BODY_SHAPE_TITLE", 3, 2, 2, 0, {64, 97}},
-    {"Hair", "ID_CAC_HAIR_TITLE", 3, 2, 2, 0, {65, 66, 96}},
+    {"Hair", "ID_CAC_HAIR_TITLE", 3, 2, 2, 0, {65, 66, 116, 117, 118, 119, 96}},
     {"FacialHair", "ID_CAC_FACIAL_HAIR_TITLE", 3, 2, 2, 0, {67, 96}},
     {"FaceMod", "ID_CAC_FACE_MODIFICATION_TITLE", 0, 2, 2, 2, {69, 70, 71, 72, 73, 74}},
-    {"Eyes", "ID_CAC_EYES_TITLE", 3, 2, 2, 0, {76, 77, 78, 79, 96}},
+    {"Eyes", "ID_CAC_EYES_TITLE", 3, 2, 2, 0, {76, 116, 117, 118, 119, 77, 78, 79, 96}},
     {"Brow", "ID_CAC_BROW_TITLE", 3, 2, 2, 0, {80, 81, 82, 83, 96}},
     {"Nose", "ID_CAC_NOSE_TITLE", 3, 2, 2, 0, {84, 85, 86, 87, 96}},
     {"Jaw", "ID_CAC_JAW_TITLE", 3, 2, 2, 0, {88, 89, 96}},
@@ -928,6 +935,10 @@ bool nullable_slot(int slot) { // CASAssembler::IsNullablePartSlot 0x82541008
 // recipe's rgb blocks carry) and CorrectHair's SetCustomColourApplyToPartID(HAIR). Skin (2..5) always tints the head, arms and
 // legs, and a bare (IsSkinned) torso; hat / top / socks / pants only when the part IsColourizable. Eye (6) and board (11)
 // colours pick parts instead (CasSession::set_colour); eyebrow (7) and facial hair (8) colours tint no part.
+// ==== every item recolourable ==== (HOST) hat / top / socks / pants / shoes take a colour whatever the part (one that is not
+// IsColourizable is tinted whole, and only by a colour picked for it: record_profile_text); a deck that is not a colour deck (not
+// IsColourizable: a graphic) or a pack deck, or any deck under a hex colour (the lightest colour deck, set_colour); the glasses,
+// wrist item, trucks, wheels, necklace, ring and piercing their own slots (14..20).
 int colour_target(const PartDb& db, const Player& pl, int colour_slot) {
     const auto part = [&](int slot) -> const Part* {
         const int i = pl[static_cast<std::size_t>(slot)];
@@ -935,15 +946,27 @@ int colour_target(const PartDb& db, const Player& pl, int colour_slot) {
     };
     const auto flagged = [&](int slot, Flag f) { const Part* p = part(slot); return p && p->flag(f); };
     switch (colour_slot) {
-    case 0: return flagged(hat, is_colourizable) ? hat : -1;
+    case 0: return part(hat) ? hat : -1;
     case 1: return part(hair) ? hair : -1;
     case 2: return part(rostral) ? rostral : -1;
     case 3: return part(arm) ? arm : -1;
     case 4: return part(leg) ? leg : -1;
     case 5: return flagged(outer_torso, is_skinned) ? outer_torso : flagged(inner_torso, is_skinned) ? inner_torso : -1;
-    case 9: return flagged(outer_torso, is_colourizable) && !flagged(outer_torso, is_skinned) ? outer_torso : -1;
-    case 10: return flagged(sock, is_colourizable) ? sock : -1;
-    case 12: return flagged(pants, is_colourizable) ? pants : -1;
+    case 9: return part(outer_torso) && !flagged(outer_torso, is_skinned) ? outer_torso : -1;
+    case 10: return part(sock) ? sock : -1;
+    case 12: return part(pants) ? pants : -1;
+    case 11: { // ==== hex colours ==== (HOST) a deck that is not a colour deck takes a tint (a colour deck's colour is another deck)
+        const Part* p = part(skate_board);
+        return p && (!p->flag(is_colourizable) || is_custom_cosmetic_material(std::strtoull(p->material.c_str(), nullptr, 16))) ? skate_board : -1;
+    }
+    case shoes_colour_slot: return part(feet) ? feet : -1;
+    case glasses_colour_slot: return part(glasses) ? glasses : -1;
+    case wrist_colour_slot: return part(wrist_item) ? wrist_item : -1;
+    case truck_colour_slot: return part(skate_truck) ? skate_truck : -1;
+    case wheel_colour_slot: return part(skate_wheel) ? skate_wheel : -1;
+    case necklace_colour_slot: return part(jewellery) ? jewellery : -1;
+    case ring_colour_slot: return part(accessory) ? accessory : -1;
+    case piercing_colour_slot: return part(piercings) ? piercings : -1;
     default: return -1;
     }
 }
@@ -958,7 +981,147 @@ const Collection* zone_colour(const AttribDb& attrib, const Record& r, int zone)
             }
     return name.empty() ? nullptr : attrib.find("cac_colour", name);
 }
+// ==== hex colours ==== (HOST) GetColourZoneForComponent 0x82541310: skin components 3..5 take the skin zone 2
+int colour_zone(int colour_slot) { return colour_slot >= 3 && colour_slot <= 5 ? 2 : colour_slot; }
+// The zone's default colour name (cac_colour_zone, GetDefaultColourForZone); "" for none
+std::string zone_default_name(const AttribDb& attrib, int zone) {
+    for (const auto* z : attrib.of_class("cac_colour_zone"))
+        if (std::atoi(attrib.field(*z, kZoneSlot).c_str()) == zone) {
+            const auto d = attrib.field(*z, kZoneColour);
+            const auto colon = d.rfind(':');
+            return colon == std::string::npos ? d : d.substr(colon + 1);
+        }
+    return {};
+}
+// The zone's cac_colour family (CasSession::colours_for_zone's), unsorted.
+std::vector<const Collection*> zone_family(const AttribDb& attrib, int zone) {
+    std::string family;
+    for (const auto* z : attrib.of_class("cac_colour_zone"))
+        if (std::atoi(attrib.field(*z, kZoneSlot).c_str()) == zone) {
+            const auto d = attrib.field(*z, kZoneDefault);
+            const auto colon = d.rfind(':');
+            family = colon == std::string::npos ? std::string() : d.substr(colon + 1);
+        }
+    std::vector<const Collection*> out;
+    if (!family.empty())
+        for (const auto* c : attrib.of_class("cac_colour")) if (c->parent == family) out.push_back(c);
+    return out;
+}
+// A preset's colour as the sliders, the code row and a hex colour's match see it: its base (the tint), or its swatch where it
+// tints nothing (base black: the eyes' and decks' presets, which swap parts).
+std::array<float, 3> preset_rgb(const std::array<float, 3>& base, const std::array<float, 4>& swatch) {
+    if (base[0] + base[1] + base[2] > 1e-3f) return base;
+    return {swatch[0], swatch[1], swatch[2]};
+}
+std::array<float, 3> preset_rgb(const AttribDb& attrib, const Collection& c) {
+    const auto b = field_vec(attrib, c, kColourBase), s = field_vec(attrib, c, kColourSwatch);
+    return preset_rgb({b[0], b[1], b[2]}, {s[0], s[1], s[2], s[3]});
+}
+// The zone's preset nearest a colour (preset_rgb): what a hex colour stands for where the game reads a colour's value string (hair /
+// skin part correction, eye and deck part swaps) or saves its palette id. None for a zone without presets (the shoes).
+const Collection* nearest_colour(const AttribDb& attrib, int zone, const std::array<float, 3>& rgb) {
+    const Collection* best = nullptr;
+    float best_d = 0.f;
+    for (const auto* c : zone_family(attrib, zone)) {
+        const auto b = preset_rgb(attrib, *c);
+        float d = 0.f;
+        for (int k = 0; k < 3; ++k) d += (b[std::size_t(k)] - rgb[std::size_t(k)]) * (b[std::size_t(k)] - rgb[std::size_t(k)]);
+        if (!best || d < best_d) { best = c; best_d = d; }
+    }
+    return best;
+}
+// A record colour's base and highlight (Customizations::SetColourization's pair, i_modulateColor1 / 2): a cac_colour's own; a hex
+// colour's base is the colour and its highlight keeps the nearest preset's highlight / base ratio (the two-tone look the presets
+// are authored with). False for no colour.
+bool colour_tones(const AttribDb& attrib, int zone, const std::string& name, std::array<float, 3>& base, std::array<float, 3>& highlight) {
+    if (const auto rgb = hex_colour(name)) {
+        base = highlight = *rgb;
+        if (const auto* n = nearest_colour(attrib, zone, *rgb)) {
+            const auto b = field_vec(attrib, *n, kColourBase), h = field_vec(attrib, *n, kColourHighlight);
+            for (std::size_t k = 0; k < 3; ++k)
+                highlight[k] = std::clamp(b[k] > 1e-3f ? (*rgb)[k] * h[k] / b[k] : (*rgb)[k] + h[k] - b[k], 0.f, 1.f);
+        }
+        return true;
+    }
+    const auto* c = name.empty() ? nullptr : attrib.find("cac_colour", name);
+    if (!c) return false;
+    const auto b = field_vec(attrib, *c, kColourBase), h = field_vec(attrib, *c, kColourHighlight);
+    base = {b[0], b[1], b[2]};
+    highlight = {h[0], h[1], h[2]};
+    return true;
+}
+// A record colour as a cac_colour: its own, or a hex colour's nearest preset.
+const Collection* colour_preset(const AttribDb& attrib, int colour_slot, const std::string& name) {
+    if (name.empty()) return nullptr;
+    if (const auto* c = attrib.find("cac_colour", name)) return c;
+    const auto rgb = hex_colour(name);
+    return rgb ? nearest_colour(attrib, colour_zone(colour_slot), *rgb) : nullptr;
+}
+// CASColourHelper::GetColourSlotForPartSlot (HOST: the shoes' 13 and the other shop items' 14..20)
+int part_colour_slot(int part_slot) {
+    switch (part_slot) {
+    case hat: return 0;
+    case outer_torso: return 9;
+    case sock: return 10;
+    case skate_board: return 11;
+    case pants: return 12;
+    case feet: return shoes_colour_slot;
+    case glasses: return glasses_colour_slot;
+    case wrist_item: return wrist_colour_slot;
+    case skate_truck: return truck_colour_slot;
+    case skate_wheel: return wheel_colour_slot;
+    case jewellery: return necklace_colour_slot;
+    case accessory: return ring_colour_slot;
+    case piercings: return piercing_colour_slot;
+    default: return -1;
+    }
+}
+bool custom_part(const Part& p) { return is_custom_cosmetic_material(hex64(p.material)); }
+// Two parts of the same pack item (the item and its wear styles)
+bool same_custom_item(const PartDb& db, int a, int b) {
+    if (a < 0 || b < 0) return false;
+    const auto* x = custom_cosmetic_by_material(db.parts[static_cast<std::size_t>(a)].material);
+    return x && x == custom_cosmetic_by_material(db.parts[static_cast<std::size_t>(b)].material);
+}
+// ==== every item recolourable ==== (HOST, user 2026-11-28: "make retail shi recolorable too so like EVERY item be recolorable") A
+// part its colour row tints whole (map.frag's whole-item tint: it has no colour mask of its own): a pack item, and a retail part of
+// a colour slot that is not IsColourizable (an IsColourizable one keeps the game's two-tone tint; a bare torso is skin). It starts
+// in its own colours and takes only a colour picked for it.
+bool whole_tint_part(const Part& p) {
+    return part_colour_slot(p.slot) >= 0 && !p.flag(is_skinned) && (custom_part(p) || !p.flag(is_colourizable));
+}
+// One item: one pack item, or one wear-style group of a slot and gender (an item's styles keep the colour picked for it)
+bool same_item(const PartDb& db, int a, int b) {
+    if (a < 0 || b < 0) return false;
+    if (a == b || same_custom_item(db, a, b)) return true;
+    const auto& x = db.parts[static_cast<std::size_t>(a)];
+    const auto& y = db.parts[static_cast<std::size_t>(b)];
+    const auto g = db.wear_style_group(x);
+    return g != missing16 && x.slot == y.slot && x.fields[gender] == y.fields[gender] && g == db.wear_style_group(y);
+}
 } // namespace
+
+std::optional<std::array<float, 3>> cac::hex_colour(std::string_view name) {
+    if (name.size() != 7 || name[0] != '#') return std::nullopt;
+    std::array<float, 3> rgb{};
+    for (std::size_t k = 0; k < 3; ++k) {
+        unsigned v = 0;
+        for (std::size_t d = 0; d < 2; ++d) {
+            const char ch = name[1 + k * 2 + d];
+            const int n = ch >= '0' && ch <= '9' ? ch - '0' : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10 : ch >= 'A' && ch <= 'F' ? ch - 'A' + 10 : -1;
+            if (n < 0) return std::nullopt;
+            v = v * 16 + static_cast<unsigned>(n);
+        }
+        rgb[k] = static_cast<float>(v) / 255.f;
+    }
+    return rgb;
+}
+std::string cac::hex_colour_name(const std::array<float, 3>& rgb) {
+    char s[8];
+    std::snprintf(s, sizeof s, "#%02X%02X%02X", static_cast<unsigned>(std::lround(std::clamp(rgb[0], 0.f, 1.f) * 255.f)),
+                  static_cast<unsigned>(std::lround(std::clamp(rgb[1], 0.f, 1.f) * 255.f)), static_cast<unsigned>(std::lround(std::clamp(rgb[2], 0.f, 1.f) * 255.f)));
+    return s;
+}
 
 const std::array<CasSession::Gesture, 37>& CasSession::gestures() {
     static const std::array<Gesture, 37> table{{
@@ -1017,6 +1180,17 @@ cac::Record cac::record_from_save(const CacRecordData& d, const PartDb& db, cons
     for (std::size_t s = 0; s < 13; ++s) {
         const auto* c = d.colour_ids[s] == ~std::uint64_t(0) ? nullptr : attrib.by_key("cac_colour", d.colour_ids[s]);
         r.colours[s] = c ? c->name : std::string();
+        // ==== hex colours ==== (HOST) a rendered colour that is not its palette entry's: a hex colour (record_to_save keeps the
+        // nearest preset's id for the original game). Eyebrow and facial hair hold the hair's while they follow it.
+        if (!c || s == 7 || s == 8) continue;
+        for (const auto& e : d.custom.colours)
+            if (e.slot == s) {
+                const auto b = field_vec(attrib, *c, kColourBase);
+                bool differs = false;
+                for (std::size_t k = 0; k < 3; ++k) differs = differs || std::abs(b[k] - e.base[k]) > 1.5f / 255.f;
+                if (differs) r.colours[s] = hex_colour_name(e.base);
+                break;
+            }
     }
     r.stamps.clear();
     for (const auto& st : d.custom.stamps)
@@ -1066,25 +1240,24 @@ bool cac::record_to_save(const Record& r, CacRecordData& d, const PartDb& db, co
         e.slot = slot;
         return e;
     };
-    const auto swatch = [&](CacCustomizations::Colour& e, const Collection& c) {
-        const auto b = field_vec(attrib, c, kColourBase), h = field_vec(attrib, c, kColourHighlight);
-        e.base = {b[0], b[1], b[2]};
-        e.highlight = {h[0], h[1], h[2]};
+    const auto paint = [&](CacCustomizations::Colour& e, std::uint32_t s) { // a preset's or a hex colour's pair (colour_tones)
+        std::array<float, 3> b{}, h{};
+        if (colour_tones(attrib, colour_zone(static_cast<int>(s)), r.colours[s], b, h)) { e.base = b; e.highlight = h; }
     };
     for (std::uint32_t s = 0; s < 13; ++s) {
-        const auto* c = r.colours[s].empty() ? nullptr : attrib.find("cac_colour", r.colours[s]);
+        const auto* c = colour_preset(attrib, static_cast<int>(s), r.colours[s]); // a hex colour: its nearest preset's palette id
         const bool colour_changed = r.colours[s] != before.colours[s];
         const int tinted = kColourPart[s];
         if (colour_changed) {
             look = true;
             d.colour_ids[s] = c ? hex64(c->key) : ~std::uint64_t(0);
             const auto old = entry(s); // a copy: entry() may grow the list
-            if (c) swatch(entry(s), *c);
+            if (c) paint(entry(s), s);
             if (s == 1 && c)
                 for (const std::uint32_t follower : {7u, 8u})
                     if (r.colours[follower] == before.colours[follower]) {
                         auto& f = entry(follower);
-                        if (f.base == old.base && f.highlight == old.highlight) swatch(f, *c);
+                        if (f.base == old.base && f.highlight == old.highlight) paint(f, 1);
                     }
         }
         if (tinted >= 0 && (colour_changed || part_changed[static_cast<std::size_t>(tinted)]))
@@ -1281,6 +1454,22 @@ bool CasSession::ensure_loaded() {
     } catch (const std::exception& e) {
         std::cout << "CAS_SAVE the profile's skater is not used: " << e.what() << '\n';
     }
+    if (have) { // ==== hex colours ==== (HOST) the colours 13..20 (shoes and the other shop items): the profile save has no slot for
+        // them, the readable record keeps them. A hex colour of 0..12 it keeps too where the save holds that colour's nearest preset
+        // (a preset picked for an item tinted whole is stored as hex, and a hex within 1.5 / 255 of a preset reads back as the preset)
+        skate3::io::ifstream txt(record_path);
+        for (std::string line; std::getline(txt, line);) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            const auto c = split(line, '\t');
+            if (c.size() < 3 || c[0] != "colour") continue;
+            const int z = std::atoi(c[1].c_str());
+            if (z < 0 || z >= colour_slot_count) continue;
+            auto& now = record.colours[static_cast<std::size_t>(z)];
+            if (z >= shoes_colour_slot) now = c[2];
+            else if (hex_colour(c[2]) && z != 7 && z != 8)
+                if (const auto* near = colour_preset(attrib, z, c[2]); now == c[2] || (near && near->name == now)) now = c[2];
+        }
+    }
     if (!have && record.load(record_path, parts)) {
         skate3::io::ifstream txt(record_path);
         for (std::string line; std::getline(txt, line);) {
@@ -1387,18 +1576,14 @@ bool CasSession::ensure_loaded() {
 }
 std::string CasSession::colour_value(int colour_slot) const {
     if (colour_slot < 0 || static_cast<std::size_t>(colour_slot) >= record.colours.size()) return {};
-    const auto& name = record.colours[static_cast<std::size_t>(colour_slot)];
-    if (name.empty()) return {};
-    const auto* c = attrib.find("cac_colour", name);
+    const auto* c = colour_preset(attrib, colour_slot, record.colours[static_cast<std::size_t>(colour_slot)]);
     return c ? attrib.field(*c, kColourValue) : std::string();
 }
 namespace {
 // CasSession::colour_value for any record (the session's own record, or another CAC slot's: slot_profile_text)
 std::string record_colour_value(const AttribDb& attrib, const Record& r, int colour_slot) {
     if (colour_slot < 0 || static_cast<std::size_t>(colour_slot) >= r.colours.size()) return {};
-    const auto& name = r.colours[static_cast<std::size_t>(colour_slot)];
-    if (name.empty()) return {};
-    const auto* c = attrib.find("cac_colour", name);
+    const auto* c = colour_preset(attrib, colour_slot, r.colours[static_cast<std::size_t>(colour_slot)]);
     return c ? attrib.field(*c, kColourValue) : std::string();
 }
 // built()'s correction of a record: CASAssembler::Correct 0x8253F648 (HAIR / SKIN colours), then Correct's stamp tail
@@ -1417,7 +1602,15 @@ Record corrected_record(const PartDb& parts, const AttribDb& attrib, Record r, b
 
 cac::Record CasSession::built(bool going_into_game) const {
     auto r = record;
-    if (preview >= 0) r.installed[static_cast<std::size_t>(parts.parts[static_cast<std::size_t>(preview)].slot)] = preview;
+    if (preview >= 0) {
+        const auto& p = parts.parts[static_cast<std::size_t>(preview)];
+        auto& slot = r.installed[static_cast<std::size_t>(p.slot)];
+        // ==== hex colours ==== (HOST) an item tinted whole previewed in the grid shows its own colours (the slot's colour is another
+        // item's)
+        if (whole_tint_part(p) && !same_item(parts, slot, preview))
+            if (const int cs = part_colour_slot(p.slot); cs >= 0) r.colours[static_cast<std::size_t>(cs)].clear();
+        slot = preview;
+    }
     return corrected_record(parts, attrib, std::move(r), going_into_game);
 }
 namespace {
@@ -1539,11 +1732,27 @@ std::string record_profile_text(const PartDb& parts, const AttribDb& attrib, con
     out << "scalar\ttruck\t" << r.truck << "\nscalar\twheel\t" << r.wheel << "\nposture\t" << r.posture << '\n';
     for (std::size_t z = 0; z < r.colours.size(); ++z) if (!r.colours[z].empty()) out << "colour\t" << z << '\t' << r.colours[z] << '\n';
     for (int c = 0; c < static_cast<int>(r.colours.size()); ++c) { // the colourization each part takes: cac_colour base, highlight
-        const int target = colour_target(parts, r.installed, c);
-        const auto* col = target < 0 ? nullptr : zone_colour(attrib, r, c >= 3 && c <= 5 ? 2 : c); // GetColourZoneForComponent 0x82541310
-        if (!col) continue;
-        const auto b = field_vec(attrib, *col, kColourBase), h = field_vec(attrib, *col, kColourHighlight);
-        out << "tint\t" << slot_name(target) << '\t' << b[0] << ',' << b[1] << ',' << b[2] << '\t' << h[0] << ',' << h[1] << ',' << h[2] << '\n';
+        int target = colour_target(parts, r.installed, c);
+        // ==== every item recolourable ==== (HOST) a colour deck under a hex colour (the lightest colour deck: set_colour) is tinted by it
+        if (target < 0 && c == 11 && r.installed[skate_board] >= 0 && hex_colour(r.colours[11])) target = skate_board;
+        if (target < 0) continue;
+        const int zone = colour_zone(c); // GetColourZoneForComponent 0x82541310
+        // ==== hex colours ==== (HOST) a preset or a hex colour; an item tinted whole (and any deck) takes only a colour picked for it
+        // and says so ("whole": CasLiveSkater multiplies its whole image, not the program's colour mask)
+        std::string name = zone < static_cast<int>(r.colours.size()) ? r.colours[static_cast<std::size_t>(zone)] : std::string();
+        const auto& worn = parts.parts[static_cast<std::size_t>(r.installed[static_cast<std::size_t>(target)])];
+        const bool whole = whole_tint_part(worn) || target == skate_board;
+        if (whole) {
+            // only a colour picked for it: the UI stores those as hex (a preset too). A preset name is the zone's colour for the
+            // items with a colour mask (the zone default of a new skater, or the last such item's: a save from the original game)
+            // and leaves it in its own colours.
+            if (!hex_colour(name)) name.clear();
+        } else if (name.empty())
+            if (const auto* d = zone_colour(attrib, r, zone)) name = d->name;
+        std::array<float, 3> b{}, h{};
+        if (!colour_tones(attrib, zone, name, b, h)) continue;
+        out << "tint\t" << slot_name(target) << '\t' << b[0] << ',' << b[1] << ',' << b[2] << '\t' << h[0] << ',' << h[1] << ',' << h[2]
+            << (whole ? "\twhole" : "") << '\n';
     }
     // the stamps: the part each one decorates (key -> slot; the upper tattoo on the torso while topless), the stamp's Misc
     // material id, its zone's placement and the zone slot; cas_build.py gives the part the stamp sheet as i_decal and the
@@ -1601,7 +1810,7 @@ std::string CasSession::default_colour(int colour_slot) const {
 }
 void CasSession::set_colour(int colour_slot, const std::string& name) {
     record.colours[static_cast<std::size_t>(colour_slot)] = name;
-    const auto* c = attrib.find("cac_colour", name);
+    const auto* c = colour_preset(attrib, colour_slot, name); // a hex colour: its nearest preset (HOST)
     const auto value = c ? attrib.field(*c, kColourValue) : std::string(); // CASColourHelper::GetCASColourName
     auto& installed = record.installed;
     if (colour_slot == 6 && installed[organ] >= 0) { // CACPartDB::GetAlternateEyeColourPartID 0x82DDC078: this gender's eyes in the colour
@@ -1612,11 +1821,23 @@ void CasSession::set_colour(int colour_slot, const std::string& name) {
                 if (p.fields[gender] == cur.fields[gender] && parts.text(p, eye_colour) == value) { installed[organ] = i; break; }
             }
     }
+    // ==== hex colours ==== (HOST) a deck tinted whole (a pack deck, a graphic deck) keeps itself and takes the colour as a tint
+    // (colour_target 11)
+    if (colour_slot == 11 && installed[skate_board] >= 0 && whole_tint_part(parts.parts[static_cast<std::size_t>(installed[skate_board])])) return;
     if (colour_slot == 11) { // CACPartDB::GetAlternateBoardColourPartID 0x82DDC160: the first logoable CAS-only deck in the colour
+        // ==== every item recolourable ==== (HOST) a hex colour: the lightest colour deck, which the colour then tints (exact)
+        std::string want = value;
+        if (hex_colour(name)) {
+            float best = -1.f;
+            for (const auto* z : zone_family(attrib, 11)) {
+                const auto rgb = preset_rgb(attrib, *z);
+                if (rgb[0] + rgb[1] + rgb[2] > best) { best = rgb[0] + rgb[1] + rgb[2]; want = attrib.field(*z, kColourValue); }
+            }
+        }
         int deck = -1;           // (kInvalidPartID when none, as SetInstalledPartID then stores)
         for (const int i : parts.by_slot[skate_board]) {
             const auto& p = parts.parts[static_cast<std::size_t>(i)];
-            if (!p.flag(is_used_in_game) && p.flag(is_logoable) && parts.text(p, deck_colour) == value) { deck = i; break; }
+            if (!p.flag(is_used_in_game) && p.flag(is_logoable) && parts.text(p, deck_colour) == want) { deck = i; break; }
         }
         installed[skate_board] = deck;
     }
@@ -1675,8 +1896,10 @@ std::optional<AptValue> ConfirmPopup::native(std::string_view object, std::strin
 CreateSkaterScreen::CreateSkaterScreen(std::shared_ptr<const AptMovieContext> movie, CasSession& session)
     : RetailScreen(std::move(movie), "CreateSkater", {}), s_(session) {}
 void CreateSkaterScreen::render(std::vector<render::UiVertex>& v, std::vector<render::UiBatch>& b) const {
+    slider_bars_.clear(); // ==== hex colours ==== colour_bar puts back the ones drawn now
     RetailScreen::render(v, b);
     if (popup_screen && popup_screen->is_open()) popup_screen->render(v, b);
+    if (hex_popup && hex_popup->is_open()) hex_popup->render(v, b); // ==== hex colours ==== the typed colour code, over the menu
 }
 
 void CreateSkaterScreen::on_prepare() {
@@ -1684,6 +1907,7 @@ void CreateSkaterScreen::on_prepare() {
 }
 void CreateSkaterScreen::on_open() { // OnEnter 0x825FB0F8, then SetScreenState(EditSkaterMain)
     s_.active = true;
+    blurb_hidden_ = false; // ==== hex colours ==== a new movie shows its own
     if (!resume || stack_.empty()) {
         s_.fe.unlimited_logo_scaling = read_local_cas_unlimited_scaling();
         for (std::size_t m = 0; m < menus_.size(); ++m) menus_[m] = {0, 0, kMenus[m].options};
@@ -1978,6 +2202,7 @@ std::string CreateSkaterScreen::part_status(int part) const { // GetPartStatus 0
 // the icon's shapes are replaced by the S3CE mark: drawn once (for mIcon's first shape) over the box the glyph occupies, the rest
 // left out; the tile's own transform and fades apply (draw.place, draw.alpha).
 bool CreateSkaterScreen::shape_override(const AptInstance& inst, const CustomControlDraw& draw) const {
+    if (colour_bar(inst, draw)) return true; // ==== hex colours ==== the sliders' gradient bars and knobs
     if (!custom_item_icon) return false;
     static const bool trace = [] { // HOST diagnostic: SKATE3_CAS_ICON_TRACE=1 logs the tile shapes seen (once each) and the badges drawn
         char* e = nullptr; std::size_t n = 0;
@@ -2119,7 +2344,11 @@ void CreateSkaterScreen::set_screen_state(int menu) { // SetScreenState 0x82600A
     case m_wear_styles: {
         options.clear();
         const Part* cur = current_part_ >= 0 ? &db.parts[static_cast<std::size_t>(current_part_)] : nullptr;
-        if (cur && cur->flag(is_colourizable)) options.push_back(98);
+        // ==== every item recolourable ==== (HOST) every item of a colour slot: the zone's presets (when it has any) and the sliders
+        if (cur && part_colour_slot(cur->slot) >= 0 && (cur->flag(is_colourizable) || whole_tint_part(*cur))) {
+            if (!s_.colours_for_zone(part_colour_slot(cur->slot)).empty()) options.push_back(98);
+            for (const int row : {116, 117, 118, 119}) options.push_back(row); // ==== hex colours ====
+        }
         if (cur && cur->slot != skate_board && wear_alternates(current_part_).size() > 1) {
             const auto alts = wear_alternates(current_part_);
             wear_index_ = static_cast<int>(std::find(alts.begin(), alts.end(), installed(cur->slot)) - alts.begin());
@@ -2248,7 +2477,11 @@ void CreateSkaterScreen::set_screen_state(int menu) { // SetScreenState 0x82600A
         break;
     default: break;
     }
-    if (old_banner != banner_) queue_state(51);
+    // ==== hex colours ==== (HOST) a menu with the Colour sliders shows no info panel: its rows reach down where the panel sits
+    // (Hair 7 rows, Eyes 9; the morph layout shows every row)
+    const bool old_rows = colour_rows_;
+    colour_rows_ = std::find(options.begin(), options.end(), 116) != options.end();
+    if (old_banner != banner_ || old_rows != colour_rows_) queue_state(51);
     queue_state(kMenus[menu].layout);
 }
 
@@ -2433,8 +2666,7 @@ int CreateSkaterScreen::colour_slot(int option) const { // sub_82603E98: option 
     case 76: return 6; // eye
     case 98: {         // CASColourHelper::GetColourSlotForPartSlot
         if (current_part_ < 0) return -1;
-        const int slot = s_.parts.parts[static_cast<std::size_t>(current_part_)].slot;
-        return slot == hat ? 0 : slot == outer_torso ? 9 : slot == sock ? 10 : slot == skate_board ? 11 : slot == pants ? 12 : -1;
+        return part_colour_slot(s_.parts.parts[static_cast<std::size_t>(current_part_)].slot);
     }
     default: return -1;
     }
@@ -2445,7 +2677,292 @@ int CreateSkaterScreen::colour_index(int option) const { // GetColourIndex 0x826
     const auto colours = s_.colours_for_zone(slot);
     const auto& chosen = s_.record.colours[static_cast<std::size_t>(slot)];
     for (std::size_t i = 0; i < colours.size(); ++i) if (colours[i].name == chosen) return static_cast<int>(i);
+    if (const auto rgb = hex_colour(chosen)) { // ==== hex colours ==== the nearest preset
+        int best = 0;
+        float best_d = 1e9f;
+        for (std::size_t i = 0; i < colours.size(); ++i) {
+            const auto c = preset_rgb(colours[i].base, colours[i].swatch); // as nearest_colour matches
+            float d = 0.f;
+            for (std::size_t k = 0; k < 3; ++k) d += (c[k] - (*rgb)[k]) * (c[k] - (*rgb)[k]);
+            if (d < best_d) { best_d = d; best = static_cast<int>(i); }
+        }
+        return best;
+    }
     return 0;
+}
+// ==== hex colours ==== (HOST, user 2026-11-28: "select off the default colors when im not on it cause im scrolling left on the hue
+// and its still tryna pick a default color") The swatch the colour row highlights (GetIntegerValue; the movie puts its item<n> on
+// the selected frame, -1 selects none): the record's preset, or the preset a hex colour is exactly (a preset picked for an item
+// tinted whole is kept as its hex); none for any other hex colour, or for an item tinted whole still in its own colours (a
+// preset name there is the zone's, not its). The eyes keep the nearest: their colour is that preset's eye part.
+int CreateSkaterScreen::shown_colour_index(int option) const {
+    const int slot = colour_slot(option);
+    if (slot < 0) return 0;
+    const auto& chosen = s_.record.colours[static_cast<std::size_t>(slot)];
+    if (slot == 6) return colour_index(option);
+    if (!hex_colour(chosen)) {
+        const bool whole = option == 98 && current_part_ >= 0 && whole_tint_part(s_.parts.parts[static_cast<std::size_t>(current_part_)]);
+        return whole ? -1 : colour_index(option);
+    }
+    const auto colours = s_.colours_for_zone(slot);
+    for (std::size_t i = 0; i < colours.size(); ++i)
+        if (hex_colour_name(preset_rgb(colours[i].base, colours[i].swatch)) == chosen) return static_cast<int>(i);
+    return -1;
+}
+namespace {
+std::array<float, 3> rgb_to_hsv(const std::array<float, 3>& c) {
+    const float mx = std::max({c[0], c[1], c[2]}), mn = std::min({c[0], c[1], c[2]}), d = mx - mn;
+    float h = 0.f;
+    if (d > 1e-6f) {
+        if (mx == c[0]) h = std::fmod((c[1] - c[2]) / d + 6.f, 6.f);
+        else if (mx == c[1]) h = (c[2] - c[0]) / d + 2.f;
+        else h = (c[0] - c[1]) / d + 4.f;
+        h /= 6.f;
+    }
+    return {h, mx > 1e-6f ? d / mx : 0.f, mx};
+}
+std::array<float, 3> hsv_to_rgb(const std::array<float, 3>& hsv) {
+    const float h = std::fmod(std::clamp(hsv[0], 0.f, 1.f) * 6.f, 6.f), s = std::clamp(hsv[1], 0.f, 1.f), v = std::clamp(hsv[2], 0.f, 1.f);
+    const float c = v * s, x = c * (1.f - std::abs(std::fmod(h, 2.f) - 1.f)), m = v - c;
+    std::array<float, 3> rgb{};
+    switch (static_cast<int>(h)) {
+    case 0: rgb = {c, x, 0.f}; break;
+    case 1: rgb = {x, c, 0.f}; break;
+    case 2: rgb = {0.f, c, x}; break;
+    case 3: rgb = {0.f, x, c}; break;
+    case 4: rgb = {x, 0.f, c}; break;
+    default: rgb = {c, 0.f, x}; break;
+    }
+    for (auto& k : rgb) k += m;
+    return rgb;
+}
+} // namespace
+int CreateSkaterScreen::menu_colour_slot(int menu) const {
+    if (menu == m_wear_styles) return colour_slot(98); // the edited part's (also without a preset row)
+    for (const int o : menus_[static_cast<std::size_t>(menu)].options)
+        if (o >= 0 && std::string_view(kOptions[o].type) == "color") return colour_slot(o);
+    return -1;
+}
+std::array<float, 3> CreateSkaterScreen::colour_rgb(int slot) const {
+    if (slot < 0 || static_cast<std::size_t>(slot) >= s_.record.colours.size()) return {1.f, 1.f, 1.f};
+    const auto& name = s_.record.colours[static_cast<std::size_t>(slot)];
+    if (const auto rgb = hex_colour(name)) return *rgb;
+    std::string preset = name;
+    const bool pack_item = current_part_ >= 0 && part_colour_slot(s_.parts.parts[static_cast<std::size_t>(current_part_)].slot) == slot &&
+                           whole_tint_part(s_.parts.parts[static_cast<std::size_t>(current_part_)]); // an item tinted whole
+    if (pack_item && preset == s_.default_colour(slot)) preset.clear(); // the zone default: the item's own colours
+    if (preset.empty() && !pack_item) preset = s_.default_colour(slot); // an item tinted whole without a colour: its own (white)
+    if (const auto* c = preset.empty() ? nullptr : s_.attrib.find("cac_colour", preset)) return preset_rgb(s_.attrib, *c);
+    return {1.f, 1.f, 1.f};
+}
+std::array<float, 3>& CreateSkaterScreen::colour_hsv(int slot) const {
+    const auto& name = s_.record.colours[static_cast<std::size_t>(slot)];
+    if (!hsv_dirty_ && (slot != hsv_slot_ || name != hsv_for_)) { // another colour: the sliders follow it
+        hsv_ = rgb_to_hsv(colour_rgb(slot));
+        hsv_slot_ = slot;
+        hsv_for_ = name;
+    }
+    return hsv_;
+}
+void CreateSkaterScreen::commit_hsv() {
+    if (!hsv_dirty_ || hsv_slot_ < 0) return;
+    hsv_dirty_ = false;
+    hsv_ticks_ = 0;
+    const auto name = hex_colour_name(hsv_to_rgb(hsv_));
+    hsv_for_ = name; // the hue stays where the slider left it (a grey has none of its own)
+    if (s_.record.colours[static_cast<std::size_t>(hsv_slot_)] == name) return;
+    s_.set_colour(hsv_slot_, name);
+    changed();
+}
+// Per FE tick on a slider row: the value moves as the morph sliders' do (cac_fe_morph_settings threshold / step, the stick or the
+// d-pad held), the shown value at once; the colour goes into the record when the stick is let go and every kColourCommitTicks
+// while it is held. Also while a rebuild is pending (the value moves, the colour waits).
+// ==== hex colours ==== (HOST) every 2 ticks since a recolour is drawn in place (CasLiveSkater::retinted, no rebuild); it was
+// every 12 while each colour rebuilt the skater.
+constexpr int kColourCommitTicks = 2;
+bool CreateSkaterScreen::colour_sliders(float left_x, float dpad_x) {
+    const int menu = top();
+    if (kMenus[menu].layout != 3) return false;
+    const int o = option_at(menu, menus_[static_cast<std::size_t>(menu)].current);
+    if (o < 116 || o > 118) return false;
+    const int slot = menu_colour_slot(menu);
+    if (slot < 0) return true;
+    const auto* settings = s_.attrib.find("cac_fe_morph_settings", "default");
+    const float threshold = settings ? field_float(s_.attrib, *settings, "Hash_2A501F561E088458", .1f) : .1f;
+    const float step = settings ? field_float(s_.attrib, *settings, "Hash_2D4497B70742FD97", .01f) : .01f;
+    const int dir = (left_x > threshold || dpad_x > threshold) ? 1 : (left_x < -threshold || dpad_x < -threshold) ? -1 : 0;
+    morph_sound_ = dir != 0;
+    if (dir != 0) {
+        auto& value = colour_hsv(slot)[static_cast<std::size_t>(o - 116)];
+        value = std::clamp(value + static_cast<float>(dir) * step, 0.f, 1.f);
+        hsv_dirty_ = drag_moved_ = true;
+        ++hsv_ticks_;
+        queue_state(50); // UpdateItemValue: the slider and the code row
+        flush_states();
+    }
+    if (hsv_dirty_ && !s_.swapping() && (dir == 0 || hsv_ticks_ >= kColourCommitTicks)) {
+        const bool released = dir == 0;
+        commit_hsv();
+        if (released) { set_screen_state(top()); drag_moved_ = false; } // the code row (and the presets' pick) follow once let go
+        else queue_state(50);
+        flush_states();
+    } else if (dir == 0 && !hsv_dirty_ && std::exchange(drag_moved_, false)) { // let go just after a 12-tick step put it in
+        set_screen_state(top());
+        flush_states();
+    }
+    return true;
+}
+void CreateSkaterScreen::open_hex_entry(int slot) {
+    if (slot < 0) return;
+    if (!hex_popup) { events.push_back("CreateSkater: no popup/sk8popup movie, a colour code cannot be typed"); return; }
+    hex_popup->title_id = "#Colour code RRGGBB (now " + hex_colour_name(colour_rgb(slot)) + ")";
+    hex_popup->initial_text = [] { return std::string(); };
+    hex_popup->max_length = 7;
+    hex_popup->valid_characters = "#0123456789abcdefABCDEF";
+    hex_popup->accepted = [this, slot](const std::string& text) { typed_hex_ = std::make_pair(slot, text); };
+    hex_popup->open();
+}
+// The slider rows are the morph rows' look: mMorphmenu.mItem<n> (n counted from the menu's first shown row) holds the line
+// mMorphLine (one textured shape, local 2..238 x 0..9) and the knob mKnob drawn over it. In their place each Colour slider gets
+// a bar showing what it does (Hue: every hue at full saturation and brightness; Saturation: grey to the full colour at the
+// current brightness; Brightness: black to the colour at full brightness) and a knob at the slider's value, filled with the
+// current colour (outlined blue on the highlighted row). The movie's own knob is left out. Each bar's place is kept for the mouse.
+bool CreateSkaterScreen::colour_bar(const AptInstance& inst, const CustomControlDraw& draw) const {
+    const AptInstance* part = inst.parent();
+    if (!part || (part->name() != "mMorphLine" && part->name() != "mKnob")) return false;
+    const AptInstance* item = part->parent();
+    if (!item || !item->name().starts_with("mItem") || !item->parent() || item->parent()->name() != "mMorphmenu") return false;
+    const int menu = top();
+    if (kMenus[menu].layout != 3) return false;
+    const auto& rec = menus_[static_cast<std::size_t>(menu)];
+    const int row = rec.window + std::atoi(item->name().c_str() + 5);
+    const int o = option_at(menu, row);
+    const int slot = o >= 116 && o <= 118 ? menu_colour_slot(menu) : -1;
+    if (slot < 0) return false;
+    if (part->name() == "mKnob") return true; // drawn with the bar
+    const auto hsv = colour_hsv(slot);
+    const float alpha = std::clamp(draw.alpha, 0.f, 1.f);
+    const auto quad = [&](float x0, float y0, float x1, float y1, const std::array<float, 3>& left, const std::array<float, 3>& right, float a) {
+        const auto start = static_cast<std::uint32_t>(draw.vertices.size());
+        const auto corner = [&](float x, float y, const std::array<float, 3>& c) {
+            render::UiVertex v;
+            draw.place(x, y, v);
+            for (std::size_t k = 0; k < 3; ++k) v.colour[k] = c[k];
+            v.colour[3] = a * alpha;
+            v.texture = std::numeric_limits<std::uint32_t>::max(); // untextured
+            draw.vertices.push_back(v);
+        };
+        corner(x0, y0, left); corner(x1, y0, right); corner(x1, y1, right);
+        corner(x0, y0, left); corner(x1, y1, right); corner(x0, y1, left);
+        draw.batches.push_back(render::UiBatch{start, 6, false});
+    };
+    constexpr float x0 = 4.f, x1 = 236.f, y0 = .5f, y1 = 8.5f; // the bar, over the line
+    constexpr std::array<float, 3> black{0.f, 0.f, 0.f}, white{1.f, 1.f, 1.f}, glow{.35f, .78f, 1.f};
+    quad(x0 - 1.5f, y0 - 1.5f, x1 + 1.5f, y1 + 1.5f, black, black, .75f);
+    switch (o) {
+    case 116: // RGB is linear in hue between the six primaries and secondaries
+        for (int k = 0; k < 6; ++k)
+            quad(x0 + (x1 - x0) * static_cast<float>(k) / 6.f, y0, x0 + (x1 - x0) * static_cast<float>(k + 1) / 6.f, y1,
+                 hsv_to_rgb({static_cast<float>(k) / 6.f, 1.f, 1.f}), hsv_to_rgb({static_cast<float>(k + 1) / 6.f, 1.f, 1.f}), 1.f);
+        break;
+    case 117: quad(x0, y0, x1, y1, hsv_to_rgb({hsv[0], 0.f, hsv[2]}), hsv_to_rgb({hsv[0], 1.f, hsv[2]}), 1.f); break;
+    default: quad(x0, y0, x1, y1, black, hsv_to_rgb({hsv[0], hsv[1], 1.f}), 1.f); break;
+    }
+    const float at = x0 + (x1 - x0) * std::clamp(hsv[static_cast<std::size_t>(o - 116)], 0.f, 1.f);
+    quad(at - 5.5f, -5.5f, at + 5.5f, 14.5f, black, black, .8f);
+    quad(at - 4.f, -4.f, at + 4.f, 13.f, row == rec.current ? glow : white, row == rec.current ? glow : white, 1.f);
+    quad(at - 2.5f, -2.5f, at + 2.5f, 11.5f, hsv_to_rgb(hsv), hsv_to_rgb(hsv), 1.f);
+    render::UiVertex a, b, c, d; // the mouse's band: the bar's length, a row's height around it
+    draw.place(x0, -14.f, a); draw.place(x1, 23.f, b); draw.place(x0, 23.f, c); draw.place(x1, -14.f, d);
+    slider_bars_.push_back({menu, row, std::min({a.position[0], b.position[0], c.position[0], d.position[0]}),
+                            std::max({a.position[0], b.position[0], c.position[0], d.position[0]}),
+                            std::min({a.position[1], b.position[1], c.position[1], d.position[1]}),
+                            std::max({a.position[1], b.position[1], c.position[1], d.position[1]})});
+    return true;
+}
+// A menu with the Colour sliders shows every row (the morph layout does not scroll), down where mSelection's description box
+// sits: its text (mBlurb) and backing (the unnamed clip of character 75, holding the box shape 74) are hidden while such a menu
+// is up (Hair has 7 rows, Eyes 9), every frame (the movie's own transitions may show them), and given back their visibility after.
+void CreateSkaterScreen::hide_blurb(bool hide) {
+    if (!hide && !blurb_hidden_) return;
+    auto* movie = player();
+    if (!movie) return;
+    AptInstance* selection = nullptr;
+    const std::function<void(AptInstance&, int)> look = [&](AptInstance& at, int depth) {
+        if (selection || depth > 4) return;
+        if (at.name() == "mSelection") { selection = &at; return; }
+        at.for_each_child([&](AptInstance& c) { look(c, depth + 1); });
+    };
+    look(movie->root(), 0);
+    if (!selection) return;
+    std::array<AptInstance*, 2> parts{};
+    selection->for_each_child([&](AptInstance& c) {
+        if (c.name() == "mBlurb") parts[0] = &c;
+        else if (c.name().empty() && c.character_id() == 75) parts[1] = &c;
+    });
+    for (std::size_t k = 0; k < parts.size(); ++k) {
+        if (!parts[k]) continue;
+        if (hide) {
+            if (!blurb_hidden_) blurb_shown_[k] = parts[k]->visible();
+            parts[k]->set_visible(false);
+        } else parts[k]->set_visible(blurb_shown_[k]);
+    }
+    blurb_hidden_ = hide;
+}
+// Per tick, before the stick: a press on a bar highlights its row (SetScreenState, as a typed colour redraws the rows) and the
+// value follows the pointer along the bar while the button is held; the colour goes into the record every kColourCommitTicks
+// while it moves and when the button is let go, as with the stick.
+bool CreateSkaterScreen::mouse_sliders() {
+    const bool pressed = pointer_down_ && !pointer_was_down_;
+    pointer_was_down_ = pointer_down_;
+    const int menu = top();
+    const auto bar = [&](int row) -> const SliderBar* {
+        for (const auto& b : slider_bars_) if (b.menu == menu && b.row == row) return &b;
+        return nullptr;
+    };
+    if (drag_row_ < 0) {
+        if (!pressed || kMenus[menu].layout != 3) return false;
+        const float pad = .03f; // a little past either end still counts (0 or 1)
+        for (const auto& b : slider_bars_)
+            if (b.menu == menu && pointer_[0] >= b.x0 - pad && pointer_[0] <= b.x1 + pad && pointer_[1] >= b.y0 && pointer_[1] <= b.y1)
+                drag_row_ = b.row;
+        if (drag_row_ < 0) return false;
+        drag_menu_ = menu;
+        auto& rec = menus_[static_cast<std::size_t>(menu)];
+        if (rec.current != drag_row_) {
+            commit_hsv();
+            rec.current = drag_row_;
+            set_screen_state(menu);
+            flush_states();
+        }
+    } else if (!pointer_down_ || menu != drag_menu_) { // let go: the colour goes in (while a rebuild runs, colour_sliders puts it in after)
+        drag_row_ = -1;
+        if (std::exchange(drag_moved_, false) && menu == drag_menu_ && !(hsv_dirty_ && s_.swapping())) {
+            commit_hsv();            // (nothing when it already went in at the last 12-tick step)
+            set_screen_state(top()); // the code row and the presets' pick follow
+            flush_states();
+        }
+        return false;
+    }
+    const int o = option_at(menu, drag_row_);
+    const int slot = o >= 116 && o <= 118 ? menu_colour_slot(menu) : -1;
+    const auto* b = bar(drag_row_);
+    if (slot < 0 || !b) return true;
+    // the bar's own ends are its band's x0 / x1 (colour_bar places both from local x 4 and 236)
+    const float value = std::clamp((pointer_[0] - b->x0) / std::max(1e-6f, b->x1 - b->x0), 0.f, 1.f);
+    auto& v = colour_hsv(slot)[static_cast<std::size_t>(o - 116)];
+    if (std::abs(v - value) > 1e-4f) {
+        v = value;
+        hsv_dirty_ = drag_moved_ = true;
+        queue_state(50); // UpdateItemValue: the row's value
+        flush_states();
+    }
+    if (hsv_dirty_ && !s_.swapping() && ++hsv_ticks_ >= kColourCommitTicks) {
+        commit_hsv();
+        queue_state(50);
+        flush_states();
+    }
+    return true;
 }
 float CreateSkaterScreen::morph_value(int zone) const { // CASMorphParams::Normalize: (v - min) / (max - min)
     for (const auto* m : s_.attrib.of_class("cac_morph_params")) {
@@ -2471,6 +2988,10 @@ int CreateSkaterScreen::integer_value(int index) const { // GetIntegerValue 0x82
     if (o == 47) return static_cast<int>(std::floor(s_.record.truck * 10.f + .5f));
     if (o == 48) return static_cast<int>(std::floor(s_.record.wheel * 10.f + .5f));
     if (o < 0) return 0;
+    if (o >= 116 && o <= 118) { // ==== hex colours ==== the sliders
+        const int slot = menu_colour_slot(menu);
+        return slot < 0 ? 0 : static_cast<int>(std::floor(colour_hsv(slot)[static_cast<std::size_t>(o - 116)] * 122.f + .5f));
+    }
     if (std::string_view(kOptions[o].type) == "morph") {
         const auto* m = s_.attrib.by_key("cac_morph_params", kOptions[o].morph_key);
         if (!m) return 0;
@@ -2479,7 +3000,7 @@ int CreateSkaterScreen::integer_value(int index) const { // GetIntegerValue 0x82
         if (o == 64) v = std::clamp(.5f * morph_value(0) + .5f * (1.f - morph_value(1)), 0.f, 1.f); // 0x825FB490: fat above, thin below the middle (I: combined)
         return static_cast<int>(std::floor(v * 122.f + .5f));
     }
-    if (std::string_view(kOptions[o].type) == "color") return colour_index(o);
+    if (std::string_view(kOptions[o].type) == "color") return shown_colour_index(o);
     return 0;
 }
 std::string CreateSkaterScreen::string_value(int index) const { // GetStringValue 0x825FFE08
@@ -2513,6 +3034,11 @@ std::string CreateSkaterScreen::string_value(int index) const { // GetStringValu
             if ((preset_male(*p) == s_.record.male || preset_number(*p) == 0) && preset_number(*p) == preset_) return s_.attrib.field(*p, "Hash_D0D7CE67D4A27FD6");
         return "ID_CAC_PRESET_CUSTOM";
     case 99: return "ID_CAC_WEAR_STYLE_OPTION_" + std::to_string(wear_index_ + 1);
+    case 119: { // ==== hex colours ==== the colour as #RRGGBB (the sliders' while they move)
+        const int slot = menu_colour_slot(top());
+        if (slot < 0) return "#";
+        return "#" + hex_colour_name(hsv_dirty_ && slot == hsv_slot_ ? hsv_to_rgb(hsv_) : colour_rgb(slot));
+    }
     default: return "#";
     }
 }
@@ -2520,6 +3046,10 @@ std::string CreateSkaterScreen::string_value(int index) const { // GetStringValu
 void CreateSkaterScreen::wear(int part) { // CASSimManager::WearPart 0x825375C0: the record takes it, Correct sorts the rest
     if (part < 0) return;
     const auto& p = s_.parts.parts[static_cast<std::size_t>(part)];
+    // ==== hex colours ==== (HOST) a newly worn item tinted whole starts in its own colours; its wear styles keep the colour picked
+    // for it
+    if (whole_tint_part(p) && !same_item(s_.parts, s_.record.installed[static_cast<std::size_t>(p.slot)], part))
+        if (const int cs = part_colour_slot(p.slot); cs >= 0) s_.record.colours[static_cast<std::size_t>(cs)].clear();
     s_.record.installed[static_cast<std::size_t>(p.slot)] = part;
     if (p.slot == outer_torso) s_.record.topless = false; // Customizations isTopless (+112)
     s_.preview = -1;
@@ -2641,8 +3171,13 @@ void CreateSkaterScreen::step_value(int o, int dir) { // ReceiveInput 0x825FC7E8
             const auto colours = s_.colours_for_zone(slot);
             if (slot < 0 || colours.empty()) break;
             const int i = std::clamp(colour_index(o) + dir, 0, static_cast<int>(colours.size()) - 1);
-            s_.set_colour(slot, colours[static_cast<std::size_t>(i)].name);
+            const auto& pick = colours[static_cast<std::size_t>(i)];
+            // ==== hex colours ==== (HOST) a preset for an item tinted whole is kept as its colour (hex): its zone default stays a
+            // real pick
+            const bool pack_item = o == 98 && current_part_ >= 0 && whole_tint_part(s_.parts.parts[static_cast<std::size_t>(current_part_)]);
+            s_.set_colour(slot, pack_item ? hex_colour_name(preset_rgb(pick.base, pick.swatch)) : pick.name);
             changed();
+            if (menu_colour_slot(top()) == slot) set_screen_state(top()); // ==== hex colours ==== the sliders and code follow
         }
         break;
     }
@@ -2653,6 +3188,8 @@ void CreateSkaterScreen::select(int index) { // OnMenuSelect 0x825FE3C0
     const int menu = top();
     const int o = option_at(menu, index);
     menus_[static_cast<std::size_t>(menu)].current = index;
+    commit_hsv(); // ==== hex colours ==== a slider's colour not yet in the record
+    if (o == 119) { open_hex_entry(menu_colour_slot(menu)); return; } // ==== hex colours ==== A on the code row: type one
     if (menu == m_filters && o >= 105 && o <= 110 && kOptions[o].sub < 0) { extra_filter_ = kOptions[o].filter; pop(); return; }
     if (menu == m_brand_filters) { // 0x825FE4EC: the brand filter takes the sponsor's name, then PopToScreenState(part thumbnails)
         if (index >= 0 && static_cast<std::size_t>(index) < s_.brands.size()) {
@@ -2800,7 +3337,8 @@ void CreateSkaterScreen::select_thumbnail(int index) { // CAC_OnThumbnailSelect 
     wear(p);
     current_part_ = p;
     // a colourizable, logoable or multi-style part opens Edit Clothing; anything else returns to Merchandise
-    if (part.flag(is_colourizable) || part.flag(is_logoable) || wear_alternates(p).size() > 1) { push(m_wear_styles); return; }
+    // ==== every item recolourable ==== (HOST) so does every item tinted whole (its colour rows)
+    if (part.flag(is_colourizable) || whole_tint_part(part) || part.flag(is_logoable) || wear_alternates(p).size() > 1) { push(m_wear_styles); return; }
     queue_state(53);
     pop_to(m_slappys);
 }
@@ -2980,6 +3518,8 @@ void CreateSkaterScreen::show_popup(Popup p) { // StateManagerFrontEndBase::Open
 
 bool CreateSkaterScreen::on_input(FeInput in) { // ReceiveInput 0x825FC7E8
     if (s_.swapping()) return false; // FE+6144: a swap is pending, every key is taken
+    if (hex_popup && hex_popup->is_open()) { if (hex_popup->input(in)) hex_popup->close(); return false; } // ==== hex colours ==== A / B
+    if (in == FeInput::back) commit_hsv();
     if (popup) {
         if (popup_screen && popup_screen->is_open()) { if (popup_screen->input(in)) popup_screen->close(); }
         else if (in == FeInput::select) popup_choice(0);
@@ -3020,7 +3560,10 @@ bool CreateSkaterScreen::on_input(FeInput in) { // ReceiveInput 0x825FC7E8
 }
 void CreateSkaterScreen::analog(float left_x, float dpad_x, float left_trigger, float right_trigger, float left_y, float right_x,
                                 float right_y, float shoulders) { // OnUpdate 0x825FBAE8, once per 60 Hz FE tick (dT 16, no time scaling)
-    if (!ready() || popup || s_.swapping()) return;
+    if (!ready() || popup || (hex_popup && hex_popup->is_open())) { drag_row_ = -1; pointer_was_down_ = pointer_down_; return; }
+    if (mouse_sliders()) return; // ==== hex colours ==== (HOST) the mouse on a Colour slider's bar
+    if (colour_sliders(left_x, dpad_x)) return; // ==== hex colours ==== (HOST) the Colour sliders
+    if (s_.swapping()) return;
     // sub_82536818(0, +-trigger) -> handler 0x8253B618: turn += body rate * value, the rate being the cac_body field read by
     // SetBodyState 0x82532800 (0.1 rad for every body)
     const auto* body = s_.attrib.by_key("cac_body", s_.body_key);
@@ -3061,7 +3604,29 @@ void CreateSkaterScreen::analog(float left_x, float dpad_x, float left_trigger, 
 void CreateSkaterScreen::update(double seconds) {
     RetailScreen::update(seconds);
     update_logo_footer();
+    hide_blurb(colour_rows_ && kMenus[top()].layout == 3); // ==== hex colours ====
     if (popup_screen && popup_screen->is_open()) popup_screen->update(seconds);
+    if (hex_popup && hex_popup->is_open()) hex_popup->update(seconds); // ==== hex colours ====
+    if (typed_hex_ && !(hex_popup && hex_popup->is_open()) && !s_.swapping()) { // the accepted code, once the popup has gone
+        auto text = typed_hex_->second;
+        const int slot = typed_hex_->first;
+        typed_hex_.reset();
+        text.erase(std::remove(text.begin(), text.end(), '#'), text.end());
+        if (text.size() == 3) text = std::string{text[0], text[0], text[1], text[1], text[2], text[2]}; // #RGB
+        if (const auto rgb = hex_colour("#" + text); rgb && slot >= 0) {
+            const auto name = hex_colour_name(*rgb);
+            hsv_dirty_ = false;
+            hsv_slot_ = -1; // the sliders follow the typed colour
+            if (s_.record.colours[static_cast<std::size_t>(slot)] != name) { s_.set_colour(slot, name); changed(); }
+            set_screen_state(top()); // every row again: the sliders, the code (UpdateItemValue redraws only the highlighted one)
+            flush_states();
+        } else events.push_back("CreateSkater: \"" + text + "\" is not a colour code (RRGGBB)");
+    }
+    if (hsv_dirty_ && !s_.swapping()) { // left a slider row while moving: the colour still goes in
+        const int menu = top();
+        const int o = kMenus[menu].layout == 3 ? option_at(menu, menus_[static_cast<std::size_t>(menu)].current) : -1;
+        if (o < 116 || o > 118) commit_hsv();
+    }
     if (refresh_local_graphics_ && !popup) {
         refresh_local_graphics_ = false;
         if (top() == m_custom_logos) { set_screen_state(m_custom_logos); flush_states(); }
@@ -3128,6 +3693,7 @@ std::optional<AptValue> CreateSkaterScreen::native(std::string_view object, std:
     if (method == "CAC_GetDescriptionText") return AptValue::of(description(arg(0)));
     if (method == "CAC_GetItemUnlockHALID") return AptValue::of("#");
     if (method == "CAC_GetInfoPanelType") { // 0x825A74F0
+        if (colour_rows_) return AptValue::of("noblurb"); // ==== hex colours ==== (HOST) room for the Colour rows
         if (banner_ == 1) return AptValue::of("petes");
         if (banner_ == 2) return AptValue::of("blurb");
         if (menu == m_part_thumbs) {

@@ -91,13 +91,17 @@ def adapt(name, meta, source, bank_meta=None):
     body = re.sub(r'xe_in_interpolator_(\d+)\b', r'inputs[\1]', body)
     # The world's projected lightmap is stored like the package textures (rows flipped, viewer/src/retail_world.cpp): its fetches
     # flip V back (s3_projected_grad / _lod in map.frag), a resource-coordinate bridge outside the copied ALU.
+    # ==== hex colours ==== (HOST) the diffuse map's fetches go through s3_diffuse_grad / _lod (map.frag): the same fetch times the
+    # part's host whole-item tint (bank word 14; white without one), so a recoloured item that has no colour mask of its own is
+    # multiplied on the GPU instead of in a copy of its texture. A resource bridge like the one above; the ALU is not touched.
     projected_rewrites = []
     for tf, role in {t['fetch']: t['name'] for t in meta['textures']}.items():
-        if role != 'skateparkProjectedLightmap':
+        if role not in ('skateparkProjectedLightmap', 'i_diffuse'):
             continue
+        bridge = 's3_projected' if role == 'skateparkProjectedLightmap' else 's3_diffuse'
         for token in dict.fromkeys(re.findall(r'\bxe_texture' + str(tf) + r'_\w+', body)):
             for op in ('grad', 'lod'):
-                old, new = f's3_texture_{op}(sampler2D({token},', f's3_projected_{op}(sampler2D({token},'
+                old, new = f's3_texture_{op}(sampler2D({token},', f'{bridge}_{op}(sampler2D({token},'
                 if old in body:
                     body = body.replace(old, new)
                     projected_rewrites.append((old, new))

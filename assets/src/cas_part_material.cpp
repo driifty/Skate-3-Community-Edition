@@ -441,9 +441,11 @@ CasPartMaterial build_cas_part_material(const CasPartMaterialInput& in, const Ca
             w[at] = std::bit_cast<std::uint32_t>(static_cast<float>(row[k]));
         }
     };
-    const std::array<std::array<double, 4>, 2> modulate = in.tint
+    // ==== hex colours ==== (HOST) a whole-item tint leaves the program's colour mask white and goes into word 14
+    const std::array<std::array<double, 4>, 2> modulate = in.tint && !in.whole_tint
         ? std::array<std::array<double, 4>, 2>{{{(*in.tint)[0][0], (*in.tint)[0][1], (*in.tint)[0][2], 1.0}, {(*in.tint)[1][0], (*in.tint)[1][1], (*in.tint)[1][2], 1.0}}}
         : std::array<std::array<double, 4>, 2>{{{1.0, 1.0, 1.0, 1.0}, {1.0, 1.0, 1.0, 1.0}}};
+    w[native_bank_tint_word] = in.tint && in.whole_tint ? host_tint_word((*in.tint)[0]) : 0u;
     for (const auto& c : p.floats) {
         const std::string& n = c.name;
         const std::uint32_t index = c.index, count = c.count;
@@ -513,12 +515,37 @@ CasPartMaterial build_cas_part_material(const CasPartMaterialInput& in, const Ca
                 px[i + 3] = std::uint8_t(px[i + 3] * mask / 255);
             }
         }
-        if (in.tint) {
-            unsigned f[3];
-            for (int k = 0; k < 3; ++k) f[k] = unsigned(std::nearbyint(std::clamp(text_double((*in.tint)[0][std::size_t(k)]), 0.0, 1.0) * 255)); // Python round: half even
-            for (std::size_t i = 0; i + 3 < px.size(); i += 4) for (int k = 0; k < 3; ++k) px[i + k] = std::uint8_t(px[i + k] * f[k] / 255);
+        if (in.tint) tint_cas_albedo(out.albedo, (*in.tint)[0]);
+    }
+    return out;
+}
+
+void tint_cas_albedo(SkateTexture& albedo, const std::array<float, 3>& base) {
+    unsigned f[3];
+    for (int k = 0; k < 3; ++k) f[k] = unsigned(std::nearbyint(std::clamp(text_double(base[std::size_t(k)]), 0.0, 1.0) * 255)); // Python round: half even
+    auto& px = albedo.rgba;
+    for (std::size_t i = 0; i + 3 < px.size(); i += 4) for (int k = 0; k < 3; ++k) px[i + k] = std::uint8_t(px[i + k] * f[k] / 255);
+}
+
+std::vector<std::pair<std::uint32_t, std::uint32_t>> cas_part_tint_words(std::string_view shader_variant,
+    const std::optional<std::array<std::array<float, 3>, 2>>& tint, bool whole_tint, const CasBankContext& ctx) {
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> out;
+    const auto variant = ctx.variants.find(attrib_hash64(shader_variant));
+    if (variant == ctx.variants.end() || variant->second.effect.empty()) return out;
+    const auto program = ctx.programs.find(variant->second.effect + "_defaultPS");
+    if (program == ctx.programs.end()) return out;
+    const bool modulated = tint && !whole_tint;
+    for (const auto& c : program->second.floats) {
+        if (!c.name.starts_with("i_modulateColor")) continue;
+        const auto slot = c.name.substr(15);
+        if (slot != "1" && slot != "2") continue;
+        const std::size_t row = slot == "1" ? 0 : 1;
+        for (std::size_t k = 0; k < 4; ++k) {
+            const float v = k == 3 || !modulated ? 1.f : (*tint)[row][k];
+            out.emplace_back(std::uint32_t(std::size_t(c.index) * 4 + kHeader + k), std::bit_cast<std::uint32_t>(v));
         }
     }
+    out.emplace_back(native_bank_tint_word, tint && whole_tint ? host_tint_word((*tint)[0]) : 0u);
     return out;
 }
 

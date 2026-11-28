@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <unordered_map>
 
 namespace skate3::assets {
@@ -30,6 +31,15 @@ enum Slot : int {
     pants, underwear, sock, hat, belt, glasses, wrist_item, inner_torso, outer_torso, piercings, jewellery, slot_count
 };
 const char* slot_name(int slot);
+// ==== hex colours ==== (HOST, user 2026-11-28: "have proper hex selector instead of just preset colours") A record colour may be
+// "#RRGGBB" instead of a cac_colour name: picked with Edit Skater's Colour sliders or typed.
+std::optional<std::array<float, 3>> hex_colour(std::string_view name); // "#RRGGBB" -> 0..1 RGB, else none
+std::string hex_colour_name(const std::array<float, 3>& rgb);          // 0..1 RGB -> "#RRGGBB"
+constexpr int shoes_colour_slot = 13;                                  // HOST: the shoes' colour
+// ==== every item recolourable ==== (HOST, user 2026-11-28: "make retail shi recolorable too so like EVERY item be recolorable")
+// the other shop items' colours: no zone, no presets, kept in the readable record only (the profile save has 13 slots)
+constexpr int glasses_colour_slot = 14, wrist_colour_slot = 15, truck_colour_slot = 16, wheel_colour_slot = 17,
+              necklace_colour_slot = 18, ring_colour_slot = 19, piercing_colour_slot = 20, colour_slot_count = 21;
 // The u8 fields after ComponentType (CACPart +36..+68, CACPart::SetUp 0x82DDE1B8); 1 set, 0 clear, 0xFF missing.
 enum Flag : int { is_colourizable, is_default, is_default_wear_style, is_layered_type, is_logoable, is_necklace_removed, is_skinned,
                   is_tattoo_viewing_choice, is_used_in_game, flag_count };
@@ -142,7 +152,10 @@ struct Record {
     int stance = 0, style = 3, posture = 0;
     std::array<int, 4> gestures{0, 1, 2, 3};           // +8220..+8232 (gesture table indices)
     std::array<float, 21> morphs{};                    // raw morph values per MORPH_ZONE (cac_morph_params range)
-    std::array<std::string, 13> colours;               // COLOURIZED_SLOT (0..12) -> cac_colour name ("" = the zone default)
+    // COLOURIZED_SLOT (0..12) -> cac_colour name ("" = the zone default), or a hex colour "#RRGGBB" (HOST, hex_colour); 13..20: the
+    // shoes, glasses, wrist item, trucks, wheels, necklace, ring and piercing (HOST: no zone, kept in the readable record, the
+    // profile save has 13 slots)
+    std::array<std::string, colour_slot_count> colours;
     // Character::Customizations (+23780): the texture stamps, one per KEY (0 hat, 1 shirt, 2 board, 3 upper tattoo, 4 lower
     // tattoo; max 5), and the tattoo block per ZONE SLOT (0 shirt, 1 upper tattoo, 2 lower tattoo, 3 board, 4 hat): location
     // (-1 none; shirt / upper 0 front, 1 back, 2 left arm, 3 right arm; lower 0 left leg, 1 right leg; board / hat 0) and
@@ -323,6 +336,7 @@ private:
     bool armed_ = false, shown_ = false;
 };
 
+class TextEntryPopup; // pause_submenus.hpp
 class CreateSkaterScreen final : public RetailScreen, public MenuSearch {
 public:
     CreateSkaterScreen(std::shared_ptr<const AptMovieContext>, CasSession&);
@@ -334,6 +348,8 @@ public:
     void set_search(std::string words) override;
     bool searchable() const override;
     ConfirmPopup* popup_screen = nullptr; // the host's sk8popup (drawn over this screen while a popup is open)
+    // ==== hex colours ==== (HOST) the Colour rows' typed code (the host's popup/sk8popup entry, PauseMenuHost::typing)
+    TextEntryPopup* hex_popup = nullptr;
     // ==== Custom Cosmetics ==== (HOST) a custom item's tile takes the DLC state ("dlc", part_status), and its icon is drawn as this
     // texture (the S3CE mark, bound by the host) in place of the movie's DLC glyph; unset: the DLC glyph
     std::optional<AptTextureBinding> custom_item_icon;
@@ -352,6 +368,10 @@ public:
     // OnUpdate's held inputs, per frame (shoulders = LB - RB; sticks -1..1, up / right positive)
     void analog(float left_x, float dpad_x, float left_trigger, float right_trigger, float left_y = 0.f, float right_x = 0.f,
                 float right_y = 0.f, float shoulders = 0.f);
+    // ==== hex colours ==== (HOST) the mouse, once per frame before analog(): clip space over the window (x right, y down, -1..1;
+    // off the window: outside that) and the primary button held. A press on a Hue / Saturation / Brightness bar highlights that
+    // row and takes the value under the pointer; dragging moves it, the colour going into the record as the stick's does.
+    void pointer(float clip_x, float clip_y, bool down) { pointer_ = {clip_x, clip_y}; pointer_down_ = down; }
     struct Popup { std::string title, text; std::vector<std::string> options; std::function<void(int)> chosen; };
     std::optional<Popup> popup;     // an open StateManagerFrontEnd popup (shown on popup_screen)
     void popup_choice(int option);
@@ -383,7 +403,18 @@ private:
     std::string string_value(int index) const;
     int integer_value(int index) const;
     int colour_slot(int option) const; // sub_82603E98
-    int colour_index(int option) const;
+    int colour_index(int option) const;       // the preset the row steps from (a hex colour: the nearest)
+    int shown_colour_index(int option) const; // the swatch the row highlights: -1 none (a colour no preset is, HOST)
+    // ==== hex colours ==== (HOST) the Hue / Saturation / Brightness sliders and the #RRGGBB row under a menu's colour row
+    int menu_colour_slot(int menu) const;          // the colour slot the menu's colour rows edit (-1: none)
+    std::array<float, 3> colour_rgb(int slot) const; // the slot's colour as RGB (a hex colour, a preset's base, the default)
+    std::array<float, 3>& colour_hsv(int slot) const; // the sliders' values for the slot (kept while it is still that colour)
+    bool colour_bar(const AptInstance&, const CustomControlDraw&) const; // a slider's gradient bar and knob (shape_override)
+    bool mouse_sliders();                          // per tick: a press / drag on a slider's bar (true while dragging)
+    void hide_blurb(bool hide);                    // the description box, hidden under the Colour rows
+    void commit_hsv();                             // the sliders' colour into the record (set_colour)
+    bool colour_sliders(float left_x, float dpad_x); // per tick on a slider row; false elsewhere
+    void open_hex_entry(int slot);
     void step_value(int option, int direction); // ReceiveInput left / right
     void select(int index);          // OnMenuSelect 0x825FE3C0
     void select_thumbnail(int index); // CAC_OnThumbnailSelect 0x825FD9F0
@@ -430,6 +461,21 @@ private:
     int& preset_ = s_.fe.preset;
     bool preview_pending_ = false; double preview_timer_ = 0.0; // +7232 / +7236
     bool morph_sound_ = false;       // +6785
+    mutable std::array<float, 3> hsv_{0.f, 0.f, 1.f}; // ==== hex colours ==== the sliders (hue, saturation, brightness 0..1)
+    mutable int hsv_slot_ = -1;
+    mutable std::string hsv_for_;    // the record colour hsv_ stands for
+    bool hsv_dirty_ = false;         // moved, not yet in the record
+    int hsv_ticks_ = 0;              // ticks moved since the last commit
+    std::optional<std::pair<int, std::string>> typed_hex_; // slot, the accepted text (applied once the popup has closed)
+    struct SliderBar { int menu = -1, row = -1; float x0 = 0.f, x1 = 0.f, y0 = 0.f, y1 = 0.f; }; // clip space: the bar, its hit band
+    mutable std::vector<SliderBar> slider_bars_; // the bars drawn this frame (colour_bar), for the mouse
+    std::array<float, 2> pointer_{-9.f, -9.f};
+    bool pointer_down_ = false, pointer_was_down_ = false;
+    int drag_row_ = -1, drag_menu_ = -1;        // the bar the mouse holds
+    bool drag_moved_ = false;                   // its value moved (the rows are redrawn when it is let go)
+    bool colour_rows_ = false;                  // the menu has the Colour sliders: no info panel (CAC_GetInfoPanelType)
+    bool blurb_hidden_ = false;                 // hide_blurb hid the description box
+    std::array<bool, 2> blurb_shown_{true, true}; // its parts' visibility before
     bool refresh_local_graphics_ = false;
     // Custom Logos' X / Y hints live on the movie's own panel button strip (panel.AddButtonItem, as retail's
     // UpdateButtonHelp adds B and A). Stale when the movie rebuilt the strip or the Y setting changed.

@@ -773,7 +773,7 @@ public:
     // the one taking keys now (null: none); the host feeds it the window's key queue (TextEntryPopup::key). A new typed entry
     // goes in this list, not into its own key handling.
     assets::TextEntryPopup* typing()const{
-        for(auto* entry:{cheat_entry_.get(),name_entry_.get(),save_park_.get(),chat_entry_.get(),swap_name_.get(),settings_entry_.get(),search_entry_.get(),mods_entry_.get()})if(entry&&entry->entering())return entry; // ==== skater setups ==== a setup's name; a settings row's text
+        for(auto* entry:{cheat_entry_.get(),name_entry_.get(),save_park_.get(),chat_entry_.get(),swap_name_.get(),settings_entry_.get(),search_entry_.get(),mods_entry_.get(),cas_hex_entry_.get()})if(entry&&entry->entering())return entry; // ==== skater setups ==== a setup's name; a settings row's text
         return nullptr;}
     // Extras > Enter Cheat Code: the accepted text reaches extras_screen()->on_code.
     assets::ExtrasScreen* extras_screen()const{return extras_;}
@@ -878,6 +878,9 @@ public:
     assets::CreateSkaterScreen* create_skater(){return create_skater_.get();}
     void cas_analog(float left_x,float dpad_x,float left_trigger,float right_trigger,float left_y=0.f,float right_x=0.f,float right_y=0.f,float shoulders=0.f){
         if(cas_open())create_skater_->analog(left_x,dpad_x,left_trigger,right_trigger,left_y,right_x,right_y,shoulders);}
+    // ==== hex colours ==== (HOST) the mouse for Edit Skater's colour sliders, once per frame before cas_analog (clip space over
+    // the window: x right, y down, -1..1)
+    void cas_pointer(float clip_x,float clip_y,bool down){if(cas_open())create_skater_->pointer(clip_x,clip_y,down);}
     // cXenonPadDevice::MapStateToButtons 0x8296D5F8: a stick's radial dead zone (0.25, the rest rescaled to 0..1), as every
     // FE stick read sees it.
     static std::array<float,2> fe_stick(SHORT x,SHORT y){
@@ -2539,7 +2542,9 @@ private:
                 // ==== Custom Cosmetics ==== a custom item's tile shows the S3CE badge where a DLC item's shows the DLC icon
                 create_skater_->custom_item_icon=assets::AptTextureBinding{add_texture(ce_mods_icon::make_badge_texture()),ce_mods_icon::size,ce_mods_icon::size};
                 if(const auto popup=load_movie("source/screens/popup/sk8popup")){ // Edit Skater's confirmations (OpenPopup)
-                    cas_popup_=std::make_unique<assets::ConfirmPopup>(popup);configure_screen(*cas_popup_);create_skater_->popup_screen=cas_popup_.get();}
+                    cas_popup_=std::make_unique<assets::ConfirmPopup>(popup);configure_screen(*cas_popup_);create_skater_->popup_screen=cas_popup_.get();
+                    // ==== hex colours ==== the Colour rows' typed code (a typed entry: typing())
+                    cas_hex_entry_=std::make_unique<assets::TextEntryPopup>(popup);configure_screen(*cas_hex_entry_);create_skater_->hex_popup=cas_hex_entry_.get();}
                 // Colour swatches (SwatchRenderer_SetColour): solid 4x4 UI textures, one reserved slot per distinct colour on show.
                 ensure_swatch_pool();
                 create_skater_->solid_texture=[this](std::uint32_t rgba){return swatch_texture(rgba);};
@@ -3618,6 +3623,7 @@ private:
     assets::OptionsScreen* options_=nullptr;
     assets::OptionsScreen* mods_=nullptr;
     std::unique_ptr<assets::TextEntryPopup> mods_entry_;
+    std::unique_ptr<assets::TextEntryPopup> cas_hex_entry_; // ==== hex colours ==== Edit Skater's typed colour code
     assets::GameSettings settings_;
     bool trace_screens_=false,goofy_=false;
     assets::ExtrasScreen* extras_=nullptr;

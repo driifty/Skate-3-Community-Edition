@@ -634,7 +634,12 @@ What the Lua system is today (fork main):
 - The three mods are thin glue over engine code that is already C++:
   - `hud-colours` (44 lines): 21 swatches, storage keys `text`, `glow`, `glow_strength`; `assets::set_apt_hud_palette`.
   - `custom-logos` (33 lines): `assets::set_local_cas_graphics_enabled(true)`, Control Settings > Mouse Lock (storage
-    `mouse_lock`, default on), PNG / JPEG / MP4 drops go to `ModHost::cas_import_logo` while Edit Skater is open.
+    `mouse_lock`, default on), PNG / JPEG / MP4 drops go to `ModHost::cas_import_logo` while Edit Skater is open. The lock
+    (tools/deck_viewer/mouse_lock.hpp) is for gameplay only (user, 2026-11-28: "only disable the mouse when in actual
+    gameplay cause i plan to make the entire game mouse traversable"): while a menu is up (the pause / front-end stack, the
+    Free Skate options, Edit Skater, the Replay Editor, a text entry, the scene picker, a mission's confirmation or objectives
+    view: main.cpp MouseLock::set_menu) the cursor is shown and free and clicks do not lock; a lock that was on comes back on
+    the first gameplay frame (also after a scene change).
   - `graphics-overhaul` (337 lines): `assets::HostGraphics` switches (storage keys `dynamic_lighting`, `dynamic_shadows`,
     `sky`, `sky_lighting`, `sky_rotation`, `sky_brightness`, `debug_camera`, `street_lamps`, `lamp_brightness`,
     `live_reflections`, `lamp_size`, `fog`, `bloom_level`), four settings screens (Renderer Settings, Sky & Fog, Night

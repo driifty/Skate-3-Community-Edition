@@ -2699,6 +2699,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::filesystem::path retail_xex, retail_update;
         bool menu_enabled=true,open_menu=false,open_freeskate_options=false,scene_picker=false;int scene_row=1;bool cas_scene=false,cas_resume=false,trick_guide_scene=false,call_skater_scene=false,swap_skater_scene=false;viewer::host::PauseMenuOptions menu_options;std::string open_menu_screen,menu_inputs,party_play_arg;bool replay_trace=false;XINPUT_GAMEPAD replay_test_pad{};int replay_test_frames=0;
         std::optional<std::array<float,3>> menu_test_lamp_pointer;
+        std::optional<std::array<float,3>> menu_test_mouse; // --menu-input "mouse=x/y/down" (the window 0..1 from its top left; "mouse=off")
         std::array<std::array<float,2>,2> menu_test_sticks{}; // --menu-input lstick= / rstick= (the park editor's cursor and camera)
         // --menu-input "F:pad=lt+a/N": buttons / triggers held for N frames (default 1), OR-ed into the pad the FE (menu_buttons +
         // pad_triggers: TU3's key codes, presses and releases) and the GodHand (park_editor::read_input: D-pad elevate / zoom, LT the
@@ -6248,7 +6249,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // ==== Create-A-Skater ==== PlayGestureAnimation 0x82604AD0: a gesture clip (tools/cas/bake_gestures.py, same CASC layout) plays
         // once over the waiting loop, then the loop resumes (HOST: switched, not blended)
         struct{std::vector<anim::Sqt> bind,frames;std::uint32_t bones=0,count=0;float fps=30.f;double start=0.;bool playing=false;} cas_gesture; // start: scene_seconds
-        struct{float left_y=0.f,right_x=0.f,right_y=0.f,shoulders=0.f;int frames=0;} cas_test_stick; // --menu-input "stick=ly;rx;ry;lb-rb;ticks"
+        struct{float left_y=0.f,right_x=0.f,right_y=0.f,shoulders=0.f;int frames=0;float left_x=0.f;} cas_test_stick; // --menu-input "stick=ly;rx;ry;lb-rb;ticks[;lx]"
         double cas_tick=0.0; // OnUpdate's 60 Hz FE tick (FrontEndManager::Update(1666) -> OnUpdate(dT 16) once per game tick)
         std::uint64_t cas_shadow_camera=~0ull; // the cac_camera whose shadow collection this scene's viewer has
         // Posture (sub_82539688: record posture 1 stiff / 2 slouch / 3 buff -> cac_posture): the gesture files' POSTURE_*_POSE, additive
@@ -13751,6 +13752,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             logo_drop.set_enabled(true);
             logo_drop.set_skies_enabled(true);
             mouse_lock.set_enabled(assets::host_graphics().mouse_lock && assets::lamp_editor_panel().title.empty());
+            { // ==== mouse ==== (user, 2026-11-28: "only disable the mouse when in actual gameplay cause i plan to make the entire game
+              // mouse traversable") a menu on screen keeps the cursor shown and free; the lock is for skating only
+                bool menu_mouse=scene_picker||(menu&&(menu->active()||menu->freeskate_open()||menu->cas_open()||menu->replay_active()||
+                                                      menu->typing()!=nullptr));
+#if defined(SKATE3_HAS_MISSIONS)
+                menu_mouse=menu_mouse||(mission_host&&(mission_host->modal()||mission_host->objectives_view_open()));
+#endif
+                mouse_lock.set_menu(menu_mouse);
+            }
             mouse_lock.tick();
             for (auto file = logo_drop.next_sky(); file; file = logo_drop.next_sky())
                 if (!mod_manager.file_drop(*file)) std::cout << "MOD no mod took the dropped file " << file->filename().string() << '\n';
@@ -14039,7 +14049,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     }
                 }
                 namespace mc=viewer::manual_cam;
-                const bool mod_toggle=assets::take_debug_camera_toggle(); // HOST mod: Graphics Overhaul's stick-click toggle acts like F2
+                const bool mod_toggle=assets::take_debug_camera_toggle(); // HOST mod: Graphics Overhaul's D-pad Left + right stick click toggle acts like F2
                 const auto requested_camera = assets::take_debug_camera_state();
                 if (requested_camera == true && menu && menu->active()) menu->toggle(); // opening the editor dismisses the pause stack
                 const bool apply_camera_request = requested_camera && *requested_camera != debug_cam.has_value();
@@ -16025,9 +16035,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 replay_test_pad.sThumbRX=static_cast<SHORT>(std::stoi(f[5]));replay_test_pad.sThumbRY=static_cast<SHORT>(std::stoi(f[6]));replay_test_frames=std::stoi(f[7]);}
                         }
                         else if(action.starts_with("stick=")){ // ==== Create-A-Skater ==== held stick / shoulder values for N frames (adjust screens)
-                            std::istringstream values(action.substr(6));std::string v;float f[5]{};int k=0;
-                            while(k<5&&std::getline(values,v,';'))f[k++]=std::stof(v);
-                            cas_test_stick={f[0],f[1],f[2],f[3],static_cast<int>(f[4])};
+                            std::istringstream values(action.substr(6));std::string v;float f[6]{};int k=0;
+                            while(k<6&&std::getline(values,v,';'))f[k++]=std::stof(v);
+                            cas_test_stick={f[0],f[1],f[2],f[3],static_cast<int>(f[4]),f[5]}; // lx: the Colour / morph sliders (HOST test hook)
                         }
                         else if(action.starts_with("type=")){ // into the open text entry ('_' = a space, except in a cheat code: typed as given)
                             if(auto* entry=menu->typing()){for(char c:action.substr(5))entry->type(c=='_'&&entry!=menu->code_entry()?' ':c);}
@@ -16062,6 +16072,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         else if(action.starts_with("lstick=")||action.starts_with("rstick=")){ // the park editor's sticks, held until changed ("lstick=0/1")
                             auto& stick=action[0]=='l'?menu_test_sticks[0]:menu_test_sticks[1];
                             sscanf_s(action.c_str()+7,"%f/%f",&stick[0],&stick[1]);
+                        }
+                        else if (action.starts_with("mouse=") && options.hidden) { // ==== hex colours ==== Edit Skater's mouse (HOST test hook)
+                            if (action == "mouse=off") menu_test_mouse.reset();
+                            else {
+                                std::array<float,3> pointer{};
+                                if (sscanf_s(action.c_str() + 6, "%f/%f/%f", &pointer[0], &pointer[1], &pointer[2]) == 3) menu_test_mouse = pointer;
+                            }
                         }
                         else if (action.starts_with("lamp-pointer=") && options.hidden) {
                             if (action == "lamp-pointer=off") menu_test_lamp_pointer.reset();
@@ -16242,13 +16259,24 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const auto left=menu->fe_stick(menu_lx,menu_ly),right=menu->fe_stick(menu_pad.sThumbRX,menu_pad.sThumbRY);
                     const WORD held=menu_pad.wButtons;
                     const float shoulders=((held&XINPUT_GAMEPAD_LEFT_SHOULDER)?1.f:0.f)-((held&XINPUT_GAMEPAD_RIGHT_SHOULDER)?1.f:0.f);
+                    // ==== hex colours ==== (HOST) the mouse for the colour sliders: the window's cursor while the game is in front (or
+                    // the scripted one) as clip space over the client area, the primary button (a swapped mouse's right one)
+                    std::optional<std::array<float,3>> mouse=menu_test_mouse;
+                    if(!mouse&&!options.hidden&&win32){
+                        const auto window=static_cast<HWND>(win32->native().hwnd);
+                        RECT area{};POINT cursor{};
+                        if(GetForegroundWindow()==window&&GetClientRect(window,&area)&&GetCursorPos(&cursor)&&ScreenToClient(window,&cursor)&&area.right>0&&area.bottom>0)
+                            mouse=std::array{static_cast<float>(cursor.x)/static_cast<float>(area.right),static_cast<float>(cursor.y)/static_cast<float>(area.bottom),
+                                             (GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON)?VK_RBUTTON:VK_LBUTTON)&0x8000)?1.f:0.f};
+                    }
+                    if(mouse)menu->cas_pointer((*mouse)[0]*2.f-1.f,(*mouse)[1]*2.f-1.f,(*mouse)[2]>0.f);
+                    else menu->cas_pointer(-9.f,-9.f,false);
                     // once per 60 Hz tick, each a constant step (no dT anywhere in OnUpdate)
                     for(cas_tick+=options.screenshot?1.0/60.0:frame_seconds;cas_tick>=1.0/60.0;cas_tick-=1.0/60.0){
-                        menu->cas_analog(left[0],dpad,menu_pad.bLeftTrigger/255.f,menu_pad.bRightTrigger/255.f,left[1],right[0],right[1],shoulders);
-                        if(cas_test_stick.frames>0){ // scripted "stick=" hold
+                        if(cas_test_stick.frames>0){ // scripted "stick=" hold (in place of the pad's, as one held stick)
                             --cas_test_stick.frames;
-                            menu->cas_analog(0.f,0.f,0.f,0.f,cas_test_stick.left_y,cas_test_stick.right_x,cas_test_stick.right_y,cas_test_stick.shoulders);
-                        }
+                            menu->cas_analog(cas_test_stick.left_x,0.f,0.f,0.f,cas_test_stick.left_y,cas_test_stick.right_x,cas_test_stick.right_y,cas_test_stick.shoulders);
+                        }else menu->cas_analog(left[0],dpad,menu_pad.bLeftTrigger/255.f,menu_pad.bRightTrigger/255.f,left[1],right[0],right[1],shoulders);
                     }
                 }else cas_tick=0.0;
                 if(found_slot>=0)menu->pad_triggers={pad_state.Gamepad.bLeftTrigger,pad_state.Gamepad.bRightTrigger};
@@ -16801,8 +16829,18 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             }
                             cas_live_male=request.male;request.revision=cas.revision;
                             std::optional<std::vector<std::array<float,3>>> positions;
-                            if(!cas_live_initial)positions=cas_live.morphed(request);
-                            if(positions&&viewer.set_character_positions(*positions))cas.shown_revision=std::max(cas.shown_revision,cas.revision);
+                            // ==== hex colours ==== (HOST) a recolour only: the shown banks take the new tint words in place (no
+                            // rebuild, no re-upload of the scene: the user's "lagging so much when applying the color")
+                            bool recoloured=false,rebuild=false;
+                            if(!cas_live_initial)
+                                if(const auto patches=cas_live.retinted(request)){
+                                    if(viewer.patch_character_maps(*patches)){
+                                        recoloured=true;
+                                        if(!patches->empty())std::cout<<"CAS recoloured revision "<<cas.revision<<" in place ("<<patches->size()<<" parts)\n";
+                                    }else rebuild=true; // not on show as built: the whole build carries the colours
+                                }
+                            if(!cas_live_initial&&!recoloured&&!rebuild)positions=cas_live.morphed(request);
+                            if(recoloured||(positions&&viewer.set_character_positions(*positions)))cas.shown_revision=std::max(cas.shown_revision,cas.revision);
                             else cas_live.submit(std::move(request));
                             cas_live_initial=false;cas_shown_revision=cas.revision;
                         }
