@@ -227,14 +227,10 @@ void folder_tests() {
     fs::remove_all(root, ec);
 }
 
-// The player's own PS3 copy: every glyph of the game's set.
-int real_copy(const std::filesystem::path& where) {
-    std::string why;
-    const auto buttons = load_ps3_buttons(where, &why);
-    if (!buttons) {
-        std::cerr << "no PS3 button glyphs under " << where.string() << ":\n" << why;
-        return 1;
-    }
+// Every glyph of the game's set (a PS3 copy, or the one built into the game).
+void full_set(const std::optional<Ps3Buttons>& buttons) {
+    CHECK(buttons.has_value());
+    if (!buttons) return;
     std::cout << buttons->glyphs.size() << " glyphs from " << buttons->source.string() << '\n';
     CHECK(buttons->glyphs.size() == 66);
     std::size_t with_alpha = 0;
@@ -251,7 +247,50 @@ int real_copy(const std::filesystem::path& where) {
     for (const char* name : {"button_A.Texture", "button_B.Texture", "button_X.Texture", "button_Y.Texture", "button_L_Bumper.Texture", "button_R_Trigger.Texture",
                              "button_Start.Texture", "button_Back.Texture", "button_DPad_Up_hud.Texture", "button_Stick_Left.Texture"})
         CHECK(std::any_of(buttons->glyphs.begin(), buttons->glyphs.end(), [&](const auto& glyph) { return glyph.name == name; }));
+}
+
+// The player's own PS3 copy.
+int real_copy(const std::filesystem::path& where) {
+    std::string why;
+    const auto buttons = load_ps3_buttons(where, &why);
+    if (!buttons) {
+        std::cerr << "no PS3 button glyphs under " << where.string() << ":\n" << why;
+        return 1;
+    }
+    full_set(buttons);
     return 0;
+}
+
+// Opaque texels of a glyph whose `strong` channel beats both others by 40 or more (Cross is blue, Circle red: the
+// modded RPCS3 copies' Xbox-style art has a green A).
+std::size_t tinted(const SkateTexture& glyph, int strong) {
+    std::size_t n = 0;
+    for (std::size_t i = 0; i + 3 < glyph.rgba.size(); i += 4) {
+        if (glyph.rgba[i + 3] < 200) continue;
+        const int c = glyph.rgba[i + strong], a = glyph.rgba[i + (strong + 1) % 3], b = glyph.rgba[i + (strong + 2) % 3];
+        n += c >= a + 40 && c >= b + 40 ? 1u : 0u;
+    }
+    return n;
+}
+
+// The set built into the game (assets/art/ps3_buttons): always there, the stock PS3 art.
+void built_in_tests() {
+    std::string why;
+    const auto buttons = built_in_ps3_buttons(&why);
+    if (!buttons) std::cerr << why;
+    full_set(buttons);
+    if (!buttons) return;
+    CHECK(buttons->source == "built in");
+    const auto glyph = [&](std::string_view name) -> const SkateTexture* {
+        for (const auto& g : buttons->glyphs)
+            if (g.name == name) return &g;
+        return nullptr;
+    };
+    const SkateTexture *cross = glyph("button_A.Texture"), *circle = glyph("button_B.Texture");
+    CHECK(cross && circle);
+    if (!cross || !circle) return;
+    CHECK(tinted(*cross, 2) > 50 && tinted(*cross, 1) == 0);  // a blue Cross, no green
+    CHECK(tinted(*circle, 0) > 50 && tinted(*circle, 1) == 0); // a red Circle
 }
 
 } // namespace
@@ -259,6 +298,7 @@ int real_copy(const std::filesystem::path& where) {
 int main(int argc, char** argv) {
     decode_tests();
     folder_tests();
+    built_in_tests();
     std::filesystem::path real;
     if (argc >= 2) real = argv[1];
     if (!real.empty()) failures += real_copy(real);

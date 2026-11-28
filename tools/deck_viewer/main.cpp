@@ -96,7 +96,7 @@ namespace party_ghost = skate3::viewer::party_ghost;
 #include "follow_trail.hpp" // ==== missions ==== the follow trail ribbon
 #include "skate3/assets/rx2_ui_textures.hpp"
 #include "skate3/assets/big_archive.hpp"
-#include "skate3/assets/ps3_buttons.hpp" // ==== button prompts ==== the PlayStation pad's pictures, from the player's PS3 copy
+#include "skate3/assets/ps3_buttons.hpp" // ==== button prompts ==== the PlayStation pad's pictures (built in, or a PS3 copy the player names)
 #include "skate3/assets/game_data.hpp" // ==== missions ==== ai_skater rubber-band fields
 #include "session_marker.hpp" // ==== session marker ====
 #include "cas_live_skater.hpp" // ==== Create-A-Skater ====
@@ -2532,8 +2532,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::filesystem::path input_configs_dir;      // ==== controllers ==== --input-configs
         std::string controller_profile;               // ==== controllers ==== config.ini controller_profile / --controller-profile
         // ==== button prompts ==== config.ini button_prompts / --button-prompts auto|xbox|playstation: the on-screen buttons follow
-        // the pad used last (skate3/input/button_style.hpp). The PlayStation pictures are the PS3 game's own, read once from the
-        // player's PS3 copy (config.ini ps3_files / --ps3-files, SKATE3_PS3_FILES, gamedata\ps3): without one the Xbox buttons stay.
+        // the pad used last (skate3/input/button_style.hpp). The PlayStation pictures are the PS3 game's own, built into the game;
+        // config.ini ps3_files / --ps3-files / SKATE3_PS3_FILES name a PS3 copy to read them from instead.
         skate3::input::pad::ButtonStyleSetting button_prompts=skate3::input::pad::ButtonStyleSetting::automatic;
         std::filesystem::path ps3_files;
         std::optional<assets::Ps3Buttons> ps3_buttons;bool ps3_buttons_tried=false,ps3_buttons_listed=false;
@@ -5351,28 +5351,27 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const auto pictures=viewer::custom_map_pictures(paths); // (decoded once a run, on several threads)
                 for(std::size_t k=0;k<maps.size();++k)if(const auto& picture=pictures[k])menu->add_custom_map_picture(maps[k][0],picture->width,picture->height,picture->rgba);
             }
-            // ==== button prompts ==== the PlayStation pad's pictures: read once from the player's PS3 copy of the game (never kept or
-            // converted), then put beside the Xbox ones in every scene's table. button_prompts = xbox never needs them.
+            // ==== button prompts ==== the PlayStation pad's pictures, decoded once and put beside the Xbox ones in every scene's
+            // table: the PS3 game's own, built into the game (user, 2026-11-28: no PS3 copy needed), unless the player names a
+            // PS3 copy of their own (ps3_files / --ps3-files, SKATE3_PS3_FILES). button_prompts = xbox never needs them.
             if(!ps3_buttons_tried&&button_prompts!=skate3::input::pad::ButtonStyleSetting::xbox){
                 ps3_buttons_tried=true;
                 std::vector<std::filesystem::path> places;
                 if(!ps3_files.empty())places.push_back(ps3_files);
                 {char* e=nullptr;std::size_t n=0;if(_dupenv_s(&e,&n,"SKATE3_PS3_FILES")==0&&e&&*e)places.emplace_back(e);std::free(e);}
-                // the default places: gamedata\ps3 beside the exe (the playtest works in gamedata\cache\files, so the relative
-                // "gamedata/ps3" alone never found it there), then the working folder's
-                const auto exe_ps3=playtest_layout::executable_path().parent_path()/"gamedata"/"ps3";
-                places.push_back(exe_ps3);places.emplace_back("gamedata/ps3");places.emplace_back("ps3");
                 std::string tried;
                 for(const auto& place:places){
                     std::string why;
                     if(auto found=assets::load_ps3_buttons(place,&why)){ps3_buttons=std::move(found);break;}
-                    if(place==ps3_files||(place!=exe_ps3&&place!="gamedata/ps3"&&place!="ps3"))tried+=why; // the places the player named; the default ones are simply absent
+                    tried+=why;
+                }
+                for(std::size_t at=0;at<tried.size();){const auto end=tried.find('\n',at);std::cout<<"BUTTON_PROMPTS   tried "<<tried.substr(at,end-at)<<'\n';at=end==std::string::npos?tried.size():end+1;}
+                if(!ps3_buttons){
+                    std::string why;
+                    ps3_buttons=assets::built_in_ps3_buttons(&why);
+                    if(!ps3_buttons)std::cout<<"BUTTON_PROMPTS the built-in PlayStation buttons did not decode, the Xbox buttons stay: "<<why;
                 }
                 if(ps3_buttons)std::cout<<"BUTTON_PROMPTS PlayStation buttons: "<<ps3_buttons->glyphs.size()<<" pictures from "<<ps3_buttons->source.string()<<'\n';
-                else{
-                    std::cout<<"BUTTON_PROMPTS no PS3 copy of the game found: the Xbox buttons stay. Set ps3_files in config.ini to the PS3 game's folder, or put its fedynamic.big in gamedata\\ps3\n";
-                    for(std::size_t at=0;at<tried.size();){const auto end=tried.find('\n',at);std::cout<<"BUTTON_PROMPTS   tried "<<tried.substr(at,end-at)<<'\n';at=end==std::string::npos?tried.size():end+1;}
-                }
             }
             if(ps3_buttons){
                 const std::size_t shown=menu->add_playstation_buttons(ps3_buttons->glyphs);

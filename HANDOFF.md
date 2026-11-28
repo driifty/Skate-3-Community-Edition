@@ -1,3 +1,16 @@
+COMMUNITY EDITION: PLAYSTATION BUTTON PICTURES BUILT INTO THE GAME (2026-11-28, on main; user: "just pack them in the game exe so a
+person doesnt need like a whole differents games rips for some buttons"; chose "PS3 art, committed to the repo").
+- assets/art/ps3_buttons/buttons.rps3 = the stock PS3 buttons.rps3 out of the BLUS30464 fedynamic.big, unchanged (279,992 bytes,
+  SHA-256 in its README). assets/CMakeLists.txt packs it into skate3_assets (cmake/embed_files.cmake -> ps3_buttons_file);
+  ps3_buttons.hpp built_in_ps3_buttons() decodes it like the .big's file. An exception to the retail-direct rule, on the user's word.
+- main.cpp ==== button prompts ====: a PS3 copy the player names (ps3_files / --ps3-files, SKATE3_PS3_FILES) still wins; otherwise
+  the built-in set ("PlayStation buttons: 66 pictures from built in"). gamedata\ps3 and .\ps3 are no longer looked in.
+- ps3_buttons_tests: the built-in set has all 66 glyphs, a blue Cross and a red Circle (the modded RPCS3 copies' art is
+  Xbox-style). config.ini text, research/BUTTON_PROMPTS.md, tools/deck_viewer/README.md updated.
+- Checked: ctest 230/230; hidden muted runs (no PS3 copy, SKATE3_PS3_FILES unset, `--menu-input 120:pause,200:select` = the
+  Challenge Map): `--button-prompts playstation` shows L2 / R2 tabs and Cross Select / Circle Back / Triangle Legend, log "66 of
+  the game's 66 button pictures have a PlayStation one"; `--button-prompts xbox` unchanged. Not checked: a real PS pad in the hand.
+
 COMMUNITY EDITION: LAUNCHER CLEANUP (2026-11-28, branch `launcher-cleanup`, worktree ..\skate3-ce-launcher-cleanup, from main
 6fce1fd9; user: "the launcher ... got a bit cluttered and i think the mod cards do with some work ... clean up the settings and
 the mods and also remove the autoscale thing from every tab but the controller config"). launcher/README.md "GUI behavior";

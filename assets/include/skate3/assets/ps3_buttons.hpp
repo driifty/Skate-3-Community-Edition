@@ -3,8 +3,9 @@
 // ==== button prompts ==== HOST: the PlayStation pad's button pictures. The game's own art is the Xbox 360 pad's
 // (data/fe/source/images/buttons/xbox360/buttons.rx2). The PS3 release has the same 66 textures under the same names
 // ("button_A.Texture" is Cross, B Circle, X Square, Y Triangle, L_Bumper L1, L_Trigger L2 ...) in its own
-// fedynamic.big, at data/fe/source/images/buttons/ps3/buttons.rps3. They are read from the player's own PS3 copy at run
-// time and never kept or converted (research/BUTTON_PROMPTS.md); without a PS3 copy the Xbox pictures stay.
+// fedynamic.big, at data/fe/source/images/buttons/ps3/buttons.rps3. That file, unchanged, is built into the game
+// (assets/art/ps3_buttons, user 2026-11-28: no PS3 copy needed); a player's own copy can still be named instead
+// (research/BUTTON_PROMPTS.md).
 //
 // The file is the same big-endian RW4 arena as an .rx2 (the 24-byte dictionary at [0x30], the buffer base at [0x44], the
 // 0x00EB000B reference table with the names) with the PS3's own pieces: the magic "\x89RW4ps3", a 0x000200E8 texture
@@ -42,5 +43,9 @@ struct Ps3Buttons {
 // USRDIR\data\big and PS3_GAME\USRDIR\data\big under it, then any folder up to five levels down), a .big archive, or a loose
 // buttons file (.rps3 / .psg). nullopt when no place holds them; `why` then says what was tried, one line per place.
 std::optional<Ps3Buttons> load_ps3_buttons(const std::filesystem::path& where, std::string* why = nullptr);
+
+// The glyphs built into the game: the stock PS3 buttons.rps3 (assets/art/ps3_buttons), so a PlayStation pad shows them
+// without a PS3 copy of the game. Its source reads "built in". nullopt (and `why`) only if that file does not decode.
+std::optional<Ps3Buttons> built_in_ps3_buttons(std::string* why = nullptr);
 
 } // namespace skate3::assets
