@@ -1,3 +1,12 @@
+COMMUNITY EDITION: SKATE 3.EXE ICON (2026-11-28, on main, NOT BUILT YET; user: "make sure the exe has the proper icon like the
+skate 3 cpp does cause atm it doesn ... dont build yet just make a note of it").
+- Why it had none: build/game and build/playtest had cached SKATE3_APP_ICON = private/branding/skate3.ico, which CE never had, so
+  tools/deck_viewer/CMakeLists.txt skipped the .rc and the exe got Windows' default icon.
+- Fixed: the user's skate3.ico (the same file as skate 3 cpp's local/branding, sha256 b661d21e...) copied into CE's ignored
+  local/branding; the CMakeLists now looks again (FORCE) when the cached icon path is missing.
+- NEXT PLAYTEST BUILD: check the configure picked up local/branding/skate3.ico (CMakeCache SKATE3_APP_ICON,
+  build/<preset>/tools/deck_viewer/skate3_app_icon.rc) and that skate 3.exe shows the icon in Explorer and the title bar.
+
 COMMUNITY EDITION: BLENDER LIGHTS: AREA SHAPES, POWER, NIGHT ONLY (2026-11-28, branch `blender-challenges`, worktree
 ..\skate3-ce-blender-challenges, on top of the Session Spots work below; session ce-mods-a; user: "lighting for area lights does
 actually do area lights just does point lights", "lights should be able to specified as night time or not in the skate 3 blender
