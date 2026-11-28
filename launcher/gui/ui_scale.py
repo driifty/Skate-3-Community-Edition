@@ -1,12 +1,13 @@
-"""One scale for the whole launcher window, so a small window shows the same page as a full-screen one, only smaller.
+"""The Controllers page draws itself smaller in a small window, so it shows the same page as a full-screen one.
 
 User, 2026-11-24: "ui looks good at scale on controller config however when its minimized to run in a window it squishes
-it all can we make it properly scale itself to fit in smaller and smaller windows". The window is drawn at the full-screen
-look's size (scale 1) when it has the room and never larger; a smaller window draws everything at a smaller scale
-(MainWindow._fit_ui_scale picks it: the Controllers page, the fullest page, fits with every row on one line). What scales:
+it all can we make it properly scale itself to fit in smaller and smaller windows". 2026-11-28: "remove the autoscale thing
+from every tab but the controller config": only that page scales now; the sidebar and the other pages stay full size. The
+page is drawn at its full-size look (scale 1) when it has the room and never larger; a smaller page area draws it at a
+smaller scale (MainWindow._fit_ui_scale picks it: the page fits with every row of boxes on one line). What scales:
 the stylesheet's px / pt values (fonts, padding, radii; 1-2 px lines stay), layout margins and spacing, spacers, fixed /
 minimum / maximum widget sizes, label pictures and button icons. A widget whose size code animates or sets by itself is
-marked SKIP (or scales itself, as the mod list's icons do).
+marked SKIP (or scales itself, as the stick preview does with scale_of).
 
 A value the launcher's code sets again while the window is scaled is taken as the new full-size value at the next fit
 (each record keeps the value given and the value this module set; a different value now means the code changed it).

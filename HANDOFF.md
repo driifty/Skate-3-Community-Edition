@@ -1,3 +1,41 @@
+COMMUNITY EDITION: LAUNCHER CLEANUP (2026-11-28, branch `launcher-cleanup`, worktree ..\skate3-ce-launcher-cleanup, from main
+6fce1fd9; user: "the launcher ... got a bit cluttered and i think the mod cards do with some work ... clean up the settings and
+the mods and also remove the autoscale thing from every tab but the controller config"). launcher/README.md "GUI behavior";
+session log: side-session-notes ce-launcher-cleanup.md (before / after screenshots beside it).
+- Autoscale: only the Controllers page scales (gui/ui_scale.py WindowScaler on ui.controllersPage, fitted to ui.pages while
+  it is in front); sidebar and other pages full size; window minimum back to 960 x 620.
+- Mods: cards drawn by gui/mod_cards.py (picture / initials tile, badge, name, version / author, on-off switch that does not
+  open the card); All / Enabled / Built in / Installed, Grid / List; details panel with picture, info table, close.
+- Settings (sidebar "Settings"; Open Logs moved into it): Game = config.ini rows in cards with switches, [mods] switches left
+  to the Mods page; Launch = executable / options / logs; Developer = developer mode + [dev] testing settings (a second
+  GameSettingsPanel). Writes reload the file first (both panels and the Mods page write it).
+- FOUND and fixed: GameSettings.save's os.replace refused "Access is denied" ~1 in 6 while config.ini is watched (the change
+  was lost with "Could not save"); now retried for up to 0.5 s. Deferred refresh / reload callbacks use widget-owned timers.
+- Checked: launcher pytest 125/125 (six guarded runs green), offscreen screenshots 960x620 / 1200x750 / 1600x950.
+- Test folder (user: "make a build in .testing build"): .TESTING BUILDS\Skate 3 Community Edition - Launcher Cleanup, build
+  805356 (tools/make_test_folder.py from the worktree: game = main 6fce1fd9's code, cmake --preset playtest in
+  worktree build\playtest, private junction + own .deps like the other worktrees, SKATE3_FILES = skate 3 cpp's, ISO / TU3
+  hard-linked; launcher.exe built by build.bat onefile, its tests 125/125; --no-addon-install). make_test_folder rewrote
+  the shared .TESTING BUILDS\skate3_map_tools.zip with main's add-on: restored to the blender-challenges version it was.
+  launcher.exe started offscreen once (QT_QPA_PLATFORM=offscreen, 10 s, then stopped): it adopted the folder's game,
+  verification valid. Not checked: the user using it on screen. NOT committed (commit only on the user's word).
+- Round 2 (user: "make it so you can use the scrollwhell on scrollable areas ... make the scoll use the smooth one", "round
+  the corners and clean up the top bar"): gui/widgets.py WheelGuard now scrolls the nearest scroll area that can move (inner
+  list at its end -> the page), with an eased 240 ms slide per notch (110 px at 3 lines), touchpad pixels direct, item views
+  switched to per-pixel; boxes still only take the wheel when focused. FOUND: the old guard sendEvent'ed the wheel to the
+  box's parent, and Qt does not propagate non-spontaneous wheel events, so over any box the page did not scroll. Window:
+  main.ui sidebar full height, titleHost moved into a mainColumn above the pages; gui/titlebar.py draws its own minimise /
+  maximise-restore / close (no logo); mask removed, MainWindowForm radius 10 + 1 px outline, [square="true"] when
+  maximised; sidebar / logo drag the window; begin_edge_resize shared. tests/test_wheel.py (4). pytest 129/129. Test
+  folder's launcher.exe rebuilt (--launcher-only; add-on zip backed up and restored again: another session had rewritten
+  it at 19:15).
+- Round 3 (user: "new screenshot for the thing at the top", scroll steps "wayy to fast make the scroll like half the
+  speed"): assets/images/community_header.png = the user's screenshot (1682 x 836, 1.3 MB; was 2560 x 1440, 5.7 MB),
+  CoverImageLabel.set_source(focus=(0.5, 0.3)) so the crop keeps the skater's head; WheelGuard.PIXELS_PER_NOTCH 110 -> 55.
+  pytest 129/129; test folder launcher.exe rebuilt (add-on zip backed up / restored again).
+- Also fixed: tests/test_ui_scale.py's fixture read a real XInput pad (only DeviceManager.start was stubbed; the page reads
+  XInput on every tick): it now sets backend.controllers.devices.WINDOWS = False.
+
 COMMUNITY EDITION: ONLINE FIXES + CUSTOM CHALLENGES ONLINE (2026-11-27, branch `online-fixes`, worktree ..\skate3-ce-online, from main
 0eb0d76b; session ce-mods-b repurposed for online bug fixes; user: "skate 2 missing custcenes, the spawn locations for skate 2
 starts are incorrect too", "custom challenges from blender should be able to loaded in online too, change the challenges that

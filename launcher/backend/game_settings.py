@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import os
 import re
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -164,10 +165,21 @@ class GameSettings:
         return True
 
     def save(self) -> None:
-        """Written whole to a temporary file beside it, then put in place (the game never reads half a file)."""
+        """Written whole to a temporary file beside it, then put in place (the game never reads half a file).
+
+        Windows refuses the swap now and then while something has the file open for a moment (the launcher's own file
+        watchers, a reader, a virus scan): about one save in six with the Settings tabs open (2026-11-28). It is tried
+        again for up to half a second before giving up."""
         temp = self.path.with_name(self.path.name + ".tmp")
         temp.write_bytes(self.newline.join(self.lines).encode("utf-8"))
-        os.replace(temp, self.path)
+        for attempt in range(25):
+            try:
+                os.replace(temp, self.path)
+                return
+            except PermissionError:
+                if attempt == 24:
+                    raise
+                time.sleep(0.02)
 
 
 def config_for(executable: str) -> Path | None:
