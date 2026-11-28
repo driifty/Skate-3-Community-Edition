@@ -1356,6 +1356,10 @@ struct DebugViewer::Impl {
     // with the same character.
     std::optional<assets::SkaterModel> live_character_source;
     std::vector<assets::MaterialMap> live_character_maps;
+    // ==== hex colours ==== the last rebuild's character and board banks / PBR strips by (material, kind 4 / 11): the GPU texture id
+    // (one-based, as the materials use it) and the bytes uploaded (patch_character_maps recolours them in place)
+    struct UploadedMap { std::uint32_t id = 0; assets::SkateTexture texture; };
+    std::map<std::pair<std::string, std::uint32_t>, UploadedMap> character_maps;
     bool keeps_live() const { return options.live_character || options.live_actor_looks; }
     bool keeps_actor_sources() const { return (options.live_character && options.swap_with_extra_actors) || options.live_actor_looks; }
     // ==== cloth / hair ==== TU3 ROPA over the posed character (research/CLOTH_HAIR.md): after the skinning, before the upload.
@@ -1469,6 +1473,15 @@ struct DebugViewer::Impl {
         }
         merge_character(merged, next);
         if (keep_export) export_model = merged; // ==== Cosmetic Builder ==== (before the textures move to the upload)
+        character_maps.clear(); // ==== hex colours ==== what patch_character_maps recolours (the upload puts the map's textures first)
+        for (const auto& m : merged.materials) {
+            const auto keep = [&](std::uint32_t local, std::uint32_t kind) {
+                if (local && local <= merged.textures.size())
+                    character_maps[{m.name, kind}] = {static_cast<std::uint32_t>(live_map->textures.size()) + local, merged.textures[local - 1]};
+            };
+            keep(m.native_params, 4);
+            if (m.host_pbr) keep(m.params, 11);
+        }
         // The extra actors (swap_with_extra_actors) after the new character, as the load appends them: each bundle's materials and
         // textures, then every instance's slice (hidden until posed again).
         std::vector<std::uint32_t> actor_first, actor_count;
@@ -1542,6 +1555,41 @@ struct DebugViewer::Impl {
         }
         character = std::move(next);
         character_cloth_dirty = true;
+        return true;
+    }
+
+    // ==== hex colours ==== (DebugViewer::patch_character_maps) the shown banks / strips recoloured and streamed in place
+    bool patch_character_maps(std::span<const assets::MaterialMapPatch> patches) {
+        if (!renderer || !live_map) return false;
+        for (const auto& p : patches) {
+            const auto it = character_maps.find({p.material, p.kind});
+            if (it == character_maps.end()) return false;
+            for (const auto& [word, value] : p.words)
+                if (it->second.texture.height != 1 || word >= it->second.texture.width) return false;
+        }
+        const auto patch_kept = [&](const assets::MaterialMapPatch& p) { // the sources a later rebuild of the upload reads
+            for (auto& m : live_character_maps) if (m.material == p.material && m.kind == p.kind) assets::patch_material_map_words(m.texture, p.words);
+            if (!live_character_source) return;
+            for (const auto& m : live_character_source->materials) {
+                if (m.name != p.material) continue;
+                const std::uint32_t local = p.kind == 4 ? m.native_params : m.host_pbr ? m.params : 0u;
+                if (local && local <= live_character_source->textures.size()) assets::patch_material_map_words(live_character_source->textures[local - 1], p.words);
+            }
+        };
+        for (const auto& p : patches) {
+            auto& kept = character_maps.at({p.material, p.kind});
+            assets::patch_material_map_words(kept.texture, p.words);
+            patch_kept(p);
+            // a one-row RGBA8 map as B8G8R8A8 (the stream path's 8-bit format): R and B trade bytes, sampled values the same
+            auto gpu = std::make_shared<assets::GpuTexture>();
+            gpu->format = assets::GpuTextureFormat::b8g8r8a8;
+            gpu->width = kept.texture.width;
+            gpu->height = kept.texture.height;
+            gpu->data = kept.texture.rgba;
+            for (std::size_t i = 0; i + 3 < gpu->data.size(); i += 4) std::swap(gpu->data[i], gpu->data[i + 2]);
+            gpu->levels.push_back({gpu->width, gpu->height, 0, gpu->data.size()});
+            renderer->stream_map_texture(kept.id, std::move(gpu));
+        }
         return true;
     }
 
@@ -3811,6 +3859,9 @@ bool DebugViewer::replace_character(assets::SkaterModel character, std::vector<a
     return impl_->replace_character(std::move(character), std::move(maps), std::move(board));
 }
 bool DebugViewer::replace_extra_actors(std::vector<ActorSwap> swaps) { return impl_->replace_extra_actors(std::move(swaps)); }
+bool DebugViewer::patch_character_maps(std::span<const assets::MaterialMapPatch> patches) { impl_->join_render();
+    return impl_->patch_character_maps(patches);
+}
 DebugViewer::CharacterSwap DebugViewer::load_character_swap(const std::filesystem::path& character, const std::optional<std::filesystem::path>& board,
                                                             const std::optional<std::filesystem::path>& material_maps,
                                                             const std::optional<std::filesystem::path>& native_maps) const { impl_->join_render();

@@ -21,7 +21,8 @@ prompts, the sign-up marker) and the buttons inside texts (`<B:name>` tags).
 | --- | --- |
 | Which style to show | `include/skate3/input/button_style.hpp`: `ButtonStyleDetector` (pure; the pad that last gave an input), `style_of(Handler)`, `button_style_setting` |
 | The handler behind a game slot | `input::pad::Manager::slot_handler` (`src/input/pad_manager.cpp`: filled on every poll, automatic and config mode) |
-| The PS3 game's glyphs | `assets/include/skate3/assets/ps3_buttons.hpp`, `assets/src/ps3_buttons.cpp`: `decode_rps3_textures`, `load_ps3_buttons` |
+| The PS3 game's glyphs | `assets/include/skate3/assets/ps3_buttons.hpp`, `assets/src/ps3_buttons.cpp`: `decode_rps3_textures`, `built_in_ps3_buttons`, `load_ps3_buttons` |
+| The built-in file | `assets/art/ps3_buttons/buttons.rps3`, packed into the exe by `assets/CMakeLists.txt` (`cmake/embed_files.cmake`) |
 | The two glyph sets and the switch | `viewer/examples/pause_menu_host.hpp`: `add_playstation_buttons`, `set_playstation_buttons` (rewrites the `button_*.Texture` bindings of `fe_images` in place, so every screen's lookup and the `<B:name>` text glyphs follow) |
 | Wiring | `tools/deck_viewer/main.cpp` (`==== button prompts ====`): the glyphs are read once, added to each scene's UI table, and the style is set after every pad read |
 | Settings | `config.ini` `[controls]` `button_prompts = auto / xbox / playstation`, `ps3_files = <folder>`; flags `--button-prompts`, `--ps3-files`; environment `SKATE3_PS3_FILES` |
@@ -43,8 +44,20 @@ A PlayStation pad that reaches the game as an XInput pad (Steam Input, DS4Window
 
 ## Where the PlayStation pictures come from
 
-They are the PS3 release's own art, read at run time from the player's PS3 copy of the game and never kept or converted
-(the retail-direct rule, `research/RETAIL_DIRECT.md`). Without a PS3 copy the Xbox pictures stay and the log says so.
+They are the PS3 release's own art, built into the game (user, 2026-11-28: "just pack them in the game exe so a person
+doesnt need like a whole differents games rips for some buttons"). The user chose to commit the stock file to the repo
+over the alternatives (built in at build time from a local PS3 file, or drawing our own). This is an exception to the
+retail-direct rule (`research/RETAIL_DIRECT.md`), made on the user's word. Until then they were read from the player's
+own PS3 copy, and players without one saw the Xbox pictures.
+
+- The file: `assets/art/ps3_buttons/buttons.rps3`, the stock `buttons.rps3` taken unchanged out of the BLUS30464
+  `fedynamic.big` (279,992 bytes; SHA-256 in that folder's README). It is decoded at run time like the file in the
+  `.big`. The log line is `BUTTON_PROMPTS PlayStation buttons: 66 pictures from built in`.
+- A player's own PS3 copy still wins when one is named (`ps3_files` / `--ps3-files`, then `SKATE3_PS3_FILES`), for
+  modded button art. A named place that does not hold them is logged (`BUTTON_PROMPTS   tried ...`), and the built-in
+  set is used. The old default places (`gamedata\ps3`, `ps3`) are no longer looked in.
+
+The PS3 file and its names:
 
 - File: `data/fe/source/images/buttons/ps3/buttons.rps3` inside the PS3 game's `fedynamic.big` (the Xbox one is
   `data/fe/source/images/buttons/xbox360/buttons.rx2` in the Xbox `fedynamic.big`). The PS3 `.big` is the same EB v3
@@ -52,8 +65,7 @@ They are the PS3 release's own art, read at run time from the player's PS3 copy 
 - Both files hold the same 66 textures of 64 x 64 under the same names, so no mapping table is needed: `button_A` is
   Cross on PS3, `button_B` Circle, `button_X` Square, `button_Y` Triangle, `button_L_Bumper` L1, `button_L_Trigger` L2,
   `button_Back` Select. Each has a `_hud` twin.
-- Places looked in, in order: `ps3_files` / `--ps3-files`, `SKATE3_PS3_FILES`, `gamedata\ps3`, `ps3` (both under the
-  working folder). A place may be the PS3 game's folder (searched for `fedynamic.big`: the folder, `USRDIR\data\big`,
+- A named place may be the PS3 game's folder (searched for `fedynamic.big`: the folder, `USRDIR\data\big`,
   `PS3_GAME\USRDIR\data\big`, then up to five levels down), a `.big`, or a loose `buttons.rps3` / `buttons.psg`.
 
 ### The `.rps3` / `.psg` layout (RW4 arena, PS3)
@@ -79,7 +91,8 @@ formats. Only DXT5 was seen in game files; DXT1, DXT3 and A8R8G8B8 are tested on
 ## On this PC
 
 - Stock PS3 art: `M:\Skate 3 Modding and saves\ps3 modding\skate 3\custom other textures\new start\BACKUP\fedynamic.big`
-  (BLUS30464). Use that folder as `ps3_files`.
+  (BLUS30464): the source of the built-in file (`skate3_big_extract <it> data/fe/source/images/buttons/ps3/buttons.rps3
+  <out>`).
 - The RPCS3 installs (`M:\rpcs3\games\Skate_3_BLUS\...`, the ONLINE copies) hold a MODDED `buttons.rps3` (371,864 bytes
   unpacked, Xbox-style art under the PS3 names): pointing `ps3_files` at them gives Xbox-looking pictures.
 

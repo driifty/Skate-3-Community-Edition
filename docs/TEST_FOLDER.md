@@ -35,8 +35,9 @@ default config.ini, none of this PC's saves, demos, videos or launcher state). T
 layout (config.ini, maps, `launcher\`, `Launcher.bat`, `pak.bat` ... beside the exe) is moved into it at the next refresh:
 nothing already in `gamedata\` is replaced.
 
-In the launcher: **Game Settings > Game** switches the game's `config.ini` settings (mods, online, controllers, ...),
-**Controllers** sets up the pads (the game's F8 window, now in the launcher). If the launcher is open while you refresh
+In the launcher: **Mods** switches the game's built-in mods (and installed ones) on their cards, **Settings > Game**
+switches the game's other `config.ini` settings (online, maps, controllers, ...; the `[dev]` testing ones are under
+Settings > Developer), **Controllers** sets up the pads (the game's F8 window, now in the launcher). If the launcher is open while you refresh
 the folder, the game part is refreshed and the launcher is left as it is (close it and run again to update it).
 
 The game reads only this folder: nothing in it uses the repository, so it plays the same as a tester's copy.

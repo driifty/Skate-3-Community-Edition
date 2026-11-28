@@ -267,6 +267,51 @@ void check_programs(Game& g, const CasBankContext& ctx, const fs::path& game, co
     (void)g;
 }
 
+// ==== hex colours ==== every named character variant of db.big: the in-place recolour (CasLiveSkater::retinted: the untinted bank
+// with cas_part_tint_words patched in) equals the tinted build, for the program's colour mask and for a whole-item tint (word 14
+// the colour, the mask white). Needs only the game data.
+void check_recolour(const CasBankContext& ctx, const fs::path& game) {
+    const auto db = load_attrib_database(game / "big" / "db.big");
+    SkateTexture dummy; dummy.width = dummy.height = 1; dummy.rgba.assign(4, 255);
+    const std::array<std::array<float, 3>, 2> tint{{{.8f, .2f, .35f}, {.5f, .1f, .2f}}};
+    int ok = 0, n = 0, masked = 0;
+    for (const auto& c : db.collections()) {
+        if (c.class_key != attrib_hash64("material_character")) continue;
+        const auto name = db.name(c.key);
+        if (name.starts_with("Hash_") || attrib_hash64(name) != c.key) continue;
+        CasPartMaterialInput in;
+        in.slot = "Check"; in.shader_variant = name;
+        for (const char* ch : {"diffuse", "normal", "specular", "alpha", "decal", "decal2"}) in.textures.emplace_back(ch, dummy);
+        in.tint = tint;
+        auto plain_in = in;
+        plain_in.tint.reset();
+        SkateTexture plain;
+        try { plain = build_cas_part_material(plain_in, ctx).maps.front().texture; }
+        catch (const std::exception&) { continue; } // a variant the builder cannot make: not a recolour question
+        ++n;
+        bool good = true;
+        for (const bool whole : {false, true}) {
+            auto tinted_in = in;
+            tinted_in.whole_tint = whole;
+            const auto tinted = build_cas_part_material(tinted_in, ctx).maps.front().texture;
+            auto patched = plain;
+            const auto words = cas_part_tint_words(in.shader_variant, in.tint, whole, ctx);
+            if (!whole && words.size() > 1) ++masked;
+            if (words.empty() || !patch_material_map_words(patched, words) || patched.rgba != tinted.rgba) {
+                fail("recolour " + name + ": the in-place recolour differs from the tinted build (" + (whole ? "whole" : "colour mask") + ")");
+                good = false;
+            }
+            if (word(tinted, native_bank_tint_word) != (whole ? host_tint_word(tint[0]) : 0u)) {
+                fail("recolour " + name + ": bank word 14 (the whole-item tint) wrong");
+                good = false;
+            }
+        }
+        ok += good;
+    }
+    if (!n) fail("recolour: no character variant could be built");
+    std::cout << "RECOLOUR " << ok << "/" << n << " character variants recolour in place exactly (" << masked << " with a colour mask)\n";
+}
+
 void check_profile(Game& g, const CasBankContext& ctx, const fs::path& txt) {
     const auto stem = (txt.parent_path() / txt.stem()).string();
     const fs::path ref = stem + ".native.s3matx", skater = stem + ".s3skater";
@@ -375,7 +420,23 @@ void check_default(Game& g, const CasBankContext& ctx, const fs::path& priv) {
                 if (got == built.maps.end()) problems.push_back("kind " + std::to_string(want->kind) + " missing");
                 else if (auto d = compare_map(*got, *want); !d.empty()) problems.push_back(d);
             }
-            std::cout << "  default " << slot << " (" << in.shader_variant << ")" << (problems.empty() ? " bank + textures exact" : "") << '\n';
+            // ==== hex colours ==== the in-place recolour (CasLiveSkater::retinted) gives the tinted build's bank: the untinted bank with
+            // cas_part_tint_words patched in equals it, for the program's colour mask and for a whole-item tint (word 14 the colour,
+            // the mask white)
+            for (const bool whole : {false, true}) {
+                auto tinted_in = in, plain_in = in;
+                tinted_in.whole_tint = whole;
+                plain_in.tint.reset();
+                const auto tinted = build_cas_part_material(tinted_in, ctx).maps.front().texture;
+                auto patched = build_cas_part_material(plain_in, ctx).maps.front().texture;
+                const auto words = cas_part_tint_words(in.shader_variant, in.tint, whole, ctx);
+                if (words.empty() || !patch_material_map_words(patched, words) || patched.rgba != tinted.rgba)
+                    problems.push_back(std::string("the in-place recolour differs from the tinted build (") + (whole ? "whole" : "colour mask") + ")");
+                std::uint32_t w14 = 0;
+                for (unsigned b = 0; b < 4; ++b) w14 |= std::uint32_t(tinted.rgba[native_bank_tint_word * 4 + b]) << (8 * b);
+                if (w14 != (whole ? host_tint_word((*in.tint)[0]) : 0u)) problems.push_back("bank word 14 (the whole-item tint) wrong");
+            }
+            std::cout << "  default " << slot << " (" << in.shader_variant << ")" << (problems.empty() ? " bank + textures exact, recolours in place" : "") << '\n';
             for (const auto& p : problems) fail("default " + slot + ": " + p);
             ok += problems.empty();
         } catch (const std::exception& e) { fail("default " + slot + ": " + e.what()); }
@@ -405,6 +466,7 @@ int main(int argc, char** argv) {
         const auto refs = priv / "cas" / "test-reference" / "mat";
         check_textures(g, refs / "tex");
         check_programs(g, *ctx, game, priv / "character-native-programs.json");
+        check_recolour(*ctx, game);
         if (fs::is_directory(refs)) {
             std::vector<fs::path> profiles;
             for (const auto& e : fs::directory_iterator(refs)) if (e.path().extension() == ".txt") profiles.push_back(e.path());

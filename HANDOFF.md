@@ -21,7 +21,8 @@ research/CUSTOM_MAPS.md "Blender lights" and the LITX row; docs/CUSTOM_MAPS.md "
   collection, exclusion) is left out (export_map.py light_shown; panel says so; test). Area lights use Lambert's polygon
   formula (exact; the nearest-point version was 2.48 x too bright under a 25 m strip). The user's map re-exported headless:
   only the two 0.2 W strips. ctest 229/229, add-on tests 16/16; test folder rebuilt 17:51.
-- Not committed. Not checked: Dynamic Lighting on with these lights, real night skies, the panel by hand in Blender's UI, a
+- COMMITTED on blender-challenges as 6b1f5111 with the Session Spots work below (user: "commit it merge to main"); main
+  0fb968b6 merged in. Not checked: Dynamic Lighting on with these lights, real night skies, the panel by hand in Blender's UI, a
   side-by-side of the game and a Blender render at the same power.
 
 COMMUNITY EDITION: BLENDER CHALLENGES: SESSION SPOTS + TURN TIMES (2026-11-28, branch `blender-challenges`, worktree
@@ -41,8 +42,70 @@ minutes"). research/CUSTOM_MAPS.md "Session Spots and turn times", docs/CUSTOM_M
   line; on a scratch copy S.K.A.T.E. 40 s, Hall of Meat 30 s, 1-Up 50 s all start at their box's time.
 - Fresh build `--preset game` Release; ctest --preset game 229/229. Test folder: .TESTING BUILDS\Skate 3 Community Edition -
   Blender Challenges (make_test_folder.py; installs the add-on into the newest Blender).
-- Not committed (the user's word first). Not checked: online with two clients after the key change, real pads, the panel by
+- COMMITTED with the lights above (6b1f5111). Not checked: online with two clients after the key change, real pads, the panel by
   hand in Blender's UI (only the headless tests).
+
+COMMUNITY EDITION: PLAYSTATION BUTTON PICTURES BUILT INTO THE GAME (2026-11-28, on main; user: "just pack them in the game exe so a
+person doesnt need like a whole differents games rips for some buttons"; chose "PS3 art, committed to the repo").
+- assets/art/ps3_buttons/buttons.rps3 = the stock PS3 buttons.rps3 out of the BLUS30464 fedynamic.big, unchanged (279,992 bytes,
+  SHA-256 in its README). assets/CMakeLists.txt packs it into skate3_assets (cmake/embed_files.cmake -> ps3_buttons_file);
+  ps3_buttons.hpp built_in_ps3_buttons() decodes it like the .big's file. An exception to the retail-direct rule, on the user's word.
+- main.cpp ==== button prompts ====: a PS3 copy the player names (ps3_files / --ps3-files, SKATE3_PS3_FILES) still wins; otherwise
+  the built-in set ("PlayStation buttons: 66 pictures from built in"). gamedata\ps3 and .\ps3 are no longer looked in.
+- ps3_buttons_tests: the built-in set has all 66 glyphs, a blue Cross and a red Circle (the modded RPCS3 copies' art is
+  Xbox-style). config.ini text, research/BUTTON_PROMPTS.md, tools/deck_viewer/README.md updated.
+- Checked: ctest 230/230; hidden muted runs (no PS3 copy, SKATE3_PS3_FILES unset, `--menu-input 120:pause,200:select` = the
+  Challenge Map): `--button-prompts playstation` shows L2 / R2 tabs and Cross Select / Circle Back / Triangle Legend, log "66 of
+  the game's 66 button pictures have a PlayStation one"; `--button-prompts xbox` unchanged. Not checked: a real PS pad in the hand.
+
+COMMUNITY EDITION: LAUNCHER CLEANUP (2026-11-28, branch `launcher-cleanup`, worktree ..\skate3-ce-launcher-cleanup, from main
+6fce1fd9; user: "the launcher ... got a bit cluttered and i think the mod cards do with some work ... clean up the settings and
+the mods and also remove the autoscale thing from every tab but the controller config"). launcher/README.md "GUI behavior";
+session log: side-session-notes ce-launcher-cleanup.md (before / after screenshots beside it).
+- Autoscale: only the Controllers page scales (gui/ui_scale.py WindowScaler on ui.controllersPage, fitted to ui.pages while
+  it is in front); sidebar and other pages full size; window minimum back to 960 x 620.
+- Mods: cards drawn by gui/mod_cards.py (picture / initials tile, badge, name, version / author, on-off switch that does not
+  open the card); All / Enabled / Built in / Installed, Grid / List; details panel with picture, info table, close.
+- Settings (sidebar "Settings"; Open Logs moved into it): Game = config.ini rows in cards with switches, [mods] switches left
+  to the Mods page; Launch = executable / options / logs; Developer = developer mode + [dev] testing settings (a second
+  GameSettingsPanel). Writes reload the file first (both panels and the Mods page write it).
+- FOUND and fixed: GameSettings.save's os.replace refused "Access is denied" ~1 in 6 while config.ini is watched (the change
+  was lost with "Could not save"); now retried for up to 0.5 s. Deferred refresh / reload callbacks use widget-owned timers.
+- Checked: launcher pytest 125/125 (six guarded runs green), offscreen screenshots 960x620 / 1200x750 / 1600x950.
+- Test folder (user: "make a build in .testing build"): .TESTING BUILDS\Skate 3 Community Edition - Launcher Cleanup, build
+  805356 (tools/make_test_folder.py from the worktree: game = main 6fce1fd9's code, cmake --preset playtest in
+  worktree build\playtest, private junction + own .deps like the other worktrees, SKATE3_FILES = skate 3 cpp's, ISO / TU3
+  hard-linked; launcher.exe built by build.bat onefile, its tests 125/125; --no-addon-install). make_test_folder rewrote
+  the shared .TESTING BUILDS\skate3_map_tools.zip with main's add-on: restored to the blender-challenges version it was.
+  launcher.exe started offscreen once (QT_QPA_PLATFORM=offscreen, 10 s, then stopped): it adopted the folder's game,
+  verification valid.
+- COMMITTED on launcher-cleanup as 5b430fb7 (user: "Commit it"; the rebuilt launcher/assets/runtime/SCEPatchRuntime.dll
+  from build.bat left out, restored). Not merged, not pushed. Main has moved since (dad73e78): no launcher changes there;
+  a merge conflicts only in HANDOFF.md (both entries prepended: keep both).
+- Round 2 (user: "make it so you can use the scrollwhell on scrollable areas ... make the scoll use the smooth one", "round
+  the corners and clean up the top bar"): gui/widgets.py WheelGuard now scrolls the nearest scroll area that can move (inner
+  list at its end -> the page), with an eased 240 ms slide per notch (110 px at 3 lines), touchpad pixels direct, item views
+  switched to per-pixel; boxes still only take the wheel when focused. FOUND: the old guard sendEvent'ed the wheel to the
+  box's parent, and Qt does not propagate non-spontaneous wheel events, so over any box the page did not scroll. Window:
+  main.ui sidebar full height, titleHost moved into a mainColumn above the pages; gui/titlebar.py draws its own minimise /
+  maximise-restore / close (no logo); mask removed, MainWindowForm radius 10 + 1 px outline, [square="true"] when
+  maximised; sidebar / logo drag the window; begin_edge_resize shared. tests/test_wheel.py (4). pytest 129/129. Test
+  folder's launcher.exe rebuilt (--launcher-only; add-on zip backed up and restored again: another session had rewritten
+  it at 19:15).
+- Round 3 (user: "new screenshot for the thing at the top", scroll steps "wayy to fast make the scroll like half the
+  speed"): assets/images/community_header.png = the user's screenshot (1682 x 836, 1.3 MB; was 2560 x 1440, 5.7 MB),
+  CoverImageLabel.set_source(focus=(0.5, 0.3)) so the crop keeps the skater's head; WheelGuard.PIXELS_PER_NOTCH 110 -> 55.
+  pytest 129/129; test folder launcher.exe rebuilt (add-on zip backed up / restored again).
+- Also fixed: tests/test_ui_scale.py's fixture read a real XInput pad (only DeviceManager.start was stubbed; the page reads
+  XInput on every tick): it now sets backend.controllers.devices.WINDOWS = False.
+
+COMMUNITY EDITION: DEBUG CAMERA TOGGLE ON D-PAD LEFT + RS (2026-11-28, on main; user: "can you make a small change to main where
+debug cam bind is left on the dpad and rs in").
+- Graphics Overhaul 1.11.1 (builtin_mods.cpp GraphicsOverhaul::frame): with Control Settings > Debug Camera On, D-pad Left + right
+  stick click (pressed together, rising edge) toggles the debug camera like F2. Both stick clicks no longer do: they are also the
+  bail chord LT+RT+LS+RS. D-pad Left is the Manual Cam's zoom, so the frame that toggles it off may zoom a step.
+- mods_check (mods_builtin) checks: both clicks do nothing, D-pad Left + RS toggles once, holding does not repeat, RS alone does not.
+  research/modding/STREET_LAMPS.md "Buttons moved off the D-pad", MOD_SYSTEM.md version list, docs/MODDING.md.
 
 COMMUNITY EDITION: ONLINE FIXES + CUSTOM CHALLENGES ONLINE (2026-11-27, branch `online-fixes`, worktree ..\skate3-ce-online, from main
 0eb0d76b; session ce-mods-b repurposed for online bug fixes; user: "skate 2 missing custcenes, the spawn locations for skate 2
@@ -317,7 +380,52 @@ not too bothered about the dlls ... hdrp is goated so if we can support POM in o
   Edit Skater search finds it by name).
   Checks: ctest 229 / 229; BigCity hidden (grade, AO drawn, validation 0). main fast-forwarded to 969ced56 and pushed to origin;
   worktree `skate3-ce-skaterxl` and branch `skaterxl-maps` removed. Test folder `.TESTING BUILDS\Skate 3 Community Edition -
-  Skater XL` removed too (user: "clean up your testing folder please"; sent to the Recycle Bin, with the user's test profile).
+  Skater XL` removed too (user: "clean up your testing folder please"; sent to the Recycle Bin, with the user's test profile).- 2026-11-28 (user: "if say someone picks like shortsleeve tshirt it default gives it the alternate modes cause all of the
+  different "modes" use the same uvs"): custom items get their model's retail wear styles (custom_cosmetics.cpp: the base
+  variant's wear-style group on the slot's other models -> CustomCosmetic::styles, materials with the item's texture, parts in
+  the item's group; research note "Wear styles"). Tee low hem, sleeves pushed up, open shirts / jackets, hood up, caps x5;
+  jeans have none (retail). Checked: ctest 230/230 (custom_cosmetics checks the groups), Edit Clothing in the game (Sunset Tee
+  Option 2 = low hem, Neon Cap Option 2 = 45 degrees, same image). Custom Cosmetics test folder build 886698. Committed on
+  cosmetic-builder in 7cb391f3 (on main c622a953).
+- 2026-11-28 (user: "make so every type of cosmetic can have recolorable Shi and have proper hex selector instead of just preset
+  colours"; chosen: whole item tints, sliders + typed code, every colour row): record colours may be "#RRGGBB" (cac::hex_colour;
+  colour_tones / colour_preset / nearest_colour in create_skater.cpp: the nearest preset stands in for value strings and the
+  saved palette id, the exact colour in the saved rendered values and read back from them); custom items are colourizable in
+  every slot (cas_live_skater multiplies the image; a zone-default colour leaves them in their own colours; a preset picked for
+  one is stored as hex); shoes colour slot 13 (record.txt); Edit Skater rows 116..119 Hue / Saturation / Brightness / Colour
+  Code (TextEntryPopup cas_hex_entry_) under Skin, Hair, Eyes and Edit Clothing. Eyes and retail decks take the nearest preset
+  (their colour is a part swap). Checked in the game: Hair slider + typed #FF00AA, custom tee #3366FF, custom shoes #00CC66
+  (scratchpad/builder/hex3_*); memcard_save_tests round-trips a hex top; ctest 230/230, pytest 100/100. Custom Cosmetics test
+  folder build 625134 (both features). Research: research/modding/CUSTOM_COSMETICS.md
+  "Recolouring and hex colours". Committed on cosmetic-builder in 7cb391f3 (with the wear styles work).
+- 2026-11-28 (user: "can they have colour/brightness they represent and also make it controllable with a mouse along with the
+  controller"): the Hue / Saturation / Brightness rows draw gradient bars with a knob filled with the current colour
+  (CreateSkaterScreen::colour_bar via shape_override on mMorphLine / mKnob); the mouse drags them (pointer() from main.cpp,
+  mouse_sliders per tick; test hook --menu-input mouse=x/y/down). Also fixed: rows past the 6th ran under the description box
+  (hide_blurb hides it in these menus: Hair 7 rows, Eyes 9); eye / deck presets have a black base, so hex eye colours always
+  took the first preset and the sliders read #000000 (preset_rgb: the swatch); the code row was stale after a slider was let
+  go just after a 12-tick commit. Checked in the game (scratchpad/builder/slider*): Hair drag Brightness + click Hue, Eyes
+  click Hue -> blue eyes, Skin bars. Research: research/modding/CUSTOM_COSMETICS.md "The slider rows". Committed in 7cb391f3.
+- 2026-11-28 (user: "make retail shi recolorable too so like EVERY item be recolorable, why is i lagging so much when applying
+  the color too to the custom shi just multiply it like the customizable clothes"): every shop item has Edit Clothing colour
+  rows (retail items with a colour mask keep the game's two-tone tint; the rest, and pack items, are multiplied whole on the GPU:
+  bank word 14 / strip word 5, s3_diffuse_grad in map.frag via tools/generate_character_shader.py); host colour slots 14..20.
+  The lag was a full skater rebuild + scene re-upload (~0.6 s) per colour step: a recolour now patches the shown banks in place
+  (CasLiveSkater::retinted, DebugViewer::patch_character_maps), the sliders commit every 2 ticks. Checked in the game
+  (scratchpad/every/*, mouse drags in hidden runs, every step "CAS recoloured revision N in place"): retail trucks (slot 16)
+  and a retail adidas graphic tee tinted whole from their own colours, a retail colourizable tee through its mask, a pack tee,
+  the PBR Sunset Tee's base colour (emissive stripes untinted); a hex on a tee kept across Finish + reload. ctest 230/230
+  (cas_material_tests RECOLOUR 21/21 variants). Not checked in the game: Accessories (glasses / wrist / necklace / ring) and
+  piercings (hidden runs could not open Accessories: the menu input landed in the Glasses grid without the movie
+  following; looks older than this work), colour decks under a hex. Research: research/modding/CUSTOM_COSMETICS.md "Every
+  item" and "GPU tint". Committed in 7cb391f3.
+- 2026-11-28 (user: "when your in the menu the mouse dissapears when selecting shi so lets only disable the mouse when in actual
+  gameplay" + "select off the default colors when im not on it"): the Mouse Lock (Custom Logos' Control Settings row, default
+  on) hid the cursor on any click, menus too; now it lets go while a menu is up (MouseLock::set_menu from main.cpp) and comes
+  back in gameplay (not checkable in a hidden run: the lock needs the real window). The preset row highlights no swatch for a
+  colour that no preset is (shown_colour_index; checked in the game on a retail tee: own colours, a hue drag, then right on
+  the presets picks the next one). Committed in 7cb391f3 (cosmetic-builder; not merged into main).
+
 COMMUNITY EDITION: CUSTOM COSMETICS (2026-11-26, branch `custom-cosmetics`, worktree ..\skate3-ce-custom-cosmetics, from main
 163e8848; mods session C; user: "make custom cosmetics work where you can pick either a model name like 0x****** or a alias like
 skateboard ... Make the mods show up in the mods section in the launcher and allow them to be installed through the launcher too").

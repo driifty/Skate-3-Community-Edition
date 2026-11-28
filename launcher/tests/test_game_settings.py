@@ -58,3 +58,39 @@ def test_path_settings_have_file_and_folder_pickers(qtbot, tmp_path: Path) -> No
     names = {button.objectName() for button in panel.findChildren(QPushButton)}
     assert {"pick_skate2_data_file", "pick_skate2_data_folder"} <= names  # the Skate 2 ISO or its folder
     assert not any(name.startswith("pick_online_name") for name in names)  # a plain text setting has none
+
+
+def _keys(panel) -> set[str]:
+    from PyQt5.QtWidgets import QLabel
+    return {label.toolTip() for label in panel.findChildren(QLabel) if label.objectName() == "settingName"}
+
+
+def test_game_tab_and_developer_tab_split_the_file(qtbot, tmp_path: Path) -> None:
+    """Settings > Game: the player's settings, without the [mods] switches (the Mods page's cards) or [dev]; Settings >
+    Developer: only [dev]. A change in one keeps a change the other made (both write the same file)."""
+    from gui.game_settings_panel import GameSettingsPanel
+    from gui.widgets import ToggleSwitch
+    path = tmp_path / "config.ini"
+    path.write_text(CONFIG, encoding="utf-8")
+    game, dev = GameSettingsPanel(), GameSettingsPanel(developer=True)
+    for panel in (game, dev):
+        qtbot.addWidget(panel); panel.set_file(path)
+    assert _keys(game) == {"max_fps", "online_speed", "exposure_ev", "button_prompts"}
+    assert _keys(dev) == {"speed_wobble_strength", "input_delay_ms"}
+    assert not dev.setup_button.isVisibleTo(dev)
+    switch = game.findChild(ToggleSwitch, "switch_online_speed")
+    switch.setChecked(True)
+    dev._write(dev.settings.find("dev", "input_delay_ms"), "40")  # the developer tab's model still says online_speed = off
+    written = GameSettings(path).load()
+    assert written.find("", "online_speed").value == "on" and written.find("dev", "input_delay_ms").value == "40"
+
+
+def test_names_and_lines_do_not_repeat_themselves() -> None:
+    from backend.game_settings import Setting
+    from gui.game_settings_panel import _title_and_text
+    fps = Setting("", "max_fps", "300", "Frame-rate cap (frames per second). 0 = uncapped.", "number")
+    assert _title_and_text(fps) == ("Frame-rate cap", "0 = uncapped.")
+    speed = Setting("", "online_speed", "on", "Online speed (on / off): the game runs 3.3% faster.", "switch")
+    assert _title_and_text(speed) == ("Online speed", "The game runs 3.3% faster.")
+    trail = Setting("", "skate_barrier_break", "off", "S.K.A.T.E. barrier break (on / off): Skate 2's rule.", "switch")
+    assert _title_and_text(trail) == ("S.K.A.T.E. barrier break", "Skate 2's rule.")

@@ -14,7 +14,7 @@ carry over.
 | --- | --- | --- | --- |
 | Clean Replays | `clean-replays` | `clean_replays` | Hides the Show LS prompt and the optional FPS counter while the replay controls are hidden. Click the left stick again to show the controls. |
 | Custom Logos | `custom-logos` | `custom_logos` | Your own PNG, JPEG and MP4 graphics in Edit Skater (Merchandise > Add Team Logo > Custom Logos): drop them on the game window while Edit Skater is open. Adds Control Settings > Mouse Lock. |
-| Graphics Overhaul | `graphics-overhaul` | `graphics_overhaul` | Dynamic lighting and shadows, live reflections, skin that scatters light, challenge arrows as glowing neon tubes, custom HDRI skies (drop an `.hdr` or `.exr` on the window), street lamps that light up at night with a lamp and spotlight editor, fog and light bloom. Adds Control Settings > Debug Camera. |
+| Graphics Overhaul | `graphics-overhaul` | `graphics_overhaul` | Dynamic lighting and shadows, live reflections, skin that scatters light, challenge arrows as glowing neon tubes, custom HDRI skies (drop an `.hdr` or `.exr` on the window), street lamps that light up at night with a lamp and spotlight editor, fog and light bloom. Adds Control Settings > Debug Camera (when On, D-pad Left + right stick click flies it). |
 | HUD Colours | `hud-colours` | `hud_colours` | Customizes HUD and menu text colour, glow colour, and glow strength. Pause-menu icons and trick metric strips use the glow swatch. The blue challenge arrows and race markers in the world take the glow colour (or the text colour when only that is picked). |
 | Media Controls | `media-controls` | `media_controls` | Off by default. The game's music controls play your own music: whatever plays in Windows (Spotify, a browser, any app your keyboard's media keys reach). In the LB quick menu, D-pad Left goes back a track and D-pad Right skips to the next, and LB + A plays or pauses. The now-playing popup shows the Windows track. Its rows: Now Playing (what Windows plays), Game Music (the game's own soundtrack: Muted, When Paused, On) and Now Playing Popup. See below. |
 | Party Play+ | `party-play-plus` | `party_play_plus` | Drifty's party mod (the recomp's "1 player party play" patch) in the game: Party Play for 1 to 4 players (1 to start with), The Legend (your own skater, with your gestures, stance and style) as every player's first skater, Easy physics, and no ready screen between turns when you play alone. |
@@ -211,7 +211,14 @@ model is in `research/modding/CUSTOM_COSMETICS.md`.
 **Installing.** In the launcher's Mods page: Import SCE (an `.sce`, a `.zip` of the same layout, or drop the pack's folder on
 the window), then tick it. At the next launch the launcher copies the enabled cosmetics mods into the `cosmetics` folder beside
 `skate 3.exe`, and takes out the ones you switched off or uninstalled. The items are in Edit Skater > Merchandise, first in the grid
-of their kind (Decks, T-Shirts, Pants, Hats ...), with their own name and thumbnail; they are never tinted or locked. A pack
+of their kind (Decks, T-Shirts, Pants, Hats ...), with their own name and thumbnail; they are never tinted or locked. An
+item on a model the game has wear styles for gets them with the same image (the styles are other models with the same UVs):
+a tee's low hem, sleeves pushed up, a shirt or jacket open, a hood up, a cap or snapback backwards, 45 degrees left or right,
+pulled down or with headphones. Pick the item, then Edit Clothing's wear style row. Every custom item can be recoloured,
+shoes and decks too: Edit Clothing's colour rows multiply the whole image by the colour (draw an item in white or grey where
+you want the colour to come through; until a colour is picked the item keeps its own colours). The game's own items can be
+recoloured the same way (hats, tops, pants, socks, shoes, decks, trucks, wheels, glasses, wrist items, necklaces, rings and
+piercings); items the original game already colours keep its two-tone colours. A pack
 folder you put in `cosmetics` yourself (without the launcher) is read too, and the launcher leaves it alone. A skater saved
 wearing an item whose pack is gone wears that slot's default part instead.
 

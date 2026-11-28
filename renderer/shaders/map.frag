@@ -265,6 +265,11 @@ vec4 s3_native_constant(uint id,int guest){
 // characters' `skatepark` programs fetch it through this V flip (the world programs' s3_world_grad / _lod bridge).
 #define s3_projected_grad(image,p,dx,dy) textureGrad(image,vec2((p).x,1.0-(p).y),vec2((dx).x,-(dx).y),vec2((dy).x,-(dy).y))
 #define s3_projected_lod(image,p,lod) textureLod(image,vec2((p).x,1.0-(p).y),lod)
+// ==== hex colours ==== (HOST) the diffuse map's fetches (tools/generate_character_shader.py) times the part's whole-item tint:
+// bank word 14 (assets native_bank_tint_word: RGBA8, A 255 = on), set by main() before the program runs; white otherwise.
+vec4 s3_host_diffuse_tint = vec4(1.0);
+#define s3_diffuse_grad(image,p,dx,dy) (textureGrad(image,(p).xy,dx,dy)*s3_host_diffuse_tint)
+#define s3_diffuse_lod(image,p,lod) (textureLod(image,(p).xy,lod)*s3_host_diffuse_tint)
 #include "character_native.glsl"
 #endif
 #endif
@@ -1441,6 +1446,8 @@ void main() {
             s3_host_light_dir=s3_frame.host_sun.y<0.0?-s3_frame.host_sun.xyz:s3_frame.host_sun.xyz;
         }
         if(s3_host_light_register==0u){const uint sun_register=s3_native_word(m3.w,16);if(sun_register!=0u)dynamic_sun=strip4(m3.w,32+4*int(sun_register-1u)).xyz;}
+        { const vec4 whole_tint=unpackUnorm4x8(s3_native_word(m3.w,14)); // ==== hex colours ==== the whole-item tint (s3_diffuse_grad)
+          s3_host_diffuse_tint=whole_tint.a>0.5?vec4(whole_tint.rgb,1.0):vec4(1.0); }
         // SkaterPresEntity / CACPresEntity::Update 0x827823D8: `skatepark` while RenderMan+0x34786 (the world's IsSkatePark, the
         // frame's park_flags.x), else `default` (research/SHADOWS.md 10, RECOVERED); an effect without one keeps its program.
 #ifdef SKATE3_NATIVE_LAMP_SPECULAR
@@ -1476,6 +1483,9 @@ void main() {
         // squared space the game lights in, then the game's exposure and tone chain like the native programs. The tail of main()
         // (sky tint, lamps, neon, fog) treats it as any skater pixel. Light levels are HOST display choices, not retail data.
         const uint pbr_flags = s3_pbr_word(m3.z, 1);
+        // ==== hex colours ==== (HOST) the item's whole-item tint: strip word 5 (assets pbr_strip_tint_word: RGBA8, A 255 = on)
+        const vec4 pbr_tint = unpackUnorm4x8(s3_pbr_word(m3.z, 5));
+        const vec3 pbr_base = pbr_tint.a > 0.5 ? base * pbr_tint.rgb : base;
         vec3 nn = n;
         if ((pbr_flags & 1u) != 0u && m2.y != 0u && dot(pbr_t, pbr_t) > 0.5 && dot(pbr_b, pbr_b) > 0.5) {
             vec3 tn = normal_texel * 2.0 - 1.0;
@@ -1492,7 +1502,7 @@ void main() {
         const vec3 sky_light = vec3(0.22, 0.24, 0.28), ground_light = vec3(0.10, 0.09, 0.08);
         const vec3 orm = (pbr_flags & 4u) != 0u && m2.z != 0u ? masks : vec3(1.0, 0.8, 0.0);
         const float occlusion = orm.r, roughness = clamp(orm.g, 0.045, 1.0), metallic = clamp(orm.b, 0.0, 1.0);
-        const vec3 albedo_linear = base * base;
+        const vec3 albedo_linear = pbr_base * pbr_base;
         const vec3 f0 = mix(vec3(0.04), albedo_linear, metallic);
         const vec3 v = to_camera;
         const float ndv = max(dot(nn, v), 1e-4);

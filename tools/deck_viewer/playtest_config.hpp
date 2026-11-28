@@ -68,9 +68,9 @@
 //   button_prompts = auto  ==== button prompts ==== which pad's buttons the screen shows (skate3/input/button_style.hpp):
 //                        auto = the pad used last (a PlayStation pad shows the PS3 game's buttons), xbox, playstation.
 //                        User, 2026-11-23: "controller input detector to change the on screen button types ps/xb"
-//   ps3_files =          the folder of the player's PS3 copy of Skate 3: the PlayStation button pictures are read from
-//                        its own files at run time (skate3/assets/ps3_buttons.hpp); empty = the game looks for it
-//                        (SKATE3_PS3_FILES, gamedata\ps3). Without it the Xbox buttons stay.
+//   ps3_files =          optional: the folder of a PS3 copy of Skate 3 to read the PlayStation button pictures from
+//                        (skate3/assets/ps3_buttons.hpp); empty = the PS3 game's pictures built into the game (user,
+//                        2026-11-28: no PS3 copy needed). SKATE3_PS3_FILES does the same.
 //
 // Lines are `key = value`; `#` / `;` start a comment; `[section]` lines are headings only. Unknown keys and bad values are
 // reported (CONFIG lines) and ignored.
@@ -241,8 +241,8 @@ inline const char* default_text =
     "# Button pictures on screen: auto = the buttons of the pad you used last (PlayStation pads show Cross, Circle,\n"
     "# Square, Triangle, L1, R1 ...), xbox = always the Xbox buttons, playstation = always the PlayStation ones.\n"
     "button_prompts = auto\n"
-    "# The PlayStation button pictures are read from your own PS3 copy of Skate 3. Give its folder here (the one with\n"
-    "# PS3_GAME or USRDIR in it), or put the PS3 game's files in gamedata\\ps3. Empty = the game looks for it.\n"
+    "# The PlayStation button pictures are built into the game. To use the ones from a PS3 copy of Skate 3 instead\n"
+    "# (modded button art, say), give its folder here (the one with PS3_GAME or USRDIR in it). Empty = the built-in ones.\n"
     "ps3_files =\n"
     "\n"
     "# ------------------------------------------------------------------------------------------------\n"

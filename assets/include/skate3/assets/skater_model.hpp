@@ -1,6 +1,9 @@
 #pragma once
 #include "skate3/assets/skate_map.hpp"
+#include <array>
 #include <filesystem>
+#include <utility>
+#include <vector>
 
 namespace skate3::assets {
 
@@ -87,6 +90,15 @@ struct MaterialMap { std::string material; std::uint32_t kind{}; SkateTexture te
 inline constexpr std::uint32_t material_map_kind_max = 15;
 inline constexpr std::uint32_t pbr_strip_magic = 0x42503353u; // "S3PB"
 inline constexpr std::uint32_t pbr_strip_words = 8;
+// ==== hex colours ==== (HOST) a part's whole-item tint (an item without a colour mask of its own: a pack item, a retail part that
+// is not IsColourizable): RGBA8 with A 255 (0 = none) in native bank word 14 / PBR strip word 5. map.frag multiplies the part's
+// diffuse (s3_diffuse_grad / _lod) or PBR base colour fetch by it.
+inline constexpr std::uint32_t native_bank_tint_word = 14, pbr_strip_tint_word = 5;
+std::uint32_t host_tint_word(const std::array<float, 3>& rgb);
+// Words of one material map (a native bank or a PBR strip: 1-row RGBA8, a word per texel) changed in place: the shown skater
+// recoloured without a rebuild (CasLiveSkater::retinted, DebugViewer::patch_character_maps).
+struct MaterialMapPatch { std::string material; std::uint32_t kind{}; std::vector<std::pair<std::uint32_t, std::uint32_t>> words; };
+bool patch_material_map_words(SkateTexture&, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& words); // false: a word outside
 std::vector<MaterialMap> load_material_maps(const std::filesystem::path&);
 // Appends matching maps to the model's textures, marks every material
 // dynamically lit. Legacy bundles receive UV-derived int8 tangents; V5/V7 keep

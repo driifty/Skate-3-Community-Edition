@@ -2,10 +2,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PyQt5.QtCore import QByteArray, QDir, QEasingCurve, QEvent, QFileSystemWatcher, QObject, QPropertyAnimation, QRectF, QRunnable, QSize, QThreadPool, QTimer, Qt, QUrl, pyqtSignal
-from PyQt5.QtGui import QCloseEvent, QDesktopServices, QIcon, QMouseEvent, QPainterPath, QPixmap, QRegion, QResizeEvent
-from PyQt5.QtWidgets import (QCheckBox, QFileDialog, QInputDialog, QLabel, QListView, QListWidgetItem, QMainWindow, QMessageBox, QPushButton,
-                             QSizePolicy, QVBoxLayout, QWidget)
+import html
+
+from PyQt5.QtCore import QByteArray, QDir, QEasingCurve, QEvent, QFileSystemWatcher, QObject, QPropertyAnimation, QRunnable, QSize, QThreadPool, QTimer, Qt, QUrl, pyqtSignal
+from PyQt5.QtGui import QCloseEvent, QDesktopServices, QIcon, QMouseEvent, QPixmap, QResizeEvent
+from PyQt5.QtWidgets import (QButtonGroup, QFileDialog, QHBoxLayout, QInputDialog, QLineEdit, QListView, QListWidgetItem, QMainWindow,
+                             QMessageBox, QPushButton, QSizePolicy, QStyle, QVBoxLayout, QWidget)
 
 from backend import cosmetics
 from backend.cosmetics import COSMETICS_TYPE
@@ -17,8 +19,13 @@ from .controllers_page import ControllersPage, input_configs_for
 from .cosmetic_builder_page import CosmeticBuilderPage
 from .game_settings_panel import GameSettingsPanel
 from backend.game_settings import GameSettings, config_for
+from .mod_cards import (CARD_MIN_WIDTH, LIST_HEIGHT, ROLE_BADGE, ROLE_PICTURE, ROLE_SUBTITLE, ROLE_SUMMARY, TEXT_HEIGHT, ModCardDelegate,
+                        badge_for, picture_for, tile)
 from .titlebar import TitleBar
 from .tray import TrayController
+from .widgets import SettingsCard, ToggleSwitch, section_title, setting_row
+
+MOD_FILTERS = ("all", "enabled", "builtin", "installed")  # the Mods page's All / Enabled / Built in / Installed buttons
 
 
 class WorkerSignals(QObject):
@@ -61,17 +68,18 @@ class MainWindow(QMainWindow):
         self._configure_home_layout()
         self.controllers = ControllersPage(); self.ui.controllersHostLayout.addWidget(self.controllers); self.controllers_override = None
         self.controllers.contents_changed.connect(lambda: self._fit_timer.start())  # other boxes (a keyboard's): fit again
-        self.game_settings = GameSettingsPanel(); self.ui.settingsTabs.insertTab(0, self.game_settings, "Game"); self.ui.settingsTabs.setCurrentIndex(0)
+        self._build_settings_tabs()
         self._add_cosmetic_builder()
-        # one scale for the whole window (gui/ui_scale.py): a small window is the full-screen look made smaller
-        self.ui_scale = 1.0; self._ui_needs = {}; self._mod_view = "grid"; self.scaler = ui_scale.WindowScaler(self.content, self._base_qss)
-        self.ui.modDetails.setProperty(ui_scale.SKIP, True)  # its width is animated (show_mod)
-        self.content.setMinimumSize(640, 400)  # main.ui's 960 x 620 was the smallest unscaled window
+        self._mod_view = "grid"; self._mod_filter = "all"; self._pictures = {}; self._configure_mods_page()
+        # only the Controllers page scales itself to fit (gui/ui_scale.py); every other page and the sidebar stay full size
+        self.ui_scale = 1.0; self._ui_needs = {}; self.scaler = ui_scale.WindowScaler(self.ui.controllersPage, self._base_qss)
         self._fit_timer = QTimer(self); self._fit_timer.setSingleShot(True); self._fit_timer.setInterval(40); self._fit_timer.timeout.connect(self._fit_ui_scale)
-        self.ui.heroImage.set_source(str(services.paths.resources / "assets" / "images" / "community_header.png"))
+        # the user's own screenshot (2026-11-28); cut to fit from a little above the middle, so the skater's head stays in
+        self.ui.heroImage.set_source(str(services.paths.resources / "assets" / "images" / "community_header.png"), focus=(0.5, 0.3))
         self._connect(); self.clear_mod_details(); self.tray = TrayController(self, self.launch_game, services.paths.resources)
-        self.watcher = QFileSystemWatcher([str(services.paths.data), str(services.paths.profiles), str(services.paths.mods)])
-        self.watcher.directoryChanged.connect(lambda _: QTimer.singleShot(100, self.refresh))
+        self.watcher = QFileSystemWatcher([str(services.paths.data), str(services.paths.profiles), str(services.paths.mods)], self)
+        self._refresh_timer = QTimer(self); self._refresh_timer.setSingleShot(True); self._refresh_timer.setInterval(100); self._refresh_timer.timeout.connect(self.refresh)
+        self.watcher.directoryChanged.connect(lambda _: self._refresh_timer.start())  # the window's own timer: none left once it closes
         self.game_exited.connect(self._on_game_exit)
         self._restore_geometry(); self.refresh(); QTimer.singleShot(0, self.verify_async)
 
@@ -79,7 +87,9 @@ class MainWindow(QMainWindow):
         self.ui.brandLabel.setPixmap(QPixmap(str(self.services.paths.resources / "assets" / "branding" / "logo_orange.png")).scaled(116, 116, Qt.KeepAspectRatio, Qt.SmoothTransformation))
         self.ui.brandLabel.setFixedHeight(116)
         self.ui.editionLabel.setText("COMMUNITY EDITION")
-        self.ui.sideLayout.setContentsMargins(14, 48, 14, 18)
+        self.ui.sideLayout.setContentsMargins(14, 40, 14, 18)  # the sidebar runs from the window's top (the title strip is beside it)
+        self._drag_widgets = (self.ui.sidebar, self.ui.brandLabel, self.ui.editionLabel)
+        for widget in self._drag_widgets: widget.installEventFilter(self)
         self.ui.sideLayout.setSpacing(6)
         self.ui.sideLayout.itemAt(2).spacerItem().changeSize(20, 108, QSizePolicy.Minimum, QSizePolicy.Fixed)
         for widget in (self.ui.statusLabel, self.ui.profileStatusLabel):
@@ -102,12 +112,41 @@ class MainWindow(QMainWindow):
         self._base_qss = qss.read_text(encoding="utf-8") if qss.exists() else ""
         if self._base_qss: self.setStyleSheet(self._base_qss)
 
-    def _update_window_mask(self) -> None:
-        if self.isMaximized() or self.isFullScreen():
-            self.clearMask(); return
-        path = QPainterPath()
-        path.addRoundedRect(QRectF(self.rect()), 6.0, 6.0)
-        self.setMask(QRegion(path.toFillPolygon().toPolygon()))
+    def _update_window_shape(self) -> None:
+        """Rounded corners with a thin outline (main.qss MainWindowForm / sidebar), square and edge to edge when maximised
+        (user, 2026-11-28: "round the corners"). The window is see-through outside the rounded content, so the corners are
+        drawn smooth; the old window mask cut them with a jagged edge."""
+        square = self.isMaximized() or self.isFullScreen()
+        self.clearMask()
+        if self.content.property("square") != square:
+            self.content.setProperty("square", square)
+            for w in (self.content, self.ui.sidebar):
+                w.style().unpolish(w); w.style().polish(w); w.update()
+        edge = 0 if square else 1  # room for the outline
+        self.ui.rootLayout.setContentsMargins(edge, edge, edge, edge)
+        self.titlebar.maximise.update()
+
+    def begin_edge_resize(self, global_pos) -> bool:
+        """A press within EDGE of the window's border (on the window or on the title strip / sidebar over it) resizes it."""
+        if self.isMaximized() or not hasattr(self.windowHandle(), "startSystemResize"):
+            return False
+        pos = self.mapFromGlobal(global_pos); x, y, w, h = pos.x(), pos.y(), self.width(), self.height(); edges = Qt.Edges()
+        if x <= self.EDGE: edges |= Qt.LeftEdge
+        elif x >= w - self.EDGE: edges |= Qt.RightEdge
+        if y <= self.EDGE: edges |= Qt.TopEdge
+        elif y >= h - self.EDGE: edges |= Qt.BottomEdge
+        return bool(edges) and bool(self.windowHandle().startSystemResize(edges))
+
+    def _sidebar_drag(self, event: QEvent) -> bool:
+        """The sidebar's empty space and logo move the window like the title strip (the strip is only above the page now)."""
+        if event.type() == QEvent.MouseButtonDblClick and event.button() == Qt.LeftButton:
+            self.titlebar.toggle_maximise(); return True
+        if event.type() != QEvent.MouseButtonPress or event.button() != Qt.LeftButton:
+            return False
+        if self.begin_edge_resize(event.globalPos()):
+            return True
+        handle = self.windowHandle()
+        return bool(handle is not None and hasattr(handle, "startSystemMove") and handle.startSystemMove())
 
     def _connect(self) -> None:
         self.nav = [(self.ui.homeButton, 0), (self.ui.modsButton, 1), (self.ui.profilesButton, 2), (self.ui.settingsButton, self.SETTINGS_PAGE), (self.ui.controllersButton, self.CONTROLLERS_PAGE),
@@ -115,14 +154,15 @@ class MainWindow(QMainWindow):
         for button, page in self.nav:
             button.setCheckable(True); button.clicked.connect(lambda _=False, i=page: self.navigate(i))
         self.ui.manageProfilesButton.clicked.connect(lambda: self.navigate(2)); self.ui.playButton.clicked.connect(self.launch_game)
-        self.ui.changeExeButton.clicked.connect(self.choose_executable); self.ui.browseExeButton.clicked.connect(self.choose_executable); self.ui.verifyExeButton.clicked.connect(self.verify)
-        self.ui.exeEdit.editingFinished.connect(self.save_launch_settings); self.ui.argsEdit.editingFinished.connect(self.save_launch_settings)
+        self.ui.changeExeButton.clicked.connect(self.choose_executable); self.browse_exe_button.clicked.connect(self.choose_executable); self.verify_exe_button.clicked.connect(self.verify)
+        self.exe_edit.editingFinished.connect(self.save_launch_settings); self.args_edit.editingFinished.connect(self.save_launch_settings)
         self.ui.profileCombo.currentIndexChanged.connect(self.select_profile); self.ui.importModButton.clicked.connect(self.import_mod)
         self.ui.gridButton.clicked.connect(lambda: self.set_mod_view("grid")); self.ui.listButton.clicked.connect(lambda: self.set_mod_view("list"))
-        self.ui.openLogsButton.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.services.paths.logs))))
+        self.open_logs_button.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.services.paths.logs))))
         self.ui.modSearch.textChanged.connect(self.refresh_mods); self.ui.modList.currentItemChanged.connect(self.show_mod)
         self.ui.modList.itemChanged.connect(self.mod_checkbox_changed)
         self.ui.toggleModButton.clicked.connect(self.toggle_mod); self.ui.removeModButton.clicked.connect(self.remove_mod)
+        self.ui.closeDetailsButton.clicked.connect(self.close_mod_details)
         self.ui.createProfileButton.clicked.connect(self.create_profile); self.ui.renameProfileButton.clicked.connect(self.rename_profile); self.ui.duplicateProfileButton.clicked.connect(self.duplicate_profile); self.ui.deleteProfileButton.clicked.connect(self.delete_profile)
         self.ui.importProfileButton.clicked.connect(self.import_profile); self.ui.exportProfileButton.clicked.connect(self.export_profile)
         self.ui.profilesList.itemDoubleClicked.connect(lambda item: self.services.profiles.select(item.data(Qt.UserRole)) or self.refresh())
@@ -131,6 +171,29 @@ class MainWindow(QMainWindow):
     def navigate(self, index: int) -> None:
         self.ui.pages.setCurrentIndex(index)
         for button, page in self.nav: button.setChecked(page == index)
+        if index == self.CONTROLLERS_PAGE and hasattr(self, "_fit_timer"): self._fit_ui_scale()  # sized before its first frame
+
+    # ==== Settings ==== (user, 2026-11-28: "clean up the settings"): Game = the game's config.ini (gui/game_settings_panel.py),
+    # Launch = which skate 3.exe and how it starts, Developer = the mod-making tools and the [dev] testing settings
+    def _build_settings_tabs(self) -> None:
+        tabs = self.ui.settingsTabs
+        self.game_settings = GameSettingsPanel(); tabs.addTab(self.game_settings, "Game")
+        launch = QWidget(); layout = QVBoxLayout(launch); layout.setContentsMargins(0, 0, 10, 0); layout.setSpacing(8)
+        self.exe_edit = QLineEdit(); self.exe_edit.setPlaceholderText("skate 3.exe")
+        self.browse_exe_button = QPushButton("Browse..."); self.verify_exe_button = QPushButton("Verify")
+        exe = QWidget(); exe.setMaximumWidth(760); row = QHBoxLayout(exe); row.setContentsMargins(0, 0, 0, 0); row.setSpacing(6)
+        row.addWidget(self.exe_edit, 1); row.addWidget(self.browse_exe_button); row.addWidget(self.verify_exe_button)
+        self.args_edit = QLineEdit(); self.args_edit.setPlaceholderText("None"); self.args_edit.setMaximumWidth(760)
+        self.open_logs_button = QPushButton("Open folder")
+        layout.addWidget(section_title("Game"))
+        card = SettingsCard()
+        card.add_row(setting_row("Game executable", "The Community Edition's skate 3.exe. Verify checks that it is a build this launcher supports.", exe, below=True))
+        card.add_row(setting_row("Launch options", "Extra command-line options for the game. Most players leave this empty.", self.args_edit, below=True))
+        layout.addWidget(card); layout.addSpacing(10)
+        layout.addWidget(section_title("Launcher"))
+        card = SettingsCard(); card.add_row(setting_row("Logs", "The launcher's log files, for bug reports.", self.open_logs_button))
+        layout.addWidget(card); layout.addStretch(1)
+        tabs.addTab(launch, "Launch"); tabs.setCurrentIndex(0)
 
     # ==== Cosmetic Builder ==== developer mode (Settings > Developer, settings.json ui.developer_mode): the builder's sidebar button
     # and page (gui/cosmetic_builder_page.py, backend/cosmetic_builder.py)
@@ -140,13 +203,17 @@ class MainWindow(QMainWindow):
         self.COSMETIC_BUILDER_PAGE = self.ui.pages.addWidget(self.cosmetic_builder)
         self.cosmetic_builder_button = QPushButton("✎  Cosmetic Builder")
         self.ui.sideLayout.insertWidget(self.ui.sideLayout.indexOf(self.ui.controllersButton) + 1, self.cosmetic_builder_button)
-        developer = QWidget(); layout = QVBoxLayout(developer); layout.setContentsMargins(18, 18, 18, 18); layout.setSpacing(10)
-        self.developer_mode_box = QCheckBox("Developer mode: show the Cosmetic Builder")
-        note = QLabel("Tools for making mods. The Cosmetic Builder makes a cosmetics pack from your images and a form, previews each item "
-                      "on the game's own skater (the game renders it, hidden) and installs the pack here or exports it as an .sce.")
-        note.setWordWrap(True); layout.addWidget(self.developer_mode_box); layout.addWidget(note); layout.addStretch(1)
+        developer = QWidget(); layout = QVBoxLayout(developer); layout.setContentsMargins(0, 0, 0, 0); layout.setSpacing(8)
+        self.developer_mode_box = ToggleSwitch(bool(self.services.settings.load()["ui"].get("developer_mode", False)))
+        layout.addWidget(section_title("Tools"))
+        card = SettingsCard()
+        card.add_row(setting_row("Developer mode", "Shows the Cosmetic Builder in the sidebar: it makes a cosmetics pack from your images and a "
+                                 "form, previews each item on the game's own skater and installs the pack here or exports it as an .sce.",
+                                 self.developer_mode_box))
+        layout.addWidget(card); layout.addSpacing(10)
+        self.testing_settings = GameSettingsPanel(developer=True)  # config.ini's [dev] keys
+        layout.addWidget(self.testing_settings, 1)
         self.ui.settingsTabs.addTab(developer, "Developer")
-        self.developer_mode_box.setChecked(bool(self.services.settings.load()["ui"].get("developer_mode", False)))
         self.developer_mode_box.toggled.connect(self.set_developer_mode)
         self.cosmetic_builder_button.setVisible(self.developer_mode_box.isChecked())
 
@@ -173,8 +240,7 @@ class MainWindow(QMainWindow):
         self.ui.statusLabel.setText("●  READY" if valid else "●  NOT READY"); self.ui.statusLabel.setStyleSheet("color:#73d895" if valid else "color:#f08b65")
         builtin = self._builtin_mods(); builtin_on = sum(1 for m in builtin if m.value.lower() == "on")
         self.ui.profileStatusLabel.setText(f"Profile: {profile.name}"); self.ui.modsCountLabel.setText(f"{len(profile.enabled_mods) + builtin_on} enabled / {len(mods) + len(builtin)} installed")
-        self.ui.exePathLabel.setText(settings["game"]["executable"] or "No executable selected"); self.ui.exeEdit.setText(settings["game"]["executable"]); self.ui.argsEdit.setText(settings["game"]["launch_arguments"])
-        self.ui.workingDirLabel.setText(str(Path(settings["game"]["executable"]).parent) if settings["game"]["executable"] else "—")
+        self.ui.exePathLabel.setText(settings["game"]["executable"] or "No executable selected"); self.exe_edit.setText(settings["game"]["executable"]); self.args_edit.setText(settings["game"]["launch_arguments"])
         self.ui.profileCombo.blockSignals(True); self.ui.profileCombo.clear()
         self.ui.profilesList.clear()
         for p in profiles:
@@ -182,37 +248,107 @@ class MainWindow(QMainWindow):
         self.ui.profileCombo.setCurrentIndex(max(0, self.ui.profileCombo.findData(active))); self.ui.profileCombo.blockSignals(False)
         self.set_mod_view(settings["ui"].get("mod_view", "grid"), save=False)
         self.controllers.set_input_configs(self.controllers_override or input_configs_for(settings["game"]["executable"]))
-        self.game_settings.set_file(config_for(settings["game"]["executable"]))
+        self.game_settings.set_file(config_for(settings["game"]["executable"])); self.testing_settings.set_file(config_for(settings["game"]["executable"]))
         self.ui.activityList.clear()
         for event in self.services.activity.list(10): self.ui.activityList.addItem(f"{event['message']}   ·   {event['timestamp'][:16].replace('T', ' ')}")
         self.refresh_mods()
 
+    # ==== Mods page ==== (user, 2026-11-28: "the mod cards do with some work"): cards drawn by gui/mod_cards.py, All / Enabled /
+    # Built in / Installed buttons, a details panel with the mod's picture
+    def _configure_mods_page(self) -> None:
+        view = self.ui.modList
+        self.mod_delegate = ModCardDelegate(view); view.setItemDelegate(self.mod_delegate)
+        view.setMouseTracking(True); view.viewport().setAttribute(Qt.WA_Hover, True)
+        view.setSpacing(0); view.setUniformItemSizes(True); view.setSelectionMode(QListView.SingleSelection); view.setEditTriggers(QListView.NoEditTriggers)
+        view.setVerticalScrollMode(QListView.ScrollPerPixel); view.verticalScrollBar().setSingleStep(24); view.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        view.installEventFilter(self)
+        self.mod_filter_group = QButtonGroup(self)
+        for key, button in zip(MOD_FILTERS, (self.ui.modFilterAll, self.ui.modFilterEnabled, self.ui.modFilterBuiltin, self.ui.modFilterInstalled)):
+            self.mod_filter_group.addButton(button); button.setProperty("segment", True)
+            button.clicked.connect(lambda _=False, k=key: self.set_mod_filter(k))
+        self.ui.modFilterAll.setChecked(True)
+        self.mod_view_group = QButtonGroup(self)
+        for button in (self.ui.gridButton, self.ui.listButton):
+            self.mod_view_group.addButton(button); button.setProperty("segment", True)
+        self.ui.importModButton.setToolTip("Install a mod from an .sce or .zip package. You can also drop packages or mod folders on the window.")
+        self.ui.detailBody.setTextFormat(Qt.PlainText); self.ui.detailMeta.setTextFormat(Qt.PlainText); self.ui.detailTitle.setTextFormat(Qt.PlainText)
+        self.ui.detailInfo.setTextFormat(Qt.RichText); self.ui.detailInfo.setOpenExternalLinks(True); self.ui.detailInfo.setTextInteractionFlags(Qt.TextBrowserInteraction)
+        for label in (self.ui.detailTitle, self.ui.detailMeta, self.ui.detailBody, self.ui.detailInfo):
+            label.setMinimumWidth(1); label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.ui.detailBody.setTextInteractionFlags(Qt.TextSelectableByMouse)
+
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802 (Qt)
+        if obj is self.ui.modList and event.type() == QEvent.Resize:
+            self._layout_mod_cards()
+        elif obj in getattr(self, "_drag_widgets", ()) and self._sidebar_drag(event):
+            return True
+        return super().eventFilter(obj, event)
+
+    def _layout_mod_cards(self) -> None:
+        """Cards as wide as the row shares out (at least CARD_MIN_WIDTH), or list rows as wide as the list."""
+        view = self.ui.modList  # the width QListView lays out in: it keeps the style's scroll bar width free (prepareItemsLayout)
+        width = view.maximumViewportSize().width() - view.style().pixelMetric(QStyle.PM_ScrollBarExtent, None, view.verticalScrollBar()) - 2
+        if width <= 0: return
+        if self._mod_view == "grid":
+            columns = max(1, width // CARD_MIN_WIDTH); cell_width = width // columns
+            cell = QSize(cell_width, round((cell_width - 12) * 9 / 16) + TEXT_HEIGHT + 12)
+        else:
+            cell = QSize(width, LIST_HEIGHT)
+        if self.mod_delegate.set_layout(self._mod_view, cell): view.setGridSize(cell)
+
+    def set_mod_filter(self, key: str) -> None:
+        self._mod_filter = key if key in MOD_FILTERS else "all"; self.refresh_mods()
+
+    def _mod_picture(self, name: str, thumbnail: Path | None, builtin: bool) -> QPixmap:
+        """The mod's thumb.png, or the tile with its initials (cached: refresh runs often)."""
+        stamp = None
+        if thumbnail is not None:
+            try: stamp = thumbnail.stat().st_mtime_ns
+            except OSError: thumbnail = None
+        key = (str(thumbnail) if thumbnail else "", name, stamp, builtin)
+        picture = self._pictures.get(key)
+        if picture is None:
+            picture = tile(name, True) if builtin else picture_for(str(thumbnail) if thumbnail else "", name)
+            self._pictures[key] = picture
+        return picture
+
+    def _mod_entries(self) -> list[dict]:
+        """Every mod the page can show: the game's own ([mods] in config.ini) first, then the installed ones."""
+        enabled = set(self.services.profiles.get(self.services.settings.get("active_profile")).enabled_mods)
+        entries = []
+        for mod in self._builtin_mods():  # the Community Edition's mods: part of the game, switched in its config.ini [mods]
+            name = self._builtin_name(mod)
+            entries.append(dict(id="builtin:" + mod.key, name=name, subtitle="Part of the game", badge="BUILT IN", summary=self._builtin_summary(mod),
+                                picture=self._mod_picture(name, None, True), on=mod.value.lower() == "on", builtin=True,
+                                search=f"{name} {mod.key} built in {mod.description}"))
+        for mod in self.services.mods.list().values():
+            author = mod.author if mod.author and mod.author != "Unknown" else ""
+            thumbnail = self.services.paths.mods / mod.id / "thumb.png"
+            entries.append(dict(id=mod.id, name=mod.name, subtitle="  ·  ".join(x for x in (f"v{mod.version}" if mod.version else "", author) if x),
+                                badge=badge_for(mod.type), summary=((mod.description or "").strip().splitlines() or [""])[0],
+                                picture=self._mod_picture(mod.name, thumbnail if thumbnail.is_file() else None, False), on=mod.id in enabled,
+                                builtin=False, search=" ".join([mod.name, mod.author, mod.type, *mod.tags])))
+        return entries
+
     def refresh_mods(self) -> None:
-        query = self.ui.modSearch.text().casefold(); active = self.services.settings.get("active_profile"); enabled = set(self.services.profiles.get(active).enabled_mods)
+        query = self.ui.modSearch.text().casefold(); entries = self._mod_entries()
+        on = sum(1 for e in entries if e["on"])
+        self.ui.modsPageCount.setText(f"{on} of {len(entries)} on" if entries else "")
+        wanted = {"all": lambda e: True, "enabled": lambda e: e["on"], "builtin": lambda e: e["builtin"], "installed": lambda e: not e["builtin"]}[self._mod_filter]
         selected_item = None
         self.ui.modList.blockSignals(True)
         try:
             self.ui.modList.clear()
-            for mod in self._builtin_mods():  # the Community Edition's mods: part of the game, switched in its config.ini [mods]
-                name = self._builtin_name(mod)
-                if query and query not in f"{name} {mod.key} built in {mod.description}".casefold(): continue
-                item = QListWidgetItem(f"{name}   ·   built in")
+            for entry in entries:
+                if not wanted(entry) or (query and query not in entry["search"].casefold()): continue
+                item = QListWidgetItem(entry["name"])
                 item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
-                item.setCheckState(Qt.Checked if mod.value.lower() == "on" else Qt.Unchecked)
-                logo = self.services.paths.resources / "assets" / "branding" / "logo_orange.png"
-                if logo.exists(): item.setIcon(QIcon(str(logo)))
-                item.setData(Qt.UserRole, "builtin:" + mod.key); self.ui.modList.addItem(item)
-                if "builtin:" + mod.key == self.selected_mod: selected_item = item
-            for mod in self.services.mods.list().values():
-                searchable = " ".join([mod.name, mod.author, mod.type, *mod.tags]).casefold()
-                if query and query not in searchable: continue
-                item = QListWidgetItem(f"{mod.name}   v{mod.version}   ·   {mod.author}   [{mod.type}]")
-                item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
-                item.setCheckState(Qt.Checked if mod.id in enabled else Qt.Unchecked)
-                thumbnail = self.services.paths.mods / mod.id / "thumb.png"
-                if thumbnail.exists(): item.setIcon(QIcon(str(thumbnail)))
-                item.setData(Qt.UserRole, mod.id); self.ui.modList.addItem(item)
-                if mod.id == self.selected_mod: selected_item = item
+                item.setCheckState(Qt.Checked if entry["on"] else Qt.Unchecked)
+                item.setData(Qt.UserRole, entry["id"]); item.setData(ROLE_SUBTITLE, entry["subtitle"]); item.setData(ROLE_BADGE, entry["badge"])
+                item.setData(ROLE_SUMMARY, entry["summary"]); item.setData(ROLE_PICTURE, entry["picture"])
+                item.setToolTip(entry["name"] if not entry["summary"] else f"{entry['name']}\n{entry['summary']}")
+                self.ui.modList.addItem(item)
+                if entry["id"] == self.selected_mod: selected_item = item
             if selected_item is not None:
                 self.ui.modList.setCurrentItem(selected_item)
         finally:
@@ -223,52 +359,93 @@ class MainWindow(QMainWindow):
             self.clear_mod_details()
 
     def set_mod_view(self, mode: str, save: bool = True) -> None:
-        grid = mode == "grid"; self._mod_view = mode; k = self.ui_scale
-        self.ui.modList.setViewMode(QListView.IconMode if grid else QListView.ListMode); self.ui.modList.setFlow(QListView.LeftToRight if grid else QListView.TopToBottom); self.ui.modList.setWrapping(grid); self.ui.modList.setIconSize(ui_scale.scaled_size(QSize(112, 72) if grid else QSize(52, 36), k)); self.ui.modList.setGridSize(ui_scale.scaled_size(QSize(190, 125), k) if grid else QSize())
+        grid = mode == "grid"; self._mod_view = "grid" if grid else "list"; view = self.ui.modList
+        view.setViewMode(QListView.IconMode if grid else QListView.ListMode)  # (IconMode also makes the cards draggable: not here)
+        view.setFlow(QListView.LeftToRight if grid else QListView.TopToBottom); view.setWrapping(grid)
+        view.setMovement(QListView.Static); view.setDragEnabled(False); view.setResizeMode(QListView.Adjust)
+        self.ui.gridButton.setChecked(grid); self.ui.listButton.setChecked(not grid)
+        self._layout_mod_cards()
         if save:
-            settings = self.services.settings.load(); settings["ui"]["mod_view"] = mode; self.services.settings.save(settings)
+            settings = self.services.settings.load(); settings["ui"]["mod_view"] = self._mod_view; self.services.settings.save(settings)
+
+    def _open_mod_details(self) -> None:
+        if self.ui.modDetails.maximumWidth() < 340:
+            self.details_animation = QPropertyAnimation(self.ui.modDetails, b"maximumWidth", self); self.details_animation.setDuration(180)
+            self.details_animation.setStartValue(self.ui.modDetails.maximumWidth()); self.details_animation.setEndValue(380)
+            self.details_animation.setEasingCurve(QEasingCurve.OutCubic); self.details_animation.start()
+
+    @staticmethod
+    def _info_table(rows: list[tuple[str, str]]) -> str:
+        """Rows of (name, html) as a small two-column table (the details panel)."""
+        if not rows: return ""
+        cells = "".join(f'<tr><td style="color:#98a2aa; padding:3px 14px 3px 0; white-space:nowrap">{html.escape(name)}</td>'
+                        f'<td style="padding:3px 0">{value}</td></tr>' for name, value in rows)
+        return f'<table cellspacing="0" cellpadding="0">{cells}</table>'
 
     def show_mod(self, current: QListWidgetItem | None, _: object = None) -> None:
         if not current:
             self.clear_mod_details(); return
         self.selected_mod = current.data(Qt.UserRole)
+        self.ui.detailThumb.set_picture(current.data(ROLE_PICTURE) or QPixmap())
         if self.selected_mod.startswith("builtin:"):
             mod = self._builtin_mod(self.selected_mod)
             if mod is None:
                 self.clear_mod_details(); return
-            self.ui.detailTitle.setText(self._builtin_name(mod))
-            self.ui.detailBody.setText(f"{mod.description}\n\nBuilt into the game: switched by config.ini [mods] {mod.key} beside skate 3.exe "
-                                       "(the game's own pause menu can switch it too). It cannot be uninstalled.")
-            self.ui.toggleModButton.setText("Disable" if mod.value.lower() == "on" else "Enable")
-            self.ui.toggleModButton.setEnabled(True); self.ui.removeModButton.setEnabled(False)
-            if self.ui.modDetails.maximumWidth() < 320:
-                self.details_animation = QPropertyAnimation(self.ui.modDetails, b"maximumWidth", self); self.details_animation.setDuration(180); self.details_animation.setStartValue(self.ui.modDetails.maximumWidth()); self.details_animation.setEndValue(360); self.details_animation.setEasingCurve(QEasingCurve.OutCubic); self.details_animation.start()
-            return
+            on = mod.value.lower() == "on"
+            self.ui.detailTitle.setText(self._builtin_name(mod)); self.ui.detailMeta.setText("Built into the game")
+            self.ui.detailBody.setText(self._builtin_summary(mod))
+            self.ui.detailInfo.setText(self._info_table([("Saved in", f"config.ini [mods] <span style='color:#ff8a32'>{html.escape(mod.key)}</span>"),
+                                                         ("In game", "Pause > Game Settings > Mods switches it too")]))
+            self.ui.toggleModButton.setText("Disable" if on else "Enable"); self._set_primary(self.ui.toggleModButton, not on)
+            self.ui.toggleModButton.setEnabled(True); self.ui.removeModButton.setEnabled(False); self.ui.removeModButton.setVisible(False)
+            self._open_mod_details(); return
         mod = self.services.mods.get(self.selected_mod)
-        self.ui.detailTitle.setText(f"{mod.name}  ·  v{mod.version}")
-        runtime = ("native memory-patch runtime" if mod.type == "patch" else
-                   "Edit Skater items in the Community Edition game" if mod.type == COSMETICS_TYPE else "runtime unavailable")
-        items = ""
+        author = mod.author if mod.author and mod.author != "Unknown" else ""
+        self.ui.detailTitle.setText(mod.name)
+        self.ui.detailMeta.setText("  ·  ".join(x for x in (f"v{mod.version}" if mod.version else "", f"by {author}" if author else "", badge_for(mod.type).capitalize()) if x))
+        self.ui.detailBody.setText(mod.description or "No description.")
+        runtime = ("Native memory patch" if mod.type == "patch" else
+                   "Edit Skater items in the Community Edition game" if mod.type == COSMETICS_TYPE else "Not supported by this launcher yet")
+        rows = [("Runs as", html.escape(runtime))]
+        if mod.tags: rows.append(("Tags", html.escape(", ".join(mod.tags))))
+        if mod.dependencies: rows.append(("Needs", html.escape(", ".join(mod.dependencies))))
+        if mod.conflicts: rows.append(("Conflicts with", html.escape(", ".join(mod.conflicts))))
+        if mod.website: rows.append(("Website", f'<a href="{html.escape(mod.website, quote=True)}" style="color:#ff8a32">{html.escape(mod.website)}</a>'))
+        info = self._info_table(rows)
         if mod.type == COSMETICS_TYPE:  # each item: its name and the model it goes on (backend/cosmetics.py)
             listed = cosmetics.items_of(mod.extra, self.services.paths.mods / mod.id)
-            items = "\n\nItems:\n" + "\n".join(f"  {i.name}: {i.model_label}, {i.shading_label}" for i in listed[:12]) + (f"\n  … and {len(listed) - 12} more" if len(listed) > 12 else "")
-            items += "\nEnabled, they are in Edit Skater (Merchandise) from the next launch."
-        self.ui.detailBody.setText(f"{mod.description or 'No description.'}\n\nAuthor: {mod.author}\nType: {mod.type} ({runtime})\nTags: {', '.join(mod.tags) or 'None'}\nDependencies: {', '.join(mod.dependencies) or 'None'}\nConflicts: {', '.join(mod.conflicts) or 'None'}\nWebsite: {mod.website or '—'}{items}")
+            lines = "".join(f"<li>{html.escape(i.name)} <span style='color:#98a2aa'>· {html.escape(i.model_label)}, {html.escape(i.shading_label)}</span></li>" for i in listed[:12])
+            more = f"<li style='color:#98a2aa'>… and {len(listed) - 12} more</li>" if len(listed) > 12 else ""
+            info += (f"<p style='margin-top:10px; margin-bottom:2px; color:#98a2aa'>{len(listed)} item{'s' if len(listed) != 1 else ''}: in Edit Skater "
+                     f"(Merchandise) from the next launch</p><ul style='margin-left:-24px'>{lines}{more}</ul>")
+        self.ui.detailInfo.setText(info)
         enabled = self.selected_mod in self.services.profiles.get(self.services.settings.get("active_profile")).enabled_mods
-        self.ui.toggleModButton.setText("Disable" if enabled else "Enable")
-        self.ui.toggleModButton.setEnabled(True); self.ui.removeModButton.setEnabled(True)
-        if self.ui.modDetails.maximumWidth() < 320:
-            self.details_animation = QPropertyAnimation(self.ui.modDetails, b"maximumWidth", self); self.details_animation.setDuration(180); self.details_animation.setStartValue(self.ui.modDetails.maximumWidth()); self.details_animation.setEndValue(360); self.details_animation.setEasingCurve(QEasingCurve.OutCubic); self.details_animation.start()
+        self.ui.toggleModButton.setText("Disable" if enabled else "Enable"); self._set_primary(self.ui.toggleModButton, not enabled)
+        self.ui.toggleModButton.setEnabled(True); self.ui.removeModButton.setVisible(True); self.ui.removeModButton.setEnabled(True)
+        self._open_mod_details()
 
     def clear_mod_details(self) -> None:
         self.selected_mod = ""
         if self.details_animation is not None:
             self.details_animation.stop(); self.details_animation = None
         self.ui.detailTitle.setText("Select a mod to inspect it")
+        self.ui.detailMeta.setText(""); self.ui.detailInfo.setText(""); self.ui.detailThumb.set_picture(QPixmap())
         self.ui.detailBody.setText("SCE package details, dependencies and runtime capability appear here.")
-        self.ui.toggleModButton.setText("Enable / Disable")
+        self.ui.toggleModButton.setText("Enable / Disable"); self._set_primary(self.ui.toggleModButton, False)
         self.ui.toggleModButton.setEnabled(False); self.ui.removeModButton.setEnabled(False)
         self.ui.modDetails.setMaximumWidth(0)
+
+    @staticmethod
+    def _set_primary(button: QPushButton, primary: bool) -> None:
+        """The orange look (main.qss [primary="true"])."""
+        if bool(button.property("primary")) != primary:
+            button.setProperty("primary", primary); button.style().unpolish(button); button.style().polish(button)
+
+    def close_mod_details(self) -> None:
+        self.ui.modList.blockSignals(True)
+        try: self.ui.modList.setCurrentRow(-1); self.ui.modList.clearSelection()
+        finally: self.ui.modList.blockSignals(False)
+        self.clear_mod_details()
 
     def mod_checkbox_changed(self, item: QListWidgetItem) -> None:
         mod_id = item.data(Qt.UserRole)
@@ -277,10 +454,10 @@ class MainWindow(QMainWindow):
 
     def choose_executable(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Select supported Skate 3 executable", "", "Executables (*.exe)")
-        if path: self.ui.exeEdit.setText(path); self.save_launch_settings(); self.verify_async()
+        if path: self.exe_edit.setText(path); self.save_launch_settings(); self.verify_async()
 
     def save_launch_settings(self) -> None:
-        settings = self.services.settings.load(); settings["game"].update(executable=self.ui.exeEdit.text().strip(), launch_arguments=self.ui.argsEdit.text().strip()); self.services.settings.save(settings); self.refresh()
+        settings = self.services.settings.load(); settings["game"].update(executable=self.exe_edit.text().strip(), launch_arguments=self.args_edit.text().strip()); self.services.settings.save(settings); self.refresh()
 
     def _work(self, function: object, success: object, failure: object | None = None) -> None:
         worker = Worker(function); worker.signals.result.connect(success); worker.signals.error.connect(failure or (lambda exc: QMessageBox.critical(self, "Operation failed", str(exc)))); self.pool.start(worker)
@@ -389,6 +566,14 @@ class MainWindow(QMainWindow):
         head = mod.description.split(":", 1)[0].strip()
         return head if head and len(head) <= 40 and ":" in mod.description else mod.label
 
+    @classmethod
+    def _builtin_summary(cls, mod) -> str:
+        """'Graphics Overhaul: dynamic lighting ...' -> 'Dynamic lighting ...' (what the card's name does not already say)."""
+        text = mod.description.strip()
+        if ":" in text and cls._builtin_name(mod) == text.split(":", 1)[0].strip():
+            text = text.split(":", 1)[1].strip()
+        return text[:1].upper() + text[1:]
+
     def _selected_profile(self) -> str | None:
         item = self.ui.profilesList.currentItem(); return item.data(Qt.UserRole) if item else None
 
@@ -453,18 +638,19 @@ class MainWindow(QMainWindow):
         self.controllers.shutdown(); event.accept()
 
     def resizeEvent(self, event: QResizeEvent) -> None:
-        super().resizeEvent(event); self._update_window_mask()
+        super().resizeEvent(event); self._update_window_shape()
         if hasattr(self, "_fit_timer"): self._fit_timer.start()
 
     def showEvent(self, event: QEvent) -> None:
         super().showEvent(event)
         if hasattr(self, "_fit_timer"): self._fit_ui_scale()  # before the first frame: no full-size flash
 
-    # ------------------------------------------------------------------------------------------------ one scale for the window
+    # ------------------------------------------------------------------------------------------------ the Controllers page's scale
     def _fit_ui_scale(self) -> None:
-        """The largest scale (never above 1, gui/ui_scale.py) at which the Controllers page fits the window with every row
-        of boxes on one line. The same scale for every page, so changing page never resizes the sidebar."""
-        if not self.isVisible() or self.content.width() <= 0 or self.content.height() <= 0:
+        """The largest scale (never above 1, gui/ui_scale.py) at which the Controllers page fits its area with every row of
+        boxes on one line. Only that page scales (user, 2026-11-28: "remove the autoscale thing from every tab but the
+        controller config"); it is worked out while the page is in front."""
+        if not self.isVisible() or self.ui.pages.currentIndex() != self.CONTROLLERS_PAGE or self.ui.pages.width() <= 0 or self.ui.pages.height() <= 0:
             return
         # what the page needs at each scale does not depend on the window's size: kept until the page itself changes
         # (another handler's boxes, a longer device name), which a new look at the current scale shows
@@ -478,34 +664,27 @@ class MainWindow(QMainWindow):
                 self._apply_ui_scale(scale)
                 self._ui_needs[scale] = self._ui_need()
             return self._ui_needs[scale]
-        best = ui_scale.fit_scale(self.content.width(), self.content.height(), need_at)
+        best = ui_scale.fit_scale(self.ui.pages.width(), self.ui.pages.height(), need_at)
         if best != self.ui_scale:
             self._apply_ui_scale(best)
 
     def _apply_ui_scale(self, scale: float) -> None:
         self.ui_scale = scale
         self.scaler.apply(scale)
-        self.set_mod_view(self._mod_view, save=False)
-        self.content.layout().activate()
+        self.ui.controllersPage.layout().activate()
 
     def _ui_need(self) -> QSize:
-        """The window content's size for the Controllers page unwrapped and unscrolled, at the current scale."""
+        """The page area's size for the Controllers page unwrapped and unscrolled, at the current scale."""
         page = self.controllers.natural_size()
         m = self.ui.controllersHostLayout.contentsMargins()
-        return QSize(page.width() + m.left() + m.right() + self.content.width() - self.ui.pages.width(),
-                     page.height() + m.top() + m.bottom() + self.content.height() - self.ui.pages.height())
+        return QSize(page.width() + m.left() + m.right(), page.height() + m.top() + m.bottom())
 
     def changeEvent(self, event: QEvent) -> None:
         super().changeEvent(event)
-        if event.type() == QEvent.WindowStateChange: QTimer.singleShot(0, self._update_window_mask)
+        if event.type() == QEvent.WindowStateChange: QTimer.singleShot(0, self._update_window_shape)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
-        if event.button() == Qt.LeftButton and not self.isMaximized() and hasattr(self.windowHandle(), "startSystemResize"):
-            x, y, w, h = event.x(), event.y(), self.width(), self.height(); edges = Qt.Edges()
-            if x <= self.EDGE: edges |= Qt.LeftEdge
-            elif x >= w - self.EDGE: edges |= Qt.RightEdge
-            if y <= self.EDGE: edges |= Qt.TopEdge
-            elif y >= h - self.EDGE: edges |= Qt.BottomEdge
-            if edges: self.windowHandle().startSystemResize(edges); return
+        if event.button() == Qt.LeftButton and self.begin_edge_resize(event.globalPos()):
+            return
         super().mousePressEvent(event)
 

@@ -39,22 +39,24 @@ public:
         std::vector<Part> parts;                                            // CasSession slot order
         assets::CasMorphValues morphs;
         std::map<std::string, std::array<std::array<float, 3>, 2>> tints;  // by slot
+        std::map<std::string, bool> whole;                                  // by slot: the tint multiplies the whole item (HOST)
         std::map<std::string, Stamp> stamps;                                // by slot
         bool male = true;
         std::uint64_t revision = 0; // CasSession::revision it was made from (the host's shown_revision once displayed)
         std::string key; // everything but the morphs: equal keys = same parts, materials, tints and stamps
+        std::string shape_key; // ==== hex colours ==== everything but the morphs and tints (equal: a recolour only, retinted())
     };
     static Request parse(std::string_view profile) {
         Request r;
         std::istringstream in{std::string(profile)};
-        std::ostringstream key;
+        std::ostringstream key, shape;
         const auto hex = [](const std::string& s) { return static_cast<std::uint64_t>(std::stoull(s, nullptr, 16)); };
         for (std::string line; std::getline(in, line);) {
             std::vector<std::string> f;
             std::istringstream cells(line);
             for (std::string c; std::getline(cells, c, '\t');) f.push_back(c);
             if (f.empty()) continue;
-            if (f[0] == "select" && f.size() >= 4) { r.parts.push_back({f[1], hex(f[2]), hex(f[3])}); key << line << '\n'; }
+            if (f[0] == "select" && f.size() >= 4) { r.parts.push_back({f[1], hex(f[2]), hex(f[3])}); key << line << '\n'; shape << line << '\n'; }
             else if (f[0] == "scalar" && f.size() >= 3 && f[1].starts_with("morphs.")) {
                 const auto name = f[1].substr(7);
                 const float v = std::stof(f[2]);
@@ -64,15 +66,17 @@ public:
             } else if (f[0] == "tint" && f.size() >= 4) {
                 auto& t = r.tints[f[1]];
                 for (int k = 0; k < 2; ++k) sscanf_s(f[2 + k].c_str(), "%f,%f,%f", &t[k][0], &t[k][1], &t[k][2]);
+                if (f.size() >= 5 && f[4] == "whole") r.whole[f[1]] = true; // ==== hex colours ==== (CasSession's profile text)
                 key << line << '\n';
             } else if ((f[0] == "stamp" && f.size() >= 8) || (f[0] == "stamp_png" && f.size() >= 10)) {
                 auto& stamp = r.stamps[f[1]];
                 stamp = {hex(f[2]), {std::stof(f[3]), std::stof(f[4]), std::stof(f[5]), std::stof(f[6])}, std::stoi(f[7]), {}, {}};
                 if (f[0] == "stamp_png") { stamp.local_png = f[8]; stamp.file_revision = f[9]; }
-                key << line << '\n';
-            } else if (f[0] == "male" && f.size() >= 2) { r.male = f[1] != "0"; key << line << '\n'; }
+                key << line << '\n'; shape << line << '\n';
+            } else if (f[0] == "male" && f.size() >= 2) { r.male = f[1] != "0"; key << line << '\n'; shape << line << '\n'; }
         }
         r.key = key.str();
+        r.shape_key = shape.str();
         return r;
     }
     struct Built { assets::SkaterModel model; std::vector<assets::MaterialMap> maps; std::string key; std::uint64_t revision = 0; };
@@ -125,8 +129,36 @@ public:
         std::vector<const assets::CasPartGeometry*> parts;
         for (const auto& p : shown_parts_) parts.push_back(p.get());
         assets::apply_cas_morphs(*shown_, parts, r.morphs);
+        if (shown_request_) shown_request_->morphs = r.morphs; // retinted() compares against the shape on show
         std::vector<std::array<float, 3>> out(shown_->vertices.size());
         for (std::size_t i = 0; i < out.size(); ++i) out[i] = {shown_->vertices[i].position[0], shown_->vertices[i].position[1], shown_->vertices[i].position[2]};
+        return out;
+    }
+    // ==== hex colours ==== (HOST, user 2026-11-28: "why is i lagging so much when applying the color ... just multiply it like the
+    // customizable clothes") A recolour of the shown skater: `r` has its parts, stamps and gender and only other tints. The words of
+    // the bank (or a PBR item's strip) each part whose tint changed takes (cas_part_tint_words: i_modulateColor1 / 2, the whole-item
+    // tint), for DebugViewer::patch_character_maps; the shown state is then `r`'s. Nothing when `r` changes more than tints or a
+    // build is under way (it would land with the old tints): the caller rebuilds instead.
+    std::optional<std::vector<assets::MaterialMapPatch>> retinted(const Request& r) {
+        if (!ready() || busy()) return std::nullopt;
+        std::lock_guard lock(shown_mutex_);
+        if (!shown_ || !shown_request_ || shown_request_->shape_key != r.shape_key) return std::nullopt;
+        const auto& was = shown_request_->morphs; // a morph with it: the rebuild (the caller does not move the shape)
+        if (was.fat != r.morphs.fat || was.thin != r.morphs.thin || was.targets != r.morphs.targets) return std::nullopt;
+        std::vector<assets::MaterialMapPatch> out;
+        for (const auto& p : r.parts) {
+            const auto tint = tint_of(r, p.slot);
+            const bool whole = tint && r.whole.contains(p.slot);
+            if (tint == tint_of(*shown_request_, p.slot) && whole == (tint && shown_request_->whole.contains(p.slot))) continue;
+            Geometry g;
+            try { g = geometry(p); } catch (const std::exception&) { return std::nullopt; }
+            auto patch = tint_patch(p, *g, tint, whole);
+            if (!patch) return std::nullopt;
+            out.push_back(std::move(*patch));
+        }
+        shown_request_->tints = r.tints;
+        shown_request_->whole = r.whole;
+        shown_request_->key = shown_key_ = r.key;
         return out;
     }
     // ==== online ==== another player's created skater (their profile text off the wire, tools/deck_viewer/online_looks.hpp):
@@ -169,7 +201,11 @@ public:
             if (!board_slot(p.slot)) continue;
             const auto g = geometry(p);
             out.parts.push_back(*g);
-            try { out.albedo.emplace_back("Retail_" + p.slot, material(r, p, *g)->albedo); }
+            try {
+                out.albedo.emplace_back("Retail_" + p.slot, material(r, p, *g)->albedo);
+                std::vector<assets::MaterialMap> none;
+                apply_tint(r, p, *g, none, 0, &out.albedo.back().second);
+            }
             catch (const std::exception& e) { std::cout << "CAS material " << p.slot << ": " << e.what() << '\n'; }
         }
         if (out.parts.empty()) throw std::runtime_error("the skater has no board parts");
@@ -247,11 +283,36 @@ private:
         std::lock_guard lock(cache_mutex_);
         return *textures_.emplace(id, std::move(t)).first->second;
     }
+    using Tint = std::optional<std::array<std::array<float, 3>, 2>>;
+    static Tint tint_of(const Request& r, const std::string& slot) {
+        const auto t = r.tints.find(slot);
+        return t == r.tints.end() ? Tint{} : Tint{t->second};
+    }
+    // ==== hex colours ==== (HOST) the words a part's tint sets: a PBR pack item's strip word 5, else its bank's (cas_part_tint_words).
+    // Nothing when the part's program is unknown.
+    std::optional<assets::MaterialMapPatch> tint_patch(const Request::Part& p, const assets::CasPartGeometry& g, const Tint& tint, bool whole) const {
+        const auto name = "Retail_" + p.slot;
+        if (const auto* item = assets::custom_cosmetic_by_material(p.material); item && item->pbr)
+            return assets::MaterialMapPatch{name, 11, {{assets::pbr_strip_tint_word, tint ? assets::host_tint_word((*tint)[0]) : 0u}}};
+        auto words = assets::cas_part_tint_words(g.shader_variant, tint, whole, *banks_);
+        if (words.empty()) return std::nullopt;
+        return assets::MaterialMapPatch{name, 4, std::move(words)};
+    }
+    // The part's tint on a build's copies of its maps (from maps[first]) and its approximate base colour: the cached material is
+    // untinted, so a new colour costs no material build (and no copy of the item's images per colour).
+    void apply_tint(const Request& r, const Request::Part& p, const assets::CasPartGeometry& g, std::vector<assets::MaterialMap>& maps,
+                    std::size_t first, assets::SkateTexture* albedo) const {
+        const auto tint = tint_of(r, p.slot);
+        if (!tint) return;
+        if (const auto patch = tint_patch(p, g, tint, r.whole.contains(p.slot)))
+            for (std::size_t i = first; i < maps.size(); ++i)
+                if (maps[i].kind == patch->kind && maps[i].material == patch->material) assets::patch_material_map_words(maps[i].texture, patch->words);
+        if (albedo && albedo->width) assets::tint_cas_albedo(*albedo, (*tint)[0]);
+    }
     std::shared_ptr<const assets::CasPartMaterial> material(const Request& r, const Request::Part& p, const assets::CasPartGeometry& g) {
+        // untinted (apply_tint gives a build its part's colour)
         std::ostringstream key;
         key << p.slot << ' ' << p.material << ' ' << g.shader_variant;
-        const auto tint = r.tints.find(p.slot);
-        if (tint != r.tints.end()) for (const auto& row : tint->second) for (const float v : row) key << ' ' << v;
         const auto stamp = r.stamps.find(p.slot);
         if (stamp != r.stamps.end()) {
             const auto& s = stamp->second;
@@ -265,8 +326,12 @@ private:
         }
         // ==== Custom Cosmetics PBR ==== (HOST) a pack item with its own maps: the host PBR material (map.frag's PBR branch), not a
         // translated TU3 program
-        if (const auto* item = assets::custom_cosmetic_by_material(p.material); item && item->pbr) {
-            auto built = std::make_shared<const assets::CasPartMaterial>(assets::build_custom_cosmetic_pbr_material(*item, p.slot));
+        // ==== hex colours ==== (HOST) a pack item's colour multiplies its whole image on the GPU (the strip's / bank's whole-item
+        // tint word, apply_tint), the program's colour mask white: the item's own colours until a colour is picked for it
+        // (CasSession's profile text gives it no zone default)
+        const auto* custom = assets::custom_cosmetic_by_material(p.material);
+        if (custom && custom->pbr) {
+            auto built = std::make_shared<const assets::CasPartMaterial>(assets::build_custom_cosmetic_pbr_material(*custom, p.slot));
             std::lock_guard lock(cache_mutex_);
             return materials_.emplace(key.str(), std::move(built)).first->second;
         }
@@ -276,7 +341,6 @@ private:
         in.slot = p.slot;
         in.shader_variant = g.shader_variant;
         for (const auto& [channel, id] : m->second.textures) in.textures.emplace_back(channel, texture(id, "Retail_" + p.slot + "_" + channel));
-        if (tint != r.tints.end()) in.tint = tint->second;
         if (stamp != r.stamps.end() && !stamp->second.local_png.empty()) {
             const auto& s = stamp->second;
             if (auto texture = assets::load_local_cas_graphic(s.local_png)) {
@@ -308,8 +372,13 @@ private:
             if (board_slot(p.slot)) { // not part of the skinned skater (glb_to_skater skips Retail_Skate*), but the board draws with
                 // these banks outside the set (the saved .native.s3matx carries them, as part_profiles did)
                 if (puppet) continue; // ==== online ==== a puppet rides the shared board
-                try { const auto g = geometry(p); const auto m = material(r, p, *g); maps.insert(maps.end(), m->maps.begin(), m->maps.end()); }
-                catch (const std::exception& e) { std::cout << "CAS material " << p.slot << ": " << e.what() << '\n'; }
+                try {
+                    const auto g = geometry(p);
+                    const auto m = material(r, p, *g);
+                    const auto first = maps.size();
+                    maps.insert(maps.end(), m->maps.begin(), m->maps.end());
+                    apply_tint(r, p, *g, maps, first, nullptr);
+                } catch (const std::exception& e) { std::cout << "CAS material " << p.slot << ": " << e.what() << '\n'; }
                 continue;
             }
             if (const auto m = db_->materials.find(p.material); m != db_->materials.end())
@@ -324,7 +393,9 @@ private:
             }
             try {
                 const auto m = material(r, p, *g);
+                const auto first = maps.size();
                 maps.insert(maps.end(), m->maps.begin(), m->maps.end());
+                apply_tint(r, p, *g, maps, first, nullptr);
                 // ==== Custom Cosmetics PBR ==== its maps carry the base colour (kind 12: attach_material_maps sets it), and its own
                 // alpha decides the cutout: a pixel under half opacity is cut, as for a retail alpha map
                 if (std::any_of(m->maps.begin(), m->maps.end(), [](const assets::MaterialMap& x) { return x.kind == 11; })) {
@@ -332,7 +403,10 @@ private:
                     std::erase(masked, name);
                     for (std::size_t i = 3; i < m->albedo.rgba.size(); i += 4)
                         if (m->albedo.rgba[i] < 128) { masked.push_back(name); break; }
-                } else albedo.emplace_back("Retail_" + p.slot, m->albedo);
+                } else {
+                    albedo.emplace_back("Retail_" + p.slot, m->albedo);
+                    apply_tint(r, p, *g, maps, maps.size(), &albedo.back().second);
+                }
             } catch (const std::exception& e) { std::cout << "CAS material " << p.slot << ": " << e.what() << " (approximate shading)\n"; }
             const auto cm = db_->materials.find(p.material);
             ropa.push_back(cm != db_->materials.end() && cm->second.shader.size() > 5 && cm->second.shader.ends_with("_ropa"));
@@ -352,6 +426,7 @@ private:
             shown_ = out.model; shown_->textures.clear();
             shown_parts_ = std::move(parts);
             shown_key_ = r.key;
+            shown_request_ = r; // ==== hex colours ==== what retinted() recolours from
         }
         std::cout << "CAS_PARTS built " << raw.size() << " parts in "
                   << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count() << " ms\n";
@@ -371,6 +446,7 @@ private:
     std::optional<assets::SkaterModel> shown_;
     std::vector<Geometry> shown_parts_;
     std::string shown_key_;
+    std::optional<Request> shown_request_;
 };
 
 } // namespace skate3::viewer::host

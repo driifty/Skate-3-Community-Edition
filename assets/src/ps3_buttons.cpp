@@ -111,7 +111,18 @@ std::vector<std::uint8_t> read_file(const std::filesystem::path& path) {
     return skate3::io::read_rest(in);
 }
 
+// The arena's button_ textures named "button_A.Texture", as the Xbox set is keyed.
+std::vector<SkateTexture> button_glyphs(std::vector<SkateTexture> textures) {
+    for (SkateTexture& glyph : textures)
+        if (const auto slash = glyph.name.find_last_of("/\\"); slash != std::string::npos) glyph.name.erase(0, slash + 1);
+    std::erase_if(textures, [](const SkateTexture& glyph) { return !glyph.name.starts_with("button_"); });
+    return textures;
+}
+
 } // namespace
+
+// assets/art/ps3_buttons as a C++ source (cmake/embed_files.cmake, assets/CMakeLists.txt).
+std::span<const unsigned char> ps3_buttons_file(std::string_view path);
 
 bool is_rps3(std::span<const std::uint8_t> bytes) {
     static constexpr std::uint8_t magic[7] = {0x89, 'R', 'W', '4', 'p', 's', '3'};
@@ -236,10 +247,7 @@ std::optional<Ps3Buttons> load_ps3_buttons(const std::filesystem::path& where, s
             } else {
                 bytes = read_file(file);
             }
-            Ps3Buttons buttons{decode_rps3_textures(bytes, file.filename().string()), skate3::io::plain_path(file)};
-            for (SkateTexture& glyph : buttons.glyphs) // "button_A.Texture", as the Xbox set is keyed
-                if (const auto slash = glyph.name.find_last_of("/\\"); slash != std::string::npos) glyph.name.erase(0, slash + 1);
-            std::erase_if(buttons.glyphs, [](const SkateTexture& glyph) { return !glyph.name.starts_with("button_"); });
+            Ps3Buttons buttons{button_glyphs(decode_rps3_textures(bytes, file.filename().string())), skate3::io::plain_path(file)};
             if (!buttons.glyphs.empty()) return buttons;
             note(file, "holds no button_ textures");
         } catch (const std::exception& error) {
@@ -247,6 +255,19 @@ std::optional<Ps3Buttons> load_ps3_buttons(const std::filesystem::path& where, s
         }
     }
     if (why) *why = notes;
+    return std::nullopt;
+}
+
+std::optional<Ps3Buttons> built_in_ps3_buttons(std::string* why) {
+    const std::span<const unsigned char> file = ps3_buttons_file("buttons.rps3");
+    const std::span<const std::uint8_t> bytes(reinterpret_cast<const std::uint8_t*>(file.data()), file.size());
+    try {
+        Ps3Buttons buttons{button_glyphs(decode_rps3_textures(bytes, "buttons.rps3 (built in)")), "built in"};
+        if (!buttons.glyphs.empty()) return buttons;
+        if (why) *why = "built in: holds no button_ textures\n";
+    } catch (const std::exception& error) {
+        if (why) *why = std::string("built in: ") + error.what() + '\n';
+    }
     return std::nullopt;
 }
 

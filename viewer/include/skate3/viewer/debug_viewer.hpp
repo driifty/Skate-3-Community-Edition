@@ -340,6 +340,11 @@ public:
     bool replace_extra_actors(std::vector<ActorSwap> swaps);
     // The same character with new bind-space positions (morph weights changed): one per vertex, in the loaded order.
     bool set_character_positions(std::span<const std::array<float, 3>> positions);
+    // ==== hex colours ==== (HOST) the character (and board) shown by replace_character recoloured without a rebuild: each patch's
+    // words go into the uploaded copy of that material's native bank (kind 4) or PBR strip (kind 11), which is streamed to the GPU
+    // (VulkanRenderer::stream_map_texture: inside the next frames, nothing waits). False (nothing changed) when a material or map
+    // is not on show or a word is outside its map.
+    bool patch_character_maps(std::span<const assets::MaterialMapPatch> patches);
     // Create-A-Skater: the dynamic shadows take the active cac_camera's rendering collection (csm_cas_*, csm_freeskate);
     // an unknown name restores rendering/cascade_shadowmap.
     void set_shadow_collection(std::string_view name);
