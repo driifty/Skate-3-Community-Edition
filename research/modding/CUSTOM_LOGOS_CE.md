@@ -119,7 +119,8 @@ through `FrameParams`. `main.cpp` calls `assets::host_graphics_tick()` once a fr
   on the ocean programs did not reach it.
 - **Debug Camera**: Control Settings (any screen title containing CONTROL) gets row 112, saved as `debug_camera` in
   host-graphics.txt. main.cpp enables the existing F2 debug camera (config.ini [dev] debug_camera) when it is set, and a
-  rising edge of D-pad Right + right thumb (both held) toggles it like F2.
+  rising edge of D-pad Right + right thumb (both held) toggles it like F2. (Later both stick clicks; since 2026-11-28 D-pad Left
+  + right stick click: research/modding/STREET_LAMPS.md.)
 - **Light level** (map.frag `host_sky_level`): median x scale / 0.35, clamped 0.02..1. It multiplies the Sky Lighting tint.
 - **Sky Lighting** (custom sky only): 9-term irradiance SH projected on a 256-wide copy, with the same direction mapping.
   It tints the other lit pixels: 60 % of the irradiance colour and 40 % of its direction, clamped to 0.5..1.6. With

@@ -878,10 +878,17 @@ int main() {
         for (int k = 0; k < 12 && !assets::host_graphics().debug_camera; ++k) { press(assets::FeInput::right); if (!assets::host_graphics().debug_camera) { press(assets::FeInput::left); press(assets::FeInput::down); } }
         check(assets::host_graphics().debug_camera, "the Debug Camera row turns the camera tool on");
         assets::take_debug_camera_toggle();
-        mm.frame(1. / 60., {0x0040 | 0x0080, 0, 0}); // both stick clicks
-        check(assets::take_debug_camera_toggle(), "both stick clicks ask for the debug camera");
-        mm.frame(1. / 60., {0x0040 | 0x0080, 0, 0});
+        mm.frame(1. / 60., {0x0040 | 0x0080, 0, 0}); // both stick clicks: the bail chord's, no longer the toggle
+        check(!assets::take_debug_camera_toggle(), "both stick clicks leave the debug camera alone");
+        mm.frame(1. / 60., {0, 0, 0});
+        mm.frame(1. / 60., {0x0004 | 0x0080, 0, 0}); // D-pad Left + right stick click
+        check(assets::take_debug_camera_toggle(), "D-pad Left + right stick click ask for the debug camera");
+        mm.frame(1. / 60., {0x0004 | 0x0080, 0, 0});
         check(!assets::take_debug_camera_toggle(), "holding them does not toggle again");
+        mm.frame(1. / 60., {0, 0, 0});
+        mm.frame(1. / 60., {0x0080, 0, 0}); // the right stick click alone
+        check(!assets::take_debug_camera_toggle(), "the right stick click alone does not toggle");
+        mm.frame(1. / 60., {0, 0, 0});
 
         // ---- Enabled: switching a mod off on its page
         choices.clear();

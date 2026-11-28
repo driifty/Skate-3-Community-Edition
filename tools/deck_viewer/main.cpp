@@ -14039,7 +14039,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     }
                 }
                 namespace mc=viewer::manual_cam;
-                const bool mod_toggle=assets::take_debug_camera_toggle(); // HOST mod: Graphics Overhaul's stick-click toggle acts like F2
+                const bool mod_toggle=assets::take_debug_camera_toggle(); // HOST mod: Graphics Overhaul's D-pad Left + right stick click toggle acts like F2
                 const auto requested_camera = assets::take_debug_camera_state();
                 if (requested_camera == true && menu && menu->active()) menu->toggle(); // opening the editor dismisses the pause stack
                 const bool apply_camera_request = requested_camera && *requested_camera != debug_cam.has_value();

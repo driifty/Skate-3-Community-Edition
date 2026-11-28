@@ -1,3 +1,11 @@
+COMMUNITY EDITION: DEBUG CAMERA TOGGLE ON D-PAD LEFT + RS (2026-11-28, on main; user: "can you make a small change to main where
+debug cam bind is left on the dpad and rs in").
+- Graphics Overhaul 1.11.1 (builtin_mods.cpp GraphicsOverhaul::frame): with Control Settings > Debug Camera On, D-pad Left + right
+  stick click (pressed together, rising edge) toggles the debug camera like F2. Both stick clicks no longer do: they are also the
+  bail chord LT+RT+LS+RS. D-pad Left is the Manual Cam's zoom, so the frame that toggles it off may zoom a step.
+- mods_check (mods_builtin) checks: both clicks do nothing, D-pad Left + RS toggles once, holding does not repeat, RS alone does not.
+  research/modding/STREET_LAMPS.md "Buttons moved off the D-pad", MOD_SYSTEM.md version list, docs/MODDING.md.
+
 COMMUNITY EDITION: ONLINE FIXES + CUSTOM CHALLENGES ONLINE (2026-11-27, branch `online-fixes`, worktree ..\skate3-ce-online, from main
 0eb0d76b; session ce-mods-b repurposed for online bug fixes; user: "skate 2 missing custcenes, the spawn locations for skate 2
 starts are incorrect too", "custom challenges from blender should be able to loaded in online too, change the challenges that

@@ -162,6 +162,10 @@ up / down height, D-pad left / right zoom, RT speed, B drop. Graphics Overhaul 1
 Y spotlight (unchanged), X remove / cancel, LB size, Back + X reset; its debug-camera toggle is both stick clicks (was D-pad Right
 + right stick click, which also zoomed).
 
+2026-11-28 (Graphics Overhaul 1.11.1; user: "debug cam bind is left on the dpad and rs in"): the toggle is D-pad Left + right
+stick click. Both stick clicks are also the bail chord (LT + RT + LS + RS), so they no longer toggle the camera. D-pad Left is the
+Manual Cam's zoom, so the frame that toggles it off may zoom a step.
+
 ## District light discovery after the merge (2026-11-19)
 
 The collision worker built the district while the visual map was prepared. The lamp scan still ran before the viewer took the
