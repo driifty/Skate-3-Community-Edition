@@ -29,11 +29,20 @@ void HudLeaderboardScreen::state(int n) {
     player_->call_method(screen_, "SetState", args);
     player_->flush_actions();
 }
+std::vector<std::string> HudLeaderboardScreen::names_by_rank() const {
+    std::vector<std::string> names;
+    for (int rank = 1; rank <= data_.count; ++rank) names.push_back(by_rank(rank).name);
+    return names;
+}
 void HudLeaderboardScreen::set(const Data& data) {
     if (data == data_) return;
     data_ = data;
     if (!shown_) return;
-    if (data_.count != setup_count_ || data_.layout != setup_layout_) { setup_count_ = data_.count; setup_layout_ = data_.layout; state(3); }
+    // SetupScreen again when the rows' names by rank moved too: RefreshAll draws row i under mNameArray[i] (see the header)
+    if (auto names = names_by_rank(); data_.count != setup_count_ || data_.layout != setup_layout_ || names != setup_names_) {
+        setup_count_ = data_.count; setup_layout_ = data_.layout; setup_names_ = std::move(names);
+        state(3);
+    }
     state(5);
 }
 void HudLeaderboardScreen::show(bool on) {
@@ -41,7 +50,7 @@ void HudLeaderboardScreen::show(bool on) {
     if (on) {
         player_->root().set_visible(true); // the ScreenManager shows a loaded screen's clip (as HudTimerScreen)
         shown_ = true;
-        setup_count_ = data_.count; setup_layout_ = data_.layout;
+        setup_count_ = data_.count; setup_layout_ = data_.layout; setup_names_ = names_by_rank();
         state(3);
         state(1);
         state(5);

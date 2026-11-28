@@ -240,8 +240,9 @@ public:
     virtual bool online() const { return false; }                 // Online.IsOnline 0x82846248
     virtual int local_player() const { return input_player(); }   // Online.GetLocalPlayerID 0x828466C8
     virtual bool player_disconnected(int) const { return false; } // Online.IsPlayerDisconnected 0x82847208
-    // Online.OnlineChallengeRoundSyncPoint 0x82846E58 (round, location): every game waits there for the others.
-    virtual void online_round_sync_point(ChallengeRuntime&, int /*round*/) {}
+    // Online.OnlineChallengeRoundSyncPoint 0x82846E58 (round, location): every game waits there for the others; once all are
+    // there each game's own skater goes to the location's spawn point for its player (the Rust port's sync teleport).
+    virtual void online_round_sync_point(ChallengeRuntime&, int /*round*/, const std::string& /*location*/) {}
     // Online.OnlineChallengeComplete 0x82846878: the local game's challenge is over; its arguments are the result(s).
     virtual void online_challenge_complete(ChallengeRuntime&, std::span<const ChallengeValue> /*arguments*/) {}
     // GameMode.GetMinPlayersForVoting 0x828393E8 (retail 3): a round of that many players votes on each run.
@@ -399,7 +400,7 @@ public:
     void hud_changed() override;
     bool online() const override { return online_mode; }
     int local_player() const override { return online_mode ? 0 : input_; }
-    void online_round_sync_point(ChallengeRuntime&, int) override { delayed_.push_back({1, {"onlinesynccomplete", ChallengeValue::table()}}); }
+    void online_round_sync_point(ChallengeRuntime&, int, const std::string&) override { delayed_.push_back({1, {"onlinesynccomplete", ChallengeValue::table()}}); }
     int min_players_for_voting() const override { return online_mode ? 99 : 3; } // as the online host: no voting
     // ==== online ==== the lab's --skate2: a Skate 2 graph (ChallengeGame::skate2_graph). The lab also sets the runtime's
     // skate2_rules before start (frame() sets it too). Auto-play's airs land with no spin; the copying player's line holds the

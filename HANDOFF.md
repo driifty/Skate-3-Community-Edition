@@ -1,3 +1,81 @@
+COMMUNITY EDITION: DEBUG CAMERA TOGGLE ON D-PAD LEFT + RS (2026-11-28, on main; user: "can you make a small change to main where
+debug cam bind is left on the dpad and rs in").
+- Graphics Overhaul 1.11.1 (builtin_mods.cpp GraphicsOverhaul::frame): with Control Settings > Debug Camera On, D-pad Left + right
+  stick click (pressed together, rising edge) toggles the debug camera like F2. Both stick clicks no longer do: they are also the
+  bail chord LT+RT+LS+RS. D-pad Left is the Manual Cam's zoom, so the frame that toggles it off may zoom a step.
+- mods_check (mods_builtin) checks: both clicks do nothing, D-pad Left + RS toggles once, holding does not repeat, RS alone does not.
+  research/modding/STREET_LAMPS.md "Buttons moved off the D-pad", MOD_SYSTEM.md version list, docs/MODDING.md.
+
+COMMUNITY EDITION: ONLINE FIXES + CUSTOM CHALLENGES ONLINE (2026-11-27, branch `online-fixes`, worktree ..\skate3-ce-online, from main
+0eb0d76b; session ce-mods-b repurposed for online bug fixes; user: "skate 2 missing custcenes, the spawn locations for skate 2
+starts are incorrect too", "custom challenges from blender should be able to loaded in online too, change the challenges that
+blender plugin has too to be party play and online challenges we dont care for the story at all", "only our client to our client
+needs to be able to connect but needs to work through the existing skate 2 servers"). research/ONLINE.md "Spawn points and Skate 2
+intros", research/CUSTOM_MAPS.md "Party Play and online", docs/CUSTOM_MAPS.md "Challenges".
+- Spawns: online_challenge.hpp online_spawn (posID spawn point + the Rust sixth rule) for teleports; NEW sync-point teleport (the
+  native passes its location; resume_sync moves the local skater off board); San Vanelona arrivals at the global locator's spawn
+  point (skate2_online_places.hpp Catalog::spawn). Skate 2 intros: nis_show reads Skate 2's data/big for skate2_own rounds.
+- Blender add-on: only S.K.A.T.E. / Spot Battle / 1-Up / Hall of Meat; removed types left out of the export with a Check My Map
+  error; trick picker gone; ExamplePlaza.blend regenerated (Blender 4.2). Tests 13/13 in 4.2 and 5.2.
+- Game: party_play_host.hpp Host::custom_template / place_custom / custom_data (shared), custom_party_play.hpp all four types;
+  online ChallengeInfo::custom (key "skate3-native/"+id), Custom Maps tab, travel to the .blend, Host::load_custom, arrival at the
+  start marker; career walk-up sign-ups off for custom maps (SKATE3_CUSTOM_CAREER=1 brings them back).
+- Infinite rounds / mid-game join / Round Lock: already in main since ce-bugs (Wispp's latest is still 0.3.6); nothing new.
+- Local test server: Rust v0.3.6 skate2-server built with the release key into %TEMP%\s2srv (never in a repo).
+- Demo video for the user ("do video demoing everything"; hidden runs captured with the new SKATE3_CAPTURE_VIDEO /
+  SKATE3_CAPTURE_REALTIME aids and the `--menu-input` action `online_map`): San Vanelona start + intro, the Custom Maps tab ->
+  Ledge Lord -> Create Private Game -> travel -> start, two clients in one custom game, Party Play on the custom map. FOUND and
+  fixed while recording: the custom game's HUD showed the retail template's title ("Wrong Hole"); now title_id "#" + s3_title.
+- Not checked: real players / pads, Wispp's client in a session with ours after the spawn change, custom S.K.A.T.E. / HoM / 1-Up
+  ONLINE (Party Play only). Rebuilt after the title fix: ctest 229/229. Test folder (Online Fixes, build 982287) predates the
+  title fix.
+- Leaderboard bugs (user: points "listed in the thing as mine and vise versa"; a kick "in a challenge ... the username just gets
+  like darkened", the wrong one): research/ONLINE.md "The challenge leaderboard". Reproduced with 2-3 hidden clients (scratchpad
+  kick3.ps1 / duo.ps1). Fixed: hud_leaderboard.cpp re-runs SetupScreen when the names by rank change (the movie draws row i under
+  mNameArray[i]; scores and the kicked player's dimmed "--" went under stale names; Party Play shares it); main.cpp: on SKATE 2
+  graphs the board's highlight ("you") is this game's player, not the turn's; LeaderboardHUDInit highlights network_local_player;
+  OnlineChallengeComplete's table row is this game's own. The kick itself was always right (all three screens). Full build,
+  ctest 229/229; test folder Online Fixes refreshed to build 124636 (config.ini kept).
+- Startup sequence off by default (user: "make the default config for the startup shi to be turned off"): playtest_config.hpp
+  default_text `startup_sequence = off`, main.cpp boot_default false in every build, the config test flipped; research/
+  BUGFIX_NOV20.md 6. The Online Fixes folder's own config.ini line set to off (other folders keep theirs).
+- Pause screen at every start FOUND (user: "its right after startup cause its auto connecting me to ea dont do that just connecting
+  to ea nation when i click anything to do with online"): the sign-in popup at startup opened the pause front end. Now the game
+  starts signed out and signs in when the player picks something online (Options > Sign in to EA Nation, the Online Challenge
+  Map); a failed sign-in / lost connection waits for the player. Sign out ("make the sign out of ea nation actually do summit"):
+  the same row reads Sign out of EA Nation while signed in, asks (TU3's SIGN OUT popup), leaves the session and disconnects.
+  research/ONLINE.md "EA Nation sign-in". Every game can go online ("make it so the online checkbox is gone"): config.ini
+  `online` ignored and gone from the defaults. Online speed on by default (playtest_config.hpp; unset in a config.ini = on; no
+  config.ini = off for scripted runs).
+- Launcher first-launch window ("first launch thing ... ask the user to pick them in a modal plus a few like simple settings"):
+  launcher/gui/first_launch.py + backend/game_files.py (Skate 3 ISO -> gamedata\iso.txt, TU3 / DLC linked into gamedata, Skate 2
+  ISO or folder -> config.ini skate2_data, Skate 2 DLC kept in gamedata\skate2\DLC (not read yet), Skate 1 row "coming soon"
+  for Drifty's work; online name, Discord status, online speed). Opens on the first start or while Skate 3's ISO / TU3 is
+  missing; Settings > Game > Game files and setup... reopens it. The Game page hides `online`. Launcher tests 115/115.
+- Checked in hidden runs against a local server (scratchpad signin_probe.ps1): nothing connects at start; Options row signs
+  in, reads Sign out of EA Nation, asks, signs out ("You have signed out of EA Nation."), reads Sign in again; the Online
+  Challenge Map opened signed out signs in and refills (ChallengeMapScreen::relist); signing out in a session shows TU3's
+  in-session prompt, the server logs the player leaving, the pause menu is the offline one. Launcher window rendered
+  offscreen only (not clicked through for real). ctest 229/229; Online Fixes folder build 242518 (config.ini kept: the user
+  had set online_speed on there).
+- Bare folder (user, "wtf?" + a screenshot: the old "Select and verify" wizard, "Unsupported executable build."): the Online
+  Fixes folder's gamedata\ was gone (deleted between 19:06 and 19:10, not by this session; not in the Recycle Bin), and the
+  launcher needs gamedata\sce-build.json to know skate 3.exe. Now launcher.exe carries its game's stamp and the default
+  config.ini (make_test_folder.py bundle_game_files -> launcher\dist-game -> launcher_onefile.spec `bundled_game`;
+  backend/paths.py makes gamedata\ in a folder with skate 3.exe and the bundle, backend/bundled_game.py restores the stamp
+  only for the exe it names, and config.ini). make_test_folder.py --launcher-only [--build-id N] refreshes just the launcher.
+  Launcher tests 119/119 (test_bundled_game.py). The folder's stray launcher data\ / mods\ (19:10) removed.
+- Online Challenge Map row signed out (user: "it goes to load to ea nation, but the just pulls up online challenge map and
+  locks me, wait for the ea nation popup to either work or fail"): the row no longer opens the map; the crossbar stays
+  under the EA Nation popup (PauseFrontEnd::online_map_ready -> "OnlineChallengeMapSignIn"), then the map opens once signed
+  in, or ID_ONLINE_SIGN_IN_FAILED_XBOX2 "Failed to sign in to EA Nation, please try again later." stays over the crossbar.
+  The user's 20:06 run (old build) showed why it locked: the popup over the map, closed with Back, popped the map too.
+  Checked hidden: instant sign-in -> map; server started after the click (scratchpad slow_signin.ps1) -> popup, then map;
+  no server -> failure popup after 8 s, OK -> crossbar. ctest 229/229.
+- COMMITTED (user: "merge all this shi into main then tell main to build a playtest folder ...uild-dist\playtest"):
+  35580139 (the work) + a8a44b34 (main c622a953 merged in: clean, no conflicts; build, ctest 229/229, launcher 119/119, the
+  slow sign-in run OK). Not pushed. The merge into main and the build-dist\playtest folder are the CE main session's
+  (asked by message; this session never touches the clone's checkout).
 COMMUNITY EDITION: COSMETIC BUILDER (2026-11-26, branch `cosmetic-builder`, worktree ..\skate3-ce-custom-cosmetics, from main
 783dcea9 = Custom Cosmetics merged and pushed; mods session C; user: "add a dev toggle to the launcher where when turned on it shows
 our buttons that says like cosmetic builder, it should have a place to put your images a place to fill out all the metadata feilds

@@ -14,12 +14,10 @@ from . import export_map
 # ---- the pieces
 # A part's `kind`: "box" (a CUBE empty, half sizes in its scale), "marker" (an arrow, local +Y = facing), "camera".
 PARTS = {
-    "boundary": {"label": "Boundary", "kind": "box", "desc": "The area the player must stay inside."},
-    "start": {"label": "Start", "kind": "marker", "desc": "Where the player starts (local +Y is the way they face)."},
+    "boundary": {"label": "Boundary", "kind": "box", "desc": "The area the players must stay inside."},
+    "start": {"label": "Start", "kind": "marker", "desc": "Where a player starts (local +Y is the way they face)."},
     "wait": {"label": "Wait", "kind": "marker", "desc": "Where players wait for their turn."},
     "spot": {"label": "Spot", "kind": "box", "desc": "A box where tricks score."},
-    "camera": {"label": "Camera", "kind": "camera", "desc": "Where the photographer stands and looks."},
-    "end": {"label": "End", "kind": "box", "desc": "The finish box (default: at the route's end)."},
     "gate": {"label": "Gate", "kind": "box", "desc": "A checkpoint box; name order is gate order."},
 }
 
@@ -30,21 +28,10 @@ def _s(key, label, kind, default, lo, hi, desc):
 
 # Every setting there is. A type lists the keys it uses (with an optional default of its own and "required").
 SETTINGS = {s["key"]: s for s in (
-    _s("title", "Title", "text", "", None, None, "Shown on the poster and in the HUD."),
-    _s("description", "Description", "text", "", None, None, "Shown on the poster."),
-    _s("own_score", "Own Score", "int", 500, 0, 10000000, "Score needed to own it."),
-    _s("kill_score", "Kill Score", "int", 1500, 0, 10000000, "Score needed to kill it (take it for good)."),
+    _s("title", "Title", "text", "", None, None, "Shown in the Party Play and online lists and in the HUD."),
+    _s("description", "Description", "text", "", None, None, "Shown with the title."),
     _s("time_limit", "Time Limit (s)", "int", 120, 1, 36000, "Time limit in seconds."),
-    _s("round_time", "Round Time (s)", "int", 90, 16, 600, "Length of the contest round in seconds."),
-    _s("trick", "Trick Group", "text", "", None, None, "The trick group to do (empty = any trick; several with commas = any of them)."),
-    _s("tricks", "Trick Groups", "text", "", None, None, "Trick groups, comma separated: one clip each (two clips)."),
-    _s("max_distance", "Max Distance (m)", "float", 15.0, 3.0, 500.0, "How far behind the leader the player may fall."),
-    _s("speed", "Leader Speed (m/s)", "float", 7.0, 2.0, 14.0, "How fast the leader rides the route."),
-    _s("kill_time", "Kill Time (s)", "int", 60, 1, 36000, "Time to beat to kill the race, in seconds."),
-    _s("racers", "Racers", "int", 3, 0, 3, "How many AI racers ride the line (0 = against the clock)."),
-    _s("ai_speed", "Racer Speed (m/s)", "float", 7.0, 2.0, 16.0, "How fast the AI racers ride the line."),
     _s("gate_spacing", "Gate Spacing (m)", "float", 10.0, 2.0, 500.0, "Metres between the generated gates."),
-    _s("pro_score", "Pro Score", "int", 800, 50, 1000000, "How strong the pro is: about the score of his hard turns."),
 )}
 COMMON_SETTINGS = ("title", "description")
 
@@ -56,35 +43,24 @@ def _t(key, label, colour, main, desc, parts, settings):
                           "required": len(s) > 2 and s[2]} for s in settings]}
 
 
-_SCORES = (("own_score", None, True), ("kill_score", None, True))
+# Party Play and online games only (the user, 2026-11-27: "change the challenges that blender plugin has too to be party play and
+# online challenges we dont care for the story at all"): the four types the game's Party Play and online games run (Spot Battle,
+# S.K.A.T.E., Hall of Meat, 1-Up), played by players taking turns, in Party Play and in an online game between Community
+# Edition players. Own the Lot and Death Race are not Party Play / online games in the port yet (export_map.REMOVED_CHALLENGE_TYPES).
 TYPES = [
-    _t("own_the_spot", "Own the Spot", (1.0, 0.75, 0.1), "box", "Tricks done in the spot score; reach the own score.",
-       [("boundary", False, True), ("start", True, True)], _SCORES),
-    _t("hall_of_meat", "Hall of Meat", (0.9, 0.2, 0.2), "box", "Bail inside the box: the bail's score owns or kills it.",
-       [("start", True, True)], [("own_score", 2000, True), ("kill_score", 6000, True)]),
-    _t("one_up", "1-Up", (0.3, 0.9, 0.3), "box", "The player and a pro take turns beating each other's score.",
-       [("start", True, True, True), ("wait", False, False)], [("time_limit", 25, True), ("pro_score",)]),
-    _t("own_the_lot", "Own the Lot", (1.0, 0.5, 0.0), "box", "Score the points inside the lot before the time runs out.",
-       [("start", True, True), ("boundary", False, False)], [("own_score", 3000, True), ("time_limit", 180, True)]),
-    _t("skate", "S.K.A.T.E.", (0.4, 0.7, 1.0), "box", "Party Play S.K.A.T.E. (two or more players).",
+    _t("skate", "S.K.A.T.E.", (0.4, 0.7, 1.0), "box", "Players take turns setting a trick; a miss of a set trick earns a letter.",
        [("start", True, True), ("wait", False, False)], []),
-    _t("street_contest", "Street Contest", (0.9, 0.4, 0.9), "box", "One timed round in the box; beat the own score (0 = taking part wins).",
-       [("start", True, True), ("wait", False, False)],
-       [("round_time", None, True), ("own_score", 3000, False)]),
-    _t("tranny_contest", "Tranny Contest", (0.7, 0.4, 1.0), "box", "One timed round in the box; beat the own score (0 = taking part wins).",
-       [("start", True, True), ("wait", False, False)],
-       [("round_time", None, True), ("own_score", 2000, False)]),
-    _t("photo", "Photo", (0.2, 0.9, 0.9), "box", "Land a trick in the box for the camera.",
-       [("camera", True, True), ("start", True, True), ("boundary", False, False)], [("trick",)]),
-    _t("film", "Film", (0.6, 0.9, 0.5), "box", "Film tricks in the box, one clip per trick group.",
-       [("start", True, True), ("boundary", False, False)], [("tricks",)]),
-    _t("follow_the_leader", "Follow the Leader", (0.5, 0.8, 1.0), "curve", "Follow the leader along the route.",
-       [("start", True, True), ("end", False, False)], [("max_distance", None, True), ("speed",)]),
-    _t("death_race", "Death Race", (1.0, 0.3, 0.3), "curve", "Race the AI along the line through the gates (the last gate is the finish).",
-       [("gate", False, False, True), ("start", True, True)],
-       [("time_limit", 180, True), ("kill_time",), ("racers",), ("ai_speed",), ("gate_spacing",)]),
+    _t("own_the_spot", "Spot Battle", (1.0, 0.75, 0.1), "box", "Players take turns scoring tricks in the spot (Party Play's Own the Spot).",
+       [("boundary", False, True), ("start", True, True)], []),
+    _t("one_up", "1-Up", (0.3, 0.9, 0.3), "box", "Players take turns beating each other's score.",
+       [("start", True, True, True), ("wait", False, False)], [("time_limit", 25, True)]),
+    _t("hall_of_meat", "Hall of Meat", (0.9, 0.2, 0.2), "box", "Players take turns bailing from the start; the biggest bail wins (the box marks the place).",
+       [("start", True, True)], []),
 ]
 BY_KEY = {t["key"]: t for t in TYPES}
+# Story (career) types the add-on no longer makes: a box of one of them from an older map is reported by the checks and left
+# out of the export.
+REMOVED_TYPES = export_map.REMOVED_CHALLENGE_TYPES
 ALL_PART_KEYS = tuple(PARTS)
 MAX_GATES = 12  # a Death Race runs on a retail race's records: 11 gates and the finish
 GENERATED = "s3_generated"
@@ -183,9 +159,6 @@ def _part_placement(main, part, index):
     rot = Matrix.Rotation(yaw, 3, "Z")
     if main.type == "CURVE":
         pts = route_points(main)
-        if part == "end" and pts:
-            d = pts[-1] - pts[-2] if len(pts) > 1 else Vector((0, 1, 0))
-            return pts[-1], Euler((0, 0, _yaw_facing(d))), Vector((3, 3, 2))
         if pts and len(pts) > 1:
             return pts[0] + Vector((index * 2.0, 0, 0)), Euler((0, 0, _yaw_facing(pts[1] - pts[0]))), None
         return pos, Euler((0, 0, 0)), None
@@ -193,15 +166,9 @@ def _part_placement(main, part, index):
     ground = pos.z - half.z
     if part == "boundary":
         grown = Vector((half.x + 10.0, half.y + 10.0, half.z + 5.0))
-        if main.get("s3_challenge") in {"photo", "film"}:
-            grown = Vector((15.0, 15.0, 6.0))
         return Vector((pos.x, pos.y, ground + grown.z)), Euler((0, 0, yaw)), grown
-    if part in {"spot", "gate", "end"}:
+    if part in {"spot", "gate"}:
         return pos + Vector((index * 2.0, 0, 0)), Euler((0, 0, yaw)), Vector((3, 3, 1.5))
-    if part == "camera":
-        loc = pos + rot @ Vector((0, -(half.y + 8.0), 2.5))
-        d = pos - loc
-        return loc, d.to_track_quat("-Z", "Y").to_euler(), None
     if part == "wait":
         return Vector((pos.x, pos.y, ground)) + rot @ Vector((half.x + 4.0 + index * 2.0, 0, 0)), Euler((0, 0, yaw)), None
     # start
@@ -234,9 +201,8 @@ def add_part(context, main, part, name=None):
     return obj
 
 
-_BOX_HALF = {"own_the_spot": (3.0, 3.0, 1.5), "photo": (1.5, 1.5, 1.0)}
-_ROUTE = {"follow_the_leader": [(0, 0, 0), (0, 12, 0), (8, 22, 0), (8, 36, 0)],
-          "death_race": [(0, 0, 0), (0, 25, 0), (20, 45, 0), (20, 70, 0), (0, 90, 0)]}
+_BOX_HALF = {"own_the_spot": (3.0, 3.0, 1.5)}
+_ROUTE = {"death_race": [(0, 0, 0), (0, 25, 0), (20, 45, 0), (20, 70, 0), (0, 90, 0)]}
 
 
 def create_challenge(context, key):

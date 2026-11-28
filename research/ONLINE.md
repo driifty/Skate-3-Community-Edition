@@ -54,10 +54,13 @@ The build prints the build id (`online: release 0.3.4, build 6342bfb2`); the ser
 
 ## What the game does (v1)
 
-- config.ini `online = on` (default off), `online_name`, `online_server`; or `--online`, `--online-name`,
-  `--online-server`. A `--hidden` run stays offline unless `--online`.
-- One session per process (`online_play::Session::instance()`), kept across map loads. It signs in and stays out of
-  every game: the game starts OFFLINE, and the player goes online from the pause menu ("Going online: the Online
+- Every interactive game can go online (2026-11-27, the user: "make it so the online checkbox is gone now just make every
+  client work on online"): config.ini's old `online` key is read and ignored, the launcher hides it. config.ini
+  `online_name`, `online_server`; or `--online-name`, `--online-server`. A `--hidden` run stays offline unless `--online`;
+  `--no-online` turns it off for a dev run.
+- One session per process (`online_play::Session::instance()`), kept across map loads. The game starts OFFLINE and SIGNED
+  OUT and signs in when the player picks something online ("EA Nation sign-in" below), and the player goes online from the
+  pause menu ("Going online: the Online
   Challenge Map" below). With the test aid `--online-join` (or once the player picks Solo Freeskate Here), on a district
   map (University, DownTown, Industrial) it asks for the lobby list and joins the fullest public online free skate at
   one of that district's locations, else matchmakes at the district's first location (which makes a public game).
@@ -183,7 +186,8 @@ online only:
   drops the 1-Ups' intro scene: its log, "Skate 2 scene, skipped"); `NIS.EnterNISUsingDefinition` and
   `HighlightReel.PlayHighlightReel` report in the same flush;
 - `Online.GetLocalPlayerID` is this game's index at the start of each tick and follows `Online.SwitchCamera` / a
-  camera teleport within it; `Online.OnlineChallengeComplete`'s table row is picked by it;
+  camera teleport within it; `Online.OnlineChallengeComplete`'s table row was picked by it (since 2026-11-27: this game's
+  own player, see "The challenge leaderboard" below);
   `Entity.DoesSkaterExist` is false for a player who left;
 - a scene's or speech line's end another game announces (`FactsNotes.presented`, the Rust port's presentation
   leader) is delivered once, at the tick of the facts that carry it. This game plays no scene and announces none.
@@ -996,11 +1000,35 @@ turn is not counted as played), every table player missing is appended (a joiner
 "Connecting to EA Nation...", B cancels: `ID_ONLINE_SIGNIN_CANCELLED`) while a sign-in the player sees runs, closed once
 signed in (after a second on screen; the Rust port closes it at once); a failed sign-in says `ID_ONLINE_SIGNIN_FAILED_EA_SERVER`
 (or the Rust port's own texts for a version mismatch and a refused nickname), a lost connection `ID_ONLINE_DISCONNECT_FROM_EA_SERVER`,
-each with OK. No "Signed in as" line. An interactive game holds its sign-in until it is in play (the boot's screens are
-front-end screens), so the popup shows; a retry after a failure is silent; after B the game stays offline until an Online
-Challenge Map row is picked, which signs in (pick it again once signed in). Session `hold_sign_in` / `sign_in` /
-`cancel_sign_in` / `signing_in` / `take_sign_in_notice`, main.cpp's online block. Test hook: `SKATE3_TEST_SIGNIN_POPUP=1` shows
-the popups in a hidden run.
+each with OK. No "Signed in as" line.
+- When (2026-11-27, the user: "its right after startup cause its auto connecting me to ea dont do that just connecting to ea
+  nation when i click anything to do with online"): an interactive game starts signed out (`Session::wait_for_player`) and
+  signs in when the player picks something online, as TU3 signs in when an online feature is picked (82700940 ->
+  `StateOnlineSignIn::DoSignIn`): the Options tab's Sign in to EA Nation row, or the Online Challenge Map row. That row
+  waits (the user: "wait for the ea nation popup to either work or fail, if it works go in online challenge map if it fails
+  give the popup"): signed out, the crossbar stays up under the EA Nation popup (`PauseFrontEnd::online_map_ready`, action
+  `OnlineChallengeMapSignIn`), and once the sign-in is over the map opens if signed in (`open_challenge_map(true)`), else the
+  failure popup stays over the crossbar. A map opened signed out any other way (the test aid `online_map`) signs in and
+  refills once signed in (`ChallengeMapScreen::relist`). A failed sign-in says `ID_ONLINE_SIGN_IN_FAILED_XBOX2` "Failed to
+  sign in to EA Nation, please try again later." (before: `ID_ONLINE_SIGNIN_FAILED_EA_SERVER`); an unreachable server fails
+  after the client's 8 s connect timeout, B cancels sooner.
+  Until then it sent nothing. Before, it signed in as soon as it was in play, and the sign-in popup opened the pause menu at
+  every start (the "spawned in a pause screen" of BUGFIX_NOV20.md section 6). A failed sign-in or a lost connection is
+  offline until the player picks something online again (TU3's `ID_ONLINE_DISCONNECT_NO_NETWORK_CABLE`: "sign back into EA
+  Nation in the pause menu"); scripted runs still retry. A game told to go straight into an online game (`--online-challenge`,
+  `--online-join`, config.ini `online_challenge`) signs in at once. HOST: the profile's Game Settings > Online Settings >
+  Auto Sign-In to EA Nation is stored only.
+- Sign out (2026-11-27, the user: "make the sign out of ea nation actually do summit"): the Options tab's `SignIn` row reads
+  `ID_GAMESETTINGS_SIGNOUT` "Sign out of EA Nation" while signed in (`CrossbarFacts::online_signed_in`,
+  `CrossbarMenuModel::option_name`; redrawn in place when the state changes, `CrossbarScreen::refresh_row_labels`) and is
+  enabled in the online modes too. Picked: TU3's popup `ID_ONLINESETTINGS_SIGNOUT_CONFIRM_TITLE` "SIGN OUT" /
+  `ID_ONLINESETTINGS_SIGNOUT_CONFIRM_MESSAGE` (in a session `ID_ONLINE_GAME_SIGNOUT_MESSAGE`, and the pause stack closes first
+  so the menu left up is the offline one), No / Yes opening on No; Yes = `Session::sign_out` (out of the session, the
+  connection closed, offline until asked) and `ID_ONLINE_DISCONNECT_BY_USER` "You have signed out of EA Nation." with OK.
+  INFERRED: when TU3's row shows which label (the strings are the game's own; found by decoding english-global.bin against
+  the ID names in the TU3 image).
+- Session `wait_for_player` / `sign_in` / `cancel_sign_in` / `sign_out` / `signing_in` / `take_sign_in_notice`, main.cpp's
+  online block. Test hook: `SKATE3_TEST_SIGNIN_POPUP=1` makes a hidden run wait for the player and show the popups.
 
 **Extended rounds** (the Rust port's online_challenge.rs, runtime.rs, script_fixes.rs, system.rs; its evidence notes
 spot-battle-infinite-rounds / spot-battle-joining / one-up-round-lock):
@@ -1038,6 +1066,72 @@ spot-battle-infinite-rounds / spot-battle-joining / one-up-round-lock):
   after it, each taken on both games at the same tick and state; B's 74 state changes are A's last 74, tick for tick.
   Not checked: the Rust game as a peer (its Skate 2 script is the same one; the carry and the end are its own sources), a
   carry with scores (the test pads score nothing), Round Lock in a 1-Up, the host's rows by hand.
+
+## Spawn points and Skate 2 intros (2026-11-27, branch online-fixes)
+
+User: "the spawn locations for skate 2 starts are incorrect too ... i was in a online match spot battle and just spawning in the
+wrong spot", "skate 2 missing custcenes" (the intro flythrough). Read in the Rust port v0.3.6 (`git show v0.3.6:...`).
+
+- **The posID's spawn point.** The Rust port places a teleported player at `LocationManager::online_spawn_location(hash(location),
+  posID)` (selected_session_career.rs Output::TeleportPlayer, selected_location_manager.rs: the location's sub-location of that
+  index; out of range the first's (or the location's) translation - 5 m z per index; online, a player past the sixth without a
+  point of its own takes the sixth's). The port put players at the locator + 1.2 m along its x axis a posID (HOST). Now
+  `online_challenge.hpp online_spawn` (`sa::spawn_location` + the sixth rule) for both teleport paths.
+- **The sync point's teleport.** `Online.OnlineChallengeRoundSyncPoint(round, location)`: at the release every console moves its
+  own skater to the location's spawn point for its index, off the board (Rust online_sync_point_complete -> online_sync_teleport,
+  StateOnlineGame 0x8276b9cc's cMsgTeleport). The port ignored the location and moved nobody: a round after a sync point
+  started wherever the skater was. Now the native passes the location (`locator_of`) and `resume_sync` teleports the local skater
+  (`teleport(spot, false)`) before onlinesynccomplete. Seen in the custom map's TU3 Spot Battle: "sync point 1: local skater to
+  ots_dwtn_02_startlocator_01 spawn 0".
+- **A San Vanelona arrival.** The Rust port's `online_spawn`: the challenge's Location among the global locators, its spawn point
+  for the player; else the BAM_Sim.loc transform. The port used the BAM_Sim.loc place + 1.2 m a slot. Now
+  `skate2_online_places.hpp Catalog::spawn` (globallocators.big kept by name). f_1a_02_ots_wf01_artstructure_ol: before
+  (713.24, -56.11, 1257.04), now (706.33, -51.70, 1248.55) = its challengelocatornew (11 m away and 4.4 m higher).
+- **San Vanelona intros on show.** A `skate2_own` round already counted Skate 2's own scenes (2026-11-23), but `nis_show` read
+  the take from Skate 3's scene.big: "scene 2760975666 not in ice_000.bin, not shown". It now reads Skate 2's data/big
+  (miscboot.big + scene.big, BIG4) for those rounds: "ownspot_f_1a_02_artstructure_intro (7.0 s take, 9 overlay intervals)",
+  the art structure flythrough on screen. Test aid `SKATE3_ONLINE_SCENE_SHOT=<png>`: a screenshot halfway through the first scene.
+- The local server for these runs: `skate2-server` built from the v0.3.6
+  tag with the release key (never printed). Not checked: a sync point with real players / the Rust game as a peer after the
+  change, Skate 3 places' arrivals (still the locator + 1.2 m a slot).
+
+## Custom maps online (2026-11-27)
+
+A custom map's Party Play boxes (S.K.A.T.E., Spot Battle, 1-Up, Hall of Meat) are online games between Community Edition
+players with the same map: research/CUSTOM_MAPS.md "Party Play and online" (keys, Custom Maps tab, travel, `load_custom`).
+
+- Found while recording the demo: a custom game's HUD showed the retail template's title ("Wrong Hole"); the template's
+  `title_id` is now `"#" + s3_title` (party_play_host.hpp `custom_template`), so the HUD and the leaderboard read "Ledge Lord".
+- Test aids (deck viewer, hidden runs): `SKATE3_CAPTURE_VIDEO=<file.mp4>` writes the run as video (the offline renderer at a
+  fixed 1/30 s step, software H.264; each later scene a "-2", "-3" file), `SKATE3_CAPTURE_REALTIME=1` paces it to the clock (for
+  online runs, where the other game and the server run in real time). `--menu-input` action `online_map` opens the pause
+  menu's online Challenge Map (`PauseFrontEnd::open_challenge_map(true)`, as the Multiplayer tab's row) whatever tab the pause menu starts on.
+
+## The challenge leaderboard: names, "you", a kick mid-round (2026-11-27, branch online-fixes)
+
+The user: "sometimes id end up getting other players points listed in the thing as mine and vise versa", "when i was in a lobby
+and go kicked it showed another person as kicked", then "The kick bug was in a challenge when in a challenge the username just
+gets like darkened". Three causes, all on the challenge leaderboard (hud2/leaderboardhud), all reproduced in hidden runs through
+the local 0.3.6 server (University `ots_univ_01_ol`, a Spot Battle on SKATE 2's graph, two and three clients):
+- **Names stuck to their lines.** The movie's RefreshAll (offsets 0x8F0D..0x9030) draws data row i (sent in rank order) on clip
+  `player_<position>` with the name `mNameArray[i]`, which only SetupScreen reads. The port ran SetupScreen only when the player
+  count or layout changed, so once the ranks moved every row's score went under the name of whoever had held that rank. A kick
+  mid-round: the kicked TestB went to rank 3 with score -1 ("--", dimmed), and the board showed TestC's name dimmed with "--"
+  and TestB's name with TestC's 0, on the host's and on the third player's screen. A player overtaking another swaps their
+  points the same way. Fix: `HudLeaderboardScreen::set` runs SetupScreen again when the names by rank change. After: TestB last
+  and dimmed under its own name, TestC second.
+- **"You" followed the turn.** SKATE 2's graphs highlight the turn's player (Skate 2's board has no turn arrow); Skate 3's online
+  board draws the highlight as this player's own row. Both games showed whoever was skating as "you" (logged: the highlight
+  moved A, B, A, B on both). Fix (main.cpp, the online board): on a SKATE 2 graph the highlight is this game's player; the
+  turn keeps its arrow. Also `HUD2.LeaderboardHUDInit` (challenge_natives.cpp) highlights `network_local_player()`
+  (Simulation::GetLocalPlayerID, as its comment said) instead of `local_player()`, which follows `Online.SwitchCamera`.
+- **The results row.** `Online.OnlineChallengeComplete`'s table form (Skate 3's own graphs) now reports the row of this game's
+  own player (`local_`), not of `Online.GetLocalPlayerID` (the camera's player, as the Rust port). Not seen wrong in a run
+  (every completion logged `GetLocalPlayerID` = this game's player); the log line now says both.
+- The kick itself was right everywhere: the Player List kicks the chosen row, and the host, the kicked player and a third
+  player all name the right one (lobby and mid-round). Diagnostic: `ONLINE_CHALLENGE leaderboard rows [...]` (name, rank,
+  score, not counted, you, turn) whenever the board's rows change. Test scripts: scratchpad `kick3.ps1` (3 clients, host kicks
+  through the Player List) and `duo.ps1`.
 
 ## Not done / open
 

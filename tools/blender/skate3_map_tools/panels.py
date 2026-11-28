@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 import bpy
 
-from . import challenges, export_map, operators, overlay, props, tricks
+from . import challenges, export_map, operators, overlay, props
 
 
 class _View3DPanel:
@@ -122,10 +122,7 @@ class S3_PT_object(_View3DPanel, bpy.types.Panel):
         layout.prop(obj, "s3ui_title")
         layout.prop(obj, "s3ui_description")
         for s in info["settings"]:
-            if s["key"] in {"trick", "tricks"}:
-                self.draw_trick(layout, obj, s["key"])
-            else:
-                layout.prop(obj, "s3ui_" + s["key"])
+            layout.prop(obj, "s3ui_" + s["key"])
         parts = challenges.parts_of(obj)
         box = layout.box()
         box.label(text="Parts: " + (", ".join("%s x%d" % (k, n) for k, n in _count(parts).items()) or "none"))
@@ -137,18 +134,6 @@ class S3_PT_object(_View3DPanel, bpy.types.Panel):
         if info["main"] == "curve" and info["key"] == "death_race":
             col.operator("s3.generate_gates", icon="MOD_ARRAY")
         col.operator("s3.select_challenge", icon="RESTRICT_SELECT_OFF")
-
-    def draw_trick(self, layout, obj, key):
-        col = layout.column(align=True)
-        if not tricks.from_game():
-            col.label(text="Fallback list: press Refresh Trick List", icon="INFO")
-        row = col.row(align=True)
-        row.prop(obj, "s3ui_" + key)
-        op = row.operator("s3.pick_trick", text="", icon="VIEWZOOM")
-        op.target = "s3_" + key
-        op = row.operator("s3.clear_trick", text="", icon="X")
-        op.target = "s3_" + key
-        col.operator("s3.refresh_tricks", icon="FILE_REFRESH")
 
     def draw_part(self, layout, obj):
         layout.prop(obj, "s3ui_part")

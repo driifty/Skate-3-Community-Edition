@@ -249,6 +249,33 @@ public:
             return false;
         }
     }
+    // ==== custom maps ==== In place of load(), a custom map's box (online_play ChallengeInfo::custom; custom_party_play.hpp): the
+    // retail game of its type (party_play::Host::custom_template, renamed to the box's id) with the box, its boundary and its markers
+    // in place of the game's volumes and locations (Host::place_custom) and its own numbers over the record's (Host::custom_data), as
+    // Party Play runs it. TU3's graph; scene_length stays unset, so the retail place's scene is not played.
+    bool load_custom(const std::filesystem::path& db_big, const std::vector<std::filesystem::path>& dlc_bigs, const std::filesystem::path& content_dir,
+                     const party_play::Host::Custom& custom) {
+        try {
+            db_ = std::make_unique<sm::ChallengeDatabase>(db_big, dlc_bigs);
+            std::string why, retail;
+            const auto found = party_play::Host::custom_template(*db_, custom, &why, &retail);
+            if (!found) {
+                error = why;
+                return false;
+            }
+            challenge_ = *found;
+            index_ = sa::load_mission_spatial_index(content_dir, dlc_bigs);
+            self_ = party_play::Host::custom_data(db_->data(challenge_), custom);
+            graph_ = db_->graph(challenge_);
+            log.push_back("ONLINE_CHALLENGE " + custom.id + " (custom map) runs on the retail game " + retail + "; " +
+                          party_play::Host::place_custom(custom, *self_, challenge_.start_locator, index_).second);
+            loaded_ = true;
+            return true;
+        } catch (const std::exception& e) {
+            error = e.what();
+            return false;
+        }
+    }
     // ==== online ==== After load(), for a game shared with the Skate 2 port (online_play ChallengeInfo::skate2): the challenge
     // that port runs for it, SKATE 2's graph over this Skate 3 game's data, built from the user's Skate 2 db.big
     // (missions/skate2_challenge.hpp). False (and `error`) when it cannot be built: the game then cannot play this round.
@@ -607,11 +634,13 @@ public:
     void hud_group_created(sm::ChallengeRuntime&, const std::string&, double hash, std::size_t components, bool existed) override {
         if (!existed && components != 0) hud_loaded_.push_back(hash);
     }
-    void online_round_sync_point(sm::ChallengeRuntime&, int round) override {
+    void online_round_sync_point(sm::ChallengeRuntime&, int round, const std::string& location) override {
         if (sync_round_) return;
         sync_round_ = static_cast<std::uint32_t>(std::max(0, round));
+        sync_location_ = location;
         sync_told_ = false;
-        log.push_back("ONLINE_CHALLENGE sync point " + std::to_string(round) + " at tick " + std::to_string(processed_));
+        log.push_back("ONLINE_CHALLENGE sync point " + std::to_string(round) + " at " + (location.empty() ? std::string("(no location)") : location) +
+                      ", tick " + std::to_string(processed_));
     }
     int min_players_for_voting() const override { return 99; } // HOST: the voting HUD is not ported, so no round waits for votes
     // Online.OnlineChallengeComplete: (ranking, score, time, ...) or a table of rows { player, rank, score, time, ... } of
@@ -620,10 +649,12 @@ public:
         Result r;
         const auto number = [](const V& v) { return v.kind == V::Kind::Number ? v.n : 0.0; };
         if (!a.empty() && a[0].kind == V::Kind::Table) {
-            // The first row whose player is the local index (as the Rust port: world.local_player, which a
-            // SwitchCamera earlier in the tick has changed).
+            // The first row whose player is this game's own (ChallengeOnlineManager::GetLocalPlayerIndex). TU3 sends every row;
+            // each game here reports its own. The Rust port picks world.local_player, which an Online.SwitchCamera earlier in the
+            // tick moves to the player the camera follows: a script that switched the camera in the tick it completed would
+            // report that player's row as this game's (not seen in a run; the leaderboard's highlight did that, 2026-11-27).
             for (const auto& row : a[0].items)
-                if (row.items.size() >= 4 && static_cast<int>(number(row.items[0])) == tick_local_) {
+                if (row.items.size() >= 4 && static_cast<int>(number(row.items[0])) == local_) {
                     r.ranking = static_cast<int>(number(row.items[1]));
                     r.score = static_cast<int>(number(row.items[2]));
                     r.time = static_cast<float>(number(row.items[3]));
@@ -648,7 +679,9 @@ public:
         }
         if (!completed_) result_ = r;
         completed_ = true;
-        log.push_back("ONLINE_CHALLENGE complete: ranking " + std::to_string(r.ranking) + ", score " + std::to_string(r.score));
+        log.push_back("ONLINE_CHALLENGE complete: ranking " + std::to_string(r.ranking) + ", score " + std::to_string(r.score) + " (" +
+                      (!a.empty() && a[0].kind == V::Kind::Table ? std::to_string(a[0].items.size()) + " rows" : std::to_string(a.size()) + " arguments") +
+                      ", this game's player " + std::to_string(local_ + 1) + ", GetLocalPlayerID " + std::to_string(tick_local_ + 1) + ")");
     }
     // AI.RepositionAI: the player is teleporting from now (it paces until its facts say the teleport finished) and, moved
     // with the camera, is the turn player. Only the local player's skater moves here; every other game moves its own.
@@ -679,11 +712,10 @@ public:
             p.inside.clear();
             if (set_local) tick_local_ = view_player_ = id; // SetLocalIndex with the teleport (at once, or as the fade out ends)
             if (!moved || id != local_) return;
-            Matrix spot = m; // GetSpawnLocation(location, posID): players sharing a locator stand 1.2 m apart (HOST)
-            for (int k = 0; k < 3; ++k) spot[static_cast<std::size_t>(12 + k)] += spot[static_cast<std::size_t>(k)] * 1.2f * static_cast<float>(pos);
+            const Matrix spot = online_spawn(locator, pos).value_or(m); // GetSpawnLocation(location, posID): the posID's spawn point
             if (teleport) teleport(spot, spawn_on_board_);
             teleport_done_ = true; // this game's next facts say so (PhysOut: skaterteleportcomplete the frame after)
-            log.push_back("ONLINE_CHALLENGE local skater to " + locator);
+            log.push_back("ONLINE_CHALLENGE local skater to " + locator + " spawn " + std::to_string(pos) + where(online_spawn(locator, pos)));
         };
         fades_.teleport(seconds, move, [&rt](const std::string& message, V fields) { rt.post(message, std::move(fields)); });
     }
@@ -907,12 +939,11 @@ private:
             if (set_local) tick_local_ = view_player_ = id; // SetLocalIndex (at once, or as the fade out ends)
             if (id != local_ || id < 0 || id >= player_count() || seats_[static_cast<std::size_t>(id)].disconnected) return;
             if (m) {
-                Matrix spot = *m; // GetSpawnLocation(location, posID): players sharing a locator stand 1.2 m apart (HOST)
-                for (int k = 0; k < 3; ++k) spot[static_cast<std::size_t>(12 + k)] += spot[static_cast<std::size_t>(k)] * 1.2f * static_cast<float>(pos);
+                const Matrix spot = online_spawn(locator, pos).value_or(*m); // GetSpawnLocation(location, posID): the posID's spawn point
                 if (teleport) teleport(spot, spawn_on_board_);
             }
             teleport_done_ = true; // this game's next facts say so
-            log.push_back("ONLINE_CHALLENGE local skater to " + locator);
+            log.push_back("ONLINE_CHALLENGE local skater to " + locator + " spawn " + std::to_string(pos) + where(online_spawn(locator, pos)));
         };
         fades_.teleport(seconds, move, [&rt](const std::string& message, V fields) { rt.post(message, std::move(fields)); });
     }
@@ -941,11 +972,45 @@ private:
     };
 
     const Seat* seat(int id) const { return id >= 0 && id < player_count() ? &seats_[static_cast<std::size_t>(id)] : nullptr; }
+    // Where player `pos` of an online game stands at `locator` (the Rust port's LocationManager::online_spawn_location over
+    // cLocationManager::GetSpawnLocation, sa::spawn_location): the locator's spawn point of that index; out of range the first's
+    // (or the locator's) 5 m along -z per index, except that a player past the sixth without a point of its own takes the
+    // sixth's (the original's online locations hold six). Nullopt for a locator this game does not know.
+    std::optional<Matrix> online_spawn(const std::string& locator, int pos) const {
+        const auto it = index_.locations.find(locator);
+        if (it == index_.locations.end()) return std::nullopt;
+        constexpr int sixth = 5;
+        const bool own = pos >= 0 && static_cast<std::size_t>(pos) < it->second.spawn_slots.size();
+        const auto rows = sa::spawn_location(it->second, pos > sixth && !own ? sixth : pos);
+        Matrix m{};
+        for (int r = 0; r < 4; ++r)
+            for (int c = 0; c < 4; ++c) m[static_cast<std::size_t>(4 * r + c)] = rows[r][c];
+        return m;
+    }
+    static std::string where(const std::optional<Matrix>& m) { // for the log: " (x, y, z)" of a spawn point
+        if (!m) return " (unknown locator)";
+        char b[96];
+        std::snprintf(b, sizeof b, " (%.2f, %.2f, %.2f)", (*m)[12], (*m)[13], (*m)[14]);
+        return b;
+    }
     void resume_sync() {
         if (!sync_round_ || !released_.contains(*sync_round_)) return;
         released_.erase(*sync_round_);
         const std::uint32_t round = *sync_round_;
         sync_round_.reset();
+        // StateOnlineGame's sync point completion (the Rust port's online_sync_point_complete / online_sync_teleport): the local
+        // skater to its spawn point at the sync point's location, off its board, before onlinesynccomplete. Each game moves only
+        // its own skater. Before this the port left the skater wherever it was (the user, 2026-11-27: a Spot Battle "just
+        // spawning in the wrong spot").
+        if (local_ >= 0 && local_ < player_count() && !seats_[static_cast<std::size_t>(local_)].disconnected) {
+            if (const auto spot = online_spawn(sync_location_, local_)) {
+                if (teleport) teleport(*spot, false);
+                log.push_back("ONLINE_CHALLENGE sync point " + std::to_string(round) + ": local skater to " + sync_location_ + " spawn " +
+                              std::to_string(local_) + where(spot));
+            } else if (!sync_location_.empty()) {
+                log.push_back("ONLINE_CHALLENGE sync point " + std::to_string(round) + ": no location " + sync_location_ + ", skater stays");
+            }
+        }
         ++syncs_;
         const std::uint32_t base = syncs_ << 20;
         processed_ = produced_ = base;
@@ -1522,6 +1587,7 @@ private:
     std::uint8_t contributors_ = 0xff;
     std::uint32_t processed_ = 0, produced_ = 0, syncs_ = 0;
     std::optional<std::uint32_t> sync_round_; // the sync point this game waits at
+    std::string sync_location_;               // its location (each game's skater goes to its spawn point there when released)
     bool sync_told_ = false;
     std::set<std::uint32_t> released_;
     int waiting_ = 0;

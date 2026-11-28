@@ -39,7 +39,10 @@ int main() {
         require(config.exposure_ev && *config.exposure_ev == 0.f, "default file has exposure_ev = 0");
         require(lf(read_bytes(fresh)).find("\nexposure_ev = 0\n") != std::string::npos, "default text has the key");
         require(config.discord_status && *config.discord_status, "default file has discord_status = on"); // ==== discord ====
-        require(config.online && !*config.online && (!config.online_name || config.online_name->empty()), "default file has online = off and no name"); // ==== online ====
+        // ==== online ==== no online switch any more (every game can go online) and no name; online speed on (user, 2026-11-27)
+        require(!config.online && (!config.online_name || config.online_name->empty()), "default file has no online key and no name");
+        require(lf(read_bytes(fresh)).find("\nonline =") == std::string::npos, "default text has no online switch");
+        require(config.online_speed && *config.online_speed, "default file has online_speed = on");
         require(config.living_world && !*config.living_world, "default file has living_world = off"); // ==== iso playtest ====
         {
             const auto on = dir / "living.ini";
@@ -146,13 +149,13 @@ int main() {
         config = pc::load(delay);
         require(!config.input_delay_ms, "a bad input delay is ignored");
 
-        // ==== startup sequence ==== [dev] startup_sequence: on in the default file, off read, a bad value ignored (unset).
+        // ==== startup sequence ==== [dev] startup_sequence: off in the default file (2026-11-27), on read, a bad value ignored (unset).
         config = pc::load(fresh);
-        require(config.startup_sequence && *config.startup_sequence, "default file shows the startup sequence");
+        require(config.startup_sequence && !*config.startup_sequence, "default file skips the startup sequence");
         const auto boot = dir / "boot.ini";
-        write_bytes(boot, "[dev]\nstartup_sequence = off\n");
+        write_bytes(boot, "[dev]\nstartup_sequence = on\n");
         config = pc::load(boot);
-        require(config.startup_sequence && !*config.startup_sequence, "startup_sequence off read");
+        require(config.startup_sequence && *config.startup_sequence, "startup_sequence on read");
         write_bytes(boot, "startup_sequence = maybe\n");
         config = pc::load(boot);
         require(!config.startup_sequence, "a bad startup_sequence is ignored");

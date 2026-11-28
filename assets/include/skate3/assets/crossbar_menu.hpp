@@ -85,6 +85,8 @@ struct CrossbarFacts {
     bool online_leave = false;
     // ==== online 0.3.6 ==== the host's Challenge Options (lobby) and End Challenge (an Infinite Rounds battle in play) rows
     bool online_options = false, online_end = false;
+    // ==== EA Nation sign-out ==== signed in to the online server: the Options tab's SignIn row reads "Sign out of EA Nation"
+    bool online_signed_in = false;
 };
 
 class CrossbarMenuModel {
@@ -204,6 +206,8 @@ public:
     // Native crossbar input: menu (left/right) and option (up/down) changes.
     void navigate_menu(int delta);
     void navigate_option(int delta);
+    // HOST: the open column's row names again (a row's label changed while it is up: the Options tab's SignIn row).
+    void refresh_row_labels();
     // Sub-option list (core_menu InitializeSubOption / mSubColumn): open on A, move, close on B.
     void open_sub_options();
     void navigate_sub_option(int delta);

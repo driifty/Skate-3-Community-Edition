@@ -16,7 +16,7 @@ bl_info = {
 
 import bpy
 
-from . import bake, challenges, checks, export_map, operators, overlay, panels, prefs, props, tricks  # noqa: F401
+from . import bake, challenges, checks, export_map, operators, overlay, panels, prefs, props  # noqa: F401
 
 _registered = False
 

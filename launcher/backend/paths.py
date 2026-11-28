@@ -23,6 +23,10 @@ class AppPaths:
         # The Community Edition game folder (launcher.exe beside skate 3.exe and gamedata\): the launcher's settings, profiles,
         # logs and installed mods live in gamedata\launcher, so the folder itself holds only the two exes and gamedata.
         gamedata = root / "gamedata"
+        # A folder with only launcher.exe and skate 3.exe (gamedata\ deleted or never there): the launcher carries that game's
+        # stamp (backend/bundled_game.py), so it is a game folder all the same and gets its gamedata\ back.
+        if not gamedata.is_dir() and (root / "skate 3.exe").is_file() and (resources / "bundled_game" / "sce-build.json").is_file():
+            gamedata.mkdir()
         home = gamedata / "launcher" if gamedata.is_dir() else root
         obj = cls(root, resources, home / "data", home / "data" / "profiles", home / "data" / "logs", home / "mods")
         for folder in (obj.data, obj.profiles, obj.logs, obj.mods):

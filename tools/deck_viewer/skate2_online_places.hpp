@@ -34,9 +34,37 @@ struct Place {
     std::array<float, 16> transform{}; // row-major, translation at 12..14
 };
 
+// Where player `slot` of an online game at a place starts.
+struct Spawn {
+    std::array<float, 16> transform{};
+    bool from_locator = false; // the global locator's spawn point (else the place's own transform)
+};
+
 struct Catalog {
     std::vector<Place> places; // sorted by name
     std::string note;          // why it is empty, or what it read
+    // data/big/globallocators.big's locations by lower-case name (their spawn points: cLocationManager's global locations)
+    std::unordered_map<std::string, skate3::assets::ParkLocation> global_locators;
+    // The Rust port's online_spawn (selected_session_online.rs): the place's Location among the global locators, its spawn
+    // point for the slot (LocationManager::online_spawn_location: a slot past the sixth without a point of its own takes the
+    // sixth's); a Location the global locators lack starts every player at the place's own BAM_Sim.loc transform (HOST: 1.2 m
+    // along its right axis a slot, as before, so the players do not stand in one another).
+    Spawn spawn(const Place& p, int slot) const {
+        std::string want = p.location;
+        for (auto& c : want) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (const auto it = global_locators.find(want); it != global_locators.end()) {
+            constexpr int sixth = 5;
+            const bool own = slot >= 0 && static_cast<std::size_t>(slot) < it->second.spawn_slots.size();
+            const auto rows = skate3::assets::spawn_location(it->second, slot > sixth && !own ? sixth : slot);
+            Spawn s{{}, true};
+            for (int r = 0; r < 4; ++r)
+                for (int c = 0; c < 4; ++c) s.transform[static_cast<std::size_t>(4 * r + c)] = rows[r][c];
+            return s;
+        }
+        Spawn s{p.transform, false};
+        for (std::size_t axis = 0; axis < 3; ++axis) s.transform[12 + axis] += s.transform[axis] * 1.2f * static_cast<float>(slot);
+        return s;
+    }
     const Place* find(std::string_view name) const {
         std::string want(name);
         for (auto& c : want) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -78,10 +106,17 @@ inline const Catalog& catalog(std::shared_ptr<const skate3::missions::Skate2Data
             for (const auto& e : globals.entries()) {
                 std::string file = e.path.substr(e.path.find_last_of('/') + 1);
                 for (auto& c : file) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                std::string lower = e.path;
+                for (auto& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                if (!lower.starts_with("data/content/global_locators/") || !lower.ends_with(".rx2")) continue;
                 std::string_view area;
                 for (const auto& [prefix, name] : names) if (file.starts_with(std::string(prefix) + "_[")) area = name;
-                if (area.empty()) continue;
-                for (const auto& l : skate3::assets::parse_arena_locations(globals.read(e))) district_of.emplace(l.name, area);
+                for (auto& l : skate3::assets::parse_arena_locations(globals.read(e))) {
+                    if (!area.empty()) district_of.emplace(l.name, area);
+                    std::string key = l.name;
+                    for (auto& c : key) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                    built->global_locators.try_emplace(std::move(key), std::move(l));
+                }
             }
         } catch (const std::exception& e) { std::cout << "SKATE2_WORLD global locators unreadable (areas from Category): " << e.what() << '\n'; }
         std::vector<std::string> warnings;

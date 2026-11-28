@@ -271,7 +271,7 @@ public:
 
 // ==== Graphics Overhaul ==== dynamic lighting, dynamic shadows, custom HDRI skies, street lamps and a debug camera.
 //  * Game Settings > Mods > Graphics Overhaul groups lighting, sky, enhancements, editing tools and saved presets.
-//  * Control Settings > Debug Camera: when On, clicking both sticks together (or F2) flies the free camera (TU3's Manual Cam).
+//  * Control Settings > Debug Camera: when On, D-pad Left + right stick click together (or F2) flies the free camera (TU3's Manual Cam).
 //  * An .hdr or .exr panorama dropped on the game window is copied into local/mod-data/graphics-overhaul/skies and shown at once.
 //  * Street lamp lists per district: the game finds street lamps by shape when a map loads; a list replaces them. The player's own
 //    (local/mod-data/graphics-overhaul/lamps/<District>.txt, written by the Lamp Editor) wins over the one built into the game
@@ -1677,9 +1677,10 @@ public:
         return true;
     }
     void frame(double dt) override {
-        // Both stick clicks (pressed together) toggle the debug camera while it is enabled (the D-pad is the Manual Cam's height / zoom).
-        if (cfg_.debug_camera && !cfg_.lamp_editor && game->down(kLeftStick) && game->down(kRightStick) &&
-            (game->pressed(kLeftStick) || game->pressed(kRightStick)))
+        // D-pad Left + right stick click (pressed together) toggle the debug camera while it is enabled (user, 2026-11-28: "debug
+        // cam bind is left on the dpad and rs in"; both stick clicks were also the bail chord LT+RT+LS+RS).
+        if (cfg_.debug_camera && !cfg_.lamp_editor && game->down(kLeft) && game->down(kRightStick) &&
+            (game->pressed(kLeft) || game->pressed(kRightStick)))
             assets::request_debug_camera_toggle();
         // ---- street lamp lists and the Lamp Editor
         const auto detected = render::host_detected_lamps();
@@ -1876,7 +1877,7 @@ const std::vector<Entry>& entries() {
             "Your own PNG, JPEG and MP4 graphics on shirts, decks and hats: drop them on the game while Edit Skater is open, then pick them "
             "under Custom Logos. Also adds Control Settings > Mouse Lock.",
             make_mod<CustomLogos>);
-        add("graphics-overhaul", "graphics_overhaul", "Graphics Overhaul", "1.11.0",
+        add("graphics-overhaul", "graphics_overhaul", "Graphics Overhaul", "1.11.1",
             "Dynamic lighting and shadows, custom HDRI skies (drop an .hdr or .exr on the game), street lamps that light up at night, live "
             "reflections, skin that scatters light, challenge arrows as glowing neon tubes, a street lamp and spotlight editor, fog and light "
             "bloom and a free debug camera. Game "

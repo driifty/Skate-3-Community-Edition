@@ -136,7 +136,23 @@ select make sure it works in there too".
 - Check (hidden, copy of the user's save): male -> female: light default skin, the default blue stampable board, default
   clothes, arms; female -> male again: his dark skin, his board and clothes back.
 
-## 6. Feature: the startup sequence, on by default in the playtest exe
+## 6. Feature: the startup sequence (on by default in the playtest exe until 2026-11-27, off since)
+
+FOUND (2026-11-27): the user, "its right after startup cause its auto connecting me to ea". The pause screen was the EA
+Nation sign-in popup: an interactive game with config.ini online = on signed in as soon as it was in play, and the popup
+("Connecting to EA Nation...") is a screen of the pause front end, which stayed up once it closed. Since then the game starts
+signed out and signs in only when the player picks something online (research/ONLINE.md "EA Nation sign-in"). The notes
+below are from before that was known.
+
+Before (2026-11-27, the user: "when loading in now for some reason it always puts me spawned in a pause screen"): the user's
+own "cpp sync" test folder run (build 980646, 26 Nov, XInput pad, startup_sequence on, EA movie missing from its ISO path)
+logged `BOOT done: play`, then the pause menu (`FE_SOUND_PLAY pause_menu`, `OpenScreen main/core_menu.swf`, `FE push
+crossbar`) about 24 game ticks (0.4 s) into play, with no input line between; the "Custom Cosmetics" run before it did not.
+NOT reproduced: hidden runs with SKATE3_TEST_BOOT=1 (scripted pad= taps; a virtual DS4 holding Start / A half a second; the
+user's own config.ini copied, online pointed at a dead local port) all went straight into play with the menu shut. Code
+read: the boot zeroes the menus' buttons and holds them until every button is up (boot_wait_release); the pause opens only
+on a pad Start edge (PauseMenuHost::frame); no arrival path keeps `--menu-open 1`. Which load the user means, and with which
+folder, is not known yet.
 
 - What existed: the standalone `skate3_startup_viewer` (viewer/src/startup_preview.cpp, VIEW_STARTUP.cmd): the recovered boot
   (ESRB 4 s, fe_movie ea_intro, Press Start) and the new-career flow, but it reads the extracted work/retail-ui and decoded
@@ -150,8 +166,10 @@ select make sure it works in there too".
   under it, the HUD and the pause menu get nothing (and the pad reaches the menus only once the accepting Start is released),
   and career events wait for it. HOST: the world is loaded first (TU3 loads after Press Start); the new-career welcome flow of
   the startup viewer is not part of it.
-- Setting: config.ini [dev] `startup_sequence = on / off` (playtest_config.hpp; in default_text). Unset = on in the playtest
-  exe (SKATE3_PLAYTEST_BUILD), off in dev builds. `--startup-sequence` / `--no-startup-sequence` override. Never in a travel's
+- Setting: config.ini [dev] `startup_sequence = on / off` (playtest_config.hpp; in default_text). Since 2026-11-27 (branch
+  online-fixes; the user: "make the default config for the startup shi to be turned off") the default file says off and
+  unset = off in every build (before: unset = on in the playtest exe, SKATE3_PLAYTEST_BUILD, off in dev builds); a folder's
+  existing config.ini keeps its own line. `--startup-sequence` / `--no-startup-sequence` override. Never in a travel's
   arrival, a set, Party Play, or a --hidden / --frames / --screenshot / --menu-input / --script-input / --record /
   --virtual-pad-input run (test hook: SKATE3_TEST_BOOT=1 lets a scripted run show it, pressed with --menu-input pad=).
 - tools/make_playtest.py keeps a tester's config.ini and now appends missing new [dev] keys (NEW_DEV_KEYS: startup_sequence)

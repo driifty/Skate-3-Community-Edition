@@ -1,5 +1,11 @@
 # Custom maps from Blender (Community Edition)
 
+Status (2026-11-27, branch `online-fixes`): the add-on makes only the Party Play / online types (S.K.A.T.E., Spot Battle, 1-Up,
+Hall of Meat; the user: "change the challenges that blender plugin has too to be party play and online challenges we dont care
+for the story at all"), and they play in Party Play and online between Community Edition players ("Party Play and online"
+below). The game no longer builds walk-up career challenges from a custom map's boxes (developer switch
+`SKATE3_CUSTOM_CAREER=1`); the career types' sections below are the history of that path (`custom_challenges.hpp` and its
+ctests stay).
 Status (2026-11-23, branch `custom-maps`): maps load, draw, collide and grind; every challenge type of the add-on runs
 on the retail game's own script; maps are listed in the Challenge Map's Locations tab; grind lines are found on the
 geometry (the auto-spliner); drawn / solid follow Blender's restriction toggles. This file is the contract between the three parts: the Blender add-on
@@ -316,6 +322,43 @@ writes them as JSON (`{"groups": [{"name": "...", "members": [...]}], "tricks": 
 read from db.big at run time. The add-on runs that once (the game's path is in the add-on's preferences) and keeps the
 list in Blender's user config folder.
 
+## Party Play and online (2026-11-27)
+
+The add-on's types (`tools/blender/skate3_map_tools/challenges.py` TYPES): `skate` (S.K.A.T.E., eChallengeTypes 4), `own_the_spot`
+(labelled Spot Battle, 53), `one_up` (32), `hall_of_meat` (33): the four types the port's Party Play (`party_play_host.hpp`
+locations: 53, 4, 33, 32) and online games (`online_play.hpp` challenge_net_type) run. Settings: title, description, and 1-Up's
+`s3_time_limit`. Removed: Photo, Film, Follow the Leader, Street / Tranny Contest (career), Own the Lot (no Party Play / online
+game) and Death Race (online Death Race unfinished, ONLINE.md), the own / kill / pro scores, the trick picker
+(`tricks.py`), the camera and end parts. An older map's boxes of those types are an error in Check My Map and left out of the
+export (`export_map.REMOVED_CHALLENGE_TYPES`, `story_challenge`). Add-on tests: 13 / 13 in Blender 4.2 and 5.2 on the
+regenerated `maps/ExamplePlaza/ExamplePlaza.blend` (Spot Battle "Ledge Lord", Hall of Meat, 1-Up, S.K.A.T.E.).
+
+**One box, both hosts** (`tools/deck_viewer/custom_party_play.hpp`, `party_play_host.hpp` statics):
+- `custom_games(file, map)`: each box as `Host::Custom` (id `cm_<map>_<object>`, type, the box, the boundary part (a Spot
+  Battle without one: the box + 10 m, as the career's Own the Spot), the start / wait markers, `numbers` = 1-Up's TimeLimit).
+- `Host::custom_template(db, custom)`: the first retail game of the type placed in a world (key order), renamed to the id.
+  Seen: Spot Battle on `ots_dwtn_02_ol`, Hall of Meat on `hom_univ_03`, 1-Up on `1up_sksc_01`, S.K.A.T.E. on `skate_indu_02`.
+- `Host::place_custom(custom, self, start_locator, index)`: the record's volume fields take the box (SpotVolumes,
+  TurnBasedStartVolume) or the boundary (ScoringBoundary, ChallengeBoundary; the box when there is no boundary); the location
+  fields' locators become the start marker (the waiting fields: the wait marker), four side-by-side spots each. Spot Battle's
+  record: SpotVolumes 1 (box) + ScoringBoundary 1 (boundary); S.K.A.T.E.: SpotVolumes, TurnBasedStartVolume, ChallengeBoundary
+  (all the box); Hall of Meat and 1-Up name none of these (a Hall of Meat turn is one bail from the start, anywhere).
+- `Host::custom_data(self, custom)`: the numbers over the record's fields. The retail place's scene is never played.
+
+**Party Play:** every loaded-once map's boxes in their type's setup list (`custom_locations`, the map's last export); choosing
+one travels to the `.blend` (`custom:` world) and `party->customs = custom_games(...)`. Run (hidden, `--party-play
+<id>:player,mike_carroll`, ExamplePlaza): all four start; 1-Up teleports both players.
+
+**Online:** `online_play::ChallengeInfo::custom` entries for every loaded-once map's boxes (main.cpp's online list, built at the
+first scene load): key `StringHash64("skate3-native/" + id)` (this port's own, so only players whose Content lists the same id,
+i.e. who have the same map file and box names, are offered the game), map = the lower-case `.blend` stem. The Online
+Challenge Map's **Custom Maps** tab (mission_host.hpp `populate_online_map`: a category a type, rows by map) uses the other
+tabs' rows (`online:<id>`). Travel: a map stem that is no district is looked up among `find_custom_maps(custom_maps_folder())`.
+Round: `online_challenge::Host::load_custom` (template + place_custom + custom_data, TU3's graph, no scene). Arrival: the box's
+start marker (+1.2 m a slot). Runs (hidden, local Rust 0.3.6 server): one client, a whole three-round custom Spot Battle and
+its rematch; two clients on the map (B joining after 45 s): both 73 state changes, the same sync points, "Round 1..3",
+"Challenge Complete!"; B starting in University with `--online-pick`: "travelling to custom map exampleplaza", joins in slot 1,
+the same rounds. Not run: S.K.A.T.E. / Hall of Meat / 1-Up custom games online (same path), with real pads.
 ## The exported file (`.s3cm`)
 
 Little endian. `"S3CM"`, `u32 version` (1), `u32 chunk count`, then chunks: 4-character tag, `u32 size`, payload.

@@ -744,6 +744,10 @@ public:
         bool skate2_available=false;
         struct Skate2Place{std::string name,title,area;int net_type=-1;};
         std::vector<Skate2Place> skate2;
+        // ==== custom maps ==== the Custom Maps tab: every custom map's Party Play / online boxes (online_play.hpp ChallengeInfo::custom),
+        // a category a type, rows by map; rows "online:<id>" as the other tabs'.
+        struct CustomPlace{std::string name,title,map;int net_type=-1;};
+        std::vector<CustomPlace> custom;
     };
     void populate_online_map(assets::ChallengeMapModel& model,const OnlineMap& online)const{
         const auto text=[](const std::string& value){
@@ -874,6 +878,31 @@ public:
                 }
                 first_row(listing);
                 model.super_categories.push_back(u"Skate 2");model.listings.push_back(std::move(listing));
+            }
+            if(!online.custom.empty()){ // ---- Custom Maps: the challenge boxes of the player's custom maps (Community Edition players with the same map) ----
+                assets::ChallengeMapModel::Listing listing;
+                listing.items.push_back(header("Custom Maps"));
+                // the Versus tab's types and order (net types: Spot Battle 0, Hall of Meat 7, S.K.A.T.E. 5, 1-Up 4)
+                static constexpr std::array<std::pair<int,std::string_view>,4> types{{{0,"ID_MAP_FILTER_CHALLENGETYPES_SPOTBATTLE"},{7,"ID_MAP_FILTER_CHALLENGETYPES_HOMBATTLE"},
+                    {5,"ID_MAP_FILTER_CHALLENGETYPES_SKATE"},{4,"ID_MAP_FILTER_CHALLENGETYPES_1UP"}}};
+                for(const auto& [net_type,label]:types){
+                    std::vector<const OnlineMap::CustomPlace*> places;
+                    for(const auto& p:online.custom)if(p.net_type==net_type)places.push_back(&p);
+                    if(places.empty())continue;
+                    std::stable_sort(places.begin(),places.end(),[](const auto* a,const auto* b){return a->map!=b->map?a->map<b->map:a->title<b->title;});
+                    Item category;category.text=text(std::string(label));category.helper=text("Challenges on your custom maps: players need the same map to join");category.listed=0;
+                    std::string map;
+                    for(const auto* p:places){
+                        if(p->map!=map){map=p->map;category.children.push_back(header(map));}
+                        Item row;row.mission_id="online:"+p->name;row.text=text(p->title.empty()?p->name:p->title);
+                        row.description=text("On your custom map "+map+". Only Community Edition players who have this map (the same file and challenge names) can join.");
+                        place(row);
+                        category.children.push_back(std::move(row));++category.listed;
+                    }
+                    listing.items.push_back(std::move(category));
+                }
+                first_row(listing);
+                model.super_categories.push_back(u"Custom Maps");model.listings.push_back(std::move(listing));
             }
         }
         model.items=model.listings[0].items;model.selected=model.listings[0].selected;model.sub_listing=false;model.teleport_request.clear();model.signup_request=false;model.option_request=0;model.stuff_title.clear();

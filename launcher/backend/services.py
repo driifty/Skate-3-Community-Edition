@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import bundled_game
 from .activity import ActivityService
 from .launcher import GameLauncher
 from .logging_setup import configure_logging
@@ -33,6 +34,7 @@ class Services:
         mods = ModManager(paths, profiles, activity)
         runtime = RuntimeManager(paths, profiles, mods)
         launcher = GameLauncher(settings, activity, runtime)
+        bundled_game.restore(paths.root, paths.resources)  # a folder without gamedata\: its stamp and config.ini back
         launcher.adopt_bundled_game(paths.root)
         return cls(paths, settings, activity, profiles, mods, runtime, launcher)
 

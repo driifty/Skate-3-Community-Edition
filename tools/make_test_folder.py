@@ -6,7 +6,7 @@ folder together for this". Double-click MAKE_TEST_FOLDER.cmd in the repo root, o
 
     python tools/make_test_folder.py [OUT] [--skip-game-build] [--skip-launcher-build] [--launcher-python PATH]
                                            [--online-key-dir DIR] [--build-id N] [--no-game-files] [--copy]
-                                           [--source-root CHECKOUT]
+                                           [--source-root CHECKOUT] [--launcher-only]
 
 OUT (default: .TESTING BUILDS\\Skate 3 Community Edition, git-ignored) gets two exes and gamedata\\ (user, 2026-11-26: "build/
 playtest should have a launcher.exe and skate 3.exe all other shi is stored in the exe par gamedata"):
@@ -14,7 +14,9 @@ playtest should have a launcher.exe and skate 3.exe all other shi is stored in t
     skate 3.exe             the game, its files packed onto its end (tools/make_playtest.py, research/ISO_PLAYTEST.md)
     launcher.exe            the launcher, one file (launcher/build.bat onefile, launcher_onefile.spec); it finds the game
                             beside it by itself and keeps its settings, profiles, logs and installed mods in gamedata\\launcher
-                            (kept across refreshes, left out of the testers' zip)
+                            (kept across refreshes, left out of the testers' zip). It carries skate 3.exe's stamp and the
+                            default config.ini (launcher\\dist-game, bundle_game_files): a folder left with only the two exes
+                            gets gamedata\\ back when the launcher starts (launcher/backend/bundled_game.py)
     gamedata\\               ISO, TU3, DLC, profile, input_configs, caches (make_playtest.py) and:
       config.ini            the game's settings; kept when OUT already has one, so your settings survive a refresh
       sce-build.json        the build stamp: skate 3.exe's SHA-256 and build id. The launcher verifies the game against it
@@ -33,6 +35,7 @@ The game runs from the folder alone: nothing in it reads the repository.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import random
 import re
@@ -49,9 +52,9 @@ ADDON = REPO / "tools" / "blender" / "skate3_map_tools"  # the Blender add-on fo
 sys.path.insert(0, str(REPO / "tools" / "setup"))
 sys.path.insert(0, str(LAUNCHER))
 from setup import find_cmake  # noqa: E402  (tools/setup/setup.py: on PATH, else Visual Studio's own copy)
-from backend.verification import write_build_stamp  # noqa: E402  (the launcher's own stamp format)
+from backend.verification import sha256_file, write_build_stamp  # noqa: E402  (the launcher's own stamp format)
 sys.path.insert(0, str(REPO / "tools"))
-from make_playtest import merge_move  # noqa: E402  (an older folder's files into gamedata\, nothing there replaced)
+from make_playtest import default_config, merge_move  # noqa: E402  (an older folder's files into gamedata\, nothing there replaced)
 
 LAUNCHER_EXE = "launcher.exe"  # the launcher, one file, beside skate 3.exe
 OLD_LAUNCHER_EXES = ("Skate3CommunityEdition.exe", "Skate3CommunityEditionConsole.exe")  # the older launcher\ folder's
@@ -110,6 +113,30 @@ def build_launcher(python: Path) -> Path:
     if not built.is_file():
         raise SystemExit(f"the launcher build left no {built}")
     return built
+
+
+BUNDLE = LAUNCHER / "dist-game"  # git-ignored (dist*/); launcher_onefile.spec bakes it into launcher.exe as bundled_game\
+
+
+def bundle_game_files(out: Path, build_id: str | None) -> None:
+    """What launcher.exe carries for its folder's game (launcher/backend/bundled_game.py): skate 3.exe's build stamp and the
+    game's default config.ini, so a folder left with only the two exes (gamedata\\ deleted) still starts from the launcher
+    (user, 2026-11-27: the old "Select and verify" wizard said "Unsupported executable build." there). The stamp is the
+    folder's gamedata\\sce-build.json; with none, the skate 3.exe there under `build_id` (--launcher-only --build-id N)."""
+    BUNDLE.mkdir(exist_ok=True)
+    (BUNDLE / "config.ini").write_bytes(default_config())
+    stamp, exe = out / "gamedata" / "sce-build.json", out / "skate 3.exe"
+    target = BUNDLE / "sce-build.json"
+    if stamp.is_file():
+        shutil.copyfile(stamp, target)
+    elif build_id and exe.is_file():
+        target.write_text(json.dumps({"schema_version": 1, "game": "Skate 3 Community Edition", "executable": exe.name,
+                                      "sha256": sha256_file(exe), "build_id": build_id}, indent=2) + "\n", encoding="utf-8")
+    else:
+        target.unlink(missing_ok=True)
+        say("  launcher: no build stamp to carry (the folder has none): a folder without gamedata\\ will not know its game")
+        return
+    say(f"  launcher: carries the stamp of build {json.loads(target.read_text(encoding='utf-8')).get('build_id', '')} and the default config.ini")
 
 
 def in_use(path: Path) -> bool:
@@ -208,6 +235,8 @@ def main() -> int:
     ap.add_argument("out", type=Path, nargs="?", default=DEFAULT_OUT)
     ap.add_argument("--skip-game-build", action="store_true", help="use build/playtest's exe as it is")
     ap.add_argument("--skip-launcher-build", action="store_true", help="use launcher/dist as it is")
+    ap.add_argument("--launcher-only", action="store_true", help="only build and place launcher.exe (the game, the folder's files "
+                    "and the stamp stay as they are; with no gamedata\\sce-build.json, --build-id names the skate 3.exe there)")
     ap.add_argument("--launcher-python", type=Path, default=None)
     ap.add_argument("--online-key-dir", type=Path, default=None)
     ap.add_argument("--build-id", default=None)
@@ -222,6 +251,8 @@ def main() -> int:
     a = ap.parse_args()
     out = a.out.resolve()
     build_id = a.build_id or str(random.randint(100000, 999999))
+    if a.launcher_only:
+        a.skip_game_build = True
 
     python = None if a.skip_launcher_build else launcher_python(a.launcher_python)  # fail before the long game build
     if not a.skip_game_build:
@@ -232,7 +263,9 @@ def main() -> int:
         build_game(cmake, online_key_dir(a.online_key_dir))
 
     say(f"== 2/4 the folder: {out}")
-    if in_use(out / "skate 3.exe"):  # the game is being played: its exe, stamp and maps stay as they are
+    if a.launcher_only:
+        say("  --launcher-only: the game and the folder's files stay as they are")
+    elif in_use(out / "skate 3.exe"):  # the game is being played: its exe, stamp and maps stay as they are
         say("  game: NOT replaced, skate 3.exe is running. Close the game and run this again.")
     else:
         playtest = [sys.executable, "-B", str(REPO / "tools" / "make_playtest.py"), str(out), "--build-id", build_id]
@@ -252,6 +285,7 @@ def main() -> int:
     say("== 4/4 the launcher")
     built = LAUNCHER / "dist" / LAUNCHER_EXE
     if python is not None:
+        bundle_game_files(out, a.build_id if a.launcher_only else None)
         built = build_launcher(python)
     elif not built.is_file():
         raise SystemExit(f"--skip-launcher-build, but there is no built launcher at {built} (launcher\\build.bat onefile)")
