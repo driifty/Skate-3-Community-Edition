@@ -24,8 +24,18 @@ after the fact change it to cheat"). research/CUSTOM_MAPS.md "Map packs"; docs/C
 - Test folder Blender Challenges refreshed 22:42 with this build and a launcher rebuilt from it (user: "were missing the new
   launcher changes": earlier refreshes used --skip-launcher-build, which copies the worktree's launcher\dist as it is, and
   that was built before main's launcher cleanup was merged). Launcher tests 129/129; SCEPatchRuntime.dll restored.
-- Not committed (the user's word first). Not done: LODs (no level-of-detail switch for custom maps in the renderer yet).
+- COMMITTED on map-packs as 689ed3a7 (user: "merge into main but keep your build"); main ab6608fb (exe icon) merged in.
+  Not done: LODs (no level-of-detail switch for custom maps in the renderer yet).
   Not checked: online with two clients on the new key, the buttons by hand in Blender's UI.
+
+COMMUNITY EDITION: SKATE 3.EXE ICON (2026-11-28, on main, NOT BUILT YET; user: "make sure the exe has the proper icon like the
+skate 3 cpp does cause atm it doesn ... dont build yet just make a note of it").
+- Why it had none: build/game and build/playtest had cached SKATE3_APP_ICON = private/branding/skate3.ico, which CE never had, so
+  tools/deck_viewer/CMakeLists.txt skipped the .rc and the exe got Windows' default icon.
+- Fixed: the user's skate3.ico (the same file as skate 3 cpp's local/branding, sha256 b661d21e...) copied into CE's ignored
+  local/branding; the CMakeLists now looks again (FORCE) when the cached icon path is missing.
+- NEXT PLAYTEST BUILD: check the configure picked up local/branding/skate3.ico (CMakeCache SKATE3_APP_ICON,
+  build/<preset>/tools/deck_viewer/skate3_app_icon.rc) and that skate 3.exe shows the icon in Explorer and the title bar.
 
 COMMUNITY EDITION: BLENDER LIGHTS: AREA SHAPES, POWER, NIGHT ONLY (2026-11-28, branch `blender-challenges`, worktree
 ..\skate3-ce-blender-challenges, on top of the Session Spots work below; session ce-mods-a; user: "lighting for area lights does

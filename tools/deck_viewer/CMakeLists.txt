@@ -27,6 +27,12 @@ if(NOT EXISTS "${_skate3_icon}")
   set(_skate3_icon "${CMAKE_SOURCE_DIR}/private/branding/skate3.ico")
 endif()
 set(SKATE3_APP_ICON "${_skate3_icon}" CACHE FILEPATH "Icon embedded in the deck viewer (skipped when missing)")
+# A cached path to an icon that is not there (the build folder was configured before the .ico was put in place) is looked
+# for again, so adding local/branding/skate3.ico later gives the next build its icon (user, 2026-11-28: CE's skate 3.exe
+# had Windows' default icon because both build folders had cached the missing private/branding path).
+if(NOT EXISTS "${SKATE3_APP_ICON}" AND EXISTS "${_skate3_icon}")
+  set(SKATE3_APP_ICON "${_skate3_icon}" CACHE FILEPATH "Icon embedded in the deck viewer (skipped when missing)" FORCE)
+endif()
 if(WIN32 AND EXISTS "${SKATE3_APP_ICON}")
   file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/skate3_app_icon.rc" CONTENT "1 ICON \"${SKATE3_APP_ICON}\"\n")
   target_sources(skate3_deck_viewer PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/skate3_app_icon.rc")
