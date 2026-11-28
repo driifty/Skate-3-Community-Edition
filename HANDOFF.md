@@ -18,7 +18,10 @@ session log: side-session-notes ce-launcher-cleanup.md (before / after screensho
   hard-linked; launcher.exe built by build.bat onefile, its tests 125/125; --no-addon-install). make_test_folder rewrote
   the shared .TESTING BUILDS\skate3_map_tools.zip with main's add-on: restored to the blender-challenges version it was.
   launcher.exe started offscreen once (QT_QPA_PLATFORM=offscreen, 10 s, then stopped): it adopted the folder's game,
-  verification valid. Not checked: the user using it on screen. NOT committed (commit only on the user's word).
+  verification valid.
+- COMMITTED on launcher-cleanup as 5b430fb7 (user: "Commit it"; the rebuilt launcher/assets/runtime/SCEPatchRuntime.dll
+  from build.bat left out, restored). Not merged, not pushed. Main has moved since (dad73e78): no launcher changes there;
+  a merge conflicts only in HANDOFF.md (both entries prepended: keep both).
 - Round 2 (user: "make it so you can use the scrollwhell on scrollable areas ... make the scoll use the smooth one", "round
   the corners and clean up the top bar"): gui/widgets.py WheelGuard now scrolls the nearest scroll area that can move (inner
   list at its end -> the page), with an eased 240 ms slide per notch (110 px at 3 lines), touchpad pixels direct, item views
