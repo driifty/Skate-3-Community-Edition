@@ -9,13 +9,14 @@ from typing import Callable
 
 from PyQt5.QtCore import QProcess, QRect, QSize, Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import QPixmap
-from PyQt5.QtWidgets import (QComboBox, QFileDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
-                             QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSlider, QVBoxLayout,
+from PyQt5.QtWidgets import (QComboBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+                             QMenu, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSlider, QTabWidget, QVBoxLayout,
                              QWidget)
 
 from backend import cosmetic_builder as cb
 from backend.cosmetics import IMAGE_SUFFIXES
 from backend.errors import LauncherError
+from .controllers_page import _flow  # boxes that wrap onto the next line (the Controllers page's FlowLayout)
 
 IMAGE_FILTER = "Images (*.png *.jpg *.jpeg)"
 
@@ -90,20 +91,40 @@ class CosmeticBuilderPage(QWidget):
         self.load_pack_into_form()
 
     # ---------------------------------------------------------------- layout
+    # The page fits the launcher's window at full size (user, 2026-11-29: "cosmetic tools is completly broken with the smaller
+    # UI", once only the Controllers page scaled itself): the pack column and the item editor scroll instead of squashing, the
+    # editor's fields put their names above them when narrow, the picture slots wrap, and the preview is a third column only
+    # when there is room for it; else the item editor and the preview are two tabs, Item and Preview (user: "make the render
+    # preview a tab when scaled small").
+    LEFT_WIDTH, EDITOR_MIN, PREVIEW_MIN, GAP = 270, 330, 300, 14
+
+    def _scroll(self, content: QWidget) -> QScrollArea:
+        scroll = QScrollArea(); scroll.setWidgetResizable(True); scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff); scroll.setWidget(content)
+        scroll.setObjectName("builderScroll"); content.setObjectName("builderScrollBody")
+        return scroll
+
     def _build(self) -> None:
-        outer = QVBoxLayout(self); outer.setContentsMargins(30, 18, 30, 18); outer.setSpacing(10)
-        head = QHBoxLayout(); title = QLabel("Cosmetic Builder"); title.setObjectName("pageTitle"); title.setStyleSheet("font-size: 22px; font-weight: 700;")
+        self.setObjectName("cosmeticBuilderPage")
+        outer = QVBoxLayout(self); outer.setContentsMargins(30, 26, 30, 20); outer.setSpacing(12)
+        head = QHBoxLayout(); head.setSpacing(8)
+        title = QLabel("COSMETIC BUILDER"); title.setObjectName("builderTitle")
         head.addWidget(title); head.addStretch(1)
+        self.file_button = QPushButton("File"); self.file_button.setObjectName("builderFileButton")
+        menu = QMenu(self.file_button)
         for text, slot in (("New", self.new_pack), ("Open Pack…", self.open_pack), ("Open Project…", self.open_project),
-                           ("Save Project…", self.save_project), ("Export .sce…", self.export_sce), ("Install && Enable", self.install)):
+                           ("Save Project…", self.save_project)):
+            menu.addAction(text, slot)
+        self.file_button.setMenu(menu); head.addWidget(self.file_button)
+        for text, slot in (("Export .sce…", self.export_sce), ("Install && Enable", self.install)):
             button = QPushButton(text); button.clicked.connect(slot); head.addWidget(button)
             if text.startswith("Install"): button.setObjectName("primaryButton")
         outer.addLayout(head)
-        body = QHBoxLayout(); body.setSpacing(14); outer.addLayout(body, 1)
+        self.body = QHBoxLayout(); self.body.setSpacing(self.GAP); outer.addLayout(self.body, 1)
 
         # left: the pack and its items
-        left = QVBoxLayout(); left.setSpacing(8)
-        pack_form = QFormLayout(); pack_form.setLabelAlignment(Qt.AlignRight)
+        left = QVBoxLayout(); left.setSpacing(8); left.setContentsMargins(0, 0, 8, 0)
+        pack_form = QFormLayout(); pack_form.setLabelAlignment(Qt.AlignRight); pack_form.setRowWrapPolicy(QFormLayout.WrapLongRows)
         self.pack_name = QLineEdit(); self.pack_id = QLineEdit(); self.pack_id.setPlaceholderText("made from the name")
         self.pack_version = QLineEdit(); self.pack_author = QLineEdit(); self.pack_tags = QLineEdit(); self.pack_tags.setPlaceholderText("Cosmetics, Shirts")
         self.pack_description = QPlainTextEdit(); self.pack_description.setFixedHeight(64)
@@ -114,16 +135,18 @@ class CosmeticBuilderPage(QWidget):
         self.pack_thumb = ImageSlot("Pack picture", "thumb.png: the launcher's picture of the pack (and a one-item pack's in Edit Skater)", png_only=True)
         left.addWidget(self.pack_thumb, 0, Qt.AlignLeft)
         left.addWidget(QLabel("Items"))
-        self.item_list = QListWidget(); self.item_list.setMinimumWidth(240); left.addWidget(self.item_list, 1)
-        item_buttons = QHBoxLayout()
+        self.item_list = QListWidget(); self.item_list.setMinimumHeight(110); left.addWidget(self.item_list, 1)
+        item_buttons = QHBoxLayout(); item_buttons.setSpacing(6)
         for text, slot in (("Add", self.add_item), ("Duplicate", self.duplicate_item), ("Remove", self.remove_item)):
             button = QPushButton(text); button.clicked.connect(slot); item_buttons.addWidget(button)
         left.addLayout(item_buttons)
-        left_host = QWidget(); left_host.setLayout(left); left_host.setMaximumWidth(330); body.addWidget(left_host)
+        left_host = QWidget(); left_host.setLayout(left)
+        self.left_scroll = self._scroll(left_host); self.left_scroll.setFixedWidth(self.LEFT_WIDTH); self.body.addWidget(self.left_scroll)
 
         # middle: the selected item
-        middle = QVBoxLayout(); middle.setSpacing(8)
-        form = QFormLayout(); form.setLabelAlignment(Qt.AlignRight)
+        middle = QVBoxLayout(); middle.setSpacing(10); middle.setContentsMargins(0, 0, 8, 0)
+        form = QFormLayout(); form.setLabelAlignment(Qt.AlignRight); form.setRowWrapPolicy(QFormLayout.WrapLongRows)
+        form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
         self.item_name = QLineEdit()
         self.item_model = QComboBox(); self.item_model.setEditable(True); self.item_model.setInsertPolicy(QComboBox.NoInsert)
         for alias, text in cb.model_choices(): self.item_model.addItem(f"{alias}  —  {text}", alias)
@@ -136,26 +159,31 @@ class CosmeticBuilderPage(QWidget):
         self.item_shading = QComboBox()
         for text, value in (("Auto (PBR when it has a map)", ""), ("PBR", "pbr"), ("Game's own shader", "game")): self.item_shading.addItem(text, value)
         self.item_normal = QComboBox(); self.item_normal.addItem("DirectX (green down)", "directx"); self.item_normal.addItem("OpenGL (green up)", "opengl")
+        for combo in (self.item_model, self.item_category, self.item_shading, self.item_normal):  # long entries never widen the page
+            combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon); combo.setMinimumContentsLength(12)
         for label, widget in (("Name", self.item_name), ("Model", self.item_model), ("Category", self.item_category), ("Item id", self.item_key),
                               ("Variant", self.item_material), ("Shading", self.item_shading), ("Normal map", self.item_normal)):
             form.addRow(label, widget)
         middle.addLayout(form)
-        grid = QGridLayout(); grid.setSpacing(8); self.slots: dict[str, ImageSlot] = {}
-        for index, kind in enumerate(cb.IMAGE_KINDS):
+        self.slots: dict[str, ImageSlot] = {}
+        slots = []
+        for kind in cb.IMAGE_KINDS:
             slot = ImageSlot(cb.IMAGE_LABELS[kind]); slot.changed.connect(lambda path, k=kind: self.image_changed(k, path))
-            self.slots[kind] = slot; grid.addWidget(slot, index // 4, index % 4)
-        middle.addLayout(grid)
+            self.slots[kind] = slot; slots.append(slot)
+        middle.addWidget(_flow(*slots))  # as many across as fit
         self.check_label = QLabel(""); self.check_label.setWordWrap(True); self.check_label.setTextFormat(Qt.PlainText)
         middle.addWidget(self.check_label); middle.addStretch(1)
         middle_host = QWidget(); middle_host.setLayout(middle)
-        scroll = QScrollArea(); scroll.setWidgetResizable(True); scroll.setFrameShape(QFrame.NoFrame); scroll.setWidget(middle_host)
-        body.addWidget(scroll, 1)
+        self.editor_scroll = self._scroll(middle_host); self.editor_scroll.setMinimumWidth(self.EDITOR_MIN)
+        self.tabs = QTabWidget(); self.tabs.setObjectName("builderTabs"); self.tabs.tabBar().setDrawBase(False); self.tabs.hide()
+        self.body.addWidget(self.tabs, 1)  # a narrow page: Item / Preview tabs (_place_preview)
+        self.body.addWidget(self.editor_scroll, 1)
 
         # right: the game's preview
-        right = QVBoxLayout(); right.setSpacing(8)
+        right = QVBoxLayout(); right.setSpacing(8); right.setContentsMargins(0, 0, 0, 0)
         right.addWidget(QLabel("Preview (rendered by the game)"))
         self.preview = QLabel("Render a preview to see the item\non the game's skater."); self.preview.setAlignment(Qt.AlignCenter)
-        self.preview.setMinimumSize(360, 360); self.preview.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.preview.setMinimumSize(260, 300); self.preview.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.preview.setStyleSheet("background: #0f1213; border-radius: 6px; color: #6c777c;")
         right.addWidget(self.preview, 1)
         self.turn = QSlider(Qt.Horizontal); self.turn.setRange(0, cb.PREVIEW_ANGLES - 1); self.turn.setEnabled(False)
@@ -167,7 +195,9 @@ class CosmeticBuilderPage(QWidget):
                                          "Skater pictures are, into the item's Edit Skater picture slot")
         buttons.addWidget(self.render_button, 1); buttons.addWidget(self.thumbnail_button, 1); right.addLayout(buttons)
         self.preview_status = QLabel(""); self.preview_status.setWordWrap(True); right.addWidget(self.preview_status)
-        right_host = QWidget(); right_host.setLayout(right); right_host.setMinimumWidth(380); body.addWidget(right_host, 1)
+        self.preview_host = QWidget(); self.preview_host.setLayout(right); self.preview_host.setMinimumWidth(self.PREVIEW_MIN)
+        self.preview_beside = None  # where the preview is: None until the first resize, then beside (True) or in a tab (False)
+        self._place_preview(True)
 
         for widget in (self.pack_name, self.pack_id, self.pack_version, self.pack_author, self.pack_tags, self.item_name, self.item_key, self.item_material):
             widget.textEdited.connect(self.form_changed)
@@ -208,6 +238,8 @@ class CosmeticBuilderPage(QWidget):
         index = self.item_category.findData(item.category)
         if index >= 0: self.item_category.setCurrentIndex(index)
         else: self.item_category.setEditText(item.category)
+        for combo in (self.item_model, self.item_category):  # a long entry shows from its start in a narrow box
+            combo.lineEdit().setCursorPosition(0)
         self.item_key.setText(item.key); self.item_material.setText(item.material)
         self.item_shading.setCurrentIndex(max(0, self.item_shading.findData(item.shading)))
         self.item_normal.setCurrentIndex(max(0, self.item_normal.findData(item.normal_format)))
@@ -371,7 +403,8 @@ class CosmeticBuilderPage(QWidget):
         # Edit Skater frames the skater right of the middle (its menus are on the left): that part of the frame
         self.preview_pixmaps = [self._framed(QPixmap(str(p))) for p in images]
         if self.preview_pixmaps:
-            self.turn.setRange(0, len(self.preview_pixmaps) - 1); self.turn.setEnabled(True); self.turn.setValue(0); self.show_angle(0)
+            self.turn.setRange(0, len(self.preview_pixmaps) - 1); self.turn.setEnabled(True); self.turn.setValue(0)
+            self.show_preview_tab(); self.show_angle(0)
             self.preview_status.setText(f"{len(images)} views from the game. Drag the slider to turn the skater.")
         else:
             self.preview_status.setText(f"No preview: {self._run_failure(run, code)}")
@@ -385,5 +418,27 @@ class CosmeticBuilderPage(QWidget):
         if 0 <= index < len(self.preview_pixmaps):
             self.preview.setPixmap(self.preview_pixmaps[index].scaled(self.preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
 
+    def _place_preview(self, beside: bool) -> None:
+        """The item editor and the preview side by side (a wide page), or as the Item and Preview tabs (a narrow one)."""
+        if beside == self.preview_beside: return
+        self.preview_beside = beside
+        if beside:
+            while self.tabs.count(): self.tabs.removeTab(0)  # the pages stay; they go back into the row
+            self.tabs.hide()
+            self.body.addWidget(self.editor_scroll, 1); self.body.addWidget(self.preview_host, 1)
+            self.editor_scroll.show(); self.preview_host.show()
+        else:
+            self.body.removeWidget(self.editor_scroll); self.body.removeWidget(self.preview_host)
+            self.tabs.addTab(self.editor_scroll, "Item"); self.tabs.addTab(self.preview_host, "Preview")
+            self.tabs.show()
+
+    def show_preview_tab(self) -> None:
+        """A narrow page: bring the Preview tab to the front (a render finished)."""
+        if not self.preview_beside: self.tabs.setCurrentWidget(self.preview_host)
+
     def resizeEvent(self, event) -> None:
-        super().resizeEvent(event); self.show_angle(self.turn.value())
+        super().resizeEvent(event)
+        m = self.layout().contentsMargins()
+        room = self.width() - m.left() - m.right()
+        self._place_preview(room >= self.LEFT_WIDTH + self.EDITOR_MIN + self.PREVIEW_MIN + 2 * self.GAP)
+        self.show_angle(self.turn.value())

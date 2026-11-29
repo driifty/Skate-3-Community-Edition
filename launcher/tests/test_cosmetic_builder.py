@@ -145,3 +145,37 @@ def test_the_builder_page_shows_only_in_developer_mode(qtbot, services: Services
     assert "my-tees" in services.profiles.get(services.settings.get("active_profile")).enabled_mods
     window.developer_mode_box.setChecked(False)
     assert not window.cosmetic_builder_button.isVisibleTo(window) and window.ui.pages.currentIndex() == window.SETTINGS_PAGE
+
+
+def test_the_builder_fits_the_window_at_full_size(qtbot, services: Services, monkeypatch) -> None:
+    """User, 2026-11-29: "cosmetic tools is completly broken with the smaller UI" (the page no longer scales down): its columns
+    scroll instead of squashing, nothing is cut off at the side, and when narrow the item editor and the preview are two tabs
+    ("make the render preview a tab when scaled small")."""
+    from PyQt5.QtCore import Qt
+    from backend.controllers import devices
+    from gui.main_window import MainWindow
+    monkeypatch.setattr(devices, "WINDOWS", False)  # never the user's pads
+    window = MainWindow(services)
+    qtbot.addWidget(window)
+    window.setAttribute(Qt.WA_DontShowOnScreen, True)
+    window.developer_mode_box.setChecked(True)
+    window.show()
+    window.navigate(window.COSMETIC_BUILDER_PAGE)
+    page = window.cosmetic_builder
+    for size, beside in (((1600, 950), True), ((1200, 750), True), ((960, 620), False), ((1400, 900), True)):
+        window.resize(*size)
+        qtbot.wait(60)
+        assert page.preview_beside is beside, size
+        assert page.tabs.isVisible() is not beside
+        if beside:
+            assert page.tabs.count() == 0 and page.editor_scroll.isVisible() and page.preview_host.isVisible()
+        else:
+            assert [page.tabs.tabText(i) for i in range(page.tabs.count())] == ["Item", "Preview"]
+            assert page.tabs.widget(0) is page.editor_scroll and page.tabs.widget(1) is page.preview_host
+            page.tabs.setCurrentIndex(0)
+            page.show_preview_tab()  # a finished render brings the Preview tab to the front
+            assert page.tabs.currentWidget() is page.preview_host
+            page.tabs.setCurrentIndex(0)
+        for scroll in (page.left_scroll, page.editor_scroll):
+            assert scroll.widget().minimumSizeHint().width() <= scroll.viewport().width(), size  # nothing cut off at the side
+        assert page.pack_name.height() >= page.pack_name.sizeHint().height()  # fields keep their height (they were squashed)

@@ -20,12 +20,30 @@ LIVE AREAS (as of 2026-11-29; the latest entry for each is in full below; GitHub
 - Skate 3.exe icon: fixed on main, NOT pushed, NOT built yet; check it in the next playtest build (SKATE 3.EXE ICON).
 - Online: ONLINE FIXES + CUSTOM CHALLENGES ONLINE (pushed). Older online work is footnoted; research/ONLINE.md.
 - Edit Skater / cosmetics: COSMETIC BUILDER, then the 2026-11-28 EDIT SKATER / COSMETICS block (both pushed). research/modding/CUSTOM_COSMETICS.md.
-- Launcher: LAUNCHER CLEANUP (pushed); the two-exe game folder is in SKATE 3 CPP SYNC. launcher/README.md.
+- Launcher: LAUNCHER CLEANUP (pushed), then COSMETIC BUILDER FITS THE WINDOW (committed, push asked of CE main); the two-exe game folder is in
+  SKATE 3 CPP SYNC. launcher/README.md.
 - Mods: DEBUG CAMERA TOGGLE, DRIFTY'S feature/ce-mods-nov26 MERGED (pushed). Media Controls, Neon Indicators, custom cosmetics are footnotes.
 - Playtest builds: made by the CE main session (tools/make_playtest.py, docs/TEST_FOLDER.md; layout in SKATE 3 CPP SYNC); older build entries are footnotes.
 - Entries below that say "not pushed" / "not merged" (online, cosmetics, launcher, Drifty merge) are out of date: only the Blender trio and the icon fix are unpushed.
 
 ENTRIES, NEWEST FIRST
+
+COMMUNITY EDITION: LAUNCHER: COSMETIC BUILDER FITS THE WINDOW (2026-11-29, branch `launcher-builder-fit` from main 87f515f3, worktree
+..\skate3-ce-launcher-builder, side session from the CE main session; user, with a screenshot of the page squashed at ~1200 x 750:
+"cosmetic tools is completly broken with the smaller UI").
+- Cause: LAUNCHER CLEANUP made only the Controllers page scale itself; the builder's three fixed columns (pack <= 330, item editor with
+  a 4-wide picture grid, preview >= 380) need ~1400 px, so at 1200 the editor was a sliver and at 960 x 620 the pack fields were squashed.
+- gui/cosmetic_builder_page.py: New / Open Pack / Open Project / Save Project in a File menu (Export .sce and an orange Install & Enable
+  stay); the pack column (270) and the item editor scroll vertically, no sideways scrolling; form rows put the name above the field
+  when narrow; combo boxes no longer widen the page (and show long entries from their start); picture slots wrap (the Controllers
+  page's FlowLayout); the preview is the third column when the page has room (LEFT_WIDTH + EDITOR_MIN + PREVIEW_MIN + gaps, true at
+  1200 x 750), else the item editor and the preview are two tabs, Item and Preview (user: "make the render preview a tab when scaled
+  small"); a finished render brings the Preview tab to the front. Title COSMETIC BUILDER styled like the other pages; main.qss
+  primaryButton orange.
+- Checked: launcher pytest 130/130 (+ test_the_builder_fits_the_window_at_full_size: 1600, 1400, 1200 side by side; 960 tabs; nothing
+  cut off at the side); offscreen screenshots 960 x 620 (both tabs) / 1200 x 750 / 1600 x 950. Test folder Launcher Cleanup's launcher.exe rebuilt
+  (--launcher-only; its game is still build 805356). Not checked: by hand on screen.
+- COMMITTED on launcher-builder-fit (user: "Commit and push"); fast-forward of main and the push asked of the CE main session.
 
 COMMUNITY EDITION: MAP PACKS (.s3map): ONE-WAY, SEALED, SMALL (2026-11-28, branch `map-packs` from 46d8b47f, worktree
 ..\skate3-ce-blender-challenges; session ce-mods-a; user: "want a build system that packs everything for sharing to people ...
