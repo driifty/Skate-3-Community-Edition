@@ -129,6 +129,10 @@ struct VisualMapData {
     // makes HOST blocks of the whole map at upload.
     std::vector<DrawCluster> opaque_clusters, blend_clusters;
     std::uint32_t island_clusters{};
+    // HOST (custom maps): the islands are a map pack's levels of detail, not TU3's: drawn nearest first, one level per cell by the eye's
+    // distance (ClusterCullOptions::lod_select); lod_hidden[t / 3]: an opaque triangle of a simplified level (never a shadow caster).
+    bool host_islands = false;
+    std::vector<std::uint8_t> lod_hidden;
     // The district's anti-frustum quads (TU3 viz curtains; from the island sidecar), culled against each frame.
     std::vector<CurtainQuad> curtains;
     // Per skater-model source triangle (skater->indices / 3), the position of its first index in the uploaded index buffer (opaque, then
@@ -156,6 +160,9 @@ struct RetailIsland {
     bool area_tested = false;
     Vec3 minimum{}, maximum{};
     std::array<float, 4> area{};
+    // HOST (custom maps' levels of detail, map packs' LODS): drawn while the eye is lod_near .. lod_far metres from its group's box
+    // (the cell's). lod_far 0: always (a retail island).
+    float lod_near = 0.f, lod_far = 0.f;
 };
 // A map's TU3 cull data in the converted package's terms: its islands as runs of the map's source triangles, its anti-frustum quads.
 struct MapCullData {

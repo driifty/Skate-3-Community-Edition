@@ -491,9 +491,9 @@ sections. Each is AES-256-GCM (Windows' bcrypt) of its S3CM file, then the 16-by
 - key: HMAC-SHA256(the game's map pack key, `"s3map v2\0"` + id); nonce: SHA-256(id + tag)[0..12); associated data: the
   header, META, and the section's tag, packing and size. So any change to a section, to META or to the header fails every
   open; a section cannot be moved to another pack.
-- `MARK` (stored): `INFO`, `OBJS`, `PREV` and `GAME` (the gameplay hash, 32 bytes): what the map lists open (titles, markers,
+- `MARK` (XPRESS Huffman): `INFO`, `OBJS`, `PREV` and `GAME` (the gameplay hash, 32 bytes): what the map lists open (titles, markers,
   picture), small.
-- `MAP ` (LZMS): `MATS`, `EMIS`, `LITE`, `LITX`, `GLOW`, `TEXB`, `MESH`, `COLL`, `RAIL`. Reading the whole map also checks the
+- `MAP ` (LZMS): `MATS`, `EMIS`, `LITE`, `LITX`, `GLOW`, `TEXB`, `MESH` (every level of detail), `LODS`, `COLL`, `RAIL`. Reading the whole map also checks the
   sealed `GAME` against the map's own chunks.
 - Refused, with a sentence in the game's popup ("The map pack X can't be played: it has been changed since it was packed, or
   it was packed by another build of the game, so it cannot be played."): a failed open, a wrong hash, another version. A
@@ -531,6 +531,64 @@ hash still keeps their map out of other players' games. Offline, a player's own 
 
 ### Not done
 
-- LODs ("maybe generate lods"): the map is drawn as one mesh; a pack could carry simplified copies of far-off pieces, but the
-  renderer has no level-of-detail switch for custom maps yet.
+- (LODs: done 2026-11-29, "Drawing custom maps fast" below.)
 - Baked collision in the pack (the game builds it at load, beside the visual chain: not on the critical path for snow sesh).
+
+## Drawing custom maps fast (2026-11-29, branch `map-packs`)
+
+User: "blender maps, like snow sesh on rpcs3 run better than retail map for performance with ours its the opposite im only getting
+like 150 fps in a map thats tiny 1 are you doing lod generation while compiling the map if no do that 2, optimizes performance so
+skate 3 renders it fast i think in a map like snow sesh 500fps is good target".
+
+### Where the time went (hidden runs, 2560 x 1440, 4x MSAA, Graphics Overhaul on; RENDER_STATS / SKATE3_GPU_PASSES)
+
+- snow sesh 6.3 ms of GPU a frame (~158 fps, the user's 150), University 3.0 ms; about the same triangles drawn (104k / 83k).
+  Its cost doubled with the pixels (1600 x 900: 3.1 ms): shading, not geometry. The difference was all in the scene pass
+  (GPU_PASSES 5-6: 3.6 ms against 2.4); shadows and post effects cost no more than University's.
+- Overdraw: a new RENDER_STATS counter (SKATE3_MAP_FRAGMENTS=1: the opaque map draws' fragment shader invocations, in place of the
+  frame's primitives, as two pipeline statistics queries cannot be active at once) gave 3.0 fragments shaded per pixel on snow
+  sesh against University's 1.85. HOST blocks are drawn in export order: the tunnel's walls, the ground and what lies behind
+  them all shaded.
+- Its three Blender lights: about 1.75 ms with the overdraw, 0.4 ms after it.
+
+### Nearest first (renderer: ClusterCullOptions::front_to_back)
+
+A map of HOST blocks (no TU3 islands: a custom map) or of a pack's level-of-detail islands is culled into one range per visible
+cluster, each with its box's squared distance from the eye, sorted nearest first within each cull mode (back-culled first): two
+multi-draw-indirect batches as before. Retail islands keep TU3's order. SKATE3_FRONT_TO_BACK=0 turns it off (A / B).
+- snow sesh 1440p: 3.0 -> 1.76 fragments per pixel; GPU 6.35 -> 3.16 ms (paced runs); 71 -> 143 fps uncapped (with another game
+  on the GPU at the time). The picture is the same (opaque order only).
+- A depth pre-pass (map_world.vert, an empty fragment stage, the opaque blocks' depth first) was tried after it: 1.62 fragments
+  per pixel either way, no faster. What is left over 1.0 is MSAA's: pixels on triangle edges shaded once per triangle (35 px
+  triangles at 1440p). Taken out again.
+
+### Levels of detail (map packs: LODS)
+
+The packer (map_pack.cpp build_lods) cuts the welded mesh into 32 m cells (by triangle centre) and each cell's piece of one opaque
+material is simplified twice (assets/mesh_simplify.cpp: quadric edge collapse, half-edge only, so no new vertex; a collapse that
+turns a triangle more than ~75 degrees from its own original normal or leaves a sliver is not taken; error caps about 3 cm and
+15 cm), to about a quarter and a sixteenth (kept only when it saves at least a fifth). Locked: every position two vertex records
+share (UV / material seams), every vertex two pieces share, both ends of every open edge, so any mix of levels meets without
+cracks. Distances: level 0 below 48 m, level 1 to 128 m, level 2 beyond (the eye to the cell's box). Blended pieces keep their one
+level. MESH holds every level's triangles in runs (cell, level, material); LODS lists the runs.
+- The game: custom_map::File::lods (parse checks they cover the mesh in order), visual_lods (visual_map's order: an unseen
+  material's runs dropped), debug_viewer attach_map_islands makes them RetailIslands with lod_near / lod_far (group = cell);
+  attach_island_clusters gives the clusters lod_near2 / lod_far2 and marks the simplified levels' triangles (lod_hidden). The
+  scene cull (lod_select) keeps a cluster while its group's distance is in its band; every other cull (reflections, blended
+  ranges) draws level 0 only; the world shadow casters leave the simplified levels out.
+- snow sesh: 267 cells; 387,101 triangles, 69,566 at level 1, 32,416 at level 2; the pack 8.1 -> 8.5 MB, 5 s longer to pack. At the
+  spawn (inside the tunnel) 104k -> 97k triangles drawn and the same picture (difference 0.0002); 927 clusters (the runs) instead
+  of 4,286 HOST blocks, overdraw unchanged (1.71 per pixel).
+
+### The map's picture from a camera
+
+The add-on's Map Picture Camera (role "picture": a camera, Add panel, placed at the 3D view's eye) is exported as a marker (OBJS,
+with its vertical fov). After packing, build_map_pack starts the game itself again, hidden: `retail <pack> --physical-skater
+--hidden --mute-audio --no-controller --no-hud --picture-camera --frames 150 --window-size 1024x1024`, a profile and career save of
+its own in the temporary folder, `--screenshot`. --picture-camera puts the frame camera on the marker every frame (the path
+--fixed-camera takes: position, its -Z as the view, its +Y as up (roll), its fov) and hides the player (DebugViewer::
+set_player_hidden). The screenshot, scaled to 512, replaces the pack's PREV: map_pack.cpp replace_map_pack_picture opens the
+pack, swaps the chunk and seals it again under a new id (the map section copied as stored, never a key and nonce twice). Without
+the camera, or when the run fails, Blender's view from above stays (S3PACK says which).
+- A first version put the debug camera (F2) on the marker: the hand-off to the renderer runs only with the camera rig started
+  and the shot showed the spawn; the --fixed-camera path works.

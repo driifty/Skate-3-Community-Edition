@@ -99,6 +99,19 @@ public:
     // string of its own (an existing one keeps its id).
     void add_part(Part p) { add(std::move(p)); }
     std::uint16_t add_string(const std::string& v) { return intern(v); }
+    // ==== undershirt ==== (HOST, user 2026-11-29: "the outtorsos in skate 3 that select a white undershirt that actually uses the
+    // same UVs as the normal shirts have a button that when clicked takes you to the normal tshirt select menu so you can pick the
+    // undershirt") The open jackets and zip hoodies (InnerCutTypeRequired) wear the retail InnerTorso part (one male, one female
+    // T-shirt mesh, a white picture); a T-shirt picture goes on that mesh as one more InnerTorso part: the retail inner model with
+    // the T-shirt's material. add_undershirt_parts adds one for every plain T-shirt part (call it after the last part is in: a pack's
+    // too); the grid never lists an InnerTorso part. research/CREATE_A_SKATER.md "Undershirts".
+    std::size_t add_undershirt_parts();
+    // The plain T-shirts the undershirt list offers: a T-shirt / long-sleeve tee of one gender that is not a colour mask blank (a
+    // pack item is).
+    bool undershirt_eligible(const Part& tee) const;
+    const Part* undershirt(const Part& tee) const;        // the InnerTorso part that shows `tee`'s picture (null: none was added)
+    const Part* undershirt_source(const Part& inner) const; // the T-shirt an InnerTorso part shows (null: the retail white one)
+    int undershirt_default(bool male) const;               // the retail InnerTorso part of the gender (IsDefault), -1 none
 private:
     void clear();
     void add(Part p);
@@ -106,6 +119,8 @@ private:
     std::vector<std::string> strings_;
     std::unordered_map<std::string, std::uint16_t> ids_;
     std::unordered_map<std::string, int> by_id_;
+    std::unordered_map<int, int> undershirt_of_;     // T-shirt part -> its InnerTorso part
+    std::unordered_map<int, int> undershirt_source_; // InnerTorso part -> its T-shirt part
     std::vector<int> mounted_{0};
     int loaded_ = 0;
 };
@@ -303,6 +318,11 @@ struct CasSession {
         std::optional<cac::Record::Stamp> saved_shirt_stamp;
         std::array<float, 4> saved_shirt_placement{};
         int current_part = -1;                   // +6056
+        // ==== undershirt ==== (HOST) the top whose Edit Clothing opened the T-shirt list to pick its undershirt (-1: the list is the
+        // ordinary one); current_part is the highlighted T-shirt meanwhile and goes back to this top when the list closes
+        int undershirt_top = -1;
+        int undershirt_filter = 0, undershirt_grid_current = 0, undershirt_grid_window = 0; // the top's own list as it was left:
+        const char* undershirt_title = "";                                                   // its filter, title and highlight
         int wear_index = 0, selector_index = 0;  // +6060, +6152
         std::array<int, 4> gesture_slots{};      // +6156..+6168
         std::vector<int> gesture_list;           // +6172
@@ -422,10 +442,21 @@ private:
     void finish();                   // Finish 0x82603290
     void wear(int part);             // CASSimManager::WearPart
     void remove(int slot, bool discard); // CASSimManager::RemovePart
+    // ==== take a top off ==== (HOST, user 2026-11-29) the bare torso a top's remove entry gives (-1: none fits)
+    int bare_torso_part() const;
+    // ==== take pants off ==== (HOST, user 2026-11-29: "pants do shoes dont") what the Pants list's remove entry puts on: the white retro
+    // shorts, the retail's own stand-in for no pants (the lower tattoo view, sub_825FB8C8); -1 when the part table lacks them
+    int bare_pants_part() const;
     void apply_morph(int zone, float normalized);
     float morph_value(int zone) const; // normalized 0..1
     void changed(bool appearance = true, bool swap = true); // swap: a part / colour commit (CasSession::swap_revision); morphs are live
     std::vector<int> wear_alternates(int part) const; // GetWearStyleAlternates
+    // ==== undershirt ==== (HOST) Edit Clothing's Undershirt row and the T-shirt list it opens (PartDb::add_undershirt_parts)
+    bool picking_undershirt() const { return s_.fe.undershirt_top >= 0; }
+    bool wants_undershirt(const cac::Part& top) const;  // an open jacket / zip hoodie: it asks for an InnerTorso part
+    int worn_undershirt_tee() const;                    // the T-shirt the worn InnerTorso shows (-1: the retail white one)
+    int undershirt_preview(int list_entry) const;       // the InnerTorso part to preview for a highlighted entry (-1: none to show)
+    void choose_undershirt(int list_entry);             // A on an entry of the undershirt list
     std::vector<int> stamp_parts(bool brand, bool team, bool tattoo, const cac::Collection* category) const; // sub_8253E4D8
     std::vector<const cac::Collection*> presets() const; // the leaf cac_presets
     bool preset_male(const cac::Collection&) const;

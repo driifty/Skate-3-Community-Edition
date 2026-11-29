@@ -138,6 +138,10 @@ struct Tick {
     bool valid = false;
     const std::vector<skate3::scoring::ScoreEvent>* events = nullptr; // this tick's ScoreModule events
     bool in_air = false, wiping_out = false, wipeout_over = false, went_off_board = false;
+    // A physics respawn (an out-of-bounds floor, Physics type 6 / Collision +214 -> State69, or over 300 frames in the air) under
+    // way: Teleporting 702 without a wipeout. HOST: a round takes it as a bail (user: "hitting something that respawns you should
+    // count as a bail and should end your round"); TU3's cMsgWipeout carries IsAPhysicsTeleport, posted false here.
+    bool physics_respawn = false;
     bool sequence_completed = false;
     std::optional<float> sequence_points;
     int air_spin_180 = 0;                                   // the finished air's half turns (ScoreState::finished)
@@ -439,13 +443,19 @@ public:
     // stream of the group (its <group>_<stream>.xst tables; a spline-only arena is valid): the EB0021 record with that id, world-space
     // flag, as Spline::InitFromSplineHeader 0x827B0490 builds it (find_indicator_spline_tu3). nullopt when no arena has it.
     std::optional<skate3::viewer::IndicatorSplineTu3> arena_spline(std::uint64_t guid) const {
+        return arena_spline_in(big_dir_.parent_path() / "content" / "missions.big", challenge_.name, volumes_, index_, guid);
+    }
+    // ==== online ==== the same search for an online round (online_challenge.hpp): `missions` the missions.big the round's
+    // places come from, `volumes` the challenge's trigger volume ids (hex), `index` its spatial index (volume -> group).
+    static std::optional<skate3::viewer::IndicatorSplineTu3> arena_spline_in(const std::filesystem::path& missions, const std::string& challenge,
+                                                                             const std::set<std::string>& volumes, const sa::MissionSpatialIndex& index,
+                                                                             std::uint64_t guid) {
         const auto lower = [](std::string v) { for (auto& c : v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c))); return v; };
-        std::vector<std::string> groups{challenge_.name};
-        for (const auto& v : volumes_) try {
-            if (const auto g = index_.volume_group.find(std::stoull(v, nullptr, 16)); g != index_.volume_group.end() &&
+        std::vector<std::string> groups{challenge};
+        for (const auto& v : volumes) try {
+            if (const auto g = index.volume_group.find(std::stoull(v, nullptr, 16)); g != index.volume_group.end() &&
                 std::find(groups.begin(), groups.end(), g->second) == groups.end()) groups.push_back(g->second);
         } catch (const std::exception&) {}
-        const auto missions = big_dir_.parent_path() / "content" / "missions.big";
         std::vector<std::string> paths;
         try { const sa::BigArchive big(missions); for (const auto& e : big.entries()) paths.push_back(e.path); } catch (const std::exception&) { return std::nullopt; }
         for (const auto& group : groups) {
@@ -477,7 +487,8 @@ public:
         return out;
     }
     // This frame's fades (sm::ChallengeFades): the challenge effect's black over the world and the FE loading fader's.
-    float effect_fade() const { return std::max(fades_.effect_amount(), nis_.black); } // with the NIS's own black (load / BLACK_FADE)
+    float effect_fade() const { return std::max(fades_.effect_amount(), nis_.black); }
+    float oob_amount() const { return fades_.oob_amount(); } // the out-of-bounds static (ChallengeFades::oob_amount) // with the NIS's own black (load / BLACK_FADE)
     // The NIS on show (research/PARTY_PLAY.md 8): its camera while the take runs (and holds through the fade out), the take's overlay id
     // (eSk8HUDNISState: 2 = SpotFound_BottomLeft, the event banner), and whether the banner's outro is due (the NIS ends).
     std::optional<sa::trick_guide::CameraPose> nis_camera() const {

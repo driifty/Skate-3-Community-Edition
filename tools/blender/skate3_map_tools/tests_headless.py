@@ -813,6 +813,44 @@ def pack_for_sharing():
 
 
 @test
+def map_picture_camera():
+    from skate3_map_tools import checks
+    scene = ctx().scene
+    before = set(bpy.data.objects.keys())
+    bpy.ops.s3.add_picture_camera()
+    made = [bpy.data.objects[n] for n in set(bpy.data.objects.keys()) - before]
+    try:
+        assert len(made) == 1 and made[0].type == "CAMERA" and made[0]["s3_role"] == "picture", made
+        cam = made[0]
+        assert export_map.role_of(cam) == "picture" and cam.s3ui_role == "picture"
+        data = export_map.collect()
+        records = [o for o in data.objects if o["role"] == "picture"]
+        assert len(records) == 1 and records[0]["kind"] == "CAMERA" and 10.0 < records[0]["fov"] < 170.0, records
+        # its axes in the game's: Blender's camera looks along its local -Z; the game's y is Blender's z
+        z = records[0]["z"]
+        assert abs(math.sqrt(sum(c * c for c in z)) - 1.0) < 1e-3, z
+        # a second one, and a non-camera with the role: Check My Map says so, and only cameras are exported
+        bpy.ops.s3.add_picture_camera()
+        made2 = [bpy.data.objects[n] for n in set(bpy.data.objects.keys()) - before if bpy.data.objects[n] is not cam]
+        empty = bpy.data.objects.new("NotACamera", None)
+        empty["s3_role"] = "picture"
+        scene.collection.objects.link(empty)
+        made2.append(empty)
+        problems = [str(p) for p in checks.check_picture(list(scene.objects))]
+        assert any("Map Picture cameras" in p for p in problems) and any("only a camera" in p for p in problems), problems
+        data = export_map.collect()
+        assert all(o["kind"] == "CAMERA" for o in data.objects if o["role"] == "picture")
+        made.extend(made2)
+    finally:
+        for obj in made:
+            if obj.name in bpy.data.objects:
+                cam_data = obj.data if obj.type == "CAMERA" else None
+                bpy.data.objects.remove(obj)
+                if cam_data is not None and cam_data.users == 0:
+                    bpy.data.cameras.remove(cam_data)
+
+
+@test
 def play_in_game_messages():
     # no exe and no saved file: the operator reports instead of crashing
     from skate3_map_tools import prefs

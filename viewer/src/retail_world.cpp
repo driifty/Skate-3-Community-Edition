@@ -99,8 +99,11 @@ assets::SkateTexture load_retail_colour_lut(const std::filesystem::path& big,std
         if(candidates.size()==1){bytes=boot.read(*candidates[0]);selected=candidates[0]->path;std::cout<<"COLOUR_CUBE_CANDIDATE requested="<<name<<" absent; unique shipped="<<selected<<" [selection INFERRED]\n";}
     }
     if(bytes.size()!=32*32*32*3)throw std::runtime_error("grade: missing/unsupported original colour cube "+name);
-    auto out=assets::decode_colour_cube(bytes,selected); // assets/skate2_grade.hpp: the tiled volume as the 1024 x 32 atlas
+    auto out=colour_lut_from_tiled_cube(bytes,selected);
     std::cout<<"RETAIL_COLOUR_LUT "<<selected<<" [original tiled RGB; flattening bridge]\n";return out;
+}
+assets::SkateTexture colour_lut_from_tiled_cube(std::span<const std::uint8_t> bytes,std::string name){
+    return assets::decode_colour_cube(bytes,std::move(name)); // assets/skate2_grade.hpp: the one TileVolume layout of Skate 1, 2 and 3 cubes
 }
 RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std::filesystem::path& big,std::string_view location,const assets::WorldSky* native_sky,
                                                 const std::filesystem::path& water_tables){
@@ -146,6 +149,9 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
         // ==== skate 2 world ==== Skate 2's sky: its detail (clouds) texture after the two, and the marker visual_map turns into
         // visual_material_flags::skate2_sky (map.frag draws Skate 2's own sky formula; research/SKATE2_WORLD.md "Sky")
         if(native_sky&&native_sky->detail){r.bindings.push_back({"detail",texture_base+3,0,false,true});r.parameters.push_back({"__skate2_sky",{"1"}});}
+        // ==== skate 1 world ==== Skate 1's sky: the dome's own picture, drawn by map.frag as sky.psh draws it (visual_map: the
+        // Skate 2 sky flag with reserved[0] = 1; research/SKATE1_WORLD.md "Sky")
+        if(native_sky&&native_sky->skate1)r.parameters.push_back({"__skate1_sky",{"1"}});
         const auto a=db.resolve_field(*loc,0x2E9AAECD1C29F81Full);
         if(!a||!a->value)throw std::runtime_error("sky: missing authored anchor");
         r.parameters.push_back({"skyAnchor",{std::to_string(a->value->as_float())}});
@@ -324,6 +330,16 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
     };
     for(std::size_t i=0;i<map.materials.size();++i){
         auto& m=map.materials[i];if(!m.retail)continue;const auto& r=*m.retail;
+        // ==== skate 1 world ==== a scrolling sign of Skate 1 (the stock tickers, the Matrix ticker, the X Games banner): its speed
+        // from Skate 1's attribute database (assets/world_district.cpp load_skate1_district, `__skate1_uv_scroll` = waterspeed.xy;
+        // diffuseanimmap.psh: uv + waterspeed.xy x animationTime.x) goes into the bank words map.vert's UV scroll reads, as a
+        // scrollincandescent material's below. Skate 1's animationTime.x and TU3's g_fAnimationTime.x are both the world's seconds.
+        if(const auto* scroll=r.parameter("__skate1_uv_scroll");scroll&&scroll->values.size()>=2){
+            const float su=std::stof(scroll->values[0]),sv=std::stof(scroll->values[1]);
+            number(i,28,su);number(i,29,sv);scrolling.push_back(i);
+            if(scroll_seen.insert({su,sv}).second)
+                std::cout<<"UV_SCROLL "<<r.shader<<" (Skate 1 effect diffuseanimmap) waterspeed "<<su<<' '<<sv<<" [first material "<<m.name<<"]\n";
+        }
         if(!resolved.contains(r.shader))resolved[r.shader]=assets::resolve_material(db,r.shader);
         const auto& material=resolved.at(r.shader);if(!material||!material->effect)continue;
         if(*material->effect=="dynamicobject"||*material->effect=="alphatestdynamicobject"){

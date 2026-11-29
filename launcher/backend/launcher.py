@@ -6,6 +6,7 @@ import shlex
 import subprocess
 import sys
 import threading
+import time
 from contextlib import contextmanager
 from ctypes import WinDLL, get_last_error
 from ctypes.wintypes import BOOL, LPCWSTR
@@ -14,6 +15,7 @@ from typing import Callable
 
 from .activity import ActivityService
 from .errors import LauncherError
+from .play_time import STEP, PlayTimeService, format_duration
 from .settings import SettingsService
 from .runtime import RuntimeManager
 from .verification import BUNDLED_GAME_NAME, VerificationResult, read_build_stamp, verify_executable
@@ -68,8 +70,10 @@ def external_process_dll_search():
 
 
 class GameLauncher:
-    def __init__(self, settings: SettingsService, activity: ActivityService, runtime: RuntimeManager):
-        self.settings, self.activity, self.runtime = settings, activity, runtime
+    def __init__(self, settings: SettingsService, activity: ActivityService, runtime: RuntimeManager,
+                 play_time: PlayTimeService | None = None):
+        self.settings, self.activity, self.runtime, self.play_time = settings, activity, runtime, play_time
+        self.play_time_step, self.clock = STEP, time.monotonic  # both replaced by tests
         self._process: subprocess.Popen[bytes] | None = None
         self._lock = threading.Lock()
 
@@ -121,8 +125,19 @@ class GameLauncher:
             except OSError as exc:
                 raise LauncherError(f"Could not launch Skate 3: {exc}") from exc
             self.activity.add("game_launched", "Launched Skate 3", {"profile": selected_profile, "patch_files": prepared.patch_files})
-            threading.Thread(target=self._wait, args=(self._process, on_exit), daemon=True, name="game-monitor").start()
+            if self.play_time:
+                self._record(self.play_time.begin)
+            threading.Thread(target=self._wait, args=(self._process, on_exit, selected_profile), daemon=True, name="game-monitor").start()
             return self._process
+
+    @staticmethod
+    def _record(function: Callable[..., float | None], *args: object) -> float | None:
+        """Play time is kept on the side: a file that cannot be written never stops a launch or the exit message."""
+        try:
+            return function(*args)
+        except Exception:  # noqa: BLE001 (logged; play time is not worth failing a launch for)
+            log.exception("Could not record play time")
+            return None
 
     def adopt_bundled_game(self, root: Path) -> Path | None:
         """The Community Edition game folder holds the launcher (`launcher.exe` beside `skate 3.exe`, or the older
@@ -142,9 +157,27 @@ class GameLauncher:
                 return candidate
         return None
 
-    def _wait(self, process: subprocess.Popen[bytes], on_exit: Callable[[int], None] | None) -> None:
-        code = process.wait()
-        self.activity.add("game_exited", f"Skate 3 exited with code {code}")
+    def _wait(self, process: subprocess.Popen[bytes], on_exit: Callable[[int], None] | None, profile_id: str = "") -> None:
+        """Waits for the game, crediting the time it runs to the play time every `play_time_step` seconds (backend/play_time.py).
+        A step that runs far over (the PC slept with the game open) counts as two steps; a credit that cannot be written is
+        carried to the next one."""
+        last, played, pending = self.clock(), 0.0, 0.0
+        while True:
+            try:
+                code = process.wait(timeout=self.play_time_step)
+                exited = True
+            except subprocess.TimeoutExpired:
+                exited = False
+            now = self.clock()
+            pending += min(now - last, 2 * self.play_time_step); last = now
+            if self.play_time:
+                added = self._record(self.play_time.credit, profile_id, pending)
+                if added is not None:
+                    played += added; pending = 0.0
+            if exited:
+                break
+        after = f" after {format_duration(played)}" if played >= 60 else ""
+        self.activity.add("game_exited", f"Skate 3 exited with code {code}{after}", {"played_seconds": round(played)} if self.play_time else None)
         if on_exit:
             on_exit(code)
 

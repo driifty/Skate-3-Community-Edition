@@ -271,6 +271,12 @@ public:
     assets::TextClipboard text_clipboard();           // the system clipboard's text (Ctrl+C / X / V)
     // ==== cheat codes ==== mcfly (hoverboards): draw the board's trucks and wheels at zero scale, the deck as usual.
     void set_board_trucks_hidden(bool hidden);
+    // ==== cheat codes ==== onion (HOST, CE): every hat ("Retail_Hat" part) of the player's skater and of the living world's
+    // skaters drawn `scale` times bigger about its own base (it stays on the head; 1 = as built). Cheap when nothing changes; a new skater
+    // or new body-shape positions start at 1 again and the next call scales them. Returns the hat vertices it rescaled.
+    std::size_t set_hat_scale(float scale);
+    // HOST (map packs' picture camera, --picture-camera): the player's skater and board not drawn (the map alone in the picture).
+    void set_player_hidden(bool hidden);
 
     // Camera: follow a published body (orbit with right-drag, wheel = distance), or free-fly.
     void follow(std::optional<std::uint32_t> stable_id);

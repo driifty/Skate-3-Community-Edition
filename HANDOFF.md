@@ -15,22 +15,30 @@ HOW THIS FILE WORKS
   reproduction, 5 Open problems and failed checks, 6 Next actions in order. Replace stale state with the real current state; do not copy an old
   chat prompt over newer work. Stable preferences go in PROJECT_MEMORY.md, findings and proof in research/. The rules for every session: AGENTS.md.
 
-LIVE AREAS (as of 2026-11-29; the latest entry for each is in full below; GitHub main is 87f515f3)
-- Custom maps / Blender: MAP PACKS, BLENDER LIGHTS, SESSION SPOTS (pushed). The base design is a footnote.
-- Skater XL maps: SKATER XL MAPS: ONLY THE LINKED FOLDERS (local main, NOT pushed); more bug fixing on branch `skaterxl`. The first version is a footnote.
+LIVE AREAS (as of 2026-11-29; the latest entry for each is in full below; GitHub main is c716ff45, then this list's status fix)
+- Custom maps / Blender: CUSTOM MAPS DRAWN FAST (nearest first, LODs, Map Picture camera; pushed), then MAP
+  PACKS, BLENDER LIGHTS, SESSION SPOTS (pushed). The base design is a footnote.
+- Skater XL maps: SKATER XL MAPS: ONLY THE LINKED FOLDERS (pushed); more bug fixing on branch `skaterxl`. The first version is a footnote.
 - Skate 3.exe icon: fixed and pushed; checked in playtest 770888 (RT_GROUP_ICON in the exe) (SKATE 3.EXE ICON).
-- Online: ONLINE FIXES + CUSTOM CHALLENGES ONLINE (pushed). Older online work is footnoted; research/ONLINE.md.
-- Edit Skater / cosmetics: COSMETIC BUILDER, then the 2026-11-28 EDIT SKATER / COSMETICS block (both pushed). research/modding/CUSTOM_COSMETICS.md.
-- Launcher: LAUNCHER CLEANUP (pushed), then COSMETIC BUILDER FITS THE WINDOW (committed, push asked of CE main); the two-exe game folder is in
+- Online: COMMUNITY EDITION: BUG TESTING ROUND 2 (merged into local main, not pushed), then ONLINE FIXES + CUSTOM CHALLENGES ONLINE (pushed). Older online work is footnoted; research/ONLINE.md.
+- Edit Skater / cosmetics: EDIT SKATER: UNDERSHIRT PICKER ... TAKE A TOP OFF, COSMETIC BUILDER, then the 2026-11-28 EDIT SKATER / COSMETICS block (all pushed). research/modding/CUSTOM_COSMETICS.md.
+- Launcher: LAUNCHER PLAY TIME (pushed as c716ff45), LAUNCHER CLEANUP (pushed), then COSMETIC BUILDER FITS
+  THE WINDOW (pushed); the two-exe game folder is in
   SKATE 3 CPP SYNC. launcher/README.md.
+- Skate 1 (San Vanelona 2007): SKATE 1 FROM THE DISC IMAGE (merged into local main, not pushed): ISO setup in the launcher, teleports, own colour grade.
+- Skate 2 (New San Van): SKATE 2 MAP: SKATE 2'S COLOUR GRADE + TERRAIN + SUN + FOG / SKY (branch skate2-map, for main): per-area
+  colour cubes, terrain, sun map, fog and sky; Locations "New San Van" with headers. research/SKATE2_WORLD.md.
 - Mods: DEBUG CAMERA TOGGLE, DRIFTY'S feature/ce-mods-nov26 MERGED (pushed). Media Controls, Neon Indicators, custom cosmetics are footnotes.
+- Camera / clock: NO BIG-AIR SLOW MOTION (pushed).
+- Cheat codes: ONION (pushed); TU3's codes are in research/CHEAT_CODES.md.
 - Playtest builds: made by the CE main session (tools/make_playtest.py, docs/TEST_FOLDER.md; layout in SKATE 3 CPP SYNC); older build entries are footnotes.
-- Entries below that say "not pushed" / "not merged" (online, cosmetics, launcher, Drifty merge) are out of date: everything up to 87f515f3 is pushed.
+- Entries below that say "not pushed" / "not merged" (online, cosmetics, launcher, Drifty merge) are out of date: everything up to c716ff45 is pushed.
 
 ENTRIES, NEWEST FIRST
 
 COMMUNITY EDITION: SKATE 2 MAP: SKATE 2'S COLOUR GRADE + TERRAIN + SUN + FOG / SKY (2026-11-29, branch `skate2-map` from main
-03ea4d94, worktree ..\skate3-ce-skate2, side session ce-skate2 from the CE main session; user: "gonna be working skate 2 map as its
+03ea4d94, committed 9ec018bc, main 668af7c9 merged into the branch; merge into main through the CE main session (user: "merge it
+into main and remove workspace"); worktree ..\skate3-ce-skate2, side session ce-skate2 from the CE main session; user: "gonna be working skate 2 map as its
 still off", "i wanna grab the lut for skate 2 so it looks like skate 2", with their port vs retail shots of a jungle spot: rocks green,
 sun / grade off; then "ye do the sun" with retail / port shots at the Pure park; then "Do sky and fog")
 - Fog and sky: San Vanelona had no fog and a fixed default sky. Now Skate 2's per area: eFog / eSky (WorldPainter layers 15 / 16) at the
@@ -84,6 +92,406 @@ sun / grade off; then "ye do the sun" with retail / port shots at the Pure park;
   Smoke (folder exe, working directory gamedata\, Pure park): New San Van 37 / 4 sections, fog_dark + sky_pure, SHUTDOWN clean,
   validation 0; the user's last_run.log put back. .TESTING BUILDS\skate3_map_tools.zip was rewritten at 17:10 by another session
   (not this one), left as it is. Refreshed again with the New San Van labels = build 970491 (game only); smoke clean, log put back.
+- Merge of main 668af7c9 into the branch (Skate 1, bug testing round 2, Edit Skater, launcher): map.frag (Skate 1's sky branch kept
+  ahead of the Skate 2 sky), debug_viewer.cpp (Skate 1's colour layer + grade beside Skate 2's; the retail / Skate 1 LUT branch kept
+  out of the Skate 2 world), retail_world.cpp (Skate 1's colour_lut_from_tiled_cube now calls assets::decode_colour_cube: one
+  decoder), this file. Skate 1's MapLocation::section hunks were already identical here.
+
+COMMUNITY EDITION: SKATE 1 (SAN VANELONA 2007) FROM THE DISC IMAGE: SETUP, TELEPORTS + PHOTOS, COLOUR GRADE, SKY, TICKERS, WALL DECALS (2026-11-29, merged into main 2026-11-29 (not pushed), branch `skate1` from main
+03ea4d94, worktree ..\skate3-ce-skate1, side session of the CE main session; user: "pull the skate 1 work driftys done, add the setup thing
+with the skate 1 iso a note too skate 1 has no dlc so its just skate 1 iso, add the skate 1 telports if not there and also do the skate 1
+color cube", then "heres the skate 1 iso" = the retail Skate_1.iso on this PC, 5.34 GB). research/SKATE1_WORLD.md.
+- Drifty's Skate 1 work: 387c4c03 "Load the Skate 1 preview map from the player's data folder" is in main (307e6bdf). `git fetch origin` at
+  12:50: nothing newer (only feature/ce-mods-nov26, fully merged, and fix/ce-spot-battle-picker-layer, Party Play). Asked the user whether
+  Drifty has more somewhere else (another branch, repo or zip).
+- The retail disc has the same world stream as the preview (data/content/world/stream/BAM.{xst,xsm,xsf,xss,xmm,loc}): no format work.
+  `assets::resolve_skate1_data` mounts the image (game_volume.hpp, as Skate 2's) and returns `<iso>/data`; a folder (the 2007 preview, with
+  or without data/) still works. config.ini `skate1_data` (default text + parser in tools/deck_viewer/playtest_config.hpp; main.cpp sets
+  SKATE1_DATA from it). Nothing is extracted. Skate 1 has no DLC or title update.
+- Launcher: Skate 1 is a row with ISO... (GameFiles.pick_skate1 / skate1_state, disc must hold data/content/world/stream/BAM.xst; a folder is
+  accepted by the same pick), no longer "coming later"; a config.ini of an older build gets the `skate1_data` line under `skate2_data`
+  (GameSettings.add_after); Settings > Game has ISO... / Folder... for it. launcher/README.md, tools/installer_manifest.json updated.
+- Teleports: BAM.loc (864 locators, Skate 1 has no fe_locations vault) -> `assets::skate1_teleport_groups`: Spots (22 Z_<name> zone
+  locators), Subway Stations (9 *_subway100N_spawn), Skate Shops (3 *_skateshop / punkshop spawns). ONE Locations entry "Skate 1 (34)"
+  whose list has a header row per group (user: "just do the sublists like skate 3 does"; missions::MapLocation::section,
+  viewer/examples/mission_host.hpp). Ids fe:skate1_<locator>. HOST: the titles. The entry and the world's name in the map list
+  (world_directory.hpp) are "San Van" (user: "dont put san van and send a message to the skate 2 stuff to do skate 2 as new san van
+  and get it to organize it like yours are with the sub headers", which I first read as "Skate 1"; then: "it should say san van for
+  skate 1 and skate 2 is gonna say new san van"). Both messages went to the Skate 2 map session, the first with the two-file diff of
+  the section rows (shared notes folder, ce-skate1-sections.patch); its branch names its entry "New San Van". Its world row still
+  says "San Vanelona" (its call). The launcher's setup text still says "San Vanelona as it was in Skate 1".
+- Scrolling signs (user, the stock tickers: "pretty sure these move tho") and wall decals (user, a clip at the Library: "bad z
+  fighting here"): both from Skate 1's attribute database, data/db/skater.vlt + .bin on the disc, read in place with the port's
+  AttribDatabase (`assets::read_skate1_material_rules`; research/SKATE1_WORLD.md 8). Effect diffuseanimmap samples at uv +
+  waterspeed.xy x seconds: 14 meshes (two stock-ticker bands at +0.1 / -0.1, the Matrix ticker, the X Games banner) -> the world
+  bank's scroll words, map.vert's existing UV scroll. Effects decalmap / decalincandescentmap are overlays laid exactly on a wall
+  (the Library's banners: 0 m from it), drawn after the world with the vertex pulled toward the eye (decal.vsh): 357 materials ->
+  blended + Skate 2's decal pull (HOST bridge for the amount). Checked hidden: three frames 1 s apart at the tickers (both bands
+  move, opposite ways); the Library banner whole from three camera positions (before: hidden / half / hidden).
+- Edit Skater (user: "closing edit skater doesnt take me back to where i was in the map"): the way to the character-creator set did
+  not keep the player's spot (the Free Play picker, Call Skater and Swap Skater do: session.picker_transform), so the map came back
+  at its start. Same in main, any map. tools/deck_viewer/main.cpp now keeps it at take_cas_enter. Checked hidden: the entry logs
+  `CAS return spot 8.18,-25.85,1988.51` (the X Games spawn used). NOT checked: the way back itself (leaving Edit Skater = Finish,
+  which writes the shared private/cas files: not pressed in hidden runs); the restore is the picker's existing FREEPLAY_RESTORE.
+- Location photos (user: "add the photos for the locations as freeskate has the images"): 11 places show Skate 1's own picture in the
+  details panel, read in place from the disc's data/fe/screens.big (source/images/locations/<photo>.rx2 + .geo): the nine of Skate 1's
+  Free Skate table (its source names locator + photo), Mega Park and the DIY park. A photo is two DXT5 pieces joined as its .geo lays
+  them out (`assets::decode_skate1_photo`; pause_menu_host.hpp `skate1_map_photo`). The other 23 places have no picture.
+- Sky (user: "we missing the skate 1 sky"): data/content/world/models/DIST_skybox.rx2's dome and its 2048 x 512 picture
+  (`assets::load_skate1_sky`), drawn through the port's sky path (marker `__skate1_sky`; map.frag draws the picture as Skate 1's sky.psh
+  does, without its sun-following brightness: PROVISIONAL). The sun quad is not drawn. The picture is divided by Skate 3's postfx gain
+  (bloom.frag's c254.x = 1.41, which Skate 1's own post does not have): the first version left it in and the clouds clipped to white
+  (36 % of the sky's pixels pure white at the Library, 0 after; the lit sky now matches the texture-only view).
+- Decals (user, a wall near the Cathedral: "decal rendering wrong ... clipped off"): Skate 1's decal coordinate is its own vertex
+  element, TEXCOORD2 (Skate 3 packs it into TEXCOORD0's z / w); the loader fell back to the wall's tiling coordinate, so a clamped
+  window of the graffiti atlas showed. Now read from TEXCOORD2 (world_district.cpp); a mesh without it gets (0, 0). Checked with
+  `--fixed-camera` at four wall decals near the Cathedral: whole tags. NOT done: the second decal (decal2) and the ground's diffuse2.
+- Colour grade: Skate 1's own nine cubes (data\colourcubes\cc_*.rgb in big/miscboot.big, tiled 32^3 like Skate 3's) picked by the
+  camera's position from the world-painter colour layer (layer word 19, 344 tiles in the Sim arenas, 128 m quadtrees, region ids 0x87
+  financial ... 0x99 outskirts; `assets::Skate1ColourLayer`), crossfaded when the camera changes region (DebugViewer::update_skate1_grade,
+  renderer `update_colour_lut_texture`: no render-target rebuild). PROVISIONAL: the blend's 1 s (BLEND_INC is not in the source).
+- Lighting (found by the first screenshot: the whole lit world was green, also with the grade off): Skate 1's materials have Skate 2's
+  four-grey-lightmaps selector but no chromaticity texture, so map.frag read the raw lightmap RGB. PROVISIONAL stand-in: world_district.cpp
+  marks them `__skate1_lightmap`, renderer/src/visual_map.cpp gives them the Skate 2 selected-grey path with a white chroma, and the world is
+  drawn at exposure 1 (debug_viewer.cpp, as Skate 2's). Skate 1's own lightmap colour ramp (lightmapLUTTexture), ambient colour and
+  shadow terms are NOT ported (research/SKATE1_WORLD.md "Lighting"): lit ground in full sun (suburbs) still blows out to white.
+- FLICKER FIX (user, with a clip of the first test build at the Cathedral: "why tf is it flicking bro"): every wall, column and ground
+  surface flipped each frame between a detailed and a coarse copy of itself. The BAM stream holds every 200 m cell twice: BAM.xss (CSPA)
+  gives each cell a level byte, 0 = near copy, 1 = far copy of the same ground (216 + 213 cells; models 738 only near, 639 only far), and
+  the loader drew both, coplanar. `visit_skate1_world` (assets/src/skate1_world.cpp) now reads the far cells last and leaves out the models
+  and textures only a far cell holds: 738 models, 21,430 meshes, 4.02 M triangles (were 1,377 / 32,710 / 5.08 M); collision 1,094 and
+  rails 16,764 unchanged. Checked: 16 consecutive frames at the Cathedral (`--mission-shot-every 420 435 1`, travel from University):
+  mean frame-to-frame difference 12.1 -> 1.3 lit, 17.2 -> 2.3 texture-only (what is left is the skater's idle animation); Library, X Games,
+  school and Plan B drawn whole; new synthetic-BAM unit test in asset_loading. research/SKATE1_WORLD.md "Detail levels". NOT done: the
+  far copies as the distant level of detail (the whole city draws its near copies).
+- Checked (2026-11-29, build/game Release of this worktree, hidden runs `--hidden --mute-audio --no-controller --physics-mode easy
+  --profile-dir <scratch>`, the retail disc only through config.ini `skate1_data` = the user's Skate_1.iso, scratch config):
+  - `skate3_district_check --skate1-data / --skate1-district <iso>`: 430 cells, 7,331 assets, 32,710 meshes, 4,798 textures, 1,094 collision
+    meshes, 16,764 rails, 5.08 M triangles, 4.6 s, no decode errors. `--skate1-grade`: 344 colour tiles, 9 cubes of 98,304 bytes, all 18 X Games
+    and 8 Plan B locators in their own cube's region, tile-edge continuity best for the source's child order (11,008 / 13,242 and 10,064 / 13,095).
+  - Game run, map SanVanelonaSkate1 at its spawn (Library freeskate locator): WORLD_DISTRICT read from `...\Skate_1.iso\data\content\world\stream\BAM.xsf`,
+    COLOUR_GRADE 9 cubes / 344 tiles; `--spawn` at X Games / Plan B / school / skate plaza / parkade: the grade switches cube with a blend
+    (xgames, planb, oldtown, oldtown, park); X Games with `--no-grade` differs. Screenshots (shared notes folder / sent to the user).
+  - Sky / list / photo (hidden, `--mission-entry-input 100:pause,130:select,170:tab_next,190:tab_next,<16 downs>,330:select,380:select`):
+    blue sky with clouds at the Library spawn; Locations shows the entry with "(34)" (now titled "San Van"), its list opens under a "Spots" header, Art
+    Gallery's details panel shows its Skate 1 photo (MAP_PHOTO fe/skate1/07_location_photo_artgallery). Photos written by
+    `skate3_district_check --skate1-photo` (Library, X Games, Mega Park, DIY, Skate Plaza, School, PJ Mansion) join correctly.
+  - Teleports: `SKATE3_TEST_TELEPORT=40:list;100:fe:skate1_z_xgames` in the Skate 1 world: 22 + 9 + 3 = 34 `fe:skate1_*` rows listed, the row teleports
+    to 8.18, -26.85, 1988.51 (= Z_XGames); from University `60:fe:skate1_z_zen` travels (TRAVEL next map=SanVanelonaSkate1.skate) and places the skater.
+  - ctest asset_loading (new tests/rendering/skate1_world_tests.cpp: cube names, layer quadrants / tiles / other layers, teleport groups, folder
+    resolve), playtest_config_exposure, no_new_private_reads pass. Launcher pytest: 131 pass, 1 fails
+    (test_cosmetic_builder::test_the_builder_fits_the_window_at_full_size; it fails the same on main's clone, unrelated); test_game_files / test_game_settings 21 / 21.
+  - Test folder `.TESTING BUILDS\Skate 3 Community Edition - Skate 1` (first build 997961, refreshed with the flicker fix as build 990558,
+    whose packaged exe gave the same 16 Cathedral frames at a mean difference of 1.2; `tools/make_test_folder.py --launcher-python ... --online-key-dir ...
+    --no-addon-install`): its packaged `skate 3.exe` run hidden with a scratch config (skate1_data = the ISO) and `SKATE3_TEST_TELEPORT=80:fe:skate1_z_library`
+    travelled University -> Skate 1 and drew the Library plaza. Its own gamedata\config.ini has `skate1_data =` EMPTY: pick the ISO in the launcher
+    (Settings > Game > Game files and setup... > Skate 1: ISO...). Note the script rewrote `.TESTING BUILDS\skate3_map_tools.zip` (same add-on).
+    Refreshed again (game part, `--skip-launcher-build`) with the decals, sky, photos and the "Skate 1" list as build 574878: its packaged
+    exe, hidden, scratch config / profile / career save, travelled University -> Skate 1 Library and drew the sky (0 of 5,092 sky samples
+    pure white; the build before the gain fix, 566455, had 1,842). The user has since picked the ISO in that folder's launcher.
+    Refreshed once more with the tickers, wall decals, the "San Van" name and the Edit Skater spot as build 197409: its packaged exe,
+    hidden, logged the 14 scrolling / 357 decal materials and its three ticker frames (1 s apart) show both bands moved.
+- NOT checked: by hand with a pad; the launcher window on screen (pytest offscreen only); online; that the nine region ids map to the cube names
+  as the source's static data names them (INFERRED: Z_Zen, a Financial plaza, is painted 0x88 = suburbs); the 1 s blend length (PROVISIONAL).
+- Files: assets/{include/skate3/assets,src}/skate1_world.*, world_district.{hpp,cpp} (lightmap marker, decal TEXCOORD2, load_skate1_sky),
+  assets/tools/district_check.cpp (--skate1-data / -district / -arenas / -grade / -grade-map / -near [shader | name | coplanar] /
+  -rx2 / -photo / -sky / -attrib),
+  renderer/src/{visual_map,vk_renderer}.cpp + vk_renderer.hpp (update_colour_lut_texture), renderer/shaders/map.frag (Skate 1 sky branch),
+  viewer/src/{debug_viewer,retail_world}.cpp/.hpp, viewer/examples/{world_directory,mission_host,pause_menu_host}.hpp,
+  missions/include/skate3/missions/runtime.hpp (MapLocation::section), tools/deck_viewer/{main.cpp,playtest_config.hpp},
+  launcher/{backend,gui,tests,README.md}, tests/rendering/, tools/installer_manifest.json, research/SKATE1_WORLD.md.
+  The Skate 2 map session also touches world_district.cpp / visual_map.cpp / debug_viewer.cpp: expect small merge conflicts there.
+- COMMITTED on branch `skate1` (user 2026-11-29: "Yes, commit"; one commit on top of 03ea4d94). NOT merged, NOT pushed: merge and push
+  go through the CE main session, on the user's word. Drifty's other work: the user confirmed (2026-11-29) there is none beyond
+  387c4c03, which is already in main.
+
+COMMUNITY EDITION: BUG TESTING ROUND 2 (2026-11-28 evening, branch `bug-testing`, committed eb5ccaf7 2026-11-29, merged into main 2026-11-29 (not pushed); the user's answers with two videos
+M:\videos\Videos\2026-11-28 16-57-29.mp4 (map move) and "wind and audio missing on player.mp4" (Spot Battle Megapark vs Driifty),
+their Online Fixes folder log = build 318580). Items and state:
+- 1 Skate 2 GIRL: real Skate 2 spawns the challenge's set (table, rails, funbox) at the game's start; the port showed only a wedge.
+  Skate 2's rule (Rust assets.rs challenge_hull_names): the CHALLENGES record's RequiredChallengeHull (inherited: the _ol game takes
+  its career parent's), else the challenge name. Done: skate2_challenge.cpp reads it from the challenge record then the global
+  (build + skate2_own_online_games, name fallback in both); skate2_online_places.hpp Place::hulls; main.cpp loads every non-free-
+  skate Skate 2 online game's set from <Skate 2 data>/content/missions.big with the SanVanelona world (140 named, 17 with
+  geometry: c_1a_* / c_2a_* contest props, gvr, m_7a_02) and switches online_host->required_hulls() on while a round runs.
+  GIRL's set m_4a_01_skate_carroll_koston has no static geometry: its table / rails / funbox are tDMOData placements. DONE
+  (2026-11-28 night, user: "Do GIRL next"): main.cpp skate2_set_groups() + skate2_set_objects: at San Vanelona's load each set
+  group's rows via challenge::load_mission_dmos(<Skate 2 data>/content, {}, group), each model from this game's park library by
+  its id (as the street objects; Skate 3 kept Skate 2's DMO ids): SKATE2_SET 36 sets with placed objects, 162 of 301 objects
+  with a model (21 models missing). While an online round runs its required_hulls' objects are live props (Drop::mission
+  "skate2-set:<round>"), taken away when it ends. CHECKED girl6 (scratchpad online/girl6, SKATE3_ONLINE_SHOT_EVERY=900):
+  "6 set objects placed", 40 live grind rails / 6 grabbable props, screenshots show the barrier rail, the blue funbox and the
+  two side ramps under the arrow (the user's Skate 2 screenshot's set). Missing models: not listed per set yet.
+- 2 HUD box after a same-map move kept "Freeskate": hud_leaderboard.cpp re-runs SetupScreen when title / variant change. Built.
+- 3 OOB respawn = bail: main.cpp physics_respawn_active (State69 from an out-of-bounds floor or > 300 air frames, until Teleporting
+  702 ends) -> Party Play Tick wiping_out + wipeout_over; online facts (online_facts_frame.hpp respawn_started -> just_wiped_out,
+  wiping). Built, not run.
+- 4 audio: (a) "stuck" sound: their Megapark log plays ambience bed 07_univ_mt_high (a windy bed); the video's floor is steady
+  and drops only in a black fade. Not proven a stuck voice. (b) remote run ~10 dB under the player's own: the listener's
+  followed position was this game's waiting skater; now the spectated skater (main.cpp audio block, SetLocalIndex). (c) flick-
+  outs for the spectated skater: remote_trick_audio (second AemsFlipAudio, private MixMap, made on first spectate) from the
+  heard skater's HUD trick_key (CollisionAudioTuning::audio_trick_id_by_key) and deck spin from record axes. Checked: two
+  clients (scratchpad duo_audio.ps1 -Tag spect1/spect2): B spectates A and builds the second Class_Flips; A did no trick
+  (--online-turn-trick did not act in hidden runs, with or without a virtual pad), so no remote flip was heard yet.
+- 5 S.K.A.T.E. glyph stance: hud_abd regular_stance = graph->natural_checkpoint_stance()==1 (Party Play + online). Built.
+- 6 play-area outline online: online_challenge.hpp arena_spline (party_play::Host::arena_spline_in shared), main.cpp passes it.
+- 7 out-of-range static: the round graphs already run the OOB effect (ChallengeFades slot 0, OutOfBoundsTime) and send the
+  player back when it ends; only the static was missing (slot 0 inert). ChallengeFades::oob_amount (linear over the countdown,
+  INFERRED) -> Party Play / online hosts' oob_amount -> main.cpp set_teleport_progress(max(marker, oob)). Not seen in a run (the
+  Party Play ride-out test stayed inside: party_oob.ps1).
+- 8 confirmations slow: PauseFrontEnd::holds_input (outros no longer hold the game) -> PauseMenuHost::holds_game in main.cpp's
+  pad / freeze / statistics / challenge advance gates. Party Play Exit is still a full district reload by design.
+- Test folder `.TESTING BUILDS\Skate 3 Community Edition - Online Fixes` refreshed to build 778002 (all of the above incl. the GIRL set, the seams fix, the list wrap, the heard skater's filter; config.ini,
+  iso.txt, TU3, profile kept). Not started from that folder.
+- 3 also logs ROUND_RESPAWN tick N (a long fall / an out-of-bounds surface) when a respawn is counted as a bail.
+- User tested 480733: GIRL set works. Then (M:\videos\Videos\repeating sound.mp4, a S.K.A.T.E. lobby after an online move, nobody
+  moving, "sounds like person rolling over cracks"): FOUND the local board's wheels flicker in and out of contact at rest after
+  the arrival teleport (BOARD_ROLLING_SURFACE grounded 0/1 every frame; girl6 B log) and with the board in hand on foot; Class_Seams
+  fires a transition hit on every material change, and "no contact" (143) was a material. FIX main.cpp seams block: each wheel's
+  material held while it is off the ground (seams_held), no seams on foot (500s) or Teleporting; AEMS_SEAMS summary at shutdown.
+  The flicker itself (a resting board's contact) is not fixed.
+- User: word-wrap the Challenge Map's Sessions list ("the no sessions thing it just kinda keeps going"): mission_host.hpp
+  wrap_row_text (32 characters, measured on their screenshot): a long session row continues on text-only rows; the empty message
+  "No sessions right now. Start one from the Freeskate or Versus tab." in lines.
+- User: "the other play audio is still wrong ... it sounds like far away". FOUND (two clients, --online-trace now prints both
+  boards' MixMap outputs; SKATE3_MIXMAP_EXPLAIN=40010800:12): the heard skater's SkateBoard high-pass (output 12) = lookup 32764
+  x ctl(1,0,1) input 9 "not the local player" = 1109 Hz, against 77 Hz for the local board rolling: TU3's mixer thins every
+  non-local skater (since 9a487d5c, 11-17). TU3's SetLocalIndex makes a spectated skater the local one. FIX
+  grain_audio_output.hpp remote_write_inputs: input 9 = 0 (local) for the heard skater, HOST also outside spectating;
+  SKATE3_REMOTE_RETAIL_FILTER=1 puts the retail filter back. Checked remote4: hp 77 while A rolls 2-3 m from the camera, grain
+  volume 0.15-0.20 (the own board's range). The spectate-listener change (SKATE3_TEST_SPECTATE_LISTENER=off to compare)
+  changed little (remote1 / remote2).
+- User (22:10, "syphrus skate 2.mkv" vs M:\videos\Videos\"syphrus skate 3.mp4", one Megapark Spot Battle run by a Skate 2
+  player): "audio is still wrong". Ours went silent through every air and the pops were weak; their log: 48 landings, 0 take-
+  offs, no wind for the watched skater. FIX (research/ONLINE.md "The spectated skater is the local player for the sound"):
+  main.cpp online_heard_watched (the Skate 2 port's online_audio_local / SetLocalIndex): the watched skater is heard and plays
+  as the local player: Contacts / grind set_local (L4 pops and landings), SkateBoard set_remote_local (both wheel slots,
+  distortion; reattaches), SenseOfSpeed from its record on obj(1,8,1), the flip whoosh. Remote take-off on the record's
+  is_skateboard_airborne with a 0.3 s trick latch (Skate 2 sends the scorable late, this port never). Test aids: --virtual-pad-
+  input stick names + "FROM-TO/P@A-B" repeat (pad_input_tests), --online-trace "ONLINE sound edge", scratchpad duo_flips.ps1.
+  Checked flips2: B watching A: take-offs with l4_cue, wind 15-22 km/h, rattle 30+ km/h; flips3 SOS_TRACE: wind dry level up
+  to ~15000 while watching. Not checked with a Skate 2 sender.
+- User: "when you leave a challenge you cant quit session if your host": the host's lobby column had nine rows and the crossbar
+  draws eight (max_subcats): Quit Session was the hidden ninth (quit1: SKATE3_ONLINE_TEST_QUIT_AFTER_LEAVE logs the rows). FIX
+  crossbar_menu.cpp: the unported Xbox LIVE rows (Contacts, XBLPartyInvite, ViewInvites) left out of the Multiplayer column, and
+  the quit rows kept inside the eight slots. Checked quit2: seven rows, Quit Session 7th, taken: left the session.
+- Online Fixes folder refreshed to build 355243 (all of the above; config.ini kept). Not yet tested by the user. Nothing committed.
+- 2026-11-29 (user: "get going"): round 2's unrun checks. GIRL set taken away at round end: CHECKED (girl8, the host leaves:
+  "its set objects taken away (the round is over)"). Party Play keeps the free-skate stance: CHECKED (party/oob1, goofy kept).
+  The round-2 OOB static (ChallengeFades slot 0) never fires in the online rounds tried; what the user described is the
+  online play-area boundary (Skate 2's InvisibleBoundaryManager; Skate 3's miscload.big data/boundary/<place>.xml, 822 files).
+  NEW tools/deck_viewer/online_boundary.hpp (+ unit test online_boundary): static within 13 m of the edge (0.1..0.5), breadcrumbs
+  only 13 m inside (respawn.hpp Scene::location), outside = sent back to the last breadcrumb (State69, counted as a round respawn),
+  loop guard. CHECKED bnd1 (static 0.5 at the edge) / bnd4 (20 m outside -> back at the start). research/ONLINE.md "The online
+  play-area boundary". Online free skate is held to its location's area too (retail behaviour; not run). Test aids:
+  SKATE3_ONLINE_TEST_OOB=<tick>[:dx,dz|:bounds], ROUND_OOB static log. Note: duo_flips.ps1 -EnvA takes ONE item via -File.
+  Online Fixes folder refreshed to build 413473 (all of this; config.ini kept). Nothing committed.
+- 2026-11-29 user (a San Vanelona Spot Battle screenshot): (1) no session marker in a challenge: main.cpp marker_step refuses
+  set / use while an online round or a Party Play round runs (MARKER ... refused). CHECKED mk1: placed in the lobby, use refused
+  in the round. (2) the Skate 2 game's HUD box had no title: build_skate2_own_challenge never set skate3.title_id; now the
+  CHALLENGES / global Title, shown through the menu's localizer (Skate 2's tables its fallback) as a literal. CHECKED girl11:
+  "Can You Spell Girl?". (3) "skate 2 clients cant see my skater": NOT reproduced; the Skate 2 port hides a round's
+  participants from a game not in the round, and in the lobby, unless its Show Ghost Players option is on
+  (selected_session_online.rs online_remote_hidden); asked the user when. (4) online pause = overlay: main.cpp `held` leaves the
+  game running under the pause menu in an online game (pad neutral). CHECKED mk1: ticks 1970 -> 2216 with the menu up.
+  Online Fixes refreshed at 13:25 (refresh7) with all of this.
+- 2026-11-29 user: "they see me im just the default skater" (Skate 2 players). DONE (research/ONLINE.md "Our skater in a Skate 2
+  game"): the Recipe is now a Skate 2 version 1 catalog (online/remote_look.hpp encode_skate2_look; tools/deck_viewer/
+  skate2_look_out.hpp build_skate2_look from the CAC record + online_play::Rig; assets read_rx2_model_skin for the part models'
+  bones / inverse binds) that a Skate 2 game with Skate 3's data linked can build, with this port's own look inside as a user-
+  generated stamp (`S3LOOK1:` + base64; decode_look takes it back out, so CE players still see the exact skater). Created skater
+  and default skater only; a pro still sends the port's look (Skate 2 shows its default). CHECKED byte layout against a real Rust
+  game's default-skater blob (scratchpad syph/cmp_looks.py; ONLINE_LOOK_DUMP). RUN against the real Skate 2 game (0.3.6 built from the tag with the key, Skate 3 data linked; scratchpad rust_peer.ps1
+  -Spectate 120 -Shots 4): "character built in 112-172 ms", "shows"; its window spectating us shows Skate 3's default skater
+  (notes folder skate2-sees-our-default-skater.png); without Skate 3 data linked it shows its own default (rust5); two CE
+  clients read each other's look exactly (look3). Created skater not run live (none outside the user's data).
+  Online Fixes folder refreshed to build 208203 (all of round 2 + this; config.ini kept).
+- 2026-11-29 user tested 208203 with a Skate 2 player: "pants are red shirt is clipping" (black Adidas tee over dark jeans). DONE
+  (research/ONLINE.md "Red jeans, a clipping shirt"), all in skate2_look_out.hpp: (1) the recipe sent is rebuilt from the
+  profile's drawn parts (build_cac_recipe) when the record's recipe holds others (CASAssembler::Correct's arms are not in the
+  record: a tank top's bare arms stayed under a tee); (2) the tints sent are the profile's `tint` lines bound to the recipe's
+  component of their slot (the record bound the pants zone's red_clothing to plain jeans, which this game skips as not
+  IsColourizable and the Skate 2 game dyed); (3) the body weights in Skate 2's k-th-target order per part (the face was
+  scrambled; thin has no Skate 2 zone, so a thin skater shows at the base shape there). Test aids SKATE3_ONLINE_LOOK_TRACE=1,
+  SKATE3_ONLINE_LOOK_DRESS=<file> (main.cpp dressed_default_record). RUN rust6 (real Skate 2 0.3.6, the user's older-profile
+  tee/jeans ids + red pants zone): built 174 ms, plain jeans, sleeves fit (notes folder skate2-sees-tee-and-jeans-fixed.png).
+- 2026-11-29 user: "u can still do carreer missions in online lmaoo, like reda should not be here". DONE: MissionHost::
+  set_online_game (main.cpp, every frame from Session::in_game) shuts career_available / auto sign-up / Own the Spot discovery
+  in an online game; leaving opens it again. Log "MISSION_ENTRY career shut / open again", "SIGNUP_CHARACTERS out: n of m".
+  CHECKED reda1 / reda2 (University, fresh career with Reda's ftl_univ_02 out): 1 -> 0 on join, back to 1 after Quit Session.
+  Build note: a source saved while MSBuild compiles it can be skipped by the next build (the .obj is newer); touch it.
+  Online Fixes folder refreshed at 17:07 to build 292667 (both fixes; config.ini kept). Not yet tested by the user.
+  User: "Commit it" -> eb5ccaf7 (all of round 2). Not merged into main (that is the user's word, through the CE main session).
+ctest 231/231 after these (the boundary test added; the Skate 2 look tests in online_net).
+
+COMMUNITY EDITION: GENERIC BUG TESTING - TO DO NEXT (2026-11-27 for 2026-11-28; session ce-mods-b, branch `online-fixes` = main
+6fce1fd9 plus nothing yet; user: "this session is just generic bug testing ... add this to a list to get started on tommorow").
+The user's words first, then what is known. Screenshot of item 1 (S.K.A.T.E. S4M vs driifto): the session notes folder,
+side-session-notes\local_381e03af-...\todo-2026-11-28-skate2-girl-dmo.webp. Nothing started; reproduce each before fixing.
+1. "skate 2 challenges sometimes have dmos like here in can you spell GIRL": DMOs in Skate 2 challenges (Can You Spell GIRL, a
+   S.K.A.T.E. spot). Find out which objects show, whose they are (Skate 2's own challenge setup or Skate 3 world DMOs) and what
+   Skate 2 / the Rust port shows there. Likely tied to 5.
+2. "switching map doesnt switch titles of challenge if you dont like go through a loading screen": challenge titles stay the old
+   map's after a map switch without a loading screen (the session moving district? the map's/HUD titles?). Reproduce first.
+3. "players are in the cuscstenes for online and partyplay": the other players' skaters are drawn during challenge intros
+   (NIS / cutscenes) online and in Party Play; hide them while an intro plays.
+4. "hitting a OOB": an out-of-bounds hit (online?): what happens is not said yet; reproduce, ask if unclear.
+5. "dmos should not be in online when its skate 3": no world DMOs in Skate 3 online games (check what TU3 / the Rust port do).
+6. "leaderboard on the end of the challenge needs adding": the end-of-challenge results leaderboard (online) is missing.
+7. "player positions are still framy it looks on online, it really is interpolation": remote skaters still look choppy; the
+   playout / interpolation of remote frames (online_play.hpp Remote playout, ONLINE motion log lines).
+8. "party play spawns you in reg, it shouldnt": Party Play spawns the skater in regular stance (should keep the player's own
+   stance, goofy too).
+9. "game audio is like too quiet like i can hear there loud stuff like landing but its like its too quiet": the overall game
+   mix is too quiet (loud cues such as landings are heard). Compare the port's master / bus levels with TU3's mix.
+10. "at some point in gameplay you just start constantly hearing a wind noise i think its the falling sound, it doesnt go away":
+   a wind loop (likely the falling / air sound) gets stuck on. Find what starts it and why it never stops.
+11. "when doing tricks in skate it sometimes assumes im in the oppisite stance it should take stance into account on the SKATE
+   gamemode": S.K.A.T.E. sometimes reads the trick for the opposite stance; the trick to match must use the stance it was done in.
+STATUS (2026-11-28, branch `bug-testing` from main 6fce1fd9, uncommitted; the user: "get going", then "Do this task here: Playtest
+audio: ambience, music, emitters from retail"):
+- DONE 3: online, the other players are not drawn while the round's spot intro (or its fade) is on show (main.cpp remote loop);
+  Party Play's waiting players ("ghosts") are hidden while an NIS plays.
+- DONE 5: in an online game on a Skate 3 map the street objects (world DMOs) are taken away and come back when the game is left
+  (main.cpp world_dmo_census). Checked: "19 street objects taken away" on both clients of a 2-client round. San Vanelona and a
+  challenge's own props untouched (item 1 likely means those are fine; ask).
+- DONE 7 (likely cause): the frame sent online was the displayed frame's pose, blended partway between two ticks, labelled as
+  the tick: up to 16 ms of wobble on every other client. Now the tick's own pose and board (as the replay records them; Session::
+  wants_local). Checked: 2-client run, no backwards steps while skating; not checked on a real link.
+- DONE 8: Party Play+ gives the player's own skater the stance it has in free skate when the party starts (party_own_regular),
+  not skater_setup's regular default (a skater without a saved CAS record is goofy in free skate). Checked (2026-11-29, from
+  round 2's party_oob run, scratchpad party/oob1): "PARTY_PLAY the player's own stance: goofy" / "natural stance goofy
+  (player)"; runs before the fix logged "regular (player)".
+- DONE 6 (code): Spot Battle / Hall of Meat online end with the game's results table (rank, name, points; ID_LEADERBOARD_*
+  headings) and Continue; the career end-screen handler stays off it. Checked: 2-client Spot Battle at University, both games
+  open it ("The Kink", Rank / Name / Points, TestA / TestB, A Continue) and close it.
+- DONE 9: the playtest had no world ambience, no music and silent emitters (their log). Now all three from the retail files on
+  the engine: research/AUDIO_CORE_PORT.md "Ambience, music, emitters and the region layers from the retail files".
+  Checked from a playtest-shaped copy (make_test_folder.py --no-game-files, the ISO read in place, hidden --audio-out wav:):
+  all four "ready" lines, bed decoded 0.71 s, music segments ~13 ms, -22 to -27 dBFS through play. Not heard by the user.
+- Test folder `.TESTING BUILDS\Skate 3 Community Edition - Online Fixes` refreshed to build 318580 (this branch, the same code
+  as the checked copy; --no-game-files: its config.ini, iso.txt, TU3, profile kept). Not started from that folder.
+- OPEN 10: no stuck wind reproduced (a fast ride + stepping off, an 80 m drop: SKATE3_SOS_TRACE / --audio-out wav); the wind tone
+  releases below 15 km/h. Ask when it happens. Round 2 (2026-11-28): the user's "repeating sound.mp4" was crack hits from a
+  resting board's wheel-contact flicker (Class_Seams; fixed, seams_held); their Megapark "stuck" sound plays the windy
+  ambience bed 07_univ_mt_high. Neither proven to be this item; it stays open until the user hears it again.
+- OPEN 11: S.K.A.T.E. compares the scorable id (TU3 too, absolute value) and spin; stance (switch) is stored, never compared.
+  Ask: wrong trick NAME (e.g. heelflip for kickflip) or should switch / fakie have to match? ANSWERED in round 2 (user: "the
+  icon is not displaying based on the spawn stance of the player it always shows the icon as im in reg the trick
+  registrations is fine"): the S.K.A.T.E. glyph stance (round 2 item 5, hud_abd regular_stance). Closed.
+- 2, 4: answered and done in round 2 (items 2 HUD title refresh, 3 OOB respawn = bail, 7 OOB static).
+
+LAUNCHER PLAY TIME, NO "THE CITY IS YOURS" (2026-11-29, branch `launcher-play-time` from main 5cb4c246, worktree ..\skate3-ce-launcher-hours,
+side session of the CE main session; user: "also make the launcher track hours" / "remove the text saying the city is your it looks tacky")
+- launcher/backend/play_time.py (new): `data/play_time.json` (total, sessions, last played, last session, seconds per profile).
+  GameLauncher.launch counts a session; its monitor thread credits the running game every 60 s and the rest at exit (a launcher closed
+  mid-game loses at most a minute; a step that ran far over, the PC asleep, counts as two minutes; a credit that cannot be written is
+  carried to the next). Play time never stops a launch. The exit activity line says how long ("... exited with code 0 after 1 h 05 min").
+- Home: the "THE CITY IS YOURS" kicker is gone (main.ui, its QSS); a fourth card PLAY TIME (total, "Last played today for ...", this
+  profile's share once another profile has time). The four cards share the row evenly; the Installation card's game path is one line
+  cut in the middle (whole path in the tooltip) so it no longer widens / lengthens its card. Profiles page rows show each profile's hours.
+- Checked: launcher pytest 143/143 (tests/test_play_time.py, 13: service, formats, a fake game credited while running with a slept step,
+  a failed credit carried over, broken play time not stopping a launch, Home card / no kicker / profile rows). Hidden screenshots of
+  Home at 960x620, 1200x750, 1600x950. Test folder .TESTING BUILDS\Skate 3 Community Edition - Launcher Cleanup: launcher.exe rebuilt
+  (--launcher-only).
+- NOT checked: a real game session timed by hand. Not counted: a game started without the launcher, or by `launcher launch` (CLI) past
+  its start (the CLI process exits at once).
+- COMMITTED (user: "Commit it") on branch `launcher-play-time`: not merged into main, not pushed.
+
+COMMUNITY EDITION: EDIT SKATER: UNDERSHIRT PICKER FOR OPEN JACKETS, TAKE A TOP OFF (2026-11-29, branch `edit-skater` from main 03ea4d94, worktree
+..\skate3-ce-edit-skater, side session of the CE main session; user: "the outtorsos in skate 3 that select a white undershirt that
+actually uses the same UVs as the normal shirts have a button that when clicked takes you to the normal tshirt select menu so you can
+pick the undershirt")
+- Research (research/CREATE_A_SKATER.md "Undershirts"): the tops that ask for an inner torso are the open jackets / zip hoodies /
+  open shirts (`InnerCutTypeRequired`: 18 models, 157 shop parts; male "under open long sleeve", female "under shortsleeve"). The game
+  has exactly two InnerTorso parts, a male and a female T-shirt mesh with a white picture (`cac_cloth`, diffuse / decal2 / normal, the
+  same channels as every T-shirt). The port always derived the record's inner torso (the white one); a player could not pick one.
+- Done: a T-shirt's picture on the retail inner mesh is one more InnerTorso part (`PartDb::add_undershirt_parts`: 478 with the DLC
+  data, one per picture, pack tees included; the grid never lists InnerTorso parts). Edit Clothing gets an **Undershirt** row (option
+  120) while the worn style of the top needs one (a jacket's closed style has none; stepping the wear style row to the open style adds
+  it). A opens the normal T-Shirts list titled Undershirt (Filters and search work): first the plain white one (the remove slot, puts
+  the retail one back), then the T-shirt worn under the top (check mark, the highlight starts on it); highlighting previews it under the
+  top, A wears it and returns to the top's Edit Clothing, B leaves it as it was. The choice is the record's InnerTorso part: kept while
+  a top that needs none is worn, saved in SKATER.P (and the recipe) and read back, and in the profile text going into the game. The
+  inner torso is never cloth (cas_live_skater.hpp). The 6 colour-mask blank tees are not offered.
+- Checked: ctest cas_dlc_tests (both databases: every top that asks has the retail inner of its cut; every plain T-shirt has its
+  InnerTorso part; the session picks one, an open jacket's profile text names it, a top without a need hides it and the choice
+  stays, Finish writes it and the saved skater reads back), cas_geometry / cas_material / cas_retail / custom_cosmetics /
+  memcard_save / skater_setups tests, no_new_private_reads: all pass (build/game Release). Hidden runs (`--hidden --mute-audio
+  --no-controller --physics-mode easy --scene-picker --cas`, scratch profile): male Track Jacket and Coaches Jacket, female Track
+  Jacket: Option 2 adds the row, the list, the preview, the pick (Trefoil Tee, Gonz Tee), the plain white one back, B; the Trefoil Tee
+  worn and under the jacket have the logo and hem tag in the same place (same UVs); the Example PBR Tee (a pack tee) goes under a
+  jacket too.
+- Not checked: by hand with a pad; online (other players build a skater from its profile text, so they should see it: unseen);
+  a long-sleeve T-shirt's picture on the short-sleeve mesh (its sleeves are under the jacket's);
+  the undershirt is not recolourable (the Colour rows still tint the top only); searching the jackets list, then picking an
+  undershirt, ends that search (a list entered again starts unfiltered). memcard_save_tests' CasSession check did not run here (no
+  local/saves).
+- Test folder (user: "make a test folder so i can try it"): `.TESTING BUILDS\Skate 3 Community Edition - Edit Skater` in the clone,
+  build 215092, refreshed with the take-off entries as build 785629, then with the pants one as build 113134 (tools/make_test_folder.py, `--no-addon-install`; launcher.exe + skate 3.exe + gamedata). The exe holds the feature
+  (strings checked) and starts clean hidden; the Edit Skater flow itself was checked in build/game's deck viewer, not through this
+  exe's crossbar. The run also rewrote `.TESTING BUILDS\skate3_map_tools.zip` (the add-on zip, from this branch's add-on).
+- TAKE A TOP OFF (user, after trying the folder: "we are still missing the buttons on normal shirts n shi to take them off so if you
+  have a shirt on you just cant take it off"): the five top lists (T-Shirts, Button Shirts, Hoodies, Jackets, Sweaters) now start
+  with the remove entry the hats / glasses lists have ("Remove Item"). It gives the bare torso (`remove(outer_torso)`: the first
+  skinned torso of the skater's gender in the arm's tone, isTopless; the code was already there for the tattoo flow's shirt toggle;
+  `bare_torso_part()` now shared). Highlighting it previews the bare torso; a top list opens on the top that is worn (index 1), not
+  on the remove entry (whose preview would show the skater shirtless at once). Retail's IsNullablePartSlot has no OuterTorso, so this
+  is HOST. Checked in the deck viewer (hidden): T-Shirts (take off the worn tank, reopen: the list starts on remove) and Jackets (wear
+  the Track Jacket, reopen: opens on it with the check mark, left = shirtless preview, A = shirtless in Merchandise); Button Shirts,
+  Hoodies and Sweaters use the same list code, not looked at one by one. PANTS TOO (user: "pants do shoes dont"): the Pants list gets
+  the same Remove Item entry; the game has no Underwear parts (0) and no bare-leg-only state (the Leg parts are the skin under a
+  pair of shorts / jeans: removing the pants with no pants part leaves no lower body), so it puts on the white retro shorts, the
+  retail's own stand-in for no pants (the lower tattoo view, sub_825FB8C8; `bare_pants_part()`, shared with `toggle_pants`); the
+  pants colour is cleared as for any newly worn item; the list opens on the worn pants; highlighting the entry previews the shorts.
+  Checked hidden (male: Grass Roots Denim -> Remove Item -> the white retro shorts with the red trim; female not run, the shorts'
+  part ids exist for both genders in cas_dlc_tests). Shoes: left alone (user). cas / custom cosmetics / memcard ctests pass.
+  The test folder was refreshed (see its line below).
+- COMMITTED on edit-skater (user: "cool push it all to main"); merged into main by the CE main session (merge commit, cas ctests
+  rerun on the merge).
+
+COMMUNITY EDITION: CHEAT CODE ONION: EVERY HAT 5X BIGGER (2026-11-29, on main, CE main session; user: "add a cheat code to the game
+where you type onion and makes all the hats in the game 5x bigger use the scale shi that miniskaters uses to do this")
+- assets/cheat_codes: HOST record `onion` (id 100) after TU3's eight, State::onion, kOnionHatScale 5; a toggle in every mode (no
+  free-skate gate), kept when leaving free skate clears the TU3 toggles, never saved. Popup "Onion hats: every hat is 5x bigger" / "off".
+- DebugViewer::set_hat_scale (called each frame beside mcfly's trucks): each skater model's "Retail_Hat" vertices scaled in bind space
+  about the hat's own base (its box's bottom centre), so it stays seated on the head (user: "Seat it on the head" over the first, Head-joint pivot), for the player and the living world's skaters
+  (their bundles re-skinned). A new skater or Edit Skater's body-shape positions start at 1 and are rescaled the next frame.
+- Checked: ctest cheat_codes_tests; hidden runs typing `onion` in Extras (--menu-input): 4116 hat vertices rescaled with Eric Koston
+  (--character private/cas/marquee/eric_koston.s3skater) as the player; screenshots with / without and on-then-off: the cap 5x,
+  seated on the head; off again = as built. Not checked by hand or with a pad. Only skater models' "Retail_Hat" parts: pedestrians are not covered.
+
+COMMUNITY EDITION: CUSTOM MAPS DRAWN FAST: NEAREST FIRST, LEVELS OF DETAIL, MAP PICTURE CAMERA (2026-11-29, branch `map-packs` after
+8c13399c, worktree ..\skate3-ce-blender-challenges; session ce-mods-a; user: "only getting like 150 fps in a map thats tiny ... are
+you doing lod generation while compiling the map ... optimizes performance ... 500fps is good target", "have a item that you can
+place in the blender plugin thats a camera that camera when the map is compiled renders ingame from that position to get the
+thumbnail"). research/CUSTOM_MAPS.md "Drawing custom maps fast"; docs/CUSTOM_MAPS.md "Share a map", "Limits".
+- FOUND (RENDER_STATS, SKATE3_GPU_PASSES, new SKATE3_MAP_FRAGMENTS=1 counter): snow sesh 1440p 6.3 ms GPU (158 fps) vs University
+  3.0 ms, all in the scene pass: 3.0 fragments shaded per pixel (University 1.85): HOST blocks drawn in export order.
+- Renderer: ClusterCullOptions::front_to_back (one range per cluster, nearest first per cull mode) for HOST-block maps and pack
+  LOD islands: 3.0 -> 1.76 per pixel, 6.35 -> 3.16 ms GPU (paced); SKATE3_FRONT_TO_BACK=0 for A / B. A depth pre-pass tried
+  after it: no gain (the rest is MSAA edge shading), removed.
+- Map packs: LODS (map_pack.cpp build_lods + assets/mesh_simplify.cpp): 32 m cells, two simplified levels (48 m / 128 m), borders
+  locked; game: custom_map lods / visual_lods, debug_viewer attach_map_islands -> islands with lod bands, cull lod_select, shadow
+  casters level 0 only. snow sesh: 387k -> 69.6k / 32.4k levels, pack 8.5 MB, same picture at the spawn.
+- Map Picture camera: add-on role "picture" (Add panel, at the 3D view's eye; checks; 18/18 add-on tests in 5.2); the packer starts
+  the game again hidden with --picture-camera (the --fixed-camera path, player hidden via DebugViewer::set_player_hidden) and its
+  screenshot replaces the pack's PREV (replace_map_pack_picture, re-sealed under a new id). Seen on a copy of the user's map.
+- Checked: ctest 231/231 (map_pack_tests + simplifier / LODS / picture checks). Not checked: the 500 fps target
+  (another game shared the GPU during the uncapped runs; paced GPU time is now on par with University, MSAA edges are most of
+  the rest), Blender 4.2 tests after the picture change, the picture camera through the release (playtest) exe.
+- COMMITTED d3d1393f on map-packs (user: "Commit and merge"); main ca75a912 merged in; fast-forward of main asked of the CE
+  main session. Not pushed.
+
+COMMUNITY EDITION: NO BIG-AIR SLOW MOTION (2026-11-29, on main, CE main session; user: "we still have the skate 2 gap slowdown where
+going into a big ramp like slows you down get rid of that", then "its not just skate 2 map its a feature from skate 2 youve accidentally
+added to here"; asked what it looks like: "Everything slow-mo", "Every big ramp")
+- main.cpp no longer reads slowmotion_controller/default, so the camera graph's SlowMotionController (Air.MegaParkAirBugFix, predicted
+  air > 2 s) posts no sim rate: the clock stays at 60 Hz on every map. The camera side and sim_rate.hpp are kept; research/PARTY_PLAY.md
+  section 18 has the note and the TU3 findings.
+- Checked: batch run DownTown `100 launch 6 90 14`, SKATE3_SIM_RATE_LOG=1: before, the timer fell 59 -> 35 Hz from tick 104; after,
+  no SIM_RATE lines. With online_speed on (the configs' default) the old code already held 60 Hz, so a player who saw it ran with
+  online speed off. Not in a playtest build yet.
 
 COMMUNITY EDITION: LAUNCHER: COSMETIC BUILDER FITS THE WINDOW (2026-11-29, branch `launcher-builder-fit` from main 87f515f3, worktree
 ..\skate3-ce-launcher-builder, side session from the CE main session; user, with a screenshot of the page squashed at ~1200 x 750:

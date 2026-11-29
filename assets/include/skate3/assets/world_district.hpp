@@ -122,6 +122,9 @@ struct WorldSky {
     std::array<SkateTexture, 2> textures; // diffuse, sun gradient (originals, rgba empty)
     // ==== skate 2 world ==== Skate 2's sky.default also binds `detail` (the sky_detail clouds; Skate 3's sky has none)
     std::optional<SkateTexture> detail;
+    // ==== skate 1 world ==== Skate 1's sky (load_skate1_sky): the dome's own picture is textures[0], textures[1] is an empty texel;
+    // drawn as sky.psh draws it (the picture, no gradient / sun table).
+    bool skate1 = false;
     std::string model, texture_set, shader;
     std::size_t other_meshes = 0;          // meshes of the sky model besides the dome (background scenery)
     // Those meshes as world geometry (world space, world materials with their retail blocks, textures from the texture set by name
@@ -130,6 +133,9 @@ struct WorldSky {
 };
 std::optional<WorldSky> load_world_sky(const AttribDatabase&, const std::filesystem::path& big_dir, std::string_view stream,
                                        const std::vector<std::filesystem::path>& packs = {});
+// ==== skate 1 world ==== Skate 1's sky dome and its picture: content/world/models/DIST_skybox(_Textures).rx2 of the Skate 1 data
+// folder (assets/skate1_world.hpp resolve_skate1_data). nullopt when the folder has no sky model; throws when it does not read.
+std::optional<WorldSky> load_skate1_sky(const std::filesystem::path& skate1_data_dir);
 
 // The world's water model: the `world` row's fields 951898F6C0FA6856 (model) / CA5A157A65E75934 (texture set), which TU3's world-info
 // builder sub_82476608 keeps at +1644 / +1900 (RECOVERED): world/models/DIST_Water (Industrial: the ocean.default sea, the

@@ -90,6 +90,16 @@ struct CollisionAudioTuning {
         const auto found = audio_tricks_2.find(skate3::assets::attrib_hash64(lowercase));
         return found == audio_tricks_2.end() ? -1 : found->second;
     }
+    // ==== online ==== by the scoring_trick collection key itself (attrib_hash64 of the lower-case name): another skater's
+    // trick as its frames' HUD record names it (online_hud_record.hpp trick_key; both games hash the same names).
+    std::int32_t audio_trick_id_by_key(std::uint64_t key) const {
+        const auto found = key ? audio_tricks.find(key) : audio_tricks.end();
+        return found == audio_tricks.end() ? -1 : found->second;
+    }
+    std::int32_t audio_trick_id_2_by_key(std::uint64_t key) const {
+        const auto found = key ? audio_tricks_2.find(key) : audio_tricks_2.end();
+        return found == audio_tricks_2.end() ? -1 : found->second;
+    }
 
     // RECOVERED SurfaceMapping::GetGrindMaterial 82494E18 with the Rail caller 824C39E0:
     // PhysOut grind material (Grinds +216 -> PlayerPhysics +692), 143 (none) -> Rail1 (4),

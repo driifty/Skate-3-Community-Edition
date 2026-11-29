@@ -22,6 +22,8 @@ public:
     virtual void update(double seconds) = 0;
     virtual void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const = 0;
     virtual bool is_open() const = 0;
+    // Open but playing its outro after close(): drawn, no longer the game's (PauseFrontEnd::holds_input)
+    virtual bool closing() const { return false; }
 };
 
 // The Apt key table codes the movies compare UpdateInput's key against (CrossbarTables::apt_keys; TU3 image:
@@ -46,6 +48,7 @@ public:
     void update(double seconds) override;
     void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const override;
     bool is_open() const override { return open_; }
+    bool closing() const override { return open_ && closing_; }
     bool ready() const { return open_ && !closing_ && (intro_complete_ || !waits_for_intro_); }
 
     AptValue global(std::string_view) override;

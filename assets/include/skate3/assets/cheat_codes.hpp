@@ -39,8 +39,10 @@ enum Id : int {
     kHoverboards = 7,
     kDeadSpaceToo = 8,
     kDontBeSoMayo = 9,
+    kOnionHats = 100,          // HOST (CE): "onion", every hat 5x bigger; not a TU3 record (user, 2026-11-29)
 };
-inline constexpr std::array<Entry, 8> kTable{{
+// The eight TU3 records, then CE's own (HOST) codes after them.
+inline constexpr std::array<Entry, 9> kTable{{
     {nullptr, kInvalid, "ID_INVALID_CODE_TITLE", "ID_INVALID_CODE_DESC", "ID_INVALID_CODE_DESC"},
     {nullptr, kGesturesAndThrowback, "ID_VALID_CODE_TITLE", "ID_VALID_CODE_DESC", "ID_VALID_CODE_DESC"},
     {"streetsweeper", kStreetSweeper, "ID_VALID_CODE_TITLE", "ID_VALID_CODE_CHEAT_STREETSWEEPER", "ID_VALID_CODE_CHEAT_STREETSWEEPER"},
@@ -51,6 +53,9 @@ inline constexpr std::array<Entry, 8> kTable{{
     // The retail record really carries the literal "#Shouldn't see this!" (0x821F9600 / 0x821F9618) and 0x82656198 shows it for
     // case 9 like any other valid code: TU3 pops up "Shouldn't see this!" under "Valid Code".
     {"dontbesomayo", kDontBeSoMayo, "ID_VALID_CODE_TITLE", "#Shouldn't see this!", "#Shouldn't see this!"},
+    // ==== cheat codes ==== HOST (CE): user, 2026-11-29: "add a cheat code to the game where you type onion and makes all the hats in
+    // the game 5x bigger use the scale shi that miniskaters uses to do this". A session toggle like miniskaters, in every mode.
+    {"onion", kOnionHats, "ID_VALID_CODE_TITLE", "#Onion hats: every hat is 5x bigger", "#Onion hats off"},
 }};
 inline constexpr std::size_t kMaxCodeLength = 32; // 0x82655F98 copies at most 32 bytes (+124 = 0 terminates)
 
@@ -63,6 +68,7 @@ struct State {
     bool zombie = false;
     bool miniskaters = false;
     bool hoverboards = false;
+    bool onion = false; // HOST (CE): kOnionHats; not free-skate gated, never saved
 };
 
 // "Free skate" as 0x82656198 / 0x8278E270 / 0x826C1438 test it: sGameInfo.gameMode is GM_NoProfileFreeSkate (0), GM_ProfileFreeSkate
@@ -109,6 +115,11 @@ inline constexpr std::array<BoneScale, 17> kMiniSkaterScales{{
 // record +0xC0, written by SkaterPresentation::WriteData 0x827897B0), so the hips go back to full height over the first 15 ticks.
 float miniskater_hips_translation(unsigned wipeout_ticks);
 // TU3 runs the pass only when every one of the 24 bones (the 17 above, 4 wheels, 2 trucks) resolved (byte_83034FB4).
+
+// ---- onion (HOST, CE) ----
+// Every hat (a skater's "Retail_Hat" part) is drawn this many times bigger, scaled about its own base so it stays seated on the
+// head (DebugViewer::set_hat_scale: the player and the living world's skaters).
+inline constexpr float kOnionHatScale = 5.0f;
 
 // ---- hoverboards (same pass 0x8278E270) ----
 // The local scale of Truck_Front and Truck_Back becomes (0, 0, 0, 1): both trucks, and the wheels under them in the skater

@@ -11,6 +11,7 @@
 #pragma once
 #include "skate3/missions/challenge_runtime.hpp"
 #include "skate3/missions/challenge_race.hpp"
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <map>
@@ -328,6 +329,13 @@ public:
     void update(const Post&);       // one 60 Hz game update
     bool transition() const { return in_transition_; }
     float effect_amount() const { return amount_; }
+    // HOST: the out-of-bounds static. TU3's OOB effect (slot 0) posts cMsgOutOfBoundaryAmount 0xA5BE2E3B to the same noise
+    // pass as the teleport static (handler 827A9C60, research/SESSION_MARKER.md); here the share of OutOfBoundsTime gone while
+    // the slot counts down, full at the end (the graph then sends the player back). INFERRED ramp: linear over the countdown.
+    float oob_amount() const {
+        const auto& s = slots_[0];
+        return s.active && s.total > 0.f ? std::clamp(1.f - s.time / s.total, 0.f, 1.f) : 0.f;
+    }
     float loading_alpha() const { return alpha_; }
     float black() const { return 1.f - (1.f - amount_) * (1.f - alpha_); }
 

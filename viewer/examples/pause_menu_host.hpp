@@ -42,6 +42,7 @@
 #include "skate3/assets/local_cas_graphics.hpp"
 #include "skate3/assets/custom_cosmetics.hpp" // ==== Custom Cosmetics ==== the items' thumbnails
 #include "skate3/assets/skate2_world.hpp" // ==== skate 2 world ==== find_skate2_data
+#include "skate3/assets/skate1_world.hpp" // ==== skate 1 world ==== location photos
 #include "skate3/assets/profile_save.hpp"
 #include "skate3/assets/save_hooks.hpp"
 #include "skate3/assets/save_components.hpp" // ==== Call Skater ==== TeamData
@@ -1391,6 +1392,7 @@ public:
     assets::MissionEntryScreen* mission_entry_screen(){return entry_screen.get();}
     const assets::MissionEntryScreen* mission_entry_screen()const{return entry_screen.get();}
     bool active() const { return pause_fe->active(); }
+    bool holds_game() const { return pause_fe->holds_input(); } // the front end has the pad and the game is paused (not an outro)
     assets::ChallengeMapModel& mission_map_model(){return challenge_map_model;}
     assets::ChallengeMapScreen* mission_map_screen(){return challenge_map.get();}
     bool in_challenge_map() const { return pause_fe->in_challenge_map(); }
@@ -2086,6 +2088,9 @@ private:
             map_game_big_dir_=o.game_big_dir;
             challenge_map->location_image=[this](std::string_view id)->std::string{ // fe:<record> rows: the record's image field
                 if(!id.starts_with("fe:"))return {};
+                // ==== skate 1 world ==== a Skate 1 place: its photo in Skate 1's own front end (assets/skate1_world.hpp
+                // skate1_place_photo); map_photo reads "fe\skate1\<photo>" from the Skate 1 disc's fe/screens.big
+                if(id.starts_with("fe:skate1_")){const auto photo=assets::skate1_place_photo(id.substr(10));return photo.empty()?std::string{}:"fe\\skate1\\"+std::string(photo);}
                 if(id.starts_with("fe:cm_")){ // ==== custom maps ==== a custom map's rows: the map's picture (add_custom_map_picture), the longest map name that fits
                     static constexpr std::string_view folder="fe\\source\\images\\skatepark\\custom_";
                     std::string best;
@@ -3479,14 +3484,29 @@ private:
         for(const auto& big:*map_dlc_bigs_)try{if(const auto* e=big->find(path)){bytes=big->read(*e);return true;}}catch(const std::exception&){}
         return false;
     }
+    // ==== skate 1 world ==== "fe/skate1/<photo>": a location photo of Skate 1's own front end, read in place from the Skate 1
+    // disc image (assets::read_skate1_photo: source/images/locations/<photo>.rx2 + .geo of fe/screens.big). nullopt when missing.
+    static constexpr std::string_view kSkate1PhotoPrefix="fe/skate1/";
+    static std::optional<assets::SkateTexture> skate1_map_photo(std::string_view key){
+        if(!key.starts_with(kSkate1PhotoPrefix))return std::nullopt;
+        try{if(const auto data=assets::find_skate1_data())return assets::read_skate1_photo(*data,key.substr(kSkate1PhotoPrefix.size()));}
+        catch(const std::exception& e){std::cout<<"MAP_PHOTO Skate 1 photo unreadable "<<key<<": "<<e.what()<<'\n';}
+        return std::nullopt;
+    }
     const assets::AptTextureBinding* map_photo(std::string_view name){
         if(map_photo_slots_.empty()||!(name.starts_with("fe\\")||name.starts_with("fe/")))return nullptr;
         const auto key=map_photo_key(name);
         for(auto& s:map_photo_slots_)if(s.name==key){s.used=++cas_thumb_clock_;return &s.binding;}
-        std::vector<std::uint8_t> bytes;
-        if(!map_photo_bytes(name,bytes)){std::cout<<"MAP_PHOTO not found: data/"<<key<<".rx2\n";return nullptr;}
         std::vector<assets::SkateTexture> decoded;
-        try{decoded=assets::decode_rx2_ui_textures(bytes,key);}catch(const std::exception& e){std::cout<<"MAP_PHOTO undecodable "<<key<<": "<<e.what()<<'\n';return nullptr;}
+        if(key.starts_with(kSkate1PhotoPrefix)){ // ==== skate 1 world ==== a Skate 1 location photo (its pieces joined)
+            auto photo=skate1_map_photo(key);
+            if(!photo){std::cout<<"MAP_PHOTO not found in Skate 1's fe/screens.big: "<<key<<'\n';return nullptr;}
+            decoded.push_back(std::move(*photo));
+        }else{
+            std::vector<std::uint8_t> bytes;
+            if(!map_photo_bytes(name,bytes)){std::cout<<"MAP_PHOTO not found: data/"<<key<<".rx2\n";return nullptr;}
+            try{decoded=assets::decode_rx2_ui_textures(bytes,key);}catch(const std::exception& e){std::cout<<"MAP_PHOTO undecodable "<<key<<": "<<e.what()<<'\n';return nullptr;}
+        }
         if(decoded.empty())return nullptr;
         MapPhotoSlot* pick=nullptr;
         for(auto& s:map_photo_slots_)if(s.binding.width==decoded.front().width&&s.binding.height==decoded.front().height&&(!pick||s.used<pick->used))pick=&s;
@@ -3514,6 +3534,10 @@ public:
         walk(challenge_map_model.items);
         std::map<std::pair<std::uint32_t,std::uint32_t>,int> sizes;std::size_t found=0;
         for(const auto& name:names){
+            if(name.starts_with(kSkate1PhotoPrefix)){ // ==== skate 1 world ==== its joined size
+                if(const auto photo=skate1_map_photo(name)){++sizes[{photo->width,photo->height}];++found;}
+                else std::cout<<"MAP_PHOTO not found in Skate 1's fe/screens.big: "<<name<<'\n';
+                continue;}
             std::vector<std::uint8_t> bytes;
             if(!map_photo_bytes(name,bytes)){std::cout<<"MAP_PHOTO not found: data/"<<name<<".rx2\n";continue;}
             try{const auto rx2=assets::parse_rx2(bytes,name);if(!rx2.textures.empty()){++sizes[{rx2.textures.front().width,rx2.textures.front().height}];++found;}}

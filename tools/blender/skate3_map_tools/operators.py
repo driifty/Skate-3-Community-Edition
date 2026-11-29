@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
+import math
 import os
 import subprocess
 import sys
@@ -200,6 +201,33 @@ class S3_OT_add_spawn(bpy.types.Operator):
         obj["s3_role"] = "spawn"
         _link(context, obj)
         activate(context, obj)
+        return {"FINISHED"}
+
+
+class S3_OT_add_picture_camera(bpy.types.Operator):
+    bl_idname = "s3.add_picture_camera"
+    bl_label = "Map Picture Camera"
+    bl_description = ("Add the camera the map's picture (its thumbnail in the game's map lists) is drawn from when the game packs the "
+                      "map: placed where the 3D view looks from now. Move and aim it like any camera")
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        data = bpy.data.cameras.new("Map Picture")
+        data.lens = 24.0
+        obj = bpy.data.objects.new("Map Picture", data)
+        obj["s3_role"] = "picture"
+        space = context.space_data
+        view = space.region_3d if space is not None and space.type == "VIEW_3D" else None
+        if view is not None:
+            obj.matrix_world = view.view_matrix.inverted()
+        else:  # (no 3D view: above the cursor, looking down at it)
+            obj.location = context.scene.cursor.location + Vector((0.0, -20.0, 15.0))
+            obj.rotation_euler = (math.radians(55.0), 0.0, 0.0)
+        _link(context, obj)
+        activate(context, obj)
+        others = [o.name for o in context.scene.objects if o is not obj and export_map.role_of(o) == "picture"]
+        if others:
+            self.report({"WARNING"}, "There is already a Map Picture camera (%s): only one is used" % ", ".join(others))
         return {"FINISHED"}
 
 
@@ -604,7 +632,7 @@ def unregister_menus():
 
 classes = (
     S3_OT_mark_grind, S3_OT_clear_grind, S3_OT_select_grind,
-    S3_OT_add_spawn, S3_OT_add_oob, S3_OT_add_rail, S3_OT_add_collision, S3_OT_show_outliner_toggles,
+    S3_OT_add_spawn, S3_OT_add_picture_camera, S3_OT_add_oob, S3_OT_add_rail, S3_OT_add_collision, S3_OT_show_outliner_toggles,
     S3_OT_add_challenge, S3_MT_add_challenge, S3_OT_add_part, S3_OT_generate_gates, S3_OT_select_challenge, S3_OT_select_parent,
     S3_OT_check_map, S3_OT_focus_object, S3_OT_bake_lighting, S3_OT_play, S3_OT_pack_map,
 )

@@ -56,15 +56,51 @@ struct Skate2Look {
     std::vector<float> morphs;         // 21 body zone weights (clamped -4..4)
     std::uint8_t lod_level = 0;        // the LOD the sender's skinning tables are for
     std::size_t bones = 0;             // the sender's hierarchy size (148 for a Skate 2 game)
+    std::string embedded_look;         // this port's own look riding in a user-generated stamp (EMBEDDED_LOOK_TAG + base64)
 };
 
 struct DecodedLook {
+    // Skate3: this port's look, sent alone or riding in a Skate 2 character (`embedded`: then `skate2` holds that character).
     enum class Format { Empty, Skate3, Skate2, Unknown } format = Format::Empty;
     Skate3Look skate3;
     Skate2Look skate2;
+    bool embedded = false;
     std::string error; // why a Skate 3 / Skate 2 blob was refused (format Unknown then)
 };
 // Never throws. Empty: no bytes. Unknown: neither sender's format, or a blob that fails a check (error says which).
 DecodedLook decode_look(ByteSpan bytes);
+
+// ---- this port's skater in the Skate 2 Rust port's format ----
+// HOST (user 2026-11-29: Skate 2 players "see me im just the default skater"): a Skate 2 game builds a player's skater only from
+// its own character format (above), from the files its mounts hold; with Skate 3's data linked those include Skate 3's
+// createacharacter.big (Rust skate3_link.rs / skate3.rs world_archives), so a Skate 3 created skater's recipe builds there. The
+// server keeps one recipe a player, so this port's own look rides along as a user-generated stamp, which the Rust receiver drops
+// before anything reads it (characters.rs `shared`) and this port's receivers read back (decode_look: format Skate3, embedded).
+// The layout: research/ONLINE.md "Our skater in a Skate 2 game".
+inline constexpr std::string_view EMBEDDED_LOOK_TAG = "S3LOOK1:";
+struct Skate2LookWrite {
+    struct Colour { std::int32_t key = 0; std::array<float, 3> base{}, highlight{}; std::uint64_t model = 0, material = 0; };
+    struct Part { std::uint64_t component = 0, model = 0, lod = 0; std::vector<std::uint64_t> remap; std::uint64_t fallback = 0, packed = 0; };
+    using Matrix = std::array<float, 16>; // as the RX2 stores it (row vectors)
+    using Sqt = std::array<float, 12>;    // AndaleSqt: scale xyzw, rotation xyzw, translation xyzw
+    Bytes skate3_recipe;                  // a Skate 3 CharacterEntity::Pack v7 recipe: its header and parts are kept
+    bool male = true;
+    std::vector<Colour> colours;          // Customizations v2 colours (key, tint, the part it is drawn on)
+    std::vector<float> morphs;            // empty or 21 body zone weights
+    Bytes embedded_look;                  // this port's own look (encode_skate3_look), empty for none
+    std::uint8_t lod_level = 0;           // the skinning tables' LOD
+    std::vector<Matrix> hierarchy_inverse_bind;
+    std::vector<Part> parts;              // one per component / model / LOD at lod_level, in recipe order
+    std::vector<std::int32_t> parents;    // the hierarchy (the wire's 148 bones); bone 0 the trajectory
+    std::vector<Sqt> bind;                // its RIG_TPOSE locals
+    std::uint64_t hips = 0, board = 0;
+    std::array<std::uint64_t, 14> twist{};
+    std::array<float, 6> bounds{};        // the level-0 parts' box, min xyz then max xyz (y lowered by 1)
+};
+// The Recipe bytes (version 1, a Skate 2 game's character), or empty with `error` set when the input does not fit together or
+// the result is larger than a recipe may be.
+Bytes encode_skate2_look(const Skate2LookWrite& look, std::string* error = nullptr);
+// A v7 recipe's schema and parts (its customizations, of whichever game's version, not read). Throws when it does not parse.
+std::vector<Skate2Look::Component> recipe_components(ByteSpan recipe, std::string* schema = nullptr);
 
 } // namespace skate3::online

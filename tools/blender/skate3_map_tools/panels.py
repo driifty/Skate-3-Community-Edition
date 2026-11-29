@@ -96,6 +96,8 @@ class S3_PT_object(_View3DPanel, bpy.types.Panel):
             layout.prop(obj, "s3ui_grind_type")
         elif role == "spawn":
             layout.prop(obj, "s3ui_default")
+        elif role == "picture" and obj.type != "CAMERA":
+            layout.label(text="Only a camera can be the Map Picture camera", icon="ERROR")
         elif role == "challenge":
             self.draw_challenge(layout, obj)
         elif role == "challenge_part":
@@ -239,6 +241,7 @@ class S3_PT_add(_View3DPanel, bpy.types.Panel):
     def draw(self, context):
         col = self.layout.column(align=True)
         col.operator("s3.add_spawn", icon="EMPTY_SINGLE_ARROW")
+        col.operator("s3.add_picture_camera", icon="OUTLINER_OB_CAMERA")
         col.operator("s3.add_out_of_bounds", icon="MESH_CUBE")
         col.operator("s3.add_rail", icon="CURVE_PATH")
         col.operator("s3.add_collision", icon="CUBE")

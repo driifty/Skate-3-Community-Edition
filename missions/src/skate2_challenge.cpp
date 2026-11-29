@@ -1350,14 +1350,24 @@ std::optional<Skate2OnlineChallenge> build_skate2_own_challenge(std::shared_ptr<
     Record local;
     if (const auto local_ref = resolve_ref(db, challenge, kLocalData); local_ref && db.collection(local_ref->first, local_ref->second))
         local = plain_record(db, local_ref->first, local_ref->second);
+    // ==== online ==== its Title (a Skate 2 string id; the CHALLENGES record's, else the global's, as skate2_own_online_games lists
+    // it): the round's HUD box title. HOST (user 2026-11-29: a San Vanelona Spot Battle's box had no title, "fun track").
+    if (const auto title = resolve(db, challenge, kTitle); title && title->value.kind == ChallengeValue::Kind::String) out.skate3.title_id = title->value.s;
+    if (out.skate3.title_id.empty())
+        if (const auto title = resolve(db, global, kTitle); title && title->value.kind == ChallengeValue::Kind::String) out.skate3.title_id = title->value.s;
     if (const auto type = resolve(db, global, 0x02B828CCDB4785E4ull); type && type->value.kind == ChallengeValue::Kind::Number) {
         out.skate3.type = static_cast<int>(type->value.n);
         switch (out.skate3.type) { case 9: out.net_type = 0; break; case 4: out.net_type = 5; break; case 19: out.net_type = 6; break; case 31: out.net_type = 7; break;
         case 32: out.net_type = 4; break; case 8: out.net_type = 2; break; case 15: out.net_type = 3; break; default: break; }
     }
-    if (const auto hulls = resolve(db, global, kRequiredHull); hulls && hulls->value.kind == ChallengeValue::Kind::Table)
-        for (const auto& h : hulls->value.items)
-            if (const auto* n = h.get("Name"); n && n->kind == ChallengeValue::Kind::String && !n->s.empty()) out.hulls.push_back(n->s);
+    // R assets.rs challenge_hull_names: the CHALLENGES record's RequiredChallengeHull (an online challenge inherits its career
+    // parent's: m_4a_01_skate_carroll_koston_ol -> the m_4a_01_skate_carroll_koston group), then the global data's (as before)
+    for (const Record* source : {&challenge, &global}) {
+        if (!out.hulls.empty()) break;
+        if (const auto hulls = resolve(db, *source, kRequiredHull); hulls && hulls->value.kind == ChallengeValue::Kind::Table)
+            for (const auto& h : hulls->value.items)
+                if (const auto* n = h.get("Name"); n && n->kind == ChallengeValue::Kind::String && !n->s.empty()) out.hulls.push_back(n->s);
+    }
     if (out.hulls.empty()) out.hulls.push_back(std::string(name)); // R assets.rs: no hull named = the challenge's own
     out.template_name = record_name(db, kChallenges, challenge.parent);
     out.global_key = global.key;
@@ -1708,9 +1718,13 @@ std::vector<Skate2OwnGame> skate2_own_online_games(const Skate2Database& skate2,
         if (const auto title = resolve(db, challenge, kTitle); title && title->value.kind == ChallengeValue::Kind::String) game.title_id = title->value.s;
         if (game.title_id.empty())
             if (const auto title = resolve(db, g, kTitle); title && title->value.kind == ChallengeValue::Kind::String) game.title_id = title->value.s;
-        if (const auto hulls = resolve(db, g, kRequiredHull); hulls && hulls->value.kind == ChallengeValue::Kind::Table)
-            for (const auto& h : hulls->value.items)
-                if (const auto* n = h.get("Name"); n && n->kind == ChallengeValue::Kind::String && !n->s.empty()) game.hulls.push_back(n->s);
+        for (const Record* source : {&challenge, &g}) { // the CHALLENGES record's (inherited), then the global data's
+            if (!game.hulls.empty()) break;
+            if (const auto hulls = resolve(db, *source, kRequiredHull); hulls && hulls->value.kind == ChallengeValue::Kind::Table)
+                for (const auto& h : hulls->value.items)
+                    if (const auto* n = h.get("Name"); n && n->kind == ChallengeValue::Kind::String && !n->s.empty()) game.hulls.push_back(n->s);
+        }
+        if (game.hulls.empty()) game.hulls.push_back(game.name); // R assets.rs: no hull named = the challenge's own (as build_skate2_own_challenge)
         out.push_back(std::move(game));
     }
     std::sort(out.begin(), out.end(), [](const Skate2OwnGame& a, const Skate2OwnGame& b) { return a.name < b.name; });

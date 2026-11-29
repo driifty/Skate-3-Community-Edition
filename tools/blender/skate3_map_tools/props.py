@@ -18,6 +18,8 @@ ROLE_INFO = {
     "spawn": ("Spawn Point", "A spawn point; its local +Y is the way the skater faces"),
     "challenge": ("Challenge Box", "A challenge box (its type and settings are below)"),
     "challenge_part": ("Challenge Part", "A child of a challenge box: a boundary, start, gate, camera..."),
+    "picture": ("Map Picture Camera", "A camera: when the game packs the map (Pack for Sharing) it draws the map's picture, its "
+                                      "thumbnail in the map lists, from here"),
     "ignore": ("Ignore", "Not exported at all"),
 }
 ROLE_ITEMS = [(r, ROLE_INFO[r][0], ROLE_INFO[r][1]) for r in export_map.ROLES]

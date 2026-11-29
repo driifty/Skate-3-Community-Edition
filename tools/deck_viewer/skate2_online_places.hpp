@@ -32,6 +32,9 @@ struct Place {
     std::string location;       // its BAM_Sim.loc location
     std::string area;           // the district whose global locators hold the location ("Waterfront"), else its Category, else ""
     std::array<float, 16> transform{}; // row-major, translation at 12..14
+    // its RequiredChallengeHull groups in Skate 2's missions.big (the set the game loads with the challenge: Can You Spell GIRL's
+    // table, rails and funbox), lower case, cut to 30 characters as the hull's group folder is (assets::skate2_hull_location)
+    std::vector<std::string> hulls;
 };
 
 // Where player `slot` of an online game at a place starts.
@@ -123,7 +126,12 @@ inline const Catalog& catalog(std::shared_ptr<const skate3::missions::Skate2Data
         for (auto& g : skate3::missions::skate2_own_online_games(*db, &warnings)) {
             const auto* l = skate3::assets::find_skate2_location(locations, g.location);
             if (!l) continue; // a location of another world (the training facility) or none
-            Place p{g.name, g.key, g.net_type, g.game_type, g.title_id, g.location, l->category, l->transform};
+            Place p{g.name, g.key, g.net_type, g.game_type, g.title_id, g.location, l->category, l->transform, {}};
+            for (std::string h : g.hulls) {
+                h = h.substr(0, 30);
+                for (auto& c : h) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                if (!h.empty()) p.hulls.push_back(std::move(h));
+            }
             if (const auto d = district_of.find(g.location); d != district_of.end()) p.area = d->second;
             else if (p.area.size() > 5 && (p.area.starts_with("DIST_") || p.area.starts_with("dist_"))) p.area = p.area.substr(5);
             built->places.push_back(std::move(p));

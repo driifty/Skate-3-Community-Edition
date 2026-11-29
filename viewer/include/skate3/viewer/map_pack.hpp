@@ -12,9 +12,11 @@
 //   (0 stored, 1 XPRESS Huffman, 2 LZMS), u64 size unpacked, u64 offset, u64 size stored}, and the sections: each
 //   AES-256-GCM(HMAC-SHA256(key, "s3map v2\0" + id), nonce = SHA-256(id + tag)[0..12), associated data = the header, META and
 //   the section's tag and packing) of its S3CM file, then the 16-byte tag.
-//   MARK  INFO (the .blend's file name only), OBJS, PREV and GAME (the gameplay hash): what the map lists read, small.
+//   MARK  INFO (the .blend's file name only), OBJS, PREV (Blender's view from above, or the game's own from a Map Picture camera:
+//         replace_map_pack_picture) and GAME (the gameplay hash): what the map lists read, small (XPRESS).
 //   MAP   every other chunk of the export: TEXB (BC1 / BC3 with every mip) instead of TEXS, MESH with identical vertices
-//         welded, MATS, EMIS, LITE, LITX, GLOW, RAIL, COLL as exported.
+//         welded and its levels of detail (LODS: 32 m cells, each piece simplified twice, drawn from 48 m and 128 m away), MATS,
+//         EMIS, LITE, LITX, GLOW, RAIL, COLL as exported.
 #include "skate3/assets/custom_map.hpp"
 #include <array>
 #include <cstdint>
@@ -37,7 +39,9 @@ struct MapPackReport {
     std::uint64_t export_bytes = 0; // the export it was made from
     std::uint64_t map_bytes = 0;    // its MAP section unpacked
     std::size_t vertices = 0, welded = 0, textures_bc = 0, textures_rgba = 0;
+    std::size_t lod_cells = 0, lod_full = 0, lod_level1 = 0, lod_level2 = 0; // the levels of detail: cells, triangles per level
     std::string gameplay;           // gameplay_hash_of_export
+    std::string picture;            // where its picture came from (custom_map_world build_map_pack)
     double seconds = 0.0;
 };
 
@@ -45,6 +49,10 @@ struct MapPackReport {
 // (through a temporary file). Throws std::runtime_error with a sentence for the player.
 MapPackReport write_map_pack(const std::filesystem::path& export_file, const std::filesystem::path& out, const std::string& name,
                              const MapPackKey& key);
+
+// The pack's picture (its MARK section's PREV) replaced by `picture` (RGBA8, rows top-down) and the pack sealed again under a new
+// id; the map section is copied as it is. Throws std::runtime_error.
+void replace_map_pack_picture(const std::filesystem::path& pack, const assets::custom_map::Texture& picture, const MapPackKey& key);
 
 // A pack's map, its sections opened and checked with `key`. Throws std::runtime_error with a sentence for the player: a pack
 // changed since it was packed, sealed by another build, or of another pack version is refused. `markers_only`: the title, sky,

@@ -4,6 +4,7 @@
 // its mesh welded, its .blend's folders gone, its gameplay hash the export's own. A pack opened with another key, changed in any
 // byte of a section or of its META, or of another version is refused. The BC encoder is checked against its decoder.
 #include "skate3/assets/bc_encode.hpp"
+#include "skate3/assets/mesh_simplify.hpp"
 #include "skate3/assets/xenos_texture.hpp"
 #include "skate3/assets/zlib_inflate.hpp"
 #include "skate3/viewer/map_pack.hpp"
@@ -15,6 +16,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -202,6 +204,41 @@ int main() {
         const auto halved = skate3::assets::bc::half(flat.data(), 7, 5, hw, hh);
         check(hw == 3 && hh == 2 && halved.size() == 3 * 2 * 4 && halved[0] == 200, "a mip is half the size (an odd row and column left out)");
 
+        // ==== the simplifier (levels of detail) ====
+        {
+            constexpr int n = 21; // a 20 x 20 flat grid: 800 triangles, its border locked
+            std::vector<std::array<float, 3>> grid;
+            std::vector<std::uint8_t> locked;
+            for (int y = 0; y < n; ++y)
+                for (int x = 0; x < n; ++x) {
+                    grid.push_back({static_cast<float>(x), 0.f, static_cast<float>(y)});
+                    locked.push_back(x == 0 || y == 0 || x == n - 1 || y == n - 1 ? 1 : 0);
+                }
+            std::vector<std::uint32_t> tris;
+            for (int y = 0; y + 1 < n; ++y)
+                for (int x = 0; x + 1 < n; ++x) {
+                    const std::uint32_t a = y * n + x, b = a + 1, c = a + n, d = c + 1;
+                    tris.insert(tris.end(), {a, c, b, b, c, d});
+                }
+            const auto r = skate3::assets::simplify::simplify(grid, tris, locked, 200, 1e-6);
+            std::set<std::uint32_t> used(r.indices.begin(), r.indices.end());
+            bool border_kept = true;
+            for (std::uint32_t v = 0; v < locked.size(); ++v) border_kept = border_kept && (!locked[v] || used.count(v));
+            bool upright = true; // every kept triangle still faces the way the grid's own do (none flipped; its winding gives -y here)
+            int down = 0, level = 0;
+            for (std::size_t t = 0; t + 2 < r.indices.size(); t += 3) {
+                const auto& a = grid[r.indices[t]]; const auto& b = grid[r.indices[t + 1]]; const auto& c = grid[r.indices[t + 2]];
+                const float ny = (c[2] - a[2]) * (b[0] - a[0]) - (c[0] - a[0]) * (b[2] - a[2]);
+                upright = upright && ny < 0.f;
+                down += ny > 0.f; level += ny == 0.f;
+            }
+            check(r.indices.size() / 3 <= 300 && r.indices.size() / 3 >= 60, "a flat 800-triangle grid simplifies to " + std::to_string(r.indices.size() / 3) + " triangles");
+            check(border_kept && *used.rbegin() < grid.size(), "every locked border vertex is kept, and only the grid's own vertices are used");
+            check(upright, "no triangle is flipped (" + std::to_string(down) + " turned over, " + std::to_string(level) + " flat)");
+            const auto none = skate3::assets::simplify::simplify(grid, tris, std::vector<std::uint8_t>(grid.size(), 1), 10, 1e-6);
+            check(none.indices.size() == tris.size(), "with every vertex locked nothing changes");
+        }
+
         // ==== a pack ====
         v::MapPackKey key{}, other{};
         for (std::size_t i = 0; i < key.size(); ++i) { key[i] = static_cast<std::uint8_t>(i + 1); other[i] = static_cast<std::uint8_t>(200 - i); }
@@ -229,10 +266,35 @@ int main() {
                   "its level 0 is the encoder's blocks of the image");
         } else check(false, "the ground is BC1 with its mips");
         if (file.textures.size() == 2) check(!file.textures[1].original && file.textures[1].rgba == glass_rgba, "the glass's image is its RGBA8 as exported");
+        check(file.lods.size() >= 1 && file.lod_cell_size > 0.f, "the pack carries its levels of detail (LODS) covering the mesh");
+        {
+            const auto lods = skate3::assets::custom_map::visual_lods(file);
+            std::uint32_t covered = 0;
+            for (const auto& l : lods) covered += l.triangle_count;
+            check(covered * 3 == file.indices.size() && lods.front().from_distance == 0.f, "its runs cover every triangle, the first from 0 m");
+        }
         const auto markers = v::read_map_pack(pack, true, key);
         check(markers.objects.size() == 1 && markers.vertices.empty() && markers.textures.empty() && markers.picture, "a markers-only read opens only the small section");
         check(v::map_pack_gameplay_hash(pack, key) == report.gameplay, "the sealed gameplay hash reads back");
         check(v::map_pack_meta(pack, "title") == "Packed Plaza" && v::map_pack_meta(pack, "gameplay") == report.gameplay, "META says the title and hash");
+
+        // ==== the picture replaced (the picture camera's) ====
+        {
+            const auto copy = std::filesystem::temp_directory_path() / "s3pack_picture.s3map";
+            std::filesystem::copy_file(pack, copy, std::filesystem::copy_options::overwrite_existing);
+            skate3::assets::custom_map::Texture picture;
+            picture.width = 4;
+            picture.height = 2;
+            for (int i = 0; i < 8; ++i) picture.rgba.insert(picture.rgba.end(), {static_cast<std::uint8_t>(i * 30), 100, 200, 255});
+            v::replace_map_pack_picture(copy, picture, key);
+            const auto after = v::read_map_pack(copy, false, key);
+            check(after.picture && after.picture->width == 4 && after.picture->rgba[4] == 30 && after.vertices.size() == 3 && after.objects.size() == 1,
+                  "a new picture goes in; the map and markers stay as they were");
+            check(v::map_pack_gameplay_hash(copy, key) == report.gameplay, "and its gameplay hash");
+            check(refused([&] { v::read_map_pack(copy, true, other); }, "changed since it was packed"), "it is sealed again (with the game's key only)");
+            std::error_code e;
+            std::filesystem::remove(copy, e);
+        }
 
         // ==== refused ====
         const std::string changed = "changed since it was packed";

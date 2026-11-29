@@ -3,6 +3,9 @@
 #include "skate3/assets/world_district.hpp"
 namespace skate3::viewer {
 assets::SkateTexture load_retail_colour_lut(const std::filesystem::path&,std::string_view,bool allow_shipped_candidate=false);
+// A 32^3 RGB colour cube in the Xbox 360's tiled volume order (98,304 bytes, the retail .rgb files) as the renderer's colour LUT
+// (bloom.frag's layout: 1024 x 32, texel (g + 32 b, 1 - r)); Skate 3's and Skate 1's cubes alike. Throws when the size is wrong.
+assets::SkateTexture colour_lut_from_tiled_cube(std::span<const std::uint8_t> tiled,std::string name);
 // Authored Attribulator material inputs for supported original world PS programs. g_ViewDotLight (TU3 828012D0 stores it at +0xF0,
 // 828018B8..C8) = (response.x + response.y * dot(camera axis, direction), view_y, view_z, 0); view_y is tree_defaultPS's lightmap floor.
 struct RetailWorldLighting {std::array<float,4> direction{},response{};float view_y{},view_z{}; bool has_water=false;std::array<std::array<std::array<float,4>,7>,30> water_frames{};

@@ -619,6 +619,11 @@ std::vector<const CrossbarItem*> CrossbarMenuModel::rows(int menu) const {
     bool leave_listed = !(online_tab && facts.online_leave);
     for (const auto& name : online_tab ? online_rows(tab) : tab.items) {
         if (name == "Project10" && !facts.project10_unlocked) continue;
+        // ==== online ==== HOST (user 2026-11-28: "when you leave a challenge you cant quit session if your host"): the Xbox
+        // LIVE rows this port cannot act on (greyed, online_row_enabled) are left out of the Multiplayer column. With the port's
+        // own rows (Challenge Options, Edit Skaters) the host's lobby list had nine, and the crossbar movie draws eight
+        // (max_subcats), so Quit Session, the ninth, could be selected but was never shown.
+        if (online_tab && online_row_unported(name)) continue;
         if (!leave_listed && name == "QuitSession") { out.push_back(&leave_challenge_item_); leave_listed = true; } // above Quit Session
         if (const auto* item = tables_->item(name)) out.push_back(item);
         if (facts.mods_available && name == "GameSettings") out.push_back(&mods_item_);
@@ -639,7 +644,22 @@ std::vector<const CrossbarItem*> CrossbarMenuModel::rows(int menu) const {
             const auto quit = std::find_if(out.begin(), out.end(), [](const CrossbarItem* item) { return item->name == "LeaveChallenge" || item->name == "QuitSession"; });
             out.insert(quit, edit);
         }
+    // ==== online ==== HOST guard: the movie's eight row slots hold the quit rows whatever else is listed (rows just above
+    // them go first).
+    constexpr std::size_t kRowSlots = 8;
+    const auto is_quit = [](const CrossbarItem* item) { return item->name == "LeaveChallenge" || item->name == "QuitSession"; };
+    while (online_tab && out.size() > kRowSlots) {
+        const auto first = std::find_if(out.begin(), out.end(), is_quit);
+        if (first == out.end() || first == out.begin()) break;
+        const auto last = std::find_if(out.rbegin(), out.rend(), is_quit);
+        if (static_cast<std::size_t>(out.rend() - last - 1) < kRowSlots) break; // the last quit row is drawn
+        out.erase(first - 1);
+    }
     return out;
+}
+
+bool CrossbarMenuModel::online_row_unported(std::string_view name) {
+    return name == "Contacts" || name == "XBLPartyInvite" || name == "ViewInvites";
 }
 
 // ==== online ==== The online modes' Multiplayer rows. TU3's chooser (ONLINE_FREESKATE 0x8261FCB0, ONLINE_CHALLENGE

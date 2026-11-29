@@ -39,8 +39,12 @@ void HudLeaderboardScreen::set(const Data& data) {
     data_ = data;
     if (!shown_) return;
     // SetupScreen again when the rows' names by rank moved too: RefreshAll draws row i under mNameArray[i] (see the header)
-    if (auto names = names_by_rank(); data_.count != setup_count_ || data_.layout != setup_layout_ || names != setup_names_) {
+    // and when the title or the variant line changed: SetupScreen reads Mission.GetTitle and the setup data block, RefreshAll
+    // only the rows (an online move on the same map, free skate -> Spot Battle, kept "Freeskate" until the round's layout came)
+    if (auto names = names_by_rank(); data_.count != setup_count_ || data_.layout != setup_layout_ || names != setup_names_
+        || data_.title != setup_title_ || data_.variant != setup_variant_) {
         setup_count_ = data_.count; setup_layout_ = data_.layout; setup_names_ = std::move(names);
+        setup_title_ = data_.title; setup_variant_ = data_.variant;
         state(3);
     }
     state(5);
@@ -51,6 +55,7 @@ void HudLeaderboardScreen::show(bool on) {
         player_->root().set_visible(true); // the ScreenManager shows a loaded screen's clip (as HudTimerScreen)
         shown_ = true;
         setup_count_ = data_.count; setup_layout_ = data_.layout; setup_names_ = names_by_rank();
+        setup_title_ = data_.title; setup_variant_ = data_.variant;
         state(3);
         state(1);
         state(5);

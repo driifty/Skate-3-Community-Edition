@@ -525,8 +525,9 @@ struct NativeDistrict { assets::District district; std::optional<assets::Distric
                         std::optional<assets::WorldWater> water; std::string water_error; double ms = 0; bool reused = false;
                         std::shared_ptr<const assets::WorldCullData> cull; std::shared_ptr<const assets::District> proxy; double proxy_ms = 0; std::string proxy_error, proxy_row;
                         std::vector<assets::StreamCollection> pres_collections;
-                        std::shared_ptr<const assets::WorldCullData> proxy_cull;  // the proxy models' islands (same read)
-                        // ==== skate 2 world ==== the eColorCube layer's records (assets/skate2_grade.hpp), from the same read
+                        std::shared_ptr<const assets::WorldCullData> proxy_cull; // the proxy models' islands (same read)
+                        std::shared_ptr<const assets::Skate1ColourLayer> skate1_colour; // ==== skate 1 world ==== the colour-cube painter layer (same read)
+                        // ==== skate 2 world ==== the eColorCube / eFog / eSky layers' records (assets/skate2_grade.hpp), from the same read
                         std::shared_ptr<const std::vector<assets::Skate2CubeLayerRecord>> skate2_cube_layer; };
 NativeDistrict load_native_district(const DistrictStream& s, const std::string& stem) {
     static std::mutex mutex;
@@ -539,7 +540,14 @@ NativeDistrict load_native_district(const DistrictStream& s, const std::string& 
     const auto began = std::chrono::steady_clock::now();
     auto out = std::make_shared<NativeDistrict>();
     if (!s.skate1.empty()) {
-        out->district = assets::load_skate1_district(s.skate1);
+        // ==== skate 1 world ==== the colour-cube layer of the Sim arenas, taken from the same read (research/SKATE1_WORLD.md "Colour grade")
+        auto colour_layer = std::make_shared<assets::Skate1ColourLayer>();
+        assets::DistrictLoadOptions skate1_options;
+        skate1_options.on_asset = [colour_layer](std::string_view stream, const assets::AtocRecord&, std::span<const std::uint8_t> bytes) {
+            if (stream == "Sim") try { colour_layer->add_arena(bytes); } catch (const std::exception&) {} // a damaged tile paints nothing
+        };
+        out->district = assets::load_skate1_district(s.skate1, skate1_options);
+        out->skate1_colour = colour_layer;
         const auto loc = s.skate1 / "content" / "world" / "stream" / "BAM.loc";
         try {
             skate3::io::ifstream input(loc);
@@ -556,6 +564,15 @@ NativeDistrict load_native_district(const DistrictStream& s, const std::string& 
         } catch (const std::exception& e) {
             std::cout << "SKATE1_WORLD start unreadable: " << e.what() << '\n';
         }
+        // ==== skate 1 world ==== Skate 1's own sky dome (content/world/models/DIST_skybox.rx2, research/SKATE1_WORLD.md "Sky")
+        try {
+            out->sky = assets::load_skate1_sky(s.skate1);
+            if (out->sky) std::cout << "SKATE1_WORLD sky " << out->sky->vertices.size() << " vertices, picture " << out->sky->textures[0].width << " x "
+                                    << out->sky->textures[0].height << " (" << out->sky->model << ")\n";
+        } catch (const std::exception& e) { out->sky_error = e.what(); }
+        // (the loader's note on the scrolling signs and overlay decals it marked: beyond the five notes printed for every district)
+        for (const auto& note : out->district.notes)
+            if (note.starts_with("Skate 1 material rules")) std::cout << "SKATE1_WORLD " << note << '\n';
         out->ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
         retained = out;
         retained_identity = identity;
@@ -1097,6 +1114,53 @@ struct DebugViewer::Impl {
                   << '\n';
     }
 
+    // ==== skate 1 world ==== Skate 1's colour grade (PostFX::UpdateColourCubeBegin / GetColourCubeIndexFromViewPosition): the region the
+    // world-painter colour layer paints under the camera names a cube; a change of region blends the old cube into the new one, and
+    // a change that comes while a blend runs waits for it to end. The first update snaps to the camera's region. HOST: the blend is a
+    // CPU mix of the two cubes uploaded as the colour LUT (renderer->update_colour_lut_texture, at most 20 times a second).
+    void update_skate1_grade(float dt, float x, float z) {
+        auto& g = skate1_grade;
+        if (g.cubes.empty() || !g.layer) return;
+        const auto painted = g.layer->region_at(x, z);
+        int region_cube = -1;
+        if (painted) {
+            const auto found = std::find(assets::kSkate1ColourRegions.begin(), assets::kSkate1ColourRegions.end(), *painted);
+            if (found != assets::kSkate1ColourRegions.end()) region_cube = static_cast<int>(found - assets::kSkate1ColourRegions.begin());
+        }
+        const auto upload = [&](const assets::SkateTexture& texture) {
+            try { renderer->update_colour_lut_texture(texture); } catch (const std::exception& e) { std::cout << "COLOUR_GRADE Skate 1 upload failed: " << e.what() << '\n'; g.active = false; }
+        };
+        if (g.current < 0) { // the first frame: no blend into the picture the player has not seen
+            g.current = g.target = region_cube >= 0 ? region_cube : 0;
+            g.blend = 1.f;
+            upload(g.cubes[static_cast<std::size_t>(g.current)]);
+            std::cout << "COLOUR_GRADE Skate 1 start region 0x" << std::hex << (painted ? *painted : 0u) << std::dec << " cube " << assets::skate1_colour_cube_name(painted ? *painted : 0u) << '\n';
+            return;
+        }
+        if (g.blend >= 1.f) { // at rest: a new region starts a blend
+            if (region_cube < 0 || region_cube == g.current) return;
+            g.target = region_cube;
+            g.blend = 0.f;
+            g.since_upload = 1.f;
+            std::cout << "COLOUR_GRADE Skate 1 region 0x" << std::hex << *painted << std::dec << " ("<< assets::skate1_colour_cube_name(*painted) << ") blend from "
+                      << assets::skate1_colour_cube_name(assets::kSkate1ColourRegions[static_cast<std::size_t>(g.current)]) << '\n';
+        }
+        g.blend = std::min(1.f, g.blend + dt / kSkate1CubeBlendSeconds);
+        g.since_upload += dt;
+        if (g.blend < 1.f && g.since_upload < .05f) return;
+        g.since_upload = 0.f;
+        const auto& from = g.cubes[static_cast<std::size_t>(g.current)];
+        const auto& to = g.cubes[static_cast<std::size_t>(g.target)];
+        assets::SkateTexture mixed = to;
+        if (g.blend < 1.f) {
+            const float t = g.blend;
+            for (std::size_t i = 0; i < mixed.rgba.size(); ++i)
+                mixed.rgba[i] = static_cast<std::uint8_t>(std::lround(from.rgba[i] + (to.rgba[i] - static_cast<float>(from.rgba[i])) * t));
+        }
+        upload(mixed);
+        if (g.blend >= 1.f) g.current = g.target;
+    }
+
     void meter_exposure(const Capture& c, float drawn_with) {
         static const std::array<float, 256> inverse = [] { // display byte -> tone_out input (bisection; tone_out is monotonic)
             std::array<float, 256> t{};
@@ -1159,6 +1223,20 @@ struct DebugViewer::Impl {
     Vec3 skate2_sun_logged{};
     // The sun the shadows are fitted to: Skate 2's own in its world, else the render location's sun_position.
     Vec3 world_sun() const { return skate2_sun_now ? *skate2_sun_now : retail_shadows->sun; }
+    // ==== skate 1 world ==== the district is Skate 1's San Vanelona: its colour grade (research/SKATE1_WORLD.md "Colour grade"). Skate 1
+    // grades with nine cubes picked by the camera's position from the world-painter colour layer and blends two of them when the camera
+    // crosses into another region (PostFX::UpdateColourCubeBegin). PROVISIONAL: the blend's length (BLEND_INC is not in the source): 1 s.
+    bool skate1_world = false;
+    struct Skate1Grade {
+        std::shared_ptr<const assets::Skate1ColourLayer> layer;
+        std::vector<assets::SkateTexture> cubes; // assets::kSkate1ColourRegions order, as colour LUTs
+        int current = -1, target = -1;           // cube indices
+        float blend = 1.f;                       // 0..1 from current to target; 1 = at rest on `current`
+        float since_upload = 1.f;
+        bool active = false;
+    } skate1_grade;
+    std::filesystem::path skate1_data_dir;
+    static constexpr float kSkate1CubeBlendSeconds = 1.f;
     std::string district_cache_identity; // the loaded district's source (stream archive / package: path, size, time) for the load caches
     std::optional<std::array<float, 3>> stream_focus_override;
     std::optional<std::array<Vec3, 2>> replay_stream_focus;
@@ -1169,6 +1247,11 @@ struct DebugViewer::Impl {
     bool low_camera = false;
     bool text_input = false; // host text entry: the viewer's own key controls are suspended
     bool board_trucks_hidden = false; // ==== cheat codes ==== mcfly: the trucks and wheels drawn at zero scale (0x8278E270)
+    // ==== cheat codes ==== onion (set_hat_scale): the scale the character's hat vertices are at now (1 = as built; a new character
+    // or set_character_positions puts it back to 1), and each living-world skater bundle's
+    float character_hat_scale = 1.f;
+    std::unordered_map<const assets::SkaterModel*, float> actor_hat_scale;
+    bool player_hidden = false;       // set_player_hidden
     bool low_camera_initialized = false;
     Vec3 low_camera_position{};
     float follow_speed = 0.f;
@@ -1333,6 +1416,41 @@ struct DebugViewer::Impl {
         }
     }
     void attach_map_islands(VisualMapData& data, const assets::SkateMap& map) {
+        if (options.custom_map) { // ==== custom maps ==== a map pack's levels of detail (LODS) as islands: one per cell, level and material
+            data.host_islands = false;
+            const auto lods = assets::custom_map::visual_lods(options.custom_map->file);
+            if (lods.empty()) { data.source_triangle_slot = {}; return; }
+            try {
+                std::vector<render::RetailIsland> islands;
+                islands.reserve(lods.size());
+                std::size_t levels[3]{};
+                for (const auto& l : lods) {
+                    render::RetailIsland island;
+                    island.first_triangle = l.first_triangle;
+                    island.triangle_count = l.triangle_count;
+                    island.model = l.cell;
+                    island.minimum = {l.minimum[0], l.minimum[1], l.minimum[2]};
+                    island.maximum = {l.maximum[0], l.maximum[1], l.maximum[2]};
+                    island.lod_near = l.from_distance;
+                    island.lod_far = l.to_distance;
+                    islands.push_back(island);
+                    levels[std::min<std::uint32_t>(l.level, 2)] += l.triangle_count;
+                }
+                const auto used = attach_island_clusters(data, islands);
+                data.host_islands = true;
+                std::cout << "CUSTOM_MAP levels of detail: " << used << " of " << islands.size() << " runs, " << data.opaque_clusters.size() + data.blend_clusters.size()
+                          << " clusters; triangles " << levels[0] << " full, " << levels[1] << " / " << levels[2] << " simplified (cells "
+                          << options.custom_map->file.lod_cell_size << " m)\n";
+            } catch (const std::exception& e) {
+                data.opaque_clusters.clear();
+                data.blend_clusters.clear();
+                data.island_clusters = 0;
+                data.source_triangle_slot = {};
+                data.lod_hidden.clear();
+                std::cout << "CUSTOM_MAP levels of detail not used (every level would draw): " << e.what() << '\n';
+            }
+            return;
+        }
         try {
             const std::string key = map.name + '|' + std::to_string(map.geometry.indices.size()) + '|' + std::to_string(map.geometry.vertices.size());
             if (map_cull_key != key) {
@@ -1591,6 +1709,7 @@ struct DebugViewer::Impl {
         }
         character = std::move(next);
         character_cloth_dirty = true;
+        character_hat_scale = 1.f; // ==== cheat codes ==== onion: the new skater's hats as built (set_hat_scale rescales them)
         return true;
     }
 
@@ -1747,6 +1866,10 @@ struct DebugViewer::Impl {
                 skate2_world = !stream->skate2.empty();
                 skate2_data = stream->skate2;
                 skate2_cube_layer = native.skate2_cube_layer;
+                skate1_world = !stream->skate1.empty(); // ==== skate 1 world ====
+                skate1_data_dir = stream->skate1;
+                skate1_grade = {};
+                skate1_grade.layer = native.skate1_colour;
                 native_sky = std::move(native.sky);
                 if (native_sky && native_sky->scenery) { // the sky model's background meshes (DLC_DW_MegaCompund): world geometry, drawn, not solid
                     assets::merge_skate_object(*skate, *native_sky->scenery, {0.f, 0.f, 0.f}, 0.f, "sky scenery");
@@ -2178,6 +2301,7 @@ struct DebugViewer::Impl {
             });
             if (options.skinned_character_model) {
                 character = std::move(prefetched.character);
+                character_hat_scale = 1.f; // ==== cheat codes ==== onion: as built
                 if (!maps.empty()) offload([&]{assets::attach_material_maps(*character,maps);return true;});
                 if (!character->skin) throw std::invalid_argument("Skinned character needs an S3SKTR04 bundle");
                 for (const auto& m : character->materials)
@@ -2786,7 +2910,17 @@ struct DebugViewer::Impl {
                 params.ambient_occlusion={options.custom_map->file.grade.ao_intensity,options.custom_map->file.grade.ao_radius};
                 std::cout<<"AMBIENT_OCCLUSION the map's own: intensity "<<params.ambient_occlusion.intensity<<", radius "<<params.ambient_occlusion.radius<<" m\n";
             }
-            else if(!skate2_world)try{if(options.colour_grade){renderer->set_colour_lut_texture(load_retail_colour_lut(*options.game_big_dir,options.shadow_location,options.shipped_cube_candidate));params.bloom.colour_grade=true;}}catch(const std::exception& e){std::cout<<"COLOUR_GRADE off: "<<e.what()<<'\n';}
+            else if(!skate2_world)try{if(options.colour_grade){
+                if(skate1_world&&skate1_grade.layer){ // ==== skate 1 world ==== Skate 1's own nine cubes (data/big/miscboot.big), picked by the camera's position
+                    for(const auto region:assets::kSkate1ColourRegions){
+                        const auto bytes=assets::read_skate1_colour_cube(skate1_data_dir,region);
+                        skate1_grade.cubes.push_back(colour_lut_from_tiled_cube(bytes,std::string(assets::skate1_colour_cube_name(region))));
+                    }
+                    skate1_grade.current=-1;skate1_grade.blend=1.f;skate1_grade.active=true;
+                    renderer->set_colour_lut_texture(skate1_grade.cubes.front()); // the first frame's update snaps to the camera's region
+                    std::cout<<"COLOUR_GRADE Skate 1: "<<skate1_grade.cubes.size()<<" cubes from miscboot.big, "<<skate1_grade.layer->tile_count()<<" painter tiles\n";
+                }else renderer->set_colour_lut_texture(load_retail_colour_lut(*options.game_big_dir,options.shadow_location,options.shipped_cube_candidate));
+                params.bloom.colour_grade=true;}}catch(const std::exception& e){std::cout<<"COLOUR_GRADE off: "<<e.what()<<'\n';}
             // ==== skate 2 world ==== Skate 2's own colour grade (assets/skate2_grade.hpp): its colour cubes, the one painted under the
             // camera (eColorCube) blended in over six seconds as PostFX::UpdateColourCube does. The LUT image starts as colour_cube/default;
             // each frame's cube is copied in place (FrameParams::colour_lut_update), the first one at the first frame's camera.
@@ -2825,6 +2959,9 @@ struct DebugViewer::Impl {
             // envattributes2.x) with no auto exposure: Skate 2's lightmap / sky programs are authored for it, where University's
             // authored maximum (2.5) washed San Vanelona out. PROVISIONAL: Skate 2's WorldPainter exposure layer (eExposure 17) is not read.
             if(skate2_world){params.world_exposure=1.f;auto_exposure.enabled=false;std::cout<<"WORLD_EXPOSURE Skate 2 world: 1 (its default)\n";}
+            // ==== skate 1 world ==== Skate 1 lights its lightmapped world with the same stand-in (visual_map.cpp, the lightmap's colour ramp is
+            // not read): drawn at University's 2.5 the world is blown out, so it takes Skate 2's fixed 1. PROVISIONAL.
+            else if(skate1_world){params.world_exposure=1.f;auto_exposure.enabled=false;std::cout<<"WORLD_EXPOSURE Skate 1 world: 1 (PROVISIONAL, as Skate 2's)\n";}
             std::cout<<"WORLD_EXPOSURE "<<params.world_exposure<<" [fixed authored maximum; reference baseline, not adaptive Xbox verification]\n";
         }
         params.glass_response = options.glass_response;
@@ -3357,6 +3494,7 @@ struct DebugViewer::Impl {
             else params.show_skater = false;
         }
         params.show_board = has_board;
+        if (player_hidden) params.show_skater = params.show_board = false;
         if (has_board) {
             if (const BodyTransform* board = body(options.board_body_id))
                 params.board_view_projection = skater_view_projection(
@@ -3531,6 +3669,7 @@ struct DebugViewer::Impl {
             static const bool trace = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_EXPOSURE_TRACE") == 0 && v; std::free(v); return on; }();
             if (trace && presented % 30 == 0) std::cout << "AUTO_EXPOSURE frame " << presented << " exposure " << params.world_exposure << " goal " << auto_exposure.goal << " scene " << auto_exposure.last_scene << "\n";
         }
+        if (skate1_grade.active) update_skate1_grade(dt, params.camera_position.x, params.camera_position.z); // ==== skate 1 world ====
         const bool last_frame = options.frames && presented + 1 >= *options.frames;
         if (last_frame && options.screenshot) pending_screenshot = options.screenshot;
         Capture local_capture;
@@ -3916,6 +4055,7 @@ void DebugViewer::set_text_input(bool active) { impl_->text_input = active; impl
 std::vector<assets::TextKey> DebugViewer::consume_text_keys() { return impl_->window->consume_text_keys(); }
 assets::TextClipboard DebugViewer::text_clipboard() { return impl_->window->text_clipboard(); }
 void DebugViewer::set_board_trucks_hidden(bool hidden) { impl_->board_trucks_hidden = hidden; }
+void DebugViewer::set_player_hidden(bool hidden) { impl_->player_hidden = hidden; }
 void DebugViewer::clear_bodies() {
     impl_->snapshot.reset();
     impl_->follow_id.reset();
@@ -4009,7 +4149,66 @@ bool DebugViewer::set_character_positions(std::span<const std::array<float, 3>> 
     for (std::size_t i = 0; i < positions.size(); ++i)
         for (unsigned k = 0; k < 3; ++k) impl_->character->vertices[i].position[k] = positions[i][k];
     impl_->cloth_reset = true; // ==== cloth / hair ==== new body shape: the particles start again from their drivers
+    impl_->character_hat_scale = 1.f; // ==== cheat codes ==== onion: these positions are as built
     return true;
+}
+
+namespace {
+// ==== cheat codes ==== onion: a skater model's hat vertices (its "Retail_Hat" materials) rescaled from `from` to `to` times their
+// built size in bind space about the hat's own base (its box's bottom centre: up is +y), so the bigger hat grows up and out from its
+// brim and stays seated on the head (user, 2026-11-29: "Seat it on the head", over the first version's Head-joint pivot, which left
+// it floating above). That point is where it was at any scale, so on / off returns the hat as built. The skin moves it with the
+// head. The vertices carry merged material ids: the model's own list starts at the lowest id they use. Returns the vertices moved
+// (0: no hat, or nothing to do).
+std::size_t rescale_hat(assets::SkaterModel& m, float from, float to) {
+    if (from == to || from <= 0.f || to <= 0.f || m.vertices.empty() || m.materials.empty()) return 0;
+    std::uint32_t base = m.vertices.front().material;
+    for (const auto& v : m.vertices) base = std::min(base, v.material);
+    std::vector<bool> hat(m.materials.size());
+    bool any = false;
+    for (std::size_t i = 0; i < m.materials.size(); ++i) any |= (hat[i] = m.materials[i].name == "Retail_Hat");
+    if (!any) return 0;
+    const auto is_hat = [&](const assets::SkateVertex& v) {
+        const auto local = static_cast<std::size_t>(v.material - base);
+        return v.material >= base && local < hat.size() && hat[local];
+    };
+    std::array<float, 3> lo{INFINITY, INFINITY, INFINITY}, hi{-INFINITY, -INFINITY, -INFINITY};
+    for (const auto& v : m.vertices)
+        if (is_hat(v))
+            for (unsigned k = 0; k < 3; ++k) lo[k] = std::min(lo[k], v.position[k]), hi[k] = std::max(hi[k], v.position[k]);
+    if (!(lo[0] <= hi[0])) return 0;
+    const std::array<float, 3> p{(lo[0] + hi[0]) * .5f, lo[1], (lo[2] + hi[2]) * .5f}; // the brim's centre
+    const float f = to / from;
+    std::size_t moved = 0;
+    for (auto& v : m.vertices) {
+        if (!is_hat(v)) continue;
+        for (unsigned k = 0; k < 3; ++k) v.position[k] = p[k] + (v.position[k] - p[k]) * f;
+        ++moved;
+    }
+    return moved;
+}
+} // namespace
+
+std::size_t DebugViewer::set_hat_scale(float scale) {
+    auto& I = *impl_;
+    if (scale <= 0.f) scale = 1.f;
+    bool work = I.character && I.character_hat_scale != scale;
+    for (const auto& a : I.extra_actors)
+        if (a.model) { const auto it = I.actor_hat_scale.find(a.model.get()); if ((it == I.actor_hat_scale.end() ? 1.f : it->second) != scale) { work = true; break; } }
+    if (!work) return 0;
+    I.join_render(); // the render job reads these vertices
+    std::size_t moved = 0;
+    if (I.character && I.character_hat_scale != scale) {
+        if (const auto n = rescale_hat(*I.character, I.character_hat_scale, scale)) { moved += n; I.cloth_reset = true; }
+        I.character_hat_scale = scale;
+    }
+    for (auto& a : I.extra_actors) {
+        if (!a.model) continue;
+        auto [it, added] = I.actor_hat_scale.emplace(a.model.get(), 1.f);
+        if (it->second != scale) { moved += rescale_hat(*a.model, it->second, scale); it->second = scale; }
+    }
+    if (moved) for (auto& a : I.extra_actors) a.dirty = true; // re-skin the living world's skaters from the new bind positions
+    return moved;
 }
 void DebugViewer::set_extra_actor_look(std::size_t i, const std::array<float, 3>& red, const std::array<float, 3>& blue, float opacity) { impl_->join_render();
     const auto& actor = impl_->extra_actors.at(i);

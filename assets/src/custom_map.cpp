@@ -162,6 +162,20 @@ void read_chunk(Reading& reading, const std::string& tag, Cursor chunk) {
             } else fail("texture " + t.name + " is in a format this game does not know (" + std::to_string(format) + ")");
             file.textures.push_back(std::move(t));
         }
+    } else if (tag == "LODS") { // a map pack's levels of detail (custom_map.hpp LodIsland)
+        const auto count = chunk.u32();
+        file.lod_cell_size = chunk.f32();
+        file.lods.resize(count);
+        for (auto& l : file.lods) {
+            l.first_triangle = chunk.u32();
+            l.triangle_count = chunk.u32();
+            l.cell = chunk.u32();
+            l.level = chunk.u32();
+            l.from_distance = chunk.f32();
+            l.to_distance = chunk.f32();
+            l.minimum = chunk.vec3();
+            l.maximum = chunk.vec3();
+        }
     } else if (tag == "INFO") {
         file.title = chunk.string();
         file.sky = chunk.string();
@@ -341,6 +355,14 @@ File finish(Reading& reading) {
     for (const auto i : file.indices) if (i >= file.vertices.size()) fail("the drawn mesh has an index past its vertices");
     for (const auto& v : file.vertices) if (v.material >= file.materials.size()) fail("a vertex names a material the file does not have");
     for (const auto& t : file.collision) if (t.material >= file.materials.size()) fail("a collision triangle names a material the file does not have");
+    if (!file.lods.empty()) { // every triangle in exactly one run, in order
+        std::uint64_t next = 0;
+        for (const auto& l : file.lods) {
+            if (l.first_triangle != next || !(l.from_distance >= 0.f) || !(l.to_distance > l.from_distance)) fail("the levels of detail do not cover the mesh");
+            next += l.triangle_count;
+        }
+        if (next * 3 != file.indices.size()) fail("the levels of detail do not cover the mesh");
+    }
     return std::move(file);
 }
 
@@ -445,6 +467,26 @@ std::span<const Surface> surfaces() {
 const Surface& surface(std::string_view name) {
     for (const auto& s : surfaces()) if (s.name == name) return s;
     return surfaces().front();
+}
+
+std::vector<LodIsland> visual_lods(const File& file) {
+    std::vector<LodIsland> out;
+    if (file.lods.empty()) return out;
+    // visual_map's rule: a blended material with no opacity at all is not drawn (its triangles are left out)
+    const auto unseen = [&](std::uint32_t triangle) {
+        const auto corner = file.indices[std::size_t{triangle} * 3];
+        if (corner >= file.vertices.size()) return false;
+        const auto m = file.vertices[corner].material;
+        return m < file.materials.size() && file.materials[m].alpha_mode == 2 && file.materials[m].colour[3] < 0.5f / 255.f;
+    };
+    std::uint32_t dropped = 0;
+    for (const auto& l : file.lods) {
+        if (l.triangle_count && unseen(l.first_triangle)) { dropped += l.triangle_count; continue; } // (one material per run)
+        LodIsland moved = l;
+        moved.first_triangle -= dropped;
+        out.push_back(moved);
+    }
+    return out;
 }
 
 SkateMap visual_map(const File& file, std::string name) {
