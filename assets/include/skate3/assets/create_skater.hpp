@@ -31,6 +31,12 @@ enum Slot : int {
     pants, underwear, sock, hat, belt, glasses, wrist_item, inner_torso, outer_torso, piercings, jewellery, slot_count
 };
 const char* slot_name(int slot);
+// ==== multi-select ==== (HOST, user 2026-11-29: "make so things like rings and necklaces can be multiselected and clicking a selected one
+// just turns it off") The slots whose list toggles: the rings (Accessory) and the necklaces (Jewellery) can be worn several at once
+// (the game's piercing slot has no part and no menu: Edit Skater does not reach it). The record's installed[slot] is the first one (what SKATER.P holds); Record::extras the others, the readable record
+// keeps them. In the profile text / the built skater the k-th extra is a part of its own named extra_slot_name(slot, k): "Accessory_1".
+constexpr bool multi_slot(int slot) { return slot == accessory || slot == jewellery; }
+std::string extra_slot_name(int slot, std::size_t k);
 // ==== hex colours ==== (HOST, user 2026-11-28: "have proper hex selector instead of just preset colours") A record colour may be
 // "#RRGGBB" instead of a cac_colour name: picked with Edit Skater's Colour sliders or typed.
 std::optional<std::array<float, 3>> hex_colour(std::string_view name); // "#RRGGBB" -> 0..1 RGB, else none
@@ -181,6 +187,10 @@ struct Record {
         bool operator==(const Stamp&) const = default;
     };
     std::vector<Stamp> stamps;
+    // ==== multi-select ==== the parts worn beside installed[slot] in a multi slot (see multi_slot); empty while installed[slot] is none
+    std::array<std::vector<int>, slot_count> extras;
+    std::vector<int> worn(int slot) const;                   // installed[slot] (if any), then the extras
+    void set_worn(int slot, const std::vector<int>& parts);  // the first becomes installed[slot], the rest the extras
     std::array<int, 5> locations{-1, -1, -1, -1, -1};
     std::array<std::array<float, 4>, 5> placements{};  // not reset by Customizations::Initialize (U initial contents)
     bool topless = false;
@@ -457,6 +467,11 @@ private:
     int worn_undershirt_tee() const;                    // the T-shirt the worn InnerTorso shows (-1: the retail white one)
     int undershirt_preview(int list_entry) const;       // the InnerTorso part to preview for a highlighted entry (-1: none to show)
     void choose_undershirt(int list_entry);             // A on an entry of the undershirt list
+    // ==== multi-select ==== (HOST) the rings / necklaces lists: A turns an item on or off and stays in the list, the remove
+    // entry takes off the lot the list shows, X opens Edit Clothing (the slot's colour) for the highlighted item
+    bool multi_list() const;
+    void toggle_worn(int part);
+    void remove_listed();
     std::vector<int> stamp_parts(bool brand, bool team, bool tattoo, const cac::Collection* category) const; // sub_8253E4D8
     std::vector<const cac::Collection*> presets() const; // the leaf cac_presets
     bool preset_male(const cac::Collection&) const;
@@ -511,6 +526,8 @@ private:
     // Custom Logos' X / Y hints live on the movie's own panel button strip (panel.AddButtonItem, as retail's
     // UpdateButtonHelp adds B and A). Stale when the movie rebuilt the strip or the Y setting changed.
     bool logo_buttons_stale_ = true, logo_buttons_shown_ = false, logo_buttons_unlimited_ = false;
+    int toggled_part_ = -1;           // ==== multi-select ==== (HOST) the item A just turned on / off: its list tile is highlighted, but not previewed
+    bool logo_buttons_multi_ = false; // ==== multi-select ==== (HOST) the strip shown is the ring / necklace list's (X Colour)
     std::size_t imported_logo_count_ = 0;
     double import_popup_delay_ = 0.0;
     std::string last_imported_logo_;

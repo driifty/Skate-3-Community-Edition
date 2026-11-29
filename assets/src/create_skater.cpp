@@ -58,6 +58,19 @@ std::uint64_t hex64(std::string_view s) { return std::strtoull(std::string(s).c_
 } // namespace
 
 const char* slot_name(int slot) { return slot >= 0 && slot < slot_count ? kSlotNames[static_cast<std::size_t>(slot)] : "?"; }
+std::string extra_slot_name(int slot, std::size_t k) { return std::string(slot_name(slot)) + "_" + std::to_string(k); } // ==== multi-select ==== (HOST)
+std::vector<int> Record::worn(int slot) const {
+    std::vector<int> out;
+    if (installed[static_cast<std::size_t>(slot)] >= 0) {
+        out.push_back(installed[static_cast<std::size_t>(slot)]);
+        out.insert(out.end(), extras[static_cast<std::size_t>(slot)].begin(), extras[static_cast<std::size_t>(slot)].end());
+    }
+    return out;
+}
+void Record::set_worn(int slot, const std::vector<int>& parts) {
+    installed[static_cast<std::size_t>(slot)] = parts.empty() ? -1 : parts.front();
+    extras[static_cast<std::size_t>(slot)].assign(parts.empty() ? parts.end() : parts.begin() + 1, parts.end());
+}
 
 const std::string& PartDb::string(std::uint16_t id) const {
     static const std::string empty;
@@ -456,6 +469,7 @@ bool Record::load(const std::filesystem::path& file, const PartDb& db) {
     skate3::io::ifstream in(file);
     if (!in) return false;
     installed.fill(-1);
+    for (auto& e : extras) e.clear();
     stamps.clear();
     std::string line;
     while (std::getline(in, line)) {
@@ -466,6 +480,10 @@ bool Record::load(const std::filesystem::path& file, const PartDb& db) {
         if (c[0] == "male") male = num(1) != 0.0;
         else if (c[0] == "part" && c.size() >= 4) {
             if (const auto* p = db.find(c[2], c[3])) installed[static_cast<std::size_t>(p->slot)] = p->index;
+        } else if (c[0] == "extra" && c.size() >= 4) { // ==== multi-select ==== (HOST) a part worn beside the slot's first
+            if (const auto* p = db.find(c[2], c[3]); p && multi_slot(p->slot) && installed[static_cast<std::size_t>(p->slot)] >= 0 && installed[static_cast<std::size_t>(p->slot)] != p->index &&
+                std::find(extras[static_cast<std::size_t>(p->slot)].begin(), extras[static_cast<std::size_t>(p->slot)].end(), p->index) == extras[static_cast<std::size_t>(p->slot)].end())
+                extras[static_cast<std::size_t>(p->slot)].push_back(p->index);
         } else if (c[0] == "truck") truck = static_cast<float>(num(1));
         else if (c[0] == "wheel") wheel = static_cast<float>(num(1));
         else if (c[0] == "stance") stance = static_cast<int>(num(1));
@@ -491,6 +509,9 @@ void Record::save(const std::filesystem::path& file, const PartDb& db) const {
     for (int s = 0; s < slot_count; ++s)
         if (const int i = installed[static_cast<std::size_t>(s)]; i >= 0)
             out << "part\t" << slot_name(s) << '\t' << db.parts[static_cast<std::size_t>(i)].model << '\t' << db.parts[static_cast<std::size_t>(i)].material << '\n';
+    for (int s = 0; s < slot_count; ++s) // ==== multi-select ==== (HOST) the parts worn beside a slot's first
+        for (const int i : extras[static_cast<std::size_t>(s)])
+            out << "extra\t" << slot_name(s) << '\t' << db.parts[static_cast<std::size_t>(i)].model << '\t' << db.parts[static_cast<std::size_t>(i)].material << '\n';
     out << "truck\t" << truck << "\nwheel\t" << wheel << "\nstance\t" << stance << "\nstyle\t" << style << "\nposture\t" << posture << '\n';
     out << "gestures\t" << gestures[0] << '\t' << gestures[1] << '\t' << gestures[2] << '\t' << gestures[3] << '\n';
     for (std::size_t z = 0; z < morphs.size(); ++z) out << "morph\t" << z << '\t' << morphs[z] << '\n';
@@ -1523,9 +1544,22 @@ bool CasSession::ensure_loaded() {
         // them, the readable record keeps them. A hex colour of 0..12 it keeps too where the save holds that colour's nearest preset
         // (a preset picked for an item tinted whole is stored as hex, and a hex within 1.5 / 255 of a preset reads back as the preset)
         skate3::io::ifstream txt(record_path);
+        std::array<bool, slot_count> first_matches{}; // ==== multi-select ==== (HOST) the readable record's first part of a slot is the save's
         for (std::string line; std::getline(txt, line);) {
             if (!line.empty() && line.back() == '\r') line.pop_back();
             const auto c = split(line, '\t');
+            if (c.size() >= 4 && (c[0] == "part" || c[0] == "extra")) {
+                // the save holds only a slot's first ring / necklace: the others of the readable record are worn with it as
+                // long as it is still the save's (another save's record.txt adds nothing)
+                if (const auto* p = parts.find(c[2], c[3]); p && multi_slot(p->slot)) {
+                    auto& ok = first_matches[static_cast<std::size_t>(p->slot)];
+                    auto& extra = record.extras[static_cast<std::size_t>(p->slot)];
+                    if (c[0] == "part") ok = record.installed[static_cast<std::size_t>(p->slot)] == p->index;
+                    else if (ok && record.installed[static_cast<std::size_t>(p->slot)] != p->index && std::find(extra.begin(), extra.end(), p->index) == extra.end())
+                        extra.push_back(p->index);
+                }
+                continue;
+            }
             if (c.size() < 3 || c[0] != "colour") continue;
             const int z = std::atoi(c[1].c_str());
             if (z < 0 || z >= colour_slot_count) continue;
@@ -1657,6 +1691,8 @@ Record corrected_record(const PartDb& parts, const AttribDb& attrib, Record r, b
     Player pl = r.installed;
     Assembler{parts}.correct(pl, r, parts.index(record_colour_value(attrib, r, 1)), parts.index(record_colour_value(attrib, r, 2)), going_into_game);
     r.installed = pl;
+    for (int slot = 0; slot < slot_count; ++slot) // ==== multi-select ==== (HOST) a slot Correct emptied (a top that takes the necklace off) has no others either
+        if (multi_slot(slot) && r.installed[static_cast<std::size_t>(slot)] < 0) r.extras[static_cast<std::size_t>(slot)].clear();
     for (const int key : {0, 1, 2}) {
         const int i = r.installed[static_cast<std::size_t>(key == 0 ? hat : key == 1 ? outer_torso : skate_board)];
         if (i < 0 || !parts.parts[static_cast<std::size_t>(i)].flag(is_logoable)) r.remove_stamp(key);
@@ -1667,7 +1703,14 @@ Record corrected_record(const PartDb& parts, const AttribDb& attrib, Record r, b
 
 cac::Record CasSession::built(bool going_into_game) const {
     auto r = record;
-    if (preview >= 0) {
+    if (preview >= 0 && multi_slot(parts.parts[static_cast<std::size_t>(preview)].slot) && r.installed[static_cast<std::size_t>(parts.parts[static_cast<std::size_t>(preview)].slot)] >= 0) {
+        // ==== multi-select ==== (HOST) a ring / necklace previewed in its list is worn with the others, not instead of them
+        auto worn = r.worn(parts.parts[static_cast<std::size_t>(preview)].slot);
+        if (std::find(worn.begin(), worn.end(), preview) == worn.end()) {
+            worn.push_back(preview);
+            r.set_worn(parts.parts[static_cast<std::size_t>(preview)].slot, worn);
+        }
+    } else if (preview >= 0) {
         const auto& p = parts.parts[static_cast<std::size_t>(preview)];
         auto& slot = r.installed[static_cast<std::size_t>(p.slot)];
         // ==== hex colours ==== (HOST) an item tinted whole previewed in the grid shows its own colours (the slot's colour is another
@@ -1689,6 +1732,7 @@ void CasSession::new_player(bool male) {
     rec.male = male;
     const Assembler a{parts};
     for (int slot = 0; slot < slot_count; ++slot) rec.installed[static_cast<std::size_t>(slot)] = a.default_part(slot, male);
+    for (auto& e : rec.extras) e.clear(); // ==== multi-select ==== (HOST)
     for (std::size_t c = 0; c < rec.colours.size(); ++c) rec.colours[c] = default_colour(static_cast<int>(c)); // each zone's default
     rec.morphs = default_morphs;
     rec.truck = rec.wheel = .7f;
@@ -1784,8 +1828,13 @@ namespace {
 std::string record_profile_text(const PartDb& parts, const AttribDb& attrib, const Record& r) {
     std::ostringstream out;
     for (int s = 0; s < slot_count; ++s)
-        if (const int i = r.installed[static_cast<std::size_t>(s)]; i >= 0)
+        if (const int i = r.installed[static_cast<std::size_t>(s)]; i >= 0) {
             out << "select\t" << slot_name(s) << '\t' << parts.parts[static_cast<std::size_t>(i)].model << '\t' << parts.parts[static_cast<std::size_t>(i)].material << '\n';
+            for (std::size_t k = 0; k < r.extras[static_cast<std::size_t>(s)].size(); ++k) { // ==== multi-select ==== (HOST) the others, as parts of their own
+                const auto& x = parts.parts[static_cast<std::size_t>(r.extras[static_cast<std::size_t>(s)][k])];
+                out << "select\t" << extra_slot_name(s, k + 1) << '\t' << x.model << '\t' << x.material << '\n';
+            }
+        }
     for (const auto* m : attrib.of_class("cac_morph_params")) { // a mesh target takes the weight of its blend channel
         // (cac_morph_params +4, Hash_0D38: CASMorphParams::Init 0x8253CA60 / GetTargetOrder 0x8253CF50, Morph_VMX 0x82794218
         // weight[channel]); the sliders write their zone (+8). Equal for every morph but nose length / height (crossed).
@@ -1804,20 +1853,24 @@ std::string record_profile_text(const PartDb& parts, const AttribDb& attrib, con
         const int zone = colour_zone(c); // GetColourZoneForComponent 0x82541310
         // ==== hex colours ==== (HOST) a preset or a hex colour; an item tinted whole (and any deck) takes only a colour picked for it
         // and says so ("whole": CasLiveSkater multiplies its whole image, not the program's colour mask)
-        std::string name = zone < static_cast<int>(r.colours.size()) ? r.colours[static_cast<std::size_t>(zone)] : std::string();
-        const auto& worn = parts.parts[static_cast<std::size_t>(r.installed[static_cast<std::size_t>(target)])];
-        const bool whole = whole_tint_part(worn) || target == skate_board;
-        if (whole) {
-            // only a colour picked for it: the UI stores those as hex (a preset too). A preset name is the zone's colour for the
-            // items with a colour mask (the zone default of a new skater, or the last such item's: a save from the original game)
-            // and leaves it in its own colours.
-            if (!hex_colour(name)) name.clear();
-        } else if (name.empty())
-            if (const auto* d = zone_colour(attrib, r, zone)) name = d->name;
-        std::array<float, 3> b{}, h{};
-        if (!colour_tones(attrib, zone, name, b, h)) continue;
-        out << "tint\t" << slot_name(target) << '\t' << b[0] << ',' << b[1] << ',' << b[2] << '\t' << h[0] << ',' << h[1] << ',' << h[2]
-            << (whole ? "\twhole" : "") << '\n';
+        // ==== multi-select ==== (HOST) every ring / necklace worn takes the slot's colour (each as its own part, "Accessory_1" ...)
+        const auto worn_parts = multi_slot(target) ? r.worn(target) : std::vector<int>{r.installed[static_cast<std::size_t>(target)]};
+        for (std::size_t k = 0; k < worn_parts.size(); ++k) {
+            std::string name = zone < static_cast<int>(r.colours.size()) ? r.colours[static_cast<std::size_t>(zone)] : std::string();
+            const auto& worn = parts.parts[static_cast<std::size_t>(worn_parts[k])];
+            const bool whole = whole_tint_part(worn) || target == skate_board;
+            if (whole) {
+                // only a colour picked for it: the UI stores those as hex (a preset too). A preset name is the zone's colour for the
+                // items with a colour mask (the zone default of a new skater, or the last such item's: a save from the original game)
+                // and leaves it in its own colours.
+                if (!hex_colour(name)) name.clear();
+            } else if (name.empty())
+                if (const auto* d = zone_colour(attrib, r, zone)) name = d->name;
+            std::array<float, 3> b{}, h{};
+            if (!colour_tones(attrib, zone, name, b, h)) continue;
+            out << "tint\t" << (k == 0 ? std::string(slot_name(target)) : extra_slot_name(target, k)) << '\t' << b[0] << ',' << b[1] << ',' << b[2] << '\t'
+                << h[0] << ',' << h[1] << ',' << h[2] << (whole ? "\twhole" : "") << '\n';
+        }
     }
     // the stamps: the part each one decorates (key -> slot; the upper tattoo on the torso while topless), the stamp's Misc
     // material id, its zone's placement and the zone slot; cas_build.py gives the part the stamp sheet as i_decal and the
@@ -2040,8 +2093,9 @@ void CreateSkaterScreen::update_logo_footer() {
     if (!movie || !is_open()) return;
     auto& root = movie->root();
     if (auto* old = root.child("customLogoControls")) movie->remove(*old); // the earlier free-standing hint line
-    if (top() != m_custom_logos) { logo_buttons_shown_ = false; logo_buttons_stale_ = false; return; }
-    if (logo_buttons_shown_ && !logo_buttons_stale_ && logo_buttons_unlimited_ == s_.fe.unlimited_logo_scaling) return;
+    const bool multi = multi_list(); // ==== multi-select ==== (HOST) the ring / necklace lists show an X hint too
+    if (top() != m_custom_logos && !multi) { logo_buttons_shown_ = false; logo_buttons_stale_ = false; logo_buttons_multi_ = false; return; }
+    if (logo_buttons_shown_ && !logo_buttons_stale_ && logo_buttons_unlimited_ == s_.fe.unlimited_logo_scaling && logo_buttons_multi_ == multi) return;
     logo_buttons_stale_ = false;
     // The strip is createskater's mCreateSkater.panel (UpdateButtonHelp: ClearButtonItems, AddButtonItem("B", text),
     // AddButtonItem("A", text), RefreshButtonHelp). Rebuild it the same way and append X and Y after A, the order retail's
@@ -2057,9 +2111,9 @@ void CreateSkaterScreen::update_logo_footer() {
         panel = search(search, root);
     }
     if (!panel) return;
-    const auto& m = kMenus[m_custom_logos];
+    const auto& m = kMenus[multi ? m_part_thumbs : m_custom_logos];
     const char* b_text = m.b_type == 1 ? "ID_CAC_EXIT" : m.b_type == 2 ? "ID_COMMON_BACK" : m.b_type == 3 ? "ID_CAC_CHANGE_GRAPHIC" : "#";
-    const char* a_text = m.a_text == 1 ? "ID_COMMON_SELECT" : m.a_text == 2 ? "ID_COMMON_ACCEPT" : "#";
+    const char* a_text = multi ? "#Toggle" : m.a_text == 1 ? "ID_COMMON_SELECT" : m.a_text == 2 ? "ID_COMMON_ACCEPT" : "#";
     const auto item = [&](const char* button, std::string text) {
         const AptValue args[] = {AptValue::of(button), AptValue::of(std::move(text))};
         movie->call_method(AptValue::of(panel), "AddButtonItem", args);
@@ -2067,12 +2121,16 @@ void CreateSkaterScreen::update_logo_footer() {
     movie->call_method(AptValue::of(panel), "ClearButtonItems", {});
     if (std::string_view(b_text) != "#") item("B", b_text);
     if (std::string_view(a_text) != "#") item("A", a_text);
-    item("X", "#Delete");
-    item("Y", s_.fe.unlimited_logo_scaling ? "#Unlimited: On" : "#Unlimited: Off");
+    if (multi) item("X", "#Colour");
+    else {
+        item("X", "#Delete");
+        item("Y", s_.fe.unlimited_logo_scaling ? "#Unlimited: On" : "#Unlimited: Off");
+    }
     movie->call_method(AptValue::of(panel), "RefreshButtonHelp", {});
     movie->flush_actions();
     logo_buttons_shown_ = true;
     logo_buttons_unlimited_ = s_.fe.unlimited_logo_scaling;
+    logo_buttons_multi_ = multi;
 }
 void CreateSkaterScreen::push(int menu) {
     if (menu == s_.fe.search_menu) end_search(); // ==== menu search ==== a list entered again starts unfiltered
@@ -2297,10 +2355,50 @@ void CreateSkaterScreen::choose_undershirt(int entry) {
     pop(); // Edit Clothing of the top again (pop gives it its part back)
     s_.camera_key = kTopsCamera;
 }
+// ==== multi-select ==== (HOST, create_skater.hpp multi_slot)
+bool CreateSkaterScreen::multi_list() const {
+    if (top() != m_part_thumbs || picking_undershirt()) return false;
+    for (int sl = 0; sl < slot_count; ++sl)
+        if (filter_slot(part_filter_, sl)) return multi_slot(sl);
+    return false;
+}
+void CreateSkaterScreen::toggle_worn(int part) {
+    auto& rec = s_.record;
+    const auto& p = s_.parts.parts[static_cast<std::size_t>(part)];
+    auto worn = rec.worn(p.slot);
+    if (const auto at = std::find(worn.begin(), worn.end(), part); at != worn.end()) worn.erase(at); // a selected one turns off
+    else {
+        // the first one worn starts in its own colours, as a newly worn item does (wear); the next ones take the slot's colour
+        if (worn.empty() && whole_tint_part(p))
+            if (const int cs = part_colour_slot(p.slot); cs >= 0) rec.colours[static_cast<std::size_t>(cs)].clear();
+        worn.push_back(part);
+    }
+    rec.set_worn(p.slot, worn);
+    toggled_part_ = part;
+    s_.preview = -1;
+    changed();
+    set_screen_state(top()); // the list again, its check marks
+}
+void CreateSkaterScreen::remove_listed() {
+    auto& rec = s_.record;
+    int slot = -1;
+    for (int sl = 0; sl < slot_count; ++sl)
+        if (filter_slot(part_filter_, sl)) slot = sl;
+    if (slot < 0) return;
+    auto worn = rec.worn(slot);
+    worn.clear(); // the lot: every ring / necklace worn
+    rec.set_worn(slot, worn);
+    s_.preview = -1;
+    changed();
+    set_screen_state(top());
+}
 std::string CreateSkaterScreen::part_status(int part) const { // GetPartStatus 0x825FF5E8
     if (part < 0) return "none";
     const auto& db = s_.parts;
     const auto& p = db.parts[static_cast<std::size_t>(part)];
+    if (multi_slot(p.slot)) // ==== multi-select ==== (HOST) any of the ones worn
+        for (const int w : s_.record.worn(p.slot))
+            if (w == part) return "owned";
     // ==== undershirt ==== (HOST) in the undershirt list the T-shirt shown under the top is the worn one
     const int worn = picking_undershirt() ? worn_undershirt_tee() : s_.record.installed[static_cast<std::size_t>(p.slot)];
     if (worn == part) return "owned";
@@ -2501,7 +2599,7 @@ void CreateSkaterScreen::set_screen_state(int menu) { // SetScreenState 0x82600A
             // (remove(outer_torso): isTopless), as the tattoo flow's shirt toggle does
             const bool nullable = slot == hat || slot == glasses || slot == wrist_item || slot == accessory || slot == jewellery || slot == piercings ||
                                   slot == sock || slot == belt || slot == outer_torso || slot == pants; // CASAssembler::IsNullablePartSlot 0x82541008 (I until the spec)
-            if (at != parts_.end()) { parts_.erase(at); parts_.insert(parts_.begin(), worn); } // the worn part first
+            if (at != parts_.end() && !multi_slot(slot)) { parts_.erase(at); parts_.insert(parts_.begin(), worn); } // the worn part first (multi-select lists keep their order)
             if (nullable) parts_.insert(parts_.begin(), kRemove);
         }
         apply_search(menu, parts_); // ==== menu search ====
@@ -3401,6 +3499,7 @@ void CreateSkaterScreen::select(int index) { // OnMenuSelect 0x825FE3C0
             const bool male = !rec.male;
             if (const auto& stored = s_.closet[to]) { // SwitchToOutfit: the outfit's look; truck / wheel / gestures / posture stay
                 rec.installed = stored->installed;
+                rec.extras = stored->extras; // ==== multi-select ==== (HOST)
                 rec.colours = stored->colours;
                 rec.morphs = stored->morphs;
                 rec.body = stored->body;
@@ -3421,7 +3520,7 @@ void CreateSkaterScreen::select(int index) { // OnMenuSelect 0x825FE3C0
         }});
         return;
     }
-    if (o == 96) { s_.record.installed = s_.undo.installed; s_.record.colours = s_.undo.colours; s_.preview = -1; changed(); set_screen_state(menu); return; } // RestoreToLastUndoPoint
+    if (o == 96) { s_.record.installed = s_.undo.installed; s_.record.extras = s_.undo.extras; s_.record.colours = s_.undo.colours; s_.preview = -1; changed(); set_screen_state(menu); return; } // RestoreToLastUndoPoint
     if (o == 97) { s_.record.morphs = s_.morph_undo; changed(true, false); set_screen_state(menu); return; } // RestoreMorphsToLastUndoPoint
     if (o == 104) { // remove graphic: the location cleared, the sentinel placement, RemoveStamp, then back to Merchandise
         const int key = current_part_ >= 0 ? stamp_key_of_slot(s_.parts.parts[static_cast<std::size_t>(current_part_)].slot) : -1;
@@ -3458,7 +3557,15 @@ void CreateSkaterScreen::select(int index) { // OnMenuSelect 0x825FE3C0
     case m_style: s_.record.gestures = gesture_slots_; changed(false); back(); return;
     case m_skin: case m_body_shape: case m_hair: case m_facial_hair: case m_presets: pop_to(m_body_mods); return;
     case m_eyes: case m_brow: case m_nose: case m_jaw: case m_mouth: case m_chin: pop_to(m_face_mod); return;
-    case m_wear_styles: pop_to(m_slappys); return;
+    case m_wear_styles: // ==== multi-select ==== (HOST) Edit Clothing opened from a ring / necklace list goes back to it
+        if (current_part_ >= 0 && multi_slot(s_.parts.parts[static_cast<std::size_t>(current_part_)].slot) && stack_.size() >= 2 && stack_[stack_.size() - 2] == m_part_thumbs) {
+            pop();
+            // pop stands the skater up; the list's own camera and body (the ring list raises the hand) are given back
+            const int want = s_.parts.parts[static_cast<std::size_t>(current_part_)].slot == accessory ? f_accessories : f_jewellery;
+            for (const auto& option : kOptions)
+                if (option.filter == want && option.sub == m_part_thumbs) { s_.camera_key = option.camera_key; s_.body_key = option.body_key; }
+        } else pop_to(m_slappys);
+        return;
     default: return;
     }
 }
@@ -3503,6 +3610,11 @@ void CreateSkaterScreen::select_thumbnail(int index) { // CAC_OnThumbnailSelect 
     if (top() != m_part_thumbs) return;
     const int p = index >= 0 && static_cast<std::size_t>(index) < parts_.size() ? parts_[static_cast<std::size_t>(index)] : -1;
     if (picking_undershirt()) { choose_undershirt(p); return; } // ==== undershirt ==== (HOST) the T-shirt goes under the top, not on it
+    if (multi_list()) { // ==== multi-select ==== (HOST) an item turns on or off, the list stays
+        if (p == kRemove) remove_listed();
+        else if (p >= 0) toggle_worn(p);
+        return;
+    }
     if (p == kRemove) {
         for (int slot = 0; slot < slot_count; ++slot) if (filter_slot(part_filter_, slot)) remove(slot, false);
         pop_to(m_slappys);
@@ -3718,6 +3830,14 @@ bool CreateSkaterScreen::on_input(FeInput in) { // ReceiveInput 0x825FC7E8
         if (in == FeInput::legend) { default_placement(zone); return false; } // key 4 (Y, "Reset"): the table default
         if (in == FeInput::option) { if (zone == 1) toggle_shirt(); else if (zone == 2) toggle_pants(); return false; } // key 5 (X)
     }
+    if (in == FeInput::option && multi_list()) { // ==== multi-select ==== (HOST) X: Edit Clothing (the slot's colour) for the highlighted item, else a worn one
+        int target = current_part_;
+        if (target < 0)
+            for (int sl = 0; sl < slot_count && target < 0; ++sl)
+                if (filter_slot(part_filter_, sl)) { const auto w = s_.record.worn(sl); if (!w.empty()) target = w.front(); }
+        if (target >= 0) { current_part_ = target; push(m_wear_styles); }
+        return false;
+    }
     if (in == FeInput::back) {
         if (kMenus[menu].b_type >= 1) back(); // B only where the menu shows a B button
         return false;
@@ -3825,6 +3945,14 @@ void CreateSkaterScreen::update(double seconds) {
             if (p >= 0) worn = s_.record.installed[static_cast<std::size_t>(s_.parts.parts[static_cast<std::size_t>(p)].slot)];
             const auto alts = wear_alternates(worn);
             int next = p < 0 || p == worn || std::find(alts.begin(), alts.end(), p) != alts.end() ? -1 : p;
+            if (p >= 0 && multi_slot(s_.parts.parts[static_cast<std::size_t>(p)].slot)) { // ==== multi-select ==== (HOST) previewed unless worn (built() wears it with the others)
+                const auto w = s_.record.worn(s_.parts.parts[static_cast<std::size_t>(p)].slot);
+                if (p == toggled_part_) next = -1; // turned on / off a moment ago: the skater already shows the result
+                else {
+                    toggled_part_ = -1;
+                    next = std::find(w.begin(), w.end(), p) != w.end() ? -1 : p;
+                }
+            }
             if (picking_undershirt()) next = undershirt_preview(p); // ==== undershirt ==== (HOST) the entry shows under the top
             else if (p == kRemove && (filter_slot(part_filter_, outer_torso) || filter_slot(part_filter_, pants))) { // ==== take a top / pants off ==== (HOST)
                 const int slot = filter_slot(part_filter_, outer_torso) ? outer_torso : pants; // the remove entry shows the bare torso / the shorts

@@ -466,6 +466,29 @@ Labels: R recovered from the game's data (tests: cas_dlc_tests), V seen in the g
 - Not done: tinting the undershirt (the Colour rows still tint the top only); a long-sleeve T-shirt's picture lands on the short-sleeve
   mesh, so its sleeve part is not shown (the sleeves under a long-sleeve jacket are covered anyway).
 
+## Multi-select rings and necklaces (HOST, 2026-11-29; user: "make so things like rings and necklaces can be multiselected and clicking a selected one just turns it off")
+
+- R: the record holds one part per slot (`installed[slot]`, one id in SKATER.P), so TU3 wears one ring (Accessory) and one necklace
+  (Jewellery) at a time. The piercing slot has no part in the shipped table and Edit Skater has no way to its menu: left out.
+- H: `cac::multi_slot` (Accessory, Jewellery). `Record::extras[slot]` holds the others; `worn(slot)` = installed then extras,
+  `set_worn` takes the first for installed (turning the first off promotes the next). SKATER.P keeps the first only; the readable record
+  (`Record::save` / `load`, `extra<TAB>Slot<TAB>model<TAB>material` lines) keeps the rest, and `CasSession::ensure_loaded` applies them to a
+  record read from the save only while record.txt's first part of that slot is the save's (another save's record.txt adds nothing).
+  Skater setups (saved looks) and the teammates' records carry the first only.
+- H: the built skater: `record_profile_text` writes one `select` line per part, the others under a part name of their own,
+  `extra_slot_name(slot, k)` = "Accessory_1", "Jewellery_2" ...; each also gets the slot's `tint` line (one colour for all the rings / all
+  the necklaces: colour slots 18 / 19). `CasLiveSkater` keeps a part's geometry per model and slot name (its material is named after the
+  slot). Online looks take the lines as they are (names allow `_`). `corrected_record` drops the extras of a slot Correct emptied (a top with
+  IsNecklaceRemoved takes every necklace off). `CasSession::built` wears a previewed ring / necklace with the others.
+- H (UI): the Rings and Necklaces lists keep their order and the list stays open: A turns the highlighted item on (check mark) or off, the
+  Remove Item entry takes off every one, the skater previews a highlighted item that is not worn (not the one just turned off), X opens
+  Edit Clothing (the colour rows of the slot) and A there returns to the list with its camera / body; the button strip shows
+  X Colour / A Toggle / B Back (`update_logo_footer`, as Custom Logos' X / Y).
+- Checked: cas_dlc_tests (three rings / two necklaces in the built text, first off promotes the next, a top that takes the necklace off takes
+  them all, a previewed ring joins the others, Finish + reload keeps them, another save's record.txt adds none); hidden runs: two rings and
+  two necklaces on the hand / chest, one off with no preview of it, Remove Item, X then A back to the list.
+- Not done: a colour per ring (one colour for the slot); piercings.
+
 ## Port
 
 `assets/include/skate3/assets/create_skater.hpp`, `assets/src/create_skater.cpp`: PartDb, AttribDb, Record, CasSession and
