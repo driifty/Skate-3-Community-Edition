@@ -23,13 +23,14 @@ If Blender is not installed, or the map has an error, the game says why in a pop
 
 ## Skater XL maps
 
-Maps you downloaded for Skater XL work too, with no converting: the game reads them where Skater XL keeps them.
+Maps you downloaded for Skater XL work too, with no converting: the game reads them where they are.
 
-- Every map in `Documents\SkaterXL\Maps` and `Documents\SkaterXL\mod.io\mods` is listed in Challenge Map > Locations under
-  **Skater XL Maps** (and in skate.Park > New Park > Custom Maps), with the picture that came with it.
-- Maps somewhere else: link their folder in the launcher (Settings > Game > **Skater XL maps folder**, Folder...), or set
+- Link the folder your maps are in (Skater XL keeps them in `Documents\SkaterXL\Maps`, mod.io downloads in
+  `Documents\SkaterXL\mod.io\mods`): in the launcher, Settings > Game > **Skater XL maps folder**, Folder...; or set
   `skaterxl_maps = <folder>` under `[maps]` in `gamedata\config.ini` (several folders: `;` between them; `--skaterxl-maps`
-  on the command line does the same). The linked folders are listed first, themselves and one folder deep.
+  on the command line does the same). The game reads only the linked folders, themselves and one folder deep.
+- Every map in them is listed in Challenge Map > Locations under **Skater XL Maps** (and in skate.Park > New Park > Custom
+  Maps), with the picture that came with it. A map reached through two linked folders is listed once.
 - In the Challenge Map, the Music Player and Edit Skater's item lists, press **Tab** to search (type, then Enter) and
   **Backspace** to clear the search (the keys show at the top right wherever search works). In Edit Skater the search finds an item by its name or its brand (adidas finds the Trefoil
   Tee); tattoos and graphics have no names in the game, so they are found by their file names (tribal).

@@ -15,16 +15,17 @@ HOW THIS FILE WORKS
   reproduction, 5 Open problems and failed checks, 6 Next actions in order. Replace stale state with the real current state; do not copy an old
   chat prompt over newer work. Stable preferences go in PROJECT_MEMORY.md, findings and proof in research/. The rules for every session: AGENTS.md.
 
-LIVE AREAS (as of 2026-11-29; the latest entry for each is in full below; GitHub main is 0fb968b6)
-- Custom maps / Blender: MAP PACKS, BLENDER LIGHTS, SESSION SPOTS. On local main only, NOT pushed. Skater XL maps and the base design are footnotes.
-- Skate 3.exe icon: fixed on main, NOT pushed, NOT built yet; check it in the next playtest build (SKATE 3.EXE ICON).
+LIVE AREAS (as of 2026-11-29; the latest entry for each is in full below; GitHub main is 87f515f3)
+- Custom maps / Blender: MAP PACKS, BLENDER LIGHTS, SESSION SPOTS (pushed). The base design is a footnote.
+- Skater XL maps: SKATER XL MAPS: ONLY THE LINKED FOLDERS (local main, NOT pushed); more bug fixing on branch `skaterxl`. The first version is a footnote.
+- Skate 3.exe icon: fixed and pushed; checked in playtest 770888 (RT_GROUP_ICON in the exe) (SKATE 3.EXE ICON).
 - Online: ONLINE FIXES + CUSTOM CHALLENGES ONLINE (pushed). Older online work is footnoted; research/ONLINE.md.
 - Edit Skater / cosmetics: COSMETIC BUILDER, then the 2026-11-28 EDIT SKATER / COSMETICS block (both pushed). research/modding/CUSTOM_COSMETICS.md.
 - Launcher: LAUNCHER CLEANUP (pushed), then COSMETIC BUILDER FITS THE WINDOW (committed, push asked of CE main); the two-exe game folder is in
   SKATE 3 CPP SYNC. launcher/README.md.
 - Mods: DEBUG CAMERA TOGGLE, DRIFTY'S feature/ce-mods-nov26 MERGED (pushed). Media Controls, Neon Indicators, custom cosmetics are footnotes.
 - Playtest builds: made by the CE main session (tools/make_playtest.py, docs/TEST_FOLDER.md; layout in SKATE 3 CPP SYNC); older build entries are footnotes.
-- Entries below that say "not pushed" / "not merged" (online, cosmetics, launcher, Drifty merge) are out of date: only the Blender trio and the icon fix are unpushed.
+- Entries below that say "not pushed" / "not merged" (online, cosmetics, launcher, Drifty merge) are out of date: everything up to 87f515f3 is pushed.
 
 ENTRIES, NEWEST FIRST
 
@@ -44,6 +45,16 @@ COMMUNITY EDITION: LAUNCHER: COSMETIC BUILDER FITS THE WINDOW (2026-11-29, branc
   cut off at the side); offscreen screenshots 960 x 620 (both tabs) / 1200 x 750 / 1600 x 950. Test folder Launcher Cleanup's launcher.exe rebuilt
   (--launcher-only; its game is still build 805356). Not checked: by hand on screen.
 - COMMITTED on launcher-builder-fit (user: "Commit and push"); fast-forward of main and the push asked of the CE main session.
+
+COMMUNITY EDITION: SKATER XL MAPS: ONLY THE LINKED FOLDERS (2026-11-29, on main, CE main session; user: "can we remove the hardcode
+for the skaterxl maps from main cause when i link shi it bugs out and shows 2")
+- `skaterxl_map_folders()` (viewer/src/custom_map_world.cpp) no longer adds Documents\SkaterXL\Maps and \mod.io\mods by itself: only the
+  folders linked in config.ini `[maps] skaterxl_maps` (launcher Folder... picker) or `--skaterxl-maps` are read. `find_custom_maps` drops a
+  file reached twice (case-insensitive normal path) before sorting. Default config.ini text, docs/CUSTOM_MAPS.md, research/SKATERXL_MAPS.md
+  updated.
+- Checked (build/game Release, hidden runs, CUSTOM_MAP locations): no link 0; Maps 97; SkaterXL + Maps 97; Maps twice (lower case, /) 97;
+  Maps + mod.io\mods 105 (what the old built-in folders gave). ctest playtest_config_exposure passes. Not in a playtest build yet.
+- Players who never linked a folder now see no Skater XL maps until they link one.
 
 COMMUNITY EDITION: MAP PACKS (.s3map): ONE-WAY, SEALED, SMALL (2026-11-28, branch `map-packs` from 46d8b47f, worktree
 ..\skate3-ce-blender-challenges; session ce-mods-a; user: "want a build system that packs everything for sharing to people ...
