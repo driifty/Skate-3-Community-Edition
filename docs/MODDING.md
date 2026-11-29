@@ -240,6 +240,9 @@ own styles, each drawn with its own textures. Export it with `finish YOUR.blend 
 weights needed: the game gives each vertex the tee's own). A skater saved in a wear style whose pack is gone wears the same
 print in the game's shape.
 
+A pack with shapes installs like any other (Import SCE, or `sce_tool.py pack` below): the launcher checks each `mesh_file` and
+`skin_mesh_file` is a `.glb` in the package, and the `wear_style`, `base_under` and `cloth` fields, by the game's own rules.
+
 A pack folder you put in `cosmetics` yourself (without the launcher) is read too, and the launcher leaves it alone. A skater saved
 wearing an item whose pack is gone wears that slot's default part instead.
 

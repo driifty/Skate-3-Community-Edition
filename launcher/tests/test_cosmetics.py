@@ -107,6 +107,54 @@ def test_bad_map_fields_are_refused(tmp_path: Path, extra: dict, message: str) -
         inspect_package(package)
 
 
+GLB = b"glTF" + b"\x02\0\0\0" + b"\0" * 12  # a glTF binary's header (the launcher checks the magic only; the game reads the rest)
+
+
+def test_mesh_items_and_wear_styles_are_valid(tmp_path: Path) -> None:
+    """==== meshes ==== a pack of shapes (the ce_women layout): wear styles of the female tee with no image of their own (one with a
+    torso skin), a skirt with its own mesh, the game's shorts under it and cloth sway."""
+    from backend.cosmetics import check_cosmetics, items_of
+    items = [{"id": "crop", "name": "Crop", "model": "shortsleeve_tshirt_female", "wear_style": True, "mesh_file": "crop.glb",
+              "skin_mesh_file": "crop_skin.glb"},
+             {"id": "off", "model": "shortsleeve_tshirt_female", "wear_style": True, "mesh_file": "off.glb", "cloth": 0.06},
+             {"id": "mini", "name": "Pleated Mini", "model": "retro_shorts_female", "mesh_file": "mini.glb", "image_file": "mini.png",
+              "cosmetic_category": "pants", "base_under": True, "cloth": True}]
+    files = {"mod/crop.glb": GLB, "mod/crop_skin.glb": GLB, "mod/off.glb": GLB, "mod/mini.glb": GLB, "mod/mini.png": PNG}
+    info = cosmetics_info("ce_women", items)
+    package = make_cosmetics_sce(tmp_path / "ce_women.sce", info, files)
+    assert all("model name" in w for w in inspect_package(package).warnings)
+    with zipfile.ZipFile(package) as archive:
+        crop, off, mini = check_cosmetics(info, archive.namelist(), archive.read).items
+    assert crop.wear_style and crop.mesh == "mod/crop.glb" and not crop.image and "wear style" in crop.shading_label
+    assert off.name == "off" and off.cloth == 0.06
+    assert mini.mesh == "mod/mini.glb" and mini.pbr and mini.base_under and mini.cloth == 0.04
+    assert "its own shape" in mini.shading_label and "under it" in mini.shading_label and "4 cm" in mini.shading_label
+    shown = items_of(info)
+    assert [i.name for i in shown] == ["Crop", "off", "Pleated Mini"] and shown[0].wear_style and shown[2].base_under
+
+
+@pytest.mark.parametrize("item, files, message", [
+    ({"model": "shortsleeve_tshirt_female", "wear_style": "yes", "mesh_file": "s.glb"}, None, "wear_style"),
+    ({"model": "shortsleeve_tshirt_female", "wear_style": True}, None, "needs a \"mesh_file\""),
+    ({"model": "shortsleeve_tshirt_female", "wear_style": True, "mesh_file": "gone.glb"}, None, "not in the package"),
+    ({"model": "shortsleeve_tshirt_female", "wear_style": True, "mesh_file": "s.obj"}, {"mod/s.obj": GLB}, ".glb"),
+    ({"model": "shortsleeve_tshirt_female", "wear_style": True, "mesh_file": "s.glb"}, {"mod/s.glb": b"not a mesh"}, "glTF"),
+    ({"model": "shortsleeve_tshirt_female", "wear_style": True, "mesh_file": "s.glb", "shading": "pbr"}, None, "shading"),
+    ({"model": "shortsleeve_tshirt_female", "wear_style": True, "mesh_file": "s.glb", "skin_mesh_file": "k.glb"}, None, "skin_mesh_file"),
+    ({"model": "retro_shorts_female", "image_file": "deck.png", "mesh_file": "s.glb", "cloth": 0.5}, None, "cloth"),
+    ({"model": "retro_shorts_female", "image_file": "deck.png", "cloth": True}, None, "needs a \"mesh_file\""),
+    ({"model": "retro_shorts_female", "image_file": "deck.png", "base_under": True}, None, "needs a \"mesh_file\""),
+    ({"model": "retro_shorts_female", "image_file": "deck.png", "mesh_file": "s.glb", "base_under": "yes"}, None, "base_under"),
+    ({"model": "retro_shorts_female", "image_file": "deck.png", "mesh_file": "s.glb", "base_under_material": "red"}, None, "0x id"),
+    ({"model": "retro_shorts_female", "image_file": "deck.png", "mesh_file": "s.glb", "shading": "game"}, None, "shading"),
+])
+def test_bad_mesh_items_are_refused(tmp_path: Path, item: dict, files: dict | None, message: str) -> None:
+    files = files if files is not None else {"mod/s.glb": GLB, "mod/deck.png": PNG}
+    package = make_cosmetics_sce(tmp_path / "bad_mesh.sce", cosmetics_info(items=[item]), files)
+    with pytest.raises(ValidationError, match=re.escape(message)):
+        inspect_package(package)
+
+
 def test_no_items_is_refused(tmp_path: Path) -> None:
     with pytest.raises(ValidationError, match="cosmetic_data"):
         inspect_package(make_cosmetics_sce(tmp_path / "empty.sce", cosmetics_info(items=[])))

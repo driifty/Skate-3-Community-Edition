@@ -24,6 +24,8 @@ COSMETICS_TYPE = "cosmetics_texture"
 COSMETICS_FOLDER = "cosmetics"          # in gamedata\ (cosmetics_folder), beside skate 3.exe in an older folder
 MANAGED_MARKER = ".sce-launcher.json"   # in each pack folder the launcher put there
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg")
+MESH_SUFFIXES = (".glb",)               # ==== meshes ==== an item's own shape: a glTF binary (custom_cosmetics.hpp mesh_file)
+CLOTH_SWAY = 0.04                       # "cloth": true -> the hem may swing 4 cm (the game's default); a number is metres, 0 .. 0.3
 MAX_ITEMS = 256
 
 # The model aliases the game knows: assets/src/custom_cosmetics.cpp kAliases (tests/test_cosmetics.py keeps the two lists equal).
@@ -134,10 +136,26 @@ class CosmeticItem:
     thumbnail: str = ""
     maps: tuple[str, ...] = ()  # the PBR maps it has (normal, roughness, metallic, ao, emissive)
     pbr: bool = False           # drawn with the game's PBR shading
+    # ==== meshes ==== (docs/MODDING.md "Custom cosmetics") its own shape, a wear style of the game item, the game item under it,
+    # its cloth sway in metres
+    mesh: str = ""
+    wear_style: bool = False
+    base_under: bool = False
+    cloth: float = 0.0
 
     @property
     def shading_label(self) -> str:
-        return f"PBR ({', '.join(self.maps) or 'base colour only'})" if self.pbr else "the game's own shading"
+        if self.wear_style:
+            label = "a new wear style of every print of it (its own shape, each print's own textures)"
+        else:
+            label = f"PBR ({', '.join(self.maps) or 'base colour only'})" if self.pbr else "the game's own shading"
+            if self.mesh:
+                label = "its own shape, " + label
+        if self.base_under:
+            label += ", the game's item under it"
+        if self.cloth > 0:
+            label += f", cloth (sways up to {self.cloth * 100:g} cm)"
+        return label
 
     @property
     def model_label(self) -> str:
@@ -161,18 +179,44 @@ def _text(entry: dict[str, Any], key: str, where: str) -> str:
     return value.strip()
 
 
-def _pack_file(name: str, names: set[str], where: str, what: str) -> str | None:
+def _pack_file(name: str, names: set[str], where: str, what: str, suffixes: tuple[str, ...] = IMAGE_SUFFIXES,
+               kind: str = "a .png or .jpg image") -> str | None:
     """The archive / folder path of a file info.json names: under mod/ first (the game's order), then the pack root."""
     path = PurePosixPath(name.replace("\\", "/"))
     if not name or path.is_absolute() or ".." in path.parts or re.match(r"^[A-Za-z]:", name):
         raise ValidationError(f"{where}: {what} {name!r} must be a file inside the package.")
-    if path.suffix.casefold() not in IMAGE_SUFFIXES:
-        raise ValidationError(f"{where}: {what} {name!r} must be a .png or .jpg image.")
+    if path.suffix.casefold() not in suffixes:
+        raise ValidationError(f"{where}: {what} {name!r} must be {kind}.")
     lowered = {n.casefold(): n for n in names}
     for candidate in (f"mod/{path.as_posix()}", path.as_posix()):
         if candidate.casefold() in lowered:
             return lowered[candidate.casefold()]
     return None
+
+
+def _mesh_file(entry: dict[str, Any], key: str, files: set[str], read: Callable[[str], bytes], where: str) -> str:
+    """==== meshes ==== a .glb info.json names (mesh_file, skin_mesh_file): in the package and a glTF binary; "" when not named."""
+    named = _text(entry, key, where)
+    if not named:
+        return ""
+    located = _pack_file(named, files, where, key, MESH_SUFFIXES, "a .glb (glTF binary)")
+    if located is None:
+        raise ValidationError(f"{where}: {key} {named!r} is not in the package (looked in mod/ and the root).")
+    if read(located)[:4] != b"glTF":
+        raise ValidationError(f"{where}: {located} is not a glTF binary (.glb).")
+    return located
+
+
+def _cloth(entry: dict[str, Any], where: str) -> float:
+    """==== cloth ==== "cloth": true (4 cm), false, or the sway in metres (0 .. 0.3), as the game reads it."""
+    value = entry.get("cloth")
+    if value is None or value is False:
+        return 0.0
+    if value is True:
+        return CLOTH_SWAY
+    if isinstance(value, (int, float)) and 0 <= value <= 0.3:
+        return float(value)
+    raise ValidationError(f"{where}: \"cloth\" must be true / false or the sway in metres (0 .. 0.3).")
 
 
 def check_cosmetics(raw: dict[str, Any], names: Iterable[str], read: Callable[[str], bytes]) -> CosmeticsCheck:
@@ -195,14 +239,36 @@ def check_cosmetics(raw: dict[str, Any], names: Iterable[str], read: Callable[[s
         category = (_text(entry, "cosmetic_category", where) or _text(entry, "comsetic_category", where)).casefold()
         thumbnail = _text(entry, "thumbnail", where)
         material = _text(entry, "material", where)
-        if not image:
-            raise ValidationError(f"{where}: \"image_file\" is missing.")
         if not model:
             raise ValidationError(f"{where}: \"model\" is missing (an alias such as skateboard, a model name or 0x<model id>).")
         if not (model in MODEL_ALIASES or MODEL_ID_RE.fullmatch(model) or MODEL_NAME_RE.fullmatch(model)):
             raise ValidationError(f"{where}: \"model\" {model!r} is not an alias, a model name or a 0x model id.")
         if material and not MODEL_ID_RE.fullmatch(material):
             raise ValidationError(f"{where}: \"material\" {material!r} must be a 0x id.")
+        # ==== mesh wear styles ==== (the game's parse_custom_cosmetic_pack) a mesh on the game item's UV layout: another wear style
+        # of every variant of it, drawn with each one's own textures, so it has no image of its own
+        wear_style = entry.get("wear_style", False)
+        if not isinstance(wear_style, bool):
+            raise ValidationError(f"{where}: \"wear_style\" must be true or false.")
+        cloth = _cloth(entry, where)
+        if model not in MODEL_ALIASES and not MODEL_ID_RE.fullmatch(model):
+            result.warnings.append(f"{where}: {model!r} is not one of the aliases; the game looks it up as a model name.")
+        if wear_style:
+            mesh = _mesh_file(entry, "mesh_file", files, read, where)
+            if not mesh:
+                raise ValidationError(f"{where}: a \"wear_style\" entry needs a \"mesh_file\" (the style's shape).")
+            _mesh_file(entry, "skin_mesh_file", files, read, where)
+            if _text(entry, "shading", where).casefold() == "pbr":
+                raise ValidationError(f"{where}: a \"wear_style\" is drawn with each variant's own maps (\"shading\": \"game\").")
+            key = (_text(entry, "id", where) or _text(entry, "mesh_file", where)).casefold() + "\n" + model
+            if key in seen:
+                raise ValidationError(f"{where}: the same mesh and model as an earlier item (give one an \"id\").")
+            seen.add(key)
+            name = _text(entry, "name", where) or PurePosixPath(mesh).stem
+            result.items.append(CosmeticItem(name, model, "", category, "", (), False, mesh, True, False, cloth))
+            continue
+        if not image:
+            raise ValidationError(f"{where}: \"image_file\" is missing.")
         if category and category not in CATEGORIES:
             raise ValidationError(f"{where}: unknown \"cosmetic_category\" {category!r}.")
         found = _pack_file(image, files, where, "image_file")
@@ -213,8 +279,6 @@ def check_cosmetics(raw: dict[str, Any], names: Iterable[str], read: Callable[[s
             raise ValidationError(f"{where}: {found} is not a PNG or JPEG image.")
         if thumbnail and _pack_file(thumbnail, files, where, "thumbnail") is None:
             result.warnings.append(f"{where}: thumbnail {thumbnail!r} is not in the package; the image is shown instead.")
-        if model not in MODEL_ALIASES and not MODEL_ID_RE.fullmatch(model):
-            result.warnings.append(f"{where}: {model!r} is not one of the aliases; the game looks it up as a model name.")
         key = (_text(entry, "id", where) or image).casefold() + "\n" + model
         if key in seen:
             raise ValidationError(f"{where}: the same image and model as an earlier item (give one an \"id\").")
@@ -242,8 +306,29 @@ def check_cosmetics(raw: dict[str, Any], names: Iterable[str], read: Callable[[s
         if shading and shading not in ("pbr", "game"):
             raise ValidationError(f"{where}: \"shading\" must be \"pbr\" or \"game\".")
         pbr = bool(maps) if not shading else shading == "pbr"
+        # ==== meshes ==== its own shape (always PBR: the game's maps fit only the game's model), a top's own torso skin, the game
+        # item drawn under it ("base_under", or "base_under_material" picking one of its variants), cloth sway
+        mesh = _mesh_file(entry, "mesh_file", files, read, where)
+        _mesh_file(entry, "skin_mesh_file", files, read, where)
+        if mesh:
+            if shading == "game":
+                raise ValidationError(f"{where}: an item with a \"mesh_file\" is drawn with \"shading\": \"pbr\".")
+            pbr = True
+        base_under = entry.get("base_under", False)
+        if not isinstance(base_under, bool):
+            raise ValidationError(f"{where}: \"base_under\" must be true or false.")
+        under_material = _text(entry, "base_under_material", where)
+        if under_material:
+            if not MODEL_ID_RE.fullmatch(under_material):
+                raise ValidationError(f"{where}: \"base_under_material\" {under_material!r} must be a 0x id.")
+            base_under = True
+        if base_under and not mesh:
+            raise ValidationError(f"{where}: \"base_under\" draws the game item under an item's own mesh: it needs a \"mesh_file\".")
+        if cloth > 0 and not mesh:
+            raise ValidationError(f"{where}: \"cloth\" moves an item's own mesh: it needs a \"mesh_file\".")
         name = _text(entry, "name", where) or PurePosixPath(image).stem
-        result.items.append(CosmeticItem(name, model, image, category, thumbnail, tuple(k for k in MAP_FIELDS if k in maps), pbr))
+        result.items.append(CosmeticItem(name, model, image, category, thumbnail, tuple(k for k in MAP_FIELDS if k in maps), pbr,
+                                         mesh, False, base_under, cloth))
     return result
 
 
@@ -258,15 +343,23 @@ def items_of(metadata_extra: dict[str, Any], installed: Path | None = None) -> l
         if not isinstance(entry, dict):
             continue
         image = str(entry.get("image_file", ""))
-        maps = [kind for kind, key_name in MAP_FIELDS.items() if entry.get(key_name)]
-        if not maps and names:
+        mesh = str(entry.get("mesh_file", ""))
+        wear_style = entry.get("wear_style") is True
+        maps = [] if wear_style else [kind for kind, key_name in MAP_FIELDS.items() if entry.get(key_name)]
+        if not maps and names and not wear_style:
             located = lowered.get(f"mod/{image}".casefold()) or lowered.get(image.casefold())
             if located:
                 maps = [kind for kind in MAP_FIELDS if kind in find_maps(located, names)]
         shading = str(entry.get("shading") or "").casefold()
-        out.append(CosmeticItem(str(entry.get("name") or PurePosixPath(image).stem), str(entry.get("model", "")).casefold(), image,
+        try:
+            cloth = _cloth(entry, "")
+        except ValidationError:
+            cloth = 0.0
+        pbr = False if wear_style else bool(mesh) or (bool(maps) if not shading else shading == "pbr")
+        out.append(CosmeticItem(str(entry.get("name") or PurePosixPath(image or mesh).stem), str(entry.get("model", "")).casefold(), image,
                                 str(entry.get("cosmetic_category") or entry.get("comsetic_category") or "").casefold(),
-                                str(entry.get("thumbnail", "")), tuple(maps), bool(maps) if not shading else shading == "pbr"))
+                                str(entry.get("thumbnail", "")), tuple(maps), pbr, mesh, wear_style,
+                                entry.get("base_under") is True or bool(entry.get("base_under_material")), cloth))
     return out
 
 

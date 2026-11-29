@@ -253,6 +253,11 @@ An item is a retail model with the pack's image as its `diffuse` texture, added 
   skin triangle whose corners are all behind the shirt in the pose but whose middle is up to 2.8 mm in front of it (the shirt
   dents in between); the same on both off-shoulders (the same upper mesh), seen only on the cropped one at the preview camera
   (scripts speck_rays.py / speck_depth.py).
+- **Mesh packs in the launcher** (2026-11-29). check_cosmetics (launcher/backend/cosmetics.py) mirrors parse_custom_cosmetic_pack for
+  shapes: a wear_style entry needs a mesh_file .glb and no image (shading "pbr" refused), any mesh_file / skin_mesh_file must be a
+  .glb in the package starting "glTF", base_under (or a 0x base_under_material) and cloth (true = 4 cm, or 0..0.3 m) need a
+  mesh_file, an item with a mesh is PBR ("game" refused). The women's clothing ships as the mod ce_women (.sce, outside the
+  repo: game-derived meshes) installed like any other.
 - **Ids.** low 48 bits = FNV-1a 64 of `pack id \n key \n model hex` (key: the item's `id`, else its `image_file` lower case);
   material `0xCE5C << 48 | low`, texture `0xCE5D << 48 | low`. Stable across runs, so a saved skater (`SKATER.P` CAC slot 0,
   `record.txt`) finds the item again. I: no retail id has these top bits (none seen in the base + DLC cas_db listing).

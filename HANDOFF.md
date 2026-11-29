@@ -377,7 +377,18 @@ not too bothered about the dlls ... hdrp is goated so if we can support POM in o
   torso skin and the game head back (2265 / 2292, as before). Research: CUSTOM_COSMETICS.md "Chest specks and the neck line".
   NOTE: make_test_folder (and the scratch local\video folder) copies build\playtest's exe: build the playtest preset too, the game
   preset alone does not reach the test folder. ctest 230/230; test folder refreshed (exe with the tie, both off-shoulders with
-  style weights). Open: one skin triangle 2.8 mm through the off-shoulders' chest in the pose (research note). Uncommitted.
+  style weights). Open: one skin triangle 2.8 mm through the off-shoulders' chest in the pose (research note). Committed in
+  62819c3b (cosmetic-builder; not merged, not pushed).
+- 2026-11-29 (user: "commit it make this a seperate cosmetic mod that people can put in the files so the skate3.exe doesnt have
+  to pack these"): the launcher's cosmetics check (launcher/backend/cosmetics.py check_cosmetics) takes mesh packs by the game's
+  rules: mesh_file / skin_mesh_file .glb in the package (glTF magic), wear_style items without an image, base_under /
+  base_under_material, cloth (true / 0..0.3 m); CosmeticItem carries mesh / wear_style / base_under / cloth (Mods page labels).
+  pytest 133/133 (+14). The women's clothing is now the mod `ce_women` 1.1.0: Custom textures\garments\ce_women.sce (its
+  editable folder garments\ce_women_pack; repack with launcher/tools/sce_tool.py pack). Its meshes are cut from the game's tee
+  and torso and the skirt is a Sketchfab download: the .sce stays out of the repo. The test folder: the loose ce_women folder
+  replaced by the mod installed + enabled through the launcher's backend (profile default) and synced (launcher marker); its
+  launcher.exe = main d4aba226 + this cosmetics.py (git archive in scratch, --launcher-only; also in launcher\dist); a hidden
+  preview from that folder loads all 4 items, 7 skin points tied on each off-shoulder.
 
 COMMUNITY EDITION: CUSTOM COSMETICS (2026-11-26, branch `custom-cosmetics`, worktree ..\skate3-ce-custom-cosmetics, from main
 163e8848; mods session C; user: "make custom cosmetics work where you can pick either a model name like 0x****** or a alias like
