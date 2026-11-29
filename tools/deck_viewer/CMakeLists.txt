@@ -111,6 +111,10 @@ add_test(NAME trick_display_name COMMAND skate3_trick_display_name_tests)
 add_executable(skate3_console_filter_tests console_filter_tests.cpp)
 target_compile_definitions(skate3_console_filter_tests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
 add_test(NAME console_filter COMMAND skate3_console_filter_tests)
+# The online play-area boundary (online_boundary.hpp): the boundary file's points, inside / outside, the static's rise.
+add_executable(skate3_online_boundary_tests online_boundary_tests.cpp)
+target_compile_definitions(skate3_online_boundary_tests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+add_test(NAME online_boundary COMMAND skate3_online_boundary_tests)
 # The Discord status (discord_presence.hpp): its JSON and the client against a stand-in Discord on a private pipe.
 add_executable(skate3_discord_presence_tests discord_presence_tests.cpp)
 target_compile_definitions(skate3_discord_presence_tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)

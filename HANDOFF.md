@@ -20,7 +20,7 @@ LIVE AREAS (as of 2026-11-29; the latest entry for each is in full below; GitHub
   PACKS, BLENDER LIGHTS, SESSION SPOTS (pushed). The base design is a footnote.
 - Skater XL maps: SKATER XL MAPS: ONLY THE LINKED FOLDERS (pushed); more bug fixing on branch `skaterxl`. The first version is a footnote.
 - Skate 3.exe icon: fixed and pushed; checked in playtest 770888 (RT_GROUP_ICON in the exe) (SKATE 3.EXE ICON).
-- Online: ONLINE FIXES + CUSTOM CHALLENGES ONLINE (pushed). Older online work is footnoted; research/ONLINE.md.
+- Online: COMMUNITY EDITION: BUG TESTING ROUND 2 (merged into local main, not pushed), then ONLINE FIXES + CUSTOM CHALLENGES ONLINE (pushed). Older online work is footnoted; research/ONLINE.md.
 - Edit Skater / cosmetics: EDIT SKATER: UNDERSHIRT PICKER ... TAKE A TOP OFF, COSMETIC BUILDER, then the 2026-11-28 EDIT SKATER / COSMETICS block (all pushed). research/modding/CUSTOM_COSMETICS.md.
 - Launcher: LAUNCHER PLAY TIME (pushed as c716ff45), LAUNCHER CLEANUP (pushed), then COSMETIC BUILDER FITS
   THE WINDOW (pushed); the two-exe game folder is in
@@ -32,6 +32,182 @@ LIVE AREAS (as of 2026-11-29; the latest entry for each is in full below; GitHub
 - Entries below that say "not pushed" / "not merged" (online, cosmetics, launcher, Drifty merge) are out of date: everything up to c716ff45 is pushed.
 
 ENTRIES, NEWEST FIRST
+
+COMMUNITY EDITION: BUG TESTING ROUND 2 (2026-11-28 evening, branch `bug-testing`, committed eb5ccaf7 2026-11-29, merged into main 2026-11-29 (not pushed); the user's answers with two videos
+M:\videos\Videos\2026-11-28 16-57-29.mp4 (map move) and "wind and audio missing on player.mp4" (Spot Battle Megapark vs Driifty),
+their Online Fixes folder log = build 318580). Items and state:
+- 1 Skate 2 GIRL: real Skate 2 spawns the challenge's set (table, rails, funbox) at the game's start; the port showed only a wedge.
+  Skate 2's rule (Rust assets.rs challenge_hull_names): the CHALLENGES record's RequiredChallengeHull (inherited: the _ol game takes
+  its career parent's), else the challenge name. Done: skate2_challenge.cpp reads it from the challenge record then the global
+  (build + skate2_own_online_games, name fallback in both); skate2_online_places.hpp Place::hulls; main.cpp loads every non-free-
+  skate Skate 2 online game's set from <Skate 2 data>/content/missions.big with the SanVanelona world (140 named, 17 with
+  geometry: c_1a_* / c_2a_* contest props, gvr, m_7a_02) and switches online_host->required_hulls() on while a round runs.
+  GIRL's set m_4a_01_skate_carroll_koston has no static geometry: its table / rails / funbox are tDMOData placements. DONE
+  (2026-11-28 night, user: "Do GIRL next"): main.cpp skate2_set_groups() + skate2_set_objects: at San Vanelona's load each set
+  group's rows via challenge::load_mission_dmos(<Skate 2 data>/content, {}, group), each model from this game's park library by
+  its id (as the street objects; Skate 3 kept Skate 2's DMO ids): SKATE2_SET 36 sets with placed objects, 162 of 301 objects
+  with a model (21 models missing). While an online round runs its required_hulls' objects are live props (Drop::mission
+  "skate2-set:<round>"), taken away when it ends. CHECKED girl6 (scratchpad online/girl6, SKATE3_ONLINE_SHOT_EVERY=900):
+  "6 set objects placed", 40 live grind rails / 6 grabbable props, screenshots show the barrier rail, the blue funbox and the
+  two side ramps under the arrow (the user's Skate 2 screenshot's set). Missing models: not listed per set yet.
+- 2 HUD box after a same-map move kept "Freeskate": hud_leaderboard.cpp re-runs SetupScreen when title / variant change. Built.
+- 3 OOB respawn = bail: main.cpp physics_respawn_active (State69 from an out-of-bounds floor or > 300 air frames, until Teleporting
+  702 ends) -> Party Play Tick wiping_out + wipeout_over; online facts (online_facts_frame.hpp respawn_started -> just_wiped_out,
+  wiping). Built, not run.
+- 4 audio: (a) "stuck" sound: their Megapark log plays ambience bed 07_univ_mt_high (a windy bed); the video's floor is steady
+  and drops only in a black fade. Not proven a stuck voice. (b) remote run ~10 dB under the player's own: the listener's
+  followed position was this game's waiting skater; now the spectated skater (main.cpp audio block, SetLocalIndex). (c) flick-
+  outs for the spectated skater: remote_trick_audio (second AemsFlipAudio, private MixMap, made on first spectate) from the
+  heard skater's HUD trick_key (CollisionAudioTuning::audio_trick_id_by_key) and deck spin from record axes. Checked: two
+  clients (scratchpad duo_audio.ps1 -Tag spect1/spect2): B spectates A and builds the second Class_Flips; A did no trick
+  (--online-turn-trick did not act in hidden runs, with or without a virtual pad), so no remote flip was heard yet.
+- 5 S.K.A.T.E. glyph stance: hud_abd regular_stance = graph->natural_checkpoint_stance()==1 (Party Play + online). Built.
+- 6 play-area outline online: online_challenge.hpp arena_spline (party_play::Host::arena_spline_in shared), main.cpp passes it.
+- 7 out-of-range static: the round graphs already run the OOB effect (ChallengeFades slot 0, OutOfBoundsTime) and send the
+  player back when it ends; only the static was missing (slot 0 inert). ChallengeFades::oob_amount (linear over the countdown,
+  INFERRED) -> Party Play / online hosts' oob_amount -> main.cpp set_teleport_progress(max(marker, oob)). Not seen in a run (the
+  Party Play ride-out test stayed inside: party_oob.ps1).
+- 8 confirmations slow: PauseFrontEnd::holds_input (outros no longer hold the game) -> PauseMenuHost::holds_game in main.cpp's
+  pad / freeze / statistics / challenge advance gates. Party Play Exit is still a full district reload by design.
+- Test folder `.TESTING BUILDS\Skate 3 Community Edition - Online Fixes` refreshed to build 778002 (all of the above incl. the GIRL set, the seams fix, the list wrap, the heard skater's filter; config.ini,
+  iso.txt, TU3, profile kept). Not started from that folder.
+- 3 also logs ROUND_RESPAWN tick N (a long fall / an out-of-bounds surface) when a respawn is counted as a bail.
+- User tested 480733: GIRL set works. Then (M:\videos\Videos\repeating sound.mp4, a S.K.A.T.E. lobby after an online move, nobody
+  moving, "sounds like person rolling over cracks"): FOUND the local board's wheels flicker in and out of contact at rest after
+  the arrival teleport (BOARD_ROLLING_SURFACE grounded 0/1 every frame; girl6 B log) and with the board in hand on foot; Class_Seams
+  fires a transition hit on every material change, and "no contact" (143) was a material. FIX main.cpp seams block: each wheel's
+  material held while it is off the ground (seams_held), no seams on foot (500s) or Teleporting; AEMS_SEAMS summary at shutdown.
+  The flicker itself (a resting board's contact) is not fixed.
+- User: word-wrap the Challenge Map's Sessions list ("the no sessions thing it just kinda keeps going"): mission_host.hpp
+  wrap_row_text (32 characters, measured on their screenshot): a long session row continues on text-only rows; the empty message
+  "No sessions right now. Start one from the Freeskate or Versus tab." in lines.
+- User: "the other play audio is still wrong ... it sounds like far away". FOUND (two clients, --online-trace now prints both
+  boards' MixMap outputs; SKATE3_MIXMAP_EXPLAIN=40010800:12): the heard skater's SkateBoard high-pass (output 12) = lookup 32764
+  x ctl(1,0,1) input 9 "not the local player" = 1109 Hz, against 77 Hz for the local board rolling: TU3's mixer thins every
+  non-local skater (since 9a487d5c, 11-17). TU3's SetLocalIndex makes a spectated skater the local one. FIX
+  grain_audio_output.hpp remote_write_inputs: input 9 = 0 (local) for the heard skater, HOST also outside spectating;
+  SKATE3_REMOTE_RETAIL_FILTER=1 puts the retail filter back. Checked remote4: hp 77 while A rolls 2-3 m from the camera, grain
+  volume 0.15-0.20 (the own board's range). The spectate-listener change (SKATE3_TEST_SPECTATE_LISTENER=off to compare)
+  changed little (remote1 / remote2).
+- User (22:10, "syphrus skate 2.mkv" vs M:\videos\Videos\"syphrus skate 3.mp4", one Megapark Spot Battle run by a Skate 2
+  player): "audio is still wrong". Ours went silent through every air and the pops were weak; their log: 48 landings, 0 take-
+  offs, no wind for the watched skater. FIX (research/ONLINE.md "The spectated skater is the local player for the sound"):
+  main.cpp online_heard_watched (the Skate 2 port's online_audio_local / SetLocalIndex): the watched skater is heard and plays
+  as the local player: Contacts / grind set_local (L4 pops and landings), SkateBoard set_remote_local (both wheel slots,
+  distortion; reattaches), SenseOfSpeed from its record on obj(1,8,1), the flip whoosh. Remote take-off on the record's
+  is_skateboard_airborne with a 0.3 s trick latch (Skate 2 sends the scorable late, this port never). Test aids: --virtual-pad-
+  input stick names + "FROM-TO/P@A-B" repeat (pad_input_tests), --online-trace "ONLINE sound edge", scratchpad duo_flips.ps1.
+  Checked flips2: B watching A: take-offs with l4_cue, wind 15-22 km/h, rattle 30+ km/h; flips3 SOS_TRACE: wind dry level up
+  to ~15000 while watching. Not checked with a Skate 2 sender.
+- User: "when you leave a challenge you cant quit session if your host": the host's lobby column had nine rows and the crossbar
+  draws eight (max_subcats): Quit Session was the hidden ninth (quit1: SKATE3_ONLINE_TEST_QUIT_AFTER_LEAVE logs the rows). FIX
+  crossbar_menu.cpp: the unported Xbox LIVE rows (Contacts, XBLPartyInvite, ViewInvites) left out of the Multiplayer column, and
+  the quit rows kept inside the eight slots. Checked quit2: seven rows, Quit Session 7th, taken: left the session.
+- Online Fixes folder refreshed to build 355243 (all of the above; config.ini kept). Not yet tested by the user. Nothing committed.
+- 2026-11-29 (user: "get going"): round 2's unrun checks. GIRL set taken away at round end: CHECKED (girl8, the host leaves:
+  "its set objects taken away (the round is over)"). Party Play keeps the free-skate stance: CHECKED (party/oob1, goofy kept).
+  The round-2 OOB static (ChallengeFades slot 0) never fires in the online rounds tried; what the user described is the
+  online play-area boundary (Skate 2's InvisibleBoundaryManager; Skate 3's miscload.big data/boundary/<place>.xml, 822 files).
+  NEW tools/deck_viewer/online_boundary.hpp (+ unit test online_boundary): static within 13 m of the edge (0.1..0.5), breadcrumbs
+  only 13 m inside (respawn.hpp Scene::location), outside = sent back to the last breadcrumb (State69, counted as a round respawn),
+  loop guard. CHECKED bnd1 (static 0.5 at the edge) / bnd4 (20 m outside -> back at the start). research/ONLINE.md "The online
+  play-area boundary". Online free skate is held to its location's area too (retail behaviour; not run). Test aids:
+  SKATE3_ONLINE_TEST_OOB=<tick>[:dx,dz|:bounds], ROUND_OOB static log. Note: duo_flips.ps1 -EnvA takes ONE item via -File.
+  Online Fixes folder refreshed to build 413473 (all of this; config.ini kept). Nothing committed.
+- 2026-11-29 user (a San Vanelona Spot Battle screenshot): (1) no session marker in a challenge: main.cpp marker_step refuses
+  set / use while an online round or a Party Play round runs (MARKER ... refused). CHECKED mk1: placed in the lobby, use refused
+  in the round. (2) the Skate 2 game's HUD box had no title: build_skate2_own_challenge never set skate3.title_id; now the
+  CHALLENGES / global Title, shown through the menu's localizer (Skate 2's tables its fallback) as a literal. CHECKED girl11:
+  "Can You Spell Girl?". (3) "skate 2 clients cant see my skater": NOT reproduced; the Skate 2 port hides a round's
+  participants from a game not in the round, and in the lobby, unless its Show Ghost Players option is on
+  (selected_session_online.rs online_remote_hidden); asked the user when. (4) online pause = overlay: main.cpp `held` leaves the
+  game running under the pause menu in an online game (pad neutral). CHECKED mk1: ticks 1970 -> 2216 with the menu up.
+  Online Fixes refreshed at 13:25 (refresh7) with all of this.
+- 2026-11-29 user: "they see me im just the default skater" (Skate 2 players). DONE (research/ONLINE.md "Our skater in a Skate 2
+  game"): the Recipe is now a Skate 2 version 1 catalog (online/remote_look.hpp encode_skate2_look; tools/deck_viewer/
+  skate2_look_out.hpp build_skate2_look from the CAC record + online_play::Rig; assets read_rx2_model_skin for the part models'
+  bones / inverse binds) that a Skate 2 game with Skate 3's data linked can build, with this port's own look inside as a user-
+  generated stamp (`S3LOOK1:` + base64; decode_look takes it back out, so CE players still see the exact skater). Created skater
+  and default skater only; a pro still sends the port's look (Skate 2 shows its default). CHECKED byte layout against a real Rust
+  game's default-skater blob (scratchpad syph/cmp_looks.py; ONLINE_LOOK_DUMP). RUN against the real Skate 2 game (0.3.6 built from the tag with the key, Skate 3 data linked; scratchpad rust_peer.ps1
+  -Spectate 120 -Shots 4): "character built in 112-172 ms", "shows"; its window spectating us shows Skate 3's default skater
+  (notes folder skate2-sees-our-default-skater.png); without Skate 3 data linked it shows its own default (rust5); two CE
+  clients read each other's look exactly (look3). Created skater not run live (none outside the user's data).
+  Online Fixes folder refreshed to build 208203 (all of round 2 + this; config.ini kept).
+- 2026-11-29 user tested 208203 with a Skate 2 player: "pants are red shirt is clipping" (black Adidas tee over dark jeans). DONE
+  (research/ONLINE.md "Red jeans, a clipping shirt"), all in skate2_look_out.hpp: (1) the recipe sent is rebuilt from the
+  profile's drawn parts (build_cac_recipe) when the record's recipe holds others (CASAssembler::Correct's arms are not in the
+  record: a tank top's bare arms stayed under a tee); (2) the tints sent are the profile's `tint` lines bound to the recipe's
+  component of their slot (the record bound the pants zone's red_clothing to plain jeans, which this game skips as not
+  IsColourizable and the Skate 2 game dyed); (3) the body weights in Skate 2's k-th-target order per part (the face was
+  scrambled; thin has no Skate 2 zone, so a thin skater shows at the base shape there). Test aids SKATE3_ONLINE_LOOK_TRACE=1,
+  SKATE3_ONLINE_LOOK_DRESS=<file> (main.cpp dressed_default_record). RUN rust6 (real Skate 2 0.3.6, the user's older-profile
+  tee/jeans ids + red pants zone): built 174 ms, plain jeans, sleeves fit (notes folder skate2-sees-tee-and-jeans-fixed.png).
+- 2026-11-29 user: "u can still do carreer missions in online lmaoo, like reda should not be here". DONE: MissionHost::
+  set_online_game (main.cpp, every frame from Session::in_game) shuts career_available / auto sign-up / Own the Spot discovery
+  in an online game; leaving opens it again. Log "MISSION_ENTRY career shut / open again", "SIGNUP_CHARACTERS out: n of m".
+  CHECKED reda1 / reda2 (University, fresh career with Reda's ftl_univ_02 out): 1 -> 0 on join, back to 1 after Quit Session.
+  Build note: a source saved while MSBuild compiles it can be skipped by the next build (the .obj is newer); touch it.
+  Online Fixes folder refreshed at 17:07 to build 292667 (both fixes; config.ini kept). Not yet tested by the user.
+  User: "Commit it" -> eb5ccaf7 (all of round 2). Not merged into main (that is the user's word, through the CE main session).
+ctest 231/231 after these (the boundary test added; the Skate 2 look tests in online_net).
+
+COMMUNITY EDITION: GENERIC BUG TESTING - TO DO NEXT (2026-11-27 for 2026-11-28; session ce-mods-b, branch `online-fixes` = main
+6fce1fd9 plus nothing yet; user: "this session is just generic bug testing ... add this to a list to get started on tommorow").
+The user's words first, then what is known. Screenshot of item 1 (S.K.A.T.E. S4M vs driifto): the session notes folder,
+side-session-notes\local_381e03af-...\todo-2026-11-28-skate2-girl-dmo.webp. Nothing started; reproduce each before fixing.
+1. "skate 2 challenges sometimes have dmos like here in can you spell GIRL": DMOs in Skate 2 challenges (Can You Spell GIRL, a
+   S.K.A.T.E. spot). Find out which objects show, whose they are (Skate 2's own challenge setup or Skate 3 world DMOs) and what
+   Skate 2 / the Rust port shows there. Likely tied to 5.
+2. "switching map doesnt switch titles of challenge if you dont like go through a loading screen": challenge titles stay the old
+   map's after a map switch without a loading screen (the session moving district? the map's/HUD titles?). Reproduce first.
+3. "players are in the cuscstenes for online and partyplay": the other players' skaters are drawn during challenge intros
+   (NIS / cutscenes) online and in Party Play; hide them while an intro plays.
+4. "hitting a OOB": an out-of-bounds hit (online?): what happens is not said yet; reproduce, ask if unclear.
+5. "dmos should not be in online when its skate 3": no world DMOs in Skate 3 online games (check what TU3 / the Rust port do).
+6. "leaderboard on the end of the challenge needs adding": the end-of-challenge results leaderboard (online) is missing.
+7. "player positions are still framy it looks on online, it really is interpolation": remote skaters still look choppy; the
+   playout / interpolation of remote frames (online_play.hpp Remote playout, ONLINE motion log lines).
+8. "party play spawns you in reg, it shouldnt": Party Play spawns the skater in regular stance (should keep the player's own
+   stance, goofy too).
+9. "game audio is like too quiet like i can hear there loud stuff like landing but its like its too quiet": the overall game
+   mix is too quiet (loud cues such as landings are heard). Compare the port's master / bus levels with TU3's mix.
+10. "at some point in gameplay you just start constantly hearing a wind noise i think its the falling sound, it doesnt go away":
+   a wind loop (likely the falling / air sound) gets stuck on. Find what starts it and why it never stops.
+11. "when doing tricks in skate it sometimes assumes im in the oppisite stance it should take stance into account on the SKATE
+   gamemode": S.K.A.T.E. sometimes reads the trick for the opposite stance; the trick to match must use the stance it was done in.
+STATUS (2026-11-28, branch `bug-testing` from main 6fce1fd9, uncommitted; the user: "get going", then "Do this task here: Playtest
+audio: ambience, music, emitters from retail"):
+- DONE 3: online, the other players are not drawn while the round's spot intro (or its fade) is on show (main.cpp remote loop);
+  Party Play's waiting players ("ghosts") are hidden while an NIS plays.
+- DONE 5: in an online game on a Skate 3 map the street objects (world DMOs) are taken away and come back when the game is left
+  (main.cpp world_dmo_census). Checked: "19 street objects taken away" on both clients of a 2-client round. San Vanelona and a
+  challenge's own props untouched (item 1 likely means those are fine; ask).
+- DONE 7 (likely cause): the frame sent online was the displayed frame's pose, blended partway between two ticks, labelled as
+  the tick: up to 16 ms of wobble on every other client. Now the tick's own pose and board (as the replay records them; Session::
+  wants_local). Checked: 2-client run, no backwards steps while skating; not checked on a real link.
+- DONE 8: Party Play+ gives the player's own skater the stance it has in free skate when the party starts (party_own_regular),
+  not skater_setup's regular default (a skater without a saved CAS record is goofy in free skate). Checked (2026-11-29, from
+  round 2's party_oob run, scratchpad party/oob1): "PARTY_PLAY the player's own stance: goofy" / "natural stance goofy
+  (player)"; runs before the fix logged "regular (player)".
+- DONE 6 (code): Spot Battle / Hall of Meat online end with the game's results table (rank, name, points; ID_LEADERBOARD_*
+  headings) and Continue; the career end-screen handler stays off it. Checked: 2-client Spot Battle at University, both games
+  open it ("The Kink", Rank / Name / Points, TestA / TestB, A Continue) and close it.
+- DONE 9: the playtest had no world ambience, no music and silent emitters (their log). Now all three from the retail files on
+  the engine: research/AUDIO_CORE_PORT.md "Ambience, music, emitters and the region layers from the retail files".
+  Checked from a playtest-shaped copy (make_test_folder.py --no-game-files, the ISO read in place, hidden --audio-out wav:):
+  all four "ready" lines, bed decoded 0.71 s, music segments ~13 ms, -22 to -27 dBFS through play. Not heard by the user.
+- Test folder `.TESTING BUILDS\Skate 3 Community Edition - Online Fixes` refreshed to build 318580 (this branch, the same code
+  as the checked copy; --no-game-files: its config.ini, iso.txt, TU3, profile kept). Not started from that folder.
+- OPEN 10: no stuck wind reproduced (a fast ride + stepping off, an 80 m drop: SKATE3_SOS_TRACE / --audio-out wav); the wind tone
+  releases below 15 km/h. Ask when it happens. Round 2 (2026-11-28): the user's "repeating sound.mp4" was crack hits from a
+  resting board's wheel-contact flicker (Class_Seams; fixed, seams_held); their Megapark "stuck" sound plays the windy
+  ambience bed 07_univ_mt_high. Neither proven to be this item; it stays open until the user hears it again.
+- OPEN 11: S.K.A.T.E. compares the scorable id (TU3 too, absolute value) and spin; stance (switch) is stored, never compared.
+  Ask: wrong trick NAME (e.g. heelflip for kickflip) or should switch / fakie have to match? ANSWERED in round 2 (user: "the
+  icon is not displaying based on the spawn stance of the player it always shows the icon as im in reg the trick
+  registrations is fine"): the S.K.A.T.E. glyph stance (round 2 item 5, hud_abd regular_stance). Closed.
+- 2, 4: answered and done in round 2 (items 2 HUD title refresh, 3 OOB respawn = bail, 7 OOB static).
 
 LAUNCHER PLAY TIME, NO "THE CITY IS YOURS" (2026-11-29, branch `launcher-play-time` from main 5cb4c246, worktree ..\skate3-ce-launcher-hours,
 side session of the CE main session; user: "also make the launcher track hours" / "remove the text saying the city is your it looks tacky")

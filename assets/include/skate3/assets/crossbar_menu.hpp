@@ -137,6 +137,7 @@ private:
     std::vector<const CrossbarTab*> visible_tabs() const;
     const std::vector<std::string>& online_rows(const CrossbarTab&) const; // ==== online ==== the Multiplayer tab's list for facts.online_*
     bool online_row_enabled(std::string_view name) const;                 // ==== online ==== a row of an online mode this port can act on
+    static bool online_row_unported(std::string_view name);               // ==== online ==== an Xbox LIVE row left out of the Multiplayer column
     const CrossbarTables* tables_;
     const AptLocalization* localization_;
     const CrossbarMode* mode_;

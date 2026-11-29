@@ -152,8 +152,12 @@ void read_recipe(ByteSpan bytes, Skate2Look& look) {
         r.u32(); // stamp capacity
         const auto stamps = r.count(r.u32(), 30, "stamps");
         for (std::size_t k = 0; k < stamps; ++k) { // the sender already put each stamp's decal into its part's parameters
-            r.raw(r.count(r.u32(), 1, "stamp path"));
-            r.raw(8 + 8 + 8 + 1 + 1);
+            const auto path = r.raw(r.count(r.u32(), 1, "stamp path"));
+            const auto rest = r.raw(8 + 8 + 8 + 1 + 1); // model, material, stamp material, user generated, key
+            // this port's own look (encode_skate2_look): a user-generated stamp's path, which no Skate 2 game reads
+            const std::string_view text(reinterpret_cast<const char*>(path.data()), path.size());
+            if (rest[24] != 0 && text.starts_with(EMBEDDED_LOOK_TAG) && text.size() <= EMBEDDED_LOOK_TAG.size() + 4 * (SKATE3_LOOK_TEXT + 64) / 3 + 4)
+                look.embedded_look.assign(text);
         }
         r.u32(); // embedded capacity
         r.raw(2 * r.count(r.u32(), 2, "embedded stamps"));
@@ -242,7 +246,185 @@ Skate3Look read_skate3(ByteSpan bytes) {
     return look;
 }
 
+// ---- writing a Skate 2 character ----
+class BigWriter {
+public:
+    Bytes b;
+    void u8(std::uint8_t v) { b.push_back(v); }
+    void u32(std::uint32_t v) { for (int s = 24; s >= 0; s -= 8) b.push_back(static_cast<std::uint8_t>(v >> s)); }
+    void u64(std::uint64_t v) { u32(static_cast<std::uint32_t>(v >> 32)); u32(static_cast<std::uint32_t>(v)); }
+    void i32(std::int32_t v) { u32(static_cast<std::uint32_t>(v)); }
+    void f32(float v) { std::uint32_t bits; std::memcpy(&bits, &v, sizeof bits); u32(bits); }
+    void str32(std::string_view s) { u32(static_cast<std::uint32_t>(s.size())); b.insert(b.end(), s.begin(), s.end()); }
+    void str64(std::string_view s) { u64(s.size()); b.insert(b.end(), s.begin(), s.end()); }
+    void raw(ByteSpan s) { b.insert(b.end(), s.begin(), s.end()); }
+};
+
+constexpr std::string_view kBase64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+std::string base64(ByteSpan bytes) {
+    std::string out;
+    for (std::size_t i = 0; i < bytes.size(); i += 3) {
+        const std::uint32_t n = (std::uint32_t(bytes[i]) << 16) | (i + 1 < bytes.size() ? std::uint32_t(bytes[i + 1]) << 8 : 0u) |
+                                (i + 2 < bytes.size() ? std::uint32_t(bytes[i + 2]) : 0u);
+        out.push_back(kBase64[(n >> 18) & 63]);
+        out.push_back(kBase64[(n >> 12) & 63]);
+        out.push_back(i + 1 < bytes.size() ? kBase64[(n >> 6) & 63] : '=');
+        out.push_back(i + 2 < bytes.size() ? kBase64[n & 63] : '=');
+    }
+    return out;
+}
+Bytes unbase64(std::string_view text) {
+    if (text.size() % 4) throw LookError("embedded look encoding");
+    Bytes out;
+    for (std::size_t i = 0; i < text.size(); i += 4) {
+        std::uint32_t n = 0;
+        int pad = 0;
+        for (std::size_t k = 0; k < 4; ++k) {
+            const char c = text[i + k];
+            std::uint32_t v = 0;
+            if (c == '=' && i + 4 == text.size() && k >= 2) ++pad;
+            else {
+                const auto at = kBase64.find(c);
+                if (at == std::string_view::npos || pad) throw LookError("embedded look encoding");
+                v = static_cast<std::uint32_t>(at);
+            }
+            n = (n << 6) | v;
+        }
+        out.push_back(static_cast<std::uint8_t>(n >> 16));
+        if (pad < 2) out.push_back(static_cast<std::uint8_t>(n >> 8));
+        if (pad < 1) out.push_back(static_cast<std::uint8_t>(n));
+    }
+    return out;
+}
+
+// Where a v7 recipe's has-customizations byte is: its header and parts walked as read_recipe walks them (`out`: the parts).
+std::size_t recipe_parts_end(ByteSpan recipe, std::vector<Skate2Look::Component>* out = nullptr, std::string* schema = nullptr) {
+    BigEndian r(recipe);
+    if (r.u32() != 7) throw LookError("recipe version");
+    const auto schema_name = r.text(r.u32(), 96, "schema name");
+    if (schema) *schema = schema_name;
+    r.u32(); r.u32(); r.u32();
+    const auto components = r.count(r.u32(), 8, "components");
+    if (components > 64) throw LookError("more than 64 components");
+    if (out) out->resize(components);
+    for (std::size_t c = 0; c < components; ++c) {
+        const auto name = r.text(r.u32(), 96, "component name");
+        const auto models = r.count(r.u32(), 12, "models");
+        if (out) { (*out)[c].name = name; (*out)[c].models.resize(models); }
+        for (std::size_t m = 0; m < models; ++m) {
+            const auto asset = r.u64();
+            const auto lods = r.count(r.u32(), 21, "LODs");
+            if (out) { (*out)[c].models[m].asset = asset; (*out)[c].models[m].lods.resize(lods); }
+            for (std::size_t l = 0; l < lods; ++l) {
+                Skate2Look::Lod lod;
+                lod.level = r.u8(); lod.asset = r.u64(); lod.arena = r.u64();
+                lod.instances.resize(r.count(r.u32(), 4, "material instances"));
+                for (auto& instance : lod.instances) {
+                    instance.resize(r.count(r.u32(), 12, "materials"));
+                    for (auto& material : instance) {
+                        material.asset = r.u64();
+                        material.parameters.resize(r.count(r.u32(), 12, "shader parameters"));
+                        for (auto& p : material.parameters) { p.channel = r.text(r.u32(), 96, "channel name"); p.texture = r.u64(); }
+                    }
+                }
+                if (out) (*out)[c].models[m].lods[l] = std::move(lod);
+            }
+        }
+    }
+    if (r.remaining() < 1) throw LookError("recipe without its customizations flag");
+    return r.position();
+}
+
 } // namespace
+
+std::vector<Skate2Look::Component> recipe_components(ByteSpan recipe, std::string* schema) {
+    std::vector<Skate2Look::Component> out;
+    recipe_parts_end(recipe, &out, schema);
+    return out;
+}
+
+Bytes encode_skate2_look(const Skate2LookWrite& look, std::string* error) {
+    try {
+        const std::size_t n = look.parents.size();
+        if (n == 0 || n > 512 || look.bind.size() != n || look.hierarchy_inverse_bind.size() != n) throw LookError("the hierarchy, its bind pose and inverse binds differ in size");
+        if (look.hips >= n || look.board >= n || std::any_of(look.twist.begin(), look.twist.end(), [&](std::uint64_t b) { return b >= n; }))
+            throw LookError("a named bone outside the hierarchy");
+        for (std::size_t b = 0; b < n; ++b)
+            if (look.parents[b] < -1 || (look.parents[b] >= static_cast<std::int32_t>(b) && b != 0)) throw LookError("a bone before its parent");
+        if (!look.morphs.empty() && look.morphs.size() != 21) throw LookError("body weights are 0 or 21");
+        for (const auto& part : look.parts)
+            if (std::any_of(part.remap.begin(), part.remap.end(), [&](std::uint64_t h) { return h >= n; })) throw LookError("a bone remap outside the hierarchy");
+        // the recipe: the Skate 3 recipe's header and parts, then Skate 2's Customizations v2 (Rust recipe/customizations.rs)
+        const std::size_t parts_end = recipe_parts_end(look.skate3_recipe);
+        BigWriter recipe;
+        recipe.raw(ByteSpan(look.skate3_recipe).first(parts_end));
+        recipe.u8(1);
+        recipe.u32(2);
+        recipe.u8(look.male ? 1 : 0);
+        recipe.u32(static_cast<std::uint32_t>(std::max<std::size_t>(12, look.colours.size())));
+        recipe.u32(static_cast<std::uint32_t>(look.colours.size()));
+        for (const auto& c : look.colours) {
+            recipe.i32(c.key);
+            for (const float v : c.base) recipe.f32(std::isfinite(v) ? std::clamp(v, 0.f, 8.f) : 1.f);
+            for (const float v : c.highlight) recipe.f32(std::isfinite(v) ? std::clamp(v, 0.f, 8.f) : 1.f);
+            recipe.u64(c.model);
+            recipe.u64(c.material);
+        }
+        recipe.u32(3); // stamp capacity; this port's stamps are already the parts' decal textures (save_cac_recipe)
+        recipe.u32(look.embedded_look.empty() ? 0 : 1);
+        if (!look.embedded_look.empty()) {
+            recipe.str32(std::string(EMBEDDED_LOOK_TAG) + base64(look.embedded_look));
+            recipe.u64(0); recipe.u64(0); recipe.u64(0);
+            recipe.u8(1); // user generated: a Skate 2 game drops it unread
+            recipe.u8(0);
+        }
+        recipe.u32(6); // embedded tattoos: none (8) for each of the six part keys, as a fresh Skate 2 skater
+        recipe.u32(6);
+        for (std::uint8_t k = 0; k < 6; ++k) { recipe.u8(k); recipe.u8(8); }
+        recipe.u32(static_cast<std::uint32_t>(look.morphs.size()));
+        for (const float v : look.morphs) recipe.f32(std::isfinite(v) ? std::clamp(v, -4.f, 4.f) : .5f);
+        while (recipe.b.size() % 4) recipe.u8(0);
+        recipe.u32(static_cast<std::uint32_t>(recipe.b.size()));
+        // the catalog (Rust replay_editor_archive/characters.rs Catalog::put, codec.rs Store)
+        BigWriter w;
+        w.u8(1);
+        w.u64(1);
+        w.str64("createacharacter");
+        w.u64(recipe.b.size());
+        w.raw(recipe.b);
+        w.u64(1);
+        w.u64(0);
+        w.u8(look.lod_level);
+        w.u64(n);
+        for (const auto& m : look.hierarchy_inverse_bind) for (const float v : m) w.f32(v);
+        w.u64(look.parts.size());
+        for (const auto& part : look.parts) {
+            w.u64(part.component); w.u64(part.model); w.u64(part.lod);
+            w.u64(part.remap.size());
+            for (const auto h : part.remap) w.u64(h);
+            w.u64(part.fallback);
+            w.u64(part.packed);
+        }
+        w.u64(1);
+        w.u64(n);
+        for (const auto p : look.parents) w.i32(p);
+        w.u8(1); w.u64(0); // the trajectory bone: 0
+        w.u64(0);           // no skeleton parts (a remote skater's pose reads none)
+        w.u64(n);
+        for (const auto& s : look.bind) for (const float v : s) w.f32(v);
+        w.u64(n);
+        for (const auto& m : look.hierarchy_inverse_bind) for (const float v : m) w.f32(v);
+        w.u64(look.hips);
+        w.u64(look.board);
+        for (const auto t : look.twist) w.u64(t);
+        for (const float v : look.bounds) w.f32(v);
+        if (w.b.size() > 128 * 1024) throw LookError("larger than a recipe (" + std::to_string(w.b.size()) + " bytes)");
+        return w.b;
+    } catch (const std::exception& e) {
+        if (error) *error = e.what();
+        return {};
+    }
+}
 
 bool valid_look_name(std::string_view name) {
     if (name.empty() || name.size() > SKATE3_LOOK_NAME) return false;
@@ -319,6 +501,14 @@ DecodedLook decode_look(ByteSpan bytes) {
         if (bytes[0] == 1) {
             out.skate2 = read_skate2(bytes);
             out.format = DecodedLook::Format::Skate2;
+            // this port's own look riding along (encode_skate2_look): this port builds that one; a broken one leaves the character
+            if (!out.skate2.embedded_look.empty()) try {
+                const auto own = unbase64(std::string_view(out.skate2.embedded_look).substr(EMBEDDED_LOOK_TAG.size()));
+                if (own.size() < 2 || own[0] != 'S' || own[1] != '3') throw LookError("embedded look format");
+                out.skate3 = read_skate3(own);
+                out.format = DecodedLook::Format::Skate3;
+                out.embedded = true;
+            } catch (const std::exception&) {}
         } else if (bytes.size() >= 2 && bytes[0] == 'S' && bytes[1] == '3') {
             out.skate3 = read_skate3(bytes);
             out.format = DecodedLook::Format::Skate3;

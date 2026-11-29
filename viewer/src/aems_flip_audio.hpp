@@ -1837,6 +1837,8 @@ public:
     }
     // ==== online ==== TU3's second CSTATE_Player's Rail grind loop (another skater): not the local player.
     void make_remote() { std::lock_guard lock(mutex_); local_ = false; }
+    // ==== online ==== the remote skater as the local player while a spectating game follows it (TU3 SetLocalIndex).
+    void set_local(bool local) { std::lock_guard lock(mutex_); local_ = local; }
     void update(bool grinding, std::int32_t family, std::int32_t surface, float speed,
                 const RailGrindMixUpdate& mix) {
         std::lock_guard lock(mutex_);
