@@ -2574,7 +2574,8 @@ The pause crossbar rows open the game's own screens (research/PAUSE_SUBMENUS.md 
   `streetsweeper` (moved world objects back, their SKATER.P records cleared), `zombie` (Free Play only: pedestrians chase you,
   needs `--living-world`), `miniskaters` / `mcfly` (Free Play only: small big-headed skater / board without trucks and wheels;
   enter again to switch off; leaving Free Play switches them off), `deadspacetoo` (Isaac Clarke unlocked), `dontbesomayo`
-  (Miracle Whip park objects and clothing unlocked). Unlocks are saved to the profile; the switches last the session. Credits,
+  (Miracle Whip park objects and clothing unlocked), `onion` (CE's own: every skater's hat 5x bigger, in any mode; enter again
+  to switch off). Unlocks are saved to the profile; the switches last the session. Credits,
   Videos list.
 
 - **Create > Replay Editor**: the last 3 minutes of play are recorded (30 fps). RB plays / pauses, LT / RT scrub, D-pad

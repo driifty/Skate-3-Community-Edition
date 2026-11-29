@@ -15,8 +15,8 @@ void check(bool ok, const std::string& what) {
 
 int main() {
     namespace c = skate3::assets::cheats;
-    // The table: 8 records, the six text codes with their ids.
-    check(c::kTable.size() == 8, "8 records");
+    // The table: TU3's 8 records (the six text codes with their ids), then CE's onion (HOST).
+    check(c::kTable.size() == 9, "8 records + onion");
     check(c::find("streetsweeper").id == 4 && c::find("zombie").id == 5 && c::find("miniskaters").id == 6 && c::find("mcfly").id == 7 &&
               c::find("deadspacetoo").id == 8 && c::find("dontbesomayo").id == 9, "codes -> ids");
     // StringCompare is a byte compare: no case folding, no trimming, no prefix match; records 0 / 1 (null codes) never match.
@@ -52,6 +52,16 @@ int main() {
           "dontbesomayo (the retail record's literal text)");
     o = c::enter("streetsweeper", false, s);
     check(o.reset_dynamic_objects && o.save_profile && o.text == "ID_VALID_CODE_CHEAT_STREETSWEEPER", "streetsweeper (no free-skate gate)");
+    // Onion (HOST): a toggle in any mode, kept when free skate clears the TU3 toggles.
+    o = c::enter("onion", false, s);
+    check(s.onion && o.id == c::kOnionHats && o.enabled && !o.refused && o.save_profile && o.text == "#Onion hats: every hat is 5x bigger",
+          "onion on outside free skate");
+    s.miniskaters = true;
+    check(c::enforce_free_skate(false, s) && !s.miniskaters && s.onion, "leaving free skate keeps onion");
+    o = c::enter("onion", true, s);
+    check(!s.onion && !o.enabled && o.text == "#Onion hats off", "onion off");
+    check(c::find("Onion").id == -1, "onion is case-sensitive like the rest");
+    check(c::kOnionHatScale == 5.f, "onion hats 5x");
     // Mini skaters' hips translation factor.
     check(std::abs(c::miniskater_hips_translation(0) - 0.55f) < 1e-6f, "hips 0.55 standing");
     check(std::abs(c::miniskater_hips_translation(15) - 1.f) < 1e-6f && std::abs(c::miniskater_hips_translation(40) - 1.f) < 1e-6f, "hips 1 after 15 ticks");

@@ -15,8 +15,8 @@ HOW THIS FILE WORKS
   reproduction, 5 Open problems and failed checks, 6 Next actions in order. Replace stale state with the real current state; do not copy an old
   chat prompt over newer work. Stable preferences go in PROJECT_MEMORY.md, findings and proof in research/. The rules for every session: AGENTS.md.
 
-LIVE AREAS (as of 2026-11-29; the latest entry for each is in full below; GitHub main is 03ea4d94)
-- Custom maps / Blender: CUSTOM MAPS DRAWN FAST (nearest first, LODs, Map Picture camera; branch map-packs, merging), then MAP
+LIVE AREAS (as of 2026-11-29; the latest entry for each is in full below; GitHub main is 1a7a16b4)
+- Custom maps / Blender: CUSTOM MAPS DRAWN FAST (nearest first, LODs, Map Picture camera; pushed), then MAP
   PACKS, BLENDER LIGHTS, SESSION SPOTS (pushed). The base design is a footnote.
 - Skater XL maps: SKATER XL MAPS: ONLY THE LINKED FOLDERS (pushed); more bug fixing on branch `skaterxl`. The first version is a footnote.
 - Skate 3.exe icon: fixed and pushed; checked in playtest 770888 (RT_GROUP_ICON in the exe) (SKATE 3.EXE ICON).
@@ -25,11 +25,23 @@ LIVE AREAS (as of 2026-11-29; the latest entry for each is in full below; GitHub
 - Launcher: LAUNCHER CLEANUP (pushed), then COSMETIC BUILDER FITS THE WINDOW (pushed); the two-exe game folder is in
   SKATE 3 CPP SYNC. launcher/README.md.
 - Mods: DEBUG CAMERA TOGGLE, DRIFTY'S feature/ce-mods-nov26 MERGED (pushed). Media Controls, Neon Indicators, custom cosmetics are footnotes.
-- Camera / clock: NO BIG-AIR SLOW MOTION (local main, NOT pushed).
+- Camera / clock: NO BIG-AIR SLOW MOTION (pushed).
+- Cheat codes: ONION (local main, NOT pushed); TU3's codes are in research/CHEAT_CODES.md.
 - Playtest builds: made by the CE main session (tools/make_playtest.py, docs/TEST_FOLDER.md; layout in SKATE 3 CPP SYNC); older build entries are footnotes.
-- Entries below that say "not pushed" / "not merged" (online, cosmetics, launcher, Drifty merge) are out of date: everything up to 03ea4d94 is pushed.
+- Entries below that say "not pushed" / "not merged" (online, cosmetics, launcher, Drifty merge) are out of date: everything up to 1a7a16b4 is pushed.
 
 ENTRIES, NEWEST FIRST
+
+COMMUNITY EDITION: CHEAT CODE ONION: EVERY HAT 5X BIGGER (2026-11-29, on main, CE main session; user: "add a cheat code to the game
+where you type onion and makes all the hats in the game 5x bigger use the scale shi that miniskaters uses to do this")
+- assets/cheat_codes: HOST record `onion` (id 100) after TU3's eight, State::onion, kOnionHatScale 5; a toggle in every mode (no
+  free-skate gate), kept when leaving free skate clears the TU3 toggles, never saved. Popup "Onion hats: every hat is 5x bigger" / "off".
+- DebugViewer::set_hat_scale (called each frame beside mcfly's trucks): each skater model's "Retail_Hat" vertices scaled in bind space
+  about its Head joint's bind position (a bone's local scale, the mini skaters' way), for the player and the living world's skaters
+  (their bundles re-skinned). A new skater or Edit Skater's body-shape positions start at 1 and are rescaled the next frame.
+- Checked: ctest cheat_codes_tests; hidden runs typing `onion` in Extras (--menu-input): 4116 hat vertices rescaled with Eric Koston
+  (--character private/cas/marquee/eric_koston.s3skater) as the player; screenshots with / without: the cap 5x, riding above the head
+  (the Head joint is the pivot). Not checked by hand or with a pad. Only skater models' "Retail_Hat" parts: pedestrians are not covered.
 
 COMMUNITY EDITION: CUSTOM MAPS DRAWN FAST: NEAREST FIRST, LEVELS OF DETAIL, MAP PICTURE CAMERA (2026-11-29, branch `map-packs` after
 8c13399c, worktree ..\skate3-ce-blender-challenges; session ce-mods-a; user: "only getting like 150 fps in a map thats tiny ... are

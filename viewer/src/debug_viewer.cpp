@@ -1133,6 +1133,10 @@ struct DebugViewer::Impl {
     bool low_camera = false;
     bool text_input = false; // host text entry: the viewer's own key controls are suspended
     bool board_trucks_hidden = false; // ==== cheat codes ==== mcfly: the trucks and wheels drawn at zero scale (0x8278E270)
+    // ==== cheat codes ==== onion (set_hat_scale): the scale the character's hat vertices are at now (1 = as built; a new character
+    // or set_character_positions puts it back to 1), and each living-world skater bundle's
+    float character_hat_scale = 1.f;
+    std::unordered_map<const assets::SkaterModel*, float> actor_hat_scale;
     bool player_hidden = false;       // set_player_hidden
     bool low_camera_initialized = false;
     Vec3 low_camera_position{};
@@ -1591,6 +1595,7 @@ struct DebugViewer::Impl {
         }
         character = std::move(next);
         character_cloth_dirty = true;
+        character_hat_scale = 1.f; // ==== cheat codes ==== onion: the new skater's hats as built (set_hat_scale rescales them)
         return true;
     }
 
@@ -2175,6 +2180,7 @@ struct DebugViewer::Impl {
             });
             if (options.skinned_character_model) {
                 character = std::move(prefetched.character);
+                character_hat_scale = 1.f; // ==== cheat codes ==== onion: as built
                 if (!maps.empty()) offload([&]{assets::attach_material_maps(*character,maps);return true;});
                 if (!character->skin) throw std::invalid_argument("Skinned character needs an S3SKTR04 bundle");
                 for (const auto& m : character->materials)
@@ -3919,7 +3925,65 @@ bool DebugViewer::set_character_positions(std::span<const std::array<float, 3>> 
     for (std::size_t i = 0; i < positions.size(); ++i)
         for (unsigned k = 0; k < 3; ++k) impl_->character->vertices[i].position[k] = positions[i][k];
     impl_->cloth_reset = true; // ==== cloth / hair ==== new body shape: the particles start again from their drivers
+    impl_->character_hat_scale = 1.f; // ==== cheat codes ==== onion: these positions are as built
     return true;
+}
+
+namespace {
+// ==== cheat codes ==== onion: a skater model's hat vertices (its "Retail_Hat" materials) rescaled from `from` to `to` times their
+// built size about the Head joint's bind position, in bind space, so the skin moves the bigger hat with the head (as a bone's local
+// scale would: mini skaters' pass). The vertices carry merged material ids: the model's own list starts at the lowest id they use.
+// Returns the vertices moved (0: no hat, no Head, or nothing to do).
+std::size_t rescale_hat(assets::SkaterModel& m, float from, float to) {
+    if (!m.skin || from == to || from <= 0.f || to <= 0.f || m.vertices.empty() || m.materials.empty()) return 0;
+    std::size_t head = m.skin->joint_names.size();
+    for (std::size_t j = 0; j < m.skin->joint_names.size() && head == m.skin->joint_names.size(); ++j) {
+        std::string n = m.skin->joint_names[j];
+        for (auto& c : n) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (n == "head") head = j;
+    }
+    if (head >= m.skin->inverse_bind.size()) return 0;
+    std::uint32_t base = m.vertices.front().material;
+    for (const auto& v : m.vertices) base = std::min(base, v.material);
+    std::vector<bool> hat(m.materials.size());
+    bool any = false;
+    for (std::size_t i = 0; i < m.materials.size(); ++i) any |= (hat[i] = m.materials[i].name == "Retail_Hat");
+    if (!any) return 0;
+    const auto& ib = m.skin->inverse_bind[head]; // model -> Head bind space (rigid): the joint sits at -R^T t
+    std::array<float, 3> p{};
+    for (unsigned k = 0; k < 3; ++k) p[k] = -(ib[12] * ib[k * 4] + ib[13] * ib[k * 4 + 1] + ib[14] * ib[k * 4 + 2]);
+    const float f = to / from;
+    std::size_t moved = 0;
+    for (auto& v : m.vertices) {
+        const auto local = static_cast<std::size_t>(v.material - base);
+        if (v.material < base || local >= hat.size() || !hat[local]) continue;
+        for (unsigned k = 0; k < 3; ++k) v.position[k] = p[k] + (v.position[k] - p[k]) * f;
+        ++moved;
+    }
+    return moved;
+}
+} // namespace
+
+std::size_t DebugViewer::set_hat_scale(float scale) {
+    auto& I = *impl_;
+    if (scale <= 0.f) scale = 1.f;
+    bool work = I.character && I.character_hat_scale != scale;
+    for (const auto& a : I.extra_actors)
+        if (a.model) { const auto it = I.actor_hat_scale.find(a.model.get()); if ((it == I.actor_hat_scale.end() ? 1.f : it->second) != scale) { work = true; break; } }
+    if (!work) return 0;
+    I.join_render(); // the render job reads these vertices
+    std::size_t moved = 0;
+    if (I.character && I.character_hat_scale != scale) {
+        if (const auto n = rescale_hat(*I.character, I.character_hat_scale, scale)) { moved += n; I.cloth_reset = true; }
+        I.character_hat_scale = scale;
+    }
+    for (auto& a : I.extra_actors) {
+        if (!a.model) continue;
+        auto [it, added] = I.actor_hat_scale.emplace(a.model.get(), 1.f);
+        if (it->second != scale) { moved += rescale_hat(*a.model, it->second, scale); it->second = scale; }
+    }
+    if (moved) for (auto& a : I.extra_actors) a.dirty = true; // re-skin the living world's skaters from the new bind positions
+    return moved;
 }
 void DebugViewer::set_extra_actor_look(std::size_t i, const std::array<float, 3>& red, const std::array<float, 3>& blue, float opacity) { impl_->join_render();
     const auto& actor = impl_->extra_actors.at(i);
