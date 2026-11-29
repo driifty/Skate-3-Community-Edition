@@ -54,7 +54,7 @@ class WorldDirectory {
         if (!assets::find_skate1_data()) return;
         for (const auto& row : rows) if (lower(row.stream) == "sanvanelonaskate1") return;
         rows.push_back(WorldEntry{"skate1_sanvanelona", "skate1", std::string(assets::kSkate1WorldStem), "university",
-                                  {}, "San Vanelona (Skate 1 Preview)", {}, false, false, std::nullopt});
+                                  {}, "San Van", {}, false, false, std::nullopt}); // user 2026-11-29: "san van for skate 1", "new san van" for Skate 2
     }
 public:
     static bool same(std::string_view a, std::string_view b) { return lower(a) == lower(b); }

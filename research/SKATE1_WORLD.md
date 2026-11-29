@@ -1,0 +1,192 @@
+# Skate 1's San Vanelona in Skate 3 Community Edition (branch `skate1`, from main 03ea4d94)
+
+User (2026-11-29): "pull the skate 1 work driftys done, add the setup thing with the skate 1 iso ... skate 1 has no dlc so its just skate 1
+iso, add the skate 1 teleports if not there and also do the skate 1 color cube", then "heres the skate 1 iso".
+
+Labels: RECOVERED = read in the disc / code or run; INFERRED; PROVISIONAL = a stand-in to replace; HOST = this port's own.
+
+## 1. Where the world is (RECOVERED from the retail disc, an XDVDFS image at partition 0, 147 files, 5.34 GB, default.xex + data/)
+
+- Drifty's loader (commit 387c4c03, 2026-11-26: `assets/src/skate1_world.cpp`, `world_district.cpp` `load_skate1_district`) read a loose
+  data folder of the August 2007 preview (`SKATE1_DATA`). The retail disc has the same files, so the game reads the image in place:
+  `data/content/world/stream/BAM.{xst,xsm,xsf,xss,xmm,loc}` (ATOC `.xst` 469,208 bytes, CMAP `.xsm` 17,232, SFIL `.xsf` 2.0 GB,
+  locations `BAM.loc` 277,845 = 864 `<Location>`s), `DIST_ProxyHulls.*` (the proxy hulls, not read), `data/content/world/models/`
+  `DIST_skybox`, `DIST_ProxyWorld`, `visual_treatments` (.rx2 + _Textures).
+- Skate 1 has no DLC and no title update, so setup takes the disc image only: config.ini `skate1_data` (a disc image, or a folder
+  holding `content/world/stream/BAM.xst`, its `data/` subfolder too: the preview folder keeps working), the deck viewer sets the
+  environment variable `SKATE1_DATA` from it, `assets::resolve_skate1_data` mounts the image (`game_volume.hpp mount_container`, the way
+  Skate 2's and Skate 3's discs are) and returns `<iso>/data`. Nothing is extracted or converted.
+- The launcher (`launcher/backend/game_files.py`): the Skate 1 row `ISO...` (`pick_skate1`, `skate1_state`): a disc image must hold
+  `data/content/world/stream/BAM.xst`, a folder `content/world/stream/BAM.xst` (or under `data/`). A config.ini of an older build has no
+  `skate1_data` line: `GameSettings.add_after("skate2_data", ...)` puts it under skate2_data's. Settings > Game also has ISO... / Folder...
+  for `skate1_data` (`PATH_PICKERS`).
+- The disc's other archives (BIG4 pairs `.bh` + `.big`, `data\...` names, RefPack entries like Skate 2's): `big/miscboot.big` holds the
+  9 colour cubes `data\colourcubes\cc_*.rgb` and `data\maps\minimap.rx2`; `big/missions.big` the mission RX2s; `big/english.big` the
+  language tables (RefPack, not read here).
+
+## 2. Teleports (RECOVERED places and photos, HOST titles)
+
+- Skate 1 has no `fe_locations` vault (its frontend is RX2 / language BINs), so the places come from `BAM.loc`, the stream's
+  `<LocationTable>` (the same XML as Skate 2's `BAM_Sim.loc`; `assets::read_skate1_locations`, `parse_skate2_location_table`):
+  - Spots: the 22 `Z_<name>` zone locators (ArtGallery, Cathedral, CityHall, Community, DIYPark, Dyrdek, Joel, Library, Matrix,
+    MegaPark, Monument, Parkade, PJMansion, PlanB, Regs, School, SkatePlaza, Slappys, UrbanResTop, Warehouse, XGames, Zen). Skate 1's
+    own Free Skate menu names nine of them the same way (its source, sk8/code/be/bestates/main/bestate_freeskateoption.cpp
+    `mFreeSkateLocations`: mNameID = the Z_ locator, mHALID = the string id, mFlashImage = the photo);
+  - Subway Stations: each station's `*_subway100N_spawn` (9: Financial 2, Old Town 3, Suburbs 3, the Art Gallery's), where the map's
+    `*_maploc` draws the icon;
+  - Skate Shops: `Financial_skateshop1001_spawn`, `Urban_Res_skateshop1001_spawn`, `old_town_punkshop_spawn`.
+  `assets::skate1_teleport_groups` lists them (a place whose locator the stream lacks is dropped).
+- The list (user 2026-11-29: "dont worry about having everything in a seperate section ... just do the sublists like skate 3 does"):
+  ONE Locations entry "San Van (34)" (user, same day: "it should say san van for skate 1 and skate 2 is gonna say new san van";
+  the world's name in the map list is "San Van" too, viewer/examples/world_directory.hpp; the Skate 2 map session names its entry
+  "New San Van") whose list has a header row per group (Spots, Subway Stations, Skate Shops), each
+  group by title. `missions::MapLocation::section` (HOST, not serialized) carries the group; viewer/examples/mission_host.hpp turns
+  sections into header rows (`Item::header`, as the Online map's lists) and sets the entry's count to the places. Ids
+  `fe:skate1_<locator>`, world `SanVanelonaSkate1`, as San Vanelona's Skate 2 rows. HOST: the list, section and place titles.
+- Photos: a place's details panel shows Skate 1's own picture, read in place from the disc's `data/fe/screens.big` (BIG4,
+  2,692 entries): `data\fe\source\images\locations\<photo>.rx2` + `.geo`. The Free Skate table gives nine (Library 34_library,
+  Skate Plaza 05_loweroldtown, Matrix Plaza 01_matrixplaza, Parkade 03_parkade, X Games 13_xgames, Community Center
+  08_communitycenter, PJ Mansion 11_pjmansion, School 10_elementaryschool, Art Gallery 07_artGallery); Mega Park takes the picture its
+  Party Play row uses (14_megacompound, bestate_partyplay.cpp `mp_spotbattle_outskirts_megapark`) and the DIY park the one named
+  after it (location_photo_DIY): 11 of 34 places, the others have none. A photo is 384 x 256 cut into two DXT5 pieces
+  ("1.Texture" / "2.Texture": 256 x 256 and 128 x 256); the `.geo` (RefPack; "Sk8", shape count +16, shape offsets +20; shape =
+  u32, colour, texture number +20, 2 x 2 matrix + translation (vertex -> texel) +24, triangle count +48, corners) says which piece is
+  left (it differs: the DIY photo's wide piece is "2"). `assets::decode_skate1_photo` joins them by the shapes;
+  `skate1_place_photo` names a place's photo; viewer/examples/pause_menu_host.hpp serves `fe\skate1\<photo>` to the map's photo
+  slots (`skate1_map_photo`). `skate3_district_check --skate1-photo <iso> <photo> <out.ppm>` writes one for a look.
+- NOT done: Skate 1's own place names (the HAL ids, e.g. ID_LOCATION_MATRIX_PLAZA, are in big/english.big's language tables, not
+  read); photos for the other places (the 66 small `locations\sidekick\NN_locationimage_sm` pictures are indexed by an online
+  challenge field, `OnlineLocationImageNumber`).
+
+## 3. Colour grade (RECOVERED data and rule, PROVISIONAL blend length)
+
+- Skate 1 grades the picture with nine 32^3 cubes, loaded at start (`PostFX::LoadColourCubes`, `data\colourcubes\<name>`): on the disc
+  `big/miscboot.big` holds `data\colourcubes\cc_{danny,financial,oldtown,outskirts,park,planb,suburbs,urbanrez,xgames}.rgb`, 98,304
+  bytes each once RefPack-decoded (`BigArchive::read`): the same tiled Xbox 360 volume as Skate 3's cubes, flattened by the same
+  `colour_lut_from_tiled_cube` (viewer/src/retail_world.cpp; the renderer's bloom.frag LUT layout).
+- Which cube: `PostFX::GetColourCubeIndexFromViewPosition` asks `WorldPainter::LayerMan::GetAttribData(eColorCube, <camera x, z>)`: the region
+  the colour-cube layer paints under the CAMERA (not the skater). The layer is in the world stream: every Sim arena has world-painter
+  records `0x00EB000F` (u32 quadtree record, u32 key-table record, u32 layer word, u32 0x03E387C2) with `0x00EB0010` quadtrees and
+  `0x00EB0011` key tables, the Skate 3 census layers' format (research/LIVING_WORLD.md) with u32 keys. The colour layer's layer word is 19
+  (the others: 0..6 census / districts, 13, 15..18 ... ): 344 tiles, 128 m (half size 64), leaves down to 2 m, nodes of 5 x u16 (four children,
+  then the key index; children 0xFFFF = a leaf; key 0xFFFF = unpainted), key table `u32 count at +4, u32 entries offset at +12`, each entry
+  `(offset, 1)` with the region id (u32) at table + offset. The ids are the nine `WorldPainter::LayerType::ColourCube` statics of the source
+  (_nosource/util/utility_lib.cpp `s_cc_<name>_0x000000<id>03e387c0`): 0x87 financial, 0x88 suburbs, 0x89 oldtown, 0x8A park, 0x8B urbanrez,
+  0x8C danny, 0x96 xgames, 0x97 planb, 0x99 outskirts. `assets::Skate1ColourLayer` (skate1_world.hpp) reads it and looks it up as
+  `DoQuadTreeLookup` does: children tested in the order (-x,-z) (-x,+z) (+x,-z) (+x,+z) (source `quad[]`), lower first on a tie.
+- Checked with `skate3_district_check --skate1-grade <iso>`: 344 tiles, 88,681 of 436,325 8-m samples painted (the city's footprint),
+  all 18 X Games and all 8 Plan B locators of BAM.loc inside their own cube's region, the other DIST_ categories only loosely (the cube
+  regions are not the challenge districts). The child order was tried in all eight axis / polarity variants: the source's order is the
+  one whose regions continue across the 128 m tile edges (11,008 of 13,242 samples across z edges, 10,064 of 13,095 across x edges;
+  every other order loses one axis or both, 8,000-8,900), and 2,119 region changes between 8 m neighbours against 2,900 for the others.
+  `--skate1-grade-map <iso> <out.txt>` writes the layer as a text grid (digit = cube index in kSkate1ColourRegions order, '.' = unpainted).
+  INFERRED, not proven: that the nine ids map to the cube NAMES as the source's static data names them (Z_Zen, a Financial plaza, is painted
+  0x88 = suburbs; Z_Library, Z_Matrix, Z_Dyrdek 0x8C = danny; Z_Parkade 0x8A = park: the cube regions are the artists' own).
+- Blend: a change of the painted region starts a crossfade from the cube on show to the new one, one at a time (`UpdateColourCubeBegin`:
+  WAITING -> TOGGLE -> BLENDING; a change during a blend waits). BLEND_INC is not in the source: PROVISIONAL 1 s, mixed on the CPU
+  and uploaded with `VulkanRenderer::update_colour_lut_texture` at most 20 times a second (no render-target rebuild). The first frame
+  snaps to the camera's region. Skate 3's own per-district cube (`render_locations`) is not used for this world.
+
+## 4. Lighting (PROVISIONAL stand-in, found while checking the grade)
+
+- The first hidden run on the retail disc drew the whole lit world green (also with the grade off): `--map-view albedo` was right,
+  `--map-view lightmap` green. Skate 1's materials (`model_*` shaders: 32,054 of 32,710 with a lightmap role; params lightmap, diffuse, detail,
+  normal, specular, environment, decal ...) have Skate 2's four-grey-lightmaps channel selector (`__skate2_lightmap_channel`) but no
+  chromaticity texture, so map.frag's Skate 3 path used the raw RGB of the lightmap.
+- Skate 1's own program (skate 1 codebase\Skate 1 Shaders\Source\xbox2\lightmap.psh, common_lighting.h): `lm_val = dot(four taps of the
+  lightmap, monoLightmap_Dot)`, colour = `lightmapLUTTexture(lm_val) * diffuse_scale` (a time-of-day colour ramp, runtime constants
+  LM_Lo_Col / LM_Hi_Col), `out = ambient_color + diffuse * palette * lm_col`, then fog / bloom / tone.
+- Now: the loader marks Skate 1 materials `__skate1_lightmap` (assets/src/world_district.cpp) and renderer/src/visual_map.cpp gives them the
+  Skate 2 selected-grey path with a white chroma (map texture 0): light = selected^2 x 4.5. The ramp, ambient colour, shadows and the
+  specular / normal terms of Skate 1's programs are NOT ported; the world is drawn at exposure 1 (University's 2.5 blew it out).
+
+## 5. Detail levels (RECOVERED from the disc; the user's "why is it flicking", 2026-11-29)
+
+- First test build: walls, columns and ground flickered every frame. Frame-by-frame (the user's clip, then hidden runs with
+  `--mission-shot-every` at the Cathedral, also in `--map-view albedo` / `lightmap` and with `--no-dynamic-shadows`): every surface
+  flipped between two versions of itself, a detailed one and a coarse one with its own lightmap and texture mapping. Two coplanar copies
+  of the city were drawn on top of each other.
+- Cause: the BAM stream holds every 200 m cell twice. `BAM.xss` (CSPA: 24-byte header, count at +16, 80-byte records = u64 cell id,
+  a LEVEL byte at +8, then the outer box min / max and the inner box min / max as vec4s) gives 216 cells level 0 and 213 cells level 1,
+  and 213 of the 216 boxes have one of each. Level 0 is the near copy (cell 1200..1400 x 400..600: 14.6 MB, 211 slots; a wall 2,010
+  triangles), level 1 the far copy of the same ground (6.3 MB, 133 slots; the same wall 710 triangles). By asset: models 738 only in
+  level 0 cells and 639 only in level 1 cells; textures 2,233 level 0, 869 level 1, 1,654 in both, 42 in the global cell; simulation
+  assets 1,067 level 0 and 89 (0.2 MB) level 1. (`BAM.xmm` is a 128 m grid of 460 (id, x, z) entries whose ids are not CMAP cells: not used.)
+  The loader took "the first copy of each asset in CMAP order" over all 430 cells, so both levels were in the map.
+- Now `visit_skate1_world` reads the far cells last and leaves out the models and textures only a far cell holds (when a near cell has
+  the same outer box): 738 models, 21,430 meshes, 3,929 textures, 4.02 M triangles (were 1,377 / 32,710 / 4,798 / 5.08 M); collision
+  (1,094 meshes) and rails (16,764) are unchanged, the colour layer too (344 tiles). Without `BAM.xss` (a folder that lacks it) every
+  cell is read as before. `skate3_district_check --skate1-near <iso> x y z reach` lists the meshes around a point.
+- NOT done: the far copies as the distant level of detail (Skate 1 shows a cell's far copy while its near copy is not loaded; here the
+  whole city is drawn from the near copies), and the proxy world beyond (`DIST_ProxyWorld.rx2`, `DIST_ProxyHulls.*`).
+
+## 6. Decals (RECOVERED from Skate 1's shader source and vertex declarations; the user's "decal rendering wrong ... clipped off")
+
+- A graffiti on a brick wall near the Cathedral showed as a hard-edged rectangle holding only part of the picture. Skate 1's wall
+  materials with a decal (`model_decallightmap`, `model_decalenvironmentmap`, `model_decalground`, `model_decalspecmap` ...: role `decal`,
+  2,521 materials before the detail-level fix) lerp the decal over the diffuse by the decal's alpha (decallightmap.psh
+  `lerp(vDiffuse, vDecal, vDecal.w)`) at the decal's OWN coordinate: vtx_decal.vsh `Out.DecalUV = In.UV1`, and the vertex inputs
+  (in_out_descriptors.h VS_IN_DECAL / _TBN / 2) are UV0 = TEXCOORD0, LM = TEXCOORD1, UV1 = TEXCOORD2 (UV2 = TEXCOORD3 for a second decal).
+  The declarations agree: `usage 5.2 fmt 31` (two half floats) on the decal meshes (SKATE3_DECL_DUMP=model_ with
+  `skate3_district_check --skate1-district`). The loader knew only Skate 3's packing (the decal coordinate in TEXCOORD0's z / w) and fell
+  back to the BASE coordinate, so the clamped decal showed wherever the wall's own tiling coordinate lay in 0..1: one brick-tile of it.
+- Now (assets/src/world_district.cpp, Rx2Layout::skate1): the decal coordinate is TEXCOORD2; a decal mesh without that element gets
+  D3D's default (0, 0), never the base coordinate (no stray decal rectangles). The decal stays clamped (map.frag FLAG_DECAL_CLAMP).
+- NOT done: the second decal (`decal2`, TEXCOORD3: 38 materials) and the ground shaders' second diffuse layer (`diffuse2` on TEXCOORD2,
+  1,116 materials): the port's vertex has one decal coordinate and map.frag one decal texture.
+
+## 7. Sky (RECOVERED model and program, PROVISIONAL brightness)
+
+- `data/content/world/models/DIST_skybox.rx2` (loose on the disc): a dome (`model_sky`, 310 vertices / 420 triangles, +-2,292 m wide,
+  -323..1,372 m high, diffuse `skybox_library`) and a sun quad (`model_transparentincandescent`, `sun` + `sunalpha`);
+  `DIST_skybox_Textures.rx2`: the dome's picture 2048 x 512 DXT1 and the two 128 x 128 sun textures. `assets::load_skate1_sky`
+  (world_district.cpp) reads the dome and its picture (by the GUID at the end of the material's diffuse value).
+- Skate 1's program (sky.psh): the picture times `pow(max(dot(sun, view), 0), p.x) * p.y + p.z`, p = `sky_bloom_power_multiplier_base`,
+  then fog / tone. Here the dome goes through the port's sky path (retail_world.cpp adds it as the map's sky material, marker
+  `__skate1_sky`; visual_map.cpp: the Skate 2 sky flag (dome centred on the eye) with reserved[0] = 1; map.frag draws the picture as
+  it is). PROVISIONAL: p is not read (the picture as painted), no fog on the dome, the sun quad is not drawn.
+- Gain: Skate 1 writes the sky to the screen with `PS_Fog_Tone` (fog, then `exposure.x`; common_defines.h) and its post
+  (postfx.psh) is a lens warp and a vignette, no gain. This port's last pass (renderer/shaders/bloom.frag) multiplies the frame by
+  Skate 3's postfx gain (c254.x = 1.41), so map.frag divides the picture by it. Without that the clouds clipped to white and the
+  blue washed out: at the Library, fixed camera looking up, 36 % of the sky's samples were pure white (also with `--no-grade`), 0
+  after, and the lit sky matches `--map-view albedo`.
+
+## 8. Material rules from Skate 1's attribute database: scrolling signs and wall decals (RECOVERED)
+
+- The disc's `data/db/skater.vlt` + `skater.bin` (1.33 MB + 3.29 MB, loose files) is Skate 1's attribute database: 147 classes, 4,252
+  collections, read by the port's `AttribDatabase` with the vault as its own schema (as Skate 2's, assets/src/skate2_data.cpp). Class
+  `material_model` (73 fields, 196 collections) holds a world material's shader parameters; a world mesh names its collection in
+  `AttribulatorMaterialName` = "model_" + the collection (model_lightmap -> lightmap; names the vault does not spell, such as
+  diffuseanim2map or xgamesdecalmap, still resolve by `attrib_hash64`). Field 0xE77B90B74BFA03A5 is the technique array
+  (`Sk8::Render::tTechniqueData`, 56 bytes: RefSpec technique, RefSpec drawOrder, const char* effectName).
+  `assets::read_skate1_material_rules` (skate1_world.cpp) reads the two rules below; `load_skate1_district` (world_district.cpp)
+  marks the materials. `skate3_district_check --skate1-attrib <iso> material_model [field [nonzero] | @techniques [name]]` prints
+  the fields / values / techniques.
+- Scrolling signs (user 2026-11-29, the stock tickers: "pretty sure these move tho"). Effect `diffuseanimmap`
+  (diffuseanimmap.psh): `texuv0 = In.UV.xy + waterspeed.xy * animationTime.x`; `animationTime` is a global parameter that
+  WorldPresentation's update advances by the world's ticks / 60 (sk8/code/presentation/world/worldpresentation.cpp,
+  `m_fAnimationTime`), i.e. seconds.
+  `waterspeed`: diffuseanimmap (0.1, 0), diffuseanim2map (-0.1, 0), xgamesdiffuseanimmap (0.1, 0) (watermap's 0.01 is the water
+  program's, not used here). 14 meshes: StockTickerA (upper band, +0.1) and StockTickerB (lower band, -0.1: the two bands run in
+  opposite directions) round the Financial corner at about (200..277, -31..-21, 535..626), MatrixTicker at (397..492, -52..-49,
+  585..595), scrolling_xgameBanner at the X Games. The port: the speed goes to the material as `__skate1_uv_scroll`,
+  viewer/src/retail_world.cpp writes it into the world bank words 28 / 29 and map.vert's UV scroll (TU3's scrollincandescent path,
+  `uv + g_fAnimationTime.x * speed`, research/UV_SCROLL_TICKER.md) moves it; both clocks are the world's seconds.
+- Wall decals (user 2026-11-29, a clip at the Library: "bad z fighting here"). The Library's banners and its black LIBRARY sign
+  flipped with the wall behind them from frame to frame. They are separate meshes laid exactly on the wall (0.0000 m apart:
+  `skate3_district_check --skate1-near <iso> x y z reach coplanar` lists such pairs; 164 m2 + 143 m2 of `model_decalmap
+  FinancialSigns` on the Library's walls). Skate 1 draws the effects `decalmap`, `decalincandescentmap` (and decalparallaxmap, not
+  in the world) in their own pass after the world (drawOrder pass 0x87E2D3392B1C14F0; the transparent pass is 0x6F77124FB6DE1844,
+  everything else `default`) and their vertex programs pull the vertex toward the eye: decal.vsh / decalincandescent.vsh
+  `Out.Pos.z -= 0.0001*Out.Pos.z`; the pixel's alpha is the diffuse texture's (decal.psh `outcol.a = cDiffuse.a`). 357 materials
+  (model_decalmap, model_decalincandescentmap, model_xgamesdecalmap). The port: `__skate1_decal`, the blended pass (alpha mode 2)
+  and Skate 2's decal treatment (visual_material_flags::skate2_decal: map.vert's relative pull toward the eye, the 16 / 255 alpha
+  test). HOST bridge: the pull is 2e-4 of the depth in this reverse-Z buffer, not Skate 1's formula (its near plane is not known);
+  INFERRED: the blend (the decal pass's own states are not read).
+- NOT done: the other fields (ambient / lightmap colours, `sky_bloom_power_multiplier_base`, fog) that the lighting stand-in and
+  the sky would need; `diffusevideo` (the video screens); transparent-pass meshes that lie on a wall, if any z-fight (none reported).
+
+## 9. Checks
+
+Hidden runs (--hidden --mute-audio --no-controller --physics-mode easy, scratch profile), the retail disc only through config.ini
+`skate1_data`: see HANDOFF.md SKATE 1 for the list and the screenshots.

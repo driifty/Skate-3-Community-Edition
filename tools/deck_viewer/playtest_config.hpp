@@ -124,6 +124,7 @@ struct Config {
     std::optional<std::string> online_challenge;   // a challenge to play online (1up_univ_02 ...); empty = online free skate
     std::optional<bool> skate_barrier_break;       // ==== barrier break ==== Skate 2's S.K.A.T.E. rule: getting off the board does not fail the attempt
     std::optional<std::string> skate2_data;        // ==== online ==== the user's Skate 2 data folder (holds data/db/db.big); empty = look beside the game's folders
+    std::optional<std::string> skate1_data;        // ==== skate 1 world ==== the user's Skate 1 disc image, or a folder holding content/world/stream/BAM.xst; empty = no Skate 1
     std::optional<bool> living_world;              // ==== iso playtest ==== unset = off
     std::optional<float> input_delay_ms;           // [dev] ==== input delay ==== 0..input_delay_ms_max, unset = 0
     std::optional<int> pad_poll_hz;                // [dev] ==== pad poll rate ==== 0..pad_poll_hz_max, unset = default_pad_poll_hz
@@ -222,6 +223,10 @@ inline const char* default_text =
     "# with Skate 2 PC port players: those run Skate 2's own challenge scripts, read from your copy of Skate 2. Empty = a\n"
     "# folder named \"skate 2 data\" beside the game's folders, if there is one.\n"
     "skate2_data =\n"
+    "\n"
+    "# Your Skate 1: its disc image (the Xbox 360 .iso, read in place; Skate 1 had no DLC), or a folder holding\n"
+    "# data\\content\\world\\stream\\BAM.xst. Adds San Vanelona as it was in Skate 1 to the map list. Empty = no Skate 1.\n"
+    "skate1_data =\n"
     "\n"
     "# S.K.A.T.E. barrier break (on / off): Skate 2's rule. Skate 3 fails your attempt the moment you get off your board;\n"
     "# Skate 2 did not, so you could clear out of the S.K.A.T.E. area in the air, hop off your board before landing and\n"
@@ -364,6 +369,8 @@ inline Config load(const std::filesystem::path& path) {
             config.online_challenge = value;
         } else if (key == "skate2_data") { // ==== online ====
             config.skate2_data = value;
+        } else if (key == "skate1_data") { // ==== skate 1 world ====
+            config.skate1_data = value;
         } else if (key == "skate_barrier_break") { // ==== barrier break ====
             config.skate_barrier_break = parse_bool(value);
             if (!config.skate_barrier_break) std::cout << "CONFIG line " << number << ": skate_barrier_break needs on or off, got \"" << value << "\"\n";

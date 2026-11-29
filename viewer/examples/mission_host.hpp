@@ -696,6 +696,24 @@ public:
                 if(!location.id.starts_with("park:"))row.map_offset=map_offset(d.world,location.transform[12],location.transform[14]);
                 row.map_icon="teleport"; // fe_locations.Icon default
                 district.children.push_back(std::move(row));}
+            // ==== skate 1 world ==== (user 2026-11-29: "just do the sublists like skate 3 does") a district whose locations name
+            // sections (MapLocation::section) is ONE list with a header row per section, in the sections' first-seen order, each
+            // section's rows by title; the district's "(n)" counts the places, not the headers.
+            if(std::any_of(d.locations.begin(),d.locations.end(),[](const auto& l){return !l.section.empty();})){
+                std::vector<std::string> order;
+                for(const auto& l:d.locations)if(std::find(order.begin(),order.end(),l.section)==order.end())order.push_back(l.section);
+                std::vector<assets::ChallengeMapModel::Item> listed;
+                for(const auto& section:order){
+                    std::vector<assets::ChallengeMapModel::Item> rows;
+                    for(std::size_t i=0;i<d.locations.size();++i)if(d.locations[i].section==section)rows.push_back(district.children[i]);
+                    std::stable_sort(rows.begin(),rows.end(),[](const auto& a,const auto& b){return a.text<b.text;});
+                    if(rows.empty())continue;
+                    if(!section.empty()){assets::ChallengeMapModel::Item head;head.text=text(section);head.header=true;head.selectable=false;head.can_travel=false;listed.push_back(std::move(head));}
+                    for(auto& row:rows)listed.push_back(std::move(row));
+                }
+                district.listed=static_cast<int>(d.locations.size());
+                district.children=std::move(listed);
+            }else
             std::stable_sort(district.children.begin(),district.children.end(),[](const auto& a,const auto& b){return a.text<b.text;});
             if(district.children.empty())continue;
             if(!d.group.empty()){

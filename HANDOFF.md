@@ -23,11 +23,120 @@ LIVE AREAS (as of 2026-11-29; the latest entry for each is in full below; GitHub
 - Edit Skater / cosmetics: COSMETIC BUILDER, then the 2026-11-28 EDIT SKATER / COSMETICS block (both pushed). research/modding/CUSTOM_COSMETICS.md.
 - Launcher: LAUNCHER CLEANUP (pushed), then COSMETIC BUILDER FITS THE WINDOW (committed, push asked of CE main); the two-exe game folder is in
   SKATE 3 CPP SYNC. launcher/README.md.
+- Skate 1 (San Vanelona 2007): SKATE 1 FROM THE DISC IMAGE (branch `skate1`, uncommitted): ISO setup in the launcher, teleports, own colour grade.
 - Mods: DEBUG CAMERA TOGGLE, DRIFTY'S feature/ce-mods-nov26 MERGED (pushed). Media Controls, Neon Indicators, custom cosmetics are footnotes.
 - Playtest builds: made by the CE main session (tools/make_playtest.py, docs/TEST_FOLDER.md; layout in SKATE 3 CPP SYNC); older build entries are footnotes.
 - Entries below that say "not pushed" / "not merged" (online, cosmetics, launcher, Drifty merge) are out of date: everything up to 87f515f3 is pushed.
 
 ENTRIES, NEWEST FIRST
+
+COMMUNITY EDITION: SKATE 1 (SAN VANELONA 2007) FROM THE DISC IMAGE: SETUP, TELEPORTS + PHOTOS, COLOUR GRADE, SKY, TICKERS, WALL DECALS (2026-11-29, branch `skate1` from main
+03ea4d94, worktree ..\skate3-ce-skate1, side session of the CE main session; user: "pull the skate 1 work driftys done, add the setup thing
+with the skate 1 iso a note too skate 1 has no dlc so its just skate 1 iso, add the skate 1 telports if not there and also do the skate 1
+color cube", then "heres the skate 1 iso" = the retail Skate_1.iso on this PC, 5.34 GB). research/SKATE1_WORLD.md.
+- Drifty's Skate 1 work: 387c4c03 "Load the Skate 1 preview map from the player's data folder" is in main (307e6bdf). `git fetch origin` at
+  12:50: nothing newer (only feature/ce-mods-nov26, fully merged, and fix/ce-spot-battle-picker-layer, Party Play). Asked the user whether
+  Drifty has more somewhere else (another branch, repo or zip).
+- The retail disc has the same world stream as the preview (data/content/world/stream/BAM.{xst,xsm,xsf,xss,xmm,loc}): no format work.
+  `assets::resolve_skate1_data` mounts the image (game_volume.hpp, as Skate 2's) and returns `<iso>/data`; a folder (the 2007 preview, with
+  or without data/) still works. config.ini `skate1_data` (default text + parser in tools/deck_viewer/playtest_config.hpp; main.cpp sets
+  SKATE1_DATA from it). Nothing is extracted. Skate 1 has no DLC or title update.
+- Launcher: Skate 1 is a row with ISO... (GameFiles.pick_skate1 / skate1_state, disc must hold data/content/world/stream/BAM.xst; a folder is
+  accepted by the same pick), no longer "coming later"; a config.ini of an older build gets the `skate1_data` line under `skate2_data`
+  (GameSettings.add_after); Settings > Game has ISO... / Folder... for it. launcher/README.md, tools/installer_manifest.json updated.
+- Teleports: BAM.loc (864 locators, Skate 1 has no fe_locations vault) -> `assets::skate1_teleport_groups`: Spots (22 Z_<name> zone
+  locators), Subway Stations (9 *_subway100N_spawn), Skate Shops (3 *_skateshop / punkshop spawns). ONE Locations entry "Skate 1 (34)"
+  whose list has a header row per group (user: "just do the sublists like skate 3 does"; missions::MapLocation::section,
+  viewer/examples/mission_host.hpp). Ids fe:skate1_<locator>. HOST: the titles. The entry and the world's name in the map list
+  (world_directory.hpp) are "San Van" (user: "dont put san van and send a message to the skate 2 stuff to do skate 2 as new san van
+  and get it to organize it like yours are with the sub headers", which I first read as "Skate 1"; then: "it should say san van for
+  skate 1 and skate 2 is gonna say new san van"). Both messages went to the Skate 2 map session, the first with the two-file diff of
+  the section rows (shared notes folder, ce-skate1-sections.patch); its branch names its entry "New San Van". Its world row still
+  says "San Vanelona" (its call). The launcher's setup text still says "San Vanelona as it was in Skate 1".
+- Scrolling signs (user, the stock tickers: "pretty sure these move tho") and wall decals (user, a clip at the Library: "bad z
+  fighting here"): both from Skate 1's attribute database, data/db/skater.vlt + .bin on the disc, read in place with the port's
+  AttribDatabase (`assets::read_skate1_material_rules`; research/SKATE1_WORLD.md 8). Effect diffuseanimmap samples at uv +
+  waterspeed.xy x seconds: 14 meshes (two stock-ticker bands at +0.1 / -0.1, the Matrix ticker, the X Games banner) -> the world
+  bank's scroll words, map.vert's existing UV scroll. Effects decalmap / decalincandescentmap are overlays laid exactly on a wall
+  (the Library's banners: 0 m from it), drawn after the world with the vertex pulled toward the eye (decal.vsh): 357 materials ->
+  blended + Skate 2's decal pull (HOST bridge for the amount). Checked hidden: three frames 1 s apart at the tickers (both bands
+  move, opposite ways); the Library banner whole from three camera positions (before: hidden / half / hidden).
+- Edit Skater (user: "closing edit skater doesnt take me back to where i was in the map"): the way to the character-creator set did
+  not keep the player's spot (the Free Play picker, Call Skater and Swap Skater do: session.picker_transform), so the map came back
+  at its start. Same in main, any map. tools/deck_viewer/main.cpp now keeps it at take_cas_enter. Checked hidden: the entry logs
+  `CAS return spot 8.18,-25.85,1988.51` (the X Games spawn used). NOT checked: the way back itself (leaving Edit Skater = Finish,
+  which writes the shared private/cas files: not pressed in hidden runs); the restore is the picker's existing FREEPLAY_RESTORE.
+- Location photos (user: "add the photos for the locations as freeskate has the images"): 11 places show Skate 1's own picture in the
+  details panel, read in place from the disc's data/fe/screens.big (source/images/locations/<photo>.rx2 + .geo): the nine of Skate 1's
+  Free Skate table (its source names locator + photo), Mega Park and the DIY park. A photo is two DXT5 pieces joined as its .geo lays
+  them out (`assets::decode_skate1_photo`; pause_menu_host.hpp `skate1_map_photo`). The other 23 places have no picture.
+- Sky (user: "we missing the skate 1 sky"): data/content/world/models/DIST_skybox.rx2's dome and its 2048 x 512 picture
+  (`assets::load_skate1_sky`), drawn through the port's sky path (marker `__skate1_sky`; map.frag draws the picture as Skate 1's sky.psh
+  does, without its sun-following brightness: PROVISIONAL). The sun quad is not drawn. The picture is divided by Skate 3's postfx gain
+  (bloom.frag's c254.x = 1.41, which Skate 1's own post does not have): the first version left it in and the clouds clipped to white
+  (36 % of the sky's pixels pure white at the Library, 0 after; the lit sky now matches the texture-only view).
+- Decals (user, a wall near the Cathedral: "decal rendering wrong ... clipped off"): Skate 1's decal coordinate is its own vertex
+  element, TEXCOORD2 (Skate 3 packs it into TEXCOORD0's z / w); the loader fell back to the wall's tiling coordinate, so a clamped
+  window of the graffiti atlas showed. Now read from TEXCOORD2 (world_district.cpp); a mesh without it gets (0, 0). Checked with
+  `--fixed-camera` at four wall decals near the Cathedral: whole tags. NOT done: the second decal (decal2) and the ground's diffuse2.
+- Colour grade: Skate 1's own nine cubes (data\colourcubes\cc_*.rgb in big/miscboot.big, tiled 32^3 like Skate 3's) picked by the
+  camera's position from the world-painter colour layer (layer word 19, 344 tiles in the Sim arenas, 128 m quadtrees, region ids 0x87
+  financial ... 0x99 outskirts; `assets::Skate1ColourLayer`), crossfaded when the camera changes region (DebugViewer::update_skate1_grade,
+  renderer `update_colour_lut_texture`: no render-target rebuild). PROVISIONAL: the blend's 1 s (BLEND_INC is not in the source).
+- Lighting (found by the first screenshot: the whole lit world was green, also with the grade off): Skate 1's materials have Skate 2's
+  four-grey-lightmaps selector but no chromaticity texture, so map.frag read the raw lightmap RGB. PROVISIONAL stand-in: world_district.cpp
+  marks them `__skate1_lightmap`, renderer/src/visual_map.cpp gives them the Skate 2 selected-grey path with a white chroma, and the world is
+  drawn at exposure 1 (debug_viewer.cpp, as Skate 2's). Skate 1's own lightmap colour ramp (lightmapLUTTexture), ambient colour and
+  shadow terms are NOT ported (research/SKATE1_WORLD.md "Lighting"): lit ground in full sun (suburbs) still blows out to white.
+- FLICKER FIX (user, with a clip of the first test build at the Cathedral: "why tf is it flicking bro"): every wall, column and ground
+  surface flipped each frame between a detailed and a coarse copy of itself. The BAM stream holds every 200 m cell twice: BAM.xss (CSPA)
+  gives each cell a level byte, 0 = near copy, 1 = far copy of the same ground (216 + 213 cells; models 738 only near, 639 only far), and
+  the loader drew both, coplanar. `visit_skate1_world` (assets/src/skate1_world.cpp) now reads the far cells last and leaves out the models
+  and textures only a far cell holds: 738 models, 21,430 meshes, 4.02 M triangles (were 1,377 / 32,710 / 5.08 M); collision 1,094 and
+  rails 16,764 unchanged. Checked: 16 consecutive frames at the Cathedral (`--mission-shot-every 420 435 1`, travel from University):
+  mean frame-to-frame difference 12.1 -> 1.3 lit, 17.2 -> 2.3 texture-only (what is left is the skater's idle animation); Library, X Games,
+  school and Plan B drawn whole; new synthetic-BAM unit test in asset_loading. research/SKATE1_WORLD.md "Detail levels". NOT done: the
+  far copies as the distant level of detail (the whole city draws its near copies).
+- Checked (2026-11-29, build/game Release of this worktree, hidden runs `--hidden --mute-audio --no-controller --physics-mode easy
+  --profile-dir <scratch>`, the retail disc only through config.ini `skate1_data` = the user's Skate_1.iso, scratch config):
+  - `skate3_district_check --skate1-data / --skate1-district <iso>`: 430 cells, 7,331 assets, 32,710 meshes, 4,798 textures, 1,094 collision
+    meshes, 16,764 rails, 5.08 M triangles, 4.6 s, no decode errors. `--skate1-grade`: 344 colour tiles, 9 cubes of 98,304 bytes, all 18 X Games
+    and 8 Plan B locators in their own cube's region, tile-edge continuity best for the source's child order (11,008 / 13,242 and 10,064 / 13,095).
+  - Game run, map SanVanelonaSkate1 at its spawn (Library freeskate locator): WORLD_DISTRICT read from `...\Skate_1.iso\data\content\world\stream\BAM.xsf`,
+    COLOUR_GRADE 9 cubes / 344 tiles; `--spawn` at X Games / Plan B / school / skate plaza / parkade: the grade switches cube with a blend
+    (xgames, planb, oldtown, oldtown, park); X Games with `--no-grade` differs. Screenshots (shared notes folder / sent to the user).
+  - Sky / list / photo (hidden, `--mission-entry-input 100:pause,130:select,170:tab_next,190:tab_next,<16 downs>,330:select,380:select`):
+    blue sky with clouds at the Library spawn; Locations shows the entry with "(34)" (now titled "San Van"), its list opens under a "Spots" header, Art
+    Gallery's details panel shows its Skate 1 photo (MAP_PHOTO fe/skate1/07_location_photo_artgallery). Photos written by
+    `skate3_district_check --skate1-photo` (Library, X Games, Mega Park, DIY, Skate Plaza, School, PJ Mansion) join correctly.
+  - Teleports: `SKATE3_TEST_TELEPORT=40:list;100:fe:skate1_z_xgames` in the Skate 1 world: 22 + 9 + 3 = 34 `fe:skate1_*` rows listed, the row teleports
+    to 8.18, -26.85, 1988.51 (= Z_XGames); from University `60:fe:skate1_z_zen` travels (TRAVEL next map=SanVanelonaSkate1.skate) and places the skater.
+  - ctest asset_loading (new tests/rendering/skate1_world_tests.cpp: cube names, layer quadrants / tiles / other layers, teleport groups, folder
+    resolve), playtest_config_exposure, no_new_private_reads pass. Launcher pytest: 131 pass, 1 fails
+    (test_cosmetic_builder::test_the_builder_fits_the_window_at_full_size; it fails the same on main's clone, unrelated); test_game_files / test_game_settings 21 / 21.
+  - Test folder `.TESTING BUILDS\Skate 3 Community Edition - Skate 1` (first build 997961, refreshed with the flicker fix as build 990558,
+    whose packaged exe gave the same 16 Cathedral frames at a mean difference of 1.2; `tools/make_test_folder.py --launcher-python ... --online-key-dir ...
+    --no-addon-install`): its packaged `skate 3.exe` run hidden with a scratch config (skate1_data = the ISO) and `SKATE3_TEST_TELEPORT=80:fe:skate1_z_library`
+    travelled University -> Skate 1 and drew the Library plaza. Its own gamedata\config.ini has `skate1_data =` EMPTY: pick the ISO in the launcher
+    (Settings > Game > Game files and setup... > Skate 1: ISO...). Note the script rewrote `.TESTING BUILDS\skate3_map_tools.zip` (same add-on).
+    Refreshed again (game part, `--skip-launcher-build`) with the decals, sky, photos and the "Skate 1" list as build 574878: its packaged
+    exe, hidden, scratch config / profile / career save, travelled University -> Skate 1 Library and drew the sky (0 of 5,092 sky samples
+    pure white; the build before the gain fix, 566455, had 1,842). The user has since picked the ISO in that folder's launcher.
+    Refreshed once more with the tickers, wall decals, the "San Van" name and the Edit Skater spot as build 197409: its packaged exe,
+    hidden, logged the 14 scrolling / 357 decal materials and its three ticker frames (1 s apart) show both bands moved.
+- NOT checked: by hand with a pad; the launcher window on screen (pytest offscreen only); online; that the nine region ids map to the cube names
+  as the source's static data names them (INFERRED: Z_Zen, a Financial plaza, is painted 0x88 = suburbs); the 1 s blend length (PROVISIONAL).
+- Files: assets/{include/skate3/assets,src}/skate1_world.*, world_district.{hpp,cpp} (lightmap marker, decal TEXCOORD2, load_skate1_sky),
+  assets/tools/district_check.cpp (--skate1-data / -district / -arenas / -grade / -grade-map / -near [shader | name | coplanar] /
+  -rx2 / -photo / -sky / -attrib),
+  renderer/src/{visual_map,vk_renderer}.cpp + vk_renderer.hpp (update_colour_lut_texture), renderer/shaders/map.frag (Skate 1 sky branch),
+  viewer/src/{debug_viewer,retail_world}.cpp/.hpp, viewer/examples/{world_directory,mission_host,pause_menu_host}.hpp,
+  missions/include/skate3/missions/runtime.hpp (MapLocation::section), tools/deck_viewer/{main.cpp,playtest_config.hpp},
+  launcher/{backend,gui,tests,README.md}, tests/rendering/, tools/installer_manifest.json, research/SKATE1_WORLD.md.
+  The Skate 2 map session also touches world_district.cpp / visual_map.cpp / debug_viewer.cpp: expect small merge conflicts there.
+- COMMITTED on branch `skate1` (user 2026-11-29: "Yes, commit"; one commit on top of 03ea4d94). NOT merged, NOT pushed: merge and push
+  go through the CE main session, on the user's word. Drifty's other work: the user confirmed (2026-11-29) there is none beyond
+  387c4c03, which is already in main.
 
 COMMUNITY EDITION: LAUNCHER: COSMETIC BUILDER FITS THE WINDOW (2026-11-29, branch `launcher-builder-fit` from main 87f515f3, worktree
 ..\skate3-ce-launcher-builder, side session from the CE main session; user, with a screenshot of the page squashed at ~1200 x 750:

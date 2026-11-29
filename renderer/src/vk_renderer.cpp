@@ -2665,6 +2665,17 @@ struct VulkanRenderer::Impl {
         // Reset internal targets to refresh all descriptors before the next draw.
         destroy_render_targets();
     }
+    // ==== skate 1 world ==== set_colour_lut without destroy_render_targets(): the six bloom sets' binding 2 is the only descriptor that holds the LUT view.
+    void update_colour_lut(const assets::SkateTexture& texture){
+        if(texture.width!=1024||texture.height!=32||texture.rgba.size()!=1024*32*4)throw std::invalid_argument("colour LUT must contain original32^3 RGB");
+        vkDeviceWaitIdle(device);for(Texture& t:colour_lut_textures)destroy_image(t.image,t.memory,t.view);upload_textures(std::span(&texture,1),false,false,&colour_lut_textures);
+        for(const VkDescriptorSet set:bloom_sets){
+            if(!set)continue;
+            const VkDescriptorImageInfo image{blur_sampler,colour_lut_textures.back().view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+            VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};write.dstSet=set;write.dstBinding=2;write.descriptorCount=1;
+            write.descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;write.pImageInfo=&image;vkUpdateDescriptorSets(device,1,&write,0,nullptr);
+        }
+    }
     void set_board_occlusion(const assets::SkateTexture& texture) {
         if (!texture.width || !texture.height || texture.rgba.size() != std::size_t{texture.width} * texture.height * 4)
             throw std::invalid_argument("Vulkan: board occlusion texture has no decoded pixels");
@@ -8338,6 +8349,7 @@ VisualMapStats VulkanRenderer::upload_visual_map(const VisualMapData& data, std:
     return impl_->upload_visual_map(data, textures, progress);
 }
 void VulkanRenderer::set_colour_lut_texture(const assets::SkateTexture& t){impl_->set_colour_lut(t);}
+void VulkanRenderer::update_colour_lut_texture(const assets::SkateTexture& t){impl_->update_colour_lut(t);}
 void VulkanRenderer::set_board_occlusion_texture(const assets::SkateTexture& t) { impl_->set_board_occlusion(t); }
 void VulkanRenderer::set_vignette_texture(const assets::SkateTexture& t) { impl_->set_vignette(t); }
 void VulkanRenderer::upload_ui_textures(std::span<const assets::SkateTexture> textures) { impl_->upload_ui_textures(textures); }

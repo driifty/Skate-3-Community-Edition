@@ -373,6 +373,9 @@ public:
     // The fisheye pass's f_vignette_texture (miscboot.big globaltextures.rx2 `vignette_gradient`, FrameParams::lens).
     void set_vignette_texture(const assets::SkateTexture&);
     void set_colour_lut_texture(const assets::SkateTexture&);
+    // ==== skate 1 world ==== The same LUT swapped while the game runs (Skate 1 crossfades its nine cubes as the camera crosses regions):
+    // no render-target rebuild, only the LUT image and its descriptors are replaced (a device wait idle and a 128 KB upload).
+    void update_colour_lut_texture(const assets::SkateTexture&);
     // Uploads decoded RX2 UI textures in the same order used by UiVertex::texture.
     void upload_ui_textures(std::span<const assets::SkateTexture>);
     // Replace pixels in an existing zero-based UI source slot (e.g. original FMV).
