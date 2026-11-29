@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-only
+import math
 import os
 import subprocess
 import sys
+import tempfile
 
 import bmesh
 import bpy
 from bpy.props import BoolProperty, EnumProperty, IntProperty, StringProperty
+from bpy_extras.io_utils import ExportHelper
 from mathutils import Matrix, Vector
 
 from . import bake, challenges, checks, export_map, prefs
@@ -198,6 +201,33 @@ class S3_OT_add_spawn(bpy.types.Operator):
         obj["s3_role"] = "spawn"
         _link(context, obj)
         activate(context, obj)
+        return {"FINISHED"}
+
+
+class S3_OT_add_picture_camera(bpy.types.Operator):
+    bl_idname = "s3.add_picture_camera"
+    bl_label = "Map Picture Camera"
+    bl_description = ("Add the camera the map's picture (its thumbnail in the game's map lists) is drawn from when the game packs the "
+                      "map: placed where the 3D view looks from now. Move and aim it like any camera")
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        data = bpy.data.cameras.new("Map Picture")
+        data.lens = 24.0
+        obj = bpy.data.objects.new("Map Picture", data)
+        obj["s3_role"] = "picture"
+        space = context.space_data
+        view = space.region_3d if space is not None and space.type == "VIEW_3D" else None
+        if view is not None:
+            obj.matrix_world = view.view_matrix.inverted()
+        else:  # (no 3D view: above the cursor, looking down at it)
+            obj.location = context.scene.cursor.location + Vector((0.0, -20.0, 15.0))
+            obj.rotation_euler = (math.radians(55.0), 0.0, 0.0)
+        _link(context, obj)
+        activate(context, obj)
+        others = [o.name for o in context.scene.objects if o is not obj and export_map.role_of(o) == "picture"]
+        if others:
+            self.report({"WARNING"}, "There is already a Map Picture camera (%s): only one is used" % ", ".join(others))
         return {"FINISHED"}
 
 
@@ -477,9 +507,132 @@ class S3_OT_play(bpy.types.Operator):
         return {"FINISHED"}
 
 
+# ---- sharing: map packs (built and sealed by the game: viewer/map_pack.hpp, research/CUSTOM_MAPS.md "Map packs")
+PACK_EXTENSION = ".s3map"
+
+
+def pack_command(exe, blend, out, blender=""):
+    """The game's own packer: Blender exports the map (this Blender when given), the game packs and seals it."""
+    return [exe, "--pack-map", blend, out] + (["--blender", blender] if blender else [])
+
+
+def pack_result(lines):
+    """(ok, text) from the game's output lines: its S3PACK OK line, else what went wrong."""
+    done = [l for l in lines if l.startswith("S3PACK OK ")]
+    if done:
+        return True, done[-1][len("S3PACK OK "):]
+    errors = [l[len("S3PACK ERROR: "):] for l in lines if l.startswith("S3PACK ERROR: ")]
+    return False, (errors[-1] if errors else "the game stopped without packing the map")
+
+
+def pack_summary(text):
+    """The OK line's file name and size, for the panel: "snow sesh.s3map: 11.2 MB"."""
+    name, _, rest = text.partition(": ")
+    return "%s: %s" % (name, rest.split(" (")[0])
+
+
+class S3_OT_pack_map(bpy.types.Operator, ExportHelper):
+    bl_idname = "s3.pack_map"
+    bl_label = "Pack for Sharing"
+    bl_description = ("Save this .blend and have the game pack the map into one file to share (.s3map): ready to play with no "
+                      "Blender, smaller and quicker to load, and sealed, so it cannot be opened or changed after it is packed. "
+                      "Keep your .blend: the pack is not a way back to it")
+
+    filename_ext = PACK_EXTENSION
+    filter_glob: StringProperty(default="*" + PACK_EXTENSION, options={"HIDDEN"})
+
+    _process = None
+    _timer = None
+    _log = None
+
+    def invoke(self, context, event):
+        if not bpy.data.filepath:
+            self.report({"ERROR"}, "Save the .blend first (File > Save As): the pack is made from the saved file")
+            return {"CANCELLED"}
+        self.filepath = os.path.splitext(bpy.data.filepath)[0] + PACK_EXTENSION
+        context.window_manager.fileselect_add(self)
+        return {"RUNNING_MODAL"}
+
+    def draw(self, context):
+        self.layout.label(text="Put it in the game's maps folder,")
+        self.layout.label(text="or send it to the people you play with.")
+        self.layout.label(text="It is sealed: keep your .blend to change the map.")
+
+    def execute(self, context):
+        exe = prefs.exe_path(context)
+        if not exe or not os.path.isfile(exe):
+            self.report({"ERROR"}, "Set the game's path first: Edit > Preferences > Add-ons > Skate 3 Map Tools (the game packs the map)")
+            return {"CANCELLED"}
+        if not bpy.data.filepath:
+            self.report({"ERROR"}, "Save the .blend first (File > Save As): the pack is made from the saved file")
+            return {"CANCELLED"}
+        out = bpy.path.ensure_ext(bpy.path.abspath(self.filepath), PACK_EXTENSION)
+        bpy.ops.wm.save_mainfile()
+        handle, self._log = tempfile.mkstemp(prefix="s3pack_", suffix=".log")
+        os.close(handle)
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+        try:
+            with open(self._log, "wb") as log:
+                self._process = subprocess.Popen(pack_command(exe, bpy.data.filepath, out, bpy.app.binary_path), cwd=os.path.dirname(exe) or None,
+                                                 stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, creationflags=flags)
+        except OSError as error:
+            self.report({"ERROR"}, "Could not start the game to pack the map: %s" % error)
+            return {"CANCELLED"}
+        wm = context.window_manager
+        wm.s3ui_pack_result = "Packing %s ..." % os.path.basename(out)
+        self._timer = wm.event_timer_add(0.25, window=context.window)
+        wm.modal_handler_add(self)
+        context.workspace.status_text_set("Packing %s for sharing (Esc stops it)" % os.path.basename(out))
+        return {"RUNNING_MODAL"}
+
+    def _finish(self, context):
+        context.window_manager.event_timer_remove(self._timer)
+        context.workspace.status_text_set(None)
+        for area in (context.screen.areas if context.screen else ()):
+            area.tag_redraw()
+
+    def modal(self, context, event):
+        wm = context.window_manager
+        if event.type == "ESC":
+            self._process.kill()
+            self._finish(context)
+            wm.s3ui_pack_result = "Packing stopped"
+            self.report({"WARNING"}, "Packing stopped")
+            return {"CANCELLED"}
+        if event.type != "TIMER" or self._process.poll() is None:
+            return {"PASS_THROUGH"}
+        self._finish(context)
+        try:
+            with open(self._log, "rb") as f:
+                lines = [l.strip() for l in f.read().decode("utf-8", "replace").splitlines()]
+            os.remove(self._log)
+        except OSError:
+            lines = []
+        ok, text = pack_result(lines)
+        if ok and self._process.returncode == 0:
+            wm.s3ui_pack_result = "Packed " + pack_summary(text)
+            self.report({"INFO"}, "Packed " + text)
+            return {"FINISHED"}
+        wm.s3ui_pack_result = "Not packed: " + text
+        self.report({"ERROR"}, "The map was not packed: " + text)
+        return {"CANCELLED"}
+
+
+def menu_export(self, context):
+    self.layout.operator(S3_OT_pack_map.bl_idname, text="Skate 3 Map Pack (.s3map)")
+
+
+def register_menus():
+    bpy.types.TOPBAR_MT_file_export.append(menu_export)
+
+
+def unregister_menus():
+    bpy.types.TOPBAR_MT_file_export.remove(menu_export)
+
+
 classes = (
     S3_OT_mark_grind, S3_OT_clear_grind, S3_OT_select_grind,
-    S3_OT_add_spawn, S3_OT_add_oob, S3_OT_add_rail, S3_OT_add_collision, S3_OT_show_outliner_toggles,
+    S3_OT_add_spawn, S3_OT_add_picture_camera, S3_OT_add_oob, S3_OT_add_rail, S3_OT_add_collision, S3_OT_show_outliner_toggles,
     S3_OT_add_challenge, S3_MT_add_challenge, S3_OT_add_part, S3_OT_generate_gates, S3_OT_select_challenge, S3_OT_select_parent,
-    S3_OT_check_map, S3_OT_focus_object, S3_OT_bake_lighting, S3_OT_play,
+    S3_OT_check_map, S3_OT_focus_object, S3_OT_bake_lighting, S3_OT_play, S3_OT_pack_map,
 )

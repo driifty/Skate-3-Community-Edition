@@ -1,11 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "skate3/assets/skate1_world.hpp"
+#include "skate3/assets/attrib_vlt.hpp"
 #include "skate3/assets/big_archive.hpp"
+#include "skate3/assets/game_volume.hpp"
+#include "skate3/assets/rx2_ui_textures.hpp"
 #include "skate3/io/long_path.hpp"
 
+#include <algorithm>
 #include <array>
+#include <bit>
+#include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
+#include <set>
 #include <stdexcept>
 #include <unordered_set>
 
@@ -41,6 +50,27 @@ std::vector<std::uint8_t> read_table(const std::filesystem::path& path) {
 
 } // namespace
 
+std::optional<std::filesystem::path> resolve_skate1_data(const std::filesystem::path& path) {
+    std::error_code ec;
+    // ==== Skate 1 ISO ==== the player's Skate 1 disc image (Xbox 360), read in place as Skate 3's and Skate 2's are
+    // (game_volume.hpp): its files are <iso>\data\... to skate3::io. Skate 1 has no DLC or title update, the disc is all there is.
+    if (skate3::io::is_regular_file(path, ec) && identify_container(path) == ContainerKind::disc_image) {
+        try {
+            mount_container(path);
+        } catch (const std::exception&) {
+            return std::nullopt;
+        }
+    }
+    for (const auto& data : {path, path / "data"}) {
+        const auto dir = data / "content" / "world" / "stream";
+        if (skate3::io::is_regular_file(dir / "BAM.xst", ec) &&
+            skate3::io::is_regular_file(dir / "BAM.xsm", ec) &&
+            skate3::io::is_regular_file(dir / "BAM.xsf", ec))
+            return data;
+    }
+    return std::nullopt;
+}
+
 std::optional<std::filesystem::path> find_skate1_data() {
 #ifdef _WIN32
     wchar_t* setting_buffer = nullptr;
@@ -51,20 +81,11 @@ std::optional<std::filesystem::path> find_skate1_data() {
     const char* setting = std::getenv("SKATE1_DATA");
 #endif
     if (!setting || !*setting) return std::nullopt;
-    const std::filesystem::path path(setting);
-    for (const auto& data : {path, path / "data"}) {
-        const auto dir = data / "content" / "world" / "stream";
-        std::error_code ec;
-        if (skate3::io::is_regular_file(dir / "BAM.xst", ec) &&
-            skate3::io::is_regular_file(dir / "BAM.xsm", ec) &&
-            skate3::io::is_regular_file(dir / "BAM.xsf", ec))
-            return data;
-    }
-    return std::nullopt;
+    return resolve_skate1_data(std::filesystem::path(setting));
 }
 
 Skate1WorldStats visit_skate1_world(const std::filesystem::path& data_dir,
-    const std::function<void(const AtocRecord&, std::span<const std::uint8_t>)>& visit) {
+    const std::function<void(const AtocRecord&, std::span<const std::uint8_t>)>& visit, bool far_detail) {
     const auto dir = data_dir / "content" / "world" / "stream";
     const auto atoc = read_table(dir / "BAM.xst");
     const auto table = parse_atoc(atoc);
@@ -96,18 +117,57 @@ Skate1WorldStats visit_skate1_world(const std::filesystem::path& data_dir,
     for (const auto& record : table.records)
         if (!records.emplace(record.asset_id, &record).second) fail("duplicate ATOC asset ID");
 
+    // ==== skate 1 world ==== The detail levels (research/SKATE1_WORLD.md "Detail levels"): BAM.xss (CSPA) gives every 200 m cell a
+    // level byte, 0 = the near copy, 1 = the far copy of the SAME ground (lower-detail models and textures of their own). The game
+    // shows one of the two; drawn together they are coplanar and fight for every pixel (walls and ground flicker). So the far cells
+    // are read after the others, and a model or texture that only a far cell holds is left out when a near cell covers that cell's
+    // box. Without BAM.xss every cell is read as before.
+    std::vector<std::uint8_t> far_cell(stats.cells, 0);
+    {
+        std::error_code ec;
+        const auto cspa_path = dir / "BAM.xss";
+        if (skate3::io::is_regular_file(cspa_path, ec)) {
+            const auto cspa = read_table(cspa_path);
+            constexpr std::size_t cspa_header = 24, cspa_entry = 80;
+            if (std::memcmp(cspa.data(), "CSPA", 4) != 0 || be32(cspa.data() + 4) != version || be32(cspa.data() + 12) != table.table_id ||
+                cspa_header + std::uint64_t(be32(cspa.data() + 16)) * cspa_entry != cspa.size())
+                fail("invalid CSPA table");
+            struct Level { std::uint8_t level; std::array<std::uint32_t, 4> box; }; // the outer box: min x, min z, max x, max z (raw floats)
+            std::unordered_map<std::uint64_t, Level> levels;
+            std::set<std::array<std::uint32_t, 4>> near_boxes;
+            for (std::size_t i = 0; i < be32(cspa.data() + 16); ++i) {
+                const auto* e = cspa.data() + cspa_header + i * cspa_entry;
+                const Level l{e[8], {be32(e + 16), be32(e + 24), be32(e + 32), be32(e + 40)}};
+                levels.emplace(std::uint64_t(be32(e)) << 32 | be32(e + 4), l);
+                if (l.level == 0) near_boxes.insert(l.box);
+            }
+            for (std::size_t cell = 0; cell < stats.cells; ++cell) {
+                const auto* entry = cmap.data() + cmap_header + cell * cmap_entry;
+                const auto found = levels.find(std::uint64_t(be32(entry)) << 32 | be32(entry + 4));
+                if (found != levels.end() && found->second.level != 0 && near_boxes.contains(found->second.box)) far_cell[cell] = 1;
+            }
+            stats.far_cells = static_cast<std::size_t>(std::count(far_cell.begin(), far_cell.end(), std::uint8_t{1}));
+        }
+    }
     std::unordered_set<std::uint64_t> seen;
     seen.reserve(records.size());
     std::vector<std::uint8_t> compressed;
-    std::uint64_t previous_end = slot_header_size;
+    { // the cells' ranges, checked once in file order
+        std::uint64_t previous_end = slot_header_size;
+        for (std::size_t cell = 0; cell < stats.cells; ++cell) {
+            const auto* entry = cmap.data() + cmap_header + cell * cmap_entry;
+            const std::uint64_t cursor = be32(entry + 16), end = cursor + be32(entry + 20);
+            if (cursor < previous_end || end > sfil_size || be32(entry + 24) > (end - cursor) / slot_header_size) fail("invalid CMAP cell range");
+            previous_end = end;
+        }
+    }
+    for (std::uint8_t pass = 0; pass < 2; ++pass) // 0: the global, near and unpaired cells; 1: the far copies
     for (std::size_t cell = 0; cell < stats.cells; ++cell) {
+        if (far_cell[cell] != pass) continue;
         const auto* entry = cmap.data() + cmap_header + cell * cmap_entry;
         std::uint64_t cursor = be32(entry + 16);
         const std::uint64_t end = cursor + be32(entry + 20);
         const auto slots = be32(entry + 24);
-        if (cursor < previous_end || end > sfil_size || slots > (end - cursor) / slot_header_size)
-            fail("invalid CMAP cell range");
-        previous_end = end;
         for (std::uint32_t slot = 0; slot < slots; ++slot) {
             if (end - cursor < header.size()) fail("truncated asset slot");
             in.seekg(static_cast<std::streamoff>(cursor));
@@ -125,6 +185,10 @@ Skate1WorldStats visit_skate1_world(const std::filesystem::path& data_dir,
             ++stats.slots;
             if (seen.insert(asset_id).second) {
                 const auto& metadata = *record->second;
+                if (pass == 1 && !far_detail && (metadata.asset_type == kAtocModel || metadata.asset_type == kAtocTexture)) {
+                    ++(metadata.asset_type == kAtocModel ? stats.far_models_skipped : stats.far_textures_skipped);
+                    continue; // only the far copy has it: not drawn while the near copy is
+                }
                 compressed.resize(stored);
                 read_exact(in, compressed);
                 stats.bytes_read += compressed.size();
@@ -141,8 +205,269 @@ Skate1WorldStats visit_skate1_world(const std::filesystem::path& data_dir,
         }
         if (cursor != end) fail("SFIL slots do not cover their CMAP cell");
     }
-    stats.unique_assets = seen.size();
+    stats.unique_assets = seen.size() - stats.far_models_skipped - stats.far_textures_skipped;
     return stats;
+}
+
+std::string_view skate1_colour_cube_name(std::uint32_t region) {
+    switch (region) {
+    case 0x87: return "cc_financial.rgb";
+    case 0x88: return "cc_suburbs.rgb";
+    case 0x89: return "cc_oldtown.rgb";
+    case 0x8A: return "cc_park.rgb";
+    case 0x8B: return "cc_urbanrez.rgb";
+    case 0x8C: return "cc_danny.rgb";
+    case 0x96: return "cc_xgames.rgb";
+    case 0x97: return "cc_planb.rgb";
+    case 0x99: return "cc_outskirts.rgb";
+    default: return {};
+    }
+}
+
+std::vector<std::uint8_t> read_skate1_colour_cube(const std::filesystem::path& data_dir, std::uint32_t region) {
+    const auto name = skate1_colour_cube_name(region);
+    std::error_code ec;
+    const auto path = data_dir / "big" / "miscboot.big";
+    if (name.empty() || !skate3::io::is_regular_file(path, ec)) return {};
+    const BigArchive archive(path);
+    const auto* entry = archive.find("data/colourcubes/" + std::string(name));
+    return entry ? archive.read(*entry) : std::vector<std::uint8_t>{};
+}
+
+void Skate1ColourLayer::add_arena(std::span<const std::uint8_t> arena) {
+    constexpr std::uint32_t kLayerRecord = 0x00EB000F, kColourLayer = 19;
+    if (arena.size() < 0x34 || std::memcmp(arena.data() + 1, "RW4", 3) != 0) return;
+    const auto u32 = [&](std::uint64_t at) -> std::uint32_t {
+        if (at + 4 > arena.size()) fail("world painter record outside its arena");
+        return be32(arena.data() + at);
+    };
+    const auto f32 = [&](std::uint64_t at) { return std::bit_cast<float>(u32(at)); };
+    const auto u16 = [&](std::uint64_t at) -> std::uint16_t {
+        if (at + 2 > arena.size()) fail("world painter node outside its arena");
+        return static_cast<std::uint16_t>(arena[at] << 8 | arena[at + 1]);
+    };
+    const auto count = u32(0x20), directory = u32(0x30);
+    std::vector<Tile> found;
+    for (std::uint32_t i = 0; i < count; ++i) {
+        if (u32(directory + 24ull * i + 20) != kLayerRecord) continue;
+        const auto record = u32(directory + 24ull * i), size = u32(directory + 24ull * i + 8);
+        if (size < 16 || u32(std::uint64_t{record} + 8) != kColourLayer) continue;
+        const auto tree_index = u32(std::uint64_t{record}), table_index = u32(std::uint64_t{record} + 4);
+        if (tree_index >= count || table_index >= count) fail("world painter layer names a record outside its arena");
+        const std::uint64_t tree = u32(directory + 24ull * tree_index), table = u32(directory + 24ull * table_index);
+        Tile tile;
+        tile.x = f32(tree), tile.z = f32(tree + 4), tile.half_x = f32(tree + 16), tile.half_z = f32(tree + 20);
+        const auto nodes = u32(tree + 32);
+        const std::uint64_t nodes_at = tree + u32(tree + 36);
+        if (nodes > 4096) fail("world painter quadtree too large");
+        for (std::uint32_t n = 0; n < nodes; ++n) {
+            std::array<std::uint16_t, 5> node{};
+            for (unsigned k = 0; k < 5; ++k) node[k] = u16(nodes_at + 10ull * n + 2 * k);
+            tile.nodes.push_back(node);
+        }
+        const auto keys = u32(table + 4);
+        const std::uint64_t keys_at = table + u32(table + 12);
+        if (keys > 4096) fail("world painter key table too large");
+        for (std::uint32_t k = 0; k < keys; ++k) tile.keys.push_back(u32(table + u32(keys_at + 8ull * k))); // a u32 region id
+        found.push_back(std::move(tile));
+    }
+    if (found.empty()) return;
+    const std::lock_guard lock(mutex_);
+    for (auto& tile : found) tiles_.push_back(std::move(tile));
+}
+
+std::size_t Skate1ColourLayer::tile_count() const {
+    const std::lock_guard lock(mutex_);
+    return tiles_.size();
+}
+
+std::optional<std::uint32_t> Skate1ColourLayer::region_at(float x, float z) const {
+    const std::lock_guard lock(mutex_);
+    for (const auto& tile : tiles_) {
+        if (std::abs(x - tile.x) > tile.half_x || std::abs(z - tile.z) > tile.half_z || tile.nodes.empty()) continue;
+        float cx = tile.x, cz = tile.z, hx = tile.half_x, hz = tile.half_z;
+        std::uint16_t node = 0;
+        for (int depth = 0; depth < 16; ++depth) { // a leaf has no children (0xFFFF), the key index is the fifth word
+            const auto& n = tile.nodes[node];
+            if (n[0] == 0xFFFF) return n[4] != 0xFFFF && n[4] < tile.keys.size() ? std::optional<std::uint32_t>(tile.keys[n[4]]) : std::nullopt;
+            hx *= .5f, hz *= .5f;
+            // DoQuadTreeLookup tests the children in order, lower first on a tie: quad[] = (-1,-1), (-1,+1), (+1,-1), (+1,+1) in (x, z)
+            const bool east = x > cx, north = z > cz;
+            const unsigned child = (east ? 2u : 0u) | (north ? 1u : 0u); // 0 = -x-z, 1 = -x+z, 2 = +x-z, 3 = +x+z
+            cx += east ? hx : -hx;
+            cz += north ? hz : -hz;
+            node = n[child];
+            if (node >= tile.nodes.size()) return std::nullopt;
+        }
+        return std::nullopt;
+    }
+    return std::nullopt;
+}
+
+std::vector<Skate2Location> read_skate1_locations(const std::filesystem::path& data_dir) {
+    const auto path = data_dir / "content" / "world" / "stream" / "BAM.loc";
+    std::error_code ec;
+    if (!skate3::io::is_regular_file(path, ec)) return {};
+    skate3::io::ifstream in(path, std::ios::binary);
+    const std::string xml((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    return parse_skate2_location_table(xml);
+}
+
+namespace {
+struct Skate1PlaceRow { const char* locator; const char* title; const char* photo; };
+// BAM.loc's Z_<name> zone locators: the named places of the city (22 in the retail disc and the 2007 preview). The photos are the
+// game's own: Skate 1's Free Skate menu table (BackEndState_FreeSkateOption::mFreeSkateLocations in its source: mNameID = the Z_
+// locator, mFlashImage = source/images/locations/<photo>.swf) names nine of them; Mega Park's is the picture its Party Play row
+// uses (mp_spotbattle_outskirts_megapark) and the DIY park's the one named after it. The others have none.
+constexpr Skate1PlaceRow kSkate1Spots[] = {
+    {"Z_ArtGallery", "Art Gallery", "07_location_photo_artGallery"}, {"Z_Cathedral", "Cathedral", ""}, {"Z_CityHall", "City Hall", ""},
+    {"Z_Community", "Community Center", "08_location_photo_communitycenter"}, {"Z_DIYPark", "DIY Skate Park", "location_photo_DIY"},
+    {"Z_Dyrdek", "Dyrdek", ""}, {"Z_Joel", "Joel", ""}, {"Z_Library", "Library", "34_location_photo_library"},
+    {"Z_Matrix", "Matrix Plaza", "01_location_photo_matrixplaza"}, {"Z_MegaPark", "Mega Park", "14_location_photo_megacompound"},
+    {"Z_Monument", "Monument", ""}, {"Z_Parkade", "Parkade", "03_location_photo_parkade"},
+    {"Z_PJMansion", "PJ Mansion", "11_location_photo_pjmansion"}, {"Z_PlanB", "Plan B", ""}, {"Z_Regs", "Regs", ""},
+    {"Z_School", "School", "10_location_photo_elementaryschool"}, {"Z_SkatePlaza", "Skate Plaza", "05_location_photo_loweroldtown"},
+    {"Z_Slappys", "Slappy's", ""}, {"Z_UrbanResTop", "Urban Res Top", ""}, {"Z_Warehouse", "Warehouse", ""},
+    {"Z_XGames", "X Games", "13_location_photo_xgames"}, {"Z_Zen", "Zen", ""}};
+// each subway station's / skate shop's spawn (its *_maploc is where the map draws the icon)
+constexpr Skate1PlaceRow kSkate1Subways[] = {
+    {"Financial_subway1001_spawn", "Financial 1", ""}, {"Financial_subway1002_spawn", "Financial 2", ""},
+    {"Old_Town_subway1001_spawn", "Old Town 1", ""}, {"Old_Town_subway1002_spawn", "Old Town 2", ""},
+    {"Old_Town_subway1003_spawn", "Old Town 3", ""}, {"suburbs_subway1001_spawn", "Suburbs 1", ""},
+    {"suburbs_subway1002_spawn", "Suburbs 2", ""}, {"suburbs_subway1003_spawn", "Suburbs 3", ""},
+    {"Urban_Res_ArtGallery_subway_spawn", "Art Gallery", ""}};
+constexpr Skate1PlaceRow kSkate1Shops[] = {
+    {"Financial_skateshop1001_spawn", "Financial", ""}, {"Urban_Res_skateshop1001_spawn", "Urban Res", ""},
+    {"old_town_punkshop_spawn", "Old Town Punk Shop", ""}};
+std::string lower_ascii(std::string_view s) {
+    std::string out(s);
+    for (char& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return out;
+}
+} // namespace
+
+std::vector<Skate1TeleportGroup> skate1_teleport_groups(const std::vector<Skate2Location>& locations) {
+    const auto group = [&](const char* title, const auto& rows) {
+        Skate1TeleportGroup g;
+        g.title = title;
+        for (const auto& row : rows)
+            if (find_skate2_location(locations, row.locator)) g.places.push_back({lower_ascii(row.locator), row.locator, row.title, row.photo});
+        return g;
+    };
+    std::vector<Skate1TeleportGroup> out;
+    for (auto g : {group("Spots", kSkate1Spots), group("Subway Stations", kSkate1Subways), group("Skate Shops", kSkate1Shops)})
+        if (!g.places.empty()) out.push_back(std::move(g));
+    return out;
+}
+
+std::string_view skate1_place_photo(std::string_view place) {
+    const auto wanted = lower_ascii(place);
+    for (const auto rows : {std::span<const Skate1PlaceRow>(kSkate1Spots), std::span<const Skate1PlaceRow>(kSkate1Subways), std::span<const Skate1PlaceRow>(kSkate1Shops)})
+        for (const auto& row : rows)
+            if (lower_ascii(row.locator) == wanted) return row.photo;
+    return {};
+}
+
+std::optional<SkateTexture> decode_skate1_photo(std::span<const std::uint8_t> rx2, std::span<const std::uint8_t> geo, std::string name) {
+    auto pieces = decode_rx2_ui_textures(rx2, name);
+    if (pieces.empty()) return std::nullopt;
+    // The picture's shapes (.geo, big-endian): "Sk8\0", ..., shape count at +16, shape offsets from +20; a shape = u32, a colour
+    // (4 floats), the texture number (+20, as in the texture's name "<n>.Texture"), a 2 x 2 matrix and a translation (+24..+47:
+    // vertex -> that texture's texel), u32 triangle count (+48), then the triangles' corners (x, y; y down).
+    struct Piece { const SkateTexture* texture; float x0, y0, x1, y1, tx, ty; };
+    std::vector<Piece> placed;
+    const auto u32 = [&](std::size_t at) { return be32(geo.data() + at); };
+    const auto f32 = [&](std::size_t at) { return std::bit_cast<float>(be32(geo.data() + at)); };
+    if (geo.size() >= 24 && std::memcmp(geo.data(), "Sk8", 4) == 0 && u32(16) <= 16 && 20 + 4ull * u32(16) <= geo.size())
+        for (std::uint32_t s = 0; s < u32(16); ++s) {
+            const std::size_t at = u32(20 + 4ull * s);
+            if (at + 52 > geo.size()) { placed.clear(); break; }
+            const auto number = u32(at + 20), triangles = u32(at + 48);
+            if (f32(at + 24) != 1.f || f32(at + 28) != 0.f || f32(at + 32) != 0.f || f32(at + 36) != 1.f || !triangles || triangles > 64 ||
+                at + 52 + 24ull * triangles > geo.size()) { placed.clear(); break; }
+            const SkateTexture* texture = nullptr;
+            const std::string suffix = "\\" + std::to_string(number) + ".Texture";
+            for (const auto& p : pieces) if (p.name.ends_with(suffix)) texture = &p;
+            if (!texture) { placed.clear(); break; }
+            Piece piece{texture, 1e30f, 1e30f, -1e30f, -1e30f, f32(at + 40), f32(at + 44)};
+            for (std::uint32_t v = 0; v < 3 * triangles; ++v) {
+                const float x = f32(at + 52 + 8ull * v), y = f32(at + 56 + 8ull * v);
+                piece.x0 = std::min(piece.x0, x), piece.y0 = std::min(piece.y0, y), piece.x1 = std::max(piece.x1, x), piece.y1 = std::max(piece.y1, y);
+            }
+            placed.push_back(piece);
+        }
+    if (placed.empty()) return std::move(pieces.front()); // no readable layout: the first piece alone
+    float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f;
+    for (const auto& p : placed) x0 = std::min(x0, p.x0), y0 = std::min(y0, p.y0), x1 = std::max(x1, p.x1), y1 = std::max(y1, p.y1);
+    const auto width = static_cast<std::uint32_t>(std::lround(x1 - x0)), height = static_cast<std::uint32_t>(std::lround(y1 - y0));
+    if (!width || !height || width > 4096 || height > 4096) return std::move(pieces.front());
+    SkateTexture out;
+    out.name = std::move(name);
+    out.width = width;
+    out.height = height;
+    out.rgba.assign(std::size_t{width} * height * 4, 0);
+    for (const auto& p : placed) {
+        const auto px0 = static_cast<long>(std::lround(p.x0 - x0)), py0 = static_cast<long>(std::lround(p.y0 - y0));
+        const auto w = static_cast<long>(std::lround(p.x1 - p.x0)), h = static_cast<long>(std::lround(p.y1 - p.y0));
+        const auto sx0 = static_cast<long>(std::lround(p.x0 + p.tx)), sy0 = static_cast<long>(std::lround(p.y0 + p.ty)); // the texel of the shape's corner
+        for (long y = 0; y < h; ++y)
+            for (long x = 0; x < w; ++x) {
+                const long sx = sx0 + x, sy = sy0 + y;
+                if (sx < 0 || sy < 0 || sx >= static_cast<long>(p.texture->width) || sy >= static_cast<long>(p.texture->height)) continue;
+                std::memcpy(out.rgba.data() + (static_cast<std::size_t>(py0 + y) * width + static_cast<std::size_t>(px0 + x)) * 4,
+                            p.texture->rgba.data() + (static_cast<std::size_t>(sy) * p.texture->width + static_cast<std::size_t>(sx)) * 4, 4);
+            }
+    }
+    return out;
+}
+
+std::optional<SkateTexture> read_skate1_photo(const std::filesystem::path& data_dir, std::string_view photo) {
+    const auto base = "source/images/locations/" + std::string(photo);
+    const auto rx2 = read_skate1_fe_file(data_dir, base + ".rx2");
+    if (rx2.empty()) return std::nullopt;
+    return decode_skate1_photo(rx2, read_skate1_fe_file(data_dir, base + ".geo"), std::string(photo));
+}
+
+std::vector<std::uint8_t> read_skate1_fe_file(const std::filesystem::path& data_dir, std::string_view path) {
+    std::error_code ec;
+    const auto archive_path = data_dir / "fe" / "screens.big";
+    if (!skate3::io::is_regular_file(archive_path, ec)) return {};
+    const BigArchive archive(archive_path);
+    const auto* entry = archive.find("data/fe/" + std::string(path));
+    return entry ? archive.read(*entry) : std::vector<std::uint8_t>{};
+}
+
+std::vector<std::pair<std::string, Skate1MaterialRule>> read_skate1_material_rules(const std::filesystem::path& data_dir, std::span<const std::string> shaders) {
+    std::vector<std::pair<std::string, Skate1MaterialRule>> out;
+    const auto slurp = [&](const char* name) {
+        std::error_code ec;
+        const auto path = data_dir / "db" / name;
+        if (!skate3::io::is_regular_file(path, ec)) return std::vector<std::uint8_t>{};
+        skate3::io::ifstream in(path, std::ios::binary);
+        return std::vector<std::uint8_t>((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    const auto vlt = slurp("skater.vlt"), bin = slurp("skater.bin");
+    if (vlt.empty() || bin.empty()) return out;
+    // Skate 1's one vault holds its classes and its collections (as Skate 2's skater.vlt: skate2_data.cpp)
+    const auto db = AttribDatabase::load(vlt, bin, vlt, bin);
+    const std::uint64_t material_class = attrib_hash64("material_model");
+    constexpr std::uint64_t techniques = 0xE77B90B74BFA03A5ull; // Sk8::Render::tTechniqueData[]: RefSpec technique, RefSpec drawOrder, const char* effectName
+    for (const auto& shader : shaders) {
+        if (!shader.starts_with("model_")) continue;
+        const auto* collection = db.find_collection(material_class, attrib_hash64(std::string_view(shader).substr(6)));
+        if (!collection) continue;
+        Skate1MaterialRule rule;
+        if (const auto f = db.resolve_field(*collection, techniques); f && f->value && f->value->array)
+            for (const auto& item : f->value->array->items)
+                if (item.size() >= 52) { rule.effect = f->value->heap_string(be32(item.data() + 48)); break; }
+        if (rule.effect == "diffuseanimmap")
+            if (const auto f = db.resolve_field(*collection, std::string_view("waterspeed")); f && f->value && f->value->raw.size() >= 8)
+                rule.uv_speed = {std::bit_cast<float>(be32(f->value->raw.data())), std::bit_cast<float>(be32(f->value->raw.data() + 4))};
+        rule.decal = rule.effect == "decalmap" || rule.effect == "decalincandescentmap";
+        if (!std::isfinite(rule.uv_speed[0]) || !std::isfinite(rule.uv_speed[1])) rule.uv_speed = {};
+        if (rule.decal || rule.uv_speed[0] != 0.f || rule.uv_speed[1] != 0.f) out.emplace_back(shader, std::move(rule));
+    }
+    return out;
 }
 
 } // namespace skate3::assets

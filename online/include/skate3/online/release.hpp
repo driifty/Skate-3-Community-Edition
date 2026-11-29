@@ -10,6 +10,9 @@ namespace skate3::online {
 // The build the executable carries: a release's when private/online/release-secret.txt was there at build time, else
 // the development build, which no release server takes.
 Build release_build();
+// The key Community Edition map packs are sealed with (viewer/map_pack.hpp): derived from the release key like the build
+// secret, but with no version in it. All zero in the development build (its packs open only in development builds).
+Key32 map_pack_secret();
 std::string_view release_version();  // "0.3.6"
 std::string_view default_server();   // "host:port"
 // The build string players are matched on: the Rust game's own, so this game shares its lobbies.

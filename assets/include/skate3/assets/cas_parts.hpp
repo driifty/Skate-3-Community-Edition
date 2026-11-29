@@ -83,6 +83,17 @@ struct CasPartGeometry {
 // be anything (the Deerman's head has none: it gets zero secondary UVs like every other slot without the stream).
 CasPartGeometry read_cas_part_geometry(std::span<const std::uint8_t> rx2, std::string_view slot, bool hair_uv2 = true);
 
+// ==== online ==== what a Skate 2 game's skinning tables take from a part model (its pegasus::tRModelData, as the Rust port's
+// render.rs RenderModelData::parse reads it): the bone names and inverse bind matrices as stored (row vectors), the model's packed
+// skin matrix count (+48, m_iTotalNumBones) and its bounding box (+0 min, +16 max). Throws on a file that is not a part model.
+struct Rx2ModelSkin {
+    std::vector<std::string> bones;
+    std::vector<std::array<float, 16>> inverse_bind;
+    std::uint16_t total_bone_count = 0;
+    std::array<float, 3> minimum{}, maximum{};
+};
+Rx2ModelSkin read_rx2_model_skin(std::span<const std::uint8_t> rx2);
+
 // The record's morph values (Record::morphs by cac_morph_params name, fat / thin from Body Shape) and the weight a target gets
 // (retail_character.morph_weight; HOST: TU3's own CASMorph blend is not traced).
 struct CasMorphValues {

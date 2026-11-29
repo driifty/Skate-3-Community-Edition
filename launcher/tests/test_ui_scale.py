@@ -48,6 +48,8 @@ def test_fit_scale_finds_the_largest_step_that_fits() -> None:
 def window(qtbot, tmp_path, monkeypatch):
     shutil.copytree(LAUNCHER / "assets", tmp_path / "assets")  # the stylesheet (resources = the root given)
     monkeypatch.setattr(controllers_page.DeviceManager, "start", lambda self: None)  # never read a pad
+    from backend.controllers import devices
+    monkeypatch.setattr(devices, "WINDOWS", False)  # nor XInput / joysticks / keys, which the page reads on every tick
     services = Services.create(tmp_path)
     from gui.main_window import MainWindow
     w = MainWindow(services)
@@ -74,26 +76,38 @@ def test_a_small_window_draws_the_controllers_page_smaller_and_whole(qtbot, wind
     _settle(qtbot, w)
     assert w.ui_scale == 1.0
     sidebar, brand = w.ui.sidebar.width(), w.ui.brandLabel.pixmap().height()
+    title_font = w.ui.modsTitle.font().pointSizeF()
 
     w.resize(1280, 800)
     _settle(qtbot, w)
     assert ui_scale.MIN_SCALE < w.ui_scale < 1.0
     need = w._ui_need()
-    assert need.width() <= w.content.width() and need.height() <= w.content.height()
+    assert need.width() <= w.ui.pages.width() and need.height() <= w.ui.pages.height()
     assert w.controllers.ui.controlsScroll.verticalScrollBar().maximum() == 0  # nothing to scroll: it all fits
-    assert w.ui.sidebar.width() < sidebar and w.ui.brandLabel.pixmap().height() < brand
+    # only the Controllers page scales (user, 2026-11-28): the sidebar and the other pages keep their full size
+    assert w.ui.sidebar.width() == sidebar and w.ui.brandLabel.pixmap().height() == brand
+    assert w.content.styleSheet() == "" and w.ui.modsTitle.font().pointSizeF() == title_font
+    assert w.ui.controllersPage.styleSheet() != ""
     small = w.ui_scale
 
     w.resize(1500, 950)  # a bit bigger: a bigger scale, still whole
     _settle(qtbot, w)
     assert w.ui_scale > small
     assert w.controllers.ui.controlsScroll.verticalScrollBar().maximum() == 0
+    bigger = w.ui_scale
+
+    w.navigate(1)  # another page in front: resizing the window leaves the Controllers page's scale alone
+    w.resize(1280, 800)
+    _settle(qtbot, w)
+    assert w.ui_scale == bigger and w.ui.sidebar.width() == sidebar
+    w.navigate(w.CONTROLLERS_PAGE)  # back on Controllers: fitted again at once
+    assert w.ui_scale == small
 
     w.resize(2560, 1400)  # back to full size: exactly the sizes it started with
     _settle(qtbot, w)
     assert w.ui_scale == 1.0
     assert w.ui.sidebar.width() == sidebar and w.ui.brandLabel.pixmap().height() == brand
-    assert w.content.styleSheet() == ""
+    assert w.ui.controllersPage.styleSheet() == ""
 
 
 def test_a_tiny_window_stops_at_the_smallest_scale_and_scrolls(qtbot, window) -> None:

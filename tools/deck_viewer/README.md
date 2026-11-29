@@ -2574,7 +2574,8 @@ The pause crossbar rows open the game's own screens (research/PAUSE_SUBMENUS.md 
   `streetsweeper` (moved world objects back, their SKATER.P records cleared), `zombie` (Free Play only: pedestrians chase you,
   needs `--living-world`), `miniskaters` / `mcfly` (Free Play only: small big-headed skater / board without trucks and wheels;
   enter again to switch off; leaving Free Play switches them off), `deadspacetoo` (Isaac Clarke unlocked), `dontbesomayo`
-  (Miracle Whip park objects and clothing unlocked). Unlocks are saved to the profile; the switches last the session. Credits,
+  (Miracle Whip park objects and clothing unlocked), `onion` (CE's own: every skater's hat 5x bigger, in any mode; enter again
+  to switch off). Unlocks are saved to the profile; the switches last the session. Credits,
   Videos list.
 
 - **Create > Replay Editor**: the last 3 minutes of play are recorded (30 fps). RB plays / pauses, LT / RT scrub, D-pad
@@ -2677,11 +2678,12 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
   launched by controller_config.bat: RPCS3's Gamepad Settings dialog, dark), and the manager reloads the files within two
   seconds of a change (`PAD config reloaded`). Research: research/RPCS3_INPUT_CONFIG.md, research/RPCS3_PAD_HANDLERS.md.
 - **Button prompts (2026-11-23, HOST):** the on-screen button pictures follow the pad used last. A PlayStation pad (DS3 /
-  DS4 / DualSense over HID) shows the PS3 game's own pictures, read at run time from the player's PS3 copy of the game
-  (`--ps3-files DIR` / config.ini `[controls] ps3_files`, `SKATE3_PS3_FILES`, `gamedata\ps3`: its `fedynamic.big`, or a
-  loose `buttons.rps3` / `.psg`); without a PS3 copy the Xbox pictures stay. `--button-prompts auto|xbox|playstation`
-  (config.ini `button_prompts`) overrides the detector. `BUTTON_PROMPTS` lines in the log say what was loaded and which
-  style shows. Hidden test: `--virtual-pad dualsense --ps3-files DIR`. Research: research/BUTTON_PROMPTS.md.
+  DS4 / DualSense over HID) shows the PS3 game's own pictures, built into the game since 2026-11-28
+  (`assets/art/ps3_buttons/buttons.rps3`, no PS3 copy needed). A PS3 copy can be named instead (`--ps3-files DIR` /
+  config.ini `[controls] ps3_files`, `SKATE3_PS3_FILES`: its `fedynamic.big`, or a loose `buttons.rps3` / `.psg`).
+  `--button-prompts auto|xbox|playstation` (config.ini `button_prompts`) overrides the detector. `BUTTON_PROMPTS` lines
+  in the log say what was loaded and which style shows. Hidden test: `--virtual-pad dualsense`. Research:
+  research/BUTTON_PROMPTS.md.
 - **Keyboard (2026-11-08):** the game is played on the controller only. The keyboard keeps **F1** (hide / show the console
   window the launcher opened; an error exit shows it again), **F3** (frame-rate cap on / off), **Alt+Enter** (borderless window
   on / off), **Up / Down arrow** (picture exposure in play, 2026-11-11, see Exposure below), **F5** (1.0 bounce pop) and typing in the name / cheat-code boxes (letters, digits, Space, Shift, Backspace; Enter accepts, Esc cancels;

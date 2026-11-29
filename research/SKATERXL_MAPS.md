@@ -23,8 +23,9 @@ adds); HDRP-like looks and parallax occlusion mapping only on the better-graphic
 | Checks | ctest `unity_bundle_tests` (codecs); `skate3_skaterxl_inspect <map> ...` (real maps, prints counts, winding checks and a checksum of the loaded map; `--lightmaps` the baked-lighting setup, `--dump-lightmaps DIR` the occlusion images, `--shaders` each shader's property names, `--volumes` the post-processing stack, `--bake` the collision bake); `SKATERXL_TIMING=1` / `SKATE3_BAKE_TIMING=1` time each part of the load / bake |
 
 Start the game on one like a custom map: `skate3_deck_viewer retail "<Documents>\SkaterXL\mod.io\mods\<id>\<map file>"`.
-The game lists every map in `Documents\SkaterXL\Maps` and `Documents\SkaterXL\mod.io\mods` (one folder deep) with the
-custom maps (`find_custom_maps`).
+The game lists every map in the linked folders (config.ini `[maps] skaterxl_maps`, one folder deep) with the custom maps
+(`find_custom_maps`). Since 2026-11-29 it no longer reads `Documents\SkaterXL\Maps` / `mod.io\mods` by itself (user: linking
+that folder listed every map twice).
 
 ## What a map file is (INFERRED from the files; four maps surveyed: Palm Lane, Skatepark Tampa 2023, Primitive Skatepark, 116 Highschool)
 

@@ -217,8 +217,8 @@ constexpr std::uint32_t shadow_tile = 512, shadow_atlas_width = 3 * shadow_tile;
 constexpr VkFormat shadow_blur_format = VK_FORMAT_R16G16_UNORM;
 constexpr VkFormat shadow_raw_format = VK_FORMAT_R8G8B8A8_UNORM;
 // The frame block's stride (one per frame in flight) and the most it may hold: past Vulkan's guaranteed 16 384 since the Street
-// Lamps' colours and temperatures and the neon lights (16 944 bytes); every desktop GPU's maxUniformBufferRange is 65 536 or
-// more, and the device is checked at start (device_check below).
+// Lamps' colours and temperatures and the neon lights (16 944 bytes; 17 968 with the custom maps' light shapes); every desktop GPU's
+// maxUniformBufferRange is 65 536 or more, and the device is checked at start (device_check below).
 constexpr VkDeviceSize shadow_uniform_stride = 32768;
 constexpr VkDeviceSize glow_lookup_bytes = glow_texture_slots * sizeof(std::uint32_t);
 constexpr std::size_t runtime_glow_limit = glow_mask_limit + 8;
@@ -234,7 +234,7 @@ constexpr float neon_tube_radius = 0.25f;
 // Their light (map.frag host_neon_light): the arrows nearest the camera, each as points along its tube; a point's reach (m), the
 // inverse square's softening (m^2) and the light of a whole arrow (linear, x its colour; split between its points). HOST display
 // choices.
-constexpr std::size_t host_max_neon = 6, host_neon_points_per = 5; // map.frag host_neon_*: the block's last 688 bytes
+constexpr std::size_t host_max_neon = 6, host_neon_points_per = 5; // map.frag host_neon_*: 688 bytes, before host_lamp_shapes
 constexpr float neon_light_range = 8.f, neon_light_soft = 0.6f, neon_light_strength = 7.5f; // x 2.5 after the user's first look
 // The neon paths' tubes (append_neon_path): quads round a tube, rings in each end cap.
 constexpr int neon_path_sides = 10, neon_path_cap_rings = 3;
@@ -306,7 +306,8 @@ struct ShadowUniform {
     float host_halo_screen[4]; // framebuffer pixel to band scale
     std::uint32_t host_halo_masks[host_halo_bands][4]; // horizontal bands in xy, vertical bands in zw
     float host_sun_temperature[4], host_lamp_temperature[4]; // linear RGB, w = enabled
-    // Packed RGB9, colour override bit, then two form bits. Ranges use half-metre units.
+    // Packed RGB9, colour override bit, then two form bits, then (lamps) bit 30 lit day and night, bit 31 lit as a Blender light
+    // (HostLampStyle::day / physical). Ranges use half-metre units.
     std::uint32_t host_lamp_colours[host_max_lamps / 4][4], host_head_colours[host_max_lamp_heads / 4][4];
     std::uint32_t host_lamp_ranges[host_max_lamps / 16][4];
     // HOST Neon Indicators' light (map.frag host_neon_light): x the arrows, y a point's reach, z the softening; per arrow its centre
@@ -315,6 +316,12 @@ struct ShadowUniform {
     float host_neon_arrows[host_max_neon][4];
     float host_neon_colours[host_max_neon][4];
     float host_neon_points[host_max_neon * host_neon_points_per][4];
+    // per host_lamps entry, a custom map's Blender light (HostLampStyle::shape): an area light's half width (xyz) and half height
+    // (w); a spot light's Spot Blend (w); zero otherwise (map.frag host_lamp_reach)
+    float host_lamp_shapes[host_max_lamps][4];
+    // ==== skate 2 world ==== FrameParams::skate2_*: [0] g_FogK1 (w = 1: Skate 2's fog on), [1] g_FogColour, [2] / [3] Skate 2's sky
+    // m_params[0] / [1], [4] x = 1: the sky's are set (map.frag s2_fog, the Skate 2 sky).
+    float skate2_environment[5][4];
 };
 static_assert(sizeof(ShadowUniform) <= shadow_uniform_stride);
 // The block is one descriptor range: the device's maxUniformBufferRange must hold it (checked where the device is picked).
@@ -323,7 +330,7 @@ static_assert(offsetof(ShadowUniform, water_time) == 336);
 
 std::uint32_t pack_lamp_colour(const HostLampStyle& style) {
     constexpr std::uint32_t has_colour = 1u << 27;
-    const auto form = static_cast<std::uint32_t>(style.form) << 28;
+    const auto form = (static_cast<std::uint32_t>(style.form) << 28) | (style.day ? 1u << 30 : 0u) | (style.physical ? 1u << 31 : 0u);
     if (!style.custom_colour) return form;
     const auto channel = [](float value) {
         return static_cast<std::uint32_t>(std::lround(std::clamp(value, 0.f, 1.f) * 511.f));
@@ -334,6 +341,8 @@ std::uint32_t pack_lamp_colour(const HostLampStyle& style) {
 HostLampForm lamp_form(const ShadowUniform& u, std::size_t i) {
     return static_cast<HostLampForm>((u.host_lamp_colours[i / 4][i % 4] >> 28) & 3u);
 }
+
+bool lamp_physical(const ShadowUniform& u, std::size_t i) { return (u.host_lamp_colours[i / 4][i % 4] >> 31) != 0u; }
 
 float lamp_range(const ShadowUniform& u, std::size_t i, bool spot, float size) {
     const auto raw = (u.host_lamp_ranges[i / 16][(i / 4) % 4] >> (8 * (i % 4))) & 255u;
@@ -881,6 +890,9 @@ struct VulkanRenderer::Impl {
     };
     std::map<TextureCacheKey, AnimatedDecal> animated_decals;
     std::array<Buffer, frames_in_flight> animated_staging{};
+    // ==== skate 2 world ==== FrameParams::colour_lut_update: the texels last copied into the colour LUT, and each frame slot's staging.
+    std::array<Buffer, frames_in_flight> colour_lut_staging{};
+    std::shared_ptr<const assets::SkateTexture> colour_lut_uploaded;
     std::vector<Texture> cube_textures; // [0] = 1x1 white cube, then VisualMapData::environment_textures
     std::vector<std::pair<std::uint32_t,std::uint32_t>> ui_sizes;
     std::vector<Texture> ui_textures; // [0] = white, then the original frontend RX2 textures
@@ -982,6 +994,11 @@ struct VulkanRenderer::Impl {
     double stats_draw_calls = 0, stats_draw_items = 0, stats_map_triangles = 0, stats_map_ranges = 0, stats_visible_clusters = 0,
            stats_area_culled = 0, stats_blend_triangles = 0, stats_cull_ms = 0, stats_primitives = 0, stats_curtain_culled = 0, stats_anti = 0;
     VkQueryPool stats_pool = VK_NULL_HANDLE; // pipeline statistics: input-assembly primitives over the whole frame
+    // ... and the opaque map draws' fragment shader invocations (RENDER_STATS map_fragments: over the internal size's pixels, the
+    // map's overdraw; HOST measurement for custom maps' frame time, research/CUSTOM_MAPS.md "Drawing custom maps fast")
+    VkQueryPool map_fragment_pool = VK_NULL_HANDLE;
+    std::array<bool, frames_in_flight> map_fragments_written{};
+    double stats_map_fragments = 0, stats_pixels = 0;
     // Per-frame GPU time (timestamps, read_timing) and CPU recording time (acquire to submit) for the RENDER_STATS windows.
     double last_gpu_ms = 0, last_record_ms = 0, stats_gpu_ms = 0, stats_record_ms = 0;
     std::uint32_t stats_gpu_frames = 0;
@@ -991,6 +1008,9 @@ struct VulkanRenderer::Impl {
     // SKATE3_PROXY_AB=1 (HOST measurement): the proxy world alternates off (every Pres cell in full detail) / on per RENDER_STATS window.
     bool proxy_ab = false;
     bool frame_cull = true; // this frame's effective FrameParams::frustum_cull
+    bool map_host_islands = false; // the map's islands are a map pack's levels of detail (VisualMapData::host_islands)
+    // HOST performance: HOST-block maps drawn nearest first (cull_clusters front_to_back); SKATE3_FRONT_TO_BACK=0 turns it off (A / B).
+    bool host_front_to_back = [] { char* v = nullptr; std::size_t n = 0; const bool off = _dupenv_s(&v, &n, "SKATE3_FRONT_TO_BACK") == 0 && v && *v == '0'; std::free(v); return !off; }();
     // ==== proxy world ==== the map's Pres cell residency (VisualMapData::residency) and this frame's selection (select_residency).
     // While it is active the map draws through the culled ranges even without frustum culling (an unloaded cell is not drawn).
     MapResidency map_residency;
@@ -1967,7 +1987,16 @@ struct VulkanRenderer::Impl {
             q.queryType = VK_QUERY_TYPE_PIPELINE_STATISTICS;
             q.queryCount = frames_in_flight;
             q.pipelineStatistics = VK_QUERY_PIPELINE_STATISTIC_INPUT_ASSEMBLY_PRIMITIVES_BIT;
-            check(vkCreateQueryPool(device, &q, nullptr, &stats_pool), "vkCreateQueryPool(render stats)");
+            // SKATE3_MAP_FRAGMENTS=1: the opaque map draws' fragment shader invocations instead of the frame's primitives (two
+            // pipeline statistics queries cannot be active at once)
+            char* mf = nullptr;
+            std::size_t mf_length = 0;
+            const bool map_fragments = _dupenv_s(&mf, &mf_length, "SKATE3_MAP_FRAGMENTS") == 0 && mf && *mf == '1';
+            std::free(mf);
+            if (map_fragments) {
+                q.pipelineStatistics = VK_QUERY_PIPELINE_STATISTIC_FRAGMENT_SHADER_INVOCATIONS_BIT;
+                check(vkCreateQueryPool(device, &q, nullptr, &map_fragment_pool), "vkCreateQueryPool(map fragments)");
+            } else check(vkCreateQueryPool(device, &q, nullptr, &stats_pool), "vkCreateQueryPool(render stats)");
         }
     }
 
@@ -1979,6 +2008,12 @@ struct VulkanRenderer::Impl {
             if (vkGetQueryPoolResults(device, stats_pool, frame, 1, sizeof primitives, &primitives, sizeof primitives, VK_QUERY_RESULT_64_BIT) ==
                 VK_SUCCESS)
                 stats_primitives += static_cast<double>(primitives);
+        }
+        if (map_fragment_pool && map_fragments_written[frame]) {
+            std::uint64_t fragments = 0;
+            if (vkGetQueryPoolResults(device, map_fragment_pool, frame, 1, sizeof fragments, &fragments, sizeof fragments, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
+                stats_map_fragments += static_cast<double>(fragments);
+            map_fragments_written[frame] = false;
         }
         stats_draw_calls += static_cast<double>(recorded_calls);
         stats_draw_items += static_cast<double>(recorded_items);
@@ -2007,6 +2042,8 @@ struct VulkanRenderer::Impl {
                   << " of " << map_curtains.size() << " actors_drawn " << actor_drawn_scene << " actors_hidden " << actor_hidden << " actors_culled "
                   << actor_culled_scene << " actor_tile_culls " << actor_culled_tiles << " map_blend_triangles " << stats_blend_triangles / n << " of "
                   << map_blend_indices / 3 << " cull_ms " << stats_cull_ms / n << (map_islands ? " islands" : " host_blocks");
+        if (map_fragment_pool && stats_pixels > 0)
+            std::cout << " map_fragments " << stats_map_fragments / n << " per_pixel " << stats_map_fragments / stats_pixels;
         if (map_residency.active())
             std::cout << " resident_cells " << stats_resident_cells / n << " of " << map_residency.cells.size() << " full_sets " << stats_full_sets / n
                       << " proxy_cells " << stats_proxy_sets / n << " residency_hidden " << stats_residency_hidden / n << " focus_cell "
@@ -2016,6 +2053,7 @@ struct VulkanRenderer::Impl {
         stats_frames = 0;
         stats_draw_calls = stats_draw_items = stats_map_triangles = stats_map_ranges = stats_visible_clusters = stats_area_culled =
             stats_blend_triangles = stats_cull_ms = stats_primitives = stats_curtain_culled = stats_anti = stats_gpu_ms = stats_record_ms = 0;
+        stats_map_fragments = stats_pixels = 0;
         stats_gpu_frames = 0;
         if (cull_ab || proxy_ab) ab_off = !ab_off;
     }
@@ -2651,6 +2689,8 @@ struct VulkanRenderer::Impl {
         destroy_reflect_cube();
         for(Texture& t:colour_lut_textures)destroy_image(t.image,t.memory,t.view);
         colour_lut_textures.clear();
+        for (auto& staging : colour_lut_staging) destroy(staging);
+        colour_lut_uploaded.reset();
     }
 
     void set_colour_lut(const assets::SkateTexture& texture){
@@ -2658,6 +2698,17 @@ struct VulkanRenderer::Impl {
         vkDeviceWaitIdle(device);for(Texture& t:colour_lut_textures)destroy_image(t.image,t.memory,t.view);upload_textures(std::span(&texture,1),false,false,&colour_lut_textures);
         // Reset internal targets to refresh all descriptors before the next draw.
         destroy_render_targets();
+    }
+    // ==== skate 1 world ==== set_colour_lut without destroy_render_targets(): the six bloom sets' binding 2 is the only descriptor that holds the LUT view.
+    void update_colour_lut(const assets::SkateTexture& texture){
+        if(texture.width!=1024||texture.height!=32||texture.rgba.size()!=1024*32*4)throw std::invalid_argument("colour LUT must contain original32^3 RGB");
+        vkDeviceWaitIdle(device);for(Texture& t:colour_lut_textures)destroy_image(t.image,t.memory,t.view);upload_textures(std::span(&texture,1),false,false,&colour_lut_textures);
+        for(const VkDescriptorSet set:bloom_sets){
+            if(!set)continue;
+            const VkDescriptorImageInfo image{blur_sampler,colour_lut_textures.back().view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+            VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};write.dstSet=set;write.dstBinding=2;write.descriptorCount=1;
+            write.descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;write.pImageInfo=&image;vkUpdateDescriptorSets(device,1,&write,0,nullptr);
+        }
     }
     void set_board_occlusion(const assets::SkateTexture& texture) {
         if (!texture.width || !texture.height || texture.rgba.size() != std::size_t{texture.width} * texture.height * 4)
@@ -2740,6 +2791,10 @@ struct VulkanRenderer::Impl {
             const bool spot = dir[3] > -0.5f;
             const float size = spot ? std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]) : -dir[3] - 1.f;
             ranges[i] = lamp_range(u, i, spot, size) + (lamp_form(u, i) == HostLampForm::tube ? size : 0.f) + 0.05f;
+            if (lamp_physical(u, i) && lamp_form(u, i) == HostLampForm::softbox) { // an area light reaches from its rectangle's edge
+                const auto& shape = u.host_lamp_shapes[i];
+                ranges[i] += std::sqrt(shape[0] * shape[0] + shape[1] * shape[1] + shape[2] * shape[2] + shape[3] * shape[3]);
+            }
         }
         constexpr float head_range = 0.95f;
         float half_width = 48.f;
@@ -2993,6 +3048,22 @@ struct VulkanRenderer::Impl {
                 else if (len > 0.f) { u.host_sun[0] = s.x / len; u.host_sun[1] = s.y / len; u.host_sun[2] = s.z / len; }
                 else { u.host_sun[0] = .35f; u.host_sun[1] = .85f; u.host_sun[2] = .4f; } // no world sun: the stand-in's (map.frag)
             }
+            // ==== skate 2 world ==== FrameParams::world_sun: host_sun.w = 1 tells map.frag to light the characters' native programs and
+            // Skate 2's sky with it in place of their banks' g_vLightDir (an HDRI sun of the Graphics Overhaul keeps the lead).
+            if (const Vec3 s = p.world_sun; (s.x != 0.f || s.y != 0.f || s.z != 0.f) && !(l.dynamic_lighting && l.sun_from_sky)) {
+                const float len = std::sqrt(s.x * s.x + s.y * s.y + s.z * s.z);
+                u.host_sun[0] = s.x / len; u.host_sun[1] = s.y / len; u.host_sun[2] = s.z / len; u.host_sun[3] = 1.f;
+            }
+            std::fill(&u.skate2_environment[0][0], &u.skate2_environment[0][0] + 20, 0.f);
+            if (p.skate2_environment) {
+                std::copy(p.skate2_fog_k1.begin(), p.skate2_fog_k1.end(), u.skate2_environment[0]);
+                u.skate2_environment[0][3] = 1.f;
+                std::copy(p.skate2_fog_colour.begin(), p.skate2_fog_colour.end(), u.skate2_environment[1]);
+                std::copy(p.skate2_sky[0].begin(), p.skate2_sky[0].end(), u.skate2_environment[2]);
+                std::copy(p.skate2_sky[1].begin(), p.skate2_sky[1].end(), u.skate2_environment[3]);
+                u.skate2_environment[4][0] = 1.f;
+                u.skate2_environment[4][1] = p.skate2_tone ? 1.f : 0.f;
+            }
             if (const auto glow_lamps = host_lamps(); glow_lamps && !glow_lamps->glows.empty()) {
                 // custom maps: the emissive objects' halos (whatever the Street Lamps setting): the nearest 16 within 400 m
                 std::vector<std::pair<float, std::size_t>> near_glows;
@@ -3011,7 +3082,16 @@ struct VulkanRenderer::Impl {
                 }
                 u.host_glow_params[0] = static_cast<float>(ng);
             }
-            if (l.street_lamps != 0) {
+            // Street Lamps: lit by the setting (Auto: while a custom sky's light level is below dusk, map.frag host_lamp_strength; On:
+            // always). A custom map's Blender lights lit day and night (HostLampStyle::day) are sent whatever the setting and the time
+            // of day; the others (every street lamp, a night-only light) only while the street lamps are lit, so a day's 64 lights are
+            // the day lights (map.frag host_lamp_level: a day light at full strength, the others at the street lamps').
+            const auto lit_lamps = host_lamps();
+            const bool night_lit = l.street_lamps == 2 || (l.street_lamps == 1 && u.host_sky[0] != 0.f && l.sky_median * l.sky_scale <= 0.1751f);
+            const auto day_style = [](const HostLampStyle& style) { return style.day; };
+            const bool day_lamps = lit_lamps && (std::any_of(lit_lamps->light_styles.begin(), lit_lamps->light_styles.end(), day_style) ||
+                                                 std::any_of(lit_lamps->spot_styles.begin(), lit_lamps->spot_styles.end(), day_style));
+            if (night_lit || day_lamps) {
                 // A lamp crossing the selection boundary must have zero weight.
                 // Use the current camera's first excluded distance for the fade.
                 const auto pick = [&](auto&& points, std::size_t count, std::size_t most, bool heads, auto&& write) {
@@ -3061,8 +3141,10 @@ struct VulkanRenderer::Impl {
                     }
                     return n;
                 };
-                if (const auto lamps = host_lamps()) {
+                if (const auto& lamps = lit_lamps) {
                     // the lamps and the spotlights (weight 12, a 35 degree cone) as one list of lights; their heads and the spots glow
+                    // (at night only: map.frag's glow and halo follow the street lamps). A Blender light's weight is its Power's
+                    // (style.intensity, debug_viewer.cpp custom_map_lamp), its size the inverse square's softening.
                     struct Light { std::array<float, 4> at; std::array<float, 4> dir; HostLampStyle style; };
                     std::vector<Light> lights;
                     lights.reserve(lamps->lights.size() + lamps->spots.size());
@@ -3071,16 +3153,30 @@ struct VulkanRenderer::Impl {
                         const float size = i < lamps->light_sizes.size() ? lamps->light_sizes[i] : 1.f;
                         const auto& q = lamps->lights[i];
                         const HostLampStyle style = i < lamps->light_styles.size() ? lamps->light_styles[i] : HostLampStyle{};
-                        lights.push_back({{q[0], q[1], q[2], q[3] * size * size}, {0.f, 0.f, 0.f, -(1.f + size)}, style});
+                        if (!night_lit && !style.day) continue;
+                        lights.push_back({{q[0], q[1], q[2], style.physical ? 1.f : q[3] * size * size}, {0.f, 0.f, 0.f, -(1.f + size)}, style});
                     }
                     for (std::size_t i = 0; i < lamps->spots.size(); ++i) {
                         const auto& s = lamps->spots[i];
                         const HostLampStyle style = i < lamps->spot_styles.size() ? lamps->spot_styles[i] : HostLampStyle{};
-                        lights.push_back({{s[0], s[1], s[2], 12.f * s[6] * s[6]},
+                        if (!night_lit && !style.day) continue;
+                        lights.push_back({{s[0], s[1], s[2], style.physical ? 1.f : 12.f * s[6] * s[6]},
                                           {s[3] * s[6], s[4] * s[6], s[5] * s[6], style.cone}, style});
                     }
-                    std::vector<std::array<float, 3>> glows = lamps->heads;
-                    for (const auto& s : lamps->spots) glows.push_back({s[0], s[1], s[2]});
+                    // (a custom map's Blender light has no glow: it is not seen in a render, only its light)
+                    std::vector<std::array<float, 3>> glows;
+                    std::vector<HostLampStyle> glow_styles;
+                    if (night_lit) {
+                        glows = lamps->heads;
+                        for (std::size_t i = 0; i < lamps->heads.size(); ++i)
+                            glow_styles.push_back(i < lamps->head_styles.size() ? lamps->head_styles[i] : HostLampStyle{});
+                        for (std::size_t i = 0; i < lamps->spots.size(); ++i) {
+                            const HostLampStyle style = i < lamps->spot_styles.size() ? lamps->spot_styles[i] : HostLampStyle{};
+                            if (style.physical) continue;
+                            glows.push_back({lamps->spots[i][0], lamps->spots[i][1], lamps->spots[i][2]});
+                            glow_styles.push_back(style);
+                        }
+                    }
                     const std::size_t n = pick([&](std::size_t i) { return lights[i].at; }, lights.size(), host_max_lamps, false,
                                                [&](std::size_t k, std::size_t i, float fade) {
                                                    const auto& q = lights[i];
@@ -3088,15 +3184,13 @@ struct VulkanRenderer::Impl {
                                                    u.host_lamp_colours[k / 4][k % 4] = pack_lamp_colour(q.style);
                                                    set_lamp_range(u, k, q.style.range);
                                                    std::memcpy(u.host_lamp_dirs[k], q.dir.data(), sizeof u.host_lamp_dirs[k]);
+                                                   std::memcpy(u.host_lamp_shapes[k], q.style.shape.data(), sizeof u.host_lamp_shapes[k]);
                                                });
                     const std::size_t h = pick([&](std::size_t i) { return glows[i]; }, glows.size(), host_max_lamp_heads, true,
                                                [&](std::size_t k, std::size_t i, float fade) {
                                                    const auto& q = glows[i];
                                                    u.host_lamp_heads[k][0] = q[0]; u.host_lamp_heads[k][1] = q[1]; u.host_lamp_heads[k][2] = q[2];
-                                                   const bool point = i < lamps->heads.size();
-                                                   const auto& styles = point ? lamps->head_styles : lamps->spot_styles;
-                                                   const auto index = point ? i : i - lamps->heads.size();
-                                                   const HostLampStyle style = index < styles.size() ? styles[index] : HostLampStyle{};
+                                                   const HostLampStyle& style = glow_styles[i];
                                                    u.host_lamp_heads[k][3] = fade * style.intensity;
                                                    u.host_head_colours[k / 4][k % 4] = pack_lamp_colour(style);
                                                });
@@ -3107,6 +3201,7 @@ struct VulkanRenderer::Impl {
                         u.host_lamp_dirs[kl][0] = u.host_lamp_dirs[kl][1] = u.host_lamp_dirs[kl][2] = 0.f; u.host_lamp_dirs[kl][3] = -(1.f + (*c)[3]);
                         u.host_lamp_heads[kh][0] = (*c)[0]; u.host_lamp_heads[kh][1] = (*c)[1]; u.host_lamp_heads[kh][2] = (*c)[2]; u.host_lamp_heads[kh][3] = 1.f;
                         u.host_lamp_colours[kl / 4][kl % 4] = 0;
+                        std::fill(std::begin(u.host_lamp_shapes[kl]), std::end(u.host_lamp_shapes[kl]), 0.f);
                         set_lamp_range(u, kl, 0.f);
                         u.host_head_colours[kh / 4][kh % 4] = 0;
                         nl = kl + 1; nh = kh + 1;
@@ -3117,12 +3212,11 @@ struct VulkanRenderer::Impl {
                 u.host_lamp_params[1] = static_cast<float>(l.street_lamps);
                 u.host_lamp_params[2] = l.lamp_brightness;
                 const bool lamps_lit = l.street_lamps == 2 || (u.host_sky[0] != 0.f && l.sky_median * l.sky_scale < 0.175f);
-                if ((l.street_lamps == 2 || (u.host_sky[0] != 0.f && l.sky_median * l.sky_scale <= 0.1751f)) &&
-                    (u.host_lamp_params[0] > 0.f || u.host_lamp_params[3] > 0.f)) {
+                if (u.host_lamp_params[0] > 0.f || u.host_lamp_params[3] > 0.f) {
                     build_lamp_grid(u, p.camera_position);
-                    if (l.light_bloom > 0.f) build_halo_bands(u, p);
+                    if (night_lit && l.light_bloom > 0.f) build_halo_bands(u, p);
                 }
-                if (draw_lamp_casters && lamps_lit && l.lamp_brightness > 0.f)
+                if (draw_lamp_casters && (lamps_lit || (day_lamps && !night_lit)) && l.lamp_brightness > 0.f && u.host_lamp_params[0] > 0.f)
                     lamp_frame = fit_lamp_shadows(p.host_skater_bounds, u);
             }
             if (!ui_hues.empty() && ((l.neon_indicators && !p.ribbon_splines.empty()) || !p.neon_paths.empty())) {
@@ -3272,8 +3366,11 @@ struct VulkanRenderer::Impl {
                 const float off_axis = std::sqrt(std::max(0.f, 1.f - cosine * cosine - .79f * lateral * lateral));
                 cosine = cosine / std::sqrt(cosine * cosine + off_axis * off_axis);
             }
-            const float cone = spot ? std::clamp((cosine - dir[3]) / ((form == HostLampForm::flood ? 0.58f : 0.35f) * (1.f - dir[3])), 0.f, 1.f) : 1.f;
-            const float falloff = spot ? 0.004f / (1.f + d2 / (625.f * size * size))
+            const bool physical = lamp_physical(u, i); // a custom map's Blender light (map.frag host_lamp_reach)
+            const float edge = physical ? std::max(u.host_lamp_shapes[i][3], 0.01f) : form == HostLampForm::flood ? 0.58f : 0.35f;
+            const float cone = spot ? std::clamp((cosine - dir[3]) / (edge * (1.f - dir[3])), 0.f, 1.f) : 1.f;
+            const float falloff = physical ? 1.f / (d2 + size * size)
+                                : spot ? 0.004f / (1.f + d2 / (625.f * size * size))
                                        : 1.f / (d2 + 16.f * size * size);
             const float score = lamp[3] * fade * fade * falloff * cone;
             if (score > 0.f) candidates[count++] = {score, i};
@@ -5640,6 +5737,7 @@ struct VulkanRenderer::Impl {
             map_opaque_groups = group_clusters(map_opaque_clusters);
             map_blend_groups = group_clusters(map_blend_clusters);
             map_islands = data.island_clusters != 0;
+            map_host_islands = data.host_islands;
             map_curtains = data.curtains;
             actor_instance_runs = data.actor_instances;
             map_blend_drawn = data.map_blend_count;
@@ -5688,7 +5786,10 @@ struct VulkanRenderer::Impl {
                 if (data.vertices.empty() || !count) return std::vector<WorldShadowBlock>{};
                 const std::span<const float> positions(&data.vertices.front().position[0], data.vertices.size() * stride);
                 // ==== proxy world ==== blocks never span two residency sets (each block casts only while its set is drawn).
+                // HOST: a custom map's simplified levels never cast (their full-detail level does): set 0xFFFF, left out below
+                const bool opaque_list = &list == &data.opaque_indices;
                 const auto set_of = [&](std::uint32_t t) -> std::uint16_t {
+                    if (opaque_list && t / 3 < data.lod_hidden.size() && data.lod_hidden[t / 3]) return 0xFFFFu;
                     const auto material = data.vertices[list[t]].material;
                     return material < data.residency.material_set.size() ? data.residency.material_set[material] : 0;
                 };
@@ -5697,6 +5798,7 @@ struct VulkanRenderer::Impl {
                     const std::uint16_t set = set_of(at);
                     std::uint32_t end = at + 3;
                     while (end + 2 < count && set_of(end) == set) end += 3;
+                    if (set == 0xFFFFu) { at = end; continue; }
                     auto part = skate3::render::world_shadow_blocks(positions, stride, list, at, end - at, 256, [&](std::uint32_t t) {
                         const auto material = data.vertices[list[t]].material;
                         return material < data.materials.size() && data.materials[material].family != 40u;
@@ -6055,6 +6157,27 @@ struct VulkanRenderer::Impl {
             }
             barrier(levels-1,1,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,t,VK_ACCESS_2_TRANSFER_WRITE_BIT,t,VK_ACCESS_2_TRANSFER_READ_BIT);
             barrier(0,levels,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,t,VK_ACCESS_2_TRANSFER_READ_BIT,VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT,VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    }
+
+    // ==== skate 2 world ==== FrameParams::colour_lut_update: new texels for the colour LUT, copied in place in this frame's command
+    // buffer (the frame slot's fence has completed, so its staging buffer is free; the image barriers order the copy behind the earlier
+    // frames' grade passes on this queue). No device wait, so a six-second cube blend costs one 128 KB copy a frame.
+    void record_colour_lut_update(VkCommandBuffer cb, const std::shared_ptr<const assets::SkateTexture>& texels) {
+        if (!texels || texels == colour_lut_uploaded || colour_lut_textures.empty()) return;
+        if (texels->width != 1024 || texels->height != 32 || texels->rgba.size() != 1024 * 32 * 4)
+            throw std::invalid_argument("colour LUT update must contain original32^3 RGB");
+        const auto bytes = static_cast<VkDeviceSize>(texels->rgba.size());
+        auto& staging = colour_lut_staging[frame];
+        if (staging.size < bytes) {
+            destroy(staging);
+            staging = make_buffer(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        }
+        void* mapped = nullptr;
+        check(vkMapMemory(device, staging.memory, 0, bytes, 0, &mapped), "vkMapMemory(colour LUT)");
+        std::memcpy(mapped, texels->rgba.data(), texels->rgba.size());
+        vkUnmapMemory(device, staging.memory);
+        record_rgba_update(cb, staging.buffer, 0, colour_lut_textures.back().image, 1024, 32);
+        colour_lut_uploaded = texels;
     }
 
     void record_animated_decals(VkCommandBuffer cb) {
@@ -6657,7 +6780,14 @@ struct VulkanRenderer::Impl {
             }
         }
         if (p.show_map && map_opaque_indices) {
-            cull_clusters(map_opaque_clusters, map_opaque_groups, view, cull_options, map_opaque_visible);
+            // HOST performance: a map of HOST blocks (a custom map: no TU3 islands) is drawn nearest first (ClusterCullOptions::
+            // front_to_back): its export order put walls in front of ground drawn later, three fragments shaded per pixel
+            // (snow sesh, 1440p; University 1.85). Retail islands keep TU3's order.
+            ClusterCullOptions scene_options = cull_options;
+            scene_options.front_to_back = (!map_islands || map_host_islands) && frame_cull && !map_residency_on && host_front_to_back;
+            scene_options.eye = p.camera_position;
+            scene_options.lod_select = map_host_islands; // (a map pack's levels of detail)
+            cull_clusters(map_opaque_clusters, map_opaque_groups, view, scene_options, map_opaque_visible);
             VkDrawIndexedIndirectCommand* commands_out = map_indirect_mapped[frame];
             for (std::size_t r = 0; r < map_opaque_visible.ranges.size(); ++r)
                 commands_out[r] = {map_opaque_visible.ranges[r].count, 1, map_opaque_visible.ranges[r].first, 0, 0};
@@ -6794,6 +6924,7 @@ struct VulkanRenderer::Impl {
         check(vkBeginCommandBuffer(cb, &begin), "vkBeginCommandBuffer");
         stream_record(cb); // world texture streaming: copies + this frame's descriptor writes, before any bind
         record_animated_decals(cb);
+        record_colour_lut_update(cb, p.colour_lut_update);
         ++checkpoint_frame;
         const auto checkpoint = [&](std::uintptr_t pass) { // HOST diagnostic (report_checkpoints): marker = frame * 64 + pass
             if (cmd_set_checkpoint) cmd_set_checkpoint(cb, reinterpret_cast<const void*>(static_cast<std::uintptr_t>(checkpoint_frame * 64 + pass)));
@@ -6841,6 +6972,7 @@ struct VulkanRenderer::Impl {
             vkCmdBeginQuery(cb, stats_pool, frame, 0);
             stats_written[frame] = true;
         }
+        if (map_fragment_pool) vkCmdResetQueryPool(cb, map_fragment_pool, frame, 1); // (begun and ended round the opaque map draws)
 
         checkpoint(1);
         // ---- Skate 3 shadow passes (always recorded so the atlases hold valid layouts) ----
@@ -7226,6 +7358,7 @@ struct VulkanRenderer::Impl {
             };
             if (p.show_map) {
                 checkpoint(5);
+                if (map_fragment_pool) vkCmdBeginQuery(cb, map_fragment_pool, frame, 0);
                 vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, map_opaque_pipeline);
                 vkCmdPushConstants(cb, map_layout, stages, 0, sizeof map_push, &map_push);
                 if (map_opaque_indices && !frame_cull && !map_residency_on) draw_opaque(map_opaque_runs, 0);
@@ -7256,6 +7389,11 @@ struct VulkanRenderer::Impl {
                                     static_cast<unsigned long long>(checkpoint_frame), now[0], now[1], now[2], now[2], now[3], now[3], now[4], now[5], now[6]);
                         last = now;
                     }
+                }
+                if (map_fragment_pool) {
+                    vkCmdEndQuery(cb, map_fragment_pool, frame);
+                    map_fragments_written[frame] = true;
+                    stats_pixels += static_cast<double>(internal.width) * internal.height;
                 }
                 checkpoint(6);
                 if (prop_indices.count && prop_vertices.count) { // object dropper props, then the map buffers again
@@ -8164,6 +8302,7 @@ struct VulkanRenderer::Impl {
             if (timing_pool) vkDestroyQueryPool(device, timing_pool, nullptr);
             if (passes_pool) vkDestroyQueryPool(device, passes_pool, nullptr);
             if (stats_pool) vkDestroyQueryPool(device, stats_pool, nullptr);
+            if (map_fragment_pool) vkDestroyQueryPool(device, map_fragment_pool, nullptr);
             if (blur_layout) vkDestroyPipelineLayout(device, blur_layout, nullptr);
             if (blur_pool) vkDestroyDescriptorPool(device, blur_pool, nullptr);
             if (blur_set_layout) vkDestroyDescriptorSetLayout(device, blur_set_layout, nullptr);
@@ -8302,6 +8441,7 @@ VisualMapStats VulkanRenderer::upload_visual_map(const VisualMapData& data, std:
     return impl_->upload_visual_map(data, textures, progress);
 }
 void VulkanRenderer::set_colour_lut_texture(const assets::SkateTexture& t){impl_->set_colour_lut(t);}
+void VulkanRenderer::update_colour_lut_texture(const assets::SkateTexture& t){impl_->update_colour_lut(t);}
 void VulkanRenderer::set_board_occlusion_texture(const assets::SkateTexture& t) { impl_->set_board_occlusion(t); }
 void VulkanRenderer::set_vignette_texture(const assets::SkateTexture& t) { impl_->set_vignette(t); }
 void VulkanRenderer::upload_ui_textures(std::span<const assets::SkateTexture> textures) { impl_->upload_ui_textures(textures); }

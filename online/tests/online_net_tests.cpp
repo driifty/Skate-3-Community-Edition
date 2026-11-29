@@ -927,6 +927,54 @@ void remote_looks() {
         check(decode_look(Bytes(128 * 1024 + 1, 1)).format == Format::Unknown, "more than a recipe holds is refused");
         check(decode_look(Bytes{2, 0, 0}).error == "character format 2", "a version this game does not know says so");
     }
+    { // this port's skater as a Skate 2 character (encode_skate2_look), with its own look riding along
+        const Bytes recipe = skate2_recipe(1, false);
+        std::string schema;
+        const auto parts = recipe_components(recipe, &schema);
+        check(schema == "cas_db" && parts.size() == 1 && parts[0].name == "Hair" && parts[0].models.size() == 1 && parts[0].models[0].lods.size() == 2 &&
+                  parts[0].models[0].lods[1].arena == 0xABCDEF0123456789ull + 2,
+              "a recipe's parts are listed whatever its customizations");
+        Skate2LookWrite w;
+        w.skate3_recipe = recipe;
+        w.male = false;
+        w.colours = {{1, {.5f, .25f, 9.f}, {.1f, .2f, .3f}, 0x1111, 0x3333}};
+        w.morphs.assign(21, .5f);
+        w.morphs[3] = -.25f;
+        w.parents = {-1, 0, 1};
+        w.bind.assign(3, {1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 0, 1});
+        w.hierarchy_inverse_bind.assign(3, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1});
+        w.parts = {{0, 0, 0, {0, 1}, 0, 2}};
+        w.hips = 1;
+        w.board = 2;
+        const std::string text = "select\tArm\tc1bfb2aab883833c\t2c7f3817001721df\nmale\t0\n";
+        w.embedded_look = encode_skate3_look({Kind::Created, text});
+        std::string why;
+        const Bytes blob = encode_skate2_look(w, &why);
+        check(!blob.empty() && blob[0] == 1, "a Skate 2 character is written" + (why.empty() ? std::string() : ": " + why));
+        const auto look = decode_look(blob);
+        check(look.format == Format::Skate3 && look.embedded && look.skate3.kind == Kind::Created && look.skate3.text == checked_profile_text(text),
+              "this port's own look comes back out of the Skate 2 character" + (look.error.empty() ? std::string() : ": " + look.error));
+        const auto& s = look.skate2;
+        check(s.category == "createacharacter" && s.components.size() == 1 && s.customized && !s.male && s.bones == 3 && s.lod_level == 0,
+              "the Skate 2 character's recipe and hierarchy as written");
+        check(s.colours.size() == 1 && s.colours[0].key == 1 && s.colours[0].base[2] == 8.f && s.colours[0].model == 0x1111 && s.morphs.size() == 21 && s.morphs[3] == -.25f,
+              "its tints (held to the range a Skate 2 game reads) and its 21 body weights");
+        w.embedded_look.clear();
+        const auto plain = decode_look(encode_skate2_look(w));
+        check(plain.format == Format::Skate2 && !plain.embedded && plain.skate2.embedded_look.empty(), "without this port's look it is a Skate 2 character only");
+        Skate2LookWrite bad = w;
+        bad.parents.push_back(0);
+        check(encode_skate2_look(bad, &why).empty() && !why.empty(), "a hierarchy that does not fit its bind pose is not written");
+        bad = w;
+        bad.parts[0].remap = {0, 3};
+        check(encode_skate2_look(bad).empty(), "a bone remap outside the hierarchy is not written");
+        bad = w;
+        bad.morphs.resize(20);
+        check(encode_skate2_look(bad).empty(), "body weights are none or 21");
+        Bytes broken = encode_skate2_look(w);
+        broken.resize(broken.size() - 1);
+        check(decode_look(broken).format == Format::Unknown, "a cut Skate 2 character of this port's is refused");
+    }
 }
 
 // Characters real Skate 2 Rust port games sent (kept by SKATE3_ONLINE_RECIPE_DUMP into the ignored

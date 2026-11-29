@@ -299,6 +299,10 @@ ModelOut process_model(std::span<const std::uint8_t> data, std::uint64_t asset_i
             std::string value;
             if (layout == Rx2Layout::skate1) value = p.string_value;
             else if (scalar.contains(p.name)) value = python_repr(double(std::bit_cast<float>(p.words[4])));
+            // ==== skate 2 world ==== a Skate 2 terrain's layer scales (ScalarConstant channels, f32 at +0x10 like the five above;
+            // viewer/src/retail_world.cpp apply_skate2_terrain): float-typed records of these names only
+            else if (p.type_word == kRx2ParamFloat && (p.name == "diffuse1UVScale" || p.name == "diffuse2UVScale"))
+                value = python_repr(double(std::bit_cast<float>(p.words[4])));
             else {
                 const std::size_t at = table + p.words[6];
                 if (at < data.size()) {
@@ -318,6 +322,9 @@ ModelOut process_model(std::span<const std::uint8_t> data, std::uint64_t asset_i
                 auto ch = std::find_if(g.begin(), g.end(), [](const RetailParameter& q) { return q.name == kSkate2LightmapChannel; });
                 if (ch == g.end()) { g.push_back({std::string(kSkate2LightmapChannel), {}}); ch = g.end() - 1; }
                 ch->values = {std::to_string(p.type_word & 3u)};
+                // ==== skate 1 world ==== Skate 1 has the same selector but no chromaticity texture (renderer/src/visual_map.cpp)
+                if (layout == Rx2Layout::skate1 && std::none_of(g.begin(), g.end(), [](const RetailParameter& q) { return q.name == "__skate1_lightmap"; }))
+                    g.push_back({"__skate1_lightmap", {"1"}});
             }
         }
     }
@@ -361,6 +368,13 @@ ModelOut process_model(std::span<const std::uint8_t> data, std::uint64_t asset_i
             lm = nullptr;
         }
         const XenosVertexElement* decal = !texcoords.empty() && (texcoords[0].second->gpu_format() == 32 || texcoords[0].second->gpu_format() == 38) ? texcoords[0].second : nullptr;
+        // ==== skate 1 world ==== Skate 1's decal coordinate is its own element, TEXCOORD2 (its vertex inputs VS_IN_DECAL / _TBN: UV0
+        // TEXCOORD0, LM TEXCOORD1, UV1 TEXCOORD2, and a second decal's UV2 TEXCOORD3; vtx_decal.vsh Out.DecalUV = In.UV1), where Skate 3
+        // packs it into TEXCOORD0's z / w. A mesh without the element gives the program D3D's default (0, 0).
+        const XenosVertexElement* skate1_decal = nullptr;
+        if (layout == Rx2Layout::skate1)
+            for (const auto& [k, e] : texcoords)
+                if (e->usage_index == 2 && (e->gpu_format() == 31 || e->gpu_format() == 32 || e->gpu_format() == 37 || e->gpu_format() == 38)) { skate1_decal = e; break; }
         // positions: float32 x3 (57), float16 x3 (32: FLOAT16_4 read as three halves), int16 x3 / 32768 (26) (mdl_parser kinds)
         if (!pos || (pos->gpu_format() != 57 && pos->gpu_format() != 32 && pos->gpu_format() != 26)) {
             out.notes.push_back(asset + " mesh " + std::to_string(mi) + ": position format " + std::to_string(pos ? pos->gpu_format() : 0) + " not read");
@@ -445,6 +459,15 @@ ModelOut process_model(std::span<const std::uint8_t> data, std::uint64_t asset_i
                 const std::size_t p = at + lm->offset;
                 o.decal_uv[0] = static_cast<float>(double(static_cast<std::int16_t>(be16(data, p + 4))) / 32767.0);
                 o.decal_uv[1] = static_cast<float>(double(static_cast<std::int16_t>(be16(data, p + 6))) / 32767.0);
+            } else if (layout == Rx2Layout::skate1) { // ==== skate 1 world ==== TEXCOORD2, else (0, 0): never the base uv
+                float du = 0.f, dv = 0.f;
+                if (skate1_decal) {
+                    const std::size_t p = at + skate1_decal->offset;
+                    const bool half = skate1_decal->gpu_format() == 31 || skate1_decal->gpu_format() == 32;
+                    du = finite(half ? half_to_float(be16(data, p)) : bef(data, p));
+                    dv = finite(half ? half_to_float(be16(data, p + 2)) : bef(data, p + 4));
+                }
+                o.decal_uv[0] = du; o.decal_uv[1] = 1.f - dv;
             } else if (decal) {
                 const std::size_t p = at + decal->offset;
                 const float du = decal->gpu_format() == 32 ? half_to_float(be16(data, p + 4)) : bef(data, p + 8);
@@ -525,6 +548,11 @@ ModelOut process_model(std::span<const std::uint8_t> data, std::uint64_t asset_i
             const std::string name = converter_material_texture(first_value(params, channel));
             if (!name.empty()) roles[channel] = name;
         }
+        // ==== skate 2 world ==== a Skate 2 terrain's second layer (baseterrain / decalterrain i_diffuse2, the Rust port's
+        // EnvironmentEffect::channels; viewer/src/retail_world.cpp apply_skate2_terrain): bound for Skate 2's own materials only, so a
+        // Skate 3 district reads as before
+        if (std::any_of(params.begin(), params.end(), [](const RetailParameter& p) { return p.name == kSkate2LightmapChannel; }))
+            if (const std::string name = converter_material_texture(first_value(params, "diffuse2")); !name.empty()) roles["diffuse2"] = name;
         std::string albedo_value = first_value(params, "diffuse");
         if (albedo_value.empty()) albedo_value = first_value(params, "transparent");
         const std::string albedo = converter_material_texture(albedo_value);
@@ -1042,7 +1070,44 @@ District load_district(WorldArchive& world, const DistrictLoadOptions& options) 
 }
 
 District load_skate1_district(const std::filesystem::path& data_dir, const DistrictLoadOptions& options) {
-    return load_district_impl(nullptr, data_dir, options);
+    District district = load_district_impl(nullptr, data_dir, options);
+    // ==== skate 1 world ==== what Skate 1's attribute database says about the materials (skate1_world.hpp Skate1MaterialRule): the
+    // scrolling signs get their speed as `__skate1_uv_scroll` (u, v per second: viewer/src/retail_world.cpp puts it in the world bank
+    // for map.vert's UV scroll), the overlay decals `__skate1_decal` and the blended pass (renderer/src/visual_map.cpp: Skate 2's
+    // decal treatment, the pull toward the eye). The scroll user 2026-11-29: "pretty sure these move tho"; the decals: the Library's
+    // banners z-fought with the wall they lie on.
+    try {
+        std::vector<std::string> shaders;
+        for (const auto& m : district.map.materials)
+            if (m.retail && std::find(shaders.begin(), shaders.end(), m.retail->shader) == shaders.end()) shaders.push_back(m.retail->shader);
+        const auto rules = read_skate1_material_rules(data_dir, shaders);
+        std::size_t scrolling = 0, decals = 0;
+        for (auto& m : district.map.materials) {
+            if (!m.retail) continue;
+            const auto rule = std::find_if(rules.begin(), rules.end(), [&](const auto& r) { return r.first == m.retail->shader; });
+            if (rule == rules.end()) continue;
+            if (rule->second.uv_speed[0] != 0.f || rule->second.uv_speed[1] != 0.f) {
+                m.retail->parameters.push_back({"__skate1_uv_scroll", {python_repr(double(rule->second.uv_speed[0])), python_repr(double(rule->second.uv_speed[1]))}});
+                ++scrolling;
+            }
+            if (rule->second.decal) {
+                m.retail->parameters.push_back({"__skate1_decal", {"1"}});
+                m.alpha_mode = 2;
+                m.depth_layer = 3u;
+                m.retail->render_flags = (m.retail->render_flags & ~3u) | 2u;
+                ++decals;
+            }
+            m.retail_definition = retail_bytes(*m.retail);
+        }
+        std::string note = "Skate 1 material rules (db/skater.vlt): " + std::to_string(scrolling) + " scrolling, " + std::to_string(decals) + " overlay decal materials;";
+        for (const auto& [shader, rule] : rules)
+            note += " " + shader + (rule.decal ? " decal" : "") +
+                    (rule.uv_speed[0] != 0.f || rule.uv_speed[1] != 0.f ? " scroll " + python_repr(double(rule.uv_speed[0])) + "," + python_repr(double(rule.uv_speed[1])) : std::string());
+        district.notes.push_back(std::move(note));
+    } catch (const std::exception& e) {
+        district.notes.push_back(std::string("Skate 1 material rules unavailable: ") + e.what());
+    }
+    return district;
 }
 
 std::optional<District> load_proxy_district(const std::filesystem::path& data_dir, std::string_view district_stem, const District* full, unsigned workers,
@@ -1412,6 +1477,70 @@ WorldSky build_world_sky(const std::string& model_name, const std::vector<std::u
         SkateMap scenery = world_model_map(mesh, texture_bytes, sky.model, dome, nullptr);
         if (!scenery.materials.empty()) sky.scenery = std::move(scenery);
     }
+    return sky;
+}
+
+// ==== skate 1 world ==== Skate 1's sky (research/SKATE1_WORLD.md "Sky"): content/world/models/DIST_skybox.rx2, loose in the data
+// folder: a dome drawn with `model_sky` (sky.psh: its diffuse picture, 2048 x 512, times a brightness that follows the sun) and
+// a sun quad (`model_transparentincandescent`, not read here). The picture is found in DIST_skybox_Textures.rx2 by the material's
+// reference GUID. The dome keeps its own size (Skate 1 places it with a world matrix at the camera; map.vert does the same).
+std::optional<WorldSky> load_skate1_sky(const std::filesystem::path& data_dir) {
+    const auto dir = data_dir / "content" / "world" / "models";
+    const auto read = [&](const char* name) {
+        std::vector<std::uint8_t> bytes;
+        std::error_code ec;
+        if (!skate3::io::is_regular_file(dir / name, ec)) return bytes;
+        skate3::io::ifstream in(dir / name, std::ios::binary);
+        bytes.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        return bytes;
+    };
+    const auto model_bytes = read("DIST_skybox.rx2"), texture_bytes = read("DIST_skybox_Textures.rx2");
+    if (model_bytes.empty() || texture_bytes.empty()) return std::nullopt;
+    WorldSky sky;
+    sky.skate1 = true;
+    sky.model = "world/models/DIST_skybox";
+    sky.texture_set = "world/models/DIST_skybox_Textures";
+    const Rx2Arena model = parse_rx2(model_bytes, sky.model, Rx2Layout::skate1);
+    std::size_t dome = model.meshes.size();
+    for (std::size_t k = 0; k < model.meshes.size() && dome == model.meshes.size(); ++k)
+        if (lower(model.meshes[k].attributor_material) == "model_sky" && model.meshes[k].material_index) dome = k;
+    if (dome == model.meshes.size()) fail("Skate 1 sky: " + sky.model + " has no model_sky mesh");
+    sky.other_meshes = model.meshes.size() - 1;
+    const auto& material = model.materials.at(*model.meshes[dome].material_index);
+    sky.shader = material.attributor_material;
+    ModelOut mesh = process_model(model_bytes, 0, false, Rx2Layout::skate1);
+    const auto chosen = std::find_if(mesh.meshes.begin(), mesh.meshes.end(), [&](const MeshOut& m) { return m.index == dome; });
+    if (chosen == mesh.meshes.end()) fail("Skate 1 sky: the dome mesh was not read");
+    for (const auto& v : chosen->vertices) {
+        SkateVertex o{};
+        for (int k = 0; k < 3; ++k) o.position[k] = v.position[k];
+        o.uv[0] = v.uv[0];
+        o.uv[1] = v.uv[1];
+        sky.vertices.push_back(o);
+    }
+    sky.indices = std::move(chosen->faces);
+    // the picture's GUID: the end of the material's diffuse value ("skybox_library_0x000004be03e3870a"), else its texture reference
+    std::uint64_t guid = 0;
+    for (const auto& p : material.params)
+        if (p.name == "diffuse")
+            if (const auto id = converter_material_texture(p.string_value); id.size() == 18) guid = std::stoull(id.substr(2), nullptr, 16);
+    if (!guid)
+        if (const auto ref = material.texture_refs.find("diffuse"); ref != material.texture_refs.end()) guid = ref->second;
+    if (!guid) fail("Skate 1 sky: the dome material has no diffuse");
+    const Rx2Arena set = parse_rx2(texture_bytes, sky.texture_set, Rx2Layout::skate1);
+    const Rx2Texture* picture = nullptr;
+    for (const auto& tx : set.textures) if (tx.guid && *tx.guid == guid) picture = &tx;
+    if (!picture) fail("Skate 1 sky: the diffuse texture is not in " + sky.texture_set);
+    auto g = std::make_shared<GpuTexture>(extract_xenos_texture(texture_bytes, *picture));
+    flip_texture_rows(*g);
+    sky.textures[0].name = "__sky_skate1";
+    sky.textures[0].width = picture->width;
+    sky.textures[0].height = picture->height;
+    sky.textures[0].original = std::move(g);
+    // the second slot (Skate 3's sun gradient) is not part of Skate 1's sky: one transparent texel
+    sky.textures[1].name = "__sky_skate1.none";
+    sky.textures[1].width = sky.textures[1].height = 1;
+    sky.textures[1].rgba = {0, 0, 0, 0};
     return sky;
 }
 

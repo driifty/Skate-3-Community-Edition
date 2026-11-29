@@ -60,4 +60,9 @@ private:
     std::string zones_note_;
 };
 
+class AttribDatabase;
+// ==== skate 2 world ==== Skate 2's skater vault (data/db/db.big: data/db/skater.vlt + .bin, every class and its collections),
+// read once per data folder and kept. Throws when db.big does not hold it.
+std::shared_ptr<const AttribDatabase> skate2_vault(const std::filesystem::path& data);
+
 } // namespace skate3::assets

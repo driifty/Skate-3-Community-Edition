@@ -138,6 +138,10 @@ struct Tick {
     bool valid = false;
     const std::vector<skate3::scoring::ScoreEvent>* events = nullptr; // this tick's ScoreModule events
     bool in_air = false, wiping_out = false, wipeout_over = false, went_off_board = false;
+    // A physics respawn (an out-of-bounds floor, Physics type 6 / Collision +214 -> State69, or over 300 frames in the air) under
+    // way: Teleporting 702 without a wipeout. HOST: a round takes it as a bail (user: "hitting something that respawns you should
+    // count as a bail and should end your round"); TU3's cMsgWipeout carries IsAPhysicsTeleport, posted false here.
+    bool physics_respawn = false;
     bool sequence_completed = false;
     std::optional<float> sequence_points;
     int air_spin_180 = 0;                                   // the finished air's half turns (ScoreState::finished)
@@ -187,11 +191,12 @@ public:
     // `start` (the waiting location: `wait`), each with a spot per player. No retail scene or arena outline is shown.
     // ==== custom maps ==== (2026-11-27, every Party Play / online type: S.K.A.T.E. 4, Spot Battle 53, Hall of Meat 33, 1-Up 32) the
     // challenge boundary (ChallengeBoundary: out of bounds) is the box's boundary part when it has one (a Spot Battle's), else the
-    // box; `numbers` are fields of the box's own over the retail record's (1-Up's TimeLimit).
+    // box; `fields` are values of the box's own over the retail record's fields (every type's TimeLimit, a Session Spot's
+    // CumulativeScoring: custom_party_play.hpp custom_games).
     struct Custom {
         std::string id; int type = 4; sa::ParkRows area{}; std::array<float, 3> half{}; sa::ParkRows start{}, wait{};
         std::optional<sa::ParkRows> boundary; std::array<float, 3> boundary_half{};
-        std::vector<std::pair<std::string, double>> numbers;
+        std::vector<std::pair<std::string, V>> fields;
         std::string title; // the box's s3_title: the game's title in the HUD (the leaderboard's Mission.GetTitle) as "#" text
     };
     std::vector<Custom> customs; // set before start()
@@ -217,21 +222,40 @@ public:
         if (why) *why = "no retail game of type " + std::to_string(custom.type) + " in db.big to run " + custom.id + " on";
         return std::nullopt;
     }
-    // `self` with the box's own numbers over the record's fields.
+    // `self` with the box's own values over the record's fields.
     static std::shared_ptr<const sm::ChallengeDataProvider> custom_data(std::shared_ptr<const sm::ChallengeDataProvider> base, const Custom& custom) {
-        if (custom.numbers.empty()) return base;
+        if (custom.fields.empty()) return base;
         struct Over final : sm::ChallengeDataProvider {
             std::shared_ptr<const sm::ChallengeDataProvider> base;
-            std::vector<std::pair<std::string, double>> numbers;
+            std::vector<std::pair<std::string, V>> fields;
             std::optional<V> field(std::string_view name) const override {
-                for (const auto& [k, n] : numbers) if (k == name) return V::number(n);
+                for (const auto& [k, v] : fields) if (k == name) return v;
                 return base ? base->field(name) : std::nullopt;
             }
         };
         auto over = std::make_shared<Over>();
         over->base = std::move(base);
-        over->numbers = custom.numbers;
+        over->fields = custom.fields;
         return over;
+    }
+    // The box's own values in a log line's words (" with TimeLimit 65, CumulativeScoring true"), empty when it has none.
+    static std::string custom_fields_text(const Custom& custom) {
+        std::string out;
+        for (const auto& [k, v] : custom.fields) out += (out.empty() ? " with " : ", ") + k + ' ' + custom_value_text(v);
+        return out;
+    }
+    // ==== online ==== The same values as part of the box's online key ("/TimeLimit=65/CumulativeScoring=true"; empty without any,
+    // so a box with no settings keeps the key it always had): two players' games meet only when their boxes run the same rules
+    // (a copy of the map with another turn time, or a build that does not set it, would play the round out of step).
+    static std::string custom_rules_key(const Custom& custom) {
+        std::string out;
+        for (const auto& [k, v] : custom.fields) out += '/' + k + '=' + custom_value_text(v);
+        return out;
+    }
+    static std::string custom_value_text(const V& v) {
+        if (v.kind == V::Kind::Bool) return v.b ? "true" : "false";
+        if (v.kind == V::Kind::Number) { char n[32]; std::snprintf(n, sizeof n, "%g", v.n); return n; }
+        return v.s;
     }
     // A location of the box's: a spot per player, side by side (0, +1.5, -1.5, +3 m along its x axis).
     static void custom_location(sa::MissionSpatialIndex& index, const std::string& name, const sa::ParkRows& at) {
@@ -338,7 +362,7 @@ public:
                 std::string why, retail;
                 ch = custom_template(*db_, *custom_, &why, &retail);
                 if (!ch) { error = why; return false; }
-                log.push_back("PARTY_PLAY " + challenge + " runs on the retail game " + retail);
+                log.push_back("PARTY_PLAY " + challenge + " runs on the retail game " + retail + custom_fields_text(*custom_));
             }
             if (!ch) { error = "no challenge " + challenge + " in db.big"; return false; }
             challenge_ = *ch;
@@ -419,13 +443,19 @@ public:
     // stream of the group (its <group>_<stream>.xst tables; a spline-only arena is valid): the EB0021 record with that id, world-space
     // flag, as Spline::InitFromSplineHeader 0x827B0490 builds it (find_indicator_spline_tu3). nullopt when no arena has it.
     std::optional<skate3::viewer::IndicatorSplineTu3> arena_spline(std::uint64_t guid) const {
+        return arena_spline_in(big_dir_.parent_path() / "content" / "missions.big", challenge_.name, volumes_, index_, guid);
+    }
+    // ==== online ==== the same search for an online round (online_challenge.hpp): `missions` the missions.big the round's
+    // places come from, `volumes` the challenge's trigger volume ids (hex), `index` its spatial index (volume -> group).
+    static std::optional<skate3::viewer::IndicatorSplineTu3> arena_spline_in(const std::filesystem::path& missions, const std::string& challenge,
+                                                                             const std::set<std::string>& volumes, const sa::MissionSpatialIndex& index,
+                                                                             std::uint64_t guid) {
         const auto lower = [](std::string v) { for (auto& c : v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c))); return v; };
-        std::vector<std::string> groups{challenge_.name};
-        for (const auto& v : volumes_) try {
-            if (const auto g = index_.volume_group.find(std::stoull(v, nullptr, 16)); g != index_.volume_group.end() &&
+        std::vector<std::string> groups{challenge};
+        for (const auto& v : volumes) try {
+            if (const auto g = index.volume_group.find(std::stoull(v, nullptr, 16)); g != index.volume_group.end() &&
                 std::find(groups.begin(), groups.end(), g->second) == groups.end()) groups.push_back(g->second);
         } catch (const std::exception&) {}
-        const auto missions = big_dir_.parent_path() / "content" / "missions.big";
         std::vector<std::string> paths;
         try { const sa::BigArchive big(missions); for (const auto& e : big.entries()) paths.push_back(e.path); } catch (const std::exception&) { return std::nullopt; }
         for (const auto& group : groups) {
@@ -457,7 +487,8 @@ public:
         return out;
     }
     // This frame's fades (sm::ChallengeFades): the challenge effect's black over the world and the FE loading fader's.
-    float effect_fade() const { return std::max(fades_.effect_amount(), nis_.black); } // with the NIS's own black (load / BLACK_FADE)
+    float effect_fade() const { return std::max(fades_.effect_amount(), nis_.black); }
+    float oob_amount() const { return fades_.oob_amount(); } // the out-of-bounds static (ChallengeFades::oob_amount) // with the NIS's own black (load / BLACK_FADE)
     // The NIS on show (research/PARTY_PLAY.md 8): its camera while the take runs (and holds through the fade out), the take's overlay id
     // (eSk8HUDNISState: 2 = SpotFound_BottomLeft, the event banner), and whether the banner's outro is due (the NIS ends).
     std::optional<sa::trick_guide::CameraPose> nis_camera() const {

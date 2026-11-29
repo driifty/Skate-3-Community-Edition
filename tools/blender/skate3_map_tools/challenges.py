@@ -26,11 +26,49 @@ def _s(key, label, kind, default, lo, hi, desc):
     return {"key": key, "label": label, "type": kind, "default": default, "min": lo, "max": hi, "desc": desc}
 
 
+# ---- turn times: seconds in the file (the game's TimeLimit), minutes.seconds in the panel (the game's timer shows 1:05)
+MAX_TIME = 99 * 60 + 59
+
+
+def seconds_from_clock(value):
+    """Minutes.seconds as typed (1.05 = 1 min 5 s) to whole seconds; a seconds part of 60 or more carries into the minutes
+    (1.75 = 2:15). At least 1 second, at most 99:59."""
+    value = max(0.0, float(value))
+    minutes = int(math.floor(value + 1e-6))
+    seconds = int(round((value - minutes) * 100.0))
+    return max(1, min(MAX_TIME, minutes * 60 + seconds))
+
+
+def clock_from_seconds(seconds):
+    """Whole seconds to minutes.seconds (65 -> 1.05)."""
+    seconds = max(0, int(round(float(seconds))))
+    return seconds // 60 + (seconds % 60) / 100.0
+
+
+def seconds_or_none(value):
+    """A stored time (seconds, as the file holds it: a number or its text) as whole seconds, or None when it is not one the
+    game uses (under 1 s, as custom_party_play.hpp custom_turn_time)."""
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        return None
+    return int(round(seconds)) if math.isfinite(seconds) and seconds >= 1.0 else None
+
+
+def time_text(seconds):
+    """What the game's timer shows at the start of a turn: 1:05, or 20 under a minute."""
+    seconds = max(0, int(round(float(seconds))))
+    return "%d:%02d" % (seconds // 60, seconds % 60) if seconds >= 60 else "%d" % seconds
+
+
 # Every setting there is. A type lists the keys it uses (with an optional default of its own and "required").
 SETTINGS = {s["key"]: s for s in (
     _s("title", "Title", "text", "", None, None, "Shown in the Party Play and online lists and in the HUD."),
     _s("description", "Description", "text", "", None, None, "Shown with the title."),
-    _s("time_limit", "Time Limit (s)", "int", 120, 1, 36000, "Time limit in seconds."),
+    # Stored as seconds (the game's TimeLimit), typed and shown as minutes.seconds like the game's own timer (see time_text).
+    _s("time_limit", "Turn Time (min.sec)", "time", 15, 1, MAX_TIME,
+       "How long a turn lasts, typed like the game's timer reads: minutes, a point, then seconds. "
+       "1.05 is 1:05 (Megapark's Session Spot), 0.20 is 20 seconds, 2 is 2:00"),
     _s("gate_spacing", "Gate Spacing (m)", "float", 10.0, 2.0, 500.0, "Metres between the generated gates."),
 )}
 COMMON_SETTINGS = ("title", "description")
@@ -44,18 +82,26 @@ def _t(key, label, colour, main, desc, parts, settings):
 
 
 # Party Play and online games only (the user, 2026-11-27: "change the challenges that blender plugin has too to be party play and
-# online challenges we dont care for the story at all"): the four types the game's Party Play and online games run (Spot Battle,
-# S.K.A.T.E., Hall of Meat, 1-Up), played by players taking turns, in Party Play and in an online game between Community
-# Edition players. Own the Lot and Death Race are not Party Play / online games in the port yet (export_map.REMOVED_CHALLENGE_TYPES).
+# online challenges we dont care for the story at all"): the types the game's Party Play and online games run (Spot Battle and
+# Session Spot, S.K.A.T.E., Hall of Meat, 1-Up), played by players taking turns, in Party Play and in an online game between
+# Community Edition players. Own the Lot and Death Race are not Party Play / online games in the port yet
+# (export_map.REMOVED_CHALLENGE_TYPES).
+# A Session Spot is the game's other kind of spot (the user, 2026-11-28: "theres 2 kinds of spots in skate 3 a session spot and a
+# spot battle, we need both"): a Spot Battle whose record has CumulativeScoring on, so a turn's score is everything landed in the
+# spot before the time runs out, not the best line (retail: Megapark, Rosalita Park, research/CUSTOM_MAPS.md "Session Spots").
+# Every type has a turn time ("they need the ability to set the time"); the defaults are the retail games' own (Spot Battle,
+# S.K.A.T.E. and Hall of Meat 15 s; Session Spots 20 to 65 s, most 25 or 30).
 TYPES = [
     _t("skate", "S.K.A.T.E.", (0.4, 0.7, 1.0), "box", "Players take turns setting a trick; a miss of a set trick earns a letter.",
-       [("start", True, True), ("wait", False, False)], []),
-    _t("own_the_spot", "Spot Battle", (1.0, 0.75, 0.1), "box", "Players take turns scoring tricks in the spot (Party Play's Own the Spot).",
-       [("boundary", False, True), ("start", True, True)], []),
+       [("start", True, True), ("wait", False, False)], [("time_limit", 15)]),
+    _t("own_the_spot", "Spot Battle", (1.0, 0.75, 0.1), "box", "Players take turns; a turn scores its best line landed in the spot.",
+       [("boundary", False, True), ("start", True, True)], [("time_limit", 15)]),
+    _t("session_spot", "Session Spot", (1.0, 0.5, 0.0), "box", "Players take turns; a turn scores everything landed in the spot until the time runs out.",
+       [("boundary", False, True), ("start", True, True)], [("time_limit", 30)]),
     _t("one_up", "1-Up", (0.3, 0.9, 0.3), "box", "Players take turns beating each other's score.",
        [("start", True, True, True), ("wait", False, False)], [("time_limit", 25, True)]),
     _t("hall_of_meat", "Hall of Meat", (0.9, 0.2, 0.2), "box", "Players take turns bailing from the start; the biggest bail wins (the box marks the place).",
-       [("start", True, True)], []),
+       [("start", True, True)], [("time_limit", 15)]),
 ]
 BY_KEY = {t["key"]: t for t in TYPES}
 # Story (career) types the add-on no longer makes: a box of one of them from an older map is reported by the checks and left
@@ -201,7 +247,7 @@ def add_part(context, main, part, name=None):
     return obj
 
 
-_BOX_HALF = {"own_the_spot": (3.0, 3.0, 1.5)}
+_BOX_HALF = {"own_the_spot": (3.0, 3.0, 1.5), "session_spot": (3.0, 3.0, 1.5)}
 _ROUTE = {"death_race": [(0, 0, 0), (0, 25, 0), (20, 45, 0), (20, 70, 0), (0, 90, 0)]}
 
 

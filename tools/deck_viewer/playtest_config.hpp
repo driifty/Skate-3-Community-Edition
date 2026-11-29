@@ -35,9 +35,9 @@
 //   [maps] (==== custom maps ====, research/CUSTOM_MAPS.md)
 //   blender =            the path to blender.exe (or its folder) for the maps read from .blend files; empty = the game looks
 //                        for it (SKATE3_BLENDER, Program Files\Blender Foundation, PATH, Steam)
-//   skaterxl_maps =      ==== Skater XL maps ==== the player's own folders of Skater XL maps (';' between several), listed
-//                        before Documents\SkaterXL\Maps and \mod.io\mods (user, 2026-11-26: "in the launcher we need a way to
-//                        link skater xl map folder"; the launcher's Folder... picker writes it)
+//   skaterxl_maps =      ==== Skater XL maps ==== the player's own folders of Skater XL maps (';' between several), the only
+//                        Skater XL folders read (user, 2026-11-26: "in the launcher we need a way to link skater xl map
+//                        folder"; the launcher's Folder... picker writes it; 2026-11-29: Documents\SkaterXL no longer read by itself)
 //   [dev] (do not touch: testing settings, they can change between builds)
 //   online_speed_percent = 3.33   how much faster online_speed runs: 3.33 = TU3 online (62 Hz), 3.17 = the comp community's
 //                        S3Native menu (PS3 period 0x0194FC94 16666 -> 16154 us), 1.56 = their RPCS3 trainer byte (16410 us)
@@ -68,9 +68,9 @@
 //   button_prompts = auto  ==== button prompts ==== which pad's buttons the screen shows (skate3/input/button_style.hpp):
 //                        auto = the pad used last (a PlayStation pad shows the PS3 game's buttons), xbox, playstation.
 //                        User, 2026-11-23: "controller input detector to change the on screen button types ps/xb"
-//   ps3_files =          the folder of the player's PS3 copy of Skate 3: the PlayStation button pictures are read from
-//                        its own files at run time (skate3/assets/ps3_buttons.hpp); empty = the game looks for it
-//                        (SKATE3_PS3_FILES, gamedata\ps3). Without it the Xbox buttons stay.
+//   ps3_files =          optional: the folder of a PS3 copy of Skate 3 to read the PlayStation button pictures from
+//                        (skate3/assets/ps3_buttons.hpp); empty = the PS3 game's pictures built into the game (user,
+//                        2026-11-28: no PS3 copy needed). SKATE3_PS3_FILES does the same.
 //
 // Lines are `key = value`; `#` / `;` start a comment; `[section]` lines are headings only. Unknown keys and bad values are
 // reported (CONFIG lines) and ignored.
@@ -124,13 +124,14 @@ struct Config {
     std::optional<std::string> online_challenge;   // a challenge to play online (1up_univ_02 ...); empty = online free skate
     std::optional<bool> skate_barrier_break;       // ==== barrier break ==== Skate 2's S.K.A.T.E. rule: getting off the board does not fail the attempt
     std::optional<std::string> skate2_data;        // ==== online ==== the user's Skate 2 data folder (holds data/db/db.big); empty = look beside the game's folders
+    std::optional<std::string> skate1_data;        // ==== skate 1 world ==== the user's Skate 1 disc image, or a folder holding content/world/stream/BAM.xst; empty = no Skate 1
     std::optional<bool> living_world;              // ==== iso playtest ==== unset = off
     std::optional<float> input_delay_ms;           // [dev] ==== input delay ==== 0..input_delay_ms_max, unset = 0
     std::optional<int> pad_poll_hz;                // [dev] ==== pad poll rate ==== 0..pad_poll_hz_max, unset = default_pad_poll_hz
     std::optional<bool> startup_sequence;          // [dev] ==== startup sequence ==== unset = off (every build)
     std::vector<std::pair<std::string, bool>> mods; // [mods] ==== mods ==== the keys the file has (mod_keys), in file order
     std::optional<std::string> blender;             // [maps] ==== custom maps ==== blender.exe (or its folder); empty = found by the game
-    std::optional<std::string> skaterxl_maps;       // [maps] ==== Skater XL maps ==== linked folders (';' between); empty = only Documents'
+    std::optional<std::string> skaterxl_maps;       // [maps] ==== Skater XL maps ==== linked folders (';' between); empty = no Skater XL maps
 };
 
 // ==== mods ==== the [mods] keys: one per mod built into the game (skate3::modding::builtin_mods' config_key).
@@ -202,8 +203,8 @@ inline const char* default_text =
     "# this empty to let the game find Blender, or give the path to blender.exe.\n"
     "[maps]\n"
     "blender =\n"
-    "# Skater XL maps folder: the game lists the Skater XL maps in Documents\\SkaterXL\\Maps and Documents\\SkaterXL\\mod.io\\mods\n"
-    "# by itself. Link the folder your Skater XL maps are in if they are somewhere else (several: put ; between them).\n"
+    "# Skater XL maps folder: link the folder your Skater XL maps are in (Skater XL keeps them in Documents\\SkaterXL\\Maps)\n"
+    "# to list them in the game. Several folders: put ; between them.\n"
     "skaterxl_maps =\n"
     "# Your name online: 1 to 16 letters, digits, spaces, - _ or '. Skate with other players on the Skate 2 PC port's\n"
     "# online servers: the game starts offline and signed out, and picking something online signs you in to EA Nation\n"
@@ -223,6 +224,10 @@ inline const char* default_text =
     "# folder named \"skate 2 data\" beside the game's folders, if there is one.\n"
     "skate2_data =\n"
     "\n"
+    "# Your Skate 1: its disc image (the Xbox 360 .iso, read in place; Skate 1 had no DLC), or a folder holding\n"
+    "# data\\content\\world\\stream\\BAM.xst. Adds San Vanelona as it was in Skate 1 to the map list. Empty = no Skate 1.\n"
+    "skate1_data =\n"
+    "\n"
     "# S.K.A.T.E. barrier break (on / off): Skate 2's rule. Skate 3 fails your attempt the moment you get off your board;\n"
     "# Skate 2 did not, so you could clear out of the S.K.A.T.E. area in the air, hop off your board before landing and\n"
     "# then set your trick anywhere outside the area. On brings that back for your own skater (and for everyone in Party\n"
@@ -241,8 +246,8 @@ inline const char* default_text =
     "# Button pictures on screen: auto = the buttons of the pad you used last (PlayStation pads show Cross, Circle,\n"
     "# Square, Triangle, L1, R1 ...), xbox = always the Xbox buttons, playstation = always the PlayStation ones.\n"
     "button_prompts = auto\n"
-    "# The PlayStation button pictures are read from your own PS3 copy of Skate 3. Give its folder here (the one with\n"
-    "# PS3_GAME or USRDIR in it), or put the PS3 game's files in gamedata\\ps3. Empty = the game looks for it.\n"
+    "# The PlayStation button pictures are built into the game. To use the ones from a PS3 copy of Skate 3 instead\n"
+    "# (modded button art, say), give its folder here (the one with PS3_GAME or USRDIR in it). Empty = the built-in ones.\n"
     "ps3_files =\n"
     "\n"
     "# ------------------------------------------------------------------------------------------------\n"
@@ -364,6 +369,8 @@ inline Config load(const std::filesystem::path& path) {
             config.online_challenge = value;
         } else if (key == "skate2_data") { // ==== online ====
             config.skate2_data = value;
+        } else if (key == "skate1_data") { // ==== skate 1 world ====
+            config.skate1_data = value;
         } else if (key == "skate_barrier_break") { // ==== barrier break ====
             config.skate_barrier_break = parse_bool(value);
             if (!config.skate_barrier_break) std::cout << "CONFIG line " << number << ": skate_barrier_break needs on or off, got \"" << value << "\"\n";

@@ -45,6 +45,7 @@ Outcome enter(std::string_view code, bool free_skate, State& state) {
         else if (e.id == kMiniSkaters) { state.miniskaters = !state.miniskaters; enabled = state.miniskaters; } // cntlzw toggle 830B98A0
         else { state.hoverboards = !state.hoverboards; enabled = state.hoverboards; }                            // 830B98A1
         break;
+    case kOnionHats: state.onion = !state.onion; enabled = state.onion; break; // HOST (CE): every mode, no free-skate gate
     case kDeadSpaceToo: o.unlocks = {{1, "z_legend"}}; break; // Isaac Clarke
     case kDontBeSoMayo: o.unlocks = {{7, "skatepark_unlock_miraclewhip_dlc"}, {5, "cac_dlc_unlock_clothing_miraclewhip"}}; break;
     default: break; // ids 1..3 grant data the promo-code flow carries; not reachable from text
@@ -59,7 +60,7 @@ Outcome enter(std::string_view code, bool free_skate, State& state) {
 
 bool enforce_free_skate(bool free_skate, State& state) {
     if (free_skate || !(state.zombie || state.miniskaters || state.hoverboards)) return false;
-    state = {};
+    state.zombie = state.miniskaters = state.hoverboards = false; // onion (HOST) stays: it has no free-skate gate
     return true;
 }
 

@@ -348,8 +348,13 @@ public:
 
         // The wipeout (WipeoutState and the TU3 WipeoutScorer's bail-in-progress rule).
         f.physics_requested_teleport = t.wipeout_state && t.wipeout_request_teleport;
-        f.wiping_out = s ? filtered == FilteredState::wipeout : t.wiping_out;
-        const bool wiping = s ? filtered == FilteredState::wipeout && !(t.wipeout_state && t.wipeout_countdown) && !f.physics_requested_teleport : t.wiping_out;
+        // HOST: a physics respawn (Tick::physics_respawn: an out-of-bounds floor or a long fall, Teleporting 702 with no wipeout)
+        // is a bail for the round: wiping out while it lasts, a wipeout pulse when it starts, wipeoutover when it ends.
+        const bool respawn_started = t.physics_respawn && !was_respawn_;
+        was_respawn_ = t.physics_respawn;
+        f.wiping_out = (s ? filtered == FilteredState::wipeout : t.wiping_out) || t.physics_respawn;
+        const bool wiping = (s ? filtered == FilteredState::wipeout && !(t.wipeout_state && t.wipeout_countdown) && !f.physics_requested_teleport : t.wiping_out)
+                            || t.physics_respawn;
         f.hom_bail_in_progress = wiping;
         f.hom_bail_completed = was_wiping_ && !wiping;
         was_wiping_ = wiping;
@@ -363,6 +368,7 @@ public:
 
         if (!s) { // no ScoreModule: the old event reading
             legacy(t, f);
+            if (respawn_started) f.just_wiped_out = true;
             return f;
         }
         const auto& o = s->online;
@@ -391,9 +397,10 @@ public:
         if (f.is_in_state_air && o.current_air_initial != sc::kInvalidId) f.current_air_initial_scorable = host(o.current_air_initial);
         if (!stepped) { // the module did not step: no pulses (Scoring2 is cleared every tick)
             if (!f.is_in_state_air) f.current_air_initial_scorable = -1;
+            f.just_wiped_out = respawn_started;
             return f;
         }
-        f.just_wiped_out = s->hud.just_entered_wipeout;
+        f.just_wiped_out = s->hud.just_entered_wipeout || respawn_started;
         f.sequence_begun = s->hud.sequence_begun;
         f.banked_point_change = o.banked_point_change;
         if (o.sequence_completed) {
@@ -513,7 +520,7 @@ private:
         }
     }
 
-    bool teleport_request_ = false, awaiting_teleport_ = false, teleport_seen_ = false, was_teleporting_ = false, was_wiping_ = false;
+    bool teleport_request_ = false, awaiting_teleport_ = false, teleport_seen_ = false, was_teleporting_ = false, was_wiping_ = false, was_respawn_ = false;
     int awaiting_ticks_ = 0;
     float time_until_teleport_ = 0.f;
     std::uint32_t hom_ = 0, held_hom_ = 0;

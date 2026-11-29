@@ -1,7 +1,8 @@
 # Shared project memory
 
 Stable facts and user preferences; current execution state lives in `HANDOFF.md`.
-Last reviewed: 2026-10-27.
+Last reviewed: 2026-11-29. Trimmed 2026-11-29: dated and feature-by-feature write-ups are one-line footnotes at the end (title, date,
+commit + line range, doc); read the old text with `git show 8c13399c:PROJECT_MEMORY.md | sed -n '<from>,<to>p'`.
 
 ## Target and approach
 
@@ -28,16 +29,7 @@ Last reviewed: 2026-10-27.
   broadly, label evidence and unknowns, and avoid spending another day tracing
   byte-level internals when the recovered behavior is already sufficient to guide
   a focused implementation. This is not a byte-for-byte remake requirement.
-- For the startup sequence, the user wants close retail experience parity rather
-  than byte-for-byte matching. Their friend will supply the skater editor; keep
-  the surrounding team/profile flow on PC keyboard input. Default viewer gain is
-  2%; honor headless testing when requested and never touch RPCS3. Do not use a
-  Sol 6.1 agent unless delegation is truly necessary.
-- User prefers Luna for straightforward delegated work, with harder physics,
-  native analysis and architecture handled by the primary agent.
-- On 2026-10-25 the user requested consolidation to `main`. All four old remote
-  feature/physics branches were verified merged and deleted, along with the
-  local physics branch. No automatic commits/pushes.
+
 - **Playtest zips are the user's job (2026-11-08):** "dont rebuild the zip idrc ill
   do that ... ill always rebuild the zip". "Put it in the playtest" means refresh
   `build-dist\Skate3Native-playtest` in place (exe, data, BUILD_ID, README "NEW in"
@@ -49,22 +41,7 @@ Last reviewed: 2026-10-27.
   game and the launcher into `.TESTING BUILDS\Skate 3 Community Edition` with the build stamp `sce-build.json` the launcher
   verifies. Refresh it in place after changes (the user's config.ini and launcher state are kept); docs/TEST_FOLDER.md.
   Hidden test runs from it pass a scratch `--profile-dir` (the folder's own save is the user's).
-- **Test builds live in `.TESTING BUILDS` (2026-11-09):** user: "in future put all alternate builds in
-  .TESTING BUILDS\builds and then each testing should make a bat in .TESTING BUILDS called something relavant to
-  the build eg the natepoptests would have .TESTING BUILDS\nate-pop.bat". Every build other than `build-main`
-  (main's own build, the playtest source), `build-vulkan-debug` (the tools' default build: BUILD_VIEWER.cmd,
-  VIEW_STARTUP.cmd, retail_paths.py, shader_math.py) and `build-dist` (the playtest) goes in
-  `.TESTING BUILDS\builds\<name>` (configure with `-S <your worktree> -B "<repo>\.TESTING BUILDS\builds\<name>"`;
-  no more `build-*` folders in the repo root or inside worktrees). Worktrees stay `..\skate3-<name>`. Each test
-  build the user can play gets a launcher `.TESTING BUILDS\<name>.bat` (a short relevant name, e.g. `nate-pop.bat`,
-  `cheat-codes.bat`): model it on the playtest's `_internal\launch.bat`, run from the repo root (the exe reads
-  `private\` and `work\` from the working directory), point at that build's `skate3_deck_viewer.exe`, and use a
-  copy of the save (never `build-dist\...\game_data\profile` itself). When the branch is merged or dropped, delete
-  its build folder and its .bat with the branch and worktree. The folder is git-ignored.
-  Since 2026-11-17 (user: "make all test builds have sound" / "a global config file in the root of the testing build
-  cause i want the same settings for all"): launchers have SOUND (no `--mute-audio`; automated `--hidden` runs stay
-  silent) and all pass `--config "%~dp0config.ini"`, the shared `.TESTING BUILDS\config.ini` (the builds' own
-  `test-data\config.ini` files are no longer read).
+
 - **CE test builds (2026-11-19):** start each new piece of work on a separate local branch and merge into
   `main` after the user confirms. Build into `.TESTING_BUILDS\builds\<name>` and give each workflow a
   descriptive `.TESTING_BUILDS\<name>.bat` launcher, such as `60hzcont.bat`. All launchers read the same
@@ -73,26 +50,6 @@ Last reviewed: 2026-10-27.
   copies and the prepared ISO/TU3 data. The testing folder is ignored by Git. The project's standard
   `build-main`, `build-vulkan-debug` and `build-dist` paths are reserved for the main build, tooling and
   playtest. Separate worktrees, when needed, live beside the checkout.
-- **Cleanup 2026-11-09:** user: "if its been merged get rid of it and remove all the random builds". Merged
-  branches + their worktrees and every stray `build-*` folder were deleted; kept: `build-main`, `build-vulkan-debug`,
-  `build-dist`, and the unmerged branches' worktrees.
-- **Living world: measure it, and where its animation data is (2026-11-12):** check the population with hidden runs, not
-  by eye: `--script-input FILE --script-live` (one tick a frame, the population live; a script of `7200 end` stands
-  still) and `SKATE3_LW_DIAG="events=1;snaps=1"` (+ `zombie=1`, `car_ahead=D`, `ped_ahead=D;no_avoid=1`). A stuck
-  pedestrian is a `LIVING_WORLD_PED` track that does not move in mode 0; a pose snap is a `LIVING_WORLD_SNAP` line.
-  The pedestrian clips, branch windows and speed rows are in db.big `livingworld_entity_animation` (read at run time),
-  the pedestrian motion graph is readable XML in miscload.big `data/state/livingworldentities/pedestrian/`
-  (ported as code: tools/deck_viewer/living_world_locomotion.hpp). Headless IDA for all of it: `idat.exe -A -L<log>
-  -S<symbols>\cheats_dump.py <own copy>.i64` started with `-WindowStyle Hidden` and the `SKATE_SYMBOL_*` variables.
-  research/LIVING_WORLD.md "Bug pass 2026-11-12".
-- **The ambient AI skaters are the pros (2026-11-12):** TU3 draws its ambient free-skate skaters from the usable
-  `characters_marquee` records of db.big (layout byte +9, `Hash_9A19F602E62EC9E0`: the 31 pros, Cuz, Seb; plus created
-  teammates and, online, community skaters), not from the generic `ai_skater_NN` (those are challenge characters, whatever
-  the group name `ambient_skaters` suggests). The port reads that pool at start-up and builds a cast from
-  `content/marquee.big` at run time (the Free Play pros' builder, cache `private/cas/marquee`); do not read
-  `private/livingworld/aiskaters` again. An extra actor without its own material maps silently gets the PLAYER
-  character's maps (viewer/src/debug_viewer.cpp): check that first when an NPC looks wrong.
-  research/LIVING_WORLD.md "Third request 2026-11-12c".
 
 ## Reference locations on Manni's machine
 
@@ -118,8 +75,7 @@ GitHub. Your files go in the ignored `skate 3 files\` (ISO / extracted disc, Tit
 disassembler source into `.deps\`, and builds / tests the `game` preset (`build\game`). The game and the build map
 `default.xex` + TU3 with the in-repo XEX2 reader (`xex/`, research/XEX_READER.md): no ReXGlue SDK, no `rexruntime.dll`. The build makes the TU3
 transcriptions and native world / shadow shaders into `build\<preset>\generated` (no more stale `src/generated`); the game
-builds its stock tree and skater / board / camera profiles at startup into `local\cache
-etail` (deck viewer PROFILE
+builds its stock tree and skater / board / camera profiles at startup into `local\cache\retail` (deck viewer PROFILE
 `retail`); your own files (saves, profile, career progress, icon, online key) live in `local\`. Worktrees: set the env var
 `SKATE3_FILES` to one prepared `skate 3 files` instead of junctions. Never add a read of `private/`, a sibling folder or an
 absolute path (ctest `no_new_private_reads`). Both disc editions (media IDs 1488D4E4 and 5C087C2C) give the same TU3 image.
@@ -158,196 +114,16 @@ See `research/SKATE2_REFERENCE.md` for the inspected source map and limitations.
   if source is reused; that license does not turn external game assets into
   redistributable project files.
 
-## Existing C++ boundaries
+## Standing cautions (digest of the 2026-10 physics / rendering notes; full text in the footnotes)
 
-- Isolated native body/contact/feature/world-query kernels, joint/drive passes
-  and optional generated row builders exist. Do not rewrite them from scratch.
-- The free-deck lab and rendered/XInput playtest are distinct. The rendered
-  playtest still uses provisional movement/push guards. The seven-body solver is
-  now connected in DeckLab and the physics-owned deck viewer, not that controller.
-- Board topology is implemented in the lab: deck, two trucks, four wheels; six
-  joints and two truck drives. See `research/BOARD_ASSEMBLY.md`, `research/JOINTS.md`
-  and `research/BOARD_PRIMITIVES.md`. S3DECK03 now optionally adds the separate
-  static animated-target hook and recovered jump routines. Physical-skater
-  candidate steps1–7 now exist (data,26 bodies,spawn,22 joints,48 drives,
-  shared live solve/world contacts and physical COM publication into the pop).
-  Physics is set aside for renderer work; resume research/PHYSICS_RETURN.md.
-  See PHYSICAL_SKATER.md,SKATER_JOINTS.md,SKATER_DRIVES.md and
-  SKATER_SOLVE.md. V3 includes joint free-mode flags;
-  V4 adds21 standalone drive attributes absent from the raw layouts;
-  nearest physical ancestors come from the actual rig hierarchy.
-- Drive mode5 uses native fused fmsubs for endpoint differences and shares one
-  invocation counter between LOCAL/ROOT. Rust's split subtraction is an explicit
-  differential policy; do not change native arithmetic to force a match.
-- Normal board group4/skater group5 exclude own-board contacts in native
-  TU3 collision masks; don't force feet/deck contacts. Self-culling constructor
-  input stays explicit until live owner+8227 is recovered. VIEW_SKATER.cmd
-  now poses the skinned skater with the stock ActionGraph/MotionGraph
-  (tools/deck_viewer/graph_skater.cpp; observation table in its README) through
-  the HOST deck-locked carrier. Native root/IK remains incomplete.
-  (2026-10-28: skeleton root and foot IK are now ported: skeleton_root.hpp,
-  foot_ik.hpp; the post-physics IK pass moves live skater parts, so physical
-  COM / pops shift by millimetres. `--host-foot-ik` is the comparison path.)
-  VIEW_DECK keeps the existing board-only mode; H toggles physics volumes.
-- User wants the existing Low camera on by default, behind the board. Deck and
-  skater viewer now opt into it, binding to deck7/free-deck1 rather than wheel2.
-  Heading follows deck +Z, not the sideways skater stance; existing friend
-  camera math/tuning reused. L toggles; --standard-camera opts out for inspection.
-- Board/skater display poses interpolate previous/current completed physics
-  ticks using accumulator phase (one tick presentation buffering). Camera target,
-  retail board,debug rig and arrow must use that same phase; don't return to
-  raw60Hz snapshots at higher render rates. This is HOST presentation only,
-  not native physics/tuning. --raw-poses provides a comparison path.
-- Extra capsule followers82BE18B8 use recovered60-scaled displacement and
-  native82BD3D90 cap40; no extra guessed hold forces. Targets are inputs;
-  physical record/COM publication is now connected after the shared solve.
-- Correction: Rust reciprocal_sqrt::estimate ALSO forwards exact1/sqrt.
-  Do not inject native estimates into a Rust-policy preparation diagnostic.
-  Earlier3888-word drive differential was before preparation, not compiled rows.
-- The ollie COM export must compose **RIG_TPOSE** before hierarchy/physics-part
-  mapping. Raw motion keys alone falsely put COM below the board; do not fix
-  this with an axis flip or height constant. See `research/OLLIE_POSE.md`.
-  S3POSE03 adds24mapped parts to the provenance-bearing samples; the older
-  S3POSE02 export is retained privately. Stock board pose drives the hook;
-  physical skater COM feeds the pop when attached. Graph sequencing/world
-  carrier and other missing skater observations remain explicitly provisional.
-- Processed+592's native owner is the PHYSICAL skater COM, not animation COM.
-  It is connected through SkaterAssembly::observe; the board-only path still
-  uses HOST animation COM. Do not revert the attached physical skater to it.
-- Raw reference-decoder RIG_TPOSE has scale; native joint/spawn candidates
-  produce up to5.74mm initial anchor separation. Explicit rigid test inputs
-  meet. Recover initialization-pose ownership; do not invent normalization or
-  anchor offsets to hide it. See SKATER_JOINTS.md.
-- On 2026-10-25 the complete free board passed simultaneous four-wheel support
-  and repeatable 1200-tick trajectories in Release/Debug (15/15 suites each).
-  This is candidate evidence, not hardware verification. The optional older
-  drive-builder arithmetic mismatch remains open.
-- DeckLab's viewer now renders the hash-checked retail fallback deck/trucks/
-  wheels from owned Xbox archives. See `research/BOARD_RENDER_ASSETS.md`.
-  V3 now carries original bone bind frames and owned physics_skeleton settings;
-  see `research/BOARD_POSE_CONTROLS.md`. Render-only wheel spin projection fixes
-  the physical/visual axle mismatch. Truck posing uses the recovered common -X
-  axle reference; the earlier constructor-rest override was wrong and buried a
-  wheel by about24mm. See `research/WHEEL_GROUND_CONTROLLER.md`. Full animated
-  carrier/wobble remains absent. XInput is now the default board test input:
-  LS steer, A/X push, B brake, Back reset, Start pause, RB step, Y arrow.
-  Cyan marker shows deck +Z forward; U toggles it from keyboard. Held arrows
-  remain secondary fixed-step HOST TEST push/steering through native drives;
-  they are not the retail controller. J toggles an approximate contact shadow.
-  Do not guess physics changes to fix render poses.
-- TU3 candidate provenance remains unresolved: base media ID `1488D4E4` versus
-  update reference `5C087C2C`, plus the post-loader signature warning. Matching
-  reconstructed outputs are candidate evidence, not Xbox verification.
-- Old `docs/rendering/HANDOFF.md` includes historical machine/branch assumptions.
-  Root `HANDOFF.md` supersedes its current-state instructions.
-- Compiled character pixel equations now run by default for the current retail
-  appearance. Hair needs continuous strand alpha in two opposite-cull blended
-  color passes with depth writes off; don't apply the GLB's inferred0.5 MASK
-  cutoff. Native profile word11 selects this route; keep hair separate from
-  opaque/generic blend indices. See docs/rendering/HAIR_COVERAGE.md for reference
-  evidence and unverified S3/MSAA/stencil state. No invented dither pattern.
-  L cycles existing Low/standard follow/free cameras (Low default);
-  free detaches, including F and follow(nullopt). Physics/camera tuning unchanged.
-  Native diffuse now stays original: recipe base/highlight floats are separate
-  inputs, not an RGBA8 bake before shader squaring. S3 v6 records/IDs are verified;
-  upload mapping follows the Skate 2 reference pending S3 CPU writer recovery.
-  Live exposure/world SH probes remain unresolved; current shadows are in research/SHADOWS.md; do not mistake authored
-  default g_charattributes exposure for the original runtime value. See
-  docs/rendering/CHARACTER_INPUTS.md. Hair uses UV1 for alpha and UV0 for diffuse/normal;
-  preserve both signed streams. Old installed GLBs omit TEXCOORD_1: use glb_to_skater's explicit
-  RX2 recovery options (docs/rendering/HAIR_UVS.md). Never duplicate UV0 for hair.
-  Character lightmap_uv storage carries the second UV; do not apply the world's
-  abs convention to it. No vertex/bundle ABI change was needed.
-  See docs/rendering/NATIVE_CHARACTER.md. Private generated include
-  and S3MATX input bank must stay ignored and be regenerated together. Native
-  equation preservation does not establish pipeline parity: S3 color upload mapping,
-  default SH, incomplete native vertex/skin bridge, shadow state and sampler/target state
-  remain explicit. --approximate-character selects the old comparison path.
-
-- Drifty pause-menu/Challenge Map and scene MSAA are integrated. Deck/Skater
-  defaults4x MSAA; --no-aa disables it. Start/Tab opens the menu. UI/blur remain
-  single-sampled. tools/prepare_pause_menu.py builds ignored work/retail-ui from
-  owned BIG archives; frontend data and generated shaders must stay out of Git.
-
-- Character V5 bundles preserve original RX2 full-float tangent/binormal streams; never overwrite them with UV/SNORM reconstruction. See docs/rendering/CHARACTER_FRAMES.md. Debug inspection camera is independent of the gameplay shadow camera; Drifty owns current physics work.
-
-- World shader equations and inputs: docs/rendering/WORLD_MATERIALS.md. Owned
-  material effect/m_params select nine original programs; no guessed specular
-  knobs. Generated world_native.glsl stays ignored. Converted frames contain B,
-  not T; reconstruct the correct world frame. Native ALU uses original UVs and
-  fetch wrappers account for converted texture-row flips (runtime atlases do not).
-  Foliage30/255 is a PROVISIONAL Skate 2 reference state, not recovered TU3;
-  --legacy-foliage restores the package cutoff and --legacy-world compares the
-  old world path. (2026-10-27: the user lifted the "Drifty owns physics" rule;
-  physics edits are allowed in this repo.)
-
-- Sky/postFX: docs/rendering/SKY_POSTFX.md. Preserve the recovered final scene
-  multiplier1.41 (postfx_fast_uberPS bits3FB47AE1); material native PS outputs
-  need that step. Sky geometry/panorama/sun are owned assets, regenerated with
-  tools/prepare_retail_sky.py. Native trees need authored g_ViewDotLight, not
-  generic foliage lighting. World baseline2.5 is fixed reference/authored max,
-  not live exposure. Default LUT selection remains unresolved: requested
-  cc_financial.rgb absent; cc_petes.rgb stays opt-in --shipped-colour-cube.
-  Bloom runs before UI/FE blur, with original threshold/intensity inputs.
-
-- World districts and streaming (2026-11-10, branch world-streaming; research/WORLD_STREAMING_TEXTURES.md sections 8-9): the game
-  runs a district from the retail world stream (content/worldDIST_<map>.big or the DLC pack): geometry, materials, lightmaps,
-  frames, collision, rails, start and textures (stored DXT / 565 / 8888 with the game's mips, Vulkan BCn) are read at run time by
-  assets/world_district.cpp; a map path `<District>.skate` only names the district (the file need not exist). The converted
-  .skate is a HOST fallback behind `--skate-package` (field-identical for all 10 base districts except environmentsimple frames,
-  which natively all take their stored RX2 frame). TU3's Tex stream swaps high-resolution copies in around the skater (4 nearest
-  100 m Tex cells, each read whole on request; no index, no cache file). Collision and geometry stay resident (HOST).
-  `--no-world-textures` keeps the package's RGBA for comparisons. Time load / pipeline numbers WITHOUT `--validation` (the layer
-  adds ~1.3 s to the map pipelines); count validation messages in separate runs. New code that needs a district map should test
-  `viewer::map_available(path)`, not `std::filesystem::exists(path)`.
-- g_fAnimationTime (2026-11-11, merged a083058, research/UV_SCROLL_TICKER.md): `FrameParams::water_time` IS TU3's g_fAnimationTime
-  (XBox2GraphicsMan+0x443D0), one clock for the water, the vertex-shader UV scroll of `scrollincandescent` materials (University's
-  stadium ticker), the treeanimate sway (research/TREE_ANIMATION.md) and, when ported, vertexanimate. It steps
-  by Sk8::WorldPresentation::Update 0x82791628's rule (render::world_presentation_step) from the host's 60 Hz tick count + pose alpha
-  (`DebugViewer::set_presentation_clock`), so it stops while the game is held. A new host that draws the world should set that clock
-  (without it the viewer falls back to real time). Its .y is db.big rendering / tree field 0xA5EBB314832D0BBB (1.0), read at run time.
-- Map pipelines and load times (2026-11-11, branch `loading-times`; research/LOADING_TIMES.md): every visual map uses ONE
-  fixed descriptor layout (16384 textures / 64 environment cubes, spare slots white); its 11 map pipelines compile once per
-  build / driver, starting when the renderer is created (~21 s with an empty cache on the RTX 4070 Ti SUPER, ~1 s from
-  `private/vulkan-map-*-L16384x64.cache`). Do not size the map layout per map again: each new (textures, cubes) size
-  recompiled all eleven (the user's intermittent "loading takes ages"). TU3 loads shaders_final.big once at boot (render init
-  0x826DD6B8 -> 0x8280A0C8). `SKATE3_LOADING_AB=old` gives the old loading behaviour for A / B; `SKATE3_TEST_TELEPORT=
-  "FRAME:fe:id;..."` drives Challenge Map travel in hidden runs (`list` prints the ids); `LOAD_TIMING ... first_frame
-  from_request_ms` is the request-to-first-frame time of each scene.
-- Back-face culling (2026-11-04): TU3's cull state is per effect / technique / pass, never per material (research/CULLING.md).
-  World effects cull back faces (Xenos cullmode 5 = VK BACK here) except tree / treeanimate / vertexanimate / trafficlight /
-  park alpha test; `environmentsimple.alphatest` DOES cull, and the user chose to keep that (no host two-sided exception,
-  2026-11-04). Shadow technique = FRONT. Hidden-run GPU_TIMING needs
-  SKATE3_SWAPCHAIN_IMAGES=8 (else frame_ms includes the swapchain-image wait) and A/B interleaving (GPU clocks drift).
-
-## Skater hands (2026-10-28)
-
-Fingers are TU3's blend-pose path, not a HOST curl: body clips carry LEFTHAND /
-RIGHTHAND / FACE pose-id streams, the animation tree writes a BlendPoseBuffer
-(DispatchHandsFaceAnim 82593318) and SetUpBlendPoseStream 82592C90 blends the
-hand banks' 62 POSES on RIG_TPOSE. RAW compressed rotations are
-RawDiscretize::QuatDecompress 8258AD20 (r = low 11 bits / 2047, not the middle
-field). The finger skin needs the S3SKTR06 export (RX2 joints, weights, inverse
-binds). See research/HAND_ANIMATION.md; `--host-hands` keeps the old HOST curl.
-
-S3SKTR06's 12 helper / twist joints (ArmTwist, ForeArmTwist(1), ShoulderHlp,
-UpLegTwist, UpLegHlp) are not in any animation bank: TU3's presentation derives
-them every frame (82474A80 from 8278CBA0; twist ratios from Attribulator
-`animation` / `twistbones`; bind = SkaterPresentationDB RIG_TPOSE). Leaving them
-rigid makes the butt poke out of the jeans in a crouch. Viewer: `==== helpers ====`,
-`--host-helpers` for the old rigid look (research/HAND_ANIMATION.md "Helper and
-twist joints").
-
-## World shader bridge (2026-10-27)
-
-See docs/rendering/WORLD_FIXES_WATER.md. Native non-tileable decals must clamp;
-repeat produces stair-triangle stains. Alpha-tested spherical shrubs use
-environmentsimple.alphatest, require only diffuse/lightmap, and use the simple
-VS layout(position at o1, fog at o2). Their old guessed0.5 mask was thinning
-coverage;30/255 remains a provisional S3 raster policy. Original water programs
-and TU3 PCA table hashes are documented there. Bank layout is now64words/material;
-regenerate private world_native.glsl with matching source. Frame/water sidecars
-have public owned-data regeneration tools and remain private. Drifty owns physics.
+- Physics edits are allowed in this repo (the user lifted "Drifty owns physics" on 2026-10-27).
+- The native body / contact / feature / world-query kernels, joint / drive passes and row builders exist: do not rewrite them from scratch.
+- Never hide a mismatch with an invented fix: no guessed physics changes to fix render poses, no axis flip or height constant for the ollie
+  COM (compose RIG_TPOSE first), no invented normalization or anchor offsets for the initial joint separation. Native arithmetic stays
+  native (fused ops); Rust's split subtraction is an explicit differential policy, not something to force a match with.
+- IDA symbol types drift: trust code offsets over symbol layouts (AudioPresentation::SkaterData is 544 bytes in TU3, the type says 512).
+- TU3 candidate provenance is unresolved (base media ID `1488D4E4` vs update reference `5C087C2C`, plus the post-loader signature warning):
+  matching reconstructed outputs are candidate evidence, not Xbox verification.
 
 ## Supplied Skate 3 annotation databases (27 October 2026)
 
@@ -392,17 +168,15 @@ ignored and local; no commits/uploads without explicit instruction.
 - 2026-11-13: that older `skate-audio` build is NOT Wispp's Skate 2 Rust rewrite (`..\skate 2 rust rewrite\crates\skate2-audio`), which the user told us to follow for the sound engine ("Sound" section at the end of this file).
 - 2026-11-02: user said the Rust skate-audio build is "way off" and must not be used as an audio reference. Use the retail binary (IDA on a scratch copy of the TU3 i64), retail data files and retail captures instead.
 
-## Mission audit merged scope and preservation rule (2026-11-07)
+## Mission audit (2026-11-07)
 
-The user merged the active mission-system audit with the attached master mission architecture/reconstruction/parity specification. The unified target is the complete retail **single-player** mission/career experience: audit, then implement evidence-backed gaps and verify observable behavior. Multiplayer and Party Play are excluded from implementation/parity for now; inspect shared behavior only where a single-player path depends on it or compatibility requires it. See `research/MISSION_AUDIT_SCOPE_MERGE.md` for scope, deliverables crosswalk, current gaps and phased roadmap. The original attachment is specification, not evidence about retail behavior.
-
-**Never delete or overwrite any existing mission-audit text by accident.** The master audit, shared `HANDOFF.md`, and this memory record are append-only. Correct old facts with a dated appended correction, preserving the old statement. Before editing, run `tools/mission_data/snapshot_audit.ps1`; after editing run `tools/mission_data/verify_audit_preservation.ps1 -SnapshotDirectory <verified-snapshot>`, then whitespace/diff checks and a post-edit snapshot. Never prune or overwrite timestamped audit backups. These local copies do not protect against loss of the entire disk/backup directory. The earlier reported ~300 KB uncommitted audit body remains unrecovered; never claim the current reconstruction restores it.
-## Mission-audit scope and preservation rule (user, 2026-11-07)
-- Unified objective and roadmap: `research/MISSION_AUDIT_SCOPE_MERGE.md` merges the existing active audit with the user-supplied “MASTER MISSION SYSTEM AUDIT, RECONSTRUCTION & RETAIL PARITY” prompt. Keep the user's existing priorities (HUD/objectives/results, rewards/progression, modes/timers, signup/spawns/events, FTL, Death Race, indicators/splines, DMOs and retail build provenance) and extend through evidence-backed implementation and observable verification for the complete single-player mission experience. Multiplayer and Party Play implementation remain out of scope.
-- **Never delete, truncate, replace or regenerate over any existing audit finding.** Before editing `research/MISSION_SYSTEM_AUDIT.md`, `HANDOFF.md` or `PROJECT_MEMORY.md`, run `tools/mission_data/snapshot_audit.ps1`; make additive edits only; run `verify_audit_preservation.ps1 -SnapshotDirectory <snapshot>`, `git diff --check`, then create a post-edit snapshot. Keep every backup. Correct old statements by appending a dated correction that references them. If preservation verification fails, stop and restore from the verified snapshot before proceeding.
-## Mission audit preservation (user instruction, 2026-11-07)
-
-The mission audit scope and implementation objective are consolidated in research/MISSION_AUDIT_SCOPE_MERGE.md. **Never accidentally delete, truncate, replace or overwrite existing audit content.** Keep the mission audit, shared handoff and project memory append-only; record corrections as dated addenda that preserve the original. Snapshot before changing these records and verify the full prior text remains present afterward with tools/mission_data/verify_audit_preservation.ps1. This rule is a hard part of the active mission goal.
+- Scope: the complete single-player mission / career experience (audit, then implement evidence-backed gaps, then verify observable
+  behavior). Multiplayer and Party Play are out of scope for it. `research/MISSION_AUDIT_SCOPE_MERGE.md`, `research/MISSION_SYSTEM_AUDIT.md`.
+- User rule (2026-11-07): never delete, truncate or overwrite an existing audit finding in `research/MISSION_SYSTEM_AUDIT.md`; correct old
+  statements with a dated appended correction. Run `tools/mission_data/snapshot_audit.ps1` before editing it and
+  `verify_audit_preservation.ps1 -SnapshotDirectory <snapshot>` after. The same rule once covered `HANDOFF.md` and this file; on the user's
+  word (2026-11-29) both were trimmed to footnotes, the old text is in git (8c13399c), so those two files fail the verifier against
+  pre-trim snapshots. The rule's full text: footnote below.
 
 ## Text entry (2026-11-12)
 
@@ -420,124 +194,6 @@ The mission audit scope and implementation objective are consolidated in researc
   Current Skater's name (`SwapSkaterScreen::name_popup`, research/SKATER_SETUPS.md). The new career's team / profile names
   (`skate3_startup_viewer`, viewer/src/startup_preview.cpp) keep their own framed sk8popup rows but edit through the same
   `TextEdit` and key queue.
-- Adding one: recover what TU3 passes `FrontEndState_Keyboard::SetData` 0x826397D8 (r4 title, r5 text, r6 callbacks instead of
-  flow messages 124 / 125, r7 accept callback, r8 cancel callback, r9 mask, r10 length, stack byte "an empty text is accepted";
-  masks 0 / 1 take the localized `ALL_VALID_ALPHANUMERIC_CHARACTERS`; table of the recovered callers in
-  research/PAUSE_SUBMENUS.md "Text entry"). Give the screen a `TextEntryPopup*` it opens, updates, draws after itself and routes
-  A / B to (as `ExtrasScreen` does), create the popup in `PauseMenuHost::build`'s sk8popup block and add it to
-  `PauseMenuHost::typing()`. The deck viewer's one keyboard block and the `--menu-input` actions (`type=`, `key=`, `paste=`,
-  `enter_code`) then work for it with no further code.
-- HOST parts (TU3 leaves the editing to the console keyboard): the caret shown as `|` and a selection as `[...]` in the popup's
-  one text line (none of the three is in TU3's valid set, so they are never mistaken for typed text), ASCII only, the valid
-  characters checked per key instead of TU3's popup 0x107 after accept.
-- Testing: hidden runs cannot press keys, so drive entries with `--menu-input`; its `key=copy / cut / paste` and `paste=TEXT`
-  use a clipboard of the script's own. Never read or write the user's clipboard from a test.
-
-## Replay Editor (2026-11-06)
-
-- Create > Replay Editor is a port of TU3's ICELITE take editor (FE state 12, FEReplayMenu natives): evidence, addresses
-  and R / I / H / M labels in `research/REPLAY_EDITOR.md`; code in the folder `replay/` (since 2026-11-24, REPLAY_EDITOR.md
-  section 7): `replay/take` (the ICELITE take, the keyframe model), `replay/editor` (cameras, timeline overlay, the editor in a
-  running game, ICE camera -> FreeFlyCamera), `replay/capture` (5400-sample recorder with presentation timestamps, TU3 blend
-  rules), `replay/demo` (demo files, the run's history, video writer). The recording is cleared when the editor closes
-  (StateReplay leave ResetSystem).
-- Apt custom controls (a clip whose load event sets `_type`) draw in their own display-list slot, as TU3's render list does:
-  override `AptHost::custom_control(type, draw)` (the replay timeline "CustomTimeline" does); never draw them as an overlay
-  after the whole movie, or the movie's art above the control ends up underneath. TU3 draws no geo LINE units.
-- Testing it: hidden runs present at ~30 fps and the sim runs on real time (`--screenshot` fixes only the editor dt), so
-  scripted rides are not frame-exact run to run. The branch's F8-ride hooks (`--f8-replay`, `--f8-test-at`,
-  `--replay-test`) did not survive the merge into main (2026-11-08): main had removed the F8 replay with the playtest
-  debug keys, and the flags are now ignored. Drive the editor with `--menu-input "FRAME:action,..."` instead (`replay`,
-  `rpad=HEX;LT;RT;LX;LY;RX;RY;FRAMES`, `quit`, at absolute presented frames).
-  `--replay-trace` prints one REPLAY_FRAME line per editor frame, `SKATE3_REPLAY_SHOTS=DIR|N,...` saves screenshots at
-  editor frames and `SKATE3_REPLAY_DEBUG=1` prints the camera collision per frame.
-- Back (PS Select) during play opens the editor as TU3's FE pre-handler 0x825EB998 does (same Flow message 144 as the hub row,
-  no hub under it, needs >= 150 recorded frames; gates in research/REPLAY_EDITOR.md section 1, `PauseMenuHost::back_replay_refusal`;
-  `--replay-trace` prints BACK_REPLAY open / refused lines). Scripted presses: `--menu-input "F:pad=back/N"` (the menu's pad) or a
-  virtual PS pad, `--virtual-pad dualsense --virtual-pad-input "FROM-TO:select+cross,..."` (poll() frames; replaces its default script).
-- TU3 has two Replay Editors (2026-11-11, branch replay-camera-menu): with the Skate.Create DLC product `CCF0007` granted
-  (`data/unlocks/creator0_product00000000.unlock` in `creator_00000000.big`) it loads `replay2/replay_editor3` + `replay_help2`
-  from that pack and runs the `sub_82518AD0(.., "CCF0007")` branches (channel tabs on Y, "Camera" / Speed / Shake / colour panels,
-  X = menu, B = quit); without it the stock `replay_editor2` "Pro Edit Menu". Retail with the pack (the user's setup and the
-  playtest, which ships every DLC) shows editor3: research/REPLAY_EDITOR_SKATE_CREATE.md. While the editor is on, TU3 renders with
-  post-effect set 4414 (the park set-286 passes; port: `FrameParams::ice_postfx`), the colour channels feed the visualfx colour matrix,
-  Tint is a scene quad under the UI, and Replay Settings (Green Screen / visibility) are RenderMan flags (`DebugViewer::set_replay_look`).
-  Pass `--menu-input` scripts with
-  `rpad=` from PowerShell, not through `cmd` arguments (cmd splits them at `;` and `=`); `--replay-trace` must not be the last
-  argument (the parser then asks it for a value).
-- FE text: in a multiline Apt text field `^` is a forced line break (TU3 FE text builder 0x82CA14D0, gated on
-  AptAllocateStringParameters.bMultiline, not bWordWrap); `AptInstance::text_lines` follows it. A `RetailScreen` whose movie
-  reads native state only in its constructor can set `rebuild_each_open_` to load the movie per open, as ScreenManager does.
-
-## Follow leader stance facts (2026-11-10, Claude; research/follow_mission_animation/22, 32, 33)
-* AnimationState starts GOOFY; set_natural_stance(0) toggles bits 31 and 30. board_flipped = bit31 != mirrored. Skeleton root = recorded deck turned 180 degrees while bit 31 is set.
-* Line node flag bits: 0x01 recorded board_flipped, 0x02 crouch, 0x04 air, 0x08 off-board. Retail steers to the EFFECTIVE deck (82453A58: X / Z negated on 0x01).
-* Route links are separate recordings: at a seam the raw deck can turn 180 degrees while the effective deck is continuous; read such a link turned (deck + flag bit 0) so the leader's deck stays continuous.
-* Retail pushes while fakie (GetPushDirection negates the deck Z while IsRidingFakie); HoldPattern is only for swapped tricks; SkaterFacePres holds one face pose per character.
-* Console check without starting the game: `skate3_npc_line_replay . ../data private/menu/tu3-mapped.bin regular <ftl ids>`.
-
-## World DMOs (2026-11-10, Claude; research/WORLD_DMOS.md)
-* The open world's own placed props (benches, bins, newspaper boxes, vending machines) are the tDMOData (0x00EB001D) of each `content/worldDIST_<District>.big` cSim cell: University 479, DownTown 800, Industrial 180. Table `private/livingworld/world-dmos.tsv` from `tools/livingworld/export_world_dmos.py`; the viewer spawns them at map load (`world_dmos` in tools/deck_viewer/main.cpp) as live props with a locator, frozen in the DMO pool.
-* A streamed DMO's locator id is its tDMOData entry +0x60 (`id_a`), RECOVERED from GetStreamedLocator 82C50888; the SKATER.P persistence records are keyed by it and win over the authored spot. The +0x68 guid is what waypoint groups reference.
-* Console check: `skate3_mission_dmo_check ../data/content/parkassets.big private/livingworld/world-dmos.tsv University` (479/479 resolve).
-
-
-## Active mission implementation scope (2026-11-10)
-
-- User requested the early career mission chain through the skate.Park editor challenges. Scope includes the first four University missions, the post-Shingo transition to Movin' On Up and DIY Skate Park, and all challenges in skate.Park / editor worlds. Do not launch the game or viewer unless asked. Preserve the shared audit by appending only and snapshotting before audit updates.
-
-## Startup mission HUD follow-up (2026-11-10)
-
-Get Your Trick On (`photo_univ_08`) has a retail-authored objective call to `ObjectivePoints.IsSequenceNewlyCompletePoints()`. The runtime now maps it to the one-tick `sequence_points` event from the score feed; this is INFERRED and requires retail runtime comparison. Audit detail is in `research/MISSION_SYSTEM_AUDIT.md`, section â€œ2026-11-10 startup-chain implementation: Get Your Trick On sequence event.â€
-## Mission result HUD host fix (2026-11-10)
-
-Before clearing its runtime on completion/failure, MissionHost now preserves the retail authored central message and success/failure audio hook so the existing hudcentral movie can display them after teardown. The end-screen delay/options remain provisional and this path still needs user-visible verification. See `research/MISSION_SYSTEM_AUDIT.md` for build evidence and limits.
-## Sequence-gated mission HUD rows (2026-11-10)
-
-The objective HUD host now represents mode-5 rows as inactive until the score feed reports an active sequence, while keeping completion latched separately. This is INFERRED from the candidate TU3 activation mapping; native indexed-state writer and in-game visibility are still unverified. See the latest startup-chain HUD section in `research/MISSION_SYSTEM_AUDIT.md`.
-## Start Park native stream census (2026-11-10)
-
-The retail Start Park Pres stream has 6 model arenas, 55 meshes/materials, and 45 textures; Sim has 18 arenas including 6 model/instance/collision groups. Native parsing works, but no first-party assembler joins those to a playable SkateMap yet. Details and reproduction command are in the latest Start Park section of `research/MISSION_SYSTEM_AUDIT.md`.
-
-## Particles (2026-11-11)
-
-- TU3 has one particle system; its catalogue is the leaf `particleeffects` collections in db.big and effects are created by the
-  collection's `type` field, not the enum names (type 9 = `splash`). No sparks / rain / exhaust / HoM / HUD particles exist.
-  World-placed emitters (record 0x00EB001C) have no placements in the base game. Evidence, port map and gaps: research/PARTICLES.md.
-- The IDA symbol types for AudioSurfaceMap-adjacent records drift: AudioPresentation::SkaterData is 544 bytes in TU3 (type says
-  512) and PhysOut_Collision fields after +0xCC0 sit 0x20 later than the type says. Trust code offsets over symbol layouts.
-
-- Career chain (2026-11-11, research/CAREER_CHAIN.md): objective activation follows challenges.ObjectiveFlow (attrib CE53161A0E754F51, TU3 82C6D168); the objective list under attrib ECAEB8E619A68AF3 is the hint list (presentation only), the real FailureObjectives key is 40D40861DD9A6CC6. APT PushByte is signed (hudtutorial's 246 / 236 are SetState -10 / -20). Mission bundle is S3MIS020 (prepare_district.py --all-worlds).
-
-- Mission bundle must be S3MIS020 (2026-11-11): tools/private_build_bundle.py imports missions/University.s3mission from the team pack and can overwrite it with an older format; the viewer prints MISSION_BUNDLE WARNING. Regenerate with prepare_district.py --all-worlds. Retail FTL failures are FailureObjectives (attrib 40D40861DD9A6CC6): PCU >= 100 m, Shingo >= 50 m.
-
-- Team bundle import (tools/private_build_bundle.py) also replaces src/generated/world_native.glsl and character_native.glsl with the pack's copies: after an import re-run `python -B tools/generate_world_shader.py "G:/Skate 3 recomp/private/shader-math-20261110" src/generated/world_native.glsl` (47 programs; the pack's 45 lack the incandescent signs, which then draw magenta) and prepare_district.py --all-worlds for the S3MIS020 mission bundle. Playable copy for the user: G:\Skate 3 recomp\Skate 3 Playtest\Play Skate 3.bat (exe + rexruntime.dll copied from work\audio-focus-build; runs from the repo).
-
-## FE movies and the park editor: rules found on park-editor-ui (2026-11-13)
-
-- FE text fields (research/FE_TEXT_FIELD_RULE.md): TU3's Apt text renderer 0x82CA14D0 draws a string that starts with `#` as a
-  literal and ANY other string as a localizer id; an unknown id is a blank. So retail never draws authored placeholder text or
-  a native's text that lacks the `#`. One function holds it, `AptInstance::set_field_text`: authored text in every movie,
-  script-set text only in hosts whose `AptHost::strict_field_text()` is true (the park editor's two screens so far). Before
-  making another host strict, mark the display text its natives hand over (the per-host list is in that file, section 4):
-  `SKATE3_TEXT_RULE=tu3` shows what would go blank, `SKATE3_TEXT_AUDIT=1` traces every string the two rules show differently.
-- Script names in the FE movies are compared WITHOUT CASE, as TU3's Apt does (AptNativeHash::Lookup 0x82E81968, hash
-  0x82E63868 folds to lower case): members, methods, variables, child clips (`AptNameLess` orders `AptObject::props`). A movie
-  that calls `SetSubTitle` reaches `SetSubtitle`. Built-in property names and host native names are still matched exactly.
-- A movie's menu_picker list moves its own highlight: keys the FE state does not handle must go on to the movie
-  (`update_input`), and the picker reports through `Game.OnMenuHilight / OnMenuSelect / OnMenuGetItemEnabled(menu, row)`.
-  Its `Update()` reports the current row every time it runs, also while the list is being filled.
-- The park editor's simulation (GodHand 0x8288BAF0, state 53's OnUpdate) is a fixed 1 / 60 tick with per-tick speeds: tick it
-  from a 60 Hz clock, never once per drawn frame (research/park_editor/fe.md 13). Scripted (`--menu-input`) and
-  `--screenshot` runs tick once per frame; `--park-edit-realtime` makes a scripted run use the clock.
-- Marker pieces (the eight teleporter pieces, the start marker) are the terrain_vi collections; TU3 never fuses them into the
-  skater's ground (`park_session::no_fuse`). While skating a complete teleporter pair is a `teleports` challenge entry whose
-  sign-up emblem (ribbon_indicator `teleport`, a camera-facing door) stands at the START; ends show nothing
-  (research/park_editor/remaining.md 7.4).
-- The stencil-128 mark of park items (`renderer/shaders/park_mask.frag`) applies the material's alpha test, so cut-out texels
-  are not kept sharp by the masked FE blur.
-- Testing: hidden runs are held to 30 fps unless `SKATE3_HIDDEN_UNCAPPED=1` (then `--max-frame-rate` applies);
-  `--on-screen-help meter|analyzer` saves that setting into the run's profile directory (use a separate profile for it).
 
 ## Sound (2026-11-13, branch `sounds`, merged)
 - Every gameplay and FE sound plays on `viewer/src/rwac/`: a C++ port of TU3's sound engine (RenderWare Audio Core, Splicer,
@@ -556,92 +212,23 @@ The retail Start Park Pres stream has 6 model arenas, 55 meshes/materials, and 4
   scripted ticks at game speed (use this one for anything about sound).
 - The game spells its multiplier FE sounds "multiplyer" (`multiplyer_2`, `multiplyer_3`): search the data for both spellings.
 
-## Online play (2026-11-15, branch `online`: never merged into main)
+## Online play (2026-11-15 .. 17; detail in research/ONLINE.md, older text in the footnotes)
 
-- Skate 2 script rounds (2026-11-15): S.K.A.T.E., Spot Battle and Hall of Meat games shared with the Skate 2 Rust port run
-  SKATE 2'S graph (grafted at run time from the user's Skate 2 db.big, missions/skate2_challenge.*), not TU3's. Rules for
-  anyone touching them: everything the script sees must come out the way the RUST PORT computes it, however odd (its Skate 2
-  natives, its facts scopes, its RenderWare overlap for triggers, which over-reports overlap by a tick or two against an exact
-  test, its scene rule), and all of it stays behind `skate2_graph` / `skate2_rules` switches so TU3's own graphs (Party Play,
-  the port's own online games, 1-Up) do not change. A change is checked by running the Rust game as a peer and comparing state
-  changes tick by tick (research/ONLINE.md). The Rust port's shared Hall of Meat games are Skate 3's type 31 ones (`hom_*_sp`),
-  not the type 33 battles.
-- Quality-of-life mods (the user's term) live on this branch only: `skate_barrier_break` is the first. Never port them to main.
+- HOST feature: a client of the Skate 2 Rust port's dedicated servers (not TU3's lockstep online). `online/` is the wire layer (a C++ port
+  of skate2-net's client half), `tools/deck_viewer/online_play.hpp` the game's session. Online is Community Edition only since 2026-11-23.
 - USER DECISION (2026-11-15): the game starts OFFLINE and never joins a session by itself; going online is TU3's route (pause,
-  Multiplayer, Online Challenge Map: research/ONLINE.md "Going online"). Only the Freeskate and Versus tabs exist ("thats all
-  skate 2s online has") plus the Sessions list; rows keep TU3's strings and order from db.big's `online` map listing. Tests that
-  need a game at start pass `--online-join` or `--online-challenge NAME`; `--online` alone only signs in.
-- A round's screens (2026-11-16) are the game's own HUD movies (Party Play's hosts: leaderboard, timer, countdown, central
-  message, `hud_abd.hpp`; this branch's `assets/hud_skate.hpp`: hudthrowmes, hudonlinevoting), fed from `ChallengeHud` as TU3's components
-  are fed. Rules: (1) anything that only SHOWS a round (the intro scene `nis_show.hpp`, the watched player's trick display,
-  spectating cameras) reads the round and never changes what the script sees or when: the lockstep must run the same with
-  it off. (2) The in-game HUD's group "main" is not a challenge group; `HUD2.Show("main", ...)` is kept in
-  `ChallengeHud::trick_display` (S.K.A.T.E. hides the trick display for the whole game, in both games' scripts). (3) A Skate 2
-  graph numbers tricks by the facts' trick index (`Skate2Tricks::index_key`), a TU3 graph by scorable id. (4) Skate 3's
-  voting movie puts scores 0..3 (Fail, Whatevs, Tight, Sick) on A, B, X, Y; Skate 2's HUD uses X, A, B, Y for the same
-  scores. (5) Before tracing a HUD component in TU3, read the Party Play session's notes (side-session `party-play-*.md`):
-  the same components serve both.
-
-- USER DECISION (2026-11-15): this branch is NOT merged into main, ever. It stays a separate branch and will become the MODDED
-  branch. Do not offer to merge it; main-only work does not come here by merge either unless the user asks.
-
-- HOST feature: a client of the Skate 2 Rust port's dedicated servers (not TU3's lockstep online). `online/` is the wire layer
-  (a C++ port of skate2-net's client half), `tools/deck_viewer/online_play.hpp` the game's session; details and open items in
-  `research/ONLINE.md`.
-- The Rust port's release key (`private/online/release-secret.txt`, user-supplied) is private: it is read only at build time and
-  only the derived build secret reaches the executable. Never print, commit or ship it. A new Rust port release changes the
-  secret (`SKATE3_ONLINE_RELEASE_VERSION`).
-- The wire's pose rig is Skate 3's own presentation skeleton without its four HLP bones, plus 21 Skate 2-only bones at the end;
-  the 127 shared bones have identical bind poses in both games.
-- Other players' skaters (2026-11-17, branch `online-skaters`; research/ONLINE.md "Other players' skaters"): a player's look is
-  the Recipe message. This port sends 'S' '3' + a pro's recipe name or the created skater's checked profile text and builds every
-  other player's (`online/remote_look.hpp`, `tools/deck_viewer/online_looks.hpp`, `DebugViewer::replace_extra_actors`); a Skate 2
-  game's version 1 character is built from Skate 2's own createacharacter.big / marquee.big, read in place
-  (`assets/skate2_data.hpp`, `tools/deck_viewer/skate2_skater.hpp`). Facts worth keeping: the part meshes and textures of the two
-  games are one format (every Skate 2 skater part reads through `read_cas_part_geometry` / `build_cas_part_material`); Skate 2's
-  skin materials have no specular map; everything in a recipe comes from strangers (check counts before allocating, never put a
-  received name in a path before it is checked against this game's own archive); a swap of puppets rebuilds the scene's whole
-  upload (0.3 to 0.5 s), so swaps are batched; the puppet slots must not exist in the character-creator set (they broke Edit
-  Skater's in-place swap); the server kicks a member that sends neither frames nor Busy for 2 s, so a scene the session lives
-  through (the set) keeps `Session::update` running.
-- Edit Skater tests write `private/cas/custom.s3skater` + `custom.profile.txt`: from a worktree whose `private` is a junction
-  that is the USER'S own saved skater. Run them from a run root with its own `private\cas` (side-session notes online-skaters.md).
+  Multiplayer, Online Challenge Map). Tests that need a game at start pass `--online-join` or `--online-challenge NAME`.
+- Online rounds follow the Rust port's rules, not TU3's: keep everything the script sees a function of the tick and the facts, never of
+  the wall clock or local-only state; never "fix" the online host toward TU3's timing. Check a change by running the Rust game as a peer
+  and comparing state changes tick by tick (research/ONLINE.md "Testing against the Rust game").
+- S.K.A.T.E., Spot Battle and Hall of Meat games shared with the Rust port run SKATE 2'S graph (grafted at run time from the user's Skate 2
+  db.big), behind `skate2_graph` / `skate2_rules` switches so TU3's own graphs (Party Play, the port's own online games, 1-Up) do not
+  change; everything the script sees must come out the way the Rust port computes it, however odd.
+- The Rust port's release key is private (see AGENTS.md): read only at build time, only the derived secret reaches the exe.
+- Everything in a received recipe comes from strangers: check counts before allocating, never put a received name in a path before it is
+  checked against this game's own archive.
 - Tests must not make public games on the live server. Loopback: the Rust `skate2-server` built with the release key
   (`SKATE2_RELEASE_SECRET`, `CARGO_TARGET_DIR` outside its repo) on 127.0.0.1, hidden viewers with `--online --online-server`.
-Online challenges (2026-11-15): the Rust port's challenges are a lockstep of facts, not of simulations. `online/facts.*` (the
-MissionFrame and its coder), `tools/deck_viewer/online_challenge.hpp` (TU3's own challenge graph on every player's facts: the
-missions/ runtime, one seat per player), `online_play.hpp` Session (the server's round flow). A second implementation stays in step
-only if it runs the same script with the same inputs in the same tick order: pacing set (contributors / stints) from
-`AI.RepositionAI`'s flags at the call, script random numbers from the Challenge reset's seed, sync points via the server. Only
-1-Up runs Skate 3's own graph in the Rust port; its other types run Skate 2's scripts, so this port makes those games under its own
-key (`skate3-native/<name>`) and the server's Content filter keeps them apart. A challenge loads in the server's loading phase
-with `Busy` on (the server kicks a game silent for 2 s). Rule for new online work: keep everything the script sees a function of
-the tick and the facts, never of the wall clock or of local-only state.
-
-Online rounds follow the Rust port's rules, not TU3's (2026-11-15, checked against the real Rust game: a whole 1-Up game with
-every state change on the same tick). The Rust port's challenge runtime is the Skate 2 engine's and differs from TU3's as Party
-Play has it: the graph starts in the first tick's flush; a tick queues left players, announced scene ends, mission messages,
-timer expiries, effect ends, triggers, hudloaded, then one flush; listeners (objectives, teleports, presentations) hear a message
-as the queue reaches it; an effect ends below 0.001 s and reports at once (TU3: at 0, the fade in five updates later);
-hudloaded comes a tick after HUD2.CreateGroup. These live behind `ChallengeFades::skate2_rules`, `ChallengeRuntime::
-advance_timers / set_receiver / start(deliver = false)` and ChallengeGame hooks whose defaults keep TU3's behaviour, so Party Play
-is unchanged. Never "fix" the online host toward TU3's timing: it has to match the other game. To check a change, run the Rust
-game as a peer (research/ONLINE.md "Testing against the Rust game") and compare its `career graph ... @tick` lines with this
-game's `ONLINE_CHALLENGE @tick STATE` lines (theirs count from 1).
-
-## Party Play / TU3 challenge stategraphs (2026-11-14, branch `party-play`, not merged)
-- TU3 challenges (Party Play's four events, and every career challenge) are Lua 5.1 stategraphs in db.big; the port runs them
-  as TU3 does: `missions/challenge_runtime` (cStateGraph order, timers), `challenge_data` (self / local / global data from
-  db.big + DLC), `challenge_natives` (~230 natives, R / I / P labelled). `skate3_challenge_lab <db.big> <challenge> --party N
-  --auto` plays one headless (ctest `party_play_*`). Write-up: `research/PARTY_PLAY.md`.
-- Locators / trigger volumes of a challenge: missions.big mission groups (`assets::load_mission_spatial_index`, ~1 s); a
-  challenge's start (`Location`) is in `content/global_locators/**/<stream>/*.rx2`. Lua sees trigger ids as 16 lowercase hex
-  digits.
-- Hidden test runs can scope `--menu-input` tokens to the party screens: `ready/F:select`, `end/F:back`.
-- Party Play screen fades are TU3's (`missions::ChallengeFades`: effects manager, faded teleports, FE loading fader) and the
-  setup lists are base-by-key then DLC; both checked against the user's retail capture (research/PARTY_PLAY.md section 7).
-- Party Play's intro NIS (ICE take from scene.big + spotfound banner), spot arrows (location_ribbon.hpp) and waiting-player
-  ghosts (extra actors; DebugViewerOptions::swap_with_extra_actors) are ported: research/PARTY_PLAY.md section 8.
 
 ## Online in the Community Edition (2026-11-23; research/ONLINE.md)
 - skate 3 cpp's `online` branch lives on here (merged 29da793) and was deleted in skate 3 cpp, never merged into its main: online
@@ -660,6 +247,9 @@ game's `ONLINE_CHALLENGE @tick STATE` lines (theirs count from 1).
   plain DDS-order pixels (no Xbox tiling or byte swap).
 - The style = the pad that last gave an input (`input/button_style.hpp`), from `pad::Manager::slot_handler`. The movies' platform
   globals stay Xbox.
+
+- 2026-11-28: the stock PS3 set is built into the exe (`assets/art/ps3_buttons`, `built_in_ps3_buttons()`); a PS3 copy the player names
+  still wins. The "never shipped" line above is out of date (HANDOFF footnote PLAYSTATION BUTTON PICTURES BUILT INTO THE GAME).
 
 ## Custom maps from Blender (2026-11-23, Community Edition, branch `custom-maps`; research/CUSTOM_MAPS.md)
 - A map is a `.blend`. The game runs Blender in the background on it (the exporter `tools/blender/skate3_map_tools/export_map.py`
@@ -681,6 +271,9 @@ game's `ONLINE_CHALLENGE @tick STATE` lines (theirs count from 1).
 - A fresh clone has no `private/retail-board/board.s3skater`: no visible skater and no AI skaters (leader, racers) until it
   is there. Hidden in-game checks need it in the working folder and `--character private/npcs/pros_f/<pro>.s3skater`.
 
+- 2026-11-28 map packs: a map can be shared as a one-way sealed `.s3map` (`skate 3.exe --pack-map`; research/CUSTOM_MAPS.md "Map packs",
+  HANDOFF "MAP PACKS").
+
 ## Custom cosmetics (2026-11-26, Community Edition, branch `custom-cosmetics`; research/modding/CUSTOM_COSMETICS.md)
 - A `cosmetics_texture` pack (the user's launcher layout: info.json `cosmetic_data` items with `image_file`, `model`, `name`,
   optional `thumbnail` / `cosmetic_category` (also `comsetic_category`) / `material` / `id`) adds Edit Skater items: a retail
@@ -696,41 +289,30 @@ game's `ONLINE_CHALLENGE @tick STATE` lines (theirs count from 1).
 - `skate3_cosmetics_tool aliases | list [text] | template MODEL OUT.png | check FOLDER` (built with the game). Retail deck,
   shirt and jeans diffuse maps are 512 x 512, caps 256 x 256; a deck is grip on the top half, graphic on the bottom half, ply
   edge in a strip on the right.
-- PBR items: any `_normal` / `_roughness` / `_metallic` / `_ao` / `_emissive` map (named in info.json or found beside the image by
-  that suffix) draws the item with map.frag's PBR branch (flag bit 30 `host_pbr`, map kinds 11..15: strip `S3PB`, base, normal,
-  packed occlusion / roughness / metallic, emissive). DirectX normal maps by default (green = +v = down the image with the game's
-  UVs); `normal_format: opengl` flips green. `"shading": "game"` keeps the retail program. The .s3matx kinds go up to 15.
-- With the game's shading an item takes its base variant's diffuse ALPHA (the retail programs read it as gloss; retail keeps
-  it at ~16..32 of 255) resampled onto the pack image: an image without alpha read as full gloss ("the board is shiny").
-  Built skaters keep `<stem>.cosmetics.txt` (custom items' files and rules version); `cas_banks_current` rebuilds on a change.
-- Cosmetic Builder (branch `cosmetic-builder`): launcher developer mode (settings.json ui.developer_mode) -> a sidebar page
-  that writes packs from a form and image slots (backend/cosmetic_builder.py). Its previews are the game's: `skate 3.exe
-  --cosmetic-preview OUT --cosmetics-dir DIR` starts in Edit Skater's set, dresses a new skater of the item's gender
-  (CasSession::dress_new_player), uses the slot's Edit Skater camera and captures 8 turn steps without UI, then exits.
-  `--cosmetic-thumbnail OUT` makes Edit Skater pictures like the retail fe/cas ones (the item worn, cut out by drawing the photo on
-  black and white in one frame: DebugViewer::PhotoFrame::matte; FrameParams board_ranges / actor_ranges hide the board or skater).
-- Edit Skater pictures are framed by per-slot cameras the user placed in Blender against the retail pictures
-  (CosmeticPreview::cameras in tools/deck_viewer/main.cpp; Custom textures\picture cameras\picture_cameras.blend). To change
-  them: `--cosmetic-thumbnail-export [--cosmetic-thumbnail-retail <model>_<material>,...]` writes the posed scenes (OBJ + camera),
-  tools/blender/cosmetic_picture_cameras.py build / render / read makes the .blend and reads the cameras back
-  (`--cosmetic-thumbnail-cameras FILE` to try them). The picture pose: cac_edit CAS_SINGLE_POSE_1 (arms by the sides; shoes
-  CAS_STAND), a hat bows the head 40 degrees. Exported textures: a part's texture alpha is gloss, not coverage (map_d only for
-  alpha_mode != 0). A custom item's grid tile shows the S3CE badge in the DLC icon's place (part_status "dlc" +
-  CreateSkaterScreen::shape_override on mIcon's "dlc" frames, which animate from frame 15).
-- Custom items take their model's retail wear styles (Edit Clothing's wear style row): wear styles are other MODELS in the
-  base variant's StyleSubcategory group (a hat without one: MaterialVariantName); each gets the item's texture
-  (CustomCosmetic::styles). Tops, pants and hats only; many models have none (jeans: rolled cuff is its own item).
-- Colours: a record colour is a cac_colour name or "#RRGGBB" (HOST). Hex renders as base = the colour, highlight by the nearest
-  preset's ratio; saved as the nearest preset's palette id plus the exact rendered base / highlight (read back as hex when the
-  rendered base differs from the palette's). New skaters store each zone's default NAME explicitly (red tops, black deck ...),
-  so a custom item treats its zone default as "no colour". Shoes colour = slot 13 (record.txt only). Edit Skater options
-  116..119 = Hue / Saturation / Brightness / Colour Code: gradient bars + mouse drag (CreateSkaterScreen::colour_bar /
-  mouse_sliders; createskater morph row = mMorphmenu.mItem<n>.mMorphLine + mKnob; the description box = mSelection.mBlurb +
-  the unnamed clip of character 75, hidden in menus with these rows). Eye and deck presets have base 0,0,0 (part swaps): match
-  them by swatch (preset_rgb).
-- Every item is recolourable (HOST): a part without a colour mask (pack item, retail not IsColourizable) is tinted "whole" =
-  native bank word 14 / PBR strip word 5 (RGBA8, A 255 on), map.frag multiplies the diffuse fetch (the character shader
-  generator routes i_diffuse through s3_diffuse_grad / _lod). It takes only HEX colours (a preset name in its zone belongs to the
-  masked items; the UI stores presets for it as hex). Host colour slots 13..20 = shoes, glasses, wrist, trucks, wheels,
-  necklace, ring, piercing (record.txt only). A recolour of the shown skater never rebuilds: CasLiveSkater::retinted ->
-  DebugViewer::patch_character_maps streams the patched bank (a full swap re-uploads the scene, ~0.6 s).
+
+FOOTNOTES: OLDER SECTIONS, FULL TEXT IN GIT
+Format: title (date) - commit and line range of PROJECT_MEMORY.md at that commit; doc. Example:
+`git show 8c13399c:PROJECT_MEMORY.md | sed -n '436,470p'` prints the Replay Editor section.
+- PREFERENCES: startup-sequence parity, default viewer gain 2%, Sol 6.1 / Luna delegation notes (2026-10) - 8c13399c L31-37
+- Consolidation to main, old feature branches deleted (2026-10-25) - 8c13399c L38-40
+- Test builds live in .TESTING BUILDS (user rule, launcher conventions) (2026-11-09) - 8c13399c L52-67
+- Cleanup of merged branches and stray build folders (2026-11-09) - 8c13399c L76-78
+- Living world: measure it, and where its animation data is (2026-11-12) - 8c13399c L79-87; research/LIVING_WORLD.md
+- The ambient AI skaters are the pros (2026-11-12) - 8c13399c L88-95; research/LIVING_WORLD.md; an extra actor without its own material maps gets the PLAYER's maps: check that first when an NPC looks wrong
+- Existing C++ boundaries: physics lab, board / skater / world / sky rendering notes (2026-10) - 8c13399c L161-322; research/PHYSICS_RETURN.md, research/BOARD_ASSEMBLY.md, docs/rendering/WORLD_MATERIALS.md, docs/rendering/NATIVE_CHARACTER.md, research/SHADOWS.md, research/WORLD_STREAMING_TEXTURES.md, research/LOADING_TIMES.md, research/CULLING.md
+- Skater hands (2026-10-28) - 8c13399c L323-339; research/HAND_ANIMATION.md
+- World shader bridge (2026-10-27) - 8c13399c L341-350; docs/rendering/WORLD_FIXES_WATER.md
+- Mission audit scope and append-only preservation rule, in full (three copies) (2026-11-07) - 8c13399c L395-405; research/MISSION_AUDIT_SCOPE_MERGE.md
+- Text entry: adding one, HOST parts, testing (2026-11-12) - 8c13399c L423-434; research/PAUSE_SUBMENUS.md
+- Replay Editor (2026-11-06) - 8c13399c L436-470; research/REPLAY_EDITOR.md, research/REPLAY_EDITOR_SKATE_CREATE.md
+- Follow leader stance facts (2026-11-10) - 8c13399c L472-477; research/CAREER_CHAIN.md
+- World DMOs (2026-11-10) - 8c13399c L479-482; research/WORLD_DMOS.md
+- Active mission scope, startup mission HUD, result HUD fix, sequence-gated rows, Start Park census (2026-11-10) - 8c13399c L485-500; research/MISSION_SYSTEM_AUDIT.md
+- Particles; career chain facts; mission bundle S3MIS020; team bundle import (2026-11-11) - 8c13399c L502-514; research/PARTICLES.md, research/CAREER_CHAIN.md
+- FE movies and the park editor: rules found on park-editor-ui (2026-11-13) - 8c13399c L516-540; research/FE_TEXT_FIELD_RULE.md, research/park_editor/fe.md
+- Online play: Skate 2 script rounds, offline-start decision, round screens (2026-11-15) - 8c13399c L559-583; research/ONLINE.md
+- Online play: branch "never merged into main, ever" (superseded 2026-11-23: online lives in CE main) (2026-11-15) - 8c13399c L585-586; research/ONLINE.md
+- Online play: HOST feature, release key, pose rig, other players' skaters, loopback tests (2026-11-17) - 8c13399c L588-610; research/ONLINE.md
+- Online challenges: lockstep of facts; rounds follow the Rust port's rules (2026-11-15) - 8c13399c L611-630; research/ONLINE.md
+- Party Play / TU3 challenge stategraphs (2026-11-14) - 8c13399c L632-644; research/PARTY_PLAY.md
+- Custom cosmetics, details: PBR, thumbnails and cameras, wear styles, hex colours, every item recolourable (2026-11-26) - 8c13399c L699-736; research/modding/CUSTOM_COSMETICS.md

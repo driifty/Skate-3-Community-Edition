@@ -439,6 +439,50 @@ def add_every_challenge_type():
 
 
 @test
+def turn_times_in_minutes_and_seconds():
+    # typed as the game's timer reads (minutes.seconds), kept in the file as seconds (the game's TimeLimit)
+    for typed, seconds in ((1.05, 65), (0.20, 20), (0.15, 15), (2, 120), (2.0, 120), (1.3, 90), (1.75, 135), (0.0, 1), (10.59, 659)):
+        assert challenges.seconds_from_clock(typed) == seconds, (typed, challenges.seconds_from_clock(typed), seconds)
+    for seconds, shown in ((65, 1.05), (20, 0.20), (600, 10.0), (659, 10.59)):
+        assert abs(challenges.clock_from_seconds(seconds) - shown) < 1e-9, (seconds, shown)
+    assert challenges.time_text(65) == "1:05" and challenges.time_text(20) == "20" and challenges.time_text(120) == "2:00"
+    assert challenges.seconds_or_none("65") == 65 and challenges.seconds_or_none(25.0) == 25
+    assert challenges.seconds_or_none("soon") is None and challenges.seconds_or_none(0) is None
+    # every Party Play / online type has a turn time, the defaults are the retail games' own
+    assert {t["key"]: challenges.setting_default(t["key"], "time_limit") for t in challenges.TYPES} == {
+        "skate": 15, "own_the_spot": 15, "session_spot": 30, "one_up": 25, "hall_of_meat": 15}
+    # the panel's field: what is typed, what is stored, what is read back
+    box = bpy.data.objects.new("TimedSpot", None)
+    ctx().scene.collection.objects.link(box)
+    box["s3_role"], box["s3_challenge"] = "challenge", "session_spot"
+    assert abs(box.s3ui_time_limit - 0.30) < 1e-6 and "s3_time_limit" not in box.keys()   # the default shown, nothing written
+    box.s3ui_time_limit = 1.05                                                          # Megapark's 1:05
+    assert box["s3_time_limit"] == 65, box["s3_time_limit"]
+    assert abs(box.s3ui_time_limit - 1.05) < 1e-6, box.s3ui_time_limit
+    box.s3ui_time_limit = 0.75                                                          # .75 carries: 1:15
+    assert box["s3_time_limit"] == 75 and abs(box.s3ui_time_limit - 1.15) < 1e-6
+    box["s3_time_limit"] = "45"                                                         # text, as an older map may hold it
+    assert abs(box.s3ui_time_limit - 0.45) < 1e-6
+    box["s3_time_limit"] = "later"
+    texts = [str(p) for p in checks.run_checks(ctx())]
+    assert any("is not a number of seconds" in t and "TimedSpot" in t for t in texts), texts
+    bpy.data.objects.remove(box)
+
+
+@test
+def example_has_both_kinds_of_spot():
+    data = export_map.collect(ctx(), with_textures=False)
+    boxes = {o["name"]: o["props"] for o in data.objects if o["role"] == "challenge" and o["name"] not in EXPECTED_PARTS}  # not add_every_challenge_type's
+    kinds = sorted(p["s3_challenge"] for p in boxes.values())
+    assert kinds == ["hall_of_meat", "one_up", "own_the_spot", "session_spot", "skate"], kinds
+    session = boxes["SessionSpot_Bank"]
+    assert session["s3_title"] == "Bank Session" and float(session["s3_time_limit"]) == 65, session
+    assert all("s3_time_limit" in p for p in boxes.values()), boxes                  # every box has its turn time
+    parts = sorted(o["props"]["s3_part"] for o in data.objects if o["parent"] == "SessionSpot_Bank")
+    assert parts == ["boundary", "start"], parts
+
+
+@test
 def extra_checks():
     scene = ctx().scene
     # unknown type / part, missing setting
@@ -650,15 +694,176 @@ def panels_show_the_toggles_and_grind_settings():
 
 
 @test
+def blender_lights_export_their_settings():
+    """Each Blender light goes to the game with its own settings (LITE + LITX): kind, colour, Power, Radius, the spot's cone, the
+    area's rectangle (x the object's scale) and Night Only; a sun is left out."""
+    import math
+    import struct
+    from mathutils import Euler, Vector
+
+    made = []
+
+    def light(name, kind, at, **settings):
+        data = bpy.data.lights.new(name, kind)
+        for key, value in settings.items():
+            setattr(data, key, value)
+        obj = bpy.data.objects.new(name, data)
+        obj.location = at
+        ctx().scene.collection.objects.link(obj)
+        made.append(obj)
+        return obj
+
+    point = light("T_Point", "POINT", (40.0, 0.0, 3.0), energy=10000.0, shadow_soft_size=0.2, color=(1.0, 0.5, 0.25))
+    spot = light("T_Spot", "SPOT", (41.0, 0.0, 3.0), energy=500.0, spot_size=math.radians(60.0), spot_blend=0.3)
+    spot.rotation_euler = Euler((math.radians(30.0), 0.0, 0.0))
+    area = light("T_Area", "AREA", (42.0, 0.0, 3.0), energy=2000.0, shape="RECTANGLE", size=2.0, size_y=0.5)
+    area.scale = (2.0, 1.0, 1.0)
+    area.rotation_euler = Euler((math.radians(90.0), 0.0, 0.0))
+    light("T_Sun", "SUN", (43.0, 0.0, 3.0), energy=3.0)
+    area.s3ui_night_only = True
+    assert area["s3_night_only"] is True or area["s3_night_only"] == 1, area["s3_night_only"]
+    ctx().view_layer.update()
+    try:
+        data = export_map.collect(ctx(), with_textures=False)
+        by_x = {round(l["position"][0], 3): l for l in data.lights if l.get("blender")}
+        assert set(by_x) >= {40.0, 41.0, 42.0} and 43.0 not in by_x, sorted(by_x)
+        p, s, a = by_x[40.0], by_x[41.0], by_x[42.0]
+        assert p["kind"] == 0 and abs(p["watts"] - 10000.0) < 1e-3 and abs(p["radius"] - 0.2) < 1e-6 and not p["night_only"], p
+        assert all(abs(x - y) < 1e-6 for x, y in zip(p["colour"], (1.0, 0.5, 0.25))) and not p["spot"], p
+        assert s["kind"] == 1 and s["spot"] and abs(s["spot_angle"] - math.radians(60.0)) < 1e-5 and abs(s["spot_blend"] - 0.3) < 1e-6, s
+        expected = export_map.to_game(spot.matrix_world.to_3x3() @ Vector((0.0, 0.0, -1.0)))
+        assert all(abs(x - y) < 1e-5 for x, y in zip(s["direction"], expected)), (s["direction"], expected)
+        assert a["kind"] == 2 and a["night_only"] and not a["spot"], a
+        assert abs(Vector(a["half_u"]).length - 2.0) < 1e-5 and abs(Vector(a["half_v"]).length - 0.25) < 1e-5, a
+        assert all(abs(x - y) < 1e-5 for x, y in zip(a["direction"], (0.0, 0.0, -1.0))), a["direction"]  # Blender -Y is game +Z
+        path = os.path.join(SCRATCH, "lights.s3cm")
+        export_map.write(data, path)
+        raw = open(path, "rb").read()
+        assert raw[:4] == b"S3CM", raw[:4]
+        chunks, at = {}, 12
+        for _ in range(struct.unpack_from("<I", raw, 8)[0]):
+            tag, size = raw[at:at + 4], struct.unpack_from("<I", raw, at + 4)[0]
+            chunks[tag] = raw[at + 8:at + 8 + size]
+            at += 8 + size
+        lite, litx = chunks[b"LITE"], chunks[b"LITX"]
+        count = struct.unpack_from("<I", lite)[0]
+        assert count == len(data.lights) == struct.unpack_from("<I", litx)[0] and len(litx) == 4 + 64 * count, (count, len(litx))
+        index = next(i for i, l in enumerate(data.lights) if l is a)
+        flags, kind = struct.unpack_from("<II", litx, 4 + 64 * index)
+        assert (flags, kind) == (3, 2), (flags, kind)
+        point.hide_set(True)                                     # hidden with the eye: the viewport shows no light, nor does the game
+        hidden = {round(l["position"][0], 3) for l in export_map.collect(ctx(), with_textures=False).lights if l.get("blender")}
+        assert 40.0 not in hidden and 41.0 in hidden, sorted(hidden)
+        reselect(point)
+        log = [entry[-1] if entry[0] == "label" else entry[1] for entry in draw_panel("S3_PT_object")]
+        assert any("hidden in the viewport" in str(t) for t in log), log
+        point.hide_set(False)
+        reselect(area)
+        log = [entry[-1] if entry[0] == "label" else entry[1] for entry in draw_panel("S3_PT_object")]
+        assert "s3ui_night_only" in log and any("At night only" in str(t) for t in log) and "s3ui_role" not in log, log
+        area.s3ui_night_only = False
+        log = [entry[-1] if entry[0] == "label" else entry[1] for entry in draw_panel("S3_PT_object")]
+        assert any(str(t).startswith("Day and night") for t in log), log
+    finally:
+        for obj in made:
+            light_data = obj.data
+            bpy.data.objects.remove(obj)
+            bpy.data.lights.remove(light_data)
+
+
+@test
+def pack_for_sharing():
+    from skate3_map_tools import operators, prefs
+    # the game packs the map: its command, the lines it answers with
+    assert operators.pack_command("g.exe", "m.blend", "m.s3map", "b.exe") == ["g.exe", "--pack-map", "m.blend", "m.s3map", "--blender", "b.exe"]
+    assert operators.pack_command("g.exe", "m.blend", "m.s3map") == ["g.exe", "--pack-map", "m.blend", "m.s3map"]
+    ok, text = operators.pack_result(["S3PACK packing m.blend -> m.s3map", "S3PACK OK m.s3map: 11.2 MB (the game's export of it is 72.0 MB); ..."])
+    assert ok and operators.pack_summary(text) == "m.s3map: 11.2 MB", text
+    assert operators.pack_result(["S3PACK ERROR: The map m could not be read from its .blend: no spawn"]) == (False, "The map m could not be read from its .blend: no spawn")
+    assert operators.pack_result([]) == (False, "the game stopped without packing the map")
+    # no game set: it says so instead of packing
+    prefs.fallback_exe = ""
+    saved = os.environ.pop("SKATE3_EXE", None)
+    try:
+        refused = False
+        try:
+            bpy.ops.s3.pack_map(filepath=os.path.join(SCRATCH, "x.s3map"))
+        except RuntimeError as error:
+            refused = "game's path" in str(error)
+        assert refused
+    finally:
+        if saved is not None:
+            os.environ["SKATE3_EXE"] = saved
+    # one way: nothing in the add-on opens a pack
+    assert not hasattr(bpy.ops.s3, "open_map_pack") or "open_map_pack" not in dir(bpy.ops.s3)
+    # with a game to hand (SKATE3_EXE), the real thing: a sealed pack whose META says the title
+    exe = os.environ.get("SKATE3_EXE", "")
+    if not exe or not os.path.isfile(exe) or not bpy.data.filepath:
+        print("S3TOOLS (pack_for_sharing: no SKATE3_EXE, the game's packer not run)")
+        return
+    out = os.path.join(SCRATCH, "Packed.s3map")
+    run = subprocess.run(operators.pack_command(exe, bpy.data.filepath, out, bpy.app.binary_path), cwd=os.path.dirname(exe), capture_output=True,
+                         text=True, timeout=900, stdin=subprocess.DEVNULL)
+    ok, text = operators.pack_result([l.strip() for l in (run.stdout + run.stderr).splitlines()])
+    assert ok and run.returncode == 0, (text, run.stdout[-800:])
+    with open(out, "rb") as f:
+        head = f.read(4096)
+    assert head[:4] == b"S3MP" and head[4] == 2, head[:8]
+    assert b"title=" in head and b".blend" not in head[32:200], head[32:200]
+
+
+@test
+def map_picture_camera():
+    from skate3_map_tools import checks
+    scene = ctx().scene
+    before = set(bpy.data.objects.keys())
+    bpy.ops.s3.add_picture_camera()
+    made = [bpy.data.objects[n] for n in set(bpy.data.objects.keys()) - before]
+    try:
+        assert len(made) == 1 and made[0].type == "CAMERA" and made[0]["s3_role"] == "picture", made
+        cam = made[0]
+        assert export_map.role_of(cam) == "picture" and cam.s3ui_role == "picture"
+        data = export_map.collect()
+        records = [o for o in data.objects if o["role"] == "picture"]
+        assert len(records) == 1 and records[0]["kind"] == "CAMERA" and 10.0 < records[0]["fov"] < 170.0, records
+        # its axes in the game's: Blender's camera looks along its local -Z; the game's y is Blender's z
+        z = records[0]["z"]
+        assert abs(math.sqrt(sum(c * c for c in z)) - 1.0) < 1e-3, z
+        # a second one, and a non-camera with the role: Check My Map says so, and only cameras are exported
+        bpy.ops.s3.add_picture_camera()
+        made2 = [bpy.data.objects[n] for n in set(bpy.data.objects.keys()) - before if bpy.data.objects[n] is not cam]
+        empty = bpy.data.objects.new("NotACamera", None)
+        empty["s3_role"] = "picture"
+        scene.collection.objects.link(empty)
+        made2.append(empty)
+        problems = [str(p) for p in checks.check_picture(list(scene.objects))]
+        assert any("Map Picture cameras" in p for p in problems) and any("only a camera" in p for p in problems), problems
+        data = export_map.collect()
+        assert all(o["kind"] == "CAMERA" for o in data.objects if o["role"] == "picture")
+        made.extend(made2)
+    finally:
+        for obj in made:
+            if obj.name in bpy.data.objects:
+                cam_data = obj.data if obj.type == "CAMERA" else None
+                bpy.data.objects.remove(obj)
+                if cam_data is not None and cam_data.users == 0:
+                    bpy.data.cameras.remove(cam_data)
+
+
+@test
 def play_in_game_messages():
     # no exe and no saved file: the operator reports instead of crashing
     from skate3_map_tools import prefs
     prefs.fallback_exe = ""
+    saved = os.environ.pop("SKATE3_EXE", None)  # (a run that has a game to hand for the pack test must not start it here)
     try:
         bpy.ops.s3.play()
         raise AssertionError("play should have refused")
     except RuntimeError as error:
         assert "game's path" in str(error), error
+    finally:
+        if saved is not None:
+            os.environ["SKATE3_EXE"] = saved
     from skate3_map_tools import operators
     assert operators.play_command("g.exe", "m.blend") == ["g.exe", "retail", "m.blend"]
 

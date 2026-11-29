@@ -70,8 +70,9 @@ The build prints the build id (`online: release 0.3.4, build 6342bfb2`); the ser
   free skates (`freeskate_park_*`, `freeskate_sksc_hub`, `freeskate_dlc_*`) are not joined: the Rust port offers
   district worlds only.
 - Sends the local skater once a simulation tick (runs of three, 20 samples a second); `Busy` every 250 ms while no
-  tick runs (pause, menus); the recipe (look) names this game's own skater in the port's format, which a Skate 2 game
-  answers with its default skater ("Other players' skaters" below).
+  tick runs (pause, menus); the recipe (look) is this game's skater as a Skate 2 character with this port's own look inside
+  ("Our skater in a Skate 2 game" below; a pro still goes in the port's format, which a Skate 2 game answers with its default
+  skater).
 - Shows up to seven other players on puppet slots reserved at viewer creation (a skater and the retail board each),
   each as the skater its player sent ("Other players' skaters" below) under its name in its player colour; hidden after
   three seconds without frames.
@@ -821,8 +822,7 @@ table, RefPack payloads; RECOVERED Rust `big.rs`, `mount.rs`). Nothing is conver
   a picture of the same skater in the Rust game. Normals are not morphed (the port's own created skaters' are not either).
 - NOT DONE: cloth (extra actors are skinned rigidly), the player's own board and deck graphic (a puppet rides the shared retail board),
   reading the Skate 2 disc image in place (the extracted folder is read; the Rust port also reads the `.iso` through
-  XDVDFS), this port's skater in a Skate 2 game (it shows its default; a Rust player with Skate 3 data linked could build
-  Skate 3 parts from a version 1 catalog, which this port does not make).
+  XDVDFS). This port's skater in a Skate 2 game: done 2026-11-29 ("Our skater in a Skate 2 game" below).
 
 **Edit Skater.** The regression (RECOVERED by reproduction on bb67ce6): the seven puppet slots were loaded in the
 character-creator set too, and `replace_character` refuses to swap the skater while extra actors without sources are up, so
@@ -934,6 +934,234 @@ received frames. The 2 to 3.5 m steps the motion trace showed were in the Rust s
 835.15 m, no teleport bit; its scripted push ran it into an obstacle), the same on every run. The `--online-trace` motion
 line now also counts steps that turn back (root and drawn hips). NOT RUN: at the user's frame rate (hidden runs draw about 30
 frames a second, `--max-frame-rate` does not lift it), over a real link, a Spot Battle with Skate During Turn Wait on.
+
+## The spectated skater is the local player for the sound (2026-11-28, branch bug-testing)
+
+User, two captures of one Megapark Spot Battle run by a Skate 2 player (Syphrus), one from a Skate 2 game and one from this
+port: "audio is still wrong ... the skate 2 clip is quiet but its pretty obvs the difference". The same run lined up: the Skate
+2 capture keeps a steady bed through every air (wind, flip whoosh); this port's went silent from each pop to the landing (above
+2 kHz down to -93 dB, about 0.25 to 0.5 s each trick) and its pops were weak. The user's log (Online Fixes build 778002) during
+that turn: 48 landings and not one `CONTACTS_ENGINE takeoff`, no `AEMS_SENSE_OF_SPEED` post, the second Class_Flips posting.
+
+**What the Skate 2 port does.** `selected_session_online.rs` `online_audio_skaters` / `audio_roster`: the remote skater the
+console follows (`online_audio_local`) goes to the audio as `local: true` and the console's own skater as not local, as
+`Online.SwitchCamera`'s `SkaterManager::SetLocalIndex` (0x82600380) makes it: "its record sounds as the player's own does in a
+replay". Its audio is record-driven for every skater (`presentation.rs` `fill_skater_data`), so every local-only object runs
+from that record: Tricks, SenseOfSpeed, HandGrabs, Treatments, the L4 sweeteners, the local SkateBoard branches.
+
+**This port (HOST, main.cpp `online_heard_watched`).** While spectating, the skater on show is the heard one (picked before the
+nearest) and plays as the local player:
+- Contacts (`CollisionAudioOutput::set_local`): the local effects, spread and the ollie / land L4 sweeteners.
+- The grind loop (`AemsGrindAudio::set_local`): its packet's local fields.
+- SkateBoard (`BoardRollingAudio::set_remote_local`): the local branches (both wheel slots roll, the distortion voice, the local
+  effect). The voices are made with the flag, so a change attaches the board again (`BOARD_ROLLING remote board attached (...,
+  as the local player)`).
+- SenseOfSpeed: the one `AemsSenseOfSpeedAudio` runs from that skater's record (deck speed, |COM velocity|, bail) on the
+  MixMap's second state (obj(1, 8, 1); `remote_write_inputs` writes its PlayerPhysics inputs, 14 included). The local skater
+  waits pinned at the start meanwhile.
+- The flip whoosh: the second Class_Flips (before: `online_spectating`, now the same flag).
+Not ported for it: HandGrabs, Treatments, the AEMS heel steps, Class_Seams.
+
+**The take-off.** The remote Contacts took off on "no wheel in contact" with a trick = scorable or jump start at that frame.
+A Skate 2 record reaches no-contact a frame or two before either flag (Syphrus: 0 of 48); this port's own record never sends a
+scorable (`raw_scorable_id` -1) and sets `is_starting_to_jump` from just before the wheels leave (`--online-trace` lines
+`ONLINE sound edge`). Now (the Skate 2 port's `FillSkaterData`: in_air = `is_skateboard_airborne`): air on the record's
+airborne flag, a trick = scorable, jump start or jump seen within 0.3 s, and the air edge waits up to 0.1 s for one (a roll off
+a ledge takes off without a pop).
+
+**Checked** (scratchpad `duo_flips.ps1`: A on a scripted virtual pad, push + flick in a loop, `--virtual-pad-input`'s new stick
+names and `FROM-TO/PERIOD@A-B` repeat form; both clients record): B watching A posts A's take-offs with the L4 cue (12 in two
+short turns), the wind (15 to 22 km/h) and the rattle (30 km/h and up) from A's record; flips3 (`SKATE3_SOS_TRACE=1` on B):
+the wind on for 857 frames of A's turn, its dry level (obj(1, 8, 1) output 4) up to about 15000 at 24 km/h COM speed. A Skate 2
+sender could not be run here.
+
+**Quit Session out of sight (same day).** User: "when you leave a challenge you cant quit session if your host". The test aid
+`SKATE3_ONLINE_TEST_QUIT_AFTER_LEAVE=1` (with `SKATE3_ONLINE_TEST_LEAVE`) logs the rows after leaving: the host's lobby
+Multiplayer column was Start Challenge, Online Challenge Map, Player List, Host Actions, Challenge Options, Contacts, Xbox LIVE
+Party, Edit Skaters, Quit Session: nine, and the crossbar movie has eight row slots (`max_subcats`), so Quit Session could be
+selected but was never drawn (taking it worked). HOST: `CrossbarMenuModel::rows` leaves the Xbox LIVE rows this port cannot act
+on out of the Multiplayer column (`online_row_unported`: Contacts, XBLPartyInvite, ViewInvites; they were greyed), and keeps
+the quit rows inside the eight slots if a list is still longer.
+
+## Pause overlay, the marker in rounds, Skate 2 titles (2026-11-29, branch bug-testing)
+
+- **The pause menu online is an overlay.** User: "pausing the game, in online game should not pause the player it should just
+  put the overlay on". main.cpp `held`: in an online game (Session::in_game, not the Replay Editor) the open menu no longer holds
+  the ticks; the pad stays neutral (menu_open), so the skater rolls on with no input. Checked (mk1, the leave test's menu up
+  mid-round): lab ticks 1970 -> 2216 over 120 frames, the closed menu's rate.
+- **No session marker in a round.** User: "you shouldnt be able to use set and teleport to marker while in challenge". TU3's
+  VerifyChallengeOkToSet and the rounds' marker natives are not ported (the career's ChallengeBridge handles its own); HOST:
+  `marker_step` refuses set and use while an online round or a Party Play round runs ("MARKER set / use refused"). Checked
+  (mk1, --marker-test): placed in the lobby, use refused in the round.
+- **No career in an online game.** User: "u can still do carreer missions in online lmaoo, like reda should not be here" (Reda's
+  sign-up arrow in a Spot Battle's lobby). The career's walk-up content all asks `MissionHost::career_available`: the sign-up
+  characters (`challenge_signup_shown`), their indicators, the sign-up posters (the entry controller's admission), the walk-in
+  teleports and the Challenge Map's career rows. Party Play shuts it per scene (`mission_entries_enabled`), but an online game is
+  joined and left within one scene. HOST (TU3's online modes run the online challenge alone; INFERRED):
+  `MissionHost::set_online_game`, called every frame with `Session::in_game()`, makes `career_available` false, stops the auto
+  sign-up and Own the Spot discovery, and closes a poster open at the join; a career challenge already running plays on. Leaving
+  the game opens the career again. Log: "MISSION_ENTRY career shut / open again", and "SIGNUP_CHARACTERS out: n of m" whenever
+  the number standing changes. Checked (scratchpad online_solo.ps1, University, ots_univ_01_ol, a fresh career whose first
+  challenge is Reda's ftl_univ_02): reda1: "out: 1 of 23", joined, "career shut", "out: 0 of 23", the online challenge ran;
+  reda2 (SKATE3_ONLINE_TEST_LEAVE=300 + SKATE3_ONLINE_TEST_QUIT_AFTER_LEAVE=1): still shut after Leave Challenge (the lobby is
+  still the game), then Quit Session, "career open again", "out: 1 of 23".
+- **A Skate 2 game's HUD title.** The round's box showed no title for Skate 2's own games: `build_skate2_own_challenge` never
+  filled the round's title_id. Now the CHALLENGES record's Title, else the global's (as `skate2_own_online_games`), shown as a
+  literal through PauseMenuHost::localize_utf8 (Skate 2's string tables are its fallback; the movie's localizer has only Skate
+  3's). Checked (girl11): "Can You Spell Girl?".
+- **"skate 2 clients cant see my skater".** Then "they see me im just the default skater": done, "Our skater in a Skate 2
+  game" below. Before that, ruled out as hiding: the Skate 2 port hides a remote player that takes part in a
+  round from a game not in that round, and a round's participants in the lobby, unless its Show Ghost Players option is on
+  (`selected_session_online.rs` `online_remote_hidden`); in a round, turn-based spots it marks hidden (`online_spot_hidden`).
+  This port's frames say local, collidable (header 48 = 0xC000) and never TURN_WAIT.
+
+## The online play-area boundary (2026-11-29, branch bug-testing)
+
+Round 2's "out of bounds area for online where it like gives you the static for being out of range and then teleports you back"
+was wired to ChallengeFades slot 0 (a graph's OutOfBoundsTime effect). Hidden runs since: no online round used it (Megapark's
+Spot Battle, GIRL, Piers of S.K.A.T.E.; in S.K.A.T.E. leaving the spot is the graph's own failure, "Left spot volume and not
+tricking"). The thing the user described is another system: **Sk8::Challenge::InvisibleBoundaryManager** (Skate 2's executable
+as the Skate 2 port follows it, `crates/skate2-core/src/challenge/invisible_boundary.rs`). Every online game has a polygon in
+`data/boundary/<challenge or free skate location>.xml` (miscload.big; Skate 3's holds 822, every `*_ol` / `ots_*` / `hom_*` /
+`1up_*` / `skate_*` / `freeskate_*` place and Skate 2's: `<Boundary><Point>x, z</Point>...`). Update posts
+cMsgOutOfBoundaryAmount (the teleport static's noise pass, research/SESSION_MARKER.md) within 13 m of an edge, 0.1 there to 0.5 at
+5 m and outside; the network game's collision constraint sends a skater that is outside back to a breadcrumb, and breadcrumbs are
+kept only 13 m inside. INFERRED for TU3: the same manager (the same files and message; its code not traced).
+
+HOST port (`tools/deck_viewer/online_boundary.hpp`, unit test `online_boundary`): main.cpp reads the game's place's file when the
+place changes (`ONLINE_BOUNDARY <place>: play area of N points, x .., z ..`), active while this game's skater plays (not while it
+waits through another player's turn): the static (`round_oob_static`, logged `ROUND_OOB static on / off (peak)`), the respawn's
+breadcrumb gate (`rf::respawn::Scene::location`, 82BFBB48, which was always true), and outside the area the out-of-bounds
+surface's teleport (State69) to the last breadcrumb (`ONLINE_BOUNDARY tick N: outside ...`), which a round counts as that respawn
+(round 2's rule). Guard: sent back twice within 3 s and still outside (a breadcrumb from before the area was known), it waits
+until the skater is inside again. Test aid `SKATE3_ONLINE_TEST_OOB=<round tick>[:dx,dz | :bounds]`.
+**Checked** (scratchpad duo_flips.ps1, Megapark ots_univ_10_ol, area x 203..496, z -795..-513): bnd1, put at x 493.5 (2.5 m
+inside): the static at 0.5; bnd4, put 20 m outside the corner (204, -795): the next tick "outside ots_univ_10_ol ... back to the
+last breadcrumb", the deck at the start (343.5, -729.1), the turn ended as a respawn. Online free skate is held to its location's
+area too (freeskate_university_central.xml etc.), as in Skate 2; not run.
+
+## Our skater in a Skate 2 game (2026-11-29, branch bug-testing)
+
+User: "skate 2 clients cant see my skater", then "they see me im just the default skater". This port sent only its own 'S' '3'
+look, which a Skate 2 game cannot read ("Other players' skaters" above). Now the Recipe is a Skate 2 version 1 catalog the Skate
+2 game can build, with this port's own look inside it (`online/remote_look.hpp` `encode_skate2_look`,
+`tools/deck_viewer/skate2_look_out.hpp` `build_skate2_look`, main.cpp after `online_play::Rig::make`).
+- **What a Skate 2 game can draw.** It rebuilds a remote player from the catalog: the recipe, the skinning tables and the rig
+  (Rust `session/online/remote_skater.rs`, `assets/character.rs`). It reads every part file the recipe names from its own mounts;
+  one missing file and it shows its default skater (`fill_missing_parts`). With Skate 3's data linked (the Rust port's Skate 3
+  data option) its mounts hold Skate 3's createacharacter.big and DLC under the paths Skate 3's recipes name
+  (`data\content\createacharacter\model\cas_db\<component>\0x<arena>.rx2`, textures `...\texture\0x<id>.rx2`). RECOVERED from
+  the Rust code.
+- **What goes.** The created skater (its CAC record, Edit Skater's slot 0) or the default skater (`SavedRecipeFallbackMale.bin`).
+  - The recipe of the parts this game draws (the record's, or rebuilt from the profile's parts when the record's recipe holds
+    others: "Red jeans, a clipping shirt" below), its v7 parts as they are, with Skate 2's Customizations v2 in place of TU3's v6:
+    - the gender;
+    - the tints this game draws: the profile's `tint` lines, each bound to the recipe's part of its slot (its model and LOD 0
+      materials, the ids a Skate 2 game matches a tint by); a profile without parts falls back to the record's colour list.
+      See "Red jeans, a clipping shirt" below for why the record's list is not used;
+    - none of Skate 3's stamps (the parts carry their decals);
+    - six embedded entries (k, 8) as Skate 2 writes;
+    - the 21 body weights in the order a Skate 2 game hands them out (below), taken from the profile's
+      `scalar morphs.<target>` lines through `cas_morph_weight` (this game's own weights).
+    - Colours are clamped to 0..8 and weights to -4..4 (the Rust reader's limits).
+  - The skinning tables at LOD 0, over Skate 2's 148-bone presentation hierarchy in wire order (`online_play::Rig`: Skate 3's
+    131 bones minus its 4 helpers plus Skate 2's 21 extra bones):
+    - each part's bone remap by name: Skate 3's helpers stand in for their limbs (LeftShoulderHlp -> LeftArm,
+      LeftUpLegHlp -> LeftUpLeg, as the Rust port's skate3.rs), and any other bone the hierarchy lacks goes to the hips;
+    - the hierarchy's inverse binds filled as the game's FillInvBPBuffer: parts in RwHash32 order of their component names,
+      each bone written where the hierarchy has its name;
+    - packed = the model's total bone count (`assets::read_rx2_model_skin`, the RX2's 0x00EB0001 tRModelData section).
+  - The rig: parents, an empty trajectory, no skeleton parts, the bind locals (RIG_TPOSE), the inverse binds (the palette's),
+    the hips, the board, the 14 twist bones, and the bounds (the parts' box, y - 1).
+  - At most 128 KiB, the Rust reader's limit.
+- **This port's look rides along.** A Skate 2 game drops user-generated stamps before use (`shared()`), so the 'S' '3' look
+  goes in as one: path `S3LOOK1:` + base64, user-generated flag set. `decode_look` takes it back out (format Skate 3), so this
+  port's players still see the exact skater (pros, cloth, every tint). A catalog without it is a Skate 2 player's, as before.
+- **A pro** (Skate 3's marquee.big files, which no Skate 2 game mounts) keeps this port's look alone: Skate 2 players see their
+  default skater.
+- **CHECKED** (scratchpad `syph/cmp_looks.py`): the default skater's bytes (test aid `SKATE3_ONLINE_LOOK_DUMP=<file>`) against
+  the catalog a real Rust game sent for its own default skater (research/private/online-looks).
+  - Ours: 32,207 bytes, 10 parts, 0 bones on the hips, 18 of 21 zones.
+  - The same: hierarchy 148, parents, binds within 6e-7, hips 1, board 25, the twist bones, 106 inverse binds each (within
+    0.012: other part meshes), rig inverse binds = the palette's, bounds close.
+  - Different: the component order (TU3's alphabetical, Rust's by hash; the receiver keys by name), the recipe header's memory
+    and clone counts (not read by the receiver), no skeleton parts (Rust sends 18; a remote does not use them).
+  - `online_net` tests: the round trip with the embedded look, the clamps, the 21 weights, refused inputs, a cut catalog.
+- **RUN against a real Skate 2 game** (the Rust port 0.3.6 built from its tag with the release key, scratch saves; scratchpad
+  rust_peer.ps1, our hidden client hosting GIRL at San Vanelona with the default skater).
+  - Skate 3's data linked: the Skate 2 game's trace says "character building (32207 bytes)", "character built in 112-172 ms",
+    "shows" (three runs; never "parts this console lacks" or the default skater). Its window spectating our player (its test
+    aid SKATE2_DIAGNOSTIC_ONLINE_HUB_SPECTATE; PrintWindow capture, scratchpad capture_window.ps1): "Watching: TestA" shows
+    Skate 3's default skater (white tank top, dark jeans, grey shoes) whole and skinned on the board. Before, it showed Skate
+    2's default.
+  - Without Skate 3's data linked (rust5): "character failed: replay skinning part outside recipe" (its missing parts were
+    swapped for Skate 2's), "shows as the default skater", the black hoodie on screen.
+  - Two of this port's clients (look3): each reads the other's 32,207 bytes as this port's look ("stock skater").
+  - NOT RUN: a created skater (none outside the user's own data).
+- **INFERRED, not run:** an older build of this port reads the catalog as a Skate 2 player's and draws it from Skate 3's parts
+  (`skate2_skater.hpp` falls back to this game's data, 2fda494b): close to the skater, without cloth.
+
+### Red jeans, a clipping shirt (2026-11-29, user test of build 208203)
+
+User, with a created skater in a black Adidas tee over dark jeans: in a Skate 2 game "pants are red shirt is clipping", and the
+jeans looked baggier than in this game. Three causes, all in what this port sent (`build_skate2_look`):
+- **The recipe held other parts than this game draws (the clipping).** This game draws the profile's parts: the record's after
+  CASAssembler::Correct, which swaps in the arms a shirt's sleeves ask for, the legs the pants ask for and so on
+  (`CasSession::profile_text`). Edit Skater's save writes the record as edited, and `build_cac_recipe` corrects the inner
+  torso, hair and socks but not the arms. So a record's recipe can keep earlier arms: the default skater dressed in the user's
+  tee kept the tank top's bare arms (af71f8ae8ef28d10) where this game draws the short-sleeve arms (c1bfb2aab883833c). A Skate
+  2 game builds the recipe, so whole bare arms stood under the sleeves. Fix: when the recipe's components are not the drawn
+  parts (per slot, the model), the recipe sent is rebuilt from the drawn parts with `build_cac_recipe`; a part the database
+  lacks (DLC) keeps the record's. The record itself is unchanged. Log: "the recipe rebuilt from the drawn parts", and in the
+  trace each slot that differed.
+- **Red jeans: the record's colour binding.** A Skate 2 game tints any mesh whose model and material ids match a customization
+  colour (Rust `character_material_admission.rs` `view`: the recipe model's id and the mesh's first LOD material's), with no
+  further check. This game tints a hat, top, socks or pants only when the part IsColourizable (CASAssembler::CorrectColours,
+  `create_skater.cpp` `colour_target`). But this port's `record_to_save` binds a zone's colour to whatever part its slot holds
+  whenever the part or the colour changes (`kColourPart`), so a zone default such as the pants' `red_clothing` stays bound to
+  plain jeans. The record's list went out as it was, and the Skate 2 game dyed the jeans. Fix: the tints sent are the profile's
+  `tint` lines, exactly what this game draws (the skin on the head and arms, the hair, a colourizable top or pants), each bound
+  to the recipe's component of its slot (every model, every LOD 0 instance's first material). The record keeps the stale
+  binding (and so does the recipe's own customization block); Edit Skater's save is not changed here.
+- **The body weights' order (the face).** A Skate 2 game's blend job orders a mesh's targets by the zone keyword their name
+  starts with (`global_fat...` as `fat`; a target of no zone is left unshaped) and gives the k-th of them the k-th of the 21
+  weights, not its zone's (Rust `rendering/character_morph.rs` `CharacterMorph::apply`: "Native sorted target buffers consume
+  the contiguous multipliers in order"; this port's `skate2_skater.hpp` reads Skate 2 players the same way). Skate 2's zones
+  (db.big): 0 `fat`, then the face's (`local_brows_rotation` 4 ... `local_eye_rotation` 20); Skate 3 has no `thin` zone in
+  them. A Skate 3 clothing part carries `fat_<part>` and `thin_<part>` (the tee, the jeans, the arms: fat at k 0, thin left
+  out), the head `fat` and 17 face targets. Weights sent by zone gave the clothes the right fat (zone 0 = k 0) but put the face
+  values on the wrong face targets. Fix: each LOD 0 part's targets are read (`read_cas_part_geometry`), ordered as the Skate 2
+  game orders them, and weight k is what this game gives the k-th target of each part (`cas_morph_weight`). Where parts want
+  different values at one k, the value most parts want goes (ties: the smaller). Test aid `SKATE3_ONLINE_LOOK_TRACE=1` prints
+  each part's targets (name = weight here @ zone), each weight and each tint.
+- **Limit (the baggier jeans).** Skate 3's Body Shape thin has no Skate 2 zone, so a thin skater (the user's: thin 0.5) is drawn
+  at the base shape in a Skate 2 game. Every part is alike, so it does not clip. The log counts these targets ("shaped targets
+  Skate 2 leaves unshaped").
+- **Test aid** `SKATE3_ONLINE_LOOK_DRESS=<file>`: the default skater's record re-dressed in memory and its recipe rebuilt as Edit
+  Skater's Finish does. The file's lines are `wear <model> <material>`, `colour <slot> <cac_colour>` and `morph <zone> <value>`.
+  It lets a check use clothing a player picked without that player's save.
+- **CHECKED** (scratchpad look_probe.ps1, outfit online/dress/tee.txt: the user's tee b803b68ce3267a72 and jeans
+  d92b14a037b78985 from retail, `red_clothing` on the pants zone, thin 0.5): the recipe was rebuilt (Arm af71f8ae -> c1bfb2aa),
+  3 tints (arms, hair, head; none on the jeans), 18 weights, none disputed, 4 thin targets unshaped.
+- **RUN against a real Skate 2 game** (rust6: rust_peer.ps1 -Dress tee.txt -Spectate 120, the Rust port 0.3.6 with Skate 3's
+  data linked): "character building (31743 bytes)", "built in 174.4 ms", "shows". Watching TestA: the short-sleeve shirt over
+  plain dark jeans (no red), the sleeves over short-sleeve arms, nothing through the shirt (notes folder
+  `skate2-sees-tee-and-jeans-fixed.png`). The retail ids from the user's older profile draw a plaid button-up, so the user's
+  current Adidas tee is another part; the user's own skater has not been run (it is the user's data).
+
+## The heard skater's high-pass, the spectated skater (2026-11-28, branch bug-testing)
+
+User: "the other play audio is still wrong ... it sounds like far away or summit". Two hidden clients in a Spot Battle, both
+pushing (scratchpad duo_audio.ps1, `--online-trace` on B: the heard skater's and the own board's SkateBoard MixMap outputs).
+`SKATE3_MIXMAP_EXPLAIN=40010800:12`: the second state's SkateBoard output 12 (its rolling / carve voices' MAIN_HIGH_PASS) is
+lookup #22 (32764) x product of ctl(1, 0, 1) input 9, "not the local player": 1109 Hz for any other skater, against 77 Hz for
+the local board while it rolls. TU3's mixer thins every non-local skater's board that way. TU3 SkaterManager::SetLocalIndex
+makes the skater a spectating game shows the local one, so a watched turn is heard full. HOST: the heard skater's input 9 is 0
+(the local player) in and out of a watched turn (`BoardRollingAudio::remote_write_inputs`); `SKATE3_REMOTE_RETAIL_FILTER=1`
+gives the retail filter back. Checked: high-pass 77 Hz while the other skater rolls 2 to 3 m from the camera, grain volume
+0.15 to 0.20 (the own board's range at those speeds). Also this round: while spectating, the listener's followed position is
+the spectated skater (main.cpp audio block; `SKATE3_TEST_SPECTATE_LISTENER=off` compares; it changed the levels little), and
+the spectated skater's flip whoosh plays on a second Class_Flips (not heard yet: the test player did no flip).
 
 ## The other player's whole sound (2026-11-24, branch ce-bugs)
 

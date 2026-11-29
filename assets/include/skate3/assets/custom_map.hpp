@@ -19,14 +19,17 @@
 namespace skate3::assets::custom_map {
 
 inline constexpr std::uint32_t format_version = 1;
+// TEXB (a map pack's textures, viewer/map_pack.hpp, in place of TEXS): per texture its name, u32 width, height, kind, format
+// (0 RGBA8, 1 BC1, 2 BC3) and level count, then per level u32 width, height, byte count and the bytes (BC: every mip to 1 x 1,
+// rows bottom-up like TEXS; RGBA8: level 0 only). Read into Texture::original (BC) or Texture::rgba.
 
 struct Texture {
     std::string name;
     std::uint32_t width{}, height{};
     std::uint32_t kind{};            // 0 colour, 1 lightmap
     std::vector<std::uint8_t> rgba;  // RGBA8, rows bottom-up (Blender's order: the renderer samples it as stored)
-    // HOST, not in the S3CM file: the texture as its source stores it (a Skater XL map's BC data and mips, skaterxl_map.hpp), rows
-    // bottom-up like `rgba`. When set the renderer uploads it (SkateTexture::original) and `rgba` may be empty.
+    // HOST: the texture as its source stores it (a Skater XL map's BC data and mips, skaterxl_map.hpp; a map pack's TEXB BC1 / BC3
+    // levels), rows bottom-up like `rgba`. When set the renderer uploads it (SkateTexture::original) and `rgba` may be empty.
     std::shared_ptr<const GpuTexture> original;
 };
 struct Material {
@@ -52,11 +55,23 @@ struct Material {
 };
 // LITE: a light for the Graphics Overhaul's night lamps: an emissive object's (its faces' centre) or a Blender light's. size: 0.5 Small
 // .. 1 Medium .. 2 Large (reach x size, strength x size^2); a spotlight shines along `direction`.
+// LITX (beside LITE, in its order; an older export has none) adds a Blender light's own settings: then it lights the game as set
+// in Blender (render/host_sky.hpp HostLampStyle::physical) instead of as a sized night lamp, day and night unless night_only. An
+// area or spot light's `direction` is the way it shines (the light's -Z).
 struct Light {
     std::array<float, 3> position{};
     float size = 1.f;
     bool spot = false;
     std::array<float, 3> direction{};
+    bool blender = false;              // LITX flag 1: a Blender light (else an emissive object's: a night lamp, as LITE alone)
+    bool night_only = false;           // LITX flag 2: lit only at night, with the street lamps (the light's s3_night_only)
+    std::uint32_t kind = 0;            // 0 point, 1 spot, 2 area
+    std::array<float, 3> colour{1.f, 1.f, 1.f}; // linear RGB
+    float watts = 0.f;                 // Power
+    float radius = 0.f;                // a point / spot light's Radius (m)
+    float spot_angle = 0.f, spot_blend = 0.f; // Spot Size (radians, the whole cone), Spot Blend (0..1)
+    std::array<float, 3> half_u{}, half_v{}; // an area light's half width and half height (game axes, m)
+    float cutoff = 0.f;                // Eevee's Custom Distance (m); 0 none
 };
 // GLOW: the halo around an emissive object: the centre and radius of its glowing faces, the emission's colour (linear, brightest
 // channel 1; an image's mean colour) and its Emission Strength.
@@ -116,6 +131,16 @@ struct ColourGrade {
     float ao_intensity = 0.f, ao_radius = 2.f;                    // AmbientOcclusion (HDRP's defaults: 0, 2 m; drawn by the renderer)
 };
 
+// LODS (a map pack's levels of detail, viewer/map_pack.cpp): the map's triangles in runs of one cell (a cube of lod cell size), one
+// level and one material, each with the distances it is drawn at: from `from_distance` (metres from the eye to its cell's box) up
+// to `to_distance` (infinity: the last level). Level 0 is the map as made; 1, 2 the same piece simplified, every vertex on its border kept, so the
+// levels of neighbouring cells meet. MESH holds every level's triangles, level 0 first in each cell.
+//   u32 count, f32 cell size, then per run u32 first triangle, triangle count, cell, level, f32 near, far, min 3f, max 3f.
+struct LodIsland {
+    std::uint32_t first_triangle{}, triangle_count{}, cell{}, level{};
+    float from_distance{}, to_distance{}; // (not near / far: Windows' headers define those)
+    std::array<float, 3> minimum{}, maximum{};
+};
 struct File {
     std::string title, sky, blend, blender_version;
     ColourGrade grade;              // HOST (Skater XL maps)
@@ -129,13 +154,17 @@ struct File {
     std::vector<Light> lights;      // LITE (empty in an older export)
     std::vector<Glow> glows;        // GLOW (empty in an older export)
     std::optional<Texture> picture; // the map from straight above, drawn by Blender at export (PREV): RGBA8, rows top-down
+    std::vector<LodIsland> lods;    // LODS (a map pack's; empty otherwise): every triangle of `indices` in exactly one run
+    float lod_cell_size = 0.f;
 
     const Object* default_spawn() const; // the spawn marked s3_default, else the first one
     std::vector<const Object*> children(const Object& parent) const;
 };
 
-// Throws std::runtime_error ("custom map: ...") on a damaged or newer file.
-// `markers_only`: just the title, sky and markers (spawns, challenge boxes); the geometry and textures are not unpacked.
+// Throws std::runtime_error ("custom map: ...") on a damaged or newer file (an S3CM file; a map pack is opened by
+// viewer/map_pack.hpp, which hands its S3CM to parse).
+// `markers_only`: just the title, sky and markers (spawns, challenge boxes); the geometry and textures are not unpacked (load:
+// not even read from the file).
 File parse(std::span<const std::uint8_t> bytes, bool markers_only = false);
 File load(const std::filesystem::path&, bool markers_only = false);
 // Only the map's picture (nothing else of the file is unpacked); nullopt when the file has none or cannot be read.
@@ -158,5 +187,8 @@ const Surface& surface(std::string_view name); // unknown names are concrete
 // textures, 56-byte vertices. `name` becomes SkateMap::name. Collision, rails and the spawn are not in it (the viewer builds
 // those from the File).
 SkateMap visual_map(const File&, std::string name);
+// The LODS runs in visual_map's triangle order (it leaves out the triangles of a material with no opacity at all: their runs go,
+// the later ones move up).
+std::vector<LodIsland> visual_lods(const File&);
 
 } // namespace skate3::assets::custom_map

@@ -43,18 +43,19 @@ class WorldDirectory {
     }
     // ==== skate 2 world ==== San Vanelona (assets/skate2_world.hpp) as one more world when the user's Skate 2 data holds it: stream
     // and map stem SanVanelona (the viewer reads Skate 2's worldbam.big stream BAM for that stem), no start row (the district's
-    // own start, Skate 2's BAM_Sim.loc), render location "university": PROVISIONAL, Skate 2's own WorldPainter fog / sun / colour
-    // cubes are not read (research/SKATE2_WORLD.md "Not done").
+    // own start, Skate 2's BAM_Sim.loc), render location "university" (Skate 2's own colour cubes, sun, fog and sky replace its
+    // values in that world: research/SKATE2_WORLD.md 3c..3f). Title "New San Van" (user 2026-11-29, through ce-skate1: "it should say
+    // san van for skate 1 and skate 2 is gonna say new san van").
     static void add_skate2(std::vector<WorldEntry>& rows) {
         if (!assets::skate2_world_available()) return;
         for (const auto& r : rows) if (lower(r.stream) == lower(assets::kSkate2WorldStem)) return;
-        rows.push_back(WorldEntry{"skate2_sanvanelona", "skate2", std::string(assets::kSkate2WorldStem), "university", {}, "San Vanelona", {}, false, false, std::nullopt});
+        rows.push_back(WorldEntry{"skate2_sanvanelona", "skate2", std::string(assets::kSkate2WorldStem), "university", {}, "New San Van", {}, false, false, std::nullopt});
     }
     static void add_skate1(std::vector<WorldEntry>& rows) {
         if (!assets::find_skate1_data()) return;
         for (const auto& row : rows) if (lower(row.stream) == "sanvanelonaskate1") return;
         rows.push_back(WorldEntry{"skate1_sanvanelona", "skate1", std::string(assets::kSkate1WorldStem), "university",
-                                  {}, "San Vanelona (Skate 1 Preview)", {}, false, false, std::nullopt});
+                                  {}, "San Van", {}, false, false, std::nullopt}); // user 2026-11-29: "san van for skate 1", "new san van" for Skate 2
     }
 public:
     static bool same(std::string_view a, std::string_view b) { return lower(a) == lower(b); }

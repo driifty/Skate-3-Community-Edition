@@ -569,6 +569,13 @@ bool PauseFrontEnd::active() const {
     return state_ != State::closed || crossbar_.is_open() || (map_ && map_->is_open());
 }
 
+bool PauseFrontEnd::holds_input() const {
+    if (state_ != State::closed) return true;
+    for (const auto& [row, screen] : screens_) if (screen && screen->is_open() && !screen->closing()) return true;
+    if (crossbar_.is_open() && !crossbar_.closing()) return true;
+    return map_ && map_->is_open() && !map_->closing();
+}
+
 void PauseFrontEnd::open_spawn_picker() {
     if (!picker_) return;
     picker_->open();

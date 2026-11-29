@@ -18,6 +18,8 @@ ROLE_INFO = {
     "spawn": ("Spawn Point", "A spawn point; its local +Y is the way the skater faces"),
     "challenge": ("Challenge Box", "A challenge box (its type and settings are below)"),
     "challenge_part": ("Challenge Part", "A child of a challenge box: a boundary, start, gate, camera..."),
+    "picture": ("Map Picture Camera", "A camera: when the game packs the map (Pack for Sharing) it draws the map's picture, its "
+                                      "thumbnail in the map lists, from here"),
     "ignore": ("Ignore", "Not exported at all"),
 }
 ROLE_ITEMS = [(r, ROLE_INFO[r][0], ROLE_INFO[r][1]) for r in export_map.ROLES]
@@ -175,6 +177,14 @@ def _default_set(self, value):
     self["s3_default"] = bool(value)
 
 
+def _night_only_get(self):
+    return export_map.switch_of(self.get("s3_night_only")) is True
+
+
+def _night_only_set(self, value):
+    self["s3_night_only"] = bool(value)
+
+
 def _challenge_get(self):
     return CHALLENGE_INDEX.get(str(self.get("s3_challenge", "") or "").strip().lower(), 0)
 
@@ -220,6 +230,9 @@ def _setting_prop(key):
     def get(self):
         default = challenges.setting_default(self.get("s3_challenge", ""), key)
         value = self.get(full, default)
+        if kind == "time":  # seconds in the file (a number, or its text), minutes.seconds in the panel
+            seconds = challenges.seconds_or_none(value)
+            return challenges.clock_from_seconds(seconds if seconds is not None else default)
         try:
             if kind == "int":
                 return int(round(float(value)))
@@ -227,14 +240,18 @@ def _setting_prop(key):
                 return float(value)
             if kind == "bool":
                 return bool(value)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return default
         return str(value)
 
     def set_(self, value):
-        self[full] = value
+        self[full] = challenges.seconds_from_clock(value) if kind == "time" else value
 
     common = {"name": spec["label"], "description": spec["desc"], "get": get, "set": set_}
+    if kind == "time":
+        # step 1 = 0.01 (one second); the setter carries a seconds part of .60 or more into the minutes
+        return FloatProperty(default=challenges.clock_from_seconds(spec["default"]), min=0.01,
+                             max=challenges.clock_from_seconds(spec["max"]), precision=2, step=1, **common)
     if kind == "int":
         return IntProperty(default=spec["default"], min=spec["min"], max=spec["max"], **common)
     if kind == "float":
@@ -271,6 +288,7 @@ def register():
     _add(O, "s3ui_auto_grind", _enum("Find Grind Lines", "The auto-spliner on this mesh", AUTO_ITEMS, _auto_get, _auto_set))
     _add(O, "s3ui_grind_type", _enum("Grind Type", "For the checks and the editor's colours", GRIND_ITEMS, _grind_type_get, _grind_type_set))
     _add(O, "s3ui_default", BoolProperty(name="Default Spawn", description="The spawn point the map starts at", get=_default_get, set=_default_set))
+    _add(O, "s3ui_night_only", BoolProperty(name="Night Only", description="Lit only at night, with the game's street lamps (Graphics Overhaul > Street Lamps). Off: lit day and night, as Blender shows it", get=_night_only_get, set=_night_only_set))
     _add(O, "s3ui_challenge", _enum("Type", "The challenge type", CHALLENGE_ITEMS, _challenge_get, _challenge_set))
     _add(O, "s3ui_part", _enum("Part", "What this child of a challenge is", PART_ITEMS, _part_get, _part_set))
     for key in challenges.SETTINGS:
@@ -280,6 +298,7 @@ def register():
     _add(W, "s3ui_overlay", BoolProperty(name="Show Overlay", description="Draw rails, spawns, bounds and challenges in the 3D view", default=True))
     _add(W, "s3ui_problems", CollectionProperty(type=S3_Problem))
     _add(W, "s3ui_problem_index", IntProperty())
+    _add(W, "s3ui_pack_result", StringProperty(name="Last Pack", description="What the last Pack for Sharing made"))
 
 
 def unregister():

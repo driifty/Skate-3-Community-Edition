@@ -23,13 +23,14 @@ If Blender is not installed, or the map has an error, the game says why in a pop
 
 ## Skater XL maps
 
-Maps you downloaded for Skater XL work too, with no converting: the game reads them where Skater XL keeps them.
+Maps you downloaded for Skater XL work too, with no converting: the game reads them where they are.
 
-- Every map in `Documents\SkaterXL\Maps` and `Documents\SkaterXL\mod.io\mods` is listed in Challenge Map > Locations under
-  **Skater XL Maps** (and in skate.Park > New Park > Custom Maps), with the picture that came with it.
-- Maps somewhere else: link their folder in the launcher (Settings > Game > **Skater XL maps folder**, Folder...), or set
+- Link the folder your maps are in (Skater XL keeps them in `Documents\SkaterXL\Maps`, mod.io downloads in
+  `Documents\SkaterXL\mod.io\mods`): in the launcher, Settings > Game > **Skater XL maps folder**, Folder...; or set
   `skaterxl_maps = <folder>` under `[maps]` in `gamedata\config.ini` (several folders: `;` between them; `--skaterxl-maps`
-  on the command line does the same). The linked folders are listed first, themselves and one folder deep.
+  on the command line does the same). The game reads only the linked folders, themselves and one folder deep.
+- Every map in them is listed in Challenge Map > Locations under **Skater XL Maps** (and in skate.Park > New Park > Custom
+  Maps), with the picture that came with it. A map reached through two linked folders is listed once.
 - In the Challenge Map, the Music Player and Edit Skater's item lists, press **Tab** to search (type, then Enter) and
   **Backspace** to clear the search (the keys show at the top right wherever search works). In Edit Skater the search finds an item by its name or its brand (adidas finds the Trefoil
   Tee); tattoos and graphics have no names in the game, so they are found by their file names (tribal).
@@ -109,8 +110,18 @@ lets the trick picker read the trick groups from your own game.
   with a soft halo in its colour around it (faint by day, strong at night); the colour keeps its hue at full brightness,
   a strength below 1 dims it. Each object with such a material is also a light
   for the Graphics Overhaul's night lamps (Street Lamps: Auto with a dark custom sky, or On), at the middle of its glowing
-  faces; Emission Strength 1 is a Medium lamp, 4 or more a Large one. Blender's own point and area lights are lamps there
-  too (1000 W = Medium), spot lights are spotlights; a sun is not used.
+  faces; Emission Strength 1 is a Medium lamp, 4 or more a Large one.
+- **Blender lights:** point, spot and area lights light the game as they are set in Blender: their colour, **Power**
+  (watts: more power is brighter and reaches further, as in Blender), a point or spot light's **Radius**, a spot's
+  **Spot Size** and **Blend**, and an area light's **Shape** and **Size** (it lights from its whole rectangle, to its
+  front only, like a light panel or a strip). Eevee's **Custom Distance** sets how far a light reaches. A sun is not used
+  (the sky has its own), and a light hidden in the viewport (its eye, or its collection's) or turned off for rendering is
+  left out: the game lights the map as Blender's viewport shows it. By default a light is on day and night, whatever the Graphics Overhaul's Street Lamps setting.
+  Tick **Night Only** (Object panel, with the light selected) for a light that should only come on at night with the
+  street lamps (a street lamp, a porch light). Lights do not go through walls in Blender, but in the game they do: a
+  light inside a room also lights the ground outside it within its reach, so keep Power or Custom Distance in check
+  there. A light adds to the sun and sky's light, so how dark a covered room is around it comes from the map's own
+  shading (Bake Lighting, or the Graphics Overhaul's Dynamic Lighting and its shadows).
 - **Check My Map** (Map panel) lists problems before you load: no spawn, nothing solid, a challenge with a missing
   part, objects the Outliner toggles have made not solid or not drawn.
 
@@ -120,30 +131,91 @@ Add > Add Challenge puts a challenge at the 3D cursor with its parts (start arro
 in the Object panel. Custom maps have the game's Party Play and online challenges: each runs the real game's own script for
 that type on your box, for two or more players taking turns.
 
-| Type | You place | Settings |
+| Type | You place | Turn time (default) |
 | --- | --- | --- |
-| S.K.A.T.E. | a box around the area (tricks are set inside it); a start; a waiting spot | none |
-| Spot Battle | a box around the spot; a boundary box (where a line must land; default: the spot + 10 m); a start | none |
-| 1-Up | a box (marks the place); a start; a waiting spot | seconds per turn |
-| Hall of Meat | a box (marks the place); a start (each turn is one bail from there) | none |
+| S.K.A.T.E. | a box around the area (tricks are set inside it); a start; a waiting spot | 0.15 |
+| Spot Battle | a box around the spot; a boundary box (where a line must land; default: the spot + 10 m); a start | 0.15 |
+| Session Spot | the same as a Spot Battle | 0.30 |
+| 1-Up | a box (marks the place); a start; a waiting spot | 0.25 |
+| Hall of Meat | a box (marks the place); a start (each turn is one bail from there) | 0.15 |
+
+**The two kinds of spot.** In a **Spot Battle** a turn scores its best line landed in the spot. In a **Session Spot**
+everything you land in the spot during the turn adds up until the time runs out (the game's own Session Spots are
+Megapark, Rosalita Park and others). The board says "Session Spot" and the bar above it shows your turn's score against
+the best.
+
+**Turn time.** Every type has one. Type it the way the game's timer reads it: minutes, a point, then seconds. **1.05**
+is 1:05 (Megapark's Session Spot), **0.20** is 20 seconds, **2** is 2:00. The line under the field shows what the timer
+will start at. Seconds of .60 or more carry into the minutes (0.75 becomes 1.15). The file keeps the time in seconds
+(`s3_time_limit`), so a box without one plays the retail game's own time.
 
 **Party Play:** pick the type in Party Play's setup; your maps' challenges are in its list by their titles (a map shows up
-once it has been loaded in the game). Choosing one takes the party to your map.
+once it has been loaded in the game; Session Spots are in the Spot Battle list, as the game's own are). Choosing one takes
+the party to your map.
 
-**Online:** pause > Online Challenge Map > the **Custom Maps** tab lists your maps' challenges by type and map. Join Public
+**Online:** pause > Online Challenge Map > the **Custom Maps** tab lists your maps' challenges by type and map (Session
+Spots under their own heading, after the Spot Battles). Join Public
 Game or Create Private Game as for the game's own spots; the host's Move to Challenge works too. It goes through the same
 online servers as everything else, but only Community Edition players who have the **same map** see and join these games:
-the same `.blend` file name and the same challenge object names, in their `maps` folder, loaded in the game at least once.
-Share the `.blend` with the people you play with.
+the same map name (the `.blend`'s or map pack's file name) and the same challenge object names, in their `maps` folder,
+loaded in the game at least once, and the very same map as skated (below). Share it with the people you play with as a map pack.
 
 Older maps: Photo, Film, Follow the Leader, Street / Tranny Contest, Own the Lot and Death Race boxes are not Party Play or
 online games, so Check My Map reports them and they are left out of the export.
+
+## Share a map
+
+**Pack for Sharing** (the add-on's Map panel, under Share; or File > Export > Skate 3 Map Pack) saves the `.blend` and
+has the game pack the map into one file, `<map name>.s3map`, a *map pack*. The add-on needs the game's path for this
+(Edit > Preferences > Add-ons > Skate 3 Map Tools, as for Play in Game): the game does the packing. From a command line:
+`skate 3.exe --pack-map "<map>.blend" "<out>.s3map"`.
+
+- **Ready to play.** The game loads a pack as it is: no Blender needed and nothing to export, so a friend without
+  Blender can play it, and it loads quicker.
+- **Small.** Identical vertices are merged, textures are stored the way the graphics card takes them (compressed, with
+  their mipmaps), and the whole map is compressed: the user's 69 MB test map packs to 8.5 MB.
+- **Quick to draw.** The packer builds levels of detail: the map is cut into 32 m cells and each cell's pieces are
+  simplified twice (to about a fifth and a tenth of their triangles), drawn from 48 m and from 128 m away. Every edge
+  where pieces meet is kept as it is, so no gaps open between near and far cells. Up close you see the map as you made it.
+- **One way and sealed.** A pack has no `.blend` in it and nothing opens one back up: keep your `.blend`, it is the only
+  way to change the map. The pack is sealed by the game: a pack that was changed after it was packed (or written by
+  anything but the game) is refused with a message, not played.
+
+Put the pack in the game's `maps` folder (or a folder inside it), or send it to the people you play with: they put it in
+theirs. It is listed in Challenge Map > Locations and skate.Park > New Park > Custom Maps like any map, and its
+challenges are in Party Play and online.
+
+**Online, only the very same map meets.** A custom map's online games are keyed on the map's name, its challenge boxes
+and their settings, and a fingerprint of everything that can be skated: its walls and ground, rails, surfaces and
+markers. Players with the pack and the map maker playing from the `.blend` it was packed from meet; a copy changed in
+any of those, packed or not, only ever meets copies changed the same way.
+
+**A `.blend` and its pack in one folder** are one map: the game plays the one saved last. Pack for Sharing writes the
+pack beside the `.blend` by default, so the game then plays the pack; save the `.blend` again and it plays the `.blend`
+(and reloads it as you save, as usual).
+
+**The map's picture.** Add a **Map Picture Camera** (Add panel; it is placed where your 3D view looks from, so frame
+the shot in the viewport first, then add it) and aim it like any camera. When the game packs the map it starts itself
+once more, hidden, and draws the map from that camera in the game's own lighting: that picture is the map's thumbnail in
+Challenge Map > Locations and New Park. Without one the pack keeps Blender's view from straight above. Only one is used.
+
+What a pack changes: the textures are compressed the way retail games compress theirs, so a texture with very fine
+detail can look a little softer than from the `.blend`. A pack is made from the file as saved: hidden objects and
+everything Check My Map leaves out are left out of it too. Nothing of your computer is in it: the `.blend`'s folder
+is left out (only its file name is kept).
+
 ## Limits
 
 - A map is loaded whole: keep it to a size a skate park has, not a city.
+- Frame rate: custom maps are drawn nearest first (so what a wall hides is not shaded), like the retail worlds at about
+  the same cost per frame (the user's snow sesh at 1440p: 6.3 ms on the graphics card before, 3.2 ms now; University
+  about 3 ms). Most of what is left is the shading itself at the default 4x MSAA: `--msaa 2` or `--no-aa` in the launch
+  options (launcher Settings > Launch) gives the most back.
+  Blender lights cost a little each (three: about 0.4 ms at 1440p).
 - No pedestrians or traffic.
-- Textures are uploaded uncompressed (with mipmaps): prefer 1024 or 2048 pixel textures.
-- A custom challenge runs on a retail game of its type: its rules (turn time, rounds, letters) are that game's, apart from
-  1-Up's seconds per turn.
+- Textures of a `.blend` are uploaded uncompressed (with mipmaps): prefer 1024 or 2048 pixel textures. A map pack's are
+  compressed.
+- A custom challenge runs on a retail game of its type: its rules (rounds, letters) are that game's, apart from the turn
+  time (and a Session Spot's scoring).
 - Online, the list of your maps' challenges is read when the game starts: a map you load for the very first time while
   already online shows up there after a restart.

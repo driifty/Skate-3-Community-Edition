@@ -214,7 +214,8 @@ the window), then tick it. At the next launch the launcher copies the enabled co
 of their kind (Decks, T-Shirts, Pants, Hats ...), with their own name and thumbnail; they are never tinted or locked. An
 item on a model the game has wear styles for gets them with the same image (the styles are other models with the same UVs):
 a tee's low hem, sleeves pushed up, a shirt or jacket open, a hood up, a cap or snapback backwards, 45 degrees left or right,
-pulled down or with headphones. Pick the item, then Edit Clothing's wear style row. Every custom item can be recoloured,
+pulled down or with headphones. Pick the item, then Edit Clothing's wear style row. A tee goes under an open jacket, a zip
+hoodie or an open shirt too: with one of those on, Edit Clothing has an Undershirt row that opens the T-Shirts list. Every custom item can be recoloured,
 shoes and decks too: Edit Clothing's colour rows multiply the whole image by the colour (draw an item in white or grey where
 you want the colour to come through; until a colour is picked the item keeps its own colours). The game's own items can be
 recoloured the same way (hats, tops, pants, socks, shoes, decks, trucks, wheels, glasses, wrist items, necklaces, rings and

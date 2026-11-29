@@ -70,6 +70,8 @@ add_library(skate3_assets STATIC
   src/rx2_ui_textures.cpp
   src/ps3_buttons.cpp
   src/zlib_inflate.cpp
+  src/bc_encode.cpp
+  src/mesh_simplify.cpp
   src/skate_map.cpp
   src/custom_map.cpp
   src/unity_bundle.cpp
@@ -88,6 +90,7 @@ add_library(skate3_assets STATIC
   src/big_archive.cpp
   src/skate2_data.cpp
   src/skate2_world.cpp
+  src/skate2_grade.cpp
   src/skate1_world.cpp
   src/attrib_vlt.cpp
   src/xenos_shader.cpp
@@ -101,6 +104,19 @@ add_library(skate3_assets STATIC
   src/world_frames.cpp
   src/particles.cpp)
 target_include_directories(skate3_assets PUBLIC include ../renderer/include)
+# ==== button prompts ==== the PS3 release's button pictures (art/ps3_buttons/buttons.rps3, the stock file from the PS3
+# game's fedynamic.big, unchanged) are built into the game as a C++ source, so a PlayStation pad shows them without a PS3
+# copy of the game (user, 2026-11-28). ps3_buttons_file() behind built_in_ps3_buttons() (ps3_buttons.cpp).
+set(SKATE3_PS3_BUTTONS_DIR "${CMAKE_CURRENT_LIST_DIR}/art/ps3_buttons")
+set(SKATE3_PS3_BUTTONS_SOURCE "${CMAKE_CURRENT_BINARY_DIR}/generated/ps3_buttons_art.cpp")
+add_custom_command(
+  OUTPUT "${SKATE3_PS3_BUTTONS_SOURCE}"
+  COMMAND "${CMAKE_COMMAND}" "-DDIR=${SKATE3_PS3_BUTTONS_DIR}" "-DGLOB=*.rps3" "-DOUTPUT=${SKATE3_PS3_BUTTONS_SOURCE}"
+          -DNAMESPACE=skate3::assets -DFUNCTION=ps3_buttons_file -P "${CMAKE_CURRENT_LIST_DIR}/../cmake/embed_files.cmake"
+  DEPENDS "${SKATE3_PS3_BUTTONS_DIR}/buttons.rps3" "${CMAKE_CURRENT_LIST_DIR}/../cmake/embed_files.cmake"
+  COMMENT "PS3 button pictures -> ps3_buttons_art.cpp"
+  VERBATIM)
+target_sources(skate3_assets PRIVATE "${SKATE3_PS3_BUTTONS_SOURCE}")
 # Unity's crunch transcoder (third_party/crunch, zlib licence): Skater XL maps' Crunched textures (src/unity_crunch.cpp only)
 set_source_files_properties(src/unity_crunch.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/crunch")
 # The Replay Editor's take (replay/take: keys, channels, the ICE camera): the trick guide reads the retail game's takes into it.

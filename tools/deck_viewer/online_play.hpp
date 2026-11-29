@@ -92,6 +92,7 @@ struct ChallengeInfo {
     // with the same map (file and box names) are offered its games. The round host runs the retail game of its type with the
     // box in place (online_challenge.hpp load_custom).
     bool custom = false;
+    bool session_spot = false; // a custom Spot Battle box that is a Session Spot (CumulativeScoring): its own heading in the list
 };
 
 // The challenge types the port runs (TU3's own graphs, as Party Play runs them) and their type on the wire; nullopt for
@@ -1359,6 +1360,11 @@ public:
     void set_local_camera(const Mat4& camera, float fov_degrees) {
         const Quat q = quat_of(camera);
         local_camera_ = {camera[12], camera[13], camera[14], q.x, q.y, q.z, q.w, fov_degrees};
+    }
+    // send_local would send a frame for this tick (the first frame drawn past a tick, or a teleport): the caller builds the
+    // tick's own pose only then.
+    bool wants_local(std::uint64_t ticks, bool teleported) const {
+        return client_ && in_game_ && (!local_started_ || ticks != local_ticks_ || teleported);
     }
     void send_local(std::uint64_t ticks, const Mat4& root, std::vector<net::Bone> pose, const std::array<float, 4>& twist, float speed, bool teleported) {
         if (!client_ || !in_game_) return;

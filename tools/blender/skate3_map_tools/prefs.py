@@ -21,7 +21,7 @@ class S3_Preferences(bpy.types.AddonPreferences):
     bl_idname = __package__
 
     exe_path: StringProperty(name="Game", subtype="FILE_PATH",
-                             description="skate3_deck_viewer.exe or skate 3.exe: used by Play in Game")
+                             description="skate3_deck_viewer.exe or skate 3.exe: used by Play in Game and Pack for Sharing (the game packs maps)")
 
     def draw(self, context):
         self.layout.prop(self, "exe_path")

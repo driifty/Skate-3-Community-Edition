@@ -240,6 +240,7 @@ public:
             }
             challenge_ = *found;
             index_ = sa::load_mission_spatial_index(content_dir, dlc_bigs);
+            missions_big_ = content_dir / "missions.big";
             self_ = db_->data(challenge_);
             graph_ = db_->graph(challenge_);
             loaded_ = true;
@@ -267,7 +268,7 @@ public:
             index_ = sa::load_mission_spatial_index(content_dir, dlc_bigs);
             self_ = party_play::Host::custom_data(db_->data(challenge_), custom);
             graph_ = db_->graph(challenge_);
-            log.push_back("ONLINE_CHALLENGE " + custom.id + " (custom map) runs on the retail game " + retail + "; " +
+            log.push_back("ONLINE_CHALLENGE " + custom.id + " (custom map) runs on the retail game " + retail + party_play::Host::custom_fields_text(custom) + "; " +
                           party_play::Host::place_custom(custom, *self_, challenge_.start_locator, index_).second);
             loaded_ = true;
             return true;
@@ -320,6 +321,7 @@ public:
             skate2_challenge_ = std::make_shared<sm::Skate2OnlineChallenge>(std::move(*built));
             challenge_ = skate2_challenge_->skate3;
             index_ = sa::load_mission_spatial_index(skate2_data / "content", {});
+            missions_big_ = skate2_data / "content" / "missions.big";
             std::size_t global_locators = 0, world_locators = 0;
             try {
                 const sa::BigArchive globals(skate2_data / "big" / "globallocators.big");
@@ -341,6 +343,11 @@ public:
             loaded_ = true;
             for (const auto& w : skate2_challenge_->warnings) log.push_back("ONLINE_CHALLENGE Skate 2 challenge: " + w);
             for (const auto& w : index_.warnings) log.push_back("ONLINE_CHALLENGE Skate 2 missions: " + w);
+            {
+                std::string hulls;
+                for (const auto& h : required_hulls()) hulls += " " + h;
+                log.push_back("ONLINE_CHALLENGE Skate 2 set (RequiredChallengeHull):" + (hulls.empty() ? std::string(" none") : hulls));
+            }
             log.push_back("ONLINE_CHALLENGE " + challenge_.name + " runs Skate 2's own script (graph " + challenge_.graph + ", type " + std::to_string(challenge_.type) +
                           ", parent " + skate2_challenge_->template_name + "); Skate 2 missions.big: " + std::to_string(index_.groups) + " hull groups, " +
                           std::to_string(index_.volumes.size()) + " trigger volumes; locators " + std::to_string(index_.locations.size()) + " (" +
@@ -353,6 +360,19 @@ public:
     }
     bool loaded() const { return loaded_; }
     const std::string& loaded_challenge() const { return challenge_.name; }
+    // ==== skate 2 world ==== the round's RequiredChallengeHull groups (a Skate 2 challenge's own set, or the Skate 3 hulls a
+    // shared game names), lower case and cut to 30 characters (the missions.big group folders): main.cpp shows the loaded ones while
+    // the round runs, as Skate 2's cChallengeAssetManager loads them with the challenge (challenge/assets.rs).
+    std::vector<std::string> required_hulls() const {
+        std::vector<std::string> out;
+        if (skate2_challenge_)
+            for (std::string h : skate2_challenge_->hulls) {
+                h = h.substr(0, 30);
+                for (auto& c : h) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                if (!h.empty()) out.push_back(std::move(h));
+            }
+        return out;
+    }
     // ==== online facts ==== What the round's challenge reads of another player (facts.hpp FactsScope; the Rust port:
     // FactsScope::for_challenge_type(game type), ALL for a game that runs Skate 3's own graph, the 1-Up). Every game of the
     // round must use the same scope or no facts decode. Set before begin(); the default is ALL.
@@ -521,6 +541,7 @@ public:
     const sm::ChallengeDatabase::Challenge& challenge() const { return challenge_; }
     bool pinned() const { return pinned_; }
     float effect_fade() const { return fades_.effect_amount(); }
+    float oob_amount() const { return fades_.oob_amount(); } // the out-of-bounds static (ChallengeFades::oob_amount)
     float loading_fade() const { return fades_.loading_alpha(); }
     bool finished() const { return context_ && context_->challenge_completed; }
     int local() const { return local_; }
@@ -756,6 +777,17 @@ public:
                     out.push_back(n);
                 }
         return out;
+    }
+    // A type 1 item's world-space arena spline (S.K.A.T.E.'s glowing play-area outline, visual_indicator_blue), read from the
+    // missions.big the round's places come from as Party Play reads it (party_play::Host::arena_spline_in). nullopt for a custom
+    // map's box (Party Play skips the retail place's outline too) or when no arena has it. Before 2026-11-28 online rounds drew
+    // no outline (user: "you dont have the box that shows the play are with the blue lines the game use").
+    std::optional<skate3::viewer::IndicatorSplineTu3> arena_spline(std::uint64_t guid) {
+        if (missions_big_.empty()) return std::nullopt;
+        if (const auto it = arena_cache_.find(guid); it != arena_cache_.end()) return it->second;
+        auto found = party_play::Host::arena_spline_in(missions_big_, challenge_.name, volumes_, index_, guid);
+        log.push_back("ONLINE_CHALLENGE arena spline " + std::to_string(guid) + (found ? " found" : " not found") + " in " + missions_big_.filename().string());
+        return arena_cache_.emplace(guid, std::move(found)).first->second;
     }
     void indicator_add(int group, const V& item) override {
         Indicator n;
@@ -1600,6 +1632,8 @@ private:
     std::vector<OutFacts> outgoing_;
     std::optional<Result> result_;
     std::set<std::string> volumes_;
+    std::filesystem::path missions_big_; // the missions.big the round's places come from (empty: a custom map's box)
+    mutable std::map<std::uint64_t, std::optional<skate3::viewer::IndicatorSplineTu3>> arena_cache_; // arena_spline's reads
     std::string volume_state_;
     sm::ChallengeFades fades_;
     RoundRandom random_;

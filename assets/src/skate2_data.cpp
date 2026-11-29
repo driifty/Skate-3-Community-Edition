@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <mutex>
+#include <optional>
 #include <stdexcept>
 
 namespace skate3::assets {
@@ -100,6 +102,26 @@ std::shared_ptr<const Skate2Characters> Skate2Characters::open(const std::filesy
         out->zones_note_ = std::to_string(found) + " body zones";
     } catch (const std::exception& e) { out->zones_note_ = std::string("no body zones (") + e.what() + ")"; }
     return out;
+}
+
+std::shared_ptr<const AttribDatabase> skate2_vault(const std::filesystem::path& data) {
+    static std::mutex mutex;
+    static std::filesystem::path kept_path;
+    static std::shared_ptr<const AttribDatabase> kept;
+    std::lock_guard lock(mutex);
+    if (kept && kept_path == data) return kept;
+    const Skate2Big db(data / "db" / "db.big");
+    const auto vlt = db.read("data/db/skater.vlt"), bin = db.read("data/db/skater.bin");
+    if (!vlt || !bin) throw std::runtime_error("no data/db/skater.vlt + .bin in " + (data / "db" / "db.big").string());
+    // AttribDatabase keeps spans into the bytes it was given: keep them alive with it
+    struct Owned { std::vector<std::uint8_t> vlt, bin; std::optional<AttribDatabase> db; };
+    auto owned = std::make_shared<Owned>();
+    owned->vlt = std::move(*vlt);
+    owned->bin = std::move(*bin);
+    owned->db.emplace(AttribDatabase::load(owned->vlt, owned->bin, owned->vlt, owned->bin));
+    kept = std::shared_ptr<const AttribDatabase>(owned, &*owned->db);
+    kept_path = data;
+    return kept;
 }
 
 bool Skate2Characters::has(std::string_view category) const {

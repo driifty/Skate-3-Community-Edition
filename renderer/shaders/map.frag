@@ -114,7 +114,23 @@ layout(set = 0, binding = 10, std140) uniform ShadowFrame {
     vec4 host_neon_arrows[6];   // xyz the arrow's centre, w its light's reach from there
     vec4 host_neon_colours[6];  // rgb its light per point (linear)
     vec4 host_neon_points[30];  // five points along each arrow's tube
+    // per host_lamps entry, a custom map's Blender light: an area light's half width (xyz) and half height (w), a spot light's
+    // Spot Blend (w); zero otherwise (host_lamp_reach)
+    vec4 host_lamp_shapes[64];
+    // ==== skate 2 world ==== (FrameParams::skate2_*) [0] g_FogK1 (w = 1: Skate 2's fog on), [1] g_FogColour, [2] / [3] Skate 2's sky
+    // m_params[0] / [1] (WorldPainter's blend), [4].x = 1 when those are set. Zero outside San Vanelona.
+    vec4 skate2_environment[5];
 } s3_frame;
+
+// ==== skate 2 world ==== Skate 2's per-vertex fog (the Rust port's compute_fog_factor, environment_shading.rs): f = clamp(distance x
+// g_FogK1.x + g_FogK1.y, 0, 1)^g_FogK1.z; fog = g_FogColour x f + (0, 0, 0, 1). PS_Fog_Bloom_Tone then tones colour x fog.a + fog.rgb.
+// Evaluated per pixel here (HOST: the world programs' vertex fog interpolated; the fog is smooth over a triangle).
+vec4 s2_fog(vec3 position, vec3 eye) {
+    const vec4 k1 = s3_frame.skate2_environment[0];
+    float f = clamp(length(position - eye) * k1.x + k1.y, 0.0, 1.0);
+    f = pow(f, k1.z);
+    return s3_frame.skate2_environment[1] * f + vec4(0.0, 0.0, 0.0, 1.0);
+}
 
 vec3 host_source_colour(vec3 original, vec4 temperature) {
     return temperature.w == 0.0 ? original : temperature.rgb * dot(original, vec3(0.2126, 0.7152, 0.0722));
@@ -211,6 +227,14 @@ const uint HOST_DETAIL_GRAPH_BIT = 2147483648u; // visual_material_flags::host_d
 const uint FLAG_SKATE2_LIGHTMAP = 8192u; // ==== skate 2 world ==== visual_material_flags::skate2_lightmap (m3.z = chroma id | channel << 30)
 const uint FLAG_SKATE2_SKY = 16384u;    // ==== skate 2 world ==== visual_material_flags::skate2_sky (m2.x = the sky_detail clouds)
 const uint FLAG_SKATE2_DECAL = 32768u;  // ==== skate 2 world ==== visual_material_flags::skate2_decal (decalzbias: alpha test 16 / 255)
+// ==== skate 2 world ==== a word of a material's 96-word bank row (viewer/src/retail_world.cpp; the same layout s3_world_word reads):
+// a Skate 2 terrain's inputs (apply_skate2_terrain), its row marked 'S2TR' in word 31.
+const uint SKATE2_TERRAIN_SIGNATURE = 0x53325452u;
+uint s2_bank_word(uint bank, uint material_id, uint word) {
+    const uint index = (material_id - 1u) * 96u + word;
+    return packUnorm4x8(texelFetch(sampler2D(textures[nonuniformEXT(bank)], samplers[0]), ivec2(index % 256u, index / 256u), 0));
+}
+float s2_bank_float(uint bank, uint material_id, uint word) { return uintBitsToFloat(s2_bank_word(bank, material_id, word)); }
 const uint FLAG_HOST_PBR = 1073741824u; // visual_material_flags::host_pbr, bit 30 (Custom Cosmetics: a pack item's own PBR maps)
 
 uint hash(uint x) {
@@ -383,6 +407,11 @@ float host_lamp_strength() {
     if (mode == 2.0) return 1.0;
     return s3_frame.host_sky.x != 0.0 ? 1.0 - smoothstep(0.25, 0.5, host_sky_level()) : 0.0;
 }
+// How lit lamp i is: a custom map's Blender light lit day and night (host_lamp_colours bit 30, HostLampStyle::day) fully, whatever
+// the Street Lamps setting; every other lamp as the street lamps (host_lamp_strength).
+float host_lamp_level(int i) {
+    return (s3_frame.host_lamp_colours[i >> 2][i & 3] & (1u << 30)) != 0u ? 1.0 : host_lamp_strength();
+}
 vec3 host_sign_light(vec3 p, vec3 normal, bool world_receiver) {
     vec3 energy = vec3(0.0);
     const float wrap = world_receiver ? 0.37 : 0.16;
@@ -468,16 +497,66 @@ vec3 host_head_display_colour(int i, vec3 fallback) {
     const uint colour = s3_frame.host_head_colours[i >> 2][i & 3];
     return (colour & (1u << 27)) != 0u ? sqrt(unpack_lamp_colour(colour)) : fallback;
 }
-// Lamp i's light reaching p before any facing (0 = out of its range or cone), and the direction to it.
+// Lamp i's light reaching p before any facing (0 = out of its range or cone), and the direction to it, at its level (day / night:
+// host_lamp_level).
+// A custom map's Blender light (bit 31, HostLampStyle::physical; debug_viewer.cpp custom_map_lamp) is lit as Blender lights it: an
+// inverse square softened only by its own size (a point / spot light's Radius), a spot light's cone edge softened by its Spot
+// Blend, and an area light (form 2) as a flat emitter: the light of its whole rectangle (its half width and half height round the
+// light's direction, host_lamp_shapes; Lambert's polygon formula below), to its front only. HOST (not retail data).
 float host_lamp_reach(int i, vec3 p, out vec3 l) {
     const vec4 dir = s3_frame.host_lamp_dirs[i];
     const bool spot = dir.w > -0.5;
     const float size = spot ? length(dir.xyz) : -dir.w - 1.0;
-    const uint form = (s3_frame.host_lamp_colours[i >> 2][i & 3] >> 28) & 3u;
+    const uint bits = s3_frame.host_lamp_colours[i >> 2][i & 3];
+    const uint form = (bits >> 28) & 3u;
     const uint packed_range = (s3_frame.host_lamp_ranges[i >> 4][(i >> 2) & 3] >> (8 * (i & 3))) & 255u;
     const float range = packed_range != 0u ? 0.5 * float(packed_range) : (spot ? 70.0 : 30.0) * size;
     vec3 to = s3_frame.host_lamps[i].xyz - p;
     const vec3 axis = dir.xyz / size;
+    if ((bits & (1u << 31)) != 0u) {
+        const vec4 shape = s3_frame.host_lamp_shapes[i];
+        if (form == 2u) {
+            // An area light: Lambert's formula for a flat uniform emitter, exact for any size and distance (user report
+            // 2026-11-28: a 25 m strip lit from its nearest point came out about 2.4 x Blender's at 6 m). F = 1/2 sum over the
+            // rectangle's edges of (the angle the edge subtends) x (the unit normal of the plane through p and the edge): a
+            // surface at p facing n takes L dot(n, F), L the emitter's radiance; |F| is the most (facing F), the light's
+            // direction F / |F|. The weight w is 4 x P / 1000 (debug_viewer.cpp custom_map_lamp: on its axis, far off, a flat
+            // emitter gives 4 x a point light of the same Power), and far off |F| = area / d^2, so w |F| / area is the far
+            // field's w / d^2 (the point lights' calibration). Behind its plane nothing (Blender's area light shines one way).
+            if (dot(to, axis) >= 0.0) { l = vec3(0.0); return 0.0; }
+            const float half_u = length(shape.xyz);
+            const vec3 u = half_u > 1e-6 ? shape.xyz / half_u : vec3(1.0, 0.0, 0.0);
+            const vec3 v = normalize(cross(axis, u));
+            const vec3 nearest = to + u * clamp(dot(-to, u), -half_u, half_u) + v * clamp(dot(-to, v), -shape.w, shape.w);
+            const float d2 = dot(nearest, nearest);
+            if (d2 > range * range) { l = vec3(0.0); return 0.0; }
+            const vec3 eu = u * half_u, ev = v * shape.w;
+            const vec3 c0 = normalize(to - eu - ev), c1 = normalize(to + eu - ev), c2 = normalize(to + eu + ev), c3 = normalize(to - eu + ev);
+            vec3 f = vec3(0.0);
+            const vec3 a[4] = vec3[4](c0, c1, c2, c3);
+            for (int k = 0; k < 4; ++k) {
+                const vec3 e = cross(a[k], a[(k + 1) & 3]);
+                const float sine = length(e);
+                if (sine > 1e-7) f += e * (atan(sine, dot(a[k], a[(k + 1) & 3])) / sine);
+            }
+            f *= 0.5;
+            if (dot(f, to) < 0.0) f = -f; // the corners' winding: F points toward the light
+            const float amount = length(f);
+            if (amount <= 0.0) { l = vec3(0.0); return 0.0; }
+            l = f / amount;
+            const float x = d2 / (range * range);
+            const float window = (1.0 - x * x) * (1.0 - x * x);
+            return window * s3_frame.host_lamps[i].w * amount / max(4.0 * half_u * shape.w, 1e-6) * host_lamp_level(i);
+        }
+        float beam = 1.0;
+        const float d2 = dot(to, to);
+        if (d2 > range * range) { l = vec3(0.0); return 0.0; }
+        l = to * inversesqrt(max(d2, 1e-6));
+        if (spot) beam = smoothstep(dir.w, mix(dir.w, 1.0, max(shape.w, 0.01)), dot(-l, axis));
+        const float x = d2 / (range * range);
+        const float window = (1.0 - x * x) * (1.0 - x * x);
+        return window * beam * s3_frame.host_lamps[i].w / (d2 + size * size) * host_lamp_level(i);
+    }
     // A tube lights from the closest point along its length instead of from its centre.
     if (form == 3u) to += axis * clamp(dot(-to, axis), -size, size);
     const float d2 = dot(to, to);
@@ -505,7 +584,7 @@ float host_lamp_reach(int i, vec3 p, out vec3 l) {
     }
     const float x = d2 / (range * range);
     const float window = (1.0 - x * x) * (1.0 - x * x);
-    return window * beam * s3_frame.host_lamps[i].w * falloff;
+    return window * beam * s3_frame.host_lamps[i].w * falloff * host_lamp_level(i);
 }
 vec3 host_lamp_light(vec3 n, vec3 p, float strength, bool world_receiver, out vec3 blocked) {
     vec3 sum = vec3(0.0), shadow = vec3(0.0);
@@ -1167,6 +1246,49 @@ void main() {
         vec2 nm = normal_texel.xy * 2.0 - 1.0;
         char_n = normalize(nm.x * tt + nm.y * bb + n0 * sqrt(clamp(1.0 - dot(nm, nm), 0.0, 1.0)));
     }
+    // ==== skate 2 world ==== (research/SKATE2_WORLD.md "Terrain") Skate 2's baseterrain / decalterrain colour (the Rust port's
+    // terrain_material.wgsl terrain_tone): two layers by slope. normal_blend = 1 - |pow(|N.y|, p1.x) - p1.y| mixes the layers' normal
+    // maps, the mapped world normal's surface_blend = 1 - |pow(|n.y|, p1.z) - p1.w| mixes the squared diffuses, times 2 x the macro
+    // overlay ((o - 0.5) x contrast + 0.5) and m_params[0].y. The result goes back to this path's gamma-space albedo (sqrt), so the
+    // decal, the Skate 2 lightmap and the shadow below apply as for the other Skate 2 materials. PROVISIONAL (HOST): the tangent frame
+    // is the uv derivative frame (no TANGENT stream in this port's vertex; B along the original v, this port's uv.y being 1 - v);
+    // tangent_light's kd and the specular term are not ported, as for the other Skate 2 materials.
+    if ((m2.w & FLAG_SKATE2_LIGHTMAP) != 0u && (m2.w & FLAG_DYNAMIC_LIT) == 0u && m3.w != 0u &&
+        s2_bank_word(m3.w, material, 31u) == SKATE2_TERRAIN_SIGNATURE) {
+        const uint bank = m3.w;
+        const vec4 p1 = vec4(s2_bank_float(bank, material, 0u), s2_bank_float(bank, material, 1u), s2_bank_float(bank, material, 2u),
+                             s2_bank_float(bank, material, 3u));
+        const float colour_scale = s2_bank_float(bank, material, 5u);
+        const float overlay_scale = s2_bank_float(bank, material, 8u), overlay_contrast = s2_bank_float(bank, material, 9u);
+        const float uv2_scale = s2_bank_float(bank, material, 10u);
+        const uint diffuse2_id = s2_bank_word(bank, material, 12u), overlay_id = s2_bank_word(bank, material, 13u);
+        const uint normal2_id = s2_bank_word(bank, material, 14u);
+        // explicit gradients: this branch is per material (non-uniform), the derivatives come from the uniform block above
+        const vec2 uv2 = uv * uv2_scale;
+        const vec3 d1 = textureGrad(sampler2D(textures[nonuniformEXT(diffuse2_id)], samplers[0]), uv2, pbr_uv_dx * uv2_scale, pbr_uv_dy * uv2_scale).rgb;
+        const vec3 n0t = m2.y != 0u ? normal_texel * 2.0 - 1.0 : vec3(0.0, 0.0, 1.0);
+        const vec3 n1t = normal2_id != 0u
+            ? textureGrad(sampler2D(textures[nonuniformEXT(normal2_id)], samplers[0]), uv2, pbr_uv_dx * uv2_scale, pbr_uv_dy * uv2_scale).rgb * 2.0 - 1.0
+            : vec3(0.0, 0.0, 1.0);
+        const vec3 ov = textureGrad(sampler2D(textures[nonuniformEXT(overlay_id)], samplers[0]), uv * overlay_scale, pbr_uv_dx * overlay_scale,
+                                    pbr_uv_dy * overlay_scale).rgb;
+        const vec3 overlay = clamp((ov - vec3(0.5)) * overlay_contrast + vec3(0.5), vec3(0.0), vec3(1.0));
+        const vec3 vn = normalize(world_normal);
+        const float normal_blend = 1.0 - abs(pow(abs(vn.y), p1.x) - p1.y);
+        const vec3 nt = mix(n0t, n1t, normal_blend);
+        const vec3 wn = normalize(nt.x * pbr_t - nt.y * pbr_b + nt.z * vn);
+        const float surface_blend = 1.0 - abs(pow(abs(wn.y), p1.z) - p1.w);
+        const vec3 d0 = albedo.rgb;
+        // tangent_light (Rust environment_shading.rs 2042): kd = dot(n, (0.64, 0.64, 0.420465) with x / y signed toward the sun's
+        // tangent-space x / y) / normalize(0.64, 0.64, 0.420465).z, the light term the lightmap is multiplied by: the normal maps'
+        // relief against the sun (1 on a flat texel). The sun: this frame's (HOST: University's, Skate 2's sun_bam is not read).
+        const vec3 sun = s3_frame.host_sun.y < 0.0 ? -s3_frame.host_sun.xyz : s3_frame.host_sun.xyz;
+        const vec3 tsl = normalize(vec3(dot(pbr_t, sun), dot(-pbr_b, sun), dot(vn, sun)));
+        const vec3 kd_light = vec3(0.64, 0.64, 0.420465);
+        const float kd = dot(nt, vec3(kd_light.xy * sign(tsl.xy * kd_light.xy), kd_light.z)) / normalize(kd_light).z;
+        const vec3 lin = 2.0 * mix(d0 * d0, d1 * d1, surface_blend) * overlay * colour_scale * max(kd, 0.0);
+        albedo.rgb = sqrt(max(lin, vec3(0.0)));
+    }
     // Reference cube lookup negates x and y of the reflection (retail_world.wgsl);
     // mip bias follows the reference's resolution-dependent log2(width / 640).
     vec3 reflected = reflect(to_camera, n);
@@ -1216,6 +1338,9 @@ void main() {
     vec3 host_light_tint = vec3(1.0);
     vec3 host_detail_spec = vec3(0.0); // Surface Detail: the sun's highlight (linear, added through the tone curve at the end)
     const float host_lamps_on = pc.mode.x == VIEW_LIT ? host_lamp_strength() : 0.0;
+    // Any lamp's light here: 1 while lamps are sent (vk_renderer.cpp sends the street lamps while they are lit, a custom map's day
+    // lights always); each lamp's own level is in host_lamp_reach (host_lamp_level), so the lamp loops below take 1 as their strength.
+    const float host_lamps_lit = pc.mode.x == VIEW_LIT && s3_frame.host_lamp_params.x > 0.0 ? 1.0 : 0.0;
     const bool host_neon_on = pc.mode.x == VIEW_LIT && s3_frame.host_neon_params.x > 0.0; // Neon Indicators' light
     if (host_dynamic) {
         vec3 hn = dot(world_normal, world_normal) > 1e-8 ? normalize(world_normal) : vec3(0.0, 1.0, 0.0);
@@ -1260,8 +1385,8 @@ void main() {
         }
         const float sun_level = dot(light, luma) * host_sun_share;
         vec3 blocked_lamps = vec3(0.0);
-        if (host_lamps_on > 0.0)
-            light += host_lamp_light(hn, world_position, host_lamps_on, true, blocked_lamps);
+        if (host_lamps_lit > 0.0)
+            light += host_lamp_light(hn, world_position, host_lamps_lit, true, blocked_lamps);
         if (host_neon_on) light += host_neon_light(hn, world_position);
         const float level = max(dot(light, luma), 1e-4);
         host_light_tint = sqrt(clamp(light / level, vec3(0.5), vec3(1.6)));
@@ -1363,6 +1488,9 @@ void main() {
         vec4 inputs[16];for(int i=0;i<16;++i)inputs[i]=vec4(0);
         inputs[0]=vec4(uv,native_uv2);inputs[1]=vec4(native_n,0);inputs[2]=vec4(native_t,0);inputs[3]=vec4(native_b,0);
         inputs[4]=vec4(world_position,1);inputs[5]=native_fog;
+        // ==== skate 2 world ==== in San Vanelona the fogged programs (map.vert's flag 8) take Skate 2's blended fog, not the bank's
+        // (University's location)
+        if(s3_frame.skate2_environment[0].w!=0.0&&(m2.w&8u)!=0u)inputs[5]=s2_fog(world_position,pc.camera_position.xyz);
         // A stamped part (bank word 12 = zone slot + 1): the cacstamp vertex programs pass i_customGraphic (c190 / c191) x the
         // second UV as the i_decal coordinate (o0.zw), research/CREATE_A_SKATER.md "Stamps". The live zone map comes from the
         // frame (the set's adjust screens), else the bank's own (words 20..25, the placement it was built with). Outside the
@@ -1379,8 +1507,9 @@ void main() {
             const vec2 edge=0.5/vec2(textureSize(sampler2D(textures[nonuniformEXT(s3_native_texture(m3.w,4))],samplers[0]),0));
             inputs[0].zw=clamp(mapped,edge,1.0-edge);
         }
-        // HOST mod: the Graphics Overhaul's sun (the HDRI's) in place of the bank's authored one (s3_native_constant).
-        if(s3_frame.host_light.x!=0.0&&s3_frame.host_light.y!=0.0&&pc.mode.x==VIEW_LIT){
+        // HOST mod: the Graphics Overhaul's sun (the HDRI's) in place of the bank's authored one (s3_native_constant). ==== skate 2
+        // world ==== also Skate 2's own sun (host_sun.w = 1, FrameParams::world_sun): the banks were built with University's.
+        if(((s3_frame.host_light.x!=0.0&&s3_frame.host_light.y!=0.0)||s3_frame.host_sun.w!=0.0)&&pc.mode.x==VIEW_LIT){
             s3_host_light_register=s3_native_word(m3.w,16);
             s3_host_light_dir=s3_frame.host_sun.y<0.0?-s3_frame.host_sun.xyz:s3_frame.host_sun.xyz;
         }
@@ -1593,6 +1722,16 @@ void main() {
         // chain in squared space. The exact per-family world constants are not ported,
         // so the input scale is approximate; characters already feed it directly.
         colour = (character || glass || (m2.w & FLAG_DYNAMIC_LIT) != 0u) ? lit : tone_out(lit * lit * uintBitsToFloat(pc.extra.z));
+        // ==== skate 2 world ==== PS_Fog_Bloom_Tone (postfx_functions.fxh:77; the Rust port's fog_bloom_tone): the linear colour x fog.a
+        // + fog.rgb, then the exposure and the tone. Every San Vanelona map material on this path (the frame's fog is Skate 2's only there).
+        if (s3_frame.skate2_environment[0].w != 0.0 && !character && !glass && (m2.w & FLAG_DYNAMIC_LIT) == 0u && !native_character) {
+            const vec4 fog = s2_fog(world_position, pc.camera_position.xyz);
+            const vec3 xe = (lit * lit * fog.a + fog.rgb) * uintBitsToFloat(pc.extra.z);
+            if (s3_frame.skate2_environment[4].y != 0.0) { // diagnostic (FrameParams::skate2_tone): Skate 2's tonemap + sqrt, no x1.41
+                const vec3 t1 = clamp(1.0 - xe, 0.0, 1.0);
+                colour = sqrt(max((max(xe * 0.25 + 0.75, vec3(1.0)) - t1 * t1) * 0.5, vec3(0.0)));
+            } else colour = tone_out(xe);
+        }
     }
     const int season = int(s3_frame.host_glow_params.z);
     if (pc.mode.x == VIEW_LIT && foliage && season > 0) {
@@ -1609,11 +1748,26 @@ void main() {
     }
     // ==== skate 2 world ==== Skate 2's sky (effect `sky`, RECOVERED: Rust environment_shading.rs SKY_PS from sky_defaultPS.updb):
     // gradient desaturated by P1.w and tinted by P1.xyz, plus the clouds - 0.5, squared; the sun glow from the sun table's first row at
-    // sin(angle to the sun) / P0.x; sqrt(tonemap(x P0.y x exposure)). P0 / P1 = Skate 2's material_sky/default m_params (0.75, 1.6, 0, 0) /
-    // (1, 1, 1, 1), read 2026-11-18 from its skater.vlt (f483c92d9c0b4131). PROVISIONAL: typed in here, and WorldPainter's per-area
-    // material_sky blend (layer eSky) is not ported; the sun is the bank's g_vLightDir (University's render location).
+    // sin(angle to the sun) / P0.x; sqrt(tonemap(x P0.y x exposure)). P0 / P1 = material_sky/default's m_params as WorldPainter's eSky
+    // blend writes them (skate2_environment[2..3]); without them Skate 2's material_sky/default (0.75, 1.6, 0, 0) / (1, 1, 1, 1), read
+    // 2026-11-18 from its skater.vlt (f483c92d9c0b4131). The sun: Skate 2's g_vLightDir (host_sun.w = 1, FrameParams::world_sun: its sun
+    // map at the skater), else the bank's (University's render location).
+    // ==== skate 1 world ==== Skate 1's sky (sky.psh, RECOVERED from its shader source): the dome's own picture times a brightness
+    // that follows the sun, pow(max(dot(sun, view), 0), p.x) * p.y + p.z with p = sky_bloom_power_multiplier_base. PROVISIONAL: p is a
+    // run-time constant of Skate 1's attribute data that is not read; (1, 0, 1) here = the picture as painted. The picture is stored
+    // like the world's albedo textures (display space). Skate 1 writes it to the screen with no further gain (PS_Fog_Tone = fog and
+    // exposure.x; its postfx.psh is a lens warp and a vignette), but this port's last pass (bloom.frag) multiplies the frame by
+    // Skate 3's postfx gain (c254.x = 1.41): without the division below the clouds clipped to white and the blue washed out
+    // (2026-11-29: 36 % of the sky's pixels pure white at the Library). Marked by m3.z == 1 (visual_map __skate1_sky).
+    if ((m2.w & FLAG_SKATE2_SKY) != 0u && m3.z == 1u && pc.mode.x == VIEW_LIT) {
+        const vec2 suv = vec2(uv.x, clamp(uv.y, 0.0, 1.0));
+        colour = texture(sampler2D(textures[nonuniformEXT(m.x)], samplers[0]), suv).rgb / uintBitsToFloat(0x3fb47ae1u);
+    } else
     if ((m2.w & FLAG_SKATE2_SKY) != 0u && pc.mode.x == VIEW_LIT) {
-        const vec4 P0 = vec4(0.75, 1.6, 0.0, 0.0), P1 = vec4(1.0, 1.0, 1.0, 1.0);
+        // the WorldPainter sky blend's m_params (FrameParams::skate2_sky, eSky at the camera, 5 s) when the frame has them
+        const bool painted = s3_frame.skate2_environment[4].x != 0.0;
+        const vec4 P0 = painted ? s3_frame.skate2_environment[2] : vec4(0.75, 1.6, 0.0, 0.0);
+        const vec4 P1 = painted ? s3_frame.skate2_environment[3] : vec4(1.0, 1.0, 1.0, 1.0);
         const vec2 suv = vec2(uv.x, clamp(uv.y, 0.0, 1.0)); // sky.xml: WRAP-U, CLAMP-V
         const vec3 gradient = texture(sampler2D(textures[nonuniformEXT(m.x)], samplers[0]), suv).rgb;
         const vec3 detail = m2.x != 0u ? texture(sampler2D(textures[nonuniformEXT(m2.x)], samplers[0]), suv).rgb : vec3(0.5);
@@ -1624,6 +1778,7 @@ void main() {
 #ifdef SKATE3_NATIVE_WORLD
         if (m3.w != 0u) sun_dir = normalize(s3_world_four(m3.w, material, 8).xyz);
 #endif
+        if (s3_frame.host_sun.w != 0.0) sun_dir = s3_frame.host_sun.xyz;
         const float dotpl = clamp(dot(normalize(world_position), sun_dir), 0.0, 1.0);
         const float sin_a = sqrt(max(1.0 - dotpl * dotpl, 0.0));
         // the sun table's first row (v = 0; the rows are stored flipped: 1 here), clamped
@@ -1661,12 +1816,12 @@ void main() {
     const uint board_part = (m2.w & FLAG_WATER_SURFACE) != 0u ? 0u : (m2.w >> 28u) & 3u; // water: bit 28 is water_horizon
     vec3 host_lamp_share = vec3(0.0), host_lamp_highlight = vec3(0.0);
     // (and Neon Indicators' light, added to the lamps')
-    if ((host_lamps_on > 0.0 || host_neon_on) && !host_dynamic && !host_emissive_material && (m2.w & 128u) == 0u &&
+    if ((host_lamps_lit > 0.0 || host_neon_on) && !host_dynamic && !host_emissive_material && (m2.w & 128u) == 0u &&
         dot(world_normal, world_normal) > 1e-8) {
         vec3 hn = normalize(world_normal);
         if (!gl_FrontFacing) hn = -hn;
         if (world_receiver)
-            host_lamp_share = ((host_lamps_on > 0.0 ? host_visible_lamp_light(hn, world_position, host_lamps_on, true) : vec3(0.0)) +
+            host_lamp_share = ((host_lamps_lit > 0.0 ? host_visible_lamp_light(hn, world_position, host_lamps_lit, true) : vec3(0.0)) +
                                (host_neon_on ? host_neon_light(hn, world_position) : vec3(0.0))) / host_full_light(hn, dynamic_sun, true);
         else {
             // the normal map's detail and the gloss map where this pixel's path sampled them (not a translated world program's)
@@ -1738,8 +1893,8 @@ void main() {
                 }
             }
             vec3 lamp_diffuse = vec3(0.0);
-            if (host_lamps_on > 0.0)
-                host_lamp_dynamic(dn, hn, to_camera, world_position, host_lamps_on, specular, native_specular,
+            if (host_lamps_lit > 0.0)
+                host_lamp_dynamic(dn, hn, to_camera, world_position, host_lamps_lit, specular, native_specular,
                                   spec_normal, strand, lamp_diffuse, host_lamp_highlight);
             if (host_neon_on) { // Neon Indicators' light, with the same material highlight strength (specular.rgb)
                 vec3 neon_diffuse, neon_highlight;
@@ -1798,7 +1953,7 @@ void main() {
         }
     }
     // Street Lamps where the sky tint above did not run (no custom sky, or Sky Lighting off), outside Dynamic Lighting
-    if ((host_lamps_on > 0.0 || host_neon_on) && !host_lamp_done) {
+    if ((host_lamps_lit > 0.0 || host_neon_on) && !host_lamp_done) {
         if (world_receiver) colour *= sqrt(1.0 + host_lamp_share);
         else if (board_part != BOARD_DECK) colour = tone_out(host_tone_in(colour) * (1.0 + host_lamp_share));
     }
@@ -1820,8 +1975,8 @@ void main() {
     if (dot(host_lamp_highlight, vec3(1.0)) > 0.0)
         colour = tone_out(host_tone_in(colour) + host_lamp_highlight);
     // Subsurface Skin: the street lamps' share (the sun's went in above)
-    if (host_skin && host_lamps_on > 0.0)
-        colour = tone_out(host_tone_in(colour) + host_skin_colour * host_skin_lamps(host_skin_normal, to_camera, world_position, host_lamps_on));
+    if (host_skin && host_lamps_lit > 0.0)
+        colour = tone_out(host_tone_in(colour) + host_skin_colour * host_skin_lamps(host_skin_normal, to_camera, world_position, host_lamps_lit));
     if (host_dynamic) colour *= host_light_tint;
     if (dot(host_detail_spec, vec3(1.0)) > 0.0) // Surface Detail: the sun's highlight, through the game's tone curve
         colour = tone_out(host_tone_in(colour) + host_detail_spec * (exposure * uintBitsToFloat(pc.extra.z)));

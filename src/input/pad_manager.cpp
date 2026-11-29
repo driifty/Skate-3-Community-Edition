@@ -99,7 +99,8 @@ ps::Synthetic virtual_script(std::uint64_t frame) {
 }
 
 // --virtual-pad-input "FROM-TO:button+button,..." (ManagerOptions::virtual_input): only the listed buttons, held on poll() calls
-// FROM..TO inclusive; everything else neutral. Unknown names are ignored.
+// FROM..TO inclusive; everything else neutral. Sticks: lup / ldown / lleft / lright, rup / rdown / rleft / rright. Unknown names are ignored.
+// Repeating (test aid): "FROM-TO/PERIOD@A-B:names" holds them on the calls of FROM..TO whose (call - FROM) % PERIOD is in A..B.
 ps::Synthetic virtual_input_script(std::string_view spec, std::uint64_t frame) {
     ps::Synthetic s;
     while (!spec.empty()) {
@@ -108,10 +109,23 @@ ps::Synthetic virtual_input_script(std::string_view spec, std::uint64_t frame) {
         spec = comma == std::string_view::npos ? std::string_view{} : spec.substr(comma + 1);
         const auto colon = item.find(':'), dash = item.find('-');
         if (colon == std::string_view::npos || dash == std::string_view::npos || dash > colon) continue;
+        const auto slash = item.find('/');
+        const bool repeats = slash != std::string_view::npos && slash < colon;
         std::uint64_t from = 0, to = 0;
         if (std::from_chars(item.data(), item.data() + dash, from).ec != std::errc{} ||
-            std::from_chars(item.data() + dash + 1, item.data() + colon, to).ec != std::errc{} || frame < from || frame > to)
+            std::from_chars(item.data() + dash + 1, item.data() + (repeats ? slash : colon), to).ec != std::errc{} || frame < from || frame > to)
             continue;
+        if (repeats) {
+            const auto at = item.find('@', slash), dash2 = item.find('-', slash);
+            std::uint64_t period = 0, a = 0, b = 0;
+            if (at == std::string_view::npos || dash2 == std::string_view::npos || at > colon || dash2 > colon || dash2 < at ||
+                std::from_chars(item.data() + slash + 1, item.data() + at, period).ec != std::errc{} || period == 0 ||
+                std::from_chars(item.data() + at + 1, item.data() + dash2, a).ec != std::errc{} ||
+                std::from_chars(item.data() + dash2 + 1, item.data() + colon, b).ec != std::errc{})
+                continue;
+            const auto phase = (frame - from) % period;
+            if (phase < a || phase > b) continue;
+        }
         auto names = item.substr(colon + 1);
         while (!names.empty()) {
             const auto plus = names.find('+');
@@ -122,6 +136,9 @@ ps::Synthetic virtual_input_script(std::string_view spec, std::uint64_t frame) {
             else if (n == "l2") s.l2 = 255; else if (n == "r2") s.r2 = 255; else if (n == "l3") s.l3 = true; else if (n == "r3") s.r3 = true;
             else if (n == "start") s.start = true; else if (n == "select") s.select = true; else if (n == "ps") s.ps = true;
             else if (n == "up") s.hat = 0; else if (n == "right") s.hat = 2; else if (n == "down") s.hat = 4; else if (n == "left") s.hat = 6;
+            // sticks pushed fully (test aid: "rdown" then "rup" is an ollie flick; "rup+rleft" a diagonal)
+            else if (n == "lup") s.ly = 0; else if (n == "ldown") s.ly = 255; else if (n == "lleft") s.lx = 0; else if (n == "lright") s.lx = 255;
+            else if (n == "rup") s.ry = 0; else if (n == "rdown") s.ry = 255; else if (n == "rleft") s.rx = 0; else if (n == "rright") s.rx = 255;
         }
     }
     return s;

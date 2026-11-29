@@ -226,6 +226,20 @@ struct FrameParams {
     // Per-frame debug geometry (e.g. DebugDraw::tested()/on_top()); copied during draw_frame.
     std::span<const LineVertex> debug_tested, debug_on_top;
     BloomParams bloom;
+    // ==== skate 2 world ==== new texels for the colour LUT set by set_colour_lut_texture (1024 x 32, the same layout), copied in place
+    // in this frame's command buffer when the pointer differs from the last one copied: Skate 2's per-area colour cube and its
+    // six-second blend (assets/skate2_grade.hpp ColourCubeBlend). nullptr: the LUT stays as it is.
+    std::shared_ptr<const assets::SkateTexture> colour_lut_update;
+    // ==== skate 2 world ==== the world's own sun (toward it; zero: none) in place of the g_vLightDir the material banks were built with
+    // (University's render location): the characters' native programs and Skate 2's sky read it, and map.frag's host_sun carries it
+    // (assets/skate2_grade.hpp Skate2Sun). The shadows take it through world_shadow / park_shadow / the cascade fit.
+    Vec3 world_sun{};
+    // ==== skate 2 world ==== Skate 2's blended fog and sky (assets/skate2_grade.hpp Skate2EnvironmentBlend): g_FogK1 / g_FogColour for
+    // every San Vanelona map material and the characters (map.frag s2_fog), material_sky/default's m_params[0..1] for Skate 2's sky.
+    bool skate2_environment = false;
+    bool skate2_tone = false; // diagnostic: Skate 2's own sqrt(tonemap) (no x1.41: its uber pass alone scales) for its map materials
+    std::array<float, 4> skate2_fog_k1{}, skate2_fog_colour{};
+    std::array<std::array<float, 4>, 2> skate2_sky{};
     // HOST (Skater XL maps; ambient_occlusion.frag): screen-space ambient occlusion as the map's HDRP profile asks for it
     // (AmbientOcclusion intensity and radius in metres); intensity 0 = none. Drawn with the Graphics Overhaul's Ambient Occlusion
     // on (host_sky.hpp HostLighting::ambient_occlusion), in the lit view, not with the park post effects.
@@ -373,6 +387,9 @@ public:
     // The fisheye pass's f_vignette_texture (miscboot.big globaltextures.rx2 `vignette_gradient`, FrameParams::lens).
     void set_vignette_texture(const assets::SkateTexture&);
     void set_colour_lut_texture(const assets::SkateTexture&);
+    // ==== skate 1 world ==== The same LUT swapped while the game runs (Skate 1 crossfades its nine cubes as the camera crosses regions):
+    // no render-target rebuild, only the LUT image and its descriptors are replaced (a device wait idle and a 128 KB upload).
+    void update_colour_lut_texture(const assets::SkateTexture&);
     // Uploads decoded RX2 UI textures in the same order used by UiVertex::texture.
     void upload_ui_textures(std::span<const assets::SkateTexture>);
     // Replace pixels in an existing zero-based UI source slot (e.g. original FMV).

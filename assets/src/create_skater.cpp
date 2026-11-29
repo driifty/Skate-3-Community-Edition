@@ -95,6 +95,8 @@ void PartDb::clear() {
     strings_.clear();
     ids_.clear();
     by_id_.clear();
+    undershirt_of_.clear();
+    undershirt_source_.clear();
     mounted_ = {0};
     loaded_ = 0;
 }
@@ -109,6 +111,61 @@ void PartDb::add(Part p) {
     by_slot[static_cast<std::size_t>(p.slot)].push_back(p.index);
     by_id_[p.model + ':' + p.material] = p.index;
     parts.push_back(std::move(p));
+}
+// ==== undershirt ==== (HOST, create_skater.hpp)
+bool PartDb::undershirt_eligible(const Part& tee) const {
+    if (tee.slot != outer_torso || tee.flag(is_skinned)) return false;
+    const auto& top = text(tee, top_type);
+    if (top != "tshirt" && top != "ls_tshirt") return false;
+    // a colour mask blank takes its colour from the top's colour row, which an undershirt has none of (a pack item is tinted whole
+    // by its own colour, and starts in its own colours)
+    if (tee.flag(is_colourizable) && !is_custom_cosmetic_material(hex64(tee.material))) return false;
+    return gender(tee) != unisex;
+}
+int PartDb::undershirt_default(bool male) const {
+    for (const int i : by_slot[inner_torso]) {
+        const auto& p = parts[static_cast<std::size_t>(i)];
+        const auto g = gender(p);
+        if (p.flag(is_default) && (male ? g != female : g != Gender::male)) return i;
+    }
+    return -1;
+}
+std::size_t PartDb::add_undershirt_parts() {
+    undershirt_of_.clear();
+    undershirt_source_.clear();
+    const int base_male = undershirt_default(true), base_female = undershirt_default(false);
+    if (base_male < 0 && base_female < 0) return 0;
+    std::size_t added = 0;
+    const std::size_t count = parts.size();
+    for (std::size_t i = 0; i < count; ++i) { // parts grows below: no reference into it is kept across add()
+        if (!undershirt_eligible(parts[i])) continue;
+        const int base = gender(parts[i]) == Gender::male ? base_male : base_female;
+        if (base < 0) continue;
+        Part inner = parts[static_cast<std::size_t>(base)]; // the retail inner torso's fit, cut and arms: only its picture changes
+        inner.index = -1;
+        inner.material = parts[i].material;
+        inner.thumbnail = parts[i].thumbnail;
+        inner.flags[is_default] = 0;
+        const int tee = parts[i].index;
+        if (const auto* same = find(inner.model, inner.material)) { // the same picture on another T-shirt model (a wear style shares its material)
+            undershirt_of_[tee] = same->index;
+            undershirt_source_.try_emplace(same->index, tee);
+            continue;
+        }
+        add(std::move(inner));
+        undershirt_of_[tee] = parts.back().index;
+        undershirt_source_[parts.back().index] = tee;
+        ++added;
+    }
+    return added;
+}
+const Part* PartDb::undershirt(const Part& tee) const {
+    const auto i = undershirt_of_.find(tee.index);
+    return i == undershirt_of_.end() ? nullptr : &parts[static_cast<std::size_t>(i->second)];
+}
+const Part* PartDb::undershirt_source(const Part& inner) const {
+    const auto i = undershirt_source_.find(inner.index);
+    return i == undershirt_source_.end() ? nullptr : &parts[static_cast<std::size_t>(i->second)];
 }
 bool PartDb::dlc_owned(const Part& p) const {
     const auto& id = text(p, dlc_id);
@@ -591,6 +648,9 @@ constexpr OptionDef kOptions[] = {
     {"#Saturation", nullptr, -1, f_none, "morph", 0, 0, 0}, // 117 HOST
     {"#Brightness", nullptr, -1, f_none, "morph", 0, 0, 0}, // 118 HOST
     {"#Colour Code", nullptr, -1, f_none, "selector", 0, 0, 0}, // 119 HOST
+    // ==== undershirt ==== (HOST, user 2026-11-29) Edit Clothing of an open jacket / zip hoodie: opens the T-shirt list for the shirt
+    // shown under it
+    {"#Undershirt", "#Pick the T-shirt shown under this top", -1, f_none, "option", 0, 0, 0}, // 120 HOST
 };
 constexpr int kOptionCount = static_cast<int>(std::size(kOptions));
 struct MenuDef { const char* name; const char* title; int layout, shop, a_text, b_type; std::vector<int> options; };
@@ -643,6 +703,7 @@ enum MenuId : int {
     m_chin, m_presets, m_wear_styles, m_filters, m_brand_filters, m_shirt_location, m_shirt_adjust, m_board_adjust, m_hat_adjust,
     m_custom_logos};
 constexpr std::uint64_t kStanding = 0xAD454A0ECD0E2EDFull; // cac_camera / cac_body "standing"
+constexpr std::uint64_t kTopsCamera = 0x1CDBC33D837B77BFull; // the cac_camera of the T-Shirts .. Sweaters lists (kOptions 5..9)
 constexpr int kRemove = -2;                                 // the remove entry of a part list (FrontEndState_CaC+6788)
 
 // The unlocks UpdatePartsList hides until granted, built per list as the filters' Init does (only names the part database holds:
@@ -1402,6 +1463,10 @@ bool CasSession::ensure_loaded() {
         }
         if (!recipe_db) recipe_db = sources->db;
         if (from_db) add_custom_cosmetic_parts(parts); // ==== Custom Cosmetics ==== (HOST) the packs' items (custom_cosmetics.hpp)
+        if (from_db) {                                  // ==== undershirt ==== (HOST) after the last part: a pack's tee can go under a jacket too
+            const auto undershirts = parts.add_undershirt_parts();
+            std::cout << "CAS_PARTS " << undershirts << " undershirt parts (a T-shirt's picture on the retail inner torso)\n";
+        }
         std::size_t dlc = 0, listed = 0;
         for (const auto& p : parts.parts) if (!parts.text(p, dlc_id).empty()) { ++dlc; listed += parts.dlc_owned(p) ? 1 : 0; }
         std::cout << "CAS_PARTS part database " << name << from << ": " << parts.parts.size()
@@ -2056,6 +2121,15 @@ void CreateSkaterScreen::pop() {
     const int from = top();
     if (stack_.size() > 1) stack_.pop_back();
     if (from == m_part_thumbs) { s_.preview = -1; s_.camera_key = kStanding; changed(true, false); } // ClearPreview, the default camera
+    if (from == m_part_thumbs && s_.fe.undershirt_top >= 0) { // ==== undershirt ==== (HOST) back to the top's Edit Clothing, as it was
+        current_part_ = s_.fe.undershirt_top;
+        s_.fe.undershirt_top = -1;
+        part_filter_ = s_.fe.undershirt_filter;
+        thumbs_title_ = s_.fe.undershirt_title;
+        menus_[m_part_thumbs].current = s_.fe.undershirt_grid_current;
+        menus_[m_part_thumbs].window = s_.fe.undershirt_grid_window;
+        s_.camera_key = kTopsCamera;
+    }
     if (from == m_style) s_.record.gestures = gesture_slots_;
     if (from != m_shirt_adjust && from != m_board_adjust && from != m_hat_adjust && from != m_tattoo_upper_adjust && from != m_tattoo_lower_adjust &&
         from != m_brand_graphics && from != m_team_graphics && from != m_custom_logos && from != m_tattoo_thumbs)
@@ -2137,6 +2211,7 @@ void CreateSkaterScreen::update_parts_list() { // UpdatePartsList 0x82603480 -> 
             const auto& p = db.parts[static_cast<std::size_t>(i)];
             if (!db.dlc_owned(p)) continue; // GetParts: a DLC part of a pack that is not installed
             if (p.flag(is_used_in_game) || !accept(part_filter_, p)) continue;
+            if (picking_undershirt() && !db.undershirt(p)) continue; // ==== undershirt ==== (HOST) only the T-shirts one can be worn under
             const auto g = db.gender(p);
             if (s_.record.male ? g == PartDb::female : g == PartDb::male) continue;
             if (is_hidden(p.fields[unlock]) || is_hidden(p.fields[sponsor_unlock])) continue;
@@ -2215,11 +2290,51 @@ std::vector<int> CreateSkaterScreen::wear_alternates(int part) const { // CASSim
     }
     return out;
 }
+// ==== undershirt ==== (HOST, create_skater.hpp PartDb::add_undershirt_parts)
+bool CreateSkaterScreen::wants_undershirt(const Part& top) const {
+    return top.slot == outer_torso && top.fields[inner_cut_type_required] != missing16;
+}
+int CreateSkaterScreen::worn_undershirt_tee() const {
+    const int inner = s_.record.installed[inner_torso];
+    if (inner < 0) return -1;
+    const Part* tee = s_.parts.undershirt_source(s_.parts.parts[static_cast<std::size_t>(inner)]);
+    return tee ? tee->index : -1;
+}
+int CreateSkaterScreen::undershirt_preview(int entry) const {
+    const auto& db = s_.parts;
+    int inner = -1;
+    if (entry == kRemove) inner = db.undershirt_default(s_.record.male);
+    else if (entry >= 0)
+        if (const Part* u = db.undershirt(db.parts[static_cast<std::size_t>(entry)])) inner = u->index;
+    if (inner < 0) return -1;
+    const int worn = s_.record.installed[inner_torso];
+    if (inner == worn) return -1;
+    if (entry >= 0) { // a wear style of the T-shirt that is worn is the same picture
+        const auto group = wear_alternates(entry);
+        const int tee = worn_undershirt_tee();
+        if (tee >= 0 && std::find(group.begin(), group.end(), tee) != group.end()) return -1;
+    }
+    return inner;
+}
+void CreateSkaterScreen::choose_undershirt(int entry) {
+    const auto& db = s_.parts;
+    int inner = -1;
+    if (entry == kRemove) inner = db.undershirt_default(s_.record.male);
+    else if (entry >= 0)
+        if (const Part* u = db.undershirt(db.parts[static_cast<std::size_t>(entry)])) inner = u->index;
+    if (inner < 0) return;
+    s_.record.installed[inner_torso] = inner;
+    s_.preview = -1;
+    changed();
+    pop(); // Edit Clothing of the top again (pop gives it its part back)
+    s_.camera_key = kTopsCamera;
+}
 std::string CreateSkaterScreen::part_status(int part) const { // GetPartStatus 0x825FF5E8
     if (part < 0) return "none";
     const auto& db = s_.parts;
     const auto& p = db.parts[static_cast<std::size_t>(part)];
-    const int worn = s_.record.installed[static_cast<std::size_t>(p.slot)];
+    // ==== undershirt ==== (HOST) in the undershirt list the T-shirt shown under the top is the worn one
+    const int worn = picking_undershirt() ? worn_undershirt_tee() : s_.record.installed[static_cast<std::size_t>(p.slot)];
     if (worn == part) return "owned";
     if (worn >= 0) for (const int alt : wear_alternates(worn)) if (alt == part) return "owned";
     if (accept(f_locked, p)) return "locked";
@@ -2391,17 +2506,33 @@ void CreateSkaterScreen::set_screen_state(int menu) { // SetScreenState 0x82600A
             options.push_back(cur->slot == outer_torso ? 100 : 103);
             options.push_back(104);
         }
+        // ==== undershirt ==== (HOST) the worn wear style decides (a jacket's open style asks for an undershirt, its closed one does not)
+        if (cur && cur->slot == outer_torso && installed(outer_torso) >= 0 && wants_undershirt(db.parts[static_cast<std::size_t>(installed(outer_torso))]))
+            options.push_back(120);
         break;
     }
     case m_part_thumbs: {
         update_parts_list();
         int slot = -1;
         for (int sl = 0; sl < slot_count; ++sl) if (filter_slot(part_filter_, sl)) slot = sl;
-        if (slot >= 0) {
+        if (slot >= 0 && picking_undershirt()) {
+            // ==== undershirt ==== (HOST) the T-shirt the worn undershirt shows first (its wear-style group's entry), and the retail white
+            // undershirt as the first entry (the list's remove entry: nothing to take off here, it puts the plain one back)
+            const int tee = worn_undershirt_tee();
+            const auto at = tee < 0 ? parts_.end() : std::find_if(parts_.begin(), parts_.end(), [&](int i) {
+                const auto group = wear_alternates(i);
+                return std::find(group.begin(), group.end(), tee) != group.end();
+            });
+            if (at != parts_.end()) { const int worn = *at; parts_.erase(at); parts_.insert(parts_.begin(), worn); }
+            parts_.insert(parts_.begin(), kRemove);
+        } else if (slot >= 0) {
             const int worn = installed(slot);
             const auto at = std::find(parts_.begin(), parts_.end(), worn);
+            // ==== take a top off ==== (HOST, user 2026-11-29: "we are still missing the buttons on normal shirts n shi to take them off so
+            // if you have a shirt on you just cant take it off") the top lists get the remove entry too: it gives the bare torso
+            // (remove(outer_torso): isTopless), as the tattoo flow's shirt toggle does
             const bool nullable = slot == hat || slot == glasses || slot == wrist_item || slot == accessory || slot == jewellery || slot == piercings ||
-                                  slot == sock || slot == belt; // CASAssembler::IsNullablePartSlot 0x82541008 (I until the spec)
+                                  slot == sock || slot == belt || slot == outer_torso || slot == pants; // CASAssembler::IsNullablePartSlot 0x82541008 (I until the spec)
             if (at != parts_.end()) { parts_.erase(at); parts_.insert(parts_.begin(), worn); } // the worn part first
             if (nullable) parts_.insert(parts_.begin(), kRemove);
         }
@@ -2536,7 +2667,7 @@ std::string CreateSkaterScreen::description(int index) const { // GetDescription
     const int menu = top();
     if (menu == m_part_thumbs) {
         const int p = index >= 0 && static_cast<std::size_t>(index) < parts_.size() ? parts_[static_cast<std::size_t>(index)] : -1;
-        if (p == kRemove) return "ID_CAC_REMOVE_PART";
+        if (p == kRemove) return picking_undershirt() ? "#Plain white undershirt" : "ID_CAC_REMOVE_PART"; // ==== undershirt ==== (HOST)
         if (p < 0) return "#";
         return part_description(p);
     }
@@ -3087,26 +3218,41 @@ void CreateSkaterScreen::wear(int part) { // CASSimManager::WearPart 0x825375C0:
     s_.preview = -1;
     changed();
 }
+// the first skinned torso of the skater's gender, in the arm's tone / body (the same choice CasSession::bare_torso makes)
+int CreateSkaterScreen::bare_pants_part() const {
+    const auto* p = s_.record.male ? s_.parts.find("a0e50e9ccc8ba75b", "00000c7f03e38817") : s_.parts.find("ddc34edd2879190d", "000023ad03e38817");
+    return p ? p->index : -1;
+}
+int CreateSkaterScreen::bare_torso_part() const {
+    const auto& rec = s_.record;
+    const Assembler a{s_.parts};
+    const Part* ref = a.part(rec.installed[arm]);
+    if (!ref) ref = a.part(s_.undo.installed[outer_torso]);
+    if (ref)
+        for (const int i : s_.parts.by_slot[outer_torso]) {
+            const auto& p = s_.parts.parts[static_cast<std::size_t>(i)];
+            if (p.flag(is_skinned) && p.fields[gender] == ref->fields[gender]) return a.alternate_skin(i, ref->fields[skin_tone], ref->fields[skin_normal]);
+        }
+    return -1;
+}
 void CreateSkaterScreen::remove(int slot, bool discard) { // CASSimManager::RemovePart 0x825377E0
     auto& rec = s_.record;
     const Assembler a{s_.parts};
     if (discard && slot == hair) // bald: the head without a hairline shadow
         if (const Part* r = a.part(rec.installed[rostral]))
             rec.installed[rostral] = a.find_rostral(r->fields[gender], r->fields[skin_tone], s_.parts.index("0"), r->fields[hairline_shadow_colour], r->fields[facial_hair_style], r->fields[eyebrow_style], false);
+    const int before = rec.installed[static_cast<std::size_t>(slot)];
     rec.installed[static_cast<std::size_t>(slot)] = -1;
     if (!nullable_slot(slot)) { // a default (or the undo point's) part
         int id = -1;
-        if (slot == outer_torso) { // bare torso: the first skinned torso of the skater's gender, in the arm's tone / body
-            const Part* ref = a.part(rec.installed[arm]);
-            if (!ref) ref = a.part(s_.undo.installed[outer_torso]);
-            if (ref)
-                for (const int i : s_.parts.by_slot[outer_torso]) {
-                    const auto& p = s_.parts.parts[static_cast<std::size_t>(i)];
-                    if (p.flag(is_skinned) && p.fields[gender] == ref->fields[gender]) { id = a.alternate_skin(i, ref->fields[skin_tone], ref->fields[skin_normal]); break; }
-                }
-        } else id = a.default_part(slot, rec.male);
+        if (slot == outer_torso) id = bare_torso_part(); // bare torso
+        else if (slot == pants) id = bare_pants_part();  // ==== take pants off ==== (HOST) the white retro shorts
+        else id = a.default_part(slot, rec.male);
         if (id < 0) id = s_.undo.installed[static_cast<std::size_t>(slot)];
         rec.installed[static_cast<std::size_t>(slot)] = id;
+        // ==== take pants off ==== (HOST) the shorts start in their own colours, as a newly worn item does (wear)
+        if (slot == pants && id >= 0 && whole_tint_part(s_.parts.parts[static_cast<std::size_t>(id)]) && !same_item(s_.parts, before, id))
+            if (const int cs = part_colour_slot(pants); cs >= 0) rec.colours[static_cast<std::size_t>(cs)].clear();
     }
     if (slot == outer_torso) rec.topless = true; // Customizations isTopless (+112)
     s_.preview = -1;
@@ -3195,6 +3341,10 @@ void CreateSkaterScreen::step_value(int o, int dir) { // ReceiveInput 0x825FC7E8
         const int n = static_cast<int>(alts.size());
         wear_index_ = ((wear_index_ + dir) % n + n) % n;
         wear(alts[static_cast<std::size_t>(wear_index_)]);
+        // ==== undershirt ==== (HOST) a style that opens the top adds the Undershirt row, one that closes it takes it away
+        if (wants_undershirt(s_.parts.parts[static_cast<std::size_t>(alts[static_cast<std::size_t>(wear_index_)])]) !=
+            (std::find(menus_[m_wear_styles].options.begin(), menus_[m_wear_styles].options.end(), 120) != menus_[m_wear_styles].options.end()))
+            set_screen_state(top());
         break;
     }
     default:
@@ -3222,6 +3372,26 @@ void CreateSkaterScreen::select(int index) { // OnMenuSelect 0x825FE3C0
     menus_[static_cast<std::size_t>(menu)].current = index;
     commit_hsv(); // ==== hex colours ==== a slider's colour not yet in the record
     if (o == 119) { open_hex_entry(menu_colour_slot(menu)); return; } // ==== hex colours ==== A on the code row: type one
+    if (o == 120 && menu == m_wear_styles && current_part_ >= 0) { // ==== undershirt ==== (HOST) the normal T-shirt list, to pick the shirt under this top
+        s_.fe.undershirt_top = current_part_;
+        s_.fe.undershirt_filter = part_filter_; // the list under Edit Clothing is given back as it was (pop)
+        s_.fe.undershirt_title = thumbs_title_;
+        for (auto it = stack_.rbegin(); it != stack_.rend(); ++it)
+            if (*it == m_part_thumbs) { s_.fe.undershirt_grid_current = menus_[m_part_thumbs].current; s_.fe.undershirt_grid_window = menus_[m_part_thumbs].window; break; }
+        part_filter_ = f_tshirts;
+        thumbs_title_ = "#Undershirt";
+        s_.camera_key = kTopsCamera;
+        s_.body_key = kStanding;
+        push(m_part_thumbs);
+        // the highlight starts on the T-shirt worn under the top (not the plain white entry before it, whose preview would take it off)
+        if (const int tee = worn_undershirt_tee(); tee >= 0)
+            for (std::size_t k = 1; k < parts_.size(); ++k)
+                if (const auto group = wear_alternates(parts_[k]); std::find(group.begin(), group.end(), tee) != group.end()) {
+                    menus_[m_part_thumbs].current = static_cast<int>(k);
+                    break;
+                }
+        return;
+    }
     if (menu == m_filters && o >= 105 && o <= 110 && kOptions[o].sub < 0) { extra_filter_ = kOptions[o].filter; pop(); return; }
     if (menu == m_brand_filters) { // 0x825FE4EC: the brand filter takes the sponsor's name, then PopToScreenState(part thumbnails)
         if (index >= 0 && static_cast<std::size_t>(index) < s_.brands.size()) {
@@ -3308,6 +3478,11 @@ void CreateSkaterScreen::select(int index) { // OnMenuSelect 0x825FE3C0
         }
         if (menu == m_body_mods || menu == m_main) { s_.undo = s_.record; s_.morph_undo = s_.record.morphs; } // the undo point
         push(kOptions[o].sub);
+        // ==== take a top / pants off ==== (HOST) these lists open on the item that is worn, not on the remove entry before it (whose
+        // preview would take it off at once)
+        if (kOptions[o].sub == m_part_thumbs && parts_.size() > 1 && parts_[0] == kRemove)
+            for (const int worn_slot : {static_cast<int>(outer_torso), static_cast<int>(pants)})
+                if (filter_slot(part_filter_, worn_slot) && parts_[1] == s_.record.installed[static_cast<std::size_t>(worn_slot)]) menus_[m_part_thumbs].current = 1;
         return;
     }
     // A on a value / morph menu accepts it (the end of OnMenuSelect): back to the menu above
@@ -3359,6 +3534,7 @@ void CreateSkaterScreen::select_thumbnail(int index) { // CAC_OnThumbnailSelect 
     }
     if (top() != m_part_thumbs) return;
     const int p = index >= 0 && static_cast<std::size_t>(index) < parts_.size() ? parts_[static_cast<std::size_t>(index)] : -1;
+    if (picking_undershirt()) { choose_undershirt(p); return; } // ==== undershirt ==== (HOST) the T-shirt goes under the top, not on it
     if (p == kRemove) {
         for (int slot = 0; slot < slot_count; ++slot) if (filter_slot(part_filter_, slot)) remove(slot, false);
         pop_to(m_slappys);
@@ -3370,7 +3546,7 @@ void CreateSkaterScreen::select_thumbnail(int index) { // CAC_OnThumbnailSelect 
     current_part_ = p;
     // a colourizable, logoable or multi-style part opens Edit Clothing; anything else returns to Merchandise
     // ==== every item recolourable ==== (HOST) so does every item tinted whole (its colour rows)
-    if (part.flag(is_colourizable) || whole_tint_part(part) || part.flag(is_logoable) || wear_alternates(p).size() > 1) { push(m_wear_styles); return; }
+    if (part.flag(is_colourizable) || whole_tint_part(part) || part.flag(is_logoable) || wear_alternates(p).size() > 1 || wants_undershirt(part)) { push(m_wear_styles); return; }
     queue_state(53);
     pop_to(m_slappys);
 }
@@ -3513,8 +3689,7 @@ void CreateSkaterScreen::toggle_pants() { // sub_825FB8C8: the white retro short
     fe.pants_swapped = true;
     fe.saved_pants = r.installed[pants];
     // the "Male / Female Tattoo Pants" filters (IsTattooViewingChoice) match no shipped part, so TU3 takes its fallback ids
-    if (const auto* p = r.male ? s_.parts.find("a0e50e9ccc8ba75b", "00000c7f03e38817") : s_.parts.find("ddc34edd2879190d", "000023ad03e38817"))
-        wear(p->index);
+    if (const int shorts = bare_pants_part(); shorts >= 0) wear(shorts);
 }
 void CreateSkaterScreen::back() { // 0x825FC768
     if (stack_.size() <= 1) finish();
@@ -3681,7 +3856,13 @@ void CreateSkaterScreen::update(double seconds) {
             int worn = -1;
             if (p >= 0) worn = s_.record.installed[static_cast<std::size_t>(s_.parts.parts[static_cast<std::size_t>(p)].slot)];
             const auto alts = wear_alternates(worn);
-            const int next = p < 0 || p == worn || std::find(alts.begin(), alts.end(), p) != alts.end() ? -1 : p;
+            int next = p < 0 || p == worn || std::find(alts.begin(), alts.end(), p) != alts.end() ? -1 : p;
+            if (picking_undershirt()) next = undershirt_preview(p); // ==== undershirt ==== (HOST) the entry shows under the top
+            else if (p == kRemove && (filter_slot(part_filter_, outer_torso) || filter_slot(part_filter_, pants))) { // ==== take a top / pants off ==== (HOST)
+                const int slot = filter_slot(part_filter_, outer_torso) ? outer_torso : pants; // the remove entry shows the bare torso / the shorts
+                const int bare = slot == outer_torso ? bare_torso_part() : bare_pants_part();
+                if (bare >= 0 && bare != s_.record.installed[slot]) next = bare;
+            }
             if (next != s_.preview) { s_.preview = next; ++s_.revision; }
         }
     }

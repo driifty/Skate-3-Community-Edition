@@ -473,8 +473,11 @@ private:
             } catch (const std::exception& e) { std::cout << "CAS material " << p.slot << ": " << e.what() << " (approximate shading)\n"; }
             const auto cm = db_->materials.find(p.material); // (a pack's mesh: no cloth, it has none of the game's particle data)
             const auto shape = assets::custom_cosmetic_shape(p.asset, p.material); // a pack mesh: its own cloth ("cloth"), else none
-            ropa.push_back(shape ? shape->cloth > 0 && !g->coord_index.empty()
-                                 : cm != db_->materials.end() && cm->second.shader.size() > 5 && cm->second.shader.ends_with("_ropa"));
+            // ==== undershirt ==== (HOST) the inner torso is never cloth (TU3's own is a plain cloth material): a T-shirt's picture
+            // on it keeps it a rigid layer under the top, whatever that T-shirt's material is
+            ropa.push_back(p.slot != "InnerTorso" &&
+                           (shape ? shape->cloth > 0 && !g->coord_index.empty()
+                                  : cm != db_->materials.end() && cm->second.shader.size() > 5 && cm->second.shader.ends_with("_ropa")));
             raw.push_back(g.get());
             parts.push_back(std::move(g));
         }

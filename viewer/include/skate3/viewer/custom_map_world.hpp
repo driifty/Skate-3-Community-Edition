@@ -3,8 +3,10 @@
 // HOST (Community Edition, research/CUSTOM_MAPS.md): a custom map straight from its .blend. The game runs Blender in the
 // background on the file (the exporter script is built into the exe), keeps what it wrote in local/cache/maps until the .blend
 // changes, and reads it (assets/custom_map.hpp). Nothing of the retail game is converted: the cache holds the player's own map.
+// A map pack (.s3map, made by the add-on to share a map) is read as it is, with no Blender.
 #include "skate3/assets/custom_map.hpp"
 #include "skate3/collision.hpp"
+#include "skate3/viewer/map_pack.hpp"
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -27,9 +29,10 @@ struct CustomMapError : std::runtime_error {
 
 struct CustomMapWorld {
     std::string name;             // the .blend's name without the extension: the map's stem in the game ("ExamplePlaza")
-    std::filesystem::path blend;  // absolute
-    std::filesystem::path cache;  // the exported file it was read from
-    std::string identity;         // custom_map_identity(blend) at the time of the export: the reload check and the collision cache key
+    std::filesystem::path blend;  // absolute: the .blend, or the map pack
+    std::filesystem::path cache;  // the exported file it was read from (a pack: the pack)
+    std::string identity;         // custom_map_identity(blend) at the time of the export: the collision cache key
+    std::string watch;            // custom_map_watch(blend) when it was loaded: the reload check
     bool exported = false;        // Blender ran for this load (false: the cache was current)
     double export_seconds = 0.0;
     assets::custom_map::File file;
@@ -38,18 +41,25 @@ struct CustomMapWorld {
 // ==== Skater XL maps ==== (research/SKATERXL_MAPS.md) a map file of Skater XL's (a Unity bundle, no extension) read in place
 // (assets/skaterxl_map.hpp): the first 8 bytes of an existing file are read. Never Blender, never a cache.
 bool is_skaterxl_map(const std::filesystem::path& map);
+// ==== map packs ==== (.s3map, assets/custom_map.hpp pack_version; the add-on's Pack for Sharing) a map ready to play in one file,
+// read in place: never Blender, never a cache. It may hold the map's .blend too (for whoever wants to change the map).
+inline bool is_map_pack(const std::filesystem::path& map) {
+    auto ext = map.extension().string();
+    for (char& c : ext) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c + 32 : c);
+    return ext == ".s3map";
+}
 inline bool is_custom_map(const std::filesystem::path& map) {
     auto ext = map.extension().string();
     for (char& c : ext) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c + 32 : c);
-    if (ext == ".blend") return true;
+    if (ext == ".blend" || ext == ".s3map") return true;
     if (ext == ".skate" || ext == ".big" || ext == ".s3cm" || ext == ".s3demo") return false;
     return is_skaterxl_map(map);
 }
-// A custom map's name in the game: a .blend's stem; a Skater XL map's whole file name (dots are part of those names).
+// A custom map's name in the game: a .blend's or a map pack's stem (a map and its pack are one map, online too); a Skater XL
+// map's whole file name (dots are part of those names).
 std::string custom_map_name(const std::filesystem::path& map);
-// Where Skater XL keeps the maps players download: the folders the player linked (set_skaterxl_linked_folders), then
-// Documents\SkaterXL\Maps and Documents\SkaterXL\mod.io\mods (the user's own Documents folder, as Windows reports it). Folders
-// that are not there are left out; a folder named twice is listed once.
+// The Skater XL map folders the game reads: only the folders the player linked (set_skaterxl_linked_folders); Documents\SkaterXL
+// is not read by itself. Folders that are not there are left out; a folder named twice is listed once.
 std::vector<std::filesystem::path> skaterxl_map_folders();
 // The player's own Skater XL map folders (config.ini [maps] `skaterxl_maps`, the launcher's Folder... picker; --skaterxl-maps):
 // `list` is one folder or several separated by ';' (spaces and quotes round each are ignored). Replaces the earlier list.
@@ -67,13 +77,29 @@ struct CustomMapSettings {
     unsigned timeout_seconds = 1200;                       // a map that takes longer than this to export is given up
     std::function<void(const std::string&)> log;           // lines for the game log (CUSTOM_MAP ...)
 };
-// The map of a .blend, exporting it with Blender first when its cache is missing or stale. Throws CustomMapError.
+// The map of a .blend, exporting it with Blender first when its cache is missing or stale; a map pack's, read from the pack.
+// Throws CustomMapError.
 std::shared_ptr<const CustomMapWorld> load_custom_map(const std::filesystem::path& blend, const CustomMapSettings& = {});
 
-// The .blend files under `dir` (itself and one folder deep: maps/Name.blend, maps/Name/Name.blend), sorted by name. Blender's
-// own backups (.blend1) and files of a folder called "backup" are not listed. Skater XL maps are listed too: those under `dir`
-// and those in skaterxl_map_folders() (themselves and one folder deep).
+// The .blend files and map packs under `dir` (itself and one folder deep: maps/Name.blend, maps/Name/Name.s3map), sorted by
+// name. Blender's own backups (.blend1) and files of a folder called "backup" are not listed. A .blend and a pack of one name
+// in one folder are one map: only custom_map_newest of them is listed. Skater XL maps are listed too: those under `dir` and
+// those in skaterxl_map_folders() (themselves and one folder deep).
 std::vector<std::filesystem::path> find_custom_maps(const std::filesystem::path& dir);
+// A map's .blend and its pack side by side (Name.blend and Name.s3map in one folder: the add-on packs beside the .blend, Open
+// Map Pack unpacks beside the pack): the one saved last, the pack when both have the same time (it needs no Blender). A map
+// without the other file, or any other map: itself.
+std::filesystem::path custom_map_newest(const std::filesystem::path& map);
+// What the game watches to reload a map the player saves again: custom_map_identity of the map's file and of the other file
+// of its .blend / pack pair (it may not be there yet).
+std::string custom_map_watch(const std::filesystem::path& map);
+// The map's gameplay hash (map_pack.hpp): a pack's sealed one, a .blend's from its last export; empty for a map never loaded, a
+// changed pack or a Skater XL map. Online games of custom maps are keyed on it, so only players with the very same map (as
+// skated: its walls, rails, surfaces, markers and challenge settings) meet.
+std::string custom_map_gameplay_hash(const std::filesystem::path& map, const std::filesystem::path& cache_dir = "local/cache/maps");
+// ==== map packs ==== `skate 3.exe --pack-map`: the map's .blend exported with Blender (into a folder of its own, not the game's
+// cache) and packed and sealed as `out` (map_pack.hpp). Throws CustomMapError.
+MapPackReport build_map_pack(const std::filesystem::path& blend, const std::filesystem::path& out, CustomMapSettings settings = {});
 // The folder players put their maps in: "maps" in the working folder (a checkout); the game folder's start-up sets it to
 // <game folder>\maps (that exe works in gamedata\cache\files, where no maps are).
 inline std::filesystem::path& custom_maps_folder() { static std::filesystem::path dir = "maps"; return dir; }

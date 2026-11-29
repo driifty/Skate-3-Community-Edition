@@ -289,8 +289,14 @@ struct Scene {
         const auto& p = hit->geometry.position;
         return Ground{{p[0], p[1], p[2], 0.f}, category == 8};
     }
-    // 82BFBB48: true in normal-world mode, before provider invocation.
-    bool location(const Matrix&) const { return true; }
+    // ==== online ==== an online game's play-area boundary (online_boundary.hpp IsPositionOk with the 13 m margin): a breadcrumb
+    // is kept only well inside it (the Skate 2 port's breadcrumb predicate, actor_breadcrumb_collision_navmesh.rs). Null offline.
+    bool (*position_ok)(const void* context, float x, float z) = nullptr;
+    const void* position_ok_context = nullptr;
+    // 82BFBB48: true in normal-world mode, before provider invocation. HOST: the online boundary's test (position_ok).
+    bool location(const Matrix& transform) const {
+        return !position_ok || position_ok(position_ok_context, transform[3][0], transform[3][2]);
+    }
     // 82BFB928 queries LivingWorldManager pedestrians / vehicles: none in this world.
     bool occupants(const Matrix&) const { return true; }
     // 82C1EAD8: authored static edges in order (capacity 40) closer than 0.3 m.
