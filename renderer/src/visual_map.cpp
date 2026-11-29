@@ -95,6 +95,22 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
         // 28 / 29. Without native_world map.frag keeps its diagnostic shading (the flag gates only map.vert's scroll).
         if(m.uv_scroll_params){v.reserved[1]=m.uv_scroll_params;v.flags|=visual_material_flags::uv_scroll;}
         // ==== skate 2 world ==== Skate 2's sky (retail_world.cpp marks it): its own formula in map.frag, the detail texture in the decal slot
+        // ==== skate 1 world ==== Skate 1's sky: the same dome placement as Skate 2's (centred on the eye), its own program in map.frag,
+        // told apart by reserved[0] = 1 (a sky material has no chromaticity id / detail word there)
+        for (const auto& p : m.retail->parameters)
+            if (p.name == "__skate1_sky") {
+                v.flags |= visual_material_flags::skate2_sky;
+                v.flags &= ~visual_material_flags::native_world;
+                v.albedo = texture("diffuse");
+                v.reserved[0] = 1;
+            }
+        // ==== skate 1 world ==== an overlay decal of Skate 1 (effects decalmap / decalincandescentmap: signs, banners and posters laid
+        // exactly on a wall, drawn after the world; assets/world_district.cpp load_skate1_district marks them from Skate 1's attribute
+        // database). decal.vsh pulls the vertex toward the eye (Out.Pos.z -= 0.0001 * Out.Pos.z); here Skate 2's decal treatment does
+        // it (map.vert's relative pull, the 16 / 255 alpha test: HOST bridge, Skate 1's near plane is not known). Without it the
+        // Library's banners z-fought with their wall.
+        for (const auto& p : m.retail->parameters)
+            if (p.name == "__skate1_decal") v.flags |= visual_material_flags::skate2_decal;
         for (const auto& p : m.retail->parameters)
             if (p.name == "__skate2_sky") {
                 v.flags |= visual_material_flags::skate2_sky;
@@ -112,6 +128,18 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
                     if (m.retail->shader == "decal.default") v.flags |= visual_material_flags::skate2_decal;
                 }
         }
+        // ==== skate 1 world ==== Skate 1's lightmap texture and channel selector are Skate 2's, without the chromaticity texture (its pixel
+        // programs, research/SKATE1_WORLD.md "Lighting": lm_val = dot(four-tap lightmap, monoLightmap_Dot), then the time-of-day colour ramp
+        // lightmapLUTTexture). PROVISIONAL stand-in: the selected grey with a white chroma (map texture 0), Skate 2's light = selected^2 x 4.5;
+        // the ramp is not read. Without it the Skate 3 path drew the raw channels: a green world.
+        else if (v.lightmap && !m.retail->binding("chromaticity"))
+            for (const auto& p : m.retail->parameters)
+                if (p.name == assets::kSkate2LightmapChannel && !p.values.empty() && p.values.front().size() == 1 && p.values.front()[0] >= '0' && p.values.front()[0] <= '3' &&
+                    std::any_of(m.retail->parameters.begin(), m.retail->parameters.end(), [](const auto& q) { return q.name == "__skate1_lightmap"; })) {
+                    v.reserved[0] = std::uint32_t(p.values.front()[0] - '0') << 30; // chromaticity texture 0 = white
+                    v.flags |= visual_material_flags::skate2_lightmap;
+                    v.flags &= ~visual_material_flags::native_world;
+                }
         if(m.tree_animation&&m.native_world_params)v.flags|=visual_material_flags::tree_animate; // the bank is the material's native one
         if (v.family == 0 && m.retail->shader == "environment.transparent") v.family = 16;
         // Only complete height = 6 x width strips become cubes; a legacy single

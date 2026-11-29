@@ -1,4 +1,4 @@
-"""First launch: the game files (ISO, Title Update 3, DLC, Skate 2) and the setup window, on tiny synthetic files."""
+"""First launch: the game files (ISO, Title Update 3, DLC, Skate 2, Skate 1) and the setup window, on tiny synthetic files."""
 from __future__ import annotations
 
 import struct
@@ -60,6 +60,10 @@ def skate3_iso(path: Path) -> Path:
 
 def skate2_iso(path: Path) -> Path:
     return make_iso(path, "data", "db", "db.big")
+
+
+def skate1_iso(path: Path) -> Path:
+    return make_iso(path, "data", "content", "world", "stream", "BAM.xst")
 
 
 def package(path: Path, title: int = 0x454108E6, content: int = 0x2, magic: bytes = b"LIVE") -> Path:
@@ -172,13 +176,49 @@ def test_skate2_set_through_config_ini(game: Path, user_files: Path) -> None:
         files.pick_skate2(user_files)
 
 
-def test_skate2_dlc_kept_and_skate1_placeholder(game: Path, user_files: Path) -> None:
+def test_skate2_dlc_kept(game: Path, user_files: Path) -> None:
     files = GameFiles(game)
     result = files.add_skate2_dlc([package(user_files / "s2.bin", title=0x45410999), package(user_files / "s3.bin")])
     assert len(result.added) == 1 and len(result.skipped) == 1
     assert len(files.skate2_dlc()) == 1 and (game / "gamedata" / "skate2" / "DLC" / "s2.bin").is_file()
-    skate1 = [i for i in files.items() if i.game == "Skate 1"]
-    assert len(skate1) == 1 and skate1[0].status == "soon" and not skate1[0].picks
+
+
+def test_skate1_is_a_disc_image_only(game: Path, user_files: Path) -> None:
+    """Skate 1 has no DLC and no title update: one row, the disc image, read in place through config.ini skate1_data."""
+    files = GameFiles(game)
+    rows = [i for i in files.items() if i.game == "Skate 1"]
+    assert len(rows) == 1 and rows[0].status == "optional" and rows[0].picks == (("ISO...", "skate1_iso"),)
+    assert files.skate1_state() == (False, "missing")
+    with pytest.raises(GameFileError, match="not a Skate 1 disc"):
+        files.pick_skate1(skate3_iso(user_files / "wrong.iso"))
+    with pytest.raises(GameFileError, match="not an Xbox 360"):
+        files.pick_skate1(user_files / "missing.iso")
+    iso = skate1_iso(user_files / "Skate_1.iso")
+    result = files.pick("skate1_iso", [iso])
+    assert result.added == [iso] and "not copied" in result.message
+    assert files.skate1_state() == (True, str(iso))
+    assert [i.status for i in files.items() if i.game == "Skate 1"] == ["ok"]
+    assert not (game / "gamedata" / iso.name).exists()   # read in place, never copied
+    text = (game / "gamedata" / "config.ini").read_bytes().decode()
+    assert f"skate1_data = {iso}\r\n" in text and "skate2_data =\r\n" in text   # the older file's line was added, nothing else moved
+    assert text.index("skate2_data") < text.index("skate1_data") < len(text)
+    assert GameSettings(game / "gamedata" / "config.ini").load().find("maps", "skate1_data").value == str(iso)
+
+
+def test_skate1_data_folder_is_accepted(game: Path, user_files: Path) -> None:
+    files = GameFiles(game)
+    folder = user_files / "preview"
+    (folder / "content" / "world" / "stream").mkdir(parents=True)
+    with pytest.raises(GameFileError, match="BAM.xst"):
+        files.pick_skate1(folder)
+    (folder / "content" / "world" / "stream" / "BAM.xst").write_bytes(b"x")
+    files.pick_skate1(folder)
+    assert files.skate1_state() == (True, str(folder))
+    nested = user_files / "nested"
+    (nested / "data" / "content" / "world" / "stream").mkdir(parents=True)
+    (nested / "data" / "content" / "world" / "stream" / "BAM.xst").write_bytes(b"x")
+    files.pick_skate1(nested)
+    assert files.skate1_value() == str(nested)
 
 
 def test_no_gamedata_means_no_files(tmp_path: Path) -> None:

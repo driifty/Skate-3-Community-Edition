@@ -1673,6 +1673,17 @@ void main() {
     // sin(angle to the sun) / P0.x; sqrt(tonemap(x P0.y x exposure)). P0 / P1 = Skate 2's material_sky/default m_params (0.75, 1.6, 0, 0) /
     // (1, 1, 1, 1), read 2026-11-18 from its skater.vlt (f483c92d9c0b4131). PROVISIONAL: typed in here, and WorldPainter's per-area
     // material_sky blend (layer eSky) is not ported; the sun is the bank's g_vLightDir (University's render location).
+    // ==== skate 1 world ==== Skate 1's sky (sky.psh, RECOVERED from its shader source): the dome's own picture times a brightness
+    // that follows the sun, pow(max(dot(sun, view), 0), p.x) * p.y + p.z with p = sky_bloom_power_multiplier_base. PROVISIONAL: p is a
+    // run-time constant of Skate 1's attribute data that is not read; (1, 0, 1) here = the picture as painted. The picture is stored
+    // like the world's albedo textures (display space). Skate 1 writes it to the screen with no further gain (PS_Fog_Tone = fog and
+    // exposure.x; its postfx.psh is a lens warp and a vignette), but this port's last pass (bloom.frag) multiplies the frame by
+    // Skate 3's postfx gain (c254.x = 1.41): without the division below the clouds clipped to white and the blue washed out
+    // (2026-11-29: 36 % of the sky's pixels pure white at the Library). Marked by m3.z == 1 (visual_map __skate1_sky).
+    if ((m2.w & FLAG_SKATE2_SKY) != 0u && m3.z == 1u && pc.mode.x == VIEW_LIT) {
+        const vec2 suv = vec2(uv.x, clamp(uv.y, 0.0, 1.0));
+        colour = texture(sampler2D(textures[nonuniformEXT(m.x)], samplers[0]), suv).rgb / uintBitsToFloat(0x3fb47ae1u);
+    } else
     if ((m2.w & FLAG_SKATE2_SKY) != 0u && pc.mode.x == VIEW_LIT) {
         const vec4 P0 = vec4(0.75, 1.6, 0.0, 0.0), P1 = vec4(1.0, 1.0, 1.0, 1.0);
         const vec2 suv = vec2(uv.x, clamp(uv.y, 0.0, 1.0)); // sky.xml: WRAP-U, CLAMP-V

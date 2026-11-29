@@ -104,7 +104,9 @@ class GameSettings:
         return self.path.is_file()
 
     def load(self) -> "GameSettings":
-        raw = self.path.read_bytes().decode("utf-8-sig", errors="replace")
+        return self._parse(self.path.read_bytes().decode("utf-8-sig", errors="replace"))
+
+    def _parse(self, raw: str) -> "GameSettings":
         self.newline = "\r\n" if "\r\n" in raw else "\n"
         self.lines = raw.replace("\r\n", "\n").split("\n")
         self.sections = [Section("")]
@@ -162,6 +164,16 @@ class GameSettings:
             separator += " "  # an empty key the game wrote as "key =": "key = value", as the game's own lines read
         self.lines[setting.line] = f"{m.group(1)}{m.group(2)}{separator}{value}"
         setting.value = value
+        return True
+
+    def add_after(self, after_key: str, key: str, value: str, comment: tuple[str, ...] = ()) -> bool:
+        """A new `key = value` line (with its `# comment` lines above) right under the line of `after_key`, for a setting an older
+        config.ini does not have yet. False when the file has no `after_key`. The file is read again, so find() sees the new key."""
+        anchor = next((s for section in self.sections for s in section.settings if s.key == after_key), None)
+        if anchor is None:
+            return False
+        self.lines[anchor.line + 1:anchor.line + 1] = [*(f"# {line}" for line in comment), f"{key} = {value}".rstrip()]
+        self._parse(self.newline.join(self.lines))
         return True
 
     def save(self) -> None:

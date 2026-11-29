@@ -119,6 +119,7 @@ namespace party_ghost = skate3::viewer::party_ghost;
 #include "hand_props.hpp"     // ==== peds ==== the tazer a woman draws (tasergun_lw from worlddmo.big)
 #include "ped_speech.hpp"     // ==== peds ==== the pedestrians' voices (livingworldspeech.big)
 #include "cas_photo.hpp" // ==== skater photo ====
+#include "skate3/assets/skate1_world.hpp" // ==== skate 1 world ==== San Vanelona's teleports
 #include "skate3/assets/skater_photo.hpp" // ==== skater photo ====
 #include "skate3/assets/skater_setups.hpp" // ==== skater setups ==== Edit Skaters > Swap Skater
 #include "skate3/render/png_writer.hpp" // ==== skater photo ==== SKATE3_PHOTO_DUMP
@@ -3062,6 +3063,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(config.online_challenge)online_settings.challenge=*config.online_challenge;
                 if(config.skate_barrier_break)skate_barrier_break=*config.skate_barrier_break; // ==== barrier break ====
                 if(config.skate2_data&&!config.skate2_data->empty())_putenv_s("SKATE2_DATA",config.skate2_data->c_str()); // ==== online ==== where online_facts::Skate2Tricks::find_db_big looks first
+                if(config.skate1_data&&!config.skate1_data->empty())_putenv_s("SKATE1_DATA",config.skate1_data->c_str()); // ==== skate 1 world ==== the Skate 1 disc image / data folder assets::find_skate1_data reads
                 if(config.living_world)lw_enabled=*config.living_world; // ==== iso playtest ==== living_world = on / off (a later --living-world still turns it on)
                 if(config.input_delay_ms)input_delay_ms=*config.input_delay_ms; // ==== input delay ==== [dev]
                 if(config.pad_poll_hz)pad_poll_hz=*config.pad_poll_hz; // ==== pad poll rate ==== [dev]
@@ -4522,6 +4524,29 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             }
             for(const auto& d:skate2_districts)mission_host->add_map_district(d);
         }catch(const std::exception& e){std::cout<<"SKATE2_WORLD teleports unavailable: "<<e.what()<<'\n';}
+        // ==== skate 1 world ==== San Vanelona as it was in Skate 1: its named places, subway stations and skate shops in the
+        // Locations tab (assets/skate1_world.hpp skate1_teleport_groups), each at its locator in BAM.loc. ONE list, "San Van"
+        // (user 2026-11-29: "it should say san van for skate 1 and skate 2 is gonna say new san van"; the Skate 2 map session
+        // names its entry "New San Van"), with a header per group (user: "just do the sublists like skate 3 does";
+        // MapLocation::section). As the Skate 2 rows above: a row teleports in that world and travels there from another district
+        // (MissionHost::add_map_district). HOST: the list, section and place titles.
+        if(mission_host)if(const auto skate1_data=skate3::assets::find_skate1_data())try{
+            static std::vector<skate3::missions::MapDistrict> skate1_districts;
+            if(skate1_districts.empty()){
+                const auto skate1_locations=skate3::assets::read_skate1_locations(*skate1_data);
+                skate3::missions::MapDistrict d;d.world=std::string(skate3::assets::kSkate1WorldStem);d.title="San Van";
+                std::size_t skate1_sections=0;
+                for(const auto& group:skate3::assets::skate1_teleport_groups(skate1_locations)){
+                    ++skate1_sections;
+                    for(const auto& place:group.places)if(const auto* l=skate3::assets::find_skate2_location(skate1_locations,place.locator)){
+                        skate3::missions::MapLocation ml;ml.id="fe:skate1_"+place.name;ml.title=place.title;ml.locator=place.locator;ml.transform=l->transform;ml.section=group.title;
+                        d.locations.push_back(std::move(ml));}
+                }
+                std::cout<<"SKATE1_WORLD "<<d.locations.size()<<" teleports in one Locations list, "<<skate1_sections<<" sections (BAM.loc)\n";
+                if(!d.locations.empty())skate1_districts.push_back(std::move(d));
+            }
+            for(const auto& d:skate1_districts)mission_host->add_map_district(d);
+        }catch(const std::exception& e){std::cout<<"SKATE1_WORLD teleports unavailable: "<<e.what()<<'\n';}
 #if defined(SKATE3_HAS_CHALLENGE)
         // ==== career story ==== the accepted challenge runs its RETAIL state graph (challenge_bridge.hpp): the graph decides the countdown,
         // the result, the end dialog and the completion; this host presents what it asks for. Graph families the game cannot answer yet
@@ -17182,6 +17207,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         auto& cas=viewer::host::PauseMenuHost::cas_session();cas.ensure_loaded();
                         const std::filesystem::path shown=skate3::io::exists(cas_custom)&&cas_banks_current(cas_custom)?std::filesystem::absolute(cas_custom):character_model;
                         cas_shown_revision=cas.revision;cas.shown_revision=cas.revision;cas_live_initial=true;
+                        // The spot the player stands on, for the way back (FREEPLAY_RESTORE on the leave_scene arrival), as the Free Play
+                        // picker, Call Skater and Swap Skater keep it on their way to the set. Edit Skater did not (user 2026-11-29:
+                        // "closing edit skater doesnt take me back to where i was in the map": the map came back at its start). Not from
+                        // inside the set (the body there is the set's).
+                        if(!scene_picker){
+                            session.picker_transform=obo::board_pose::body_matrix(lab.body());
+                            if(!session.active){session.career_map=options.map;session.career_character=character_model;session.career_transform=session.picker_transform;}
+                            const auto& t=*session.picker_transform;std::cout<<"CAS return spot "<<t[3][0]<<','<<t[3][1]<<','<<t[3][2]<<'\n';
+                        }
                         // ==== career story ==== Customize Teammate: the set edits CAC slot t (FrontEndState_CaC +6004 = t, mode 0); the
                         // set opens with the player's model and the live builder swaps in the teammate's skater (a revision not shown yet)
                         if(teammate_cas_slot>0){

@@ -5,6 +5,8 @@
 //   skate3_district_check <data dir> <District> MAP.skate [--dump N]   N materials: package fields next to the raw RX2 elements
 #include "skate3/assets/rx2_world.hpp"
 #include "skate3/assets/skate1_world.hpp"
+#include "skate3/io/long_path.hpp"
+#include "skate3/assets/big_archive.hpp"
 #include "skate3/assets/skate_map.hpp"
 #include "skate3/assets/world_district.hpp"
 #include "skate3/assets/world_frames.hpp"
@@ -179,7 +181,9 @@ int main(int argc, char** argv) try {
         std::map<std::uint32_t, std::size_t> assets;
         std::map<std::string, std::size_t> errors;
         std::size_t meshes = 0, textures = 0;
-        const auto stats = visit_skate1_world(argv[2], [&](const AtocRecord& record, std::span<const std::uint8_t> bytes) {
+        const auto skate1_data = resolve_skate1_data(argv[2]);
+        if (!skate1_data) { std::fprintf(stderr, "no Skate 1 world stream (content/world/stream/BAM.xst) in %s\n", argv[2]); return 2; }
+        const auto stats = visit_skate1_world(*skate1_data, [&](const AtocRecord& record, std::span<const std::uint8_t> bytes) {
             ++assets[record.asset_type];
             try {
                 const auto arena = parse_rx2(bytes, {}, Rx2Layout::skate1);
@@ -190,20 +194,503 @@ int main(int argc, char** argv) try {
             }
         });
         std::printf("Skate 1 BAM: %zu cells, %zu slots, %zu unique assets\n", stats.cells, stats.slots, stats.unique_assets);
+        std::printf("  far-detail copies left out: %zu cells, %zu models, %zu textures\n", stats.far_cells, stats.far_models_skipped, stats.far_textures_skipped);
         std::printf("  %zu models, %zu simulation assets, %zu texture assets\n",
                     assets[kAtocModel], assets[kAtocSimulation], assets[kAtocTexture]);
         std::printf("  current RX2 decoder: %zu meshes, %zu textures\n", meshes, textures);
         for (const auto& [error, count] : errors) std::printf("  %zu rejected: %s\n", count, error.c_str());
         return meshes == 0 || !errors.empty() ? 1 : 0;
     }
+    if (argc == 5 && std::string_view(argv[1]) == "--skate1-photo") {
+        // A location photo of Skate 1's front end joined into one picture and written as a PPM (a check picture outside the repo):
+        // argv[3] = the photo name (34_location_photo_library), argv[4] = the output file.
+        const auto data = resolve_skate1_data(argv[2]);
+        if (!data) { std::fprintf(stderr, "no Skate 1 world stream in %s\n", argv[2]); return 2; }
+        const auto photo = read_skate1_photo(*data, argv[3]);
+        if (!photo) { std::printf("%s: not in fe/screens.big\n", argv[3]); return 1; }
+        std::ofstream out(argv[4], std::ios::binary);
+        out << "P6\n" << photo->width << ' ' << photo->height << "\n255\n";
+        for (std::size_t i = 0; i + 4 <= photo->rgba.size(); i += 4) out.write(reinterpret_cast<const char*>(photo->rgba.data() + i), 3);
+        std::printf("%s: %u x %u\n", argv[3], photo->width, photo->height);
+        return 0;
+    }
+    if (argc == 3 && std::string_view(argv[1]) == "--skate1-sky") {
+        const auto data = resolve_skate1_data(argv[2]);
+        if (!data) { std::fprintf(stderr, "no Skate 1 world stream in %s\n", argv[2]); return 2; }
+        const auto sky = load_skate1_sky(*data);
+        if (!sky) { std::printf("no sky model\n"); return 1; }
+        float lo[3]{1e30f, 1e30f, 1e30f}, hi[3]{-1e30f, -1e30f, -1e30f}, ulo[2]{1e30f, 1e30f}, uhi[2]{-1e30f, -1e30f};
+        for (const auto& v : sky->vertices) {
+            for (int k = 0; k < 3; ++k) { lo[k] = std::min(lo[k], v.position[k]); hi[k] = std::max(hi[k], v.position[k]); }
+            for (int k = 0; k < 2; ++k) { ulo[k] = std::min(ulo[k], v.uv[k]); uhi[k] = std::max(uhi[k], v.uv[k]); }
+        }
+        std::printf("Skate 1 sky: %zu vertices, %zu triangles, shader %s, %zu other meshes\n  box (%.1f %.1f %.1f)..(%.1f %.1f %.1f), uv (%.3f %.3f)..(%.3f %.3f)\n  picture %u x %u\n",
+                    sky->vertices.size(), sky->indices.size() / 3, sky->shader.c_str(), sky->other_meshes, lo[0], lo[1], lo[2], hi[0], hi[1], hi[2], ulo[0], ulo[1], uhi[0], uhi[1],
+                    sky->textures[0].width, sky->textures[0].height);
+        return 0;
+    }
+    if (argc >= 3 && std::string_view(argv[1]) == "--skate1-rx2") {
+        // Diagnostic: the textures, meshes and materials of RX2 files of the Skate 1 data: argv[3..] = a path under the data folder
+        // (content/world/models/DIST_skybox.rx2) or "<archive>:<entry>" (fe/screens.big:data/fe/source/images/locations/x.rx2).
+        const auto data = resolve_skate1_data(argv[2]);
+        if (!data) { std::fprintf(stderr, "no Skate 1 world stream in %s\n", argv[2]); return 2; }
+        for (int a = 3; a < argc; ++a) {
+            const std::string spec = argv[a];
+            std::vector<std::uint8_t> bytes;
+            if (const auto colon = spec.find(".big:"); colon != std::string::npos) {
+                const BigArchive big(*data / spec.substr(0, colon + 4));
+                const auto* e = big.find(spec.substr(colon + 5));
+                if (!e) { std::printf("%s: no such entry\n", spec.c_str()); continue; }
+                bytes = big.read(*e);
+            } else {
+                skate3::io::ifstream in(*data / spec, std::ios::binary);
+                bytes.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            }
+            std::printf("%s: %zu bytes\n", spec.c_str(), bytes.size());
+            for (const auto layout : {Rx2Layout::skate1, Rx2Layout::retail}) {
+                try {
+                    const auto arena = parse_rx2(bytes, spec, layout);
+                    std::printf("  %s layout: %zu textures, %zu meshes, %zu materials\n", layout == Rx2Layout::skate1 ? "skate1" : "retail", arena.textures.size(),
+                                arena.meshes.size(), arena.materials.size());
+                    for (const auto& t : arena.textures)
+                        std::printf("    texture %-40s %ux%u format %u tiled %d endian %u guid %016llX\n", t.name.c_str(), t.width, t.height, t.format, t.tiled ? 1 : 0, t.endian,
+                                    static_cast<unsigned long long>(t.guid.value_or(0)));
+                    for (std::size_t k = 0; k < arena.meshes.size(); ++k)
+                        std::printf("    mesh %zu material '%s' indices %u\n", k, arena.meshes[k].attributor_material.c_str(), arena.meshes[k].indices.count);
+                    for (const auto& m : arena.materials) {
+                        std::printf("    material '%s':", m.attributor_material.c_str());
+                        for (const auto& p : m.params) std::printf(" %s=%s", p.name.c_str(), p.string_value.c_str());
+                        std::printf("\n");
+                    }
+                } catch (const std::exception& e) {
+                    std::printf("  %s layout: %s\n", layout == Rx2Layout::skate1 ? "skate1" : "retail", e.what());
+                }
+            }
+        }
+        return 0;
+    }
+    if (argc >= 4 && std::string_view(argv[1]) == "--skate1-attrib") {
+        // Diagnostic: Skate 1's attribute database (data/db/skater.vlt + .bin, its own schema): the collections of class argv[3]
+        // and, with argv[4], that field's value through the inheritance chain (floats of its first 16 bytes).
+        const auto data = resolve_skate1_data(argv[2]);
+        if (!data) { std::fprintf(stderr, "no Skate 1 world stream in %s\n", argv[2]); return 2; }
+        const auto slurp = [&](const char* name) {
+            skate3::io::ifstream in(*data / "db" / name, std::ios::binary);
+            return std::vector<std::uint8_t>((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        };
+        const auto vlt = slurp("skater.vlt"), bin = slurp("skater.bin");
+        const auto db = AttribDatabase::load(vlt, bin, vlt, bin);
+        std::printf("skater.vlt %zu bytes, skater.bin %zu bytes: %zu classes, %zu collections\n", vlt.size(), bin.size(), db.classes().size(), db.collections().size());
+        const auto class_key = attrib_hash64(argv[3]);
+        const auto* cls = db.find_class(class_key);
+        if (!cls) {
+            std::printf("no class %s; the classes:", argv[3]);
+            for (const auto& c : db.classes()) std::printf(" %s", db.name(c.key).c_str());
+            std::printf("\n");
+            return 1;
+        }
+        std::printf("class %s: %zu fields\n", argv[3], cls->fields.size());
+        if (argc < 5) {
+            for (const auto& f : cls->fields) std::printf("  field %-36s type %-28s size %u%s\n", db.name(f.key).c_str(), db.name(f.type).c_str(), f.size, f.is_array() ? " array" : "");
+        }
+        std::size_t shown = 0, total = 0;
+        if (argc >= 5 && std::string_view(argv[4]) == "@techniques") {
+            // material_model's technique array (Sk8::Render::tTechniqueData, 56 bytes: RefSpec technique, RefSpec drawOrder, const
+            // char* effectName; field 0xE77B90B74BFA03A5), for the collections whose name holds argv[5] (all without it)
+            const auto be64 = [](std::span<const std::uint8_t> s, std::size_t at) {
+                std::uint64_t v = 0;
+                for (std::size_t k = 0; k < 8; ++k) v = v << 8 | s[at + k];
+                return v;
+            };
+            for (const auto& c : db.collections()) {
+                if (c.class_key != class_key) continue;
+                ++total;
+                const auto name = db.name(c.key);
+                if (argc >= 6 && name.find(argv[5]) == std::string::npos) continue;
+                const auto f = db.resolve_field(c, std::uint64_t{0xE77B90B74BFA03A5ull});
+                if (!f || !f->value || !f->value->array) { std::printf("  %-36s no technique array\n", name.c_str()); continue; }
+                std::printf("  %-36s %u technique(s), owner %s\n", name.c_str(), f->value->array->count, f->owner ? db.name(f->owner->key).c_str() : "-");
+                for (const auto& item : f->value->array->items) {
+                    if (item.size() < 52) continue;
+                    const std::uint32_t text = std::uint32_t(item[48]) << 24 | std::uint32_t(item[49]) << 16 | std::uint32_t(item[50]) << 8 | item[51];
+                    std::printf("      technique %s / %s  drawOrder %s / %s  effect \"%s\"\n", db.name(be64(item, 0)).c_str(), db.name(be64(item, 8)).c_str(),
+                                db.name(be64(item, 24)).c_str(), db.name(be64(item, 32)).c_str(), f->value->heap_string(text).c_str());
+                }
+                ++shown;
+            }
+            std::printf("%zu collections of %s, %zu shown\n", total, argv[3], shown);
+            return 0;
+        }
+        for (const auto& c : db.collections()) {
+            if (c.class_key != class_key) continue;
+            ++total;
+            if (argc < 5) continue;
+            const auto f = db.resolve_field(c, std::string_view(argv[4]));
+            if (!f || !f->value) continue;
+            const auto raw = f->value->raw;
+            float v[4]{};
+            for (std::size_t k = 0; k < 4 && (k + 1) * 4 <= raw.size(); ++k) {
+                const std::uint32_t w = std::uint32_t(raw[k * 4]) << 24 | std::uint32_t(raw[k * 4 + 1]) << 16 | std::uint32_t(raw[k * 4 + 2]) << 8 | raw[k * 4 + 3];
+                v[k] = std::bit_cast<float>(w);
+            }
+            if (argc >= 6 && v[0] == 0.f && v[1] == 0.f && v[2] == 0.f && v[3] == 0.f) continue; // a third argument: only non-zero values
+            std::printf("  %-44s %s = %g %g %g %g (%zu bytes, owner %s)\n", db.name(c.key).c_str(), argv[4], v[0], v[1], v[2], v[3], raw.size(),
+                        f->owner ? db.name(f->owner->key).c_str() : "-");
+            ++shown;
+        }
+        std::printf("%zu collections of %s, %zu shown\n", total, argv[3], shown);
+        return 0;
+    }
+    if (argc >= 3 && std::string_view(argv[1]) == "--skate1-near") {
+        // Diagnostic: the meshes (materials) whose box holds a point, argv[3..5] = x y z (default: the Cathedral locator), with their
+        // asset, shader, triangle count and box: shows surfaces that exist twice (coplanar copies).
+        const auto data = resolve_skate1_data(argv[2]);
+        if (!data) { std::fprintf(stderr, "no Skate 1 world stream in %s\n", argv[2]); return 2; }
+        const float px = argc >= 6 ? static_cast<float>(std::atof(argv[3])) : 1266.2f, py = argc >= 6 ? static_cast<float>(std::atof(argv[4])) : -5.2f,
+                    pz = argc >= 6 ? static_cast<float>(std::atof(argv[5])) : 519.8f;
+        const float reach = argc >= 7 ? static_cast<float>(std::atof(argv[6])) : 6.f;
+        DistrictLoadOptions options;
+        options.collision = false;
+        options.textures = false;
+        const auto district = load_skate1_district(*data, options);
+        const auto& g = district.map.geometry;
+        struct Box { float lo[3]{1e30f, 1e30f, 1e30f}, hi[3]{-1e30f, -1e30f, -1e30f}; std::size_t triangles = 0; };
+        std::vector<Box> boxes(district.map.materials.size() + 1);
+        for (std::size_t i = 0; i + 3 <= g.indices.size(); i += 3) {
+            const auto m = g.vertices[g.indices[i]].material;
+            if (m >= boxes.size()) continue;
+            ++boxes[m].triangles;
+            for (int k = 0; k < 3; ++k)
+                for (int c = 0; c < 3; ++c) {
+                    const float v = g.vertices[g.indices[i + static_cast<std::size_t>(k)]].position[c];
+                    boxes[m].lo[c] = std::min(boxes[m].lo[c], v);
+                    boxes[m].hi[c] = std::max(boxes[m].hi[c], v);
+                }
+        }
+        if (argc >= 8 && std::string_view(argv[7]) == "decals") {
+            // the decal patches near the point: per mesh with a decal texture, the triangles whose decal coordinate lies in 0..1 (where
+            // the clamped decal shows), their centre, area and mean normal (where to stand to look at one)
+            std::size_t patches = 0;
+            for (std::size_t m = 1; m < boxes.size(); ++m) {
+                const auto& mat = district.map.materials[m - 1];
+                if (!mat.retail || !mat.retail->binding("decal")) continue; // (texture ids are 0 here: the textures are not decoded)
+                double c[3]{}, n[3]{}, area = 0;
+                std::size_t inside = 0;
+                float lo[2]{1e30f, 1e30f}, hi[2]{-1e30f, -1e30f};
+                for (std::size_t i = 0; i + 3 <= g.indices.size(); i += 3) {
+                    const auto& a = g.vertices[g.indices[i]];
+                    if (a.material != m) continue;
+                    const auto& b = g.vertices[g.indices[i + 1]];
+                    const auto& d = g.vertices[g.indices[i + 2]];
+                    for (const auto* v : {&a, &b, &d})
+                        for (int k = 0; k < 2; ++k) { lo[k] = std::min(lo[k], v->decal_uv[k]); hi[k] = std::max(hi[k], v->decal_uv[k]); }
+                    const float cu = (a.decal_uv[0] + b.decal_uv[0] + d.decal_uv[0]) / 3.f, cv = (a.decal_uv[1] + b.decal_uv[1] + d.decal_uv[1]) / 3.f;
+                    if (cu <= 0.f || cu >= 1.f || cv <= 0.f || cv >= 1.f) continue;
+                    const double e1[3]{b.position[0] - a.position[0], b.position[1] - a.position[1], b.position[2] - a.position[2]};
+                    const double e2[3]{d.position[0] - a.position[0], d.position[1] - a.position[1], d.position[2] - a.position[2]};
+                    const double x[3]{e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]};
+                    const double t = .5 * std::sqrt(x[0] * x[0] + x[1] * x[1] + x[2] * x[2]);
+                    area += t;
+                    for (int k = 0; k < 3; ++k) { c[k] += t * (a.position[k] + b.position[k] + d.position[k]) / 3.0; n[k] += x[k] * .5; }
+                    ++inside;
+                }
+                if (!inside || area <= 0) continue;
+                for (double& v : c) v /= area;
+                if (std::abs(c[0] - px) > reach || std::abs(c[1] - py) > reach || std::abs(c[2] - pz) > reach) continue;
+                const double nl = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+                std::printf("%-22s %-30s decal uv (%.2f %.2f)..(%.2f %.2f) inside %zu tris %.1f m2 centre (%.1f %.1f %.1f) normal (%.2f %.2f %.2f)\n", mat.name.c_str(),
+                            mat.retail->shader.c_str(), lo[0], lo[1], hi[0], hi[1], inside, area, c[0], c[1], c[2], n[0] / nl, n[1] / nl, n[2] / nl);
+                ++patches;
+            }
+            std::printf("%zu decal patches within %.0f m of (%.1f, %.1f, %.1f)\n", patches, reach, px, py, pz);
+            return 0;
+        }
+        if (argc >= 8 && std::string_view(argv[7]) == "coplanar") {
+            // pairs of meshes with triangles in the same plane (normals parallel, planes within 2 cm) that overlap, within reach of
+            // the point: the surfaces that z-fight unless one is biased (a banner on its wall). Per pair: the shared area (the
+            // smaller triangle of each overlapping pair, an upper bound), the plane gap range and both materials.
+            struct Tri { std::uint32_t m; float p[3][3]; float n[3]; float d; float lo[3], hi[3]; float area; };
+            std::vector<Tri> tris;
+            for (std::size_t i = 0; i + 3 <= g.indices.size(); i += 3) {
+                Tri t{};
+                t.m = g.vertices[g.indices[i]].material;
+                bool near = false;
+                for (int k = 0; k < 3; ++k) {
+                    const auto& v = g.vertices[g.indices[i + static_cast<std::size_t>(k)]];
+                    for (int c = 0; c < 3; ++c) t.p[k][c] = v.position[c];
+                    near = near || (std::abs(v.position[0] - px) <= reach && std::abs(v.position[1] - py) <= reach && std::abs(v.position[2] - pz) <= reach);
+                }
+                if (!near) continue;
+                const float e1[3]{t.p[1][0] - t.p[0][0], t.p[1][1] - t.p[0][1], t.p[1][2] - t.p[0][2]}, e2[3]{t.p[2][0] - t.p[0][0], t.p[2][1] - t.p[0][1], t.p[2][2] - t.p[0][2]};
+                float x[3]{e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]};
+                const float l = std::sqrt(x[0] * x[0] + x[1] * x[1] + x[2] * x[2]);
+                if (l < 1e-6f) continue;
+                t.area = .5f * l;
+                for (int c = 0; c < 3; ++c) {
+                    t.n[c] = x[c] / l;
+                    t.lo[c] = std::min({t.p[0][c], t.p[1][c], t.p[2][c]});
+                    t.hi[c] = std::max({t.p[0][c], t.p[1][c], t.p[2][c]});
+                }
+                t.d = t.n[0] * t.p[0][0] + t.n[1] * t.p[0][1] + t.n[2] * t.p[0][2];
+                tris.push_back(t);
+            }
+            struct Pair { double area = 0; float gap_lo = 1e9f, gap_hi = -1e9f; std::size_t count = 0; float at[3]{}; };
+            std::map<std::pair<std::uint32_t, std::uint32_t>, Pair> pairs;
+            for (std::size_t a = 0; a < tris.size(); ++a)
+                for (std::size_t b = a + 1; b < tris.size(); ++b) {
+                    const auto& s = tris[a];
+                    const auto& t = tris[b];
+                    if (s.m == t.m) continue;
+                    const float dot = s.n[0] * t.n[0] + s.n[1] * t.n[1] + s.n[2] * t.n[2];
+                    if (std::abs(dot) < .9995f) continue;
+                    bool apart = false;
+                    for (int c = 0; c < 3; ++c) apart = apart || s.lo[c] > t.hi[c] - .02f || t.lo[c] > s.hi[c] - .02f;
+                    // (an axis the plane is flat in has no extent: allow it)
+                    if (apart) {
+                        apart = false;
+                        for (int c = 0; c < 3; ++c) {
+                            const bool flat = s.hi[c] - s.lo[c] < .05f && t.hi[c] - t.lo[c] < .05f;
+                            apart = apart || (!flat && (s.lo[c] > t.hi[c] - .02f || t.lo[c] > s.hi[c] - .02f)) || (flat && (s.lo[c] > t.hi[c] + .02f || t.lo[c] > s.hi[c] + .02f));
+                        }
+                        if (apart) continue;
+                    }
+                    // the gap: t's centroid from s's plane
+                    const float cx = (t.p[0][0] + t.p[1][0] + t.p[2][0]) / 3.f, cy = (t.p[0][1] + t.p[1][1] + t.p[2][1]) / 3.f, cz = (t.p[0][2] + t.p[1][2] + t.p[2][2]) / 3.f;
+                    const float gap = s.n[0] * cx + s.n[1] * cy + s.n[2] * cz - s.d;
+                    if (std::abs(gap) > .02f) continue;
+                    auto& p = pairs[{std::min(s.m, t.m), std::max(s.m, t.m)}];
+                    p.area += std::min(s.area, t.area);
+                    p.gap_lo = std::min(p.gap_lo, std::abs(gap));
+                    p.gap_hi = std::max(p.gap_hi, std::abs(gap));
+                    if (!p.count) { p.at[0] = cx; p.at[1] = cy; p.at[2] = cz; }
+                    ++p.count;
+                }
+            std::vector<std::pair<double, std::pair<std::uint32_t, std::uint32_t>>> order;
+            for (const auto& [k, p] : pairs) order.push_back({p.area, k});
+            std::sort(order.rbegin(), order.rend());
+            const auto label = [&](std::uint32_t m) {
+                const auto& mat = district.map.materials[m - 1];
+                std::string name;
+                if (mat.retail) if (const auto* p = mat.retail->parameter("Name"); p && !p->values.empty()) name = p->values.front().substr(0, p->values.front().find("_0x"));
+                return (mat.retail ? mat.retail->shader : std::string("-")) + " " + name;
+            };
+            std::size_t shown = 0;
+            for (const auto& [area, k] : order) {
+                const auto& p = pairs[k];
+                std::printf("%7.2f m2 %4zu pairs gap %.4f..%.4f at (%.1f %.1f %.1f)\n      %s\n      %s\n", area, p.count, p.gap_lo, p.gap_hi, p.at[0], p.at[1], p.at[2],
+                            label(k.first).c_str(), label(k.second).c_str());
+                if (++shown >= 40) break;
+            }
+            std::printf("%zu mesh pairs with coplanar overlapping triangles within %.0f m of (%.1f, %.1f, %.1f); %zu triangles looked at\n", pairs.size(), reach, px, py, pz, tris.size());
+            return 0;
+        }
+        if (argc >= 9 && (std::string_view(argv[7]) == "shader" || std::string_view(argv[7]) == "name")) {
+            // "shader": every mesh whose shader name holds argv[8], wherever it is (the scrolling signs: model_diffuseanimmap and
+            // its kin); "name": every mesh within reach of the point with a parameter value holding argv[8] (case ignored: the
+            // material's authored name, its texture names). Prints its box, base coordinate range and material parameters.
+            const bool by_name = std::string_view(argv[7]) == "name";
+            const std::string wanted = lower_ascii(argv[8]);
+            std::size_t listed = 0;
+            for (std::size_t m = 1; m < boxes.size(); ++m) {
+                const auto& mat = district.map.materials[m - 1];
+                if (!boxes[m].triangles || !mat.retail) continue;
+                if (!by_name && mat.retail->shader.find(argv[8]) == std::string::npos) continue;
+                if (by_name) {
+                    const auto& bb = boxes[m];
+                    if (px < bb.lo[0] - reach || px > bb.hi[0] + reach || py < bb.lo[1] - reach || py > bb.hi[1] + reach || pz < bb.lo[2] - reach || pz > bb.hi[2] + reach) continue;
+                    bool hit = false;
+                    for (const auto& p : mat.retail->parameters)
+                        for (const auto& v : p.values) hit = hit || lower_ascii(v).find(wanted) != std::string::npos;
+                    if (!hit) continue;
+                }
+                float lo[2]{1e30f, 1e30f}, hi[2]{-1e30f, -1e30f};
+                for (const auto& v : g.vertices)
+                    if (v.material == m)
+                        for (int k = 0; k < 2; ++k) { lo[k] = std::min(lo[k], v.uv[k]); hi[k] = std::max(hi[k], v.uv[k]); }
+                const auto& b = boxes[m];
+                std::printf("%-22s %-30s tris %5zu box (%.1f %.1f %.1f)..(%.1f %.1f %.1f) uv (%.2f %.2f)..(%.2f %.2f)\n", mat.name.c_str(), mat.retail->shader.c_str(),
+                            b.triangles, b.lo[0], b.lo[1], b.lo[2], b.hi[0], b.hi[1], b.hi[2], lo[0], lo[1], hi[0], hi[1]);
+                for (const auto& p : mat.retail->parameters) {
+                    std::printf("    %s =", p.name.c_str());
+                    for (const auto& v : p.values) std::printf(" %s", v.c_str());
+                    std::printf("\n");
+                }
+                ++listed;
+            }
+            std::printf("%zu meshes with a shader holding \"%s\"\n", listed, argv[8]);
+            return 0;
+        }
+        std::size_t shown = 0;
+        for (std::size_t m = 1; m < boxes.size(); ++m) {
+            const auto& b = boxes[m];
+            if (!b.triangles || px < b.lo[0] - reach || px > b.hi[0] + reach || py < b.lo[1] - reach || py > b.hi[1] + reach || pz < b.lo[2] - reach || pz > b.hi[2] + reach) continue;
+            const auto& mat = district.map.materials[m - 1];
+            std::printf("%-22s %-34s tris %6zu box (%.1f %.1f %.1f)..(%.1f %.1f %.1f)\n", mat.name.c_str(), mat.retail ? mat.retail->shader.c_str() : "-", b.triangles,
+                        b.lo[0], b.lo[1], b.lo[2], b.hi[0], b.hi[1], b.hi[2]);
+            if (++shown >= 400) break;
+        }
+        std::printf("%zu meshes near (%.1f, %.1f, %.1f)\n", shown, px, py, pz);
+        return 0;
+    }
+    if (argc == 4 && std::string_view(argv[1]) == "--skate1-grade-map") {
+        // The colour layer as a text grid (one row per 8 m of z, one hex digit per 8 m of x: the region id's low nibble, '.' unpainted)
+        // for drawing it; argv[3] = the output file.
+        const auto data = resolve_skate1_data(argv[2]);
+        if (!data) { std::fprintf(stderr, "no Skate 1 world stream in %s\n", argv[2]); return 2; }
+        Skate1ColourLayer layer;
+        visit_skate1_world(*data, [&](const AtocRecord&, std::span<const std::uint8_t> bytes) { layer.add_arena(bytes); });
+        std::ofstream out(argv[3], std::ios::binary);
+        if (!out) return 2;
+        for (float z = -2500.f; z < 2100.f; z += 8.f) {
+            for (float x = -3600.f; x < 2700.f; x += 8.f) {
+                const auto r = layer.region_at(x, z);
+                const auto at = r ? std::find(kSkate1ColourRegions.begin(), kSkate1ColourRegions.end(), *r) : kSkate1ColourRegions.end();
+                out.put(at == kSkate1ColourRegions.end() ? '.' : static_cast<char>('0' + (at - kSkate1ColourRegions.begin()))); // cube index 0..8
+            }
+            out.put('\n');
+        }
+        return 0;
+    }
+    if (argc == 3 && std::string_view(argv[1]) == "--skate1-grade") {
+        // The colour grade's checks: the world-painter colour layer of the Sim arenas, then every BAM.loc locator that names a zone
+        // (<Category> DIST_financial ...) looked up in it: the layer must put the locator in the zone's own cube region.
+        const auto data = resolve_skate1_data(argv[2]);
+        if (!data) { std::fprintf(stderr, "no Skate 1 world stream in %s\n", argv[2]); return 2; }
+        Skate1ColourLayer layer;
+        visit_skate1_world(*data, [&](const AtocRecord&, std::span<const std::uint8_t> bytes) { layer.add_arena(bytes); });
+        std::printf("colour layer: %zu tiles\n", layer.tile_count());
+        const std::map<std::string, std::uint32_t> zone{{"dist_financial", 0x87}, {"dist_suburbs", 0x88}, {"dist_old_town", 0x89}, {"dist_urbanres", 0x8B},
+                                                       {"dist_outskirts", 0x99}, {"financial_xgames", 0x96}, {"old_town_planb", 0x97}};
+        std::map<std::string, std::array<std::size_t, 3>> table; // zone -> {in the zone's region, in another region, painted nowhere}
+        std::map<std::uint32_t, std::size_t> seen;
+        for (const auto& loc : read_skate1_locations(*data)) {
+            auto key = loc.category;
+            for (auto& c : key) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            const auto z = zone.find(key);
+            const auto region = layer.region_at(loc.transform[12], loc.transform[14]);
+            if (region) ++seen[*region];
+            if (z == zone.end()) continue;
+            ++table[loc.category][!region ? 2 : *region == z->second ? 0 : 1];
+        }
+        { // coherence: a painted world is a few large areas; a wrong child order makes a mosaic. Adjacent samples (8 m grid) that differ.
+            std::size_t samples = 0, changes = 0, painted = 0;
+            for (float z = -2400.f; z < 2100.f; z += 8.f) {
+                std::optional<std::uint32_t> previous;
+                for (float x = -3600.f; x < 2600.f; x += 8.f) {
+                    const auto here = layer.region_at(x, z);
+                    ++samples;
+                    painted += here.has_value();
+                    if (here && previous && *here != *previous) ++changes;
+                    previous = here;
+                }
+            }
+            std::printf("  coherence: %zu painted samples of %zu, %zu region changes between neighbours\n", painted, samples, changes);
+        }
+        { // continuity across the tile edges (tile edges lie on multiples of 128 m): a wrong child order breaks the regions at the edges
+            std::size_t ns_same = 0, ns_total = 0, ew_same = 0, ew_total = 0;
+            for (float edge = -3584.f; edge <= 2560.f; edge += 128.f) {
+                for (float along = -2500.f; along < 2100.f; along += 3.f) {
+                    const auto a = layer.region_at(along, edge - .5f), b = layer.region_at(along, edge + .5f); // across a z edge, walking x
+                    if (a && b) { ++ns_total; ns_same += *a == *b; }
+                    const auto c = layer.region_at(edge - .5f, along), d = layer.region_at(edge + .5f, along); // across an x edge, walking z
+                    if (c && d) { ++ew_total; ew_same += *c == *d; }
+                }
+            }
+            std::printf("  tile edges: z edges %zu of %zu samples continue, x edges %zu of %zu\n", ns_same, ns_total, ew_same, ew_total);
+        }
+        for (const auto& [name, c] : table) std::printf("  %-18s in its own region %zu, in another %zu, unpainted %zu\n", name.c_str(), c[0], c[1], c[2]);
+        for (const auto& loc : read_skate1_locations(*data)) // the named places: which cube each stands in
+            if (loc.name.starts_with("Z_")) {
+                const auto region = layer.region_at(loc.transform[12], loc.transform[14]);
+                std::printf("  %-16s (%7.1f, %7.1f) %-14s %s\n", loc.name.c_str(), loc.transform[12], loc.transform[14], loc.category.c_str(),
+                            region ? std::string(skate1_colour_cube_name(*region)).c_str() : "none");
+            }
+        for (const auto& [region, count] : seen) std::printf("  region 0x%02X (%s): %zu locators\n", region, std::string(skate1_colour_cube_name(region)).c_str(), count);
+        for (const auto region : kSkate1ColourRegions) {
+            const auto cube = read_skate1_colour_cube(*data, region);
+            std::printf("  cube %s: %zu bytes%s\n", std::string(skate1_colour_cube_name(region)).c_str(), cube.size(), cube.size() == 32 * 32 * 32 * 3 ? "" : "  (NOT 98304)");
+        }
+        return layer.tile_count() == 0 ? 1 : 0;
+    }
+    if (argc >= 3 && std::string_view(argv[1]) == "--skate1-arenas") {
+        // Diagnostic: the record types of every RW4 arena in a Skate 1 world stream (count, bytes), then the first world-painter
+        // layer records (type 0x00EB000F) as hex. Statistics and a few record bytes only.
+        const auto data = resolve_skate1_data(argv[2]);
+        if (!data) { std::fprintf(stderr, "no Skate 1 world stream in %s\n", argv[2]); return 2; }
+        const std::size_t want = argc >= 4 ? static_cast<std::size_t>(std::atoi(argv[3])) : 6;
+        std::map<std::uint32_t, std::pair<std::size_t, std::uint64_t>> types;
+        std::map<std::uint32_t, std::map<std::uint64_t, std::size_t>> layer_keys; // layer word -> key (region id) -> tiles holding it
+        std::map<std::uint32_t, std::size_t> layer_tiles;
+        std::size_t arenas = 0, shown = 0;
+        visit_skate1_world(*data, [&](const AtocRecord& record, std::span<const std::uint8_t> bytes) {
+            if (bytes.size() < 0x34 || std::memcmp(bytes.data() + 1, "RW4", 3) != 0) return;
+            const auto be = [&](std::size_t p) { return std::uint32_t(bytes[p]) << 24 | std::uint32_t(bytes[p + 1]) << 16 | std::uint32_t(bytes[p + 2]) << 8 | bytes[p + 3]; };
+            ++arenas;
+            const auto n = be(0x20), at = be(0x30);
+            for (std::uint32_t i = 0; i < n && at + 24ull * (i + 1) <= bytes.size(); ++i) {
+                const auto ptr = be(at + 24 * i), size = be(at + 24 * i + 8), type = be(at + 24 * i + 20);
+                auto& t = types[type];
+                ++t.first; t.second += size;
+                if (type == 0x00EB000F && shown < want && ptr + size <= bytes.size()) {
+                    ++shown;
+                    std::printf("layer record in asset type %08X id %016llX (%u bytes):", record.asset_type, static_cast<unsigned long long>(record.asset_id), size);
+                    for (std::uint32_t b = 0; b < size && b < 64; ++b) std::printf(" %02X", bytes[ptr + b]);
+                    std::printf("\n");
+                }
+                if (type == 0x00EB000F && size == 16 && ptr + size <= bytes.size()) { // quadtree index, key table index, layer, hash
+                    const auto key_record = be(ptr + 4), layer = be(ptr + 8);
+                    static int dumped = 0;
+                    if (layer == 19 && dumped < 3 && key_record < n && be(ptr) < n) {
+                        const auto qptr = be(at + 24 * be(ptr)), qsize = be(at + 24 * be(ptr) + 8);
+                        const auto kptr = be(at + 24 * key_record), ksize = be(at + 24 * key_record + 8);
+                        std::printf("colour layer tile of asset %016llX: quadtree %u bytes, key table %u bytes\n  quadtree:", static_cast<unsigned long long>(record.asset_id), qsize, ksize);
+                        for (std::uint32_t b = 0; b < qsize && b < 96; ++b) std::printf(" %02X", bytes[qptr + b]);
+                        std::printf("\n  keys:");
+                        for (std::uint32_t b = 0; b < ksize && b < 96; ++b) std::printf(" %02X", bytes[kptr + b]);
+                        std::printf("\n");
+                        ++dumped;
+                    }
+                    ++layer_tiles[layer];
+                    if (key_record < n) {
+                        const auto kptr = be(at + 24 * key_record), ksize = be(at + 24 * key_record + 8);
+                        for (std::uint32_t k = 0; k + 8 <= ksize && kptr + k + 8 <= bytes.size(); k += 8)
+                            ++layer_keys[layer][std::uint64_t(be(kptr + k + 4)) << 32 | be(kptr + k)];
+                    }
+                }
+            }
+        });
+        for (const auto& [layer, tiles] : layer_tiles) {
+            std::printf("layer word %u (0x%X): %zu tiles; region keys:", layer, layer, tiles);
+            for (const auto& [key, count] : layer_keys[layer]) std::printf(" %016llX x%zu", static_cast<unsigned long long>(key), count);
+            std::printf("\n");
+        }
+        std::printf("%zu RW4 arenas\n", arenas);
+        for (const auto& [type, t] : types) std::printf("  type %08X: %zu records, %llu bytes\n", type, t.first, static_cast<unsigned long long>(t.second));
+        return 0;
+    }
     if (argc == 3 && std::string_view(argv[1]) == "--skate1-district") {
-        const auto district = load_skate1_district(argv[2]);
+        // argv[2]: the Skate 1 disc image (read in place) or a data folder (resolve_skate1_data)
+        const auto data = resolve_skate1_data(argv[2]);
+        if (!data) { std::fprintf(stderr, "no Skate 1 world stream (content/world/stream/BAM.xst) in %s\n", argv[2]); return 2; }
+        const auto district = load_skate1_district(*data);
         const auto& st = district.stats;
         std::printf("Skate 1 district: %zu models, %zu meshes, %zu textures, %zu collision meshes, %zu rails\n",
                     st.models, st.meshes, st.textures, st.collision_meshes, st.rails);
         std::printf("  %zu vertices, %zu triangles, %zu notes, %.0f ms\n", district.map.geometry.vertices.size(),
                     district.map.geometry.indices.size() / 3, district.notes.size(), st.total_ms);
         for (std::size_t i = 0; i < district.notes.size() && i < 5; ++i) std::printf("  %s\n", district.notes[i].c_str());
+        { // the materials' shaders, texture roles and parameter names (what the renderer has to understand)
+            std::map<std::string, std::size_t> shaders, roles, params;
+            for (const auto& m : district.map.materials) {
+                if (!m.retail) { ++shaders["(no retail record)"]; continue; }
+                ++shaders[m.retail->shader];
+                for (const auto& b : m.retail->bindings) ++roles[b.role];
+                for (const auto& p : m.retail->parameters) ++params[p.name];
+            }
+            for (const auto& [name, count] : shaders) std::printf("  shader %-40s %zu\n", name.c_str(), count);
+            for (const auto& [name, count] : roles) std::printf("  role %-20s %zu\n", name.c_str(), count);
+            for (const auto& [name, count] : params) std::printf("  param %-30s %zu\n", name.c_str(), count);
+        }
         return district.map.geometry.indices.empty() || st.collision_meshes == 0 ? 1 : 0;
     }
     if (argc < 4) { std::fprintf(stderr, "usage: skate3_district_check <data dir> <District> MAP.skate [--dump N] [--native]\n"); return 2; }

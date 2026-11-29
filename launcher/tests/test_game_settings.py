@@ -51,12 +51,14 @@ def test_path_settings_have_file_and_folder_pickers(qtbot, tmp_path: Path) -> No
     from PyQt5.QtWidgets import QPushButton
     from gui.game_settings_panel import GameSettingsPanel
     config = tmp_path / "config.ini"
-    config.write_text("[online]\n# Your Skate 2: its disc image or a folder.\nskate2_data =\n# Your name.\nonline_name =\n", encoding="utf-8")
+    config.write_text("[online]\n# Your Skate 2: its disc image or a folder.\nskate2_data =\n# Your Skate 1: its disc image or a folder.\n"
+                      "skate1_data =\n# Your name.\nonline_name =\n", encoding="utf-8")
     panel = GameSettingsPanel()
     qtbot.addWidget(panel)
     panel.set_file(config)
     names = {button.objectName() for button in panel.findChildren(QPushButton)}
     assert {"pick_skate2_data_file", "pick_skate2_data_folder"} <= names  # the Skate 2 ISO or its folder
+    assert {"pick_skate1_data_file", "pick_skate1_data_folder"} <= names  # the Skate 1 ISO or its folder
     assert not any(name.startswith("pick_online_name") for name in names)  # a plain text setting has none
 
 

@@ -139,7 +139,9 @@ struct Mission {
     std::optional<std::uint64_t> spot_trigger_volume_id;
 };
 struct MapFilter { std::string id,label,helper,source; };
-struct MapLocation { std::string id,title,description,locator; std::array<float,16> transform{}; };
+// section (HOST, not serialized): the sub-heading the row is listed under inside its district's list ("" = none). Rows keep the
+// sections' first-seen order, each section sorted by title under a header row (viewer/examples/mission_host.hpp).
+struct MapLocation { std::string id,title,description,locator; std::array<float,16> transform{}; std::string section; };
 // group (HOST): the Locations tab's category the district is listed under ("" = the tab itself; "Skater XL Maps" for those maps)
 struct MapDistrict { std::string world,title,helper; std::vector<MapLocation> locations; std::string group; };
 struct ProgressionOperation { std::string method,target; };

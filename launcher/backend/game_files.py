@@ -6,13 +6,15 @@ The game (tools/deck_viewer/playtest_layout.hpp) finds them in `gamedata\\` besi
   Title Update 3         a bare default.xexp or an STFS title-update package, in gamedata\\ or gamedata\\DLC\\
   Skate 3 DLC            STFS packages in gamedata\\DLC\\
   Skate 2                config.ini `skate2_data` = a Skate 2 disc image or a folder holding data\\db\\db.big
+  Skate 1                config.ini `skate1_data` = the Skate 1 disc image (Skate 1 has no DLC and no title update), or a folder
+                         holding data\\content\\world\\stream\\BAM.xst; the game reads the image in place, nothing is extracted
 Picked files are linked into the folder (a hard link on the same drive, else a copy); the player's own file is never moved,
 changed or written to. Reading a disc image or package header here is read-only and small: the disc volume check plus a path
 lookup, and the package header fields (a vendored slice of tools/setup/xdvdfs.py and tools/setup/stfs.py, because the launcher
 is frozen with PyInstaller and cannot import from tools/).
 
-Skate 1 is listed as "coming later": to add it, give its GameEntry in GAMES `available=True` and add its rows in
-`GameFiles.items` and its actions in `GameFiles.pick`.
+A game that is not ready yet is listed with `GameEntry(..., available=False, note=...)` ("coming later"); to add one, make it
+available and add its rows in `GameFiles.items` and its actions in `GameFiles.pick`.
 """
 from __future__ import annotations
 
@@ -33,6 +35,9 @@ PARTITION_OFFSETS = (0, 0x0FD90000, 0x02080000, 0x18300000)
 STFS_MAGICS = (b"LIVE", b"PIRS", b"CON ")
 SKATE3_TITLE = 0x454108E6
 TITLE_UPDATE_TYPE = 0xB0000
+SKATE1_MARKER = "data/content/world/stream/BAM.xst"   # what only a Skate 1 disc (or its data folder) holds: San Vanelona's world stream
+SKATE1_COMMENT = ("Your Skate 1: its disc image (the Xbox 360 .iso, read in place; Skate 1 had no DLC), or a folder holding",
+                  "data\\content\\world\\stream\\BAM.xst. Adds San Vanelona as it was in Skate 1 to the map list. Empty = no Skate 1.")
 ONLINE_NAME = re.compile(r"^[A-Za-z0-9 \-_']{0,16}$")
 ISO_NOTE_LINES = ("# Your Skate 3 disc image, chosen when the game asked for it (the game reads it where it is).",
                   "# Delete this file to choose another one, or put the ISO itself in this folder.")
@@ -53,7 +58,7 @@ class GameEntry:
 GAMES = (
     GameEntry("skate3", "Skate 3"),
     GameEntry("skate2", "Skate 2"),
-    GameEntry("skate1", "Skate 1", available=False, note="Coming in a later build"),
+    GameEntry("skate1", "Skate 1"),
 )
 
 
@@ -362,6 +367,54 @@ class GameFiles:
     def add_skate2_dlc(self, paths: list[Path]) -> PickResult:
         return self._add_dlc(paths, self.skate2_dlc_folder, "Skate 2")
 
+    # -- Skate 1 (no DLC, no title update: the disc image is all there is) --
+    def skate1_value(self) -> str:
+        if not self.config.is_file():
+            return ""
+        setting = find_setting(GameSettings(self.config).load(), "skate1_data")
+        return setting.value.strip() if setting else ""
+
+    @staticmethod
+    def _skate1_folder_ok(path: Path) -> bool:
+        """A data folder with San Vanelona's world stream: the folder holding content\\, or the one holding data\\content\\."""
+        return any((base / "content" / "world" / "stream" / "BAM.xst").is_file() for base in (path, path / "data"))
+
+    def skate1_state(self) -> tuple[bool, str]:
+        """(usable, text): the chosen Skate 1 disc image or data folder and whether it holds San Vanelona's world stream."""
+        value = self.skate1_value()
+        if not value:
+            return False, "missing"
+        path = Path(value)
+        if path.is_dir():
+            ok = self._skate1_folder_ok(path)
+        elif path.is_file():
+            ok = disc_has(path, SKATE1_MARKER) is True
+        else:
+            return False, f"{value} (not found)"
+        return ok, value if ok else f"{value} (no Skate 1 data in it)"
+
+    def pick_skate1(self, path: Path) -> PickResult:
+        path = Path(path)
+        if path.is_dir():
+            if not self._skate1_folder_ok(path):
+                raise GameFileError(f"{path.name} has no content\\world\\stream\\BAM.xst: choose the folder that holds Skate 1's "
+                                    "data folder.")
+        else:
+            has = disc_has(path, SKATE1_MARKER)
+            if has is None:
+                raise GameFileError(f"{path.name} is not an Xbox 360 game disc image.")
+            if not has:
+                raise GameFileError(f"{path.name} is a disc image, but not a Skate 1 disc (it has no {SKATE1_MARKER}).")
+        if not self.config.is_file():
+            raise GameFileError("Start the game once to make its settings file (config.ini), then pick Skate 1.")
+        settings = GameSettings(self.config).load()
+        if not set_option(settings, "skate1_data", str(path)):
+            # a config.ini of an older build has no such line yet: put it under skate2_data's
+            if not settings.add_after("skate2_data", "skate1_data", str(path), SKATE1_COMMENT):
+                raise GameFileError("This config.ini has no skate1_data setting (an older build).")
+        settings.save()
+        return PickResult(f"Skate 1: {path} (read where it is, not copied).", [path])
+
     # -- the rows --
     def items(self) -> list[FileItem]:
         iso, where = self.skate3_iso()
@@ -369,6 +422,7 @@ class GameFiles:
         dlc = self.skate3_dlc()
         s2_ok, s2_text = self.skate2_state()
         s2_dlc = self.skate2_dlc()
+        s1_ok, s1_text = self.skate1_state()
         rows = [
             FileItem("skate3_iso", "Skate 3", "Disc image", "ok" if iso else "missing",
                      (f"{iso}" + (" (from iso.txt)" if where == "iso.txt" else "")) if iso
@@ -387,6 +441,10 @@ class GameFiles:
                      (f"{len(s2_dlc)} package(s) in gamedata\\skate2\\DLC" if s2_dlc else "Optional")
                      + ", kept for later (not read by the game yet)", (("Add DLC...", "skate2_dlc"),)),
         ]
+        # Skate 1: the disc image only (the game had no DLC)
+        rows.append(FileItem("skate1_data", "Skate 1", "Disc image", "ok" if s1_ok else "optional",
+                             s1_text if s1_text != "missing" else "Optional: San Vanelona as it was in Skate 1 (the game had no DLC)",
+                             (("ISO...", "skate1_iso"),)))
         for entry in GAMES:
             if not entry.available:
                 rows.append(FileItem(entry.key, entry.title, "Disc image and DLC", "soon", entry.note))
@@ -404,4 +462,6 @@ class GameFiles:
             return self.pick_skate2(paths[0])
         if action == "skate2_dlc":
             return self.add_skate2_dlc(paths)
+        if action in ("skate1_iso", "skate1_folder"):
+            return self.pick_skate1(paths[0])
         raise GameFileError(f"Unknown pick: {action}")
