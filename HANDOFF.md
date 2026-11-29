@@ -15,22 +15,74 @@ HOW THIS FILE WORKS
   reproduction, 5 Open problems and failed checks, 6 Next actions in order. Replace stale state with the real current state; do not copy an old
   chat prompt over newer work. Stable preferences go in PROJECT_MEMORY.md, findings and proof in research/. The rules for every session: AGENTS.md.
 
-LIVE AREAS (as of 2026-11-29; the latest entry for each is in full below; GitHub main is 1a7a16b4)
+LIVE AREAS (as of 2026-11-29; the latest entry for each is in full below; GitHub main is c2790db6)
 - Custom maps / Blender: CUSTOM MAPS DRAWN FAST (nearest first, LODs, Map Picture camera; pushed), then MAP
   PACKS, BLENDER LIGHTS, SESSION SPOTS (pushed). The base design is a footnote.
 - Skater XL maps: SKATER XL MAPS: ONLY THE LINKED FOLDERS (pushed); more bug fixing on branch `skaterxl`. The first version is a footnote.
 - Skate 3.exe icon: fixed and pushed; checked in playtest 770888 (RT_GROUP_ICON in the exe) (SKATE 3.EXE ICON).
 - Online: ONLINE FIXES + CUSTOM CHALLENGES ONLINE (pushed). Older online work is footnoted; research/ONLINE.md.
-- Edit Skater / cosmetics: COSMETIC BUILDER, then the 2026-11-28 EDIT SKATER / COSMETICS block (both pushed). research/modding/CUSTOM_COSMETICS.md.
+- Edit Skater / cosmetics: EDIT SKATER: UNDERSHIRT PICKER ... TAKE A TOP OFF (merged into local main, NOT pushed), COSMETIC BUILDER, then the 2026-11-28 EDIT SKATER / COSMETICS block (both pushed). research/modding/CUSTOM_COSMETICS.md.
 - Launcher: LAUNCHER CLEANUP (pushed), then COSMETIC BUILDER FITS THE WINDOW (pushed); the two-exe game folder is in
   SKATE 3 CPP SYNC. launcher/README.md.
 - Mods: DEBUG CAMERA TOGGLE, DRIFTY'S feature/ce-mods-nov26 MERGED (pushed). Media Controls, Neon Indicators, custom cosmetics are footnotes.
 - Camera / clock: NO BIG-AIR SLOW MOTION (pushed).
-- Cheat codes: ONION (local main, NOT pushed); TU3's codes are in research/CHEAT_CODES.md.
+- Cheat codes: ONION (pushed); TU3's codes are in research/CHEAT_CODES.md.
 - Playtest builds: made by the CE main session (tools/make_playtest.py, docs/TEST_FOLDER.md; layout in SKATE 3 CPP SYNC); older build entries are footnotes.
-- Entries below that say "not pushed" / "not merged" (online, cosmetics, launcher, Drifty merge) are out of date: everything up to 1a7a16b4 is pushed.
+- Entries below that say "not pushed" / "not merged" (online, cosmetics, launcher, Drifty merge) are out of date: everything up to c2790db6 is pushed.
 
 ENTRIES, NEWEST FIRST
+
+COMMUNITY EDITION: EDIT SKATER: UNDERSHIRT PICKER FOR OPEN JACKETS, TAKE A TOP OFF (2026-11-29, branch `edit-skater` from main 03ea4d94, worktree
+..\skate3-ce-edit-skater, side session of the CE main session; user: "the outtorsos in skate 3 that select a white undershirt that
+actually uses the same UVs as the normal shirts have a button that when clicked takes you to the normal tshirt select menu so you can
+pick the undershirt")
+- Research (research/CREATE_A_SKATER.md "Undershirts"): the tops that ask for an inner torso are the open jackets / zip hoodies /
+  open shirts (`InnerCutTypeRequired`: 18 models, 157 shop parts; male "under open long sleeve", female "under shortsleeve"). The game
+  has exactly two InnerTorso parts, a male and a female T-shirt mesh with a white picture (`cac_cloth`, diffuse / decal2 / normal, the
+  same channels as every T-shirt). The port always derived the record's inner torso (the white one); a player could not pick one.
+- Done: a T-shirt's picture on the retail inner mesh is one more InnerTorso part (`PartDb::add_undershirt_parts`: 478 with the DLC
+  data, one per picture, pack tees included; the grid never lists InnerTorso parts). Edit Clothing gets an **Undershirt** row (option
+  120) while the worn style of the top needs one (a jacket's closed style has none; stepping the wear style row to the open style adds
+  it). A opens the normal T-Shirts list titled Undershirt (Filters and search work): first the plain white one (the remove slot, puts
+  the retail one back), then the T-shirt worn under the top (check mark, the highlight starts on it); highlighting previews it under the
+  top, A wears it and returns to the top's Edit Clothing, B leaves it as it was. The choice is the record's InnerTorso part: kept while
+  a top that needs none is worn, saved in SKATER.P (and the recipe) and read back, and in the profile text going into the game. The
+  inner torso is never cloth (cas_live_skater.hpp). The 6 colour-mask blank tees are not offered.
+- Checked: ctest cas_dlc_tests (both databases: every top that asks has the retail inner of its cut; every plain T-shirt has its
+  InnerTorso part; the session picks one, an open jacket's profile text names it, a top without a need hides it and the choice
+  stays, Finish writes it and the saved skater reads back), cas_geometry / cas_material / cas_retail / custom_cosmetics /
+  memcard_save / skater_setups tests, no_new_private_reads: all pass (build/game Release). Hidden runs (`--hidden --mute-audio
+  --no-controller --physics-mode easy --scene-picker --cas`, scratch profile): male Track Jacket and Coaches Jacket, female Track
+  Jacket: Option 2 adds the row, the list, the preview, the pick (Trefoil Tee, Gonz Tee), the plain white one back, B; the Trefoil Tee
+  worn and under the jacket have the logo and hem tag in the same place (same UVs); the Example PBR Tee (a pack tee) goes under a
+  jacket too.
+- Not checked: by hand with a pad; online (other players build a skater from its profile text, so they should see it: unseen);
+  a long-sleeve T-shirt's picture on the short-sleeve mesh (its sleeves are under the jacket's);
+  the undershirt is not recolourable (the Colour rows still tint the top only); searching the jackets list, then picking an
+  undershirt, ends that search (a list entered again starts unfiltered). memcard_save_tests' CasSession check did not run here (no
+  local/saves).
+- Test folder (user: "make a test folder so i can try it"): `.TESTING BUILDS\Skate 3 Community Edition - Edit Skater` in the clone,
+  build 215092, refreshed with the take-off entries as build 785629, then with the pants one as build 113134 (tools/make_test_folder.py, `--no-addon-install`; launcher.exe + skate 3.exe + gamedata). The exe holds the feature
+  (strings checked) and starts clean hidden; the Edit Skater flow itself was checked in build/game's deck viewer, not through this
+  exe's crossbar. The run also rewrote `.TESTING BUILDS\skate3_map_tools.zip` (the add-on zip, from this branch's add-on).
+- TAKE A TOP OFF (user, after trying the folder: "we are still missing the buttons on normal shirts n shi to take them off so if you
+  have a shirt on you just cant take it off"): the five top lists (T-Shirts, Button Shirts, Hoodies, Jackets, Sweaters) now start
+  with the remove entry the hats / glasses lists have ("Remove Item"). It gives the bare torso (`remove(outer_torso)`: the first
+  skinned torso of the skater's gender in the arm's tone, isTopless; the code was already there for the tattoo flow's shirt toggle;
+  `bare_torso_part()` now shared). Highlighting it previews the bare torso; a top list opens on the top that is worn (index 1), not
+  on the remove entry (whose preview would show the skater shirtless at once). Retail's IsNullablePartSlot has no OuterTorso, so this
+  is HOST. Checked in the deck viewer (hidden): T-Shirts (take off the worn tank, reopen: the list starts on remove) and Jackets (wear
+  the Track Jacket, reopen: opens on it with the check mark, left = shirtless preview, A = shirtless in Merchandise); Button Shirts,
+  Hoodies and Sweaters use the same list code, not looked at one by one. PANTS TOO (user: "pants do shoes dont"): the Pants list gets
+  the same Remove Item entry; the game has no Underwear parts (0) and no bare-leg-only state (the Leg parts are the skin under a
+  pair of shorts / jeans: removing the pants with no pants part leaves no lower body), so it puts on the white retro shorts, the
+  retail's own stand-in for no pants (the lower tattoo view, sub_825FB8C8; `bare_pants_part()`, shared with `toggle_pants`); the
+  pants colour is cleared as for any newly worn item; the list opens on the worn pants; highlighting the entry previews the shorts.
+  Checked hidden (male: Grass Roots Denim -> Remove Item -> the white retro shorts with the red trim; female not run, the shorts'
+  part ids exist for both genders in cas_dlc_tests). Shoes: left alone (user). cas / custom cosmetics / memcard ctests pass.
+  The test folder was refreshed (see its line below).
+- COMMITTED on edit-skater (user: "cool push it all to main"); merged into main by the CE main session (merge commit, cas ctests
+  rerun on the merge).
 
 COMMUNITY EDITION: CHEAT CODE ONION: EVERY HAT 5X BIGGER (2026-11-29, on main, CE main session; user: "add a cheat code to the game
 where you type onion and makes all the hats in the game 5x bigger use the scale shi that miniskaters uses to do this")
