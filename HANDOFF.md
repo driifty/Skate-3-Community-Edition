@@ -18,7 +18,7 @@ HOW THIS FILE WORKS
 LIVE AREAS (as of 2026-11-29; the latest entry for each is in full below; GitHub main is 149b31ca, then this list's status fix)
 - Custom maps / Blender: CUSTOM MAPS DRAWN FAST (nearest first, LODs, Map Picture camera; pushed), then MAP
   PACKS, BLENDER LIGHTS, SESSION SPOTS (pushed). The base design is a footnote.
-- Skater XL maps: SKATER XL MAPS: ONLY THE LINKED FOLDERS (pushed); more bug fixing on branch `skaterxl`. The first version is a footnote.
+- Skater XL maps: SKATER XL GRIND SPLINES (merged into local main, not pushed), SKATER XL MAPS: ONLY THE LINKED FOLDERS (pushed). The first version is a footnote.
 - Skate 3.exe icon: fixed and pushed; checked in playtest 770888 (RT_GROUP_ICON in the exe) (SKATE 3.EXE ICON).
 - Online: COMMUNITY EDITION: BUG TESTING ROUND 2, then ONLINE FIXES + CUSTOM CHALLENGES ONLINE (all pushed). Older online work is footnoted; research/ONLINE.md.
 - Edit Skater / cosmetics: EDIT SKATER: MULTI-SELECT RINGS AND NECKLACES (merged into local main, not pushed), CUSTOM COSMETICS MESHES: FEMALE CLOTHING ... CE_WOMEN MOD, then
@@ -37,6 +37,31 @@ LIVE AREAS (as of 2026-11-29; the latest entry for each is in full below; GitHub
 - Entries below that say "not pushed" / "not merged" (online, cosmetics, launcher, Drifty merge, Skate 1, Skate 2, cosmetics meshes) are out of date: everything up to 149b31ca is pushed.
 
 ENTRIES, NEWEST FIRST
+
+COMMUNITY EDITION: SKATER XL GRIND SPLINES: TOO LOW, NO COLLISION UNDER (2026-11-29, branch `skaterxl` from 11e89ac3, worktree
+..\skate3-ce-skaterxl (removed); session ce-skaterxl-bugs; user: "theres a major issue with splines, alot are placed too low and so sliding
+doesnt actually work it, and then also some splines dont have collision underneath on skater xl maps so there needs to be fix for that")
+- Cause (from Skater XL's own managed code, read reflection-only, nothing run; research/SKATERXL_MAPS.md "Grind lines"): maps made
+  with SkaterXL.Map `GrindSpline` keep the line in `splinePoints`; the loader took the line from the object's CHILDREN (the box
+  colliders hung under it: lower, at the segment middles). Other lines sat inside or a little over their colliders, or over nothing:
+  Skater XL's board follows the spline wherever it is, the game's TU3 grind needs the cross-section in the collision round the line.
+  And every SplineComputer was a rail (fairy lights, inactive objects: 1,026).
+- assets/src/skaterxl_map.cpp "grinds": SplineComputers on active objects with an enabled collider on them / below them (Skater XL:
+  GrindTrigger + GetComponentInParent on Grindable / Coping colliders); GrindSpline lines from their own points; `Grinds` /
+  "GrindSpline" children as CustomMapGrindablesCreator takes them. `fit_rails_to_collision`: each line moved as one onto the top face
+  within 6 cm across (median offset; raise <= 30 cm, lower <= 10 cm); bare 0.25 m pieces get a 5 x 5 cm collision bar (0.5 m boxes),
+  surface from the tag / name. Log line `SKATERXL grind lines: ...`; SKATERXL_RAIL_DIAG=1 logs spline objects and fitted lines.
+- Inspector (assets/tools/skaterxl_inspect.cpp): `--rails`, `--rails-verbose`, `--probe X,Y,Z [--bake]`.
+- Checked: survey of all 105 map files (inspector): lines under their top face 449 -> 12, over it 348 -> 9, no top face 722 -> 12,
+  nothing solid within 60 cm 622 -> 6 (379 raised, 204 lowered, 620 barred). Hidden runs of the game (Easy, launched along a line):
+  Hawaiian Vacation GrindSpline ledge 101 of 102 ticks in a 50-50; BerlinXL bars 90 / 64 / 72 ticks, one dropped onto 20; Glenora bar
+  34; a slanted ledge on real collision 65. ctest 230 / 230 (build/game Release). Not tried by hand.
+- Test folder `<clone>\.TESTING BUILDS\Skate 3 Community Edition - Skater XL`, build 368590 (make_test_folder.py, launcher rebuilt
+  with the clone's launcher venv python, --no-addon-install; SCEPatchRuntime.dll restored after). Smoke (its skate 3.exe, hidden,
+  `retail <Hawaiian Vacation> --skaterxl-maps <Maps> --physical-skater`): 97 maps listed, 411 rails, SHUTDOWN clean, validation 0.
+  The user links the maps folder in its launcher (Folder... picker).
+- COMMITTED on branch `skaterxl` (user: "Commit now"), then the worktree was removed (user: "clean up your workspace after"); the
+  branch and the test folder are kept. Merged into main 2026-11-29 (user: "merge both into main"), not pushed.
 
 COMMUNITY EDITION: EDIT SKATER: MULTI-SELECT RINGS AND NECKLACES (2026-11-29, branch `edit-skater-multiselect` from main 5cb4c246,
 worktree ..\skate3-ce-edit-skater, side session of the CE main session; user: "make so things like rings and necklaces can be

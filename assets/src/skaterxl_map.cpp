@@ -48,6 +48,7 @@ enum : std::int32_t {
 // Skater XL's own layers and tags (its globalgamemanagers TagManager; map projects are made from its mod tools' project, which
 // carries the same lists). Layers whose colliders are triggers or editor helpers are not solid.
 constexpr std::int64_t kLayerGrindTriggers = 13, kLayerNoCollision = 21, kLayerCopingDetection = 23, kLayerMapEditor = 25;
+constexpr std::int64_t kLayerGrindable = 12, kLayerCoping = 16; // the grind layers (SkaterXL.Core LayerUtility.GrindableMask)
 constexpr std::int64_t kTagFirst = 20000; // the first user tag
 constexpr const char* kTags[] = {"Concrete", "Wood", "Metal", "SpawnPoint", "AutoRevert", "AutoPumpAndRevert", "Grind_Concrete",
                                  "Grind_Metal", "Surface_Concrete", "Surface_Wood", "Surface_Brick", "Surface_Tarmac",
@@ -279,6 +280,245 @@ std::optional<TextureFormat> bc_format(std::int64_t unity_format) {
     case 27: return TextureFormat{GpuTextureFormat::bc5, 4, 16};  // BC5
     default: return std::nullopt;
     }
+}
+
+// ---------------------------------------------------------------------------------------------------------------- grind lines
+// HOST (2026-11-29; user: "alot [of splines] are placed too low and so sliding doesnt actually work", "some splines dont have
+// collision underneath"). Skater XL grinds its spline wherever the map put it; the game's grind (TU3, tools/deck_viewer
+// grind_core prepare_surface / resolve_surface) reads the rail's cross-section from the collision round the line: probes 9 cm
+// either side reaching 4 cm up and down, one 9 cm above it across the line (a hit there = blocked), and the board rides the line.
+// So a line inside its collider (under the top face; Hawaiian Vacation's map-tool boxes sit 4 cm over theirs), one floating a few
+// cm over it, or one with nothing under it (a bar drawn with no collider; a collider left at the object's origin) does not slide.
+// Each line point is moved onto the up-facing solid face within kReach of it across (ledge lines run along a top face's border):
+// up to kRaise when it is under one, else down to kLower when it floats over one; a line with nothing solid within kBare gets a
+// thin bar of collision hanging from it (the top face through the line, kBar square), as the Skater XL map tools hang box
+// colliders from their GrindSpline lines (SkaterXL.Map GrindSpline.GetBoxColliderFor). All in the game's (right-handed) space.
+struct RailFit { std::size_t raised = 0, lowered = 0, barred = 0; double median_raise = 0.0, barred_length = 0.0; };
+RailFit fit_rails_to_collision(custom_map::File& file, const std::vector<std::string>& rail_surface,
+                               const std::function<std::uint32_t(const std::string&)>& surface_index, std::uint32_t& object_id,
+                               const std::function<void(const std::string&)>& log) { // log: each moved / barred line (empty: none)
+    constexpr double kReach = 0.06, kRaise = 0.30, kLower = 0.10, kOnTop = 0.01, kBare = 0.05, kBar = 0.05, kStep = 0.25, kCell = 1.0;
+    constexpr int kBarPiece = 2; // kStep pieces a bar box spans at most (0.5 m)
+    using P = std::array<double, 3>;
+    const auto sub3 = [](const P& a, const P& b) { return P{a[0] - b[0], a[1] - b[1], a[2] - b[2]}; };
+    const auto dot3 = [](const P& a, const P& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+    const auto cross3 = [](const P& a, const P& b) { return P{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; };
+    const auto to_p = [](const std::array<float, 3>& v) { return P{v[0], v[1], v[2]}; };
+    RailFit fit;
+    if (file.rails.empty()) return fit;
+    // the cells (kCell in x / z) the lines pass through, and the solid triangles over them
+    const auto cell_of = [&](double v) { return static_cast<std::int64_t>(std::floor(v / kCell)); };
+    const auto key = [](std::int64_t x, std::int64_t z) { return (x << 32) ^ (z & 0xffffffffll); };
+    std::unordered_map<std::int64_t, std::vector<std::uint32_t>> cells;
+    const auto samples_of = [&](const custom_map::Rail& r) {
+        std::vector<P> pts;
+        for (std::size_t i = 0; i + 1 < r.points.size(); ++i) {
+            const P a = to_p(r.points[i]), b = to_p(r.points[i + 1]);
+            const int n = std::max(1, static_cast<int>(std::ceil(std::sqrt(dot3(sub3(b, a), sub3(b, a))) / kStep)));
+            for (int s = 0; s < n; ++s) { const double t = static_cast<double>(s) / n; pts.push_back({a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t}); }
+        }
+        if (!r.points.empty()) pts.push_back(to_p(r.points.back()));
+        return pts;
+    };
+    for (const auto& r : file.rails)
+        for (const auto& p : samples_of(r))
+            for (int dx = -1; dx <= 1; ++dx)
+                for (int dz = -1; dz <= 1; ++dz) cells.try_emplace(key(cell_of(p[0]) + dx, cell_of(p[2]) + dz));
+    for (std::uint32_t i = 0; i < file.collision.size(); ++i) {
+        const auto& t = file.collision[i];
+        if (t.flags & 1u) continue; // the respawn floor
+        // (in every cell its bounds reach, widened by the farthest a query looks: a point's own cell then holds all it needs)
+        constexpr double margin = std::max(kReach, kBare) + 0.01;
+        const double x0 = std::min({t.points[0][0], t.points[1][0], t.points[2][0]}) - margin, x1 = std::max({t.points[0][0], t.points[1][0], t.points[2][0]}) + margin;
+        const double z0 = std::min({t.points[0][2], t.points[1][2], t.points[2][2]}) - margin, z1 = std::max({t.points[0][2], t.points[1][2], t.points[2][2]}) + margin;
+        const auto cx0 = cell_of(x0), cx1 = cell_of(x1), cz0 = cell_of(z0), cz1 = cell_of(z1);
+        if ((cx1 - cx0 + 1) * (cz1 - cz0 + 1) <= 4096) {
+            for (auto cx = cx0; cx <= cx1; ++cx)
+                for (auto cz = cz0; cz <= cz1; ++cz)
+                    if (const auto it = cells.find(key(cx, cz)); it != cells.end()) it->second.push_back(i);
+        } else {
+            for (auto& [k, list] : cells) { // a huge triangle (a ground plane): the wanted cells it covers
+                const std::int64_t cx = k >> 32, cz = static_cast<std::int32_t>(k & 0xffffffffll);
+                if (cx >= cx0 && cx <= cx1 && cz >= cz0 && cz <= cz1) list.push_back(i);
+            }
+        }
+    }
+    const auto closest = [&](const P& p, const P& a, const P& b, const P& c) { // Ericson, Real-Time Collision Detection 5.1.5
+        const P ab = sub3(b, a), ac = sub3(c, a), ap = sub3(p, a);
+        const auto at = [&](double s, double u) { return P{a[0] + ab[0] * s + ac[0] * u, a[1] + ab[1] * s + ac[1] * u, a[2] + ab[2] * s + ac[2] * u}; };
+        const double d1 = dot3(ab, ap), d2 = dot3(ac, ap);
+        if (d1 <= 0 && d2 <= 0) return a;
+        const P bp = sub3(p, b);
+        const double d3 = dot3(ab, bp), d4 = dot3(ac, bp);
+        if (d3 >= 0 && d4 <= d3) return b;
+        const double vc = d1 * d4 - d3 * d2;
+        if (vc <= 0 && d1 >= 0 && d3 <= 0) return at(d1 / (d1 - d3), 0);
+        const P cp = sub3(p, c);
+        const double d5 = dot3(ab, cp), d6 = dot3(ac, cp);
+        if (d6 >= 0 && d5 <= d6) return c;
+        const double vb = d5 * d2 - d1 * d6;
+        if (vb <= 0 && d2 >= 0 && d6 <= 0) return at(0, d2 / (d2 - d6));
+        const double va = d3 * d6 - d5 * d4;
+        if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) { const double w = (d4 - d3) / ((d4 - d3) + (d5 - d6)); return at(1 - w, w); }
+        const double den = 1.0 / (va + vb + vc);
+        return at(vb * den, vc * den);
+    };
+    const auto near_list = [&](const P& p) -> const std::vector<std::uint32_t>* {
+        const auto it = cells.find(key(cell_of(p[0]), cell_of(p[2])));
+        return it == cells.end() ? nullptr : &it->second;
+    };
+    // how far a line point is from the top face it belongs on (0: on one already); nullopt when there is none within reach
+    const auto fitted_offset = [&](const P& p) -> std::optional<double> {
+        const auto* list = near_list(p);
+        if (!list) return std::nullopt;
+        double above = INFINITY, below = -INFINITY;
+        for (const auto i : *list) {
+            const auto& t = file.collision[i];
+            const P a = to_p(t.points[0]), b = to_p(t.points[1]), c = to_p(t.points[2]);
+            const P n = cross3(sub3(b, a), sub3(c, a));
+            const double len = std::sqrt(dot3(n, n));
+            if (len <= 0 || n[1] < 0.5 * len) continue; // up-facing (60 degrees of slope at most)
+            const P q = closest({p[0], 0, p[2]}, {a[0], 0, a[2]}, {b[0], 0, b[2]}, {c[0], 0, c[2]});
+            if ((q[0] - p[0]) * (q[0] - p[0]) + (q[2] - p[2]) * (q[2] - p[2]) > kReach * kReach) continue;
+            const double y = a[1] - (n[0] * (q[0] - a[0]) + n[2] * (q[2] - a[2])) / n[1];
+            const double d = y - p[1];
+            if (std::abs(d) <= kOnTop) return 0.0;
+            if (d > 0 && d <= kRaise) above = std::min(above, d);
+            else if (d < 0 && d >= -kLower) below = std::max(below, d);
+        }
+        if (std::isfinite(above)) return above;
+        if (std::isfinite(below)) return below;
+        return std::nullopt;
+    };
+    const auto bare = [&](const P& p) { // nothing solid within kBare of the point
+        const auto* list = near_list(p);
+        if (!list) return true;
+        for (const auto i : *list) {
+            const auto& t = file.collision[i];
+            const P q = closest(p, to_p(t.points[0]), to_p(t.points[1]), to_p(t.points[2]));
+            if (dot3(sub3(p, q), sub3(p, q)) <= kBare * kBare) return false;
+        }
+        return true;
+    };
+    std::vector<double> raises;
+    std::vector<custom_map::CollisionTriangle> bars;
+    for (std::size_t ri = 0; ri < file.rails.size(); ++ri) {
+        auto& rail = file.rails[ri];
+        // 1. onto the top faces: every kStep along the line, the moved points kept where the line bends or changes height
+        // The line moves as one: by the median of its points' offsets (on a top face = 0), when at least half of them have a top face
+        // in reach and the median is off it; a point then takes its own offset when that is within kFollow of the median (the line
+        // follows its face), else the median (a point over a neighbouring step or block keeps the line's shape).
+        constexpr double kFollow = 0.03;
+        std::vector<P> pts = samples_of(rail); // (a closed line's last edge back to its first point stays implicit)
+        std::vector<std::optional<double>> offsets(pts.size());
+        std::vector<double> known;
+        for (std::size_t i = 0; i < pts.size(); ++i)
+            if ((offsets[i] = fitted_offset(pts[i]))) known.push_back(*offsets[i]);
+        bool moved = false, up = false;
+        double raise_sum = 0;
+        std::size_t raise_count = 0;
+        if (!known.empty() && known.size() * 2 >= pts.size()) {
+            std::nth_element(known.begin(), known.begin() + static_cast<std::ptrdiff_t>(known.size() / 2), known.end());
+            const double median = known[known.size() / 2];
+            if (std::abs(median) > kOnTop) {
+                for (std::size_t i = 0; i < pts.size(); ++i) {
+                    const double d = offsets[i] && std::abs(*offsets[i] - median) <= kFollow ? *offsets[i] : median;
+                    pts[i][1] += d;
+                    if (d > 0) { raise_sum += d; ++raise_count; }
+                }
+                moved = true;
+                up = median > 0;
+            }
+        }
+        if (moved) {
+            std::vector<P> kept{pts.front()};
+            for (std::size_t i = 1; i + 1 < pts.size(); ++i) { // drop points on the straight line between their neighbours (within 5 mm)
+                const P a = kept.back(), b = pts[i + 1], d = sub3(b, a);
+                const double l2 = dot3(d, d);
+                const double t = l2 > 0 ? std::clamp(dot3(sub3(pts[i], a), d) / l2, 0.0, 1.0) : 0.0;
+                const P off = sub3(pts[i], P{a[0] + d[0] * t, a[1] + d[1] * t, a[2] + d[2] * t});
+                if (dot3(off, off) > 0.005 * 0.005) kept.push_back(pts[i]);
+            }
+            if (pts.size() > 1) kept.push_back(pts.back());
+            rail.points.clear();
+            for (const auto& p : kept) rail.points.push_back({static_cast<float>(p[0]), static_cast<float>(p[1]), static_cast<float>(p[2])});
+            if (up) { ++fit.raised; raises.push_back(raise_sum / static_cast<double>(std::max<std::size_t>(raise_count, 1))); }
+            else ++fit.lowered;
+            if (log)
+                log("RAILFIT '" + rail.name + "' at (" + std::to_string(kept.front()[0]) + ", " + std::to_string(kept.front()[1]) + ", " + std::to_string(kept.front()[2]) + ") " +
+                    (up ? "raised " + std::to_string(raise_sum / static_cast<double>(std::max<std::size_t>(raise_count, 1))) + " m on " + std::to_string(raise_count) : std::string("lowered")) +
+                    " of " + std::to_string(pts.size()) + " points");
+        }
+        // 2. a bar under the stretches with nothing solid near: each kStep piece of the line whose ends and middle are all bare
+        bool barred = false;
+        const std::uint32_t mat = surface_index(ri < rail_surface.size() ? rail_surface[ri] : std::string("metal"));
+        auto points = rail.points;
+        if (rail.closed && points.size() > 2 && points.front() != points.back()) points.push_back(points.front());
+        for (std::size_t i = 0; i + 1 < points.size(); ++i) {
+            const P a = to_p(points[i]), b = to_p(points[i + 1]);
+            const P d = sub3(b, a);
+            const double len = std::sqrt(dot3(d, d));
+            if (len < 1e-4) continue;
+            const P dir{d[0] / len, d[1] / len, d[2] / len};
+            P side = cross3(dir, {0, 1, 0});
+            const double sl = std::sqrt(dot3(side, side));
+            if (sl < 0.2) continue; // (a line that runs nearly straight up is a post, not a grind)
+            side = {side[0] / sl, side[1] / sl, side[2] / sl};
+            const P upv = cross3(side, dir); // up across the line
+            const int n = std::max(1, static_cast<int>(std::ceil(len / kStep)));
+            const auto at = [&](double t) { return P{a[0] + d[0] * t, a[1] + d[1] * t, a[2] + d[2] * t}; };
+            for (int s = 0; s < n;) {
+                const auto piece_bare = [&](int k) { return bare(at(static_cast<double>(k) / n)) && bare(at((k + 0.5) / n)) && bare(at(static_cast<double>(k + 1) / n)); };
+                if (!piece_bare(s)) { ++s; continue; }
+                // one box a kBarPiece of the line at most: the grind's contacts went wrong on a single 9 m box along a slanted line
+                // (BerlinXL: 5 cm x 9 m faces; a 2-tick grind, then a pop), short boxes as ordinary geometry are fine (the bake
+                // removes the faces two boxes share)
+                int e = s + 1;
+                while (e < n && e - s < kBarPiece && piece_bare(e)) ++e;
+                const P p0 = at(static_cast<double>(s) / n), p1 = at(static_cast<double>(e) / n);
+                // the bar: its top face through the line, kBar wide, kBar deep below it
+                std::array<P, 8> c{};
+                for (int k = 0; k < 8; ++k) {
+                    const P& base = (k & 1) ? p1 : p0;
+                    const double sx = (k & 2) ? 0.5 * kBar : -0.5 * kBar, uy = (k & 4) ? -kBar : 0.0;
+                    c[static_cast<std::size_t>(k)] = {base[0] + side[0] * sx + upv[0] * uy, base[1] + side[1] * sx + upv[1] * uy, base[2] + side[2] * sx + upv[2] * uy};
+                }
+                P centre{0, 0, 0};
+                for (const auto& q : c) for (int k = 0; k < 3; ++k) centre[static_cast<std::size_t>(k)] += q[static_cast<std::size_t>(k)] / 8;
+                static constexpr std::array<std::array<int, 3>, 12> faces{{{0, 1, 3}, {0, 3, 2}, {4, 6, 7}, {4, 7, 5}, {0, 4, 5}, {0, 5, 1},
+                                                                         {2, 3, 7}, {2, 7, 6}, {0, 2, 6}, {0, 6, 4}, {1, 5, 7}, {1, 7, 3}}};
+                ++object_id;
+                for (const auto& fc : faces) {
+                    P q0 = c[static_cast<std::size_t>(fc[0])], q1 = c[static_cast<std::size_t>(fc[1])], q2 = c[static_cast<std::size_t>(fc[2])];
+                    const P nn = cross3(sub3(q1, q0), sub3(q2, q0));
+                    const P mid{(q0[0] + q1[0] + q2[0]) / 3 - centre[0], (q0[1] + q1[1] + q2[1]) / 3 - centre[1], (q0[2] + q1[2] + q2[2]) / 3 - centre[2]};
+                    if (dot3(nn, mid) < 0) std::swap(q1, q2); // outward: the game's collision faces the right-handed way
+                    custom_map::CollisionTriangle t;
+                    t.points = {std::array<float, 3>{static_cast<float>(q0[0]), static_cast<float>(q0[1]), static_cast<float>(q0[2])},
+                                std::array<float, 3>{static_cast<float>(q1[0]), static_cast<float>(q1[1]), static_cast<float>(q1[2])},
+                                std::array<float, 3>{static_cast<float>(q2[0]), static_cast<float>(q2[1]), static_cast<float>(q2[2])}};
+                    t.material = mat;
+                    t.object = object_id;
+                    t.flags = 0;
+                    bars.push_back(t);
+                }
+                fit.barred_length += std::sqrt(dot3(sub3(p1, p0), sub3(p1, p0)));
+                barred = true;
+                s = e;
+            }
+        }
+        if (barred) {
+            ++fit.barred;
+            if (log) log("RAILFIT '" + rail.name + "' at (" + std::to_string(rail.points.front()[0]) + ", " + std::to_string(rail.points.front()[1]) + ", " +
+                         std::to_string(rail.points.front()[2]) + ") given a bar");
+        }
+    }
+    file.collision.insert(file.collision.end(), bars.begin(), bars.end());
+    if (!raises.empty()) {
+        std::nth_element(raises.begin(), raises.begin() + static_cast<std::ptrdiff_t>(raises.size() / 2), raises.end());
+        fit.median_raise = raises[raises.size() / 2];
+    }
+    return fit;
 }
 
 } // namespace
@@ -1953,7 +2193,14 @@ custom_map::File load_map(const std::filesystem::path& path, const LoadOptions& 
     phase("collision");
     // ---- grinds
     std::set<std::vector<std::array<std::int32_t, 3>>> seen_rails;
-    const auto add_rail = [&](std::string name, const std::vector<V3>& unity_points, bool closed) {
+    std::vector<std::string> rail_surface; // per file.rails entry: the surface a collision box under it gets (fit_rails_to_collision)
+    // the surface a grind object's tag (Grind_Metal ...) or name says; metal when neither says (a bare grind line is mostly a bar)
+    const auto rail_surface_of = [&](const Value& gv) {
+        std::string s = surface_of(tag_name(gv["m_Tag"].as_int()));
+        if (s.empty()) s = surface_of(gv["m_Name"].as_string());
+        return s.empty() ? std::string("metal") : s;
+    };
+    const auto add_rail = [&](std::string name, const std::vector<V3>& unity_points, bool closed, std::string surface = "metal") {
         if (unity_points.size() < 2) return;
         custom_map::Rail rail;
         rail.name = std::move(name);
@@ -1971,6 +2218,7 @@ custom_map::File load_map(const std::filesystem::path& path, const LoadOptions& 
         }
         if (rail.points.size() < 2 || !seen_rails.insert(key).second) return;
         file.rails.push_back(std::move(rail));
+        rail_surface.push_back(std::move(surface));
     };
     const auto point_children = [&](const Key& go) {
         std::vector<V3> pts;
@@ -1985,7 +2233,37 @@ custom_map::File load_map(const std::filesystem::path& path, const LoadOptions& 
         try { cls = script.file->read(*script.info)["m_ClassName"].as_string(); } catch (const std::exception&) {}
         return script_class[script.key()] = cls;
     };
-    std::set<Key> grind_objects;
+    // Which splines are grinds (Skater XL's Assembly-CSharp GrindTrigger.OnTriggerEnter: the board's trigger meets a collider whose
+    // object's layer is Grindable 12 or Coping 16 (SkaterXL.Core LayerUtility.IsGrindable), and the grind's spline is that collider's
+    // SplineComputer, else the nearest one up its parents (GetComponentInParent)). So a SplineComputer grinds when an enabled collider
+    // on one of those layers sits on its object or below it; the rest (fairy lights, cables, road and mesh-generator splines) are scenery.
+    const auto parent_object = [&](const Key& go) -> std::optional<Key> {
+        const auto t = transform_of_object.find(go);
+        if (t == transform_of_object.end()) return std::nullopt;
+        const Ref tr = ref_of(t->second);
+        const Ref father = resolve(*tr.file, value(tr)["m_Father"]);
+        if (!father) return std::nullopt;
+        const Ref parent_go = resolve(*father.file, value(father)["m_GameObject"]);
+        return parent_go ? std::optional<Key>(parent_go.key()) : std::nullopt;
+    };
+    std::set<Key> grind_collider_below, collider_below; // objects with a grind-layer (any-layer) collider on them or below them
+    for (const auto& [f, o] : by_class[1]) {
+        Value c;
+        try { c = f->read(*o); } catch (const std::exception&) { continue; }
+        if (c["m_Enabled"].as_int(1) == 0) continue;
+        const Ref go = resolve(*f, c["m_GameObject"]);
+        if (!go || !active(go.key())) continue;
+        const auto layer = value(go)["m_Layer"].as_int();
+        const bool grind_layer = layer == kLayerGrindable || layer == kLayerCoping;
+        std::optional<Key> at = go.key();
+        for (int depth = 0; at && depth < 64; ++depth, at = parent_object(*at)) {
+            collider_below.insert(*at);
+            if (grind_layer) grind_collider_below.insert(*at);
+        }
+    }
+    struct PendingRail { Key go; std::string name; std::vector<V3> points; bool closed; std::string surface; bool grind_spline; };
+    std::vector<PendingRail> pending;             // the spline components' lines, in file order
+    std::set<Key> spline_objects, grind_spline_objects; // objects with a SplineComputer / GrindSpline; with a GrindSpline that has points
     std::vector<std::pair<double, Ref>> volumes; // the post-processing Volumes on (priority, profile): the colour grade below
     for (const auto& [f, o] : by_class[2]) {
         Value mb;
@@ -2051,20 +2329,145 @@ custom_map::File load_map(const std::filesystem::path& path, const LoadOptions& 
                     }
                 }
             }
-            add_rail(value(go)["m_Name"].as_string(), pts, closed && type == 3);
-        } else if (cls == "GrindSpline") { // SkaterXL.Map's own: the object's children are the points
-            grind_objects.insert(go.key());
+            static const bool rail_diag = [] { char* e = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&e, &n, "SKATERXL_RAIL_DIAG") == 0 && e; std::free(e); return on; }();
+            if (rail_diag) { // SKATERXL_RAIL_DIAG (environment): what each spline's object carries (layer, tag, components and their scripts' fields)
+                std::string comps;
+                const auto scalar = [](const Value& v) -> std::string {
+                    using K = Value::Kind;
+                    switch (v.kind) {
+                    case K::integer: return std::to_string(v.integer);
+                    case K::real: return std::to_string(v.real);
+                    case K::string: return "\"" + v.text + "\"";
+                    default: return {};
+                    }
+                };
+                for (const auto& c : value(go)["m_Component"].items) {
+                    const Ref comp = resolve(*f, c["component"]);
+                    if (!comp) continue;
+                    std::string name = "#" + std::to_string(comp.info->class_id);
+                    if (comp.info->class_id == kBoxCollider || comp.info->class_id == kCapsuleCollider || comp.info->class_id == kMeshCollider || comp.info->class_id == kSphereCollider) {
+                        const Value cv = comp.file->read(*comp.info);
+                        const auto v3s = [](const V3& v) { return "(" + std::to_string(v[0]) + " " + std::to_string(v[1]) + " " + std::to_string(v[2]) + ")"; };
+                        name += "{enabled=" + std::to_string(cv["m_Enabled"].as_int(1)) + " trigger=" + std::to_string(cv["m_IsTrigger"].as_int()) + " centre=" + v3s(vec3(cv["m_Center"])) +
+                                (cv["m_Size"].present() ? " size=" + v3s(vec3(cv["m_Size"])) : std::string()) +
+                                (cv["m_Radius"].present() ? " radius=" + std::to_string(cv["m_Radius"].as_float()) + " height=" + std::to_string(cv["m_Height"].as_float()) +
+                                                                " dir=" + std::to_string(cv["m_Direction"].as_int()) : std::string()) + "}";
+                    }
+                    if (comp.info->class_id == kMonoBehaviour) {
+                        try {
+                            const Value other = comp.file->read(*comp.info);
+                            name = "mono:" + class_of(resolve(*comp.file, other["m_Script"]));
+                            std::string fields;
+                            for (const auto& [field, fv] : other.fields) {
+                                const std::string s = scalar(fv);
+                                if (!s.empty() && field != "m_ObjectHideFlags" && field != "m_EditorHideFlags" && field != "m_Enabled" && field != "m_EditorClassIdentifier")
+                                    fields += " " + field + "=" + s;
+                                else if (fv.kind == Value::Kind::list) fields += " " + field + "[" + std::to_string(fv.items.size()) + "]";
+                            }
+                            name += "{" + fields + " }";
+                        } catch (const std::exception&) {}
+                    }
+                    comps += name + "; ";
+                }
+                const Value& gv = value(go);
+                {
+                    const Affine w = object_world(go.key());
+                    const auto v3s = [](const V3& v) { return "(" + std::to_string(v[0]) + " " + std::to_string(v[1]) + " " + std::to_string(v[2]) + ")"; };
+                    std::string extra = " world origin " + v3s({w.m[0][3], w.m[1][3], w.m[2][3]}) + " x " + v3s(w.vector({1, 0, 0})) + " y " + v3s(w.vector({0, 1, 0})) + " z " +
+                                        v3s(w.vector({0, 0, 1}));
+                    if (!spline["points"].items.empty()) extra += " raw point0 " + v3s(vec3(spline["points"].items.front()["position"]));
+                    if (!control.empty()) extra += " used point0 " + v3s(control.front());
+                    const auto& ts = mb["_transformedSamples"];
+                    if (!ts.items.empty()) extra += " transformed sample0 " + v3s(vec3(ts.items.front()["position"]));
+                    const auto& rs = mb["_rawSamples"];
+                    if (!rs.items.empty()) extra += " raw sample0 " + v3s(vec3(rs.items.front()["position"]));
+                    say("RAILXFORM '" + gv["m_Name"].as_string() + "'" + extra);
+                }
+                say("RAIL '" + gv["m_Name"].as_string() + "' grind collider " +
+                    (grind_collider_below.count(go.key()) ? "yes" : collider_below.count(go.key()) ? "other layer only" : "none") + " layer " +
+                    std::to_string(gv["m_Layer"].as_int()) + " tag " + tag_name(gv["m_Tag"].as_int()) +
+                    " active " + std::to_string(active(go.key()) ? 1 : 0) + " enabled " + std::to_string(mb["m_Enabled"].as_int(1)) + " space " +
+                    std::to_string(mb["_space"].as_int()) + " type " + std::to_string(type) + " points " + std::to_string(control.size()) + " closed " +
+                    std::to_string(closed ? 1 : 0) + " components: " + comps);
+            }
+            spline_objects.insert(go.key());
+            // HOST: a spline whose colliders are on another layer is kept too (31 in the user's maps: "bench", "bowl", "kinked.box",
+            // "Rail_bas": grinds by their names; Skater XL makes such a spline Coping when it runs along a transition and the map
+            // has nothing on the Coping layer, CustomMapGrindablesCreator.SetupCoping). Only splines with no collider at all are left out.
+            if (active(go.key()) && (grind_collider_below.count(go.key()) || collider_below.count(go.key())))
+                pending.push_back({go.key(), value(go)["m_Name"].as_string(), std::move(pts), closed && type == 3, rail_surface_of(value(go)), false});
+        } else if (cls == "GrindSpline") {
+            // SkaterXL.Map's own (its SkaterXL.Map.dll): `splinePoints` {point, normal} in the object's space ARE the line (the class
+            // TransformPoints them); its children are the box / capsule colliders the map tools hung on the line (GetBoxColliderFor),
+            // whose positions are not the line. A SplineComputer on the same object is the editor's handle for it (DreamteckSplinesUtility).
+            spline_objects.insert(go.key());
+            const Affine w = object_world(go.key());
+            std::vector<V3> pts;
+            for (const auto& p : mb["splinePoints"].items) pts.push_back(w.point(vec3(p["point"])));
+            if (pts.size() >= 2) {
+                grind_spline_objects.insert(go.key());
+                if (active(go.key())) pending.push_back({go.key(), value(go)["m_Name"].as_string(), std::move(pts), false, rail_surface_of(value(go)), true});
+            }
+            static const bool rail_diag = [] { char* e = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&e, &n, "SKATERXL_RAIL_DIAG") == 0 && e; std::free(e); return on; }();
+            if (rail_diag) {
+                std::string kids;
+                for (const auto& child : children_of(go.key())) {
+                    const Ref cg = ref_of(child);
+                    kids += "'" + value(cg)["m_Name"].as_string() + "'(";
+                    for (const auto& c : value(cg)["m_Component"].items)
+                        if (const Ref comp = resolve(*cg.file, c["component"])) kids += std::to_string(comp.info->class_id) + " ";
+                    kids += ") ";
+                }
+                const auto& sp = mb["splinePoints"];
+                std::string first;
+                if (!sp.items.empty()) {
+                    const V3 p = vec3(sp.items.front()["point"]), nrm = vec3(sp.items.front()["normal"]);
+                    first = " first point (" + std::to_string(p[0]) + ", " + std::to_string(p[1]) + ", " + std::to_string(p[2]) + ") normal (" + std::to_string(nrm[0]) + ", " +
+                            std::to_string(nrm[1]) + ", " + std::to_string(nrm[2]) + ")";
+                }
+                const Value& gv = value(go);
+                say("GRINDSPLINE '" + gv["m_Name"].as_string() + "' layer " + std::to_string(gv["m_Layer"].as_int()) + " tag " + tag_name(gv["m_Tag"].as_int()) + " active " +
+                    std::to_string(active(go.key()) ? 1 : 0) + " splinePoints " + std::to_string(sp.items.size()) + first + " material " + std::to_string(mb["material"].as_int()) +
+                    " friction " + std::to_string(mb["friction"].as_float()) + " allowRollIn " + std::to_string(mb["allowRollIn"].as_int()) + " children: " + kids);
+            }
         }
     }
-    for (const auto& [f, o] : by_class[5]) { // "GrindSpline ..." objects (the older map tools): the children are the points
+    for (auto& r : pending) // a GrindSpline's own points over the SplineComputer that edits it
+        if (r.grind_spline || !grind_spline_objects.count(r.go)) add_rail(std::move(r.name), r.points, r.closed, std::move(r.surface));
+    // The older map tools' grinds: objects whose name holds "GrindSpline" under the scene's "Grinds" object, with two or more
+    // children, the children being the points in order (Assembly-CSharp CustomMapGrindablesCreator.SetUpGrinds / SetupGrindFor,
+    // which hangs trigger boxes from the line between them: not solid in Skater XL either).
+    const auto under_grinds = [&](const Key& go) {
+        std::optional<Key> at = parent_object(go);
+        for (int depth = 0; at && depth < 64; ++depth, at = parent_object(*at))
+            if (value(ref_of(*at))["m_Name"].as_string() == "Grinds") return active(*at);
+        return false;
+    };
+    for (const auto& [f, o] : by_class[5]) {
         const Ref go{f, o};
-        const std::string name = lower(value(go)["m_Name"].as_string());
-        if (name.rfind("grindspline", 0) == 0) grind_objects.insert(go.key());
+        const std::string name = value(go)["m_Name"].as_string();
+        if (name.find("GrindSpline") == std::string::npos || spline_objects.count(go.key()) || !active(go.key())) continue; // (a spline component says it itself)
+        if (children_of(go.key()).size() < 2 || !under_grinds(go.key())) continue;
+        static const bool rail_diag = [] { char* e = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&e, &n, "SKATERXL_RAIL_DIAG") == 0 && e; std::free(e); return on; }();
+        if (rail_diag)
+            say("GRINDSPLINE-NAMED '" + value(go)["m_Name"].as_string() + "' layer " + std::to_string(value(go)["m_Layer"].as_int()) + " children " +
+                std::to_string(children_of(go.key()).size()));
+        add_rail(value(go)["m_Name"].as_string(), point_children(go.key()), false, rail_surface_of(value(go)));
     }
-    for (const auto& go : grind_objects) add_rail(value(ref_of(go))["m_Name"].as_string(), point_children(go), false);
+    phase("grinds");
+    { // the grind lines onto their collision (fit_rails_to_collision): lines inside or just over their top faces moved onto them, bare
+      // lines given a thin solid bar
+        static const bool rail_diag = [] { char* e = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&e, &n, "SKATERXL_RAIL_DIAG") == 0 && e; std::free(e); return on; }();
+        const auto fit = fit_rails_to_collision(file, rail_surface, surface_index, object_id,
+                                                rail_diag ? std::function<void(const std::string&)>(say) : std::function<void(const std::string&)>());
+        if (fit.raised || fit.lowered || fit.barred)
+            say("grind lines: " + std::to_string(fit.raised) + " raised onto their top faces (median " + std::to_string(static_cast<int>(std::lround(fit.median_raise * 100))) +
+                " cm), " + std::to_string(fit.lowered) + " lowered onto them, " + std::to_string(fit.barred) + " given a solid bar under " +
+                std::to_string(static_cast<int>(std::lround(fit.barred_length))) + " m with nothing under it");
+    }
     stats.rails = file.rails.size();
 
-    phase("grinds");
+    phase("grinds on the collision");
     // ---- spawns and lights
     for (const auto& [f, o] : by_class[5]) {
         const Ref go{f, o};
