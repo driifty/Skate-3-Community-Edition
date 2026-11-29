@@ -15,19 +15,30 @@ HOW THIS FILE WORKS
   reproduction, 5 Open problems and failed checks, 6 Next actions in order. Replace stale state with the real current state; do not copy an old
   chat prompt over newer work. Stable preferences go in PROJECT_MEMORY.md, findings and proof in research/. The rules for every session: AGENTS.md.
 
-LIVE AREAS (as of 2026-11-29; the latest entry for each is in full below; GitHub main is 87f515f3)
+LIVE AREAS (as of 2026-11-29; the latest entry for each is in full below; GitHub main is 03ea4d94)
 - Custom maps / Blender: MAP PACKS, BLENDER LIGHTS, SESSION SPOTS (pushed). The base design is a footnote.
-- Skater XL maps: SKATER XL MAPS: ONLY THE LINKED FOLDERS (local main, NOT pushed); more bug fixing on branch `skaterxl`. The first version is a footnote.
+- Skater XL maps: SKATER XL MAPS: ONLY THE LINKED FOLDERS (pushed); more bug fixing on branch `skaterxl`. The first version is a footnote.
 - Skate 3.exe icon: fixed and pushed; checked in playtest 770888 (RT_GROUP_ICON in the exe) (SKATE 3.EXE ICON).
 - Online: ONLINE FIXES + CUSTOM CHALLENGES ONLINE (pushed). Older online work is footnoted; research/ONLINE.md.
 - Edit Skater / cosmetics: COSMETIC BUILDER, then the 2026-11-28 EDIT SKATER / COSMETICS block (both pushed). research/modding/CUSTOM_COSMETICS.md.
-- Launcher: LAUNCHER CLEANUP (pushed), then COSMETIC BUILDER FITS THE WINDOW (committed, push asked of CE main); the two-exe game folder is in
+- Launcher: LAUNCHER CLEANUP (pushed), then COSMETIC BUILDER FITS THE WINDOW (pushed); the two-exe game folder is in
   SKATE 3 CPP SYNC. launcher/README.md.
 - Mods: DEBUG CAMERA TOGGLE, DRIFTY'S feature/ce-mods-nov26 MERGED (pushed). Media Controls, Neon Indicators, custom cosmetics are footnotes.
+- Camera / clock: NO BIG-AIR SLOW MOTION (local main, NOT pushed).
 - Playtest builds: made by the CE main session (tools/make_playtest.py, docs/TEST_FOLDER.md; layout in SKATE 3 CPP SYNC); older build entries are footnotes.
-- Entries below that say "not pushed" / "not merged" (online, cosmetics, launcher, Drifty merge) are out of date: everything up to 87f515f3 is pushed.
+- Entries below that say "not pushed" / "not merged" (online, cosmetics, launcher, Drifty merge) are out of date: everything up to 03ea4d94 is pushed.
 
 ENTRIES, NEWEST FIRST
+
+COMMUNITY EDITION: NO BIG-AIR SLOW MOTION (2026-11-29, on main, CE main session; user: "we still have the skate 2 gap slowdown where
+going into a big ramp like slows you down get rid of that", then "its not just skate 2 map its a feature from skate 2 youve accidentally
+added to here"; asked what it looks like: "Everything slow-mo", "Every big ramp")
+- main.cpp no longer reads slowmotion_controller/default, so the camera graph's SlowMotionController (Air.MegaParkAirBugFix, predicted
+  air > 2 s) posts no sim rate: the clock stays at 60 Hz on every map. The camera side and sim_rate.hpp are kept; research/PARTY_PLAY.md
+  section 18 has the note and the TU3 findings.
+- Checked: batch run DownTown `100 launch 6 90 14`, SKATE3_SIM_RATE_LOG=1: before, the timer fell 59 -> 35 Hz from tick 104; after,
+  no SIM_RATE lines. With online_speed on (the configs' default) the old code already held 60 Hz, so a player who saw it ran with
+  online speed off. Not in a playtest build yet.
 
 COMMUNITY EDITION: LAUNCHER: COSMETIC BUILDER FITS THE WINDOW (2026-11-29, branch `launcher-builder-fit` from main 87f515f3, worktree
 ..\skate3-ce-launcher-builder, side session from the CE main session; user, with a screenshot of the page squashed at ~1200 x 750:
