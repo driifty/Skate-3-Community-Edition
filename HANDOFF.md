@@ -15,26 +15,26 @@ HOW THIS FILE WORKS
   reproduction, 5 Open problems and failed checks, 6 Next actions in order. Replace stale state with the real current state; do not copy an old
   chat prompt over newer work. Stable preferences go in PROJECT_MEMORY.md, findings and proof in research/. The rules for every session: AGENTS.md.
 
-LIVE AREAS (as of 2026-11-29; the latest entry for each is in full below; GitHub main is c716ff45, then this list's status fix)
+LIVE AREAS (as of 2026-11-29; the latest entry for each is in full below; GitHub main is 48e3dcac, then this list's status fix)
 - Custom maps / Blender: CUSTOM MAPS DRAWN FAST (nearest first, LODs, Map Picture camera; pushed), then MAP
   PACKS, BLENDER LIGHTS, SESSION SPOTS (pushed). The base design is a footnote.
 - Skater XL maps: SKATER XL MAPS: ONLY THE LINKED FOLDERS (pushed); more bug fixing on branch `skaterxl`. The first version is a footnote.
 - Skate 3.exe icon: fixed and pushed; checked in playtest 770888 (RT_GROUP_ICON in the exe) (SKATE 3.EXE ICON).
-- Online: COMMUNITY EDITION: BUG TESTING ROUND 2 (merged into local main, not pushed), then ONLINE FIXES + CUSTOM CHALLENGES ONLINE (pushed). Older online work is footnoted; research/ONLINE.md.
+- Online: COMMUNITY EDITION: BUG TESTING ROUND 2, then ONLINE FIXES + CUSTOM CHALLENGES ONLINE (all pushed). Older online work is footnoted; research/ONLINE.md.
 - Edit Skater / cosmetics: CUSTOM COSMETICS MESHES: FEMALE CLOTHING ... CE_WOMEN MOD (merged into local main, not pushed), then
   EDIT SKATER: UNDERSHIRT PICKER ... TAKE A TOP OFF, COSMETIC BUILDER, the 2026-11-28 EDIT SKATER / COSMETICS block (all pushed).
   research/modding/CUSTOM_COSMETICS.md.
 - Launcher: LAUNCHER PLAY TIME (pushed as c716ff45), LAUNCHER CLEANUP (pushed), then COSMETIC BUILDER FITS
   THE WINDOW (pushed); the two-exe game folder is in
   SKATE 3 CPP SYNC. launcher/README.md.
-- Skate 1 (San Vanelona 2007): SKATE 1 FROM THE DISC IMAGE (merged into local main, not pushed): ISO setup in the launcher, teleports, own colour grade.
-- Skate 2 (New San Van): SKATE 2 MAP: SKATE 2'S COLOUR GRADE + TERRAIN + SUN + FOG / SKY (branch skate2-map, for main): per-area
+- Skate 1 (San Vanelona 2007): SKATE 1 FROM THE DISC IMAGE (pushed): ISO setup in the launcher, teleports, own colour grade.
+- Skate 2 (New San Van): SKATE 2 MAP: SKATE 2'S COLOUR GRADE + TERRAIN + SUN + FOG / SKY (pushed): per-area
   colour cubes, terrain, sun map, fog and sky; Locations "New San Van" with headers. research/SKATE2_WORLD.md.
 - Mods: DEBUG CAMERA TOGGLE, DRIFTY'S feature/ce-mods-nov26 MERGED (pushed). Media Controls, Neon Indicators, custom cosmetics are footnotes.
 - Camera / clock: NO BIG-AIR SLOW MOTION (pushed).
 - Cheat codes: ONION (pushed); TU3's codes are in research/CHEAT_CODES.md.
 - Playtest builds: made by the CE main session (tools/make_playtest.py, docs/TEST_FOLDER.md; layout in SKATE 3 CPP SYNC); older build entries are footnotes.
-- Entries below that say "not pushed" / "not merged" (online, cosmetics, launcher, Drifty merge) are out of date: everything up to c716ff45 is pushed.
+- Entries below that say "not pushed" / "not merged" (online, cosmetics, launcher, Drifty merge, Skate 1, Skate 2) are out of date: everything up to 48e3dcac is pushed.
 
 ENTRIES, NEWEST FIRST
 
@@ -58,9 +58,10 @@ to the neck", "make this a seperate cosmetic mod that people can put in the file
   clothing is the mod ce_women 1.1.1 (Custom textures\garments\ce_women.sce, folder ce_women_pack; NOT in the repo: cut from the
   game's tee / torso, the skirt is a Sketchfab model whose licence the user should check before sharing). Installed + enabled through
   the launcher in the Custom Cosmetics test folder (its launcher = main d4aba226 + this cosmetics.py).
-- Commits 62819c3b, e8774af0, 31b0347b; main 48e3dcac merged into the branch (conflicts: this file, and cas_live_skater.hpp ropa
-  flag: the undershirt is never cloth AND a pack mesh is cloth only with "cloth"); merge into main through the CE main session.
-  NOT pushed.
+- Commits 62819c3b, e8774af0, 31b0347b; main 48e3dcac merged into the branch as ae861c3d (conflicts: this file, and
+  cas_live_skater.hpp ropa flag: the undershirt is never cloth AND a pack mesh is cloth only with "cloth"; game + playtest builds,
+  ctest 232/232, pytest 159/159), then main 4be7b8e1 (this file's live areas only); merge into main through the CE main session
+  (user: "cool merge into main"). NOT pushed.
 - Open: one skin triangle up to 2.8 mm through both off-shoulders' chest in the pose (research CUSTOM_COSMETICS.md "Chest specks and
   the neck line"; the user: not now); a small flap of the neck band at the off-shoulder's centre front. Not driven by hand in Edit
   Skater's wear style row. Full notes: 31b0347b L327-397.
