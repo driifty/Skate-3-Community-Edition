@@ -1305,7 +1305,10 @@ def export_static_glb(obj, path):
 def merge_uv_layers(obj, name):
     """One UV layer for the export (glTF's TEXCOORD_0 is the active one): a face blank in it (all its corners at one point, as a
     piece joined in from an object whose UVs had another name leaves it) takes its UVs from the first other layer where it has
-    some. (User's off_shoulder.blend, 2026-11-29: the crop's faces in "DiffuseUV", the tee's in "UVMap".)"""
+    some. (User's off_shoulder.blend, 2026-11-29: the crop's faces in "DiffuseUV", the tee's in "UVMap".) A face across the join
+    (some corners from each piece) keeps its corners that have UVs in the active layer, and each corner at (0, 0) there takes the
+    first other layer's UV where that corner has one (user, 2026-11-29: "uvs messup on the longer shirt": the row joining the crop's
+    hem to the tee below had two corners of each face at (0, 0), a black band across the print)."""
     me = obj.data
     if len(me.uv_layers) < 2:
         return
@@ -1314,9 +1317,16 @@ def merge_uv_layers(obj, name):
     def blank(layer, p):
         first = layer.data[p.loop_indices[0]].uv
         return all((layer.data[li].uv - first).length < 1e-7 for li in p.loop_indices)
-    taken = 0
+    taken = corners = 0
     for p in me.polygons:
         if not blank(active, p):
+            for li in p.loop_indices:
+                if active.data[li].uv.length < 1e-7:
+                    for other in others:
+                        if other.data[li].uv.length >= 1e-7:
+                            active.data[li].uv = other.data[li].uv
+                            corners += 1
+                            break
             continue
         for other in others:
             if not blank(other, p):
@@ -1328,7 +1338,7 @@ def merge_uv_layers(obj, name):
     for n in drop:
         me.uv_layers.remove(me.uv_layers[n])
     me.uv_layers.active = me.uv_layers[keep]
-    print("GARMENTS", name, "UVs: one layer, %s (%d faces took theirs from another)" % (keep, taken))
+    print("GARMENTS", name, "UVs: one layer, %s (%d faces took theirs from another, %d corners of faces across a join)" % (keep, taken, corners))
 
 
 def finish(blend, out, style_of=None):

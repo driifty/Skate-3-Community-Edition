@@ -389,6 +389,12 @@ not too bothered about the dlls ... hdrp is goated so if we can support POM in o
   replaced by the mod installed + enabled through the launcher's backend (profile default) and synced (launcher marker); its
   launcher.exe = main d4aba226 + this cosmetics.py (git archive in scratch, --launcher-only; also in launcher\dist); a hidden
   preview from that folder loads all 4 items, 7 skin points tied on each off-shoulder.
+- 2026-11-29 (user, a black print on the off-shoulder: "uvs messup on the longer shirt"; the user had joined the crop to the tee
+  with a seam): finish's merge_uv_layers kept one layer per face, so the 28 faces of that join (half their corners in "DiffuseUV",
+  half in "UVMap") had two corners at (0, 0), a band across the print at 1.12-1.13 m. A corner at (0, 0) now takes the other
+  layer's UV (56 corners): the export has no (0, 0) corners and the same 3 wide-UV faces as the game's tee (its own, at the hem);
+  the line under the print is gone in the game. The user's file unchanged. ce_women 1.1.1 (.sce rebuilt); NOT yet installed in
+  the test folder (its launcher and game were running).
 
 COMMUNITY EDITION: CUSTOM COSMETICS (2026-11-26, branch `custom-cosmetics`, worktree ..\skate3-ce-custom-cosmetics, from main
 163e8848; mods session C; user: "make custom cosmetics work where you can pick either a model name like 0x****** or a alias like
