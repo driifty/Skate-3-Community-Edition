@@ -585,4 +585,33 @@ void save_skater_model(const SkaterModel& model, const std::filesystem::path& pa
     skate3::io::rename(temporary, path);
 }
 
+Rx2ModelSkin read_rx2_model_skin(std::span<const std::uint8_t> rx2) {
+    const Be be{rx2};
+    static constexpr std::uint8_t kMagic[12]{0x89, 'R', 'W', '4', 'x', 'b', '2', 0, 0x0d, 0x0a, 0x1a, 0x0a};
+    if (rx2.size() < 0x60 || std::memcmp(rx2.data(), kMagic, sizeof kMagic) != 0) throw std::runtime_error("not an RW4 .rx2 file");
+    const auto section_count = be.u32(0x20), index = be.u32(0x30), gpu_arena = be.u32(0x44);
+    std::uint64_t md = 0;
+    bool found = false;
+    for (std::uint32_t i = 0; i < section_count && !found; ++i) {
+        const auto o = index + 24ull * i;
+        if (be.u32(o + 0x14) != kModelData) continue;
+        md = be.u32(o);
+        found = true;
+    }
+    (void)gpu_arena;
+    if (!found) throw std::runtime_error("no 0x00EB0001 tRModelData section");
+    Rx2ModelSkin out;
+    for (unsigned k = 0; k < 3; ++k) { out.minimum[k] = be.f32(md + 4ull * k); out.maximum[k] = be.f32(md + 16 + 4ull * k); }
+    const auto p_ibp = be.u32(md + 0x20), p_names = be.u32(md + 0x28);
+    out.total_bone_count = be.u16(md + 0x30);
+    const auto n_bones = be.u16(md + 0x34);
+    out.bones.reserve(n_bones);
+    out.inverse_bind.resize(n_bones);
+    for (std::uint32_t i = 0; i < n_bones; ++i) {
+        out.bones.push_back(be.cstr(md + be.u32(md + p_names + 4ull * i)));
+        for (unsigned k = 0; k < 16; ++k) out.inverse_bind[i][k] = be.f32(md + p_ibp + 64ull * i + 4ull * k);
+    }
+    return out;
+}
+
 } // namespace skate3::assets

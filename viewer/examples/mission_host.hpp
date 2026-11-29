@@ -114,6 +114,7 @@ private:
     std::string completed_central_message_, completed_audio_hook_;
     std::string failed_audio_hook_;
     bool freeplay_{};
+    bool online_game_{}; // ==== online ==== set_online_game: the career is shut while this game is in an online game
     const WorldDirectory* worlds_{}; // ==== worlds ==== every world's map (set by the host; null keeps the University / city-maps lookup)
     // ==== worlds ==== walk-in travel: the `teleports` challenge (ChallengeType 45, Lua stategraph `teleport`) whose TeleporterTrigger
     // volume the skater is in shows the sign-up HUD; D-pad Up posts cMsgTeleporterSignUp (SignUpHUD::UpdateDPadUp 826660F0) and the
@@ -281,7 +282,19 @@ public:
                               "1ups","dominations","own_the_lots"})if(family==name)return true; // S.K.A.T.E. records are Party Play events: no career graph ever activates one
         return false;
     }
+    // ==== online ==== (user 2026-11-29: "u can still do carreer missions in online", Reda at his sign-up in a Spot Battle's lobby)
+    // while this game is in an online game the career is shut, as Party Play shuts it for a party scene (TU3's online modes run
+    // the online challenge alone; INFERRED): no career challenge is available, so no sign-up character, indicator, poster or
+    // walk-in teleport shows, the Challenge Map lists none, no auto sign-up opens and no Own the Spot is discovered. A poster open
+    // at the join closes; a challenge already running plays on. The host calls it every frame with Session::in_game().
+    void set_online_game(bool on){
+        if(online_game_==on)return;
+        online_game_=on;
+        if(on&&!runtime_&&modal())entries_.decline();
+        std::cout<<"MISSION_ENTRY career "<<(on?"shut: an online game":"open again: the online game is over")<<std::endl;}
+    bool online_game()const{return online_game_;}
     bool career_available(std::string_view id)const{
+        if(online_game_)return false;
         if(!retail_career_)return career_.available(id);
         if(retail_career_->available(id))return true;
         // ==== career story ==== an Own the Spot is offered by discovery, not by the progression's active list
@@ -759,6 +772,24 @@ public:
         using Item=assets::ChallengeMapModel::Item;
         const auto header=[&](const std::string& label){Item row;row.text=text(label);row.header=true;row.selectable=false;row.can_travel=false;return row;};
         const auto command=[&](const std::string& id,const std::string& label,const std::string& helper){Item row;row.mission_id="online:"+id;row.text=text(label);row.helper=text(helper);row.immediate=true;row.can_sign_up=false;return row;};
+        // HOST: a row's text in lines the list's column holds (measured on the Sessions tab: ~13 px a character, the column ~440 px
+        // past the row indent at 1123 px wide: 32 characters), broken at spaces; a longer word is cut. One line at least.
+        const auto wrap_row_text=[](const std::u16string& value){
+            constexpr std::size_t width=32;
+            std::vector<std::u16string> lines;std::u16string line;
+            std::size_t at=0;
+            while(at<value.size()){
+                while(at<value.size()&&value[at]==u' ')++at;
+                std::size_t end=at;while(end<value.size()&&value[end]!=u' ')++end;
+                std::u16string word=value.substr(at,end-at);at=end;
+                if(word.empty())break;
+                while(word.size()>width){if(!line.empty()){lines.push_back(line);line.clear();}lines.push_back(word.substr(0,width));word.erase(0,width);}
+                if(line.empty())line=word;
+                else if(line.size()+1+word.size()<=width)line+=u' '+word;
+                else{lines.push_back(line);line=word;}
+            }
+            if(!line.empty()||lines.empty())lines.push_back(line);
+            return lines;};
         // a place the player can open a game at: out of a session Join Public Game / Create Private Game; in one, the host's Move to Challenge
         const auto place=[&](Item& row){
             row.can_sign_up=false;
@@ -841,14 +872,20 @@ public:
             if(!online.in_session){ // ---- Sessions: the server's games ----
                 assets::ChallengeMapModel::Listing listing;
                 listing.items.push_back(header("Online Sessions ("+std::to_string(online.sessions.size())+")"));
+                // HOST: the movie draws each row on one line, past the list's column when it is long (user: "add wordwrap ... especially
+                // with the no sessions thing it just kinda keeps going"): a long row goes on over the next rows, which are text only.
+                const auto continuation=[](std::u16string line){Item more;more.text=std::move(line);more.selectable=false;more.can_travel=false;return more;};
                 for(const auto& session:online.sessions){
                     const auto* m=session.place.empty()?nullptr:catalog_.find(session.place);
-                    Item row;row.mission_id="online:"+session.id;row.text=text(session.text);row.description=text(session.description);
+                    const auto lines=wrap_row_text(text(session.text));
+                    Item row;row.mission_id="online:"+session.id;row.text=lines.front();row.description=text(session.description);
                     if(m&&m->start)row.map_offset=map_offset(m->district,(*m->start)[12],(*m->start)[14]);
                     row.can_sign_up=false;row.options={"ID_UNRANKED_GAME_TYPE_JOIN"};
                     listing.items.push_back(std::move(row));
+                    for(std::size_t k=1;k<lines.size();++k)listing.items.push_back(continuation(lines[k]));
                 }
-                if(online.sessions.empty()){Item row;row.text=u"No sessions right now: start one from the Freeskate or Versus tab";row.selectable=false;row.can_travel=false;listing.items.push_back(std::move(row));}
+                if(online.sessions.empty())
+                    for(auto& line:wrap_row_text(u"No sessions right now. Start one from the Freeskate or Versus tab."))listing.items.push_back(continuation(std::move(line)));
                 first_row(listing);
                 model.super_categories.push_back(u"Sessions");model.listings.push_back(std::move(listing));
             }
@@ -952,7 +989,7 @@ public:
     // end screen's Continue. Kept pending until the viewer can route to its sign-up and open the poster (user retail
     // captures 2026-11-03: Get Your Trick On after PCU Tour, This Is How We Do It after Get Your Trick On).
     std::optional<std::string> pending_auto_signup()const{
-        if(freeplay_)return std::nullopt;
+        if(freeplay_||online_game_)return std::nullopt;
         const auto id=retail_career_?retail_career_->pending_auto_signup():career_.pending_auto_signup();if(!id)return std::nullopt;
         // ==== career story ==== an Anywhere challenge has no start locator but is still the auto sign-up (milestone_1 ->
         // SetAutoSignUp(photo_anyw_11), Billboard Photo 1: it was dropped here; menu-tutorial-tsm-report.md)
@@ -1067,7 +1104,7 @@ public:
         if(tick==last_tick_)return;last_tick_=tick;
         // ==== career story ==== Own the Spot discovery (0x8255BD38): with discovery allowed and no challenge running, the first
         // time the player is inside a spot's OTSTriggerBoundary the spot is discovered (its sign-up and map row appear)
-        if(retail_career_&&retail_career_->discover&&retail_career_->discovery_allowed&&!runtime_&&!freeplay_&&retail_career_->discovery_allowed())
+        if(retail_career_&&retail_career_->discover&&retail_career_->discovery_allowed&&!runtime_&&!freeplay_&&!online_game_&&retail_career_->discovery_allowed())
             for(const auto& m:catalog_.missions)if(m.spot_trigger_volume_id&&iequals(m.district,active_district_)&&!retail_career_->discovered(m.id))
                 for(const auto& v:m.volumes)if(v.id==*m.spot_trigger_volume_id&&v.supported&&v.overlaps(point,point,0.3f,0.5f,1.74f)){retail_career_->discover(m.id);break;}
         entries_.update(point);last_point_=point;

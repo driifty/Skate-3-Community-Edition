@@ -1271,6 +1271,10 @@ public:
         contacts_group_ = 1;
         local_ = false;
     }
+    // ==== online ==== the remote state's skater as the local player (TU3 SkaterManager::SetLocalIndex while a spectating game
+    // follows it; the Skate 2 port's online_audio_local): the local effects, spread and L4 sweeteners, its MixMap instance kept.
+    void set_local(bool local) { local_ = local; }
+    bool is_local() const { return local_; }
     // AudioSystem::PlayCollisionSound is the game's one CSTATEMGR_Collision (ten states, MixMap obj(3, 0, 0..9)) for every
     // skater: the second state's landing pairs and rail landings attach to `owner`'s states, which its update_collisions
     // drives every frame. Before 2026-11-24 the remote Contacts attached them to states of its own that nothing updated,

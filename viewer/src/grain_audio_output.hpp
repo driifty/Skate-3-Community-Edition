@@ -619,6 +619,7 @@ private:
     std::unique_ptr<rwac::SkateBoard> remote_board_;
     std::uint32_t remote_timer_base_{};
     bool remote_attached_{};
+    bool remote_local_{}, remote_attached_local_{}; // set_remote_local: wanted, and what the attached board's voices were made with
     std::uint64_t remote_id_{}, remote_attaches_{};
     rwac::SkateBoardPhysics remote_physics_frame_{};
     std::array<float, 3> remote_previous_velocity_{};
@@ -627,6 +628,7 @@ private:
     float remote_relative_max_{}, remote_relative_slew_{}, remote_relative_speed_{};
     std::int32_t remote_rolling_level_{}, remote_azimuth_{};
     float remote_volume_{};
+    bool remote_retail_filter_{};
     // The second state's Rail object obj(1, 3, 1) after the tick (its grind voices read it) and its wheel occlusion (the
     // remote skater's board against the camera, PlayerPhysics +0x2A8 of the second state: its Wheels object reads it).
     RailGrindMixUpdate remote_rail_grind_{};
@@ -635,7 +637,7 @@ private:
     // CSTATE_Player::Detach / Attach of the second state: its SkateBoard's voices go, or a fresh InitSFX for a new skater.
     void remote_attach() {
         const bool want = engine_ && remote_board_ && remote_frame_;
-        const bool other = want && remote_attached_ && remote_frame_->id != remote_id_;
+        const bool other = want && remote_attached_ && (remote_frame_->id != remote_id_ || remote_local_ != remote_attached_local_);
         if (remote_attached_ && (!want || other)) {
             auto& e = rwac::AudioEngine::get();
             auto guard = e.lock();
@@ -648,13 +650,14 @@ private:
             auto guard = e.lock();
             remote_board_->init_sfx();
             remote_attached_ = true;
+            remote_attached_local_ = remote_local_;
             remote_id_ = remote_frame_->id;
             ++remote_attaches_;
             remote_velocity_primed_ = remote_push_contact_ = remote_previous_grinding_ = false;
             remote_last_tag_ = {};
             remote_relative_speed_ = 0.f;
             objpos_history_[12] = objpos_history_[13] = {};
-            std::cout << "BOARD_ROLLING remote board attached (skater " << std::hex << remote_id_ << std::dec << ")\n";
+            std::cout << "BOARD_ROLLING remote board attached (skater " << std::hex << remote_id_ << std::dec << (remote_attached_local_ ? ", as the local player" : "") << ")\n";
         }
     }
 
@@ -709,7 +712,12 @@ private:
         mixmap_->set_input(physics, 6, r.trick_active ? 32767 : 0);
         mixmap_->set_input(physics, 7, speed_word(speed, 0x45137395u));
         mixmap_->set_input(physics, 8, speed_word(speed, 0x44D2A51Eu));
-        mixmap_->set_input(physics, 9, 32767); // not the local player
+        // Input 9 = not the local player. The MixMap's only use of it on the SkateBoard object is its high-pass (output 12 =
+        // lookup 32764 x in9: 1109 Hz, against 77 Hz for the local board rolling; SKATE3_MIXMAP_EXPLAIN=40010800:12), so another
+        // skater's rolling, wheels and landings sound thin and far off even beside the camera. TU3 SkateManager::SetLocalIndex
+        // makes the skater a spectating game shows the local one; HOST (user 2026-11-28: "it sounds like far away or summit"):
+        // the heard skater is written as local unless `remote_retail_filter_` (SKATE3_REMOTE_RETAIL_FILTER=1).
+        mixmap_->set_input(physics, 9, remote_retail_filter_ ? 32767 : 0);
         mixmap_->set_input(physics, 10, wheel_count == 0 ? 0 : wheel_count * 8192 - 1);
         mixmap_->set_input(physics, 11, r.bail ? 32767 : 0);
         mixmap_->set_input(physics, 12, spatial.soft_wheels ? 0 : 32767); // the NPC wheel type
@@ -737,7 +745,7 @@ private:
         {
             auto& e = rwac::AudioEngine::get();
             auto guard = e.lock();
-            rwac::SkateBoardContext ctx{e.core, e.global_effects, e.vault, e.rng, false};
+            rwac::SkateBoardContext ctx{e.core, e.global_effects, e.vault, e.rng, remote_attached_local_};
             remote_board_->update_params(dt, physics, outputs, inputs, ctx);
         }
         const auto board = mixmap_keys::obj(1, 0, 1);
@@ -752,7 +760,7 @@ private:
         remote_azimuth_ = outputs.azimuth;
         auto& e = rwac::AudioEngine::get();
         auto guard = e.lock();
-        rwac::SkateBoardContext ctx{e.core, e.global_effects, e.vault, e.rng, false};
+        rwac::SkateBoardContext ctx{e.core, e.global_effects, e.vault, e.rng, remote_attached_local_};
         remote_board_->process_update(remote_physics_frame_, outputs, ctx);
         const std::size_t front = remote_board_->front_left();
         remote_volume_ = remote_board_->grains_initialized(front) ? remote_board_->last_rolling(front).volume : 0.f;
@@ -764,19 +772,29 @@ public:
     // microphone 0 to a free one (the Skate 2 Rust port's PlayerManager, player/mod.rs). The second state's objects are the
     // MixMap's second instances (RETAIL_INSTANCES: slot 1 has two): PlayerPhysics ctl(1, 0, 1), its positions ctl(1, 1, 1) /
     // ctl(1, 2, 1), the SkateBoard obj(1, 0, 1). The port plays that skater's board rolling from its online audio record
-    // (online/audio_record.hpp), an rwac::SkateBoard with `local` false (TU3's non-local branches). Its other objects
-    // (contacts, rail, tricks, clothing ...) are not run for it yet.
+    // (online/audio_record.hpp), an rwac::SkateBoard with `local` false (TU3's non-local branches), or true while a spectating
+    // game follows that skater (set_remote_local). Its other objects run in the host (deck_viewer main.cpp, online_heard_*).
     using RemoteBoardFrame = RemoteBoardAudioFrame;
     // The skater the second state plays this frame; none detaches it (its voices stop).
     void set_remote_board(std::optional<RemoteBoardFrame> frame) {
         std::lock_guard lock(mutex_);
         remote_frame_ = std::move(frame);
     }
+    // ==== online ==== that skater is the one a spectating game follows: TU3 SkaterManager::SetLocalIndex makes it the local
+    // player, so its SkateBoard runs the local branches (both wheel slots roll, the distortion voice, the local effect). The
+    // voices are made with the flag, so a change attaches the board again.
+    void set_remote_local(bool local) { std::lock_guard lock(mutex_); remote_local_ = local; }
     struct RemoteBoardStats { bool attached{}; std::uint64_t id{}; std::int32_t rolling{}, azimuth{}; float volume{}; std::uint64_t attaches{}; };
+    // TU3's thin non-local filter on the heard skater (input 9, see remote_write_inputs): off by default (HOST).
+    void set_remote_retail_filter(bool on) { std::lock_guard lock(mutex_); remote_retail_filter_ = on; }
     RemoteBoardStats remote_board_stats() const {
         std::lock_guard lock(mutex_);
         return {remote_attached_, remote_id_, remote_rolling_level_, remote_azimuth_, remote_volume_, remote_attaches_};
     }
+    // Diagnostics: the SkateBoard object's MixMap outputs of the local state (group 0) or the second state (group 1), and the
+    // local board's last rolling grain volume.
+    rwac::SkateBoardMixerOutputs board_mixer_outputs(std::uint32_t group) const { std::lock_guard lock(mutex_); return engine_mixer_outputs(group); }
+    float local_rolling_volume() const { std::lock_guard lock(mutex_); return engine_volume_; }
 
     struct CollisionMixOutput { std::int32_t level{}, pitch{4096}; float pan_degrees{}; std::int32_t environment_send{}; };
 

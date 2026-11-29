@@ -521,6 +521,22 @@ void manager_and_editor_tests() {
         for (auto& w : words) { select_pad.poll(s, 1.0 / 60.0); w = s[0] ? s[0]->pad.buttons : 0xFFFF; }
         CHECK(words[0] == 0 && words[1] == 0 && words[2] == xbox::back && words[5] == xbox::back && words[6] == 0 && words[7] == 0);
     }
+    { // the repeating form "FROM-TO/PERIOD@A-B": Select on two polls of every five, the same each period, none after TO
+        ManagerOptions scripted = options;
+        scripted.virtual_pad = ps::Model::dualsense;
+        scripted.virtual_input = "0-14/5@2-3:select";
+        scripted.trace = false;
+        std::ostringstream scripted_log;
+        scripted.log = &scripted_log;
+        Manager repeat_pad(scripted);
+        std::array<std::optional<SlotState>, game_slots> s;
+        std::array<std::uint16_t, 20> words{};
+        for (auto& w : words) { repeat_pad.poll(s, 1.0 / 60.0); w = s[0] ? s[0]->pad.buttons : 0xFFFF; }
+        int held = 0;
+        for (std::size_t k = 0; k < 10; ++k) { CHECK(words[k] == words[k + 5]); held += words[k] == xbox::back ? 1 : 0; }
+        CHECK(held == 4);
+        CHECK(words[18] == 0 && words[19] == 0);
+    }
 
     // The config app's model on the same folder: nothing saved yet, so it shows the automatic layout (the virtual pad).
     Editor editor(pads, root);

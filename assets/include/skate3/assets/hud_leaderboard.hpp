@@ -65,6 +65,7 @@ private:
     bool shown_{}, set_up_{};
     int setup_count_ = -1, setup_layout_ = -1;
     std::vector<std::string> setup_names_; // the names the last SetupScreen read, by rank
+    std::string setup_title_, setup_variant_; // the title / variant line the last SetupScreen read (a same-map move changes only these)
     double clock_{};
     std::set<std::string> missing_;
 };

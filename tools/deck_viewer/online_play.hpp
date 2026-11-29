@@ -1360,6 +1360,11 @@ public:
         const Quat q = quat_of(camera);
         local_camera_ = {camera[12], camera[13], camera[14], q.x, q.y, q.z, q.w, fov_degrees};
     }
+    // send_local would send a frame for this tick (the first frame drawn past a tick, or a teleport): the caller builds the
+    // tick's own pose only then.
+    bool wants_local(std::uint64_t ticks, bool teleported) const {
+        return client_ && in_game_ && (!local_started_ || ticks != local_ticks_ || teleported);
+    }
     void send_local(std::uint64_t ticks, const Mat4& root, std::vector<net::Bone> pose, const std::array<float, 4>& twist, float speed, bool teleported) {
         if (!client_ || !in_game_) return;
         if (!local_started_) {
