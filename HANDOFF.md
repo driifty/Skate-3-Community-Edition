@@ -15,13 +15,13 @@ HOW THIS FILE WORKS
   reproduction, 5 Open problems and failed checks, 6 Next actions in order. Replace stale state with the real current state; do not copy an old
   chat prompt over newer work. Stable preferences go in PROJECT_MEMORY.md, findings and proof in research/. The rules for every session: AGENTS.md.
 
-LIVE AREAS (as of 2026-11-29; the latest entry for each is in full below; GitHub main is 149b31ca, then this list's status fix)
+LIVE AREAS (as of 2026-11-29; the latest entry for each is in full below; GitHub main is 5a629e8a, then this list's status fix; playtest 598832)
 - Custom maps / Blender: CUSTOM MAPS DRAWN FAST (nearest first, LODs, Map Picture camera; pushed), then MAP
   PACKS, BLENDER LIGHTS, SESSION SPOTS (pushed). The base design is a footnote.
-- Skater XL maps: SKATER XL GRIND SPLINES (merged into local main, not pushed), SKATER XL MAPS: ONLY THE LINKED FOLDERS (pushed). The first version is a footnote.
+- Skater XL maps: SKATER XL GRIND SPLINES, SKATER XL MAPS: ONLY THE LINKED FOLDERS (both pushed). The first version is a footnote.
 - Skate 3.exe icon: fixed and pushed; checked in playtest 770888 (RT_GROUP_ICON in the exe) (SKATE 3.EXE ICON).
 - Online: COMMUNITY EDITION: BUG TESTING ROUND 2, then ONLINE FIXES + CUSTOM CHALLENGES ONLINE (all pushed). Older online work is footnoted; research/ONLINE.md.
-- Edit Skater / cosmetics: EDIT SKATER: MULTI-SELECT RINGS AND NECKLACES (merged into local main, not pushed), CUSTOM COSMETICS MESHES: FEMALE CLOTHING ... CE_WOMEN MOD, then
+- Edit Skater / cosmetics: EDIT SKATER: MULTI-SELECT RINGS AND NECKLACES, CUSTOM COSMETICS MESHES: FEMALE CLOTHING ... CE_WOMEN MOD, then
   EDIT SKATER: UNDERSHIRT PICKER ... TAKE A TOP OFF, COSMETIC BUILDER, the 2026-11-28 EDIT SKATER / COSMETICS block (all pushed).
   research/modding/CUSTOM_COSMETICS.md.
 - Launcher: LAUNCHER PLAY TIME (pushed as c716ff45), LAUNCHER CLEANUP (pushed), then COSMETIC BUILDER FITS
@@ -34,7 +34,7 @@ LIVE AREAS (as of 2026-11-29; the latest entry for each is in full below; GitHub
 - Camera / clock: NO BIG-AIR SLOW MOTION (pushed).
 - Cheat codes: ONION (pushed); TU3's codes are in research/CHEAT_CODES.md.
 - Playtest builds: made by the CE main session (tools/make_playtest.py, docs/TEST_FOLDER.md; layout in SKATE 3 CPP SYNC); older build entries are footnotes.
-- Entries below that say "not pushed" / "not merged" (online, cosmetics, launcher, Drifty merge, Skate 1, Skate 2, cosmetics meshes) are out of date: everything up to 149b31ca is pushed.
+- Entries below that say "not pushed" / "not merged" (online, cosmetics, launcher, Drifty merge, Skate 1, Skate 2, cosmetics meshes, rings multi-select, Skater XL grinds) are out of date: everything up to 5a629e8a is pushed.
 
 ENTRIES, NEWEST FIRST
 
