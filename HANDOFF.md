@@ -324,6 +324,60 @@ not too bothered about the dlls ... hdrp is goated so if we can support POM in o
   back in gameplay (not checkable in a hidden run: the lock needs the real window). The preset row highlights no swatch for a
   colour that no preset is (shown_colour_index; checked in the game on a retail tee: own colours, a hue drag, then right on
   the presets picks the next one). Committed in 7cb391f3 (cosmetic-builder; not merged into main).
+- 2026-11-29 (user: new female clothing, skirts, a different shirt, an off-shoulder top; then "set me up with a blender file for
+  each ill make em and then you reweight and make em work in the game", "allow me to edit the torso too"): Custom Cosmetics
+  items with their own meshes ("mesh_file" .glb on a base model; build_custom_cosmetic_geometry), the bare skin a top leaves
+  (build_custom_cosmetic_skin + clean_custom_cosmetic_skin: the female torso's painted bra taken off; "skin_mesh_file" for the
+  user's own torso), `skate3_cosmetics_tool rig` and tools/blender/cosmetic_garments.py (setup / finish / make). The user's
+  Blender files: Native build\Custom textures\garments\ (pleated_mini, denim_mini, crop_top, off_shoulder .blend; the user
+  models, then `finish` weights + exports). The ce_women test pack lives only in the scratch test folder so far (no repo copy:
+  the user's meshes replace mine). Research: research/modding/CUSTOM_COSMETICS.md "Meshes". Uncommitted.
+- 2026-11-29 later (user: "crop top is done have it has a option on the normal shirt as, it uses the same uv as"; "i changed the
+  torso too can you put that quickly in every blender file"): the user's crop (crop_top.blend, Blender 5.2) has the female tee's
+  UVs, so it is a MESH WEAR STYLE: pack entry `"wear_style": true` + mesh_file on shortsleeve_tshirt_female -> a 0xCE5E model
+  (copy of the tee) whose parts are every tee print / pack tee in its own wear-style group, drawn with the print's own textures
+  and the tee's frames / weights (custom_cosmetic_model / custom_cosmetic_shape; `finish --style-of MODEL`; tool `parts MODEL`).
+  The user's edited torso_skin (no bra bump) copied into off_shoulder / pleated_mini / denim_mini .blend (originals backed up in
+  the session scratch). The skin trim also drops skin just out through a part (the tee's shoulders, the upper arms); a style
+  mesh placed a little off its base is fitted back by its UVs. Checked: Cosmetic Builder preview runs (crop on a DLC print,
+  fitted 4.7 -> 0.17 mm, shoulders clean; the dark marks under the sleeves are the renderer's sleeve shadow, the same on the
+  game's tee); ctest 230/230. The user's Custom Cosmetics test folder refreshed + gamedata\cosmetics\ce_women (the crop only:
+  its meshes are cut from the game's tee / torso, local only). Not driven through Edit Clothing's row by hand. Research:
+  CUSTOM_COSMETICS.md "Mesh wear styles". Uncommitted.
+- 2026-11-29 (user: "for the off should can you just put the normal shirt in off shoulder ... make a file for that too that starts
+  with the normal crop"): cosmetic_garments.py `style` (a file for a wear style: the game item itself, or a start object fitted
+  onto it by UVs). Written: garments\off_shoulder.blend (now the female tee; replaced on the user's "Yes, once closed" after
+  Blender closed, the old procedural one backed up in scratch) and garments\cropped_off_shoulder.blend (their crop). Both `finish`
+  cleanly as styles (scratch styles_out). Uncommitted.
+- 2026-11-29 (user: "make this lower poly but this perfect for our skirts", Downloads\skirt_9.glb, a Sketchfab / Marvelous
+  Designer pleated mini): cosmetic_garments.py `adopt` (join, weld, decimate to 2,400, fit the waistband, radial push, inside
+  layer, tartan). Written garments\pleated_mini_new.blend (+ textures\pleated_mini_plaid.png) beside pleated_mini.blend, which
+  the user has OPEN with unsaved changes: replace it only when closed and the user says so. Added to the test folder's
+  ce_women pack as "Pleated Mini" (retro_shorts_female). Checked in the game. Uncommitted.
+- 2026-11-29 (user: "could you add the short shorts that skate 3 already has otherwise lowcam is just getting flashed"): pack
+  item "base_under" (CustomCosmetic::under_material; the base model drawn as "<slot>Under", trimmed off the item's mesh by 2 cm,
+  in the item's colour). pleated_mini_new.blend refitted over the shorts; test folder ce_women "Pleated Mini" has base_under.
+  ctest 230/230 on the final code; the user's test folder refreshed with it. On the user's "Yes, replace it":
+  garments\pleated_mini.blend is now the downloaded skirt (fitted over the shorts; texture path made relative; the procedural
+  one backed up in the session scratch). Uncommitted.
+- 2026-11-29 (user: off-shoulders into the test folder, "update the launcher to look like the new one", the skirt clips in a crouch
+  and "needs the wiggle physics the shirts have"): off_shoulder / cropped_off_shoulder exported (finish merges a garment's UV layers)
+  and in the test folder's ce_women pack; the test folder's launcher.exe built from main 1a7a16b4 (git archive of launcher/ tools/
+  into scratch, make_test_folder --launcher-only; it also reinstalled the map-tools add-on into Blender 5.2. NOTE: a refresh with
+  --skip-launcher-build still places this worktree's launcher\dist\launcher.exe: that git-ignored file is now main's build, so
+  refreshes keep the new launcher); skirt_weights_v2
+  (thighs carry the hem, the shorts' own weights near them); "cloth" (host-built ROPA effects, sidecar S3ROPA03); bare-skin
+  cleaning by warmth; garments\neck_seam.blend for the user (the head-edge line). Research: CUSTOM_COSMETICS.md "Skirt motion",
+  "Bare-skin fixes". Uncommitted.
+- 2026-11-29 (user fixed the shirt clipping in cropped_off_shoulder.blend; "copy the changed verts over"; the chest speck; "the head
+  is different mesh completly ... have the shoulder edge actually be tied to the neck"): 49 moved points carried to off_shoulder;
+  skin tuck / deep rule / Arm trim (custom_cosmetics.cpp, cas_live_skater.hpp); finish "style weights" fixed the speck;
+  tie_custom_cosmetic_skin closes the head / torso-skin gap (3.7-5.3 mm in the pose) at run time. The user's head edit (shoulder
+  faces joined to the head) is kept as garments\cropped_off_shoulder_your_head_edit.blend; cropped_off_shoulder.blend has its
+  torso skin and the game head back (2265 / 2292, as before). Research: CUSTOM_COSMETICS.md "Chest specks and the neck line".
+  NOTE: make_test_folder (and the scratch local\video folder) copies build\playtest's exe: build the playtest preset too, the game
+  preset alone does not reach the test folder. ctest 230/230; test folder refreshed (exe with the tie, both off-shoulders with
+  style weights). Open: one skin triangle 2.8 mm through the off-shoulders' chest in the pose (research note). Uncommitted.
 
 COMMUNITY EDITION: CUSTOM COSMETICS (2026-11-26, branch `custom-cosmetics`, worktree ..\skate3-ce-custom-cosmetics, from main
 163e8848; mods session C; user: "make custom cosmetics work where you can pick either a model name like 0x****** or a alias like

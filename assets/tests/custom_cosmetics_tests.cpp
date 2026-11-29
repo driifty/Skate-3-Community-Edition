@@ -14,9 +14,12 @@
 #include "skate3/io/long_path.hpp"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -57,6 +60,70 @@ int main(int argc, char** argv) {
                          ("skate3-custom-cosmetics-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     std::error_code ec;
     fs::remove_all(tmp, ec);
+    {   // ==== meshes ==== tie_custom_cosmetic_skin: a skin's open edge along the head's lower edge takes the head's place, weights,
+        // shapes and normal there; its other points stay as they were
+        const auto vertex = [](float x, float y, float z, std::array<float, 3> t, std::array<float, 3> b) {
+            SkateVertex v{};
+            v.position[0] = x; v.position[1] = y; v.position[2] = z;
+            v.normal[0] = t[0]; v.normal[1] = t[1]; v.normal[2] = t[2];
+            v.decal_uv[0] = b[0]; v.decal_uv[1] = b[1];
+            std::memcpy(v.tangent_frame, &b[2], sizeof(float));
+            v.material = 1;
+            return v;
+        };
+        const std::array<float, 16> eye{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        CasPartGeometry head;
+        head.slot = "Rostral";
+        head.model.native_frames = true;
+        const std::array<std::array<float, 2>, 4> head_points{{{0.f, 0.f}, {0.1f, 0.f}, {0.f, 0.1f}, {0.1f, 0.1f}}};
+        for (const auto& q : head_points) head.model.vertices.push_back(vertex(q[0], 0, q[1], {1, 0, 0}, {0, 0, 1})); // N = T x B = (0, -1, 0)
+        head.model.indices = {0, 1, 3, 0, 3, 2};
+        auto& hs = head.model.skin.emplace();
+        hs.joint_names = {"Spine2", "Neck"};
+        hs.joint_parents = {-1, 0};
+        hs.inverse_bind = {eye, eye};
+        hs.joints.assign(4, {1, 0, 0, 0});
+        hs.weights.assign(4, {1, 0, 0, 0});
+        head.morphs.push_back({"fat", std::vector<std::array<float, 3>>(4, {0, 0, 0.002f})});
+        CasPartGeometry skin;
+        skin.slot = "OuterTorsoSkin";
+        skin.model.native_frames = true;
+        // its top edge half a millimetre off the head's, its frame leaning (N = (0, -1, 0.2)), on Spine2 alone
+        const std::array<std::array<float, 3>, 5> skin_points{{{0.f, 0.0005f, 0.f}, {0.05f, 0.0005f, 0.f}, {0.1f, 0.0005f, 0.f}, {0.f, 0.f, -0.1f}, {0.1f, 0.f, -0.1f}}};
+        for (const auto& q : skin_points) skin.model.vertices.push_back(vertex(q[0], q[1], q[2], {1, 0, 0}, {0, 0.2f, 1}));
+        skin.model.indices = {0, 1, 3, 1, 2, 4, 1, 4, 3};
+        auto& ss = skin.model.skin.emplace();
+        ss.joint_names = {"Spine2"};
+        ss.joint_parents = {-1};
+        ss.inverse_bind = {eye};
+        ss.joints.assign(5, {0, 0, 0, 0});
+        ss.weights.assign(5, {1, 0, 0, 0});
+        skin.morphs.push_back({"thin", std::vector<std::array<float, 3>>(5, {0.003f, 0, 0})});
+        const auto tied = tie_custom_cosmetic_skin(skin, head);
+        check(tied == 3, "tie: the skin's three points along the head's edge (" + std::to_string(tied) + ")");
+        const auto& v1 = skin.model.vertices[1];
+        check(std::abs(v1.position[0] - 0.05f) < 1e-6f && std::abs(v1.position[1]) < 1e-6f && std::abs(v1.position[2]) < 1e-6f,
+              "tie: a point between two of the head's takes its place on the edge");
+        const auto& s = *skin.model.skin;
+        check(s.joint_names.size() == 2 && s.joint_names[1] == "Neck" && s.inverse_bind.size() == 2 && s.joint_parents.size() == 2,
+              "tie: the head's joint the skin lacked is added to its table");
+        check(s.joints[1][0] == 1 && std::abs(s.weights[1][0] - 1.f) < 1e-6f && s.joints[3][0] == 0 && std::abs(s.weights[3][0] - 1.f) < 1e-6f,
+              "tie: the tied points take the head's weights, the others keep theirs");
+        const auto fat = std::find_if(skin.morphs.begin(), skin.morphs.end(), [](const CasMorphTarget& m) { return m.name == "fat"; });
+        check(fat != skin.morphs.end() && fat->position.size() == 5 && std::abs(fat->position[1][2] - 0.002f) < 1e-7f && fat->position[3][2] == 0.f,
+              "tie: a shape only the head has is added, moving the tied points only");
+        check(skin.morphs[0].position[1][0] == 0.f && std::abs(skin.morphs[0].position[3][0] - 0.003f) < 1e-7f,
+              "tie: a shape only the skin has no longer moves the tied points");
+        float bz;
+        std::memcpy(&bz, v1.tangent_frame, sizeof bz);
+        const float nx = v1.normal[1] * bz - v1.normal[2] * v1.decal_uv[1], ny = v1.normal[2] * v1.decal_uv[0] - v1.normal[0] * bz,
+                    nz = v1.normal[0] * v1.decal_uv[1] - v1.normal[1] * v1.decal_uv[0];
+        check(std::abs(nx) < 1e-5f && std::abs(ny + 1.f) < 1e-5f && std::abs(nz) < 1e-5f && std::abs(v1.normal[0] - 1.f) < 1e-5f,
+              "tie: a tied point's normal is the head's, its tangent its own");
+        CasPartGeometry away = skin;
+        for (auto& v : away.model.vertices) v.position[1] += 0.01f;
+        check(tie_custom_cosmetic_skin(away, head) == 0, "tie: nothing within 2 mm of the head's edge, nothing tied");
+    }
     try {
         // ---- 1. info.json
         const fs::path pack = tmp / "packs" / "test_pack";
@@ -96,6 +163,38 @@ int main(int argc, char** argv) {
         refused(R"({"id":"x","type":"cosmetics_texture","cosmetic_data":[{"image_file":"deck.png","model":"skateboard","cosmetic_category":"spaceship"}]})",
                 "refused: an unknown category");
         refused(R"({"id":"x","type":"cosmetics_texture","cosmetic_data":[{"image_file":"deck.png","model":"skateboard"}],})", "refused: not JSON");
+        {   // ==== mesh wear styles ==== an entry with "wear_style": its mesh, no image
+            write_text(pack / "mod" / "crop.glb", "glTF");
+            const auto ws = parse_custom_cosmetic_pack(R"({"id":"w","type":"cosmetics_texture","cosmetic_data":[
+                {"model":"shortsleeve_tshirt_female","wear_style":true,"mesh_file":"crop.glb","name":"Crop"}]})", pack);
+            check(ws.items.size() == 1 && ws.items[0].wear_style && ws.items[0].mesh == pack / "mod" / "crop.glb" && ws.items[0].image.empty() &&
+                      ws.items[0].key == "crop.glb" && !ws.items[0].pbr,
+                  "a wear style entry: its mesh, no image, keyed by its mesh");
+            refused(R"({"id":"x","type":"cosmetics_texture","cosmetic_data":[{"model":"shortsleeve_tshirt_female","wear_style":true}]})",
+                    "refused: a wear style without a mesh");
+            refused(R"({"id":"x","type":"cosmetics_texture","cosmetic_data":[{"model":"shortsleeve_tshirt_female","wear_style":"yes","mesh_file":"crop.glb"}]})",
+                    "refused: wear_style not true / false");
+            // ==== meshes ==== "base_under": the base model drawn under the item's own mesh (a skirt's shorts)
+            const auto under = parse_custom_cosmetic_pack(R"({"id":"u","type":"cosmetics_texture","cosmetic_data":[
+                {"image_file":"deck.png","model":"retro_shorts_female","mesh_file":"crop.glb","base_under":true},
+                {"image_file":"deck.png","model":"retro_shorts_female","mesh_file":"crop.glb","id":"b","base_under_material":"0x000023AF03E38817"}]})", pack);
+            check(under.items[0].base_under && under.items[0].base_under_material.empty() && under.items[1].base_under &&
+                      under.items[1].base_under_material == "0x000023af03e38817",
+                  "base_under, and a named variant implies it");
+            refused(R"({"id":"x","type":"cosmetics_texture","cosmetic_data":[{"image_file":"deck.png","model":"retro_shorts_female","base_under":true}]})",
+                    "refused: base_under without a mesh of its own");
+            // ==== cloth ==== "cloth": true (4 cm at the hem) or the sway in metres, only for an item's own mesh
+            const auto clothy = parse_custom_cosmetic_pack(R"({"id":"c","type":"cosmetics_texture","cosmetic_data":[
+                {"image_file":"deck.png","model":"retro_shorts_female","mesh_file":"crop.glb","cloth":true},
+                {"image_file":"deck.png","model":"retro_shorts_female","mesh_file":"crop.glb","id":"b","cloth":0.07},
+                {"model":"shortsleeve_tshirt_female","wear_style":true,"mesh_file":"crop.glb","id":"s","cloth":false}]})", pack);
+            check(clothy.items[0].cloth == 0.04f && std::abs(clothy.items[1].cloth - 0.07f) < 1e-6f && clothy.items[2].cloth == 0.f,
+                  "cloth: true is 4 cm at the hem, a number is the sway, false none");
+            refused(R"({"id":"x","type":"cosmetics_texture","cosmetic_data":[{"image_file":"deck.png","model":"retro_shorts_female","cloth":true}]})",
+                    "refused: cloth without a mesh of its own");
+            refused(R"({"id":"x","type":"cosmetics_texture","cosmetic_data":[{"image_file":"deck.png","model":"retro_shorts_female","mesh_file":"crop.glb","cloth":"yes"}]})",
+                    "refused: cloth that is not true / false or metres");
+        }
         write_text(pack / "info.json", R"({"id":"test_pack","name":"Test","version":"1.0.0","type":"cosmetics_texture","cosmetic_data":[
             {"image_file":"deck.png","model":"skateboard","name":"Test Deck","cosmetic_category":"skateboard"},
             {"image_file":"deck.png","model":"longsleeve_male","name":"Test Longsleeve","id":"ls"},
@@ -113,6 +212,14 @@ int main(int argc, char** argv) {
             }
             write_text(tmp / "packs" / "all_aliases" / "info.json", all + "]}");
             check(write_png_file(tmp / "packs" / "all_aliases" / "mod" / "deck.png", gradient(64, 128)), "the all-aliases pack's image");
+        }
+        { // ==== mesh wear styles ==== a crop of the female tee (its mesh is read only when drawn) and a pack tee on the same model
+            const fs::path styles = tmp / "packs" / "styles_pack";
+            check(write_png_file(styles / "mod" / "tee.png", gradient(64, 128)), "the styles pack's tee image");
+            write_text(styles / "mod" / "crop.glb", "glTF");
+            write_text(styles / "info.json", R"({"id":"styles_pack","name":"Styles","version":"1.0.0","type":"cosmetics_texture","cosmetic_data":[
+                {"model":"shortsleeve_tshirt_female","wear_style":true,"mesh_file":"crop.glb","name":"Crop","id":"crop"},
+                {"image_file":"tee.png","model":"shortsleeve_tshirt_female","name":"Styles Tee","id":"tee"}]})");
         }
         // ---- PBR maps: found by name beside the base colour, or named; "shading" and "normal_format"
         const fs::path pbr = tmp / "packs" / "pbr_pack";
@@ -161,9 +268,9 @@ int main(int argc, char** argv) {
             {"image_file":"tee_basecolor.png","model":"shortsleeve_male","name":"PBR Tee"}]})");
         std::vector<std::string> log;
         const auto packs = read_custom_cosmetic_packs(tmp / "packs", &log);
-        check(packs.size() == 3 && packs[0].items.size() == custom_cosmetic_aliases().size() && packs[1].items.size() == 1 &&
-                  packs[1].items[0].pbr && packs[2].items.size() == 5,
-              "the folder reader keeps the good packs (folder order)");
+        check(packs.size() == 4 && packs[0].items.size() == custom_cosmetic_aliases().size() && packs[1].items.size() == 1 &&
+                  packs[1].items[0].pbr && packs[2].items.size() == 2 && packs[2].items[0].wear_style && packs[3].items.size() == 5,
+              "the folder reader keeps the good packs (folder order; the styles pack's wear style too)");
         check(log.size() == 1 && log[0].find("broken") != std::string::npos, "and names the broken one");
 
         {   // ==== hex colours ==== a record colour "#RRGGBB" (either case) and back
@@ -192,8 +299,8 @@ int main(int argc, char** argv) {
             set_custom_cosmetics_dir(tmp / "packs");
             const auto sources = open_cas_sources(cac, dlc.empty() ? std::vector<fs::path>{} : dlc_bigs_in(dlc));
             const auto items = custom_cosmetics();
-            const auto want = custom_cosmetic_aliases().size() + 5;
-            check(items.size() == want, "every alias item, the PBR tee and 4 of the test pack's 5 load (the missing model is left out): " +
+            const auto want = custom_cosmetic_aliases().size() + 6;
+            check(items.size() == want, "every alias item, the PBR tee, the styles pack's tee and 4 of the test pack's 5 load (the missing model is left out): " +
                                             std::to_string(items.size()) + " of " + std::to_string(want));
             // ---- the PBR tee's material: the maps, attached to a skater material, and through a .s3matx save / load
             const auto tee = std::find_if(items.begin(), items.end(), [](const CustomCosmetic& c) { return c.name == "PBR Tee"; });
@@ -244,9 +351,50 @@ int main(int argc, char** argv) {
             const auto before = parts.parts.size();
             std::size_t style_count = 0;
             for (const auto& c : items) style_count += c.styles.size();
-            check(add_custom_cosmetic_parts(parts) == items.size() && parts.parts.size() >= before + items.size() &&
-                      parts.parts.size() <= before + items.size() + style_count,
-                  "every item is an Edit Skater part, and its wear styles are parts too");
+            const auto is_crop = [](const cac::Part& q) { return is_custom_cosmetic_model(std::strtoull(q.model.c_str(), nullptr, 16)); };
+            // the shop parts of the female tee before (each gets the crop: the retail prints, then the pack items on the tee)
+            const auto crop_models = custom_cosmetic_models();
+            check(crop_models.size() == 1 && crop_models[0].base_name == "shortsleeve_tshirt_female" && is_custom_cosmetic_model(crop_models[0].model) &&
+                      sources->db->models.contains(crop_models[0].model) && crop_models[0].variants > 0 &&
+                      sources->db->models.at(crop_models[0].model).slot == "OuterTorso",
+                  "a mesh wear style: a new OuterTorso model in the cas_db, listing the tee's variants");
+            check(add_custom_cosmetic_parts(parts) == items.size() && parts.parts.size() >= before + items.size(),
+                  "every item is an Edit Skater part");
+            std::size_t crops = 0;
+            for (const auto& q : parts.parts) crops += is_crop(q);
+            check(parts.parts.size() - crops <= before + items.size() + style_count, "its wear styles are parts too");
+            if (crop_models.size() == 1) {
+                const auto& cm = crop_models[0];
+                const auto base = hex16(cm.base_model), model = hex16(cm.model);
+                std::size_t shop = 0, placed = 0;
+                bool grouped = true;
+                const CustomCosmetic* pack_tee = nullptr;
+                for (const auto& c : items) if (c.name == "Styles Tee") pack_tee = &c;
+                bool pack_tee_crop = false;
+                for (const auto& q : parts.parts) {
+                    if (q.model != base || q.flag(cac::is_used_in_game)) continue;
+                    ++shop;
+                    const auto* crop = parts.find(model, q.material);
+                    if (!crop) continue;
+                    ++placed;
+                    const auto group = parts.wear_style_parts(q);
+                    grouped = grouped && !crop->flag(cac::is_default_wear_style) && crop->slot == q.slot &&
+                              parts.wear_style_group(*crop) == parts.wear_style_group(q) &&
+                              std::find(group.begin(), group.end(), crop->index) != group.end();
+                    if (pack_tee && q.material == hex16(pack_tee->material))
+                        pack_tee_crop = custom_cosmetic_by_material(crop->material) == pack_tee && crop->thumbnail == q.thumbnail;
+                }
+                check(shop > 0 && placed == shop && crops == shop, "the crop: one part per shop part of the tee (" + std::to_string(placed) + " of " +
+                                                                       std::to_string(shop) + "), nothing else");
+                check(grouped, "each crop is in its part's wear-style group, not its default (Edit Clothing's wear style row offers it)");
+                check(pack_tee_crop, "the pack tee on the same model gets the crop too (the same item: its image, its picture)");
+                const auto shape = custom_cosmetic_shape(cm.model, 0);
+                check(shape && shape->mesh.filename() == "crop.glb" && custom_cosmetic_model(model) == &cm,
+                      "the crop's model draws with the pack's mesh (by id and by a part's model hex)");
+                check(!custom_cosmetic_shape(cm.base_model, 0), "the tee itself keeps the game's shape");
+                const auto stamp = custom_cosmetics_build_stamp(std::vector<std::uint64_t>{cm.base_model, cm.model});
+                check(stamp.find(hex16(cm.model) + " style of " + base) != std::string::npos, "stamp: a build with the crop names it and its mesh");
+            }
             const auto styled = [&](std::string_view model) {
                 return std::any_of(items.begin(), items.end(), [&](const CustomCosmetic& c) { return c.model_name == model && !c.styles.empty(); });
             };
@@ -275,7 +423,8 @@ int main(int argc, char** argv) {
                 if (p) {
                     check(cac::slot_name(p->slot) == c.slot, what + ": in its model's slot");
                     const auto group = parts.wear_style_parts(*p); // the item (its group's default) and its wear styles, nothing else
-                    bool own_group = std::find(group.begin(), group.end(), p->index) != group.end() && group.size() <= 1 + c.styles.size();
+                    const auto crops_in = static_cast<std::size_t>(std::count_if(group.begin(), group.end(), [&](int g) { return is_crop(parts.parts[static_cast<std::size_t>(g)]); }));
+                    bool own_group = std::find(group.begin(), group.end(), p->index) != group.end() && group.size() <= 1 + c.styles.size() + crops_in;
                     for (const int g : group) {
                         const auto& q = parts.parts[static_cast<std::size_t>(g)];
                         own_group = own_group && (g == p->index || (!q.flag(cac::is_default_wear_style) && q.slot == p->slot &&

@@ -16,6 +16,26 @@
 // `comsetic_category`, the launcher example's original spelling) is optional: it only checks the model is that kind of item.
 // Images and thumbnails are PNG or JPEG files under the pack's mod/ folder (or the pack folder itself).
 //
+// ==== meshes ==== (HOST, user 2026-11-29: "were gonna add new clothing today like skirts and a different style of shirt") an
+// item may bring its own shape: "mesh_file": a glTF binary (.glb, Blender's glTF export) skinned to the game's skeleton (bones by
+// the game's joint names; tools/blender/cosmetic_garments.py models against your game's body). `model` is then the base the
+// garment stands in for: its slot, gender, menu and the arms / legs Edit Skater wears with it (a skirt on short shorts shows
+// the legs from the thigh; a crop top on the short tank top shows the tummy). The mesh is drawn with the PBR shading (the
+// image as its base colour; the retail maps belong to the retail model's layout), takes the base model's body-shape morphs from
+// its nearest base vertex, and a top shows the body's skin wherever it does not cover the torso (build_custom_cosmetic_skin):
+// the game's bare torso, or the item's "skin_mesh_file" (a torso mesh UV-mapped on the game's torso texture, which the game draws
+// in the skater's own skin tone with the bra taken off). "base_under": true draws the base model's own shape too, under the mesh
+// and in the item's colour (a skirt on retro_shorts_female wears the game's short shorts under it); "base_under_material" picks
+// which of the base model's variants (default: the item's base variant).
+//
+// ==== mesh wear styles ==== (HOST, user 2026-11-29: "crop top is done have it has a option on the normal shirt as, it uses the
+// same uv as") an entry with "wear_style": true and a "mesh_file" is not an item of its own: it is another wear style of `model`,
+// for every one of that model's variants (each drawn with its own retail textures and the game's shading, since the mesh keeps the
+// model's UV layout) and every pack item made on it. It becomes a new model (id 0xCE5E..., a copy of `model` listing the same
+// variants) in each variant's wear-style group, so Edit Clothing's wear style row offers it beside the game's own styles of that
+// item. A vertex without weights takes its nearest base vertex's (the model's own skin, so it moves as the model does); its normal
+// map frames come from the base vertex at its UV. "skin_mesh_file" works as for an item. No "image_file" (ignored if given).
+//
 // How it joins the game: apply_custom_cosmetics adds each item's material to the cas_db (a copy of the retail variant with the
 // diffuse swapped for a texture id of its own), add_custom_cosmetic_parts adds an Edit Skater part for it (a copy of that
 // variant's part: same slot, gender, menu and fit; its own name, thumbnail and wear-style group, never tinted, never locked).
@@ -51,8 +71,14 @@ struct CustomCosmeticItem {
     std::string name, model, material, category, key; // as written (key: the item's "id", else its image_file)
     std::filesystem::path image, thumbnail;           // resolved files (thumbnail: the item's own, else a one-item pack's thumb.png;
                                                       // empty: the image is the thumbnail)
+    std::filesystem::path mesh;                       // ==== meshes ==== "mesh_file" (empty: the base model's own shape)
+    std::filesystem::path skin_mesh;                  // "skin_mesh_file": a top's own torso skin (empty: the game's bare torso)
+    float cloth = 0.f;                                // "cloth": the mesh sways (its hem up to this far, metres; 0 rigid)
+    bool base_under = false;                          // "base_under": the base model's own shape drawn too, under the mesh
+    std::string base_under_material;                  // "base_under_material": its variant (empty: the item's base variant)
     CustomCosmeticMaps maps;
     bool pbr = false;                                 // drawn with the host PBR shading (maps present, or "shading": "pbr")
+    bool wear_style = false;                          // ==== mesh wear styles ==== "wear_style": the mesh is a style of `model`
 };
 // The maps found beside `image` by name (the rules above), for a pack whose info.json names none.
 CustomCosmeticMaps find_custom_cosmetic_maps(const std::filesystem::path& image);
@@ -84,10 +110,27 @@ struct CustomCosmetic {
     std::string model_name;                  // the cas_db model name
     CustomCosmeticMaps maps;
     bool pbr = false;
+    std::filesystem::path mesh; // ==== meshes ==== the item's own shape (a .glb), empty: the base model's
+    std::filesystem::path skin_mesh; // the torso skin it shows where it leaves the body bare (a .glb), empty: the game's bare torso
+    // ==== meshes ==== (HOST, user 2026-11-29: "could you add the short shorts that skate 3 already has otherwise lowcam is just
+    // getting flashed") the retail variant of the base model drawn under the mesh, in the item's colour (0: none): a skirt over the
+    // game's short shorts, which also cover the hips between the torso and the thigh-down legs
+    std::uint64_t under_material = 0;
+    float cloth = 0.f; // ==== cloth ==== its mesh's sway (metres at the hem; 0: rigid)
     // ==== wear styles ==== (HOST) the base variant's wear-style group on other models (a tee's hems, rolled-cuff jeans, a cap
     // worn backwards): each the same image on that model's variant of the group, Edit Clothing's styles of this item
     struct Style { std::uint64_t model = 0, base_material = 0, material = 0; std::string model_name; };
     std::vector<Style> styles;
+};
+// ==== mesh wear styles ==== a pack's "wear_style" entry resolved: the new model (a copy of the base model in the cas_db, the same
+// variants listed) whose parts are the base model's parts in their own wear-style groups, drawn with the pack's mesh.
+struct CustomCosmeticModel {
+    std::string pack, name, slot;          // name: the entry's name (logs)
+    std::uint64_t model = 0, base_model = 0;
+    std::string model_name, base_name;     // cas_db names: "<base>__<entry id>", the base model's
+    std::filesystem::path mesh, skin_mesh; // the .glb shape; a top's own torso skin (empty: the game's bare torso)
+    std::size_t variants = 0;              // the base model's variants it lists
+    float cloth = 0.f;                     // ==== cloth ==== its mesh's sway (metres at the hem; 0: rigid)
 };
 
 // The packs folder: off (empty) until the game turns it on (main.cpp: local/cosmetics), so tools and tests that open the CAS
@@ -110,6 +153,21 @@ constexpr bool is_custom_cosmetic_material(std::uint64_t id) { return (id >> 48)
 constexpr bool is_custom_cosmetic_texture(std::uint64_t id) { return (id >> 48) == 0xCE5Du; }
 const CustomCosmetic* custom_cosmetic_by_material(std::uint64_t material);
 const CustomCosmetic* custom_cosmetic_by_material(std::string_view material_hex); // a Part::material
+// ==== mesh wear styles ==== model ids marked 0xCE5E (FNV-1a of pack id + entry + base model)
+constexpr std::uint64_t custom_cosmetic_model_tag = 0xCE5Eull << 48;
+constexpr bool is_custom_cosmetic_model(std::uint64_t id) { return (id >> 48) == 0xCE5Eu; }
+const CustomCosmeticModel* custom_cosmetic_model(std::uint64_t model);
+const CustomCosmeticModel* custom_cosmetic_model(std::string_view model_hex); // a Part::model
+std::span<const CustomCosmeticModel> custom_cosmetic_models();
+// The shape a part is drawn with when it is not its model's own (an item's "mesh_file", a mesh wear style's model): the .glb and
+// the torso skin a top shows; nothing for a part with the game's shape.
+struct CustomCosmeticShape {
+    std::filesystem::path mesh, skin_mesh;
+    std::string name;
+    float cloth = 0.f;          // ==== cloth ==== the sway at the hem (metres), 0: rigid
+    std::uint64_t cloth_key = 0; // its effect's key (ropa::host_cloth_key_tag | the item's / style model's low 48 bits)
+};
+std::optional<CustomCosmeticShape> custom_cosmetic_shape(std::uint64_t model, std::uint64_t material);
 // The item's image as the part's diffuse texture (RGBA8, top-down; scaled to powers of two, at most 2048 a side). nullopt when
 // the id is not a registered item's texture or its file cannot be read.
 std::optional<SkateTexture> load_custom_cosmetic_texture(std::uint64_t texture);
@@ -122,7 +180,7 @@ void copy_custom_cosmetic_gloss(SkateTexture& image, const SkateTexture& retail_
 // ==== cached builds ==== a built skater (<stem>.s3skater) with custom items keeps <stem>.cosmetics.txt beside it: per item its
 // base variant, its shading and its files' sizes and times, under the version of the rules that build an item. A pack that changes
 // (a new image, a map added, the pack removed) or new rules make that build out of date, so its cache rebuilds it.
-// `materials`: the build's part materials (other ids are left out). save_...: writes the stamp, or removes it when the build has
+// `materials`: the build's part materials and models (other ids than pack items' and mesh wear styles' are left out). save_...: writes the stamp, or removes it when the build has
 // no custom item. ..._current: the stamp still matches; without one, true unless <stem>.profile.txt (the text the skater was built
 // from) names a custom item (built before the stamps).
 std::string custom_cosmetics_build_stamp(std::span<const std::uint64_t> materials);
@@ -141,6 +199,58 @@ std::optional<SkateTexture> load_custom_cosmetic_thumbnail(std::string_view name
 // a map that cannot be read is left out (logged).
 struct CasPartMaterial;
 CasPartMaterial build_custom_cosmetic_pbr_material(const CustomCosmetic& item, std::string_view slot);
+// ==== meshes ==== the part geometry of an item with its own mesh (CustomCosmetic::mesh): the .glb's triangles in the game's model
+// space (glTF's y up is the game's), one material "Retail_<slot>" with native frames from its normals and UVs (the game's v runs
+// down the image, as glTF's), wound as `base` is; its skin by joint name with the game's inverse binds (the base model's, else
+// the first of `bones` that has the joint; a vertex with none takes its nearest base vertex's), and the base model's morph targets
+// (body shape) carried to each vertex from its nearest base vertex. Throws std::runtime_error naming the problem.
+struct CasPartGeometry;
+CasPartGeometry build_custom_cosmetic_geometry(const CustomCosmetic& item, const CasPartGeometry& base,
+                                               std::span<const CasPartGeometry* const> bones);
+// The same for any .glb (`what` names it in errors): a top's own torso skin (CustomCosmetic::skin_mesh) on the game's bare torso,
+// a mesh wear style on its base model. base_frames (a mesh on the base's UV layout, drawn with the base's own maps): each vertex's
+// normal-map frame follows the base vertex at its UV (the nearest within 3 cm of those within 0.004 in UV), so the retail normal
+// map reads as on the base; a vertex with none keeps its frame from its own UVs. A mesh placed a little off its base (its same-UV
+// vertices within a millimetre of the base's once scaled by under 5 % and shifted by under 3 cm) is put back on it first.
+CasPartGeometry build_custom_cosmetic_geometry(const std::filesystem::path& mesh_file, const std::string& what, const CasPartGeometry& base,
+                                               std::span<const CasPartGeometry* const> bones, bool base_frames = false);
+// ==== cloth ==== (HOST, user 2026-11-29: "it also needs the wiggle physics the shirts have") the game's ROPA cloth for a pack's own
+// mesh, which has no r2b: its points welded within 2 mm into particles (the inside layer moves with the outside), the mesh's edges
+// kept at their length (stretching is pulled back, folding is free as in the game's own effects), each particle tethered to where
+// the skeleton puts it within `sway` metres at the hem, less up the garment, and the top 3.5 cm fixed (a waistband, a neckline);
+// registered in ropa::Store::process() under `key` and named on the geometry (model_key, coord_index, authored_normal) so
+// compose_cas_skater gives it a cloth part when its material counts as cloth. False (nothing attached) past 32767 particles.
+bool attach_custom_cosmetic_cloth(CasPartGeometry& geometry, std::uint64_t key, float sway);
+// ==== meshes ==== the body's skin a top with its own shape leaves bare (an off-shoulder neckline, a cropped hem): the triangles of
+// `bare` (the bare torso in the skater's skin tone) that `garment` or another part does not cover (a ray out along the skin's
+// normal meets it within 1.5 cm, or the skin is out through one running along it by up to 1 cm; a garment's inside faces do not
+// cover; other parts: the arms', the head's, the trousers', not hair, glasses or eyes), as the
+// part "<slot>Skin" with one material "Retail_<slot>Skin" (bare's own skin, joints and body-shape targets).
+CasPartGeometry build_custom_cosmetic_skin(const CasPartGeometry& bare, const CasPartGeometry& garment,
+                                           std::span<const CasPartGeometry* const> others, std::string_view slot);
+// ==== meshes ==== (HOST, user 2026-11-29, a line on the off-shoulder's bare shoulder: "its the fact the head is different mesh
+// completly so no matter the weighting it will always differ, when switcing to that shirt have the shoulder edge actually be tied to
+// the neck") that skin tied to the head where they meet. The head's lower edge and the bare torso share their points at rest, but
+// each part moves on its own weights and body / face shapes, and in a pose they came 4-5 mm apart: a gap along the head's edge.
+// Each point on the skin's own open edge within 2 mm of the head's open edge takes the head's there (the two edge points blended
+// along it): its place, its weights (the head's joints added to the skin's table when missing), its shape targets (a target only the
+// skin has does not move it, one only the head has is added) and its shading normal (the skin keeps its own tangent along its UVs).
+// Open edges: edges with one face once the points are welded (UV seams are not edges). Returns how many points it tied.
+std::size_t tie_custom_cosmetic_skin(CasPartGeometry& skin, const CasPartGeometry& head);
+// ==== meshes ==== (HOST, 2026-11-29: specks of skin through the user's off-shoulder on the upper chest: the game's arm model, which
+// comes with a tee, reaches across the front of the shoulder) a part of the body drawn with a top that has its own mesh (the arms),
+// without its triangles the top covers: every corner and the centre under the top's outside (within 1.5 cm out along the part's
+// face) or just out through it (within 1 cm, the top's face running along). Same slot and material; only the indices change.
+CasPartGeometry trim_custom_cosmetic_covered(const CasPartGeometry& part, const CasPartGeometry& garment);
+// ==== meshes ==== an item's "base_under" shape (the base model as the part "<slot>Under") without its triangles that come within
+// `reach` of the item's mesh (the corners or the centre): under a skirt the game's short shorts keep the seat and the leg openings
+// a low camera sees, and lose the hips that the skirt hugs (in a pose and a body shape they would come out through it).
+CasPartGeometry trim_custom_cosmetic_under(const CasPartGeometry& under, const CasPartGeometry& garment, float reach = 0.02f);
+// That skin's textures (by cas_db channel) with what is painted on the bare torso taken off: the female one has a bra and the top
+// of the briefs drawn on its skin. Texels well darker than the skin (under 70 % of the texture's median brightness) or well less warm (its grey /
+// white outline, bow and straps: (red - blue) / red under half the skin's median), grown 4 texels,
+// take the skin above and below them in their column, blended across; the normal and specular maps the same places. In memory only.
+void clean_custom_cosmetic_skin(std::vector<std::pair<std::string, SkateTexture>>& textures);
 // PNG / JPEG decode (WIC) of a whole image scaled to width x height (0 x 0: its own size, at most 4096 a side). RGBA8, top-down.
 std::optional<SkateTexture> decode_image_file(const std::filesystem::path& path, std::uint32_t width = 0, std::uint32_t height = 0);
 // PNG encode (WIC) of an RGBA8 top-down image (the cosmetics tool's templates). False when it cannot be written.

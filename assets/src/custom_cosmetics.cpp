@@ -6,17 +6,22 @@
 #include "skate3/io/long_path.hpp"
 
 #include "skate3/assets/skater_model.hpp"
+#include "skate3/assets/ropa.hpp"
 
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <cctype>
+#include <cmath>
+#include <iterator>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <unordered_map>
@@ -197,12 +202,12 @@ bool image_name(const std::filesystem::path& p) {
     return e == ".png" || e == ".jpg" || e == ".jpeg";
 }
 // A pack file named in info.json: under mod/ first (the .sce layout), then the pack folder. Never outside the pack.
-std::filesystem::path pack_file(const std::filesystem::path& root, const std::string& name, const char* what) {
+std::filesystem::path pack_file(const std::filesystem::path& root, const std::string& name, const char* what, bool image = true) {
     const std::filesystem::path rel = std::filesystem::path(std::u8string(name.begin(), name.end())).lexically_normal();
     if (name.empty() || rel.is_absolute() || rel.has_root_name() || rel.has_root_directory() || rel.empty() ||
         rel.begin()->string() == "..")
         throw std::runtime_error(std::string(what) + " \"" + name + "\" must be a file inside the pack");
-    if (!image_name(rel)) throw std::runtime_error(std::string(what) + " \"" + name + "\" must be a .png or .jpg");
+    if (image && !image_name(rel)) throw std::runtime_error(std::string(what) + " \"" + name + "\" must be a .png or .jpg");
     std::error_code ec;
     for (const auto& base : {root / "mod", root}) {
         const auto p = base / rel;
@@ -338,6 +343,8 @@ struct Registry {
     std::filesystem::path dir;
     std::vector<CustomCosmetic> items;
     std::unordered_map<std::uint64_t, std::size_t> by_material, by_texture;
+    std::vector<CustomCosmeticModel> models; // ==== mesh wear styles ====
+    std::unordered_map<std::uint64_t, std::size_t> by_model;
 };
 Registry& registry() { static Registry r; return r; }
 
@@ -420,9 +427,35 @@ CustomCosmeticPack parse_custom_cosmetic_pack(std::string_view info_json, const 
             item.material = lower(text_field(e, "material"));
             item.category = lower(text_field(e, "cosmetic_category"));
             if (item.category.empty()) item.category = lower(text_field(e, "comsetic_category")); // the launcher example's spelling
+            if (item.model.empty()) throw std::runtime_error("\"model\" is missing (an alias such as skateboard, a model name or 0x<id>)");
+            if (const auto* ws = e.at("wear_style")) { // ==== mesh wear styles ==== another style of `model`, its variants' own textures
+                const auto* b = std::get_if<bool>(&ws->v);
+                if (!b) throw std::runtime_error("\"wear_style\" must be true or false");
+                item.wear_style = *b;
+            }
+            if (const auto* cloth = e.at("cloth")) { // ==== cloth ==== true (4 cm at the hem) or the sway in metres
+                if (const auto* b = std::get_if<bool>(&cloth->v)) item.cloth = *b ? 0.04f : 0.f;
+                else if (const auto* m = std::get_if<double>(&cloth->v); m && *m >= 0 && *m <= 0.3) item.cloth = static_cast<float>(*m);
+                else throw std::runtime_error("\"cloth\" must be true / false or the sway in metres (0 .. 0.3)");
+            }
+            if (item.wear_style) {
+                const auto mesh = text_field(e, "mesh_file");
+                if (mesh.empty()) throw std::runtime_error("a \"wear_style\" entry needs a \"mesh_file\" (the style's shape)");
+                item.mesh = pack_file(root, mesh, "mesh_file", false);
+                if (lower(item.mesh.extension().string()) != ".glb") throw std::runtime_error("\"mesh_file\" must be a .glb (glTF binary)");
+                if (const auto skin = text_field(e, "skin_mesh_file"); !skin.empty()) {
+                    item.skin_mesh = pack_file(root, skin, "skin_mesh_file", false);
+                    if (lower(item.skin_mesh.extension().string()) != ".glb") throw std::runtime_error("\"skin_mesh_file\" must be a .glb (glTF binary)");
+                }
+                if (lower(text_field(e, "shading")) == "pbr") throw std::runtime_error("a \"wear_style\" is drawn with each variant's own maps (\"shading\": \"game\")");
+                item.key = text_field(e, "id");
+                if (item.key.empty()) item.key = lower(mesh);
+                if (item.name.empty()) item.name = item.mesh.stem().string();
+                pack.items.push_back(std::move(item));
+                continue;
+            }
             const auto image = text_field(e, "image_file");
             if (image.empty()) throw std::runtime_error("\"image_file\" is missing");
-            if (item.model.empty()) throw std::runtime_error("\"model\" is missing (an alias such as skateboard, a model name or 0x<id>)");
             item.image = pack_file(root, image, "image_file");
             if (const auto thumb = text_field(e, "thumbnail"); !thumb.empty()) {
                 try { item.thumbnail = pack_file(root, thumb, "thumbnail"); }
@@ -449,6 +482,28 @@ CustomCosmeticPack parse_custom_cosmetic_pack(std::string_view info_json, const 
             if (!shading.empty() && shading != "pbr" && shading != "game")
                 throw std::runtime_error("\"shading\" must be \"pbr\" or \"game\"");
             item.pbr = shading.empty() ? item.maps.any() : shading == "pbr";
+            // ==== meshes ==== its own shape: always the PBR shading (the retail maps fit only the retail model's layout)
+            if (const auto skin = text_field(e, "skin_mesh_file"); !skin.empty()) { // ==== meshes ==== a top's own torso skin
+                item.skin_mesh = pack_file(root, skin, "skin_mesh_file", false);
+                if (lower(item.skin_mesh.extension().string()) != ".glb") throw std::runtime_error("\"skin_mesh_file\" must be a .glb (glTF binary)");
+            }
+            if (const auto mesh = text_field(e, "mesh_file"); !mesh.empty()) {
+                item.mesh = pack_file(root, mesh, "mesh_file", false);
+                if (lower(item.mesh.extension().string()) != ".glb") throw std::runtime_error("\"mesh_file\" must be a .glb (glTF binary)");
+                if (shading == "game") throw std::runtime_error("an item with a \"mesh_file\" is drawn with \"shading\": \"pbr\"");
+                item.pbr = true;
+            }
+            if (const auto* under = e.at("base_under")) { // ==== meshes ==== the base model's own shape under the mesh
+                const auto* b = std::get_if<bool>(&under->v);
+                if (!b) throw std::runtime_error("\"base_under\" must be true or false");
+                item.base_under = *b;
+            }
+            item.base_under_material = lower(text_field(e, "base_under_material"));
+            if (!item.base_under_material.empty()) item.base_under = true;
+            if (item.base_under && item.mesh.empty())
+                throw std::runtime_error("\"base_under\" draws the base model under an item's own mesh: it needs a \"mesh_file\"");
+            if (item.cloth > 0 && item.mesh.empty())
+                throw std::runtime_error("\"cloth\" moves an item's own mesh: it needs a \"mesh_file\" (the game's own clothes have theirs)");
             pack.items.push_back(std::move(item));
         } catch (const std::exception& ex) {
             throw std::runtime_error("cosmetic_data item " + std::to_string(n) + ": " + ex.what());
@@ -533,40 +588,41 @@ std::size_t apply_custom_cosmetics(CasDb& db) {
     log.clear();
     const auto n = apply_custom_cosmetics(db, packs, &log);
     for (const auto& line : log) std::cout << "CUSTOM_COSMETICS " << line << '\n';
-    std::cout << "CUSTOM_COSMETICS " << n << " items from " << packs.size() << " packs in " << dir.string() << '\n';
+    std::cout << "CUSTOM_COSMETICS " << n << " items and " << custom_cosmetic_models().size() << " mesh wear styles from " << packs.size()
+              << " packs in " << dir.string() << '\n';
     return n;
 }
 
 std::size_t apply_custom_cosmetics(CasDb& db, std::span<const CustomCosmeticPack> packs, std::vector<std::string>* log) {
     const auto say = [&](std::string line) { if (log) log->push_back(std::move(line)); };
+    // the model an entry names: an id, an alias, else a cas_db model name (nullptr: said why)
+    const auto resolve = [&](const CustomCosmeticItem& item, const std::string& where, std::uint64_t& model_id) -> const CasDbModel* {
+        if (const auto id = parse_id(item.model)) {
+            if (const auto m = db.models.find(*id); m != db.models.end()) { model_id = *id; return &m->second; }
+            say(where + "the game has no model " + item.model);
+            return nullptr;
+        }
+        std::vector<std::string_view> names;
+        const auto alias = std::find_if(std::begin(kAliases), std::end(kAliases), [&](const auto& a) { return a.alias == item.model; });
+        if (alias != std::end(kAliases)) names.assign(alias->models.begin(), alias->models.end());
+        else names.push_back(item.model);
+        for (const auto name : names)
+            for (const auto k : db.model_order) {
+                const auto& m = db.models.at(k);
+                if (lower(m.name) == name) { model_id = k; return &m; }
+            }
+        say(where + (alias != std::end(kAliases) ? "the alias \"" + item.model + "\" names no model this game has"
+                                                 : "\"" + item.model + "\" is not an alias, a model name or a 0x model id"));
+        return nullptr;
+    };
     std::vector<CustomCosmetic> items;
     for (const auto& pack : packs)
         for (const auto& item : pack.items) {
+            if (item.wear_style) continue; // ==== mesh wear styles ==== after the items (the pack items on their model join it)
             const auto where = pack.id + " \"" + item.name + "\": ";
-            // the model: an id, an alias, else a cas_db model name
-            const CasDbModel* model = nullptr;
             std::uint64_t model_id = 0;
-            if (const auto id = parse_id(item.model)) {
-                if (const auto m = db.models.find(*id); m != db.models.end()) { model = &m->second; model_id = *id; }
-                else { say(where + "the game has no model " + item.model); continue; }
-            } else {
-                std::vector<std::string_view> names;
-                const auto alias = std::find_if(std::begin(kAliases), std::end(kAliases), [&](const auto& a) { return a.alias == item.model; });
-                if (alias != std::end(kAliases)) names.assign(alias->models.begin(), alias->models.end());
-                else names.push_back(item.model);
-                for (const auto name : names) {
-                    for (const auto k : db.model_order) {
-                        const auto& m = db.models.at(k);
-                        if (lower(m.name) == name) { model = &m; model_id = k; break; }
-                    }
-                    if (model) break;
-                }
-                if (!model) {
-                    say(where + (alias != std::end(kAliases) ? "the alias \"" + item.model + "\" names no model this game has"
-                                                             : "\"" + item.model + "\" is not an alias, a model name or a 0x model id"));
-                    continue;
-                }
-            }
+            const CasDbModel* model = resolve(item, where, model_id);
+            if (!model) continue;
             if (!item.category.empty()) {
                 const auto slots = custom_cosmetic_category_slots(item.category);
                 if (std::find(slots.begin(), slots.end(), model->slot) == slots.end())
@@ -617,7 +673,8 @@ std::size_t apply_custom_cosmetics(CasDb& db, std::span<const CustomCosmeticPack
             // id), as another material of the item. Only the slots Edit Skater folds into one grid entry (PruneWearStyles: tops,
             // pants, hats); decks have no styles.
             std::vector<CustomCosmetic::Style> styles;
-            if (model->slot == "OuterTorso" || model->slot == "Pants" || model->slot == "Hat") {
+            // ==== meshes ==== an item with its own shape has none (the styles are other models' shapes)
+            if (item.mesh.empty() && (model->slot == "OuterTorso" || model->slot == "Pants" || model->slot == "Hat")) {
                 const auto present = [](const std::string& v) { return !v.empty() && v != "-"; };
                 const bool hat = model->slot == "Hat";
                 std::string base_name;
@@ -674,11 +731,73 @@ std::size_t apply_custom_cosmetics(CasDb& db, std::span<const CustomCosmeticPack
             c.model_name = model->name;
             c.maps = item.maps;
             c.pbr = item.pbr;
+            c.mesh = item.mesh;
+            c.skin_mesh = item.skin_mesh;
+            c.cloth = item.cloth;
+            if (item.base_under) { // the variant drawn under the mesh: the one named (a variant of the model), else the item's base
+                c.under_material = base;
+                if (!item.base_under_material.empty()) {
+                    const auto want = parse_id(item.base_under_material);
+                    bool listed = false;
+                    if (want) for (const auto& inst : l0->instances) for (const auto& [v, n] : inst) listed = listed || v == *want;
+                    if (want && listed) c.under_material = *want;
+                    else say(where + "\"base_under_material\" " + item.base_under_material + " is not one of " + model->name +
+                             "'s variants (its base variant is drawn under it)");
+                }
+            }
             std::string style_names;
             for (const auto& s : c.styles) style_names += (style_names.empty() ? "" : ", ") + s.model_name;
             say("loaded " + where + model->slot + " " + model->name + " (0x" + hex16(model_id) + "), from variant 0x" + hex16(base) +
-                ", item 0x" + hex16(material) + (c.styles.empty() ? std::string() : "; wear styles: " + style_names));
+                ", item 0x" + hex16(material) + (c.styles.empty() ? std::string() : "; wear styles: " + style_names) +
+                (c.mesh.empty() ? std::string() : "; its own mesh " + c.mesh.filename().string()) +
+                (c.under_material ? " over " + model->name + " variant 0x" + hex16(c.under_material) : std::string()));
             items.push_back(std::move(c));
+        }
+    // ==== mesh wear styles ==== (HOST, user 2026-11-29: "crop top is done have it has a option on the normal shirt as, it uses the
+    // same uv as") a new model: the base model's copy (slot, attributes and every LOD's variants, the pack items made on it
+    // included), which add_custom_cosmetic_parts fills with the base model's parts and CasLiveSkater draws with the entry's mesh
+    std::vector<CustomCosmeticModel> models;
+    for (const auto& pack : packs)
+        for (const auto& item : pack.items) {
+            if (!item.wear_style) continue;
+            const auto where = pack.id + " \"" + item.name + "\": ";
+            std::uint64_t model_id = 0;
+            const CasDbModel* model = resolve(item, where, model_id);
+            if (!model) continue;
+            if (model->slot != "OuterTorso" && model->slot != "Pants" && model->slot != "Hat") {
+                say(where + "a wear style is for a top, pants or a hat (Edit Skater folds only their styles into one item), not " +
+                    model->slot + " " + model->name);
+                continue;
+            }
+            if (is_custom_cosmetic_model(model_id)) { say(where + "is a style of another pack's wear style"); continue; }
+            const auto* l0 = lod0(*model);
+            if (!l0 || l0->instances.empty()) { say(where + "the model " + model->name + " has no LOD 0 materials"); continue; }
+            const std::uint64_t id = custom_cosmetic_model_tag | (fnv1a64(pack.id + '\n' + item.key + '\n' + hex16(model_id)) & 0x0000FFFFFFFFFFFFull);
+            if (db.models.contains(id)) { say(where + "is the same wear style as one already loaded (same pack id, entry and model)"); continue; }
+            CustomCosmeticModel m;
+            m.pack = pack.id;
+            m.name = item.name;
+            m.slot = model->slot;
+            m.model = id;
+            m.base_model = model_id;
+            m.model_name = model->name + "__" + lower(item.key);
+            m.base_name = model->name;
+            m.mesh = item.mesh;
+            m.skin_mesh = item.skin_mesh;
+            m.cloth = item.cloth;
+            std::vector<std::uint64_t> seen;
+            for (const auto& inst : l0->instances)
+                for (const auto& [v, n] : inst)
+                    if (std::find(seen.begin(), seen.end(), v) == seen.end()) seen.push_back(v);
+            m.variants = seen.size();
+            CasDbModel copy = *model;
+            copy.name = m.model_name;
+            db.models.emplace(id, std::move(copy));
+            db.model_order.push_back(id);
+            say("loaded " + where + "a wear style of " + m.slot + " " + m.base_name + " (0x" + hex16(model_id) + "), model 0x" + hex16(id) +
+                ", " + std::to_string(m.variants) + " variants, its mesh " + m.mesh.filename().string() +
+                (m.skin_mesh.empty() ? std::string() : ", its torso skin " + m.skin_mesh.filename().string()));
+            models.push_back(std::move(m));
         }
     auto& r = registry();
     std::lock_guard lock(r.mutex);
@@ -690,6 +809,9 @@ std::size_t apply_custom_cosmetics(CasDb& db, std::span<const CustomCosmeticPack
         for (const auto& s : r.items[i].styles) r.by_material[s.material] = i; // its wear styles: the same item
         r.by_texture[r.items[i].texture] = i;
     }
+    r.models = std::move(models);
+    r.by_model.clear();
+    for (std::size_t i = 0; i < r.models.size(); ++i) r.by_model[r.models[i].model] = i;
     return r.items.size();
 }
 
@@ -739,10 +861,59 @@ std::size_t add_custom_cosmetic_parts(cac::PartDb& parts) {
                 add_part(*style_base, hex16(s.material), group, false, thumbnail);
     }
     if (added) std::cout << "CUSTOM_COSMETICS " << added << " items in Edit Skater\n";
+    // ==== mesh wear styles ==== every listed part of the base model (its retail variants, the pack items on it and their styles there)
+    // once more on the style's model: the same material, flags and fit, in the part's own wear-style group but not its default, so
+    // the grid keeps one entry and Edit Clothing's wear style row offers the new shape. A part without a group (a top without a
+    // StyleSubcategory) gets one with its style, itself the default. A pack item with a mesh of its own has no such style.
+    for (const auto& m : r.models) {
+        const auto base = hex16(m.base_model), model = hex16(m.model);
+        const auto count = parts.parts.size();
+        std::size_t n = 0;
+        for (std::size_t i = 0; i < count; ++i) {
+            if (parts.parts[i].model != base || parts.parts[i].flag(cac::is_used_in_game)) continue;
+            const auto material = std::strtoull(parts.parts[i].material.c_str(), nullptr, 16);
+            if (const auto c = r.by_material.find(material); c != r.by_material.end() && !r.items[c->second].mesh.empty()) continue;
+            if (parts.find(model, parts.parts[i].material)) continue;
+            if (parts.wear_style_group(parts.parts[i]) == cac::missing16) {
+                parts.parts[i].fields[cac::style_subcategory] = parts.add_string("ce_style_" + parts.parts[i].material);
+                parts.parts[i].flags[cac::is_default_wear_style] = 1;
+            }
+            cac::Part q = parts.parts[i];
+            q.index = -1;
+            q.model = model;
+            q.flags[cac::is_default] = 0;
+            q.flags[cac::is_default_wear_style] = 0;
+            parts.add_part(std::move(q));
+            ++n;
+        }
+        std::cout << "CUSTOM_COSMETICS " << m.pack << " \"" << m.name << "\": a wear style of " << n << " " << m.base_name
+                  << " parts in Edit Skater\n";
+    }
     return added;
 }
 
 std::span<const CustomCosmetic> custom_cosmetics() { return registry().items; }
+std::span<const CustomCosmeticModel> custom_cosmetic_models() { return registry().models; }
+
+const CustomCosmeticModel* custom_cosmetic_model(std::uint64_t model) {
+    if (!is_custom_cosmetic_model(model)) return nullptr;
+    auto& r = registry();
+    std::lock_guard lock(r.mutex);
+    const auto i = r.by_model.find(model);
+    return i == r.by_model.end() ? nullptr : &r.models[i->second];
+}
+const CustomCosmeticModel* custom_cosmetic_model(std::string_view model_hex) {
+    const auto id = parse_id(model_hex);
+    return id ? custom_cosmetic_model(*id) : nullptr;
+}
+std::optional<CustomCosmeticShape> custom_cosmetic_shape(std::uint64_t model, std::uint64_t material) {
+    constexpr std::uint64_t low48 = 0x0000FFFFFFFFFFFFull, cloth_tag = 0xCE5Full << 48; // ropa::host_cloth_key_tag
+    if (const auto* m = custom_cosmetic_model(model))
+        return CustomCosmeticShape{m->mesh, m->skin_mesh, m->name, m->cloth, cloth_tag | (m->model & low48)};
+    if (const auto* c = custom_cosmetic_by_material(material); c && !c->mesh.empty())
+        return CustomCosmeticShape{c->mesh, c->skin_mesh, c->name, c->cloth, cloth_tag | (c->material & low48)};
+    return std::nullopt;
+}
 
 const CustomCosmetic* custom_cosmetic_by_material(std::uint64_t material) {
     if (!is_custom_cosmetic_material(material)) return nullptr;
@@ -804,8 +975,8 @@ void copy_custom_cosmetic_gloss(SkateTexture& image, const SkateTexture& retail)
 
 namespace {
 // ==== cached builds ==== the version of the rules an item is built by: a change here rebuilds every cached skater with custom items
-// (2: the game's shading takes the retail variant's gloss, copy_custom_cosmetic_gloss)
-constexpr int custom_cosmetics_build_version = 2;
+// (2: the game's shading takes the retail variant's gloss, copy_custom_cosmetic_gloss; 3: the meshes' files, mesh wear styles)
+constexpr int custom_cosmetics_build_version = 3;
 std::filesystem::path stamp_path(const std::filesystem::path& skater) {
     auto p = skater;
     p.replace_extension(".cosmetics.txt");
@@ -825,7 +996,7 @@ std::string file_stamp(const std::filesystem::path& file) {
 
 std::string custom_cosmetics_build_stamp(std::span<const std::uint64_t> materials) {
     std::vector<std::uint64_t> ids;
-    for (const auto m : materials) if (is_custom_cosmetic_material(m)) ids.push_back(m);
+    for (const auto m : materials) if (is_custom_cosmetic_material(m) || is_custom_cosmetic_model(m)) ids.push_back(m);
     std::sort(ids.begin(), ids.end());
     ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
     if (ids.empty()) return {};
@@ -835,8 +1006,14 @@ std::string custom_cosmetics_build_stamp(std::span<const std::uint64_t> material
         o << hex16(id);
         if (const auto* c = custom_cosmetic_by_material(id)) {
             o << " base " << hex16(c->base_material) << (c->pbr ? " pbr" : " game") << (c->maps.normal_opengl ? " gl" : "");
-            for (const auto* f : {&c->image, &c->maps.normal, &c->maps.roughness, &c->maps.metallic, &c->maps.ao, &c->maps.emissive})
+            if (c->under_material) o << " under " << hex16(c->under_material);
+            if (c->cloth > 0) o << " cloth " << c->cloth;
+            for (const auto* f : {&c->image, &c->maps.normal, &c->maps.roughness, &c->maps.metallic, &c->maps.ao, &c->maps.emissive,
+                                  &c->mesh, &c->skin_mesh})
                 o << ' ' << file_stamp(*f);
+        } else if (const auto* m = custom_cosmetic_model(id)) { // ==== mesh wear styles ====
+            o << " style of " << hex16(m->base_model) << ' ' << file_stamp(m->mesh) << ' ' << file_stamp(m->skin_mesh);
+            if (m->cloth > 0) o << " cloth " << m->cloth;
         } else o << " gone";
         o << '\n';
     }
@@ -864,7 +1041,8 @@ bool custom_cosmetics_build_current(const std::filesystem::path& skater) {
         had = text.str();
         std::istringstream lines(had);
         for (std::string line; std::getline(lines, line);)
-            if (const auto id = parse_id(line.substr(0, line.find(' '))); id && is_custom_cosmetic_material(*id)) ids.push_back(*id);
+            if (const auto id = parse_id(line.substr(0, line.find(' '))); id && (is_custom_cosmetic_material(*id) || is_custom_cosmetic_model(*id)))
+                ids.push_back(*id);
         return !ids.empty() && custom_cosmetics_build_stamp(ids) == had;
     }
     // no stamp: built before the stamps, or without a custom item (the profile text it was built from says which, when it is kept)
@@ -874,7 +1052,7 @@ bool custom_cosmetics_build_current(const std::filesystem::path& skater) {
     if (!in) return true;
     for (std::string word; in >> word;)
         if (word.size() == 16)
-            if (const auto id = parse_id(word); id && is_custom_cosmetic_material(*id)) return false;
+            if (const auto id = parse_id(word); id && (is_custom_cosmetic_material(*id) || is_custom_cosmetic_model(*id))) return false;
     return true;
 }
 
@@ -1044,4 +1222,1106 @@ bool write_png_file(const std::filesystem::path& path, const SkateTexture& image
 #endif
 }
 
+} // namespace skate3::assets
+
+// ==== meshes ==== (HOST, user 2026-11-29: "were gonna add new clothing today like skirts and a different style of shirt") an
+// item's own shape: a glTF binary (Blender's export) read into the game's part geometry.
+namespace skate3::assets {
+namespace {
+struct Glb {
+    Json json;
+    std::vector<std::uint8_t> bin;
+};
+Glb read_glb(const std::filesystem::path& path) {
+    skate3::io::ifstream in(path, std::ios::binary);
+    if (!in) throw std::runtime_error("cannot be read");
+    const std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    const auto u32 = [&](std::size_t at) {
+        if (at + 4 > bytes.size()) throw std::runtime_error("truncated");
+        std::uint32_t v;
+        std::memcpy(&v, bytes.data() + at, 4);
+        return v;
+    };
+    if (bytes.size() < 20 || u32(0) != 0x46546C67u) throw std::runtime_error("not a glTF binary (.glb)");
+    if (u32(4) != 2) throw std::runtime_error("glTF version " + std::to_string(u32(4)) + " (2 is read)");
+    Glb out;
+    bool json = false;
+    for (std::size_t at = 12; at + 8 <= bytes.size();) {
+        const std::size_t len = u32(at), type = u32(at + 4);
+        if (at + 8 + len > bytes.size()) throw std::runtime_error("truncated chunk");
+        const auto* data = bytes.data() + at + 8;
+        if (type == 0x4E4F534Au) {
+            try { out.json = JsonReader(std::string_view(reinterpret_cast<const char*>(data), len)).document(); }
+            catch (const std::exception& e) { throw std::runtime_error(std::string("its JSON: ") + e.what()); }
+            json = true;
+        } else if (type == 0x004E4942u && out.bin.empty()) out.bin.assign(data, data + len);
+        at += 8 + ((len + 3) & ~std::size_t{3});
+    }
+    if (!json) throw std::runtime_error("no JSON chunk");
+    return out;
+}
+double number(const Json* j, double fallback = 0.0) { return j && std::holds_alternative<double>(j->v) ? std::get<double>(j->v) : fallback; }
+const Json& entry(const Json& j, const char* list, double index) {
+    const auto* a = j.at(list);
+    const auto i = static_cast<std::size_t>(index);
+    if (!a || !a->arr() || index < 0 || i >= a->arr()->size()) throw std::runtime_error(std::string("no ") + list + " " + std::to_string(i));
+    return (*a->arr())[i];
+}
+// An accessor's values as doubles, `width` per element (normalized integers as 0..1 / -1..1).
+std::vector<double> accessor(const Glb& g, double index, std::size_t width) {
+    const auto& a = entry(g.json, "accessors", index);
+    const auto count = static_cast<std::size_t>(number(a.at("count")));
+    const auto type = a.at("type") && a.at("type")->str() ? *a.at("type")->str() : std::string();
+    const std::size_t comps = type == "SCALAR" ? 1 : type == "VEC2" ? 2 : type == "VEC3" ? 3 : type == "VEC4" ? 4 : type == "MAT4" ? 16 : 0;
+    if (comps != width) throw std::runtime_error("an accessor is " + type + " where " + std::to_string(width) + " components were expected");
+    const int ct = static_cast<int>(number(a.at("componentType")));
+    const std::size_t size = ct == 5126 || ct == 5125 ? 4 : ct == 5123 || ct == 5122 ? 2 : ct == 5121 || ct == 5120 ? 1 : 0;
+    if (!size) throw std::runtime_error("an accessor's component type " + std::to_string(ct));
+    const auto* norm = a.at("normalized");
+    const bool normalized = norm && std::holds_alternative<bool>(norm->v) && std::get<bool>(norm->v);
+    std::vector<double> out(count * width, 0.0);
+    if (!a.at("bufferView")) return out; // all zero (sparse accessors are not read)
+    const auto& view = entry(g.json, "bufferViews", number(a.at("bufferView")));
+    if (number(view.at("buffer")) != 0) throw std::runtime_error("an external buffer (export a .glb: one file)");
+    const auto base = static_cast<std::size_t>(number(view.at("byteOffset"))) + static_cast<std::size_t>(number(a.at("byteOffset")));
+    const auto stride = view.at("byteStride") ? static_cast<std::size_t>(number(view.at("byteStride"))) : size * width;
+    if (count && base + (count - 1) * stride + size * width > g.bin.size()) throw std::runtime_error("an accessor runs past the buffer");
+    for (std::size_t i = 0; i < count; ++i)
+        for (std::size_t k = 0; k < width; ++k) {
+            const auto* p = g.bin.data() + base + i * stride + k * size;
+            double v = 0;
+            switch (ct) {
+            case 5126: { float f; std::memcpy(&f, p, 4); v = f; break; }
+            case 5125: { std::uint32_t u; std::memcpy(&u, p, 4); v = u; break; }
+            case 5123: { std::uint16_t u; std::memcpy(&u, p, 2); v = normalized ? u / 65535.0 : u; break; }
+            case 5122: { std::int16_t s; std::memcpy(&s, p, 2); v = normalized ? std::max(s / 32767.0, -1.0) : s; break; }
+            case 5121: v = normalized ? p[0] / 255.0 : p[0]; break;
+            default: { const auto s = static_cast<std::int8_t>(p[0]); v = normalized ? std::max(s / 127.0, -1.0) : s; }
+            }
+            out[i * width + k] = v;
+        }
+    return out;
+}
+using V3 = std::array<float, 3>;
+V3 sub3(const V3& a, const V3& b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2]}; }
+V3 cross3(const V3& a, const V3& b) { return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; }
+float dot3(const V3& a, const V3& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+V3 unit3(V3 a) {
+    const float l = std::sqrt(dot3(a, a));
+    if (l > 1e-12f) for (auto& c : a) c /= l;
+    return a;
+}
+V3 pos3(const SkateVertex& v) { return {v.position[0], v.position[1], v.position[2]}; }
+// A native-frame vertex's normal: cross(T, B) (T in `normal`, B in decal_uv + the tangent_frame bytes).
+V3 frame_normal(const SkateVertex& v) {
+    float bz;
+    std::memcpy(&bz, v.tangent_frame, sizeof bz);
+    return unit3(cross3({v.normal[0], v.normal[1], v.normal[2]}, {v.decal_uv[0], v.decal_uv[1], bz}));
+}
+// +1 when triangles turn counter-clockwise about their corners' normals, -1 clockwise (the sign of the summed agreement).
+float winding(const std::vector<V3>& p, const std::vector<std::uint32_t>& idx, const std::vector<V3>& n) {
+    double sum = 0;
+    for (std::size_t t = 0; t + 2 < idx.size(); t += 3)
+        sum += dot3(cross3(sub3(p[idx[t + 1]], p[idx[t]]), sub3(p[idx[t + 2]], p[idx[t]])), n[idx[t]]);
+    return sum >= 0 ? 1.f : -1.f;
+}
+std::string upper_name(std::string_view s) {
+    std::string out(s);
+    for (auto& c : out) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    return out;
+}
+// glTF node transforms (column-major 4x4)
+using M4 = std::array<double, 16>;
+M4 identity4() { return {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}; }
+M4 mul4(const M4& a, const M4& b) {
+    M4 r{};
+    for (int c = 0; c < 4; ++c)
+        for (int row = 0; row < 4; ++row) {
+            double s = 0;
+            for (int k = 0; k < 4; ++k) s += a[std::size_t(k * 4 + row)] * b[std::size_t(c * 4 + k)];
+            r[std::size_t(c * 4 + row)] = s;
+        }
+    return r;
+}
+M4 local4(const Json& node) {
+    if (const auto* m = node.at("matrix"); m && m->arr() && m->arr()->size() == 16) {
+        M4 r{};
+        for (std::size_t i = 0; i < 16; ++i) r[i] = number(&(*m->arr())[i]);
+        return r;
+    }
+    const auto vec = [&](const char* key, std::array<double, 4> fallback) {
+        if (const auto* v = node.at(key); v && v->arr())
+            for (std::size_t i = 0; i < std::min<std::size_t>(4, v->arr()->size()); ++i) fallback[i] = number(&(*v->arr())[i]);
+        return fallback;
+    };
+    const auto t = vec("translation", {0, 0, 0, 0}), q = vec("rotation", {0, 0, 0, 1}), s = vec("scale", {1, 1, 1, 0});
+    const double x = q[0], y = q[1], z = q[2], w = q[3];
+    return {(1 - 2 * (y * y + z * z)) * s[0], (2 * (x * y + z * w)) * s[0], (2 * (x * z - y * w)) * s[0], 0,
+            (2 * (x * y - z * w)) * s[1], (1 - 2 * (x * x + z * z)) * s[1], (2 * (y * z + x * w)) * s[1], 0,
+            (2 * (x * z + y * w)) * s[2], (2 * (y * z - x * w)) * s[2], (1 - 2 * (x * x + y * y)) * s[2], 0,
+            t[0], t[1], t[2], 1};
+}
+} // namespace
+
+CasPartGeometry build_custom_cosmetic_geometry(const CustomCosmetic& item, const CasPartGeometry& base,
+                                               std::span<const CasPartGeometry* const> bones) {
+    return build_custom_cosmetic_geometry(item.mesh, item.name, base, bones);
+}
+CasPartGeometry build_custom_cosmetic_geometry(const std::filesystem::path& mesh_file, const std::string& what, const CasPartGeometry& base,
+                                               std::span<const CasPartGeometry* const> bones, bool base_frames) {
+    try {
+        const auto g = read_glb(mesh_file);
+        const auto* nodes = g.json.at("nodes");
+        if (!nodes || !nodes->arr()) throw std::runtime_error("no nodes");
+        const auto& list = *nodes->arr();
+        // the mesh: the first node with a mesh and a skin, else the first with a mesh
+        std::size_t at = SIZE_MAX;
+        for (std::size_t n = 0; n < list.size(); ++n)
+            if (list[n].at("mesh") && (at == SIZE_MAX || (list[n].at("skin") && !list[at].at("skin")))) at = n;
+        if (at == SIZE_MAX) throw std::runtime_error("no mesh");
+        const auto& node = list[at];
+        const bool skinned = node.at("skin") != nullptr;
+        // an unskinned mesh is placed by its nodes (a skinned one is in the skeleton's space: glTF ignores its node's transform)
+        M4 place = identity4();
+        if (!skinned) {
+            std::vector<std::size_t> parent(list.size(), SIZE_MAX);
+            for (std::size_t n = 0; n < list.size(); ++n)
+                if (const auto* kids = list[n].at("children"); kids && kids->arr())
+                    for (const auto& k : *kids->arr()) if (const auto c = static_cast<std::size_t>(number(&k)); c < list.size()) parent[c] = n;
+            for (std::size_t n = at, guard = 0; n != SIZE_MAX && guard < list.size(); n = parent[n], ++guard) place = mul4(local4(list[n]), place);
+        }
+        // its skin's joints by name: the game's joints (the base model's first, else any of `bones`) with the game's inverse binds
+        std::vector<std::string> glb_joint;
+        if (skinned) {
+            const auto& skin = entry(g.json, "skins", number(node.at("skin")));
+            if (const auto* js = skin.at("joints"); js && js->arr())
+                for (const auto& j : *js->arr()) {
+                    const auto& jn = entry(g.json, "nodes", number(&j));
+                    glb_joint.push_back(jn.at("name") && jn.at("name")->str() ? *jn.at("name")->str() : std::string());
+                }
+        }
+        std::vector<const CasPartGeometry*> sources{&base};
+        for (const auto* b : bones) if (b && b != &base) sources.push_back(b);
+        CasPartGeometry out;
+        out.slot = base.slot;
+        out.shader_variant = base.shader_variant; // the base's program (a *_ropa one too: the cloth needs the game's particle data, which a mesh has not)
+        auto& skin = out.model.skin.emplace();
+        std::unordered_map<std::string, int> joint_of; // upper-case name -> this part's joint
+        const auto game_joint = [&](const std::string& name) -> int {
+            const auto key = upper_name(name);
+            if (const auto it = joint_of.find(key); it != joint_of.end()) return it->second;
+            for (const auto* s : sources) {
+                if (!s->model.skin) continue;
+                const auto& sk = *s->model.skin;
+                for (std::size_t j = 0; j < sk.joint_names.size() && j < sk.inverse_bind.size(); ++j)
+                    if (upper_name(sk.joint_names[j]) == key) {
+                        if (skin.joint_names.size() >= 256) throw std::runtime_error("more than 256 joints");
+                        const int id = static_cast<int>(skin.joint_names.size());
+                        skin.joint_names.push_back(sk.joint_names[j]);
+                        skin.inverse_bind.push_back(sk.inverse_bind[j]);
+                        skin.joint_parents.push_back(-1); // compose_cas_skater gives the composed table its parents
+                        joint_of.emplace(key, id);
+                        return id;
+                    }
+            }
+            joint_of.emplace(key, -1);
+            return -1;
+        };
+        // the triangles of every primitive
+        std::vector<V3> p, n;
+        std::vector<std::array<float, 2>> uv;
+        std::vector<std::array<int, 4>> vj;
+        std::vector<std::array<float, 4>> vw;
+        std::vector<std::uint32_t> idx;
+        bool have_normals = true;
+        const auto& mesh = entry(g.json, "meshes", number(node.at("mesh")));
+        const auto* prims = mesh.at("primitives");
+        if (!prims || !prims->arr() || prims->arr()->empty()) throw std::runtime_error("the mesh has no primitives");
+        for (const auto& prim : *prims->arr()) {
+            if (number(prim.at("mode"), 4) != 4) throw std::runtime_error("a primitive is not triangles");
+            const auto* attr = prim.at("attributes");
+            if (!attr || !attr->at("POSITION")) throw std::runtime_error("a primitive has no POSITION");
+            if (!attr->at("TEXCOORD_0")) throw std::runtime_error("a primitive has no UVs (TEXCOORD_0): unwrap it in Blender");
+            const auto P = accessor(g, number(attr->at("POSITION")), 3);
+            const auto T = accessor(g, number(attr->at("TEXCOORD_0")), 2);
+            const auto count = P.size() / 3;
+            if (T.size() / 2 != count) throw std::runtime_error("UVs and positions differ in count");
+            std::vector<double> N, J, W;
+            if (attr->at("NORMAL")) N = accessor(g, number(attr->at("NORMAL")), 3); else have_normals = false;
+            if (skinned && attr->at("JOINTS_0") && attr->at("WEIGHTS_0")) { J = accessor(g, number(attr->at("JOINTS_0")), 4); W = accessor(g, number(attr->at("WEIGHTS_0")), 4); }
+            const auto first = static_cast<std::uint32_t>(p.size());
+            for (std::size_t i = 0; i < count; ++i) {
+                const double x = P[3 * i], y = P[3 * i + 1], z = P[3 * i + 2];
+                p.push_back({static_cast<float>(place[0] * x + place[4] * y + place[8] * z + place[12]),
+                             static_cast<float>(place[1] * x + place[5] * y + place[9] * z + place[13]),
+                             static_cast<float>(place[2] * x + place[6] * y + place[10] * z + place[14])});
+                if (N.size() == 3 * count) {
+                    const double a = N[3 * i], b = N[3 * i + 1], c = N[3 * i + 2];
+                    n.push_back(unit3({static_cast<float>(place[0] * a + place[4] * b + place[8] * c), static_cast<float>(place[1] * a + place[5] * b + place[9] * c),
+                                       static_cast<float>(place[2] * a + place[6] * b + place[10] * c)}));
+                } else n.push_back({0, 0, 0});
+                uv.push_back({static_cast<float>(T[2 * i]), static_cast<float>(T[2 * i + 1])});
+                std::array<int, 4> j{-1, -1, -1, -1};
+                std::array<float, 4> w{};
+                if (J.size() == 4 * count)
+                    for (std::size_t k = 0; k < 4; ++k) {
+                        const auto ji = static_cast<std::size_t>(J[4 * i + k]);
+                        w[k] = static_cast<float>(std::max(0.0, W[4 * i + k]));
+                        j[k] = w[k] > 0 && ji < glb_joint.size() ? game_joint(glb_joint[ji]) : -1;
+                    }
+                vj.push_back(j);
+                vw.push_back(w);
+            }
+            if (prim.at("indices")) {
+                const auto I = accessor(g, number(prim.at("indices")), 1);
+                for (const double v : I) {
+                    if (v < 0 || v >= static_cast<double>(count)) throw std::runtime_error("an index outside its primitive");
+                    idx.push_back(first + static_cast<std::uint32_t>(v));
+                }
+            } else for (std::uint32_t i = 0; i < count; ++i) idx.push_back(first + i);
+        }
+        if (idx.size() < 3 || idx.size() % 3) throw std::runtime_error("no triangles");
+        if (!have_normals) { // smooth normals from the faces
+            for (auto& v : n) v = {0, 0, 0};
+            for (std::size_t t = 0; t + 2 < idx.size(); t += 3) {
+                const auto f = cross3(sub3(p[idx[t + 1]], p[idx[t]]), sub3(p[idx[t + 2]], p[idx[t]]));
+                for (int c = 0; c < 3; ++c) for (int k = 0; k < 3; ++k) n[idx[t + std::size_t(c)]][std::size_t(k)] += f[std::size_t(k)];
+            }
+            for (auto& v : n) v = unit3(v);
+        }
+        // the game's front faces: the base model's turning (glTF's are counter-clockwise; flipped when the game's differ)
+        std::vector<V3> base_p, base_n;
+        for (const auto& v : base.model.vertices) { base_p.push_back(pos3(v)); base_n.push_back(frame_normal(v)); }
+        if (base_p.empty()) throw std::runtime_error("the base model has no vertices");
+        if (winding(p, idx, n) != winding(base_p, base.model.indices, base_n))
+            for (std::size_t t = 0; t + 2 < idx.size(); t += 3) std::swap(idx[t + 1], idx[t + 2]);
+        // ==== mesh wear styles ==== a mesh on the base's UV layout: the frame of the base vertex at the same UV (the nearest in space
+        // of those within 0.004 in UV, at most 3 cm away), so the base's own normal map reads the same on it
+        std::vector<int> frame_of(p.size(), -1);
+        const auto match_frames = [&] {
+            for (std::size_t i = 0; i < p.size(); ++i) {
+                float best = 0.03f * 0.03f;
+                frame_of[i] = -1;
+                for (std::size_t b = 0; b < base.model.vertices.size(); ++b) {
+                    const auto& bv = base.model.vertices[b];
+                    if (std::abs(bv.uv[0] - uv[i][0]) > 0.004f || std::abs(bv.uv[1] - uv[i][1]) > 0.004f) continue;
+                    const auto d = sub3(p[i], base_p[b]);
+                    if (const float dd = dot3(d, d); dd < best) { best = dd; frame_of[i] = static_cast<int>(b); }
+                }
+            }
+        };
+        if (base_frames) {
+            match_frames();
+            // placed by hand a little off the base (user's crop of the female tee: 1.6 % larger, 3 mm aside): the scale and shift
+            // that put its same-UV vertices on the base's, applied when they fit the base almost exactly (most within a millimetre:
+            // a copy of the base, cut or partly reshaped) and the correction is small; its own shape edits stay as they are
+            std::vector<std::pair<V3, V3>> pairs;
+            for (std::size_t i = 0; i < p.size(); ++i) if (frame_of[i] >= 0) pairs.push_back({p[i], base_p[static_cast<std::size_t>(frame_of[i])]});
+            if (pairs.size() * 2 >= p.size()) {
+                V3 ca{0, 0, 0}, cb{0, 0, 0};
+                for (const auto& [a, b] : pairs) for (int k = 0; k < 3; ++k) { ca[std::size_t(k)] += a[std::size_t(k)]; cb[std::size_t(k)] += b[std::size_t(k)]; }
+                for (int k = 0; k < 3; ++k) { ca[std::size_t(k)] /= float(pairs.size()); cb[std::size_t(k)] /= float(pairs.size()); }
+                double num = 0, den = 0;
+                for (const auto& [a, b] : pairs) { const auto da = sub3(a, ca), db = sub3(b, cb); num += dot3(da, db); den += dot3(da, da); }
+                const float s = den > 1e-12 ? static_cast<float>(num / den) : 1.f;
+                const auto fit = [&](const V3& q) { const auto d = sub3(q, ca); return V3{cb[0] + s * d[0], cb[1] + s * d[1], cb[2] + s * d[2]}; };
+                std::vector<float> before, after;
+                for (const auto& [a, b] : pairs) {
+                    const auto d0 = sub3(a, b), d1 = sub3(fit(a), b);
+                    before.push_back(std::sqrt(dot3(d0, d0)));
+                    after.push_back(std::sqrt(dot3(d1, d1)));
+                }
+                std::nth_element(before.begin(), before.begin() + static_cast<std::ptrdiff_t>(before.size() / 2), before.end());
+                std::nth_element(after.begin(), after.begin() + static_cast<std::ptrdiff_t>(after.size() / 2), after.end());
+                const float med0 = before[before.size() / 2], med1 = after[after.size() / 2];
+                const auto shift = sub3(fit(ca), ca);
+                if (med1 < 0.001f && med1 < med0 * 0.5f && std::abs(s - 1.f) < 0.05f && dot3(shift, shift) < 0.03f * 0.03f) {
+                    for (auto& q : p) q = fit(q);
+                    match_frames();
+                    std::cout << "CUSTOM_COSMETICS \"" << what << "\": fitted onto its base by its UVs (scale " << s << ", shift " << shift[0] * 1000 << ", "
+                              << shift[1] * 1000 << ", " << shift[2] * 1000 << " mm; median distance " << med0 * 1000 << " -> " << med1 * 1000 << " mm)\n";
+                }
+            }
+        }
+        // each vertex's nearest base vertex: its body-shape morphs (and its skin where the mesh gives none)
+        std::vector<std::uint32_t> nearest(p.size(), 0);
+        for (std::size_t i = 0; i < p.size(); ++i) {
+            float best = 1e30f;
+            for (std::size_t b = 0; b < base_p.size(); ++b) {
+                const auto d = sub3(p[i], base_p[b]);
+                if (const float dd = dot3(d, d); dd < best) { best = dd; nearest[i] = static_cast<std::uint32_t>(b); }
+            }
+        }
+        // the vertices: native frames (T from the UVs, B = N x T, so the game's N = T x B is the mesh's normal)
+        std::vector<V3> tangent(p.size(), V3{0, 0, 0});
+        for (std::size_t t = 0; t + 2 < idx.size(); t += 3) {
+            const auto a = idx[t], b = idx[t + 1], c = idx[t + 2];
+            const auto e1 = sub3(p[b], p[a]), e2 = sub3(p[c], p[a]);
+            const float du1 = uv[b][0] - uv[a][0], dv1 = uv[b][1] - uv[a][1], du2 = uv[c][0] - uv[a][0], dv2 = uv[c][1] - uv[a][1];
+            const float det = du1 * dv2 - du2 * dv1;
+            if (std::abs(det) < 1e-12f) continue;
+            const float r = 1.f / det;
+            const V3 tt{(e1[0] * dv2 - e2[0] * dv1) * r, (e1[1] * dv2 - e2[1] * dv1) * r, (e1[2] * dv2 - e2[2] * dv1) * r};
+            for (const auto v : {a, b, c}) for (int k = 0; k < 3; ++k) tangent[v][std::size_t(k)] += tt[std::size_t(k)];
+        }
+        std::size_t framed = 0;
+        out.model.native_frames = true;
+        out.model.materials.push_back({"Retail_" + out.slot, 0, 0, 0.5f, 0, 0, 0, 0, false, false, true});
+        out.model.vertices.resize(p.size());
+        skin.joints.resize(p.size());
+        skin.weights.resize(p.size());
+        const auto& base_skin = base.model.skin;
+        for (std::size_t i = 0; i < p.size(); ++i) {
+            auto& v = out.model.vertices[i];
+            const auto& N = n[i];
+            V3 along = tangent[i];
+            if (frame_of[i] >= 0) { // the base vertex's T (its native frame's normal slot)
+                const auto& bv = base.model.vertices[static_cast<std::size_t>(frame_of[i])];
+                const V3 bt{bv.normal[0], bv.normal[1], bv.normal[2]};
+                if (const V3 flat = sub3(bt, {N[0] * dot3(N, bt), N[1] * dot3(N, bt), N[2] * dot3(N, bt)}); dot3(flat, flat) > 1e-6f) { along = bt; ++framed; }
+            }
+            V3 T = sub3(along, {N[0] * dot3(N, along), N[1] * dot3(N, along), N[2] * dot3(N, along)});
+            if (dot3(T, T) < 1e-12f) T = std::abs(N[1]) < 0.9f ? cross3({0, 1, 0}, N) : cross3({1, 0, 0}, N);
+            T = unit3(T);
+            const auto B = cross3(N, T);
+            for (int k = 0; k < 3; ++k) { v.position[k] = p[i][std::size_t(k)]; v.normal[k] = T[std::size_t(k)]; }
+            v.uv[0] = v.lightmap_uv[0] = uv[i][0];
+            v.uv[1] = v.lightmap_uv[1] = uv[i][1];
+            v.decal_uv[0] = B[0];
+            v.decal_uv[1] = B[1];
+            std::memcpy(v.tangent_frame, &B[2], sizeof(float));
+            v.material = 1;
+            // its weights on the game's joints (the mesh's; else its nearest base vertex's), four at most, summing to one
+            std::array<std::pair<int, float>, 8> w{};
+            std::size_t used = 0;
+            const auto add = [&](int joint, float weight) {
+                if (joint < 0 || weight <= 0) return;
+                for (std::size_t k = 0; k < used; ++k) if (w[k].first == joint) { w[k].second += weight; return; }
+                if (used < w.size()) w[used++] = {joint, weight};
+            };
+            for (std::size_t k = 0; k < 4; ++k) add(vj[i][k], vw[i][k]);
+            if (!used && base_skin)
+                for (std::size_t k = 0; k < 4; ++k) {
+                    const auto bj = base_skin->joints[nearest[i]][k];
+                    const float bw = base_skin->weights[nearest[i]][k];
+                    if (bw > 0 && bj < base_skin->joint_names.size()) add(game_joint(base_skin->joint_names[bj]), bw);
+                }
+            if (!used) throw std::runtime_error("a vertex has no weight on a joint of the game's skeleton");
+            std::sort(w.begin(), w.begin() + static_cast<std::ptrdiff_t>(used), [](const auto& x, const auto& y) { return x.second > y.second; });
+            used = std::min<std::size_t>(used, 4);
+            float total = 0;
+            for (std::size_t k = 0; k < used; ++k) total += w[k].second;
+            for (std::size_t k = 0; k < 4; ++k) {
+                skin.joints[i][k] = static_cast<std::uint8_t>(k < used ? w[k].first : 0);
+                skin.weights[i][k] = k < used ? w[k].second / total : 0.f;
+            }
+        }
+        if (base_frames) std::cout << "CUSTOM_COSMETICS \"" << what << "\": " << framed << " of " << p.size() << " vertices take the base's frame at their UV\n";
+        out.model.indices = std::move(idx);
+        // the base model's morph targets (body shape), each vertex taking its nearest base vertex's offset
+        for (const auto& target : base.morphs) {
+            auto& m = out.morphs.emplace_back();
+            m.name = target.name;
+            m.position.resize(p.size());
+            for (std::size_t i = 0; i < p.size(); ++i) m.position[i] = nearest[i] < target.position.size() ? target.position[nearest[i]] : std::array<float, 3>{0, 0, 0};
+        }
+        return out;
+    } catch (const std::exception& e) {
+        throw std::runtime_error("the mesh " + mesh_file.filename().string() + " of \"" + what + "\": " + e.what());
+    }
+}
+} // namespace skate3::assets
+
+// ==== cloth ==== (HOST) a pack mesh as a ROPA effect (attach_custom_cosmetic_cloth).
+namespace skate3::assets {
+bool attach_custom_cosmetic_cloth(CasPartGeometry& g, std::uint64_t key, float sway) {
+    auto& vs = g.model.vertices;
+    if (vs.empty() || g.model.indices.size() < 3 || sway <= 0) return false;
+    // particles: the points within 2 mm of each other (union-find over a 2 mm grid)
+    constexpr float kWeld = 0.002f;
+    std::vector<std::uint32_t> parent(vs.size());
+    for (std::uint32_t i = 0; i < parent.size(); ++i) parent[i] = i;
+    const auto root = [&](std::uint32_t i) { while (parent[i] != i) i = parent[i] = parent[parent[i]]; return i; };
+    const auto cell = [&](float v) { return static_cast<std::int64_t>(std::floor(v / kWeld)); };
+    const auto key3 = [&](std::int64_t x, std::int64_t y, std::int64_t z) { return (x & 0x1FFFFF) | ((y & 0x1FFFFF) << 21) | ((z & 0x1FFFFF) << 42); };
+    std::unordered_map<std::int64_t, std::vector<std::uint32_t>> grid;
+    for (std::uint32_t i = 0; i < vs.size(); ++i) grid[key3(cell(vs[i].position[0]), cell(vs[i].position[1]), cell(vs[i].position[2]))].push_back(i);
+    for (std::uint32_t i = 0; i < vs.size(); ++i) {
+        const auto cx = cell(vs[i].position[0]), cy = cell(vs[i].position[1]), cz = cell(vs[i].position[2]);
+        for (int dx = -1; dx <= 1; ++dx) for (int dy = -1; dy <= 1; ++dy) for (int dz = -1; dz <= 1; ++dz) {
+            const auto it = grid.find(key3(cx + dx, cy + dy, cz + dz));
+            if (it == grid.end()) continue;
+            for (const auto j : it->second) {
+                if (j <= i) continue;
+                float d2 = 0;
+                for (int k = 0; k < 3; ++k) { const float d = vs[i].position[k] - vs[j].position[k]; d2 += d * d; }
+                if (d2 <= kWeld * kWeld) parent[root(j)] = root(i);
+            }
+        }
+    }
+    std::vector<std::int32_t> particle_of(vs.size(), -1);
+    std::vector<std::array<float, 4>> rest;
+    std::vector<float> count;
+    for (std::uint32_t i = 0; i < vs.size(); ++i) {
+        const auto r = root(i);
+        if (particle_of[r] < 0) { particle_of[r] = static_cast<std::int32_t>(rest.size()); rest.push_back({0, 0, 0, 1}); count.push_back(0); }
+        particle_of[i] = particle_of[r];
+        auto& p = rest[static_cast<std::size_t>(particle_of[i])];
+        for (int k = 0; k < 3; ++k) p[static_cast<std::size_t>(k)] += vs[i].position[k];
+        count[static_cast<std::size_t>(particle_of[i])] += 1;
+    }
+    if (rest.size() > 0x7FFF) return false;
+    for (std::size_t p = 0; p < rest.size(); ++p) for (int k = 0; k < 3; ++k) rest[p][static_cast<std::size_t>(k)] /= count[p];
+    // the sway: 0 in the top 3.5 cm (game y is up), growing to `sway` at the lowest point
+    float top = -1e9f, bottom = 1e9f;
+    for (const auto& p : rest) top = std::max(top, p[1]), bottom = std::min(bottom, p[1]);
+    constexpr float kFixed = 0.035f;
+    auto e = std::make_shared<ropa::EffectData>();
+    e->key = key;
+    e->rest = rest;
+    e->rest_prev_w.assign(rest.size(), 1.f);
+    std::vector<float> range(rest.size());
+    for (std::size_t p = 0; p < rest.size(); ++p) {
+        const float drop = top - rest[p][1];
+        if (drop < kFixed || top - bottom <= kFixed) { range[p] = 0; e->rest_prev_w[p] = -1.f; continue; }
+        const float t = std::clamp((drop - kFixed) / (top - bottom - kFixed), 0.f, 1.f);
+        range[p] = std::max(0.004f, sway * t * t * (3 - 2 * t));
+    }
+    // the drivers: particle i to its own driver, within its range
+    e->driver.resize((rest.size() + 7) / 8);
+    for (std::size_t p = 0; p < rest.size(); ++p) {
+        auto& o = e->driver[p >> 3];
+        o.a[p & 7] = o.b[p & 7] = static_cast<std::int16_t>(p);
+        o.lo[p & 7] = 0.f, o.hi[p & 7] = range[p];
+    }
+    // the distances: the mesh's edges between particles at their rest length, in octets whose lanes never share a particle
+    std::set<std::pair<std::int32_t, std::int32_t>> pairs;
+    const auto& idx = g.model.indices;
+    for (std::size_t t = 0; t + 2 < idx.size(); t += 3)
+        for (int k = 0; k < 3; ++k) {
+            auto a = particle_of[idx[t + static_cast<std::size_t>(k)]], b = particle_of[idx[t + static_cast<std::size_t>((k + 1) % 3)]];
+            if (a == b) continue;
+            if (a > b) std::swap(a, b);
+            pairs.insert({a, b});
+        }
+    for (const auto& [a, b] : pairs) {
+        float d2 = 0;
+        for (std::size_t k = 0; k < 3; ++k) { const float d = rest[static_cast<std::size_t>(a)][k] - rest[static_cast<std::size_t>(b)][k]; d2 += d * d; }
+        const float len = std::sqrt(d2);
+        bool placed = false;
+        for (auto& o : e->distance) {
+            int free = -1;
+            bool clash = false;
+            for (int l = 0; l < 8; ++l) {
+                if (o.a[static_cast<std::size_t>(l)] < 0) { if (free < 0) free = l; continue; }
+                if (o.a[static_cast<std::size_t>(l)] == a || o.a[static_cast<std::size_t>(l)] == b || o.b[static_cast<std::size_t>(l)] == a ||
+                    o.b[static_cast<std::size_t>(l)] == b) { clash = true; break; }
+            }
+            if (clash || free < 0) continue;
+            const auto l = static_cast<std::size_t>(free);
+            o.a[l] = static_cast<std::int16_t>(a), o.b[l] = static_cast<std::int16_t>(b), o.lo[l] = len, o.hi[l] = len;
+            placed = true;
+            break;
+        }
+        if (!placed) {
+            auto& o = e->distance.emplace_back();
+            o.a[0] = static_cast<std::int16_t>(a), o.b[0] = static_cast<std::int16_t>(b), o.lo[0] = len, o.hi[0] = len;
+        }
+    }
+    e->header[0] = static_cast<std::uint32_t>(rest.size());
+    e->header[4] = static_cast<std::uint32_t>(pairs.size());
+    e->header[9] = static_cast<std::uint32_t>(rest.size());
+    // the geometry names its particles and their authored normals (N = T x B of the native frame)
+    g.model_key = key;
+    g.coord_index.resize(vs.size());
+    g.authored_normal.resize(vs.size());
+    for (std::size_t i = 0; i < vs.size(); ++i) {
+        g.coord_index[i] = static_cast<std::int16_t>(particle_of[i]);
+        float bz;
+        std::memcpy(&bz, vs[i].tangent_frame, sizeof bz);
+        const float t[3] = {vs[i].normal[0], vs[i].normal[1], vs[i].normal[2]}, b[3] = {vs[i].decal_uv[0], vs[i].decal_uv[1], bz};
+        std::array<float, 3> n{t[1] * b[2] - t[2] * b[1], t[2] * b[0] - t[0] * b[2], t[0] * b[1] - t[1] * b[0]};
+        const float l = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        if (l > 1e-8f) for (auto& c : n) c /= l;
+        g.authored_normal[i] = n;
+    }
+    std::cout << "CUSTOM_COSMETICS cloth 0x" << hex16(key) << ": " << rest.size() << " particles from " << vs.size() << " points, "
+              << pairs.size() << " links in " << e->distance.size() << " octets, sway " << sway * 100 << " cm at the hem\n";
+    ropa::Store::process().put(std::move(e));
+    return true;
+}
+} // namespace skate3::assets
+
+// ==== meshes ==== (HOST) the body's skin a top with its own shape leaves bare.
+namespace skate3::assets {
+namespace {
+using V3s = std::array<float, 3>;
+V3s s_sub(const V3s& a, const V3s& b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2]}; }
+V3s s_add(const V3s& a, const V3s& b) { return {a[0] + b[0], a[1] + b[1], a[2] + b[2]}; }
+V3s s_mul(const V3s& a, float k) { return {a[0] * k, a[1] * k, a[2] * k}; }
+float s_dot(const V3s& a, const V3s& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+V3s s_cross(const V3s& a, const V3s& b) { return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; }
+struct Tri { V3s a, b, c; V3s n{}; }; // n: the face's outward normal when known (0: not)
+// Triangles bucketed in cubes of `cell` metres (each in every cube its bounds touch).
+class TriGrid {
+public:
+    explicit TriGrid(float cell) : cell_(cell) {}
+    void add(const Tri& t) {
+        const auto id = static_cast<std::uint32_t>(tris_.size());
+        tris_.push_back(t);
+        std::array<int, 3> lo{}, hi{};
+        for (int k = 0; k < 3; ++k) {
+            const float mn = std::min({t.a[std::size_t(k)], t.b[std::size_t(k)], t.c[std::size_t(k)]});
+            const float mx = std::max({t.a[std::size_t(k)], t.b[std::size_t(k)], t.c[std::size_t(k)]});
+            lo[std::size_t(k)] = cell_of(mn);
+            hi[std::size_t(k)] = cell_of(mx);
+        }
+        for (int x = lo[0]; x <= hi[0]; ++x) for (int y = lo[1]; y <= hi[1]; ++y) for (int z = lo[2]; z <= hi[2]; ++z) cells_[key(x, y, z)].push_back(id);
+    }
+    // the triangles in the cubes within `reach` of p
+    template <class F> void around(const V3s& p, float reach, F&& f) const {
+        const int r = static_cast<int>(std::ceil(reach / cell_));
+        const int cx = cell_of(p[0]), cy = cell_of(p[1]), cz = cell_of(p[2]);
+        seen_.assign(tris_.size(), false);
+        for (int x = cx - r; x <= cx + r; ++x) for (int y = cy - r; y <= cy + r; ++y) for (int z = cz - r; z <= cz + r; ++z)
+            if (const auto it = cells_.find(key(x, y, z)); it != cells_.end())
+                for (const auto id : it->second) if (!seen_[id]) { seen_[id] = true; f(tris_[id]); }
+    }
+private:
+    int cell_of(float v) const { return static_cast<int>(std::floor(v / cell_)); }
+    static std::int64_t key(int x, int y, int z) { return (std::int64_t(x) & 0x1FFFFF) | ((std::int64_t(y) & 0x1FFFFF) << 21) | ((std::int64_t(z) & 0x1FFFFF) << 42); }
+    float cell_;
+    std::vector<Tri> tris_;
+    std::unordered_map<std::int64_t, std::vector<std::uint32_t>> cells_;
+    mutable std::vector<bool> seen_;
+};
+// The squared distance from p to a triangle (Ericson, Real-Time Collision Detection 5.1.5).
+float point_triangle_d2(const V3s& p, const Tri& t) {
+    const auto ab = s_sub(t.b, t.a), ac = s_sub(t.c, t.a), ap = s_sub(p, t.a);
+    const float d1 = s_dot(ab, ap), d2 = s_dot(ac, ap);
+    V3s q;
+    if (d1 <= 0 && d2 <= 0) q = t.a;
+    else {
+        const auto bp = s_sub(p, t.b);
+        const float d3 = s_dot(ab, bp), d4 = s_dot(ac, bp);
+        const auto cp = s_sub(p, t.c);
+        const float d5 = s_dot(ab, cp), d6 = s_dot(ac, cp);
+        const float vc = d1 * d4 - d3 * d2, vb = d5 * d2 - d1 * d6, va = d3 * d6 - d5 * d4;
+        if (d3 >= 0 && d4 <= d3) q = t.b;
+        else if (vc <= 0 && d1 >= 0 && d3 <= 0) q = s_add(t.a, s_mul(ab, d1 / (d1 - d3)));
+        else if (d6 >= 0 && d5 <= d6) q = t.c;
+        else if (vb <= 0 && d2 >= 0 && d6 <= 0) q = s_add(t.a, s_mul(ac, d2 / (d2 - d6)));
+        else if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) q = s_add(t.b, s_mul(s_sub(t.c, t.b), (d4 - d3) / ((d4 - d3) + (d5 - d6))));
+        else {
+            const float denom = 1.f / (va + vb + vc);
+            q = s_add(t.a, s_add(s_mul(ab, vb * denom), s_mul(ac, vc * denom)));
+        }
+    }
+    const auto d = s_sub(p, q);
+    return s_dot(d, d);
+}
+// Möller–Trumbore: the ray's distance to the triangle along `dir`, or a negative number for none.
+float ray_triangle(const V3s& o, const V3s& dir, const Tri& t) {
+    const auto e1 = s_sub(t.b, t.a), e2 = s_sub(t.c, t.a);
+    const auto pv = s_cross(dir, e2);
+    const float det = s_dot(e1, pv);
+    if (std::abs(det) < 1e-12f) return -1.f;
+    const float inv = 1.f / det;
+    const auto tv = s_sub(o, t.a);
+    const float u = s_dot(tv, pv) * inv;
+    if (u < 0 || u > 1) return -1.f;
+    const auto qv = s_cross(tv, e1);
+    const float v = s_dot(dir, qv) * inv;
+    if (v < 0 || u + v > 1) return -1.f;
+    return s_dot(e2, qv) * inv;
+}
+V3s s_pos(const SkateVertex& v) { return {v.position[0], v.position[1], v.position[2]}; }
+} // namespace
+
+CasPartGeometry build_custom_cosmetic_skin(const CasPartGeometry& bare, const CasPartGeometry& garment,
+                                           std::span<const CasPartGeometry* const> others, std::string_view slot) {
+    // Only skin a garment hugs goes (within 1.5 cm out along the skin's normal: it could show through it); skin under a looser
+    // part (a gathered band, a flounce) stays, hidden by it, so a wavy or lifted edge never opens a hole.
+    constexpr float kOver = 0.015f;
+    constexpr float kThrough = 0.010f; // skin this far out through a part running along it
+    TriGrid cover(0.03f), lying(0.02f);
+    const auto add = [](TriGrid& grid, const CasPartGeometry& g, bool outward) {
+        const auto& m = g.model;
+        const auto frame_normal = [](const SkateVertex& v) { // N = T x B of the native frame
+            float bz;
+            std::memcpy(&bz, v.tangent_frame, sizeof bz);
+            return s_cross({v.normal[0], v.normal[1], v.normal[2]}, {v.decal_uv[0], v.decal_uv[1], bz});
+        };
+        for (std::size_t t = 0; t + 2 < m.indices.size(); t += 3) {
+            const auto& va = m.vertices[m.indices[t]];
+            const auto& vb = m.vertices[m.indices[t + 1]];
+            const auto& vc = m.vertices[m.indices[t + 2]];
+            Tri tri{s_pos(va), s_pos(vb), s_pos(vc)};
+            if (outward && m.native_frames) tri.n = s_add(frame_normal(va), s_add(frame_normal(vb), frame_normal(vc)));
+            grid.add(tri);
+        }
+    };
+    add(cover, garment, true);
+    // ==== (2026-11-29, the user's off-shoulder: two specks of skin through the shirt on the upper chest, in Edit Skater's pose) skin
+    // well under a garment (up to 6 cm) away from all of its open edges (4 cm: the neckline, the hem, the sleeve ends) can never be
+    // seen, but in a pose the garment (on its base's weights) and the skin (on the body's) move apart and it came out through the
+    // cloth where the tee hangs loose in front of the armpit: it goes too. Near an edge the 1.5 cm rule stays (a lifted hem shows
+    // what is under it). The open edges: the garment's edges with one face once its points are welded (its UV seams are not edges).
+    constexpr float kDeep = 0.06f, kEdgeClear = 0.04f;
+    struct Segment { V3s a, b; };
+    std::vector<Segment> open_edges;
+    {
+        const auto& gm = garment.model;
+        std::map<std::array<std::int64_t, 3>, std::uint32_t> weld;
+        std::vector<std::uint32_t> id(gm.vertices.size());
+        for (std::size_t i = 0; i < gm.vertices.size(); ++i) {
+            const std::array<std::int64_t, 3> k{std::llround(gm.vertices[i].position[0] * 1e5), std::llround(gm.vertices[i].position[1] * 1e5),
+                                                 std::llround(gm.vertices[i].position[2] * 1e5)};
+            id[i] = weld.emplace(k, static_cast<std::uint32_t>(weld.size())).first->second;
+        }
+        std::map<std::pair<std::uint32_t, std::uint32_t>, std::pair<int, std::uint32_t>> edges; // welded edge -> faces, a source index
+        for (std::size_t f = 0; f + 2 < gm.indices.size(); f += 3)
+            for (int k = 0; k < 3; ++k) {
+                const auto i = gm.indices[f + static_cast<std::size_t>(k)], j = gm.indices[f + static_cast<std::size_t>((k + 1) % 3)];
+                const auto key = std::minmax(id[i], id[j]);
+                auto& e = edges[{key.first, key.second}];
+                if (e.first++ == 0) e.second = static_cast<std::uint32_t>(f + static_cast<std::size_t>(k));
+            }
+        for (const auto& [key, e] : edges)
+            if (e.first == 1) {
+                const auto i = gm.indices[e.second], j = gm.indices[e.second - e.second % 3 + (e.second % 3 + 1) % 3];
+                open_edges.push_back({s_pos(gm.vertices[i]), s_pos(gm.vertices[j])});
+            }
+    }
+    const auto near_open_edge = [&](const V3s& p) {
+        for (const auto& s : open_edges) {
+            const auto ab = s_sub(s.b, s.a);
+            const float l2 = s_dot(ab, ab);
+            const float u = l2 > 0 ? std::clamp(s_dot(s_sub(p, s.a), ab) / l2, 0.f, 1.f) : 0.f;
+            const auto d = s_sub(p, s_add(s.a, s_mul(ab, u)));
+            if (s_dot(d, d) < kEdgeClear * kEdgeClear) return true;
+        }
+        return false;
+    };
+    for (const auto* o : others) // not hair, glasses or eyes: they are partly see-through (or inside the head), never in place of skin
+        if (o && o != &bare && o != &garment && o->slot != "Hair" && o->slot != "Glasses" && o->slot != "Organ") add(lying, *o, false);
+    const auto& m = bare.model;
+    std::vector<std::uint32_t> keep_tri;
+    for (std::size_t t = 0; t + 2 < m.indices.size(); t += 3) {
+        const auto& va = m.vertices[m.indices[t]];
+        const auto a = s_pos(va), b = s_pos(m.vertices[m.indices[t + 1]]), c = s_pos(m.vertices[m.indices[t + 2]]);
+        const auto centre = s_mul(s_add(a, s_add(b, c)), 1.f / 3.f);
+        auto n = s_cross(s_sub(b, a), s_sub(c, a));
+        const float len = std::sqrt(s_dot(n, n));
+        if (len < 1e-12f) continue;
+        n = s_mul(n, 1.f / len);
+        { // outward: the side the skin's own normals face (N = T x B of its native frame)
+            float bz;
+            std::memcpy(&bz, va.tangent_frame, sizeof bz);
+            const auto vn = s_cross({va.normal[0], va.normal[1], va.normal[2]}, {va.decal_uv[0], va.decal_uv[1], bz});
+            if (s_dot(vn, n) < 0) n = s_mul(n, -1.f);
+        }
+        // covered: every corner (and the centre) under the garment or under another part, so a triangle across an edge (the
+        // top's hem, the trousers' waistband) stays and no hole opens beside the edge
+        // ==== mesh wear styles ==== (HOST, 2026-11-29, a crop of the retail tee) also skin just OUTSIDE a part that runs along it
+        // (within 1 cm in, that part's face within 60 degrees of the skin's): the retail tee was made over the arms alone, so the
+        // whole torso's shoulders come out through it, and the torso's own upper arms out through the arm model below the sleeves
+        const auto along = [&](const Tri& g) {
+            const auto fn = s_cross(s_sub(g.b, g.a), s_sub(g.c, g.a));
+            const float l = std::sqrt(s_dot(fn, fn));
+            return l > 1e-12f && std::abs(s_dot(fn, n)) > 0.5f * l;
+        };
+        const auto under = [&](const V3s& p) {
+            bool hit = false;
+            const auto ray = [&](const TriGrid& grid, const V3s& dir, float reach, bool parallel) {
+                if (hit) return;
+                grid.around(s_add(p, s_mul(dir, reach * 0.5f)), reach, [&](const Tri& g) {
+                    if (hit || (parallel && !along(g))) return;
+                    // ==== (2026-11-29, the user's off-shoulder: a slit and a bow-shaped hole on the bare chest) only cloth whose
+                    // outside faces the skin's way covers it: a garment's inside layer left over a bare part (a neck band's inner
+                    // faces, culled from outside) hides nothing
+                    if (s_dot(g.n, g.n) > 0 && s_dot(g.n, n) <= 0) return;
+                    const float d = ray_triangle(p, dir, g);
+                    hit = d >= -0.002f && d <= reach;
+                });
+            };
+            ray(cover, n, kOver, false);                  // under the garment
+            if (!hit && !near_open_edge(p)) ray(cover, n, kDeep, false); // well under it, away from its edges
+            ray(lying, n, kOver, false);                  // under another part (the arms', the head's, the trousers')
+            ray(cover, s_mul(n, -1.f), kThrough, true);   // just out through the garment
+            ray(lying, s_mul(n, -1.f), kThrough, true);   // just out through another part
+            // (no "within 6 mm of another part" any more: that took a strip up to 6 mm past the head's lower edge, a slit on a bare
+            // shoulder between the neck and the skin; the rays take only what lies straight over or under the skin)
+            return hit;
+        };
+        const bool covered = under(centre) && under(a) && under(b) && under(c);
+        if (!covered) keep_tri.push_back(static_cast<std::uint32_t>(t));
+    }
+    CasPartGeometry out;
+    out.slot = std::string(slot) + "Skin";
+    out.shader_variant = bare.shader_variant;
+    out.model.native_frames = true;
+    out.model.materials.push_back({"Retail_" + out.slot, 0, 0, 0.5f, 0, 0, 0, 0, false, false, true});
+    auto& skin = out.model.skin.emplace();
+    if (bare.model.skin) {
+        skin.joint_names = bare.model.skin->joint_names;
+        skin.joint_parents = bare.model.skin->joint_parents;
+        skin.inverse_bind = bare.model.skin->inverse_bind;
+    }
+    std::vector<std::uint32_t> remap(m.vertices.size(), UINT32_MAX), used;
+    for (const auto t : keep_tri)
+        for (std::uint32_t k = 0; k < 3; ++k) {
+            const auto v = m.indices[t + k];
+            if (remap[v] == UINT32_MAX) { remap[v] = static_cast<std::uint32_t>(used.size()); used.push_back(v); }
+            out.model.indices.push_back(remap[v]);
+        }
+    // ==== (2026-11-29, the user's off-shoulder: a speck of skin through the shirt on the upper chest) a kept triangle across the
+    // garment's edge has its part under the garment close beneath the cloth, and in a pose (the skin and the garment bend apart a
+    // little) that part comes out through it: each kept point the garment covers (its outward ray meets the garment's outside within
+    // 1.5 cm) goes 5 mm in along its own normal, tucked under the cloth; the skin left bare stays where it is
+    constexpr float kTuck = 0.005f;
+    std::size_t tucked = 0;
+    for (const auto v : used) {
+        auto vert = m.vertices[v];
+        vert.material = 1;
+        float bz;
+        std::memcpy(&bz, vert.tangent_frame, sizeof bz);
+        auto vn = s_cross({vert.normal[0], vert.normal[1], vert.normal[2]}, {vert.decal_uv[0], vert.decal_uv[1], bz});
+        const float vl = std::sqrt(s_dot(vn, vn));
+        if (vl > 1e-8f) {
+            vn = s_mul(vn, 1.f / vl);
+            const auto p = s_pos(vert);
+            bool covered = false;
+            cover.around(s_add(p, s_mul(vn, kOver * 0.5f)), kOver, [&](const Tri& g) {
+                if (covered || (s_dot(g.n, g.n) > 0 && s_dot(g.n, vn) <= 0)) return;
+                const float d = ray_triangle(p, vn, g);
+                covered = d >= -0.002f && d <= kOver;
+            });
+            // ... or just OUT through the garment (within 1 cm in, the garment's outside running along the skin): in under it, the
+            // same 5 mm past it (two specks on the off-shoulder's upper chest stood 2-3 mm in front of the shirt in the pose)
+            float through = -1.f;
+            if (!covered)
+                cover.around(s_add(p, s_mul(vn, -kThrough * 0.5f)), kThrough, [&](const Tri& g) {
+                    if (s_dot(g.n, g.n) > 0 && s_dot(g.n, vn) <= 0) return;
+                    const auto fn = s_cross(s_sub(g.b, g.a), s_sub(g.c, g.a));
+                    const float fl = std::sqrt(s_dot(fn, fn));
+                    if (fl < 1e-12f || std::abs(s_dot(fn, vn)) <= 0.5f * fl) return;
+                    const float d = ray_triangle(p, s_mul(vn, -1.f), g);
+                    if (d >= 0.f && d <= kThrough && (through < 0 || d < through)) through = d;
+                });
+            if (covered || through >= 0) {
+                const float depth = kTuck + std::max(0.f, through);
+                for (int k = 0; k < 3; ++k) vert.position[k] -= vn[static_cast<std::size_t>(k)] * depth;
+                ++tucked;
+            }
+        }
+        out.model.vertices.push_back(vert);
+        if (bare.model.skin) { skin.joints.push_back(bare.model.skin->joints[v]); skin.weights.push_back(bare.model.skin->weights[v]); }
+    }
+    if (tucked) std::cout << "CUSTOM_COSMETICS " << out.slot << ": " << tucked << " of its points under the garment's edge tucked 5 mm in\n";
+    for (const auto& target : bare.morphs) {
+        auto& tm = out.morphs.emplace_back();
+        tm.name = target.name;
+        for (const auto v : used) tm.position.push_back(v < target.position.size() ? target.position[v] : std::array<float, 3>{0, 0, 0});
+    }
+    // its edge against the head's, tied (tie_custom_cosmetic_skin): no gap along the neck in a pose
+    for (const auto* o : others)
+        if (o && o->slot == "Rostral") {
+            if (const auto tied = tie_custom_cosmetic_skin(out, *o))
+                std::cout << "CUSTOM_COSMETICS " << out.slot << ": " << tied << " of its points tied to the head's edge\n";
+            break;
+        }
+    return out;
+}
+
+std::size_t tie_custom_cosmetic_skin(CasPartGeometry& skin, const CasPartGeometry& head) {
+    constexpr float kTie = 0.002f;
+    auto& sm = skin.model;
+    const auto& hm = head.model;
+    if (!sm.skin || !hm.skin || sm.vertices.empty() || hm.vertices.empty()) return 0;
+    auto& ss = *sm.skin;
+    const auto& hs = *hm.skin;
+    if (ss.joints.size() != sm.vertices.size() || ss.weights.size() != sm.vertices.size() || hs.joints.size() != hm.vertices.size() ||
+        hs.weights.size() != hm.vertices.size())
+        return 0;
+    // a model's open edges (source vertex pairs) and each vertex's welded point
+    struct Open { std::vector<std::pair<std::uint32_t, std::uint32_t>> edges; std::vector<std::uint32_t> point; };
+    const auto open_edges = [](const SkaterModel& m) {
+        Open o;
+        std::map<std::array<std::int64_t, 3>, std::uint32_t> weld;
+        o.point.resize(m.vertices.size());
+        for (std::size_t i = 0; i < m.vertices.size(); ++i) {
+            const auto& p = m.vertices[i].position;
+            o.point[i] = weld.emplace(std::array<std::int64_t, 3>{std::llround(p[0] * 1e5), std::llround(p[1] * 1e5), std::llround(p[2] * 1e5)},
+                                      static_cast<std::uint32_t>(weld.size())).first->second;
+        }
+        std::map<std::pair<std::uint32_t, std::uint32_t>, std::pair<int, std::pair<std::uint32_t, std::uint32_t>>> edges;
+        for (std::size_t f = 0; f + 2 < m.indices.size(); f += 3)
+            for (std::size_t k = 0; k < 3; ++k) {
+                const auto i = m.indices[f + k], j = m.indices[f + (k + 1) % 3];
+                if (i >= m.vertices.size() || j >= m.vertices.size()) continue;
+                const auto key = std::minmax(o.point[i], o.point[j]);
+                auto& e = edges[{key.first, key.second}];
+                if (e.first++ == 0) e.second = {i, j};
+            }
+        for (const auto& [key, e] : edges)
+            if (e.first == 1) o.edges.push_back(e.second);
+        return o;
+    };
+    const auto head_open = open_edges(hm), skin_open = open_edges(sm);
+    std::set<std::uint32_t> skin_edge_points;
+    for (const auto& [i, j] : skin_open.edges) skin_edge_points.insert(skin_open.point[i]), skin_edge_points.insert(skin_open.point[j]);
+    if (head_open.edges.empty() || skin_edge_points.empty()) return 0;
+    const auto frame_normal = [](const SkateVertex& v) { // N = T x B of the native frame
+        float bz;
+        std::memcpy(&bz, v.tangent_frame, sizeof bz);
+        return s_cross({v.normal[0], v.normal[1], v.normal[2]}, {v.decal_uv[0], v.decal_uv[1], bz});
+    };
+    const auto unit = [](const V3s& v) {
+        const float l = std::sqrt(s_dot(v, v));
+        return l > 1e-12f ? s_mul(v, 1.f / l) : v;
+    };
+    // the head's joints in the skin's table, added (with the head's bind) where the skin has none of that name
+    const auto upper = [](std::string s) {
+        for (auto& c : s) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        return s;
+    };
+    std::vector<int> joint_in_skin(hs.joint_names.size(), -2);
+    const auto skin_joint = [&](std::size_t hj) -> int {
+        if (hj >= joint_in_skin.size()) return -1;
+        if (joint_in_skin[hj] != -2) return joint_in_skin[hj];
+        const auto name = upper(hs.joint_names[hj]);
+        for (std::size_t k = 0; k < ss.joint_names.size(); ++k)
+            if (upper(ss.joint_names[k]) == name) return joint_in_skin[hj] = static_cast<int>(k);
+        if (ss.joint_names.size() >= 256) return joint_in_skin[hj] = -1;
+        ss.joint_names.push_back(hs.joint_names[hj]);
+        if (ss.inverse_bind.size() + 1 == ss.joint_names.size())
+            ss.inverse_bind.push_back(hj < hs.inverse_bind.size() ? hs.inverse_bind[hj] : std::array<float, 16>{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1});
+        if (ss.joint_parents.size() + 1 == ss.joint_names.size()) ss.joint_parents.push_back(-1);
+        return joint_in_skin[hj] = static_cast<int>(ss.joint_names.size() - 1);
+    };
+    // the head's shape targets in the skin's (added, still for every other point, where the skin has none of that name)
+    std::vector<std::size_t> target_in_skin(head.morphs.size());
+    for (std::size_t t = 0; t < head.morphs.size(); ++t) {
+        const auto it = std::find_if(skin.morphs.begin(), skin.morphs.end(), [&](const CasMorphTarget& m) { return m.name == head.morphs[t].name; });
+        if (it != skin.morphs.end()) { target_in_skin[t] = static_cast<std::size_t>(it - skin.morphs.begin()); continue; }
+        auto& added = skin.morphs.emplace_back();
+        added.name = head.morphs[t].name;
+        target_in_skin[t] = skin.morphs.size() - 1;
+    }
+    for (auto& m : skin.morphs) m.position.resize(sm.vertices.size(), std::array<float, 3>{0, 0, 0});
+    std::size_t tied = 0;
+    for (std::size_t v = 0; v < sm.vertices.size(); ++v) {
+        if (!skin_edge_points.count(skin_open.point[v])) continue;
+        auto& sv = sm.vertices[v];
+        const auto p = s_pos(sv);
+        float best = kTie * kTie, best_u = 0;
+        const std::pair<std::uint32_t, std::uint32_t>* edge = nullptr;
+        for (const auto& e : head_open.edges) {
+            const auto a = s_pos(hm.vertices[e.first]), ab = s_sub(s_pos(hm.vertices[e.second]), a);
+            const float l2 = s_dot(ab, ab);
+            const float u = l2 > 0 ? std::clamp(s_dot(s_sub(p, a), ab) / l2, 0.f, 1.f) : 0.f;
+            const auto d = s_sub(p, s_add(a, s_mul(ab, u)));
+            if (const float dd = s_dot(d, d); dd <= best) best = dd, best_u = u, edge = &e;
+        }
+        if (!edge) continue;
+        const auto ia = edge->first, ib = edge->second;
+        const float u = best_u;
+        const auto& ha = hm.vertices[ia];
+        const auto& hb = hm.vertices[ib];
+        for (int k = 0; k < 3; ++k) sv.position[k] = ha.position[k] + (hb.position[k] - ha.position[k]) * u;
+        // the head's shading normal; the skin's own tangent (along its UVs) made square to it
+        const auto n = unit(s_add(s_mul(unit(frame_normal(ha)), 1.f - u), s_mul(unit(frame_normal(hb)), u)));
+        const V3s t0{sv.normal[0], sv.normal[1], sv.normal[2]};
+        const auto t = unit(s_sub(t0, s_mul(n, s_dot(n, t0))));
+        if (s_dot(n, n) > 0.5f && s_dot(t, t) > 0.5f) {
+            const auto b = s_cross(n, t);
+            for (int k = 0; k < 3; ++k) sv.normal[k] = t[static_cast<std::size_t>(k)];
+            sv.decal_uv[0] = b[0];
+            sv.decal_uv[1] = b[1];
+            std::memcpy(sv.tangent_frame, &b[2], sizeof(float));
+        }
+        // the head's weights, blended along its edge, four at most
+        std::vector<std::pair<int, float>> w;
+        const auto add = [&](std::uint32_t hv, float share) {
+            for (std::size_t k = 0; k < 4; ++k) {
+                const float x = hs.weights[hv][k] * share;
+                if (x <= 0) continue;
+                const int j = skin_joint(hs.joints[hv][k]);
+                if (j < 0) continue;
+                const auto it = std::find_if(w.begin(), w.end(), [&](const auto& q) { return q.first == j; });
+                if (it != w.end()) it->second += x; else w.emplace_back(j, x);
+            }
+        };
+        add(ia, 1.f - u);
+        add(ib, u);
+        std::sort(w.begin(), w.end(), [](const auto& x, const auto& y) { return x.second > y.second; });
+        if (w.size() > 4) w.resize(4);
+        float total = 0;
+        for (const auto& q : w) total += q.second;
+        if (total > 0) {
+            for (std::size_t k = 0; k < 4; ++k) {
+                ss.joints[v][k] = static_cast<std::uint8_t>(k < w.size() ? w[k].first : 0);
+                ss.weights[v][k] = k < w.size() ? w[k].second / total : 0.f;
+            }
+        }
+        // its shapes: the head's (blended along the edge), none of the skin's own
+        for (auto& m : skin.morphs) m.position[v] = {0, 0, 0};
+        for (std::size_t tg = 0; tg < head.morphs.size(); ++tg) {
+            const auto& hp = head.morphs[tg].position;
+            const auto at = [&](std::uint32_t i) { return i < hp.size() ? hp[i] : std::array<float, 3>{0, 0, 0}; };
+            const auto da = at(ia), db = at(ib);
+            auto& out = skin.morphs[target_in_skin[tg]].position[v];
+            for (std::size_t k = 0; k < 3; ++k) out[k] = da[k] + (db[k] - da[k]) * u;
+        }
+        ++tied;
+    }
+    return tied;
+}
+} // namespace skate3::assets
+
+// ==== meshes ==== (HOST) the bare torso's own texture with what is painted on it taken off (the female one has a bra and the top of
+// the briefs drawn on the skin): read in memory, nothing written.
+namespace skate3::assets {
+namespace {
+float luminance(const std::uint8_t* p) { return (0.2126f * p[0] + 0.7152f * p[1] + 0.0722f * p[2]) / 255.f; }
+} // namespace
+
+CasPartGeometry trim_custom_cosmetic_covered(const CasPartGeometry& part, const CasPartGeometry& garment) {
+    constexpr float kOver = 0.015f, kThrough = 0.010f;
+    TriGrid grid(0.03f);
+    const auto& gm = garment.model;
+    const auto frame_normal = [](const SkateVertex& v) {
+        float bz;
+        std::memcpy(&bz, v.tangent_frame, sizeof bz);
+        return s_cross({v.normal[0], v.normal[1], v.normal[2]}, {v.decal_uv[0], v.decal_uv[1], bz});
+    };
+    for (std::size_t t = 0; t + 2 < gm.indices.size(); t += 3) {
+        const auto& va = gm.vertices[gm.indices[t]];
+        const auto& vb = gm.vertices[gm.indices[t + 1]];
+        const auto& vc = gm.vertices[gm.indices[t + 2]];
+        Tri tri{s_pos(va), s_pos(vb), s_pos(vc)};
+        if (gm.native_frames) tri.n = s_add(frame_normal(va), s_add(frame_normal(vb), frame_normal(vc)));
+        grid.add(tri);
+    }
+    CasPartGeometry out = part;
+    const auto& m = part.model;
+    std::vector<std::uint32_t> kept;
+    for (std::size_t t = 0; t + 2 < m.indices.size(); t += 3) {
+        const auto& va = m.vertices[m.indices[t]];
+        const auto a = s_pos(va), b = s_pos(m.vertices[m.indices[t + 1]]), c = s_pos(m.vertices[m.indices[t + 2]]);
+        auto n = s_cross(s_sub(b, a), s_sub(c, a));
+        const float len = std::sqrt(s_dot(n, n));
+        if (len < 1e-12f) { kept.insert(kept.end(), {m.indices[t], m.indices[t + 1], m.indices[t + 2]}); continue; }
+        n = s_mul(n, 1.f / len);
+        if (m.native_frames && s_dot(frame_normal(va), n) < 0) n = s_mul(n, -1.f);
+        const auto covered = [&](const V3s& p) {
+            bool hit = false;
+            const auto ray = [&](const V3s& dir, float reach, bool parallel) {
+                if (hit) return;
+                grid.around(s_add(p, s_mul(dir, reach * 0.5f)), reach, [&](const Tri& g) {
+                    if (hit || (s_dot(g.n, g.n) > 0 && s_dot(g.n, n) <= 0)) return;
+                    if (parallel) {
+                        const auto fn = s_cross(s_sub(g.b, g.a), s_sub(g.c, g.a));
+                        const float fl = std::sqrt(s_dot(fn, fn));
+                        if (fl < 1e-12f || std::abs(s_dot(fn, n)) <= 0.5f * fl) return;
+                    }
+                    const float d = ray_triangle(p, dir, g);
+                    hit = d >= -0.002f && d <= reach;
+                });
+            };
+            ray(n, kOver, false);
+            ray(s_mul(n, -1.f), kThrough, true);
+            return hit;
+        };
+        const auto centre = s_mul(s_add(a, s_add(b, c)), 1.f / 3.f);
+        if (!(covered(a) && covered(b) && covered(c) && covered(centre))) kept.insert(kept.end(), {m.indices[t], m.indices[t + 1], m.indices[t + 2]});
+    }
+    out.model.indices = std::move(kept); // (its vertices stay: their morphs, skin and any cloth particles keep their places)
+    return out;
+}
+
+CasPartGeometry trim_custom_cosmetic_under(const CasPartGeometry& under, const CasPartGeometry& garment, float reach) {
+    TriGrid mesh_grid(0.03f); // (not "near": a Windows macro)
+    const auto& gm = garment.model;
+    for (std::size_t t = 0; t + 2 < gm.indices.size(); t += 3)
+        mesh_grid.add({s_pos(gm.vertices[gm.indices[t]]), s_pos(gm.vertices[gm.indices[t + 1]]), s_pos(gm.vertices[gm.indices[t + 2]])});
+    CasPartGeometry out = under;
+    const auto& m = under.model;
+    std::vector<std::uint32_t> kept;
+    for (std::size_t t = 0; t + 2 < m.indices.size(); t += 3) {
+        const auto a = s_pos(m.vertices[m.indices[t]]), b = s_pos(m.vertices[m.indices[t + 1]]), c = s_pos(m.vertices[m.indices[t + 2]]);
+        const auto centre = s_mul(s_add(a, s_add(b, c)), 1.f / 3.f);
+        bool close = false;
+        for (const auto& p : {a, b, c, centre}) {
+            if (close) break;
+            mesh_grid.around(p, reach, [&](const Tri& g) { if (!close) close = point_triangle_d2(p, g) <= reach * reach; });
+        }
+        if (!close) kept.insert(kept.end(), {m.indices[t], m.indices[t + 1], m.indices[t + 2]});
+    }
+    out.model.indices = std::move(kept); // (its vertices stay: their morphs and cloth particles keep their places)
+    return out;
+}
+
+void clean_custom_cosmetic_skin(std::vector<std::pair<std::string, SkateTexture>>& textures) {
+    SkateTexture* diffuse = nullptr;
+    for (auto& [channel, t] : textures) if (channel == "diffuse" && t.width && t.height) diffuse = &t;
+    if (!diffuse) return;
+    const std::size_t w = diffuse->width, h = diffuse->height;
+    // the skin's own brightness: the median of the texture (skin covers most of it)
+    std::vector<float> lum(w * h);
+    for (std::size_t i = 0; i < w * h; ++i) lum[i] = luminance(diffuse->rgba.data() + i * 4);
+    auto sorted = lum;
+    std::nth_element(sorted.begin(), sorted.begin() + static_cast<std::ptrdiff_t>(sorted.size() / 2), sorted.end());
+    const float skin = sorted[sorted.size() / 2];
+    // painted on: well darker than the skin (a navel or a shadow is not), grown by a few texels for its soft edge. ==== (2026-11-29,
+    // the off-shoulder tops showed a strap and the bow) or well less warm than it: the bra's white outline, bow and straps are grey
+    // (red - blue 0 of 255) where skin is warm (the average variant: 41 at its 1st percentile, 50 its median, outside the bra rows),
+    // measured as (red - blue) / red so a darker tone compares alike; only when the skin is warm at all
+    std::vector<float> warmth(w * h);
+    for (std::size_t i = 0; i < w * h; ++i) {
+        const auto* p = diffuse->rgba.data() + i * 4;
+        warmth[i] = p[0] > 8 ? (static_cast<float>(p[0]) - static_cast<float>(p[2])) / static_cast<float>(p[0]) : 0.f;
+    }
+    auto warm_sorted = warmth;
+    std::nth_element(warm_sorted.begin(), warm_sorted.begin() + static_cast<std::ptrdiff_t>(warm_sorted.size() / 2), warm_sorted.end());
+    const float skin_warmth = warm_sorted[warm_sorted.size() / 2];
+    std::vector<std::uint8_t> mask(w * h, 0);
+    for (std::size_t i = 0; i < w * h; ++i) mask[i] = lum[i] < 0.7f * skin || (skin_warmth > 0.08f && warmth[i] < 0.5f * skin_warmth);
+    for (int pass = 0; pass < 4; ++pass) {
+        auto grown = mask;
+        for (std::size_t y = 0; y < h; ++y)
+            for (std::size_t x = 0; x < w; ++x)
+                if (mask[y * w + x])
+                    for (int dy = -1; dy <= 1; ++dy) for (int dx = -1; dx <= 1; ++dx) {
+                        const auto nx = static_cast<std::ptrdiff_t>(x) + dx, ny = static_cast<std::ptrdiff_t>(y) + dy;
+                        if (nx >= 0 && ny >= 0 && nx < static_cast<std::ptrdiff_t>(w) && ny < static_cast<std::ptrdiff_t>(h)) grown[std::size_t(ny) * w + std::size_t(nx)] = 1;
+                    }
+        mask = std::move(grown);
+    }
+    // a column's masked runs take the skin above and below them, blended across (the bra and the waistband run across the torso)
+    for (auto& [channel, t] : textures) {
+        if (!t.width || !t.height || t.rgba.size() < std::size_t(t.width) * t.height * 4) continue;
+        if (channel != "diffuse" && channel != "normal" && channel != "specular") continue;
+        const std::size_t tw = t.width, th = t.height;
+        std::vector<std::uint8_t> m(tw * th);
+        for (std::size_t y = 0; y < th; ++y)
+            for (std::size_t x = 0; x < tw; ++x) m[y * tw + x] = mask[std::min(h - 1, y * h / th) * w + std::min(w - 1, x * w / tw)];
+        for (std::size_t x = 0; x < tw; ++x)
+            for (std::size_t y = 0; y < th;) {
+                if (!m[y * tw + x]) { ++y; continue; }
+                std::size_t end = y;
+                while (end < th && m[end * tw + x]) ++end;
+                const bool above = y > 0, below = end < th;
+                for (std::size_t k = y; k < end; ++k) {
+                    const float f = above && below ? static_cast<float>(k - y + 1) / static_cast<float>(end - y + 1) : above ? 0.f : 1.f;
+                    auto* dst = t.rgba.data() + (k * tw + x) * 4;
+                    const auto* a = t.rgba.data() + ((above ? y - 1 : end) * tw + x) * 4;
+                    const auto* b = t.rgba.data() + ((below ? end : y - 1) * tw + x) * 4;
+                    for (int c = 0; c < 4; ++c) dst[c] = static_cast<std::uint8_t>(std::lround(a[c] * (1 - f) + b[c] * f));
+                }
+                y = end;
+            }
+    }
+}
 } // namespace skate3::assets

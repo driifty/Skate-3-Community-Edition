@@ -218,8 +218,29 @@ pulled down or with headphones. Pick the item, then Edit Clothing's wear style r
 shoes and decks too: Edit Clothing's colour rows multiply the whole image by the colour (draw an item in white or grey where
 you want the colour to come through; until a colour is picked the item keeps its own colours). The game's own items can be
 recoloured the same way (hats, tops, pants, socks, shoes, decks, trucks, wheels, glasses, wrist items, necklaces, rings and
-piercings); items the original game already colours keep its two-tone colours. A pack
-folder you put in `cosmetics` yourself (without the launcher) is read too, and the launcher leaves it alone. A skater saved
+piercings); items the original game already colours keep its two-tone colours.
+
+An item can also bring its own shape: `"mesh_file": "skirt.glb"`, a glTF binary exported from Blender, skinned to the game's
+skeleton. Its `model` is then the game item it stands in for (which menu, which gender, and which arms and legs show with it:
+a skirt on `retro_shorts_female` shows the legs from the thigh down). `tools/blender/cosmetic_garments.py` sets up a Blender file
+with your game's body to model against and weights and exports the garment for you. A top shows the skater's own skin wherever
+it leaves the torso bare (an off-shoulder neckline, a cropped hem); `"skin_mesh_file"` gives it your own torso skin mesh. Where
+that skin meets the head's lower edge it is tied to whichever head the skater has, so no gap opens along the neck when she moves.
+`"base_under": true` draws the game item it stands in for underneath it as well, in its colour: a skirt on `retro_shorts_female`
+wears the game's short shorts under it, so a low camera sees shorts, not the gap between the legs and the torso (the parts of
+the shorts the skirt hugs are left out so they never poke through). `"base_under_material": "0x..."` picks another of the
+item's variants for it. `"cloth": true` makes an item's own mesh sway like the game's loose clothes (the game's own cloth
+system: the top 3.5 cm stays put, the hem may swing up to 4 cm from where the skeleton puts it, never into the body behind it);
+a number instead of `true` is that sway in metres (`"cloth": 0.06`).
+
+A shape made from a game item that keeps its UV layout (a crop cut from the female tee) can be a new wear style of that item
+instead: `{"model": "shortsleeve_tshirt_female", "wear_style": true, "mesh_file": "crop.glb", "name": "Crop"}` (no `image_file`).
+Every print of the tee, and every pack item made on it, then has the crop in Edit Clothing's wear style row beside the game's
+own styles, each drawn with its own textures. Export it with `finish YOUR.blend OUT --style-of shortsleeve_tshirt_female` (no
+weights needed: the game gives each vertex the tee's own). A skater saved in a wear style whose pack is gone wears the same
+print in the game's shape.
+
+A pack folder you put in `cosmetics` yourself (without the launcher) is read too, and the launcher leaves it alone. A skater saved
 wearing an item whose pack is gone wears that slot's default part instead.
 
 **Cosmetic Builder.** The launcher makes packs for you in developer mode (Settings > Developer > Developer mode, then the

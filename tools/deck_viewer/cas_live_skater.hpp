@@ -41,6 +41,9 @@ public:
         std::map<std::string, std::array<std::array<float, 3>, 2>> tints;  // by slot
         std::map<std::string, bool> whole;                                  // by slot: the tint multiplies the whole item (HOST)
         std::map<std::string, Stamp> stamps;                                // by slot
+        // ==== Custom Cosmetics meshes ==== (HOST) a top with its own shape: the bare torso whose uncovered skin shows (by slot)
+        struct Skin { std::uint64_t asset = 0, material = 0; };
+        std::map<std::string, Skin> skins;
         bool male = true;
         std::uint64_t revision = 0; // CasSession::revision it was made from (the host's shown_revision once displayed)
         std::string key; // everything but the morphs: equal keys = same parts, materials, tints and stamps
@@ -74,6 +77,7 @@ public:
                 if (f[0] == "stamp_png") { stamp.local_png = f[8]; stamp.file_revision = f[9]; }
                 key << line << '\n'; shape << line << '\n';
             } else if (f[0] == "male" && f.size() >= 2) { r.male = f[1] != "0"; key << line << '\n'; shape << line << '\n'; }
+            else if (f[0] == "skin" && f.size() >= 4) { r.skins[f[1]] = {hex(f[2]), hex(f[3])}; key << line << '\n'; shape << line << '\n'; }
         }
         r.key = key.str();
         r.shape_key = shape.str();
@@ -156,6 +160,23 @@ public:
             if (!patch) return std::nullopt;
             out.push_back(std::move(*patch));
         }
+        for (const auto& p : r.parts) { // ==== Custom Cosmetics meshes ==== an item's "base_under" shape follows the item's colour
+            const auto* item = assets::custom_cosmetic_by_material(p.material);
+            if (!item || item->mesh.empty() || !item->under_material || tint_of(r, p.slot) == tint_of(*shown_request_, p.slot)) continue;
+            Geometry g;
+            try { g = under_geometry(p.slot, p.asset); } catch (const std::exception&) { return std::nullopt; }
+            auto words = assets::cas_part_tint_words(g->shader_variant, tint_of(r, p.slot), true, *banks_);
+            if (words.empty()) return std::nullopt;
+            out.push_back({"Retail_" + g->slot, 4, std::move(words)});
+        }
+        if (tint_of(r, "Arm") != tint_of(*shown_request_, "Arm")) // ==== Custom Cosmetics meshes ==== the bare skin follows the skin colour
+            for (const auto& [slot, sk] : r.skins) {
+                Geometry bare;
+                try { bare = geometry({slot, sk.asset, sk.material}); } catch (const std::exception&) { return std::nullopt; }
+                auto words = assets::cas_part_tint_words(bare->shader_variant, tint_of(r, "Arm"), false, *banks_);
+                if (words.empty()) return std::nullopt;
+                out.push_back({"Retail_" + slot + "Skin", 4, std::move(words)});
+            }
         shown_request_->tints = r.tints;
         shown_request_->whole = r.whole;
         shown_request_->key = shown_key_ = r.key;
@@ -182,7 +203,7 @@ public:
             assets::save_material_maps({}, base + ".materials.s3matx");
             // ==== Custom Cosmetics ==== what its pack items were built from (custom_cosmetics_build_current: the caches rebuild on a change)
             std::vector<std::uint64_t> materials;
-            for (const auto& p : r.parts) materials.push_back(p.material);
+            for (const auto& p : r.parts) { materials.push_back(p.material); materials.push_back(p.asset); } // (a mesh wear style: its model)
             assets::save_custom_cosmetics_build_stamp(out, materials);
             return true;
         } catch (const std::exception& e) { std::cout << "CAS save failed: " << e.what() << '\n'; return false; }
@@ -224,9 +245,37 @@ private:
         return std::move(*bytes);
     }
     Geometry geometry(const Request::Part& p) {
+        // ==== Custom Cosmetics meshes ==== (HOST) an item with its own shape: its .glb on the base model's skeleton and body shape
+        // (assets::build_custom_cosmetic_geometry), cached by the item's material id (the base model's id is the retail shape's);
+        // ==== mesh wear styles ==== a pack's style model: its mesh on the base model's skeleton, body shape and frames, cached by
+        // the style's model id (every variant of it shares the shape)
+        const auto* style = assets::custom_cosmetic_model(p.asset);
+        const auto* own = style ? nullptr : assets::custom_cosmetic_by_material(p.material);
+        if (own && own->mesh.empty()) own = nullptr;
+        const std::uint64_t key = own ? p.material : p.asset;
         {
             std::lock_guard lock(cache_mutex_);
-            if (const auto it = geometry_.find(p.asset); it != geometry_.end()) return it->second;
+            if (const auto it = geometry_.find(key); it != geometry_.end()) return it->second;
+        }
+        if (own || style) {
+            const auto base = style ? geometry({p.slot, style->base_model, 0}) : geometry({p.slot, p.asset, own->base_material});
+            std::vector<const assets::CasPartGeometry*> bones; // joints the base lacks: any part read so far (the body's)
+            {
+                std::lock_guard lock(cache_mutex_);
+                for (const auto& [k, g] : geometry_) bones.push_back(g.get());
+            }
+            auto g = std::make_shared<assets::CasPartGeometry>(style ? assets::build_custom_cosmetic_geometry(style->mesh, style->name, *base, bones, true)
+                                                                     : assets::build_custom_cosmetic_geometry(*own, *base, bones));
+            // ==== cloth ==== (HOST) a pack mesh with "cloth": the game's ROPA cloth, its effect built from the mesh
+            if (const auto shape = assets::custom_cosmetic_shape(p.asset, p.material); shape && shape->cloth > 0)
+                assets::attach_custom_cosmetic_cloth(*g, shape->cloth_key, shape->cloth);
+            const auto& name = style ? style->name : own->name;
+            const auto& mesh = style ? style->mesh : own->mesh;
+            std::cout << "CUSTOM_COSMETICS \"" << name << "\": " << (style ? "its wear style's mesh " : "its own mesh ") << mesh.filename().string() << ", "
+                      << g->model.vertices.size() << " vertices, " << g->model.indices.size() / 3 << " triangles, "
+                      << g->model.skin->joint_names.size() << " joints, " << g->morphs.size() << " body-shape targets\n";
+            std::lock_guard lock(cache_mutex_);
+            return geometry_.emplace(key, std::move(g)).first->second;
         }
         const auto model = db_->models.find(p.asset);
         if (model == db_->models.end()) throw std::runtime_error("cas_db has no model " + std::to_string(p.asset));
@@ -258,6 +307,18 @@ private:
         }
         std::lock_guard lock(cache_mutex_);
         return geometry_.emplace(p.asset, std::move(g)).first->second;
+    }
+    // ==== Custom Cosmetics meshes ==== the base model's shape as the part "<slot>Under" (an item's "base_under"), cached by model
+    Geometry under_geometry(const std::string& slot, std::uint64_t asset) {
+        {
+            std::lock_guard lock(cache_mutex_);
+            if (const auto it = under_.find(asset); it != under_.end()) return it->second;
+        }
+        const auto model = db_->models.find(asset);
+        if (model == db_->models.end()) throw std::runtime_error("cas_db has no model " + std::to_string(asset));
+        auto g = std::make_shared<assets::CasPartGeometry>(assets::read_cas_part_geometry(read(assets::cas_model_path(model->second)), slot + "Under"));
+        std::lock_guard lock(cache_mutex_);
+        return under_.emplace(asset, std::move(g)).first->second;
     }
     const assets::SkateTexture& texture(std::uint64_t id, const std::string& name) {
         {
@@ -341,6 +402,8 @@ private:
         in.slot = p.slot;
         in.shader_variant = g.shader_variant;
         for (const auto& [channel, id] : m->second.textures) in.textures.emplace_back(channel, texture(id, "Retail_" + p.slot + "_" + channel));
+        // ==== Custom Cosmetics meshes ==== the skin a top leaves bare: the bare torso without what is painted on it (a bra)
+        if (p.slot.ends_with("Skin")) assets::clean_custom_cosmetic_skin(in.textures);
         if (stamp != r.stamps.end() && !stamp->second.local_png.empty()) {
             const auto& s = stamp->second;
             if (auto texture = assets::load_local_cas_graphic(s.local_png)) {
@@ -408,10 +471,140 @@ private:
                     apply_tint(r, p, *g, maps, maps.size(), &albedo.back().second);
                 }
             } catch (const std::exception& e) { std::cout << "CAS material " << p.slot << ": " << e.what() << " (approximate shading)\n"; }
-            const auto cm = db_->materials.find(p.material);
-            ropa.push_back(cm != db_->materials.end() && cm->second.shader.size() > 5 && cm->second.shader.ends_with("_ropa"));
+            const auto cm = db_->materials.find(p.material); // (a pack's mesh: no cloth, it has none of the game's particle data)
+            const auto shape = assets::custom_cosmetic_shape(p.asset, p.material); // a pack mesh: its own cloth ("cloth"), else none
+            ropa.push_back(shape ? shape->cloth > 0 && !g->coord_index.empty()
+                                 : cm != db_->materials.end() && cm->second.shader.size() > 5 && cm->second.shader.ends_with("_ropa"));
             raw.push_back(g.get());
             parts.push_back(std::move(g));
+        }
+        // ==== Custom Cosmetics meshes ==== (HOST, 2026-11-29: specks of skin through the user's off-shoulder) the arms worn with a
+        // top that has its own mesh, without what the top covers (assets::trim_custom_cosmetic_covered): the game's arm model for a tee
+        // reaches across the front of the shoulder, and a reshaped neckline let it through
+        {
+            const auto top = std::find_if(order.begin(), order.end(), [](const Request::Part& q) { return q.slot == "OuterTorso"; });
+            if (top != order.end() && assets::custom_cosmetic_shape(top->asset, top->material)) {
+                const auto garment = std::find_if(raw.begin(), raw.end(), [](const auto* g) { return g->slot == "OuterTorso"; });
+                for (std::size_t i = 0; garment != raw.end() && i < raw.size(); ++i) {
+                    if (raw[i]->slot != "Arm") continue;
+                    const auto arm = std::find_if(order.begin(), order.end(), [](const Request::Part& q) { return q.slot == "Arm"; });
+                    const auto key = std::to_string(arm == order.end() ? 0 : arm->asset) + ' ' + std::to_string(top->asset) + ' ' + std::to_string(top->material);
+                    Geometry trimmed;
+                    {
+                        std::lock_guard lock(cache_mutex_);
+                        if (const auto it = arms_trimmed_.find(key); it != arms_trimmed_.end()) trimmed = it->second;
+                    }
+                    if (!trimmed) {
+                        trimmed = std::make_shared<assets::CasPartGeometry>(assets::trim_custom_cosmetic_covered(*raw[i], **garment));
+                        std::cout << "CUSTOM_COSMETICS Arm: " << trimmed->model.indices.size() / 3 << " of " << raw[i]->model.indices.size() / 3
+                                  << " triangles not under the top\n";
+                        std::lock_guard lock(cache_mutex_);
+                        arms_trimmed_.emplace(key, trimmed);
+                    }
+                    raw[i] = trimmed.get();
+                    parts[i] = trimmed;
+                }
+            }
+        }
+        // ==== Custom Cosmetics meshes ==== (HOST, user 2026-11-29: "could you add the short shorts that skate 3 already has otherwise
+        // lowcam is just getting flashed") an item with its own mesh and "base_under": its base model's own shape too, in the variant
+        // it names, as the part "<slot>Under" in the item's colour (whole: a white variant takes it exactly)
+        for (const auto& p : order) {
+            const auto* item = assets::custom_cosmetic_by_material(p.material);
+            if (!item || item->mesh.empty() || !item->under_material || board_slot(p.slot)) continue;
+            try {
+                // the base model without what comes within 2 cm of the item's mesh (assets::trim_custom_cosmetic_under), by model + item
+                Geometry g;
+                {
+                    const auto key = std::to_string(p.asset) + ' ' + std::to_string(p.material);
+                    {
+                        std::lock_guard lock(cache_mutex_);
+                        if (const auto it = under_trimmed_.find(key); it != under_trimmed_.end()) g = it->second;
+                    }
+                    if (!g) {
+                        const auto base = under_geometry(p.slot, p.asset);
+                        const auto garment = geometry(p);
+                        g = std::make_shared<assets::CasPartGeometry>(assets::trim_custom_cosmetic_under(*base, *garment));
+                        std::cout << "CUSTOM_COSMETICS \"" << item->name << "\": the base model under it, " << g->model.indices.size() / 3 << " of "
+                                  << base->model.indices.size() / 3 << " triangles (not within 2 cm of its mesh)\n";
+                        std::lock_guard lock(cache_mutex_);
+                        under_trimmed_.emplace(key, g);
+                    }
+                }
+                const Request::Part under{g->slot, p.asset, item->under_material};
+                const auto m = material(r, under, *g);
+                const auto first = maps.size();
+                maps.insert(maps.end(), m->maps.begin(), m->maps.end());
+                albedo.emplace_back("Retail_" + g->slot, m->albedo);
+                if (const auto tint = tint_of(r, p.slot)) {
+                    const auto words = assets::cas_part_tint_words(g->shader_variant, tint, true, *banks_);
+                    for (std::size_t i = first; i < maps.size(); ++i)
+                        if (maps[i].kind == 4 && maps[i].material == "Retail_" + g->slot) assets::patch_material_map_words(maps[i].texture, words);
+                    assets::tint_cas_albedo(albedo.back().second, (*tint)[0]);
+                }
+                const auto cm = db_->materials.find(item->under_material);
+                if (cm != db_->materials.end())
+                    for (const auto& [channel, id] : cm->second.textures)
+                        if (channel == "alpha") { masked.push_back("Retail_" + g->slot); break; }
+                ropa.push_back(cm != db_->materials.end() && cm->second.shader.size() > 5 && cm->second.shader.ends_with("_ropa"));
+                raw.push_back(g.get());
+                parts.push_back(g);
+            } catch (const std::exception& e) { std::cout << "CAS part " << p.slot << "Under: " << e.what() << '\n'; }
+        }
+        // ==== Custom Cosmetics meshes ==== (HOST) the skin a top with its own shape leaves bare: the bare torso trimmed to what no part
+        // covers (assets::build_custom_cosmetic_skin), drawn with its own retail material in the arms' skin tint
+        for (const auto& [slot, sk] : r.skins) {
+            const auto garment = std::find_if(raw.begin(), raw.end(), [&](const auto* g) { return g->slot == slot; });
+            if (garment == raw.end()) continue;
+            try {
+                Geometry bare = geometry({slot, sk.asset, sk.material});
+                // the top's own torso skin (its "skin_mesh_file"), on the bare torso's skeleton and body shape, else the game's
+                const auto worn = std::find_if(order.begin(), order.end(), [&](const auto& q) { return q.slot == slot; });
+                const auto top = worn == order.end() ? std::nullopt : assets::custom_cosmetic_shape(worn->asset, worn->material);
+                if (top && !top->skin_mesh.empty()) {
+                    std::lock_guard lock(cache_mutex_);
+                    auto& own = own_torsos_[top->skin_mesh.string() + ' ' + std::to_string(sk.material)];
+                    if (!own) {
+                        own = std::make_shared<assets::CasPartGeometry>(
+                            assets::build_custom_cosmetic_geometry(top->skin_mesh, top->name + " (torso skin)", *bare, raw));
+                        std::cout << "CUSTOM_COSMETICS \"" << top->name << "\": its own torso skin " << top->skin_mesh.filename().string() << ", "
+                                  << own->model.vertices.size() << " vertices\n";
+                    }
+                    bare = own;
+                }
+                std::ostringstream key;
+                key << slot << ' ' << sk.material;
+                for (const auto& q : order) key << ' ' << q.asset << ':' << q.material;
+                Geometry skin;
+                {
+                    std::lock_guard lock(cache_mutex_);
+                    if (const auto it = skins_.find(key.str()); it != skins_.end()) skin = it->second;
+                }
+                if (!skin) {
+                    std::vector<const assets::CasPartGeometry*> others;
+                    for (const auto* g : raw) if (g != *garment) others.push_back(g);
+                    skin = std::make_shared<assets::CasPartGeometry>(assets::build_custom_cosmetic_skin(*bare, **garment, others, slot));
+                    std::cout << "CUSTOM_COSMETICS " << slot << ": the body's skin it leaves bare, " << skin->model.indices.size() / 3 << " of "
+                              << bare->model.indices.size() / 3 << " bare-torso triangles\n";
+                    std::lock_guard lock(cache_mutex_);
+                    skins_.emplace(key.str(), skin);
+                }
+                if (skin->model.indices.empty()) continue;
+                const Request::Part skin_part{skin->slot, sk.asset, sk.material};
+                const auto m = material(r, skin_part, *skin);
+                const auto first = maps.size();
+                maps.insert(maps.end(), m->maps.begin(), m->maps.end());
+                albedo.emplace_back("Retail_" + skin->slot, m->albedo);
+                if (const auto tint = tint_of(r, "Arm")) { // the skin colour (the arms', COLOURIZED_SLOT 3)
+                    const auto words = assets::cas_part_tint_words(skin->shader_variant, tint, false, *banks_);
+                    for (std::size_t i = first; i < maps.size(); ++i)
+                        if (maps[i].kind == 4 && maps[i].material == "Retail_" + skin->slot) assets::patch_material_map_words(maps[i].texture, words);
+                    assets::tint_cas_albedo(albedo.back().second, (*tint)[0]);
+                }
+                ropa.push_back(0);
+                raw.push_back(skin.get());
+                parts.push_back(skin);
+            } catch (const std::exception& e) { std::cout << "CAS skin " << slot << ": " << e.what() << '\n'; }
         }
         if (puppet && raw.empty()) throw std::runtime_error("none of its parts could be read");
         if (puppet) std::fill(ropa.begin(), ropa.end(), std::uint8_t{0});
@@ -440,6 +633,11 @@ private:
     std::map<std::uint64_t, Geometry> geometry_;
     std::map<std::uint64_t, std::shared_ptr<const assets::SkateTexture>> textures_;
     std::map<std::string, std::shared_ptr<const assets::CasPartMaterial>> materials_;
+    std::map<std::string, Geometry> skins_; // ==== Custom Cosmetics meshes ==== the skin a top leaves bare, by top + skin + parts
+    std::map<std::string, Geometry> own_torsos_; // a top's own torso skin mesh, by its file and the skin tone's material
+    std::map<std::uint64_t, Geometry> under_; // an item's "base_under": its base model as the part "<slot>Under", by model
+    std::map<std::string, Geometry> under_trimmed_; // that, without what comes within 2 cm of the item's mesh, by model + item
+    std::map<std::string, Geometry> arms_trimmed_;  // the arms without what a top with its own mesh covers, by arms + top
     std::future<Built> job_;
     std::optional<Request> pending_;
     std::mutex shown_mutex_;

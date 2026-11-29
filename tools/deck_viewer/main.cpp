@@ -970,8 +970,9 @@ static void cosmetic_preview_frame(viewer::DebugViewer& viewer){
     auto& cas=viewer::host::PauseMenuHost::cas_session();
     if(!cas.loaded||!cas.active)return;
     const auto items=assets::custom_cosmetics();
+    const auto styles=assets::custom_cosmetic_models(); // ==== mesh wear styles ==== after the items, each on its base model's first listed variant
     const auto hex=[](std::uint64_t v){char s[17];std::snprintf(s,sizeof s,"%016llx",static_cast<unsigned long long>(v));return std::string(s);};
-    const std::size_t count=p.retail.empty()?items.size():p.retail.size();
+    const std::size_t count=p.retail.empty()?items.size()+styles.size():p.retail.size();
     if(p.item>=count){
         if(!count)cosmetic_preview_log("no custom item loaded (the game log's CUSTOM_COSMETICS lines say why)");
         p.done=true;viewer.request_close();return;
@@ -980,7 +981,11 @@ static void cosmetic_preview_frame(viewer::DebugViewer& viewer){
         // the item: a custom one, or (--cosmetic-thumbnail-retail) a retail part by its Edit Skater picture name, <model>_<material>
         // (fe/cas/<gender>/<slot>/<name>.rx2), so the picture can be set beside the retail one of the same item
         const assets::cac::Part* part=nullptr;std::string name,slot,what;
-        if(p.retail.empty()){
+        if(p.retail.empty()&&p.item>=items.size()){
+            const auto& m=styles[p.item-items.size()];
+            for(const auto& q:cas.parts.parts)if(q.model==hex(m.model)){part=&q;break;}
+            name=m.name;slot=m.slot;what="wear style of "+m.base_name+(part?" on variant "+part->material:"");
+        }else if(p.retail.empty()){
             const auto& c=items[p.item];
             part=cas.parts.find(hex(c.model),hex(c.material));name=c.name;slot=c.slot;what=c.model_name+(c.pbr?" (PBR)":"");
         }else{

@@ -115,12 +115,17 @@ private:
 // ------------------------------------------------------------------ a skater's cloth
 // The r2b store: miscload.big opened once (find_cas_game_file("big/miscload.big") unless a path is given), effects loaded by key and
 // shared, the tuning read once from db.big. Thread-safe.
+// ==== Custom Cosmetics cloth ==== (HOST, user 2026-11-29: "it also needs the wiggle physics the shirts have") an effect the host
+// builds for a pack's own mesh (no r2b exists for it), under a key marked 0xCE5F: put() registers it; the cloth sidecar carries it.
+constexpr std::uint64_t host_cloth_key_tag = 0xCE5Full << 48;
+constexpr bool is_host_cloth_key(std::uint64_t key) { return (key >> 48) == 0xCE5Fu; }
 class Store {
 public:
     static Store& process(); // the process-wide store (cas_sources.hpp game data folders)
     explicit Store(std::filesystem::path miscload_big = {}, std::filesystem::path db_big = {});
     ~Store();
     std::shared_ptr<const EffectData> effect(std::uint64_t key); // nullptr when the r2b is missing (a DLC part) or unreadable
+    void put(std::shared_ptr<const EffectData>);                 // a host-built effect under its key (replaces one there)
     const Tuning* tuning();                                       // nullptr when db.big is missing
 private:
     struct Impl;
@@ -164,7 +169,8 @@ Clock& process_clock(); // flt_830CFD68 for the viewer's skaters
 // <bundle folder>/<bundle stem>.ropa ("S3ROPA02"): the bundle's SkaterModel::cloth, written by the run-time builders (Create-A-Skater,
 // marquee) right after the .s3skater they cache, with the bundle's byte size and a hash of its vertices: private/ is shared with
 // builds that rewrite the bundle without it, so a sidecar that does not match its bundle is ignored. The r2b data itself is always
-// read from miscload.big.
+// read from miscload.big. "S3ROPA03" (a skater wearing a pack mesh with "cloth"): the same, then the host-built effects its parts
+// name (is_host_cloth_key), which load_cloth_sidecar puts into Store::process().
 std::filesystem::path cloth_sidecar_path(const std::filesystem::path& bundle);
 std::uint64_t vertex_fingerprint(const SkaterModel&); // FNV-1a 64 over the vertex array
 // Writes the sidecar of `bundle` (already saved from `model`).

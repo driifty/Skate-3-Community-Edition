@@ -120,6 +120,139 @@ An item is a retail model with the pack's image as its `diffuse` texture, added 
     sliders and code row show it, a hex colour's nearest preset and the preset row's pick match against it, and a preset
     picked for a pack deck is stored as its swatch (by the base every hex eye colour was the first preset, a pack deck's
     preset black).
+- **Meshes** (user, 2026-11-29: "were gonna add new clothing today like skirts and a different style of shirt at least", "also
+  want a off shoulder thing", then "set me up with a blender file for each ill make em and then you reweight and make em work in
+  the game", "allow me to edit the torso too"). R (the game data, `skate3_cosmetics_tool list` now prints them): the female
+  models are near the male count (OuterTorso 44 / 53, Pants 11 / 11) but no skirt or bare-midriff shape; a garment's
+  ArmModelRequired / LegModelRequired name the arm / leg model worn with it (tanktop_short_female and jean_vest_closed_female
+  require arms_female_shorttanktop, "shoulder with tummy": the arms with a V of chest and the tummy; retro_shorts_female,
+  beach / short cargo shorts require female_leg_thighdown, legs from 0.867 m); the female bare torso
+  (arms_female_wholetorso_female, six skin-tone variants) has a bra painted on its diffuse (v 0.21..0.41 of 512). HOST:
+  - Pack item "mesh_file": a .glb (Blender's glTF export) skinned to the game's joint names; `model` is the base it stands in
+    for (slot, gender, menu, arms / legs). build_custom_cosmetic_geometry reads it (positions in the game's space: glTF y up is
+    the game's; v down as the game's), takes the game's inverse binds by joint name (the base model's, else any part read
+    so far), a vertex without weights its nearest base vertex's, the base's morph targets (body shape) from the nearest base
+    vertex, native frames from its normals and UVs (T from the UVs, B = N x T), winding flipped to the base's when it differs.
+    CasLiveSkater::geometry caches it by the item's material id. Always the PBR shading (the retail normal / gloss maps fit only
+    the retail model's UVs); no wear styles.
+  - The skin a top leaves bare: CasSession's profile text names the bare torso of the skater's gender in the arms' skin tone
+    (`skin OuterTorso <model> <material>`, CasSession::bare_torso's choice) for an OuterTorso item with a mesh;
+    build_custom_cosmetic_skin keeps the bare torso's triangles the garment does not hug (no ray out along the skin's normal
+    meets it within 1.5 cm, at every corner and the centre) and no other part lies on (6 mm; hair, glasses, eyes left out),
+    as the part "OuterTorsoSkin", drawn with the bare torso's own material in the arms' skin tint (also recoloured in place);
+    clean_custom_cosmetic_skin takes what is painted on it off in memory (texels under 70 % of the median brightness, grown 4
+    texels, filled down each column from the skin above and below; the normal / specular maps the same places). A top's
+    "skin_mesh_file" (its own torso skin, UV-mapped on the game's torso texture) stands in for the bare torso's shape.
+  - Blender: tools/blender/cosmetic_garments.py. `skate3_cosmetics_tool rig RIG.json MODEL...` writes the models composed on one
+    skeleton (bones with bind matrices, weights, UVs, normals); `import` makes the armature + skinned meshes; `setup` writes
+    one .blend per garment for modelling by hand (the body locked, the retail piece it replaces as a wireframe, a starting
+    mesh with its texture, the legs' height for a skirt, an editable "torso_skin" for a top, a README); `finish` weights the
+    garment (a skirt: hips at the waist blending into each thigh toward the hem by side; a top: the body's nearest weights,
+    smoothed) and exports <name>.glb, its texture, a thumbnail and previews, and <name>_torso_skin.glb for a top. `make`
+    builds my procedural versions (pleated / A-line skirt rings, tops from the body thickened, voxel remeshed and cut along
+    planes). The user's files: Native build\Custom textures\garments\ (the body there is from the game: local only).
+  - Checked in the game (Cosmetic Builder preview runs): the pleated and denim minis on retro_shorts_female, the crop top on
+    tanktop_short_female, the off-shoulder top on tanktop_long_female with the bare chest and tummy filled in (bra gone), a
+    crop top with its own torso skin from `finish`. Known: the Cosmetic Builder preview's first item, when it switches the
+    gender, is captured on the record read back from disk (the set reload), not the dressed skater.
+- **Mesh wear styles** (user, 2026-11-29: "crop top is done have it has a option on the normal shirt as, it uses the same uv
+  as"; then "i changed the torso too can you put that quickly in every blender file as i removed the raised thing for where the
+  bra was"). R: the user's crop (crop_top.blend "mesh0", 587 vertices, its own import with a "DiffuseUV" layer; the .blend is
+  Blender 5.2's format, which 4.2 cannot read) has the UVs of shortsleeve_tshirt_female exactly (every loop within 0.002 of a
+  tee vertex's UV, v flipped as Blender's; the same layout as stampable_shortsleeve_tshirt_medhem_female; the medium tee 72 %).
+  The female tee's parts (`skate3_cosmetics_tool parts MODEL`, new): IsUsedInGame missing, IsDefaultWearStyle 1, StyleSubcategory
+  = the print's diffuse path, and the wear style is the SAME material on shortsleeve_tshirt_medium_female (a wear-style group
+  is one print on several models). HOST:
+  - Pack entry `"wear_style": true` + "mesh_file" (+ "skin_mesh_file"), no image: apply_custom_cosmetics (after the items) adds
+    a model `0xCE5E << 48 | FNV(pack \n key \n base model hex)`, a copy of the base model named `<base>__<key>` (slot,
+    attributes, every LOD's variants: the pack items on it too), appended to model_order. add_custom_cosmetic_parts copies
+    every shop part of the base model (retail prints, pack items and their styles there; not a pack item with its own mesh)
+    onto it: same material, flags and fit, IsDefault / IsDefaultWearStyle 0, in the part's own group (a top without a
+    StyleSubcategory gets `ce_style_<material>` with the retail part as its default). PruneWearStyles keeps one grid entry;
+    Edit Clothing's wear style row (wear_alternates) offers the crop after the game's styles. Only tops, pants, hats.
+  - Drawn: CasLiveSkater::geometry builds a style model from its mesh over the base model's geometry, cached by the model id;
+    the material is the print's own (retail program, retail maps; build_custom_cosmetic_geometry keeps the base's shader
+    variant, no longer the "_ropa"-less one). base_frames: each vertex takes the native frame T of the base vertex at its UV
+    (within 0.004 in UV, nearest within 3 cm), re-orthogonalised to its own normal, so the retail normal map reads as on the
+    tee. Vertices without weights take the nearest base vertex's (`finish --style-of MODEL` exports unweighted: the crop moves
+    with the tee's own weights and body shape). A part with a pack mesh is never cloth (ropa flag 0: it has no particle data).
+    custom_cosmetic_shape(model, material) answers for both kinds of mesh: the bare-skin `skin` line (record_profile_text) and
+    the torso skin (skin_mesh_file) follow it.
+  - Saves: the part is (style model, print material). Without the pack the record load takes the same print in the game's
+    shape (its group's default), else the slot's default. Build stamp version 3: the meshes' files (items' mesh / skin_mesh,
+    style models by model id) make cached builds out of date.
+  - Known: another player without the pack sees no top on the online puppet (the model is not in their cas_db).
+  - Blender (user: "for the off should can you just put the normal shirt in off shoulder the game uses and were gonna do a
+    cropped off shoulder to so make a file for that too that starts with the normal crop"): cosmetic_garments.py `style RIG.json
+    OUT.blend NAME MODEL [--start FILE.blend:OBJECT] [--torso FILE.blend]` writes a file whose garment is MODEL itself (seams
+    joined, UVs kept, unweighted) or START fitted onto MODEL by its UVs (fit_onto: the same scale + shift rule as the game's),
+    MODEL as the "Replaces" wireframe, the body, the torso skin (from --torso), textures/<MODEL>.png (a retail print, cosmetics
+    tool `template`) on it, a README; the garment carries cosmetic_style_of so `finish` exports it as a style without the flag.
+    The user's files: off_shoulder.blend (the tee, replacing my procedural start) and cropped_off_shoulder.blend (their crop,
+    fitted 4.83 -> 0.13 mm).
+- **A downloaded garment** (user, 2026-11-29, Downloads\skirt_9.glb: "make this lower poly but this perfect for our skirts"). R:
+  a Sketchfab export of a Marvelous Designer skirt (empties Sketchfab_model / RootNode, eight Pattern2D_* meshes: four waistband
+  pieces, four pleated panels; 18,140 triangles, one-sided, millimetres, white material, no texture; UVs = the pattern layout).
+  HOST: cosmetic_garments.py `adopt SRC.glb TEMPLATE.blend OUT.blend [--tris N] [--top Z] [--clearance M]` (skirts): pieces
+  joined, units by size, welded at 0.5 mm (more merges pleat layers: non-manifold edges from 1 mm), each piece turned out,
+  collapse-decimated (clean on the welded mesh), the waistband's top 3 cm scaled to the body's extents at `top` - 1.5 cm plus
+  6 mm ease (x / y apart, z their mean), then a RADIAL push (a point inside the torso / thighs' farthest surface along its
+  direction from her axis, plus 9 mm, goes out horizontally; pushing along the body's nearest face normal spiked: their faces
+  lean either way), a Solidify inside layer (1.5 mm, inward, NOT even thickness: even offset shoots points out at pleat folds),
+  the pattern UVs scaled uniformly into 0..1 and a grey tartan at a 7 cm repeat drawn for them (the game's light washes out a
+  faint one). Result 2,399 triangles (+ inside: 5,208 in the game), hem 0.721 m. Checked in the game (Cosmetic Builder
+  preview, 4 angles): no clipping, pleats and plaid read; a 1-pixel speck of skin where the waistband's lower edge meets the
+  pleat tops. The model is from Sketchfab: its licence (often CC BY: credit) matters if a pack with it is shared.
+- **Shorts under a skirt** (user, 2026-11-29: "could you add the short shorts that skate 3 already has otherwise lowcam is just
+  getting flashed"). R: retro_shorts_female has three variants (retroshorts_white 0x000023ad03e38817, retroshort_royalblue
+  ..23ae.., retroshorts_grey ..23af..; cac_cloth, not colourizable) and LegModelRequired "thigh down": the legs start at
+  0.867 m and the female bare torso ends at 0.937 m, so a skirt alone shows that gap from below. HOST: pack item
+  "base_under": true (needs a mesh_file; "base_under_material" names the variant, else the item's base variant) ->
+  CustomCosmetic::under_material. CasLiveSkater::build draws the base model as the extra part "<slot>Under" (under_geometry:
+  the model read with that slot, so its own material "Retail_PantsUnder"), trimmed by trim_custom_cosmetic_under to the
+  triangles none of whose corners / centre come within 2 cm of the item's mesh (170 of the shorts' 742 stay: the seat and leg
+  openings; untrimmed, the shorts' red side trim came out through the skirt at the hips in the game's standing pose), with
+  the retail material in the item's colour (whole tint, bank words; recoloured in place by retinted too). `adopt` pushes the
+  skirt off the "Replaces" model too, and only off faces within 24 cm of her centre (the first version took the farthest hit
+  along each ray and threw the waistband out to her hands). Checked in the game: no poke-through from four sides; the posed
+  scene exported (--cosmetic-thumbnail-export) and rendered from knee height shows the shorts under the skirt.
+- **Skirt motion** (user, 2026-11-29: "the skirt is cool but when crouched the legs clip into the skirt it also needs the wiggle
+  physics the shirts have", then "its still clipping here", the thigh at the hip crease). R: in a crouch (thighs 80 degrees forward,
+  knees 100) the old skirt_weights (hips, then 72 % thighs at the hem split by side) left the front and sides on the hips: the
+  thighs came out through them (Blender, the posed rig). HOST: cosmetic_garments.py skirt_weights_v2 (finish's skirt weights):
+  0.95 x smoothstep(0.15, 0.9) of the drop below the band to the thighs, the back centre half, split between the thighs by
+  1 / distance^2 to each thigh bone; within 2 cm of the model it stands in for ("Replaces": the game's short shorts) the shorts'
+  own weights (they bend at the hip crease without cutting her), blending out by 6 cm. Checked in Blender in the crouch.
+  Cloth: pack item / wear style "cloth" (true = 4 cm, or metres) -> attach_custom_cosmetic_cloth: the mesh's points welded within
+  2 mm (both layers) into ROPA particles, the mesh edges as distance constraints at rest length (packed so an octet's lanes never
+  share a particle), each particle's driver tether hi = sway x smoothstep of its drop below the top 3.5 cm (fixed there: prev.w -1),
+  the effect put into ropa::Store::process() under 0xCE5F << 48 | the item's / style model's low 48 bits; the geometry's model_key,
+  coord_index and authored_normal (N = T x B) make compose_cas_skater give it a cloth part when CasLiveSkater counts it as ropa
+  (a pack shape: only with "cloth"). The cloth sidecar is "S3ROPA03" when a part's key is a host key: the effects ride along and
+  load_cloth_sidecar puts them back into the store (a cached skater in a later run). Checked in the game: the pleated mini as
+  1,254 particles / 3,652 links, "ROPA character cloth: 3 effect(s)", the skirt whole in the preview.
+- **Bare-skin fixes** (the off-shoulders): the bra's white outline, bow and straps are grey where the skin is warm (the average
+  variant: (r - b) / r median 50 / 255, never under 41 outside the bra rows, 0 on the bra), so clean_custom_cosmetic_skin also
+  masks texels under half the skin's warmth; a garment's inside faces (their frame normal against the skin's) no longer cover
+  skin; the old "within 6 mm of another part" rule is gone (it cut a strip past the head's lower edge).
+- **Chest specks and the neck line** (the off-shoulders, 2026-11-29). Specks of skin through the shirt on the upper chest: the
+  skin builder now tucks kept points the garment covers 5 mm in (+ the distance they stand out through it), drops skin up to 6 cm
+  under the garment away from its open edges (4 cm), and the Arm part loses what a pack top covers (trim_custom_cosmetic_covered);
+  what fixed the speck was the export: finish gives a style garment's points moved off the base item her body's weights
+  ("style weights", blended over 0.5-2 cm). The thin line over the bare shoulder was a GAP: the head's lower edge and the torso
+  skin share their points at rest (median 0 mm), but in Edit Skater's pose they were 3.7-5.3 mm apart (each part on its own
+  weights and body / face targets; measured on a --cosmetic-thumbnail-export scene, scripts seam_posed.py). The user's suggestion
+  ("have the shoulder edge actually be tied to the neck"; their edit joined the top-of-shoulder faces to the head mesh, kept as
+  garments\cropped_off_shoulder_your_head_edit.blend) became tie_custom_cosmetic_skin, run by build_custom_cosmetic_skin against
+  the worn Rostral part: each skin point on its own open edge within 2 mm of the head's open edge takes the head's place,
+  weights (joints added by name), shape targets (head-only targets added, skin-only ones zeroed there) and normal (its own tangent
+  kept), blended along the head's edge. Done at run time against whichever head is worn, so it fits every face and head model (a
+  replacement head mesh per top could not). Checked in the game: 7 skin points tied on each off-shoulder, the line gone in the
+  preview, the head's edge points on the bare shoulder and the skin together in the pose (6 within 0.1 mm, were 3.7-5.3 mm).
+  Still open: a skin speck ~9 cm from the neck, below the neckline on the bare side (scene point (-0.033, 1.384, -2.399)): one
+  skin triangle whose corners are all behind the shirt in the pose but whose middle is up to 2.8 mm in front of it (the shirt
+  dents in between); the same on both off-shoulders (the same upper mesh), seen only on the cropped one at the preview camera
+  (scripts speck_rays.py / speck_depth.py).
 - **Ids.** low 48 bits = FNV-1a 64 of `pack id \n key \n model hex` (key: the item's `id`, else its `image_file` lower case);
   material `0xCE5C << 48 | low`, texture `0xCE5D << 48 | low`. Stable across runs, so a saved skater (`SKATER.P` CAC slot 0,
   `record.txt`) finds the item again. I: no retail id has these top bits (none seen in the base + DLC cas_db listing).

@@ -6,6 +6,8 @@
 //                                                       the diffuse texture an item of MODEL replaces, as a PNG to paint over (same
 //                                                       size and layout: grip, graphic and edge of a deck; front, back and sleeves of
 //                                                       a shirt). MODEL as in info.json: an alias, a model name or 0x<id>
+//   skate3_cosmetics_tool rig OUT.json MODEL...          the models composed on one skeleton (bones, bind matrices, skin weights,
+//                                                       UVs) for modelling new garments in Blender (tools/blender/cosmetic_garments.py)
 //   skate3_cosmetics_tool check FOLDER                  a pack folder (info.json + mod/) or a folder of packs: what the game makes of it
 //                                                       (each item's part, texture and shading: the game's, or PBR with its maps)
 // Options before the command: --game-data DIR (the data folder holding content/createacharacter.big; default: your Skate 3 files
@@ -17,6 +19,7 @@
 #include "skate3/io/long_path.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -77,7 +80,7 @@ int main(int argc, char** argv) {
         else args.push_back(a);
     }
     if (args.empty()) {
-        std::printf("usage: skate3_cosmetics_tool [--game-data DIR] [--dlc-dir DIR] aliases | list [TEXT] | template MODEL OUT.png [0xMATERIAL] | check FOLDER\n");
+        std::printf("usage: skate3_cosmetics_tool [--game-data DIR] [--dlc-dir DIR] aliases | list [TEXT] | template MODEL OUT.png [0xMATERIAL] | check FOLDER | rig OUT.json MODEL...\n");
         return 2;
     }
     const auto cac = data.empty() ? find_createacharacter_big() : data / "content" / "createacharacter.big";
@@ -105,8 +108,12 @@ int main(int argc, char** argv) {
             for (const auto k : db.model_order) {
                 const auto& m = db.models.at(k);
                 if (!filter.empty() && lower(m.slot).find(filter) == std::string::npos && lower(m.name).find(filter) == std::string::npos) continue;
-                std::printf("%-11s %-44s 0x%s gender=%s top=%s\n", m.slot.c_str(), m.name.c_str(), hex16(k).c_str(), m.attribute("Gender").c_str(),
+                std::printf("%-11s %-44s 0x%s gender=%s top=%s", m.slot.c_str(), m.name.c_str(), hex16(k).c_str(), m.attribute("Gender").c_str(),
                             m.attribute("TopType").c_str());
+                // which arms / legs a garment shows (the body part Edit Skater wears with it) and which kind a body part is
+                for (const char* a : {"ArmModelRequired", "LegModelRequired", "ArmModelType", "LegModelType"})
+                    if (const auto v = m.attribute(a); !v.empty()) std::printf(" %s=%s", a, v.c_str());
+                std::printf("\n");
                 if (!filter.empty()) variants(db, m);
             }
             return 0;
@@ -144,6 +151,101 @@ int main(int argc, char** argv) {
                         hex16(texture).c_str(), image.width, image.height, args[2].c_str());
             return 0;
         }
+        if (args[0] == "rig") { // ==== custom meshes ==== the models composed on one skeleton, for modelling in Blender
+            if (args.size() < 3) { std::printf("rig OUT.json MODEL...\n"); return 2; }
+            std::vector<CasPartGeometry> geometry;
+            std::vector<std::string> names;
+            for (std::size_t a = 2; a < args.size(); ++a) {
+                std::uint64_t id = 0;
+                const auto* m = resolve(db, args[a], &id);
+                if (!m) { std::printf("no model %s\n", args[a].c_str()); return 1; }
+                const auto bytes = sources->read(cas_model_path(*m));
+                if (!bytes) { std::printf("model %s not found in the game data\n", m->name.c_str()); return 1; }
+                geometry.push_back(read_cas_part_geometry(*bytes, m->slot, false));
+                names.push_back(m->slot + "/" + m->name);
+            }
+            std::vector<const CasPartGeometry*> parts;
+            for (const auto& g : geometry) parts.push_back(&g);
+            const auto skater = compose_cas_skater(parts, {});
+            const auto& skin = *skater.skin;
+            std::string out = "{\"joints\":[";
+            const auto num = [&](double v) { char b[32]; std::snprintf(b, sizeof b, "%.7g", v); out += b; };
+            for (std::size_t j = 0; j < skin.joint_names.size(); ++j) {
+                out += j ? ",{" : "{";
+                out += "\"name\":\"" + skin.joint_names[j] + "\",\"parent\":" + std::to_string(skin.joint_parents[j]) + ",\"inverse_bind\":[";
+                for (int k = 0; k < 16; ++k) { if (k) out += ','; num(skin.inverse_bind[j][static_cast<std::size_t>(k)]); }
+                out += "]}";
+            }
+            out += "],\"meshes\":[";
+            for (std::uint32_t mat = 1; mat <= skater.materials.size(); ++mat) { // one mesh per part (its material)
+                std::vector<std::uint32_t> map(skater.vertices.size(), UINT32_MAX), used;
+                for (std::size_t t = 0; t + 2 < skater.indices.size(); t += 3)
+                    if (skater.vertices[skater.indices[t]].material == mat)
+                        for (int c = 0; c < 3; ++c) {
+                            const auto v = skater.indices[t + static_cast<std::size_t>(c)];
+                            if (map[v] == UINT32_MAX) { map[v] = static_cast<std::uint32_t>(used.size()); used.push_back(v); }
+                        }
+                out += mat > 1 ? ",{" : "{";
+                out += "\"name\":\"" + names[mat - 1] + "\",\"positions\":[";
+                for (std::size_t i = 0; i < used.size(); ++i) for (int k = 0; k < 3; ++k) { if (i || k) out += ','; num(skater.vertices[used[i]].position[k]); }
+                out += "],\"normals\":["; // N = cross(T, B) of the native frame (normal = T, decal_uv + tangent_frame = B)
+                for (std::size_t i = 0; i < used.size(); ++i) {
+                    const auto& v = skater.vertices[used[i]];
+                    float bz; std::memcpy(&bz, v.tangent_frame, sizeof bz);
+                    const float t[3] = {v.normal[0], v.normal[1], v.normal[2]}, b[3] = {v.decal_uv[0], v.decal_uv[1], bz};
+                    float n[3] = {t[1] * b[2] - t[2] * b[1], t[2] * b[0] - t[0] * b[2], t[0] * b[1] - t[1] * b[0]};
+                    const float l = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+                    for (int k = 0; k < 3; ++k) { if (i || k) out += ','; num(l > 1e-8f ? n[k] / l : 0.0); }
+                }
+                out += "],\"uvs\":[";
+                for (std::size_t i = 0; i < used.size(); ++i) for (int k = 0; k < 2; ++k) { if (i || k) out += ','; num(skater.vertices[used[i]].uv[k]); }
+                out += "],\"joints\":[";
+                for (std::size_t i = 0; i < used.size(); ++i) for (int k = 0; k < 4; ++k) { if (i || k) out += ','; out += std::to_string(skin.joints[used[i]][static_cast<std::size_t>(k)]); }
+                out += "],\"weights\":[";
+                for (std::size_t i = 0; i < used.size(); ++i) for (int k = 0; k < 4; ++k) { if (i || k) out += ','; num(skin.weights[used[i]][static_cast<std::size_t>(k)]); }
+                out += "],\"indices\":[";
+                bool first = true;
+                for (std::size_t t = 0; t + 2 < skater.indices.size(); t += 3)
+                    if (skater.vertices[skater.indices[t]].material == mat)
+                        for (int c = 0; c < 3; ++c) { if (!first) out += ','; first = false; out += std::to_string(map[skater.indices[t + static_cast<std::size_t>(c)]]); }
+                out += "]}";
+            }
+            out += "]}";
+            skate3::io::ofstream file(fs::path(args[1]), std::ios::binary | std::ios::trunc);
+            if (!file.write(out.data(), static_cast<std::streamsize>(out.size()))) { std::printf("could not write %s\n", args[1].c_str()); return 1; }
+            std::printf("%zu joints, %zu models, %zu vertices -> %s\n", skin.joint_names.size(), names.size(), skater.vertices.size(), args[1].c_str());
+            return 0;
+        }
+        if (args[0] == "parts") { // Edit Skater's parts of a model: their wear-style group and the fields that decide it
+            if (args.size() < 2) { std::printf("parts MODEL\n"); return 2; }
+            std::uint64_t id = 0;
+            const auto* m = resolve(db, args[1], &id);
+            if (!m) { std::printf("no model %s\n", args[1].c_str()); return 1; }
+            if (!sources->part_recipe) { std::printf("the game data has no part table\n"); return 1; }
+            cac::PartDb parts;
+            std::vector<int> mounted;
+            for (const auto& r : sources->recipes) mounted.push_back(r.version);
+            parts.load_recipe(*sources->part_recipe, mounted, sources->version());
+            add_custom_cosmetic_parts(parts);
+            const auto model = hex16(id);
+            const auto flag = [](const cac::Part& p, cac::Flag f) { return p.flags[f] == cac::missing8 ? '-' : p.flag(f) ? '1' : '0'; };
+            for (const auto& p : parts.parts) {
+                if (p.model != model) continue;
+                std::string group;
+                for (const int g : parts.wear_style_parts(p)) {
+                    const auto& q = parts.parts[static_cast<std::size_t>(g)];
+                    if (g == p.index) continue;
+                    const auto om = db.models.find(std::strtoull(q.model.c_str(), nullptr, 16));
+                    group += std::string(group.empty() ? "" : ", ") + (om == db.models.end() ? q.model : om->second.name) + "/" + q.material +
+                             (q.flag(cac::is_used_in_game) ? "(in game)" : "");
+                }
+                std::printf("%s ingame=%c defaultstyle=%c colour=%c logo=%c style=%s variant=%s alternate=%s | group: %s\n", p.material.c_str(),
+                            flag(p, cac::is_used_in_game), flag(p, cac::is_default_wear_style), flag(p, cac::is_colourizable),
+                            flag(p, cac::is_logoable), parts.text(p, cac::style_subcategory).c_str(), parts.text(p, cac::material_variant_name).c_str(),
+                            parts.text(p, cac::alternate_material_name).c_str(), group.empty() ? "-" : group.c_str());
+            }
+            return 0;
+        }
         if (args[0] == "check") {
             cac::PartDb parts;
             if (sources->part_recipe) {
@@ -170,6 +272,14 @@ int main(int argc, char** argv) {
                             texture ? (std::to_string(texture->width) + " x " + std::to_string(texture->height)).c_str() : "UNREADABLE",
                             shading.c_str());
                 bad += !p || !texture;
+            }
+            for (const auto& m : custom_cosmetic_models()) { // ==== mesh wear styles ====
+                std::size_t n = 0;
+                for (const auto& p : parts.parts) n += p.model == hex16(m.model);
+                std::printf("%s \"%s\": a wear style of %s %s, %zu parts in Edit Skater, mesh %s%s\n", m.pack.c_str(), m.name.c_str(), m.slot.c_str(),
+                            m.base_name.c_str(), n, m.mesh.filename().string().c_str(),
+                            m.skin_mesh.empty() ? "" : (", torso skin " + m.skin_mesh.filename().string()).c_str());
+                bad += n == 0;
             }
             return bad ? 1 : 0;
         }

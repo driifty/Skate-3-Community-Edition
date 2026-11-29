@@ -424,6 +424,12 @@ std::shared_ptr<const EffectData> Store::effect(std::uint64_t key) {
     return out;
 }
 
+void Store::put(std::shared_ptr<const EffectData> data) {
+    if (!data) return;
+    std::lock_guard lock(impl_->mutex);
+    impl_->effects[data->key] = std::move(data);
+}
+
 const Tuning* Store::tuning() {
     std::lock_guard lock(impl_->mutex);
     if (!impl_->tuning_tried) {
@@ -563,7 +569,7 @@ std::uint64_t vertex_fingerprint(const SkaterModel& model) {
 namespace {
 struct SidecarHead { std::uint64_t bundle_bytes{}, fingerprint{}; std::uint32_t count{}; };
 std::optional<SidecarHead> read_head(const std::vector<std::uint8_t>& d) {
-    if (d.size() < 8 + 8 + 8 + 4 || std::memcmp(d.data(), "S3ROPA02", 8) != 0) return std::nullopt;
+    if (d.size() < 8 + 8 + 8 + 4 || (std::memcmp(d.data(), "S3ROPA02", 8) != 0 && std::memcmp(d.data(), "S3ROPA03", 8) != 0)) return std::nullopt;
     SidecarHead h;
     std::memcpy(&h.bundle_bytes, d.data() + 8, 8);
     std::memcpy(&h.fingerprint, d.data() + 16, 8);
@@ -594,7 +600,12 @@ void save_cloth_sidecar(const SkaterModel& model, const std::filesystem::path& b
     std::vector<std::uint8_t> out;
     const auto bytes = [&](const void* p, std::size_t n) { const auto* b = static_cast<const std::uint8_t*>(p); out.insert(out.end(), b, b + n); };
     const auto scalar = [&](auto v) { bytes(&v, sizeof v); };
-    bytes("S3ROPA02", 8);
+    // ==== Custom Cosmetics cloth ==== the host-built effects its parts name (a later run loads the bundle without building them)
+    std::vector<std::shared_ptr<const EffectData>> host;
+    for (const auto& p : model.cloth)
+        if (is_host_cloth_key(p.key))
+            if (auto e = Store::process().effect(p.key)) host.push_back(std::move(e));
+    bytes(host.empty() ? "S3ROPA02" : "S3ROPA03", 8);
     scalar(bundle_size(bundle));
     scalar(vertex_fingerprint(model));
     scalar(static_cast<std::uint32_t>(model.cloth.size()));
@@ -603,6 +614,19 @@ void save_cloth_sidecar(const SkaterModel& model, const std::filesystem::path& b
         scalar(p.key), scalar(p.first_vertex), scalar(p.vertex_count);
         bytes(p.particle.data(), p.particle.size() * 2);
         bytes(p.normal.data(), p.normal.size() * 12);
+    }
+    if (!host.empty()) {
+        scalar(static_cast<std::uint32_t>(host.size()));
+        for (const auto& e : host) {
+            scalar(e->key);
+            scalar(static_cast<std::uint32_t>(e->rest.size()));
+            bytes(e->rest.data(), e->rest.size() * 16);
+            bytes(e->rest_prev_w.data(), e->rest_prev_w.size() * 4);
+            for (const auto* set : {&e->distance, &e->driver}) {
+                scalar(static_cast<std::uint32_t>(set->size()));
+                for (const auto& o : *set) bytes(o.a.data(), 16), bytes(o.b.data(), 16), bytes(o.lo.data(), 32), bytes(o.hi.data(), 32);
+            }
+        }
     }
     const auto sidecar = cloth_sidecar_path(bundle);
     auto temporary = sidecar;
@@ -641,6 +665,29 @@ std::optional<std::vector<SkaterModel::ClothPart>> load_cloth_sidecar(const std:
         p.normal.resize(p.vertex_count);
         take(p.particle.data(), p.particle.size() * 2);
         take(p.normal.data(), p.normal.size() * 12);
+    }
+    if (std::memcmp(d.data(), "S3ROPA03", 8) == 0) { // ==== Custom Cosmetics cloth ==== its host-built effects, into the store
+        std::uint32_t count = 0;
+        take(&count, 4);
+        if (count > 64) throw std::runtime_error("S3ROPA03: too many effects in " + sidecar.string());
+        for (std::uint32_t k = 0; k < count; ++k) {
+            auto e = std::make_shared<EffectData>();
+            std::uint32_t n = 0;
+            take(&e->key, 8), take(&n, 4);
+            if (!is_host_cloth_key(e->key) || n == 0 || n > 0x7FFF || n > (d.size() - at) / 20)
+                throw std::runtime_error("S3ROPA03: bad effect in " + sidecar.string());
+            e->rest.resize(n), e->rest_prev_w.resize(n);
+            take(e->rest.data(), n * 16), take(e->rest_prev_w.data(), n * 4);
+            for (auto* set : {&e->distance, &e->driver}) {
+                std::uint32_t octets = 0;
+                take(&octets, 4);
+                if (octets > (d.size() - at) / 96) throw std::runtime_error("S3ROPA03: bad octet count in " + sidecar.string());
+                set->resize(octets);
+                for (auto& o : *set) take(o.a.data(), 16), take(o.b.data(), 16), take(o.lo.data(), 32), take(o.hi.data(), 32);
+            }
+            e->header[0] = n, e->header[9] = n;
+            Store::process().put(std::move(e));
+        }
     }
     if (at != d.size()) throw std::runtime_error("S3ROPA02: trailing data in " + sidecar.string());
     return out;

@@ -1494,6 +1494,21 @@ bool CasSession::ensure_loaded() {
                       << " is not loaded (its pack is off or gone): the slot's default part instead\n";
             continue;
         }
+        // ==== mesh wear styles ==== a pack's style of a retail item that is gone: the same variant in the game's own shape (its group's
+        // default where it is one), else the slot's default part
+        if (is_custom_cosmetic_model(std::strtoull(model.c_str(), nullptr, 16))) {
+            int keep = -1;
+            for (const int i : parts.by_slot[static_cast<std::size_t>(s)]) {
+                const auto& q = parts.parts[static_cast<std::size_t>(i)];
+                if (q.material != material || q.flag(is_used_in_game) || is_custom_cosmetic_model(std::strtoull(q.model.c_str(), nullptr, 16))) continue;
+                if (keep < 0 || q.flag(is_default_wear_style)) keep = i;
+                if (q.flag(is_default_wear_style)) break;
+            }
+            record.installed[static_cast<std::size_t>(s)] = keep >= 0 ? keep : Assembler{parts}.default_part(s, record.male);
+            std::cout << "CAS_RECORD " << slot_name(s) << " wear style " << model << " / " << material << " is not loaded (its pack is off or gone): "
+                      << (keep >= 0 ? "the same variant in its own shape" : "the slot's default part") << " instead\n";
+            continue;
+        }
         const auto m = sources->db->models.find(std::strtoull(model.c_str(), nullptr, 16));
         if (m == sources->db->models.end()) continue;
         const auto want = std::strtoull(material.c_str(), nullptr, 16);
@@ -1753,6 +1768,23 @@ std::string record_profile_text(const PartDb& parts, const AttribDb& attrib, con
         if (!colour_tones(attrib, zone, name, b, h)) continue;
         out << "tint\t" << slot_name(target) << '\t' << b[0] << ',' << b[1] << ',' << b[2] << '\t' << h[0] << ',' << h[1] << ',' << h[2]
             << (whole ? "\twhole" : "") << '\n';
+    }
+    // ==== Custom Cosmetics meshes ==== (HOST) a top with its own shape shows the body's skin wherever it does not cover the torso
+    // (an off-shoulder neckline, a cropped hem): the bare torso of the skater's gender in the arms' skin tone and body (the choice
+    // CasSession::bare_torso makes), which CasLiveSkater trims to what no other part covers
+    if (const int top = r.installed[outer_torso]; top >= 0) {
+        const auto& worn = parts.parts[static_cast<std::size_t>(top)];
+        const bool shaped = custom_cosmetic_shape(hex64(worn.model), hex64(worn.material)).has_value(); // its mesh, or a mesh wear style's
+        const Assembler a{parts};
+        if (const Part* ref = shaped ? a.part(r.installed[arm]) : nullptr)
+            for (const int i : parts.by_slot[outer_torso]) {
+                const auto& p = parts.parts[static_cast<std::size_t>(i)];
+                if (!p.flag(is_skinned) || p.fields[gender] != ref->fields[gender]) continue;
+                if (const int bare = a.alternate_skin(i, ref->fields[skin_tone], ref->fields[skin_normal]); bare >= 0)
+                    out << "skin\t" << slot_name(outer_torso) << '\t' << parts.parts[static_cast<std::size_t>(bare)].model << '\t'
+                        << parts.parts[static_cast<std::size_t>(bare)].material << '\n';
+                break;
+            }
     }
     // the stamps: the part each one decorates (key -> slot; the upper tattoo on the torso while topless), the stamp's Misc
     // material id, its zone's placement and the zone slot; cas_build.py gives the part the stamp sheet as i_decal and the
