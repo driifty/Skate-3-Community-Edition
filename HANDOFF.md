@@ -21,7 +21,7 @@ LIVE AREAS (as of 2026-11-29; the latest entry for each is in full below; GitHub
 - Skater XL maps: SKATER XL MAPS: ONLY THE LINKED FOLDERS (pushed); more bug fixing on branch `skaterxl`. The first version is a footnote.
 - Skate 3.exe icon: fixed and pushed; checked in playtest 770888 (RT_GROUP_ICON in the exe) (SKATE 3.EXE ICON).
 - Online: COMMUNITY EDITION: BUG TESTING ROUND 2, then ONLINE FIXES + CUSTOM CHALLENGES ONLINE (all pushed). Older online work is footnoted; research/ONLINE.md.
-- Edit Skater / cosmetics: CUSTOM COSMETICS MESHES: FEMALE CLOTHING ... CE_WOMEN MOD, then
+- Edit Skater / cosmetics: EDIT SKATER: MULTI-SELECT RINGS AND NECKLACES (merged into local main, not pushed), CUSTOM COSMETICS MESHES: FEMALE CLOTHING ... CE_WOMEN MOD, then
   EDIT SKATER: UNDERSHIRT PICKER ... TAKE A TOP OFF, COSMETIC BUILDER, the 2026-11-28 EDIT SKATER / COSMETICS block (all pushed).
   research/modding/CUSTOM_COSMETICS.md.
 - Launcher: LAUNCHER PLAY TIME (pushed as c716ff45), LAUNCHER CLEANUP (pushed), then COSMETIC BUILDER FITS
@@ -37,6 +37,27 @@ LIVE AREAS (as of 2026-11-29; the latest entry for each is in full below; GitHub
 - Entries below that say "not pushed" / "not merged" (online, cosmetics, launcher, Drifty merge, Skate 1, Skate 2, cosmetics meshes) are out of date: everything up to 149b31ca is pushed.
 
 ENTRIES, NEWEST FIRST
+
+COMMUNITY EDITION: EDIT SKATER: MULTI-SELECT RINGS AND NECKLACES (2026-11-29, branch `edit-skater-multiselect` from main 5cb4c246,
+worktree ..\skate3-ce-edit-skater, side session of the CE main session; user: "make so things like rings and necklaces can be
+multiselected and clicking a selected one just turns it off")
+- The Rings and Necklaces lists toggle: A turns the highlighted item on (check mark) or off and the list stays open; Remove Item takes off
+  every one; a highlighted item that is not worn previews as worn with the others (not the one just turned off); X opens Edit Clothing (the
+  slot's colour: one colour for all rings / all necklaces) and A there returns to the list with its hand camera; the button strip shows
+  X Colour / A Toggle / B Back. The first item is the record's `installed[slot]` (what SKATER.P holds), the others `Record::extras` (readable
+  record `extra` lines, applied on load only while the record.txt's first part of the slot is the save's); the built skater gets them as parts
+  "Accessory_1" ... (CasLiveSkater keeps geometry per model + slot name). A top with IsNecklaceRemoved takes every necklace off. Design and
+  addresses: research/CREATE_A_SKATER.md "Multi-select rings and necklaces".
+- Piercings are not included: the game's piercing slot has no part and Edit Skater has no way to its menu (the Piercings menu is in no list).
+- Checked: ctest cas_dlc_tests (new multi-select checks: three rings and two necklaces in the built text, the first off promotes the next, a top
+  that takes the necklace off takes them all, a previewed ring joins the others, Finish + reload keeps them, another save's record.txt adds
+  none), custom_cosmetics, memcard_save; hidden runs (build/game deck viewer): two rings on the hand, two necklaces, toggling off, Remove Item,
+  X Colour then A back to the list. NOT checked: by hand with a pad; online (another player's client builds the extra parts from the profile
+  text lines, whose names pass `checked_profile_text`: unseen); skater setups / teammate records carry the first ring / necklace only.
+- Test folder (user: "Build test folder"): `.TESTING BUILDS\Skate 3 Community Edition - Edit Skater` refreshed in place, build 430044
+  (make_test_folder.py, `--no-addon-install`; the exe holds the feature, strings checked; not run through its crossbar).
+- COMMITTED on edit-skater-multiselect (user: "Commit it"); merged into main 2026-11-29 (user: "merge both into main"), not pushed. The cache-key
+  conflict with the cosmetics meshes (CasLiveSkater::geometry) resolved as the item's id (or the model's) + the slot name.
 
 COMMUNITY EDITION: CUSTOM COSMETICS MESHES: FEMALE CLOTHING, MESH WEAR STYLES, SKIRT WITH SHORTS AND CLOTH, BARE SKIN TIED TO THE
 NECK, CE_WOMEN MOD (2026-11-29, branch `cosmetic-builder`, worktree ..\skate3-ce-custom-cosmetics, CE mods session C; user: "set me

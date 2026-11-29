@@ -18,6 +18,7 @@
 #include "skate3/assets/save_cac_recipe.hpp"
 #include <cmath>
 #include <cstdio>
+#include <fstream>
 #include <iostream>
 #include <map>
 #include <set>
@@ -400,6 +401,116 @@ int main(int argc, char** argv) {
                 std::printf("undershirt: %s under %s, saved and read back (%s)\n", tee_name.c_str(), jacket_name.c_str(),
                             source ? s2.parts.text(*source, cac::model_name).c_str() : "?");
             } else if (saved.installed[cac::inner_torso] >= 0) check(false, "undershirt: the saved skater did not load back");
+            fs::remove_all(dir, ec);
+        }
+
+        // ---- multi-select (HOST): rings and necklaces can be worn several at once; the first is the save's, the others ride in the
+        // readable record; a top that takes the necklace off takes all of them off; Finish keeps them and a record.txt of another save adds none
+        {
+            const auto dir = fs::temp_directory_path() / "skate3_multi_test";
+            fs::remove_all(dir, ec);
+            fs::create_directories(dir, ec);
+            cac::Record saved;
+            std::vector<int> rings, necklaces;
+            std::string ring2_model, ring2_material;
+            const auto setup = [&](CasSession& s, ProfileSave& profile, const fs::path& record_path) {
+                s.sources = all;
+                s.recipe_db = all->db;
+                s.db_big = game / "big" / "db.big";
+                s.data_dir = repo / "private/menu/cas";
+                s.record_path = record_path;
+                s.profile = &profile;
+            };
+            {
+                ProfileSave profile;
+                profile.open(dir);
+                CasSession s;
+                setup(s, profile, dir / "record.txt");
+                check(s.ensure_loaded(), "multi-select: the session loads from the game's data");
+                if (s.loaded) {
+                    const auto& db = s.parts;
+                    const auto usable = [&](const cac::Part& p) {
+                        return !p.flag(cac::is_used_in_game) && db.dlc_owned(p) && (s.record.male ? db.gender(p) != cac::PartDb::female : db.gender(p) != cac::PartDb::male);
+                    };
+                    for (const int i : db.by_slot[cac::accessory]) if (usable(db.parts[static_cast<std::size_t>(i)])) rings.push_back(i);
+                    for (const int i : db.by_slot[cac::jewellery]) if (usable(db.parts[static_cast<std::size_t>(i)])) necklaces.push_back(i);
+                    int plain_top = -1, no_necklace_top = -1;
+                    for (const int i : db.by_slot[cac::outer_torso]) {
+                        const auto& p = db.parts[static_cast<std::size_t>(i)];
+                        if (p.flag(cac::is_skinned) || p.flag(cac::is_used_in_game) || !usable(p) || p.fields[cac::inner_cut_type_required] != cac::missing16) continue;
+                        if (p.flag(cac::is_necklace_removed)) { if (no_necklace_top < 0) no_necklace_top = i; }
+                        else if (plain_top < 0 && !p.flag(cac::is_colourizable)) plain_top = i;
+                    }
+                    std::printf("multi-select: %zu rings, %zu necklaces\n", rings.size(), necklaces.size());
+                    check(rings.size() >= 3 && necklaces.size() >= 2 && plain_top >= 0 && no_necklace_top >= 0,
+                          "multi-select: rings, necklaces and tops with and without a necklace in the part table");
+                    if (rings.size() >= 3 && necklaces.size() >= 2 && plain_top >= 0 && no_necklace_top >= 0) {
+                        const auto line = [&](const std::string& slot, int part) {
+                            const auto& p = db.parts[static_cast<std::size_t>(part)];
+                            return "select\t" + slot + "\t" + p.model + "\t" + p.material + "\n";
+                        };
+                        const auto has = [&](const std::string& text, const std::string& slot, int part) { return text.find(line(slot, part)) != std::string::npos; };
+                        s.record.installed[cac::outer_torso] = plain_top;
+                        s.record.set_worn(cac::accessory, {rings[0], rings[1], rings[2]});
+                        s.record.set_worn(cac::jewellery, {necklaces[0], necklaces[1]});
+                        auto text = s.profile_text(true);
+                        check(has(text, "Accessory", rings[0]) && has(text, "Accessory_1", rings[1]) && has(text, "Accessory_2", rings[2]),
+                              "multi-select: three rings are three parts of the built skater");
+                        check(has(text, "Jewellery", necklaces[0]) && has(text, "Jewellery_1", necklaces[1]), "multi-select: two necklaces");
+                        auto ring_list = s.record.worn(cac::accessory); // the first one off: the next takes its place
+                        ring_list.erase(ring_list.begin());
+                        s.record.set_worn(cac::accessory, ring_list);
+                        check(s.record.installed[cac::accessory] == rings[1] && s.record.extras[cac::accessory] == std::vector<int>{rings[2]},
+                              "multi-select: turning the first ring off promotes the next");
+                        s.record.set_worn(cac::accessory, {rings[0], rings[1], rings[2]});
+                        s.record.installed[cac::outer_torso] = no_necklace_top; // IsNecklaceRemoved
+                        text = s.profile_text(true);
+                        check(text.find("select\tJewellery") == std::string::npos && has(text, "Accessory_2", rings[2]),
+                              "multi-select: a top that takes the necklace off takes every necklace off, the rings stay");
+                        s.record.installed[cac::outer_torso] = plain_top;
+                        s.record.set_worn(cac::accessory, {rings[0]});
+                        s.preview = rings[1]; // a ring previewed in its list is worn with the others
+                        text = s.profile_text(true);
+                        check(has(text, "Accessory", rings[0]) && has(text, "Accessory_1", rings[1]), "multi-select: a previewed ring is worn with the others");
+                        s.preview = -1;
+                        s.record.set_worn(cac::accessory, {rings[0], rings[1], rings[2]});
+                        ring2_model = db.parts[static_cast<std::size_t>(rings[2])].model;
+                        ring2_material = db.parts[static_cast<std::size_t>(rings[2])].material;
+                        saved = s.record;
+                        s.save_record();
+                    }
+                }
+            }
+            if (rings.size() >= 3 && necklaces.size() >= 2) {
+                ProfileSave again;
+                again.open(dir);
+                CasSession s2;
+                setup(s2, again, dir / "record.txt");
+                if (s2.ensure_loaded() && s2.from_save) {
+                    check(s2.record.worn(cac::accessory) == saved.worn(cac::accessory) && s2.record.worn(cac::jewellery) == saved.worn(cac::jewellery),
+                          "multi-select: Finish keeps the rings and necklaces worn (the first in SKATER.P, the rest in the readable record)");
+                    std::printf("multi-select: read back %zu rings, %zu necklaces\n", s2.record.worn(cac::accessory).size(), s2.record.worn(cac::jewellery).size());
+                } else check(false, "multi-select: the saved skater did not load back");
+                // a record.txt of another save (its first ring is not the save's): its extras are not worn
+                std::string other;
+                {
+                    std::ifstream in(dir / "record.txt");
+                    for (std::string l; std::getline(in, l);) {
+                        if (!l.empty() && l.back() == '\r') l.pop_back();
+                        if (l.starts_with("part\tAccessory\t")) l = "part\tAccessory\t" + ring2_model + "\t" + ring2_material; // not the save's first ring
+                        other += l + "\n";
+                    }
+                }
+                std::ofstream(dir / "other.txt") << other;
+                ProfileSave again2;
+                again2.open(dir);
+                CasSession s3;
+                setup(s3, again2, dir / "other.txt");
+                if (s3.ensure_loaded() && s3.from_save)
+                    check(s3.record.worn(cac::accessory).size() == 1 && s3.record.worn(cac::jewellery) == saved.worn(cac::jewellery),
+                          "multi-select: a record.txt whose first ring is not the save's adds no rings (the necklaces, which match, stay)");
+                else check(false, "multi-select: the skater did not load with another record.txt");
+            }
             fs::remove_all(dir, ec);
         }
     } catch (const std::exception& e) {

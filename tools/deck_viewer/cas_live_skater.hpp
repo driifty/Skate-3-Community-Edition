@@ -252,7 +252,9 @@ private:
         const auto* style = assets::custom_cosmetic_model(p.asset);
         const auto* own = style ? nullptr : assets::custom_cosmetic_by_material(p.material);
         if (own && own->mesh.empty()) own = nullptr;
-        const std::uint64_t key = own ? p.material : p.asset;
+        // ==== multi-select ==== the cache key also names the slot (a second ring is the same model under "Accessory_1"); a retail
+        // part's key is geometry_key(p)
+        const std::string key = std::to_string(own ? p.material : p.asset) + ' ' + p.slot;
         {
             std::lock_guard lock(cache_mutex_);
             if (const auto it = geometry_.find(key); it != geometry_.end()) return it->second;
@@ -306,7 +308,7 @@ private:
             std::cout << o.str() << '\n';
         }
         std::lock_guard lock(cache_mutex_);
-        return geometry_.emplace(p.asset, std::move(g)).first->second;
+        return geometry_.emplace(geometry_key(p), std::move(g)).first->second;
     }
     // ==== Custom Cosmetics meshes ==== the base model's shape as the part "<slot>Under" (an item's "base_under"), cached by model
     Geometry under_geometry(const std::string& slot, std::uint64_t asset) {
@@ -633,7 +635,10 @@ private:
     std::shared_ptr<const assets::CasDb> db_;
     assets::CasBankContextPtr banks_;
     std::mutex cache_mutex_;
-    std::map<std::uint64_t, Geometry> geometry_;
+    // ==== multi-select ==== (HOST) a ring worn as the slot's second is the same model under another part name ("Accessory_1"): the
+    // part's material is named after its slot, so a geometry is kept per model and slot
+    static std::string geometry_key(const Request::Part& p) { return std::to_string(p.asset) + ' ' + p.slot; }
+    std::map<std::string, Geometry> geometry_;
     std::map<std::uint64_t, std::shared_ptr<const assets::SkateTexture>> textures_;
     std::map<std::string, std::shared_ptr<const assets::CasPartMaterial>> materials_;
     std::map<std::string, Geometry> skins_; // ==== Custom Cosmetics meshes ==== the skin a top leaves bare, by top + skin + parts
