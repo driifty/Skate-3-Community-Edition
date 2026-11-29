@@ -17,7 +17,8 @@ Blender has (no add-on registered), so every setting it reads is an ordinary cus
                                "collision" (solid, not drawn), "out_of_bounds" (not drawn; touching it respawns the
                                skater), "grind" (a curve or a mesh whose edges are rails), "spawn" (an empty; its
                                local +Y is the way the skater faces), "challenge" (a challenge box) and
-                               "challenge_part" (a child of one: its s3_part says what it is), "ignore"
+                               "challenge_part" (a child of one: its s3_part says what it is), "picture" (a camera:
+                               the Map Picture camera the game draws the map's thumbnail from when it packs the map), "ignore"
              (no property)     Blender's own restriction toggles (the Outliner's columns) on an object or its
                                collection: camera off = not drawn in the game (solid only), arrow off = not solid
                                (drawn only), both off or monitor off = left out; an unticked collection is left out
@@ -72,7 +73,7 @@ SURFACES = (
     "concrete", "concrete_rough", "asphalt", "asphalt_rough", "brick", "tile", "wood", "wood_ramp", "metal", "metal_grate",
     "glass", "plastic", "grass", "dirt", "sand", "gravel", "water", "stairs", "slippery",
 )
-ROLES = ("both", "visual", "collision", "out_of_bounds", "grind", "spawn", "challenge", "challenge_part", "ignore")
+ROLES = ("both", "visual", "collision", "out_of_bounds", "grind", "spawn", "challenge", "challenge_part", "picture", "ignore")
 # Challenge types custom maps no longer have (the add-on makes Party Play / online types only, 2026-11-27): the story (career)
 # ones, and Own the Lot / Death Race, which the port's Party Play and online games do not run. An older map's boxes of these and
 # their parts are left out of the export (challenges.py REMOVED_TYPES, checks.py says so).
@@ -988,8 +989,10 @@ def collect(context=None, with_textures=True):
         role = role_of(obj, toggles)
         if role == "ignore" or restrictions(obj, toggles)[2]:
             continue
-        if role in {"spawn", "challenge", "challenge_part"}:
-            if role != "spawn" and story_challenge(obj):
+        if role in {"spawn", "challenge", "challenge_part", "picture"}:
+            if role == "picture" and obj.type != "CAMERA":
+                continue  # (Check My Map says so)
+            if role in {"challenge", "challenge_part"} and story_challenge(obj):
                 continue  # a story type's box (or one of its parts) from an older map: custom maps keep Party Play / online types
             data.objects.append(object_record(obj, role))
             spawns += role == "spawn"

@@ -206,6 +206,12 @@ void cull_group_range(std::span<const DrawCluster> clusters, std::span<const Clu
     const auto keep = [&](const DrawCluster& c) {
         ++out.visible_clusters;
         out.triangles += c.count / 3;
+        if (o.front_to_back) { // its own range, with its box's squared distance from the eye
+            const float dx = std::max(std::fabs(o.eye.x - c.centre.x) - c.extent.x, 0.f), dy = std::max(std::fabs(o.eye.y - c.centre.y) - c.extent.y, 0.f),
+                        dz = std::max(std::fabs(o.eye.z - c.centre.z) - c.extent.z, 0.f);
+            out.ranges.push_back({c.first, c.count, c.cull_back, dx * dx + dy * dy + dz * dz});
+            return;
+        }
         if (!out.ranges.empty() && out.ranges.back().first + out.ranges.back().count == c.first && out.ranges.back().cull_back == c.cull_back)
             out.ranges.back().count += c.count;
         else out.ranges.push_back({c.first, c.count, c.cull_back});
@@ -231,9 +237,16 @@ void cull_group_range(std::span<const DrawCluster> clusters, std::span<const Clu
                 if (clusters[i].never_cull && !hidden(clusters[i].residency)) keep(clusters[i]);
             continue;
         }
+        float group_distance2 = 0.f; // (levels of detail: the eye to the group's box, squared)
+        if (o.lod_select) {
+            const float dx = std::max(std::fabs(o.eye.x - g.centre.x) - g.extent.x, 0.f), dy = std::max(std::fabs(o.eye.y - g.centre.y) - g.extent.y, 0.f),
+                        dz = std::max(std::fabs(o.eye.z - g.centre.z) - g.extent.z, 0.f);
+            group_distance2 = dx * dx + dy * dy + dz * dz;
+        }
         for (std::uint32_t i = g.first; i < g.first + g.count; ++i) {
             const DrawCluster& c = clusters[i];
             if (hidden(c.residency)) { ++out.residency_hidden; continue; }
+            if (c.lod_far2 > 0.f && (o.lod_select ? group_distance2 < c.lod_near2 || group_distance2 >= c.lod_far2 : c.lod_near2 > 0.f)) continue;
             const bool test = o.frustum && !c.never_cull;
             if (test && group_side == 0 && !in_frustum(planes, c.centre, c.extent, o.guard)) continue;
             if (test && reach_count && behind_curtain(c.centre, c.extent)) {
@@ -251,14 +264,14 @@ void cull_group_range(std::span<const DrawCluster> clusters, std::span<const Clu
 
 // Appends `part` (the next groups' result) to `out`: the counts add; the first range joins the last one when keep() would have joined
 // them in one pass (contiguous indices, same cull_back).
-void cull_join(CulledRanges& out, const CulledRanges& part) {
+void cull_join(CulledRanges& out, const CulledRanges& part, bool front_to_back) {
     out.visible_clusters += part.visible_clusters;
     out.area_culled += part.area_culled;
     out.curtain_culled += part.curtain_culled;
     out.triangles += part.triangles;
     out.residency_hidden += part.residency_hidden;
     std::size_t k = 0;
-    if (!part.ranges.empty() && !out.ranges.empty() && out.ranges.back().first + out.ranges.back().count == part.ranges.front().first &&
+    if (!front_to_back && !part.ranges.empty() && !out.ranges.empty() && out.ranges.back().first + out.ranges.back().count == part.ranges.front().first &&
         out.ranges.back().cull_back == part.ranges.front().cull_back) {
         out.ranges.back().count += part.ranges.front().count;
         k = 1;
@@ -279,8 +292,16 @@ void cull_clusters(std::span<const DrawCluster> clusters, std::span<const Cluste
         std::free(v);
         return std::min<std::size_t>(c, 32);
     }();
+    // front_to_back: nearest first within each cull mode, the back-culled ones first (two draw batches)
+    const auto order = [&] {
+        if (o.front_to_back)
+            std::sort(out.ranges.begin(), out.ranges.end(), [](const CulledRanges::Range& a, const CulledRanges::Range& b) {
+                return a.cull_back != b.cull_back ? a.cull_back : a.depth < b.depth;
+            });
+    };
     if (chunks <= 1 || groups.size() < 2048) {
         cull_group_range(clusters, groups, 0, groups.size(), f, o, out);
+        order();
         return;
     }
     thread_local std::array<CulledRanges, 32> parts;
@@ -292,7 +313,7 @@ void cull_clusters(std::span<const DrawCluster> clusters, std::span<const Cluste
     });
     out.ranges.clear();
     out.visible_clusters = out.area_culled = out.curtain_culled = out.triangles = out.residency_hidden = 0;
-    for (std::size_t k = 0; k < chunks; ++k) cull_join(out, parts[k]);
+    for (std::size_t k = 0; k < chunks; ++k) cull_join(out, parts[k], o.front_to_back);
     static const bool verify = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_VERIFY_CULL") == 0 && v && *v == '1'; std::free(v); return on; }();
     if (verify) { // HOST check: the one-pass cull must give the same ranges and counts
         CulledRanges serial;
@@ -303,6 +324,7 @@ void cull_clusters(std::span<const DrawCluster> clusters, std::span<const Cluste
             same = serial.ranges[k].first == out.ranges[k].first && serial.ranges[k].count == out.ranges[k].count && serial.ranges[k].cull_back == out.ranges[k].cull_back;
         if (!same) std::printf("CULL_MISMATCH ranges %zu vs %zu clusters %u vs %u\n", serial.ranges.size(), out.ranges.size(), serial.visible_clusters, out.visible_clusters);
     }
+    order();
 }
 
 StreamCell residency_focus_cell(const MapResidency& m, Vec3 focus) {

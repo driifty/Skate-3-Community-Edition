@@ -988,6 +988,11 @@ struct VulkanRenderer::Impl {
     double stats_draw_calls = 0, stats_draw_items = 0, stats_map_triangles = 0, stats_map_ranges = 0, stats_visible_clusters = 0,
            stats_area_culled = 0, stats_blend_triangles = 0, stats_cull_ms = 0, stats_primitives = 0, stats_curtain_culled = 0, stats_anti = 0;
     VkQueryPool stats_pool = VK_NULL_HANDLE; // pipeline statistics: input-assembly primitives over the whole frame
+    // ... and the opaque map draws' fragment shader invocations (RENDER_STATS map_fragments: over the internal size's pixels, the
+    // map's overdraw; HOST measurement for custom maps' frame time, research/CUSTOM_MAPS.md "Drawing custom maps fast")
+    VkQueryPool map_fragment_pool = VK_NULL_HANDLE;
+    std::array<bool, frames_in_flight> map_fragments_written{};
+    double stats_map_fragments = 0, stats_pixels = 0;
     // Per-frame GPU time (timestamps, read_timing) and CPU recording time (acquire to submit) for the RENDER_STATS windows.
     double last_gpu_ms = 0, last_record_ms = 0, stats_gpu_ms = 0, stats_record_ms = 0;
     std::uint32_t stats_gpu_frames = 0;
@@ -997,6 +1002,9 @@ struct VulkanRenderer::Impl {
     // SKATE3_PROXY_AB=1 (HOST measurement): the proxy world alternates off (every Pres cell in full detail) / on per RENDER_STATS window.
     bool proxy_ab = false;
     bool frame_cull = true; // this frame's effective FrameParams::frustum_cull
+    bool map_host_islands = false; // the map's islands are a map pack's levels of detail (VisualMapData::host_islands)
+    // HOST performance: HOST-block maps drawn nearest first (cull_clusters front_to_back); SKATE3_FRONT_TO_BACK=0 turns it off (A / B).
+    bool host_front_to_back = [] { char* v = nullptr; std::size_t n = 0; const bool off = _dupenv_s(&v, &n, "SKATE3_FRONT_TO_BACK") == 0 && v && *v == '0'; std::free(v); return !off; }();
     // ==== proxy world ==== the map's Pres cell residency (VisualMapData::residency) and this frame's selection (select_residency).
     // While it is active the map draws through the culled ranges even without frustum culling (an unloaded cell is not drawn).
     MapResidency map_residency;
@@ -1973,7 +1981,16 @@ struct VulkanRenderer::Impl {
             q.queryType = VK_QUERY_TYPE_PIPELINE_STATISTICS;
             q.queryCount = frames_in_flight;
             q.pipelineStatistics = VK_QUERY_PIPELINE_STATISTIC_INPUT_ASSEMBLY_PRIMITIVES_BIT;
-            check(vkCreateQueryPool(device, &q, nullptr, &stats_pool), "vkCreateQueryPool(render stats)");
+            // SKATE3_MAP_FRAGMENTS=1: the opaque map draws' fragment shader invocations instead of the frame's primitives (two
+            // pipeline statistics queries cannot be active at once)
+            char* mf = nullptr;
+            std::size_t mf_length = 0;
+            const bool map_fragments = _dupenv_s(&mf, &mf_length, "SKATE3_MAP_FRAGMENTS") == 0 && mf && *mf == '1';
+            std::free(mf);
+            if (map_fragments) {
+                q.pipelineStatistics = VK_QUERY_PIPELINE_STATISTIC_FRAGMENT_SHADER_INVOCATIONS_BIT;
+                check(vkCreateQueryPool(device, &q, nullptr, &map_fragment_pool), "vkCreateQueryPool(map fragments)");
+            } else check(vkCreateQueryPool(device, &q, nullptr, &stats_pool), "vkCreateQueryPool(render stats)");
         }
     }
 
@@ -1985,6 +2002,12 @@ struct VulkanRenderer::Impl {
             if (vkGetQueryPoolResults(device, stats_pool, frame, 1, sizeof primitives, &primitives, sizeof primitives, VK_QUERY_RESULT_64_BIT) ==
                 VK_SUCCESS)
                 stats_primitives += static_cast<double>(primitives);
+        }
+        if (map_fragment_pool && map_fragments_written[frame]) {
+            std::uint64_t fragments = 0;
+            if (vkGetQueryPoolResults(device, map_fragment_pool, frame, 1, sizeof fragments, &fragments, sizeof fragments, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
+                stats_map_fragments += static_cast<double>(fragments);
+            map_fragments_written[frame] = false;
         }
         stats_draw_calls += static_cast<double>(recorded_calls);
         stats_draw_items += static_cast<double>(recorded_items);
@@ -2013,6 +2036,8 @@ struct VulkanRenderer::Impl {
                   << " of " << map_curtains.size() << " actors_drawn " << actor_drawn_scene << " actors_hidden " << actor_hidden << " actors_culled "
                   << actor_culled_scene << " actor_tile_culls " << actor_culled_tiles << " map_blend_triangles " << stats_blend_triangles / n << " of "
                   << map_blend_indices / 3 << " cull_ms " << stats_cull_ms / n << (map_islands ? " islands" : " host_blocks");
+        if (map_fragment_pool && stats_pixels > 0)
+            std::cout << " map_fragments " << stats_map_fragments / n << " per_pixel " << stats_map_fragments / stats_pixels;
         if (map_residency.active())
             std::cout << " resident_cells " << stats_resident_cells / n << " of " << map_residency.cells.size() << " full_sets " << stats_full_sets / n
                       << " proxy_cells " << stats_proxy_sets / n << " residency_hidden " << stats_residency_hidden / n << " focus_cell "
@@ -2022,6 +2047,7 @@ struct VulkanRenderer::Impl {
         stats_frames = 0;
         stats_draw_calls = stats_draw_items = stats_map_triangles = stats_map_ranges = stats_visible_clusters = stats_area_culled =
             stats_blend_triangles = stats_cull_ms = stats_primitives = stats_curtain_culled = stats_anti = stats_gpu_ms = stats_record_ms = 0;
+        stats_map_fragments = stats_pixels = 0;
         stats_gpu_frames = 0;
         if (cull_ab || proxy_ab) ab_off = !ab_off;
     }
@@ -5676,6 +5702,7 @@ struct VulkanRenderer::Impl {
             map_opaque_groups = group_clusters(map_opaque_clusters);
             map_blend_groups = group_clusters(map_blend_clusters);
             map_islands = data.island_clusters != 0;
+            map_host_islands = data.host_islands;
             map_curtains = data.curtains;
             actor_instance_runs = data.actor_instances;
             map_blend_drawn = data.map_blend_count;
@@ -5724,7 +5751,10 @@ struct VulkanRenderer::Impl {
                 if (data.vertices.empty() || !count) return std::vector<WorldShadowBlock>{};
                 const std::span<const float> positions(&data.vertices.front().position[0], data.vertices.size() * stride);
                 // ==== proxy world ==== blocks never span two residency sets (each block casts only while its set is drawn).
+                // HOST: a custom map's simplified levels never cast (their full-detail level does): set 0xFFFF, left out below
+                const bool opaque_list = &list == &data.opaque_indices;
                 const auto set_of = [&](std::uint32_t t) -> std::uint16_t {
+                    if (opaque_list && t / 3 < data.lod_hidden.size() && data.lod_hidden[t / 3]) return 0xFFFFu;
                     const auto material = data.vertices[list[t]].material;
                     return material < data.residency.material_set.size() ? data.residency.material_set[material] : 0;
                 };
@@ -5733,6 +5763,7 @@ struct VulkanRenderer::Impl {
                     const std::uint16_t set = set_of(at);
                     std::uint32_t end = at + 3;
                     while (end + 2 < count && set_of(end) == set) end += 3;
+                    if (set == 0xFFFFu) { at = end; continue; }
                     auto part = skate3::render::world_shadow_blocks(positions, stride, list, at, end - at, 256, [&](std::uint32_t t) {
                         const auto material = data.vertices[list[t]].material;
                         return material < data.materials.size() && data.materials[material].family != 40u;
@@ -6693,7 +6724,14 @@ struct VulkanRenderer::Impl {
             }
         }
         if (p.show_map && map_opaque_indices) {
-            cull_clusters(map_opaque_clusters, map_opaque_groups, view, cull_options, map_opaque_visible);
+            // HOST performance: a map of HOST blocks (a custom map: no TU3 islands) is drawn nearest first (ClusterCullOptions::
+            // front_to_back): its export order put walls in front of ground drawn later, three fragments shaded per pixel
+            // (snow sesh, 1440p; University 1.85). Retail islands keep TU3's order.
+            ClusterCullOptions scene_options = cull_options;
+            scene_options.front_to_back = (!map_islands || map_host_islands) && frame_cull && !map_residency_on && host_front_to_back;
+            scene_options.eye = p.camera_position;
+            scene_options.lod_select = map_host_islands; // (a map pack's levels of detail)
+            cull_clusters(map_opaque_clusters, map_opaque_groups, view, scene_options, map_opaque_visible);
             VkDrawIndexedIndirectCommand* commands_out = map_indirect_mapped[frame];
             for (std::size_t r = 0; r < map_opaque_visible.ranges.size(); ++r)
                 commands_out[r] = {map_opaque_visible.ranges[r].count, 1, map_opaque_visible.ranges[r].first, 0, 0};
@@ -6877,6 +6915,7 @@ struct VulkanRenderer::Impl {
             vkCmdBeginQuery(cb, stats_pool, frame, 0);
             stats_written[frame] = true;
         }
+        if (map_fragment_pool) vkCmdResetQueryPool(cb, map_fragment_pool, frame, 1); // (begun and ended round the opaque map draws)
 
         checkpoint(1);
         // ---- Skate 3 shadow passes (always recorded so the atlases hold valid layouts) ----
@@ -7262,6 +7301,7 @@ struct VulkanRenderer::Impl {
             };
             if (p.show_map) {
                 checkpoint(5);
+                if (map_fragment_pool) vkCmdBeginQuery(cb, map_fragment_pool, frame, 0);
                 vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, map_opaque_pipeline);
                 vkCmdPushConstants(cb, map_layout, stages, 0, sizeof map_push, &map_push);
                 if (map_opaque_indices && !frame_cull && !map_residency_on) draw_opaque(map_opaque_runs, 0);
@@ -7292,6 +7332,11 @@ struct VulkanRenderer::Impl {
                                     static_cast<unsigned long long>(checkpoint_frame), now[0], now[1], now[2], now[2], now[3], now[3], now[4], now[5], now[6]);
                         last = now;
                     }
+                }
+                if (map_fragment_pool) {
+                    vkCmdEndQuery(cb, map_fragment_pool, frame);
+                    map_fragments_written[frame] = true;
+                    stats_pixels += static_cast<double>(internal.width) * internal.height;
                 }
                 checkpoint(6);
                 if (prop_indices.count && prop_vertices.count) { // object dropper props, then the map buffers again
@@ -8200,6 +8245,7 @@ struct VulkanRenderer::Impl {
             if (timing_pool) vkDestroyQueryPool(device, timing_pool, nullptr);
             if (passes_pool) vkDestroyQueryPool(device, passes_pool, nullptr);
             if (stats_pool) vkDestroyQueryPool(device, stats_pool, nullptr);
+            if (map_fragment_pool) vkDestroyQueryPool(device, map_fragment_pool, nullptr);
             if (blur_layout) vkDestroyPipelineLayout(device, blur_layout, nullptr);
             if (blur_pool) vkDestroyDescriptorPool(device, blur_pool, nullptr);
             if (blur_set_layout) vkDestroyDescriptorSetLayout(device, blur_set_layout, nullptr);

@@ -1,3 +1,23 @@
+COMMUNITY EDITION: CUSTOM MAPS DRAWN FAST: NEAREST FIRST, LEVELS OF DETAIL, MAP PICTURE CAMERA (2026-11-29, branch `map-packs` after
+8c13399c, worktree ..\skate3-ce-blender-challenges; session ce-mods-a; user: "only getting like 150 fps in a map thats tiny ... are
+you doing lod generation while compiling the map ... optimizes performance ... 500fps is good target", "have a item that you can
+place in the blender plugin thats a camera that camera when the map is compiled renders ingame from that position to get the
+thumbnail"). research/CUSTOM_MAPS.md "Drawing custom maps fast"; docs/CUSTOM_MAPS.md "Share a map", "Limits".
+- FOUND (RENDER_STATS, SKATE3_GPU_PASSES, new SKATE3_MAP_FRAGMENTS=1 counter): snow sesh 1440p 6.3 ms GPU (158 fps) vs University
+  3.0 ms, all in the scene pass: 3.0 fragments shaded per pixel (University 1.85): HOST blocks drawn in export order.
+- Renderer: ClusterCullOptions::front_to_back (one range per cluster, nearest first per cull mode) for HOST-block maps and pack
+  LOD islands: 3.0 -> 1.76 per pixel, 6.35 -> 3.16 ms GPU (paced); SKATE3_FRONT_TO_BACK=0 for A / B. A depth pre-pass tried
+  after it: no gain (the rest is MSAA edge shading), removed.
+- Map packs: LODS (map_pack.cpp build_lods + assets/mesh_simplify.cpp): 32 m cells, two simplified levels (48 m / 128 m), borders
+  locked; game: custom_map lods / visual_lods, debug_viewer attach_map_islands -> islands with lod bands, cull lod_select, shadow
+  casters level 0 only. snow sesh: 387k -> 69.6k / 32.4k levels, pack 8.5 MB, same picture at the spawn.
+- Map Picture camera: add-on role "picture" (Add panel, at the 3D view's eye; checks; 18/18 add-on tests in 5.2); the packer starts
+  the game again hidden with --picture-camera (the --fixed-camera path, player hidden via DebugViewer::set_player_hidden) and its
+  screenshot replaces the pack's PREV (replace_map_pack_picture, re-sealed under a new id). Seen on a copy of the user's map.
+- Checked: ctest 231/231 (map_pack_tests + simplifier / LODS / picture checks). Not committed. Not checked: the 500 fps target
+  (another game shared the GPU during the uncapped runs; paced GPU time is now on par with University, MSAA edges are most of
+  the rest), Blender 4.2 tests after the picture change, the picture camera through the release (playtest) exe.
+
 COMMUNITY EDITION: MAP PACKS (.s3map): ONE-WAY, SEALED, SMALL (2026-11-28, branch `map-packs` from 46d8b47f, worktree
 ..\skate3-ce-blender-challenges; session ce-mods-a; user: "want a build system that packs everything for sharing to people ...
 a optimized file format for sharing", then "dont let a user open a map pack this should be a 1 way packing that builds it into

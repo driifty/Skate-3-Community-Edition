@@ -2467,6 +2467,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool online_speed=false; // ==== playtest ==== config.ini online_speed (on when the file has no such key) / --online-speed (playtest_config.hpp)
         double online_speed_percent=playtest_config::default_online_speed_percent; // [dev] online_speed_percent / --online-speed-percent
         bool debug_camera_enabled=false; // ==== playtest ==== [dev] debug_camera / --debug-camera: F2 flies a controller camera
+        bool picture_camera=false; // ==== map packs ==== --picture-camera: the view from the map's Map Picture camera (its thumbnail)
         // ==== speed wobble ==== HOST tuning, config.ini [dev] speed_wobble_strength / speed_wobble_start / speed_camera_shake and
         // --speed-wobble-strength X / --speed-wobble-start M/S / --speed-camera-shake X (later flags win): the board's speed wobble
         // strength and start-speed offset (GraphSkater::set_speed_wobble_tuning) and the camera's speed shake (AmplitudeMin / Max).
@@ -3029,6 +3030,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--online-speed"){online_speed=true;continue;} // ==== playtest ==== the comp community's online speed
             if(arg=="--online-speed-percent"&&i+1<argc){online_speed_percent=std::clamp(std::stod(argv[++i]),0.,100.);continue;}
             if(arg=="--debug-camera"){debug_camera_enabled=true;continue;} // ==== playtest ==== F2 debug camera (config.ini [dev])
+            if(arg=="--picture-camera"){picture_camera=true;continue;} // ==== map packs ==== (custom_map_world build_map_pack)
             if(arg=="--debug-camera-test"&&i+1<argc){const std::string v=argv[++i];const auto c=v.find(',');
                 if(c==std::string::npos)throw std::invalid_argument("--debug-camera-test expects ON,SPAWN");
                 debug_camera_test=std::pair{std::stoull(v.substr(0,c)),std::stoull(v.substr(c+1))};debug_camera_enabled=true;continue;}
@@ -17725,6 +17727,33 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     viewer.set_replay_look(online_look);}
 #endif
                 // --mission-leader-cam (HOST diagnostic): frame the FTL leader for animation captures.
+                // ==== map packs ==== --picture-camera: the view from the map's Map Picture camera (role "picture": Blender's camera looks
+                // along its local -Z with +Y up; its vertical field of view), every frame as --fixed-camera, the player's skater not drawn;
+                // the pack's builder (custom_map_world build_map_pack) takes the --screenshot for the map's thumbnail
+                if(picture_camera&&custom_map){
+                    static std::optional<FreeFlyCamera> picture_view;static bool looked=false;
+                    if(!looked){looked=true;
+                        const auto& objects=custom_map->file.objects;
+                        const auto picture=std::find_if(objects.begin(),objects.end(),[](const auto& o){return o.role=="picture";});
+                        if(picture!=objects.end()){
+                            const auto unit=[](const std::array<float,3>& v,Vec3 fallback){const float l=std::sqrt(v[0]*v[0]+v[1]*v[1]+v[2]*v[2]);
+                                return l>1e-6f?Vec3{v[0]/l,v[1]/l,v[2]/l}:fallback;};
+                            const Vec3 back=unit(picture->z,{0.f,0.f,1.f}),up=unit(picture->y,{0.f,1.f,0.f}),fw{-back.x,-back.y,-back.z};
+                            FreeFlyCamera fc=cam;fc.position={picture->origin[0],picture->origin[1],picture->origin[2]};
+                            fc.look_at(fc.position+fw);
+                            // its roll: the wanted up against the unrolled view's up, about the view direction
+                            const Vec3 r0=cross(fw,Vec3{0.f,1.f,0.f});const float rl=std::sqrt(dot(r0,r0));
+                            if(rl>1e-4f){const Vec3 right{r0.x/rl,r0.y/rl,r0.z/rl};const Vec3 up0=cross(right,fw);
+                                fc.roll=std::atan2(dot(cross(up0,up),fw),dot(up0,up));}
+                            fc.fov_y=(picture->fov>1.f&&picture->fov<170.f?picture->fov:60.f)*0.017453292519943295f;
+                            picture_view=fc;
+                            std::cout<<"PICTURE_CAMERA "<<picture->name<<" at "<<fc.position.x<<','<<fc.position.y<<','<<fc.position.z<<" fov "<<fc.fov_y*57.29578f
+                                     <<" roll "<<fc.roll*57.29578f<<'\n';
+                        }else std::cout<<"PICTURE_CAMERA the map has no Map Picture camera: the view stays the game's\n";
+                    }
+                    if(picture_view){viewer.set_gameplay_camera(*picture_view);viewer.set_gameplay_camera_previous(*picture_view);frame_camera=*picture_view;
+                        viewer.set_player_hidden(true);}
+                }
                 if(fixed_camera_at&&fixed_camera_look){FreeFlyCamera fc=cam;fc.position=*fixed_camera_at;fc.look_at(*fixed_camera_look);fc.roll=0.f;viewer.set_gameplay_camera(fc);frame_camera=fc;}
                 if(mission_leader_cam&&lw_system)if(const auto lp=lw_system->leader_position()?lw_system->leader_position():lw_system->rider_position(1)){ // (no follow leader: challenge rider 1)
                     FreeFlyCamera lc=cam;const Vec3 at{(*lp)[0],(*lp)[1]+.9f,(*lp)[2]};
@@ -21034,7 +21063,8 @@ static int pack_map_command(int argc,char** argv){
         std::snprintf(line,sizeof line,"S3PACK OK %s: %.1f MB (the game's export of it is %.1f MB); %zu textures compressed, %zu kept as images; %zu vertices welded to %zu; %.1f s",
                       out.filename().string().c_str(),r.bytes/1048576.0,r.export_bytes/1048576.0,r.textures_bc,r.textures_rgba,r.vertices,r.welded,
                       std::chrono::duration<double>(std::chrono::steady_clock::now()-began).count());
-        std::cout<<line<<'\n'<<"S3PACK gameplay "<<r.gameplay.substr(0,16)<<'\n';
+        std::cout<<line<<'\n'<<"S3PACK levels of detail: "<<r.lod_cells<<" cells; triangles "<<r.lod_full<<" full, "<<r.lod_level1<<" from 48 m, "<<r.lod_level2
+                 <<" from 128 m\n"<<"S3PACK picture: "<<r.picture<<'\n'<<"S3PACK gameplay "<<r.gameplay.substr(0,16)<<'\n';
         if(development)std::cout<<"S3PACK WARNING: this build has no release key: only builds without one can open this pack\n";
         std::cout<<std::flush;
         return 0;

@@ -71,6 +71,7 @@ add_library(skate3_assets STATIC
   src/ps3_buttons.cpp
   src/zlib_inflate.cpp
   src/bc_encode.cpp
+  src/mesh_simplify.cpp
   src/skate_map.cpp
   src/custom_map.cpp
   src/unity_bundle.cpp

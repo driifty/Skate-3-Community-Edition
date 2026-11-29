@@ -271,6 +271,8 @@ public:
     assets::TextClipboard text_clipboard();           // the system clipboard's text (Ctrl+C / X / V)
     // ==== cheat codes ==== mcfly (hoverboards): draw the board's trucks and wheels at zero scale, the deck as usual.
     void set_board_trucks_hidden(bool hidden);
+    // HOST (map packs' picture camera, --picture-camera): the player's skater and board not drawn (the map alone in the picture).
+    void set_player_hidden(bool hidden);
 
     // Camera: follow a published body (orbit with right-drag, wheel = distance), or free-fly.
     void follow(std::optional<std::uint32_t> stable_id);

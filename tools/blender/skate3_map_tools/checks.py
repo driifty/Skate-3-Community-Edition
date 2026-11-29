@@ -113,6 +113,19 @@ def check_spawns(scene, objects, depsgraph):
     return out
 
 
+def check_picture(objects):
+    """The Map Picture camera: one, and a camera."""
+    out = []
+    pictures = [o for o in objects if _role(o) == "picture"]
+    for obj in pictures:
+        if obj.type != "CAMERA":
+            out.append(Problem("warning", "only a camera can be the Map Picture camera: this one is left out", obj.name))
+    cameras = [o for o in pictures if o.type == "CAMERA"]
+    if len(cameras) > 1:
+        out.append(Problem("warning", "%d Map Picture cameras (%s): only one is used" % (len(cameras), ", ".join(o.name for o in cameras)), cameras[1].name))
+    return out
+
+
 def _ground_below(origin, distance, solids, depsgraph, trees):
     for obj in solids:
         corners = [obj.matrix_world @ Vector(c) for c in obj.bound_box]
@@ -228,7 +241,7 @@ def run_checks(context):
         depsgraph = context.evaluated_depsgraph_get()
         extra = []
         for fn in (lambda: check_challenges(scene, objects), lambda: check_grind_curves(objects),
-                   lambda: check_spawns(scene, objects, depsgraph), lambda: check_collision_scale(objects),
+                   lambda: check_spawns(scene, objects, depsgraph), lambda: check_picture(objects), lambda: check_collision_scale(objects),
                    lambda: check_materials(objects), lambda: check_toggles(context)):
             try:
                 extra.extend(fn())

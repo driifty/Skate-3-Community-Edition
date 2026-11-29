@@ -71,6 +71,9 @@ struct DrawCluster {
     Vec3 centre{}, extent{};
     // The cluster's MapResidency set (its material's): drawn only while that set is resident (ClusterCullOptions::resident). 0: always.
     std::uint16_t residency = 0;
+    // HOST (custom maps' levels of detail): drawn while the squared distance from the eye to its group's box is in [lod_near2,
+    // lod_far2) (ClusterCullOptions::lod_select; without it only the full-detail level, lod_near2 0, is drawn). lod_far2 0: always.
+    float lod_near2 = 0.f, lod_far2 = 0.f;
 };
 
 // A run of consecutive clusters of one retail model with the union of their boxes: TU3 tests the entity's AABB first (the scene
@@ -171,7 +174,8 @@ void for_each_unexcluded(std::uint32_t first, std::uint32_t count, std::span<con
 // Per-frame result of culling a cluster list: the visible clusters merged into draw ranges (adjacent visible clusters of one cull
 // mode become one range; order unchanged, so the depth-test ties resolve as before), plus counters for the RENDER_STATS line.
 struct CulledRanges {
-    struct Range { std::uint32_t first{}, count{}; bool cull_back{}; };
+    // depth: with ClusterCullOptions::front_to_back, the squared distance from the eye to the cluster's box (0 inside it).
+    struct Range { std::uint32_t first{}, count{}; bool cull_back{}; float depth{}; };
     std::vector<Range> ranges;
     std::uint32_t visible_clusters{}, area_culled{}, curtain_culled{}, triangles{};
     std::uint32_t residency_hidden{}; // clusters left out because their cells are not resident (or their proxy is not drawn)
@@ -185,6 +189,14 @@ struct ClusterCullOptions {
     // Per MapResidency set, nonzero when drawn this frame (ResidencyFrame::set_drawn); empty: every cluster is resident. Applies with
     // `frustum` false too (an unloaded cell is not drawn at all).
     std::span<const std::uint8_t> resident{};
+    // HOST performance (custom maps, research/CUSTOM_MAPS.md "Drawing custom maps fast"): one range per visible cluster (none joined),
+    // nearest `eye` first within each cull mode (the back-culled ones first), so the depth test turns away what lies behind and the
+    // fragments behind are not shaded. Off: the ranges in index order, joined where contiguous (retail order).
+    bool front_to_back = false;
+    Vec3 eye{};
+    // HOST (custom maps' levels of detail): each cell drawn at the level its distance from `eye` asks for. Off: the full-detail
+    // level only (shadows, reflections).
+    bool lod_select = false;
 };
 void cull_clusters(std::span<const DrawCluster>, std::span<const ClusterGroup>, const ViewFrustum&, const ClusterCullOptions&, CulledRanges& out);
 

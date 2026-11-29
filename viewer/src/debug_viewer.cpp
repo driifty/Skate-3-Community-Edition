@@ -1133,6 +1133,7 @@ struct DebugViewer::Impl {
     bool low_camera = false;
     bool text_input = false; // host text entry: the viewer's own key controls are suspended
     bool board_trucks_hidden = false; // ==== cheat codes ==== mcfly: the trucks and wheels drawn at zero scale (0x8278E270)
+    bool player_hidden = false;       // set_player_hidden
     bool low_camera_initialized = false;
     Vec3 low_camera_position{};
     float follow_speed = 0.f;
@@ -1297,6 +1298,41 @@ struct DebugViewer::Impl {
         }
     }
     void attach_map_islands(VisualMapData& data, const assets::SkateMap& map) {
+        if (options.custom_map) { // ==== custom maps ==== a map pack's levels of detail (LODS) as islands: one per cell, level and material
+            data.host_islands = false;
+            const auto lods = assets::custom_map::visual_lods(options.custom_map->file);
+            if (lods.empty()) { data.source_triangle_slot = {}; return; }
+            try {
+                std::vector<render::RetailIsland> islands;
+                islands.reserve(lods.size());
+                std::size_t levels[3]{};
+                for (const auto& l : lods) {
+                    render::RetailIsland island;
+                    island.first_triangle = l.first_triangle;
+                    island.triangle_count = l.triangle_count;
+                    island.model = l.cell;
+                    island.minimum = {l.minimum[0], l.minimum[1], l.minimum[2]};
+                    island.maximum = {l.maximum[0], l.maximum[1], l.maximum[2]};
+                    island.lod_near = l.from_distance;
+                    island.lod_far = l.to_distance;
+                    islands.push_back(island);
+                    levels[std::min<std::uint32_t>(l.level, 2)] += l.triangle_count;
+                }
+                const auto used = attach_island_clusters(data, islands);
+                data.host_islands = true;
+                std::cout << "CUSTOM_MAP levels of detail: " << used << " of " << islands.size() << " runs, " << data.opaque_clusters.size() + data.blend_clusters.size()
+                          << " clusters; triangles " << levels[0] << " full, " << levels[1] << " / " << levels[2] << " simplified (cells "
+                          << options.custom_map->file.lod_cell_size << " m)\n";
+            } catch (const std::exception& e) {
+                data.opaque_clusters.clear();
+                data.blend_clusters.clear();
+                data.island_clusters = 0;
+                data.source_triangle_slot = {};
+                data.lod_hidden.clear();
+                std::cout << "CUSTOM_MAP levels of detail not used (every level would draw): " << e.what() << '\n';
+            }
+            return;
+        }
         try {
             const std::string key = map.name + '|' + std::to_string(map.geometry.indices.size()) + '|' + std::to_string(map.geometry.vertices.size());
             if (map_cull_key != key) {
@@ -3229,6 +3265,7 @@ struct DebugViewer::Impl {
             else params.show_skater = false;
         }
         params.show_board = has_board;
+        if (player_hidden) params.show_skater = params.show_board = false;
         if (has_board) {
             if (const BodyTransform* board = body(options.board_body_id))
                 params.board_view_projection = skater_view_projection(
@@ -3788,6 +3825,7 @@ void DebugViewer::set_text_input(bool active) { impl_->text_input = active; impl
 std::vector<assets::TextKey> DebugViewer::consume_text_keys() { return impl_->window->consume_text_keys(); }
 assets::TextClipboard DebugViewer::text_clipboard() { return impl_->window->text_clipboard(); }
 void DebugViewer::set_board_trucks_hidden(bool hidden) { impl_->board_trucks_hidden = hidden; }
+void DebugViewer::set_player_hidden(bool hidden) { impl_->player_hidden = hidden; }
 void DebugViewer::clear_bodies() {
     impl_->snapshot.reset();
     impl_->follow_id.reset();

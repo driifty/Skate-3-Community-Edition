@@ -3,6 +3,8 @@
 // Windows' own crypto (bcrypt: SHA-256, HMAC-SHA256, AES-256-GCM, random) and compression (cabinet: XPRESS Huffman, LZMS).
 #include "skate3/viewer/map_pack.hpp"
 #include "skate3/assets/bc_encode.hpp"
+#include "skate3/assets/mesh_simplify.hpp"
+#include "skate3/assets/zlib_inflate.hpp"
 #include "skate3/io/long_path.hpp"
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -14,6 +16,9 @@
 #include <bcrypt.h>
 #include <compressapi.h>
 #include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <map>
 #include <chrono>
 #include <cstring>
 #include <ctime>
@@ -299,6 +304,141 @@ Bytes welded_mesh(const Bytes& mesh, MapPackReport& report) {
     return out;
 }
 
+// ---- levels of detail (LODS, custom_map.hpp LodIsland)
+// The welded mesh cut into cells (cubes of kCellSize metres, by triangle centre); each cell's pieces of one material simplified
+// twice (assets/mesh_simplify.hpp) with every border vertex locked (a cell's or material's edge, an open edge, a UV or material seam:
+// any position two vertex records share, and any vertex two pieces share), so the levels of neighbouring cells meet whatever level
+// each is drawn at. Blended materials keep their one level. MESH is rewritten with every level's triangles, run by run.
+constexpr float kCellSize = 32.f;
+constexpr float kLevel1From = 48.f, kLevel2From = 128.f;           // metres from the eye to the cell's box
+constexpr double kLevel1Error = 0.011, kLevel2Error = 0.27;          // quadric error caps (about 3 cm / 15 cm of movement)
+constexpr std::size_t kSimplifyFrom = 32;                            // pieces smaller than this keep one level
+
+struct LodResult {
+    Bytes mesh, lods;
+};
+LodResult build_lods(const Bytes& welded, const cm::File& file, MapPackReport& report) {
+    constexpr std::size_t kVertex = sizeof(cm::Vertex);
+    const std::uint32_t nv = get32(welded.data()), ni = get32(welded.data() + 4);
+    const std::uint8_t* vertices = welded.data() + 8;
+    const std::uint8_t* index_bytes = vertices + std::size_t(nv) * kVertex;
+    std::vector<std::array<float, 3>> positions(nv);
+    std::vector<std::uint32_t> material_of(nv);
+    for (std::uint32_t v = 0; v < nv; ++v) {
+        std::memcpy(positions[v].data(), vertices + std::size_t(v) * kVertex, 12);
+        material_of[v] = get32(vertices + std::size_t(v) * kVertex + offsetof(cm::Vertex, material));
+    }
+    std::vector<std::uint32_t> indices(ni);
+    for (std::uint32_t i = 0; i < ni; ++i) indices[i] = get32(index_bytes + std::size_t(i) * 4);
+    const std::uint32_t triangles = ni / 3;
+
+    // pieces: (cell, material) -> their triangles, cells in first-use order, materials ascending
+    struct Piece { std::uint32_t material{}; std::vector<std::uint32_t> triangles; std::vector<std::uint32_t> levels[3]; };
+    struct Cell { std::vector<Piece> pieces; };
+    std::vector<Cell> cells;
+    std::map<std::array<std::int32_t, 3>, std::uint32_t> cell_index;
+    for (std::uint32_t t = 0; t < triangles; ++t) {
+        std::array<float, 3> centre{};
+        for (std::size_t k = 0; k < 3; ++k)
+            for (std::size_t a = 0; a < 3; ++a) centre[a] += positions[indices[3 * t + k]][a] / 3.f;
+        const std::array<std::int32_t, 3> key{static_cast<std::int32_t>(std::floor(centre[0] / kCellSize)), static_cast<std::int32_t>(std::floor(centre[1] / kCellSize)),
+                                              static_cast<std::int32_t>(std::floor(centre[2] / kCellSize))};
+        const auto [it, added] = cell_index.try_emplace(key, static_cast<std::uint32_t>(cells.size()));
+        if (added) cells.emplace_back();
+        auto& pieces = cells[it->second].pieces;
+        const std::uint32_t material = material_of[indices[3 * t]];
+        auto piece = std::find_if(pieces.begin(), pieces.end(), [&](const Piece& p) { return p.material == material; });
+        if (piece == pieces.end()) {
+            pieces.push_back(Piece{material, {}, {}});
+            piece = pieces.end() - 1;
+        }
+        piece->triangles.push_back(t);
+    }
+    for (auto& c : cells) std::sort(c.pieces.begin(), c.pieces.end(), [](const Piece& a, const Piece& b) { return a.material < b.material; });
+
+    // locked vertices: shared positions (seams), vertices of two pieces, open edges of a piece
+    std::vector<std::uint8_t> locked(nv, 0);
+    {
+        std::map<std::array<float, 3>, std::uint32_t> at_position;
+        for (std::uint32_t v = 0; v < nv; ++v) ++at_position[positions[v]];
+        for (std::uint32_t v = 0; v < nv; ++v)
+            if (at_position[positions[v]] > 1) locked[v] = 1;
+        std::vector<std::uint32_t> owner(nv, UINT32_MAX);
+        std::uint32_t piece_id = 0;
+        for (const auto& c : cells)
+            for (const auto& p : c.pieces) {
+                std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> edges;
+                for (const auto t : p.triangles)
+                    for (std::size_t k = 0; k < 3; ++k) {
+                        const auto a = indices[3 * t + k], b = indices[3 * t + (k + 1) % 3];
+                        ++edges[{std::min(a, b), std::max(a, b)}];
+                        if (owner[a] == UINT32_MAX) owner[a] = piece_id;
+                        else if (owner[a] != piece_id) locked[a] = 1;
+                    }
+                for (const auto& [e, n] : edges)
+                    if (n == 1) locked[e.first] = locked[e.second] = 1;
+                ++piece_id;
+            }
+    }
+
+    // the levels
+    for (auto& c : cells)
+        for (auto& p : c.pieces) {
+            auto& full = p.levels[0];
+            for (const auto t : p.triangles) full.insert(full.end(), {indices[3 * t], indices[3 * t + 1], indices[3 * t + 2]});
+            const bool blended = p.material < file.materials.size() && file.materials[p.material].alpha_mode == 2;
+            if (blended || p.triangles.size() < kSimplifyFrom) continue;
+            auto one = assets::simplify::simplify(positions, full, locked, std::max<std::size_t>(p.triangles.size() / 4, 8), kLevel1Error);
+            if (one.indices.size() > full.size() * 8 / 10 || one.indices.empty()) continue;
+            p.levels[1] = std::move(one.indices);
+            auto two = assets::simplify::simplify(positions, p.levels[1], locked, std::max<std::size_t>(p.triangles.size() / 16, 4), kLevel2Error);
+            if (two.indices.size() <= p.levels[1].size() * 8 / 10 && !two.indices.empty()) p.levels[2] = std::move(two.indices);
+        }
+
+    // runs: per cell, per level, per material
+    std::vector<std::uint32_t> out_indices;
+    out_indices.reserve(indices.size() * 3 / 2);
+    Bytes runs;
+    std::uint32_t run_count = 0;
+    for (std::uint32_t ci = 0; ci < cells.size(); ++ci)
+        for (std::uint32_t level = 0; level < 3; ++level)
+            for (const auto& p : cells[ci].pieces) {
+                const auto& list = p.levels[level];
+                if (list.empty()) continue;
+                const bool has1 = !p.levels[1].empty(), has2 = !p.levels[2].empty();
+                const float from_distance = level == 0 ? 0.f : level == 1 ? kLevel1From : kLevel2From;
+                const float to_distance = level == 0 ? (has1 ? kLevel1From : INFINITY) : level == 1 ? (has2 ? kLevel2From : INFINITY) : INFINITY;
+                std::array<float, 3> lo{INFINITY, INFINITY, INFINITY}, hi{-INFINITY, -INFINITY, -INFINITY};
+                for (const auto v : list)
+                    for (std::size_t a = 0; a < 3; ++a) {
+                        lo[a] = std::min(lo[a], positions[v][a]);
+                        hi[a] = std::max(hi[a], positions[v][a]);
+                    }
+                put32(runs, static_cast<std::uint32_t>(out_indices.size() / 3));
+                put32(runs, static_cast<std::uint32_t>(list.size() / 3));
+                put32(runs, ci);
+                put32(runs, level);
+                put(runs, &from_distance, 4);
+                put(runs, &to_distance, 4);
+                put(runs, lo.data(), 12);
+                put(runs, hi.data(), 12);
+                out_indices.insert(out_indices.end(), list.begin(), list.end());
+                ++run_count;
+                (level == 0 ? report.lod_full : level == 1 ? report.lod_level1 : report.lod_level2) += list.size() / 3;
+            }
+    report.lod_cells = cells.size();
+    LodResult r;
+    put32(r.mesh, nv);
+    put32(r.mesh, static_cast<std::uint32_t>(out_indices.size()));
+    put(r.mesh, vertices, std::size_t(nv) * kVertex);
+    for (const auto i : out_indices) put32(r.mesh, i);
+    put32(r.lods, run_count);
+    const float cell = kCellSize;
+    put(r.lods, &cell, 4);
+    put(r.lods, runs.data(), runs.size());
+    return r;
+}
+
 // TEXB (custom_map.hpp): every texture as BC1 (opaque) or BC3 with every mip, except the ones the game changes per material,
 // which stay RGBA8: a blended material's image under an Alpha below 1 (its faded copy) and every emission image (its dimmed copy).
 Bytes texture_chunk(const cm::File& file, MapPackReport& report) {
@@ -408,17 +548,21 @@ Opened open_pack(io::ifstream& in, std::uint64_t file_size) {
     }
     return o;
 }
-Bytes open_section(io::ifstream& in, const Opened& o, std::string_view tag, const MapPackKey& key) {
+// A section opened (checked) but still packed as stored; `entry` its table entry.
+Bytes open_stored(io::ifstream& in, const Opened& o, std::string_view tag, const MapPackKey& key, Entry& entry) {
     const auto it = std::find_if(o.entries.begin(), o.entries.end(), [&](const Entry& e) { return e.tag == tag; });
     if (it == o.entries.end()) fail("it is damaged (no " + std::string(tag) + " section)");
+    entry = *it;
     const Bytes sealed = read_range(in, it->offset, it->size);
     auto plain = gcm_open(section_key(key, o.id), section_nonce(o.id, it->tag), section_aad(o.head, *it), sealed);
     if (!plain) fail(kChanged);
-    if (it->packing == kStored) {
-        if (plain->size() != it->raw) fail(kChanged);
-        return std::move(*plain);
-    }
-    return unpack_bytes(*plain, it->packing, it->raw);
+    if (it->packing == kStored && plain->size() != it->raw) fail(kChanged);
+    return std::move(*plain);
+}
+Bytes open_section(io::ifstream& in, const Opened& o, std::string_view tag, const MapPackKey& key) {
+    Entry entry;
+    Bytes stored = open_stored(in, o, tag, key, entry);
+    return entry.packing == kStored ? stored : unpack_bytes(stored, entry.packing, entry.raw);
 }
 struct PackFile {
     io::ifstream in;
@@ -430,6 +574,79 @@ struct PackFile {
         opened = open_pack(in, size);
     }
 };
+
+// The pack written to `out` (through a temporary file): a fresh id (so no key and nonce is ever used twice), META, the parts (each
+// already packed as its entry says) sealed. Returns the file's size.
+struct SealPart { Entry entry; Bytes data; };
+std::uint64_t write_sealed(const fs::path& out, const std::string& meta, std::vector<SealPart> parts, const MapPackKey& key) {
+    std::array<std::uint8_t, 16> id{};
+    if (!BCRYPT_SUCCESS(BCryptGenRandom(nullptr, id.data(), static_cast<ULONG>(id.size()), BCRYPT_USE_SYSTEM_PREFERRED_RNG))) fail("Windows' random numbers are not available");
+    Bytes head;
+    put(head, "S3MP", 4);
+    put32(head, map_pack_version);
+    put(head, id.data(), id.size());
+    put32(head, static_cast<std::uint32_t>(parts.size()));
+    put32(head, static_cast<std::uint32_t>(meta.size()));
+    put(head, meta.data(), meta.size());
+    const auto secret = section_key(key, id);
+    for (auto& p : parts) p.data = gcm_seal(secret, section_nonce(id, p.entry.tag), section_aad(head, p.entry), p.data);
+    Bytes file_bytes = head;
+    pad16(file_bytes);
+    const std::size_t table = file_bytes.size();
+    file_bytes.resize(table + parts.size() * kEntry, 0);
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        pad16(file_bytes);
+        parts[i].entry.offset = file_bytes.size();
+        parts[i].entry.size = parts[i].data.size();
+        put(file_bytes, parts[i].data.data(), parts[i].data.size());
+        Bytes row;
+        put(row, parts[i].entry.tag.data(), 4);
+        put32(row, parts[i].entry.packing);
+        put64(row, parts[i].entry.raw);
+        put64(row, parts[i].entry.offset);
+        put64(row, parts[i].entry.size);
+        std::memcpy(file_bytes.data() + table + i * kEntry, row.data(), kEntry);
+    }
+    fs::path temp = out;
+    temp += ".tmp";
+    {
+        io::ofstream o(temp, std::ios::binary | std::ios::trunc);
+        o.write(reinterpret_cast<const char*>(file_bytes.data()), static_cast<std::streamsize>(file_bytes.size()));
+        if (!o) fail("it could not be written to " + out.string());
+    }
+    std::error_code ec;
+    io::rename(temp, out, ec);
+    if (ec) {
+        io::remove(temp, ec);
+        fail("it could not be written to " + out.string() + " (is the file open in the game?)");
+    }
+    return file_bytes.size();
+}
+
+// PREV of an RGBA8 picture (rows top-down): its size and a zlib stream of stored DEFLATE blocks (the game has no compressor; the
+// section it goes in is packed as a whole).
+Bytes picture_chunk_of(const cm::Texture& picture) {
+    Bytes z{0x78, 0x01};
+    const auto& data = picture.rgba;
+    std::size_t at = 0;
+    do {
+        const std::size_t n = std::min<std::size_t>(data.size() - at, 65535);
+        z.push_back(at + n == data.size() ? 1 : 0);
+        const auto len = static_cast<std::uint16_t>(n), nlen = static_cast<std::uint16_t>(~n);
+        put(z, &len, 2);
+        put(z, &nlen, 2);
+        put(z, data.data() + at, n);
+        at += n;
+    } while (at < data.size());
+    const auto adler = assets::adler32(data);
+    for (int shift = 24; shift >= 0; shift -= 8) z.push_back(static_cast<std::uint8_t>(adler >> shift));
+    Bytes out;
+    put32(out, picture.width);
+    put32(out, picture.height);
+    put32(out, static_cast<std::uint32_t>(z.size()));
+    put(out, z.data(), z.size());
+    return out;
+}
 
 std::string utc_now() {
     const std::time_t now = std::time(nullptr);
@@ -467,7 +684,11 @@ MapPackReport write_map_pack(const fs::path& export_file, const fs::path& out, c
         if (c.tag == "INFO") add(mark, "INFO", info_for_pack(c.body));
         else if (c.tag == "OBJS" || c.tag == "PREV") mark.push_back(&c);
         else if (c.tag == "TEXS") add(map, "TEXB", texture_chunk(file, report));
-        else if (c.tag == "MESH") add(map, "MESH", welded_mesh(c.body, report));
+        else if (c.tag == "MESH") { // welded, then its levels of detail (MESH holds them all; LODS says which runs are which)
+            auto lods = build_lods(welded_mesh(c.body, report), file, report);
+            add(map, "MESH", std::move(lods.mesh));
+            add(map, "LODS", std::move(lods.lods));
+        }
         else map.push_back(&c);
     }
     add(mark, "GAME", Bytes(gameplay.begin(), gameplay.end()));
@@ -477,56 +698,38 @@ MapPackReport write_map_pack(const fs::path& export_file, const fs::path& out, c
     std::string meta = "name=" + name + "\ntitle=" + file.title + "\npacked=" + utc_now() + "\ngameplay=" + report.gameplay + "\n";
     for (char& ch : meta)
         if (ch == '\r') ch = ' ';
-    std::array<std::uint8_t, 16> id{};
-    if (!BCRYPT_SUCCESS(BCryptGenRandom(nullptr, id.data(), static_cast<ULONG>(id.size()), BCRYPT_USE_SYSTEM_PREFERRED_RNG))) fail("Windows' random numbers are not available");
-    struct Part { Entry entry; Bytes data; };
-    std::vector<Part> parts;
-    parts.push_back({Entry{"MARK", kStored, mark_bytes.size(), 0, 0}, mark_bytes});
+    std::vector<SealPart> parts;
+    parts.push_back({Entry{"MARK", kXpress, mark_bytes.size(), 0, 0}, pack_bytes(mark_bytes, kXpress)});
     parts.push_back({Entry{"MAP ", kMapPacking, map_bytes.size(), 0, 0}, pack_bytes(map_bytes, kMapPacking)});
-
-    Bytes head;
-    put(head, "S3MP", 4);
-    put32(head, map_pack_version);
-    put(head, id.data(), id.size());
-    put32(head, static_cast<std::uint32_t>(parts.size()));
-    put32(head, static_cast<std::uint32_t>(meta.size()));
-    put(head, meta.data(), meta.size());
-    const auto secret = section_key(key, id);
-    for (auto& p : parts) p.data = gcm_seal(secret, section_nonce(id, p.entry.tag), section_aad(head, p.entry), p.data);
-
-    Bytes file_bytes = head;
-    pad16(file_bytes);
-    const std::size_t table = file_bytes.size();
-    file_bytes.resize(table + parts.size() * kEntry, 0);
-    for (std::size_t i = 0; i < parts.size(); ++i) {
-        pad16(file_bytes);
-        parts[i].entry.offset = file_bytes.size();
-        parts[i].entry.size = parts[i].data.size();
-        put(file_bytes, parts[i].data.data(), parts[i].data.size());
-        Bytes row;
-        put(row, parts[i].entry.tag.data(), 4);
-        put32(row, parts[i].entry.packing);
-        put64(row, parts[i].entry.raw);
-        put64(row, parts[i].entry.offset);
-        put64(row, parts[i].entry.size);
-        std::memcpy(file_bytes.data() + table + i * kEntry, row.data(), kEntry);
-    }
-    fs::path temp = out;
-    temp += ".tmp";
-    {
-        io::ofstream o(temp, std::ios::binary | std::ios::trunc);
-        o.write(reinterpret_cast<const char*>(file_bytes.data()), static_cast<std::streamsize>(file_bytes.size()));
-        if (!o) fail("it could not be written to " + out.string());
-    }
-    std::error_code ec;
-    io::rename(temp, out, ec);
-    if (ec) {
-        io::remove(temp, ec);
-        fail("it could not be written to " + out.string() + " (is the file open in the game?)");
-    }
-    report.bytes = file_bytes.size();
+    report.bytes = write_sealed(out, meta, std::move(parts), key);
     report.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
     return report;
+}
+
+void replace_map_pack_picture(const fs::path& pack, const cm::Texture& picture, const MapPackKey& key) {
+    std::string meta;
+    Entry map_entry;
+    Bytes mark, map_stored;
+    {
+        PackFile f(pack);
+        meta = f.opened.meta;
+        mark = open_section(f.in, f.opened, "MARK", key);
+        map_stored = open_stored(f.in, f.opened, "MAP ", key, map_entry); // (as it is: not unpacked and packed again)
+    }
+    const auto chunks = split(mark);
+    const Chunk replacement{"PREV", picture_chunk_of(picture)};
+    std::vector<const Chunk*> kept;
+    bool placed = false;
+    for (const auto& c : chunks) {
+        if (c.tag == "PREV") { kept.push_back(&replacement); placed = true; }
+        else kept.push_back(&c);
+    }
+    if (!placed) kept.push_back(&replacement);
+    const Bytes mark_bytes = join(kept);
+    std::vector<SealPart> parts;
+    parts.push_back({Entry{"MARK", kXpress, mark_bytes.size(), 0, 0}, pack_bytes(mark_bytes, kXpress)});
+    parts.push_back({Entry{"MAP ", map_entry.packing, map_entry.raw, 0, 0}, std::move(map_stored)});
+    write_sealed(pack, meta, std::move(parts), key);
 }
 
 cm::File read_map_pack(const fs::path& pack, bool markers_only, const MapPackKey& key) {

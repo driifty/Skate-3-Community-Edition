@@ -276,10 +276,15 @@ fs::path skaterxl_picture_file(const fs::path& map) {
     }
     return image;
 }
-// A Skater XL map's picture (skaterxl_picture_file), decoded with Windows' own codecs, at most 512 pixels a side. Rows top-down, RGBA8.
+// An image file decoded with Windows' own codecs, at most `max_side` pixels a side. Rows top-down, RGBA8.
+std::optional<assets::custom_map::Texture> picture_from_image(const fs::path& image, double max_side);
+// A Skater XL map's picture (skaterxl_picture_file), at most 512 pixels a side.
 std::optional<assets::custom_map::Texture> skaterxl_picture(const fs::path& map) {
     const fs::path image = skaterxl_picture_file(map);
     if (image.empty()) return std::nullopt;
+    return picture_from_image(image, 512.0);
+}
+std::optional<assets::custom_map::Texture> picture_from_image(const fs::path& image, double max_side) {
     const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     std::optional<assets::custom_map::Texture> out;
     {
@@ -293,7 +298,7 @@ std::optional<assets::custom_map::Texture> skaterxl_picture(const fs::path& map)
         if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(factory.GetAddressOf()))) &&
             SUCCEEDED(factory->CreateDecoderFromFilename(io::long_path(image).c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &decoder)) &&
             SUCCEEDED(decoder->GetFrame(0, &frame)) && SUCCEEDED(frame->GetSize(&w, &h)) && w && h) {
-            const double fit = std::min(1.0, 512.0 / std::max(w, h));
+            const double fit = std::min(1.0, max_side / std::max(w, h));
             const UINT fw = std::max(1u, static_cast<UINT>(w * fit + 0.5)), fh = std::max(1u, static_cast<UINT>(h * fit + 0.5));
             std::vector<std::uint8_t> pixels(std::size_t(fw) * fh * 4);
             if (SUCCEEDED(factory->CreateBitmapScaler(&scaler)) && SUCCEEDED(scaler->Initialize(frame.Get(), fw, fh, WICBitmapInterpolationModeFant)) &&
@@ -593,11 +598,45 @@ MapPackReport build_map_pack(const fs::path& blend_in, const fs::path& out, Cust
     settings.cache_dir = temp;
     struct Cleanup { fs::path dir; ~Cleanup() { std::error_code e; io::remove_all(dir, e); } } cleanup{temp};
     const auto world = load_custom_map(blend, settings);
+    MapPackReport report;
     try {
-        return write_map_pack(world->cache, out, world->name, map_pack_key());
+        report = write_map_pack(world->cache, out, world->name, map_pack_key());
     } catch (const std::exception& e) {
         throw CustomMapError("The map " + world->name + " could not be packed: " + e.what() + ".");
     }
+    report.picture = "Blender's view from above";
+    // ==== the picture camera ==== a Map Picture camera (role "picture", the add-on's): this game, started again hidden on the new
+    // pack, draws the map from it (--picture-camera); its screenshot becomes the pack's picture, the map lists' thumbnail
+    const auto& objects = world->file.objects;
+    if (std::none_of(objects.begin(), objects.end(), [](const auto& o) { return o.role == "picture"; })) return report;
+    wchar_t self[MAX_PATH * 4];
+    const DWORD n = GetModuleFileNameW(nullptr, self, static_cast<DWORD>(std::size(self)));
+    if (!n || n >= std::size(self)) { report.picture += " (the game's own path was not found)"; return report; }
+    const fs::path shot = temp / "picture.png", log = temp / "picture.log";
+    io::create_directories(temp / "profile", ec);
+    // (a profile and career save of its own: the picture run never touches the player's; its output goes to `log`, so the game
+    // folder's last_run.log stays the player's last game's)
+    const std::wstring command = quoted(fs::path(self)) + L" retail " + quoted(fs::absolute(out, ec)) +
+                                 L" --physical-skater --hidden --mute-audio --no-controller --no-hud --picture-camera --frames 150 --window-size 1024x1024"
+                                 L" --profile-dir " + quoted(temp / "profile") + L" --career-progress-save " + quoted(temp / "profile" / "career.s3host") +
+                                 L" --screenshot " + quoted(shot);
+    if (settings.log) settings.log("CUSTOM_MAP picture: drawing " + world->name + " from its Map Picture camera");
+    std::string error;
+    const auto code = run_hidden(command, log, 300, error);
+    std::optional<assets::custom_map::Texture> picture;
+    if (code && *code == 0 && io::is_regular_file(shot, ec)) picture = picture_from_image(shot, 512.0);
+    if (!picture) {
+        report.picture += " (the game could not draw it from the Map Picture camera" + (error.empty() ? std::string() : ": " + error) + ")";
+        return report;
+    }
+    try {
+        replace_map_pack_picture(out, *picture, map_pack_key());
+        report.picture = "drawn in the game from the Map Picture camera (" + std::to_string(picture->width) + " x " + std::to_string(picture->height) + ")";
+        report.bytes = io::file_size(out, ec);
+    } catch (const std::exception& e) {
+        report.picture += std::string(" (the game's picture could not be put in: ") + e.what() + ")";
+    }
+    return report;
 }
 
 std::vector<fs::path> find_custom_maps(const fs::path& dir) {

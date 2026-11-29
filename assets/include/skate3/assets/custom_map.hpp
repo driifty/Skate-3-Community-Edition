@@ -131,6 +131,16 @@ struct ColourGrade {
     float ao_intensity = 0.f, ao_radius = 2.f;                    // AmbientOcclusion (HDRP's defaults: 0, 2 m; drawn by the renderer)
 };
 
+// LODS (a map pack's levels of detail, viewer/map_pack.cpp): the map's triangles in runs of one cell (a cube of lod cell size), one
+// level and one material, each with the distances it is drawn at: from `from_distance` (metres from the eye to its cell's box) up
+// to `to_distance` (infinity: the last level). Level 0 is the map as made; 1, 2 the same piece simplified, every vertex on its border kept, so the
+// levels of neighbouring cells meet. MESH holds every level's triangles, level 0 first in each cell.
+//   u32 count, f32 cell size, then per run u32 first triangle, triangle count, cell, level, f32 near, far, min 3f, max 3f.
+struct LodIsland {
+    std::uint32_t first_triangle{}, triangle_count{}, cell{}, level{};
+    float from_distance{}, to_distance{}; // (not near / far: Windows' headers define those)
+    std::array<float, 3> minimum{}, maximum{};
+};
 struct File {
     std::string title, sky, blend, blender_version;
     ColourGrade grade;              // HOST (Skater XL maps)
@@ -144,6 +154,8 @@ struct File {
     std::vector<Light> lights;      // LITE (empty in an older export)
     std::vector<Glow> glows;        // GLOW (empty in an older export)
     std::optional<Texture> picture; // the map from straight above, drawn by Blender at export (PREV): RGBA8, rows top-down
+    std::vector<LodIsland> lods;    // LODS (a map pack's; empty otherwise): every triangle of `indices` in exactly one run
+    float lod_cell_size = 0.f;
 
     const Object* default_spawn() const; // the spawn marked s3_default, else the first one
     std::vector<const Object*> children(const Object& parent) const;
@@ -175,5 +187,8 @@ const Surface& surface(std::string_view name); // unknown names are concrete
 // textures, 56-byte vertices. `name` becomes SkateMap::name. Collision, rails and the spawn are not in it (the viewer builds
 // those from the File).
 SkateMap visual_map(const File&, std::string name);
+// The LODS runs in visual_map's triangle order (it leaves out the triangles of a material with no opacity at all: their runs go,
+// the later ones move up).
+std::vector<LodIsland> visual_lods(const File&);
 
 } // namespace skate3::assets::custom_map

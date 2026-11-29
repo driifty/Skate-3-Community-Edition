@@ -172,7 +172,10 @@ has the game pack the map into one file, `<map name>.s3map`, a *map pack*. The a
 - **Ready to play.** The game loads a pack as it is: no Blender needed and nothing to export, so a friend without
   Blender can play it, and it loads quicker.
 - **Small.** Identical vertices are merged, textures are stored the way the graphics card takes them (compressed, with
-  their mipmaps), and the whole map is compressed: the user's 69 MB test map packs to 8 MB.
+  their mipmaps), and the whole map is compressed: the user's 69 MB test map packs to 8.5 MB.
+- **Quick to draw.** The packer builds levels of detail: the map is cut into 32 m cells and each cell's pieces are
+  simplified twice (to about a fifth and a tenth of their triangles), drawn from 48 m and from 128 m away. Every edge
+  where pieces meet is kept as it is, so no gaps open between near and far cells. Up close you see the map as you made it.
 - **One way and sealed.** A pack has no `.blend` in it and nothing opens one back up: keep your `.blend`, it is the only
   way to change the map. The pack is sealed by the game: a pack that was changed after it was packed (or written by
   anything but the game) is refused with a message, not played.
@@ -190,6 +193,11 @@ any of those, packed or not, only ever meets copies changed the same way.
 pack beside the `.blend` by default, so the game then plays the pack; save the `.blend` again and it plays the `.blend`
 (and reloads it as you save, as usual).
 
+**The map's picture.** Add a **Map Picture Camera** (Add panel; it is placed where your 3D view looks from, so frame
+the shot in the viewport first, then add it) and aim it like any camera. When the game packs the map it starts itself
+once more, hidden, and draws the map from that camera in the game's own lighting: that picture is the map's thumbnail in
+Challenge Map > Locations and New Park. Without one the pack keeps Blender's view from straight above. Only one is used.
+
 What a pack changes: the textures are compressed the way retail games compress theirs, so a texture with very fine
 detail can look a little softer than from the `.blend`. A pack is made from the file as saved: hidden objects and
 everything Check My Map leaves out are left out of it too. Nothing of your computer is in it: the `.blend`'s folder
@@ -198,6 +206,11 @@ is left out (only its file name is kept).
 ## Limits
 
 - A map is loaded whole: keep it to a size a skate park has, not a city.
+- Frame rate: custom maps are drawn nearest first (so what a wall hides is not shaded), like the retail worlds at about
+  the same cost per frame (the user's snow sesh at 1440p: 6.3 ms on the graphics card before, 3.2 ms now; University
+  about 3 ms). Most of what is left is the shading itself at the default 4x MSAA: `--msaa 2` or `--no-aa` in the launch
+  options (launcher Settings > Launch) gives the most back.
+  Blender lights cost a little each (three: about 0.4 ms at 1440p).
 - No pedestrians or traffic.
 - Textures of a `.blend` are uploaded uncompressed (with mipmaps): prefer 1024 or 2048 pixel textures. A map pack's are
   compressed.
