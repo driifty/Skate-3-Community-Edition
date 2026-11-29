@@ -7,6 +7,8 @@
 // lights (type, bake type, intensity, colour), the lightmap textures (format, size) and the renderers' lightmap indices.
 // --volumes: instead of loading, prints the post-processing stack (HDRP Volumes, their profiles and components) and the scripts used.
 // --shaders: instead of loading, prints each shader's properties with the names its materials' inspector shows.
+// --rails / --rails-verbose: instead of the usual report, how the loaded rails lie against the solid triangles (touching, buried under a
+// top face, hovering over one, nothing near); verbose adds a line a rail. SKATERXL_RAIL_DIAG=1 in the environment logs each spline's object.
 // --bake: also runs the game's collision bake on the map's solid triangles (bake_world_collision, as custom_map_collision does) and
 // prints its time (with SKATE3_BAKE_TIMING set in the environment, each stage's).
 #include "skate3/assets/skaterxl_map.hpp"
@@ -20,7 +22,9 @@
 #include <cstdio>
 #include <cstring>
 #include <iostream>
+#include <array>
 #include <map>
+#include <unordered_map>
 
 using namespace skate3::assets;
 
@@ -169,6 +173,166 @@ void print_volumes(const std::filesystem::path& path) {
     for (const auto& [c, n] : classes) std::printf(" %s x%zu;", c.empty() ? "?" : c.c_str(), n);
     std::printf("\n");
 }
+// --rails: how each loaded rail lies against the solid triangles (game space). Every rail is sampled every 0.25 m; a sample is
+// "touching" when a solid triangle is within 5 cm, "isolated" when none is within 60 cm; otherwise the first up-facing surface
+// straight above it (the rail is buried under a top face) or straight below it (the rail floats over a top face) is measured.
+void print_rail_clearance(const custom_map::File& file, bool verbose) {
+    using P = std::array<double, 3>;
+    struct Tri { P a, b, c; double ny; };
+    std::vector<Tri> tris;
+    tris.reserve(file.collision.size());
+    for (const auto& t : file.collision) {
+        if (t.flags & 1u) continue; // the respawn floor
+        Tri tri;
+        tri.a = {t.points[0][0], t.points[0][1], t.points[0][2]};
+        tri.b = {t.points[1][0], t.points[1][1], t.points[1][2]};
+        tri.c = {t.points[2][0], t.points[2][1], t.points[2][2]};
+        const P u{tri.b[0] - tri.a[0], tri.b[1] - tri.a[1], tri.b[2] - tri.a[2]}, v{tri.c[0] - tri.a[0], tri.c[1] - tri.a[1], tri.c[2] - tri.a[2]};
+        const double nx = u[1] * v[2] - u[2] * v[1], ny = u[2] * v[0] - u[0] * v[2], nz = u[0] * v[1] - u[1] * v[0];
+        const double len = std::sqrt(nx * nx + ny * ny + nz * nz);
+        tri.ny = len > 0 ? ny / len : 0.0;
+        tris.push_back(tri);
+    }
+    const double cell = 2.0;
+    std::unordered_map<std::int64_t, std::vector<std::uint32_t>> grid;
+    std::vector<std::uint32_t> big;
+    const auto key = [](std::int64_t x, std::int64_t z) { return (x << 32) ^ (z & 0xffffffffll); };
+    for (std::uint32_t i = 0; i < tris.size(); ++i) {
+        const auto& t = tris[i];
+        const auto x0 = static_cast<std::int64_t>(std::floor(std::min({t.a[0], t.b[0], t.c[0]}) / cell)), x1 = static_cast<std::int64_t>(std::floor(std::max({t.a[0], t.b[0], t.c[0]}) / cell));
+        const auto z0 = static_cast<std::int64_t>(std::floor(std::min({t.a[2], t.b[2], t.c[2]}) / cell)), z1 = static_cast<std::int64_t>(std::floor(std::max({t.a[2], t.b[2], t.c[2]}) / cell));
+        if ((x1 - x0 + 1) * (z1 - z0 + 1) > 400) { big.push_back(i); continue; }
+        for (auto x = x0; x <= x1; ++x)
+            for (auto z = z0; z <= z1; ++z) grid[key(x, z)].push_back(i);
+    }
+    const auto sub = [](const P& a, const P& b) { return P{a[0] - b[0], a[1] - b[1], a[2] - b[2]}; };
+    const auto dot = [](const P& a, const P& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+    const auto closest = [&](const P& p, const Tri& t) { // closest point on a triangle (Ericson, Real-Time Collision Detection)
+        const P ab = sub(t.b, t.a), ac = sub(t.c, t.a), ap = sub(p, t.a);
+        const double d1 = dot(ab, ap), d2 = dot(ac, ap);
+        P q;
+        const auto at = [&](double s, double u) { return P{t.a[0] + ab[0] * s + ac[0] * u, t.a[1] + ab[1] * s + ac[1] * u, t.a[2] + ab[2] * s + ac[2] * u}; };
+        if (d1 <= 0 && d2 <= 0) q = t.a;
+        else {
+            const P bp = sub(p, t.b);
+            const double d3 = dot(ab, bp), d4 = dot(ac, bp);
+            if (d3 >= 0 && d4 <= d3) q = t.b;
+            else {
+                const double vc = d1 * d4 - d3 * d2;
+                if (vc <= 0 && d1 >= 0 && d3 <= 0) q = at(d1 / (d1 - d3), 0);
+                else {
+                    const P cp = sub(p, t.c);
+                    const double d5 = dot(ab, cp), d6 = dot(ac, cp);
+                    if (d6 >= 0 && d5 <= d6) q = t.c;
+                    else {
+                        const double vb = d5 * d2 - d1 * d6;
+                        if (vb <= 0 && d2 >= 0 && d6 <= 0) q = at(0, d2 / (d2 - d6));
+                        else {
+                            const double va = d3 * d6 - d5 * d4;
+                            if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) { const double w = (d4 - d3) / ((d4 - d3) + (d5 - d6)); q = at(1 - w, w); }
+                            else { const double den = 1.0 / (va + vb + vc); q = at(vb * den, vc * den); }
+                        }
+                    }
+                }
+            }
+        }
+        return q;
+    };
+    const auto distance2 = [&](const P& p, const Tri& t) { const P d = sub(p, closest(p, t)); return dot(d, d); };
+    const auto each_near = [&](double x, double z, double radius, const auto& visit) {
+        const auto x0 = static_cast<std::int64_t>(std::floor((x - radius) / cell)), x1 = static_cast<std::int64_t>(std::floor((x + radius) / cell));
+        const auto z0 = static_cast<std::int64_t>(std::floor((z - radius) / cell)), z1 = static_cast<std::int64_t>(std::floor((z + radius) / cell));
+        for (auto cx = x0; cx <= x1; ++cx)
+            for (auto cz = z0; cz <= z1; ++cz)
+                if (const auto it = grid.find(key(cx, cz)); it != grid.end()) for (const auto i : it->second) visit(i);
+        for (const auto i : big) visit(i);
+    };
+    const auto first = [](std::vector<double> v) { std::sort(v.begin(), v.end()); return v.empty() ? -1.0 : v[v.size() / 2]; };
+    std::size_t samples = 0, touching = 0, isolated = 0, buried = 0, hover = 0, other = 0;
+    std::size_t buried_bins[6]{}, hover_bins[6]{}; // < 2, 5, 15, 30, 60 cm, more
+    const auto bin = [](double g) { return g < 0.02 ? 0 : g < 0.05 ? 1 : g < 0.15 ? 2 : g < 0.30 ? 3 : g < 0.60 ? 4 : 5; };
+    std::size_t rails_touching = 0, rails_buried = 0, rails_hover = 0, rails_isolated = 0, rails_mixed = 0;
+    // the signed height of a sample over the nearest top face straight below or above it (within 60 cm): the grind line belongs on it
+    std::size_t signed_bins[9]{}; // < -30, -30..-15, -15..-5, -5..-2, -2..2, 2..5, 5..15, 15..30, > 30 cm (and none)
+    std::size_t no_top = 0;
+    const auto signed_bin = [](double d) { return d < -0.30 ? 0 : d < -0.15 ? 1 : d < -0.05 ? 2 : d < -0.02 ? 3 : d <= 0.02 ? 4 : d <= 0.05 ? 5 : d <= 0.15 ? 6 : d <= 0.30 ? 7 : 8; };
+    std::size_t rails_low = 0, rails_on = 0, rails_high = 0, rails_no_top = 0;
+    for (const auto& rail : file.rails) {
+        std::vector<P> pts;
+        for (std::size_t i = 0; i + 1 < rail.points.size(); ++i) {
+            const P a{rail.points[i][0], rail.points[i][1], rail.points[i][2]}, b{rail.points[i + 1][0], rail.points[i + 1][1], rail.points[i + 1][2]};
+            const double len = std::sqrt(dot(sub(b, a), sub(b, a)));
+            const int steps = std::max(1, static_cast<int>(std::ceil(len / 0.25)));
+            for (int s = 0; s < steps; ++s) { const double t = static_cast<double>(s) / steps; pts.push_back({a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t}); }
+        }
+        if (!rail.points.empty()) pts.push_back({rail.points.back()[0], rail.points.back()[1], rail.points.back()[2]});
+        std::size_t r_touch = 0, r_iso = 0, r_buried = 0, r_hover = 0;
+        std::vector<double> buried_gaps, hover_gaps, signed_heights;
+        for (const auto& p : pts) {
+            double near2 = 1e30, up_above = 1e30, up_below = 1e30;
+            double top_signed = 1e30; // p.y minus the nearest top face's height at p's x / z
+            each_near(p[0], p[2], 0.6, [&](std::uint32_t i) {
+                const auto& t = tris[i];
+                near2 = std::min(near2, distance2(p, t));
+                if (std::abs(t.ny) < 1e-6) return;
+                if (t.ny > 0.3) { // a top face within 6 cm of p in x / z (a ledge's line runs along its top face's border): its height there
+                    const Tri flat{{t.a[0], 0, t.a[2]}, {t.b[0], 0, t.b[2]}, {t.c[0], 0, t.c[2]}, 1.0};
+                    const P pf{p[0], 0, p[2]}, q = closest(pf, flat);
+                    const P dq = sub(pf, q);
+                    if (dot(dq, dq) <= 0.06 * 0.06) {
+                        const P ab = sub(t.b, t.a), ac = sub(t.c, t.a);
+                        const P nn{ab[1] * ac[2] - ab[2] * ac[1], ab[2] * ac[0] - ab[0] * ac[2], ab[0] * ac[1] - ab[1] * ac[0]};
+                        const double y = t.a[1] - (nn[0] * (q[0] - t.a[0]) + nn[2] * (q[2] - t.a[2])) / nn[1];
+                        if (std::abs(p[1] - y) < std::abs(top_signed) && std::abs(p[1] - y) <= 0.6) top_signed = p[1] - y;
+                    }
+                }
+                // straight above / below: the barycentric test in x / z
+                const double d = (t.b[2] - t.c[2]) * (t.a[0] - t.c[0]) + (t.c[0] - t.b[0]) * (t.a[2] - t.c[2]);
+                if (std::abs(d) < 1e-12) return;
+                const double l1 = ((t.b[2] - t.c[2]) * (p[0] - t.c[0]) + (t.c[0] - t.b[0]) * (p[2] - t.c[2])) / d;
+                const double l2 = ((t.c[2] - t.a[2]) * (p[0] - t.c[0]) + (t.a[0] - t.c[0]) * (p[2] - t.c[2])) / d;
+                const double l3 = 1.0 - l1 - l2;
+                if (l1 < 0 || l2 < 0 || l3 < 0) return;
+                const double y = l1 * t.a[1] + l2 * t.b[1] + l3 * t.c[1];
+                if (t.ny <= 0.3) return; // top faces only
+                if (y >= p[1]) up_above = std::min(up_above, y - p[1]);
+                else up_below = std::min(up_below, p[1] - y);
+            });
+            ++samples;
+            if (top_signed > 1e29) ++no_top;
+            else { ++signed_bins[signed_bin(top_signed)]; signed_heights.push_back(top_signed); }
+            if (near2 <= 0.05 * 0.05) { ++touching; ++r_touch; }
+            else if (near2 > 0.6 * 0.6) { ++isolated; ++r_iso; }
+            else if (up_above < 1.0 && up_above <= up_below) { ++buried; ++r_buried; ++buried_bins[bin(up_above)]; buried_gaps.push_back(up_above); }
+            else if (up_below < 1.0) { ++hover; ++r_hover; ++hover_bins[bin(up_below)]; hover_gaps.push_back(up_below); }
+            else ++other;
+        }
+        const auto n = static_cast<double>(pts.size());
+        const char* verdict = r_touch >= 0.8 * n ? "on the surface" : r_iso >= 0.5 * n ? "NO COLLISION near" : r_buried >= 0.5 * n ? "BURIED under a top face" :
+                              r_hover >= 0.5 * n ? "HOVERS over a top face" : "mixed";
+        if (r_touch >= 0.8 * n) ++rails_touching; else if (r_iso >= 0.5 * n) ++rails_isolated; else if (r_buried >= 0.5 * n) ++rails_buried; else if (r_hover >= 0.5 * n) ++rails_hover; else ++rails_mixed;
+        const double median_height = signed_heights.size() * 2 >= pts.size() ? first(signed_heights) : 1e30;
+        if (median_height > 1e29) ++rails_no_top;
+        else if (median_height < -0.02) ++rails_low;
+        else if (median_height > 0.05) ++rails_high;
+        else ++rails_on;
+        const auto& ahead = pts[std::min<std::size_t>(1, pts.size() - 1)]; // the next sample (0.25 m along, on the line): its way at its start
+        if (verbose)
+            std::printf("    rail '%s' %zu samples (%.3f, %.3f, %.3f) next (%.3f, %.3f, %.3f) -> (%.2f, %.2f, %.2f) [%zu points]: touching %.0f %%, isolated %.0f %%, buried %.0f %% (median gap %.0f cm), hovering %.0f %% (median gap %.0f cm),"
+                        " over the top face %.1f cm -> %s\n",
+                        rail.name.c_str(), pts.size(), pts.front()[0], pts.front()[1], pts.front()[2], ahead[0], ahead[1], ahead[2], pts.back()[0], pts.back()[1],
+                        pts.back()[2], rail.points.size(),
+                        100.0 * r_touch / n, 100.0 * r_iso / n, 100.0 * r_buried / n,
+                        100.0 * first(buried_gaps), 100.0 * r_hover / n, 100.0 * first(hover_gaps), median_height > 1e29 ? -999.0 : 100.0 * median_height, verdict);
+    }
+    std::printf("    height over the top face (<-30, -30..-15, -15..-5, -5..-2, -2..2, 2..5, 5..15, 15..30, >30 cm; none within 60 cm): %zu %zu %zu %zu %zu %zu %zu %zu %zu; %zu\n",
+                signed_bins[0], signed_bins[1], signed_bins[2], signed_bins[3], signed_bins[4], signed_bins[5], signed_bins[6], signed_bins[7], signed_bins[8], no_top);
+    std::printf("    rails by median height: low (< -2 cm) %zu, on top %zu, high (> 5 cm) %zu, no top face %zu\n", rails_low, rails_on, rails_high, rails_no_top);
+    std::printf("  rail clearance: %zu rails, %zu samples: touching %zu, isolated %zu, buried %zu, hovering %zu, other %zu\n", file.rails.size(), samples, touching, isolated, buried, hover, other);
+    std::printf("    rails by verdict: on the surface %zu, NO COLLISION near %zu, buried %zu, hovering %zu, mixed %zu\n", rails_touching, rails_isolated, rails_buried, rails_hover, rails_mixed);
+    std::printf("    buried gap bins (<2, <5, <15, <30, <60 cm, more): %zu %zu %zu %zu %zu %zu; hover gap bins: %zu %zu %zu %zu %zu %zu\n", buried_bins[0], buried_bins[1],
+                buried_bins[2], buried_bins[3], buried_bins[4], buried_bins[5], hover_bins[0], hover_bins[1], hover_bins[2], hover_bins[3], hover_bins[4], hover_bins[5]);
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -177,10 +341,17 @@ int main(int argc, char** argv) {
         return 2;
     }
     int status = 0;
-    bool bake = false, lightmaps = false, shaders = false, volumes = false;
+    bool bake = false, lightmaps = false, shaders = false, volumes = false, rails = false, rails_verbose = false, probing = false;
+    double probe[3]{};
     std::filesystem::path dump_dir;
     for (int a = 1; a < argc; ++a) {
         if (std::strcmp(argv[a], "--bake") == 0) { bake = true; continue; }
+        if (std::strcmp(argv[a], "--probe") == 0 && a + 1 < argc) { // --probe X,Y,Z: the solid triangles within 0.6 m of a game-space point
+            if (sscanf_s(argv[++a], "%lf,%lf,%lf", &probe[0], &probe[1], &probe[2]) == 3) probing = true;
+            continue;
+        }
+        if (std::strcmp(argv[a], "--rails") == 0) { rails = true; continue; }
+        if (std::strcmp(argv[a], "--rails-verbose") == 0) { rails = rails_verbose = true; continue; }
         if (std::strcmp(argv[a], "--lightmaps") == 0) { lightmaps = true; continue; }
         if (std::strcmp(argv[a], "--shaders") == 0) { shaders = true; continue; }
         if (std::strcmp(argv[a], "--volumes") == 0) { volumes = true; continue; }
@@ -203,6 +374,55 @@ int main(int argc, char** argv) {
             options.log = [](const std::string& line) { std::cout << line << '\n'; };
             skaterxl::LoadStats stats;
             const auto file = skaterxl::load_map(path, options, &stats);
+            if (probing) { // each solid triangle within 0.6 m: corners, normal, object, surface material (with --bake: of the baked collision)
+                std::printf("%s: solid near (%.2f, %.2f, %.2f)%s\n", path.filename().string().c_str(), probe[0], probe[1], probe[2], bake ? ", after the bake" : "");
+                std::vector<custom_map::CollisionTriangle> shown = file.collision;
+                if (bake) {
+                    std::vector<skate3::WorldBakeTriangle> in;
+                    for (const auto& t : file.collision) {
+                        skate3::WorldBakeTriangle b;
+                        for (std::size_t k = 0; k < 3; ++k) b.points[k] = skate3::Vec3{t.points[k][0], t.points[k][1], t.points[k][2]};
+                        b.surface = (t.flags & 1u) ? static_cast<std::uint16_t>(6u << 7) : std::uint16_t{1u << 7};
+                        b.mesh = t.object;
+                        in.push_back(b);
+                    }
+                    skate3::ParkFuseStats st;
+                    shown.clear();
+                    for (const auto& b : skate3::bake_world_collision(in, 0.02f, &st)) {
+                        custom_map::CollisionTriangle t;
+                        for (std::size_t k = 0; k < 3; ++k) t.points[k] = {b.points[k].x, b.points[k].y, b.points[k].z};
+                        t.object = b.mesh;
+                        t.material = static_cast<std::uint32_t>(-1);
+                        shown.push_back(t);
+                    }
+                }
+                for (const auto& t : shown) {
+                    // distance to the triangle: sampled on a 16 x 16 barycentric grid (a look-up aid, not exact)
+                    double best = 1e30;
+                    for (int i = 0; i <= 16; ++i)
+                        for (int j = 0; i + j <= 16; ++j) {
+                            const double wa = i / 16.0, wb = j / 16.0, wc = 1.0 - wa - wb;
+                            const double x = t.points[0][0] * wc + t.points[1][0] * wa + t.points[2][0] * wb, y = t.points[0][1] * wc + t.points[1][1] * wa + t.points[2][1] * wb,
+                                         z = t.points[0][2] * wc + t.points[1][2] * wa + t.points[2][2] * wb;
+                            best = std::min(best, (x - probe[0]) * (x - probe[0]) + (y - probe[1]) * (y - probe[1]) + (z - probe[2]) * (z - probe[2]));
+                        }
+                    if (std::sqrt(best) > 0.6) continue;
+                    const double u[3] = {t.points[1][0] - t.points[0][0], t.points[1][1] - t.points[0][1], t.points[1][2] - t.points[0][2]};
+                    const double v[3] = {t.points[2][0] - t.points[0][0], t.points[2][1] - t.points[0][1], t.points[2][2] - t.points[0][2]};
+                    double n[3] = {u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]};
+                    const double len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+                    if (len > 0) for (auto& c : n) c /= len;
+                    std::printf("  object %u material '%s': (%.3f %.3f %.3f) (%.3f %.3f %.3f) (%.3f %.3f %.3f) normal (%.2f %.2f %.2f)\n", t.object,
+                                t.material < file.materials.size() ? file.materials[t.material].name.c_str() : "?", t.points[0][0], t.points[0][1], t.points[0][2],
+                                t.points[1][0], t.points[1][1], t.points[1][2], t.points[2][0], t.points[2][1], t.points[2][2], n[0], n[1], n[2]);
+                }
+                continue;
+            }
+            if (rails) {
+                std::printf("%s\n", path.filename().string().c_str());
+                print_rail_clearance(file, rails_verbose);
+                continue;
+            }
             if (!dump_dir.empty()) { // the occlusion images as 24-bit BMPs (rows bottom-up, as stored)
                 std::filesystem::create_directories(dump_dir);
                 for (const auto& t : file.textures) {

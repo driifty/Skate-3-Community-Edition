@@ -46,6 +46,9 @@ Maps you downloaded for Skater XL work too, with no converting: the game reads t
   ground and the trees on it), its grind splines as rails, its spawn point, and its lights as night lamps with the Graphics
   Overhaul. With the Graphics Overhaul's **Surface Detail** on, its normal maps, mask maps and height maps (parallax
   occlusion) are drawn too.
+- Grinds are the splines Skater XL grinds (the ones on a grind collider; decorative splines such as fairy lights are not). A
+  grind line a little inside or above its ledge or rail is put onto its top, and a line with nothing solid under it (Skater XL
+  grinds those in the air) gets a thin invisible bar under it, so it can be ground here too.
 - Not carried over: a map's own code (the `.dll` some maps have), animated or scripted props, particles, HDRP's post effects.
   The sky is University's.
 

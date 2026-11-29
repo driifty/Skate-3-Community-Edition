@@ -49,8 +49,9 @@ that folder listed every map twice).
   AutoRevert_Concrete, AutoPumpAndRevert_Concrete, Surface_Grass, Decal, Movable, GrindableSpline. (Maps are built from the
   mod tools' project, which has the same lists; a map made elsewhere could number them differently.)
 - Grinds: Dreamteck Splines `SplineComputer` components (points in world space when `_space` is 0; type 3 linear in every map
-  seen), objects named `GrindSpline...` whose children are the points (older maps), or Skater XL's own
-  `SkaterXL.Map.GrindSpline` (in its DLL; not met yet).
+  seen), objects named `GrindSpline...` under a `Grinds` object whose children are the points (older maps), or Skater XL's own
+  `SkaterXL.Map.GrindSpline` (its point list; Hawaiian Vacation, Locks Docks, ZAVA, Aperture, bws). Which of them grind, and
+  where the line is: "Grind lines" below.
 
 ## How it becomes a custom map
 
@@ -68,8 +69,8 @@ that folder listed every map twice).
   spheres tessellated. Surface from the tag (Wood / Metal / Brick / Tarmac / Grass / Concrete), else the physic material's or the
   object's name, else concrete; `custom_map_collision` turns it into the surface word. A respawn floor 20 m under the lowest
   solid triangle.
-- Rails: the spline points (Bezier / Catmull-Rom sampled every 0.25 m), deduplicated. They are authored rails: the skater
-  works out rail / ledge from the collision around them.
+- Rails: the grind splines' points (Bezier / Catmull-Rom sampled every 0.25 m), deduplicated, then fitted onto the collision
+  ("Grind lines" below). They are authored rails: the skater works out rail / ledge from the collision around them.
 - Spawns: objects tagged SpawnPoint (Unity forward = the marker's heading). Lights: point and spot lights for the Graphics
   Overhaul's night lamps. Sky: University's (as a custom map without `s3_sky`).
 - No SpawnPoint (38 of the user's 99 maps): the loader finds a start where the skating is: the flat solid faces (2 m^2 of cross
@@ -278,6 +279,73 @@ over 19.7 M positions, edge matching 9.7 s).
 - Seen (hidden runs): BigCity, BerlinXL, El Sereno, Embarcadero (tree canopies, curbs, pole and cone bases, the board's contact,
   under ledges); no validation messages with and without MSAA. One BigCity run of nine lost the device 3 frames in (VkResult -4:
   the early-load loss seen once before AO existed, on Applewood); the other eight, AO on and off, ran clean.
+
+## Grind lines (2026-11-29; user: "alot [of splines] are placed too low and so sliding doesnt actually work", "some splines dont have collision underneath")
+
+What Skater XL itself does (INFERRED from its own managed code, read without running it: a reflection-only IL listing of
+`SkaterXL_Data\Managed\Assembly-CSharp.dll`, `SkaterXL.Map.dll`, `SkaterXL.Core.dll`):
+
+- A grind starts when the board's trigger (`GrindTrigger.OnTriggerEnter / Stay`) meets a collider whose object's layer is
+  Grindable (12) or Coping (16) (`LayerUtility.IsGrindable`, mask of the two). The grind's line is that collider's
+  `SplineComputer`, else the nearest one up its parents (`GetComponentInParent`); the board then follows the spline
+  (`TriggerManager.spline`, `SplineComputer.Project / Evaluate`). A spline with no such collider on it or below it is not a
+  grind: fairy lights, cables, mesh-generator splines (Applewood's "Fairy Light Group" were read as rails before).
+- `SkaterXL.Map.GrindSpline` (map tools): `splinePoints` = {point, normal} in the object's space. At load
+  `InternalGrindableUtility.PrepareGrindSplines` gives it a linear SplineComputer through `TransformPoint(point)` and
+  `SetLayersAndMaterial` puts it and its children on Grindable (Coping when `allowRollIn`) with a PhysicMaterial of `friction`.
+  Its children are the box / capsule colliders the editor hung from the line (`GetBoxColliderFor`: LookRotation(next - point,
+  normal), centre point + rot (offset.x size.x / 2, offset.y size.y / 2, length / 2)). The loader read those CHILDREN'S
+  positions as the line (lower than the line, segment middles): Hawaiian Vacation's 86 "low" lines, Locks Docks 36 of 45, ZAVA
+  19 of 25, Aperture 10 of 14, bws 9 of 13.
+- `CustomMapGrindablesCreator` (older maps): under the scene's `Grinds` object, every object whose name holds `GrindSpline` with
+  two or more children becomes a linear SplineComputer through the children's positions, with TRIGGER boxes (or capsules, name
+  holding "Round") `grindableColliderSize` square hanging from the line (centre forward length / 2 + down size / 2): nothing solid.
+  It also tags grind-layer colliders Grind_Metal / Grind_Concrete when a map has no "Grind_" tag, and, when a map has nothing on
+  the Coping layer, moves SplineComputers that run along a transition (TransitionDetection) onto Coping.
+- Skater XL's board follows the spline wherever it is: a line inside its box, a few cm over it, or with nothing solid under it
+  (only triggers, or a collider left at the world origin: Hopes Plaza's capsule at scale 0.005) still grinds there.
+
+What the game's grind needs (TU3, `tools/deck_viewer/grind_core.cpp` prepare_surface / resolve_surface): the line is where the
+trucks ride, and the cross-section is read from the collision round it: probes 9 cm either side reaching 4 cm up and down
+(both hit = blocked), the truck-distance probes either side, one at the line +-4 cm, and one 9 cm above the line across it (a
+hit = blocked). So a line 4 cm inside its box, or 7 cm over a ledge, or over nothing, does not slide.
+
+HOST (`skaterxl_map.cpp` "grinds" and `fit_rails_to_collision`):
+
+- Lines: SplineComputers on an active object with an enabled collider on it or below it (a Grindable / Coping one in all but 31
+  of the user's splines; those 31 have theirs on another layer and are grinds by their names: "bench", "bowl", "kinked.box";
+  Skater XL would make them Coping only along a transition); GrindSplines from
+  their own points (their SplineComputer, if the map has one, is skipped); `Grinds` / `GrindSpline` children as Skater XL takes
+  them. Inactive objects are left out (1,026 inactive spline objects were read before).
+- Onto the collision: every 0.25 m of a line, the offset to the up-facing solid face within 6 cm across (up to 30 cm when the
+  point is under one, else down to 10 cm; within 1 cm = on it). The line moves as one by the median offset when at least half its
+  points have a face in reach and the median is more than 1 cm off; a point takes its own offset when it is within 3 cm of the
+  median (the line follows its face), else the median. Straight runs are simplified again (5 mm).
+- Collision under bare lines: each 0.25 m piece whose ends and middle have no solid triangle within 5 cm gets a bar of collision
+  hanging from it (top face through the line, 5 x 5 cm, one box every 0.5 m at most; surface from the object's tag or name,
+  metal otherwise), as Skater XL's tools hang boxes from their lines. Not drawn. One 9 m box along a slanted line broke the grind
+  (2 ticks, then a pop: the contacts on 5 cm x 9 m faces); 0.5 m boxes grind like ordinary geometry (the bake drops the faces two
+  boxes share).
+- Checks: `skate3_skaterxl_inspect --rails | --rails-verbose MAP` (each line against the solid: on the top face, under it,
+  over it, nothing near); `--probe X,Y,Z MAP` (the solid triangles within 0.6 m of a game-space point; with `--bake`, of the baked
+  collision); `SKATERXL_RAIL_DIAG=1` logs each spline object (layer, tag, components, colliders, whether it grinds) and each
+  fitted line (RAILFIT).
+
+Measured (2026-11-29, all 105 of the user's map files, 103 with grinds; a line's median height over the nearest top face within
+6 cm across, every 0.25 m):
+
+| | under the top face (< -2 cm) | on it | over it (> 5 cm) | no top face | nothing solid within 60 cm |
+|---|---|---|---|---|---|
+| before | 449 | 23,493 | 348 | 722 | 622 |
+| after | 12 | 24,476 | 9 | 12 | 6 |
+
+After: 379 lines raised, 204 lowered, 620 given bars (4,035 m; Glenora 1,670 m: its world-space splines lie apart from their own
+boxes, a metre to the side and higher, and Skater XL grinds the spline). Hidden grind runs (the game, Easy, the deck launched at 7
+m/s along a line from 8 cm over it, or dropped from 35 cm as from an ollie; `POS` states 400..405): Hawaiian Vacation's GrindSpline
+ledge 101 of 102 ticks in a 50-50; BerlinXL bars: straight metal 90 ticks (the whole 10 m), slanted concrete 64, a curved 43-point
+round rail 72, a round rail dropped onto 20 (50-50, then 5-0); Glenora's bar dropped onto 34 (to its end); a slanted ledge on the
+map's own collision 65. A start on the rail itself (no air) sometimes left a slanted thin bar at once: the test's start, not the
+bar (the same rail dropped onto grinds).
 
 ## Open
 
