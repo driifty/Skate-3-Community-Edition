@@ -319,6 +319,9 @@ struct ShadowUniform {
     // per host_lamps entry, a custom map's Blender light (HostLampStyle::shape): an area light's half width (xyz) and half height
     // (w); a spot light's Spot Blend (w); zero otherwise (map.frag host_lamp_reach)
     float host_lamp_shapes[host_max_lamps][4];
+    // ==== skate 2 world ==== FrameParams::skate2_*: [0] g_FogK1 (w = 1: Skate 2's fog on), [1] g_FogColour, [2] / [3] Skate 2's sky
+    // m_params[0] / [1], [4] x = 1: the sky's are set (map.frag s2_fog, the Skate 2 sky).
+    float skate2_environment[5][4];
 };
 static_assert(sizeof(ShadowUniform) <= shadow_uniform_stride);
 // The block is one descriptor range: the device's maxUniformBufferRange must hold it (checked where the device is picked).
@@ -887,6 +890,9 @@ struct VulkanRenderer::Impl {
     };
     std::map<TextureCacheKey, AnimatedDecal> animated_decals;
     std::array<Buffer, frames_in_flight> animated_staging{};
+    // ==== skate 2 world ==== FrameParams::colour_lut_update: the texels last copied into the colour LUT, and each frame slot's staging.
+    std::array<Buffer, frames_in_flight> colour_lut_staging{};
+    std::shared_ptr<const assets::SkateTexture> colour_lut_uploaded;
     std::vector<Texture> cube_textures; // [0] = 1x1 white cube, then VisualMapData::environment_textures
     std::vector<std::pair<std::uint32_t,std::uint32_t>> ui_sizes;
     std::vector<Texture> ui_textures; // [0] = white, then the original frontend RX2 textures
@@ -2657,6 +2663,8 @@ struct VulkanRenderer::Impl {
         destroy_reflect_cube();
         for(Texture& t:colour_lut_textures)destroy_image(t.image,t.memory,t.view);
         colour_lut_textures.clear();
+        for (auto& staging : colour_lut_staging) destroy(staging);
+        colour_lut_uploaded.reset();
     }
 
     void set_colour_lut(const assets::SkateTexture& texture){
@@ -3002,6 +3010,22 @@ struct VulkanRenderer::Impl {
                 if (l.sun_from_sky) { u.host_sun[0] = l.sky_sun_dir[0]; u.host_sun[1] = l.sky_sun_dir[1]; u.host_sun[2] = l.sky_sun_dir[2]; }
                 else if (len > 0.f) { u.host_sun[0] = s.x / len; u.host_sun[1] = s.y / len; u.host_sun[2] = s.z / len; }
                 else { u.host_sun[0] = .35f; u.host_sun[1] = .85f; u.host_sun[2] = .4f; } // no world sun: the stand-in's (map.frag)
+            }
+            // ==== skate 2 world ==== FrameParams::world_sun: host_sun.w = 1 tells map.frag to light the characters' native programs and
+            // Skate 2's sky with it in place of their banks' g_vLightDir (an HDRI sun of the Graphics Overhaul keeps the lead).
+            if (const Vec3 s = p.world_sun; (s.x != 0.f || s.y != 0.f || s.z != 0.f) && !(l.dynamic_lighting && l.sun_from_sky)) {
+                const float len = std::sqrt(s.x * s.x + s.y * s.y + s.z * s.z);
+                u.host_sun[0] = s.x / len; u.host_sun[1] = s.y / len; u.host_sun[2] = s.z / len; u.host_sun[3] = 1.f;
+            }
+            std::fill(&u.skate2_environment[0][0], &u.skate2_environment[0][0] + 20, 0.f);
+            if (p.skate2_environment) {
+                std::copy(p.skate2_fog_k1.begin(), p.skate2_fog_k1.end(), u.skate2_environment[0]);
+                u.skate2_environment[0][3] = 1.f;
+                std::copy(p.skate2_fog_colour.begin(), p.skate2_fog_colour.end(), u.skate2_environment[1]);
+                std::copy(p.skate2_sky[0].begin(), p.skate2_sky[0].end(), u.skate2_environment[2]);
+                std::copy(p.skate2_sky[1].begin(), p.skate2_sky[1].end(), u.skate2_environment[3]);
+                u.skate2_environment[4][0] = 1.f;
+                u.skate2_environment[4][1] = p.skate2_tone ? 1.f : 0.f;
             }
             if (const auto glow_lamps = host_lamps(); glow_lamps && !glow_lamps->glows.empty()) {
                 // custom maps: the emissive objects' halos (whatever the Street Lamps setting): the nearest 16 within 400 m
@@ -6093,6 +6117,27 @@ struct VulkanRenderer::Impl {
             barrier(0,levels,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,t,VK_ACCESS_2_TRANSFER_READ_BIT,VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT,VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
     }
 
+    // ==== skate 2 world ==== FrameParams::colour_lut_update: new texels for the colour LUT, copied in place in this frame's command
+    // buffer (the frame slot's fence has completed, so its staging buffer is free; the image barriers order the copy behind the earlier
+    // frames' grade passes on this queue). No device wait, so a six-second cube blend costs one 128 KB copy a frame.
+    void record_colour_lut_update(VkCommandBuffer cb, const std::shared_ptr<const assets::SkateTexture>& texels) {
+        if (!texels || texels == colour_lut_uploaded || colour_lut_textures.empty()) return;
+        if (texels->width != 1024 || texels->height != 32 || texels->rgba.size() != 1024 * 32 * 4)
+            throw std::invalid_argument("colour LUT update must contain original32^3 RGB");
+        const auto bytes = static_cast<VkDeviceSize>(texels->rgba.size());
+        auto& staging = colour_lut_staging[frame];
+        if (staging.size < bytes) {
+            destroy(staging);
+            staging = make_buffer(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        }
+        void* mapped = nullptr;
+        check(vkMapMemory(device, staging.memory, 0, bytes, 0, &mapped), "vkMapMemory(colour LUT)");
+        std::memcpy(mapped, texels->rgba.data(), texels->rgba.size());
+        vkUnmapMemory(device, staging.memory);
+        record_rgba_update(cb, staging.buffer, 0, colour_lut_textures.back().image, 1024, 32);
+        colour_lut_uploaded = texels;
+    }
+
     void record_animated_decals(VkCommandBuffer cb) {
         std::vector<AnimatedDecal*> updates;
         VkDeviceSize bytes = 0;
@@ -6830,6 +6875,7 @@ struct VulkanRenderer::Impl {
         check(vkBeginCommandBuffer(cb, &begin), "vkBeginCommandBuffer");
         stream_record(cb); // world texture streaming: copies + this frame's descriptor writes, before any bind
         record_animated_decals(cb);
+        record_colour_lut_update(cb, p.colour_lut_update);
         ++checkpoint_frame;
         const auto checkpoint = [&](std::uintptr_t pass) { // HOST diagnostic (report_checkpoints): marker = frame * 64 + pass
             if (cmd_set_checkpoint) cmd_set_checkpoint(cb, reinterpret_cast<const void*>(static_cast<std::uintptr_t>(checkpoint_frame * 64 + pass)));

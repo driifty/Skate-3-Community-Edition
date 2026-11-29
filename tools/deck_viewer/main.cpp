@@ -4451,25 +4451,30 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         if(mission_host)mission_host->set_custom_maps(custom_districts); // ==== custom maps ==== their Locations rows travel to the .blend
         // ==== skate 2 world ==== San Vanelona's teleports in the Locations tab: Skate 2's own pause Map groups (Landmarks, Plazas, Skate
         // Parks, Spawn Points: missions/skate2_challenge.hpp skate2_teleport_groups), each place at its start locator in BAM_Sim.loc. A row
-        // teleports in San Vanelona and travels there from a Skate 3 district (MissionHost::add_map_district). HOST: the four category
-        // labels; Skate 2 places the player standing (off the board), this port's location teleport as for Skate 3's rows.
+        // teleports in San Vanelona and travels there from a Skate 3 district (MissionHost::add_map_district). One entry, "New San Van"
+        // (user 2026-11-29, through ce-skate1: "do skate 2 as new san van and get it to organize it like yours are with the sub headers"),
+        // the four groups its header rows (MapLocation::section, as Skate 1's list). HOST: the entry and header labels; Skate 2 places the
+        // player standing (off the board), this port's location teleport as for Skate 3's rows.
         if(mission_host&&skate3::assets::skate2_world_available())try{
             static std::vector<skate3::missions::MapDistrict> skate2_districts;
             if(skate2_districts.empty())if(const auto skate2_data=skate3::assets::find_skate2_data()){
                 if(!online_skate2_db)online_skate2_db=std::make_shared<skate3::missions::Skate2Database>(*skate2_data/"db"/"db.big");
                 skate3::assets::WorldArchive skate2_world(skate3::assets::skate2_world_location(*skate2_data));
                 const auto skate2_locations=skate3::assets::read_skate2_locations(skate2_world);
-                std::size_t skate2_count=0;
+                std::size_t skate2_count=0,skate2_groups=0;
+                skate3::missions::MapDistrict d;d.world=std::string(assets::kSkate2WorldStem);d.title="New San Van";
                 for(const auto& group:skate3::missions::skate2_teleport_groups(*online_skate2_db)){
-                    skate3::missions::MapDistrict d;d.world=std::string(assets::kSkate2WorldStem);
-                    d.title=group.title_id=="ID_STUFFMENU_CATEGORY_LANDMARKS"?"San Vanelona: Landmarks":group.title_id=="ID_STUFFMENU_CATEGORY_LANDMARK_PLAZAS"?"San Vanelona: Plazas"
-                        :group.title_id=="ID_STUFFMENU_CATEGORY_LANDMARK_PARKS"?"San Vanelona: Skate Parks":"San Vanelona: Spawn Points";
+                    const std::string section=group.title_id=="ID_STUFFMENU_CATEGORY_LANDMARKS"?"Landmarks":group.title_id=="ID_STUFFMENU_CATEGORY_LANDMARK_PLAZAS"?"Plazas"
+                        :group.title_id=="ID_STUFFMENU_CATEGORY_LANDMARK_PARKS"?"Skate Parks":"Spawn Points";
+                    std::size_t placed=0;
                     for(const auto& place:group.places)if(const auto* l=skate3::assets::find_skate2_location(skate2_locations,place.locator)){
                         skate3::missions::MapLocation ml;ml.id="fe:skate2_"+place.name;ml.title=place.title_id.empty()?place.name:place.title_id;ml.locator=place.locator;ml.transform=l->transform;
-                        d.locations.push_back(std::move(ml));++skate2_count;}
-                    if(!d.locations.empty())skate2_districts.push_back(std::move(d));
+                        ml.section=section;
+                        d.locations.push_back(std::move(ml));++skate2_count;++placed;}
+                    if(placed)++skate2_groups;
                 }
-                std::cout<<"SKATE2_WORLD "<<skate2_count<<" teleports in "<<skate2_districts.size()<<" Locations groups (Skate 2 fe_location_group)\n";
+                if(!d.locations.empty())skate2_districts.push_back(std::move(d));
+                std::cout<<"SKATE2_WORLD "<<skate2_count<<" teleports in "<<skate2_groups<<" sections of the Locations entry \"New San Van\" (Skate 2 fe_location_group)\n";
             }
             for(const auto& d:skate2_districts)mission_host->add_map_district(d);
         }catch(const std::exception& e){std::cout<<"SKATE2_WORLD teleports unavailable: "<<e.what()<<'\n';}
@@ -18079,7 +18084,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 if(online_free?std::none_of(online_data.free_skate.begin(),online_data.free_skate.end(),[&](const auto& online_f){return online_f.name==online_p.name;}):!online_s.challenge_info(online_p.name))continue;
                                 std::string online_title=online_p.title_id.empty()?std::string():menu->localize_utf8(online_p.title_id);
                                 if(online_title.empty()||online_title==online_p.title_id)online_title=online_p.name;
-                                online_data.skate2.push_back({online_p.name,online_title,online_p.area.empty()?std::string("San Vanelona"):online_p.area,online_p.net_type});}
+                                online_data.skate2.push_back({online_p.name,online_title,online_p.area.empty()?std::string("New San Van"):online_p.area,online_p.net_type});}
                         }
                         for(const auto& online_g:online_s.sessions()){
                             const int online_t=online_type_of(online_g.net_type);
@@ -18089,7 +18094,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 if(!online_place.empty())online_place[0]=static_cast<char>(std::toupper(static_cast<unsigned char>(online_place[0])));}
                             const std::string online_kind=online_t>=0?menu->localize_utf8(online_data.types[static_cast<std::size_t>(online_t)].label):menu->localize_utf8("ID_FREESKATEOPTION_START");
                             const bool online_custom_map=online_g.map!="sanvanelona"&&online_g.map!="university"&&online_g.map!="downtown"&&online_g.map!="industrial";
-                            const std::string online_district=online_custom_map?online_g.map+" (custom map)":online_g.map=="sanvanelona"?std::string("San Vanelona (Skate 2)"):menu->localize_utf8(online_g.map=="university"?"ID_DISTRICT_UNIVERSITY":online_g.map=="downtown"?"ID_DISTRICT_DOWNTOWN":"ID_DISTRICT_INDUSTRY");
+                            const std::string online_district=online_custom_map?online_g.map+" (custom map)":online_g.map=="sanvanelona"?std::string("New San Van (Skate 2)"):menu->localize_utf8(online_g.map=="university"?"ID_DISTRICT_UNIVERSITY":online_g.map=="downtown"?"ID_DISTRICT_DOWNTOWN":"ID_DISTRICT_INDUSTRY");
                             online_data.sessions.push_back({"join:"+std::to_string(online_g.game),online_kind+": "+online_place+" ("+std::to_string(online_g.players)+"/"+std::to_string(online_g.max_players)+")",
                                 online_district+". "+std::to_string(online_g.players)+" / "+std::to_string(online_g.max_players)+(online_g.in_progress?". A round is under way: you watch until the next one.":"."),online_g.name});
                         }

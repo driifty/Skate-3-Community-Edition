@@ -94,6 +94,9 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
         // TU3's UV scroll (scrollincandescent_defaultVS), whichever pixel path draws the material: the same world bank, speeds in words
         // 28 / 29. Without native_world map.frag keeps its diagnostic shading (the flag gates only map.vert's scroll).
         if(m.uv_scroll_params){v.reserved[1]=m.uv_scroll_params;v.flags|=visual_material_flags::uv_scroll;}
+        // ==== skate 2 world ==== a Skate 2 terrain's inputs: the bank in reserved[1] (no flag bit is free; map.frag knows the terrain
+        // by its skate2_lightmap flag and the bank's word 31 'S2TR')
+        if(m.skate2_terrain_params)v.reserved[1]=m.skate2_terrain_params;
         // ==== skate 2 world ==== Skate 2's sky (retail_world.cpp marks it): its own formula in map.frag, the detail texture in the decal slot
         for (const auto& p : m.retail->parameters)
             if (p.name == "__skate2_sky") {

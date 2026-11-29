@@ -76,6 +76,10 @@ struct SkateMaterial {
     // scrollincandescent_defaultVS UV scroll map.vert runs. The bank (viewer/src/retail_world.cpp) holds i_uAnimationSpeed /
     // i_vAnimationSpeed in words 28 / 29 (research/UV_SCROLL_TICKER.md).
     std::uint32_t uv_scroll_params{};
+    // ==== skate 2 world ==== HOST bank attachment, not a wire field: a Skate 2 `baseterrain` / `decalterrain` material whose
+    // terrain_material.wgsl inputs (second layer, macro overlay, the blend's m_params) the bank holds (viewer/src/retail_world.cpp
+    // apply_skate2_terrain; word 31 'S2TR'); map.frag's Skate 2 path blends its two layers (research/SKATE2_WORLD.md "Terrain").
+    std::uint32_t skate2_terrain_params{};
     // HOST, not wire fields (research/TREE_ANIMATION.md): the district loader stored this `animated.*` mesh's TEXCOORD1 z / w (TU3's
     // per-vertex sway weights, signed normalized) in the vertices' decal_uv; retail_world.cpp sets tree_animation for a `treeanimate`
     // material whose bank holds m_params[0..2] (words 0, 48, 52), so map.vert runs treeanimate_defaultVS's sway.

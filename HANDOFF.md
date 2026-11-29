@@ -29,6 +29,62 @@ LIVE AREAS (as of 2026-11-29; the latest entry for each is in full below; GitHub
 
 ENTRIES, NEWEST FIRST
 
+COMMUNITY EDITION: SKATE 2 MAP: SKATE 2'S COLOUR GRADE + TERRAIN + SUN + FOG / SKY (2026-11-29, branch `skate2-map` from main
+03ea4d94, worktree ..\skate3-ce-skate2, side session ce-skate2 from the CE main session; user: "gonna be working skate 2 map as its
+still off", "i wanna grab the lut for skate 2 so it looks like skate 2", with their port vs retail shots of a jungle spot: rocks green,
+sun / grade off; then "ye do the sun" with retail / port shots at the Pure park; then "Do sky and fog")
+- Fog and sky: San Vanelona had no fog and a fixed default sky. Now Skate 2's per area: eFog / eSky (WorldPainter layers 15 / 16) at the
+  camera -> fog_* / sky_* -> material_fog / material_sky (22 / 23 in skater.vlt), blended over 5 s from `default` as
+  RenderMan::UpdateWorldPainterAttribs; g_FogK1 / g_FogColour on every San Vanelona map material (PS_Fog_Bloom_Tone) and on the
+  characters' fogged programs, the blended m_params on Skate 2's sky. Skate2EnvironmentBlend (assets/skate2_grade), FrameParams::
+  skate2_*, ShadowUniform/map.frag skate2_environment[5]. HOST A/B SKATE3_SKATE2_ENV=0; diagnostic SKATE3_SKATE2_TONE=1 (no double
+  x1.41: darker, further from retail; off). research/SKATE2_WORLD.md 3f. Checked hidden: Pure park fog_dark + sky_pure (pale
+  yellow-white sky as retail), Waterfront fog_waterfront + sky_waterfront, University unchanged.
+- Locations: the four "San Vanelona: Landmarks / Plazas / Skate Parks / Spawn Points" entries are ONE entry "New San Van" with those
+  four as header rows (user to ce-skate1, passed on 2026-11-29: "do skate 2 as new san van and get it to organize it like yours are
+  with the sub headers"). ce-skate1's hunks applied as they are (MapLocation::section in missions runtime.hpp, the header rows in
+  viewer/examples/mission_host.hpp; notes ce-skate1-sections.patch), so skate1 and skate2-map merge clean there; main.cpp sets the
+  sections. Checked hidden (University, challenge_map > tab_next > search "new san"): New San Van, Landmarks ... Skate Parks headers,
+  37 places. Then (user to ce-skate1, passed on: "it should say san van for skate 1 and skate 2 is gonna say new san van") the
+  other visible Skate 2 names too: the world row (world_directory.hpp add_skate2), the Online "Skate 2" tab's header / helper / row
+  descriptions (mission_host.hpp) and the session list's district (main.cpp) say "New San Van" (ce-skate1 renames only Skate 1's
+  rows, "San Van"; not the same lines). Left: the launcher's file-status text (launcher/backend/game_files.py "...and San
+  Vanelona"), the installer manifest and code comments.
+- Sun: San Vanelona was lit by University's sun_position. Now Skate 2's (RenderMan::UpdateRenderParams, Rust render_environment.rs):
+  the world render location's sun-map flag -> the sun_bam map (miscboot.big globaltextures.rx2, 64 x 64) sampled at the skater each
+  frame -> g_vLightDir; at the Waterfront (-0.50, 0.30, 0.81), 17 degrees up. It drives the cascade / world / park shadows
+  (DebugViewer::world_sun), the characters' g_vLightDir and the Skate 2 sky's sun (FrameParams::world_sun -> host_sun.w = 1 in
+  map.frag), terrain kd. assets::Skate2Sun; HOST A/B SKATE3_SKATE2_SUN=0; research/SKATE2_WORLD.md 3e. Checked hidden at the Pure park
+  (975.5, -59.85, 948, yaw 320, the user's spot from the test build's last_run.log): shadow toward the camera, sky glow upper left, as
+  retail. Not by hand; ctest not run.
+- Colour grade: San Vanelona had none (University's cc_financial is not shipped). Now Skate 2's own: its 22 shipped colour cubes
+  (data\big\colourcubes.big, skater.vlt colour_cube), the one painted under the camera (WorldPainter eColorCube, read from the district
+  read's Sim pass, 536 tiles), blended over 6 s as PostFX::UpdateColourCube; the LUT is updated in place each frame
+  (FrameParams::colour_lut_update, no device wait). assets/skate2_grade.{hpp,cpp}; research/SKATE2_WORLD.md 3c.
+- Terrain: the 813 terrain.* materials (baseterrain / decalterrain) drew their first layer only (rock faces as grass). Now Skate 2's
+  terrain_tone (Rust terrain_material.wgsl): rock / grass by slope from skater.vlt m_params[1], macro overlay, normal-map relief (kd).
+  world_district.cpp binds diffuse2 (Skate 2 materials only), retail_world.cpp apply_skate2_terrain fills the material bank, map.frag's
+  Skate 2 path draws it. HOST A/B: SKATE3_SKATE2_TERRAIN=0. research/SKATE2_WORLD.md 3d.
+- Checked (build/game Release; hidden, muted, no pad, Easy, scratch profile): the Waterfront start (cube cc_waterfront, grade vs
+  --no-grade), m_6b_01_filmfriend_rainforest (mound grass -> stone + moss, A/B), University unchanged (COLOUR_GRADE off as before).
+  NOT checked: the user's jungle spot (location asked), ctest, by hand on screen. Sky banding is older (there with --no-grade too).
+- Open: Skate 2's PostFX auto exposure + eExposure / bloom layers (retail is brighter; the port's concrete has a purple cast),
+  specular (retail's blue ground has a sheen) and kd on the other Skate 2 materials, the uv-derivative tangent frame (PROVISIONAL),
+  the cc_* / fog_* / sky_* palette typed in from the Rust port.
+- Test folder: <clone>\.TESTING BUILDS\Skate 3 Community Edition - Skate 2 Map = build 470158 (user: "Make a test build"; the
+  worktree's code; make_test_folder.py with the clone's launcher venv, --no-addon-install; skate3_map_tools.zip restored from a backup,
+  SCEPatchRuntime.dll restored with git checkout; profile + input_configs copied from the Online Fixes folder). Smoke: the folder's
+  skate 3.exe hidden / muted / no pad, San Vanelona 300 frames: SKATE2_TERRAIN 813, cube cc_waterfront, SHUTDOWN clean, validation 0.
+  Skate 2 data found through the "skate 2 data\data" folder up the tree (config.ini skate2_data empty). NOT committed.
+  Refreshed with the sun = build 199305 (skate 3.exe only: the launcher step stopped at the launcher's own pytest,
+  tests/test_mods_ui.py::test_grid_cards_share_out_the_row_and_list_rows_fill_it, failing twice, launcher untouched on this branch;
+  launcher.exe stays the 470158 one, which verifies against gamedata\sce-build.json = 199305). Smoke at the Pure park: SKATE2_SUN
+  sun_bam, cube cc_pure, SHUTDOWN clean, validation 0; the user's last_run.log put back; the run's local\ / private\ removed.
+  Refreshed again with fog / sky + New San Van = build 162227 (--skip-launcher-build: the game only, launcher.exe still 470158's).
+  Smoke (folder exe, working directory gamedata\, Pure park): New San Van 37 / 4 sections, fog_dark + sky_pure, SHUTDOWN clean,
+  validation 0; the user's last_run.log put back. .TESTING BUILDS\skate3_map_tools.zip was rewritten at 17:10 by another session
+  (not this one), left as it is. Refreshed again with the New San Van labels = build 970491 (game only); smoke clean, log put back.
+
 COMMUNITY EDITION: LAUNCHER: COSMETIC BUILDER FITS THE WINDOW (2026-11-29, branch `launcher-builder-fit` from main 87f515f3, worktree
 ..\skate3-ce-launcher-builder, side session from the CE main session; user, with a screenshot of the page squashed at ~1200 x 750:
 "cosmetic tools is completly broken with the smaller UI").

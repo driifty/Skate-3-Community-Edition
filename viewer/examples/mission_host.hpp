@@ -696,6 +696,24 @@ public:
                 if(!location.id.starts_with("park:"))row.map_offset=map_offset(d.world,location.transform[12],location.transform[14]);
                 row.map_icon="teleport"; // fe_locations.Icon default
                 district.children.push_back(std::move(row));}
+            // ==== skate 1 world ==== (user 2026-11-29: "just do the sublists like skate 3 does") a district whose locations name
+            // sections (MapLocation::section) is ONE list with a header row per section, in the sections' first-seen order, each
+            // section's rows by title; the district's "(n)" counts the places, not the headers.
+            if(std::any_of(d.locations.begin(),d.locations.end(),[](const auto& l){return !l.section.empty();})){
+                std::vector<std::string> order;
+                for(const auto& l:d.locations)if(std::find(order.begin(),order.end(),l.section)==order.end())order.push_back(l.section);
+                std::vector<assets::ChallengeMapModel::Item> listed;
+                for(const auto& section:order){
+                    std::vector<assets::ChallengeMapModel::Item> rows;
+                    for(std::size_t i=0;i<d.locations.size();++i)if(d.locations[i].section==section)rows.push_back(district.children[i]);
+                    std::stable_sort(rows.begin(),rows.end(),[](const auto& a,const auto& b){return a.text<b.text;});
+                    if(rows.empty())continue;
+                    if(!section.empty()){assets::ChallengeMapModel::Item head;head.text=text(section);head.header=true;head.selectable=false;head.can_travel=false;listed.push_back(std::move(head));}
+                    for(auto& row:rows)listed.push_back(std::move(row));
+                }
+                district.listed=static_cast<int>(d.locations.size());
+                district.children=std::move(listed);
+            }else
             std::stable_sort(district.children.begin(),district.children.end(),[](const auto& a,const auto& b){return a.text<b.text;});
             if(district.children.empty())continue;
             if(!d.group.empty()){
@@ -854,7 +872,7 @@ public:
             }
             if(online.skate2_available&&!online.skate2.empty()){ // ---- Skate 2: San Vanelona's own online games (shared with Skate 2 PC port players) ----
                 assets::ChallengeMapModel::Listing listing;
-                listing.items.push_back(header("San Vanelona (Skate 2)"));
+                listing.items.push_back(header("New San Van (Skate 2)")); // the world's name (user 2026-11-29: "skate 2 is gonna say new san van")
                 // HOST layout: the Skate 2 port's own menus split free skate and versus (FreeskateMatch / CustomMatch); here one tab, free
                 // skate first, then a category a type in the Versus tab's order, rows grouped by area (sorted), each a place to open a game at.
                 static constexpr std::array<std::pair<int,std::string_view>,5> types{{{8,"ID_FREESKATEOPTION_START"},{0,"ID_MAP_FILTER_CHALLENGETYPES_SPOTBATTLE"},
@@ -864,12 +882,12 @@ public:
                     for(const auto& p:online.skate2)if(p.net_type==net_type)places.push_back(&p);
                     if(places.empty())continue;
                     std::stable_sort(places.begin(),places.end(),[](const auto* a,const auto* b){return a->area!=b->area?a->area<b->area:a->title<b->title;});
-                    Item category;category.text=text(std::string(label));category.helper=text("Skate 2's own online games in San Vanelona");category.listed=0;
+                    Item category;category.text=text(std::string(label));category.helper=text("Skate 2's own online games in New San Van");category.listed=0;
                     std::string area;
                     for(const auto* p:places){
                         if(p->area!=area){area=p->area;category.children.push_back(header(area));}
                         Item row;row.mission_id=net_type==8?"online:free:"+p->name:"online:"+p->name;row.text=text(p->title);
-                        row.description=text(area+", San Vanelona (Skate 2). "+(net_type==8?std::string("An online free skate with Skate 2 PC port players."):
+                        row.description=text(area+", New San Van (Skate 2). "+(net_type==8?std::string("An online free skate with Skate 2 PC port players."):
                             std::string("Skate 2's own challenge at this spot, shared with Skate 2 PC port players.")));
                         row.map_icon=net_type==8?"teleport":"";place(row);
                         category.children.push_back(std::move(row));++category.listed;

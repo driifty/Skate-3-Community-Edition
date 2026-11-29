@@ -5,6 +5,7 @@
 #include "skate3/assets/world_cull.hpp"
 #include "skate3/assets/skate1_world.hpp"
 #include "skate3/assets/skate2_world.hpp" // ==== skate 2 world ====
+#include "skate3/assets/skate2_grade.hpp" // ==== skate 2 world ====
 #include "skate3/assets/apt_renderer.hpp"
 #include "skate3/assets/skate_map.hpp"
 #include "skate3/assets/skater_model.hpp"
@@ -524,7 +525,9 @@ struct NativeDistrict { assets::District district; std::optional<assets::Distric
                         std::optional<assets::WorldWater> water; std::string water_error; double ms = 0; bool reused = false;
                         std::shared_ptr<const assets::WorldCullData> cull; std::shared_ptr<const assets::District> proxy; double proxy_ms = 0; std::string proxy_error, proxy_row;
                         std::vector<assets::StreamCollection> pres_collections;
-                        std::shared_ptr<const assets::WorldCullData> proxy_cull; }; // the proxy models' islands (same read)
+                        std::shared_ptr<const assets::WorldCullData> proxy_cull;  // the proxy models' islands (same read)
+                        // ==== skate 2 world ==== the eColorCube layer's records (assets/skate2_grade.hpp), from the same read
+                        std::shared_ptr<const std::vector<assets::Skate2CubeLayerRecord>> skate2_cube_layer; };
 NativeDistrict load_native_district(const DistrictStream& s, const std::string& stem) {
     static std::mutex mutex;
     static std::shared_ptr<const NativeDistrict> retained;
@@ -561,8 +564,20 @@ NativeDistrict load_native_district(const DistrictStream& s, const std::string& 
     auto archive = open_district_archive(s, stem);
     assets::WorldCullCollector cull; // ==== culling ==== TU3's islands / anti-frustum quads from the same decode (research/RENDER_CULL_LOD.md)
     assets::DistrictLoadOptions load_options;
+    std::mutex cube_layer_mutex; // ==== skate 2 world ==== on_asset runs on the decode threads
+    std::vector<assets::Skate2CubeLayerRecord> cube_layer;
+    std::string cube_layer_error;
     load_options.on_asset = [&](std::string_view stream, const assets::AtocRecord& record, std::span<const std::uint8_t> bytes) {
         cull.add(stream, record, bytes);
+        if (!s.skate2.empty() && stream == "Sim") { // ==== skate 2 world ==== the colour grade's painted layer (assets/skate2_grade.hpp)
+            std::vector<assets::Skate2CubeLayerRecord> found;
+            try { assets::collect_skate2_cube_layer(bytes, record.asset_id, found); }
+            catch (const std::exception& e) { std::lock_guard l(cube_layer_mutex); if (cube_layer_error.empty()) cube_layer_error = e.what(); }
+            if (!found.empty()) {
+                std::lock_guard l(cube_layer_mutex);
+                for (auto& r : found) cube_layer.push_back(std::move(r));
+            }
+        }
     };
     // ==== skate 2 world ==== the dynamic hulls a free roam keeps (assets/skate2_world.hpp): read into the district with the city
     std::vector<std::unique_ptr<assets::WorldArchive>> hulls;
@@ -575,6 +590,10 @@ NativeDistrict load_native_district(const DistrictStream& s, const std::string& 
             } catch (const std::exception& e) { std::cout << "SKATE2_WORLD dynamic hull " << hull << " unreadable: " << e.what() << '\n'; }
         }
     out->district = assets::load_district(*archive, load_options);
+    if (!s.skate2.empty()) {
+        if (!cube_layer_error.empty()) std::cout << "SKATE2_GRADE a Sim asset's layer records unreadable: " << cube_layer_error << '\n';
+        out->skate2_cube_layer = std::make_shared<const std::vector<assets::Skate2CubeLayerRecord>>(std::move(cube_layer));
+    }
     try { out->cull = std::make_shared<assets::WorldCullData>(cull.finish(archive->table("Pres"), archive->district())); }
     catch (const std::exception& e) { std::cout << "MAP_ISLANDS cull data unreadable: " << e.what() << '\n'; }
     try { // ==== proxy world ==== the Pres stream's cell records (.xss boxes + .xsm names): TU3's residency grid
@@ -1123,6 +1142,23 @@ struct DebugViewer::Impl {
     std::unordered_map<std::string, std::uint32_t> world_texture_ids; // streamed key -> one-based map texture id
     std::optional<assets::WorldSky> native_sky; // the world row's sky read from the game data (native districts)
     bool skate2_world = false; // ==== skate 2 world ==== the district is Skate 2's San Vanelona (DistrictStream::skate2)
+    std::filesystem::path skate2_data; // ==== skate 2 world ==== its Skate 2 data folder (DistrictStream::skate2)
+    std::shared_ptr<const std::vector<assets::Skate2CubeLayerRecord>> skate2_cube_layer; // ==== skate 2 world ==== from the district read
+    // ==== skate 2 world ==== Skate 2's colour grade (assets/skate2_grade.hpp): the painted cube under the camera, blended like PostFX.
+    std::shared_ptr<const assets::Skate2ColourGrade> skate2_grade;
+    assets::ColourCubeBlend skate2_cube_blend;
+    std::uint64_t skate2_cube_logged = 0;
+    bool skate2_cube_on = false; // the cube grades the frame (options.colour_grade)
+    // ==== skate 2 world ==== Skate 2's fog and sky (assets/skate2_grade.hpp Skate2EnvironmentBlend): eFog / eSky at the camera.
+    assets::Skate2EnvironmentBlend skate2_environment_blend;
+    bool skate2_environment_on = false;
+    std::uint64_t skate2_fog_logged = 0, skate2_sky_logged = 0;
+    // ==== skate 2 world ==== Skate 2's sun (assets/skate2_grade.hpp Skate2Sun): its sun map at the skater, each frame.
+    std::shared_ptr<const assets::Skate2Sun> skate2_sun;
+    std::optional<Vec3> skate2_sun_now;
+    Vec3 skate2_sun_logged{};
+    // The sun the shadows are fitted to: Skate 2's own in its world, else the render location's sun_position.
+    Vec3 world_sun() const { return skate2_sun_now ? *skate2_sun_now : retail_shadows->sun; }
     std::string district_cache_identity; // the loaded district's source (stream archive / package: path, size, time) for the load caches
     std::optional<std::array<float, 3>> stream_focus_override;
     std::optional<std::array<Vec3, 2>> replay_stream_focus;
@@ -1166,7 +1202,7 @@ struct DebugViewer::Impl {
             // 827FFFB0: a park world (S+0 = 1, outside Create-A-Skater) reads rendering/csm_park_edit, whose near-set fields are
             // cascade_shadowmap's (inherited); research/SHADOWS.md 9.
             const auto& settings = park_shadow_world() ? retail_shadows->park_cascades : retail_shadows->cascades;
-            const auto fit = fit_cascade_shadows(settings, host_shadow_sun(retail_shadows->sun), gameplay_camera.forward(), gameplay_camera.position, casters);
+            const auto fit = fit_cascade_shadows(settings, host_shadow_sun(world_sun()), gameplay_camera.forward(), gameplay_camera.position, casters);
             params.shadows = {true, fit.caster_view_projection, fit.row0, fit.row1, fit.row2,
                               settings.self_bias, settings.blur_bias, fit.weights_5, fit.weights_3};
             if (params.board_stream_includes_actor && options.shadow_location != "cas") {
@@ -1686,6 +1722,7 @@ struct DebugViewer::Impl {
             assets::WorldTextureStreamOptions texture_options;
             texture_options.stream = options.texture_streaming;
             native_cull.reset(); // only a district read from its stream carries its cull data
+            skate2_cube_layer.reset(); // ==== skate 2 world ==== likewise the colour grade's painted layer
             map_residency = {};
             map_asset_sets.clear();
             cell_pump = {};
@@ -1708,6 +1745,8 @@ struct DebugViewer::Impl {
                 } else native_start_unresolved = true; // the converter's geometric rule on the collision, below
                 district_cache_identity = district_identity(*stream, stem);
                 skate2_world = !stream->skate2.empty();
+                skate2_data = stream->skate2;
+                skate2_cube_layer = native.skate2_cube_layer;
                 native_sky = std::move(native.sky);
                 if (native_sky && native_sky->scenery) { // the sky model's background meshes (DLC_DW_MegaCompund): world geometry, drawn, not solid
                     assets::merge_skate_object(*skate, *native_sky->scenery, {0.f, 0.f, 0.f}, 0.f, "sky scenery");
@@ -2421,6 +2460,13 @@ struct DebugViewer::Impl {
             catch(const std::exception& e){std::cout<<"NATIVE_WORLD unavailable: "<<e.what()<<'\n';}
         }
         #endif
+        // ==== skate 2 world ==== Skate 2's terrain (rock / grass by slope): its second layer, overlay and blend into the material bank
+        // HOST A/B: SKATE3_SKATE2_TERRAIN=0 leaves the terrain on its first layer (the look before)
+        static const bool skate2_terrain_off = [] { char* v = nullptr; std::size_t n = 0; const bool off = _dupenv_s(&v, &n, "SKATE3_SKATE2_TERRAIN") == 0 && v && *v == '0'; std::free(v); return off; }();
+        if (skate && skate2_world && !skate2_data.empty() && !skate2_terrain_off) {
+            try { offload([&] { return apply_skate2_terrain(*skate, skate2_data); }); }
+            catch (const std::exception& e) { std::cout << "SKATE2_TERRAIN unavailable: " << e.what() << '\n'; }
+        }
         for (auto& merge : deferred_object_renders) merge(); // ==== object dropper ==== after the native world frames (see above)
         deferred_object_renders.clear();
         if (skate) for (const auto& object : options.dropper_palette) { // the live dropper's materials / textures (no geometry)
@@ -2740,7 +2786,41 @@ struct DebugViewer::Impl {
                 params.ambient_occlusion={options.custom_map->file.grade.ao_intensity,options.custom_map->file.grade.ao_radius};
                 std::cout<<"AMBIENT_OCCLUSION the map's own: intensity "<<params.ambient_occlusion.intensity<<", radius "<<params.ambient_occlusion.radius<<" m\n";
             }
-            else try{if(options.colour_grade){renderer->set_colour_lut_texture(load_retail_colour_lut(*options.game_big_dir,options.shadow_location,options.shipped_cube_candidate));params.bloom.colour_grade=true;}}catch(const std::exception& e){std::cout<<"COLOUR_GRADE off: "<<e.what()<<'\n';}
+            else if(!skate2_world)try{if(options.colour_grade){renderer->set_colour_lut_texture(load_retail_colour_lut(*options.game_big_dir,options.shadow_location,options.shipped_cube_candidate));params.bloom.colour_grade=true;}}catch(const std::exception& e){std::cout<<"COLOUR_GRADE off: "<<e.what()<<'\n';}
+            // ==== skate 2 world ==== Skate 2's own colour grade (assets/skate2_grade.hpp): its colour cubes, the one painted under the
+            // camera (eColorCube) blended in over six seconds as PostFX::UpdateColourCube does. The LUT image starts as colour_cube/default;
+            // each frame's cube is copied in place (FrameParams::colour_lut_update), the first one at the first frame's camera.
+            skate2_grade.reset();
+            skate2_cube_blend = {};
+            skate2_cube_logged = 0;
+            skate2_cube_on = false;
+            skate2_environment_blend = {};
+            skate2_fog_logged = skate2_sky_logged = 0;
+            // The same load reads Skate 2's fog / sky collections and the eFog / eSky layers (Skate2EnvironmentBlend below), so it runs
+            // with the grade off too; only the cube waits for options.colour_grade.
+            if(skate2_world)try{
+                skate2_grade=assets::Skate2ColourGrade::load(skate2_data,skate2_cube_layer?std::span<const assets::Skate2CubeLayerRecord>(*skate2_cube_layer):std::span<const assets::Skate2CubeLayerRecord>{});
+                if(options.colour_grade){
+                    const auto* first=skate2_grade->cube(assets::kSkate2DefaultColourCube);
+                    if(!first)throw std::runtime_error("colour_cube/default names no shipped cube");
+                    renderer->set_colour_lut_texture(*first);params.bloom.colour_grade=true;skate2_cube_on=true;
+                    std::cout<<"COLOUR_GRADE Skate 2's colour cubes (default "<<first->name<<"; the painted cube under the camera)\n";
+                }
+            }catch(const std::exception& e){skate2_grade.reset();skate2_cube_on=false;std::cout<<"COLOUR_GRADE Skate 2 off: "<<e.what()<<'\n';}
+            // HOST A/B: SKATE3_SKATE2_ENV=0 leaves San Vanelona unfogged with Skate 2's default sky (the look before)
+            static const bool skate2_env_off = [] { char* v = nullptr; std::size_t n = 0; const bool off = _dupenv_s(&v, &n, "SKATE3_SKATE2_ENV") == 0 && v && *v == '0'; std::free(v); return off; }();
+            skate2_environment_on = skate2_grade && !skate2_env_off;
+            if(skate2_grade)std::cout<<"SKATE2_ENV "<<(skate2_environment_on?"on: Skate 2's fog and sky, blended by WorldPainter's eFog / eSky at the camera":"off (SKATE3_SKATE2_ENV=0)")<<'\n';
+            // ==== skate 2 world ==== Skate 2's sun (assets/skate2_grade.hpp Skate2Sun): the world location's sun vector, or its sun map
+            // sampled at the skater each frame, in place of University's sun_position for the shadows, the characters and the sky.
+            // HOST A/B: SKATE3_SKATE2_SUN=0 keeps University's sun (the look before).
+            static const bool skate2_sun_off = [] { char* v = nullptr; std::size_t n = 0; const bool off = _dupenv_s(&v, &n, "SKATE3_SKATE2_SUN") == 0 && v && *v == '0'; std::free(v); return off; }();
+            skate2_sun.reset();
+            skate2_sun_now.reset();
+            if(skate2_world&&!skate2_data.empty()&&!skate2_sun_off)try{
+                skate2_sun=offload([&]{return assets::Skate2Sun::load(skate2_data);});
+                std::cout<<"SKATE2_SUN "<<skate2_sun->describe()<<'\n';
+            }catch(const std::exception& e){skate2_sun.reset();std::cout<<"SKATE2_SUN off (University's sun): "<<e.what()<<'\n';}
             // ==== skate 2 world ==== Skate 2 lights its world at g_envattributes[2].x = 1 (its Vault default; the Rust port's
             // envattributes2.x) with no auto exposure: Skate 2's lightmap / sky programs are authored for it, where University's
             // authored maximum (2.5) washed San Vanelona out. PROVISIONAL: Skate 2's WorldPainter exposure layer (eExposure 17) is not read.
@@ -3124,6 +3204,54 @@ struct DebugViewer::Impl {
         params.debug_on_top = on_top;
         params.view_projection = camera.view_projection(static_cast<float>(internal.width) / static_cast<float>(internal.height));
         params.camera_position = camera.position;
+        params.skate2_environment = false;
+        if (skate2_grade && skate2_environment_on) { // ==== skate 2 world ==== _PrepareWorldPainterData's eFog / eSky keys, UpdateWorldPainterAttribs
+            const auto fog_key = skate2_grade->layer_key(assets::Skate2Layer::fog, camera.position.x, camera.position.z);
+            const auto sky_key = skate2_grade->layer_key(assets::Skate2Layer::sky, camera.position.x, camera.position.z);
+            const auto e = skate2_environment_blend.update(*skate2_grade, fog_key, sky_key, dt);
+            params.skate2_environment = true;
+            static const bool skate2_tone = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_SKATE2_TONE") == 0 && v && *v == '1'; std::free(v); return on; }();
+            params.skate2_tone = skate2_tone; // diagnostic A/B (FrameParams::skate2_tone)
+            params.skate2_fog_k1 = e.fog_k1;
+            params.skate2_fog_colour = e.fog_colour;
+            params.skate2_sky = e.sky;
+            if (skate2_environment_blend.fog_key() != skate2_fog_logged || skate2_environment_blend.sky_key() != skate2_sky_logged) {
+                skate2_fog_logged = skate2_environment_blend.fog_key();
+                skate2_sky_logged = skate2_environment_blend.sky_key();
+                std::cout << "SKATE2_ENV fog " << (fog_key ? skate2_grade->name(fog_key) : std::string("none (default)")) << ", sky "
+                          << (sky_key ? skate2_grade->name(sky_key) : std::string("none (default)")) << " at " << camera.position.x << ','
+                          << camera.position.z;
+                if (const auto f = skate2_grade->fogs().find(fog_key); f != skate2_grade->fogs().end())
+                    std::cout << " | fog colour " << f->second.colour[0] << ',' << f->second.colour[1] << ',' << f->second.colour[2] << " near "
+                              << f->second.start << " far " << f->second.end << " max " << f->second.strength << " power " << f->second.power;
+                if (const auto s = skate2_grade->skies().find(sky_key); s != skate2_grade->skies().end())
+                    std::cout << " | sky " << s->second[0][0] << ',' << s->second[0][1] << ',' << s->second[0][2] << ',' << s->second[0][3] << " / "
+                              << s->second[1][0] << ',' << s->second[1][1] << ',' << s->second[1][2] << ',' << s->second[1][3];
+                std::cout << '\n';
+            }
+        }
+        if (skate2_grade && skate2_cube_on) { // ==== skate 2 world ==== _PrepareWorldPainterData: eColorCube at the camera's (x, z), then UpdateColourCube
+            const auto key = skate2_grade->key_at(camera.position.x, camera.position.z);
+            if (auto texels = skate2_cube_blend.update(*skate2_grade, key, dt)) params.colour_lut_update = std::move(texels);
+            if (skate2_cube_blend.target() != skate2_cube_logged) {
+                skate2_cube_logged = skate2_cube_blend.target();
+                std::cout << "SKATE2_GRADE cube " << skate2_grade->name(skate2_cube_logged) << " at " << camera.position.x << ',' << camera.position.z
+                          << " (painted " << (key ? skate2_grade->name(key) : std::string("none")) << ")\n";
+            }
+        }
+        params.world_sun = {};
+        if (skate2_sun) { // ==== skate 2 world ==== UpdateRenderParams: g_vLightDir from the sun map at the local skater's hips, else the camera
+            Vec3 at = camera.position;
+            if (const BodyTransform* b = body(options.skater_body_id)) at = {b->position[0], b->position[1], b->position[2]};
+            const auto s = skate2_sun->at(at.x, at.y, at.z);
+            skate2_sun_now = Vec3{s[0], s[1], s[2]};
+            params.world_sun = *skate2_sun_now;
+            const Vec3& was = skate2_sun_logged;
+            if (was.x * s[0] + was.y * s[1] + was.z * s[2] < 0.9994f) { // the first frame, then a turn of 2 degrees
+                skate2_sun_logged = *skate2_sun_now;
+                std::cout << "SKATE2_SUN toward " << s[0] << ',' << s[1] << ',' << s[2] << " at " << at.x << ',' << at.y << ',' << at.z << '\n';
+            }
+        }
         { // ==== proxy world ==== the Pres cell residency follows the stream focus (TU3: the local skater, Pres_LocalPlayerStreamerController)
             const auto f = stream_focus_point();
             params.has_stream_focus = true;
@@ -3417,7 +3545,7 @@ struct DebugViewer::Impl {
             params.world_shadow.pass = !world_skatepark;
             params.world_shadow.draw = retail_shadows->world_onto_object_shadow;
             params.world_shadow.settings = retail_shadows->world;
-            params.world_shadow.sun = host_shadow_sun(retail_shadows->sun);
+            params.world_shadow.sun = host_shadow_sun(world_sun());
             params.world_shadow.camera_row2 = gameplay_camera.forward();
             params.world_shadow.camera_position = gameplay_camera.position;
         }
@@ -3430,7 +3558,7 @@ struct DebugViewer::Impl {
             params.park_shadow.draw = params.park_shadow.park && options.dynamic_shadows;
             params.park_shadow.settings = retail_shadows->park;
             params.park_shadow.centre_mask = retail_shadows->park_cascades.centre_mask;
-            params.park_shadow.sun = host_shadow_sun(retail_shadows->sun);
+            params.park_shadow.sun = host_shadow_sun(world_sun());
             params.park_shadow.camera_row2 = gameplay_camera.forward();
             params.park_shadow.camera_position = gameplay_camera.position;
             params.park_shadow.character_top = rigid_board ? character_top : -INFINITY;

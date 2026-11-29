@@ -89,6 +89,7 @@ add_library(skate3_assets STATIC
   src/big_archive.cpp
   src/skate2_data.cpp
   src/skate2_world.cpp
+  src/skate2_grade.cpp
   src/skate1_world.cpp
   src/attrib_vlt.cpp
   src/xenos_shader.cpp

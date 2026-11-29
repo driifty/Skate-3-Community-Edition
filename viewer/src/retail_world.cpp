@@ -5,6 +5,8 @@
 #include "skate3/assets/game_data.hpp"
 #include "skate3/assets/big_archive.hpp"
 #include "skate3/assets/attrib_vlt.hpp"
+#include "skate3/assets/skate2_grade.hpp"
+#include "skate3/assets/skate2_data.hpp"
 #include "skate3/assets/world_frames.hpp"
 #include "skate3/assets/cas_parts.hpp"
 #include "skate3/assets/cas_sources.hpp"
@@ -97,16 +99,7 @@ assets::SkateTexture load_retail_colour_lut(const std::filesystem::path& big,std
         if(candidates.size()==1){bytes=boot.read(*candidates[0]);selected=candidates[0]->path;std::cout<<"COLOUR_CUBE_CANDIDATE requested="<<name<<" absent; unique shipped="<<selected<<" [selection INFERRED]\n";}
     }
     if(bytes.size()!=32*32*32*3)throw std::runtime_error("grade: missing/unsupported original colour cube "+name);
-    assets::SkateTexture out;out.name=selected;out.width=1024;out.height=32;out.rgba.resize(1024*32*4);
-    std::vector<bool> seen(32*32*32);
-    for(std::uint32_t z=0;z<32;++z)for(std::uint32_t y=0;y<32;++y)for(std::uint32_t x=0;x<32;++x){
-        const auto micro=((x&7)+((4*y)&24))*4,macro=(y>>4)+2*(z>>2),bank=((y>>3)+(z>>2))&1;
-        const auto offset=2*(2*((x>>5)+macro)*256+(micro&~15u))+(micro&15)+(z&3)*256+((16*y)&16);
-        const auto swizzle=((2*((x>>3)+2*bank))&6)+bank;
-        const auto index=(256*((8*swizzle)&8)+256*((offset>>6)&7)+32*(swizzle&~1u)+8*(offset&~511u)+(offset&63))/4;
-        if(index>=seen.size()||seen[index])throw std::runtime_error("grade: invalid tiled volume permutation");seen[index]=true;
-        auto* dest=out.rgba.data()+4*(y*1024+z*32+x);for(unsigned c=0;c<3;++c)dest[c]=bytes[index*3+c];dest[3]=255;
-    }
+    auto out=assets::decode_colour_cube(bytes,selected); // assets/skate2_grade.hpp: the tiled volume as the 1024 x 32 atlas
     std::cout<<"RETAIL_COLOUR_LUT "<<selected<<" [original tiled RGB; flattening bridge]\n";return out;
 }
 RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std::filesystem::path& big,std::string_view location,const assets::WorldSky* native_sky,
@@ -615,5 +608,85 @@ RetailWorldLighting load_retail_world_materials(assets::SkateMap& map,const std:
                  <<" unsupported [translated programs; PCA tables "<<(lighting.has_water?"loaded":"missing")<<"]\n";
     std::cout<<"NATIVE_WORLD skatepark: "<<world_skatepark<<" static world materials with a `skatepark` program [WorldPresEntity::Update 0x82791CC0: used while the world is a skate.Park]\n";
     return lighting;
+}
+
+// ==== skate 2 world ==== (research/SKATE2_WORLD.md "Terrain") Skate 2's baseterrain / decalterrain (the Rust port's
+// terrain_material.wgsl terrain_tone and render_inspection.rs environment_material): i_diffuse at the uv, i_diffuse2 / i_normal2 at
+// uv x diffuse2UVScale, i_macrooverlay at uv x macroOverlayUVScale with contrast macroOverlayOpacity, the blends from m_params[1]
+// (normal blend exponent / offset, surface blend exponent / offset) and m_params[0].y the colour's multiplier. The material's own
+// scalars come from its RX2 material table (the reader's parameters), m_params from Skate 2's skater.vlt material_baseterrain /
+// material_decalterrain. Bank words (the 96-word rows of __native_world_inputs, unused for these materials since TU3 has no terrain
+// program): 0..3 m_params[1], 4..7 m_params[0], 8 macroOverlayUVScale, 9 macroOverlayOpacity, 10 diffuse2UVScale, 12 diffuse2,
+// 13 macrooverlay, 14 normal2 (texture ids, 0 = none), 31 'S2TR'.
+std::size_t apply_skate2_terrain(assets::SkateMap& map,const std::filesystem::path& skate2_data){
+    constexpr std::uint32_t width=256,words_per_material=96,signature=0x53325452u; // 'S2TR'
+    std::shared_ptr<const assets::AttribDatabase> vault;
+    try{vault=assets::skate2_vault(skate2_data);}catch(const std::exception& e){std::cout<<"SKATE2_TERRAIN off: "<<e.what()<<'\n';return 0;}
+    // the material bank: the native world's when the map has one, else a new one of the same layout
+    std::uint32_t bank_id=0;
+    for(const auto& m:map.materials)if(m.native_world_params){bank_id=m.native_world_params;break;}
+    if(bank_id&&(bank_id>map.textures.size()||map.textures[bank_id-1].name!="__native_world_inputs"))bank_id=0;
+    const std::size_t total=map.materials.size()*words_per_material;
+    if(!bank_id){
+        assets::SkateTexture bank;bank.name="__native_world_inputs";bank.width=width;
+        bank.height=static_cast<std::uint32_t>((total+width-1)/width);bank.rgba.resize(std::size_t(width)*bank.height*4);
+        map.textures.push_back(std::move(bank));bank_id=static_cast<std::uint32_t>(map.textures.size());
+    }
+    auto& bank=map.textures[bank_id-1];
+    if(bank.rgba.size()<total*4)throw std::runtime_error("skate 2 terrain: the material bank is smaller than the map's materials");
+    auto word=[&](std::size_t row,unsigned index,std::uint32_t value){
+        auto* p=bank.rgba.data()+(row*words_per_material+index)*4;
+        for(unsigned j=0;j<4;++j)p[j]=static_cast<std::uint8_t>(value>>(8*j));
+    };
+    auto number=[&](std::size_t row,unsigned index,float value){if(!std::isfinite(value))throw std::runtime_error("skate 2 terrain: nonfinite input");word(row,index,std::bit_cast<std::uint32_t>(value));};
+    std::map<std::string,std::optional<assets::AttribMaterial>> resolved;
+    std::map<std::string,std::size_t> skipped;
+    std::set<std::string> logged;
+    std::size_t applied=0;
+    std::map<std::string,std::size_t> effects; // diagnostic: the Skate 2 materials' effect names
+    for(std::size_t i=0;i<map.materials.size();++i){
+        auto& m=map.materials[i];
+        if(!m.retail)continue;
+        const auto& r=*m.retail;
+        if(!r.parameter(assets::kSkate2LightmapChannel))continue; // only Skate 2's own materials
+        ++effects[r.shader.substr(0,r.shader.find('.'))];
+        // The material's effect (its Vault `effect`): terrain.* materials of Skate 2 use baseterrain or decalterrain
+        if(!resolved.contains(r.shader))resolved[r.shader]=assets::resolve_material(*vault,r.shader);
+        const auto& material=resolved[r.shader];
+        if(!material||!material->effect||(*material->effect!="baseterrain"&&*material->effect!="decalterrain"))continue;
+        if(m.native_world_params){++skipped["on a native program"];continue;}
+        if(material->m_params.size()<2){++skipped["no m_params[0..1] in skater.vlt"];continue;}
+        const auto scalar=[&](const char* name)->std::optional<float>{const auto* p=r.parameter(name);if(!p||p->values.empty())return std::nullopt;
+            try{return std::stof(p->values.front());}catch(const std::exception&){return std::nullopt;}};
+        const auto texture=[&](const char* role)->std::uint32_t{const auto* b=r.binding(role);return b?b->texture:0u;};
+        const auto overlay_scale=scalar("macroOverlayUVScale"),overlay_opacity=scalar("macroOverlayOpacity"),uv2_scale=scalar("diffuse2UVScale");
+        // The Rust port's draw refuses a terrain without these (the diagnostic path): so does this one.
+        if(!overlay_scale||!overlay_opacity||!uv2_scale){
+            if(!skipped["a scalar missing"]++){
+                std::cout<<"SKATE2_TERRAIN "<<r.shader<<" ("<<*material->effect<<") parameters:";
+                for(const auto& p:r.parameters)std::cout<<' '<<p.name<<'='<<(p.values.empty()?std::string("-"):p.values.front());
+                std::cout<<"; textures:";
+                for(const auto& b:r.bindings)std::cout<<' '<<b.role<<'='<<b.texture;
+                std::cout<<'\n';
+            }
+            continue;
+        }
+        if(!texture("diffuse")||!texture("diffuse2")||!texture("macrooverlay")){++skipped["a texture missing"];continue;}
+        for(unsigned k=0;k<4;++k){number(i,k,material->m_params[1][k]);number(i,4+k,material->m_params[0][k]);}
+        number(i,8,*overlay_scale);number(i,9,*overlay_opacity);number(i,10,*uv2_scale);
+        word(i,12,texture("diffuse2"));word(i,13,texture("macrooverlay"));word(i,14,texture("normal2"));
+        word(i,31,signature);
+        m.skate2_terrain_params=bank_id;++applied;
+        if(logged.insert(r.shader).second&&logged.size()<=4)
+            std::cout<<"SKATE2_TERRAIN "<<r.shader<<" m_params[0] "<<material->m_params[0][0]<<','<<material->m_params[0][1]<<','<<material->m_params[0][2]<<','<<material->m_params[0][3]
+                     <<" [1] "<<material->m_params[1][0]<<','<<material->m_params[1][1]<<','<<material->m_params[1][2]<<','<<material->m_params[1][3]
+                     <<" overlay x"<<*overlay_scale<<" contrast "<<*overlay_opacity<<" diffuse2 x"<<*uv2_scale<<'\n';
+    }
+    std::cout<<"SKATE2_TERRAIN "<<applied<<" materials ("<<logged.size()<<" terrain shaders) blend two layers";
+    for(const auto& [why,count]:skipped)std::cout<<"; "<<count<<' '<<why;
+    std::cout<<'\n'<<"SKATE2_TERRAIN Skate 2 material effects:";
+    for(const auto& [effect,count]:effects)std::cout<<' '<<effect<<' '<<count;
+    std::cout<<'\n';
+    return applied;
 }
 }

@@ -14,4 +14,9 @@ struct RetailWorldLighting {std::array<float,4> direction{},response{};float vie
 // `native_sky`: the world sky read from the game data (assets::load_world_sky); else private/retail-sky/<map>.s3skater when present.
 RetailWorldLighting load_retail_world_materials(assets::SkateMap&,const std::filesystem::path&,std::string_view,const assets::WorldSky* native_sky=nullptr,
                                                 const std::filesystem::path& water_tables={});
+// ==== skate 2 world ==== Skate 2's terrain materials (effects baseterrain / decalterrain, Rust terrain_material.wgsl): their second
+// layer, macro overlay and blend parameters (Skate 2's skater.vlt material_baseterrain m_params) into the material bank, so map.frag's
+// Skate 2 path blends the layers by slope (research/SKATE2_WORLD.md "Terrain"). `skate2_data`: <Skate 2 data>/data. Returns how many
+// materials took it; logs SKATE2_TERRAIN.
+std::size_t apply_skate2_terrain(assets::SkateMap&,const std::filesystem::path& skate2_data);
 }
