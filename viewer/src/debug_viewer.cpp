@@ -3931,32 +3931,33 @@ bool DebugViewer::set_character_positions(std::span<const std::array<float, 3>> 
 
 namespace {
 // ==== cheat codes ==== onion: a skater model's hat vertices (its "Retail_Hat" materials) rescaled from `from` to `to` times their
-// built size about the Head joint's bind position, in bind space, so the skin moves the bigger hat with the head (as a bone's local
-// scale would: mini skaters' pass). The vertices carry merged material ids: the model's own list starts at the lowest id they use.
-// Returns the vertices moved (0: no hat, no Head, or nothing to do).
+// built size in bind space about the hat's own base (its box's bottom centre: up is +y), so the bigger hat grows up and out from its
+// brim and stays seated on the head (user, 2026-11-29: "Seat it on the head", over the first version's Head-joint pivot, which left
+// it floating above). That point is where it was at any scale, so on / off returns the hat as built. The skin moves it with the
+// head. The vertices carry merged material ids: the model's own list starts at the lowest id they use. Returns the vertices moved
+// (0: no hat, or nothing to do).
 std::size_t rescale_hat(assets::SkaterModel& m, float from, float to) {
-    if (!m.skin || from == to || from <= 0.f || to <= 0.f || m.vertices.empty() || m.materials.empty()) return 0;
-    std::size_t head = m.skin->joint_names.size();
-    for (std::size_t j = 0; j < m.skin->joint_names.size() && head == m.skin->joint_names.size(); ++j) {
-        std::string n = m.skin->joint_names[j];
-        for (auto& c : n) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        if (n == "head") head = j;
-    }
-    if (head >= m.skin->inverse_bind.size()) return 0;
+    if (from == to || from <= 0.f || to <= 0.f || m.vertices.empty() || m.materials.empty()) return 0;
     std::uint32_t base = m.vertices.front().material;
     for (const auto& v : m.vertices) base = std::min(base, v.material);
     std::vector<bool> hat(m.materials.size());
     bool any = false;
     for (std::size_t i = 0; i < m.materials.size(); ++i) any |= (hat[i] = m.materials[i].name == "Retail_Hat");
     if (!any) return 0;
-    const auto& ib = m.skin->inverse_bind[head]; // model -> Head bind space (rigid): the joint sits at -R^T t
-    std::array<float, 3> p{};
-    for (unsigned k = 0; k < 3; ++k) p[k] = -(ib[12] * ib[k * 4] + ib[13] * ib[k * 4 + 1] + ib[14] * ib[k * 4 + 2]);
+    const auto is_hat = [&](const assets::SkateVertex& v) {
+        const auto local = static_cast<std::size_t>(v.material - base);
+        return v.material >= base && local < hat.size() && hat[local];
+    };
+    std::array<float, 3> lo{INFINITY, INFINITY, INFINITY}, hi{-INFINITY, -INFINITY, -INFINITY};
+    for (const auto& v : m.vertices)
+        if (is_hat(v))
+            for (unsigned k = 0; k < 3; ++k) lo[k] = std::min(lo[k], v.position[k]), hi[k] = std::max(hi[k], v.position[k]);
+    if (!(lo[0] <= hi[0])) return 0;
+    const std::array<float, 3> p{(lo[0] + hi[0]) * .5f, lo[1], (lo[2] + hi[2]) * .5f}; // the brim's centre
     const float f = to / from;
     std::size_t moved = 0;
     for (auto& v : m.vertices) {
-        const auto local = static_cast<std::size_t>(v.material - base);
-        if (v.material < base || local >= hat.size() || !hat[local]) continue;
+        if (!is_hat(v)) continue;
         for (unsigned k = 0; k < 3; ++k) v.position[k] = p[k] + (v.position[k] - p[k]) * f;
         ++moved;
     }

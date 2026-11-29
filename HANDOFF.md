@@ -37,11 +37,11 @@ where you type onion and makes all the hats in the game 5x bigger use the scale 
 - assets/cheat_codes: HOST record `onion` (id 100) after TU3's eight, State::onion, kOnionHatScale 5; a toggle in every mode (no
   free-skate gate), kept when leaving free skate clears the TU3 toggles, never saved. Popup "Onion hats: every hat is 5x bigger" / "off".
 - DebugViewer::set_hat_scale (called each frame beside mcfly's trucks): each skater model's "Retail_Hat" vertices scaled in bind space
-  about its Head joint's bind position (a bone's local scale, the mini skaters' way), for the player and the living world's skaters
+  about the hat's own base (its box's bottom centre), so it stays seated on the head (user: "Seat it on the head" over the first, Head-joint pivot), for the player and the living world's skaters
   (their bundles re-skinned). A new skater or Edit Skater's body-shape positions start at 1 and are rescaled the next frame.
 - Checked: ctest cheat_codes_tests; hidden runs typing `onion` in Extras (--menu-input): 4116 hat vertices rescaled with Eric Koston
-  (--character private/cas/marquee/eric_koston.s3skater) as the player; screenshots with / without: the cap 5x, riding above the head
-  (the Head joint is the pivot). Not checked by hand or with a pad. Only skater models' "Retail_Hat" parts: pedestrians are not covered.
+  (--character private/cas/marquee/eric_koston.s3skater) as the player; screenshots with / without and on-then-off: the cap 5x,
+  seated on the head; off again = as built. Not checked by hand or with a pad. Only skater models' "Retail_Hat" parts: pedestrians are not covered.
 
 COMMUNITY EDITION: CUSTOM MAPS DRAWN FAST: NEAREST FIRST, LEVELS OF DETAIL, MAP PICTURE CAMERA (2026-11-29, branch `map-packs` after
 8c13399c, worktree ..\skate3-ce-blender-challenges; session ce-mods-a; user: "only getting like 150 fps in a map thats tiny ... are

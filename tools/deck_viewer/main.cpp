@@ -18137,9 +18137,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // trucks and wheels (0x8278E270); the wipeout clock for the mini skater's hips (GetTimeInState while IsWipingOut)
             if(assets::cheats::enforce_free_skate(session.active,session.cheats))std::cout<<"CHEAT toggles cleared: not free skate (0x8278E270 / 0x826BDB50)\n";
             viewer.set_board_trucks_hidden(session.cheats.hoverboards);
-            // ==== cheat codes ==== onion (HOST, CE): every hat 5x bigger about its skater's Head (DebugViewer::set_hat_scale; any mode)
+            // ==== cheat codes ==== onion (HOST, CE): every hat 5x bigger, seated on the head (DebugViewer::set_hat_scale; any mode)
             if(const auto onion_moved=viewer.set_hat_scale(session.cheats.onion?assets::cheats::kOnionHatScale:1.f))
-                std::cout<<"CHEAT onion "<<(session.cheats.onion?"on":"off")<<": "<<onion_moved<<" hat vertices rescaled about Head (frame "<<viewer.presented_frames()<<")\n";
+                std::cout<<"CHEAT onion "<<(session.cheats.onion?"on":"off")<<": "<<onion_moved<<" hat vertices rescaled about their base (frame "<<viewer.presented_frames()<<")\n";
             if(cheat_hover_logged!=session.cheats.hoverboards){cheat_hover_logged=session.cheats.hoverboards;
                 std::cout<<"CHEAT hoverboards "<<(cheat_hover_logged?"on: Truck_Front / Truck_Back (and the wheels) drawn at zero scale":"off")<<" (frame "<<viewer.presented_frames()<<")\n";}
             if(air==Air::wipeout){if(!cheat_wipeout_since)cheat_wipeout_since=lab.ticks();}else cheat_wipeout_since.reset();

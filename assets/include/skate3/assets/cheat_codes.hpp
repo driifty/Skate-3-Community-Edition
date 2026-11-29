@@ -117,8 +117,8 @@ float miniskater_hips_translation(unsigned wipeout_ticks);
 // TU3 runs the pass only when every one of the 24 bones (the 17 above, 4 wheels, 2 trucks) resolved (byte_83034FB4).
 
 // ---- onion (HOST, CE) ----
-// Every hat (a skater's "Retail_Hat" part) is drawn this many times bigger, scaled about the skater's Head joint like a mini
-// skater's bone scale (DebugViewer::set_hat_scale: the player and the living world's skaters).
+// Every hat (a skater's "Retail_Hat" part) is drawn this many times bigger, scaled about its own base so it stays seated on the
+// head (DebugViewer::set_hat_scale: the player and the living world's skaters).
 inline constexpr float kOnionHatScale = 5.0f;
 
 // ---- hoverboards (same pass 0x8278E270) ----
