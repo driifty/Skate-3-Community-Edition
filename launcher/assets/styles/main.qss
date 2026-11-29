@@ -76,14 +76,16 @@ QFileDialog QPushButton {
 }
 QFrame#sidebar QPushButton:checked,
 QPushButton#playButton,
-QPushButton#importModButton {
+QPushButton#importModButton,
+QPushButton#primaryButton {
     background: #ff7400;
     color: #101315;
     font-weight: 800;
 }
 QFrame#sidebar QPushButton:checked:hover,
 QPushButton#playButton:hover,
-QPushButton#importModButton:hover { background: #ff892e; }
+QPushButton#importModButton:hover,
+QPushButton#primaryButton:hover { background: #ff892e; }
 
 QFrame#hero {
     background: #181d1f;
@@ -106,7 +108,8 @@ QFrame#modDetails {
 QLabel#modsTitle,
 QLabel#profilesTitle,
 QLabel#settingsTitle,
-QLabel#controllersTitle {
+QLabel#controllersTitle,
+QLabel#builderTitle {
     font-size: 22pt;
     font-weight: 800;
 }
@@ -313,3 +316,19 @@ QPushButton#toggleModButton[primary="true"] { background: #ff7400; color: #10131
 QPushButton#toggleModButton[primary="true"]:hover { background: #ff892e; }
 QPushButton#removeModButton { background: transparent; border: 1px solid #4a3029; color: #f08b65; }
 QPushButton#removeModButton:hover { background: #3a2420; }
+
+/* Cosmetic Builder (gui/cosmetic_builder_page.py): fits the window at full size, its columns scroll */
+QWidget#cosmeticBuilderPage QPushButton { text-align: center; padding: 8px 14px; }
+QPushButton#builderFileButton { padding-right: 30px; }
+QPushButton#builderFileButton::menu-indicator {
+    image: url(assets:icons/down_arrow.svg);
+    subcontrol-origin: padding;
+    subcontrol-position: right center;
+    right: 12px;
+    width: 10px;
+    height: 7px;
+}
+QScrollArea#builderScroll,
+QScrollArea#builderScroll > QWidget#qt_scrollarea_viewport,
+QWidget#builderScrollBody { background: transparent; }
+QTabWidget#builderTabs::pane { background: transparent; border: 0; padding: 0; padding-top: 10px; }

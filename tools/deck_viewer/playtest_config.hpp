@@ -35,9 +35,9 @@
 //   [maps] (==== custom maps ====, research/CUSTOM_MAPS.md)
 //   blender =            the path to blender.exe (or its folder) for the maps read from .blend files; empty = the game looks
 //                        for it (SKATE3_BLENDER, Program Files\Blender Foundation, PATH, Steam)
-//   skaterxl_maps =      ==== Skater XL maps ==== the player's own folders of Skater XL maps (';' between several), listed
-//                        before Documents\SkaterXL\Maps and \mod.io\mods (user, 2026-11-26: "in the launcher we need a way to
-//                        link skater xl map folder"; the launcher's Folder... picker writes it)
+//   skaterxl_maps =      ==== Skater XL maps ==== the player's own folders of Skater XL maps (';' between several), the only
+//                        Skater XL folders read (user, 2026-11-26: "in the launcher we need a way to link skater xl map
+//                        folder"; the launcher's Folder... picker writes it; 2026-11-29: Documents\SkaterXL no longer read by itself)
 //   [dev] (do not touch: testing settings, they can change between builds)
 //   online_speed_percent = 3.33   how much faster online_speed runs: 3.33 = TU3 online (62 Hz), 3.17 = the comp community's
 //                        S3Native menu (PS3 period 0x0194FC94 16666 -> 16154 us), 1.56 = their RPCS3 trainer byte (16410 us)
@@ -130,7 +130,7 @@ struct Config {
     std::optional<bool> startup_sequence;          // [dev] ==== startup sequence ==== unset = off (every build)
     std::vector<std::pair<std::string, bool>> mods; // [mods] ==== mods ==== the keys the file has (mod_keys), in file order
     std::optional<std::string> blender;             // [maps] ==== custom maps ==== blender.exe (or its folder); empty = found by the game
-    std::optional<std::string> skaterxl_maps;       // [maps] ==== Skater XL maps ==== linked folders (';' between); empty = only Documents'
+    std::optional<std::string> skaterxl_maps;       // [maps] ==== Skater XL maps ==== linked folders (';' between); empty = no Skater XL maps
 };
 
 // ==== mods ==== the [mods] keys: one per mod built into the game (skate3::modding::builtin_mods' config_key).
@@ -202,8 +202,8 @@ inline const char* default_text =
     "# this empty to let the game find Blender, or give the path to blender.exe.\n"
     "[maps]\n"
     "blender =\n"
-    "# Skater XL maps folder: the game lists the Skater XL maps in Documents\\SkaterXL\\Maps and Documents\\SkaterXL\\mod.io\\mods\n"
-    "# by itself. Link the folder your Skater XL maps are in if they are somewhere else (several: put ; between them).\n"
+    "# Skater XL maps folder: link the folder your Skater XL maps are in (Skater XL keeps them in Documents\\SkaterXL\\Maps)\n"
+    "# to list them in the game. Several folders: put ; between them.\n"
     "skaterxl_maps =\n"
     "# Your name online: 1 to 16 letters, digits, spaces, - _ or '. Skate with other players on the Skate 2 PC port's\n"
     "# online servers: the game starts offline and signed out, and picking something online signs you in to EA Nation\n"

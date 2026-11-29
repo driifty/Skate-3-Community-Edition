@@ -722,6 +722,12 @@ Traced by a research agent on its own IDA copy (side notes party-play-hud-more.m
 
 ## 18. Game-time slow motion; Hall of Meat's score in free skate (2026-11-17)
 
+**Switched off in CE (2026-11-29).** The user called the big-air slow motion a Skate 2 feature added by accident ("we still have the
+skate 2 gap slowdown where going into a big ramp like slows you down get rid of that", "its not just skate 2 map its a feature from
+skate 2 youve accidentally added to here"). main.cpp no longer reads slowmotion_controller/default, so the camera graph's
+SlowMotionController posts no sim rate and the clock stays at 60 Hz on every map. The reader is in git before that commit; the camera
+side and sim_rate.hpp are unchanged (the `sim_rate` test still runs). The notes below describe the TU3 behaviour as found.
+
 - **Correction to section 17 (R).** The broken-bone slow motion is a camera shot only: cameragraph_low.xml's WipeOut.SlowMo has just
   CameraChooseShot `wipeout_slowmo`; nothing posts a sim rate for it, and PlayerPhysics +0xDC is not its source. TU3's only senders of
   `cMsgSetSimRate` are `Sk8::Behaviours::SlowMotionController` and the Lua message binding (no retail script posts it: every .big

@@ -14,7 +14,6 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
-#include <shlobj.h>
 #include <wincodec.h>
 #include <wrl/client.h>
 #include <algorithm>
@@ -185,20 +184,15 @@ void set_skaterxl_linked_folders(std::string_view list) {
 }
 
 std::vector<fs::path> skaterxl_map_folders() {
+    // only the folders the player linked (user, 2026-11-29: "remove the hardcode for the skaterxl maps ... when i link shi it
+    // bugs out and shows 2"): Documents\SkaterXL is no longer read by itself
     std::vector<fs::path> out;
-    std::set<std::string> seen; // a folder named twice (linked and also the Documents one): listed once
-    const auto add = [&](const fs::path& folder) {
+    std::set<std::string> seen; // a folder linked twice: listed once
+    for (const auto& folder : skaterxl_linked()) {
         std::error_code ec;
-        if (!io::is_directory(folder, ec)) return;
+        if (!io::is_directory(folder, ec)) continue;
         if (seen.insert(lower(folder.lexically_normal().string())).second) out.push_back(folder);
-    };
-    for (const auto& folder : skaterxl_linked()) add(folder);
-    PWSTR documents = nullptr;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &documents)) && documents) {
-        const fs::path root = fs::path(documents) / "SkaterXL";
-        for (const auto& sub : {fs::path("Maps"), fs::path("mod.io") / "mods"}) add(root / sub);
     }
-    CoTaskMemFree(documents);
     return out;
 }
 
@@ -671,8 +665,11 @@ std::vector<fs::path> find_custom_maps(const fs::path& dir) {
     };
     scan(dir);
     for (const auto& folder : skaterxl_map_folders()) scan(folder);
+    // one file reached twice (a linked folder inside another linked folder, or the maps folder linked too): listed once
+    std::set<std::string> seen;
+    out.erase(std::remove_if(out.begin(), out.end(), [&](const fs::path& p) { return !seen.insert(lower(p.lexically_normal().string())).second; }),
+              out.end());
     std::sort(out.begin(), out.end(), [](const fs::path& a, const fs::path& b) { return lower(custom_map_name(a)) < lower(custom_map_name(b)); });
-    out.erase(std::unique(out.begin(), out.end()), out.end());
     return out;
 }
 

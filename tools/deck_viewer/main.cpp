@@ -12463,22 +12463,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     camera_profile.settings.shake_amplitude_min*=speed_camera_shake;camera_profile.settings.shake_amplitude_max*=speed_camera_shake;
                     std::cout<<"Camera shake: speed shake x"<<speed_camera_shake<<" (config.ini [dev] speed_camera_shake, 1 = TU3)\n";}
                 camera_rig.emplace(std::move(camera_profile));}
-            // ==== camera ==== the Low graph's slow motion (SlowMotionController, sim_rate.hpp): slowmotion_controller/default from db.big
-            if(options.game_big_dir){
-                try{
-                    const auto db_shared = skate3::assets::shared_attrib_database(*options.game_big_dir/"db.big"); const auto& db = *db_shared;
-                    const auto* row=db.find_collection("slowmotion_controller","default");
-                    if(!row)throw std::runtime_error("no slowmotion_controller/default");
-                    const auto curve=db.resolve_field(*row,0xACD9D371834D4577ull),fps=db.resolve_field(*row,0x340E0FAA2438D48Dull); // timescale, fps_at_scale_one
-                    if(!curve||!curve->value||curve->value->raw.size()<128||!fps||!fps->value||fps->value->raw.size()<4)throw std::runtime_error("slowmotion_controller fields");
-                    const auto word=[](const auto& raw,std::size_t o){return std::bit_cast<float>((std::uint32_t(raw[o])<<24)|(std::uint32_t(raw[o+1])<<16)|(std::uint32_t(raw[o+2])<<8)|raw[o+3]);};
-                    CameraSlowMotionSettings g;
-                    for(std::size_t k=0;k<16;++k){g.x[k]=word(curve->value->raw,4*k);g.y[k]=word(curve->value->raw,64+4*k);}
-                    g.fps_at_scale_one=word(fps->value->raw,0);
-                    camera_rig->set_slow_motion(g);
-                    std::cout<<"Camera slow motion: fps_at_scale_one "<<g.fps_at_scale_one<<" (slowmotion_controller/default)\n";
-                }catch(const std::exception& error){std::cerr<<"Camera slow motion unavailable: "<<error.what()<<'\n';}
-            }
+            // ==== camera ==== no big-air slow motion. The Low graph's SlowMotionController (Air.MegaParkAirBugFix, PredictedAirTime > 2 s)
+            // is left without its slowmotion_controller/default settings, so the graph posts no sim rate and the clock stays at 60 Hz
+            // (user, 2026-11-29: "we still have the skate 2 gap slowdown where going into a big ramp like slows you down get rid of that",
+            // "its not just skate 2 map its a feature from skate 2 youve accidentally added to here"). The reader of those settings and
+            // the camera / sim_rate.hpp side are in git before this change (research/PARTY_PLAY.md section 18).
+            std::cout<<"Camera slow motion: off (no big-air slow motion)\n";
             // ==== DMO physics ==== TU3's camera queries (entry_exit.md 5.16, R): GameCameraManager::CreateCameraManInstances 82DF6590 gives
             // the CameraCollisionQueryServer (vtable 0x823295E8: the positioner's fat lines, 82DF30C0 / 82DF31C0 / 82DF3290) the batch
             // Island::AcquireLineBatch(6, flags 7) (82DF6670), and the DropPredictor ctor 82DF81B0 its own (10, 7) (82DF8390): 1 the GroundPool
