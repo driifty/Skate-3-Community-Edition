@@ -15,21 +15,21 @@ HOW THIS FILE WORKS
   reproduction, 5 Open problems and failed checks, 6 Next actions in order. Replace stale state with the real current state; do not copy an old
   chat prompt over newer work. Stable preferences go in PROJECT_MEMORY.md, findings and proof in research/. The rules for every session: AGENTS.md.
 
-LIVE AREAS (as of 2026-11-29; the latest entry for each is in full below; GitHub main is c2790db6)
+LIVE AREAS (as of 2026-11-29; the latest entry for each is in full below; GitHub main is c716ff45, then this list's status fix)
 - Custom maps / Blender: CUSTOM MAPS DRAWN FAST (nearest first, LODs, Map Picture camera; pushed), then MAP
   PACKS, BLENDER LIGHTS, SESSION SPOTS (pushed). The base design is a footnote.
 - Skater XL maps: SKATER XL MAPS: ONLY THE LINKED FOLDERS (pushed); more bug fixing on branch `skaterxl`. The first version is a footnote.
 - Skate 3.exe icon: fixed and pushed; checked in playtest 770888 (RT_GROUP_ICON in the exe) (SKATE 3.EXE ICON).
 - Online: ONLINE FIXES + CUSTOM CHALLENGES ONLINE (pushed). Older online work is footnoted; research/ONLINE.md.
-- Edit Skater / cosmetics: EDIT SKATER: UNDERSHIRT PICKER ... TAKE A TOP OFF (merged into local main, NOT pushed), COSMETIC BUILDER, then the 2026-11-28 EDIT SKATER / COSMETICS block (both pushed). research/modding/CUSTOM_COSMETICS.md.
-- Launcher: LAUNCHER PLAY TIME (committed on branch `launcher-play-time`, not merged, not pushed), LAUNCHER CLEANUP (pushed), then COSMETIC BUILDER FITS
+- Edit Skater / cosmetics: EDIT SKATER: UNDERSHIRT PICKER ... TAKE A TOP OFF, COSMETIC BUILDER, then the 2026-11-28 EDIT SKATER / COSMETICS block (all pushed). research/modding/CUSTOM_COSMETICS.md.
+- Launcher: LAUNCHER PLAY TIME (pushed as c716ff45), LAUNCHER CLEANUP (pushed), then COSMETIC BUILDER FITS
   THE WINDOW (pushed); the two-exe game folder is in
   SKATE 3 CPP SYNC. launcher/README.md.
 - Mods: DEBUG CAMERA TOGGLE, DRIFTY'S feature/ce-mods-nov26 MERGED (pushed). Media Controls, Neon Indicators, custom cosmetics are footnotes.
 - Camera / clock: NO BIG-AIR SLOW MOTION (pushed).
 - Cheat codes: ONION (pushed); TU3's codes are in research/CHEAT_CODES.md.
 - Playtest builds: made by the CE main session (tools/make_playtest.py, docs/TEST_FOLDER.md; layout in SKATE 3 CPP SYNC); older build entries are footnotes.
-- Entries below that say "not pushed" / "not merged" (online, cosmetics, launcher, Drifty merge) are out of date: everything up to c2790db6 is pushed.
+- Entries below that say "not pushed" / "not merged" (online, cosmetics, launcher, Drifty merge) are out of date: everything up to c716ff45 is pushed.
 
 ENTRIES, NEWEST FIRST
 
