@@ -42,17 +42,9 @@ QLabel#brandLabel {
     font-size: 25pt;
     font-weight: 900;
 }
-QLabel#editionLabel,
-QLabel#heroKicker {
-    color: #98a2aa;
-    font-size: 8pt;
-    font-weight: 700;
-    letter-spacing: 2px;
-}
 QLabel#editionLabel {
     color: #ffffff;
     font-size: 7pt;
-    letter-spacing: 0px;
     font-weight: 800;
 }
 
@@ -100,6 +92,7 @@ QLabel#heroTitle {
 QFrame#modsSummary,
 QFrame#profileSummary,
 QFrame#installSummary,
+QFrame#playTimeSummary,
 QFrame#modDetails {
     background: #181d1f;
     border: 0;
@@ -113,8 +106,15 @@ QLabel#builderTitle {
     font-size: 22pt;
     font-weight: 800;
 }
+QLabel#playTimeLabel {
+    font-size: 15pt;
+    font-weight: 800;
+    color: #ffffff;
+}
+QLabel#playTimeDetail { color: #98a2aa; }
 QLabel#activityHeading,
-QLabel#modsHeading {
+QLabel#modsHeading,
+QLabel#playTimeHeading {
     font-size: 9pt;
     color: #ff7400;
     font-weight: 800;

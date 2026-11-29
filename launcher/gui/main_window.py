@@ -12,6 +12,7 @@ from PyQt5.QtWidgets import (QButtonGroup, QFileDialog, QHBoxLayout, QInputDialo
 from backend import cosmetics
 from backend.cosmetics import COSMETICS_TYPE
 from backend.errors import ConfirmationRequired, LauncherError, ValidationError
+from backend.play_time import PlayTime, format_duration, format_last_played
 from backend.services import Services
 from generated.mainui import Ui_MainWindowForm
 from . import ui_scale
@@ -105,6 +106,14 @@ class MainWindow(QMainWindow):
         self.ui.verificationLabel.setMinimumWidth(0)
         self.ui.verificationLabel.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.ui.verificationLabel.setTextFormat(Qt.PlainText)
+        # four cards of one width under the header (Play Time added 2026-11-29); the game's path is one line cut short in the middle
+        # (the whole path in its tooltip) instead of widening or lengthening its card
+        for i in range(self.ui.summaryLayout.count()): self.ui.summaryLayout.setStretch(i, 1)
+        for frame in (self.ui.modsSummary, self.ui.profileSummary, self.ui.installSummary, self.ui.playTimeSummary):
+            frame.setMinimumWidth(0); frame.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.ui.exePathLabel.setTextFormat(Qt.PlainText); self.ui.exePathLabel.setWordWrap(False)
+        self.ui.exePathLabel.setMinimumWidth(0); self.ui.exePathLabel.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.ui.exePathLabel.installEventFilter(self)
 
     def _style(self) -> None:
         QDir.addSearchPath("assets", str(self.services.paths.resources / "assets"))
@@ -240,11 +249,12 @@ class MainWindow(QMainWindow):
         self.ui.statusLabel.setText("●  READY" if valid else "●  NOT READY"); self.ui.statusLabel.setStyleSheet("color:#73d895" if valid else "color:#f08b65")
         builtin = self._builtin_mods(); builtin_on = sum(1 for m in builtin if m.value.lower() == "on")
         self.ui.profileStatusLabel.setText(f"Profile: {profile.name}"); self.ui.modsCountLabel.setText(f"{len(profile.enabled_mods) + builtin_on} enabled / {len(mods) + len(builtin)} installed")
-        self.ui.exePathLabel.setText(settings["game"]["executable"] or "No executable selected"); self.exe_edit.setText(settings["game"]["executable"]); self.args_edit.setText(settings["game"]["launch_arguments"])
+        self.ui.exePathLabel.setToolTip(settings["game"]["executable"]); self._show_exe_path(); self.exe_edit.setText(settings["game"]["executable"]); self.args_edit.setText(settings["game"]["launch_arguments"])
         self.ui.profileCombo.blockSignals(True); self.ui.profileCombo.clear()
-        self.ui.profilesList.clear()
+        self.ui.profilesList.clear(); played = self._show_play_time(profile)
         for p in profiles:
-            self.ui.profileCombo.addItem(p.name, p.id); item = QListWidgetItem(f"{p.name}   ·   {len(p.enabled_mods)} enabled"); item.setData(Qt.UserRole, p.id); self.ui.profilesList.addItem(item)
+            hours = f"   ·   {format_duration(played.for_profile(p.id))} played" if played and played.for_profile(p.id) >= 60 else ""
+            self.ui.profileCombo.addItem(p.name, p.id); item = QListWidgetItem(f"{p.name}   ·   {len(p.enabled_mods)} enabled{hours}"); item.setData(Qt.UserRole, p.id); self.ui.profilesList.addItem(item)
         self.ui.profileCombo.setCurrentIndex(max(0, self.ui.profileCombo.findData(active))); self.ui.profileCombo.blockSignals(False)
         self.set_mod_view(settings["ui"].get("mod_view", "grid"), save=False)
         self.controllers.set_input_configs(self.controllers_override or input_configs_for(settings["game"]["executable"]))
@@ -252,6 +262,32 @@ class MainWindow(QMainWindow):
         self.ui.activityList.clear()
         for event in self.services.activity.list(10): self.ui.activityList.addItem(f"{event['message']}   ·   {event['timestamp'][:16].replace('T', ' ')}")
         self.refresh_mods()
+
+    def _show_exe_path(self) -> None:
+        """Home's Installation card: the game's path on one line, cut short in the middle to the card's width (all of it in the tooltip)."""
+        label = self.ui.exePathLabel; exe = label.toolTip()
+        label.setText(label.fontMetrics().elidedText(exe, Qt.ElideMiddle, max(label.width(), 40)) if exe else "No executable selected")
+
+    def _show_play_time(self, profile) -> PlayTime | None:
+        """Home's Play Time card (user, 2026-11-29: "make the launcher track hours"; backend/play_time.py): the total, the last
+        session and, once more than one profile has been played, this profile's share. The data folder's watcher refreshes it
+        each minute the game runs."""
+        try:
+            played = self.services.play_time.load()
+        except (ValidationError, OSError, TypeError, ValueError):
+            self.ui.playTimeLabel.setText("Not available"); self.ui.playTimeDetail.setText("play_time.json could not be read"); return None
+        self.ui.playTimeLabel.setText(format_duration(played.total_seconds))
+        lines = []
+        if self.services.launcher.running:
+            lines.append(f"Playing now, {format_duration(played.last_session_seconds)}" if played.last_session_seconds >= 60 else "Playing now")
+        elif played.last_played:
+            session = f" for {format_duration(played.last_session_seconds)}" if played.last_session_seconds >= 60 else ""
+            lines.append(f"Last played {format_last_played(played.last_played)}{session}")
+        mine = played.for_profile(profile.id)
+        if played.total_seconds >= 60 and format_duration(mine) != format_duration(played.total_seconds):
+            lines.append(f"{format_duration(mine)} on {profile.name}" if mine >= 60 else f"Not played on {profile.name} yet")
+        self.ui.playTimeDetail.setText("\n".join(lines) if lines else "Counted while the game runs from here")
+        return played
 
     # ==== Mods page ==== (user, 2026-11-28: "the mod cards do with some work"): cards drawn by gui/mod_cards.py, All / Enabled /
     # Built in / Installed buttons, a details panel with the mod's picture
@@ -280,6 +316,8 @@ class MainWindow(QMainWindow):
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802 (Qt)
         if obj is self.ui.modList and event.type() == QEvent.Resize:
             self._layout_mod_cards()
+        elif obj is self.ui.exePathLabel and event.type() == QEvent.Resize:
+            self._show_exe_path()
         elif obj in getattr(self, "_drag_widgets", ()) and self._sidebar_drag(event):
             return True
         return super().eventFilter(obj, event)

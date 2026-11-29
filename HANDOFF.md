@@ -22,7 +22,8 @@ LIVE AREAS (as of 2026-11-29; the latest entry for each is in full below; GitHub
 - Skate 3.exe icon: fixed and pushed; checked in playtest 770888 (RT_GROUP_ICON in the exe) (SKATE 3.EXE ICON).
 - Online: ONLINE FIXES + CUSTOM CHALLENGES ONLINE (pushed). Older online work is footnoted; research/ONLINE.md.
 - Edit Skater / cosmetics: EDIT SKATER: UNDERSHIRT PICKER ... TAKE A TOP OFF (merged into local main, NOT pushed), COSMETIC BUILDER, then the 2026-11-28 EDIT SKATER / COSMETICS block (both pushed). research/modding/CUSTOM_COSMETICS.md.
-- Launcher: LAUNCHER CLEANUP (pushed), then COSMETIC BUILDER FITS THE WINDOW (pushed); the two-exe game folder is in
+- Launcher: LAUNCHER PLAY TIME (committed on branch `launcher-play-time`, not merged, not pushed), LAUNCHER CLEANUP (pushed), then COSMETIC BUILDER FITS
+  THE WINDOW (pushed); the two-exe game folder is in
   SKATE 3 CPP SYNC. launcher/README.md.
 - Mods: DEBUG CAMERA TOGGLE, DRIFTY'S feature/ce-mods-nov26 MERGED (pushed). Media Controls, Neon Indicators, custom cosmetics are footnotes.
 - Camera / clock: NO BIG-AIR SLOW MOTION (pushed).
@@ -31,6 +32,23 @@ LIVE AREAS (as of 2026-11-29; the latest entry for each is in full below; GitHub
 - Entries below that say "not pushed" / "not merged" (online, cosmetics, launcher, Drifty merge) are out of date: everything up to c2790db6 is pushed.
 
 ENTRIES, NEWEST FIRST
+
+LAUNCHER PLAY TIME, NO "THE CITY IS YOURS" (2026-11-29, branch `launcher-play-time` from main 5cb4c246, worktree ..\skate3-ce-launcher-hours,
+side session of the CE main session; user: "also make the launcher track hours" / "remove the text saying the city is your it looks tacky")
+- launcher/backend/play_time.py (new): `data/play_time.json` (total, sessions, last played, last session, seconds per profile).
+  GameLauncher.launch counts a session; its monitor thread credits the running game every 60 s and the rest at exit (a launcher closed
+  mid-game loses at most a minute; a step that ran far over, the PC asleep, counts as two minutes; a credit that cannot be written is
+  carried to the next). Play time never stops a launch. The exit activity line says how long ("... exited with code 0 after 1 h 05 min").
+- Home: the "THE CITY IS YOURS" kicker is gone (main.ui, its QSS); a fourth card PLAY TIME (total, "Last played today for ...", this
+  profile's share once another profile has time). The four cards share the row evenly; the Installation card's game path is one line
+  cut in the middle (whole path in the tooltip) so it no longer widens / lengthens its card. Profiles page rows show each profile's hours.
+- Checked: launcher pytest 143/143 (tests/test_play_time.py, 13: service, formats, a fake game credited while running with a slept step,
+  a failed credit carried over, broken play time not stopping a launch, Home card / no kicker / profile rows). Hidden screenshots of
+  Home at 960x620, 1200x750, 1600x950. Test folder .TESTING BUILDS\Skate 3 Community Edition - Launcher Cleanup: launcher.exe rebuilt
+  (--launcher-only).
+- NOT checked: a real game session timed by hand. Not counted: a game started without the launcher, or by `launcher launch` (CLI) past
+  its start (the CLI process exits at once).
+- COMMITTED (user: "Commit it") on branch `launcher-play-time`: not merged into main, not pushed.
 
 COMMUNITY EDITION: EDIT SKATER: UNDERSHIRT PICKER FOR OPEN JACKETS, TAKE A TOP OFF (2026-11-29, branch `edit-skater` from main 03ea4d94, worktree
 ..\skate3-ce-edit-skater, side session of the CE main session; user: "the outtorsos in skate 3 that select a white undershirt that
