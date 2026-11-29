@@ -1,4 +1,4 @@
-COMMUNITY EDITION: BUG TESTING ROUND 2 (2026-11-28 evening, branch `bug-testing`, uncommitted; the user's answers with two videos
+COMMUNITY EDITION: BUG TESTING ROUND 2 (2026-11-28 evening, branch `bug-testing`, committed eb5ccaf7 2026-11-29, not merged; the user's answers with two videos
 M:\videos\Videos\2026-11-28 16-57-29.mp4 (map move) and "wind and audio missing on player.mp4" (Spot Battle Megapark vs Driifty),
 their Online Fixes folder log = build 318580). Items and state:
 - 1 Skate 2 GIRL: real Skate 2 spawns the challenge's set (table, rails, funbox) at the game's start; the port showed only a wedge.
@@ -114,6 +114,7 @@ their Online Fixes folder log = build 318580). Items and state:
   CHECKED reda1 / reda2 (University, fresh career with Reda's ftl_univ_02 out): 1 -> 0 on join, back to 1 after Quit Session.
   Build note: a source saved while MSBuild compiles it can be skipped by the next build (the .obj is newer); touch it.
   Online Fixes folder refreshed at 17:07 to build 292667 (both fixes; config.ini kept). Not yet tested by the user.
+  User: "Commit it" -> eb5ccaf7 (all of round 2). Not merged into main (that is the user's word, through the CE main session).
 ctest 231/231 after these (the boundary test added; the Skate 2 look tests in online_net).
 
 COMMUNITY EDITION: GENERIC BUG TESTING - TO DO NEXT (2026-11-27 for 2026-11-28; session ce-mods-b, branch `online-fixes` = main
