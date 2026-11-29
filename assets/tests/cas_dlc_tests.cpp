@@ -14,6 +14,7 @@
 #include "skate3/assets/cas_unlock_policy.hpp"
 #include "skate3/assets/create_skater.hpp"
 #include "skate3/assets/native_unlock_save.hpp"
+#include "skate3/assets/profile_save.hpp"
 #include "skate3/assets/save_cac_recipe.hpp"
 #include <cmath>
 #include <cstdio>
@@ -192,6 +193,52 @@ int main(int argc, char** argv) {
             for (const auto& t : xml_missing) std::printf(" [%s]", t.c_str());
             std::printf("\n");
             check(table_missing.empty(), name + ": every part a grid shows from TU3's table has its thumbnail");
+
+            // ==== undershirt ==== (HOST) the retail inner torsos (one male, one female T-shirt mesh) and the tops that ask for one
+            const auto text_of = [&](const cac::Part& p, cac::Field f) { return table.string(p.fields[static_cast<std::size_t>(f)]); };
+            check(table.by_slot[cac::inner_torso].size() == 2, name + ": two retail InnerTorso parts");
+            const int white_male = table.undershirt_default(true), white_female = table.undershirt_default(false);
+            check(white_male >= 0 && white_female >= 0 && white_male != white_female, name + ": a default InnerTorso part for each gender");
+            std::size_t need_inner = 0, need_male = 0, unmatched = 0;
+            for (const int i : table.by_slot[cac::outer_torso]) {
+                const auto& p = table.parts[static_cast<std::size_t>(i)];
+                if (p.fields[cac::inner_cut_type_required] == cac::missing16) continue;
+                ++need_inner;
+                const bool male = table.gender(p) == cac::PartDb::male;
+                need_male += male ? 1 : 0;
+                const auto& white = table.parts[static_cast<std::size_t>(male ? white_male : white_female)];
+                if (white.fields[cac::inner_cut_type] != p.fields[cac::inner_cut_type_required]) ++unmatched;
+            }
+            std::printf("  %zu tops ask for an inner torso (%zu male); %zu without a retail inner torso of that cut\n", need_inner, need_male, unmatched);
+            check(need_inner > 0 && unmatched == 0, name + ": every top that asks for an inner torso has the retail one of its cut");
+            std::size_t eligible = 0, with_inner = 0, bad = 0;
+            std::set<std::pair<std::string, std::string>> pictures; // (inner model, material): the wear styles of one shirt share a material
+            const auto before = table.parts.size();
+            const auto added = table.add_undershirt_parts();
+            for (const auto& p : table.parts) {
+                if (p.slot != cac::outer_torso || !table.undershirt_eligible(p)) continue;
+                ++eligible;
+                const auto* u = table.undershirt(p);
+                if (!u) continue;
+                ++with_inner;
+                const auto& white = table.parts[static_cast<std::size_t>(table.gender(p) == cac::PartDb::male ? white_male : white_female)];
+                pictures.insert({u->model, u->material});
+                const auto* source = table.undershirt_source(*u);
+                if (u->slot != cac::inner_torso || u->model != white.model || u->material != p.material || !source || source->material != p.material ||
+                    u->fields[cac::inner_cut_type] != white.fields[cac::inner_cut_type] || u->flag(cac::is_default))
+                    ++bad;
+            }
+            std::printf("  %zu plain T-shirts (of %zu top parts), %zu pictures, %zu undershirt parts added\n", eligible, table.by_slot[cac::outer_torso].size(), pictures.size(), added);
+            check(eligible > 0 && with_inner == eligible && added == pictures.size() && table.parts.size() == before + added && bad == 0,
+                  name + ": every plain T-shirt has an InnerTorso part: the retail model and cut with the T-shirt's material");
+            check(table.add_undershirt_parts() == 0 && table.parts.size() == before + added, name + ": adding the undershirt parts again adds none");
+            check(text_of(table.parts[static_cast<std::size_t>(white_male)], cac::inner_cut_type) == "under open long sleeve", name + ": the male inner cut");
+            // ==== take pants off ==== (HOST) the white retro shorts the Pants list's remove entry puts on (sub_825FB8C8's fallback ids), both genders
+            const auto* shorts_m = table.find("a0e50e9ccc8ba75b", "00000c7f03e38817");
+            const auto* shorts_f = table.find("ddc34edd2879190d", "000023ad03e38817");
+            check(shorts_m && shorts_f && shorts_m->slot == cac::pants && shorts_f->slot == cac::pants && table.gender(*shorts_m) != cac::PartDb::female &&
+                      table.gender(*shorts_f) != cac::PartDb::male,
+                  name + ": the retro shorts the pants' remove entry puts on exist, one per gender");
         }
 
         // ---- every DLC part of an installed pack reads
@@ -279,6 +326,82 @@ int main(int argc, char** argv) {
         }
         check(!session.unlocked(unlock_clothing_sponsor, "cac_dlc_first_gear_pack_inventory"), "first gear pack stays locked (no code gates it)");
         check(!session.unlocked(unlock_clothing_sponsor, "cac_throwback_pack_inventory"), "throwback pack stays locked (cheat code, no parts)");
+
+        // ---- undershirt (HOST): an open jacket shows the T-shirt picked under it, the choice rides along under a top that needs no
+        // inner torso, and Finish keeps it (the saved skater reads back with it)
+        {
+            const auto dir = fs::temp_directory_path() / "skate3_undershirt_test";
+            fs::remove_all(dir, ec);
+            fs::create_directories(dir, ec);
+            cac::Record saved;
+            std::string tee_name, jacket_name;
+            {
+                ProfileSave profile;
+                profile.open(dir);
+                CasSession s;
+                s.sources = all;
+                s.recipe_db = all->db;
+                s.db_big = game / "big" / "db.big";
+                s.data_dir = repo / "private/menu/cas";
+                s.record_path = dir / "record.txt";
+                s.profile = &profile;
+                check(s.ensure_loaded(), "undershirt: the session loads from the game's data");
+                if (s.loaded) {
+                    const auto& db = s.parts;
+                    const auto my_gender = db.gender(db.parts[static_cast<std::size_t>(s.record.installed[cac::arm])]);
+                    int jacket = -1, plain_top = -1, tee = -1;
+                    for (const int i : db.by_slot[cac::outer_torso]) {
+                        const auto& p = db.parts[static_cast<std::size_t>(i)];
+                        if (p.flag(cac::is_skinned) || p.flag(cac::is_used_in_game) || db.gender(p) != my_gender) continue;
+                        if (jacket < 0 && p.fields[cac::inner_cut_type_required] != cac::missing16) jacket = i;
+                        if (plain_top < 0 && p.fields[cac::inner_cut_type_required] == cac::missing16 && !p.flag(cac::is_colourizable) &&
+                            db.text(p, cac::top_type) != "tshirt") plain_top = i;
+                        if (tee < 0 && db.undershirt(p) && !db.text(p, cac::material_variant_name).empty()) tee = i;
+                    }
+                    check(jacket >= 0 && plain_top >= 0 && tee >= 0, "undershirt: a jacket, another top and a T-shirt of the skater's gender");
+                    if (jacket >= 0 && plain_top >= 0 && tee >= 0) {
+                        const auto* u = db.undershirt(db.parts[static_cast<std::size_t>(tee)]);
+                        const int white = db.undershirt_default(s.record.male);
+                        const auto line = [&](const cac::Part& inner) { return "select\tInnerTorso\t" + inner.model + "\t" + inner.material + "\n"; };
+                        tee_name = db.text(db.parts[static_cast<std::size_t>(tee)], cac::model_name) + "/" +
+                                   db.text(db.parts[static_cast<std::size_t>(tee)], cac::material_variant_name);
+                        jacket_name = db.text(db.parts[static_cast<std::size_t>(jacket)], cac::model_name);
+                        s.record.installed[cac::outer_torso] = jacket;
+                        s.record.installed[cac::inner_torso] = white;
+                        check(s.profile_text().find(line(db.parts[static_cast<std::size_t>(white)])) != std::string::npos,
+                              "undershirt: an open jacket shows the retail white inner torso by default");
+                        s.record.installed[cac::inner_torso] = u->index;
+                        check(s.profile_text().find(line(*u)) != std::string::npos, "undershirt: an open jacket shows the picked T-shirt's picture");
+                        check(s.profile_text(true).find(line(*u)) != std::string::npos, "undershirt: it is the same going into the game");
+                        s.record.installed[cac::outer_torso] = plain_top;
+                        check(s.profile_text().find("select\tInnerTorso\t") == std::string::npos, "undershirt: a top that needs no inner torso hides it");
+                        check(s.record.installed[cac::inner_torso] == u->index, "undershirt: the choice stays in the record");
+                        s.record.installed[cac::outer_torso] = jacket;
+                        saved = s.record;
+                        s.save_record();
+                    }
+                }
+            }
+            ProfileSave again;
+            again.open(dir);
+            check(again.from_file(), "undershirt: Finish wrote SKATER.P");
+            CasSession s2;
+            s2.sources = all;
+            s2.recipe_db = all->db;
+            s2.db_big = game / "big" / "db.big";
+            s2.data_dir = repo / "private/menu/cas";
+            s2.record_path = dir / "missing.txt";
+            s2.profile = &again;
+            if (s2.ensure_loaded() && s2.from_save && saved.installed[cac::inner_torso] >= 0) {
+                check(s2.record.installed[cac::inner_torso] == saved.installed[cac::inner_torso],
+                      "undershirt: the saved skater reads back with the same undershirt");
+                const auto& r = s2.record.installed[cac::inner_torso] >= 0 ? s2.parts.parts[static_cast<std::size_t>(s2.record.installed[cac::inner_torso])] : s2.parts.parts[0];
+                const auto* source = s2.parts.undershirt_source(r);
+                std::printf("undershirt: %s under %s, saved and read back (%s)\n", tee_name.c_str(), jacket_name.c_str(),
+                            source ? s2.parts.text(*source, cac::model_name).c_str() : "?");
+            } else if (saved.installed[cac::inner_torso] >= 0) check(false, "undershirt: the saved skater did not load back");
+            fs::remove_all(dir, ec);
+        }
     } catch (const std::exception& e) {
         ++g_failures;
         std::printf("FAIL %s\n", e.what());

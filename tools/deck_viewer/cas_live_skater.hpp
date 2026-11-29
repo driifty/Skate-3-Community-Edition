@@ -409,7 +409,9 @@ private:
                 }
             } catch (const std::exception& e) { std::cout << "CAS material " << p.slot << ": " << e.what() << " (approximate shading)\n"; }
             const auto cm = db_->materials.find(p.material);
-            ropa.push_back(cm != db_->materials.end() && cm->second.shader.size() > 5 && cm->second.shader.ends_with("_ropa"));
+            // ==== undershirt ==== (HOST) the inner torso is never cloth (TU3's own is a plain cloth material): a T-shirt's picture
+            // on it keeps it a rigid layer under the top, whatever that T-shirt's material is
+            ropa.push_back(p.slot != "InnerTorso" && cm != db_->materials.end() && cm->second.shader.size() > 5 && cm->second.shader.ends_with("_ropa"));
             raw.push_back(g.get());
             parts.push_back(std::move(g));
         }

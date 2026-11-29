@@ -420,6 +420,52 @@ Not changed here:
 - The offline scripts (cas_export.py, pack_createskater.py, bake_*.py, cas_build.py) remain in tools/cas. The runtime no
   longer needs their outputs.
 
+## Undershirts (HOST, 2026-11-29; user: "the outtorsos in skate 3 that select a white undershirt that actually uses the same UVs as the normal shirts have a button that when clicked takes you to the normal tshirt select menu so you can pick the undershirt")
+
+Labels: R recovered from the game's data (tests: cas_dlc_tests), V seen in the game (hidden runs), H host policy.
+
+- R: the tops with an undershirt are the ones with `InnerCutTypeRequired`: the open jackets, zip hoodies and open shirts. 18 models in
+  the cumulative DLC database (157 shop parts, 154 in the base game's): male "under open long sleeve" (12: flannel / flight / leather /
+  track / vato jacket open, hoodie_zipup(_logoable)_male_open, shirt_ls_buttonup_male_open and _top_button_only,
+  shortsleeve_buttonup_shirt_open_male, windbreaker_open / colourizable_open_male; 105 parts) and female "under shortsleeve" (6: flannel
+  / leather / track / vato jacket open, hoodie_zipup(_logoable)_open_female; 52 parts). Every other top asks for none.
+- R: the Assembler gives them the retail InnerTorso part of that cut (CASAssembler::Correct, `inner_required`; research/SAVE_RECIPE_REGEN.md
+  4.4). The InnerTorso slot holds exactly two parts: male `shortsleeve_tshirt_medium_hem_inner_male` (model ae9ed937cdae2b01, material
+  1e2a03e38817 "blinn91") and female `shortsleeve_tshirt_medium_inner_female` (99682ac8c94c94ac / 237903e38817), both `cac_cloth` with
+  diffuse 19f703e38818 (the white), decal2 bc103e38818 and the model's own normal; 412 / 321 vertices, shader variant `cloth` (not
+  `cloth_ropa`), with the per-vertex ROPA data present. The port never let a player pick one: the record's inner torso was only ever
+  the default, derived each build.
+- R/V: a T-shirt's picture fits that mesh. The T-shirts (`TopType` tshirt / ls_tshirt: 916 parts, 910 once the 6 colour-mask blanks
+  (IsColourizable: the Customizable Tees) are left out = 478 different pictures; a wear style shares its material with the shirt) use the
+  same channel set (diffuse, decal2, normal), and the mesh takes the picture as it is: the Trefoil Tee's logo and hem tag sit at the same
+  place under a jacket as on the tee worn (side by side captures, male and female), the Example PBR Tee (a pack tee) too.
+- H: an undershirt is one more InnerTorso part, the retail inner model with the T-shirt's material (`PartDb::add_undershirt_parts`, 478
+  parts with the DLC data, 426 base, one per picture; called once after the last part is in, so a pack's tee gets one). The grid never
+  lists an InnerTorso part, so nothing else sees them; the record, the profile save (SKATER.P ids), the readable record and the recipe
+  builder carry it as any part (the recipe's InnerTorso list names it; TU3 itself would render it as it does any material). A top that
+  needs no inner torso hides the record's inner torso and the choice stays for the next open jacket (`Assembler::correct` only
+  derives, never overwrites, `Record::installed`). The inner torso is never cloth: `cas_live_skater.hpp` clears the ROPA flag for the
+  InnerTorso slot (a `cac_cloth_ropa` T-shirt material would otherwise make the inner mesh cloth).
+- H (UI): Edit Clothing (menu 30) gets the row **Undershirt** (option 120, `#Undershirt`) when the WORN style of the top needs one (the
+  closed style of a jacket has no row; stepping the wear style row to the open one adds it). A opens the T-Shirts list (the normal
+  grid, filter `f_tshirts`, its Filters / search) titled Undershirt: first entry the plain white undershirt (the list's remove entry
+  slot, a round arrow; it puts the retail one back), then the T-shirt worn under the top (check mark, the highlight starts on it), then
+  the rest. Highlighting an entry previews it under the top after 500 ms (`undershirt_preview`); A wears it and returns to Edit Clothing
+  of the top (`CreateSkaterScreen::choose_undershirt`, `pop`: the top's own list gets its filter, title and highlight back); B backs
+  out without a change. The colour-mask blanks are not offered (no colour row for them under the top).
+- H (2026-11-29, user: "we are still missing the buttons on normal shirts n shi to take them off"): CASAssembler::IsNullablePartSlot
+  0x82541008 has no OuterTorso, so TU3's top lists have no remove entry. The port's five top lists now do (create_skater.cpp,
+  `nullable` in the part list): it takes the top off as `remove(outer_torso)` does for the tattoo flow's shirt toggle (the bare
+  torso: the first IsSkinned OuterTorso of the gender in the arm's skin tone / body; Customizations isTopless; the shirt's graphic goes
+  with the top; an open jacket's undershirt hides with it). Highlighting the entry previews the bare torso, and a top list opens on the
+  worn top (not on the entry before it). The Pants list has it too (user: "pants do shoes dont"): R the part table has no Underwear part
+  and the Leg parts (140: skin legs by length and skin tone) are only drawn under a pair of pants that names one (`LegModelRequired`;
+  most pants have none and cover the legs), so removing the pants outright would leave no lower body; the entry puts on the white
+  retro shorts (a0e50e9ccc8ba75b / 00000c7f03e38817 male, ddc34edd2879190d / 000023ad03e38817 female), which is what TU3 shows for the
+  lower-body tattoo view (sub_825FB8C8, `toggle_pants`). Shoes have none.
+- Not done: tinting the undershirt (the Colour rows still tint the top only); a long-sleeve T-shirt's picture lands on the short-sleeve
+  mesh, so its sleeve part is not shown (the sleeves under a long-sleeve jacket are covered anyway).
+
 ## Port
 
 `assets/include/skate3/assets/create_skater.hpp`, `assets/src/create_skater.cpp`: PartDb, AttribDb, Record, CasSession and
