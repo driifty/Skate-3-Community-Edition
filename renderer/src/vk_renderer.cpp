@@ -8076,8 +8076,8 @@ struct VulkanRenderer::Impl {
                 fx.exposure, fx.contrast, fx.saturation, fx.sharpen,
                 fx.temperature, fx.tint, static_cast<float>(internal.width) / static_cast<float>(std::max(1u, internal.height)), fx.frame_aspect,
                 fx.fisheye, fx.chromatic, fx.vignette, fx.scanlines,
-                fx.grain, fx.time, static_cast<float>(internal.height), 0.f,
-                replay_fx_lut.empty() ? 0.f : fx.lut_strength, replay_fx_overlay.empty() ? 0.f : fx.overlay_opacity, 0.f, 0.f};
+                fx.grain, fx.time, static_cast<float>(internal.height), fx.lens_tan,
+                replay_fx_lut.empty() ? 0.f : fx.lut_strength, replay_fx_overlay.empty() ? 0.f : fx.overlay_opacity, fx.lens_half, 0.f};
             vkCmdPushConstants(cb, replay_fx_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof fx_push, fx_push);
             vkCmdDraw(cb, 3, 1, 0, 0);
             vkCmdEndRendering(cb);

@@ -27,6 +27,33 @@ button thats the render that uses the demo render shi".
   the playhead with On / Off and X); its preset buttons, lit while that preset is on at the playhead (a click on a lit one switches it
   off, on one switched off here on again, else adds a clip); the clip's menu. An off clip is grey, "(off)", on its lane. The normal
   editor trims as the game does (LB held + the left / right stick moves the start / end head; no keyboard there).
+- Round 5 (user, 2026-11-30: "good fishey (no limit on zoom basically) bottom limit 10", "pitch and roll", "trip clips with
+  shifting timeline", "save replay files"; then "all those things i said were for the non advanced editor": the normal editor got
+  them too, research/REPLAY_EDITOR.md "Community Edition: lens, roll / pitch, the trimmed timeline, saved replays"; the Advanced
+  Editor keeps its versions):
+  - Field of view 10 to 170 degrees (`kFovMin` / `kFovMax`; was 5 to 150): the slider, the wheel, the pad's D-pad. The Fisheye
+    (the look's `fisheye`, also on the Camera tab as "Fisheye (Look)") is a lens now, not a barrel: the picture keeps the camera's
+    vertical field, and a point theta off the middle lands between a plain lens's radius (tan theta, at 0) and a fisheye's (in
+    proportion to theta, at 1), so the corners see further and lines bend. The frame is rendered rectilinear wider than that
+    (`lens_render_fov`: enough for the frame's corners, the look's frame shape included) and the replay_fx pass bends it back
+    (`ReplayFx::lens_tan` / `lens_half`). Past 82 degrees off the middle it is black, a fisheye's image circle: at 170 degrees and
+    1 a round picture, at 90 a full-frame fisheye with dark corners. One rendered picture limits it: a strong fisheye blows its middle
+    up 2.5 to 4 x (soft in the editor; Render Video's Supersampling 2x to 4x renders it sharp, since the pass runs at the supersampled
+    size). A sharp extreme fisheye live needs several pictures per frame (a cube map): not done.
+  - Pitch on every camera kind (the Camera tab's Pitch slider, -89 to 89): Free / Head their own pitch; Follow, Orbit, Tripod and
+    Game a tilt off the skater / the game's aim (`CameraValue::yaw` / `pitch` for Orbit / Tripod / Game too; `key_from_pose` keeps the
+    turn, an orbit drag keeps it). Roll -180 to 180 on the slider (Z / X unlimited).
+  - Ripple (R, the transport's Ripple; on by default): with a trim, the timeline is the trimmed clip alone. The ruler, the top
+    bar's clock and the inspector's times count from the in point; the view stays on the clip with room for its handles, and shifts
+    there (eased) when the trim changes. A trim end dragged past the timeline's end scrolls the view on. Off: the whole recording
+    with the cut parts darkened. While rippled the playhead stays on the clip. (Fixed on the way: `set_recording`, called every
+    frame, reset the view, so the timeline's zoom (+ / - / wheel / Fit) never held.)
+  - Saved replays: the normal editor's menu has Save Replay and Load Replay (HOST rows after Advanced Editor; TU3's own Save Replay
+    needs a signed-in profile). Both use the projects (section 6): Save Replay writes `replay-<date>.s3replay` (the ride, the Advanced
+    Editor's edit of this ride, the normal editor's take); Load Replay lists them (newest first, five a page) and opens one as Ctrl+O
+    does. A project carries the normal editor's take (`take.txt`, `take_text`); opening one gives it back
+    (`EditorScreen::load_take`: applied as the editor opens on the ride, its edit timeline as A from the instant replay; dropped
+    when the lengths differ).
 - Reference designs (web research, 2026-11-30): Skater XL's XL Graphics (Babbo: free camera keys with the mouse, FOV wheel, preset
   folders of camera + post-processing settings, fisheye), XLShredReplayEditor (orbit / tripod / free cameras, smoothed key paths),
   Replay Plus for EA skate. (lens / frame / colour looks, overlays, keyed focus / shake / light, preset import / export), EA skate.'s
@@ -42,7 +69,7 @@ button thats the render that uses the demo render shi".
   turning to the skater), Game (the recorded game camera), Head (the skater's eyes; INFERRED head = hips + 0.72 m). Each key is first
   placed in the world at the playhead's time (so Orbit / Follow keys move with the skater), then the eye and the aim point of the keys
   around are blended (the same Smooth curve or the key's ease) and the camera aims from one to the other: keys of different kinds blend
-  into each other. A key marked Cut starts a new shot (no blend into it). Per key: FOV, roll, lag (the skater's place averaged over the
+  into each other. A key marked Cut starts a new shot (no blend into it). Per key: FOV (10..170), pitch, roll, lag (the skater's place averaged over the
   last N seconds), aim height, avoid walls. `key_from_pose` writes the camera on screen as a key of any kind (round-trip tested).
 - Shake: its own track (amount, speed): a smooth wobble of angle and place, the same at the same time every run (renders match).
 - Speed: a track of percentages (5..400); playback and the play length follow it (`advance`, `play_length`, sub-stepped so a ramp is
@@ -95,7 +122,7 @@ button thats the render that uses the demo render shi".
 - A project (`.s3replay`, `bundle.hpp`): "S3REPLAY 1", a JSON manifest (format "skate3-replay-project", name, created, map, the
   edit, the packs it carries) and files: `clip.s3demo` (the ride: the demo the editor shows, else this run's history over the
   recording's ticks via `History::save` with the recorded frames as its track) and `fx/<pack>/...` (each used pack's info.json and
-  its presets' LUT / overlay files). Save (Ctrl+S) writes it into the projects folder (`--replay-edits-dir`; the playtest:
+  its presets' LUT / overlay files) and `take.txt` (the normal editor's take). Save (Ctrl+S, or the normal editor's Save Replay) writes it into the projects folder (`--replay-edits-dir`; the playtest:
   `gamedata\replay-edits`); Open (Ctrl+O) lists projects (and plain edit .json files), unpacks its files to
   `<projects>\.open\<name>\`, adds its packs after the installed ones, puts its clip in the editor (Load Demo's path: its recorded
   frames, same map only) and applies its edit when that clip is the recording.
@@ -154,7 +181,9 @@ the whole edit (not keyed), saved in the edit (`"graphics"` in the edit JSON, `s
 - The Graphics tab is one setting per edit (not keyed: no time-lapse of the sun or the sky yet); Quick Export has none of Render
   Video's quality options.
 - Quick Export has no sound (Render Video has it). Saving a project packs the ride synchronously (a short pause).
-- A project recorded on another map does not open there (go to that map first); the normal editor's own Save Replay / Take Photo
-  (TU3's CanSaveMedia rows) are still not ported.
+- A project recorded on another map does not open there (go to that map first). The normal editor's Save Replay / Load Replay are
+  HOST rows over the projects; TU3's own CanSaveMedia rows (Upload, its Save Replay, Take Photo) are still not ported.
+- The fisheye is one rendered picture bent: soft in the middle when strong (Render Video's Supersampling sharpens it), nothing past
+  82 degrees off the middle. The camera path overlay (P) is drawn as a plain lens.
 - The head camera's head is hips + 0.72 m (INFERRED), not the rig's head joint. Focus / depth of field is not keyed yet (the park
   post-fx DOF planes are only partly decoded). Audio is not edited (the recording has none).

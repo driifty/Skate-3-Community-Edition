@@ -62,6 +62,13 @@ struct EditorModel {
     std::function<std::string()> take_message;
     // ==== replay studio ==== the menu's "Advanced Editor" row: the Community Edition editor over this one, on the same recording.
     std::function<void()> open_advanced;
+    // HOST (user, 2026-11-30: "save replay files"; TU3's own Save Replay needs a signed-in profile, CanSaveMedia): "Save Replay" writes
+    // the ride, this take and the Advanced Editor's edit into one .s3replay in the replays folder (a line for the player back);
+    // "Load Replay" lists them (labels, newest first) and opens one ("" = it opens: its ride loads, then its take; else why not).
+    // The Advanced Editor's Ctrl+S / Ctrl+O use the same files.
+    std::function<std::string()> save_replay;
+    std::function<std::vector<std::string>()> replay_list;
+    std::function<std::string(int index)> load_replay;
 };
 
 // Pad state as cXenonPadDevice reads it (wButtons bits, triggers 0..255, sticks -32768..32767).
@@ -88,6 +95,10 @@ public:
     void hold_buttons(const Pad&);       // right after opening: these buttons are already down (no press edge in the editor)
     // HOST: the recording changed under the open editor (a demo's recorded frames): a fresh take on it, as the editor opens.
     void restart_take() { on_open(); }
+    // HOST: a saved replay's take, applied when the editor next opens on a recording (its edit timeline, as A from the instant replay);
+    // dropped when the recording's length does not match it.
+    void load_take(Take t) { pending_take_ = std::move(t); }
+    void clear_pending_take() { pending_take_.reset(); }
     void set_show_prompt_hidden(bool hidden) { show_prompt_hidden_ = hidden; } // the Clean Replays mod
     // ==== replay studio ==== the Advanced Editor is over it: the movie is not drawn (the editor stays the FE screen; the host stops
     // handing it the pad meanwhile).
@@ -130,6 +141,7 @@ private:
     void quit_or_menu();                      // 0x82614E58: Skate.Create the quit popup, else the editor menu
     void quit_popup();                        // ID_REPLAY_EDITOR_QUIT No / Yes (callback 0x82616798)
     void demo_list_popup(int page);           // HOST: Load Demo, the demo files a page at a time
+    void replay_list_popup(int page);         // HOST: Load Replay, the saved replays a page at a time
     void controller_popup();                  // HOST: Controller (Off / Xbox / PlayStation)
     void reset_channels(bool all);            // 0x82C7F728: every key deleted, one fresh interval (the current channel / all)
     void apply_channel(bool soft);            // 0x82507438 Skate.Create branch: the current channel's value at the cursor
@@ -160,6 +172,14 @@ private:
     void read_effects();                      // 0x825079A0
     void apply_simple_effects();              // 0x82507438 (stock branch)
     int footage_seconds() const;              // CalculateFootageLengthInSeconds 0x8250B590
+    double footage_length() const;            // HOST: the same, unrounded (seconds; "Estimated Video Length")
+    // HOST (user, 2026-11-30: "make it so when it trims it shrinks the timeline"): the part of the take the timeline bar shows: the
+    // trim (start head to end head), or the whole take while LB is held to move the heads; `shown` maps a take parameter onto it.
+    double view_from() const;
+    double view_to() const;
+    double shown(double p) const;
+    void place_heads();                       // mReplayIn / mReplayOut at the trim's ends as the bar shows them
+    void tilt_view(float degrees);            // HOST ("pitch and roll"): the view pitched about the eye (LT / RT while editing)
     int camera_edit_index() const;            // GetCameraEditIndex 0x8250A8E8
     int selected_row() const;                 // sub_8250B218: the effects row id
     template <class F> void edit_camera_keys(F&&);
@@ -167,6 +187,7 @@ private:
 
     EditorModel& model_;
     Take take_;
+    std::optional<Take> pending_take_; // HOST: Load Replay's take, for the next on_open
     int mode_ = 0, last_mode_ = 0;
     // FE state (ST+...)
     bool ui_visible_ = true, instant_ = true, ready_ = false, input_active_ = false, pending_orbit_edit_ = false;
@@ -179,6 +200,7 @@ private:
     float cam_a_ = 0.f, cam_b_ = 0.f, cam_c_ = 0.f, cam_height_ = 0.f; // +0x50 +0x54 +0x58 +0x70
     float free_d_ = 0.f, free_e_ = 0.f, free_f_ = 0.f, free_g_ = 0.f; // +0x60 +0x64 +0x68 +0x6C
     float zoom_delta_ = 0.f;                   // ST+120 (applied by the FE through UpdateCameraZoom)
+    float roll_delta_ = 0.f, tilt_delta_ = 0.f; // HOST: LB / RB (roll) and LT / RT (pitch) while a camera is edited
     int edit_index_ = 0;                       // +0x198 / GetEditIndex (internal 0..8)
     int speed_ = 100, shake_ = 0;              // +0x19C / +0x1B8
     // Skate.Create (ReadEffects 0x825079A0 / the steps 0x8250AB28 / 0x8250ADF8): the channel tab, the colour values, the tint row

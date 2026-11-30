@@ -10,8 +10,8 @@ layout(push_constant) uniform ReplayFxPush {
     vec4 colour;  // x exposure (EV), y contrast, z saturation, w sharpen
     vec4 balance; // x temperature, y tint, z the image's width / height, w the frame shape (width / height, 0 = the image's)
     vec4 lens;    // x fisheye, y chromatic, z vignette, w scan lines
-    vec4 film;    // x grain, y time (s), z the image's height (pixels), w unused
-    vec4 blend;   // x LUT strength, y overlay opacity
+    vec4 film;    // x grain, y time (s), z the image's height (pixels), w tan(the camera's vertical FOV / 2) (0: the plain barrel)
+    vec4 blend;   // x LUT strength, y overlay opacity, z half the picture's vertical field as seen (radians; the fisheye)
 } pc;
 layout(location = 0) in vec2 uv;
 layout(location = 0) out vec4 out_colour;
@@ -40,12 +40,29 @@ void main() {
     const vec2 c = uv - 0.5;
     if (abs(c.x) > 0.5 * frame.x || abs(c.y) > 0.5 * frame.y) { out_colour = vec4(0.0, 0.0, 0.0, 1.0); return; }
 
-    // the lens: barrel distortion about the middle, scaled so the corners stay filled; colour fringes grow towards the edges
+    // the lens: colour fringes grow towards the edges. The fisheye is a lens: the picture keeps its vertical field (2 x blend.z), and
+    // a point at angle theta off the middle lands at a radius between the plain lens's (tan theta) and, at 1, a fisheye's (in
+    // proportion to theta); it is read from the rendered (rectilinear, wider: film.w = tan of its half field) picture. Past 82 degrees
+    // off the middle, or off the rendered picture, it is black (a fisheye's image circle). Without the fields: the plain barrel.
     const vec2 square = vec2(c.x * aspect, c.y);
     const float r2 = dot(square, square);
     const float corner2 = 0.25 * (aspect * aspect + 1.0);
-    const float k = pc.lens.x * 0.55;
-    const vec2 bent = c * (1.0 + k * r2) / (1.0 + k * corner2);
+    vec2 bent = c;
+    float lens_cover = 1.0; // 0 outside the lens's image
+    if (pc.lens.x > 0.0 && pc.film.w > 0.0 && pc.blend.z > 0.0) {
+        const float a = clamp(pc.lens.x, 0.0, 1.0), h = pc.blend.z, t = pc.film.w;
+        const float r = sqrt(r2);
+        const float theta = mix(atan(2.0 * r * tan(h)), 2.0 * r * h, a);
+        const float scale = r > 1e-5 ? tan(min(theta, 1.5)) / (2.0 * t * r) : mix(tan(h), h, a) / t;
+        bent = c * scale;
+        const float dtheta = max(fwidth(theta), 1e-5); // a soft edge, a pixel wide
+        lens_cover = clamp((1.43 - theta) / dtheta + 0.5, 0.0, 1.0);
+        const vec2 inside = (0.5 - abs(bent)) / max(fwidth(bent), vec2(1e-6));
+        lens_cover *= clamp(min(inside.x, inside.y) + 0.5, 0.0, 1.0);
+    } else if (pc.lens.x > 0.0) {
+        const float k = pc.lens.x * 0.55;
+        bent = c * (1.0 + k * r2) / (1.0 + k * corner2);
+    }
     const float fringe = pc.lens.y * 0.012 * r2 / corner2;
     vec3 col;
     if (fringe > 0.0) {
@@ -53,6 +70,7 @@ void main() {
         col.g = texture(screen, bent + 0.5).g;
         col.b = texture(screen, bent * (1.0 - fringe) + 0.5).b;
     } else col = texture(screen, bent + 0.5).rgb;
+    col *= lens_cover;
 
     // sharpening: the pixel against its four neighbours
     if (pc.colour.w > 0.0) {

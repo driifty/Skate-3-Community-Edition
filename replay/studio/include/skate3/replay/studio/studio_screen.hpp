@@ -47,6 +47,10 @@ struct StudioLinks {
     // project brought along. "" = the render settings are open, else why not.
     std::function<std::string(const std::string& edit_json, const std::vector<std::filesystem::path>& fx_roots)> render_video;
     std::filesystem::path edits_dir;                           // where projects are saved (Ctrl+S) and opened from (Ctrl+O)
+    // The normal (retail) editor's take as replay::take_text ("" = none): a project carries it ("take.txt"), and opening one hands it
+    // back (open_take), so a replay saved from either editor opens with both editors' work.
+    std::function<std::string()> normal_take;
+    std::function<void(const std::string& take_text)> open_take;
     std::vector<std::filesystem::path> fx_roots;               // folders of FX packs (installed mods, the player's own)
     std::function<std::string()> host_message;                 // a line the game has for the player ("" = none)
     std::filesystem::path videos_dir;                          // where Export Video writes its .mp4 files
@@ -98,6 +102,10 @@ public:
     void seek(double t);
     void load_project(Project);
     std::string trace_line() const; // one line for --replay-trace
+    // ---- saved replays (user, 2026-11-30: "save replay files"): one .s3replay in links.edits_dir holds the ride, this edit and the
+    // normal editor's take. The normal editor's Save Replay / Load Replay use these too (the editor need not be open).
+    std::string write_project(std::filesystem::path* written = nullptr); // "" = saved (`written`: the file)
+    std::string open_project_file(const std::filesystem::path&);        // "" = it opens (its ride loads, then its edit), else why not
     // ---- Export Video (the host writes the frames: replay/editor editor_host.hpp)
     std::optional<ExportSettings> take_export_start();     // the player asked for an export this frame
     bool exporting() const { return exporting_; }
@@ -136,6 +144,16 @@ private:
     void reload_packs();
     void set_mode(CamMode);
     void message(std::string text, double seconds = 3.0);
+    // ---- the timeline's view. Ripple (user, 2026-11-30: "trip clips with shifting timeline"): with a trim, the timeline is the
+    // trimmed clip alone (the ruler counts from the in point, the parts cut away are off its ends) and it shifts when the trim
+    // changes; off (R): the whole recording with the cut parts darkened.
+    bool rippled() const { return ripple_ && (project_.in > 0.0 || project_.out > 0.0); }
+    double zero() const { return rippled() ? project_.in_point() : 0.0; }        // the ruler's 0:00 (recording seconds)
+    double first_shown() const { return rippled() ? project_.in_point() : 0.0; } // where the playhead can go
+    double last_shown() const { return rippled() ? project_.out_point() : project_.length; }
+    std::string at(double t) const;  // a recording time as the ruler shows it
+    void fit_view();                 // the trim, with room at each end for its handles
+    void keep_view();                // while rippled: the view stays on the trim (easing there when the trim changed)
     // ---- the frame
     void handle_keys(const ui::Input&, double seconds);
     void handle_pad(const PadState&, double seconds);
@@ -184,6 +202,9 @@ private:
     double t_ = 0.0;
     bool playing_ = false, loop_ = true, snap_on_ = true;
     double view_start_ = 0.0, view_len_ = 10.0;
+    bool ripple_ = true;      // the timeline is the trim alone (R)
+    bool fit_pending_ = true; // fit the view to the trim at the next draw (a new recording, a cleared trim)
+    double dt_ = 0.0;         // this frame's seconds
     std::set<std::uint32_t> selected_;      // keys (every track) and FX clips by id
     // the live camera: what the view shows while the player flies it (`live_dirty_`), else the track at the playhead
     CameraValue live_;

@@ -239,6 +239,22 @@ void EditorScreen::on_open() {
     ready_ = true;
     input_active_ = true; // OnLoaded: ST+177 = 1, ST+156 = 1
     refresh_cursor();
+    if (pending_take_) { // HOST: a saved replay's take (Load Replay): its edit timeline, as A from the instant replay
+        Take t = std::move(*pending_take_);
+        pending_take_.reset();
+        if (take_.length > 0.0 && std::abs(t.length - take_.length) < .5) {
+            end_orbit();
+            t.length = take_.length;
+            take_ = std::move(t);
+            instant_ = false;
+            set_mode(kEditTimeline);
+            movie_state(kMainEditMode);
+            marker_ = -1;
+            refresh_cursor();
+            place_heads();
+            events.push_back("ReplayEditor: the saved replay's take");
+        } else events.push_back("ReplayEditor: the saved replay's take is for another length of recording (not used)");
+    }
 }
 
 void EditorScreen::movie_state(int state) { if (ready()) set_state(state); else queue_state(state); }
@@ -473,7 +489,26 @@ void EditorScreen::free_height(float d) { // 0x82C80DE0: eye and look rise toget
     if (d != 0.f) { change_key(2, d); change_key(5, d); }
 }
 void EditorScreen::zoom(float delta) { // UpdateCameraZoom 0x82C80B48: LENS_LENGTH 24..75 mm (CLIPPING_NEAR 0.1)
-    edit_camera_keys([&](CameraKey& k) { k.lens = std::clamp(k.lens + delta, 24.f, 75.f); });
+    // HOST (user, 2026-11-30: "good fishey (no limit on zoom basically) bottom limit 10"): 10..500 mm, the LENS_LENGTH element's own
+    // limits (ICELITEUserChannelLens 0x82684C68); under 24 mm the lens turns into a fisheye (editor_host.hpp lens_fisheye), in half
+    // steps there; past 50 mm the steps grow with the lens (a long lens is reached in seconds).
+    edit_camera_keys([&](CameraKey& k) {
+        const float rate = k.lens < 24.f ? .5f : std::max(1.f, k.lens / 50.f);
+        k.lens = std::clamp(k.lens + delta * rate, 10.f, 500.f);
+    });
+}
+void EditorScreen::tilt_view(float degrees) { // HOST: the view pitched up / down about the eye, +-80 degrees
+    if (camera_type(edit_selectors()) == CameraType::free) { change_key(1, degrees); return; } // the free camera's own tilt (as the R stick)
+    const auto av = avatars_now();
+    const auto& s = edit_selectors();
+    const auto k = edit_key_value();
+    const V3 d = to_world(s.look_space, s.look_avatar, k.look, av) - to_world(s.eye_space, s.eye_avatar, k.eye, av);
+    const float h = std::max(std::hypot(d.x, d.y), .05f);
+    const float now = std::atan2(d.z, h), next = std::clamp(now + degrees * 0.017453292f, -1.396f, 1.396f);
+    const float dz = h * (std::tan(next) - std::tan(now));
+    if (dz == 0.f) return;
+    change_key(5, dz); // LOOK_Z: the point looked at, up / down (the D-pad's look height, without its +-1 m)
+    to_bubble();
 }
 bool EditorScreen::any_soft_markers_in_clip() const { // 0x82508828: a shared-key boundary inside the clip at the cursor (current channel)
     return on_channel(take_, tab_, [&](const auto& c) {
@@ -622,6 +657,12 @@ void EditorScreen::update_cameras(double f) { // ReplayEditorBackEnd::UpdateCame
         free_height(cam_height_ * s);
         break;
     default: break;
+    }
+    // HOST (user, 2026-11-30: "pitch and roll"): while a camera is edited, LB / RB roll it (DUTCH, 22.5 degrees a second, +-180) and
+    // LT / RT pitch it (up to 45 degrees a second)
+    if (mode_ >= kEditOrbitCam && mode_ <= kEditFreeCam) {
+        if (roll_delta_ != 0.f) edit_camera_keys([&](CameraKey& k) { k.dutch = std::clamp(k.dutch + roll_delta_ * s * (0.75f / 360.f), -0.5f, 0.5f); });
+        if (tilt_delta_ != 0.f) tilt_view(tilt_delta_ * 1.5f * s);
     }
 }
 CameraPose EditorScreen::camera_pose(const Avatars& av) const {
@@ -791,6 +832,33 @@ int EditorScreen::footage_seconds() const { // CalculateFootageLengthInSeconds 0
     }
     return static_cast<int>(static_cast<float>(total) * 0.033333335f + 0.5f);
 }
+double EditorScreen::footage_length() const { // HOST: the trimmed clip's playing time in seconds (slow motion included), not rounded
+    const auto& t = take_.time;
+    double total = 0.0;
+    for (int i = 0; i < t.count(); ++i) {
+        const double lo = std::max(t.start(i), take_.start_head), hi = std::min(t.end(i), take_.end_head);
+        if (hi <= lo) continue;
+        const double speed = t.value_in(i, 0.5 * (t.start(i) + t.end(i))).scale * 0.01;
+        total += (hi - lo) * take_.length / std::max(speed, 0.01);
+    }
+    return total;
+}
+double EditorScreen::view_from() const { return mode_ == kMoveStartEnd ? 0.0 : take_.start_head; }
+double EditorScreen::view_to() const { return mode_ == kMoveStartEnd ? 1.0 : take_.end_head; }
+double EditorScreen::shown(double p) const {
+    const double a = view_from(), b = std::max(view_to(), a + 1e-6);
+    return (p - a) / (b - a);
+}
+void EditorScreen::place_heads() { // the movie sets mReplayIn / mReplayOut from the playhead (GetCursorOffset): put it on each head in turn
+    if (!ready()) return;
+    const double keep = take_.param;
+    take_.param = take_.start_head;
+    set_state(kMoveStartMarker);
+    take_.param = take_.end_head;
+    set_state(kMoveEndMarker);
+    take_.param = keep;
+    refresh_cursor();
+}
 int EditorScreen::camera_edit_index() const { // GetCameraEditIndex 0x8250A8E8
     const auto type = camera_type(take_.camera.intervals[static_cast<std::size_t>(take_.camera.at(take_.param))].selectors);
     const bool advanced = any_soft_markers_in_clip();
@@ -934,7 +1002,7 @@ void EditorScreen::key(int k) { // ReceiveInput 0x826127B8
         if (k == 7 || k == 10) { return_to_timeline(); timeline_key(k); return; }
         show_hide_ui(!ui_visible_); refresh_cursor(); return;             // L3 (and the rest of 3..11): show / hide
     case kMoveStartEnd:
-        if (k == 53) { set_mode(kEditTimeline); movie_state(kShowToggle); show_cursor(true); } // LB released
+        if (k == 53) { set_mode(kEditTimeline); movie_state(kShowToggle); show_cursor(true); place_heads(); } // LB released (HOST: the bar shrinks to the trim)
         return;
     case kInstantReplay: case kEditTimeline: timeline_key(k); return;
     case kEditOrbitCam: case kEditTripodCam: case kEditGameCam: case kEditFreeCam: case kEditSloMo:
@@ -1014,7 +1082,7 @@ void EditorScreen::timeline_key(int k) { // ProcessEditTimeLineInput 0x82612C28 
         tab_ = tab_ == 6 ? 0 : tab_ + 1;
         movie_state(23); // kUpdateMode: mModeText = GetModeText() (OnUpdate's RefreshCursor follows on the next tick)
         return;
-    case 9: show_cursor(false); set_mode(kMoveStartEnd); play_sound("FE sound 0xD7C5D294"); return; // LB: move the start / end heads (editor_left_marker)
+    case 9: show_cursor(false); set_mode(kMoveStartEnd); place_heads(); play_sound("FE sound 0xD7C5D294"); return; // LB: move the start / end heads (editor_left_marker; HOST: the bar shows the whole take meanwhile)
     case 32: if (over_marker() != 0) { // D-pad up released: delete the clip / key marker
             const bool clip = over_marker() == 1;
             open_popup({"ID_COMMON_NO", "ID_COMMON_YES"}, clip ? "ID_REPLAY_EDITOR_DELETE_CLIP_DESC" : "ID_REPLAY_EDITOR_DELETE_KEY_DESC",
@@ -1167,6 +1235,26 @@ void EditorScreen::demo_list_popup(int page) { // HOST: Load Demo (EditorModel::
         } else if (pages > 1) demo_list_popup(page + 1);
     }, true);
 }
+void EditorScreen::replay_list_popup(int page) { // HOST: Load Replay (EditorModel::replay_list / load_replay), five files a page
+    const auto labels = model_.replay_list ? model_.replay_list() : std::vector<std::string>{};
+    if (labels.empty()) { open_popup({"ID_COMMON_OK"}, "#No saved replays yet. Save Replay in this menu (or Ctrl+S in the Advanced Editor) saves one.", nullptr, false); return; }
+    constexpr int kPage = 5;
+    const int count = static_cast<int>(labels.size()), pages = (count + kPage - 1) / kPage;
+    page = ((page % pages) + pages) % pages;
+    const int first = page * kPage, shown = std::min(kPage, count - first);
+    std::vector<std::string> options;
+    for (int i = 0; i < shown; ++i) options.push_back("#" + labels[static_cast<std::size_t>(first + i)]);
+    if (pages > 1) options.push_back("#More replays (page " + std::to_string(page + 1) + " of " + std::to_string(pages) + ")");
+    open_popup(std::move(options), "#Load Replay", [this, first, shown, pages, page](int picked) {
+        if (picked < 0) return;
+        if (picked < shown) {
+            const int index = first + picked;
+            events.push_back("ReplayEditor: Load Replay " + std::to_string(index));
+            const std::string problem = model_.load_replay ? model_.load_replay(index) : std::string();
+            if (!problem.empty()) open_popup({"ID_COMMON_OK"}, "#" + problem, nullptr, false);
+        } else if (pages > 1) replay_list_popup(page + 1);
+    }, true);
+}
 void EditorScreen::controller_popup() { // HOST: the controller cam (EditorModel::controller_cam / set_controller_cam)
     const int now = model_.controller_cam ? model_.controller_cam() : 0;
     static constexpr const char* kNames[3]{"Off", "Xbox", "PlayStation"};
@@ -1188,6 +1276,13 @@ void EditorScreen::editor_menu() { // 0x82614F38 (title ID_REPLAYEDITOR_TITLE, d
     std::vector<std::pair<std::string, std::function<void()>>> host;
     // ==== replay studio ==== the Advanced Editor on this recording (keyframes, mouse and keyboard, FX packs, projects)
     if (model_.open_advanced) host.emplace_back("#Advanced Editor", [this] { events.push_back("ReplayEditor: Advanced Editor"); model_.open_advanced(); });
+    // HOST: Save Replay / Load Replay (TU3's Save Replay row needs a signed-in profile): .s3replay files, as the Advanced Editor's
+    if (model_.save_replay) host.emplace_back("#Save Replay", [this] {
+        events.push_back("ReplayEditor: Save Replay");
+        const std::string line = model_.save_replay();
+        if (!line.empty()) open_popup({"ID_COMMON_OK"}, "#" + line, nullptr, false);
+    });
+    if (model_.replay_list && model_.load_replay) host.emplace_back("#Load Replay", [this] { replay_list_popup(0); });
     if (model_.render_video) host.emplace_back("#Render Video", [this] { events.push_back("ReplayEditor: Render Video"); model_.render_video(); });
     if (model_.demo_list && model_.load_demo) host.emplace_back("#Load Demo", [this] { demo_list_popup(0); });
     if (model_.validate) host.emplace_back("#Validate", [this] { events.push_back("ReplayEditor: Validate"); model_.validate(); });
@@ -1386,6 +1481,7 @@ void EditorScreen::tick(const Pad& p) {
     for (int k = 0; k < 56; ++k) if (fire[static_cast<std::size_t>(k)]) key(k);
 
     // OnUpdate 0x82610F18 (the analogue part).
+    roll_delta_ = tilt_delta_ = 0.f;
     if (!input_active_ || !ready_ || exiting_ || pending_orbit_edit_) return;
     if ((popup_screen && popup_screen->is_open()) || (help_screen && help_screen->is_open())) return;
     const bool dpu = v[DUp] > 0.5f, dpd = v[DDown] > 0.5f, dpl = v[DLeft] > 0.5f, dpr = v[DRight] > 0.5f; // cInput::GetState 74..77
@@ -1451,6 +1547,11 @@ void EditorScreen::tick(const Pad& p) {
         break;
     }
     default: break;
+    }
+    if (mode_ >= kEditOrbitCam && mode_ <= kEditFreeCam) { // HOST ("pitch and roll"): LB / RB held roll, LT / RT pitch (free in these modes)
+        roll_delta_ = (v[RB] > .5f ? 1.f : 0.f) - (v[LB] > .5f ? 1.f : 0.f);
+        tilt_delta_ = v[RT] - v[LT];
+        if (std::abs(tilt_delta_) < .1f) tilt_delta_ = 0.f;
     }
 }
 
@@ -1527,7 +1628,7 @@ bool EditorScreen::custom_control(std::string_view type, const CustomControlDraw
                 }
             }
             col[3] *= d.alpha; // ColourScale.a (EnableTimeline sets mCustomRender._alpha 0 in the effects menu)
-            if (col[3] > 0.f) quad(static_cast<float>(lo * 817.0), 3.f, static_cast<float>(hi * 817.0), 30.f, col, untextured);
+            if (col[3] > 0.f) quad(static_cast<float>(shown(lo) * 817.0), 3.f, static_cast<float>(shown(hi) * 817.0), 30.f, col, untextured);
         }
         if (marker_textures && show_markers_) { // DrawMarkers: white (ONES), not scaled by ColourScale (the renderer skips alpha 0)
             const bool editing = mode_ >= kEditOrbitCam && mode_ <= kEditFreeCam;
@@ -1538,7 +1639,9 @@ bool EditorScreen::custom_control(std::string_view type, const CustomControlDraw
                 if (!t) continue;
                 // Quad (x - 6.5, 0) (x + 6.5, 0) (x + 6.5, 51) (x - 6.5, 51) with the UVs (0, 0) (1, 0) (1, 1) (0, 1) of 0x8309A770
                 // (static initialiser 0x82F72488).
-                const float x = static_cast<float>(c.start(i) * 817.0) - 0.5f;
+                const double at = shown(c.start(i));
+                if (at < -1e-6 || at > 1.0 + 1e-6) continue; // (off the trimmed bar)
+                const float x = static_cast<float>(at * 817.0) - 0.5f;
                 quad(x - 6.5f, 0.f, x + 6.5f, 51.f, {1.f, 1.f, 1.f, 1.f}, t->slot);
             }
         }
@@ -1551,11 +1654,13 @@ std::optional<AptValue> EditorScreen::native(std::string_view object, std::strin
     if (object != "FEReplayMenu") return std::nullopt;
     const double len = take_.length;
     const auto frames = [&](double p) { return static_cast<int>(len * p * 30.0 + 0.0005); }; // 30 fps editor frames
-    if (method == "GetCursorPosition") return AptValue::of(frames(take_.param));
-    if (method == "GetPlayheadPosition") return AptValue::of(take_.param);
-    if (method == "GetFrameCount") return AptValue::of(frames(1.0));
-    if (method == "GetStartHeadPosition") return AptValue::of(frames(take_.start_head));
-    if (method == "GetEndHeadPosition") return AptValue::of(frames(take_.end_head));
+    // HOST: the bar shows the trim alone (view_from .. view_to): positions are on that part of the take (TU3: the whole take)
+    const double from = view_from(), span = std::max(view_to() - from, 1e-6);
+    if (method == "GetCursorPosition") return AptValue::of(frames(take_.param - from));
+    if (method == "GetPlayheadPosition") return AptValue::of(shown(take_.param));
+    if (method == "GetFrameCount") return AptValue::of(frames(span));
+    if (method == "GetStartHeadPosition") return AptValue::of(frames(take_.start_head - from));
+    if (method == "GetEndHeadPosition") return AptValue::of(frames(take_.end_head - from));
     if (method == "GetEditIndex") return AptValue::of(edit_index_);
     if (method == "GetSimpleSpeedSetting") return AptValue::of(speed_);
     if (method == "IsFilmDLCInstalled") return AptValue::of(false); // the "filmpack" unlockable (GetMaxPhotos 0x8250B340)
@@ -1571,8 +1676,12 @@ std::optional<AptValue> EditorScreen::native(std::string_view object, std::strin
     }
     if (method == "CanDisplayShowHide") return AptValue::of(mode_ == kPlay || mode_ == kInstantReplay || mode_ == kEditTimeline);
     if (method == "GetCurrentCameraEditIndex") return AptValue::of(camera_edit_index());
-    if (method == "GetEncodedLength") {
-        const auto seconds = std::to_string(footage_seconds());
+    if (method == "GetEncodedLength") { // HOST (user, 2026-11-30: "make the length thing actually report the length of the clip with
+        // seconds"): TU3 gives the whole seconds alone ("Estimated Video Length: 7"); here the trimmed clip's time, "6.7 seconds"
+        char buf[32];
+        const double length = footage_length();
+        std::snprintf(buf, sizeof buf, length < 10.0 ? "%.2f seconds" : "%.1f seconds", length);
+        const std::string seconds = buf;
         const std::u16string values[] = {std::u16string(seconds.begin(), seconds.end())};
         return text(u"#" + format_custom(localize ? localize("ID_REPLAY_EDITOR_LENGTH") : std::u16string(u"{0}"), values));
     }

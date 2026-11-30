@@ -174,7 +174,7 @@ Project project_from_json(const json::Value& root) {
         v.pitch = static_cast<float>(o.number("pitch", 0.0));
         v.aim = vec(o.get("aim"), v.aim);
         v.roll = static_cast<float>(o.number("roll", 0.0));
-        v.fov = std::clamp(static_cast<float>(o.number("fov", 60.0)), 5.f, 150.f);
+        v.fov = std::clamp(static_cast<float>(o.number("fov", 60.0)), kFovMin, kFovMax);
         v.smoothing = std::clamp(static_cast<float>(o.number("smoothing", 0.0)), 0.f, 3.f);
         v.cut = o.boolean("cut", false);
         v.avoid_walls = o.boolean("avoid_walls", true);

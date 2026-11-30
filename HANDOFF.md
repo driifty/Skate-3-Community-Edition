@@ -82,6 +82,32 @@ implement anything you think would be good in a modern replay editor")
   (picture in colour, clip grey "(off)"), M (on again), 1 s + ] (clip 0 to 1 s), the trim's out end dragged from the end of the ruler
   and its in end from the start (2.13 to 13.25 s, the playhead following), Set Out (3.13 s), M (off), Ctrl+S (the project's edit: in
   2.133, out 3.133, the clip 0..1 "enabled": false), Clear Trim. NOT checked: by hand; the "Effects at" X and the clip menu's new rows.
+- Committed as 5c0da77f (user: "commit it at this point but i got more to do"). Round 5, user: "good fishey (no limit on zoom
+  basically) bottom limit 10", "pitch and roll", "trip clips with shifting timeline", "save replay files". Done: FOV
+  10..170; the Fisheye a lens (the picture keeps its vertical field, the corners see further, black past 82 degrees: a round
+  fisheye at 170); Pitch on every camera kind, Roll +-180; Ripple (R, on): the timeline is the trimmed clip and shifts when the
+  trim changes; the timeline's zoom held at last (set_recording reset it every frame); the normal editor's Save Replay / Load Replay
+  over .s3replay projects, which now carry its take (take.txt). research/REPLAY_STUDIO.md section 1 "Round 5".
+- User then: "all those things i said were for the non advanced editor", "the trim is not the normal one, make it so when it trims
+  it shrinks the timeline, while you at it make the length thing actually report the length of the clip with seconds". Done in the
+  normal editor: zoom 10..500 mm, a fisheye under 24 mm (all of it at 10), in the editor and its Render Video;
+  roll LB / RB, pitch LT / RT while a camera is edited; the timeline bar shows the trim alone (the whole take while LB is held);
+  "Estimated Video Length: 6.77 seconds". research/REPLAY_EDITOR.md, its last section.
+- Checked (normal editor): build clean; hidden runN1 (pad only, SHUTDOWN clean, 0 validation): A; LB + left stick, LB + right stick
+  (heads 0.384..0.786; while LB was held the bar showed the whole take, "12.4 seconds"; let go, the trimmed clip filled the bar,
+  "Estimated Video Length: 6.77 seconds"); A, A (Follow camera edit); D-pad left held: "Zoom 10 mm", the render at 148 degrees,
+  a round-edged fisheye; RB held: roll 0.40 rad; RT held: pitch 0.21 -> 1.00 rad; A: kept after the commit. NOT checked: by hand;
+  500 mm; Render Video of a fisheye / rolled take; Free and Tripod pitch; the help pages (retail, they do not list LB / RB / LT / RT).
+- Round 5 committed on the user's word ("Yes, commit it") on branch `replay-editor-rework` after 5c0da77f; not merged or pushed.
+- Checked (round 5): build clean (/W4 /WX); replay_studio_tests pass (orbit / tripod / game pitch, a tilted pose keyed back, FOV
+  10..170, lens_render_fov). Hidden runs (SHUTDOWN clean, 0 validation each): runL1 (wheel to 170, X held: roll 0.54 rad, the
+  slider 30.9); runL3 (Fisheye 0.94 at 170 / 124 / 90 / 66: a round picture, then a full-frame fisheye with dark corners, then a
+  gentle one; the middle soft when strong); runR1 (the in end dragged to 3.48 s: the view eased to 3.23 + 13.87 s, the ruler 0:00
+  at the in point; the out end to 14.07: the view 10.93 s; R off / on; the in end dragged past the left edge: scrolled to 0, the
+  view back at the clip's start); runS1 (the normal editor, pad only: A, LB + stick (start head 0.37), X > Save Replay (the ride
+  499 frames + take.txt in replay-...s3replay), X > Load Replay > the first: the ride reloaded and the take back, heads 0.3717..1).
+  NOT checked: by hand; Render Video of a fisheye edit (its headless copy uses the same camera / look code); the Advanced Editor
+  opening a project saved from the normal editor.
 - replay/studio (new): the model (keys at any time with their own ease, six camera kinds blended through each other, cuts, shake,
   speed ramps, a keyed look, FX clips, FX packs, the edit file, undo) and StudioScreen (own UI in the FE font: timeline with Camera /
   Shake / Speed / Look / FX lanes, inspector Camera / Look / FX / Cameras, help, right-click menus, save / load, copy / paste, export).

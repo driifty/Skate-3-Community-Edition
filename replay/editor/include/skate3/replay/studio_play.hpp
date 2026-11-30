@@ -10,6 +10,7 @@
 #include "skate3/replay/studio/project.hpp"
 #include "skate3/replay/studio/subject_track.hpp"
 
+#include "skate3/assets/apt_renderer.hpp"
 #include "skate3/assets/host_graphics.hpp"
 #include "skate3/camera_sweep.hpp"
 #include "skate3/viewer/debug_viewer.hpp"
@@ -123,8 +124,15 @@ studio::SubjectTrack subject_track(const Frames& frames) {
     return track;
 }
 
+// The rendered image's width / height (the fisheye's lens works on it).
+inline float image_aspect() {
+    const auto e = assets::apt_screen();
+    return e.width && e.height ? static_cast<float>(e.width) / static_cast<float>(e.height) : 16.f / 9.f;
+}
+
 // An edit's camera as the renderer's camera: with avoid_walls, a fat line from the hips up to the eye stops it short of the world.
-inline render::FreeFlyCamera camera(viewer::DebugViewer& viewer, const studio::CameraPose& pose, Vec3 hips, bool avoid_walls) {
+// The look's fisheye renders a wider picture (studio::lens_render_fov), bent back to the camera's field by apply_look's pass.
+inline render::FreeFlyCamera camera(viewer::DebugViewer& viewer, const studio::CameraPose& pose, Vec3 hips, bool avoid_walls, const studio::Look& look) {
     Vec3 eye{pose.eye.x, pose.eye.y, pose.eye.z};
     if (avoid_walls) {
         const Vec3 from{hips.x, hips.y + .25f, hips.z};
@@ -138,7 +146,7 @@ inline render::FreeFlyCamera camera(viewer::DebugViewer& viewer, const studio::C
     c.yaw = std::atan2(pose.forward.x, pose.forward.z);
     c.pitch = std::asin(std::clamp(pose.forward.y, -1.f, 1.f));
     c.roll = pose.roll;
-    c.fov_y = pose.fov * 0.017453292f;
+    c.fov_y = studio::lens_render_fov(pose.fov, look.fisheye, image_aspect(), look.letterbox) * 0.017453292f;
     c.near_plane = 0.1f;
     return c;
 }
@@ -151,7 +159,9 @@ struct LookPictures {
 };
 
 // This frame's look: the replay_fx pass (skipped while neutral) and the game's bloom.
-inline void apply_look(viewer::DebugViewer& viewer, const studio::Look& look, double t, const std::vector<studio::FxPack>& packs, LookPictures& pictures) {
+// `fov` the camera's vertical field of view (degrees): the fisheye bends the picture as a lens of that field would.
+inline void apply_look(viewer::DebugViewer& viewer, const studio::Look& look, double t, const std::vector<studio::FxPack>& packs, LookPictures& pictures,
+                       float fov) {
     if (pictures.first || look.lut != pictures.lut_ref || look.overlay != pictures.overlay_ref) {
         pictures.first = false;
         pictures.lut_ref = look.lut;
@@ -178,6 +188,8 @@ inline void apply_look(viewer::DebugViewer& viewer, const studio::Look& look, do
     fx.tint = look.tint;
     fx.frame_aspect = look.letterbox;
     fx.fisheye = look.fisheye;
+    fx.lens_tan = std::tan(studio::lens_render_fov(fov, look.fisheye, image_aspect(), look.letterbox) * 0.008726646f);
+    fx.lens_half = std::clamp(fov, studio::kFovMin, studio::kFovMax) * 0.008726646f;
     fx.chromatic = look.chromatic;
     fx.vignette = look.vignette;
     fx.scanlines = look.scanlines;
@@ -257,8 +269,8 @@ public:
         const int i = project.camera.segment(t);
         const bool avoid = !project.camera.empty() && project.camera.keys[static_cast<std::size_t>(std::max(i, 0))].value.avoid_walls;
         const auto hips = subjects.subject(t, 0.f).hips;
-        apply_look(viewer, f.look, t, packs, pictures);
-        return camera(viewer, f.camera, Vec3{hips.x, hips.y, hips.z}, avoid);
+        apply_look(viewer, f.look, t, packs, pictures, f.camera.fov);
+        return camera(viewer, f.camera, Vec3{hips.x, hips.y, hips.z}, avoid, f.look);
     }
 };
 

@@ -24,17 +24,40 @@ enum class CamMode : std::uint8_t {
     game = 4,   // the game's own camera as it was recorded
     head = 5,   // the skater's eyes (POV), looking along their direction of travel turned by the key's yaw / pitch
 };
+// The field of view a camera can have (vertical degrees). User, 2026-11-30: "good fishey (no limit on zoom basically) bottom limit
+// 10": 170 is about as wide as one rendered picture goes (the look's Fisheye bends it into a fisheye lens).
+constexpr float kFovMin = 10.f, kFovMax = 170.f;
+
+// The fisheye (the look's `fisheye` 0..1): the picture keeps the camera's vertical field of view `fov`, and towards the edges a point
+// at angle theta off the middle lands at a radius between a plain lens's (tan theta, at 0) and a fisheye's (in proportion to theta,
+// at 1), so the corners see further and straight lines bend. Past kFisheyeEdge off the middle the picture is black (a fisheye's
+// image circle: one rendered picture shows no further sharply enough). The frame is rendered rectilinear at the field this returns
+// (wide enough for the frame's corners) and bent by the replay_fx pass. `aspect` the image's width / height, `frame_aspect` the
+// look's frame shape (0 = the image's).
+constexpr float kFisheyeEdge = 1.43f; // radians (82 degrees)
+inline float lens_render_fov(float fov, float fisheye, float aspect, float frame_aspect) {
+    fov = std::clamp(fov, kFovMin, kFovMax);
+    const float a = std::clamp(fisheye, 0.f, 1.f);
+    if (a <= 0.f) return fov;
+    aspect = std::max(aspect, .1f);
+    float fw = aspect, fh = 1.f; // the frame's shape in the image (image heights)
+    if (frame_aspect > 0.f) { if (frame_aspect > aspect) fh = aspect / frame_aspect; else fw = frame_aspect; }
+    const float rc = .5f * std::sqrt(fw * fw + fh * fh), h = fov * kDeg * .5f;
+    const float corner = std::min(lerp(std::atan(2.f * rc * std::tan(h)), 2.f * rc * h, a), kFisheyeEdge);
+    const float t = std::max(std::tan(h), std::tan(corner) / (2.f * rc));
+    return std::min(2.f * std::atan(t) / kDeg, kFovMax);
+}
 constexpr std::array<std::string_view, 6> kCamModeNames{"Free", "Orbit", "Follow", "Tripod", "Game", "Head"};
 constexpr std::array<std::string_view, 6> kCamModeIds{"free", "orbit", "follow", "tripod", "game", "head"};
 inline std::string_view cam_mode_name(CamMode m) { return kCamModeNames[static_cast<std::size_t>(m)]; }
 
 // One camera key. What `offset` / `yaw` / `pitch` mean depends on the mode:
 //  free:   offset = the eye (world); yaw / pitch = the direction (world).
-//  orbit:  offset = eye - aim point (world axes); the camera looks at the aim point.
+//  orbit:  offset = eye - aim point (world axes); the camera looks at the aim point turned by yaw / pitch (0 = straight at it).
 //  follow: offset = eye - aim point in the skater's travel frame (x right, y up, z forward: behind is -z); the camera looks at the
 //          aim point turned by yaw / pitch (radians, 0 = straight at it).
-//  tripod: offset = the eye (world); looks at the aim point.
-//  game:   nothing (the recorded game camera; fov from the key all the same, so a lens change still blends in).
+//  tripod: offset = the eye (world); looks at the aim point turned by yaw / pitch.
+//  game:   nothing (the recorded game camera turned by yaw / pitch; fov from the key all the same, so a lens change still blends in).
 //  head:   offset = from the head joint in the travel frame; yaw / pitch turn the view from the direction of travel.
 // The aim point is the skater's hips + `aim` (world axes).
 struct CameraValue {

@@ -93,6 +93,22 @@ inline render::FreeFlyCamera editor_camera(const CameraPose& pose, V3 eye_ice, c
 }
 
 
+// HOST (Community Edition, user 2026-11-30: "good fishey (no limit on zoom basically) bottom limit 10"): the normal editor's lens
+// goes 10..500 mm, and under 24 mm it turns into a fisheye (all of it at 10 mm): the frame is rendered wider and bent back by the
+// replay_fx pass as the Advanced Editor's Fisheye (studio camera_rig.hpp lens_render_fov), the vertical field kept.
+inline float lens_fisheye(float lens) { return std::clamp((24.f - lens) / 14.f, 0.f, 1.f); }
+inline void apply_lens_fisheye(viewer::DebugViewer& viewer, render::FreeFlyCamera& cam, float lens) {
+    const float a = lens_fisheye(lens);
+    if (a <= 0.f) return;
+    const float fov = cam.fov_y * 57.29578f;
+    cam.fov_y = studio::lens_render_fov(fov, a, studio_play::image_aspect(), 0.f) * 0.017453292f;
+    render::FrameParams::ReplayFx fx;
+    fx.fisheye = a;
+    fx.lens_tan = std::tan(cam.fov_y * .5f);
+    fx.lens_half = fov * 0.008726646f;
+    viewer.set_replay_fx(fx);
+}
+
 class EditorHost {
 public:
     Recorder recorder;                           // the game's recording (DataSysMan)
@@ -146,6 +162,9 @@ public:
             studio->links.game_overhaul = [this] { return studio_play::overhaul_settings_of(graphics_.game()); };
         }
     }
+    // ==== replay studio ==== the Advanced Editor on this recording even while it is closed (Save Replay from the normal editor saves
+    // its edit of this ride, not the one of a recording before).
+    void sync_studio() { if (studio && !recorder.empty()) studio->set_recording(recording_id(), recorder.seconds()); }
     // While the editor is closed: the next opening hands it the pad it opened with.
     void closed() {
         pad_seeded_ = false;
@@ -191,7 +210,8 @@ public:
         const auto av = recorder.avatars(s);
         const auto pose = screen->camera_pose(av);
         const auto eye = screen->resolve_collision(pose, av);
-        const auto c = editor_camera(pose, eye, take, screen->shake_takes);
+        auto c = editor_camera(pose, eye, take, screen->shake_takes);
+        apply_lens_fisheye(viewer, c, pose.lens); // HOST: under 24 mm a fisheye
         viewer.set_gameplay_camera(c);
         viewer.set_replay_stream_focus(std::array<Vec3, 2>{c.position, s.hips}); // stream around the camera and the recorded skater
         if (extras) extras(viewer, s, c); // the living world from its recording (UpdateLivingWorldPresentationEntities 827BADD8)
@@ -277,11 +297,11 @@ public:
         viewer.set_character_joint_poses(s.joints);
         Recorder::apply_actors(viewer, s.actors);
         // the camera (kept out of walls when its key asks) and the look
-        const auto c = studio_play::camera(viewer, st.camera(), s.hips, st.avoid_walls());
+        const auto c = studio_play::camera(viewer, st.camera(), s.hips, st.avoid_walls(), st.look());
         viewer.set_gameplay_camera(c);
         viewer.set_replay_stream_focus(std::array<Vec3, 2>{c.position, s.hips});
         if (extras) extras(viewer, s, c);
-        studio_play::apply_look(viewer, st.look(), t, st.packs(), pictures_);
+        studio_play::apply_look(viewer, st.look(), t, st.packs(), pictures_, st.camera().fov);
         if (graphics_.show(st.project().graphics)) // the edit's Graphics Overhaul (the Graphics tab) while the editor shows it
             std::cout << "STUDIO graphics: the Graphics Overhaul " << studio::overhaul_mode_name(st.project().graphics.overhaul) << '\n';
         ++frames_;

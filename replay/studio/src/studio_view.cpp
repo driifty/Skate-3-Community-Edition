@@ -162,7 +162,7 @@ void StudioScreen::draw_top_bar() {
     if (button("help", right.take_right(56.f), "Help")) popup_ = Popup::help;
     right.take_right(14.f);
     char clock[96];
-    std::snprintf(clock, sizeof clock, "%s / %s   %d%%", theme::clock(t_).c_str(), theme::clock(project_.length).c_str(),
+    std::snprintf(clock, sizeof clock, "%s / %s   %d%%", at(t_).c_str(), theme::clock(last_shown() - first_shown()).c_str(),
                   static_cast<int>(std::lround(speed_at(project_, t_))));
     canvas_.text(clock, right.right(), right.y + 4.f, theme::text_size, theme::text, ui::Align::right);
 }
@@ -215,9 +215,9 @@ void StudioScreen::inspector_camera(ui::Rect& r) {
     {
         const auto head = r.take_top(20.f);
         std::string title, state;
-        if (key) { title = "KEY AT " + theme::clock(key->time); state = std::string(cam_mode_name(v.mode)) + ", " + std::string(ease_name(key->ease)); }
+        if (key) { title = "KEY AT " + at(key->time); state = std::string(cam_mode_name(v.mode)) + ", " + std::string(ease_name(key->ease)); }
         else {
-            title = "CAMERA AT " + theme::clock(t_);
+            title = "CAMERA AT " + at(t_);
             state = live_dirty_ ? "moved: K keys it" : project_.camera.key_near(t_, kFrame * .5) ? "on a key" : project_.camera.empty() ? "no keys: the game camera" : "between keys";
         }
         canvas_.text(title, head.x, head.y + 2.f, theme::text_size, theme::text);
@@ -254,10 +254,27 @@ void StudioScreen::inspector_camera(ui::Rect& r) {
             if (key) key->value = copy;
         } else { apply(live_); changed(); }
     };
-    float fov = v.fov, roll = v.roll / kDeg, smoothing = v.smoothing, aim_y = v.aim.y;
-    if (slider("cam-fov", r.take_top(theme::row), "Field of View", fov, 5.f, 150.f, 1.f, 60.f, "%.0f deg")) set_value([&](CameraValue& c) { c.fov = fov; });
+    // the lens and the angle (user, 2026-11-30: "good fishey (no limit on zoom basically) bottom limit 10", "pitch and roll")
+    float fov = v.fov, roll = std::remainder(v.roll / kDeg, 360.f), pitch = v.pitch / kDeg, smoothing = v.smoothing, aim_y = v.aim.y;
+    if (slider("cam-fov", r.take_top(theme::row), "Field of View", fov, kFovMin, kFovMax, 1.f, 60.f, "%.0f deg")) set_value([&](CameraValue& c) { c.fov = fov; });
     r.take_top(4.f);
-    if (slider("cam-roll", r.take_top(theme::row), "Roll (Z / X)", roll, -45.f, 45.f, .5f, 0.f, "%.1f deg")) set_value([&](CameraValue& c) { c.roll = roll * kDeg; });
+    {
+        const Look here = evaluate_look(project_.look, t_);
+        float fish = here.fisheye;
+        if (slider("cam-fisheye", r.take_top(theme::row), "Fisheye (Look)", fish, 0.f, 1.f, .02f, 0.f, "%.2f")) {
+            if (!slider_pushed_ || active_ == 0) { edit(); slider_pushed_ = active_ != 0; }
+            Look l = here;
+            l.fisheye = fish;
+            if (auto* k = project_.look.key_near(t_, kFrame * .5)) k->value = l;
+            else project_.look.set(t_, l, project_.next_id);
+        }
+    }
+    r.take_top(4.f);
+    const bool turned = v.mode != CamMode::free && v.mode != CamMode::head; // a tilt off the skater / the game's camera
+    if (slider("cam-pitch", r.take_top(theme::row), turned ? "Pitch (Tilt)" : "Pitch", pitch, -89.f, 89.f, .5f, 0.f, "%.1f deg"))
+        set_value([&](CameraValue& c) { c.pitch = pitch * kDeg; });
+    r.take_top(4.f);
+    if (slider("cam-roll", r.take_top(theme::row), "Roll (Z / X)", roll, -180.f, 180.f, .5f, 0.f, "%.1f deg")) set_value([&](CameraValue& c) { c.roll = roll * kDeg; });
     r.take_top(4.f);
     if (slider("cam-smooth", r.take_top(theme::row), "Lag", smoothing, 0.f, 1.5f, .05f, 0.f, "%.2f s")) set_value([&](CameraValue& c) { c.smoothing = smoothing; });
     r.take_top(4.f);
@@ -329,7 +346,7 @@ void StudioScreen::inspector_look(ui::Rect& r) {
     const auto* key = project_.look.key_near(t_, kFrame * .5);
     {
         const auto head = r.take_top(20.f);
-        canvas_.text("LOOK AT " + theme::clock(t_), head.x, head.y + 2.f, theme::text_size, theme::text);
+        canvas_.text("LOOK AT " + at(t_), head.x, head.y + 2.f, theme::text_size, theme::text);
         canvas_.text(key ? "on a key" : project_.look.empty() ? "no keys" : "between keys", head.right(), head.y + 4.f, theme::small_text,
                      theme::text_dim, ui::Align::right);
         r.take_top(4.f);
@@ -564,7 +581,7 @@ void StudioScreen::inspector_graphics(ui::Rect& r) {
 
 void StudioScreen::inspector_fx(ui::Rect& r) {
     // the clips at the playhead, each with its switch (a camera preset's shot look is one too)
-    section(r, "EFFECTS AT " + theme::clock(t_));
+    section(r, "EFFECTS AT " + at(t_));
     {
         std::vector<const FxClip*> here;
         for (const auto& c : project_.fx) if (t_ >= c.start && t_ <= c.end) here.push_back(&c);
@@ -704,7 +721,36 @@ void StudioScreen::zoom_at(double t, float factor) {
     view_len_ = len;
 }
 
+std::string StudioScreen::at(double t) const { return theme::clock(t - zero()); }
+
+void StudioScreen::fit_view() {
+    const double a = rippled() || project_.in > 0.0 || project_.out > 0.0 ? project_.in_point() : 0.0;
+    const double b = std::max(rippled() || project_.in > 0.0 || project_.out > 0.0 ? project_.out_point() : project_.length, a + .1);
+    const double room = std::clamp(18.0 / std::max(static_cast<double>(lanes_.w), 100.0), 0.0, .2); // of the view, at each end
+    view_len_ = std::max((b - a) / (1.0 - 2.0 * room), .25);
+    view_start_ = a - view_len_ * room;
+}
+
+void StudioScreen::keep_view() {
+    if (!rippled() || drag_ == Drag::in_head || drag_ == Drag::out_head) return; // (a trim end being dragged: the view holds still)
+    const double a = project_.in_point(), b = std::max(project_.out_point(), a + .1);
+    const double room = std::clamp(18.0 / std::max(static_cast<double>(lanes_.w), 100.0), 0.0, .2);
+    const double len = std::min(view_len_, std::max((b - a) / (1.0 - 2.0 * room), .25));
+    const double lead = len * room;
+    const double start = std::clamp(view_start_, a - lead, std::max(a - lead, b + lead - len));
+    if (drag_ == Drag::pan) { view_start_ = start; view_len_ = len; return; }
+    const double k = std::min(1.0, std::max(dt_, 0.0) * 14.0); // the shift: eased over a few frames
+    view_start_ += (start - view_start_) * k;
+    view_len_ += (len - view_len_) * k;
+    if (std::abs(view_start_ - start) < 1e-4 && std::abs(view_len_ - len) < 1e-4) { view_start_ = start; view_len_ = len; }
+}
+
 void StudioScreen::draw_timeline() {
+    if (std::exchange(fit_pending_, false)) {
+        if (rippled()) fit_view();
+        else { view_start_ = 0.0; view_len_ = std::max(project_.length, 1.0); }
+    }
+    keep_view();
     canvas_.rect(timeline_, theme::panel);
     canvas_.rect({0.f, timeline_.y, timeline_.w, 1.f}, theme::edge);
     // ---- transport
@@ -727,6 +773,12 @@ void StudioScreen::draw_timeline() {
         r.take_left(8.f);
         if (b("loop", "Loop (L)", 70.f, loop_)) loop_ = !loop_;
         if (b("snap", "Snap (G)", 70.f, snap_on_)) snap_on_ = !snap_on_;
+        if (b("ripple", "Ripple (R)", 80.f, ripple_)) {
+            ripple_ = !ripple_;
+            if (ripple_) fit_view();
+            else { view_start_ = 0.0; view_len_ = std::max(project_.length, 1.0); }
+            message(ripple_ ? "Ripple on: the timeline is the trimmed clip and shifts when you trim" : "Ripple off: the whole recording (the cut parts darkened)", 4.0);
+        }
         r.take_left(10.f);
         if (b("set-in", "Set In (I)", 76.f)) set_trim_point(false, false);
         if (b("set-out", "Set Out (O)", 84.f)) set_trim_point(true, false);
@@ -736,6 +788,7 @@ void StudioScreen::draw_timeline() {
             if (button("clear-trim", rr, "Clear Trim", false, project_.in > 0.0 || project_.out > 0.0)) {
                 edit();
                 project_.in = project_.out = 0.0;
+                fit_pending_ = true;
                 message("Trim cleared: the whole recording plays");
             }
         }
@@ -743,7 +796,7 @@ void StudioScreen::draw_timeline() {
                                  theme::clock(play_length(project_));
         canvas_.text_fit(trim, r.x, r.y + 6.f, theme::small_text, std::max(0.f, transport_.right() - 124.f - r.x), theme::text_dim);
         ui::Rect right = transport_;
-        if (button("fit", right.take_right(44.f), "Fit")) { view_start_ = project_.in_point(); view_len_ = std::max(project_.out_point() - project_.in_point(), .5); }
+        if (button("fit", right.take_right(44.f), "Fit")) fit_view();
         right.take_right(4.f);
         if (button("zoom-in", right.take_right(30.f), "+")) zoom_at(t_, 1.f / 1.5f);
         right.take_right(4.f);
@@ -762,9 +815,9 @@ void StudioScreen::draw_timeline() {
         if (button("add-lane" + std::to_string(lane.kind) + std::to_string(lane.fx_lane), plus, "+")) {
             switch (lane.kind) {
             case 0: key_camera(false); break;
-            case 1: edit(); project_.shake.set(t_, evaluate_shake(project_.shake, t_), project_.next_id); message("Shake key at " + theme::clock(t_)); break;
-            case 2: edit(); project_.speed.set(t_, speed_at(project_, t_), project_.next_id); message("Speed key at " + theme::clock(t_)); break;
-            case 3: edit(); project_.look.set(t_, evaluate_look(project_.look, t_), project_.next_id); message("Look key at " + theme::clock(t_)); break;
+            case 1: edit(); project_.shake.set(t_, evaluate_shake(project_.shake, t_), project_.next_id); message("Shake key at " + at(t_)); break;
+            case 2: edit(); project_.speed.set(t_, speed_at(project_, t_), project_.next_id); message("Speed key at " + at(t_)); break;
+            case 3: edit(); project_.look.set(t_, evaluate_look(project_.look, t_), project_.next_id); message("Look key at " + at(t_)); break;
             default: if (const auto* p = preset(last_preset_)) add_fx_clip(*p); break;
             }
         }
@@ -776,13 +829,20 @@ void StudioScreen::draw_timeline() {
         double step = 60.0;
         for (const double s : {1.0 / 30.0, .1, .25, .5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0}) if (s * px_per_s >= 64.f) { step = s; break; }
         canvas_.push_clip(ruler_);
-        const double first = std::floor(view_start_ / step) * step;
+        const double z = zero(), last = rippled() ? project_.out_point() : 1e30;
+        const double first = z + std::floor((view_start_ - z) / step) * step;
         for (double t = first; t <= view_start_ + view_len_ + step; t += step) {
+            if (t < z - 1e-6 || t > last + 1e-6) continue;
             const float x = x_of(t);
             canvas_.rect({x, ruler_.y + 8.f, 1.f, 12.f}, theme::text_faint);
-            const float half = x_of(t + step * .5);
-            canvas_.rect({half, ruler_.y + 14.f, 1.f, 6.f}, theme::edge);
-            canvas_.text(step < 1.0 ? theme::clock(t) : theme::clock(t).substr(0, theme::clock(t).size() - 3), x + 3.f, ruler_.y + 1.f, 11.f, theme::text_dim);
+            if (t + step * .5 <= last) canvas_.rect({x_of(t + step * .5), ruler_.y + 14.f, 1.f, 6.f}, theme::edge);
+            const std::string c = theme::clock(t - z);
+            canvas_.text(step < 1.0 ? c : c.substr(0, c.size() - 3), x + 3.f, ruler_.y + 1.f, 11.f, theme::text_dim);
+        }
+        if (rippled()) { // the parts cut away, off the clip's ends
+            const float a = x_of(project_.in_point()), b = x_of(project_.out_point());
+            canvas_.rect({ruler_.x, ruler_.y, std::max(0.f, a - ruler_.x), ruler_.h}, {0.f, 0.f, 0.f, .45f});
+            canvas_.rect({b, ruler_.y, std::max(0.f, ruler_.right() - b), ruler_.h}, {0.f, 0.f, 0.f, .45f});
         }
         canvas_.pop_clip();
     }
@@ -793,8 +853,9 @@ void StudioScreen::draw_timeline() {
     const float end_x = x_of(project_.length);
     canvas_.rect({end_x, lanes_.y, std::max(0.f, lanes_.right() - end_x), lanes_.h}, {0.f, 0.f, 0.f, .45f});
     const float in_x = x_of(project_.in_point()), out_x = x_of(project_.out_point());
-    canvas_.rect({lanes_.x, lanes_.y, std::max(0.f, in_x - lanes_.x), lanes_.h}, {0.f, 0.f, 0.f, .35f});
-    canvas_.rect({out_x, lanes_.y, std::max(0.f, end_x - out_x), lanes_.h}, {0.f, 0.f, 0.f, .35f});
+    const float cut_alpha = rippled() ? .6f : .35f; // rippled: the parts cut away are off the clip's ends
+    canvas_.rect({lanes_.x, lanes_.y, std::max(0.f, in_x - lanes_.x), lanes_.h}, {0.f, 0.f, 0.f, cut_alpha});
+    canvas_.rect({out_x, lanes_.y, std::max(0.f, end_x - out_x), lanes_.h}, {0.f, 0.f, 0.f, cut_alpha});
     const auto key_mark = [&](float x, float cy, ui::Colour c, Ease ease, bool selected, float r = 6.f) {
         if (selected) {
             if (ease == Ease::hold) canvas_.rect({x - r - 2.f, cy - r - 2.f, 2.f * r + 4.f, 2.f * r + 4.f}, theme::select);
@@ -934,7 +995,7 @@ void StudioScreen::draw_timeline() {
         if (over_ruler) {
             if (trim_hot == 1) drag_ = Drag::in_head;
             else if (trim_hot == 2) drag_ = Drag::out_head;
-            else { drag_ = Drag::scrub; playing_ = false; t_ = std::clamp(snap(press_t_), 0.0, project_.length); }
+            else { drag_ = Drag::scrub; playing_ = false; t_ = std::clamp(snap(press_t_), first_shown(), last_shown()); }
         } else if (const auto* l = lane_at(in_.y())) {
             const auto id = key_at(*l, in_.x(), in_.y());
             if (id) {
@@ -982,12 +1043,18 @@ void StudioScreen::draw_timeline() {
         const auto first_change = [&] { if (!slider_pushed_) { edit(); slider_pushed_ = true; } };
         switch (drag_) {
         case Drag::pan: view_start_ = press_t_ - static_cast<double>((in_.x() - press_x_) / lanes_.w) * view_len_; break;
-        case Drag::scrub: t_ = std::clamp(snap(t_of(in_.x())), 0.0, project_.length); break;
+        case Drag::scrub: t_ = std::clamp(snap(t_of(in_.x())), first_shown(), last_shown()); break;
         case Drag::in_head:
         case Drag::out_head:
             if (dragged_) { // whole frames (not the playhead: it follows the end being dragged, to show its frame)
                 first_change();
-                double t = t_of(in_.x());
+                // past the lanes' ends the view scrolls on (the further past, the faster), so a trim can grow beyond what is shown
+                const float past = in_.x() < lanes_.x ? in_.x() - lanes_.x : in_.x() > lanes_.right() ? in_.x() - lanes_.right() : 0.f;
+                if (past != 0.f) {
+                    view_start_ += static_cast<double>(std::clamp(past, -160.f, 160.f)) / 120.0 * view_len_ * std::max(dt_, 0.0);
+                    view_start_ = std::clamp(view_start_, -view_len_ * .05, std::max(project_.length - view_len_ * .95, 0.0));
+                }
+                double t = t_of(std::clamp(in_.x(), lanes_.x, lanes_.right()));
                 if (snap_on_ && !in_.ctrl) t = std::round(t / kFrame) * kFrame;
                 if (drag_ == Drag::in_head) {
                     project_.in = std::clamp(t, 0.0, project_.out_point() - .1);
@@ -1064,7 +1131,7 @@ void StudioScreen::draw_timeline() {
                     default: for (const auto& c : project_.fx) if (c.lane == l.fx_lane && x_of(c.end) >= x0 && x_of(c.start) <= x1) selected_.insert(c.id); break;
                     }
                 }
-            } else { t_ = std::clamp(snap(press_t_), 0.0, project_.length); playing_ = false; } // a click on an empty lane: the playhead there
+            } else { t_ = std::clamp(snap(press_t_), first_shown(), last_shown()); playing_ = false; } // a click on an empty lane: the playhead there
         }
         if ((drag_ == Drag::keys || drag_ == Drag::speed_value || drag_ == Drag::clip_move) && !dragged_ && !in_.shift && context_key_) {
             selected_ = {context_key_}; // a click on a key: that key alone, and the playhead on it (its view, its values to edit)
@@ -1072,7 +1139,12 @@ void StudioScreen::draw_timeline() {
         }
         if ((drag_ == Drag::keys || drag_ == Drag::speed_value) && dragged_) live_dirty_ = false;
         if (drag_ == Drag::in_head || drag_ == Drag::out_head) {
-            if (dragged_) message("Trim: " + theme::clock(project_.in_point()) + " to " + theme::clock(project_.out_point()));
+            if (dragged_) {
+                message("Trim: " + theme::clock(project_.in_point()) + " to " + theme::clock(project_.out_point()) + " of the recording" +
+                        (rippled() ? " (the timeline shifts to it; R: the whole recording)" : ""), 4.0);
+                // dragged back to no trim (or scrolled off the recording): the whole recording again
+                if (!rippled() && (view_start_ < 0.0 || view_start_ + view_len_ > project_.length + 1e-6)) fit_pending_ = true;
+            }
             else { t_ = drag_ == Drag::in_head ? project_.in_point() : project_.out_point(); playing_ = false; } // a click: the playhead there
         }
         drag_ = Drag::none;
@@ -1100,8 +1172,10 @@ void StudioScreen::draw_timeline() {
     {
         const ui::Rect bar{lanes_.x, lanes_.bottom() + 4.f, lanes_.w, 6.f};
         canvas_.rect(bar, theme::panel_dark);
-        const double total = std::max(project_.length, view_start_ + view_len_) - std::min(0.0, view_start_);
-        const float a = static_cast<float>((view_start_ - std::min(0.0, view_start_)) / total), b = static_cast<float>(view_len_ / total);
+        // (rippled: the bar is the clip, the view within it)
+        const double lo = std::min(first_shown(), view_start_), hi = std::max(rippled() ? project_.out_point() : project_.length, view_start_ + view_len_);
+        const double total = std::max(hi - lo, 1e-3);
+        const float a = static_cast<float>((view_start_ - lo) / total), b = static_cast<float>(view_len_ / total);
         canvas_.rect({bar.x + bar.w * a, bar.y, std::max(bar.w * b, 8.f), bar.h}, theme::edge);
     }
     // ---- the line under the viewport: what just happened, or what to do next
@@ -1223,7 +1297,7 @@ void StudioScreen::draw_popup() {
         ui::Rect r = box(std::min(W - 40.f, 900.f), 600.f);
         canvas_.text("Replay Editor controls", r.x, r.y, theme::title_text, theme::text);
         r.take_top(32.f);
-        static constexpr std::array<std::pair<const char*, const char*>, 34> rows{{
+        static constexpr std::array<std::pair<const char*, const char*>, 35> rows{{
             {"Space", "play / pause (the speed track sets the rate)"},
             {"Left / Right", "one frame (Shift: one second, Ctrl: previous / next key)"},
             {"Home / End", "in / out point (Shift: start / end of the recording)"},
@@ -1231,10 +1305,10 @@ void StudioScreen::draw_popup() {
             {"K", "key the camera at the playhead (Shift+K: every track)"},
             {"Right-drag", "look around (free / head), circle the skater (orbit / follow)"},
             {"W A S D  Q E", "fly (Shift faster, Alt slower; right-drag + wheel: fly speed)"},
-            {"Mouse wheel", "field of view over the picture; zoom over the timeline"},
+            {"Mouse wheel", "field of view (10 - 170 deg) over the picture; zoom over the timeline"},
             {"Middle-drag", "slide the camera; over the timeline: scroll it"},
             {"Alt+left-drag", "circle the skater, looking at them"},
-            {"Z / X", "roll the camera"},
+            {"Z / X", "roll the camera (Camera tab: Pitch, Roll, Field of View, Fisheye)"},
             {"F", "turn the camera to the skater"},
             {"1 - 6", "camera kind: Free, Orbit, Follow, Tripod, Game, Head"},
             {"Esc", "back to the edit's camera / clear the selection / leave"},
@@ -1252,6 +1326,7 @@ void StudioScreen::draw_popup() {
             {"Ctrl+R / E / N", "render video (with sound) / quick export / new edit"},
             {"L / G / P", "loop / snapping (Ctrl: none) / the camera path"},
             {"- / = / 0", "zoom the timeline out / in / fit the trim"},
+            {"R", "ripple: the timeline is the trimmed clip, shifting as you trim (off: the whole recording)"},
             {"Tab", "hide / show the editor (a clean view)"},
             {"H or ?", "this list"},
             {"Pad", "sticks fly, triggers scrub, RB play, A key, B back, X camera kind"},
@@ -1260,9 +1335,11 @@ void StudioScreen::draw_popup() {
             {"FX clips", "drag to move or an end to trim; [ / ] start / end at the playhead"},
         }};
         const float col = r.w * .5f;
+        constexpr int per_column = static_cast<int>((rows.size() + 1) / 2);
+        const float line = std::min(28.f, (r.h - 40.f) / static_cast<float>(per_column));
         int i = 0;
         for (const auto& [key, what] : rows) {
-            const float x = r.x + (i < 17 ? 0.f : col), y = r.y + static_cast<float>(i % 17) * 28.f;
+            const float x = r.x + (i < per_column ? 0.f : col), y = r.y + static_cast<float>(i % per_column) * line;
             canvas_.text(key, x, y, theme::small_text, theme::accent);
             canvas_.text_fit(what, x + 118.f, y, theme::small_text, col - 128.f, theme::text);
             ++i;
@@ -1335,7 +1412,7 @@ void StudioScreen::draw_camera_path() {
         r = r2;
         u = u2;
     }
-    const float th = std::tan(std::clamp(camera_.fov, 5.f, 150.f) * kDeg * .5f), aspect = w_ / 720.f;
+    const float th = std::tan(std::clamp(camera_.fov, kFovMin, kFovMax) * kDeg * .5f), aspect = w_ / 720.f;
     const auto project = [&](V3 p) -> std::optional<std::array<float, 2>> {
         const V3 d = p - camera_.eye;
         const float z = dot(d, f);
@@ -1361,7 +1438,7 @@ void StudioScreen::draw_camera_path() {
 }
 
 void StudioScreen::draw_hidden_hint() {
-    const std::string line = theme::clock(t_) + (playing_ ? "" : "  (paused)") + "   Tab shows the editor";
+    const std::string line = at(t_) + (playing_ ? "" : "  (paused)") + "   Tab shows the editor";
     canvas_.text(line, 14.f, 720.f - 26.f, theme::small_text, {1.f, 1.f, 1.f, .55f});
 }
 

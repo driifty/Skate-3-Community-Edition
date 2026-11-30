@@ -169,7 +169,7 @@ FxPack load_fx_pack(const std::filesystem::path& folder) {
             cam.camera.yaw = static_cast<float>(c.number("yaw", 0.0)) * kDeg;
             cam.camera.pitch = static_cast<float>(c.number("pitch", 0.0)) * kDeg;
             cam.camera.roll = static_cast<float>(c.number("roll", 0.0)) * kDeg;
-            cam.camera.fov = std::clamp(static_cast<float>(c.number("fov", 60.0)), 5.f, 150.f);
+            cam.camera.fov = std::clamp(static_cast<float>(c.number("fov", 60.0)), kFovMin, kFovMax);
             cam.camera.smoothing = std::clamp(static_cast<float>(c.number("smoothing", 0.0)), 0.f, 3.f);
             if (const auto* s = c.get("shake"); s && s->is_object())
                 cam.shake = ShakeValue{std::clamp(static_cast<float>(s->number("amount", 0.0)), 0.f, 2.f), std::clamp(static_cast<float>(s->number("speed", 1.0)), .05f, 8.f)};

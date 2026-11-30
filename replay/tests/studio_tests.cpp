@@ -113,6 +113,37 @@ void every_mode_round_trips() {
     game.mode = CamMode::game;
     const auto g = pose_of(place(game, s));
     CHECK(close(g.eye, s.game_eye) && close(g.forward, s.game_forward) && close(g.fov, 62.f));
+    // pitch (user, 2026-11-30: "pitch and roll"): orbit / tripod / game tilt by the key's pitch, and a tilted camera on screen keys back
+    // as the same tilt
+    CameraValue orbit;
+    orbit.mode = CamMode::orbit;
+    orbit.aim = {};
+    const auto level = pose_of(place(orbit, s));
+    orbit.pitch = .3f;
+    const auto tilted = pose_of(place(orbit, s));
+    CHECK(close(tilted.eye, level.eye) && close(pitch_of(tilted.forward), pitch_of(level.forward) + .3f, 1e-3f));
+    for (const CamMode mode : {CamMode::orbit, CamMode::tripod}) {
+        CameraValue like;
+        like.aim = {};
+        const auto key = key_from_pose(tilted, mode, s, like);
+        CHECK(close(key.pitch, .3f, 1e-3f));
+        CHECK(close(pose_of(place(key, s)).forward, tilted.forward, 2e-3f));
+    }
+    game.pitch = -.2f;
+    CHECK(close(pitch_of(pose_of(place(game, s)).forward), pitch_of(s.game_forward) - .2f, 1e-3f));
+    CHECK(key_from_pose(tilted, CamMode::game, s, orbit).pitch == 0.f); // (a game key starts on the game's own aim)
+    // the field of view: 10 .. 170 degrees
+    CameraValue wide;
+    wide.fov = 175.f;
+    CHECK(close(pose_of(place(wide, s)).fov, kFovMax));
+    wide.fov = 4.f;
+    CHECK(close(pose_of(place(wide, s)).fov, kFovMin));
+    // the fisheye renders wider than the picture's field (its corners see further), never past 170; none: the field itself
+    CHECK(close(lens_render_fov(90.f, 0.f, 16.f / 9.f, 0.f), 90.f));
+    CHECK(lens_render_fov(90.f, .5f, 16.f / 9.f, 0.f) > 100.f);
+    CHECK(lens_render_fov(90.f, 1.f, 16.f / 9.f, 0.f) >= lens_render_fov(90.f, .5f, 16.f / 9.f, 0.f));
+    CHECK(lens_render_fov(170.f, 1.f, 16.f / 9.f, 0.f) <= kFovMax);
+    CHECK(lens_render_fov(90.f, 1.f, 16.f / 9.f, 4.f / 3.f) <= lens_render_fov(90.f, 1.f, 16.f / 9.f, 0.f)); // a 4:3 frame's corners are nearer
 }
 
 void camera_track() {

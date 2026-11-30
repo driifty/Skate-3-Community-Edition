@@ -203,11 +203,12 @@ void StudioScreen::set_recording(std::uint64_t id, double seconds) {
         selected_.clear();
         recording_id_ = id;
         t_ = project_.in_point();
+        view_start_ = 0.0;
+        view_len_ = std::max(seconds, 1.0);
+        fit_pending_ = true;
     }
     project_.length = seconds;
     t_ = std::clamp(t_, 0.0, seconds);
-    view_start_ = 0.0;
-    view_len_ = std::max(seconds, 1.0);
 }
 
 void StudioScreen::seek(double t) {
@@ -232,7 +233,8 @@ std::string StudioScreen::trace_line() const {
       << " fisheye " << look_.fisheye << " letterbox " << look_.letterbox << " selected " << selected_.size() << " popup "
       << static_cast<int>(popup_) << " ui " << !ui_hidden_ << " exposure " << look_.exposure << " saturation " << look_.saturation
       << " lut " << (look_.lut.empty() ? "-" : look_.lut) << " overlay " << (look_.overlay.empty() ? "-" : look_.overlay) << " speed "
-      << speed_at(project_, t_) << " in " << project_.in_point() << " out " << project_.out_point();
+      << speed_at(project_, t_) << " in " << project_.in_point() << " out " << project_.out_point() << " view " << view_start_ << ','
+      << view_len_ << " ripple " << rippled() << " roll " << camera_.roll << " pitch_key " << (live_dirty_ ? live_.pitch : 0.f);
     const auto who = subject(t_, 0.f);
     s << " hips " << who.hips.x << ',' << who.hips.y << ',' << who.hips.z << " heading " << who.heading;
     return s.str();
@@ -493,6 +495,7 @@ void StudioScreen::set_trim_point(bool out, bool clear) {
         return;
     }
     edit();
+    if (clear) fit_pending_ = true; // the timeline grows back over the end let go
     if (!out) {
         if (clear || t_ <= 0.0) project_.in = 0.0;
         else {
@@ -610,7 +613,15 @@ void StudioScreen::save_edit() {
 
 void StudioScreen::save_project() {
     if (!links.save_project) { save_edit(); return; }
-    if (links.edits_dir.empty()) { message("No folder to save projects in"); return; }
+    std::filesystem::path file;
+    const auto problem = write_project(&file);
+    if (problem.empty()) message("Saved " + file.filename().string() + " (the ride and the edit)", 6.0);
+    else message("Project not saved: " + problem, 8.0);
+}
+
+std::string StudioScreen::write_project(std::filesystem::path* written) {
+    if (!links.save_project) return "this game cannot save replays";
+    if (links.edits_dir.empty()) return "there is no folder to save replays in";
     std::error_code ec;
     skate3::io::create_directories(links.edits_dir, ec);
     const auto now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
@@ -670,13 +681,23 @@ void StudioScreen::save_project() {
         if (!size_error && size <= (512ull << 20) && safe_bundle_name(entry))
             if (const auto bytes = read_bytes(sky)) { b.files.emplace_back(entry, *bytes); b.manifest.set("sky", entry); }
     }
+    // the normal editor's take (its cameras, trim, slow motion): opening the project gives it back
+    if (links.normal_take)
+        if (const auto take = links.normal_take(); !take.empty()) {
+            b.files.emplace_back("take.txt", std::vector<std::uint8_t>(take.begin(), take.end()));
+            b.manifest.set("take", "take.txt");
+        }
     const auto file = links.edits_dir / (std::string(name) + kProjectSuffix);
     const auto problem = links.save_project(file, std::move(b));
-    if (problem.empty()) message("Saved " + file.filename().string() + " (the ride and the edit)", 6.0);
-    else message("Project not saved: " + problem, 8.0);
+    if (problem.empty() && written) *written = file;
+    return problem;
 }
 
 void StudioScreen::open_project(const std::filesystem::path& file) {
+    if (const auto problem = open_project_file(file); !problem.empty()) message(problem, 8.0);
+}
+
+std::string StudioScreen::open_project_file(const std::filesystem::path& file) {
     try {
         const auto b = read_bundle(file);
         if (b.manifest.string("format") != "skate3-replay-project") throw std::runtime_error("not a replay project");
@@ -701,15 +722,17 @@ void StudioScreen::open_project(const std::filesystem::path& file) {
         reload_packs();
         if (b.file("clip.s3demo") && links.open_demo) {
             const auto problem = links.open_demo(dir / "clip.s3demo");
-            if (!problem.empty()) { message(problem, 8.0); return; }
+            if (!problem.empty()) return problem;
             pending_project_ = std::move(p);
+            if (const auto* take = b.file("take.txt"); take && links.open_take) links.open_take(std::string(take->begin(), take->end()));
             message("Opening " + file.filename().string() + "...", 4.0);
         } else {
             load_project(std::move(p));
             message(file.filename().string() + " has no ride in it: its edit is on this recording", 6.0);
         }
+        return {};
     } catch (const std::exception& e) {
-        message(file.filename().string() + ": " + e.what(), 8.0);
+        return file.filename().string() + ": " + e.what();
     }
 }
 
@@ -747,6 +770,7 @@ void StudioScreen::load_edit(const std::filesystem::path& file) {
 // ------------------------------------------------------------------ the frame
 void StudioScreen::frame(const ui::Input& input, const PadState& pad, double seconds) {
     clock_ += seconds;
+    dt_ = seconds;
     in_ = input;
     wheel_used_ = false;
     if (!script_.empty() && open_) apply_script(in_);
@@ -862,7 +886,7 @@ void StudioScreen::handle_keys(const ui::Input& in, double seconds) {
                 if (d < 0 && t < t_ - 1e-4 && t > best) best = t;
             }
             if (std::abs(best) < 1e29) t_ = best;
-        } else t_ = std::clamp(t_ + d * (shift ? 1.0 : kFrame), 0.0, project_.length);
+        } else t_ = std::clamp(t_ + d * (shift ? 1.0 : kFrame), first_shown(), last_shown());
     };
     if (in.hit(VK_RIGHT) || in.hit(VK_LEFT)) { step(in.hit(VK_RIGHT) ? 1 : -1); step_hold_ = 0.0; step_repeat_ = 0.0; }
     else if (dir != 0) {
@@ -934,7 +958,13 @@ void StudioScreen::handle_keys(const ui::Input& in, double seconds) {
     }
     if (in.hit(VK_OEM_MINUS)) zoom_at(t_, 1.5f);
     if (in.hit(VK_OEM_PLUS)) zoom_at(t_, 1.f / 1.5f);
-    if (in.hit('0') && !shift) { view_start_ = project_.in_point(); view_len_ = std::max(project_.out_point() - project_.in_point(), .5); }
+    if (in.hit('0') && !shift) fit_view();
+    if (in.hit('R') && !ctrl) {
+        ripple_ = !ripple_;
+        if (ripple_) fit_view();
+        else { view_start_ = 0.0; view_len_ = std::max(project_.length, 1.0); }
+        message(ripple_ ? "Ripple on: the timeline is the trimmed clip and shifts when you trim" : "Ripple off: the whole recording (the cut parts darkened)", 4.0);
+    }
     if (in.hit(VK_ESCAPE)) {
         if (drag_ != Drag::none) drag_ = Drag::none;
         else if (live_dirty_) { live_dirty_ = false; message("Camera back on the edit"); }
@@ -973,7 +1003,7 @@ void StudioScreen::handle_pad(const PadState& pad, double seconds) {
         if (std::abs(best) < 1e29) { t_ = best; playing_ = false; }
     }
     if (pad.buttons & (kDpadUp | kDpadDown)) { // the lens
-        live_.fov = std::clamp(live_.fov * std::pow(.5f, ((pad.buttons & kDpadUp) ? 1.f : -1.f) * static_cast<float>(seconds)), 5.f, 150.f);
+        live_.fov = std::clamp(live_.fov * std::pow(.5f, ((pad.buttons & kDpadUp) ? 1.f : -1.f) * static_cast<float>(seconds)), kFovMin, kFovMax);
         live_dirty_ = true;
     }
     // triggers scrub (LB held: slower)
@@ -1067,6 +1097,8 @@ void StudioScreen::pilot(const ui::Input& in, const PadState& pad, double second
         v = direction(yaw, pitch) * r;
         pose.eye = aim + v;
         pose.forward = normalized(aim - pose.eye);
+        if (live_.mode == CamMode::orbit || live_.mode == CamMode::follow || live_.mode == CamMode::tripod) // its tilt / turn stays
+            pose.forward = direction(yaw_of(pose.forward) + live_.yaw, std::clamp(pitch_of(pose.forward) + live_.pitch, -1.55f, 1.55f));
     }
     fwd = normalized(pose.forward);
     right = normalized(cross(fwd, up), {1.f, 0.f, 0.f});
@@ -1083,7 +1115,7 @@ void StudioScreen::pilot(const ui::Input& in, const PadState& pad, double second
         pose.eye = pose.eye + d;
         if (live_.mode != CamMode::free && live_.mode != CamMode::head) live_.aim = live_.aim + d;
     }
-    if (fov_scale != 1.f) pose.fov = std::clamp(pose.fov * fov_scale, 5.f, 150.f);
+    if (fov_scale != 1.f) pose.fov = std::clamp(pose.fov * fov_scale, kFovMin, kFovMax);
     pose.roll += roll;
     const auto mode = live_.mode;
     live_ = key_from_pose(pose, mode, subject(t_, live_.smoothing), live_);

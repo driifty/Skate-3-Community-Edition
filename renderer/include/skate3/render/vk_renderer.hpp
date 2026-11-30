@@ -286,6 +286,10 @@ struct FrameParams {
         float fisheye = 0.f, chromatic = 0.f, vignette = 0.f, scanlines = 0.f;  // 0..1
         float grain = 0.f, time = 0.f;                                          // 0..1; seconds (grain and scan lines move with it)
         float lut_strength = 0.f, overlay_opacity = 0.f;                        // 0..1
+        // The fisheye as a lens (replay/studio camera_rig.hpp lens_render_fov): lens_tan = tan(the rendered vertical FOV / 2), lens_half
+        // = half the picture's vertical field as seen (radians); the picture is bent from one to the other (black past 82 degrees off
+        // the middle). 0: the plain barrel of before.
+        float lens_tan = 0.f, lens_half = 0.f;
     } replay_fx;
     UiFrame ui; // original APT frontend geometry, composited after the 3D scene
     std::span<const RibbonVertex> ribbons; // visual-indicator ribbons (world space), needs upload_ui_textures

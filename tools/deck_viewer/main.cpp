@@ -14078,6 +14078,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                      <<", ticks "<<from<<" to "<<to<<" (trim "<<take.start_head<<" .. "<<take.end_head<<"), "<<take.camera.count()<<" camera clip(s), into "<<video.string()<<std::endl;
         };
         bool demo_load_requested=false;std::vector<std::filesystem::path> demo_listed;
+        std::vector<std::filesystem::path> replay_listed; // ==== replay studio ==== Load Replay's files (the editor menu)
         if(menu&&!demo_verify&&!demo_render){ // ==== demo player ==== Load Demo (the Replay Editor's menu): the demos folder, newest first
             auto& model=menu->replay_editor().model;
             model.take_message=[&]{if(editor_messages.empty())return std::string();auto line=std::move(editor_messages.front());editor_messages.pop_front();return line;};
@@ -14150,6 +14151,36 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     try{replay::studio::write_bundle(file,bundle);}catch(const std::exception& e){return e.what();}
                     std::cout<<"STUDIO project saved: "<<file.string()<<'\n';
                     return {};};
+                // ==== replay studio ==== saved replays (user, 2026-11-30: "save replay files"): the normal editor's take rides in a project
+                // ("take.txt"), and the normal editor's menu saves / opens the same .s3replay files (Save Replay / Load Replay)
+                st->links.normal_take=[&]()->std::string{auto* sc=menu->replay_editor().screen;return sc?replay::take_text(sc->take()):std::string();};
+                st->links.open_take=[&](const std::string& text){auto* sc=menu->replay_editor().screen;if(!sc)return;
+                    auto take=replay::take_from_text(text);
+                    if(!take){std::cout<<"REPLAY saved replay: its take.txt is not a take (not used)\n";return;}
+                    std::cout<<"REPLAY saved replay take: "<<take->camera.count()<<" camera clip(s), "<<take->length<<" s, trim "<<take->start_head<<" .. "<<take->end_head<<'\n';
+                    sc->load_take(std::move(*take));};
+                model.save_replay=[&,st]()->std::string{
+                    menu->replay_editor().sync_studio(); // the Advanced Editor's edit of this ride (not of one before)
+                    std::filesystem::path file;
+                    const auto problem=st->write_project(&file);
+                    if(!problem.empty())return "The replay was not saved: "+problem;
+                    std::cout<<"REPLAY saved replay "<<file.string()<<'\n';
+                    return "Saved "+file.stem().string()+". Load Replay (this menu) opens it, and so does Ctrl+O in the Advanced Editor.";};
+                model.replay_list=[&,st]{
+                    replay_listed.clear();std::vector<std::string> labels;
+                    std::vector<std::pair<std::filesystem::file_time_type,std::filesystem::path>> found;std::error_code ec;
+                    for(const auto& entry:skate3::io::directory_iterator(st->links.edits_dir,ec)){
+                        const auto f=st->links.edits_dir/entry.path().filename();std::string ext=f.extension().string();for(auto& ch:ext)ch=static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                        if(ext!=replay::studio::kProjectSuffix)continue;
+                        std::error_code time_error;found.emplace_back(skate3::io::last_write_time(f,time_error),f);}
+                    std::sort(found.begin(),found.end(),[](const auto& a,const auto& b){return a.first>b.first;});
+                    for(const auto& [when,f]:found){replay_listed.push_back(f);labels.push_back(f.stem().string());}
+                    std::cout<<"REPLAY Load Replay: "<<labels.size()<<" saved replay(s) in "<<st->links.edits_dir.string()<<'\n';
+                    return labels;};
+                model.load_replay=[&,st](int i)->std::string{
+                    if(i<0||static_cast<std::size_t>(i)>=replay_listed.size())return {};
+                    std::cout<<"REPLAY Load Replay "<<replay_listed[static_cast<std::size_t>(i)].string()<<'\n';
+                    return st->open_project_file(replay_listed[static_cast<std::size_t>(i)]);};
                 st->links.open_demo=[&](const std::filesystem::path& file)->std::string{
                     replay::demo::File f;
                     try{f=replay::demo::read(file);}catch(const std::exception& e){return "Its ride cannot be read: "+std::string(e.what());}
@@ -17873,7 +17904,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     editor_demo_file=pending.file;editor_demo_clip=pending.header.clip;editor_demo_rows=pending.rows;editor_demo_inputs_rows=std::move(pending.inputs);
                     auto& model=menu->replay_editor().model;model.render_video=[&]{menu->open_render_settings();};model.validate=editor_demo_validate;model.view_inputs=editor_demo_inputs;
                     std::cout<<"DEMO_EDITOR shows "<<pending.file.string()<<" from its recorded frames\n";}
-                else editor_messages.push_back("This demo's recorded frames could not be shown");}
+                else{editor_messages.push_back("This demo's recorded frames could not be shown");if(auto* sc=menu->replay_editor().screen)sc->clear_pending_take();}}
             if(demo_file&&!demo_verify&&!demo_render&&menu){ // ==== demo player ==== the editor on the clip (its recording from the clip's start), at its end
                 const std::uint64_t clip_start=demo_file->header.clip?demo_file->header.clip->first:0;
                 if(!demo_editor_armed&&demo_tick>=clip_start){demo_editor_armed=true;auto& recorder=menu->replay_editor().recorder;
@@ -20266,7 +20297,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const double clip_ticks=static_cast<double>(std::max<std::uint64_t>(1,demo_file->rows.size()-first));
                     const double p=std::clamp((static_cast<double>(demo_tick)-1.0+alpha-static_cast<double>(first))/clip_ticks,0.0,1.0);
                     auto take=*g_render_take;take.param=p;
-                    if(replay::camera_type(take.camera.intervals[static_cast<std::size_t>(take.camera.at(p))].selectors)!=replay::CameraType::game){
+                    const auto take_key=take.camera.value_in(take.camera.at(p),p); // (a Game clip with a lens / roll / pitch of its own goes through the take too)
+                    const bool own_lens=take_key.lens!=24.f||take_key.dutch!=0.f||take_key.look.z!=0.f;
+                    if(own_lens||replay::camera_type(take.camera.intervals[static_cast<std::size_t>(take.camera.at(p))].selectors)!=replay::CameraType::game){
                         replay::Avatars avatars; // GetAvatarPosition: the hips, the game camera and 3 m along it (as the editor's recording gives them)
                         avatars.hips=replay::math::ice(hips);
                         const Vec3 eye=frame_camera->position,ahead=frame_camera->forward();
@@ -20274,7 +20307,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         const auto pose=replay::evaluate_camera(take,p,avatars);
                         static const std::vector<replay::ShakeTake> no_shakes;
                         const auto* editor_screen=menu?menu->replay_editor().screen:nullptr;
-                        viewer.set_gameplay_camera(replay::editor_camera(pose,pose.eye,take,editor_screen?editor_screen->shake_takes:no_shakes));
+                        auto take_camera=replay::editor_camera(pose,pose.eye,take,editor_screen?editor_screen->shake_takes:no_shakes);
+                        replay::apply_lens_fisheye(viewer,take_camera,pose.lens); // HOST: under 24 mm a fisheye (as the editor shows it)
+                        viewer.set_gameplay_camera(take_camera);
                         static bool said=false;if(!said){said=true;std::cout<<"DEMO render: the editor's camera from "<<p<<" of the clip (type "<<static_cast<int>(replay::camera_type(take.camera.intervals[static_cast<std::size_t>(take.camera.at(p))].selectors))<<")\n";}}
                 }
                 if(park_editor::hand&&park_editor::hand->active())viewer.set_character_joint_poses({}); // the editor: the skater is unspawned
@@ -21054,7 +21089,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         }
         g_render_video_asked=nullptr; // ==== demo render ==== (it holds this run's state)
         if(menu){auto& model=menu->replay_editor().model;model.render_video=nullptr;model.demo_list=nullptr;model.load_demo=nullptr;model.validate=nullptr;model.view_inputs=nullptr;model.take_message=nullptr;
-            model.controller_cam=nullptr;model.set_controller_cam=nullptr;menu->set_controller_input(std::nullopt);} // (as do these: a carried menu outlives the run)
+            model.controller_cam=nullptr;model.set_controller_cam=nullptr;menu->set_controller_input(std::nullopt); // (as do these: a carried menu outlives the run)
+            model.save_replay=nullptr;model.replay_list=nullptr;model.load_replay=nullptr; // ==== replay studio ==== (they hold this run's locals)
+            if(auto* st=menu->replay_editor().studio.get()){st->links.save_project=nullptr;st->links.open_demo=nullptr;st->links.render_video=nullptr;st->links.normal_take=nullptr;st->links.open_take=nullptr;}}
         if(validate_job){TerminateProcess(validate_job->process,1);close_headless(*validate_job);validate_job.reset();} // ==== demo validate ==== a check still running goes with the run
         if(history.on()&&history.clip_from()){ // ==== demo files v2 ==== the run ends with a clip open (F9 not pressed again, --demo-record): it is saved
             if(const auto saved=save_clip(*history.clip_from(),history.ticks(),demo_record_path.value_or(std::filesystem::path()),""))std::cout<<"DEMO the open clip is saved as the run ends\n";

@@ -42,9 +42,16 @@ Placed place(const CameraValue& key, const Subject& s) {
         break;
     }
     case CamMode::orbit:
-        p.eye = aim + key.offset;
+    case CamMode::tripod: {
+        p.eye = key.mode == CamMode::orbit ? aim + key.offset : key.offset;
         p.look = aim;
+        if (key.yaw != 0.f || key.pitch != 0.f) { // turned / tilted off the skater (the Pitch slider)
+            const V3 base = aim - p.eye;
+            const float dist = std::max(length(base), .25f);
+            p.look = p.eye + direction(yaw_of(base) + key.yaw, std::clamp(pitch_of(base) + key.pitch, -1.55f, 1.55f)) * dist;
+        }
         break;
+    }
     case CamMode::follow: {
         p.eye = aim + travel_to_world(key.offset, s.heading);
         const V3 base = aim - p.eye;
@@ -53,13 +60,10 @@ Placed place(const CameraValue& key, const Subject& s) {
         p.look = p.eye + dir * dist;
         break;
     }
-    case CamMode::tripod:
-        p.eye = key.offset;
-        p.look = aim;
-        break;
     case CamMode::game: {
         p.eye = s.game_eye;
-        const V3 dir = normalized(s.game_forward);
+        V3 dir = normalized(s.game_forward);
+        if (key.yaw != 0.f || key.pitch != 0.f) dir = direction(yaw_of(dir) + key.yaw, std::clamp(pitch_of(dir) + key.pitch, -1.55f, 1.55f));
         p.look = p.eye + dir * aim_depth(p.eye, dir, aim);
         p.fov = s.game_fov;
         p.roll = s.game_roll + key.roll;
@@ -83,7 +87,7 @@ CameraPose pose_of(const Placed& p) {
     c.look_distance = std::max(length(d), .05f);
     c.forward = normalized(d);
     c.roll = p.roll;
-    c.fov = std::clamp(p.fov, 5.f, 150.f);
+    c.fov = std::clamp(p.fov, kFovMin, kFovMax);
     return c;
 }
 
@@ -160,9 +164,15 @@ CameraValue key_from_pose(const CameraPose& pose, CamMode mode, const Subject& s
         k.pitch = pitch_of(fwd);
         break;
     case CamMode::orbit:
-        k.offset = pose.eye - aim;
-        k.yaw = k.pitch = 0.f;
+    case CamMode::tripod: { // how far the view turns off the skater (0 when it looks straight at them)
+        k.offset = mode == CamMode::orbit ? pose.eye - aim : pose.eye;
+        const V3 base = aim - pose.eye;
+        k.yaw = unwrap(yaw_of(fwd) - yaw_of(base), 0.f);
+        k.pitch = pitch_of(fwd) - pitch_of(base);
+        if (std::abs(k.yaw) < 1e-4f) k.yaw = 0.f;
+        if (std::abs(k.pitch) < 1e-4f) k.pitch = 0.f;
         break;
+    }
     case CamMode::follow: {
         k.offset = world_to_travel(pose.eye - aim, s.heading);
         const V3 base = aim - pose.eye;
@@ -170,12 +180,9 @@ CameraValue key_from_pose(const CameraPose& pose, CamMode mode, const Subject& s
         k.pitch = pitch_of(fwd) - pitch_of(base);
         break;
     }
-    case CamMode::tripod:
-        k.offset = pose.eye;
-        k.yaw = k.pitch = 0.f;
-        break;
     case CamMode::game:
         k.roll = 0.f;
+        k.yaw = k.pitch = 0.f;
         break;
     case CamMode::head:
         k.offset = world_to_travel(pose.eye - s.head, s.heading);
