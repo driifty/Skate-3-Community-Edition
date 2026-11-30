@@ -32,7 +32,7 @@ add_custom_command(
   VERBATIM)
 add_library(skate3_replay_editor STATIC editor/src/editor_screen.cpp editor/src/controller_cam.cpp "${SKATE3_CONTROLLER_ART_SOURCE}")
 target_include_directories(skate3_replay_editor PUBLIC editor/include)
-target_link_libraries(skate3_replay_editor PUBLIC skate3_replay_capture skate3_assets)
+target_link_libraries(skate3_replay_editor PUBLIC skate3_replay_capture skate3_assets skate3_replay_studio skate3_replay_demo) # ==== replay studio ==== editor_host.hpp opens it (and exports through the video writer)
 target_compile_features(skate3_replay_editor PUBLIC cxx_std_20)
 if(WIN32)
   # controller_cam.cpp: the controller cam's pictures (PNG) through WIC
@@ -49,9 +49,25 @@ if(WIN32)
   set_source_files_properties(demo/src/video_writer.cpp PROPERTIES COMPILE_DEFINITIONS "UNICODE;_UNICODE;WIN32_LEAN_AND_MEAN;NOMINMAX")
 endif()
 
+# ==== replay studio ==== (Community Edition, 2026-11-30) the reworked Replay Editor. studio/ skate3_replay_studio_model: its keyframe
+# tracks and eases, the cameras (free / orbit / follow / tripod / game / head, blended through each other), shake, the look and the
+# FX packs (installable "replay_fx" mods), the project file and undo. No game code (research/REPLAY_STUDIO.md).
+add_library(skate3_replay_studio_model STATIC studio/src/camera_rig.cpp studio/src/fx.cpp studio/src/json.cpp studio/src/project.cpp
+            studio/src/subject_track.cpp studio/src/bundle.cpp studio/src/graphics.cpp)
+target_include_directories(skate3_replay_studio_model PUBLIC studio/include)
+target_compile_features(skate3_replay_studio_model PUBLIC cxx_std_20)
+# skate3_replay_studio: the editor's screen (no retail movie): the timeline, inspector, popups, drawn with ui.hpp in the front end's font
+add_library(skate3_replay_studio STATIC studio/src/ui.cpp studio/src/studio_screen.cpp studio/src/studio_view.cpp studio/src/pictures.cpp)
+target_link_libraries(skate3_replay_studio PUBLIC skate3_replay_studio_model skate3_assets)
+if(WIN32)
+  target_link_libraries(skate3_replay_studio PUBLIC windowscodecs ole32) # pictures.cpp: FX packs' LUT / overlay pictures through WIC
+endif()
+
 if(MSVC)
   target_compile_options(skate3_replay_editor PRIVATE /W4 /WX /permissive-)
   target_compile_options(skate3_replay_demo PRIVATE /W4 /WX /permissive-)
+  target_compile_options(skate3_replay_studio_model PRIVATE /W4 /WX /permissive-)
+  target_compile_options(skate3_replay_studio PRIVATE /W4 /WX /permissive-)
 endif()
 
 if(BUILD_TESTING)
@@ -90,8 +106,12 @@ if(BUILD_TESTING)
   add_executable(skate3_controller_cam_tests tests/controller_cam_tests.cpp)
   target_link_libraries(skate3_controller_cam_tests PRIVATE skate3_replay_editor)
   add_test(NAME controller_cam_tests COMMAND skate3_controller_cam_tests)
+  # studio: keys and eases, every camera mode placed and written back, blends and cuts, shake, FX packs, clips, speed, undo, the file
+  add_executable(skate3_replay_studio_tests tests/studio_tests.cpp)
+  target_link_libraries(skate3_replay_studio_tests PRIVATE skate3_replay_studio_model)
+  add_test(NAME replay_studio_tests COMMAND skate3_replay_studio_tests "${CMAKE_CURRENT_BINARY_DIR}/studio_tests_scratch")
   if(MSVC)
-    foreach(_replay_test skate3_replay_take_tests skate3_demo_file_tests skate3_video_writer_tests skate3_demo_render_settings_tests skate3_controller_cam_tests)
+    foreach(_replay_test skate3_replay_take_tests skate3_demo_file_tests skate3_video_writer_tests skate3_demo_render_settings_tests skate3_controller_cam_tests skate3_replay_studio_tests)
       target_compile_options(${_replay_test} PRIVATE /W4 /WX /permissive-)
     endforeach()
   endif()

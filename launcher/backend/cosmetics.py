@@ -399,7 +399,12 @@ def sync_cosmetics(game_dir: Path, mods_root: Path, enabled: Iterable[tuple[str,
     """Makes the game's cosmetics folder (cosmetics_folder) hold exactly the launcher's enabled cosmetics mods (`enabled`: (mod id, version) pairs, each
     installed under `mods_root/<id>`): copies new or changed ones (only info.json, thumb.png and mod/), removes launcher packs no
     longer enabled, and never touches a folder without the launcher's marker."""
-    target = cosmetics_folder(game_dir)
+    return sync_pack_folder(cosmetics_folder(game_dir), mods_root, enabled)
+
+
+def sync_pack_folder(target: Path, mods_root: Path, enabled: Iterable[tuple[str, str]]) -> CosmeticsSync:
+    """A game folder of unpacked packs (`target`: the cosmetics folder, the Replay Editor's FX packs, backend/replay_fx.py) made to
+    hold exactly the enabled mods; see sync_cosmetics."""
     wanted = dict(enabled)
     staged, copied, removed, blocked = [], [], [], []
     if target.is_dir():

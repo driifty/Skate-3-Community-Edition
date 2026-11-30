@@ -29,7 +29,7 @@ set(SKATE3_SHADER_SOURCES
   shaders/ribbon_tube.vert shaders/ribbon_tube.frag shaders/neon_path.vert
   shaders/font_label.vert shaders/font_label.frag
   shaders/blur.vert shaders/blur.frag shaders/bloom.frag shaders/paint_emission.frag shaders/present.frag
-  shaders/park_mask.frag shaders/park_edge.frag shaders/blur_masked.frag shaders/fisheye.frag
+  shaders/park_mask.frag shaders/park_edge.frag shaders/blur_masked.frag shaders/fisheye.frag shaders/replay_fx.frag
   shaders/park_postfx.frag shaders/park_char_mark.frag shaders/ambient_occlusion.frag
   shaders/shadow_caster_alpha.vert shaders/shadow_caster_alpha.frag)
 set(SKATE3_SHADER_OUT "${CMAKE_CURRENT_BINARY_DIR}/shaders")

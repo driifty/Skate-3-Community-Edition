@@ -60,6 +60,8 @@ struct EditorModel {
     std::function<std::string(int)> set_controller_cam;
     // HOST: a line the game has for the player (a check's verdict, a video saved): the editor shows it in its popup. "" = none.
     std::function<std::string()> take_message;
+    // ==== replay studio ==== the menu's "Advanced Editor" row: the Community Edition editor over this one, on the same recording.
+    std::function<void()> open_advanced;
 };
 
 // Pad state as cXenonPadDevice reads it (wButtons bits, triggers 0..255, sticks -32768..32767).
@@ -87,6 +89,10 @@ public:
     // HOST: the recording changed under the open editor (a demo's recorded frames): a fresh take on it, as the editor opens.
     void restart_take() { on_open(); }
     void set_show_prompt_hidden(bool hidden) { show_prompt_hidden_ = hidden; } // the Clean Replays mod
+    // ==== replay studio ==== the Advanced Editor is over it: the movie is not drawn (the editor stays the FE screen; the host stops
+    // handing it the pad meanwhile).
+    void set_suppressed(bool on) { suppressed_ = on; }
+    bool suppressed() const { return suppressed_; }
     bool clean_overlay_hidden() const { return show_prompt_hidden_ && !ui_visible_; }
     void update(double seconds) override;
     void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const override;
@@ -165,6 +171,7 @@ private:
     // FE state (ST+...)
     bool ui_visible_ = true, instant_ = true, ready_ = false, input_active_ = false, pending_orbit_edit_ = false;
     bool show_prompt_hidden_ = false;
+    bool suppressed_ = false; // ==== replay studio ====
     bool orbit_active_ = false, exiting_ = false;
     float trigger_v_ = 0.f, start_v_ = 0.f, end_v_ = 0.f, free_height_ = 0.f;
     // BE fields

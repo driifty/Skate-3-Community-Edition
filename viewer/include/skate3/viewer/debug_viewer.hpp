@@ -161,6 +161,7 @@ struct DebugViewerOptions {
     int width = 1600, height = 900;
     render::RenderResolution resolution{};
     std::uint32_t msaa_samples = 1; // scene MSAA (1 = off), clamped to the device
+    float max_anisotropy = 0.f;     // map textures' anisotropic filtering (0 = the renderer's 8x; --anisotropy)
     render::UpscaleFilter upscale = render::UpscaleFilter::bicubic; // internal image -> larger window
     render::ColourMode colour = render::ColourMode::shaded;
     render::WireMode wire = render::WireMode::off;
@@ -415,6 +416,16 @@ public:
     // F4-F12, arrows, Enter, Tab, and letters not listed above.
     bool key_pressed(int virtual_key) const; // went down this frame
     bool key_down(int virtual_key) const;
+    // ==== replay studio ==== (HOST) the mouse for host UI (the reworked Replay Editor). In the game (debug_controls off) the viewer
+    // takes nothing from the mouse, so the wheel and the right-button drag of this frame are the host's.
+    struct MouseInput {
+        std::optional<std::array<float, 2>> pointer; // UI units (720 high, the drawn image's width at that scale); nullopt off it
+        bool left = false, middle = false, right = false; // held
+        float wheel = 0.f;                    // notches this frame (+ = rolled away)
+        float look_dx = 0.f, look_dy = 0.f;   // window pixels moved this frame with the right button held
+        bool focused = false;                 // the game's window is the foreground window
+    };
+    MouseInput mouse_input() const;
 
     // Appended to the window title (e.g. "tick 1200 | paused").
     void set_status(std::string);
@@ -509,6 +520,10 @@ public:
         std::optional<float> bloom_threshold, bloom_intensity;
     };
     void set_replay_look(std::optional<ReplayLook>);
+    // ==== replay studio ==== (HOST) the reworked Replay Editor's look for the NEXT frame only (render::FrameParams::replay_fx: the
+    // editor's colour, lens and film pass), and its LUT / overlay picture (kept until replaced; nullptr = none).
+    void set_replay_fx(std::optional<render::FrameParams::ReplayFx>);
+    void set_replay_fx_textures(const assets::SkateTexture* lut, const assets::SkateTexture* overlay);
     // While held, frames update as usual but draw and present nothing (the window keeps its last presented frame). The photo host
     // holds it while the photo's camera and pose stand in for the scene's, so they are never shown.
     void set_presentation_held(bool);

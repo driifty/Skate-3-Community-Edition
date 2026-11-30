@@ -1186,6 +1186,8 @@ void EditorScreen::editor_menu() { // 0x82614F38 (title ID_REPLAYEDITOR_TITLE, d
     // HOST (Community Edition): rows of the port's own first: Render Video while the editor shows a played demo
     // (model_.render_video), Load Demo (model_.demo_list / load_demo); the stock editor then ends with Exit (the quit popup).
     std::vector<std::pair<std::string, std::function<void()>>> host;
+    // ==== replay studio ==== the Advanced Editor on this recording (keyframes, mouse and keyboard, FX packs, projects)
+    if (model_.open_advanced) host.emplace_back("#Advanced Editor", [this] { events.push_back("ReplayEditor: Advanced Editor"); model_.open_advanced(); });
     if (model_.render_video) host.emplace_back("#Render Video", [this] { events.push_back("ReplayEditor: Render Video"); model_.render_video(); });
     if (model_.demo_list && model_.load_demo) host.emplace_back("#Load Demo", [this] { demo_list_popup(0); });
     if (model_.validate) host.emplace_back("#Validate", [this] { events.push_back("ReplayEditor: Validate"); model_.validate(); });
@@ -1465,6 +1467,7 @@ void EditorScreen::update(double seconds) {
 }
 
 void EditorScreen::render(std::vector<render::UiVertex>& v, std::vector<render::UiBatch>& b) const {
+    if (suppressed_) return; // ==== replay studio ==== the Advanced Editor is over it (editor_host.hpp)
     std::array<AptInstance*, 2> hidden_clips{};
     if (clean_overlay_hidden() && player()) {
         auto& root = player()->root();

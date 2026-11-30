@@ -11,6 +11,7 @@ from PyQt5.QtWidgets import (QButtonGroup, QFileDialog, QHBoxLayout, QInputDialo
 
 from backend import cosmetics
 from backend.cosmetics import COSMETICS_TYPE
+from backend.replay_fx import REPLAY_FX_TYPE, summary_of as replay_fx_summary
 from backend.errors import ConfirmationRequired, LauncherError, ValidationError
 from backend.play_time import PlayTime, format_duration, format_last_played
 from backend.services import Services
@@ -443,7 +444,8 @@ class MainWindow(QMainWindow):
         self.ui.detailMeta.setText("  ·  ".join(x for x in (f"v{mod.version}" if mod.version else "", f"by {author}" if author else "", badge_for(mod.type).capitalize()) if x))
         self.ui.detailBody.setText(mod.description or "No description.")
         runtime = ("Native memory patch" if mod.type == "patch" else
-                   "Edit Skater items in the Community Edition game" if mod.type == COSMETICS_TYPE else "Not supported by this launcher yet")
+                   "Edit Skater items in the Community Edition game" if mod.type == COSMETICS_TYPE else
+                   "Presets and cameras in the Community Edition Replay Editor" if mod.type == REPLAY_FX_TYPE else "Not supported by this launcher yet")
         rows = [("Runs as", html.escape(runtime))]
         if mod.tags: rows.append(("Tags", html.escape(", ".join(mod.tags))))
         if mod.dependencies: rows.append(("Needs", html.escape(", ".join(mod.dependencies))))
@@ -456,6 +458,14 @@ class MainWindow(QMainWindow):
             more = f"<li style='color:#98a2aa'>… and {len(listed) - 12} more</li>" if len(listed) > 12 else ""
             info += (f"<p style='margin-top:10px; margin-bottom:2px; color:#98a2aa'>{len(listed)} item{'s' if len(listed) != 1 else ''}: in Edit Skater "
                      f"(Merchandise) from the next launch</p><ul style='margin-left:-24px'>{lines}{more}</ul>")
+        if mod.type == REPLAY_FX_TYPE:  # its presets and cameras (backend/replay_fx.py)
+            presets, cameras = replay_fx_summary(mod.extra)
+            for title, names in (("preset", presets), ("camera", cameras)):
+                if not names: continue
+                shown = "".join(f"<li>{html.escape(n)}</li>" for n in names[:12])
+                more = f"<li style='color:#98a2aa'>… and {len(names) - 12} more</li>" if len(names) > 12 else ""
+                info += (f"<p style='margin-top:10px; margin-bottom:2px; color:#98a2aa'>{len(names)} {title}{'s' if len(names) != 1 else ''}: in the "
+                         f"Replay Editor's {'FX' if title == 'preset' else 'Cameras'} tab from the next launch</p><ul style='margin-left:-24px'>{shown}{more}</ul>")
         self.ui.detailInfo.setText(info)
         enabled = self.selected_mod in self.services.profiles.get(self.services.settings.get("active_profile")).enabled_mods
         self.ui.toggleModButton.setText("Disable" if enabled else "Enable"); self._set_primary(self.ui.toggleModButton, not enabled)

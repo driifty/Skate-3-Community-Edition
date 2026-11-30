@@ -14,6 +14,7 @@ from packaging.version import InvalidVersion, Version
 from . import __version__
 from .errors import ValidationError
 from .cosmetics import COSMETICS_TYPE, check_cosmetics
+from .replay_fx import REPLAY_FX_TYPE, check_replay_fx
 from .models import ModMetadata
 from .patch_format import MAX_PATCH_FILE, parse_patch_text
 
@@ -22,7 +23,7 @@ MAX_ARCHIVE = 512 * 1024 * 1024
 MAX_EXPANDED = 1024 * 1024 * 1024
 MAX_FILES = 10_000
 PACKAGE_SUFFIXES = (".sce", ".zip")  # an .sce is a ZIP; a .zip of the same layout installs the same way
-KNOWN_TYPES = {"wasm", "patch", "files", COSMETICS_TYPE}
+KNOWN_TYPES = {"wasm", "patch", "files", COSMETICS_TYPE, REPLAY_FX_TYPE}
 
 
 @dataclass
@@ -132,6 +133,9 @@ def inspect_package(path: Path) -> PackageInspection:
         # custom cosmetics (backend/cosmetics.py): every item's image present and readable, its model an alias / name / id
         with zipfile.ZipFile(path) as archive:
             warnings.extend(check_cosmetics(raw, names, archive.read).warnings)
+    elif metadata.type == REPLAY_FX_TYPE:
+        # Replay Editor FX packs (backend/replay_fx.py): presets' look values known, their LUT / overlay files in the pack
+        warnings.extend(check_replay_fx(raw, names).warnings)
     else:
         warnings.append(f"Runtime for {metadata.type!r} mods is not implemented; files will be managed but not executed.")
     return PackageInspection(metadata, names, warnings)

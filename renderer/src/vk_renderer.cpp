@@ -152,6 +152,9 @@ const std::uint32_t blur_masked_frag_spv[] =
 const std::uint32_t fisheye_frag_spv[] =
 #include "fisheye.frag.spv.inc"
     ;
+const std::uint32_t replay_fx_frag_spv[] = // ==== replay studio ====
+#include "replay_fx.frag.spv.inc"
+    ;
 const std::uint32_t park_postfx_frag_spv[] =
 #include "park_postfx.frag.spv.inc"
     ;
@@ -654,6 +657,14 @@ struct VulkanRenderer::Impl {
     VkPipelineLayout fisheye_layout = VK_NULL_HANDLE;
     VkPipeline fisheye_pipeline = VK_NULL_HANDLE;
     bool fisheye_scene_written = false; // binding 0 written for the current render targets (vignette_textures: binding 1)
+    // ==== replay studio ==== (HOST) the Replay Editor's look (replay_fx.frag, FrameParams::replay_fx): binding 0 the scene copy
+    // blur_images[0], 1 the LUT, 2 the overlay (the scene copy stands in for a missing one; its strength is 0 then).
+    VkDescriptorSetLayout replay_fx_set_layout = VK_NULL_HANDLE;
+    VkDescriptorPool replay_fx_pool = VK_NULL_HANDLE;
+    VkDescriptorSet replay_fx_set = VK_NULL_HANDLE;
+    VkPipelineLayout replay_fx_layout = VK_NULL_HANDLE;
+    VkPipeline replay_fx_pipeline = VK_NULL_HANDLE;
+    bool replay_fx_scene_written = false;
     // Bicubic presentation upscale (Options::upscale): colour_image sampled into the swapchain
     // image through blur_set_layout / blur_layout. The pipeline follows the swapchain format.
     std::vector<VkImageView> image_views; // swapchain colour-attachment views, when supported
@@ -945,6 +956,7 @@ struct VulkanRenderer::Impl {
     bool distant_water_logged = false;
     std::uint64_t host_sky_uploaded = ~std::uint64_t{0};
     std::vector<Texture> vignette_textures;        // the fisheye pass's f_vignette_texture (empty: no fisheye pass)
+    std::vector<Texture> replay_fx_lut, replay_fx_overlay; // ==== replay studio ==== the replay look's LUT / overlay (empty: none)
     std::array<VkSampler, 2> ui_samplers{};
     // 0 base repeat/aniso, 1 lightmap clamp bilinear mip 0, 2 environment cube (see map.frag)
     std::array<VkSampler, 4> samplers{};
@@ -1642,6 +1654,7 @@ struct VulkanRenderer::Impl {
             vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
         }
         write_fisheye_descriptors(); // the fisheye pass reads the scene copy blur_images[0]
+        write_replay_fx_descriptors(); // ==== replay studio ==== so does the replay look
         for(std::size_t i=0;i<4;++i){const std::uint32_t divisor=i<2?4u:16u;bloom_sizes[i]={std::max(1u,want.width/divisor),std::max(1u,want.height/divisor)};
             make_image(bloom_sizes[i],render_format,VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT,VK_IMAGE_ASPECT_COLOR_BIT,bloom_images[i],bloom_memory[i],bloom_views[i]);}
         ensure_park_post_targets(want);
@@ -2727,6 +2740,33 @@ struct VulkanRenderer::Impl {
         vignette_textures.clear();
         upload_textures(std::span(&texture, 1), false, false, &vignette_textures);
         write_fisheye_descriptors();
+    }
+    // ==== replay studio ==== the replay look's LUT and overlay (replay_fx.frag bindings 1 / 2).
+    void set_replay_fx_textures(const assets::SkateTexture* lut, const assets::SkateTexture* overlay) {
+        const auto valid = [](const assets::SkateTexture* t) {
+            return t && t->width && t->height && t->rgba.size() == std::size_t{t->width} * t->height * 4;
+        };
+        vkDeviceWaitIdle(device);
+        for (Texture& t : replay_fx_lut) destroy_image(t.image, t.memory, t.view);
+        for (Texture& t : replay_fx_overlay) destroy_image(t.image, t.memory, t.view);
+        replay_fx_lut.clear();
+        replay_fx_overlay.clear();
+        if (valid(lut)) upload_textures(std::span(lut, 1), false, false, &replay_fx_lut);
+        if (valid(overlay)) upload_textures(std::span(overlay, 1), false, false, &replay_fx_overlay);
+        write_replay_fx_descriptors();
+    }
+    void write_replay_fx_descriptors() {
+        if (!replay_fx_set || !blur_views[0]) return;
+        const VkDescriptorImageInfo scene{blur_sampler, blur_views[0], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        const VkDescriptorImageInfo lut{blur_sampler, replay_fx_lut.empty() ? blur_views[0] : replay_fx_lut.back().view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        const VkDescriptorImageInfo overlay{blur_sampler, replay_fx_overlay.empty() ? blur_views[0] : replay_fx_overlay.back().view,
+                                            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        const VkWriteDescriptorSet writes[3] = {
+            {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, replay_fx_set, 0, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &scene, nullptr, nullptr},
+            {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, replay_fx_set, 1, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &lut, nullptr, nullptr},
+            {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, replay_fx_set, 2, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &overlay, nullptr, nullptr}};
+        vkUpdateDescriptorSets(device, 3, writes, 0, nullptr);
+        replay_fx_scene_written = true;
     }
     void write_fisheye_descriptors() {
         if (!fisheye_set) return;
@@ -4709,6 +4749,33 @@ struct VulkanRenderer::Impl {
         fisheye_layout_info.pPushConstantRanges = &fisheye_range;
         check(vkCreatePipelineLayout(device, &fisheye_layout_info, nullptr, &fisheye_layout), "vkCreatePipelineLayout(fisheye)");
         fisheye_pipeline = make_fullscreen_pipeline(fisheye_frag_spv, render_format, "fisheye", false, fisheye_layout);
+        { // ==== replay studio ==== the replay look (replay_fx.frag): the scene copy, the LUT, the overlay; 20 floats pushed
+            VkDescriptorSetLayoutBinding fx_bindings[3]{};
+            for (std::uint32_t i = 0; i < 3; ++i) fx_bindings[i] = {i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+            VkDescriptorSetLayoutCreateInfo fx_set_info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+            fx_set_info.bindingCount = 3;
+            fx_set_info.pBindings = fx_bindings;
+            check(vkCreateDescriptorSetLayout(device, &fx_set_info, nullptr, &replay_fx_set_layout), "vkCreateDescriptorSetLayout(replay fx)");
+            const VkDescriptorPoolSize fx_size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 3};
+            VkDescriptorPoolCreateInfo fx_pool_info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+            fx_pool_info.maxSets = 1;
+            fx_pool_info.poolSizeCount = 1;
+            fx_pool_info.pPoolSizes = &fx_size;
+            check(vkCreateDescriptorPool(device, &fx_pool_info, nullptr, &replay_fx_pool), "vkCreateDescriptorPool(replay fx)");
+            VkDescriptorSetAllocateInfo fx_allocate{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+            fx_allocate.descriptorPool = replay_fx_pool;
+            fx_allocate.descriptorSetCount = 1;
+            fx_allocate.pSetLayouts = &replay_fx_set_layout;
+            check(vkAllocateDescriptorSets(device, &fx_allocate, &replay_fx_set), "vkAllocateDescriptorSets(replay fx)");
+            const VkPushConstantRange fx_range{VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(float) * 20};
+            VkPipelineLayoutCreateInfo fx_layout_info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+            fx_layout_info.setLayoutCount = 1;
+            fx_layout_info.pSetLayouts = &replay_fx_set_layout;
+            fx_layout_info.pushConstantRangeCount = 1;
+            fx_layout_info.pPushConstantRanges = &fx_range;
+            check(vkCreatePipelineLayout(device, &fx_layout_info, nullptr, &replay_fx_layout), "vkCreatePipelineLayout(replay fx)");
+            replay_fx_pipeline = make_fullscreen_pipeline(replay_fx_frag_spv, render_format, "replay fx", false, replay_fx_layout);
+        }
     }
 
     // Full-screen triangle (blur.vert) running `fs` into one `format` attachment with
@@ -5873,7 +5940,7 @@ struct VulkanRenderer::Impl {
         s.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
         s.addressModeU = s.addressModeV = s.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
         s.anisotropyEnable = VK_TRUE;
-        s.maxAnisotropy = std::min(8.f, limits.maxSamplerAnisotropy);
+        s.maxAnisotropy = std::min(options.max_anisotropy > 0.f ? options.max_anisotropy : 8.f, limits.maxSamplerAnisotropy);
         s.maxLod = VK_LOD_CLAMP_NONE;
         check(vkCreateSampler(device, &s, nullptr, &samplers[0]), "vkCreateSampler(base)");
         auto decal_sampler=s;decal_sampler.addressModeU=decal_sampler.addressModeV=decal_sampler.addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
@@ -7965,6 +8032,56 @@ struct VulkanRenderer::Impl {
             vkCmdDraw(cb, 3, 1, 0, 0);
             vkCmdEndRendering(cb);
         }
+        if (p.replay_fx.enabled && replay_fx_pipeline && replay_fx_scene_written) {
+            // ==== replay studio ==== (HOST) the Replay Editor's look: the frame copied and drawn back through replay_fx.frag, after the
+            // post effects and the lens, before the FE blur / UI (so the editor's panels are not touched by it)
+            image_barrier(cb, colour_image, VK_IMAGE_ASPECT_COLOR_BIT,
+                          VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                          VK_ACCESS_2_TRANSFER_READ_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            image_barrier(cb, blur_images[0], VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT|VK_ACCESS_2_MEMORY_WRITE_BIT,
+                          VK_IMAGE_LAYOUT_UNDEFINED, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                          VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            VkImageCopy fx_copy{};
+            fx_copy.srcSubresource = fx_copy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            fx_copy.extent = {internal.width, internal.height, 1};
+            vkCmdCopyImage(cb, colour_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, blur_images[0], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &fx_copy);
+            image_barrier(cb, blur_images[0], VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                          VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                          VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            image_barrier(cb, colour_image, VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                          VK_ACCESS_2_TRANSFER_READ_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                          VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            VkRenderingAttachmentInfo fx_attachment{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+            fx_attachment.imageView = colour_view;
+            fx_attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            fx_attachment.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+            fx_attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            VkRenderingInfo fx_rendering{VK_STRUCTURE_TYPE_RENDERING_INFO};
+            fx_rendering.renderArea = {{0, 0}, internal};
+            fx_rendering.layerCount = 1;
+            fx_rendering.colorAttachmentCount = 1;
+            fx_rendering.pColorAttachments = &fx_attachment;
+            vkCmdBeginRendering(cb, &fx_rendering);
+            const VkViewport fx_viewport{0.f, 0.f, static_cast<float>(internal.width), static_cast<float>(internal.height), 0.f, 1.f};
+            const VkRect2D fx_scissor{{0, 0}, internal};
+            vkCmdSetViewport(cb, 0, 1, &fx_viewport);
+            vkCmdSetScissor(cb, 0, 1, &fx_scissor);
+            vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, replay_fx_pipeline);
+            vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, replay_fx_layout, 0, 1, &replay_fx_set, 0, nullptr);
+            const auto& fx = p.replay_fx;
+            const float fx_push[20] = {
+                fx.exposure, fx.contrast, fx.saturation, fx.sharpen,
+                fx.temperature, fx.tint, static_cast<float>(internal.width) / static_cast<float>(std::max(1u, internal.height)), fx.frame_aspect,
+                fx.fisheye, fx.chromatic, fx.vignette, fx.scanlines,
+                fx.grain, fx.time, static_cast<float>(internal.height), 0.f,
+                replay_fx_lut.empty() ? 0.f : fx.lut_strength, replay_fx_overlay.empty() ? 0.f : fx.overlay_opacity, 0.f, 0.f};
+            vkCmdPushConstants(cb, replay_fx_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof fx_push, fx_push);
+            vkCmdDraw(cb, 3, 1, 0, 0);
+            vkCmdEndRendering(cb);
+        }
         if (fe_blur_on) {
             // Retail sub_827D3740: copy the scene, hBlur into [1], vBlur back into the scene target,
             // both passes multiplying by the tint. The UI then draws on top. Masked (PostFX 0x827F7270, +0xCDE): `hBlurMasked` from
@@ -8290,6 +8407,12 @@ struct VulkanRenderer::Impl {
             destroy_park_postfx();
             destroy_ambient_occlusion();
             if (fisheye_pipeline) vkDestroyPipeline(device, fisheye_pipeline, nullptr);
+            if (replay_fx_pipeline) vkDestroyPipeline(device, replay_fx_pipeline, nullptr); // ==== replay studio ====
+            if (replay_fx_layout) vkDestroyPipelineLayout(device, replay_fx_layout, nullptr);
+            if (replay_fx_pool) vkDestroyDescriptorPool(device, replay_fx_pool, nullptr);
+            if (replay_fx_set_layout) vkDestroyDescriptorSetLayout(device, replay_fx_set_layout, nullptr);
+            for (Texture& t : replay_fx_lut) destroy_image(t.image, t.memory, t.view);
+            for (Texture& t : replay_fx_overlay) destroy_image(t.image, t.memory, t.view);
             if (fisheye_layout) vkDestroyPipelineLayout(device, fisheye_layout, nullptr);
             if (fisheye_pool) vkDestroyDescriptorPool(device, fisheye_pool, nullptr);
             if (fisheye_set_layout) vkDestroyDescriptorSetLayout(device, fisheye_set_layout, nullptr);
@@ -8444,6 +8567,7 @@ void VulkanRenderer::set_colour_lut_texture(const assets::SkateTexture& t){impl_
 void VulkanRenderer::update_colour_lut_texture(const assets::SkateTexture& t){impl_->update_colour_lut(t);}
 void VulkanRenderer::set_board_occlusion_texture(const assets::SkateTexture& t) { impl_->set_board_occlusion(t); }
 void VulkanRenderer::set_vignette_texture(const assets::SkateTexture& t) { impl_->set_vignette(t); }
+void VulkanRenderer::set_replay_fx_textures(const assets::SkateTexture* lut, const assets::SkateTexture* overlay) { impl_->set_replay_fx_textures(lut, overlay); }
 void VulkanRenderer::upload_ui_textures(std::span<const assets::SkateTexture> textures) { impl_->upload_ui_textures(textures); }
 void VulkanRenderer::update_ui_texture(std::uint32_t slot,const assets::SkateTexture& texture) { impl_->update_ui_texture(slot,texture); }
 bool VulkanRenderer::has_visual_map() const { return impl_->map_set != VK_NULL_HANDLE; }

@@ -134,6 +134,12 @@ struct PauseMenuOptions {
     std::filesystem::path decoded_fe_audio;
     float audio_volume=1.f;
     bool mute_audio=false;
+    // ==== replay studio ==== (research/REPLAY_STUDIO.md) config.ini `replay_editor = advanced`: the editor opens as the Advanced Editor
+    // (else the normal one, whose menu has it); where its FX packs are (default: `replay_fx` beside the game, local/replay-fx) and its
+    // projects go.
+    bool advanced_replay_editor=false;
+    std::vector<std::filesystem::path> replay_fx_dirs;
+    std::filesystem::path replay_edits_dir;
 };
 
 // Gates come from native Observatory reward references, never NPC spawn lists.
@@ -1201,6 +1207,7 @@ public:
         replay::Pad pad{};
         if(render_over_editor_&&!(options_&&options_->is_open()))render_over_editor_=false;
         if(has_pad&&!render_over_editor_)pad={g.wButtons,g.bLeftTrigger,g.bRightTrigger,g.sThumbLX,g.sThumbLY,g.sThumbRX,g.sThumbRY};
+        replay_editor_.covered=render_over_editor_; // ==== replay studio ==== Render Video's settings over the Advanced Editor
         if(replay_editor_.frame(viewer,pad,seconds,replay_trace_)&&pause_fe->active())pause_fe->toggle(); // Flow 145
     }
     bool replay_trace_=false; // --replay-trace: one line per presented editor frame
@@ -1625,6 +1632,7 @@ public:
                 for(const auto& m:map_tutorial_->missing())std::cout<<"MAP_TUTORIAL native not answered: "<<m<<std::endl;
                 map_tutorial_->hide();map_tutorial_on_=false;if(!pause_fe->active())pause_fe->release_pause_blur();}}
         pause_fe->render(pause_vertices,pause_batches);
+        if(replay_editor_.studio_active()&&!render_over_editor_)replay_editor_.studio->render(pause_vertices,pause_batches); // ==== replay studio ==== over the (hidden) normal editor
         // ==== career story ==== a challenge's tutorial callout stays up over the object dropper (DIY Skate Park: "Create a new ramp",
         // "Select the ramp" with the button glyphs while the dropper's own legend is hidden; user play 2026-11-25)
         if(hud_tutorial_&&hud_off&&object_dropper_open()&&!loading_outro){hud_tutorial_->update(dt);hud_tutorial_->render(pause_vertices,pause_batches);}
@@ -2201,6 +2209,21 @@ private:
             {std::size_t takes=0,frames=0;for(const auto& s:editor->shake_takes)if(!s.frames.empty()){++takes;frames+=s.frames.size();}
              if(takes==0)std::cerr<<"Replay Editor: no camera shake takes (needs --game-data: big/scene.big data/scene/ICELite.bin)\n";
              else std::cout<<"REPLAY shake takes "<<takes<<" ("<<frames<<" frames) from scene.big\n";}
+            { // ==== replay studio ==== the Advanced Editor (over the normal editor: its menu's "Advanced Editor" row)
+                replay_editor_.studio=std::make_unique<replay::studio::StudioScreen>();
+                replay_editor_.advanced_first=o.advanced_replay_editor;
+                auto& st=*replay_editor_.studio;
+                st.font=fe_font("Futura Std Medium");
+                st.links.edits_dir=o.replay_edits_dir.empty()?std::filesystem::path("local")/"replay-edits":o.replay_edits_dir;
+                st.links.videos_dir=std::filesystem::absolute(st.links.edits_dir.parent_path()/"videos"); // beside the edits (the playtest: gamedata\videos, as Render Video)
+                st.links.skies_dir=std::filesystem::absolute(std::filesystem::path("local")/"mod-data"/"graphics-overhaul"/"skies"); // the Graphics tab's skies (the Graphics Overhaul's folder: ModManager's data dir "local")
+                wchar_t module[MAX_PATH]{};
+                const std::filesystem::path exe_dir=GetModuleFileNameW(nullptr,module,MAX_PATH)?std::filesystem::path(module).parent_path():std::filesystem::path();
+                st.links.fx_roots=replay::studio_play::fx_roots(o.replay_fx_dirs,exe_dir);
+                std::cout<<"REPLAY_EDITOR Advanced Editor "<<(o.advanced_replay_editor?"first":"in the menu")<<" (FX packs from";
+                for(const auto& d:st.links.fx_roots)std::cout<<' '<<d.string();
+                std::cout<<"; font "<<(st.font?"Futura Std Medium":"missing")<<")\n";
+            }
             replay_editor_.wire();
         }
         if(const auto board=load_movie("source/screens/hud2/leaderboardhud"))try{hud_leaderboard_=std::make_unique<assets::HudLeaderboardScreen>(board); // ==== Party Play ====

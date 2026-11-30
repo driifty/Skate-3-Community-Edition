@@ -30,6 +30,10 @@ LIVE AREAS (as of 2026-11-29; the latest entry for each is in full below; GitHub
 - Skate 1 (San Vanelona 2007): SKATE 1 FROM THE DISC IMAGE (pushed): ISO setup in the launcher, teleports, own colour grade.
 - Skate 2 (New San Van): SKATE 2 MAP: SKATE 2'S COLOUR GRADE + TERRAIN + SUN + FOG / SKY (pushed): per-area
   colour cubes, terrain, sun map, fog and sky; Locations "New San Van" with headers. research/SKATE2_WORLD.md.
+- Replay Editor: REPLAY EDITOR REWORK (committed on branch `replay-editor-rework`, not merged): the normal (retail) editor first, the Advanced
+  Editor from its menu (replay_editor = advanced opens it first), projects (.s3replay) and Render Video through the demo renderer;
+  its Graphics tab (the Graphics Overhaul per edit, Render Video's supersampling / MSAA / 16x textures / motion blur).
+  research/REPLAY_STUDIO.md.
 - Mods: DEBUG CAMERA TOGGLE, DRIFTY'S feature/ce-mods-nov26 MERGED (pushed). Media Controls, Neon Indicators, custom cosmetics are footnotes.
 - Camera / clock: NO BIG-AIR SLOW MOTION (pushed).
 - Cheat codes: ONION (pushed); TU3's codes are in research/CHEAT_CODES.md.
@@ -37,6 +41,66 @@ LIVE AREAS (as of 2026-11-29; the latest entry for each is in full below; GitHub
 - Entries below that say "not pushed" / "not merged" (online, cosmetics, launcher, Drifty merge, Skate 1, Skate 2, cosmetics meshes, rings multi-select, Skater XL grinds) are out of date: everything up to 5a629e8a is pushed.
 
 ENTRIES, NEWEST FIRST
+
+REPLAY EDITOR REWORK: KEYFRAMES, MOUSE + KEYBOARD, CAMERAS, FX PACKS, EXPORT (2026-11-30, branch `replay-editor-rework` from main 1e33d6c7,
+worktree ..\skate3-ce-replay-editor, side session of the CE main session; user: "this is now going to be the session for reworking the
+replay editor, firstly anything you implement you should be able to do with a keyboard and mouse in replay editor, i want u to be able to
+keyframe properly, custom camera support like the mod for skater xl has where you can add custom effects loaded from fx packs as a mod,
+implement anything you think would be good in a modern replay editor")
+- User, later the same day: "can we have a complete implementation of the normal skate 3 replay editor and then have this as the
+  advanced editor, can we make so theres like a recording project that packs the demo in and the project along with the cool shi and
+  have a button thats the render that uses the demo render shi". Done: the normal editor is the FE screen again; its menu's first row
+  "Advanced Editor" opens StudioScreen over it on the same recording (EditorScreen::set_suppressed), "Normal Editor" goes back.
+  Projects: replay/studio bundle.hpp (.s3replay: manifest with the edit, clip.s3demo = the ride from the demo in the editor or this
+  run's history over the recording's ticks, the used FX packs' files); Open unpacks to <projects>\.open\, loads the ride (Load Demo's
+  path, same map) and applies the edit. Render Video: the ride as a demo, the Render Video settings, a headless copy with
+  --render-edit (studio_play::EditRender: camera and look from the demo's own track, the clock at the speed track; --render-fx-dir).
+  Quick Export (in-game, no sound) kept.
+- User, later again: "allow toggle of graphics overhaul in this and have all the graphics overhaul settings even add stuff in that
+  realistically tanks frame rate but is fine for rendering if we want it to look better". Done: the Advanced Editor's Graphics tab
+  (replay/studio graphics.hpp, saved in the edit as "graphics"): Overhaul Game's / Off / On with every Graphics Overhaul setting
+  (lighting, shadows, reflections, AO, sun / lamp kelvin, the mod's skies with rotation / brightness / sky lighting, lamps, bloom, fog,
+  season, skin, surface detail, neon, refinements), shown live while the editor is open (studio_play::GraphicsOverride: the game's
+  own back on leaving) and in Render Video's copy (EditRender::graphics); a project carries its sky. Render Video quality:
+  supersampling 2-4x (--render-supersample), MSAA up to 8x (--msaa), 16x texture filtering (--anisotropy, new renderer Option
+  max_anisotropy), motion blur 4-32 exposures with a shutter angle (--render-motion-blur); studio::FrameBlender averages in linear
+  light. research/REPLAY_STUDIO.md section 7.
+- Checked (Graphics tab): replay_studio_tests (graphics JSON, blur / size plans, FrameBlender averages) pass; hidden runs SHUTDOWN clean, 0
+  validation: runG1 (Graphics tab, On, Dynamic Lighting, a test .hdr sky from the skies folder decoded and lighting the scene, Fog
+  Heavy, project saved with "graphics" and sky/<file>), runG2 (Best Quality + the sky, Render Video 640x360 30 fps: the copy drew
+  1280x720, 32 renders a frame, MSAA 8, 16x textures, its sky ready before the first frame; 89 frames + AAC, motion blur visible).
+  FOUND: the render copy's re-run "differs from tick 0" in these scripted hidden runs (also in the earlier runB / runB2), so the
+  recorded camera did not show the re-run's skater; an edit without camera / shake keys now renders through the demo's own camera.
+  NOT checked: by hand; 3x / 4x supersampling at 1080p+ (memory); the drift itself (not looked into).
+- User, later still: "need to be able to trim a clip, also you cant disable a effect once youve turned it on". Done (Advanced Editor):
+  the trim's ends always on the ruler to drag (before, they showed only after I / O), Set In / Set Out / Clear Trim in the transport;
+  FX clips switch off / on without deleting (FxClip::enabled, "enabled": false in the edit; M, the FX tab's lit preset buttons and its
+  "Effects at" list, the clip's menu); an FX clip's start / end at the playhead ([ / ], Start Here / End Here). The normal editor
+  trims as retail (LB + sticks). research/REPLAY_STUDIO.md section 1.
+- Checked (trim / FX switches): replay_studio_tests pass (a switched-off clip weighs 0, "enabled": false round trip); hidden run runT1
+  SHUTDOWN clean, 0 validation: FX tab, Black & White added at 0 s (picture grey, button lit, "Effects at" On), its button clicked again
+  (picture in colour, clip grey "(off)"), M (on again), 1 s + ] (clip 0 to 1 s), the trim's out end dragged from the end of the ruler
+  and its in end from the start (2.13 to 13.25 s, the playhead following), Set Out (3.13 s), M (off), Ctrl+S (the project's edit: in
+  2.133, out 3.133, the clip 0..1 "enabled": false), Clear Trim. NOT checked: by hand; the "Effects at" X and the clip menu's new rows.
+- replay/studio (new): the model (keys at any time with their own ease, six camera kinds blended through each other, cuts, shake,
+  speed ramps, a keyed look, FX clips, FX packs, the edit file, undo) and StudioScreen (own UI in the FE font: timeline with Camera /
+  Shake / Speed / Look / FX lanes, inspector Camera / Look / FX / Cameras, help, right-click menus, save / load, copy / paste, export).
+  EditorHost::studio_frame plays the recording through it (config.ini `replay_editor = normal | advanced`,
+  `--advanced-replay-editor`).
+- Mouse: Win32Window::mouse(), DebugViewer::mouse_input() (pointer in UI units, buttons, the frame's wheel / right-drag).
+- Renderer: replay_fx.frag (FrameParams::replay_fx, set_replay_fx / set_replay_fx_textures): lens, colour, film, LUT, overlay, frame.
+- FX packs: `replay_fx` mods (launcher/backend/replay_fx.py synced into gamedata\replay_fx; game --replay-fx-dir, playtest layout
+  passes it; edits in gamedata\replay-edits, videos in gamedata\videos). Example: launcher/examples/example_replay_fx. docs/MODDING.md
+  "Replay FX packs".
+- Quick Export (Ctrl+E): the trim at 24 / 30 / 60 fps, speed ramps as more frames, scene without UI (set_offline_render), no sound.
+  Render Video (Ctrl+R): demo renderer with sound (checked: 640x360 30 fps, 508 frames, AAC sound, from a reopened project).
+- Checked: ctest-style `skate3_replay_studio_tests` passes; launcher tests test_replay_fx + cosmetics + mods (60) pass; hidden runs
+  (build\game Release, University, Easy, clip_ride.txt, SKATE3_STUDIO_INPUT scripts) all SHUTDOWN clean, 0 validation: keys / modes /
+  playback, FX presets (B&W, VX 4:3 fisheye, the example pack's camcorder overlay and .cube LUT), exposure slider key, key drag, box
+  select, copy / paste, undo / redo, speed key by double-click and drag (35 %), in / out, save / new / load, context menu.
+- NOT checked: by hand with a real mouse / pad; the full ctest; the playtest build; Export Video's file played back (see the entry's
+  later lines). Open: export has no sound; Head cam uses hips + 0.72 m; no DOF focus.
+- Other session's overlap: bugfix-nov30 (..\skate3-ce-edit-skater) changes replay/CMakeLists.txt, pause_menu_host.hpp, main.cpp.
 
 COMMUNITY EDITION: SKATER XL GRIND SPLINES: TOO LOW, NO COLLISION UNDER (2026-11-29, branch `skaterxl` from 11e89ac3, worktree
 ..\skate3-ce-skaterxl (removed); session ce-skaterxl-bugs; user: "theres a major issue with splines, alot are placed too low and so sliding

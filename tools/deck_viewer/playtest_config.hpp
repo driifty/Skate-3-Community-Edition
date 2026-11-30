@@ -104,6 +104,7 @@ inline constexpr float exposure_ev_min = -3.f, exposure_ev_max = 3.f, exposure_e
 struct Config {
     std::optional<float> max_fps;
     std::optional<bool> fps_counter;
+    std::optional<bool> advanced_replay_editor; // ==== replay studio ==== replay_editor = normal | advanced
     std::optional<bool> online_speed;
     std::optional<bool> world_dmos;            // unset = on (world_dmos::enabled's default)
     std::optional<float> online_speed_percent; // [dev]
@@ -151,6 +152,10 @@ inline const char* default_text =
     "# Frame-rate cap (frames per second). 0 = uncapped. F3 turns the cap off and on while playing.\n"
     "max_fps = 300\n"
     "fps_counter = off\n"
+    "\n"
+    "# Replay Editor (normal / advanced): normal opens the game's own editor (its menu has the Advanced Editor: keyframes,\n"
+    "# mouse and keyboard, FX packs, projects); advanced opens the Advanced Editor first.\n"
+    "replay_editor = normal\n"
     "\n"
     "# Online speed (on / off): the game runs 3.3% faster, like the real game online (and the comp community's mod).\n"
     "online_speed = on\n"
@@ -319,6 +324,9 @@ inline Config load(const std::filesystem::path& path) {
             } catch (const std::exception&) {
                 std::cout << "CONFIG line " << number << ": max_fps needs a number (0 = uncapped), got \"" << value << "\"\n";
             }
+        } else if (key == "replay_editor") { // ==== replay studio ====
+            if (value == "normal" || value == "advanced") config.advanced_replay_editor = value == "advanced";
+            else std::cout << "CONFIG line " << number << ": replay_editor needs normal or advanced, got \"" << value << "\"\n";
         } else if (key == "fps_counter") {
             config.fps_counter = parse_bool(value);
             if (!config.fps_counter) std::cout << "CONFIG line " << number << ": fps_counter needs on or off, got \"" << value << "\"\n";
