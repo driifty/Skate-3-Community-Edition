@@ -52,8 +52,8 @@ turned into bug fixes; user's list: "leave should have a confirm on it / challen
 just doenst work / lods dont work when spectating / spectating in freeplay doesnt work / other skate 3 clients audio sounds off / player can
 open replay editor while in a challenge"). Full notes: research/BUGFIX_NOV30.md.
 - MERGED into the clone's main as ee07d35e (user: "commit this, merge into main and then reset up the branch"; 79c7ad5d + main 5540d78c merged
-  + test fixes, full ctest 233 / 233), NOT pushed to GitHub; the worktree stays on `bugfix-nov30` = main. Test folder `... - bug fixes` = build 345464
-  (the branch before that merge: no Performance Mode / ocean). Everything below was written before the commit:
+  + test fixes, full ctest 233 / 233), NOT pushed to GitHub; the worktree stays on `bugfix-nov30` = main. Test folder `... - bug fixes` = build 995847
+  (refreshed from this merged main, 2026-11-30 night; the user's demos, profile and config kept). Everything below was written before the commit:
 - Done, built (deck viewer + cas / online_net / grain_player / online_boundary / asset tests pass):
   Quit Session now asks (No / Yes, as Leave / End Challenge); Challenge Options has its own icon (ce_challenge_options_icon.hpp: chequered
   flag over a cog, the Mods tile's cut-out style); Back no longer opens the Replay Editor in an online game (TU3's MP type 22 refusal);
