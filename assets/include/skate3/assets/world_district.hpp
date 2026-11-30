@@ -44,6 +44,10 @@ struct DistrictLoadOptions {
     // missions.big that complete the world, skate2_world.hpp skate2_free_roam_hulls): their Pres / Sim assets after the main stream's,
     // each stream in its own ATOC order; geometry, collision and rails assemble with the district's. Hull arenas are in world space.
     std::vector<WorldArchive*> extra_streams;
+    // ==== skate 1 lods ==== Skate 1 only: read both copies of every cell (the near "_high" and the far "_low" models and textures,
+    // skate1_world.hpp Skate1StreamLods) and list every cell of each asset in District::asset_cells, so the draw shows one copy per cell
+    // by Skate 1's own rule. false: the near copies only (both drawn together would fight for every pixel).
+    bool skate1_far_cells = false;
 };
 
 struct DistrictReadStats {

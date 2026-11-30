@@ -661,7 +661,7 @@ class GraphicsOverhaul final : public Mod {
         g.water_crest_light = cfg_.water_crest;
         g.light_bloom = static_cast<float>(std::clamp(cfg_.bloom / 5.0, 0.0, 2.0));
         g.fog = index_of(kFogModes, cfg_.fog, g.fog);
-        const int mode = cfg_.lamp_editor && !painting_glow_ ? 1 : index_of(kLampModes, cfg_.lamps, 0); // kLampModes order -> street_lamps 1 auto, 2 on, 0 off
+        const int mode = cfg_.lamp_editor ? 1 : index_of(kLampModes, cfg_.lamps, 0); // both editors light the lamps (painted bulbs too) // kLampModes order -> street_lamps 1 auto, 2 on, 0 off
         g.street_lamps = mode == 0 ? 1 : mode == 1 ? 2 : 0;
         g.lamp_brightness = static_cast<float>(std::clamp(cfg_.lamp_level / 5.0, 0.0, 4.0));
         g.sun_temperature_kelvin = cfg_.sun_kelvin;
@@ -784,11 +784,34 @@ class GraphicsOverhaul final : public Mod {
         }
         return std::nullopt;
     }
-    // Hands a list to the renderer (nullopt: back to the detected lamps).
-    static void show_lamps(const std::optional<Lights>& list) {
-        if (!list) { render::set_host_lamp_override(nullptr); return; }
+    // Glow Painter lamp textures -> lights (render::GlowPaintPicker::painted_lamps): rebuilt when the paint, its lights or the map
+    // change; each is a lamp with the Street Lamps settings (Brightness, Temperature unless the bulb is painted in a colour, the
+    // shadows, Auto / On / Off) and the Light size picked in the painter.
+    std::vector<render::PaintedLamp> painted_lamps_;
+    std::uint64_t painted_revision_ = ~0ull;
+    std::shared_ptr<const render::GlowPaintPicker> painted_picker_;
+    void refresh_painted_lamps() {
+        const auto picker = render::glow_paint_picker();
+        if (glow_painter_.revision() == painted_revision_ && picker == painted_picker_) return;
+        painted_revision_ = glow_painter_.revision();
+        painted_picker_ = picker;
+        auto next = picker ? picker->painted_lamps(glow_painter_.layers(), glow_painter_.lamps()) : std::vector<render::PaintedLamp>{};
+        if (next.empty() && painted_lamps_.empty()) return;
+        painted_lamps_ = std::move(next);
+        if (district_ && !district_->empty()) say("painted lamps for " + *district_ + ": " + std::to_string(painted_lamps_.size()));
+        show_lamps(lamps_);
+    }
+    // Hands a list to the renderer (nullopt: back to the detected lamps), with the painted lamps.
+    void show_lamps(const std::optional<Lights>& list) const {
         const auto detected = render::host_detected_lamps();
+        if (!list && painted_lamps_.empty()) { render::set_host_lamp_override(nullptr); return; }
         auto lamps = std::make_shared<render::HostLamps>();
+        if (!list) { // the detected lamps and the painted ones
+            if (detected) *lamps = *detected;
+            add_painted(*lamps);
+            render::set_host_lamp_override(std::move(lamps));
+            return;
+        }
         lamps->district = detected ? detected->district : std::string();
         std::vector<std::array<float, 3>> plain_heads;
         std::vector<float> plain_sizes;
@@ -822,7 +845,21 @@ class GraphicsOverhaul final : public Mod {
         lamps->lights.insert(lamps->lights.end(), grouped.begin(), grouped.end());
         lamps->light_sizes.insert(lamps->light_sizes.end(), grouped_sizes.begin(), grouped_sizes.end());
         lamps->light_styles.resize(lamps->lights.size());
+        add_painted(*lamps);
         render::set_host_lamp_override(std::move(lamps));
+    }
+    void add_painted(render::HostLamps& lamps) const {
+        lamps.light_sizes.resize(lamps.lights.size(), 1.f);
+        lamps.light_styles.resize(lamps.lights.size());
+        for (const auto& painted : painted_lamps_) {
+            lamps.lights.push_back({painted.position.x, painted.position.y, painted.position.z, painted.weight});
+            lamps.light_sizes.push_back(std::clamp(painted.size, .1f, 4.f));
+            render::HostLampStyle style;
+            style.custom_colour = painted.coloured; // white / warm paint: Lamp Temperature, as the street lamps
+            if (style.custom_colour)
+                for (std::size_t k = 0; k < 3; ++k) style.colour[k] = painted.colour[k] * painted.colour[k];
+            lamps.light_styles.push_back(style);
+        }
     }
     // The lights in use (the list, else the detected lamps): the lamps, then the spotlights.
     static Lights active_lamps(bool detected_only = false) {
@@ -1523,8 +1560,17 @@ class GraphicsOverhaul final : public Mod {
         }
         editor_was_on_ = true;
         if (painting_glow_) {
-            if (!glow_painter_.tick(game->pad,game->host,game->pressed(kY),game->pressed(kX),game->pressed(kB)))
-                set_editor(false);
+            GlowPainterInput in;
+            in.repick = game->pressed(kY); in.erase = game->pressed(kX); in.close = game->pressed(kB);
+            in.paint = game->down(kA); in.paint_pressed = game->pressed(kA);
+            in.undo = game->pressed(kBack); in.smaller = game->pressed(kLeftBumper); in.bigger = game->pressed(kRightBumper);
+            in.light = game->pressed(kLeftStick); in.clear = game->pressed(kRightStick);
+            const auto& p = game->pad;
+            in.sticks = std::abs(p.look_x) > .24f || std::abs(p.look_y) > .24f || std::abs(p.move_x) > .24f || std::abs(p.move_y) > .24f ||
+                        p.right_trigger > 40;
+            in.dt = dt;
+            if (!glow_painter_.tick(game->pad,game->host,in)) set_editor(false);
+            refresh_painted_lamps();
             return;
         }
         const auto view = editor_view();
@@ -1769,6 +1815,7 @@ public:
             else lamps_.reset();
             glow_painter_.district(data_dir / "glow-paint",district);
         }
+        refresh_painted_lamps();
         // About once a second: the list really is the one in use (a map reload must never bring the detected lamps back over it).
         check_clock_ += dt;
         if (check_clock_ > 1) {

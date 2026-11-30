@@ -28,7 +28,7 @@ layout(location = 12) in float in_binormal_z; // S3SKTR05 aliases the final four
 // The frame block (map.frag ShadowFrame, binding 10): only g_fAnimationTime, its `water_time` member (GraphicsMan+0x443D0, device
 // parameter 0xE5A76988, written by Sk8::WorldPresentation::Update 0x82791628; vk_renderer.cpp ShadowUniform asserts the offset).
 // ==== the ocean ==== host_ocean (vk_renderer.cpp asserts its offset too): w the lift from the sea plane to its waterline.
-layout(set = 0, binding = 10, std140) uniform ShadowFrame { layout(offset = 336) vec4 water_time; layout(offset = 18064) vec4 host_ocean; } s3_frame;
+layout(set = 0, binding = 10, std140) uniform ShadowFrame { layout(offset = 336) vec4 water_time; layout(offset = 30352) vec4 host_ocean; } s3_frame;
 
 layout(push_constant) uniform Push {
     mat4 view_projection;
@@ -37,6 +37,8 @@ layout(push_constant) uniform Push {
     uvec4 extra;  // x render width, y exposure (float bits), w glass response
 } pc;
 
+// ==== optimize ==== the depth pre-pass (map_depth.frag) and the world pass must compute the same depth bit for bit
+invariant gl_Position;
 layout(location = 0) out vec2 uv;
 layout(location = 1) out vec2 lightmap_uv;
 layout(location = 2) flat out uint material;

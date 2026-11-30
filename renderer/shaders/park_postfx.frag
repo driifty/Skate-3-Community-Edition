@@ -16,6 +16,7 @@ layout(set = 0, binding = 0) uniform sampler2D src0;   // per stage: scene / off
 layout(set = 0, binding = 1) uniform sampler2D src1;   // visualfx: f_bloom_texture; uber: f_dof_texture
 layout(set = 0, binding = 2) uniform sampler2D depth;  // the port's scene depth (reverse-Z, single-sampled), point sampler
 layout(set = 0, binding = 3) uniform sampler2D marks;  // the stencil mark (0, 128 / 255, 255 / 255)
+layout(set = 0, binding = 5) uniform sampler2D colour_lut; // ==== colour grade toggle ==== the map's colour cube (1024 x 32, bloom.frag's layout)
 layout(set = 0, binding = 4, std140) uniform ParkPostFx {
     vec4 vfx[17];          // postfx_visualfxPS c0..c16 (CTAB order: f_bloomColor .. f_StencilLerpMod)
     vec4 blur_xxx, blur_yyy, blur_www; // VS f_BlurMatrixXXX / YYY / WWW (postfx_blurVS / bloom_dof_blurVS: o1)
@@ -26,7 +27,7 @@ layout(set = 0, binding = 4, std140) uniform ParkPostFx {
     vec4 texel;            // (1 / W, 1 / H) of the full-size target, (1 / w, 1 / h) of the half-size DOF target
     vec4 misc;             // x: bloom scale (HOST --no-bloom comparison: 0)
 } u;
-layout(push_constant) uniform Push { vec4 target; } pc; // xy: target size, z: stage (0 visualfx, 1 downsample, 2 tap9dofMotionBlur, 3 tap9dof, 4 uber)
+layout(push_constant) uniform Push { vec4 target; } pc; // xy: target size, z: stage (0 visualfx, 1 downsample, 2 tap9dofMotionBlur, 3 tap9dof, 4 uber), w: 1 = grade (uber)
 layout(location = 0) out vec4 out_colour;
 
 // HOST: TU3's dp3(r.ywx, (1.51991853e-05, 0.99609381, 0.00389099144)) over the D24S8 bytes = its D3D depth, here rebuilt from the
@@ -341,6 +342,14 @@ void main() {
         r1.w = r0.w - r0.w;                                          // 39 + subs r1.w, r0.ww
         r1.xyz = r3.xyz * r1.xyz - r0.xyz;                           // 40
         r0 = r2.z * r1 + r0;                                         // 41
-        out_colour = vec4(clamp((r0 * c5).xyz, 0.0, 1.0), 1.0);      // 42 mul oC0, r0, c5 (alpha: HOST, see above)
+        vec3 c = clamp((r0 * c5).xyz, 0.0, 1.0);                     // 42 mul oC0, r0, c5 (alpha: HOST, see above)
+        if (pc.target.w > 0.5) { // ==== colour grade toggle ==== HOST: the map's colour cube, exactly as bloom.frag's fast uber applies it
+            vec3 lp = clamp(vec3(c.g, 1.0 - c.r, c.b), 0.0, 1.0) * 31.0;
+            float lz = floor(lp.z);
+            vec2 la = vec2((lp.x + 0.5 + 32.0 * lz) / 1024.0, (lp.y + 0.5) / 32.0);
+            vec2 lb = vec2((lp.x + 0.5 + 32.0 * min(lz + 1.0, 31.0)) / 1024.0, (lp.y + 0.5) / 32.0);
+            c = mix(texture(colour_lut, la).rgb, texture(colour_lut, lb).rgb, fract(lp.z));
+        }
+        out_colour = vec4(clamp(c, 0.0, 1.0), 1.0);
     }
 }

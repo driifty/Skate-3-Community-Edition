@@ -328,6 +328,7 @@ if(BUILD_TESTING)
 endif()
 target_link_libraries(skate3_pair_tests PRIVATE skate3_core)
 
+add_subdirectory(tools/neon_dump) # TEMP neon research tool
 if(SKATE3_BUILD_PHYSICS_ATTRIB_TOOLS)
   add_subdirectory(tools/physics_attrib_dump)
 endif()

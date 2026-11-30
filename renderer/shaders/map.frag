@@ -103,7 +103,7 @@ layout(set = 0, binding = 10, std140) uniform ShadowFrame {
     vec4 host_glow_colours[16]; // rgb its colour (brightest channel 1), w its Emission Strength
     vec4 host_glow_params;      // x custom halos from the front, y All Mart sign lights from the back, z Foliage Season, w Surface Detail (1 on)
     vec4 host_lamp_grid;        // local origin X/Z, inverse light and head cell sizes
-    uvec4 host_lamp_cells[256]; // 16 x 16: light bits, then head bits
+    uvec4 host_lamp_cells[1024]; // 32 x 32 (==== optimize ====): light bits, then head bits
     vec4 host_halo_screen;      // framebuffer pixel to band scale
     uvec4 host_halo_masks[32];  // horizontal bands in xy, vertical bands in zw
     vec4 host_sun_temperature, host_lamp_temperature; // linear RGB at unit luminance, w = enabled
@@ -159,8 +159,12 @@ layout(set = 0, binding = 16) uniform texture2D host_lamp_shadow_atlas;
 vec3 apply_painted_glow(vec3 base, uint texture_id, vec2 uv, vec2 dx, vec2 dy, bool clamp_uv) {
     const uint layer = painted_layer(texture_id);
     if (layer == 0u) return base;
+    // A painted lamp bulb: glows only as lit as the street lamps, in the Lamp Temperature's colour.
+    const bool lamp = painted_lamp(texture_id);
+    const float lit = lamp ? painted_lamp_level() : 1.0;
+    if (lit <= 0.0) return base;
     const vec2 pixel = paint_glow_pixel(uv,clamp_uv);
-    const vec4 core = glow_filtered(layer,pixel,clamp_uv);
+    vec4 core = glow_filtered(layer,pixel,clamp_uv);
     // A soft surface halo is kept independent of the stock post FX toggle. Screen gradients
     // keep the fringe visible at distance; limit the radius in texture space at glancing angles.
     const vec2 span = clamp((abs(dx) + abs(dy)) * 1500.0, vec2(1.5), vec2(5.0));
@@ -169,7 +173,11 @@ vec3 apply_painted_glow(vec3 base, uint texture_id, vec2 uv, vec2 dx, vec2 dy, b
                       + glow_filtered(layer,pixel+y,clamp_uv) + glow_filtered(layer,pixel-y,clamp_uv)) * 0.25;
     const vec4 outer = (glow_filtered(layer,pixel+(x+y)*2.0,clamp_uv) + glow_filtered(layer,pixel-(x+y)*2.0,clamp_uv)
                       + glow_filtered(layer,pixel+(x-y)*2.0,clamp_uv) + glow_filtered(layer,pixel-(x-y)*2.0,clamp_uv)) * 0.25;
-    const vec4 fringe = inner * 0.50 + outer * 0.35;
+    vec4 fringe = inner * 0.50 + outer * 0.35;
+    if (lamp) {
+        core = vec4(host_lamp_display_colour(core.rgb), core.a) * lit;
+        fringe = vec4(host_lamp_display_colour(fringe.rgb), fringe.a) * lit;
+    }
     // Blend the coloured emitter over the lit surface, so white or saturated signs cannot
     // clip away the paint. Preserve some pigment at the centre to feed the regular bloom.
     base = base * (1.0 - 0.46 * fringe.a) + fringe.rgb * 0.68;
@@ -244,6 +252,7 @@ const uint BOARD_DECK = 1u, BOARD_TRUCK = 2u, BOARD_WHEEL = 3u; // visual_materi
 const uint FLAG_COLORIZE = 512u; // visual_material_flags::colorize; bits 16..23 the actor look slot
 const uint FLAG_CULL_BACK = 1024u; // visual_material_flags::culls_back (TU3 effect rasterizer state, research/CULLING.md)
 const uint FLAG_HOST_EMISSIVE = 67108864u; // visual_material_flags::host_emissive, bit 26 (custom maps: a Principled emission keeps its own light)
+const uint FLAG_HOST_NEON_PAGE = 8388608u; // visual_material_flags::host_neon_page, bit 23 (in the look-slot byte; only without FLAG_COLORIZE)
 const uint FLAG_HOST_SUN_LIT = 33554432u; // visual_material_flags::host_sun_lit, bit 25 (custom maps: lit live whatever Dynamic Lighting says)
 const uint FLAG_HOST_DETAIL = 2147483648u;     // visual_material_flags::host_detail, bit 31 (custom maps' surface detail: m2.y normal, m2.z mask, m3.z height)
 const uint HOST_DETAIL_GRAPH_BIT = 2147483648u; // visual_material_flags::host_detail_graph_mask, m3.z's bit 31 (the mask is R roughness, G metallic, B occlusion)
@@ -511,9 +520,9 @@ uvec2 host_lamp_mask(vec3 p, bool heads) {
     if (grid.z <= 0.0 || (heads && grid.w <= 0.0)) return uvec2(0u);
     // Both grids are centred on the main camera, including when a reflection renders.
     const vec2 local = p.xz - grid.xy;
-    const vec2 cell = floor(heads ? (local - 8.0 / grid.z) * grid.w + 8.0 : local * grid.z);
-    if (any(lessThan(cell, vec2(0.0))) || any(greaterThanEqual(cell, vec2(16.0)))) return uvec2(0u);
-    const uvec4 mask = s3_frame.host_lamp_cells[int(cell.y) * 16 + int(cell.x)];
+    const vec2 cell = floor(heads ? (local - 16.0 / grid.z) * grid.w + 16.0 : local * grid.z);
+    if (any(lessThan(cell, vec2(0.0))) || any(greaterThanEqual(cell, vec2(32.0)))) return uvec2(0u);
+    const uvec4 mask = s3_frame.host_lamp_cells[int(cell.y) * 32 + int(cell.x)];
     return heads ? mask.zw : mask.xy;
 }
 // Visit the same lamps in the same order as the full list.
@@ -2306,6 +2315,18 @@ void main() {
                                         (m2.w & FLAG_WATER_HORIZON) != 0u, alpha);
     }
 #endif
+    // Neon at night (visual_material_flags::host_neon_page, visual_map.cpp): a retail neon page drawn by a lit program. Its tubes (the
+    // coloured texels: strong chroma, bright enough) show at their own colour, as the incandescent signs do, whatever the night sky,
+    // Dynamic Lighting or the shadows did to them; grey lettering and the black backing stay lit as the world is. HOST display choice.
+    if (pc.mode.x == VIEW_LIT && (m2.w & FLAG_COLORIZE) == 0u && (m2.w & FLAG_HOST_NEON_PAGE) != 0u) {
+        // the page's own texel (the native world programs never fill `albedo`), with explicit gradients as apply_painted_glow does
+        const vec3 page = textureGrad(sampler2D(textures[nonuniformEXT(m.x)], samplers[0]), uv, dFdx(uv), dFdy(uv)).rgb;
+        const float peak = max(page.r, max(page.g, page.b));
+        const float chroma = peak - min(page.r, min(page.g, page.b));
+        const float tube = smoothstep(0.18, 0.40, chroma) * smoothstep(0.22, 0.45, peak);
+        const vec3 lit_tube = min(page / max(peak, 1e-3) * min(peak * 1.35, 1.0), vec3(1.0)); // the tube's hue, a little brighter
+        colour = mix(colour, max(colour, lit_tube), tube);
+    }
     // Custom Cosmetics PBR: the item's emissive map, its own light (not dimmed by the sky or the night), before the fog veils it
     if (pbr_material && pc.mode.x == VIEW_LIT && dot(pbr_emissive, vec3(1.0)) > 0.0)
         colour = tone_out(host_tone_in(colour) + pbr_emissive * (exposure * s3_frame.host_exposure.x));

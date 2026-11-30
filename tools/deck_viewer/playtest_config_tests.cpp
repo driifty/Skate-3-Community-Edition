@@ -76,7 +76,7 @@ int main() {
         require(lf(after) == expected, "only the exposure_ev line changed");
         config = pc::load(fresh);
         require(config.exposure_ev && *config.exposure_ev == 0.75f, "the saved value reads back");
-        require(config.max_fps && *config.max_fps == 300.f, "other keys still read");
+        require(config.max_fps && *config.max_fps == 60.f, "other keys still read"); // the default file's max_fps (60 since 2026-11-29)
 
         // An existing line with an inline comment and odd spacing keeps its comment; other lines stay byte for byte.
         const auto edited = dir / "edited.ini";

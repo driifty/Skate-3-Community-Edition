@@ -527,13 +527,14 @@ struct NativeDistrict { assets::District district; std::optional<assets::Distric
                         std::vector<assets::StreamCollection> pres_collections;
                         std::shared_ptr<const assets::WorldCullData> proxy_cull; // the proxy models' islands (same read)
                         std::shared_ptr<const assets::Skate1ColourLayer> skate1_colour; // ==== skate 1 world ==== the colour-cube painter layer (same read)
+                        std::shared_ptr<const assets::Skate1StreamLods> skate1_lods; // ==== skate 1 lods ==== BAM.xss + BAM.xml, when both copies were read
                         // ==== skate 2 world ==== the eColorCube / eFog / eSky layers' records (assets/skate2_grade.hpp), from the same read
                         std::shared_ptr<const std::vector<assets::Skate2CubeLayerRecord>> skate2_cube_layer; };
-NativeDistrict load_native_district(const DistrictStream& s, const std::string& stem) {
+NativeDistrict load_native_district(const DistrictStream& s, const std::string& stem, bool skate1_lods = false) {
     static std::mutex mutex;
     static std::shared_ptr<const NativeDistrict> retained;
     static std::string retained_identity;
-    const std::string identity = district_identity(s, stem);
+    const std::string identity = district_identity(s, stem) + (skate1_lods && !s.skate1.empty() ? "|skate1_lods" : "");
     std::lock_guard lock(mutex);
     if (retained && retained_identity == identity) { NativeDistrict copy = *retained; copy.reused = true; return copy; }
     retained.reset(); // one district in memory
@@ -546,8 +547,25 @@ NativeDistrict load_native_district(const DistrictStream& s, const std::string& 
         skate1_options.on_asset = [colour_layer](std::string_view stream, const assets::AtocRecord&, std::span<const std::uint8_t> bytes) {
             if (stream == "Sim") try { colour_layer->add_arena(bytes); } catch (const std::exception&) {} // a damaged tile paints nothing
         };
+        if (skate1_lods) { // ==== skate 1 lods ==== both copies of every cell, drawn one per cell by Skate 1's BAM.xml (Skate1Lod)
+            try {
+                if (auto lods = assets::read_skate1_stream_lods(s.skate1)) {
+                    out->skate1_lods = std::make_shared<const assets::Skate1StreamLods>(std::move(*lods));
+                    skate1_options.skate1_far_cells = true;
+                } else std::cout << "SKATE1_LOD no BAM.xss / big/miscload.big data\\stream\\BAM.xml: near copies only\n";
+            } catch (const std::exception& e) { std::cout << "SKATE1_LOD stream table unreadable (" << e.what() << "): near copies only\n"; }
+        }
         out->district = assets::load_skate1_district(s.skate1, skate1_options);
         out->skate1_colour = colour_layer;
+        if (out->skate1_lods) {
+            std::size_t high = 0, low = 0, paired = 0, high_lists = 0, low_lists = 0;
+            for (const auto& c : out->skate1_lods->cells) (c.high ? high : low) += 1, paired += c.pair >= 0;
+            for (const auto& t : out->skate1_lods->tiles) high_lists += t.high.size(), low_lists += t.low.size();
+            const auto n = std::max<std::size_t>(out->skate1_lods->tiles.size(), 1);
+            std::cout << "SKATE1_LOD " << high << " high + " << low << " low cells (" << paired / 2 << " boxes with both), " << out->skate1_lods->tiles.size()
+                      << " BAM.xml tiles (avg " << double(high_lists) / n << " high / " << double(low_lists) / n << " low), "
+                      << out->skate1_lods->unresolved_names << " unresolved names; " << out->district.asset_cells.size() << " assets placed\n";
+        }
         const auto loc = s.skate1 / "content" / "world" / "stream" / "BAM.loc";
         try {
             skate3::io::ifstream input(loc);
@@ -791,6 +809,93 @@ render::MapResidency merge_proxy_world(assets::SkateMap& map, const assets::Dist
     }
     return r;
 }
+// ==== skate 1 lods ==== the Skate 1 map's per-cell levels of detail (research/SKATE1_WORLD.md "Detail levels"): one MapResidency cell
+// per Skate 1 collection (BAM.xss order: "c<x>_<z>_high" and "c<x>_<z>_low"), one set per district material = the cells holding its model
+// (District::asset_cells; a model in the global cell is always drawn). Skate1Lod picks which collections draw each frame.
+render::MapResidency skate1_lod_residency(const assets::SkateMap& map, const assets::District& district, const assets::Skate1StreamLods& lods) {
+    render::MapResidency r;
+    r.cell_size = 200.f; // kCollectionBoxSize (assetstreamsystem.cpp); only the RENDER_STATS focus-cell print uses it here
+    std::unordered_map<std::string, std::uint32_t> index;
+    for (const auto& c : lods.cells) {
+        index.emplace(c.name, static_cast<std::uint32_t>(r.cells.size()));
+        r.cells.push_back({static_cast<float>(c.x), static_cast<float>(c.z), c.min_x, c.min_z, c.max_x, c.max_z});
+    }
+    r.sets.push_back({}); // 0: always
+    std::map<std::vector<std::uint32_t>, std::uint16_t> ids;
+    r.material_set.assign(map.materials.size() + 1, 0);
+    for (std::size_t i = 0; i < district.sources.size() && i < map.materials.size(); ++i) {
+        const auto it = district.asset_cells.find(district.sources[i].asset);
+        if (it == district.asset_cells.end()) continue;
+        std::vector<std::uint32_t> cells;
+        bool global = false;
+        for (const auto& name : it->second) {
+            if (const auto c = index.find(name); c != index.end()) cells.push_back(c->second);
+            else global = true; // the global cell (no level): always resident
+        }
+        if (global || cells.empty()) continue;
+        std::sort(cells.begin(), cells.end());
+        cells.erase(std::unique(cells.begin(), cells.end()), cells.end());
+        auto [found, added] = ids.try_emplace(cells, static_cast<std::uint16_t>(r.sets.size()));
+        if (added) {
+            if (r.sets.size() >= 0xFFFEu) throw std::runtime_error("skate 1 lods: too many residency sets");
+            r.sets.push_back({render::ResidencySet::full, std::move(cells)});
+        }
+        r.material_set[i + 1] = found->second;
+    }
+    return r;
+}
+// ==== skate 1 lods ==== cAssetStreamSystem::FindCollections (Skate 1 source, assetstreamsystem.cpp; RECOVERED) for the stream focus,
+// then the activation rule of LoadComplete: the focus box is the focus +- kFocusBoxRadius (5 m) in x / z; the current tile is kept while
+// that box still touches its cell (the octree query prefers the collection that is already current), else the cell the focus stands in
+// becomes current. Its BAM.xml tile lists the high collections (at most 9: the cell and its 8 neighbours) and the low ones (at most 25:
+// the 5 x 5 block). A box draws its high copy when the high collection is in that list; otherwise its low copy (LoadComplete activates a
+// low collection only while its high one is not active, and deactivates it when the high one activates).
+// HOST: Skate 1 draws DIST_ProxyWorld beyond the 5 x 5 block, which the port does not read; the boxes outside the tile's low list draw
+// their low copy in its place (still the far level, never both copies). Retail loads one collection at a time; here the switch is
+// immediate. A box with no low copy (3 near-only cells) draws its high copy.
+struct Skate1Lod {
+    std::shared_ptr<const assets::Skate1StreamLods> lods;
+    int tile = -1;                       // current BAM.xml tile, -1 before the first update
+    std::vector<std::uint8_t> resident;  // per lods->cells (MapResidency::cells order)
+    std::uint32_t switches = 0;
+    bool active() const { return lods && !lods->cells.empty(); }
+    // Returns true when the tile changed.
+    bool update(float x, float z) {
+        if (!active()) return false;
+        constexpr float kFocusBoxRadius = 5.f;
+        const auto& cells = lods->cells;
+        const auto touches = [&](int c) {
+            const auto& b = cells[static_cast<std::size_t>(c)];
+            return b.min_x <= x + kFocusBoxRadius && b.max_x >= x - kFocusBoxRadius && b.min_z <= z + kFocusBoxRadius && b.max_z >= z - kFocusBoxRadius;
+        };
+        int next = tile;
+        if (tile < 0 || !touches(lods->tiles[static_cast<std::size_t>(tile)].centre)) {
+            int best = -1;
+            float best_d = 0.f;
+            for (const auto& [high, t] : lods->tile_of_high) {
+                if (!touches(high)) continue;
+                const auto& b = cells[static_cast<std::size_t>(high)];
+                const float d = std::hypot(x - static_cast<float>(b.x), z - static_cast<float>(b.z));
+                if (best < 0 || d < best_d) best = t, best_d = d;
+            }
+            if (best >= 0) next = best; // outside every tile: keep the last one (FindCollections keeps its lists)
+        }
+        const bool changed = next != tile || resident.size() != cells.size();
+        if (!changed) return false;
+        tile = next;
+        ++switches;
+        resident.assign(cells.size(), 0);
+        std::vector<std::uint8_t> high_active(cells.size(), 0);
+        if (tile >= 0)
+            for (const int h : lods->tiles[static_cast<std::size_t>(tile)].high) high_active[static_cast<std::size_t>(h)] = 1;
+        for (std::size_t c = 0; c < cells.size(); ++c) {
+            const auto& cell = cells[c];
+            if (cell.high) resident[c] = high_active[c] || cell.pair < 0 ? 1 : 0;
+            else resident[c] = cell.pair < 0 || !high_active[static_cast<std::size_t>(cell.pair)] ? 1 : 0;
+        }
+        return true;
+    }
+};
 } // namespace
 
 struct DebugViewer::Impl {
@@ -1391,6 +1496,7 @@ struct DebugViewer::Impl {
     // TU3's request pump over the map's cells (one collection request per update; render::pump_cells), run once per frame.
     render::CellStreamPump cell_pump;
     std::uint32_t cell_pump_updates = 0; // updates since the last settled state, for the PROXY_STREAM log
+    Skate1Lod skate1_lod; // ==== skate 1 lods ==== the Skate 1 map's per-cell detail level (BAM.xml), instead of the pump
     void attach_residency(VisualMapData& data) {
         data.residency = map_residency;
         // No proxy stream carries the real lake and river meshes. Give water its
@@ -1398,6 +1504,9 @@ struct DebugViewer::Impl {
         auto& sets = data.residency.sets;
         auto& materials = data.residency.material_set;
         std::vector<std::uint16_t> water_sets(sets.size());
+        // ==== skate 1 lods ==== no retained water: a Skate 1 cell's water is in both its copies, and keeping either beyond the drawn
+        // level would draw both
+        if (!skate1_lod.active())
         for (std::size_t i = 1; i < std::min(materials.size(), data.materials.size()); ++i) {
             const auto id = materials[i];
             if (!(data.materials[i].flags & visual_material_flags::water_surface) ||
@@ -1505,7 +1614,7 @@ struct DebugViewer::Impl {
     std::optional<assets::SkateMap> live_map;
     bool keep_export = false;                      // ==== Cosmetic Builder ==== (HOST diagnostic) export_model is kept
     std::optional<assets::SkaterModel> export_model; // the last rebuild's board + character, posed_board's layout and materials
-    GlowPaintPicker glow_picker;
+    std::shared_ptr<GlowPaintPicker> glow_picker = std::make_shared<GlowPaintPicker>(); // published for the mods (painted lamps)
     std::optional<assets::SkaterModel> live_board;
     // ==== online ==== (options.live_actor_looks) the player's character as attached, before merge_character took its
     // textures and shifted its material ids, and the maps it was attached with: replace_extra_actors rebuilds the upload
@@ -1679,6 +1788,7 @@ struct DebugViewer::Impl {
         }
         auto data = build_visual_map(*live_map, &merged);
         attach_map_islands(data, *live_map);
+        render::sort_host_runs_spatially(data); // ==== optimize ==== full HOST cull blocks for maps without islands
         attach_residency(data);
         if (!extra_actors.empty()) {
             attach_actor_instances(data, merged, actor_first, actor_count);
@@ -1847,9 +1957,10 @@ struct DebugViewer::Impl {
             map_residency = {};
             map_asset_sets.clear();
             cell_pump = {};
+            skate1_lod = {};
             cell_pump_updates = 0;
             if (native_district) {
-                auto native = offload([&] { return load_native_district(*stream, stem); });
+                auto native = offload([&] { return load_native_district(*stream, stem, options.proxy_world); });
                 const auto& st = native.district.stats;
                 std::cout << "WORLD_DISTRICT " << stem << " from " << stream->describe() << (native.reused ? " (kept from the last load)" : "") << ": "
                           << st.pres_cells << " Pres + " << st.sim_cells << " Sim cells, " << st.models << " models, " << st.meshes << " meshes, "
@@ -1885,7 +1996,21 @@ struct DebugViewer::Impl {
                               << native.water->unresolved << " unresolved\n";
                 } else if (!native.water_error.empty()) std::cout << "WORLD_DISTRICT water not read: " << native.water_error << '\n';
                 if (!native_sky) std::cout << "WORLD_DISTRICT sky not read from the game data" << (native.sky_error.empty() ? std::string(" (no world row names one)") : ": " + native.sky_error) << '\n';
-                if (options.proxy_world) { // ==== proxy world ==== TU3's Pres cell residency and far LOD (research/RENDER_CULL_LOD.md 1.6)
+                skate1_lod = {};
+                if (options.proxy_world && native.skate1_lods && !native.district.asset_cells.empty()) { // ==== skate 1 lods ====
+                    try {
+                        map_residency = skate1_lod_residency(*skate, native.district, *native.skate1_lods);
+                        skate1_lod.lods = native.skate1_lods;
+                        std::size_t placed = 0;
+                        for (std::size_t i = 1; i < map_residency.material_set.size(); ++i) placed += map_residency.material_set[i] != 0;
+                        std::cout << "SKATE1_LOD " << map_residency.cells.size() << " collections, " << map_residency.sets.size() - 1 << " cell sets, "
+                                  << placed << " of " << skate->materials.size() << " meshes switch by cell (the rest are in the global cell)\n";
+                    } catch (const std::exception& e) {
+                        map_residency = {};
+                        skate1_lod = {};
+                        std::cout << "SKATE1_LOD not used: " << e.what() << '\n';
+                    }
+                } else if (options.proxy_world && stream->skate1.empty()) { // ==== proxy world ==== TU3's Pres cell residency and far LOD (research/RENDER_CULL_LOD.md 1.6)
                     try {
                         std::size_t skipped_cells = 0;
                         map_residency = merge_proxy_world(*skate, native.district, native.proxy.get(), native.pres_collections, map_asset_sets, skipped_cells);
@@ -2608,6 +2733,8 @@ struct DebugViewer::Impl {
         if (skate || skater) prepared_visual = offload([&] {
             auto data = build_visual_map(skate ? *skate : empty_visual_map, skater ? &*skater : nullptr);
             if (skate) attach_map_islands(data, *skate);
+            if (skate) if (const auto runs = render::sort_host_runs_spatially(data)) // ==== optimize ====
+                std::cout << "MAP_CULL " << runs << " material runs put in spatial order for the HOST cull blocks (no TU3 islands)\n";
             if (skate) attach_residency(data);
             if (skater && !extra_actors.empty()) { // ==== culling ==== each living-world instance's index runs (research/RENDER_CULL_LOD.md)
                 std::vector<std::uint32_t> first, count;
@@ -2634,12 +2761,10 @@ struct DebugViewer::Impl {
                     const auto began = std::chrono::steady_clock::now();
                     auto found = std::make_shared<HostLamps>();
                     found->district = options.map.stem().string();
-                    offload([&] {
-                        const auto heads = find_host_lamps(*skate, *world);
-                        for (const auto& h : heads) found->heads.push_back({h.x, h.y, h.z});
-                        found->lights = group_host_lamps(heads);
-                        return true;
-                    });
+                    // ==== no auto lamps ==== (user, 2026-11-30: "completely remove the auto lighter"; "get rid of all the lights on
+                    // the skate 1 map" / "the skate 2 map lights"): no lamp heads are found by shape any more (find_host_lamps is not
+                    // run), so a map lights only what its lamp list (modding/data/lamps, the player's Lamp Editor file), a custom map's
+                    // own lights or Glow Painter bulbs say. Skate 1 / Skate 2 maps have no list, so they have no lamps.
                     if (options.custom_map && !options.custom_map->file.lights.empty()) {
                         // ==== custom maps ==== the map's own lights (LITE: each emissive object's faces' centre, each Blender point /
                         // area / spot light), with their sizes, beside any lamps found by shape. A Blender light with its settings
@@ -2779,7 +2904,12 @@ struct DebugViewer::Impl {
                     if (bundle.slot && bundle.colorize[k]) m.flags |= render::visual_material_flags::colorize;
                 }
             actor_bundle_materials.clear();
-            glow_picker.reset(visual_data,std::span<const assets::SkateTexture>(textures).first(paint_texture_count));
+            {   // a new picker each map: Graphics Overhaul may still hold the last one (render::glow_paint_picker)
+                auto picker = std::make_shared<GlowPaintPicker>();
+                picker->reset(visual_data,std::span<const assets::SkateTexture>(textures).first(paint_texture_count));
+                glow_picker = picker;
+                publish_glow_paint_picker(std::move(picker));
+            }
             const VisualMapStats s = renderer->upload_visual_map(visual_data, textures, options.loading_tick);
             renderer->set_automatic_glow_paint(std::move(sign_glow),std::move(sign_lights));
             if (world_textures && !world_texture_ids.empty()) { // TU3 sub_828A3708: the world load waits for the focus's cells
@@ -3276,6 +3406,32 @@ struct DebugViewer::Impl {
         pace_deadline += period;
     }
 
+    // ==== gpu load ==== HOST (user 2026-11-29: "i want to be able to run it at unlimited frame cap and still be able to use the
+    // rest of my pc ... cap out how much of my gpu it can use"): gpu_limit = P (percent, set_gpu_limit) holds frame starts at
+    // least the last frame's GPU time x 100 / P apart, so the GPU is busy at most about P% of the time and idle for the rest;
+    // the frame rate is otherwise uncapped. 0 or 100 = off. Waits like pace_frame (high-resolution timer, a short spin).
+    float gpu_limit = 0.f;
+    void limit_gpu() {
+        if (gpu_limit <= 0.f || gpu_limit >= 100.f || !renderer) return;
+        const double gpu_ms = renderer->last_frame_gpu_ms();
+        if (gpu_ms <= 0.0) return;
+        using clock = std::chrono::steady_clock;
+        const auto deadline = last + std::chrono::duration_cast<clock::duration>(std::chrono::duration<double, std::milli>(std::min(gpu_ms * 100.0 / gpu_limit, 250.0)));
+        const auto now = clock::now();
+        if (now >= deadline) return;
+        static const HANDLE timer = [] {
+            HANDLE h = CreateWaitableTimerExW(nullptr, nullptr, 0x00000002 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION */, TIMER_ALL_ACCESS);
+            return h ? h : CreateWaitableTimerExW(nullptr, nullptr, 0, TIMER_ALL_ACCESS);
+        }();
+        const auto coarse = deadline - std::chrono::microseconds(500);
+        if (timer && now < coarse) {
+            LARGE_INTEGER due{};
+            due.QuadPart = -static_cast<LONGLONG>(std::chrono::duration_cast<std::chrono::nanoseconds>(coarse - now).count() / 100);
+            if (SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) WaitForSingleObject(timer, INFINITE);
+        }
+        while (clock::now() < deadline) YieldProcessor();
+    }
+
     bool frame() {
         if (!open) return false;
         join_render(); // ==== render thread ==== the previous frame's draw is done before anything it reads changes
@@ -3287,6 +3443,7 @@ struct DebugViewer::Impl {
         if(offline_frame_seconds>0.0){} // ==== demo render ==== as fast as this PC draws: a frame is its length in the video, not its drawing time
         else if(options.hidden&&!hidden_uncapped)std::this_thread::sleep_until(last+std::chrono::milliseconds(33));
         else if(frame_cap_on&&options.max_frame_rate>0.f)pace_frame();
+        if(offline_frame_seconds<=0.0&&!(options.hidden&&!hidden_uncapped))limit_gpu(); // ==== gpu load ====
         const auto now = std::chrono::steady_clock::now();
         const float dt = offline_frame_seconds > 0.0 ? static_cast<float>(offline_frame_seconds) : std::min(std::chrono::duration<float>(now - last).count(), 0.1f);
         last = now;
@@ -3398,7 +3555,16 @@ struct DebugViewer::Impl {
             params.resident_cells = {};
             const bool stable_presentation = map_residency.active() && options.proxy_world &&
                                              render::host_lighting().scene_refinements;
-            if (map_residency.active() && options.proxy_world && replay_stream_focus) {
+            if (skate1_lod.active() && map_residency.active()) { // ==== skate 1 lods ==== BAM.xml's tile of the stream focus
+                if (skate1_lod.update(params.stream_focus.x, params.stream_focus.z) && skate1_lod.switches <= 64) {
+                    const auto& centre = skate1_lod.lods->cells[static_cast<std::size_t>(skate1_lod.lods->tiles[static_cast<std::size_t>(std::max(skate1_lod.tile, 0))].centre)];
+                    std::size_t high = 0, low = 0;
+                    for (std::size_t c = 0; c < skate1_lod.resident.size(); ++c)
+                        if (skate1_lod.resident[c]) (skate1_lod.lods->cells[c].high ? high : low) += 1;
+                    std::cout << "SKATE1_LOD tile " << centre.name << ": " << high << " cells high, " << low << " low\n";
+                }
+                params.resident_cells = skate1_lod.resident;
+            } else if (map_residency.active() && options.proxy_world && replay_stream_focus) {
                 // Keep both the camera and skater covered. With refinements,
                 // follow their positions rather than jumping whole grid cells.
                 render::residency_wanted_cells(map_residency, params.stream_focus, map_residency.reach,
@@ -4053,11 +4219,13 @@ const std::string& DebugViewer::last_snapshot_error() const { return impl_->snap
 void DebugViewer::set_body_shape(std::uint32_t id, BodyShape shape) { impl_->shapes[id] = std::move(shape); }
 void DebugViewer::set_body_debug_visible(bool visible) { impl_->body_debug_visible = visible; }
 void DebugViewer::set_gizmos_visible(bool visible) { impl_->params.show_gizmos = visible; }
+void DebugViewer::set_gpu_limit(float percent) { impl_->gpu_limit = std::clamp(percent, 0.f, 100.f); } // ==== gpu load ====
 void DebugViewer::set_text_input(bool active) { impl_->text_input = active; impl_->window->set_text_keys(active); }
 std::vector<assets::TextKey> DebugViewer::consume_text_keys() { return impl_->window->consume_text_keys(); }
 assets::TextClipboard DebugViewer::text_clipboard() { return impl_->window->text_clipboard(); }
 void DebugViewer::set_board_trucks_hidden(bool hidden) { impl_->board_trucks_hidden = hidden; }
 void DebugViewer::set_player_hidden(bool hidden) { impl_->player_hidden = hidden; }
+void DebugViewer::set_colour_grade(bool enabled) { if (impl_->renderer) impl_->renderer->set_colour_grade_enabled(enabled); }
 void DebugViewer::clear_bodies() {
     impl_->snapshot.reset();
     impl_->follow_id.reset();
@@ -4312,7 +4480,7 @@ void DebugViewer::set_preview_visible(bool value){impl_->preview_visible=value;}
 bool DebugViewer::character_pose_ready() const {return !impl_->character || impl_->character_poses.size()==impl_->character->skin->joint_names.size();}
 std::optional<RayHit> DebugViewer::last_pick() const { return impl_->pick; }
 std::optional<render::GlowPaintHit> DebugViewer::pick_paint_texture(const render::Ray& ray) const {
-    return impl_->glow_picker.pick(ray);
+    return impl_->glow_picker->pick(ray);
 }
 void DebugViewer::request_screenshot(std::filesystem::path p) { impl_->pending_screenshot = std::move(p); }
 void DebugViewer::set_offline_render(double frame_seconds, std::function<void(const render::Capture&)> sink, bool without_ui) {

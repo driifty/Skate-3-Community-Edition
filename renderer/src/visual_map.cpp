@@ -2,6 +2,8 @@
 // crates/skate-core/src/physics/skeleton_output/board.rs, (c) its contributors.
 #include "skate3/render/visual_map.hpp"
 #include <algorithm>
+#include <cctype>
+#include <string>
 #include <iterator>
 #include <numeric>
 #include <stdexcept>
@@ -84,6 +86,37 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
         if (m.retail->shader.starts_with("environment.decal")) v.flags |= visual_material_flags::decal_shader;
         if (m.retail->render_flags & 4u) v.flags |= visual_material_flags::two_sided;
         if (retail_material_culls_back(m.retail->shader)) v.flags |= visual_material_flags::culls_back;
+        // ==== skate 1 cull ==== Skate 1's world materials (model_<collection>) carry their effect's rasterizer state from the disc
+        // (assets/world_district.cpp load_skate1_district, skate1_world.hpp Skate1MaterialRule::cull): "cw" = RasterizerState_CullMode_Front,
+        // GPUCULL_BACK_FRONTFACE_CCW, the window-space clockwise triangles removed, as TU3's cullmode 5 (research/SKATE1_WORLD.md
+        // "Back-face culling"). Every other value stays two-sided.
+        for (const auto& p : m.retail->parameters)
+            if (p.name == "__skate1_cull" && !p.values.empty() && p.values[0] == "cw") v.flags |= visual_material_flags::culls_back;
+        // ==== neon at night ==== the retail lit signs (neon, backlit signs, the stadium ticker, video screens): every
+        // material_incandescent collection (incandescent.default / backlit / backlituvscroll / videoscreen / transparent; effects
+        // baseincandescent / scrollincandescent / videoscreen / transparentincandescent, docs/rendering/ATTRIBULATOR_MATERIALS.md).
+        // RECOVERED: their pixel programs are unlit (i_diffuse x m_params, no lightmap, no sun), so TU3 draws them as bright at any
+        // light level. HOST: the Graphics Overhaul's night sky scales every world pixel by the sky's level (map.frag host_sky_tint),
+        // which turned the neon off at night; host_emissive keeps a sign's own light out of the sky tint, Dynamic Lighting, the lamp
+        // light and the lamp-head glow, as a custom map's emission already is.
+        if (m.retail->shader.starts_with("incandescent.")) v.flags |= visual_material_flags::host_emissive;
+        // ==== neon at night ==== retail neon pages TU3 draws with a lit program (environmentsimple.alphatest), found by exporting every
+        // sign texture of University / DownTown / Industrial (research/modding/NEON_SIGNS.md): obj_Signs_GL_UN_CCshops_02 (the
+        // OPEN / LUNCH / GATE ABCD tubes on black, University and DownTown) and obj_SignsAds_SP_DT_JorgenBrwRed_01 (the red BREWERY
+        // tubes). HOST choice: their coloured texels glow at night (map.frag); the rest of DownTown's neon is incandescent (above).
+        else if ((v.flags & visual_material_flags::colorize) == 0u) {
+            static constexpr std::string_view neon_pages[] = {"obj_signs_gl_un_ccshops_02_d", "obj_signsads_sp_dt_jorgenbrwred_01_d"};
+            bool neon = false;
+            for (const auto& p : m.retail->parameters) {
+                if (p.name != "diffuse") continue;
+                for (const auto& value : p.values) {
+                    std::string lo(value);
+                    std::transform(lo.begin(), lo.end(), lo.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                    for (const auto page : neon_pages) neon = neon || lo.starts_with(page);
+                }
+            }
+            if (neon) v.flags |= visual_material_flags::host_neon_page;
+        }
         if (m.retail->shader.starts_with("water.") || m.retail->shader.starts_with("ocean.default"))
             v.flags |= visual_material_flags::water_surface;
         if (m.retail->shader.starts_with("ocean.default")) v.flags |= visual_material_flags::water_ocean;
@@ -684,6 +717,9 @@ void add_host_clusters(const VisualMapData& data, const std::vector<std::uint32_
         std::uint32_t end = t;
         while (end < count && !covered[end / 3]) end += 3;
         auto blocks = host_draw_clusters(positions, stride, list, t, end - t, 256, 32.f, material, culls);
+        // ==== optimize ==== HOST: the blocks of one material run form a ClusterGroup (as a TU3 model's islands do), so a run that is
+        // off screen or not resident is dropped with one box test instead of one per block. The ids sit above any model ordinal.
+        for (DrawCluster& c : blocks) c.group = 0x40000000u | (material(c.first) & 0x3FFFFFFFu);
         out.insert(out.end(), blocks.begin(), blocks.end());
         t = end;
     }
@@ -798,6 +834,51 @@ void tag_cluster_residency(const VisualMapData& data, std::span<DrawCluster> opa
     };
     tag(opaque, data.opaque_indices);
     tag(blend, data.blend_indices);
+}
+
+std::size_t sort_host_runs_spatially(VisualMapData& data) {
+    if (!data.opaque_clusters.empty() || data.vertices.empty()) return 0; // TU3 islands: their runs keep the retail order
+    const std::uint32_t count = std::min<std::uint32_t>(data.map_opaque_count, static_cast<std::uint32_t>(data.opaque_indices.size())) / 3;
+    if (!count) return 0;
+    const auto spread = [](std::uint32_t v) { // 10 bits -> every third bit
+        v &= 0x3FFu;
+        v = (v | (v << 16)) & 0x030000FFu;
+        v = (v | (v << 8)) & 0x0300F00Fu;
+        v = (v | (v << 4)) & 0x030C30C3u;
+        v = (v | (v << 2)) & 0x09249249u;
+        return v;
+    };
+    const auto& lo = data.bounds.minimum;
+    const auto& hi = data.bounds.maximum;
+    const float sx = 1023.f / std::max(hi.x - lo.x, 1.f), sy = 1023.f / std::max(hi.y - lo.y, 1.f), sz = 1023.f / std::max(hi.z - lo.z, 1.f);
+    const auto key = [&](std::uint32_t t) {
+        float c[3]{};
+        for (int k = 0; k < 3; ++k) {
+            const auto& p = data.vertices[data.opaque_indices[3 * t + k]].position;
+            c[0] += p[0]; c[1] += p[1]; c[2] += p[2];
+        }
+        const auto q = [](float v, float o, float s) { return static_cast<std::uint32_t>(std::clamp((v / 3.f - o) * s, 0.f, 1023.f)); };
+        return spread(q(c[0], lo.x, sx)) | spread(q(c[1], lo.y, sy)) << 1 | spread(q(c[2], lo.z, sz)) << 2;
+    };
+    std::size_t sorted = 0;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> order; // (key, triangle)
+    std::vector<std::uint32_t> copy;
+    for (std::uint32_t t = 0; t < count;) {
+        const auto material = data.vertices[data.opaque_indices[3 * t]].material;
+        std::uint32_t end = t + 1;
+        while (end < count && data.vertices[data.opaque_indices[3 * end]].material == material) ++end;
+        if (end - t > 256) { // a run that fits one block stays as it is
+            order.clear();
+            for (std::uint32_t i = t; i < end; ++i) order.emplace_back(key(i), i);
+            std::stable_sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+            copy.assign(data.opaque_indices.begin() + 3 * t, data.opaque_indices.begin() + 3 * end);
+            for (std::uint32_t i = 0; i < end - t; ++i)
+                for (int k = 0; k < 3; ++k) data.opaque_indices[3 * (t + i) + k] = copy[3 * (order[i].second - t) + k];
+            ++sorted;
+        }
+        t = end;
+    }
+    return sorted;
 }
 
 void make_host_clusters(const VisualMapData& data, std::vector<DrawCluster>& opaque, std::vector<DrawCluster>& blend) {

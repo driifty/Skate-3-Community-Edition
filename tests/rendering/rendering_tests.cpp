@@ -671,6 +671,27 @@ void test_uv_scroll_material() {
             !(data.materials[1].flags&visual_material_flags::native_world),"A UV scroll material carries its bank without selecting a native program");
     require(!(data.materials[2].flags&visual_material_flags::uv_scroll),"Other world materials do not scroll");
 }
+// Neon at night: every retail material_incandescent collection (unlit lit signs) keeps its own light (host_emissive); lit
+// world materials and billboards do not.
+void test_incandescent_keeps_own_light() {
+    assets::SkateMap map;
+    const char* shaders[]={"incandescent.default","incandescent.backlit","incandescent.backlituvscroll","incandescent.videoscreen",
+                           "incandescent.transparent","environment.default","advertisement.default","environmentsimple.default"};
+    map.materials.resize(std::size(shaders));
+    for(std::size_t i=0;i<std::size(shaders);++i)map.materials[i].retail.emplace().shader=shaders[i];
+    const auto data=build_visual_map(map);
+    for(std::size_t i=0;i<5;++i)require((data.materials[i+1].flags&visual_material_flags::host_emissive)!=0u,"An incandescent sign keeps its own light at night");
+    for(std::size_t i=5;i<std::size(shaders);++i)require((data.materials[i+1].flags&visual_material_flags::host_emissive)==0u,"A lit world material still takes the night");
+    // the retail neon pages drawn by a lit program: their tubes glow (host_neon_page); any other sign page does not
+    assets::SkateMap pages;pages.materials.resize(3);
+    const char* diffuse[]={"obj_Signs_GL_UN_CCshops_02_D_0x2c70170a001d0187","obj_SignsAds_SP_DT_JorgenBrwRed_01_D_0x2c70170a000d018f",
+                           "obj_Signs_GL_UN_CCshops_01_D_0x2c70170a001d0186"};
+    for(std::size_t i=0;i<3;++i){auto& r=pages.materials[i].retail.emplace();r.shader="environmentsimple.alphatest";r.parameters.push_back({"diffuse",{diffuse[i]}});}
+    const auto paged=build_visual_map(pages);
+    require((paged.materials[1].flags&visual_material_flags::host_neon_page)&&(paged.materials[2].flags&visual_material_flags::host_neon_page),"The OPEN and BREWERY neon pages glow at night");
+    require(!(paged.materials[3].flags&visual_material_flags::host_neon_page),"A painted sign page does not");
+    require(!(data.materials[6].flags&visual_material_flags::host_neon_page),"An incandescent or plain material is not a neon page");
+}
 // research/TREE_ANIMATION.md: a treeanimate material sways only with its native bank (m_params rows) and decoded weights.
 void test_tree_animate_material() {
     assets::SkateMap map;map.materials.resize(3);map.textures.resize(3);
@@ -1315,7 +1336,8 @@ void test_frustum_cull() {
     require(data.opaque_clusters.size() == 3 && data.opaque_clusters[0].first == 0 && data.opaque_clusters[0].count == 6 &&
             data.opaque_clusters[0].has_area && data.opaque_clusters[0].area[2] == 3.f && data.opaque_clusters[0].cull_back &&
             data.opaque_clusters[1].first == 6 && !data.opaque_clusters[1].has_area && data.opaque_clusters[1].count == 6 &&
-            data.opaque_clusters[1].group == DrawCluster::no_group &&
+            // ==== optimize ==== (add_host_clusters) a HOST block's group is its material run's: 0x40000000 | the material
+            data.opaque_clusters[1].group != DrawCluster::no_group && (data.opaque_clusters[1].group & 0xC0000000u) == 0x40000000u &&
             data.opaque_clusters[2].first == 12 && !data.opaque_clusters[2].cull_back && !data.opaque_clusters[2].has_area &&
             data.opaque_clusters[2].group == 0,
             "Opaque: the two islands, a HOST block for the uncovered culled triangles, the two-sided island last");
@@ -1617,6 +1639,7 @@ int main() {
         test_glass_materials();
         test_native_world_bindings();
         test_uv_scroll_material();
+        test_incandescent_keeps_own_light();
         test_world_presentation_step();
         test_tree_animate_material();
         test_shrub_and_water_materials();

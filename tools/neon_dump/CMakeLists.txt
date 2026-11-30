@@ -1,0 +1,2 @@
+add_executable(skate3_neon_dump neon_dump.cpp)
+target_link_libraries(skate3_neon_dump PRIVATE skate3_assets)

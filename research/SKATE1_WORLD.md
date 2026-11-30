@@ -117,8 +117,26 @@ Labels: RECOVERED = read in the disc / code or run; INFERRED; PROVISIONAL = a st
   the same outer box): 738 models, 21,430 meshes, 3,929 textures, 4.02 M triangles (were 1,377 / 32,710 / 4,798 / 5.08 M); collision
   (1,094 meshes) and rails (16,764) are unchanged, the colour layer too (344 tiles). Without `BAM.xss` (a folder that lacks it) every
   cell is read as before. `skate3_district_check --skate1-near <iso> x y z reach` lists the meshes around a point.
-- NOT done: the far copies as the distant level of detail (Skate 1 shows a cell's far copy while its near copy is not loaded; here the
-  whole city is drawn from the near copies), and the proxy world beyond (`DIST_ProxyWorld.rx2`, `DIST_ProxyHulls.*`).
+- DONE 2026-11-30 (user: "pls make the skate 1 map use its lods and use backface culling"): the far copies are the distant level of
+  detail by Skate 1's own rule (RECOVERED: Skate 1 source sk8/code/assets/assetstreamsystem.cpp FindCollections / LoadComplete / Characters,
+  and the disc's `data\stream\BAM.xml` in big/miscload.big, RefPack, 600 `<StreamTile>`s). Cell id = RwHash64String("c<x>_<z>_high|low")
+  (all 429 BAM.xss cells match their box centre). The focus (skater; camera in replays) picks the tile whose high cell its +-5 m box touches
+  (kept while it still touches); that tile lists up to 9 high and 25 low collections; a box draws high when its high collection is listed,
+  else low (LoadComplete never activates a low collection while its high one is active). HOST: beyond the tile's 5 x 5 low list retail
+  draws DIST_ProxyWorld (not read here): the port draws the low copy there; switches are immediate (retail streams one collection at a time);
+  a box with no low copy (3 near-only) draws high. Far-only models are drawn geometry only (collision 1,094 / rails 16,764 unchanged).
+  Code: skate1_world `read_skate1_stream_lods`, `visit_skate1_world(..., asset_cells)`; world_district `DistrictLoadOptions::skate1_far_cells`;
+  debug_viewer `skate1_lod_residency` + `Skate1Lod` feed the proxy-world MapResidency (`FrameParams::resident_cells`). `--no-proxy-world`:
+  near copies only, as before. Checked (hidden runs, scratch folder build/skate1-lod-test, travel from University by SKATE3_TEST_TELEPORT):
+  1,377 models / 32,710 meshes loaded, 215 tiles resolve (the other 385 centre on cells the stream lacks; 1,241 listed names likewise),
+  Z_Zen tile c100_300: 12 high / 204 low, X Games tile c100_1900: 7 high / 209 low; frames at both spots whole; validation 0.
+- Back-face culling (RECOVERED): dataender\<effect>.fxml (big/render.big), technique default pass 0: `RasterizerState_CullMode_Front`
+  -> receffects stateman.cpp cullModeTranslation (front / back swapped) -> renderengine CULLMODE_BACK on GPUCULL_BACK_FRONTFACE_CCW
+  (stateparams.h) = GPUCULL 2: window-space CW triangles removed, the same as TU3 cullmode 5 = the port's culls_back (research/CULLING.md).
+  `RasterizerState_Solid` (tree, decalparallaxmap, glare, lightcone, occlusion, minimap, vp6) two-sided; `_CullMode_Back` only in ribbon.
+  The material's effect comes from skater.vlt (Skate1MaterialRule::effect); load_skate1_district tags `__skate1_cull`, visual_map.cpp sets
+  culls_back for "cw". Run: 30,515 meshes culled, 2,194 two-sided, 1 unknown (two-sided). Was: every Skate 1 mesh two-sided.
+- NOT done: the proxy world (`DIST_ProxyWorld.rx2`, `DIST_ProxyHulls.*`) beyond the 5 x 5 block.
 
 ## 6. Decals (RECOVERED from Skate 1's shader source and vertex declarations; the user's "decal rendering wrong ... clipped off")
 

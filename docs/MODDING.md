@@ -130,12 +130,16 @@ window's. It is `performance_mode` in `config.ini` and the launcher's game setti
   - **Live Reflections** reflect nearby scenery in water and other reflective surfaces. Ripples follow spillways and waterfalls. The two closest visible water levels can show mirrored scenery, while steep and distant water use the live environment cube. Water remains visible when surrounding scenery switches to low detail.
   - **Foliage Season** recolours retail foliage with Original, Spring, Summer, Autumn or Winter palettes. Winter gives foliage a muted colour. The same trees and leaf animation carry through each season.
   - **Subsurface Skin** softens the transitions from light to shadow on skin. Thin edges such as ears and fingers pick up a reddish tint from backlighting.
+  - **Neon signs** keep their glow at night: the retail lit signs (every `incandescent` material: neon, backlit signs, the stadium
+    ticker, video screens) are drawn at their own brightness whatever the sky, and the neon tubes of the two sign pages drawn as
+    plain walls (University's OPEN / LUNCH / GATE page, DownTown's BREWERY) show at their own colour. Not a setting.
   - **Neon Indicators** give challenge arrows, race markers and other location guides a tube glow. Nearby surfaces and characters catch their colour. The indicators follow the HUD glow colour where applicable. Light Bloom sets the halo strength.
 - **Editing Tools** holds Lamp Editor and Glow Painter. Lamp Editor works with placed lights. Glow Painter adds emission to textures.
 - **Presets** starts with **Save New Preset**. Give the current look a name to add it to the saved list. Choose a saved name and press A on **Load Preset** to restore it. Presets store the sky, lighting, shadows, fog, bloom, foliage and enhancement settings. Saved fixtures and painted glow stay in the district. Presets that use an imported sky need that sky to stay in the profile.
 
-**Street lamp lists.** The game finds street lamps by their shape when a map loads. A list replaces them for one
-district. The lists that come with the game are in `modding/data/lamps/<District>.txt` and are compiled into the exe;
+**Street lamp lists.** Since 2026-11-30 the game no longer finds street lamps by their shape: a map has only the lights its
+list, its custom-map lights or your painted bulbs give it (the Skate 1 and Skate 2 maps have no list, so no lamps). A list gives
+one district its lights. The lists that come with the game are in `modding/data/lamps/<District>.txt` and are compiled into the exe;
 your own list in `local/mod-data/graphics-overhaul/lamps/` wins over them. One light per line:
 
 ```
@@ -144,8 +148,13 @@ x y z                 a lamp (world metres: the light just under the lamp's head
 x y z size            the same with a size: 0.5 Small, 1 Medium, 2 Large
 x y z dx dy dz        a spotlight shining along (dx, dy, dz): a 35 degree cone, about 70 m
 x y z dx dy dz size
-auto                  alone in the file: use the detected lamps
+auto                  alone in the file: no lamps (it used to mean the lamps found by shape)
 ```
+
+A list with no lights (only comments) means no street lamps at all. Since 2026-11-30 the built-in lists have no street lamps,
+so you can paint the bulbs instead: University keeps only its 8 floodlights (spotlights), and DownTown and Industrial are
+empty (they had no floodlights). The old lists are backed up in `G:\Skate 3 recomp\Lamp Backups\<District> 2026-11-30`
+(local, not in Git).
 
 **Lamp Editor.** Turn it on in Options > Mods > Graphics Overhaul > Editing Tools to enter freecam. The editor lights the scene during the session and restores Street Lamps when you leave.
 
@@ -172,11 +181,15 @@ Each placement and paste saves immediately to the playtest profile's district fi
 
 ### Glow Painter
 
-In the district, open Options > Mods > Graphics Overhaul > Editing Tools and turn on Glow Painter. The game opens freecam. Click a world texture to select it, then hold the left mouse button and paint directly on the surface. Brush radius starts at four mask texels and goes down to one for thin strokes. Glow sets the strength. Use Pick texture to switch targets, Erase to remove paint, and Undo to reverse the last stroke. Done or Esc closes the painter.
+In the district, open Options > Mods > Graphics Overhaul > Editing Tools and turn on Glow Painter. The game opens freecam. Click a world texture to select it, then hold the left mouse button and paint directly on the surface. Brush radius starts at four mask texels and goes down to one for thin strokes. Glow sets the strength, from 2 % to 100 % (the left half of the slider is for subtle glows). Painting moves the glow toward the brush's Glow, so painting over a stroke with a lower Glow tones it down. Use Pick texture to switch targets, Erase to remove paint, and Undo to reverse the last stroke. Done or Esc closes the painter.
 
 Click **Colour** to choose a swatch or drag Hue, Saturation and Brightness for a custom colour. The preview shows the colour of your next stroke. You can paint different colours on one texture. The brush paints a bright core and a halo that spreads around the visible stroke, including when the game's regular bloom is off. The upper end of the Glow slider gives a stronger halo.
 
-Materials that share the same texture within the district share the paint. Finishing a stroke saves it locally to `local/mod-data/graphics-overhaul/glow-paint/<District>.s3glow`. The paint persists after closing the editor or travelling away and back. Original intensity-only saves open as light blue and keep their saved brush shapes. Use the Lamp Editor for separate light cast onto nearby walls or the skater.
+**With a controller** the painter aims at the centre of the screen: fly with the usual freecam sticks, A picks the texture you aim at, then hold A to paint (or erase) while you look across the surface. LB / RB make the brush smaller / bigger, X switches Paint / Erase, Y picks another texture, Back undoes, the left stick click changes Light, the right stick click twice clears the texture, B closes. Moving or clicking the mouse goes back to mouse painting.
+
+**Lamp bulbs (Light).** Each painted texture has a Light setting: Off, Small, Medium (the default for a new texture) or Large. With Light on, the texture is a street lamp: paint the bulbs on one lamp post and every post in the district that uses that texture gets them. The painted bulbs glow only when the street lamps are lit (Street Lamps Auto / On / Off, in the Lamp Temperature's colour), and each painted bulb on every placed post is a street lamp light with the Street Lamps settings: Lamp Brightness, Lamp Temperature, the skater's lamp shadows and Light Bloom. Light sets its size (reach), as the Lamp Editor's Small / Medium / Large, and the paint's Glow sets how bright the light is (Glow squared: 50 % gives a quarter of the light). Bulbs painted in a saturated colour light in that colour; white or warm paint follows Lamp Temperature. All the bulbs of one lamp (within 2.2 m across and 1 m in height) are one light, as the old street lamps were, so more lamps stay lit at once. While either editor is open the street lamps stay lit, so you can see the bulbs by day. Light Off keeps the original behaviour: the paint glows day and night and lights nothing. Painted lamps join the district's lamp list, if it has one. Clear removes the selected texture's paint (press it twice; Undo brings it back).
+
+Materials that share the same texture within the district share the paint. Finishing a stroke saves it locally to `local/mod-data/graphics-overhaul/glow-paint/<District>.s3glow` (version 3 stores each texture's Light; version 1 and 2 files still load, with Light Off). The paint persists after closing the editor or travelling away and back. Original intensity-only saves open as light blue and keep their saved brush shapes. Use the Lamp Editor for separate light cast onto nearby walls or the skater.
 
 All Mart uses sharpened, upscaled copies of its storefront atlases, shop neon and mall banners. Their colored lettering and graphics glow automatically when the district loads. Large filled panels emit less bloom so their graphics stay readable. The sign faces also cast short-range colored light onto nearby surfaces and skaters. Hand-painted strokes can still override the automatic glow where they overlap.
 

@@ -2,8 +2,14 @@ layout(set = 0, binding = 17, std430) readonly buffer GlowPaint { uint glow_word
 
 uint painted_layer(uint texture_id) {
     if (texture_id == 0u || texture_id >= 65536u) return 0u;
-    return glow_words[texture_id];
+    return glow_words[texture_id] & 0x7fffffffu;
 }
+// A Glow Painter lamp texture (bit 31 of its lookup word): lit with the street lamps (vk_renderer.cpp write_glow_paint).
+bool painted_lamp(uint texture_id) {
+    return texture_id != 0u && texture_id < 65536u && (glow_words[texture_id] & 0x80000000u) != 0u;
+}
+// How lit the painted lamps are this frame, 0..1 (word 0, written by vk_renderer.cpp every frame).
+float painted_lamp_level() { return clamp(uintBitsToFloat(glow_words[0]), 0.0, 1.0); }
 
 vec4 glow_texel(uint layer, ivec2 point, bool clamp_uv) {
     const ivec2 p = clamp_uv ? clamp(point,ivec2(0),ivec2(511)) : (point & 511);
