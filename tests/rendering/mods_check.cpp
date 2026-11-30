@@ -184,8 +184,8 @@ int main() {
             load_district("University", 3);
             pump();
             const auto lamps = render::host_lamps();
-            check(render::host_lamps_overridden() && lamps && lamps->district == "University" && lamps->heads.size() + lamps->spots.size() > 400,
-                  "University gets the lamp list built into the game (" + std::to_string(lamps ? lamps->heads.size() + lamps->spots.size() : 0) + " lights)");
+            check(render::host_lamps_overridden() && lamps && lamps->district == "University" && lamps->heads.empty() && lamps->spots.size() == 8,
+                  "University's built-in list keeps only its 8 floodlights since 2026-11-30, no lamps (" + std::to_string(lamps ? lamps->heads.size() + lamps->spots.size() : 0) + " lights)");
             write(priv / "mod-data" / "graphics-overhaul" / "lamps" / "Nowhere.txt", "# mine\n10 20 30\n40.5 -2 7 2\n1 1 1 0 -2 0\n\nnot a light\n");
             load_district("Nowhere", 5);
             pump();
@@ -315,7 +315,7 @@ int main() {
         mm.set_enabled("media-controls", false);
         pump();
         check(!modding::media_controls().on, "switched off from the check again");
-        enum class GraphicsSection { lighting, sky, enhancements, tools, presets };
+        enum class GraphicsSection { lighting, sky, water, enhancements, tools, presets };
         auto open_graphics_section = [&](GraphicsSection section) {
             open_mod(2);
             for (int k = 0; k < kOwnRows + static_cast<int>(section); ++k) press(assets::FeInput::down);
@@ -333,7 +333,7 @@ int main() {
 
         open_mod(2);
         print_shown("in Graphics Overhaul");
-        check(has(u"Enabled") && has(u"Lighting & Shadows") && has(u"Sky & Fog") && has(u"Enhancements") &&
+        check(has(u"Enabled") && has(u"Lighting & Shadows") && has(u"Sky & Fog") && has(u"Water") && has(u"Enhancements") &&
                   has(u"Editing Tools") && has(u"Presets") && has(u"Version") && has(u"By Skate 3 Community Edition") &&
                   !has(u"Dynamic Lighting") && !has(u"Scene Refinements") && !has(u"Lamp Editor"),
               "Graphics Overhaul opens to its groups, Presets and Enabled switch");
@@ -382,6 +382,44 @@ int main() {
         press(assets::FeInput::right);
         check(assets::host_graphics().fog == 2 && has(u"Medium"), "Right on Fog picks Medium");
         press(assets::FeInput::left);
+
+        // ==== the ocean ==== the Water section: quality presets over the sea's parts, each still switchable (research/WATER.md 7c)
+        open_graphics_section(GraphicsSection::water);
+        print_shown("in Water");
+        check(has(u"Water Quality") && has(u"High") && has(u"Ocean") && has(u"Reflection Detail") && has(u"Fine Waves") && has(u"Shore Foam") &&
+                  has(u"Caustics") && has(u"Sun Glitter") && has(u"Whitecaps") && has(u"Crest Light") && graphics_panel_fits(),
+              "Water lists its quality presets and the sea's parts within the viewport, High by default");
+        check(render::host_lighting().water.ocean && render::host_lighting().water.reflection_detail == 2, "High: the ocean, 1280 x 720 reflections");
+        press(assets::FeInput::right); // Water Quality: Ultra
+        check(has(u"Ultra") && render::host_lighting().water.reflection_detail == 3, "Right on Water Quality picks Ultra");
+        press(assets::FeInput::right); // wraps to Low
+        check(has(u"Low") && render::host_lighting().water.reflection_detail == 0 && !render::host_lighting().water.fine_waves &&
+                  !render::host_lighting().water.caustics && render::host_lighting().water.ocean,
+              "Low keeps the ocean with the small reflection and none of its extras");
+        for (int k = 0; k < 5; ++k) press(assets::FeInput::down); // Shore Foam
+        press(assets::FeInput::right);
+        check(render::host_lighting().water.shore_foam && has(u"Custom") &&
+                  read(priv / "mod-data" / "graphics-overhaul" / "storage.txt").find("water_shore_foam\tb:1") != std::string::npos,
+              "Shore Foam switches on alone: the quality reads Custom, and it is saved");
+        for (int k = 0; k < 5; ++k) press(assets::FeInput::up); // Water Quality
+        press(assets::FeInput::left); // from Custom: Ultra
+        press(assets::FeInput::left); // High again
+        check(has(u"High") && render::host_lighting().water.reflection_detail == 2 && render::host_lighting().water.caustics,
+              "Left steps back to High");
+
+        // ==== performance mode ==== Video Settings > Performance Mode (render/host_sky.hpp): the renderer draws the retail look,
+        // the overhaul's own settings stay as they are (they come back when it is off), and its page says it is paused
+        render::set_host_performance_mode(true);
+        open_mod(2);
+        print_shown("in Graphics Overhaul, Performance Mode on");
+        const auto drawn = render::host_lighting(), kept = render::published_host_lighting();
+        check(has(u"Paused") && !drawn.water.ocean && !drawn.live_reflections && !drawn.neon_indicators && drawn.fog == 0 &&
+                  drawn.street_lamps == 0 && !drawn.dynamic_shadows && kept.water.ocean && kept.water.caustics && kept.street_lamps == 1,
+              "Performance Mode: the game's own lighting without dynamic shadows is drawn, the overhaul's settings are kept, and its page reads Paused");
+        render::set_host_performance_mode(false);
+        open_mod(2);
+        check(!has(u"Paused") && render::host_lighting().water.caustics && render::host_lighting().street_lamps == 1,
+              "Performance Mode off: the overhaul's look is back");
 
         open_graphics_section(GraphicsSection::enhancements);
         check(has(u"Scene Refinements") && has(u"Live Reflections") && has(u"Foliage Season") && has(u"Original") &&
@@ -718,6 +756,66 @@ int main() {
             check(lights.size() == 1 && lights.front().normal.z > .99f && lights.front().radiance.x > 0.f &&
                   lights.front().radiance.y == 0.f && lights.front().range > 4.f,
                   "sign light follows the illuminated texture colour and the front of its world geometry");
+
+            // Painted lamp bulbs: one lamp-post texture placed twice (two posts 20 m apart, each a 0.4 m square bulb face of two
+            // triangles, uv 0..1), the bulb painted in the texture's upper-right quarter -> one light per post, at the paint.
+            render::VisualMapData posts;
+            posts.materials.resize(2);
+            posts.materials[1].albedo = 1;
+            for (const float x0 : {0.f, 20.f}) {
+                const std::array<std::array<float,4>,4> corners{{{0.f,0.f,0.f,0.f},{.4f,0.f,1.f,0.f},{.4f,.4f,1.f,1.f},{0.f,.4f,0.f,1.f}}};
+                const auto first = static_cast<std::uint32_t>(posts.vertices.size());
+                for (const auto& c : corners) {
+                    assets::SkateVertex v{};
+                    v.position[0] = x0 + c[0]; v.position[1] = 5.f + c[1]; v.position[2] = 3.f;
+                    v.uv[0] = c[2]; v.uv[1] = c[3];
+                    v.material = 1;
+                    posts.vertices.push_back(v);
+                }
+                for (const std::uint32_t k : {0u,1u,2u,0u,2u,3u}) posts.opaque_indices.push_back(first + k);
+            }
+            posts.map_opaque_count = static_cast<std::uint32_t>(posts.opaque_indices.size());
+            std::array<assets::SkateTexture,1> post_textures{};
+            post_textures[0].name = "univ/lamp-post";
+            render::GlowPaintPicker post_picker;
+            post_picker.reset(posts,post_textures);
+            auto bulb = std::make_shared<render::GlowMask>();
+            for (int yy = 300; yy < 480; ++yy) for (int xx = 300; xx < 480; ++xx)
+                (*bulb)[static_cast<std::size_t>(yy)*render::glow_mask_size+xx] = 0xff000000u | 0x00e0f0ffu;
+            const render::GlowPaintLayers bulb_layers{{"univ/lamp-post",bulb}};
+            check(post_picker.painted_lamps(bulb_layers,{}).empty(), "paint without Light on makes no lamps");
+            const auto bulbs = post_picker.painted_lamps(bulb_layers,{{"univ/lamp-post",2.f}});
+            check(bulbs.size() == 2 && std::abs(bulbs[0].position.x - .31f) < .05f && std::abs(bulbs[0].position.y - 5.31f) < .05f &&
+                  std::abs(bulbs[1].position.x - 20.31f) < .05f && bulbs[0].size == 2.f && !bulbs[0].coloured &&
+                  bulbs[0].area > .01f && bulbs[0].area < .04f,
+                  "every placed copy of a painted lamp texture is one light at its painted bulb, with the Light size");
+            check(std::abs(bulbs[0].weight - 1.f) < .01f, "a full-Glow bulb is a full light");
+            {
+                auto faint = std::make_shared<render::GlowMask>(*bulb);
+                for (auto& texel : *faint) if (texel) texel = (texel & 0x00ffffffu) | 0x40000000u; // Glow 25 %
+                const auto dim = post_picker.painted_lamps({{"univ/lamp-post",faint}},{{"univ/lamp-post",1.f}});
+                check(dim.size() == 2 && std::abs(dim[0].weight - .0625f) < .01f, "a faint bulb (Glow 25 %) is a faint light (Glow squared)");
+                // the second copy moved to 1.5 m from the first: two bulbs of one lamp -> one light at their middle, twice as strong
+                for (std::size_t v = 4; v < 8; ++v) posts.vertices[v].position[0] -= 18.5f;
+                render::GlowPaintPicker close;
+                close.reset(posts,post_textures);
+                const auto joined = close.painted_lamps(bulb_layers,{{"univ/lamp-post",1.f}});
+                check(joined.size() == 1 && std::abs(joined[0].weight - 2.f) < .05f && std::abs(joined[0].position.x - 1.055f) < .05f,
+                      "one lamp's bulbs are one light (fewer lights: no pop-in), weighted by its bulbs");
+                for (std::size_t v = 4; v < 8; ++v) posts.vertices[v].position[0] += 18.5f;
+            }
+            {
+                auto toned = std::make_unique<render::GlowMask>();
+                render::paint_glow(*toned,{.5f,.5f},6.f,1.f,false);
+                const std::size_t centre_texel = (render::glow_mask_size/2)*render::glow_mask_size + render::glow_mask_size/2;
+                const auto before = (*toned)[centre_texel] >> 24;
+                render::paint_glow(*toned,{.5f,.5f},6.f,.1f,false);
+                check(before > 240 && ((*toned)[centre_texel] >> 24) < 40, "painting with a low Glow tones an earlier bright stroke down");
+            }
+            for (auto& texel : *bulb) if (texel) texel = 0xff0000ffu; // red ink (R in the low byte)
+            const auto red = post_picker.painted_lamps(bulb_layers,{{"univ/lamp-post",1.f}});
+            check(red.size() == 2 && red[0].coloured && red[0].colour[0] == 1.f && red[0].colour[1] == 0.f,
+                  "a bulb painted in a colour lights in that colour");
         }
 
         load_district("PaintTest",0);
@@ -769,6 +867,24 @@ int main() {
         check((*render::glow_paint_layers()->at("downtown/neon-sign"))[bridge] == 0, "eraser removes the stroke at the pointer");
         click(357.f,670.f); // Undo
         check((*render::glow_paint_layers()->at("downtown/neon-sign"))[bridge] == (*mask)[bridge], "Undo restores the erased glow");
+        check(render::glow_lamp_textures() && render::glow_lamp_textures()->at("downtown/neon-sign") == 1.f,
+              "a newly painted texture is a Medium lamp (Light on)");
+        click(552.f,590.f); // Light: Medium -> Large
+        check(render::glow_lamp_textures()->at("downtown/neon-sign") == 2.f &&
+              assets::lamp_editor_panel().widgets[8].label == "Light Large", "the Light button sets the painted texture's light size");
+        click(552.f,625.f); // Clear (armed)
+        check(render::glow_paint_layers()->contains("downtown/neon-sign"), "the first Clear only asks");
+        click(552.f,625.f); // Clear
+        check(!render::glow_paint_layers() && !render::glow_lamp_textures(), "the second Clear removes the texture's paint and light");
+        click(357.f,670.f); // Undo
+        check(render::glow_paint_layers()->contains("downtown/neon-sign") && render::glow_lamp_textures()->at("downtown/neon-sign") == 2.f,
+              "Undo brings the cleared paint and its light back");
+        const auto brush_before = assets::lamp_editor_panel().widgets.front().value;
+        tap(rb);
+        check(assets::lamp_editor_panel().widgets.front().value != brush_before && assets::lamp_editor_panel().marker &&
+              (*assets::lamp_editor_panel().marker)[1] == 360.f, "RB grows the brush and the controller aims at the screen's centre");
+        tap(lb);
+        check(assets::lamp_editor_panel().widgets.front().value == brush_before, "LB shrinks it back");
         tap(b);
         check(assets::take_debug_camera_state() == false && !assets::lamp_editor_panel().paint_mode &&
               render::glow_paint_layers()->contains("downtown/neon-sign"), "leaving the editor keeps the glow active");
@@ -779,6 +895,8 @@ int main() {
         load_district("PaintTest",0);
         pump();
         check(*render::glow_paint_layers()->at("downtown/neon-sign") == *mask, "the saved mask reloads without touching the retail texture");
+        check(render::glow_lamp_textures() && render::glow_lamp_textures()->at("downtown/neon-sign") == 2.f,
+              "the texture's Light size is saved with its mask (S3GLOW3)");
         std::string legacy{"S3GLOW1\0",8};
         legacy.append({1,4,0});
         legacy += "sign";

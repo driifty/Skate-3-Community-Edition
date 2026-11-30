@@ -45,6 +45,10 @@ struct HostGraphics {
     bool neon_indicators = false;  // location ribbons as glowing tubes (render/host_sky.hpp HostLighting::neon_indicators)
     bool scene_refinements = false;
     int foliage_season = 0; // original, spring, summer, autumn, winter
+    // Water (render/host_sky.hpp HostLighting::water): the sea's own shader, the planar reflection's size (0 low .. 3 ultra), its parts
+    bool water_ocean = true;
+    int water_reflection_detail = 2;
+    bool water_fine_waves = true, water_shore_foam = true, water_caustics = true, water_glitter = true, water_whitecaps = true, water_crest_light = true;
     bool operator==(const HostGraphics&) const = default;
 };
 HostGraphics host_graphics();

@@ -219,6 +219,44 @@ Load timeline now (golden DownTown run, warm, `LOAD_TIMING`): loading screen ~1.
 - Idle DownTown: 1966 of 1999 passes kept (`WORLD_SHADOW reuse:` line), pass ~0.08 -> 0 ms, GPU 1.40-1.45 -> 1.39 ms, ~686 -> ~698 fps.
   Fixed-camera tick-paced stills (plaza, street, high view, skater): 0 px against `SKATE3_WORLD_SHADOW_REUSE=0`.
 
+### 4.16 GPU: frame feature variants of the map pipelines (map.frag s3_frame_off; branch `optimization`, 2026-11-30)
+
+User (2026-11-30): testers' "GPU massively" used, "can't even screenshare on discord" (an RTX 3070); "Including driftys graphics
+mod as it's pretty big performance tank" (Graphics Overhaul). Section 8 has the load measurements that led here.
+- Why each pixel cost so much: `SKATE3_SHADER_STATS=1` (new diagnostic: VK_KHR_pipeline_executable_properties, the driver's own
+  figures per large pipeline, `SHADER_STATS fs_words=<n> off=<mask> FS: Register Count=...`) gave the world variant of map.frag
+  151 registers and the character variant 168 plus 48 bytes of spills. On Ada an SM holds 64K registers: at 151 a thread only
+  ~13 warps fit (of 48), too few to hide the texture fetches. The translated programs' switch is not most of it (one program
+  pinned: 128); the HOST blocks around it are: the Graphics Overhaul's lamps, fog / bloom, live and planar reflections, glow,
+  HDRI sky, Surface Detail, Subsurface Skin, Dynamic Lighting. Each costs registers whether or not it runs.
+- Change: map.frag `layout(constant_id = 1) const uint s3_frame_off`; each of those blocks is gated `s3_on(OFF_x) && <its own
+  condition>`. vk_renderer.cpp `map_frame_off` sets bit x from the frame block it has just written, by the same test as the
+  block's condition (lamp strength, lamp / neon counts, host_sky.x, glow params, flags.w, fog and bloom, host_light.x with no
+  FLAG_HOST_SUN_LIT material in the map, host_reflect.x / .w, host_atmos.y / .w with the glass response off), so a block left
+  out could not have run that frame. `select_map_variant` (after write_shadow_uniform) binds the map pipeline set built for the
+  frame's mask: every map.frag pipeline specialised (the driver folds the gates away), compiled on a background thread
+  (2 workers, below-normal priority) once the mask has held 90 frames, the base set drawing meanwhile. Up to 8 sets kept while
+  the map pipeline layout lives (when they are full, the set used longest ago goes, the GPU waiting once);
+  `local/cache/map-variants.txt` lists the masks used, and the next run compiles the three most recent first, from the pipeline
+  cache (45-90 ms a set). The Water section's parts are mask bits too (OFF_OCEAN .. OFF_CREST, research/WATER.md 7c). A cold compile of a set takes ~16-29 s of two threads (the driver reads the whole
+  1.2 M-word shader whatever the constant), as the base set's cold compile does. `SKATE3_MAP_VARIANTS=0`: the base set only.
+- Picture: paused (`--start-paused`) 1440p screenshots, variants off against on (scratchpad pixcheck.ps1, Blender imgdiff): University
+  (overhaul defaults; street lamps on; overhaul off), DownTown (defaults; Dynamic Lighting + lamps + heavy fog), snow sesh (a map
+  pack with sun-lit materials, mask 0x70): 0 px each.
+- GPU per frame, 1440p, hidden, uncapped, paused, RTX 4070 Ti SUPER (off -> on; scene = the world opaque pass):
+
+  | | overhaul off | overhaul defaults | street lamps on | lighting + lamps + heavy fog |
+  |---|---|---|---|---|
+  | University | 2.19 -> 1.88 ms | 2.53 -> 2.17 ms | 3.30 -> 2.86 ms | 3.49 -> 3.42 ms |
+  | DownTown | 2.07 -> 1.67 ms | 2.24 -> 1.85 ms | 2.72 -> 2.37 ms | 2.84 -> 2.74 ms |
+
+  13-19% wherever a setting is off; little with everything on (each block then runs). Masks seen: 0x7fd (overhaul off: only
+  the glass response's block stays), 0x170 (its defaults by day: the neon arrows' light, fog, reflections stay), 0x70 (Dynamic
+  Lighting on).
+- Not done: draws split by material (the stand-in inputs path for the ~2,400 University materials without a translated program,
+  ~0.3 ms of the scene pass in a test; Skate 2 / PBR blocks), one pipeline per translated program (151 -> 128 registers, 8%
+  more in a test), the blocks' own cost when they run (lamps ~0.4 ms of the scene pass, Dynamic Lighting + heavy fog ~0.5 ms).
+
 ## 7. The Skate 2 Rust port's optimizations, compared (user request 2026-11-19)
 
 Three read-only passes over `Native build\skate 2 rust rewrite` (renderer, frame loop / sim threading, loading / streaming; its own
@@ -268,3 +306,87 @@ A real ride (60 s, real time) on the optimize build: median frame 1.6 ms; the fr
 - Harness: `optimize-run.ps1` restores `-Env` values after each run (before, a value leaked into later runs of the same call).
   The render thread's one-off `WORLD_SHADOW` line can splice into a `TRACE` line (stdout from two threads): gcmp then reports
   TRACE + WORLD_SHADOW; de-interleaved the values are equal.
+
+## 8. Testers' GPU load (2026-11-30, branch `optimization`)
+
+User: testers report the game "eating there GPU massively like they can't even screenshare on discord, he's on 3070 too";
+"Even capping the FPS doesn't fix it". Measured here (RTX 4070 Ti SUPER; a 3070 is ~0.6 of it), hidden runs, Task Manager's
+counters for the game's process (`\GPU Engine(pid_*engtype_3D)`, `\GPU Process Memory(pid_*)\Dedicated Usage`):
+- Defaults: vsync off (IMMEDIATE, 4 images), config.ini `max_fps = 300` (an existing config.ini keeps its value), 4x MSAA,
+  Graphics Overhaul on, living world off. The cap applies (playtest_layout adds `--config`).
+- University 1440p: GPU 2.15 ms a frame; 3D engine 58% at cap 300, 24% at cap 60. Video memory 1.34 GB, flat over a 4-minute
+  fly-round. 4K: 4.7 ms (scene pass 3.1, skater 0.9; overhaul off 4.15; MSAA 4x -> off only ~0.6 ms). Glenora (Skater XL, 1440p):
+  5.6 ms, 1.7 GB.
+- So a 3070 is at full load above ~250 fps at 1440p, ~125 fps at 4K, ~105 fps on a large Skater XL map; at a 60 cap about half.
+  Video memory is not the limit. If a 60 cap still leaves Discord unable to share, the capture path is the suspect (NVIDIA's
+  Vulkan present for a window: Control Panel > Vulkan/OpenGL present method > Prefer layered on DXGI swapchain), not the load.
+  Not checked on a 3070.
+- What was done about the per-pixel cost: 4.16, then Performance Mode (9).
+
+## 9. Performance Mode (2026-11-30, branch `optimization`)
+
+User: "make a performance mode aim for it to look close to retail while cutting out the most expensive rendering parts aim for
+the highest FPS while keeping the game playable"; then "im talking like no shadows low render distance anything to make it run
+better"; "go for 1500" (fps); "its gotta be at 1440p" (no lower render size); "Fix the simple shader have this as a toggle ... keep
+the normal shaders too for when it's toggled off".
+
+Measured on the RTX 4070 Ti SUPER (section 2), 2560x1440 window, hidden, uncapped, after a warm-up run for the pipeline cache. Other
+programs on this PC (OBS, a testing build of the game) move these by 10-50%: compare runs taken together.
+
+- Where the time went (DownTown spawn, SKATE3_GPU_PASSES, base pipeline set): defaults 2.01 ms (world opaque pass 1.07, skater 0.22,
+  scene end / resolve 0.20, post 0.10, live reflection face 0.09, cascades 0.04); Graphics Overhaul off 1.72; 4x -> 2x MSAA 1.69,
+  MSAA off ~1.65. The world pass is the per-pixel cost of the translated TU3 programs (map.frag world variant: 151 registers, 1.1 MB
+  of code). A frame of nothing but sky costs 0.32 ms (the sky alone 0.155). The GPU_PASSES spans after the scene (17-21, 23-18) are
+  mostly the scene's own work finishing: they barely move when the post effects change.
+- What it does (render/host_sky.hpp host_performance_mode; Game Settings > Video Settings > Performance Mode after FPS Counter,
+  config.ini `performance_mode`, `--performance-mode on|off`; a config.ini without the key gets `performance_mode = off` once, so the
+  launcher lists it). Off, every frame is drawn exactly as before (0 px against main's exe, DownTown and University, normal shaders).
+  - Lighting: host_lighting() returns performance_host_lighting(): the game's own lighting, Dynamic Shadows off, no ocean; the mods'
+    lighting is kept (published_host_lighting) and comes back when it is off. No glow paint. The Graphics Overhaul's Enabled row
+    reads "Paused" (builtin_mods.cpp state).
+  - Shadows: the cascade, static world, park and deck shadows off (draw()); the CPU shadow fits skipped (debug_viewer.cpp
+    shadows_wanted); the cleared shadow atlases recorded once and then left as they are (record_shadow_passes, shadow_atlases_idle).
+  - The simple shader (map.frag OFF_PROGRAMS, frame block host_water.w & 1): world and character pixels take the plain path (colour x
+    baked lightmap under the game's tone) instead of the translated programs; the sky's and the water's programs stay
+    (s3_performance_keeps: sky, water, flowing water, both alpha waters, ocean, ocean reflection: the plain path has none of them).
+    In its pipeline variant (0x7fffd) the other programs are compiled out: world 112 registers / 205 KB, character 104 / 47 KB (from
+    151 / 1.1 MB and 168 / 2.1 MB); it compiles in ~1 s cold and loads from the cache in ~0.5 s.
+    - Its light: the plain path's L = lit^2 x the world exposure was 2.2x the programs' (median of the light before the tone,
+      inverted from paused 1440p frames of both districts, scratchpad tonefit / tonequant). It also takes the frame exposure the
+      programs read (c8.x = extra.z x extra.y) and the curve S3_PERFORMANCE_LIGHT x L^S3_PERFORMANCE_CONTRAST = 0.28 x L^0.84, fitted
+      on the 25th / 50th percentiles. After it: mean brightness 0.507 vs 0.520 (DownTown) and 0.643 vs 0.632 (University), the
+      percentiles within ~15%; University's white plaza is a little brighter but keeps its detail. The plain path has no specular
+      or reflections; the skater's skin comes out a little darker and warmer.
+  - Depth pre-pass (mp_depth_prepass, depth_only.frag): the opaque, never-discarded world clusters (DrawCluster::depth_prepass: not
+    alpha-tested, not the sky) are drawn depth-only first, in the same order and cull modes; their ranges are no longer joined with
+    the others (ClusterCullOptions::split_prepass). The world pipelines of the Performance Mode variant use map_worldinvariant.vert
+    (map.vert with an invariant position, renderer/CMakeLists.txt) so both draws give the same depth; every other set keeps
+    map_world.vert (an invariant position everywhere moved a few z-fighting pixels in the normal shaders). Fragments per pixel:
+    DownTown 1.33 -> 1.16, University 1.79 -> 1.62 (its overdraw is mostly alpha-tested trees, not in the pre-pass).
+  - Render distance 300 m (performance_draw_distance; ClusterCullOptions::max_distance): a world cluster whose box is farther from
+    the eye is not drawn; the sky, water (the sea to the horizon) and boxes over 250 m across (terrain, backdrops) always are
+    (DrawCluster::keep_far); living-world actors at half of it. RENDER_STATS `distance_culled`; SKATE3_PERFORMANCE_DISTANCE=<m>
+    tries another (University's overdraw is the same at 100 m: it is near the camera).
+  - Bloom off; with bloom off the six chain passes are skipped (the composite reads them only with bloom on, so the picture is the
+    same, in every mode). The composite's x1.41 alone is done in place (record_scale_in_place: target + target x 0.41 by the blend,
+    every factor in 0..1 so the 8-bit target clamps as the composite did) instead of the composite and its full-size copy back.
+  - No MSAA from the next start (main.cpp: the scene pipelines are built for the renderer's sample count for the whole launch); an
+    explicit --msaa / --no-aa wins. The rest switches at once.
+- Variants: the warm-up of remembered masks waits until this frame's own mask has settled and is in use (one compile runs at a
+  time: a remembered mask the pipeline cache did not give back, 0x3f178 here, cost 23-27 s of two threads every launch and held the
+  frame's own variant back that long), and a remembered mask that took a full compile (> 5 s) is dropped from map-variants.txt.
+  With that, short runs use their variant: DownTown defaults 2.01 -> 1.70 ms.
+- Results (fps over three-run windows, GPU ms per frame):
+
+  | 2560x1440, native | DownTown | University |
+  |---|---|---|
+  | defaults (overhaul on, 4x MSAA) | ~585 (1.70 ms) | ~430 (2.31 ms) |
+  | game's own shaders, overhaul / shadows / bloom / MSAA off, 300 m | ~800 (1.24 ms) | ~700 (1.42 ms) |
+  | + the simple shader for the world | ~1,175 (0.82 ms) | ~930 (1.05 ms) |
+  | + characters on it, shadow atlases kept | ~1,420-1,530 (0.58 ms) | ~1,100-1,170 (0.82 ms) |
+  | + the depth pre-pass | ~1,400-1,480 (0.46-0.50 ms, CPU-bound) | ~1,120-1,240 (0.74-0.83 ms) |
+
+  Tried and dropped: a lower render size (1152 x 648: ~1,550 / ~1,640 fps) at the user's word; the first version's 3/4 render size.
+  Not measured cleanly: the last change (the water programs kept, keep_far), taken while a testing build of the game was running.
+- Open: University is short of 1,500 (its trees' overdraw: an alpha-tested pre-pass would take the albedo's alpha); the sky's
+  program holds the world variant at ~110 registers; night and the custom maps / Skater XL maps not looked at in Performance Mode.

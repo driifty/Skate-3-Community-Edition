@@ -2,7 +2,12 @@
 
 Local drop-in build only, not retail behaviour. Retail Skate 3 is always day: no lamp is ever lit, and nothing in the retail data
 marks a lamp as a light. The retail district stream gives `SkateMap::lights` nothing (only the converted `.skate` package format
-fills it, `assets/src/skate_map.cpp`). So the lamps are found by shape at map load.
+fills it, `assets/src/skate_map.cpp`). So the lamps were found by shape at map load.
+
+**2026-11-30: the detector is no longer run** (user: "completely remove the auto lighter", "get rid of all the lights on the skate 1
+map", "and get rid of the skate 2 map lights"). `viewer/src/debug_viewer.cpp` publishes the district's HostLamps with no heads, so
+a map lights only its lamp list, its custom-map lights and Glow Painter bulbs; Skate 1 / Skate 2 maps (no list) have none. The
+detector below is kept for reference and `tools/deck_viewer/surfaces_tests.cpp`.
 
 ## Detector (`include/skate3/host_lamps.hpp`, `find_host_lamps`)
 
@@ -176,3 +181,43 @@ Update 32 at University captured the Qwantani night scene with no district lamps
 `test-builds-lighting` loaded 462 curated University lights and cast the saved skater's mesh shadow in the same fixed-camera view.
 DownTown loaded 673 curated lights. Both validation captures shut down with zero Vulkan messages. The first scan took roughly
 1.1 seconds at University and 1.3 seconds at DownTown in these runs. Captures and logs are under `.TESTING_BUILDS/builds`.
+
+## University lamps removed; painted lamp bulbs (2026-11-30)
+
+User: "get rid off all of the lights in the uni district and keep them backed up somwhere else i want you to make a glow painter
+type tool when i can draw the lightbulbs on the texture of the lamp posts and it then emits and has all the settings the current
+lights have". Local build only (GPU Limit folder), not committed.
+
+- University: `modding/data/lamps/University.txt` now holds only the 8 floodlights (the spotlight entries every saved list had; user:
+  "keep the flood lights in uni but only them"), so no lamps and no detected lamps (`auto` would bring the detected ones back).
+  DownTown and Industrial the same (user: "just do the same with indust and downtown"): their lists (674 and 193 lamps) had no
+  spotlights, so both are empty now. Backups: `G:\Skate 3 recomp\Lamp Backups\DownTown 2026-11-30` (27 copies) and
+  `...\Industrial 2026-11-30` (26 copies). The old Lamp Editor Rework 610601 DownTown save had 10 softbox panels and one big
+  spotlight at (202.0, 98.8, -56.6), never in the GPU Limit build's list; not restored. Backup of every University list on G:\ (30 copies, 5 versions) and the detected heads (398 heads /
+  285 lamps, the drop-in survey tool): `G:\Skate 3 recomp\Lamp Backups\University 2026-11-30` (README, MANIFEST).
+- How a lamp post is identified: by its texture, as Glow Painter already paints. Materials are per cell (`<cell asset>_<n>`, see
+  above), so a material does not identify a model; the albedo texture's name does, and every placed copy of a lamp post shares it.
+  A texture shared with other objects lights those too where the paint lands on them.
+- Glow Painter Light per texture (Off / Small 0.5 / Medium 1 / Large 2), saved in `.s3glow` version 3 (one byte after each mask).
+  - Lights: `render::GlowPaintPicker::painted_lamps` (host_glow_paint.cpp) walks the district's drawn faces (the picker's copy of
+    the visual map, published by debug_viewer.cpp at each map upload: `publish_glow_paint_picker`), samples the mask on a 5 x 5
+    triangle grid per face, joins painted faces within 0.6 m (union-find over a 0.6 m hash), one light per group at the paint's
+    centroid, 8 cm out along its mean facing (none when painted all round). Colour: the ink's, when saturated over 25 %, else
+    Lamp Temperature. At most 4096. GraphicsOverhaul::refresh_painted_lamps rebuilds them when the paint, a Light or the map
+    changes, and show_lamps adds them to the list (or to a copy of the detected lamps) as styled lights (not heads, so the
+    Lamp Editor's "start from what is lit" never copies them into a list).
+  - Glow: the glow buffer's lookup word gets bit 31 for a lamp texture; word 0 is written every frame with the street lamps'
+    level (vk_renderer.cpp, the same rule as map.frag host_lamp_strength). map.frag apply_painted_glow and paint_emission.frag
+    scale a lamp texture's glow by it and map.frag tints it with Lamp Temperature (host_lamp_display_colour).
+  - Both editors now force the street lamps on while open (Glow Painter used to leave them as set).
+  - Controller: crosshair at the screen's centre, A pick / hold to paint, LB / RB brush, X erase, Y repick, Back undo, LS Light,
+    RS twice Clear, B close. Mouse: Light and Clear buttons beside the description.
+- User test 2026-11-30 ("my fps is a little low ... the lights on the lamp posts have a weird pop in thing like the bloom and
+  loweing the glow barely does anything i want to be able to make subttle glows"): every painted bulb was its own light, so the 64
+  nearest-light budget filled close to the camera (the lights fade at the 65th light's distance: they popped in as the camera
+  moved) and every pixel lit from 64 lights. Now a lamp's bulbs are one light (2.2 m across, 1 m in height, as group_lamp_heads),
+  weight = sum over its bulbs of (mean paint Glow)^2; paint_glow moves a texel toward the brush's Glow (it kept the higher one, so
+  painting lower did nothing); the Glow slider is 2 .. 100 %, squared. The fps cost was not measured.
+- Checks: skate3_mods_check (synthetic two-post map: one light per post at the bulb, size, colour; the Light button, Clear, Undo,
+  LB / RB, the saved Light reloading). Not checked in game: the look of the bulbs and their light at night, how many lights a
+  painted University ends up with (the 64 nearest are lit), performance of the rebuild on a big district.

@@ -3,7 +3,13 @@
 // settings, read once per launch at the --config argument's place (later command-line flags still override it). A missing
 // file is written with the defaults so there is always one to edit.
 //
-//   max_fps = 300        frame-rate cap, 0 = uncapped (F3 still turns the cap off and on in play)
+//   max_fps = 60         frame-rate cap, 0 = uncapped (F3 still turns the cap off and on in play). Was 300 until 2026-11-29:
+//                        above what an RTX 3070 draws at 1440p, so the cap never held and the GPU sat at 100%.
+//   vsync = on           ==== gpu load ==== on: FIFO (frames wait for the display refresh); off: IMMEDIATE / MAILBOX, the old
+//                        default. Unset = on; --vsync / --no-vsync override it; --hidden runs are always off.
+//   background_fps = 30  ==== gpu load ==== the frame cap while another program's window has the focus; 0 = off.
+//   gpu_limit = 100      ==== gpu load ==== percent of the GPU's time the game may use (DebugViewer::set_gpu_limit: frame starts
+//                        held the last frame's GPU time x 100 / percent apart); 10..100, 100 = no limit.
 //   online_speed = on    on: the game's online speed (research/ONLINE_SPEED.md, RECOVERED): with another player in the
 //                        session OnlineNetwork::UpdateInputRate 82746FC0 sets the game timer to 62 Hz
 //                        (XBox2ExecutionMan::SetTimerHz 82966910) while every tick still steps 1/60 s: 62 / 60 = 3.33% faster.
@@ -110,7 +116,12 @@ inline std::string format_msaa(int samples) { return samples <= 1 ? "off" : std:
 
 struct Config {
     std::optional<float> max_fps;
+    std::optional<bool> vsync;                 // ==== gpu load ==== unset = on (main.cpp: never for --hidden runs)
+    std::optional<float> background_fps;       // ==== gpu load ==== unset = default_background_fps, 0 = off
+    std::optional<float> gpu_limit;            // ==== gpu load ==== percent of the GPU's time the game may use; unset / 100 = no limit
     std::optional<bool> fps_counter;
+    std::optional<bool> colour_grade; // ==== colour grade toggle ==== the map's colour cube (Video Settings > Colour Grade)
+    std::optional<bool> performance_mode;      // ==== performance mode ==== unset = off
     std::optional<bool> online_speed;
     std::optional<bool> world_dmos;            // unset = on (world_dmos::enabled's default)
     std::optional<float> online_speed_percent; // [dev]
@@ -137,6 +148,7 @@ struct Config {
     std::optional<float> input_delay_ms;           // [dev] ==== input delay ==== 0..input_delay_ms_max, unset = 0
     std::optional<int> pad_poll_hz;                // [dev] ==== pad poll rate ==== 0..pad_poll_hz_max, unset = default_pad_poll_hz
     std::optional<bool> startup_sequence;          // [dev] ==== startup sequence ==== unset = off (every build)
+    std::optional<bool> gpu_limit_on;              // [dev] ==== gpu limit toggle ==== unset = on (gpu_limit applies)
     std::vector<std::pair<std::string, bool>> mods; // [mods] ==== mods ==== the keys the file has (mod_keys), in file order
     std::optional<std::string> blender;             // [maps] ==== custom maps ==== blender.exe (or its folder); empty = found by the game
     std::optional<std::string> skaterxl_maps;       // [maps] ==== Skater XL maps ==== linked folders (';' between); empty = no Skater XL maps
@@ -152,13 +164,37 @@ inline constexpr float speed_wobble_strength_max = 5.f, speed_wobble_start_min =
 inline constexpr float input_delay_ms_max = 500.f;
 // ==== pad poll rate ==== the [dev] pad_poll_hz range and default: 60 = one read per game tick (TU3), 0 = every frame (HOST).
 inline constexpr int default_pad_poll_hz = 60, pad_poll_hz_max = 1000;
+// ==== gpu load ==== the frame cap while another program has the focus (HOST; 0 = none).
+inline constexpr float default_background_fps = 30.f;
+
+// ==== performance mode ==== the one-line comment save_setting writes above performance_mode in a file that lacks it.
+inline constexpr const char* performance_mode_description =
+    "Performance Mode (on / off): the most frames a second: simpler shading (no shine or reflections), no shadows, bloom, "
+    "anti-aliasing (from the next start) or Graphics Overhaul, the world's detail drawn 300 m around you. Also in Game Settings > "
+    "Video Settings.";
 
 inline const char* default_text =
     "# Skate 3 Native playtest settings. Save this file and restart the game to apply them.\n"
     "\n"
     "# Frame-rate cap (frames per second). 0 = uncapped. F3 turns the cap off and on while playing.\n"
-    "max_fps = 300\n"
+    "# Lower = less load on the graphics card (60 is smooth; a cap above what your card can draw keeps it at 100%).\n"
+    "max_fps = 60\n"
+    "# Vsync (on / off): frames wait for the monitor's refresh, so the game never draws faster than the screen shows.\n"
+    "vsync = on\n"
+    "# Frame-rate cap while another program has the focus (alt-tabbed), so the PC stays responsive. 0 = off.\n"
+    "background_fps = 30\n"
+    "# GPU limit (percent, 10 to 100): the most of the graphics card's time the game uses, the rest stays free for the PC.\n"
+    "# Works with any frame cap, uncapped too: the game gets fewer frames instead of all of the card. 100 = no limit.\n"
+    "gpu_limit = 100\n"
     "fps_counter = off\n"
+    "# Colour grade (on / off): the map's colour correction (its colour cube). Also in Game Settings > Video Settings.\n"
+    "colour_grade = on\n"
+    "\n"
+    "# Performance Mode (on / off): the most frames a second, for slower graphics cards or streaming while you play. The game\n"
+    "# keeps its resolution but is drawn with simpler shading (no shine or reflections) and without shadows, bloom,\n"
+    "# anti-aliasing (from the next start) or the Graphics Overhaul (it waits until this is off); the world's detail is drawn\n"
+    "# only 300 m around you. Off = the normal look. Also in Game Settings > Video Settings.\n"
+    "performance_mode = off\n"
     "\n"
     "# Online speed (on / off): the game runs 3.3% faster, like the real game online (and the comp community's mod).\n"
     "online_speed = on\n"
@@ -289,7 +325,10 @@ inline const char* default_text =
     "pad_poll_hz = 60\n"
     "# Startup sequence (on / off): the game's boot screens before you play, like the real game (the ESRB screen, the EA and\n"
     "# Black Box logos, Press Start). off = straight into the game.\n"
-    "startup_sequence = off\n";
+    "startup_sequence = off\n"
+    "# GPU limit (on / off): on = the game uses at most gpu_limit percent of the graphics card (the rest stays free for\n"
+    "# the PC); off = no limit, whatever gpu_limit says.\n"
+    "gpu_limit_on = on\n";
 
 inline std::string trim(std::string s) {
     const auto not_space = [](unsigned char c) { return !std::isspace(c); };
@@ -331,9 +370,38 @@ inline Config load(const std::filesystem::path& path) {
             } catch (const std::exception&) {
                 std::cout << "CONFIG line " << number << ": max_fps needs a number (0 = uncapped), got \"" << value << "\"\n";
             }
+        } else if (key == "vsync") { // ==== gpu load ====
+            config.vsync = parse_bool(value);
+            if (!config.vsync) std::cout << "CONFIG line " << number << ": vsync needs on or off, got \"" << value << "\"\n";
+        } else if (key == "gpu_limit") { // ==== gpu load ====
+            try {
+                std::size_t used = 0;
+                std::string text = value;
+                if (!text.empty() && text.back() == '%') text.pop_back();
+                const float percent = std::stof(text, &used);
+                if (used != text.size() || percent < 10.f || percent > 100.f) throw std::invalid_argument(value);
+                config.gpu_limit = percent;
+            } catch (const std::exception&) {
+                std::cout << "CONFIG line " << number << ": gpu_limit needs a percentage from 10 to 100 (100 = no limit), got \"" << value << "\"\n";
+            }
+        } else if (key == "background_fps") { // ==== gpu load ====
+            try {
+                std::size_t used = 0;
+                const float fps = std::stof(value, &used);
+                if (used != value.size() || fps < 0.f || fps > 1000.f) throw std::invalid_argument(value);
+                config.background_fps = fps;
+            } catch (const std::exception&) {
+                std::cout << "CONFIG line " << number << ": background_fps needs a number from 0 to 1000 (0 = off), got \"" << value << "\"\n";
+            }
+        } else if (key == "colour_grade") { // ==== colour grade toggle ====
+            config.colour_grade = parse_bool(value);
+            if (!config.colour_grade) std::cout << "CONFIG line " << number << ": colour_grade needs on or off, got \"" << value << "\"\n";
         } else if (key == "fps_counter") {
             config.fps_counter = parse_bool(value);
             if (!config.fps_counter) std::cout << "CONFIG line " << number << ": fps_counter needs on or off, got \"" << value << "\"\n";
+        } else if (key == "performance_mode") {
+            config.performance_mode = parse_bool(value);
+            if (!config.performance_mode) std::cout << "CONFIG line " << number << ": performance_mode needs on or off, got \"" << value << "\"\n";
         } else if (key == "online_speed") {
             config.online_speed = parse_bool(value);
             if (!config.online_speed) std::cout << "CONFIG line " << number << ": online_speed needs on or off, got \"" << value << "\"\n";
@@ -349,6 +417,9 @@ inline Config load(const std::filesystem::path& path) {
             } catch (const std::exception&) {
                 std::cout << "CONFIG line " << number << ": online_speed_percent needs a number from 0 to 100, got \"" << value << "\"\n";
             }
+        } else if (key == "gpu_limit_on") { // ==== gpu limit toggle ==== [dev]
+            config.gpu_limit_on = parse_bool(value);
+            if (!config.gpu_limit_on) std::cout << "CONFIG line " << number << ": gpu_limit_on needs on or off, got \"" << value << "\"\n";
         } else if (key == "startup_sequence") { // ==== startup sequence ==== [dev]
             config.startup_sequence = parse_bool(value);
             if (!config.startup_sequence) std::cout << "CONFIG line " << number << ": startup_sequence needs on or off, got \"" << value << "\"\n";
@@ -463,6 +534,9 @@ inline Config load(const std::filesystem::path& path) {
     }
     for (const auto& [key, on] : config.mods) std::cout << "CONFIG mod " << key << ' ' << (on ? "on" : "off") << '\n';
     std::cout << "CONFIG " << path.string() << ": max_fps " << (config.max_fps ? std::to_string(static_cast<int>(*config.max_fps)) : "(unset)")
+              << ", vsync " << (config.vsync ? (*config.vsync ? "on" : "off") : "(unset: on)")
+              << ", background_fps " << (config.background_fps ? std::to_string(static_cast<int>(*config.background_fps)) : "(unset: 30)")
+              << ", gpu_limit " << (config.gpu_limit ? std::to_string(static_cast<int>(*config.gpu_limit)) + "%" : "(unset: 100%)")
               << ", online_speed " << (config.online_speed ? (*config.online_speed ? "on" : "off") : "(unset)")
               << ", world_dmos " << (config.world_dmos ? (*config.world_dmos ? "on" : "off") : "(unset: on)")
               << ", online_speed_percent " << (config.online_speed_percent ? std::to_string(*config.online_speed_percent) : "(unset)")

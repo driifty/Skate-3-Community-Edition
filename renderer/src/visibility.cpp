@@ -186,7 +186,14 @@ void cull_group_range(std::span<const DrawCluster> clusters, std::span<const Clu
                       const ViewFrustum& f, const ClusterCullOptions& o, CulledRanges& out) {
     const auto groups = all_groups.subspan(group_begin, group_end - group_begin);
     out.ranges.clear();
-    out.visible_clusters = out.area_culled = out.curtain_culled = out.triangles = out.residency_hidden = 0;
+    out.visible_clusters = out.area_culled = out.curtain_culled = out.triangles = out.residency_hidden = out.distance_culled = 0;
+    // HOST ==== performance mode ==== the render distance (max_distance): the eye to the nearest point of a box, squared
+    const float max_distance2 = o.frustum && o.max_distance > 0.f ? o.max_distance * o.max_distance : 0.f;
+    const auto too_far = [&](Vec3 centre, Vec3 extent) {
+        const float dx = std::max(std::fabs(o.eye.x - centre.x) - extent.x, 0.f), dy = std::max(std::fabs(o.eye.y - centre.y) - extent.y, 0.f),
+                    dz = std::max(std::fabs(o.eye.z - centre.z) - extent.z, 0.f);
+        return max_distance2 > 0.f && dx * dx + dy * dy + dz * dz > max_distance2;
+    };
     // A cluster of a set that is not drawn this frame (its cells are not resident, or it is a proxy whose cell is): not in the scene.
     const auto hidden = [&](std::uint16_t s) { return !o.resident.empty() && s && (s >= o.resident.size() || !o.resident[s]); };
     std::array<FastPlane, 6> planes{};
@@ -209,12 +216,14 @@ void cull_group_range(std::span<const DrawCluster> clusters, std::span<const Clu
         if (o.front_to_back) { // its own range, with its box's squared distance from the eye
             const float dx = std::max(std::fabs(o.eye.x - c.centre.x) - c.extent.x, 0.f), dy = std::max(std::fabs(o.eye.y - c.centre.y) - c.extent.y, 0.f),
                         dz = std::max(std::fabs(o.eye.z - c.centre.z) - c.extent.z, 0.f);
-            out.ranges.push_back({c.first, c.count, c.cull_back, dx * dx + dy * dy + dz * dz});
+            out.ranges.push_back({c.first, c.count, c.cull_back, dx * dx + dy * dy + dz * dz, o.split_prepass && c.depth_prepass});
             return;
         }
-        if (!out.ranges.empty() && out.ranges.back().first + out.ranges.back().count == c.first && out.ranges.back().cull_back == c.cull_back)
+        const bool prepass = o.split_prepass && c.depth_prepass;
+        if (!out.ranges.empty() && out.ranges.back().first + out.ranges.back().count == c.first && out.ranges.back().cull_back == c.cull_back &&
+            out.ranges.back().prepass == prepass)
             out.ranges.back().count += c.count;
-        else out.ranges.push_back({c.first, c.count, c.cull_back});
+        else out.ranges.push_back({c.first, c.count, c.cull_back, 0.f, prepass});
     };
     for (const ClusterGroup& g : groups) {
         if (g.residency != ClusterGroup::mixed_residency && hidden(g.residency)) {
@@ -222,6 +231,7 @@ void cull_group_range(std::span<const DrawCluster> clusters, std::span<const Clu
             continue;
         }
         int group_side = o.frustum ? classify_box(planes, g.centre, g.extent, o.guard) : 1;
+        const bool group_far = group_side >= 0 && too_far(g.centre, g.extent); // past the render distance: only its keep_far clusters
         // The entity cull runs the anti-frustums too (827FA630 shares the camera FrustumParams): a model wholly behind one quad goes.
         reach_count = 0;
         if (group_side >= 0 && o.frustum)
@@ -249,6 +259,10 @@ void cull_group_range(std::span<const DrawCluster> clusters, std::span<const Clu
             if (c.lod_far2 > 0.f && (o.lod_select ? group_distance2 < c.lod_near2 || group_distance2 >= c.lod_far2 : c.lod_near2 > 0.f)) continue;
             const bool test = o.frustum && !c.never_cull;
             if (test && group_side == 0 && !in_frustum(planes, c.centre, c.extent, o.guard)) continue;
+            if (test && !c.keep_far && (group_far || too_far(c.centre, c.extent))) {
+                ++out.distance_culled;
+                continue;
+            }
             if (test && reach_count && behind_curtain(c.centre, c.extent)) {
                 ++out.curtain_culled;
                 continue;
@@ -270,9 +284,10 @@ void cull_join(CulledRanges& out, const CulledRanges& part, bool front_to_back) 
     out.curtain_culled += part.curtain_culled;
     out.triangles += part.triangles;
     out.residency_hidden += part.residency_hidden;
+    out.distance_culled += part.distance_culled;
     std::size_t k = 0;
     if (!front_to_back && !part.ranges.empty() && !out.ranges.empty() && out.ranges.back().first + out.ranges.back().count == part.ranges.front().first &&
-        out.ranges.back().cull_back == part.ranges.front().cull_back) {
+        out.ranges.back().cull_back == part.ranges.front().cull_back && out.ranges.back().prepass == part.ranges.front().prepass) {
         out.ranges.back().count += part.ranges.front().count;
         k = 1;
     }
@@ -312,7 +327,7 @@ void cull_clusters(std::span<const DrawCluster> clusters, std::span<const Cluste
         cull_group_range(clusters, groups, groups.size() * k / chunks, groups.size() * (k + 1) / chunks, f, o, part[k]);
     });
     out.ranges.clear();
-    out.visible_clusters = out.area_culled = out.curtain_culled = out.triangles = out.residency_hidden = 0;
+    out.visible_clusters = out.area_culled = out.curtain_culled = out.triangles = out.residency_hidden = out.distance_culled = 0;
     for (std::size_t k = 0; k < chunks; ++k) cull_join(out, parts[k], o.front_to_back);
     static const bool verify = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_VERIFY_CULL") == 0 && v && *v == '1'; std::free(v); return on; }();
     if (verify) { // HOST check: the one-pass cull must give the same ranges and counts

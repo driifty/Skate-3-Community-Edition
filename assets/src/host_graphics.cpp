@@ -405,6 +405,14 @@ void publish() {
     l.neon_indicators = g.neon_indicators;
     l.scene_refinements = g.scene_refinements;
     l.foliage_season = std::clamp(g.foliage_season, 0, 4);
+    l.water.ocean = g.water_ocean;
+    l.water.reflection_detail = std::clamp(g.water_reflection_detail, 0, 3);
+    l.water.fine_waves = g.water_fine_waves;
+    l.water.shore_foam = g.water_shore_foam;
+    l.water.caustics = g.water_caustics;
+    l.water.glitter = g.water_glitter;
+    l.water.whitecaps = g.water_whitecaps;
+    l.water.crest_light = g.water_crest_light;
     const auto& cache = jobs().cache;
     const auto found = g.sky.empty() ? cache.end() : cache.find(g.sky);
     if (found != cache.end()) {

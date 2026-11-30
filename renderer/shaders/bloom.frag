@@ -18,6 +18,9 @@ vec3 blur(vec2 uv,vec2 direction){
     return c;
 }
 void main(){
+    // HOST ==== performance mode ==== stage 7: the fast uber's scale alone (c254.x below) in place, by the blend (vk_renderer.cpp
+    // record_scale_in_place: target + target x this): the composite and its copy back without a second image.
+    if(int(pc.metrics.z)==7){result=vec4(vec3(uintBitsToFloat(0x3fb47ae1u)-1.0),1.0);return;}
     vec2 uv=gl_FragCoord.xy/pc.metrics.xy;int stage=int(pc.metrics.z);
     vec2 texel=1.0/vec2(textureSize(source,0));vec3 c;
     if(stage==0||stage==1){

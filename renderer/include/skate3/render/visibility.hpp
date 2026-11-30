@@ -74,6 +74,12 @@ struct DrawCluster {
     // HOST (custom maps' levels of detail): drawn while the squared distance from the eye to its group's box is in [lod_near2,
     // lod_far2) (ClusterCullOptions::lod_select; without it only the full-detail level, lod_near2 0, is drawn). lod_far2 0: always.
     float lod_near2 = 0.f, lod_far2 = 0.f;
+    // HOST ==== performance mode ==== one opaque material, not alpha-tested (its fragments are never discarded) and not the sky: it
+    // can be drawn into the depth pre-pass (ClusterCullOptions::split_prepass)
+    bool depth_prepass = false;
+    // HOST ==== performance mode ==== kept past the render distance (ClusterCullOptions::max_distance): water (the sea out to the
+    // horizon) and a box over 250 m across (terrain, the backdrops), so the world's outline stays and only its detail goes
+    bool keep_far = false;
 };
 
 // A run of consecutive clusters of one retail model with the union of their boxes: TU3 tests the entity's AABB first (the scene
@@ -175,10 +181,12 @@ void for_each_unexcluded(std::uint32_t first, std::uint32_t count, std::span<con
 // mode become one range; order unchanged, so the depth-test ties resolve as before), plus counters for the RENDER_STATS line.
 struct CulledRanges {
     // depth: with ClusterCullOptions::front_to_back, the squared distance from the eye to the cluster's box (0 inside it).
-    struct Range { std::uint32_t first{}, count{}; bool cull_back{}; float depth{}; };
+    // prepass: with ClusterCullOptions::split_prepass, a range of DrawCluster::depth_prepass clusters only.
+    struct Range { std::uint32_t first{}, count{}; bool cull_back{}; float depth{}; bool prepass{}; };
     std::vector<Range> ranges;
     std::uint32_t visible_clusters{}, area_culled{}, curtain_culled{}, triangles{};
     std::uint32_t residency_hidden{}; // clusters left out because their cells are not resident (or their proxy is not drawn)
+    std::uint32_t distance_culled{};  // ClusterCullOptions::max_distance
 };
 struct ClusterCullOptions {
     bool frustum = true;     // false: every cluster (the pre-culling draw, for comparisons)
@@ -197,6 +205,12 @@ struct ClusterCullOptions {
     // HOST (custom maps' levels of detail): each cell drawn at the level its distance from `eye` asks for. Off: the full-detail
     // level only (shadows, reflections).
     bool lod_select = false;
+    // HOST ==== performance mode ==== the render distance: with `frustum`, a cluster whose box is farther than this from `eye` is not
+    // drawn (the sky, never_cull, and DrawCluster::keep_far always are; a box the eye is inside is at 0). 0: no limit.
+    float max_distance = 0.f;
+    // HOST ==== performance mode ==== ranges are not joined across DrawCluster::depth_prepass, and carry it (Range::prepass); the
+    // order is unchanged
+    bool split_prepass = false;
 };
 void cull_clusters(std::span<const DrawCluster>, std::span<const ClusterGroup>, const ViewFrustum&, const ClusterCullOptions&, CulledRanges& out);
 

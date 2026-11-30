@@ -390,6 +390,9 @@ public:
     // ==== skate 1 world ==== The same LUT swapped while the game runs (Skate 1 crossfades its nine cubes as the camera crosses regions):
     // no render-target rebuild, only the LUT image and its descriptors are replaced (a device wait idle and a 128 KB upload).
     void update_colour_lut_texture(const assets::SkateTexture&);
+    // ==== colour grade toggle ==== HOST (Game Settings > Video Settings > Colour Grade): false leaves the map's colour cube out of
+    // every frame (the fast uber's flag 1 and the ICE / Replay Editor uber), the LUT stays loaded so it comes back at once.
+    void set_colour_grade_enabled(bool);
     // Uploads decoded RX2 UI textures in the same order used by UiVertex::texture.
     void upload_ui_textures(std::span<const assets::SkateTexture>);
     // Replace pixels in an existing zero-based UI source slot (e.g. original FMV).
@@ -420,6 +423,9 @@ public:
     // Internal size every pass renders at. Before the first swapchain exists it
     // is computed from the requested window size.
     Extent render_extent() const;
+    // ==== gpu load ==== HOST: GPU milliseconds of the most recent finished frame (start to end of its command buffer); 0 before
+    // the first one or without timestamp support. Safe to call from any thread.
+    double last_frame_gpu_ms() const;
     // Where the internal image is shown inside the output (aspect preserved).
     Rect presented_rect() const;
     std::uint64_t validation_messages() const; // warnings + errors reported by layers

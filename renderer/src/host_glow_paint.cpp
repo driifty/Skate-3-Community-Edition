@@ -4,11 +4,15 @@
 #include <atomic>
 #include <cmath>
 #include <limits>
+#include <optional>
+#include <unordered_map>
 
 namespace skate3::render {
 namespace {
 std::atomic<std::shared_ptr<const GlowPaintLayers>> glow_layers;
 std::atomic<bool> sign_glow_enabled{false};
+std::atomic<std::shared_ptr<const GlowLampSizes>> glow_lamps;
+std::atomic<std::shared_ptr<const GlowPaintPicker>> glow_picker;
 
 bool ray_box(const Ray& ray, Vec3 low, Vec3 high, float limit) {
     float near = 0.f;
@@ -62,6 +66,12 @@ void publish_glow_paint(const GlowPaintLayers& layers) {
     glow_layers.store(layers.empty() ? nullptr : std::make_shared<const GlowPaintLayers>(layers));
 }
 std::shared_ptr<const GlowPaintLayers> glow_paint_layers() { return glow_layers.load(); }
+void publish_glow_lamps(const GlowLampSizes& lamps) {
+    glow_lamps.store(lamps.empty() ? nullptr : std::make_shared<const GlowLampSizes>(lamps));
+}
+std::shared_ptr<const GlowLampSizes> glow_lamp_textures() { return glow_lamps.load(); }
+void publish_glow_paint_picker(std::shared_ptr<const GlowPaintPicker> picker) { glow_picker.store(std::move(picker)); }
+std::shared_ptr<const GlowPaintPicker> glow_paint_picker() { return glow_picker.load(); }
 
 void set_automatic_sign_glow_enabled(bool enabled) { sign_glow_enabled.store(enabled); }
 bool automatic_sign_glow_enabled() { return sign_glow_enabled.load(); }
@@ -214,7 +224,13 @@ bool paint_glow(GlowMask& mask, std::array<float,2> uv, float radius, float stre
             const auto previous = point >> 24;
             const auto old_colour = point & 0x00ffffffu;
             const auto ink = colour & 0x00ffffffu;
-            const auto opacity = erase ? std::min(previous,255u-value) : std::max(previous,value);
+            // Painting moves the glow toward the brush's Glow by the brush's edge weight, so a lower Glow over an earlier
+            // stroke tones it down (the user, 2026-11-30: "loweing the glow barely does anything"); it used to keep the higher.
+            const auto target = static_cast<std::uint32_t>(std::lround(strength*255.f));
+            const float reach = edge*edge*(3.f-2.f*edge);
+            const auto opacity = erase ? std::min(previous,255u-value) :
+                static_cast<std::uint32_t>(std::lround(static_cast<float>(previous) +
+                                                       (static_cast<float>(target)-static_cast<float>(previous))*reach));
             auto pigment = erase ? old_colour : ink;
             if (!erase && previous && old_colour != ink && value < 240u) {
                 pigment = 0;
@@ -313,4 +329,187 @@ std::optional<GlowPaintHit> GlowPaintPicker::pick(const Ray& ray) const {
     const auto& a = coords(0); const auto& b = coords(1); const auto& c = coords(2);
     return GlowPaintHit{names_[best->texture-1], {a[0]*(1.f-u-v)+b[0]*u+c[0]*v, a[1]*(1.f-u-v)+b[1]*u+c[1]*v}, best->clamp};
 }
+std::vector<PaintedLamp> GlowPaintPicker::painted_lamps(const GlowPaintLayers& layers, const GlowLampSizes& lamps) const {
+    std::vector<PaintedLamp> out;
+    if (lamps.empty() || layers.empty() || faces_.empty()) return out;
+    // The lamp textures among this map's slots.
+    struct Source { const GlowMask* mask; float size; };
+    std::vector<Source> sources(names_.size()+1, Source{nullptr, 0.f});
+    bool any = false;
+    for (std::size_t i = 0; i < names_.size(); ++i) {
+        const auto size = lamps.find(names_[i]);
+        if (size == lamps.end() || !(size->second > 0.f)) continue;
+        const auto mask = layers.find(names_[i]);
+        if (mask == layers.end() || !mask->second) continue;
+        sources[i+1] = {mask->second.get(), size->second};
+        any = true;
+    }
+    if (!any) return out;
+    // Each painted face: its painted area (mask opacity over the face, sampled on a 5 x 5 triangle grid), where on the face the
+    // paint is, its facing and its mean ink.
+    struct Patch { Vec3 weighted, normal; std::array<float,3> ink; float area, size; std::size_t parent; float opacity = 0.f, hits = 0.f; };
+    std::vector<Patch> patches;
+    for (const auto& face : faces_) {
+        if (!face.texture || face.texture >= sources.size() || !sources[face.texture].mask) continue;
+        const auto& mask = *sources[face.texture].mask;
+        const auto& a = vertices_[face.vertices[0]];
+        const auto& b = vertices_[face.vertices[1]];
+        const auto& c = vertices_[face.vertices[2]];
+        const Vec3 normal_area = cross(b.position-a.position, c.position-a.position);
+        const float area = length(normal_area)*.5f;
+        if (!(area > 1e-6f)) continue;
+        const auto& ua = face.decal ? a.decal_uv : a.uv;
+        const auto& ub = face.decal ? b.decal_uv : b.uv;
+        const auto& uc = face.decal ? c.decal_uv : c.uv;
+        const auto texel = [&](float value) {
+            if (!std::isfinite(value)) return 0;
+            value = face.clamp ? std::clamp(value, 0.f, 1.f) : value - std::floor(value);
+            return std::min(static_cast<int>(value*glow_mask_size), glow_mask_size-1);
+        };
+        constexpr int grid = 5;
+        float cover = 0.f;
+        std::array<float,3> ink{};
+        Vec3 centre{};
+        int samples = 0;
+        for (int row = 0; row < grid; ++row) for (int col = 0; col+row < grid; ++col) {
+            const float u = (col+1.f/3.f)/grid, v = (row+1.f/3.f)/grid;
+            const int x = texel(ua[0]*(1.f-u-v)+ub[0]*u+uc[0]*v);
+            const int y = texel(ua[1]*(1.f-u-v)+ub[1]*u+uc[1]*v);
+            const auto pixel = mask[static_cast<std::size_t>(y)*glow_mask_size+x];
+            ++samples;
+            const float alpha = static_cast<float>(pixel >> 24)/255.f;
+            if (alpha <= 0.f) continue;
+            cover += alpha;
+            for (unsigned k = 0; k < 3; ++k) ink[k] += alpha*static_cast<float>((pixel >> (8*k)) & 255u)/255.f;
+            centre = centre + (a.position*(1.f-u-v) + b.position*u + c.position*v)*alpha;
+        }
+        if (cover <= 0.f) continue;
+        float hits = 0.f; // the samples with paint (the mean Glow of the paint is cover / hits)
+        for (int row = 0; row < grid; ++row) for (int col = 0; col+row < grid; ++col) {
+            const float u = (col+1.f/3.f)/grid, v = (row+1.f/3.f)/grid;
+            const int x = texel(ua[0]*(1.f-u-v)+ub[0]*u+uc[0]*v);
+            const int y = texel(ua[1]*(1.f-u-v)+ub[1]*u+uc[1]*v);
+            if (mask[static_cast<std::size_t>(y)*glow_mask_size+x] >> 24) hits += 1.f;
+        }
+        const float painted = area*cover/samples;
+        if (painted < 1e-5f) continue;
+        const float per = painted/cover;
+        patches.push_back({centre*per, normal_area*(painted/(2.f*area)), {ink[0]*per, ink[1]*per, ink[2]*per},
+                           painted, sources[face.texture].size, patches.size(), cover*area, hits*area});
+    }
+    if (patches.empty()) return out;
+    // Painted faces within 0.6 m of each other (one bulb, one light bar) are one light: union-find over a 0.6 m spatial hash.
+    constexpr float join = .6f;
+    const auto find = [&](std::size_t i) {
+        while (patches[i].parent != i) { patches[i].parent = patches[patches[i].parent].parent; i = patches[i].parent; }
+        return i;
+    };
+    struct Key { int x, y, z; bool operator==(const Key&) const = default; };
+    struct KeyHash {
+        std::size_t operator()(const Key& k) const {
+            return static_cast<std::size_t>(k.x)*73856093u ^ static_cast<std::size_t>(k.y)*19349663u ^
+                   static_cast<std::size_t>(k.z)*83492791u;
+        }
+    };
+    std::unordered_map<Key, std::vector<std::size_t>, KeyHash> cells;
+    const auto centre_of = [](const Patch& p) { return p.weighted*(1.f/p.area); };
+    const auto key_of = [&](Vec3 p) {
+        return Key{static_cast<int>(std::floor(p.x/join)), static_cast<int>(std::floor(p.y/join)), static_cast<int>(std::floor(p.z/join))};
+    };
+    for (std::size_t i = 0; i < patches.size(); ++i) cells[key_of(centre_of(patches[i]))].push_back(i);
+    for (std::size_t i = 0; i < patches.size(); ++i) {
+        const Vec3 p = centre_of(patches[i]);
+        const Key k = key_of(p);
+        for (int dx = -1; dx <= 1; ++dx) for (int dy = -1; dy <= 1; ++dy) for (int dz = -1; dz <= 1; ++dz) {
+            const auto cell = cells.find(Key{k.x+dx, k.y+dy, k.z+dz});
+            if (cell == cells.end()) continue;
+            for (const auto j : cell->second) {
+                if (j <= i || patches[j].size != patches[i].size) continue;
+                const Vec3 d = centre_of(patches[j])-p;
+                if (dot(d,d) > join*join) continue;
+                const auto ra = find(i), rb = find(j);
+                if (ra != rb) patches[std::max(ra,rb)].parent = std::min(ra,rb);
+            }
+        }
+    }
+    std::vector<std::size_t> roots(patches.size());
+    for (std::size_t i = 0; i < patches.size(); ++i) roots[i] = find(i);
+    std::vector<Patch> groups(patches.size(), Patch{{}, {}, {}, 0.f, 0.f, 0, 0.f, 0.f});
+    for (std::size_t i = 0; i < patches.size(); ++i) {
+        auto& g = groups[roots[i]];
+        g.weighted = g.weighted + patches[i].weighted;
+        g.normal = g.normal + patches[i].normal;
+        for (unsigned k = 0; k < 3; ++k) g.ink[k] += patches[i].ink[k];
+        g.area += patches[i].area;
+        g.size = patches[i].size;
+        g.opacity += patches[i].opacity;
+        g.hits += patches[i].hits;
+    }
+    // The bulbs, then one light per post (the user, 2026-11-30: lights popped in and frames dropped with one light per bulb, as only
+    // the 64 nearest lights are lit: the post's bulbs within 2.2 m across and 1 m in height are one light at their centre).
+    std::vector<PaintedLamp> bulbs;
+    for (std::size_t i = 0; i < groups.size(); ++i) {
+        const auto& g = groups[i];
+        if (roots[i] != i || g.area < 2e-4f) continue; // not a group's first face, or a stray dab under 2 cm^2
+        PaintedLamp lamp;
+        lamp.area = g.area;
+        lamp.size = g.size;
+        // The light sits 8 cm out from the painted side (a bulb painted all round: at its middle).
+        const Vec3 facing = g.normal*(1.f/g.area);
+        const float lean = length(facing);
+        lamp.position = centre_of(g) + (lean > .3f ? facing*(.08f/lean) : Vec3{});
+        const float peak = std::max({g.ink[0], g.ink[1], g.ink[2], 1e-6f});
+        float low = 1.f;
+        for (unsigned k = 0; k < 3; ++k) { lamp.colour[k] = g.ink[k]/peak; low = std::min(low, lamp.colour[k]); }
+        lamp.coloured = 1.f-low > .25f; // HSV saturation above 25 %: a coloured bulb
+        const float glow = g.hits > 0.f ? std::clamp(g.opacity/g.hits, 0.f, 1.f) : 0.f;
+        lamp.weight = glow*glow;
+        if (lamp.weight < 1e-4f) continue;
+        bulbs.push_back(lamp);
+    }
+    std::vector<std::size_t> post_of(bulbs.size());
+    std::vector<PaintedLamp> posts;
+    std::vector<Vec3> first;
+    std::unordered_map<Key, std::vector<std::size_t>, KeyHash> post_cells; // 2.2 m cells over the posts' first bulbs
+    const auto post_key = [](Vec3 p) {
+        return Key{static_cast<int>(std::floor(p.x/2.2f)), 0, static_cast<int>(std::floor(p.z/2.2f))};
+    };
+    std::vector<std::array<float,3>> colour_sum;
+    for (std::size_t b = 0; b < bulbs.size(); ++b) {
+        const auto& bulb = bulbs[b];
+        const Key k = post_key(bulb.position);
+        std::optional<std::size_t> found;
+        for (int dx = -1; dx <= 1 && !found; ++dx) for (int dz = -1; dz <= 1 && !found; ++dz) {
+            const auto cell = post_cells.find(Key{k.x+dx, 0, k.z+dz});
+            if (cell == post_cells.end()) continue;
+            for (const auto p : cell->second) {
+                const Vec3 d = bulb.position - first[p];
+                if (posts[p].size == bulb.size && d.x*d.x + d.z*d.z < 2.2f*2.2f && std::abs(d.y) < 1.f) { found = p; break; }
+            }
+        }
+        if (!found) {
+            if (posts.size() == painted_lamp_limit) continue;
+            found = posts.size();
+            post_cells[k].push_back(*found);
+            first.push_back(bulb.position);
+            posts.push_back(PaintedLamp{{}, bulb.size, 0.f, {}, false, 0.f});
+            colour_sum.push_back({});
+        }
+        auto& post = posts[*found];
+        post.position = post.position + bulb.position*bulb.weight;
+        post.weight += bulb.weight;
+        post.area += bulb.area;
+        post.coloured = post.coloured || bulb.coloured;
+        for (unsigned c = 0; c < 3; ++c) colour_sum[*found][c] += bulb.colour[c]*bulb.weight;
+    }
+    for (std::size_t p = 0; p < posts.size(); ++p) {
+        auto& post = posts[p];
+        post.position = post.position*(1.f/post.weight);
+        const float peak = std::max({colour_sum[p][0], colour_sum[p][1], colour_sum[p][2], 1e-6f});
+        for (unsigned c = 0; c < 3; ++c) post.colour[c] = colour_sum[p][c]/peak;
+    }
+    out = std::move(posts);
+    return out;
+}
+
 } // namespace skate3::render

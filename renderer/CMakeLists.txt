@@ -22,7 +22,7 @@ target_link_libraries(skate3_render_scene PUBLIC skate3_core skate3_assets)
 set(SKATE3_SHADER_SOURCES
   shaders/collision.vert shaders/collision.frag
   shaders/lines.vert shaders/lines.frag
-  shaders/map.vert
+  shaders/map.vert shaders/depth_only.frag
   shaders/shadow_caster.vert shaders/shadow_quad.vert shaders/shadow_alias.frag shaders/shadow_post.frag
   shaders/ui.vert shaders/ui.frag
   shaders/ribbon.vert shaders/ribbon.frag shaders/ribbon_spline.frag shaders/ribbon_mark.frag shaders/ribbon_spline.vert shaders/particle.frag
@@ -30,7 +30,7 @@ set(SKATE3_SHADER_SOURCES
   shaders/font_label.vert shaders/font_label.frag
   shaders/blur.vert shaders/blur.frag shaders/bloom.frag shaders/paint_emission.frag shaders/present.frag
   shaders/park_mask.frag shaders/park_edge.frag shaders/blur_masked.frag shaders/fisheye.frag
-  shaders/park_postfx.frag shaders/park_char_mark.frag shaders/ambient_occlusion.frag
+  shaders/park_postfx.frag shaders/park_char_mark.frag shaders/ambient_occlusion.frag shaders/map_depth.frag
   shaders/shadow_caster_alpha.vert shaders/shadow_caster_alpha.frag)
 set(SKATE3_SHADER_OUT "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 set(SKATE3_PAINT_GLSL "${CMAKE_CURRENT_SOURCE_DIR}/shaders/paint_glow.glsl")
@@ -143,7 +143,11 @@ set(SKATE3_MAP_worldplain_FLAGS ${SKATE3_MAP_world_FLAGS} -DSKATE3_NO_SUBGROUP_V
 set(SKATE3_MAP_worldplain_DEPENDENCY ${SKATE3_MAP_world_DEPENDENCY})
 set(SKATE3_MAP_characterplain_FLAGS ${SKATE3_MAP_character_FLAGS} -DSKATE3_NO_SUBGROUP_VOTE=1)
 set(SKATE3_MAP_characterplain_DEPENDENCY ${SKATE3_MAP_character_DEPENDENCY})
-foreach(variant_shader IN ITEMS world:map.frag character:map.frag world:map.vert worldplain:map.frag characterplain:map.frag)
+# ==== performance mode ==== map_worldinvariant.vert: map_world.vert with an invariant position, for Performance Mode's world pipelines
+# and its depth pre-pass (vk_renderer.cpp compile_map_pipelines)
+set(SKATE3_MAP_worldinvariant_FLAGS ${SKATE3_MAP_world_FLAGS} -DSKATE3_INVARIANT_POSITION=1)
+set(SKATE3_MAP_worldinvariant_DEPENDENCY ${SKATE3_MAP_world_DEPENDENCY})
+foreach(variant_shader IN ITEMS world:map.frag character:map.frag world:map.vert worldinvariant:map.vert worldplain:map.frag characterplain:map.frag)
   string(REPLACE ":" ";" variant_shader "${variant_shader}")
   list(GET variant_shader 0 variant)
   list(GET variant_shader 1 shader)

@@ -190,6 +190,51 @@ approved; scratch profiles, muted, no controller; logs in the session scratchpad
   buoyancy, teleport), unlike the reservoir (1.5 m) or the University channel bed. INFERRED: the same in TU3, which uses
   this data (no capture). Not changed (user rule "keep it like retail").
 
+## 7c. The ocean (2026-11-30, branch `optimization`; user: "the water near industrial at naval looks really wrong have that have
+a separate shader ... go as hard as you can on making it look cool and then we'll tone it down for performance after")
+
+HOST display work (Graphics Overhaul water, on while its Live Reflections setting is): not retail data.
+- What was wrong at the Industrial harbour (the Naval Assault spot, -126 -2.2 71): the sea is one flat `ocean.default` plane
+  (family 31) at y -7.707 (201 of its 204 vertices), but its waterline is 1.2 m higher: the retail sea draws `ocean.reflection`
+  meshes (family 32, a dozen along the shore, tops at -6.50) - mirrored copies of the shore made round -6.50 - through a
+  see-through sea, and the pilings stop at -6.50. The overhaul's planar reflection mirrored the scene at -7.707 and its ripples
+  (four sine waves for every water surface) bent it 13% of the screen, so the fake reflections, the real one and the pilings
+  floating 1.2 m over the water all showed: the black squiggles, stripes and dots of the user's report.
+- Which water is the sea: `ocean.default` materials and the horizon backdrop (`environment.reflective_simple`, world_district.cpp)
+  get visual_material_flags::water_ocean (bit 29 with water_surface). Industrial's harbour, University's dam reservoir (y
+  217.871, no ocean.reflection there), Downtown's and University's horizon sea (y ~ -62). Pools, channels and fountains keep
+  host_water_colour.
+- The waterline: vk_renderer.cpp build_ocean_field takes the median top of the map's ocean.reflection meshes (Industrial +1.209
+  over the plane; none elsewhere); map.vert lifts the sea's vertices by it (host_ocean.w, frame block offset 18064, asserted) and
+  the planar reflection mirrors at it. ocean.reflection is discarded while the overhaul's water is on.
+- map.frag host_ocean_colour (linear light, then the game's tone_out): 16 travelling waves round one wind (46 m .. 0.66 m,
+  deep-water speeds, calmer and rougher patches ~160 m across) and two drifting layers of gradient noise, each faded out by
+  the pixel's footprint into the roughness (no stripes or moire at range); the planar reflection (8 taps blurred by the roughness,
+  faded out at grazing angles where the mirrored sky dome's edge shows) over the live cube or the sky averaged across the
+  roughness; Schlick Fresnel for water; the sun's GGX highlight and glitter (0.11 m cells); light through the swells' crests; a
+  deep blue-green body lit by the sky; whitecaps on the tallest crests; the static world shadow (30 cm up: no acne on a flat sea)
+  on the sun's terms.
+- The shore field (map binding 19): where the map's solid opaque triangles cross the waterline (+15 cm), the exact distance to
+  those crossings near them and a two-pass chamfer beyond, over 1280 m round the median crossing (Industrial: 3,010 crossings,
+  1757 x 2048 cells of 0.625 m). The sea foams along the walls and round the pilings (a lapping band, a contact line, fine
+  froth up close) and lightens near them; the caustics: undersides, pilings and walls within 6 m over the waterline and 7 m of
+  the shore field's crossings take a drifting ridged pattern of the sun's light (x up to ~4.5).
+- The planar reflection's tile is 1280 x 720 (was 640 x 360) for every water.
+- Cost (1440p, RTX 4070 Ti SUPER, the naval pier view): 1.90 ms GPU a frame with the overhaul's water, 1.49 ms without it
+  (the 1280 x 720 reflection pass 0.38 ms). Seen: scratchpad ocean_shots.ps1 (pier, under the pier, the promenade, the bay from
+  above), University's reservoir, Downtown's horizon sea from 260 m.
+- Open: the skater is not in the planar reflection (it draws the map only).
+- The Water section (user: "add a water section in the graphics overhaul have presets for quality on the water with manual
+  toggles too"): Options > Mods > Graphics Overhaul > Water: Water Quality (Low / Medium / High, the default / Ultra; a changed
+  part makes it read Custom), Live Reflections (the Enhancements switch again), Ocean, Reflection Detail (640 x 360 / 960 x 540 /
+  1280 x 720 / 1920 x 1080: the images are made once at 1920 x 1080 and each frame draws and copies the chosen size into their
+  corner, which map.frag water_atlas_uv reads (frame block host_water.yz); making the images again in the frame lost the GPU
+  (VK_ERROR_DEVICE_LOST) in 2 of 4 hidden Low runs, the fixed images 0 of 10), Fine
+  Waves (off: every other wave, one chop layer), Shore Foam, Caustics, Sun Glitter, Whitecaps, Crest Light. Saved in the mod's
+  storage and its presets (water_* keys); HostGraphics water_* -> HostLighting::water -> frame block host_water.x bits; each part
+  is a frame feature variant bit too (OFF_OCEAN .. OFF_CREST), so a part switched off costs no registers once its set is built.
+  docs/MODDING.md has the presets' table. mods_check tests the page, the presets, Custom and the saving.
+
 ## 8. Open
 
 - Whether TU3 also lets a 1 m drop carry the skater onto the reservoir's teleport floor (the buoyancy amount per

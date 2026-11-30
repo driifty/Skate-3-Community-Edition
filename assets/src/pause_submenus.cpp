@@ -829,6 +829,8 @@ enum SettingsRowId {
     row_units = 24, row_video_calibration = 25, row_transparency = 26, row_difficulty = 28, row_hom_mode = 29,
     row_skatefeed_bootflow = 30, row_skatefeed_status = 34, row_skatefeed_settings = 35,
     row_fps_counter = 100, // HOST: PC setting, separate from the retail profile
+    row_colour_grade = 101, // HOST: ==== colour grade toggle ==== PC setting (config.ini colour_grade)
+    row_performance_mode = 102, // HOST ==== performance mode ==== (render/host_sky.hpp host_performance_mode), after Colour Grade
     // HOST rows (not in TU3's table): the mod system's settings (host_settings.hpp). Entries opening a mod screen (after Video
     // Settings) 2000 + screen, Control Settings rows 3000 + row, a mod screen's rows 10000 + 100 x screen + row.
     };
@@ -1016,6 +1018,8 @@ int OptionsScreen::row_at(int index) const {
     const auto at = [&](std::size_t i) { return i < rows.size() ? rows[i] : -1; };
     const auto i = static_cast<std::size_t>(index);
     if ((screen_ == 4 || screen_ == 6) && i == rows.size()) return row_fps_counter;
+    if ((screen_ == 4 || screen_ == 6) && i == rows.size() + 1) return row_colour_grade;
+    if ((screen_ == 4 || screen_ == 6) && i == rows.size() + 2) return row_performance_mode;
     // HOST: Control Settings gets the mods' control rows after its own.
     if (screen.title.find("CONTROL") != std::string::npos && i >= rows.size())
         return i - rows.size() < host.control_rows.size() ? kHostControl + static_cast<int>(i - rows.size()) : -1;
@@ -1059,6 +1063,19 @@ void OptionsScreen::change(int row, int direction) { // ReceiveInput 0x8260C258,
     if (row == row_fps_counter) {
         fps_counter_ = !fps_counter_;
         if (save_fps_counter_) save_fps_counter_(fps_counter_);
+        queue_state(50);
+        return;
+    }
+    if (row == row_colour_grade) { // ==== colour grade toggle ====
+        colour_grade_ = !colour_grade_;
+        if (save_colour_grade_) save_colour_grade_(colour_grade_);
+        queue_state(50);
+        return;
+    }
+    if (row == row_performance_mode) {
+        performance_mode_ = !performance_mode_;
+        if (save_performance_mode_) save_performance_mode_(performance_mode_);
+        events.push_back(std::string("GameSettings Performance Mode ") + (performance_mode_ ? "on" : "off"));
         queue_state(50);
         return;
     }
@@ -1151,6 +1168,16 @@ std::optional<AptValue> OptionsScreen::native(std::string_view object, std::stri
         if (method == "GameSettings_GetOptionType") return AptValue::of("selector");
         if (method == "GameSettings_GetOptionTitle") return AptValue::of("#FPS Counter");
         if (method == "GameSettings_GetStringValue") return AptValue::of(on_off(fps_counter_));
+    }
+    if (row == row_colour_grade) { // ==== colour grade toggle ====
+        if (method == "GameSettings_GetOptionType") return AptValue::of("selector");
+        if (method == "GameSettings_GetOptionTitle") return AptValue::of("#Colour Grade");
+        if (method == "GameSettings_GetStringValue") return AptValue::of(on_off(colour_grade_));
+    }
+    if (row == row_performance_mode) {
+        if (method == "GameSettings_GetOptionType") return AptValue::of("selector");
+        if (method == "GameSettings_GetOptionTitle") return AptValue::of("#Performance Mode");
+        if (method == "GameSettings_GetStringValue") return AptValue::of(on_off(performance_mode_));
     }
     if (row >= kHostEntry && row < kHostControl) { // HOST: an entry opening a mod's screen (retail `option` row)
         const auto k = static_cast<std::size_t>(row - kHostEntry);
