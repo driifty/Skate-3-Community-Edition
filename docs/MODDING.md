@@ -14,7 +14,7 @@ carry over.
 | --- | --- | --- | --- |
 | Clean Replays | `clean-replays` | `clean_replays` | Hides the Show LS prompt and the optional FPS counter while the replay controls are hidden. Click the left stick again to show the controls. |
 | Custom Logos | `custom-logos` | `custom_logos` | Your own PNG, JPEG and MP4 graphics in Edit Skater (Merchandise > Add Team Logo > Custom Logos): drop them on the game window while Edit Skater is open. Adds Control Settings > Mouse Lock. |
-| Graphics Overhaul | `graphics-overhaul` | `graphics_overhaul` | Dynamic lighting and shadows, live reflections, skin that scatters light, challenge arrows as glowing neon tubes, custom HDRI skies (drop an `.hdr` or `.exr` on the window), street lamps that light up at night with a lamp and spotlight editor, fog and light bloom. Adds Control Settings > Debug Camera (when On, D-pad Left + right stick click flies it). |
+| Graphics Overhaul | `graphics-overhaul` | `graphics_overhaul` | Dynamic lighting and shadows, live reflections (with a real sea at the harbours: waves, sun glitter, foam along the walls and round the pilings, light rippling on the pier's underside), skin that scatters light, challenge arrows as glowing neon tubes, custom HDRI skies (drop an `.hdr` or `.exr` on the window), street lamps that light up at night with a lamp and spotlight editor, fog and light bloom. Adds Control Settings > Debug Camera (when On, D-pad Left + right stick click flies it). |
 | HUD Colours | `hud-colours` | `hud_colours` | Customizes HUD and menu text colour, glow colour, and glow strength. Pause-menu icons and trick metric strips use the glow swatch. The blue challenge arrows and race markers in the world take the glow colour (or the text colour when only that is picked). |
 | Media Controls | `media-controls` | `media_controls` | Off by default. The game's music controls play your own music: whatever plays in Windows (Spotify, a browser, any app your keyboard's media keys reach). In the LB quick menu, D-pad Left goes back a track and D-pad Right skips to the next, and LB + A plays or pauses. The now-playing popup shows the Windows track. Its rows: Now Playing (what Windows plays), Game Music (the game's own soundtrack: Muted, When Paused, On) and Now Playing Popup. See below. |
 | Party Play+ | `party-play-plus` | `party_play_plus` | Drifty's party mod (the recomp's "1 player party play" patch) in the game: Party Play for 1 to 4 players (1 to start with), The Legend (your own skater, with your gestures, stance and style) as every player's first skater, Easy physics, and no ready screen between turns when you play alone. |
@@ -91,12 +91,40 @@ the Lamp Editor's paste and the Park Editor's and object dropper's duplicate, an
 
 Open **Options > Mods > Graphics Overhaul**. Enabled controls the whole mod. Its settings are grouped by purpose.
 
+While **Game Settings > Video Settings > Performance Mode** is on, Enabled reads **Paused**: the game is drawn for speed, with
+its own lighting and none of the overhaul's. Your Graphics Overhaul settings are kept and come back when Performance Mode is
+off. Performance Mode also uses simpler shading (no shine or reflections; the sky and water keep theirs), and draws without
+shadows, bloom or anti-aliasing (from the next start), with the world's detail only within 300 m; the resolution stays the
+window's. It is `performance_mode` in `config.ini` and the launcher's game settings.
+
 - **Lighting & Shadows** holds Dynamic Lighting, Dynamic Shadows, Sun Temperature, Street Lamps, Lamp Brightness, Lamp Temperature and Light Bloom.
   - Dynamic Lighting lights the scene from the active sun and sky. Turn it on to see Sun Temperature on terrain with baked lightmaps.
   - Street Lamps can be Auto, On or Off. Auto turns them on under a dark custom sky. Lamp Brightness sets their output and Lamp Temperature sets their colour, including the glow. Light Bloom controls the halos around lamps and neon markers.
   - Both temperatures go from 2000 K to 12000 K in 500 K steps and offer the original colour as Default. [Colour temperature approximation](https://tannerhelland.com/2012/09/18/convert-temperature-rgb-algorithm-code.html)
 - **Sky & Fog** holds Sky, Sky Lighting, Sky Rotation, Sky Brightness and Fog.
   - Sky lists Retail and the panoramas you imported. It accepts `.hdr` and scanline `.exr` with no compression or RLE, ZIP, ZIPS or PIZ. The game shrinks panoramas over 8192 x 4096 while loading. A file it cannot read falls back to the retail sky and logs `HOST_SKY ... could not be read`.
+- **Water** sets how the sea looks (the harbour at Industrial, the reservoir at University, the sea on the horizon). It needs
+  **Live Reflections** on, which this page repeats.
+  - **Water Quality** picks Low, Medium, High (the default) or Ultra and sets everything below to match. Change any of them
+    after and Water Quality reads Custom.
+  - **Ocean** gives the sea its own surface: waves, reflections of the harbour, ships and cliffs, the sun's highlight. Off, the
+    sea gets the same ripples as pools and fountains.
+  - **Reflection Detail** is the size of the mirrored picture on the water: Low, Medium, High or Ultra. It costs the most of
+    any water setting; Low is a quarter of High.
+  - **Fine Waves** adds the smaller waves and the chop. Off keeps half the waves.
+  - **Shore Foam** laps along seawalls and banks and round pier pilings.
+  - **Caustics** ripple the sun's light reflected by the water over pier undersides, pilings and walls just above it.
+  - **Sun Glitter** sparkles where the sun reflects.
+  - **Whitecaps** break on the tallest waves.
+  - **Crest Light** lets the sun shine through the waves' crests.
+
+| Water Quality | Reflection Detail | Fine Waves | Shore Foam | Caustics | Sun Glitter | Whitecaps | Crest Light |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Low | Low (640 x 360) | Off | Off | Off | Off | Off | Off |
+| Medium | Medium (960 x 540) | Off | On | Off | On | Off | On |
+| High | High (1280 x 720) | On | On | On | On | On | On |
+| Ultra | Ultra (1920 x 1080) | On | On | On | On | On | On |
+
 - **Enhancements**
   - **Scene Refinements** reduce shimmer on distant foliage and help scenery keep its detail as you move across streaming boundaries. They also soften cloth shine, tame distant truck highlights, vary window reflections with viewing angle, and add subtle haze, night sky fill and ripples along translucent water. They use the existing render passes.
   - **Live Reflections** reflect nearby scenery in water and other reflective surfaces. Ripples follow spillways and waterfalls. The two closest visible water levels can show mirrored scenery, while steep and distant water use the live environment cube. Water remains visible when surrounding scenery switches to low detail.

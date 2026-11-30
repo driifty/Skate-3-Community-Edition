@@ -8,7 +8,9 @@
 #include <cmath>
 #include <cstring>
 #include <bit>
+#include <cstdlib>
 #include <fstream>
+#include <iostream>
 #include <unordered_map>
 #include <xmmintrin.h>
 
@@ -84,9 +86,10 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
         if (retail_material_culls_back(m.retail->shader)) v.flags |= visual_material_flags::culls_back;
         if (m.retail->shader.starts_with("water.") || m.retail->shader.starts_with("ocean.default"))
             v.flags |= visual_material_flags::water_surface;
+        if (m.retail->shader.starts_with("ocean.default")) v.flags |= visual_material_flags::water_ocean;
         if (std::any_of(m.retail->parameters.begin(), m.retail->parameters.end(),
                         [](const auto& parameter) { return parameter.name == "__world_water_horizon"; }))
-            v.flags |= visual_material_flags::water_surface | visual_material_flags::water_horizon;
+            v.flags |= visual_material_flags::water_surface | visual_material_flags::water_horizon | visual_material_flags::water_ocean;
         v.family = m.retail->family;
         // REFERENCE state: Skate 2 simple_materials.wgsl foliage_colour; S3 native state pending.
         if(v.family==9u||v.family==10u||m.retail->shader=="environmentsimple.alphatest")v.alpha_cutoff=30.f/255.f;
@@ -285,6 +288,27 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
             default: position += opaque_size + blend_size; break;
             }
             out.skater_triangle_position.push_back(position);
+        }
+    }
+    // HOST diagnostic (SKATE3_WATER_TRACE=1): every water material, its retail shader and where its vertices are.
+    static const bool water_trace = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_WATER_TRACE") == 0 && v && *v == '1'; std::free(v); return on; }();
+    if (water_trace) {
+        struct Box { std::size_t vertices = 0; float low[3]{1e30f, 1e30f, 1e30f}, high[3]{-1e30f, -1e30f, -1e30f}; };
+        std::vector<Box> boxes(out.materials.size());
+        for (const auto& vertex : out.vertices) {
+            if (vertex.material >= boxes.size()) continue;
+            auto& b = boxes[vertex.material];
+            ++b.vertices;
+            for (int a = 0; a < 3; ++a) { b.low[a] = std::min(b.low[a], vertex.position[a]); b.high[a] = std::max(b.high[a], vertex.position[a]); }
+        }
+        for (std::size_t i = 0; i < map.materials.size(); ++i) {
+            const auto& v = out.materials[i + 1];
+            if (!(v.flags & visual_material_flags::water_surface) && !(map.materials[i].retail && map.materials[i].retail->shader.starts_with("ocean."))) continue;
+            const auto& b = boxes[i + 1];
+            std::cout << "WATER_MATERIAL " << i + 1 << ' ' << (map.materials[i].retail ? map.materials[i].retail->shader : std::string("(no retail block)"))
+                      << " family " << v.family << ((v.flags & visual_material_flags::water_horizon) && (v.flags & visual_material_flags::water_surface) ? " horizon" : "")
+                      << ((v.flags & visual_material_flags::water_ocean) && (v.flags & visual_material_flags::water_surface) ? " ocean" : "")
+                      << " vertices " << b.vertices << " box " << b.low[0] << ',' << b.low[1] << ',' << b.low[2] << " .. " << b.high[0] << ',' << b.high[1] << ',' << b.high[2] << '\n';
         }
     }
     return out;
@@ -668,6 +692,9 @@ void finish_clusters(const VisualMapData& data, const std::vector<std::uint32_t>
     for (DrawCluster& c : clusters) {
         const auto m = data.vertices[list[c.first]].material;
         c.never_cull = m < data.materials.size() && data.materials[m].family == 40u;
+        c.depth_prepass = !c.never_cull && m < data.materials.size() && data.materials[m].alpha_mode == 0u; // ==== performance mode ====
+        const float span = std::max({c.maximum.x - c.minimum.x, c.maximum.y - c.minimum.y, c.maximum.z - c.minimum.z});
+        c.keep_far = span > 250.f || (m < data.materials.size() && (data.materials[m].flags & visual_material_flags::water_surface) != 0u);
     }
     std::sort(clusters.begin(), clusters.end(), [](const DrawCluster& a, const DrawCluster& b) { return a.first < b.first; });
 }

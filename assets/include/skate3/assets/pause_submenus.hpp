@@ -249,7 +249,14 @@ public:
         save_fps_counter_ = std::move(save);
     }
     bool fps_counter() const { return fps_counter_; }
-    bool free_play = false;      // Video Settings picks screen 6 (free skate) instead of 4 (career)
+    // ==== performance mode ==== the Performance Mode row after FPS Counter (render/host_sky.hpp host_performance_mode): `apply`
+    // runs on each change (it switches the renderer and saves the choice).
+    void set_performance_mode(bool enabled, std::function<void(bool)> apply) {
+        performance_mode_ = enabled;
+        save_performance_mode_ = std::move(apply);
+    }
+    bool performance_mode() const { return performance_mode_; }
+    bool free_play = false;     // Video Settings picks screen 6 (free skate) instead of 4 (career)
     bool input(FeInput) override;
     void update(double seconds) override;
     void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const override;
@@ -275,6 +282,8 @@ private:
     VideoCalibrationScreen* calibration_ = nullptr;
     bool fps_counter_ = false;
     std::function<void(bool)> save_fps_counter_;
+    bool performance_mode_ = false;
+    std::function<void(bool)> save_performance_mode_;
     int screen_ = 0, selection_ = -1; // Options +68 / +72
     std::vector<int> host_stack_; // HOST: the screens a mod system screen was opened from (B returns to the last)
     bool direct_ = false; // HOST: opened on a host screen (open_on): B there closes the screen

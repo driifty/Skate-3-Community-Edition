@@ -315,7 +315,7 @@ int main() {
         mm.set_enabled("media-controls", false);
         pump();
         check(!modding::media_controls().on, "switched off from the check again");
-        enum class GraphicsSection { lighting, sky, enhancements, tools, presets };
+        enum class GraphicsSection { lighting, sky, water, enhancements, tools, presets };
         auto open_graphics_section = [&](GraphicsSection section) {
             open_mod(2);
             for (int k = 0; k < kOwnRows + static_cast<int>(section); ++k) press(assets::FeInput::down);
@@ -333,7 +333,7 @@ int main() {
 
         open_mod(2);
         print_shown("in Graphics Overhaul");
-        check(has(u"Enabled") && has(u"Lighting & Shadows") && has(u"Sky & Fog") && has(u"Enhancements") &&
+        check(has(u"Enabled") && has(u"Lighting & Shadows") && has(u"Sky & Fog") && has(u"Water") && has(u"Enhancements") &&
                   has(u"Editing Tools") && has(u"Presets") && has(u"Version") && has(u"By Skate 3 Community Edition") &&
                   !has(u"Dynamic Lighting") && !has(u"Scene Refinements") && !has(u"Lamp Editor"),
               "Graphics Overhaul opens to its groups, Presets and Enabled switch");
@@ -382,6 +382,44 @@ int main() {
         press(assets::FeInput::right);
         check(assets::host_graphics().fog == 2 && has(u"Medium"), "Right on Fog picks Medium");
         press(assets::FeInput::left);
+
+        // ==== the ocean ==== the Water section: quality presets over the sea's parts, each still switchable (research/WATER.md 7c)
+        open_graphics_section(GraphicsSection::water);
+        print_shown("in Water");
+        check(has(u"Water Quality") && has(u"High") && has(u"Ocean") && has(u"Reflection Detail") && has(u"Fine Waves") && has(u"Shore Foam") &&
+                  has(u"Caustics") && has(u"Sun Glitter") && has(u"Whitecaps") && has(u"Crest Light") && graphics_panel_fits(),
+              "Water lists its quality presets and the sea's parts within the viewport, High by default");
+        check(render::host_lighting().water.ocean && render::host_lighting().water.reflection_detail == 2, "High: the ocean, 1280 x 720 reflections");
+        press(assets::FeInput::right); // Water Quality: Ultra
+        check(has(u"Ultra") && render::host_lighting().water.reflection_detail == 3, "Right on Water Quality picks Ultra");
+        press(assets::FeInput::right); // wraps to Low
+        check(has(u"Low") && render::host_lighting().water.reflection_detail == 0 && !render::host_lighting().water.fine_waves &&
+                  !render::host_lighting().water.caustics && render::host_lighting().water.ocean,
+              "Low keeps the ocean with the small reflection and none of its extras");
+        for (int k = 0; k < 5; ++k) press(assets::FeInput::down); // Shore Foam
+        press(assets::FeInput::right);
+        check(render::host_lighting().water.shore_foam && has(u"Custom") &&
+                  read(priv / "mod-data" / "graphics-overhaul" / "storage.txt").find("water_shore_foam\tb:1") != std::string::npos,
+              "Shore Foam switches on alone: the quality reads Custom, and it is saved");
+        for (int k = 0; k < 5; ++k) press(assets::FeInput::up); // Water Quality
+        press(assets::FeInput::left); // from Custom: Ultra
+        press(assets::FeInput::left); // High again
+        check(has(u"High") && render::host_lighting().water.reflection_detail == 2 && render::host_lighting().water.caustics,
+              "Left steps back to High");
+
+        // ==== performance mode ==== Video Settings > Performance Mode (render/host_sky.hpp): the renderer draws the retail look,
+        // the overhaul's own settings stay as they are (they come back when it is off), and its page says it is paused
+        render::set_host_performance_mode(true);
+        open_mod(2);
+        print_shown("in Graphics Overhaul, Performance Mode on");
+        const auto drawn = render::host_lighting(), kept = render::published_host_lighting();
+        check(has(u"Paused") && !drawn.water.ocean && !drawn.live_reflections && !drawn.neon_indicators && drawn.fog == 0 &&
+                  drawn.street_lamps == 0 && !drawn.dynamic_shadows && kept.water.ocean && kept.water.caustics && kept.street_lamps == 1,
+              "Performance Mode: the game's own lighting without dynamic shadows is drawn, the overhaul's settings are kept, and its page reads Paused");
+        render::set_host_performance_mode(false);
+        open_mod(2);
+        check(!has(u"Paused") && render::host_lighting().water.caustics && render::host_lighting().street_lamps == 1,
+              "Performance Mode off: the overhaul's look is back");
 
         open_graphics_section(GraphicsSection::enhancements);
         check(has(u"Scene Refinements") && has(u"Live Reflections") && has(u"Foliage Season") && has(u"Original") &&

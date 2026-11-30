@@ -1270,8 +1270,10 @@ struct DebugViewer::Impl {
 
     // Per-frame inputs of the retail shadows (research/SHADOWS.md). `board_world`
     // maps board-root bind space to world (the posed deck part).
+    // ==== performance mode ==== no dynamic shadows (render/host_sky.hpp retail_host_lighting): their fits are not worked out either
+    bool shadows_wanted() const { return options.dynamic_shadows && !render::host_performance_mode(); }
     void apply_retail_shadows(const Mat4& board_world) {
-        if (options.dynamic_shadows) {
+        if (shadows_wanted()) {
             // 827FC4D0 centres the depth range on the flagged scene instance's AABB
             // (INFERRED: the player skater): the posed character, else the board.
             const std::size_t end = std::min(player_vertex_end, posed_board.size()); // the player only, not the living world actors
@@ -3680,7 +3682,7 @@ struct DebugViewer::Impl {
         // while the location's use_world_onto_object_shadow is set (and RenderMan+0x34784 is clear: never set in the port). HOST: the
         // K key / --no-dynamic-shadows also turns it off. Same camera as the cascades.
         params.world_shadow = {};
-        if (retail_shadows && options.dynamic_shadows) {
+        if (retail_shadows && shadows_wanted()) {
             params.world_shadow.pass = !world_skatepark;
             params.world_shadow.draw = retail_shadows->world_onto_object_shadow;
             params.world_shadow.settings = retail_shadows->world;
@@ -3694,7 +3696,7 @@ struct DebugViewer::Impl {
         params.park_shadow = {};
         if (retail_shadows) {
             params.park_shadow.park = park_shadow_world();
-            params.park_shadow.draw = params.park_shadow.park && options.dynamic_shadows;
+            params.park_shadow.draw = params.park_shadow.park && shadows_wanted();
             params.park_shadow.settings = retail_shadows->park;
             params.park_shadow.centre_mask = retail_shadows->park_cascades.centre_mask;
             params.park_shadow.sun = host_shadow_sun(world_sun());

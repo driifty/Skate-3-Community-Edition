@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <memory>
@@ -77,6 +78,14 @@ struct HostLighting {
     bool neon_indicators = false;
     bool scene_refinements = false;
     int foliage_season = 0;
+    // Water (the Graphics Overhaul's Water section; map.frag host_ocean_colour, research/WATER.md 7c), with Live Reflections:
+    // ocean, the sea's own shader (off: the pools' ripples on the sea too, and the retail sea's fake reflections); the planar
+    // reflection's size (reflection_detail 0 640 x 360, 1 960 x 540, 2 1280 x 720, 3 1920 x 1080); and the sea's parts.
+    struct Water {
+        bool ocean = true;
+        int reflection_detail = 2;
+        bool fine_waves = true, shore_foam = true, caustics = true, glitter = true, whitecaps = true, crest_light = true;
+    } water;
 };
 inline std::mutex& host_sky_mutex() { static std::mutex m; return m; }
 inline HostLighting& host_lighting_storage() { static HostLighting l; return l; }
@@ -144,7 +153,30 @@ inline std::vector<std::array<float, 4>> group_lamp_heads(const std::vector<std:
 inline std::shared_ptr<const HostLamps>& host_lamps_storage() { static std::shared_ptr<const HostLamps> l; return l; }
 inline std::shared_ptr<const HostLamps>& host_lamps_override_storage() { static std::shared_ptr<const HostLamps> l; return l; }
 inline std::optional<std::array<float, 4>>& host_lamp_cursor_storage() { static std::optional<std::array<float, 4>> c; return c; } // xyz, size
-inline HostLighting host_lighting() { std::scoped_lock lock(host_sky_mutex()); return host_lighting_storage(); }
+// ==== performance mode ==== Game Settings > Video Settings > Performance Mode (config.ini performance_mode, research/PERFORMANCE.md 9):
+// the most frames a second, whatever it costs the picture (user, 2026-11-30: "like no shadows low render distance anything to make it
+// run better"). While it is on the renderer draws the game's own lighting whatever the mods published (their settings are kept and
+// come back when it is off): no Graphics Overhaul lighting, sky, lamps, fog, reflections, ocean or glow paint, so every map.frag
+// feature block is out of the frame's pipeline variant, and no dynamic shadows (the baked lightmaps' stay). The other cuts read it
+// too: the simple shader (map.frag OFF_PROGRAMS: the world and characters on the plain path, the sky and water on their programs)
+// with its depth pre-pass (vk_renderer.cpp mp_depth_prepass), the render distance (performance_draw_distance), no bloom
+// (record_bloom), the shadow atlases kept (record_shadow_passes), no MSAA from the next start (main.cpp), the shadow fits
+// (debug_viewer.cpp shadows_wanted). The game keeps its full resolution (user: "its gotta be at 1440p").
+inline std::atomic<bool>& host_performance_mode_storage() { static std::atomic<bool> on{false}; return on; }
+inline bool host_performance_mode() { return host_performance_mode_storage().load(std::memory_order_relaxed); }
+inline void set_host_performance_mode(bool on) { host_performance_mode_storage().store(on, std::memory_order_relaxed); }
+// Performance Mode's render distance: world clusters whose box is farther from the camera than this are not drawn (the sky, water and
+// boxes over 250 m across are: visibility.hpp DrawCluster::keep_far).
+inline constexpr float performance_draw_distance = 300.f;
+inline HostLighting performance_host_lighting() {
+    HostLighting l; // the defaults are the game's own renderer
+    l.dynamic_shadows = false;
+    l.water.ocean = false;
+    return l;
+}
+// What the renderer draws: the mods' lighting, or Performance Mode's. published_host_lighting: what the mods set.
+inline HostLighting published_host_lighting() { std::scoped_lock lock(host_sky_mutex()); return host_lighting_storage(); }
+inline HostLighting host_lighting() { return host_performance_mode() ? performance_host_lighting() : published_host_lighting(); }
 inline void set_host_lighting(const HostLighting& l) { std::scoped_lock lock(host_sky_mutex()); host_lighting_storage() = l; }
 // The lamps in use: a mod's list for this district when it set one, else the detected ones.
 inline std::shared_ptr<const HostLamps> host_lamps() {

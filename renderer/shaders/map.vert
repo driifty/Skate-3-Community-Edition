@@ -1,4 +1,9 @@
 #version 450
+// HOST ==== performance mode ==== the worldinvariant variant (renderer/CMakeLists.txt): the depth pre-pass (depth_only.frag) and
+// the full draw give each vertex the same depth. Only Performance Mode's pipelines take it, so the others stay as they were.
+#ifdef SKATE3_INVARIANT_POSITION
+invariant gl_Position;
+#endif
 layout(set=0,binding=1,std430) readonly buffer Materials {uvec4 materials[];};
 #if defined(SKATE3_NATIVE_CHARACTER) || defined(SKATE3_NATIVE_WORLD)
 #extension GL_EXT_nonuniform_qualifier : require
@@ -22,7 +27,8 @@ layout(location = 12) in float in_binormal_z; // S3SKTR05 aliases the final four
 
 // The frame block (map.frag ShadowFrame, binding 10): only g_fAnimationTime, its `water_time` member (GraphicsMan+0x443D0, device
 // parameter 0xE5A76988, written by Sk8::WorldPresentation::Update 0x82791628; vk_renderer.cpp ShadowUniform asserts the offset).
-layout(set = 0, binding = 10, std140) uniform ShadowFrame { layout(offset = 336) vec4 water_time; } s3_frame;
+// ==== the ocean ==== host_ocean (vk_renderer.cpp asserts its offset too): w the lift from the sea plane to its waterline.
+layout(set = 0, binding = 10, std140) uniform ShadowFrame { layout(offset = 336) vec4 water_time; layout(offset = 18064) vec4 host_ocean; } s3_frame;
 
 layout(push_constant) uniform Push {
     mat4 view_projection;
@@ -52,13 +58,17 @@ layout(location = 11) out vec2 native_uv2;
 layout(location = 12) out vec2 tree_noise_uv;
 
 void main() {
-    gl_Position = pc.view_projection * vec4(in_position, 1.0);
+    // ==== the ocean ==== with the overhaul's water the sea (water_surface + water_ocean, not the horizon backdrop) is drawn at the
+    // waterline its pilings and fake reflections were made for (vk_renderer.cpp build_ocean_field: ocean_lift), not 1.2 m under it.
+    vec3 position = in_position;
+    if ((materials[3u * in_material + 1u].w & 0x38000000u) == 0x28000000u) position.y += s3_frame.host_ocean.w;
+    gl_Position = pc.view_projection * vec4(position, 1.0);
     uv = in_uv;                        // writer's V flip and row flip cancel: sample as stored
     lightmap_uv = abs(in_lightmap_uv); // sign bits carry frame data (pipeline convention)
     native_uv2 = in_lightmap_uv;       // character UV1: preserve signed authored coordinates
     decal_uv = in_decal_uv;            // third UV set (decal role)
     material = in_material;
-    world_position = in_position;      // map geometry is authored in world space
+    world_position = position;         // map geometry is authored in world space
     world_normal = in_normal;
     world_tangent = in_tangent;
     // Input bridge until original native vertex fetches are patched. The native

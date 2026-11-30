@@ -104,6 +104,7 @@ inline constexpr float exposure_ev_min = -3.f, exposure_ev_max = 3.f, exposure_e
 struct Config {
     std::optional<float> max_fps;
     std::optional<bool> fps_counter;
+    std::optional<bool> performance_mode;      // ==== performance mode ==== unset = off
     std::optional<bool> online_speed;
     std::optional<bool> world_dmos;            // unset = on (world_dmos::enabled's default)
     std::optional<float> online_speed_percent; // [dev]
@@ -145,12 +146,24 @@ inline constexpr float input_delay_ms_max = 500.f;
 // ==== pad poll rate ==== the [dev] pad_poll_hz range and default: 60 = one read per game tick (TU3), 0 = every frame (HOST).
 inline constexpr int default_pad_poll_hz = 60, pad_poll_hz_max = 1000;
 
+// ==== performance mode ==== the one-line comment save_setting writes above performance_mode in a file that lacks it.
+inline constexpr const char* performance_mode_description =
+    "Performance Mode (on / off): the most frames a second: simpler shading (no shine or reflections), no shadows, bloom, "
+    "anti-aliasing (from the next start) or Graphics Overhaul, the world's detail drawn 300 m around you. Also in Game Settings > "
+    "Video Settings.";
+
 inline const char* default_text =
     "# Skate 3 Native playtest settings. Save this file and restart the game to apply them.\n"
     "\n"
     "# Frame-rate cap (frames per second). 0 = uncapped. F3 turns the cap off and on while playing.\n"
     "max_fps = 300\n"
     "fps_counter = off\n"
+    "\n"
+    "# Performance Mode (on / off): the most frames a second, for slower graphics cards or streaming while you play. The game\n"
+    "# keeps its resolution but is drawn with simpler shading (no shine or reflections) and without shadows, bloom,\n"
+    "# anti-aliasing (from the next start) or the Graphics Overhaul (it waits until this is off); the world's detail is drawn\n"
+    "# only 300 m around you. Off = the normal look. Also in Game Settings > Video Settings.\n"
+    "performance_mode = off\n"
     "\n"
     "# Online speed (on / off): the game runs 3.3% faster, like the real game online (and the comp community's mod).\n"
     "online_speed = on\n"
@@ -322,6 +335,9 @@ inline Config load(const std::filesystem::path& path) {
         } else if (key == "fps_counter") {
             config.fps_counter = parse_bool(value);
             if (!config.fps_counter) std::cout << "CONFIG line " << number << ": fps_counter needs on or off, got \"" << value << "\"\n";
+        } else if (key == "performance_mode") {
+            config.performance_mode = parse_bool(value);
+            if (!config.performance_mode) std::cout << "CONFIG line " << number << ": performance_mode needs on or off, got \"" << value << "\"\n";
         } else if (key == "online_speed") {
             config.online_speed = parse_bool(value);
             if (!config.online_speed) std::cout << "CONFIG line " << number << ": online_speed needs on or off, got \"" << value << "\"\n";

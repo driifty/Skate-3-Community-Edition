@@ -32,11 +32,68 @@ LIVE AREAS (as of 2026-11-29; the latest entry for each is in full below; GitHub
   colour cubes, terrain, sun map, fog and sky; Locations "New San Van" with headers. research/SKATE2_WORLD.md.
 - Mods: DEBUG CAMERA TOGGLE, DRIFTY'S feature/ce-mods-nov26 MERGED (pushed). Media Controls, Neon Indicators, custom cosmetics are footnotes.
 - Camera / clock: NO BIG-AIR SLOW MOTION (pushed).
+- GPU load / performance: PERFORMANCE MODE, then GPU LOAD: FRAME FEATURE VARIANTS (committed on optimization; main fast-forward + push asked of CE main). research/PERFORMANCE.md 8-9.
+- Water: THE OCEAN (committed on optimization with the above). research/WATER.md 7c.
 - Cheat codes: ONION (pushed); TU3's codes are in research/CHEAT_CODES.md.
 - Playtest builds: made by the CE main session (tools/make_playtest.py, docs/TEST_FOLDER.md; layout in SKATE 3 CPP SYNC); older build entries are footnotes.
 - Entries below that say "not pushed" / "not merged" (online, cosmetics, launcher, Drifty merge, Skate 1, Skate 2, cosmetics meshes, rings multi-select, Skater XL grinds) are out of date: everything up to 5a629e8a is pushed.
 
 ENTRIES, NEWEST FIRST
+
+COMMUNITY EDITION: PERFORMANCE MODE (2026-11-30, branch `optimization`, worktree ..\skate3-ce-blender-challenges; session ce-mods-a;
+user: "make a performance mode aim for it to look close to retail ... aim for the highest FPS while keeping the game playable", "like no
+shadows low render distance anything to make it run better", "go for 1500", "its gotta be at 1440p", "Fix the simple shader have this as
+a toggle ... keep the normal shaders too for when it's toggled off"). research/PERFORMANCE.md 9; docs/MODDING.md.
+- Done: Game Settings > Video Settings > Performance Mode (after FPS Counter), config.ini `performance_mode` (added once
+  to an old file so the launcher lists it), `--performance-mode on|off`. On: the overhaul paused (its settings kept, Enabled reads
+  Paused), no shadows / bloom / glow paint, the simple shader (map.frag OFF_PROGRAMS: world + characters on the plain path with a
+  light curve fitted to the programs' output; sky and water programs kept), a depth pre-pass, render distance 300 m (water and big
+  meshes kept), shadow atlases recorded once, the x1.41 composite in place, no MSAA from the next start. Native resolution.
+- Also: remembered pipeline variants no longer delay the frame's own (a cold one cost ~27 s every launch); bloom's chain skipped when
+  bloom is off (same picture).
+- Measured (4070 Ti SUPER, 1440p native, hidden): DownTown ~585 -> ~1,400-1,480 fps, University ~430 -> ~1,120-1,240 fps.
+- Checked: normal shaders 0 px against main's exe (DownTown, University); Performance Mode screenshots vs the normal shaders (DownTown,
+  University, Industrial harbour); ctest 232/232 (mods_check covers Paused and the lighting; playtest_config the key; rendering none).
+- NOT checked: the Video Settings row by hand; night; custom / Skater XL maps; a high view of the 300 m cut; the last two changes'
+  speed (water programs kept, keep_far) because a testing build of the game was using the GPU; the in-game row's MSAA note.
+- User tested the test folder (.TESTING BUILDS\Skate 3 Community Edition - Performance Mode): "cool looks good push it".
+- Open: University short of 1,500 (alpha-tested trees' overdraw); the sky program holds the world variant at ~112 registers.
+  Committed on `optimization` (with THE OCEAN and FRAME FEATURE VARIANTS); main fast-forward and push asked of CE main.
+
+COMMUNITY EDITION: THE OCEAN: A SEA SHADER FOR THE HARBOURS (2026-11-30, branch `optimization`, worktree ..\skate3-ce-blender-challenges;
+session ce-mods-a; user: "the water near industrial at naval looks really wrong have that have a separate shader ... go as hard as you
+can on making it look cool and then we'll tone it down for performance after"). research/WATER.md 7c.
+- Cause: Industrial's sea plane is at -7.707 but its waterline (the pilings, the retail ocean.reflection fake reflections) is -6.50;
+  the overhaul's water reflected at the plane and bent it hard, so fakes, real reflection and floating pilings all showed.
+- Done: water_ocean flag (ocean.default + the horizon backdrop); map.frag host_ocean_colour (16 waves + noise filtered
+  into roughness, planar reflection at the waterline, Fresnel, GGX sun + glitter, crest light, whitecaps, shore foam, caustics on
+  what stands over the sea); map.vert lifts the sea to its waterline; ocean.reflection hidden with the overhaul's water;
+  vk_renderer.cpp build_ocean_field (shore distance field, map binding 19, frame block host_ocean / host_ocean_field); planar
+  reflection tile 1280 x 720. SKATE3_WATER_TRACE=1 lists water materials.
+- Checked: screenshots (Industrial pier / under it / promenade / bay, University reservoir, Downtown horizon); ctest 232/232;
+  0 validation messages. Cost at the naval view 1440p: +0.41 ms GPU with the overhaul's water.
+- Water section (user: "add a water section in the graphics overhaul have presets for quality on the water with manual toggles
+  too"): Options > Mods > Graphics Overhaul > Water: Water Quality Low / Medium / High (default) / Ultra (Custom when a part is
+  changed), Live Reflections, Ocean, Reflection Detail (640x360 .. 1920x1080, fixed-size images: resizing in the frame lost the
+  GPU), Fine Waves, Shore Foam, Caustics, Sun Glitter, Whitecaps, Crest Light; saved and in presets; each a variant mask bit.
+  docs/MODDING.md (table), research/WATER.md 7c; mods_check covers the page.
+- Open: the skater is not reflected; night not looked at; the presets' costs not measured in a clean A/B. Committed on `optimization`.
+
+COMMUNITY EDITION: GPU LOAD: FRAME FEATURE VARIANTS OF THE MAP PIPELINES (2026-11-30, branch `optimization` from main 1e33d6c7,
+worktree ..\skate3-ce-blender-challenges; session ce-mods-a; user: "some play testers are reporting the game is eating there GPU
+massively like they can't even screenshare on discord, he's on 3070 too", "Even capping the FPS doesn't fix it", "1. Including driftys
+graphics mod as it's pretty big performance tank"). research/PERFORMANCE.md 4.16 and 8.
+- Measured (section 8): a cap does cut the load here (University 1440p 58% at 300, 24% at 60), video memory 1.3-1.7 GB and flat;
+  a 3070 is at full load above ~250 fps at 1440p / ~125 at 4K. A 60 cap that still breaks Discord points at the capture path
+  (NVIDIA "Vulkan/OpenGL present method: Prefer layered on DXGI swapchain"), not checked on a 3070; the tester's numbers were asked for.
+- New diagnostic SKATE3_SHADER_STATS=1 (driver register counts): world map.frag 151 registers, character 168 + spills.
+- Done: map.frag `s3_frame_off` (constant_id 1) gates the HOST / Graphics Overhaul blocks; vk_renderer.cpp
+  map_frame_off / select_map_variant / compile_map_pipelines(layout, mask, workers): a pipeline set per frame mask, compiled in the
+  background, remembered in local/cache/map-variants.txt; SKATE3_MAP_VARIANTS=0 off. GPU per frame 13-19% lower where an overhaul
+  setting is off (University 2.53 -> 2.17 ms, DownTown 2.24 -> 1.85 ms, 1440p), ~3% with everything on.
+- Checked: 0 px paused screenshots off vs on in six scenes (University x3, DownTown x2, snow sesh pack); ctest 232/232.
+- Open: the overhaul's own costs when on (lamps ~0.5 ms, Dynamic Lighting + heavy fog ~0.5 ms, water planar reflections ~0.45-0.6 ms
+  at the University channel); material split (stand-in path ~0.3 ms); the character shader. Committed on `optimization`.
 
 COMMUNITY EDITION: SKATER XL GRIND SPLINES: TOO LOW, NO COLLISION UNDER (2026-11-29, branch `skaterxl` from 11e89ac3, worktree
 ..\skate3-ce-skaterxl (removed); session ce-skaterxl-bugs; user: "theres a major issue with splines, alot are placed too low and so sliding

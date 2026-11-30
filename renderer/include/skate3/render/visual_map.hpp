@@ -95,6 +95,9 @@ inline constexpr std::uint32_t host_detail_graph_mask = 1u << 31; // in reserved
 // board parts (skater materials, never water; map.frag reads board_part only without water_surface). Bit 30 in Drifty's
 // feature/ce-mods-nov26; 28 since its merge into main (30 is host_pbr, 31 host_detail: no free bit left).
 inline constexpr std::uint32_t water_horizon = 1u << 28;
+// HOST (Graphics Overhaul water, research/WATER.md "The ocean"): the sea (ocean.default, the horizon backdrop), with water_surface
+// only (bit 29 is a board part otherwise): map.frag shades it with host_ocean_colour instead of the pools' host_water_colour.
+inline constexpr std::uint32_t water_ocean = 1u << 29;
 inline constexpr std::uint32_t actor_slot_shift = 16;
 } // namespace visual_material_flags
 

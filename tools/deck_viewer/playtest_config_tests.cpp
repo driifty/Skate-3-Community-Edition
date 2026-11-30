@@ -50,6 +50,21 @@ int main() {
             const auto lw = pc::load(on);
             require(lw.living_world && *lw.living_world, "living_world = on reads");
         }
+        // ==== performance mode ==== off in the default file; on read; a bad value ignored; a file without it gets it from
+        // save_setting (main.cpp adds it once, so the launcher lists it), above the first section.
+        require(config.performance_mode && !*config.performance_mode, "default file has performance_mode = off");
+        {
+            const auto on = dir / "performance.ini";
+            write_bytes(on, "performance_mode = on\n");
+            require(pc::load(on).performance_mode.value_or(false), "performance_mode = on reads");
+            write_bytes(on, "performance_mode = fast\n");
+            require(!pc::load(on).performance_mode, "a bad performance_mode is ignored");
+            write_bytes(on, "max_fps = 300\n[mods]\ngraphics_overhaul = on\n");
+            require(pc::save_setting(on, "performance_mode", "off", pc::performance_mode_description), "performance_mode added");
+            const std::string added = read_bytes(on);
+            require(added.find("performance_mode = off") < added.find("[mods]") && !pc::load(on).performance_mode.value_or(true),
+                    "a file without performance_mode gets it above its first section");
+        }
 
         // Saving into the default file changes that one line only (and keeps its line endings).
         const std::string before = read_bytes(fresh);

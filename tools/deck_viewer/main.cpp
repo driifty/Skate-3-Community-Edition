@@ -2390,6 +2390,7 @@ std::string load_timing_kind(const std::optional<MapTravelRequest>& a){
 // later run_viewer of the process (a scene / map travel parses the original arguments again).
 std::optional<float> g_session_exposure_ev;
 std::optional<bool> g_session_fps_counter;
+std::optional<bool> g_session_performance_mode; // ==== performance mode ==== the Video Settings row's choice this launch
 // ==== mods ==== The mods the player switched in Game Settings > Mods during this launch (mod id -> on): they win over config.ini
 // [mods] and --mod in every later run_viewer of the process, as the exposure above.
 std::map<std::string,bool> g_session_mods;
@@ -2544,6 +2545,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // arrow in play (written back to the --config file, playtest_config::save_exposure_ev).
         float exposure_ev=0.f;std::optional<float> exposure_ev_arg;std::filesystem::path exposure_config;
         bool fps_counter = false;
+        // ==== performance mode ==== config.ini performance_mode, --performance-mode on|off (render/host_sky.hpp host_performance_mode)
+        bool performance_mode = false;
+        bool msaa_asked = false; // --msaa / --no-aa given: Performance Mode leaves the sample count alone
         // ==== mods ==== the launcher's word for the built-in mods (mod id -> on): config.ini [mods] graphics_overhaul / hud_colours /
         // custom_logos, then --mod <id>=on|off (--mods off = none). A mod it does not name keeps the choice saved in the game.
         std::map<std::string,bool> mod_launcher;
@@ -2948,6 +2952,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const auto id=skate3::modding::mod_id(v.substr(0,eq));const auto on=eq==std::string::npos?std::optional<bool>(true):playtest_config::parse_bool(v.substr(eq+1));
                 if(!id||!on)throw std::invalid_argument("--mod expects <mod>=on|off (clean-replays, custom-logos, graphics-overhaul, hud-colours, media-controls, party-play-plus, regular-board-catch, skater-trail): "+v);
                 mod_launcher[*id]=*on;continue;}
+            if(arg=="--performance-mode"&&i+1<argc){ // ==== performance mode ==== on / off (overrides config.ini performance_mode)
+                const auto on=playtest_config::parse_bool(argv[++i]);if(!on)throw std::invalid_argument(std::string("--performance-mode expects on or off: ")+argv[i]);
+                performance_mode=*on;continue;}
             if(arg=="--mods"&&i+1<argc){ // ==== mods ==== --mods off / on: every built-in mod
                 const auto on=playtest_config::parse_bool(argv[++i]);if(!on)throw std::invalid_argument(std::string("--mods expects on or off: ")+argv[i]);
                 for(const auto& m:skate3::modding::builtin_mods())mod_launcher[m.id]=*on;continue;}
@@ -3042,6 +3049,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const auto config=playtest_config::load(argv[++i]);
                 if(config.max_fps)options.max_frame_rate=*config.max_fps;
                 if (config.fps_counter) fps_counter = *config.fps_counter;
+                if (config.performance_mode) performance_mode = *config.performance_mode;
+                else playtest_config::save_setting(argv[i], "performance_mode", "off", playtest_config::performance_mode_description); // ==== performance mode ==== once, so the launcher lists it
                 // ==== playtest ==== online speed is on unless config.ini says off (user, 2026-11-27: "have online speed on by default");
                 // a run without a config.ini (dev / scripted runs) stays at 60 Hz unless --online-speed
                 online_speed=config.online_speed.value_or(true);
@@ -3090,7 +3099,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 debug_camera_test=std::pair{std::stoull(v.substr(0,c)),std::stoull(v.substr(c+1))};debug_camera_enabled=true;continue;}
             if (arg == "--vsync") { options.vsync = true; continue; }
             if ((arg == "--max-frame-rate" || arg == "-max-frame-rate") && i + 1 < argc) { options.max_frame_rate = std::max(0.f, std::stof(argv[++i])); continue; } // 0 = uncapped; F4 toggles it in play
-            if (arg == "--no-aa") { options.msaa_samples = 1; continue; }
+            if (arg == "--no-aa") { options.msaa_samples = 1; msaa_asked = true; continue; }
             if (arg == "--screenshot-window") { options.screenshot_window = true; continue; } // --screenshot saves the window image (after the upscale)
             if (arg == "--no-board-model") { load_retail_board = false; continue; }
             if (arg == "--wire-volumes") { wire_volumes = true; continue; }
@@ -3237,7 +3246,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             else if(arg=="--inspection-look") inspection_look=vec3_arg(argv[++i]);
             else if(arg=="--inspection-scale") {inspection_scale=std::stof(argv[++i]);if(!std::isfinite(inspection_scale)||inspection_scale<=0.f)throw std::invalid_argument("inspection scale must be finite and positive");}
             else if (arg == "--frames") options.frames = std::stoull(argv[++i]);
-            else if (arg == "--msaa") options.msaa_samples = static_cast<std::uint32_t>(std::stoul(argv[++i]));
+            else if (arg == "--msaa") { options.msaa_samples = static_cast<std::uint32_t>(std::stoul(argv[++i])); msaa_asked = true; }
             else if (arg == "--upscale") { // presentation only: the 1280x720 image in a larger window
                 const std::string v = argv[++i];
                 options.upscale = v == "nearest" ? UpscaleFilter::nearest : v == "linear" ? UpscaleFilter::linear
@@ -3806,6 +3815,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // A played demo is somebody's recorded run with their skater: nothing of it (stats, spots, settings changed while it
         // plays) goes into the player's save, for the rest of this process.
         if(demo_play_path)assets::ProfileSave::set_frozen(true);
+        // ==== performance mode ==== this launch's choice (the Video Settings row's, else config.ini / --performance-mode), for the
+        // renderer (render/host_sky.hpp: the retail look and its cheaper passes)
+        render::set_host_performance_mode(g_session_performance_mode.value_or(performance_mode));
+        // ... and its anti-aliasing: none. The sample count is the renderer's from its start (every scene pipeline is built for it), so
+        // a choice made in the Video Settings row reaches it at the next start; the rest of the mode switches at once.
+        if(render::host_performance_mode()&&!msaa_asked)options.msaa_samples=1;
         // ==== demo render ==== the video's size is the size every pass renders at (render_resolution.hpp Mode::fixed), whatever the
         // window and the monitor are; no vsync, no frame cap, no live pad. The sound is mixed by the video's clock (paced mixing:
         // each video frame's samples after its picture) and nothing reaches the speakers.
@@ -5204,6 +5219,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if (!config.empty())
                     playtest_config::save_setting(config, "fps_counter", enabled ? "on" : "off",
                         "Show the FPS counter. Also available in Game Settings > Video Settings.");
+            });
+            // ==== performance mode ==== the row switches the renderer at once and saves the choice (config.ini performance_mode)
+            video->set_performance_mode(render::host_performance_mode(), [config = exposure_config](bool enabled) {
+                g_session_performance_mode = enabled;
+                render::set_host_performance_mode(enabled);
+                std::cout << "PERFORMANCE_MODE " << (enabled ? "on" : "off") << '\n';
+                if (!config.empty())
+                    playtest_config::save_setting(config, "performance_mode", enabled ? "on" : "off", playtest_config::performance_mode_description);
             });
         }
         const auto win32 = std::static_pointer_cast<viewer::Win32Window>(viewer.share_window());
