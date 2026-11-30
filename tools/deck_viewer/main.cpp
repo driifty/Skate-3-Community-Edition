@@ -2390,6 +2390,7 @@ std::string load_timing_kind(const std::optional<MapTravelRequest>& a){
 // later run_viewer of the process (a scene / map travel parses the original arguments again).
 std::optional<float> g_session_exposure_ev;
 std::optional<bool> g_session_fps_counter;
+std::optional<bool> g_session_colour_grade; // ==== colour grade toggle ==== switched in the game this launch
 // ==== mods ==== The mods the player switched in Game Settings > Mods during this launch (mod id -> on): they win over config.ini
 // [mods] and --mod in every later run_viewer of the process, as the exposure above.
 std::map<std::string,bool> g_session_mods;
@@ -2544,6 +2545,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // arrow in play (written back to the --config file, playtest_config::save_exposure_ev).
         float exposure_ev=0.f;std::optional<float> exposure_ev_arg;std::filesystem::path exposure_config;
         bool fps_counter = false;
+        bool colour_grade_setting = true; // ==== colour grade toggle ==== config.ini colour_grade
         // ==== mods ==== the launcher's word for the built-in mods (mod id -> on): config.ini [mods] graphics_overhaul / hud_colours /
         // custom_logos, then --mod <id>=on|off (--mods off = none). A mod it does not name keeps the choice saved in the game.
         std::map<std::string,bool> mod_launcher;
@@ -2778,6 +2780,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // (unset = on), never in a --hidden run; --build-id N stands in for launch.bat's BUILD_ID
         std::optional<bool> discord_arg,discord_config;std::string discord_build_id;
         bool media_send_arg=false; // ==== Media Controls mod ==== --media-send: send its commands even in a --hidden run
+        // ==== gpu load ==== HOST (user 2026-11-29: "my graphics card maxes out beyond belief ... cause my whole pc to die"): the
+        // present mode follows --vsync / --no-vsync, else config.ini's vsync (unset = on); --hidden (scripted) runs stay uncapped
+        // by the display. background_fps: the frame cap while another program's window has the focus (0 = no cap of its own).
+        std::optional<bool> vsync_arg,vsync_config;float background_fps=playtest_config::default_background_fps,gpu_limit=100.f;
         for (int i = 3; i < argc; ++i) {
             const std::string arg = argv[i];
             // Rendering only: physics stays on the profile's fixed timestep (accumulator below).
@@ -3037,11 +3043,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--host-board-camera"){host_board_camera=true;continue;} // ==== camera ==== diagnostic: the old board-tied riding subject
             if(arg=="--camera-invert-x"){camera_invert_x=true;continue;} // ==== camera ==== the game's camera invert X option (off by default)
             if(arg=="--camera-invert-y"){camera_invert_y=true;continue;} // ==== camera ==== the game's camera invert Y option (off by default)
-            if (arg == "--no-vsync") { options.vsync = false; continue; } // the default; kept for existing launchers
+            if (arg == "--no-vsync") { vsync_arg = false; continue; } // ==== gpu load ==== overrides config.ini's vsync
+            if (arg == "--gpu-limit" && i + 1 < argc) { gpu_limit = std::clamp(std::stof(argv[++i]), 0.f, 100.f); continue; } // ==== gpu load ====
             if(arg=="--config"&&i+1<argc){ // ==== playtest ==== the testers' config.ini next to run.bat (playtest_config.hpp)
                 const auto config=playtest_config::load(argv[++i]);
                 if(config.max_fps)options.max_frame_rate=*config.max_fps;
+                if(config.vsync)vsync_config=*config.vsync;                       // ==== gpu load ====
+                if(config.background_fps)background_fps=*config.background_fps;   // ==== gpu load ====
+                if(config.gpu_limit)gpu_limit=*config.gpu_limit;                   // ==== gpu load ====
                 if (config.fps_counter) fps_counter = *config.fps_counter;
+                if (config.colour_grade) colour_grade_setting = *config.colour_grade;
                 // ==== playtest ==== online speed is on unless config.ini says off (user, 2026-11-27: "have online speed on by default");
                 // a run without a config.ini (dev / scripted runs) stays at 60 Hz unless --online-speed
                 online_speed=config.online_speed.value_or(true);
@@ -3088,7 +3099,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--debug-camera-test"&&i+1<argc){const std::string v=argv[++i];const auto c=v.find(',');
                 if(c==std::string::npos)throw std::invalid_argument("--debug-camera-test expects ON,SPAWN");
                 debug_camera_test=std::pair{std::stoull(v.substr(0,c)),std::stoull(v.substr(c+1))};debug_camera_enabled=true;continue;}
-            if (arg == "--vsync") { options.vsync = true; continue; }
+            if (arg == "--vsync") { vsync_arg = true; continue; } // ==== gpu load ====
             if ((arg == "--max-frame-rate" || arg == "-max-frame-rate") && i + 1 < argc) { options.max_frame_rate = std::max(0.f, std::stof(argv[++i])); continue; } // 0 = uncapped; F4 toggles it in play
             if (arg == "--no-aa") { options.msaa_samples = 1; continue; }
             if (arg == "--screenshot-window") { options.screenshot_window = true; continue; } // --screenshot saves the window image (after the upscale)
@@ -3257,6 +3268,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // HOST test plumbing (user 2026-11-11: "i keep hearing it"): a --hidden (scripted) run is silent like --mute-audio,
         // so automated runs never reach the speakers. --hidden-audio keeps the sound for work on the audio itself.
         if (options.hidden && !hidden_audio && !audio_out_chosen) menu_options.mute_audio = true;
+        options.vsync = vsync_arg ? *vsync_arg : !options.hidden && vsync_config.value_or(true); // ==== gpu load ====
         // HOST test plumbing (2026-11-11): the user plays on this PC while tests run; a --hidden run reading XInput took their pad
         // (a test skater sprinted / accepted a challenge on its own). Hidden runs ignore real controllers unless --hidden-controller.
         if (options.hidden && !hidden_controller) controller_enabled = false;
@@ -4362,6 +4374,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             loading_host->compact_loading(scene_picker||(arrival&&(arrival->scene||arrival->leave_scene||arrival->resume_career)));
 
             viewer::DebugViewerOptions placeholder;placeholder.width=options.width;placeholder.height=options.height;placeholder.vsync=options.vsync;
+            placeholder.max_frame_rate=options.max_frame_rate; // ==== gpu load ==== the loading screen keeps the game's frame cap (it ran uncapped)
             placeholder.hidden=options.hidden; // --hidden runs travel without ever showing (or focusing) a window
             placeholder.resolution=options.resolution;placeholder.validation=options.validation;placeholder.msaa_samples=options.msaa_samples;placeholder.print_controls=false;placeholder.debug_controls=false;placeholder.title=options.title;
             placeholder.upscale=options.upscale;
@@ -5205,6 +5218,19 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     playtest_config::save_setting(config, "fps_counter", enabled ? "on" : "off",
                         "Show the FPS counter. Also available in Game Settings > Video Settings.");
             });
+        }
+        { // ==== colour grade toggle ==== Video Settings > Colour Grade: applied at once, kept for the launch, written to config.ini
+            const bool grade_on = g_session_colour_grade.value_or(colour_grade_setting);
+            viewer.set_colour_grade(grade_on);
+            if (auto* video = menu ? menu->options_screen() : nullptr)
+                video->set_colour_grade(grade_on, [&viewer, config = exposure_config](bool enabled) {
+                    g_session_colour_grade = enabled;
+                    viewer.set_colour_grade(enabled);
+                    std::cout << "COLOUR_GRADE " << (enabled ? "on" : "off") << " (Video Settings)\n";
+                    if (!config.empty())
+                        playtest_config::save_setting(config, "colour_grade", enabled ? "on" : "off",
+                            "Colour grade (on / off): the map's colour correction (its colour cube). Also in Game Settings > Video Settings.");
+                });
         }
         const auto win32 = std::static_pointer_cast<viewer::Win32Window>(viewer.share_window());
         viewer::host::CustomLogoDrop logo_drop(!options.hidden && win32 ? static_cast<HWND>(win32->native().hwnd) : nullptr);
@@ -14105,7 +14131,19 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             cover.reset();
             previous=std::chrono::steady_clock::now(); // no catch-up for the time it waited
             return cancel_sent;};
+        viewer.set_gpu_limit(gpu_limit); // ==== gpu load ==== config.ini gpu_limit (100 = none)
         while ([&]{const skate3::viewer::frame_profile::Scope profile(skate3::viewer::frame_profile::render);return viewer.frame();}()) {
+            { // ==== gpu load ==== HOST: while another program has the focus (alt-tabbed), frames are held background_fps apart so the
+              // game stops loading the GPU / desktop at its full rate. The game clock is unchanged (physics keeps its fixed tick).
+                static std::chrono::steady_clock::time_point background_next{};
+                DWORD focus_process=0;GetWindowThreadProcessId(GetForegroundWindow(),&focus_process);
+                if(background_fps>0.f&&!options.hidden&&!options.embed_parent_window&&focus_process!=GetCurrentProcessId()){
+                    const auto period=std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(1.0/background_fps));
+                    const auto now=std::chrono::steady_clock::now();
+                    if(now<background_next)std::this_thread::sleep_until(background_next);
+                    background_next=std::max(background_next+period,now);
+                }else background_next={};
+            }
             if(render_job&&menu){ // ==== demo render ==== the headless copy draws the video; this game waits as it is, behind the black screen
                 auto job=std::move(*render_job);render_job.reset();
                 menu->close_render_settings();

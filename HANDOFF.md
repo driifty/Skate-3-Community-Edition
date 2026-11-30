@@ -38,6 +38,58 @@ LIVE AREAS (as of 2026-11-29; the latest entry for each is in full below; GitHub
 
 ENTRIES, NEWEST FIRST
 
+NEON SIGNS KEEP THEIR BRIGHTNESS AT NIGHT (2026-11-30, worktree mod-research/skate3-gpu-load, branch gpu-load, Claude side session;
+user: "can u make it so all the neon signs in the game keep there neon brightness when set to night time").
+- Cause: night is the Graphics Overhaul's night HDRI (or Sky Brightness down). map.frag's sky tint multiplies every lit world pixel by
+  host_sky_level (and adds lamp share), so the retail lit signs went as dark as the walls. In TU3 those signs are every
+  material_incandescent collection (incandescent.default / backlit / backlituvscroll / videoscreen / transparent; effects
+  baseincandescent / scrollincandescent / videoscreen / transparentincandescent, docs/rendering/ATTRIBULATOR_MATERIALS.md), whose
+  pixel programs are unlit (i_diffuse x m_params, no lightmap / sun): RECOVERED that they do not depend on the light level.
+- Fix: renderer/src/visual_map.cpp sets visual_material_flags::host_emissive on every retail `incandescent.*` material, the flag a
+  custom map's emission already uses, so map.frag leaves the sky tint, Dynamic Lighting, lamp light and lamp-head glow off them:
+  they draw as by day while the rest of the world darkens. No shader change. Not covered: Skate 1 worlds' decalincandescentmap
+  overlays (marked only as __skate1_decal) and neon painted with a non-incandescent material (Glow Painter covers those).
+- Test: skate3_rendering_tests test_incandescent_keeps_own_light (PASS 1168, University group skipped: no private/University.s3collision);
+  log rendering-tests-neon.log; build build/playtest Release, log build-neon-night.log.
+- Installed: G:\Skate 3 recomp\Skate 3 CE GPU Limit\skate 3.exe (SHA D3DF1F85...2BF1, sce-build.json rewritten); rollback
+  skate 3.exe.before-neon-night + gamedata\sce-build.json.before-neon-night. NOT checked in game (no game boot). Nothing committed.
+- Round 2 (user screenshot: University PCU Tickets OPEN sign still dark): that sign is not incandescent. It is on
+  obj_Signs_GL_UN_CCshops_02 drawn by environmentsimple.alphatest. tools/neon_dump (local research tool, added to the root
+  CMakeLists) dumped every material and exported 180 sign pages of University / DownTown / Industrial: the only neon pages left on a
+  lit program are CCshops_02 and DownTown's JorgenBrwRed (BREWERY). New flag host_neon_page (bit 23, look-slot byte, never with
+  colorize) on those; map.frag shows their saturated texels at their own hue x1.35 after the lighting, before the fog.
+  research/modding/NEON_SIGNS.md has the evidence and counts.
+- AUTO LAMPS REMOVED (user: "also get rid of all the lights on the skate 1 map and completely remove the auto lighter", "and get rid
+  of the skate 2 map lights"): viewer/src/debug_viewer.cpp no longer runs find_host_lamps; the district's HostLamps is published
+  without heads (district name kept for the Graphics Overhaul). Lamp lists, custom-map lights and Glow Painter bulbs still light;
+  Skate 1 / Skate 2 maps have no list, so no lamps. docs/MODDING.md and research/modding/STREET_LAMPS.md updated.
+- Round 2 checks: skate3_rendering_tests PASS 1171 (new neon-page asserts). skate3_mods_check now dies with 0xC0000409 right after
+  "each switch is reported for the launcher's config" (front end load), 28 ok; it does the same with this round's C++ changes backed
+  out (bisected), so it is environmental / pre-existing since the 10:50 glow run (192 ok). Not debugged. Installed 12:20 build:
+  SHA 1D41AA09...1BF8; rollback skate 3.exe.before-neon-pages + gamedata\sce-build.json.before-neon-pages. Not checked in game.
+
+UNIVERSITY LAMPS REMOVED + GLOW PAINTER LAMP BULBS (2026-11-30, worktree mod-research/skate3-gpu-load, branch gpu-load, Claude side
+session; user: "get rid off all of the lights in the uni district and keep them backed up somwhere else i want you to make a glow
+painter type tool when i can draw the lightbulbs on the texture of the lamp posts and it then emits and has all the settings the
+current lights have"). research/modding/STREET_LAMPS.md "University lamps removed; painted lamp bulbs", docs/MODDING.md Glow Painter.
+- University: modding/data/lamps/University.txt keeps only the 8 floodlights (user: "keep the flood lights in uni but only them"),
+  so no lamps and no detected lamps. DownTown and Industrial lists are empty too (user: "just do the same with indust and
+  downtown"; they had no floodlights); backups in G:\Skate 3 recomp\Lamp Backups\<District> 2026-11-30. CE Latest
+  (no rebuild) gets the same through a player file: builds/latest-skate1-spawn/gamedata/cache/files/local/mod-data/graphics-overhaul/
+  lamps/University.txt. Backup of all 30 University lists found on G:\ (5 versions) + the detected heads as a list:
+  G:\Skate 3 recomp\Lamp Backups\University 2026-11-30 (README, MANIFEST).
+- Glow Painter (already in GitHub main) gains Light per texture (Off / Small / Medium default / Large, .s3glow v3): a lamp texture's
+  paint glows with the street lamps (Auto / On / Off, Lamp Temperature) and every painted bulb on every placed copy of the texture is a
+  street lamp light (brightness, temperature or the paint's colour, lamp shadows, bloom). Controller painting at the screen's centre
+  (A pick / hold paint, LB / RB brush, X erase, Y repick, Back undo, LS Light, RS twice Clear, B close); mouse Light and Clear buttons.
+  Both editors keep the street lamps lit while open.
+- Code: renderer host_glow_paint.* (painted_lamps, publish_glow_lamps, publish_glow_paint_picker), vk_renderer.cpp (lookup bit 31,
+  word 0 = lamp level per frame), paint_glow.glsl / map.frag / paint_emission.frag, debug_viewer.cpp (picker published per map),
+  modding glow_painter.hpp, builtin_mods.cpp (refresh_painted_lamps, show_lamps adds them). Test: skate3_mods_check.
+- NOT checked in game: the bulbs' look at night, light count / spread on a fully painted University, rebuild time on a big district.
+- Installed: G:\Skate 3 recomp\Skate 3 CE GPU Limit\skate 3.exe (D:\Skate 3 (PC stays usable) shortcut), gamedata\sce-build.json SHA rewritten; rollback skate 3.exe.before-glow-painter + sce-build.json.before-glow-painter. skate3_mods_check 192 ok (mods-check-glow.log); build logs build-glow-painter.log / build-glow-check.log.
+- Nothing committed. The gpu-load worktree's other changes (GPU limit) are another session's, also uncommitted.
+
 COMMUNITY EDITION: SKATER XL GRIND SPLINES: TOO LOW, NO COLLISION UNDER (2026-11-29, branch `skaterxl` from 11e89ac3, worktree
 ..\skate3-ce-skaterxl (removed); session ce-skaterxl-bugs; user: "theres a major issue with splines, alot are placed too low and so sliding
 doesnt actually work it, and then also some splines dont have collision underneath on skater xl maps so there needs to be fix for that")
@@ -1165,3 +1217,44 @@ Example: `git show 8c13399c:HANDOFF.md | sed -n '87,98p'` prints the PLAYSTATION
 - MISSION AUDIT CHECKPOINTS: spline join, result routing, merged audit + parity scope, end-challenge routing (Codex) (2026-11-07..08) - 8c13399c L10055-10184; research/MISSION_SYSTEM_AUDIT.md
 - CUSTOM LOGOS IN THE LOCAL CE CLONE (Codex) (2026-11-17) - 8c13399c L10186; research/modding/CUSTOM_LOGOS_CE.md; open: deck / hat visual testing
 - NATE POP LANDING INVESTIGATION + RPCS3 COMPARISONS (Community Edition, Codex) (2026-11-21) - 8c13399c L10188-10459; research/NATE_POP_TIMING.md
+
+SKATE 1 LODS + BACK-FACE CULLING (2026-11-30, Claude side session; user: "pls make the skate 1 map use its lods and use backface culling").
+- Uncommitted in this tree (on top of the neon session's uncommitted work). Built build/playtest Release (build-skate1-lods.log, 0 errors).
+  NOT installed into Skate 3 CE GPU Limit. research/SKATE1_WORLD.md "Detail levels" has the rule, sources and checks.
+- Files: assets/include/skate3/assets/skate1_world.hpp, assets/src/skate1_world.cpp, assets/include/skate3/assets/world_district.hpp,
+  assets/src/world_district.cpp, renderer/src/visual_map.cpp (__skate1_cull), viewer/src/debug_viewer.cpp (skate1_lod_residency, Skate1Lod).
+- Hidden runs from build/skate1-lod-test (hard-linked Skate_3.iso, copied config.ini, own profile): Z_Zen 12 high / 204 low, X Games
+  7 high / 209 low, frames whole, validation 0. Not covered: skate3_district_check not rebuilt; no unit test for read_skate1_stream_lods.
+- Installed 2026-11-30: G:\Skate 3 recomp\Skate 3 CE GPU Limit\skate 3.exe (SHA 394A2339...20F8, sce-build.json rewritten); rollback
+  skate 3.exe.before-skate1-lods + gamedata\sce-build.json.before-skate1-lods.
+
+COLOUR GRADE TOGGLE + REPLAY EDITOR GRADE (2026-11-30, Claude side session; user: "make the map colour correction thing a toggle in
+video settings and make it so it appears in the replay editor"). Uncommitted, built (build-colour-grade.log, 0 errors), NOT run, NOT installed.
+- Why the editor had no grade: its frames set FrameParams::ice_postfx, so the park / ICE post chain (park_postfx.frag, uber stage 4)
+  replaces the fast uber (bloom.frag stage 5), and only the fast uber sampled the colour LUT.
+- Now: park_postfx.frag binding 5 = the colour LUT (written by ensure_park_post_targets / update_colour_lut via write_park_post_lut);
+  push w = 1 on the uber stage of an ICE frame with the grade on: the same LUT lookup as bloom.frag (HOST; park worlds without ICE unchanged).
+- Toggle: VulkanRenderer::set_colour_grade_enabled masks both; DebugViewer::set_colour_grade; OptionsScreen row_colour_grade (101) after
+  FPS Counter in Video Settings (screens 4 / 6) "Colour Grade On/Off"; config.ini colour_grade = on/off (playtest_config), saved on change.
+- Test plan: hidden run --demo-record, then --demo-play (opens the editor at the end) with --mission-shot-every, colour_grade on vs off.
+- Tested (hidden, build/skate1-lod-test): Skate 1 X Games clip via --demo-buffer-at, --demo-play opens the editor; config colour_grade on vs off: editor frames differ by mean 5 / 8 / 20 (RGB), on = the X Games cube's warm look; validation 0. University shows no difference (its cube cc_financial.rgb is missing in this build: pre-existing). The Video Settings row itself was not driven in a run.
+- Installed 2026-11-30: Skate 3 CE GPU Limit\skate 3.exe (SHA F0F89CF6...8221, includes the Skate 1 LOD work); rollback skate 3.exe.before-colour-grade + gamedata\sce-build.json.before-colour-grade.
+
+OPTIMIZE PASS (2026-11-30, Claude side session; user: "optimise the shit out of the game"). Uncommitted, built (build-optimize.log), NOT installed.
+- Measured (hidden, uncapped, build/skate1-lod-test, SKATE3_GPU_TIMING / GPU_PASSES / FRAME_PROFILE; scratchpad perf.ps1 / perf2.ps1).
+  User config caps the GPU at gpu_limit 75 (frame ~= GPU / 0.75): GPU time is what raises fps. 1440p University GO on: GPU 4.0 ms
+  (world 2.4, skater+board 1.07, reflection 0.12, post 0.12); GO off 3.4; MSAA 1 saves 0.25.
+- 1. renderer/src/visual_map.cpp sort_host_runs_spatially (called in debug_viewer after attach_map_islands): maps without TU3 islands
+  get each opaque material run in Morton order, so HOST cull blocks are full. Skate 1: 489,705 -> 237,117 blocks; 900p frame 3.54 -> 1.90 ms.
+- 2. add_host_clusters: blocks of one material run share a ClusterGroup (0x40000000 | material): one test per off-screen / non-resident run.
+  Skate 1 1440p cull_ms ~1.0 -> 0.71.
+- 3. Depth pre-pass (renderer/shaders/map_depth.frag, pipeline mp_depth_prepass, map.vert `invariant gl_Position`): plain opaque world
+  depth first; exact with the GREATER_OR_EQUAL world test. University 1440p world 2.40 -> 2.27 ms, GPU 4.03 -> 3.90. SKATE3_DEPTH_PREPASS=0 = off.
+- Not done: character / board pass (~1 ms at 1440p, ~0.5 ms fixed), Graphics Overhaul cost (+0.6 ms), translated world uber-shader.
+- Installed 2026-11-30: Skate 3 CE GPU Limit\skate 3.exe (SHA 96AD76A1C5563A00E66560F6CE4550B5BD0E44DC776286360F53682DE2D068F7); rollback skate 3.exe.before-optimize + gamedata\sce-build.json.before-optimize.
+- 2026-11-30 later (user: "85 fps with the custom renderer is just not going to cut it", then "just keep the optimisation u got now"):
+  profiled with the user's own Graphics Overhaul storage (copied into build/skate1-lod-test). Per-feature A/B at 2560x1377: street
+  lamps cost 3.3 ms of 7.2 ms GPU (every other feature <= 0.3 ms). Lamp grid 16 x 16 -> 32 x 32 cells and a circle (not square) stamp
+  per lamp (vk_renderer.cpp build_lamp_grid, map.frag host_lamp_mask, ShadowUniform stride 64 KB): GPU 7.2 -> 6.25 ms, 85 -> 101 fps
+  at gpu_limit 75 (141 fps at gpu_limit 100). Exact: the shader's own range test decides each lamp's light. Tried and reverted: a
+  subgroup-uniform lamp loop (subgroupOr of the masks): no gain. Not done: the remaining ~2.3 ms of lamp shading.

@@ -31,6 +31,8 @@ layout(push_constant) uniform Push {
     uvec4 extra;  // x render width, y exposure (float bits), w glass response
 } pc;
 
+// ==== optimize ==== the depth pre-pass (map_depth.frag) and the world pass must compute the same depth bit for bit
+invariant gl_Position;
 layout(location = 0) out vec2 uv;
 layout(location = 1) out vec2 lightmap_uv;
 layout(location = 2) flat out uint material;

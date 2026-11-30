@@ -44,6 +44,10 @@ inline constexpr std::uint32_t decal_shader = 1u << 1;  // Attribulator name sta
 inline constexpr std::uint32_t two_sided = 1u << 2;     // retail render flag 4 (INFERRED by the Rust writer)
 inline constexpr std::uint32_t dynamic_lit = 1u << 3;   // HOST: skater/board sun + ambient + normal map path (map.frag)
 inline constexpr std::uint32_t host_emissive = 1u << 26; // HOST (custom maps): an emissive material keeps its own light (SkateMaterial::host_emissive)
+// HOST (neon at night): a retail sign page with neon tubes drawn by a lit (non-incandescent) world program; map.frag lets its saturated
+// texels show at their own colour whatever the night does. Bit 23 is in the look-slot byte (16..23), which only colorize materials
+// (actors) use, so it is set only on world materials without colorize.
+inline constexpr std::uint32_t host_neon_page = 1u << 23;
 inline constexpr std::uint32_t host_sun_lit = 1u << 25; // HOST (custom maps): a world receiver lit live by the sun and sky (SkateMaterial::host_sun_lit); bit 25 since the online merge (14 is skate2_sky)
 inline constexpr std::uint32_t hair_passes = 1u << 4;   // strand alpha blend, never a fixed alpha cutoff
 inline constexpr std::uint32_t native_world = 1u << 6; // original world PS input bank
@@ -187,6 +191,12 @@ void attach_actor_instances(VisualMapData&, const assets::SkaterModel&, std::spa
                             std::span<const std::uint32_t> vertex_count);
 // HOST blocks for the whole map (what the renderer uses without island data): opaque / blended map ranges.
 void make_host_clusters(const VisualMapData&, std::vector<DrawCluster>& opaque, std::vector<DrawCluster>& blend);
+// ==== optimize ==== HOST: for a map without TU3 islands (data.opaque_clusters empty: Skate 1 / Skate 2 worlds, custom maps without
+// levels of detail), each run of consecutive opaque map triangles of one material is put in spatial (Morton) order of the triangle
+// centres, so the HOST cull blocks (<= 256 triangles, <= 32 m) come out full instead of being cut every few triangles where a mesh's
+// own order jumps around the map (Skate 1: ~490k blocks of ~10 triangles). Only the order within one material changes (same
+// triangles, same material, same cull mode); the blended list keeps its order. Call before the upload. Returns the runs sorted.
+std::size_t sort_host_runs_spatially(VisualMapData&);
 // ==== proxy world ==== Each cluster's residency = its first triangle's material set (VisualMapData::residency.material_set); clusters
 // are one material each (islands: one retail mesh; HOST blocks cut at material changes). No-op without an active residency.
 void tag_cluster_residency(const VisualMapData&, std::span<DrawCluster> opaque, std::span<DrawCluster> blend);

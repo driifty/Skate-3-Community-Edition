@@ -249,6 +249,12 @@ public:
         save_fps_counter_ = std::move(save);
     }
     bool fps_counter() const { return fps_counter_; }
+    // ==== colour grade toggle ==== HOST: Video Settings > Colour Grade (the map's colour cube), after FPS Counter
+    void set_colour_grade(bool enabled, std::function<void(bool)> save) {
+        colour_grade_ = enabled;
+        save_colour_grade_ = std::move(save);
+    }
+    bool colour_grade() const { return colour_grade_; }
     bool free_play = false;      // Video Settings picks screen 6 (free skate) instead of 4 (career)
     bool input(FeInput) override;
     void update(double seconds) override;
@@ -275,6 +281,8 @@ private:
     VideoCalibrationScreen* calibration_ = nullptr;
     bool fps_counter_ = false;
     std::function<void(bool)> save_fps_counter_;
+    bool colour_grade_ = true;
+    std::function<void(bool)> save_colour_grade_;
     int screen_ = 0, selection_ = -1; // Options +68 / +72
     std::vector<int> host_stack_; // HOST: the screens a mod system screen was opened from (B returns to the last)
     bool direct_ = false; // HOST: opened on a host screen (open_on): B there closes the screen

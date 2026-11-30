@@ -264,6 +264,9 @@ public:
     void clear_bodies();
     void set_body_debug_visible(bool visible);
     void set_gizmos_visible(bool visible);
+    // ==== gpu load ==== HOST: keep the GPU busy at most about `percent` of the time (frame starts held the last frame's GPU time
+    // x 100 / percent apart); 0 or 100 = off. config.ini gpu_limit.
+    void set_gpu_limit(float percent);
     // Host text entry (a TextEntryPopup is up): suspends the viewer's own key controls (Esc, letters, digits) and queues the
     // typed keys for it (Win32Window::set_text_keys: characters and editing keys in order, with the system's key repeat).
     void set_text_input(bool active);
@@ -277,6 +280,8 @@ public:
     std::size_t set_hat_scale(float scale);
     // HOST (map packs' picture camera, --picture-camera): the player's skater and board not drawn (the map alone in the picture).
     void set_player_hidden(bool hidden);
+    // ==== colour grade toggle ==== the map's colour cube on / off at once (Video Settings > Colour Grade; the LUT stays loaded)
+    void set_colour_grade(bool enabled);
 
     // Camera: follow a published body (orbit with right-drag, wheel = distance), or free-fly.
     void follow(std::optional<std::uint32_t> stable_id);

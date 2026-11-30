@@ -834,17 +834,24 @@ static District load_district_impl(WorldArchive* world, const std::filesystem::p
         }
     };
     if (!world) {
+        std::unordered_map<std::uint64_t, std::vector<std::string>> skate1_cells; // ==== skate 1 lods ==== every cell of each asset
         const auto result = visit_skate1_world(skate1_data, [&](const AtocRecord& rec, std::span<const std::uint8_t> bytes) {
             skate1_records.push_back(rec);
             const bool model = rec.asset_type == kAtocModel;
-            const bool sim = options.collision && (rec.asset_type == kAtocSimulation || model);
+            // ==== skate 1 lods ==== a model only far ("_low") cells hold is drawn geometry only: its collision and rails would lie on
+            // the near copy's (the far cells are read last, so a model any near cell holds was visited there first)
+            const auto cells = options.skate1_far_cells ? skate1_cells.find(rec.asset_id) : skate1_cells.end();
+            const bool far_only = model && cells != skate1_cells.end() && !cells->second.empty() &&
+                                  std::all_of(cells->second.begin(), cells->second.end(), [](const std::string& c) { return c.ends_with("_low"); });
+            const bool sim = options.collision && (rec.asset_type == kAtocSimulation || (model && !far_only));
             first_cell.emplace(rec.asset_id, "BAM.xsf");
             try {
                 process(bytes, rec, sim, model && options.models, rec.asset_type == kAtocTexture && options.textures);
             } catch (const std::exception& e) {
                 errors.push_back(hex_upper(rec.asset_id) + ": " + e.what());
             }
-        });
+        }, options.skate1_far_cells, options.skate1_far_cells ? &skate1_cells : nullptr);
+        if (options.skate1_far_cells) district.asset_cells = std::move(skate1_cells);
         district.stats.pres_cells = result.cells;
         district.stats.bytes_read = result.bytes_read;
     } else {
@@ -1081,11 +1088,19 @@ District load_skate1_district(const std::filesystem::path& data_dir, const Distr
         for (const auto& m : district.map.materials)
             if (m.retail && std::find(shaders.begin(), shaders.end(), m.retail->shader) == shaders.end()) shaders.push_back(m.retail->shader);
         const auto rules = read_skate1_material_rules(data_dir, shaders);
-        std::size_t scrolling = 0, decals = 0;
+        std::size_t scrolling = 0, decals = 0, culled = 0, two_sided = 0, cull_unknown = 0;
         for (auto& m : district.map.materials) {
             if (!m.retail) continue;
             const auto rule = std::find_if(rules.begin(), rules.end(), [&](const auto& r) { return r.first == m.retail->shader; });
-            if (rule == rules.end()) continue;
+            if (rule == rules.end()) { ++cull_unknown; continue; }
+            // ==== skate 1 cull ==== the effect's rasterizer state (Skate1MaterialRule::cull): "cw" = the port's culls_back
+            // (renderer/src/visual_map.cpp), "none" two-sided; "ccw" (no world effect has it) and unknown stay two-sided.
+            switch (rule->second.cull) {
+            case Skate1MaterialRule::Cull::clockwise: m.retail->parameters.push_back({"__skate1_cull", {"cw"}}); ++culled; break;
+            case Skate1MaterialRule::Cull::none: m.retail->parameters.push_back({"__skate1_cull", {"none"}}); ++two_sided; break;
+            case Skate1MaterialRule::Cull::counter_clockwise: m.retail->parameters.push_back({"__skate1_cull", {"ccw"}}); ++two_sided; break;
+            default: ++cull_unknown; break;
+            }
             if (rule->second.uv_speed[0] != 0.f || rule->second.uv_speed[1] != 0.f) {
                 m.retail->parameters.push_back({"__skate1_uv_scroll", {python_repr(double(rule->second.uv_speed[0])), python_repr(double(rule->second.uv_speed[1]))}});
                 ++scrolling;
@@ -1099,10 +1114,13 @@ District load_skate1_district(const std::filesystem::path& data_dir, const Distr
             }
             m.retail_definition = retail_bytes(*m.retail);
         }
-        std::string note = "Skate 1 material rules (db/skater.vlt): " + std::to_string(scrolling) + " scrolling, " + std::to_string(decals) + " overlay decal materials;";
+        std::string note = "Skate 1 material rules (db/skater.vlt, big/render.big effects): " + std::to_string(scrolling) + " scrolling, " +
+                           std::to_string(decals) + " overlay decal materials, cull " + std::to_string(culled) + " back-face culled / " +
+                           std::to_string(two_sided) + " two-sided / " + std::to_string(cull_unknown) + " unknown (two-sided);";
         for (const auto& [shader, rule] : rules)
-            note += " " + shader + (rule.decal ? " decal" : "") +
-                    (rule.uv_speed[0] != 0.f || rule.uv_speed[1] != 0.f ? " scroll " + python_repr(double(rule.uv_speed[0])) + "," + python_repr(double(rule.uv_speed[1])) : std::string());
+            if (rule.decal || rule.uv_speed[0] != 0.f || rule.uv_speed[1] != 0.f)
+                note += " " + shader + (rule.decal ? " decal" : "") +
+                        (rule.uv_speed[0] != 0.f || rule.uv_speed[1] != 0.f ? " scroll " + python_repr(double(rule.uv_speed[0])) + "," + python_repr(double(rule.uv_speed[1])) : std::string());
         district.notes.push_back(std::move(note));
     } catch (const std::exception& e) {
         district.notes.push_back(std::string("Skate 1 material rules unavailable: ") + e.what());
