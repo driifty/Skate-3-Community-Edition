@@ -33,6 +33,8 @@ LIVE AREAS (as of 2026-11-30; the latest entry for each is in full below; GitHub
   colour cubes, terrain, sun map, fog and sky; Locations "New San Van" with headers. research/SKATE2_WORLD.md.
 - Mods: DEBUG CAMERA TOGGLE, DRIFTY'S feature/ce-mods-nov26 MERGED (pushed). Media Controls, Neon Indicators, custom cosmetics are footnotes.
 - Camera / clock: NO BIG-AIR SLOW MOTION (pushed).
+- Bug fixes 2026-11-30 (Quit Session confirm, Challenge Options icon, spectating, Mods > Other + MSAA, F10 last run, HUD Colours gaps): BUG FIXES OF
+  2026-11-30, merged into main ee07d35e, NOT pushed (not in playtest 598832).
 - GPU load / performance: PERFORMANCE MODE, then GPU LOAD: FRAME FEATURE VARIANTS (76aa22d1; not in playtest 598832), merged with
   Drifty's OPTIMIZE PASS + GPU LIMIT TOGGLE (eaa97ba0, end of this file): one depth pre-pass slot, see the MERGE OF DRIFTY'S GPU-LOAD
   WORK entry. research/PERFORMANCE.md 8-9.
@@ -49,7 +51,10 @@ COMMUNITY EDITION: BUG FIXES OF 2026-11-30 (branch `bugfix-nov30` from main 1e33
 turned into bug fixes; user's list: "leave should have a confirm on it / challenge options needs a new icon (make yourself) / player character
 just doenst work / lods dont work when spectating / spectating in freeplay doesnt work / other skate 3 clients audio sounds off / player can
 open replay editor while in a challenge"). Full notes: research/BUGFIX_NOV30.md.
-- Done, built (deck viewer + cas / online_net / grain_player / online_boundary / asset tests pass), NOT committed, NOT merged or pushed:
+- MERGED into the clone's main as ee07d35e (user: "commit this, merge into main and then reset up the branch"; 79c7ad5d + main 5540d78c merged
+  + test fixes, full ctest 233 / 233), NOT pushed to GitHub; the worktree stays on `bugfix-nov30` = main. Test folder `... - bug fixes` = build 345464
+  (the branch before that merge: no Performance Mode / ocean). Everything below was written before the commit:
+- Done, built (deck viewer + cas / online_net / grain_player / online_boundary / asset tests pass):
   Quit Session now asks (No / Yes, as Leave / End Challenge); Challenge Options has its own icon (ce_challenge_options_icon.hpp: chequered
   flag over a cog, the Mods tile's cut-out style); Back no longer opens the Replay Editor in an online game (TU3's MP type 22 refusal);
   the stream focus follows the watched skater while spectating (the LOD / streaming fix); Player List > Spectate in online free skate
