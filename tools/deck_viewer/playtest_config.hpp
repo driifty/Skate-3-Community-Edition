@@ -139,6 +139,7 @@ struct Config {
     std::optional<float> input_delay_ms;           // [dev] ==== input delay ==== 0..input_delay_ms_max, unset = 0
     std::optional<int> pad_poll_hz;                // [dev] ==== pad poll rate ==== 0..pad_poll_hz_max, unset = default_pad_poll_hz
     std::optional<bool> startup_sequence;          // [dev] ==== startup sequence ==== unset = off (every build)
+    std::optional<bool> gpu_limit_on;              // [dev] ==== gpu limit toggle ==== unset = on (gpu_limit applies)
     std::vector<std::pair<std::string, bool>> mods; // [mods] ==== mods ==== the keys the file has (mod_keys), in file order
     std::optional<std::string> blender;             // [maps] ==== custom maps ==== blender.exe (or its folder); empty = found by the game
     std::optional<std::string> skaterxl_maps;       // [maps] ==== Skater XL maps ==== linked folders (';' between); empty = no Skater XL maps
@@ -299,7 +300,10 @@ inline const char* default_text =
     "pad_poll_hz = 60\n"
     "# Startup sequence (on / off): the game's boot screens before you play, like the real game (the ESRB screen, the EA and\n"
     "# Black Box logos, Press Start). off = straight into the game.\n"
-    "startup_sequence = off\n";
+    "startup_sequence = off\n"
+    "# GPU limit (on / off): on = the game uses at most gpu_limit percent of the graphics card (the rest stays free for\n"
+    "# the PC); off = no limit, whatever gpu_limit says.\n"
+    "gpu_limit_on = on\n";
 
 inline std::string trim(std::string s) {
     const auto not_space = [](unsigned char c) { return !std::isspace(c); };
@@ -385,6 +389,9 @@ inline Config load(const std::filesystem::path& path) {
             } catch (const std::exception&) {
                 std::cout << "CONFIG line " << number << ": online_speed_percent needs a number from 0 to 100, got \"" << value << "\"\n";
             }
+        } else if (key == "gpu_limit_on") { // ==== gpu limit toggle ==== [dev]
+            config.gpu_limit_on = parse_bool(value);
+            if (!config.gpu_limit_on) std::cout << "CONFIG line " << number << ": gpu_limit_on needs on or off, got \"" << value << "\"\n";
         } else if (key == "startup_sequence") { // ==== startup sequence ==== [dev]
             config.startup_sequence = parse_bool(value);
             if (!config.startup_sequence) std::cout << "CONFIG line " << number << ": startup_sequence needs on or off, got \"" << value << "\"\n";
