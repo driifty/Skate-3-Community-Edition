@@ -2118,7 +2118,7 @@ static online_play::net::Skate3Look online_local_look(const std::filesystem::pat
         std::string problem;
         auto checked=online_play::net::checked_profile_text(text.str(),&problem);
         if(!checked.empty())return Look{Look::Kind::Created,std::move(checked)};
-        std::cout<<"ONLINE this game's look: the created skater's profile text was not sent ("<<(text.str().empty()?std::string("private/cas/custom.profile.txt is empty or missing"):problem)<<"): the stock skater goes instead\n";
+        std::cout<<"ONLINE this game's look: the created skater's profile text was not sent ("<<(text.str().empty()?std::string("the created skater's profile text is empty or missing"):problem)<<"): the stock skater goes instead\n";
     }
     return Look{};
 }
