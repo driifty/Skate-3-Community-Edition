@@ -294,9 +294,13 @@ struct CasSession {
     // preview); and swap_in: `data` becomes the profile's slot 0 (the other slots, the online graphics and the rest of the
     // profile unchanged), the profile is written and it is the record Edit Skater edits from now on (revision bumped). False,
     // and nothing changed, without a profile, before ensure_loaded or when the profile cannot be written.
+    // ==== multi-select ==== `host` is what the profile save cannot hold of a skater (saved_host_text: the rings / necklaces worn
+    // beside a slot's first, the shop items' colours); record_text puts it over the record like ensure_loaded does with
+    // record_path, and swap_in makes it the readable mirror's too (record_path is rewritten for the swapped-in skater).
     std::optional<CacRecordData> slot_record(int slot) const;
-    std::optional<std::string> record_text(const CacRecordData&) const;
-    bool swap_in(const CacRecordData& data);
+    std::optional<std::string> record_text(const CacRecordData&, const std::string& host = {}) const;
+    bool swap_in(const CacRecordData& data, const std::string& host = {});
+    std::string saved_host_text() const; // the HOST lines of record_path (empty before ensure_loaded or without a record)
     std::vector<cac::Colour> colours_for_zone(int colour_slot) const; // CASColourHelper::GetColoursAvailableForZone
     // ==== gender switch ==== the colour InitializePlayer gives a COLOURIZED_SLOT: its zone's (GetColourZoneForComponent 0x82541310:
     // slots 3..5 are the skin zone 2) default cac_colour (cac_colour_zone Hash_74DF44D2C52AFC68); "" when the zone has none.

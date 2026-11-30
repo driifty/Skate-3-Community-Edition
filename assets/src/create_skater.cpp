@@ -1454,6 +1454,64 @@ void CasSession::save_record() {
     }
 }
 
+namespace {
+std::string read_text(const std::filesystem::path& file) {
+    skate3::io::ifstream in(file);
+    std::string text;
+    for (std::string line; std::getline(in, line);) text += line + '\n';
+    return text;
+}
+// The lines of a readable record (record.txt) that the profile save cannot hold, which apply_host_overlay reads: the first part of
+// each multi-select slot (the extras are worn only with it) and the extras ("part" / "extra"), and every "colour" line.
+std::string host_overlay_text(const PartDb& parts, const std::string& record_txt) {
+    std::istringstream in(record_txt);
+    std::string out;
+    for (std::string line; std::getline(in, line);) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const auto c = split(line, '\t');
+        bool keep = c.size() >= 3 && c[0] == "colour";
+        if (c.size() >= 4 && (c[0] == "part" || c[0] == "extra")) {
+            const auto* p = parts.find(c[2], c[3]);
+            keep = p && multi_slot(p->slot);
+        }
+        if (keep) out += line + '\n';
+    }
+    return out;
+}
+// ==== hex colours ==== (HOST) the colours 13..20 (shoes and the other shop items): the profile save has no slot for them, the
+// readable record keeps them. A hex colour of 0..12 it keeps too where the save holds that colour's nearest preset (a preset picked
+// for an item tinted whole is stored as hex, and a hex within 1.5 / 255 of a preset reads back as the preset). ==== multi-select ====
+// (HOST) the same for the rings and necklaces worn beside a slot's first. `text` is a readable record or its host_overlay_text; it
+// goes over a record read from the save (the profile's skater, or a saved setup's).
+void apply_host_overlay(Record& record, const PartDb& parts, const AttribDb& attrib, const std::string& text) {
+    std::istringstream txt(text);
+    std::array<bool, slot_count> first_matches{}; // the readable record's first part of a slot is the save's
+    for (std::string line; std::getline(txt, line);) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const auto c = split(line, '\t');
+        if (c.size() >= 4 && (c[0] == "part" || c[0] == "extra")) {
+            // the save holds only a slot's first ring / necklace: the others of the readable record are worn with it as
+            // long as it is still the save's (another save's record.txt adds nothing)
+            if (const auto* p = parts.find(c[2], c[3]); p && multi_slot(p->slot)) {
+                auto& ok = first_matches[static_cast<std::size_t>(p->slot)];
+                auto& extra = record.extras[static_cast<std::size_t>(p->slot)];
+                if (c[0] == "part") ok = record.installed[static_cast<std::size_t>(p->slot)] == p->index;
+                else if (ok && record.installed[static_cast<std::size_t>(p->slot)] != p->index && std::find(extra.begin(), extra.end(), p->index) == extra.end())
+                    extra.push_back(p->index);
+            }
+            continue;
+        }
+        if (c.size() < 3 || c[0] != "colour") continue;
+        const int z = std::atoi(c[1].c_str());
+        if (z < 0 || z >= colour_slot_count) continue;
+        auto& now = record.colours[static_cast<std::size_t>(z)];
+        if (z >= shoes_colour_slot) now = c[2];
+        else if (hex_colour(c[2]) && z != 7 && z != 8)
+            if (const auto* near = colour_preset(attrib, z, c[2]); now == c[2] || (near && near->name == now)) now = c[2];
+    }
+}
+} // namespace
+
 bool CasSession::unlocked(std::uint32_t category, std::string_view name) const {
     if (category == unlock_clothing_sponsor && cac::port_code_gated_unlock(name)) return true; // PORT POLICY (cas_unlock_policy.hpp)
     const auto hash = native_unlock_name_hash(name);
@@ -1540,35 +1598,7 @@ bool CasSession::ensure_loaded() {
     } catch (const std::exception& e) {
         std::cout << "CAS_SAVE the profile's skater is not used: " << e.what() << '\n';
     }
-    if (have) { // ==== hex colours ==== (HOST) the colours 13..20 (shoes and the other shop items): the profile save has no slot for
-        // them, the readable record keeps them. A hex colour of 0..12 it keeps too where the save holds that colour's nearest preset
-        // (a preset picked for an item tinted whole is stored as hex, and a hex within 1.5 / 255 of a preset reads back as the preset)
-        skate3::io::ifstream txt(record_path);
-        std::array<bool, slot_count> first_matches{}; // ==== multi-select ==== (HOST) the readable record's first part of a slot is the save's
-        for (std::string line; std::getline(txt, line);) {
-            if (!line.empty() && line.back() == '\r') line.pop_back();
-            const auto c = split(line, '\t');
-            if (c.size() >= 4 && (c[0] == "part" || c[0] == "extra")) {
-                // the save holds only a slot's first ring / necklace: the others of the readable record are worn with it as
-                // long as it is still the save's (another save's record.txt adds nothing)
-                if (const auto* p = parts.find(c[2], c[3]); p && multi_slot(p->slot)) {
-                    auto& ok = first_matches[static_cast<std::size_t>(p->slot)];
-                    auto& extra = record.extras[static_cast<std::size_t>(p->slot)];
-                    if (c[0] == "part") ok = record.installed[static_cast<std::size_t>(p->slot)] == p->index;
-                    else if (ok && record.installed[static_cast<std::size_t>(p->slot)] != p->index && std::find(extra.begin(), extra.end(), p->index) == extra.end())
-                        extra.push_back(p->index);
-                }
-                continue;
-            }
-            if (c.size() < 3 || c[0] != "colour") continue;
-            const int z = std::atoi(c[1].c_str());
-            if (z < 0 || z >= colour_slot_count) continue;
-            auto& now = record.colours[static_cast<std::size_t>(z)];
-            if (z >= shoes_colour_slot) now = c[2];
-            else if (hex_colour(c[2]) && z != 7 && z != 8)
-                if (const auto* near = colour_preset(attrib, z, c[2]); now == c[2] || (near && near->name == now)) now = c[2];
-        }
-    }
+    if (have) apply_host_overlay(record, parts, attrib, read_text(record_path)); // ==== hex colours ==== / ==== multi-select ==== (HOST)
     if (!have && record.load(record_path, parts)) {
         skate3::io::ifstream txt(record_path);
         for (std::string line; std::getline(txt, line);) {
@@ -1810,16 +1840,19 @@ std::optional<CacRecordData> CasSession::slot_record(int slot) const {
     if (!data || !data->unparsed.empty() || !cac_record_valid(*data)) return std::nullopt;
     return data;
 }
-std::optional<std::string> CasSession::record_text(const CacRecordData& data) const {
+std::optional<std::string> CasSession::record_text(const CacRecordData& data, const std::string& host) const {
     if (!loaded || !data.unparsed.empty() || !cac_record_valid(data)) return std::nullopt;
-    return record_profile_text(parts, attrib, corrected_record(parts, attrib, record_from_save(data, parts, attrib, morph_defaults(attrib)), true));
+    auto r = record_from_save(data, parts, attrib, morph_defaults(attrib));
+    apply_host_overlay(r, parts, attrib, host); // ==== skater setups ==== (HOST) the rings / necklaces and shop-item colours the save cannot hold
+    return record_profile_text(parts, attrib, corrected_record(parts, attrib, std::move(r), true));
 }
+std::string CasSession::saved_host_text() const { return loaded ? host_overlay_text(parts, read_text(record_path)) : std::string(); }
 std::optional<std::string> CasSession::slot_profile_text(int slot) const {
     if (!loaded) return std::nullopt;
     const auto data = slot_record(slot);
     return data ? record_text(*data) : std::nullopt;
 }
-bool CasSession::swap_in(const CacRecordData& data) {
+bool CasSession::swap_in(const CacRecordData& data, const std::string& host) {
     if (!loaded || !profile || !data.unparsed.empty() || !cac_record_valid(data)) return false;
     try {
         auto cac = profile->skaters().value_or(CacBackEndData{});
@@ -1831,6 +1864,8 @@ bool CasSession::swap_in(const CacRecordData& data) {
         return false;
     }
     record = record_from_save(data, parts, attrib, morph_defaults(attrib));
+    apply_host_overlay(record, parts, attrib, host); // the setup's rings / necklaces and shop-item colours (the save holds neither)
+    record.save(record_path, parts); // the readable mirror is the swapped-in skater's now (else the last one's extras and colours would apply)
     undo = record;
     closet = {};
     preview = -1;

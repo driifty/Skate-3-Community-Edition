@@ -1266,7 +1266,7 @@ void TeamManagementScreen::on_open() { // OnEnter 0x82651900: mode 0, ShowTeamma
     queue_state(team_update_teammate);
 }
 bool TeamManagementScreen::is_open() const {
-    return RetailScreen::is_open() || (import_ && import_->is_open()) || (name_popup && name_popup->is_open());
+    return RetailScreen::is_open() || (name_popup && name_popup->is_open());
 }
 void TeamManagementScreen::close() { // the pause stack popped (Start) under the entry popup: it goes too, the name unchanged
     if (name_popup && name_popup->is_open()) name_popup->close();
@@ -1274,32 +1274,21 @@ void TeamManagementScreen::close() { // the pause stack popped (Start) under the
 }
 void TeamManagementScreen::update(double seconds) {
     RetailScreen::update(seconds);
-    fit_edit_menu();
-    if (import_ && import_->is_open()) import_->update(seconds);
     if (name_popup && name_popup->is_open()) name_popup->update(seconds);
 }
-// ==== skater setups ==== HOST: UpdateMenu places the Edit Skater menu by its row count, mMenuPicker._y = 20 for two rows and
-// 5 for any other (team_management.apt 0xAF84); a fourth row (Swap Skater) at 5 runs into the button bar, so it goes up one more
-// step (15 a row): -10. Run after every movie call that can rebuild the menu (update, input).
-void TeamManagementScreen::fit_edit_menu() {
-    if (!swap_skater || !player()) return;
-    auto* picker = player()->root().find("mTeamManagement.mContent.mPlayerCards.mSkaterInfo.mMenuPicker");
-    if (picker && picker->y() == 5.f) picker->set_y(-10.f);
-}
+// The Edit Skater menu's rows (GetEditSkaterOptions, and OnMenuSelect's option index): Edit Skater, Change Name and, with the
+// host's skater setups, Swap Skater. UpdateMenu places the menu by its row count (mMenuPicker._y = 20 for two rows, 5 for any
+// other, team_management.apt 0xAF84), which is TU3's own three-row layout once Import Skater is gone.
 void TeamManagementScreen::render(std::vector<render::UiVertex>& v, std::vector<render::UiBatch>& b) const {
-    if (import_ && import_->is_open()) import_->render(v, b); // state 68 replaces the team screen
-    else RetailScreen::render(v, b);
+    RetailScreen::render(v, b);
     if (name_popup && name_popup->is_open()) name_popup->render(v, b); // the keyboard stand-in, over this screen
 }
 bool TeamManagementScreen::input(FeInput in) {
-    if (import_ && import_->is_open()) { if (import_->input(in)) import_->close(); return false; } // PopState back to 63
     if (name_popup && name_popup->is_open()) { // the keyboard owns the pad: A accepts, B cancels
         if (name_popup->input(in)) name_popup->close();
         return false;
     }
-    const bool pop = RetailScreen::input(in);
-    fit_edit_menu();
-    return pop;
+    return RetailScreen::input(in);
 }
 // The keyboard state 46 for the team's name (X, 0x82652118) or the selected teammate's (Change Name, 0x82651C70), RECOVERED:
 // Keyboard::SetData(title = Localizer(hash33(id)), text = the current name, callbacks 0x826521E0 / 0x826522A0, mask 0, length 0x10,
@@ -1360,8 +1349,7 @@ std::optional<AptValue> TeamManagementScreen::native(std::string_view object, st
         const auto option = static_cast<int>(arg_number(args, 1));
         if (option == 0 && edit_skater) edit_skater();
         else if (option == 1) open_name_entry(false); // ID_TEAM_MANAGEMENT_ENTER_NEW_TEAMMATE_NAME
-        else if (option == 2 && import_) import_->open(); // state 68 for the selected slot (+744)
-        else if (option == 3 && swap_skater) swap_skater(); // ==== skater setups ==== HOST
+        else if (option == 2 && swap_skater) swap_skater(); // ==== skater setups ==== HOST (TU3's option 2, Import Skater, is dropped)
         return AptValue{};
     }
     if (object != "TeamManagement") return std::nullopt;
@@ -1371,11 +1359,12 @@ std::optional<AptValue> TeamManagementScreen::native(std::string_view object, st
     if (method == "GetSelectedTeammateData") // 825C38F0
         return array({AptValue::of(selected_), AptValue::of(player_name)});
     if (method == "GetEditSkaterOptions") { // 825C39E8: the option ids at 0x83025ECC
-        // ==== skater setups ==== HOST: a fourth, "Swap Skater" (a literal: '#' marks an unlocalised string), when the host runs it
+        // HOST: no Import Skater (TU3's third id, ID_TEAM_MANAGEMENT_IMPORT_SKATER); ==== skater setups ==== a "Swap Skater" third
+        // row instead (a literal: '#' marks an unlocalised string), when the host runs it
         if (swap_skater)
-            return array({AptValue::of(4), AptValue::of("ID_CAC_EDITSKATER_TITLE"), AptValue::of("ID_TEAM_MANAGEMENT_CHANGE_NAME"),
-                          AptValue::of("ID_TEAM_MANAGEMENT_IMPORT_SKATER"), AptValue::of("#Swap Skater")});
-        return array({AptValue::of(3), AptValue::of("ID_CAC_EDITSKATER_TITLE"), AptValue::of("ID_TEAM_MANAGEMENT_CHANGE_NAME"), AptValue::of("ID_TEAM_MANAGEMENT_IMPORT_SKATER")});
+            return array({AptValue::of(3), AptValue::of("ID_CAC_EDITSKATER_TITLE"), AptValue::of("ID_TEAM_MANAGEMENT_CHANGE_NAME"),
+                          AptValue::of("#Swap Skater")});
+        return array({AptValue::of(2), AptValue::of("ID_CAC_EDITSKATER_TITLE"), AptValue::of("ID_TEAM_MANAGEMENT_CHANGE_NAME")});
     }
     if (method == "GetNumTeamLogos") return AptValue::of(static_cast<int>(logos_.size())); // 825C3BA0
     if (method == "GetLogoAssetID") { // 825C3BC0: out of range -> the current logo

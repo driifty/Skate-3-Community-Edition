@@ -38,6 +38,26 @@ LIVE AREAS (as of 2026-11-29; the latest entry for each is in full below; GitHub
 
 ENTRIES, NEWEST FIRST
 
+EDIT SKATER: NO IMPORT SKATER ROW, SWAP SKATER KEEPS STACKED RINGS / NECKLACES (2026-11-29, branch `edit-skater-no-import` from main
+1e33d6c7, worktree ..\skate3-ce-edit-skater, session "Edit Skater changes"; user: "remove the import skaters thing on this list no ones
+gonna use", then "bug with swap skate the stacked items dont like save with swap skaters menu")
+- Import Skater row gone from Edit Skaters (`GetEditSkaterOptions` returns Edit Skater, Change Name and, with the host's skater setups,
+  "#Swap Skater" as option 2; OnMenuSelect follows; the team screen's state-68 plumbing and `fit_edit_menu` are removed: three rows is TU3's
+  own layout). The import-skater movie stays only for the career story's Preset Skaters. research/PAUSE_SUBMENUS.md, SKATER_SETUPS.md.
+- Swap Skater bug: a setup was only the profile's CAC record (one ring / necklace per slot), so stacked rings / necklaces (and the shop items'
+  colours 13..20, which also live only in record.txt) were lost on save and swap. Now the setup file carries a host text (optional trailer
+  after the portrait, older files read with none): `CasSession::saved_host_text`, `record_text(record, host)` (the setup's model),
+  `swap_in(record, host)` (applies it and rewrites record.txt for the swapped-in skater), `find_record(record, host)` (a swap-out keeps a
+  skater whose stacked items differ). `apply_host_overlay` is the code `ensure_loaded` already used, now shared. research/SKATER_SETUPS.md.
+- Checked: skater_setups_tests (host round trip, older file layout, find_record by host) and cas_dlc_tests (setup text builds with 3 rings /
+  2 necklaces, an older setup with one, shop colour applied, swap_in restores them and rewrites record.txt, reload keeps them, an older setup
+  clears them): both pass (build/game Release, 0 failures). Hidden run: Edit Skaters shows Edit Skater / Change Name / Swap Skater; Change
+  Name opens its popup; Swap Skater still enters the set and pushes the Swap screen. NOT done by hand: saving and swapping setups in the
+  game itself (the hidden runs share the clone's private/, so no swap was run there).
+- State: committed on `edit-skater-no-import` (2026-11-30, when the user turned this session over to bug fixes: "clean up anything that's left
+  over from the work done previously"); NOT merged or pushed: the CE main session merges it on the user's word. The worktree then moved to
+  a new bug-fix branch cut from main, so this branch stays the only holder of these two changes until merged.
+
 COMMUNITY EDITION: SKATER XL GRIND SPLINES: TOO LOW, NO COLLISION UNDER (2026-11-29, branch `skaterxl` from 11e89ac3, worktree
 ..\skate3-ce-skaterxl (removed); session ce-skaterxl-bugs; user: "theres a major issue with splines, alot are placed too low and so sliding
 doesnt actually work it, and then also some splines dont have collision underneath on skater xl maps so there needs to be fix for that")

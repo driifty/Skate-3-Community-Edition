@@ -11,7 +11,9 @@
 // profile changes. research/SKATER_SETUPS.md.
 //
 // The file (little-endian): "S3SETUP\0", u32 version 1, u32 name length + the name (UTF-8), u32 record length + the record
-// (encode_cac_record), u32 portrait present (0 / 1) and when present u32 width, height, format, mips, u32 length + its bytes.
+// (encode_cac_record), u32 portrait present (0 / 1) and when present u32 width, height, format, mips, u32 length + its bytes,
+// then (2026-11-29, absent in older files) u32 length + the host text: the rings / necklaces worn beside a slot's first and the
+// shop items' colours, which the profile's record cannot hold (CasSession::saved_host_text).
 #include "skate3/assets/save_cac.hpp"
 #include "skate3/assets/save_components.hpp"
 
@@ -29,6 +31,7 @@ struct SkaterSetupData {
     std::string name;
     CacRecordData record;
     std::optional<SaveTeamData::Slot> portrait; // the Edit Skaters card photo (TeamData slot 1), when the player had one
+    std::string host;                           // the readable record's HOST lines (see above); empty in files from before
 };
 
 std::vector<std::uint8_t> encode_skater_setup(const SkaterSetupData&);
@@ -54,8 +57,8 @@ public:
     // "Skater N" with the first N no setup is named yet.
     static std::string next_name(const std::vector<SkaterSetup>&);
     static constexpr std::size_t kMaxName = 16; // as the game's other names (the team / teammate names)
-    // The id of a setup whose record is byte for byte this one (encode_cac_record), if any.
-    std::optional<std::string> find_record(const CacRecordData&) const;
+    // The id of a setup whose record is byte for byte this one (encode_cac_record) and whose host text is `host`, if any.
+    std::optional<std::string> find_record(const CacRecordData&, const std::string& host = {}) const;
 
 private:
     std::filesystem::path file(std::string_view id) const { return dir_ / (std::string(id) + ".s3setup"); }

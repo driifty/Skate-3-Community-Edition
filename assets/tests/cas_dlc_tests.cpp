@@ -510,6 +510,51 @@ int main(int argc, char** argv) {
                     check(s3.record.worn(cac::accessory).size() == 1 && s3.record.worn(cac::jewellery) == saved.worn(cac::jewellery),
                           "multi-select: a record.txt whose first ring is not the save's adds no rings (the necklaces, which match, stay)");
                 else check(false, "multi-select: the skater did not load with another record.txt");
+
+                // ==== skater setups ==== (Swap Skater) a setup carries the stacked rings / necklaces: the host text is saved with the
+                // CAC record, builds the setup's model with them, and swapping it in restores them (and rewrites record.txt)
+                ProfileSave again3;
+                again3.open(dir);
+                CasSession s4;
+                setup(s4, again3, dir / "record.txt");
+                if (s4.ensure_loaded() && s4.from_save) {
+                    const auto host = s4.saved_host_text();
+                    const auto data = s4.slot_record(0);
+                    check(host.find("extra\tAccessory\t") != std::string::npos && host.find("extra\tJewellery\t") != std::string::npos && host.find("truck") == std::string::npos &&
+                              host.find("morph") == std::string::npos,
+                          "skater setups: the host text holds the stacked rings / necklaces (and no more than the profile save lacks)");
+                    check(data.has_value(), "skater setups: the profile holds the skater to save");
+                    if (data) {
+                        const auto with = s4.record_text(*data, host), without = s4.record_text(*data);
+                        check(with && with->find("select\tAccessory_1\t") != std::string::npos && with->find("select\tAccessory_2\t") != std::string::npos &&
+                                  with->find("select\tJewellery_1\t") != std::string::npos,
+                              "skater setups: a setup's model is built with its stacked rings and necklaces");
+                        check(without && without->find("Accessory_1") == std::string::npos, "skater setups: an older setup (no host text) builds with the first ring only");
+                        const auto coloured = s4.record_text(*data, host + "colour\t13\t#112233\n");
+                        check(coloured && coloured->find("colour\t13\t#112233\n") != std::string::npos, "skater setups: a setup's shop-item colours are applied too");
+                        // swap it in over another record.txt (the last skater's): the readable mirror is rewritten for the swapped-in skater
+                        CasSession s5;
+                        ProfileSave again4;
+                        again4.open(dir);
+                        setup(s5, again4, dir / "swapped.txt");
+                        if (s5.ensure_loaded()) {
+                            check(s5.record.worn(cac::accessory).size() == 1, "skater setups: with another record.txt the skater starts with one ring");
+                            check(s5.swap_in(*data, host), "skater setups: the swap is written to the profile");
+                            check(s5.record.worn(cac::accessory) == saved.worn(cac::accessory) && s5.record.worn(cac::jewellery) == saved.worn(cac::jewellery),
+                                  "skater setups: swapping a setup in wears its stacked items");
+                            check(s5.saved_host_text() == host, "skater setups: record.txt now describes the swapped-in skater");
+                            ProfileSave again5;
+                            again5.open(dir);
+                            CasSession s6;
+                            setup(s6, again5, dir / "swapped.txt");
+                            check(s6.ensure_loaded() && s6.record.worn(cac::accessory) == saved.worn(cac::accessory) && s6.record.worn(cac::jewellery) == saved.worn(cac::jewellery),
+                                  "skater setups: the swapped-in stacked items load back");
+                            check(s6.swap_in(*data), "skater setups: an older setup swaps in");
+                            check(s6.record.worn(cac::accessory).size() == 1 && s6.saved_host_text().find("extra\t") == std::string::npos,
+                                  "skater setups: an older setup (no host text) wears one ring and clears the readable record's extras");
+                        } else check(false, "skater setups: the swap session did not load");
+                    }
+                } else check(false, "skater setups: the skater did not load for the setup checks");
             }
             fs::remove_all(dir, ec);
         }

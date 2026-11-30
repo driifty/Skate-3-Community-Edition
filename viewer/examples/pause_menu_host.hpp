@@ -2678,7 +2678,7 @@ private:
             pause_fe->add_screen("CreateSkater",create_skater_.get());
             if(team_)team_->edit_skater=[this]{team_->close();cas_enter_request_=true;}; // StateCAC: the set loads, then the screen opens
         }
-        // Edit Skaters: the team save, the logo art (Game.ImageRenderer_Load "teamlogo:<asset id>") and Import Skater (state 68).
+        // Edit Skaters: the team save, the logo art (Game.ImageRenderer_Load "teamlogo:<asset id>") and the import-skater movie (state 68; only the career story's Preset Skaters opens it, the Edit Skaters menu has no Import Skater row).
         if(team_){
             team_->save_path=resolve_demo_asset("private/cas")/"team.txt";
             team_->profile=&profile_save(); // ==== saves ==== team name / logo / player name in SKATER.P (TeamData, ProfileData)
@@ -2760,7 +2760,6 @@ private:
             if(const auto context=load_movie("source/screens/TeamSkater_Selection/import_skater")){
                 try{
                     import_skater_=std::make_unique<assets::ImportSkaterScreen>(context);configure_screen(*import_skater_);
-                    team_->set_import(import_skater_.get());
                     pause_fe->add_screen("ImportSkater",import_skater_.get()); // ==== career story ==== the New Teammate screen's Preset Skaters (FE 68)
                 }catch(const std::exception& e){std::cerr<<"FE screen ImportSkater unavailable: "<<e.what()<<'\n';}
             }

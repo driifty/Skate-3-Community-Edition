@@ -6,10 +6,10 @@ swap it just swaps out that character in your main skater".
 
 ## What the player sees
 
-- Career > Edit Skaters: the player card's menu has a fourth row, **Swap Skater**, under Edit Skater / Change Name / Import
-  Skater. The team movie places that menu by its row count (`team_management.apt` 0xAF84: `mMenuPicker._y` = 20 for two rows,
-  5 otherwise, 15 a row); with four rows it is moved one step higher (-10, `TeamManagementScreen::fit_edit_menu`) so the fourth
-  row stays on the card.
+- Career > Edit Skaters: the player card's menu has a third row, **Swap Skater**, under Edit Skater / Change Name (it was a
+  fourth row under Import Skater until 2026-11-29, when the user had Import Skater taken off the list). The team movie places
+  that menu by its row count (`team_management.apt` 0xAF84: `mMenuPicker._y` = 20 for two rows, 5 otherwise, 15 a row); three
+  rows is TU3's own layout, so nothing moves it (`fit_edit_menu`, which lifted the four-row menu to -10, is gone).
 - Swap Skater carries the window to the character-creator set, as Call Skater does, and opens the Free Play picker's movie
   (`cas/spawnskater`, eScreenMode_Freeskate) over it with its own rows:
   - **You**: Current Skater (A or B: back to Edit Skaters, nothing changed)
@@ -36,7 +36,21 @@ One file per setup in a `Skater Setups` folder next to the profile save (beside 
 `setup_NNN.s3setup` (little-endian): `"S3SETUP\0"`, u32 version 1, u32 name length + the name (UTF-8), u32 record length + the
 Create-A-Skater record (`encode_cac_record`, the profile's CAC slot 0 as the save stores it: parts worn and owned, colours,
 morphs, graphics, stance, style, posture, gestures, truck / wheel settings, the recipe), u32 portrait present and when present
-the Edit Skaters card photo (TeamData slot 1: u32 width, height, format, mips, u32 length + bytes).
+the Edit Skaters card photo (TeamData slot 1: u32 width, height, format, mips, u32 length + bytes), then (since 2026-11-29; absent
+in older files, which read with it empty) u32 length + the **host text**.
+
+The host text is what the profile's CAC record cannot hold, taken from the readable record (`private/cas/record.txt`,
+`CasSession::saved_host_text`): the `part` / `extra` lines of the multi-select slots (the rings and necklaces stacked beside a
+slot's first, research/CREATE_A_SKATER.md "Multi-select") and every `colour` line (the shop items' colours 13..20 and the hex
+colours of 0..12 that the save reads back as presets). User, 2026-11-29: "bug with swap skate the stacked items dont like save with
+swap skaters menu": a setup used to be only the CAC record, so a skater wearing three rings came back with one. Now:
+- Save Current Skater / the kept swapped-out skater store the host text with the record; `find_record(record, host)` calls two
+  setups the same only when both match, so a swap never loses stacked items.
+- A setup's model (`record_text(record, host)`) is built with them (the same overlay `ensure_loaded` puts over the save's record,
+  `apply_host_overlay`: extras only while record.txt's first ring / necklace is the record's own).
+- Swapping one in (`swap_in(record, host)`) applies it and rewrites `record.txt` for the swapped-in skater, so Edit Skater and the
+  next start wear him as saved (before, the last skater's shop-item colours and extras stayed in that file); an older setup (no host
+  text) clears them.
 
 A swap writes only CAC slot 0 and the card photo (when the setup has one) into the profile save, then the same files Edit
 Skater's Finish leaves (`private/cas/custom.profile.txt`, `private/cas/custom.s3skater`), so the next start plays him without
@@ -46,9 +60,9 @@ a rebuild (`CAS_SAVE playing the saved skater`).
 
 - `assets/include/skate3/assets/skater_setups.hpp`, `assets/src/skater_setups.cpp`: the file format and the folder
   (`SkaterSetups`: list / load / add / write / remove / next_name / find_record). Test: `skater_setups_tests`.
-- `assets/src/create_skater.cpp`: `CasSession::slot_record`, `record_text`, `swap_in` (slot 0 replaced, undo / closet /
-  preview reset).
-- `assets/src/pause_submenus.cpp`: the fourth menu row (`TeamManagementScreen::swap_skater`, `fit_edit_menu`).
+- `assets/src/create_skater.cpp`: `CasSession::slot_record`, `record_text`, `saved_host_text`, `swap_in` (slot 0 replaced,
+  record.txt rewritten, undo / closet / preview reset); `apply_host_overlay`, `host_overlay_text`.
+- `assets/src/pause_submenus.cpp`: the third menu row (`TeamManagementScreen::swap_skater`, `GetEditSkaterOptions`).
 - `assets/src/spawn_skater.cpp`: `SwapSkaterScreen` (the rows' choices, popups, relabelled panel, `rows_changed`).
 - `viewer/examples/pause_menu_host.hpp`: the screen, its rows (`build_swap_rows`), `skater_setups_dir`, the name entry in
   `typing()` (keyboard typing and the scripted `type=`).
