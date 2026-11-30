@@ -189,6 +189,7 @@ struct RemoteBoardAudioFrame {
     std::uint32_t surface_pattern{};
     float speed{}, turn{};
     bool grinding{}, braking{}, manual{}, pushing{}, push_contact{}, trick_active{}, on_foot{}, bail{};
+    bool wheel_soft{}; // HOST: the sender's own wheel type (its record's wheel_hardness below 0.5), not TU3's NPC rule (the opposite of the local skater's)
 };
 
 class BoardRollingAudio {
@@ -691,7 +692,10 @@ private:
         };
         p.rolling_material = {rolling_id(tag(0, 0)), rolling_id(tag(3, 1))};
         p.surface_pattern = static_cast<std::int32_t>(r.surface_pattern);
-        p.soft_wheels = !local_soft;
+        // HOST (user, 2026-11-30: "other skate 3 clients audio sounds off"): with the same wheels on both games the other skater rolled
+        // on the opposite grain set (TU3's NPC wheel type), so two players on the default wheels never sounded alike; the heard skater
+        // rolls on its own wheel type unless `remote_retail_filter_` (SKATE3_REMOTE_RETAIL_FILTER=1).
+        p.soft_wheels = remote_retail_filter_ ? !local_soft : r.wheel_soft;
         return p;
     }
 
@@ -719,15 +723,20 @@ private:
         // the heard skater is written as local unless `remote_retail_filter_` (SKATE3_REMOTE_RETAIL_FILTER=1).
         mixmap_->set_input(physics, 9, remote_retail_filter_ ? 32767 : 0);
         mixmap_->set_input(physics, 10, wheel_count == 0 ? 0 : wheel_count * 8192 - 1);
-        mixmap_->set_input(physics, 11, r.bail ? 32767 : 0);
-        mixmap_->set_input(physics, 12, spatial.soft_wheels ? 0 : 32767); // the NPC wheel type
+        // 11 = the bail and 13 = the speed relative to the local skater are the non-local skater's; the skater a spectating game shows
+        // is the local one (the local board writes 0 for both), and 12 is the wheel type: the sender's own (the local board's polarity,
+        // soft = on), or with the retail filter the NPC type, the opposite of the local skater's.
+        const bool as_local = remote_attached_local_ && !remote_retail_filter_;
+        mixmap_->set_input(physics, 11, !as_local && r.bail ? 32767 : 0);
+        if (remote_retail_filter_) mixmap_->set_input(physics, 12, spatial.soft_wheels ? 0 : 32767); // the NPC wheel type
+        else mixmap_->set_input(physics, 12, r.wheel_soft ? 32767 : 0);
         float relative = distance(r.com_velocity, spatial.com_velocity);
         if (remote_relative_max_ > 0.f) relative = std::min(relative, remote_relative_max_);
         const float slew = remote_relative_slew_ * dt;
         if (relative > remote_relative_speed_ && relative - remote_relative_speed_ > slew) relative = remote_relative_speed_ + slew;
         else if (relative < remote_relative_speed_ && remote_relative_speed_ - relative > slew) relative = remote_relative_speed_ - slew;
         remote_relative_speed_ = relative;
-        mixmap_->set_input(physics, 13, remote_relative_max_ > 0.f ? std::clamp(static_cast<std::int32_t>(relative / remote_relative_max_ * 32767.f), 0, 32767) : 0);
+        mixmap_->set_input(physics, 13, !as_local && remote_relative_max_ > 0.f ? std::clamp(static_cast<std::int32_t>(relative / remote_relative_max_ * 32767.f), 0, 32767) : 0);
         mixmap_->set_input(physics, 14, speed_word(com_speed, 0x44D2A51Eu));
         mixmap_->set_input(mixmap_keys::obj(1, 3, 1), 0, r.grinding ? 32767 : 0);
         mixmap_->set_input(mixmap_keys::obj(1, 3, 1), 1, remote_previous_grinding_ && !r.grinding ? 32767 : 0);

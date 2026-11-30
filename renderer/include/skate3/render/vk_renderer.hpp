@@ -425,6 +425,11 @@ public:
     std::uint64_t validation_messages() const; // warnings + errors reported by layers
     std::uint64_t swapchain_recreations() const;
     std::uint32_t msaa_samples() const; // effective scene sample count
+    // ==== Game Settings > Mods > Other ==== the sample count a request for `requested` samples gets on this GPU (the largest supported
+    // power of two not above it), and the largest this GPU takes: the menu lists the levels up to it, and a carried renderer is kept
+    // for the next map only while it has the level the request means.
+    std::uint32_t effective_msaa(std::uint32_t requested) const;
+    std::uint32_t max_msaa_samples() const;
 
 private:
     struct Impl;

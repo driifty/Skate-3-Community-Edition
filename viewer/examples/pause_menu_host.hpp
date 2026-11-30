@@ -14,6 +14,8 @@
 #include "skate3/assets/apt_renderer.hpp"
 #include "skate3/assets/host_graphics.hpp"
 #include "ce_mods_icon.hpp"
+#include "ce_challenge_options_icon.hpp"
+#include "skate3/assets/other_panel_art.hpp" // ==== Game Settings > Mods > Other ==== the card's art
 #include "skate3/assets/crossbar_menu.hpp"
 #include "skate3/assets/challenge_map.hpp"
 #include "skate3/assets/mission_entry.hpp"
@@ -1138,7 +1140,7 @@ public:
     // state's input but the FE state manager's global pre-handler 0x825EB998 (called by StateManagerFrontEnd::ReceiveInput 0x825EC0E8
     // before the active state), which sends the Start hub row's Flow message 144. Its refusals, in the port's terms; nullptr = open.
     // Not checked by TU3 (so allowed): on / off board, bail, air, challenges, free skate, the session marker. Not ported (no port
-    // state): teleport countdown (FEMgr+0x1C4 / +0x1C0), SaveLoadManager busy, online session (MP type 22 only), Flow state-type 20,
+    // state): teleport countdown (FEMgr+0x1C4 / +0x1C0), SaveLoadManager busy, Flow state-type 20,
     // the FEMgr mode word and dword_83085418+0x58C list in 0x8250B8F8.
     const char* back_replay_refusal(WORD buttons)const{
         if(!replay_editor_.screen)return "no replay editor movie";
@@ -1146,6 +1148,10 @@ public:
         if(loading_outro)return "loading screen / fade";                                                   // G1 ScreenHider fade, G7 LoadScreenManager
         if(pause_fe->active())return "an FE screen is up (Start hub, popup or pushed state)";              // G8 popups, G9 active state / hub screenState != 0
         if(freeskate_options&&freeskate_options->is_open())return "free skate options screen";            // G9
+        // TU3's pre-handler refuses it in an online session (MP type 22) and the port's online crossbar has the Replay Editor row off
+        // (crossbar_menu.cpp online_row_enabled: the game goes on under the pause menu there); HOST (user, 2026-11-30: "player can open
+        // replay editor while in a challenge"): Back is refused in an online game, in its lobby, free skate and rounds alike.
+        if(!crossbar_model->mode().variants.empty())return "online game (the Replay Editor row is off there too)";
         if(entry_model.view==assets::MissionEntryModel::View::confirmation)return "challenge poster";      // G9 (ChallengeInfo state)
         if(end_challenge_active())return "end of challenge screen";                                        // G9 (FrontEndState_EndChallengeOptions)
         // INFERRED: the LB quick menu (hud2/hudphonelist) is the HUD-popup state 825EC0E8 sends input to alone (Back never reaches
@@ -1625,6 +1631,22 @@ public:
                 for(const auto& m:map_tutorial_->missing())std::cout<<"MAP_TUTORIAL native not answered: "<<m<<std::endl;
                 map_tutorial_->hide();map_tutorial_on_=false;if(!pause_fe->active())pause_fe->release_pause_blur();}}
         pause_fe->render(pause_vertices,pause_batches);
+        if(pause_fe->active()&&!loading_outro)render_options_grid(); // ==== Game Settings > Mods > Other ==== a two-column host screen
+        { // test aid (HOST): SKATE3_DUMP_UI_TEXTURES=<folder> writes the UI textures on screen while the Mods screen is open (PNG, named by slot and fe image key), once
+            static const std::string dump_dir=[]{char* e=nullptr;std::size_t n=0;std::string out;if(_dupenv_s(&e,&n,"SKATE3_DUMP_UI_TEXTURES")==0&&e)out=e;std::free(e);return out;}();
+            static int open_frames=0;
+            if(!dump_dir.empty()&&((mods_&&mods_->is_open())||(options_&&options_->is_open()))&&pause_fe->active()&&++open_frames==40){
+                std::set<std::uint32_t> slots;
+                for(const auto& v:pause_vertices)if(v.texture!=std::numeric_limits<std::uint32_t>::max())slots.insert(v.texture);
+                std::error_code ec;std::filesystem::create_directories(dump_dir,ec);
+                for(const auto slot:slots){
+                    const auto* tex=ui_texture(slot);if(!tex||!tex->width||!tex->height)continue;
+                    std::string key="slot";for(const auto& [name,binding]:fe_images)if(binding.slot==slot){key=name;break;}
+                    for(auto& c:key)if(!std::isalnum(static_cast<unsigned char>(c)))c='_';
+                    const auto file=std::filesystem::path(dump_dir)/(std::to_string(slot)+"_"+key+".png");
+                    std::cout<<"UI_TEXTURE "<<slot<<' '<<key<<' '<<tex->name<<' '<<tex->width<<'x'<<tex->height<<(assets::write_png_file(file,*tex)?" written":" not written")<<'\n';}
+            }
+        }
         // ==== career story ==== a challenge's tutorial callout stays up over the object dropper (DIY Skate Park: "Create a new ramp",
         // "Select the ramp" with the button glyphs while the dropper's own legend is hidden; user play 2026-11-25)
         if(hud_tutorial_&&hud_off&&object_dropper_open()&&!loading_outro){hud_tutorial_->update(dt);hud_tutorial_->render(pause_vertices,pause_batches);}
@@ -2664,6 +2686,11 @@ private:
             crossbar_model->facts.mods_available=true;
             crossbar->mods_icon={add_texture(ce_mods_icon::make_texture()),ce_mods_icon::size,ce_mods_icon::size};
         }
+        crossbar->challenge_options_icon={add_texture(ce_challenge_options_icon::make_texture()),ce_challenge_options_icon::size,ce_challenge_options_icon::size};
+        if(auto card=assets::decode_image_memory(assets::other_panel_file("other_panel.png"))){ // ==== Game Settings > Mods > Other ==== the user's card art
+            card->name="ce_other_panel";const auto card_w=card->width,card_h=card->height;
+            other_panel_=assets::AptTextureBinding{add_texture(std::move(*card)),card_w,card_h};}
+        else std::cout<<"OTHER_PANEL art did not load: the page is drawn in flat shapes\n";
         pause_fe->player_list_ready=[this]{return player_list_&&player_list_->players&&!player_list_->players().empty();}; // ==== online ====
         // Crossbar sub-options (StartHub OnMenuSelect 0x8261E4A0). Learn > On Screen Help (kind 4): sub 0 toggles the Trick
         // Analyzer (+0x9F) and turns the Manual Meter (+0xA1) off, sub 1 the reverse; then PopToState(0) closes the pause menu.
@@ -3055,6 +3082,197 @@ private:
         }
         const auto count = static_cast<std::uint32_t>(pause_vertices.size()) - first;
         if (count) pause_batches.push_back({first, count, false});
+    }
+    // ==== Game Settings > Mods > Other ==== (user, 2026-11-30: "two sides per line but then have a faint like line between em to
+    // seperate the options") A host screen of two columns (HostSettingsScreen::columns, OptionsScreen::grid): the rows two to a line in
+    // one panel dressed like the game's list screens (cream frame, dark body, the Futura menu font, blue text, the cursor's cell
+    // lit), a faint line between the two sides and between the lines, and the buttons at the bottom. OptionsScreen runs the cursor.
+    void render_options_grid(){
+        // the Mods crossbar row's own OptionsScreen (mods_) or Game Settings' (options_): whichever is on a two-column screen
+        std::optional<assets::OptionsScreen::Grid> grid;
+        if(mods_)grid=mods_->grid();
+        if(!grid&&options_)grid=options_->grid();
+        if(!grid||grid->cells.empty())return;
+        const auto font=pause_fonts.find("Futura Std Medium");
+        if(font==pause_fonts.end())return;
+        const auto& metrics=font->second.metrics;
+        const auto& atlas=font->second.atlas;
+        const auto screen=assets::apt_screen();
+        if(!atlas.width||!atlas.height||!screen.width||!screen.height)return;
+        const float width=720.f*screen.width/screen.height;
+        const auto to_clip=[&](float px,float py,render::UiVertex& v){v.position[0]=2.f*px/width-1.f;v.position[1]=2.f*py/720.f-1.f;};
+        using Rgba=std::array<float,4>;
+        const auto fill=[&](float x0,float y0,float x1,float y1,const Rgba& c){
+            const auto first=static_cast<std::uint32_t>(pause_vertices.size());
+            constexpr int corners[6][2]={{0,0},{1,0},{1,1},{0,0},{1,1},{0,1}};
+            for(const auto& k:corners){render::UiVertex v;to_clip(k[0]?x1:x0,k[1]?y1:y0,v);for(int i=0;i<4;++i)v.colour[i]=c[static_cast<std::size_t>(i)];
+                v.texture=std::numeric_limits<std::uint32_t>::max();pause_vertices.push_back(v);}
+            pause_batches.push_back({first,6,false});};
+        const auto round_box=[&](float x0,float y0,float x1,float y1,float radius,const Rgba& c){ // a fan over a rounded outline
+            constexpr int steps=6;
+            std::vector<std::array<float,2>> outline;
+            const std::array<std::array<float,3>,4> arcs{{{x1-radius,y0+radius,-.5f},{x1-radius,y1-radius,0.f},{x0+radius,y1-radius,.5f},{x0+radius,y0+radius,1.f}}};
+            for(const auto& a:arcs)for(int k=0;k<=steps;++k){const float t=3.14159265f*(a[2]+.5f*static_cast<float>(k)/steps);
+                outline.push_back({a[0]+radius*std::cos(t),a[1]+radius*std::sin(t)});}
+            const auto first=static_cast<std::uint32_t>(pause_vertices.size());
+            const float cx=.5f*(x0+x1),cy=.5f*(y0+y1);
+            const auto put=[&](float px,float py){render::UiVertex v;to_clip(px,py,v);for(int i=0;i<4;++i)v.colour[i]=c[static_cast<std::size_t>(i)];
+                v.texture=std::numeric_limits<std::uint32_t>::max();pause_vertices.push_back(v);};
+            for(std::size_t k=0;k<outline.size();++k){const auto& a=outline[k];const auto& b=outline[(k+1)%outline.size()];put(cx,cy);put(a[0],a[1]);put(b[0],b[1]);}
+            pause_batches.push_back({first,static_cast<std::uint32_t>(pause_vertices.size())-first,false});};
+        const auto advance=[&](std::string_view s,float sc){float w=0.f;for(const unsigned char ch:s)if(const auto* g=metrics.mapped_glyph(ch))w+=g->advance*sc;return w;};
+        // Text in one of the game's font faces (the body face, or its glow face for the cursor's halo), laid out on the body face's line.
+        // HUD Colours (the mod's text / glow swatches, like every APT screen): the text takes the text swatch, the halo and the chevrons the
+        // glow swatch (strength scales the halo); Retail (-1) leaves them as drawn.
+        const auto palette=assets::apt_hud_palette();
+        const std::uint32_t text_flags=palette.text>=0?(render::ui_recolour|render::ui_recolour_text):0u;
+        const std::uint32_t glow_flags=palette.glow>=0?(render::ui_recolour|render::ui_recolour_glow|render::ui_recolour_always):0u;
+        const float glow_strength=static_cast<float>(palette.glow_strength)/10.f;
+        std::uint32_t face_flags=text_flags; // the flags the lit pass of text_face carries (the halo switches it to the glow's)
+        const auto glow_tint=[&](Rgba c){if(glow_flags)render::recolour_ui_colour(c.data(),glow_flags);return c;};
+        const auto text_face=[&](const assets::AptFontBinding& face,std::string_view s,float pen,float top,float line_height,const Rgba& c,bool shadow){
+            const auto& face_metrics=face.metrics;const auto& face_atlas=face.atlas;
+            const float sc=line_height/std::max(1.f,metrics.line_height);
+            const float baseline=top+metrics.ascent*sc;
+            const auto first=static_cast<std::uint32_t>(pause_vertices.size());
+            for(int pass=shadow?0:1;pass<2;++pass){
+                const bool back=pass==0;const float offset=back?1.5f:0.f;float at=pen+offset;
+                for(const unsigned char ch:s){
+                    const auto* g=face_metrics.mapped_glyph(ch);
+                    if(!g)continue;
+                    if(g->width>0.f&&g->height>0.f){
+                        constexpr int corners[6][2]={{0,0},{1,0},{1,1},{0,0},{1,1},{0,1}};
+                        for(const auto& k:corners){render::UiVertex v;
+                            to_clip(at+g->x_offset*sc+k[0]*g->width*sc,baseline+g->y_offset*sc+offset+k[1]*g->height*sc,v);
+                            v.uv[0]=(g->u+k[0]*g->width)/face_atlas.width;v.uv[1]=(g->v+k[1]*g->height)/face_atlas.height;v.texture=face_atlas.slot|(back?0u:face_flags);
+                            if(back){v.colour[0]=v.colour[1]=v.colour[2]=0.f;v.colour[3]=.7f*c[3];}else for(int i=0;i<4;++i)v.colour[i]=c[static_cast<std::size_t>(i)];
+                            pause_vertices.push_back(v);}}
+                    at+=g->advance*sc;}}
+            const auto count=static_cast<std::uint32_t>(pause_vertices.size())-first;
+            if(count)pause_batches.push_back({first,count,false});};
+        const auto text=[&](std::string_view s,float pen,float top,float line_height,const Rgba& c,bool shadow){text_face(font->second,s,pen,top,line_height,c,shadow);};
+        // ---- layout (a 720-high screen)
+        const int columns=std::max(1,grid->columns),count=static_cast<int>(grid->cells.size()),lines=(count+columns-1)/columns;
+        // The card is the user's own art (assets/art/other_panel, 2000 x 1301: a title band on top, a dark body, a cream footer) when
+        // it loaded: its top and bottom keep their size and its middle stretches to the rows. Without it: flat shapes in its colours.
+        const bool art=other_panel_.has_value();
+        constexpr float art_w=2000.f,art_h=1301.f,art_top=150.f,art_foot=1180.f,art_panel_w=820.f;
+        constexpr float frame=7.f;
+        float cell_w=352.f,cell_h=60.f,pad=26.f,title_h=64.f,foot_h=52.f;
+        if(art){const float s=art_panel_w/art_w;cell_w=(art_panel_w-40.f)/static_cast<float>(columns);cell_h=62.f;pad=20.f;title_h=art_top*s;foot_h=(art_h-art_foot)*s;}
+        const float body_w=cell_w*static_cast<float>(columns),panel_w=art?art_panel_w:body_w+2.f*pad,body_h=cell_h*static_cast<float>(lines);
+        const float panel_h=art?title_h+body_h+28.f+foot_h:title_h+body_h+16.f+foot_h;
+        const float left=.5f*(width-panel_w),top=.5f*(720.f-panel_h);
+        const float body_top=top+title_h+(art?10.f:0.f),body_left=left+pad,body_bottom=body_top+body_h+8.f;
+        constexpr Rgba cream{.84f,.80f,.70f,1.f},navy{.105f,.14f,.185f,.97f},title_bar{.075f,.095f,.125f,1.f};
+        constexpr Rgba ink{.22f,.333f,.44f,1.f},ink_value{.06f,.275f,.44f,1.f},lit{.76f,.88f,1.f,1.f},lit_value{.22f,.65f,1.f,1.f}; // read off the game's lists
+        constexpr Rgba rule{.62f,.76f,.92f,.15f},title_ink{.86f,.83f,.74f,1.f};
+        if(art){
+            const auto slice=[&](float y0,float y1,float v0,float v1){ // one band of the card, the full width
+                const auto first=static_cast<std::uint32_t>(pause_vertices.size());
+                constexpr int corners[6][2]={{0,0},{1,0},{1,1},{0,0},{1,1},{0,1}};
+                for(const auto& k:corners){render::UiVertex v;to_clip(k[0]?left+panel_w:left,k[1]?y1:y0,v);
+                    v.uv[0]=static_cast<float>(k[0]);v.uv[1]=k[1]?v1:v0;v.colour[0]=v.colour[1]=v.colour[2]=v.colour[3]=1.f;v.texture=other_panel_->slot;pause_vertices.push_back(v);}
+                pause_batches.push_back({first,6,false});};
+            slice(top,top+title_h,0.f,art_top/art_h);
+            slice(top+title_h,top+panel_h-foot_h,art_top/art_h,art_foot/art_h);
+            slice(top+panel_h-foot_h,top+panel_h,art_foot/art_h,1.f);
+            text(grid->title,left+pad+8.f,top+title_h*.5f-17.f,34.f,title_ink,true);
+        }else{
+            round_box(left,top,left+panel_w,top+panel_h,8.f,cream);
+            round_box(left+frame,top+frame+2.f,left+panel_w-frame,body_bottom+6.f,5.f,navy);
+            round_box(left+frame,top+frame+2.f,left+panel_w-frame,top+title_h-4.f,5.f,title_bar);
+            text(grid->title,left+pad,top+frame+10.f,38.f,title_ink,true);
+        }
+        // The game's list styling: the cursor's setting is bright and its TEXT glows, each line on its own (no box behind it), with the game's
+        // chevrons round the value of a setting that steps with left / right; the others are dim blue. The halo is the letters (and the
+        // chevrons) drawn again, blue and faint, spread round a few pixels. (Colours read off the game's own Mods / Game Settings lists;
+        // the game's "Futura Glow" face is an outline set for the overprint, not this soft halo.)
+        const auto halo=[&](const auto& draw,const Rgba& c){ // draw(dx, dy, colour)
+            constexpr float rings[3][2]{{1.5f,.16f},{3.f,.09f},{4.6f,.045f}};
+            for(const auto& ring:rings)for(int k=0;k<8;++k){const float a=.785398163f*static_cast<float>(k);
+                draw(ring[0]*std::cos(a),ring[0]*std::sin(a),Rgba{c[0],c[1],c[2],ring[1]*glow_strength});}};
+        const auto glow_text=[&](std::string_view s,float pen,float top,float line_height,const Rgba& c){
+            face_flags=glow_flags;
+            halo([&](float dx,float dy,const Rgba& colour){text(s,pen+dx,top+dy,line_height,colour,false);},c);
+            face_flags=text_flags;};
+        // a chevron (a thick "<" or ">") in a box of w x h at (x, y): two slanted bars
+        const auto chevron=[&](float x,float y,float w,float h,bool pointing_left,const Rgba& c){
+            const auto bars=[&](float dx,float dy,const Rgba& colour){
+                const float t=w*.46f,xs=x+dx,ys=y+dy;
+                const auto at=[&](float u,float v){return std::array<float,2>{pointing_left?xs+w*u:xs+w*(1.f-u),ys+h*v};};
+                const float inner=t/w; // the inner tip's depth along the width
+                const std::array<std::array<float,2>,4> upper{at(1.f,0.f),at(1.f-inner,0.f),at(inner,.5f),at(0.f,.5f)},lower{at(0.f,.5f),at(inner,.5f),at(1.f-inner,1.f),at(1.f,1.f)};
+                const auto first=static_cast<std::uint32_t>(pause_vertices.size());
+                for(const auto* quad:{&upper,&lower})for(const int k:{0,1,2,0,2,3}){
+                    render::UiVertex v;to_clip((*quad)[static_cast<std::size_t>(k)][0],(*quad)[static_cast<std::size_t>(k)][1],v);
+                    for(int i=0;i<4;++i)v.colour[i]=colour[static_cast<std::size_t>(i)];v.texture=std::numeric_limits<std::uint32_t>::max();pause_vertices.push_back(v);}
+                pause_batches.push_back({first,static_cast<std::uint32_t>(pause_vertices.size())-first,false});};
+            halo(bars,glow_tint({.12f,.5f,1.f,1.f}));
+            bars(0.f,0.f,glow_tint(c));};
+        constexpr float title_size=26.5f,value_size=21.5f,text_inset=24.f;
+        // the cells run down the left column, then down the right one (the cursor walks them in that order)
+        const int per_column=lines;
+        for(int i=0;i<count;++i){
+            const auto& cell=grid->cells[static_cast<std::size_t>(i)];
+            const float x=body_left+static_cast<float>(i/per_column)*cell_w,y=body_top+static_cast<float>(i%per_column)*cell_h+6.f;
+            const float tx=x+text_inset,ty=y+3.f,vy=y+31.f;
+            if(cell.selected){
+                glow_text(cell.title,tx,ty,title_size,{.25f,.65f,1.f,.95f});
+                if(!cell.value.empty())glow_text(cell.value,tx,vy,value_size,{.12f,.5f,1.f,.95f});
+            }
+            text(cell.title,tx,ty,title_size,cell.selected?lit:ink,false);
+            if(!cell.value.empty())text(cell.value,tx,vy,value_size,cell.selected?lit_value:ink_value,false);
+            if(cell.selected&&cell.arrows&&!cell.value.empty()){
+                const float value_w=advance(cell.value,value_size/std::max(1.f,metrics.line_height));
+                const float cy=vy+value_size*.5f+1.f;
+                chevron(tx-17.f,cy-8.f,9.f,16.f,true,lit_value);
+                chevron(tx+value_w+8.f,cy-8.f,9.f,16.f,false,lit_value);
+            }
+        }
+        for(int c=1;c<columns;++c){ // the faint line between the sides
+            const float x=body_left+cell_w*static_cast<float>(c);
+            fill(x-.75f,body_top+10.f,x+.75f,body_top+body_h+2.f,rule);}
+        // ---- the buttons, bottom right on the cream (A the next value, X the previous, B back): the GAME's own button pictures
+        // (button_A.Texture ...: the Xbox set, or the PlayStation set while the pad shown is one: set_playstation_buttons swaps them in
+        // fe_images), cut to their drawn pixels as the lamp editor does; flat discs only when a picture is missing
+        struct Hint{const char* letter;const char* label;Rgba colour;};
+        const Hint hints[]{{"A","Change",{.38f,.62f,.12f,1.f}},{"B","Back",{.72f,.12f,.08f,1.f}}};
+        constexpr float disc=30.f,hint_gap=24.f;
+        const auto game_button=[&](std::string_view letter,float bx,float by)->bool{
+            const auto it=fe_images.find("button_"+std::string(letter)+".Texture");
+            if(it==fe_images.end()||it->second.height==0)return false;
+            const auto& asset=it->second;
+            auto [cached,inserted]=lamp_glyph_bounds_.try_emplace(asset.slot,std::array<float,4>{0,0,1,1});
+            if(inserted){
+                if(const auto* tex=ui_texture(asset.slot);tex&&tex->width&&tex->height&&tex->rgba.size()==static_cast<std::size_t>(tex->width)*tex->height*4){
+                    auto l=tex->width,t=tex->height;std::uint32_t r=0,b=0;
+                    for(std::uint32_t row=0;row<tex->height;++row)for(std::uint32_t col=0;col<tex->width;++col)
+                        if(tex->rgba[(static_cast<std::size_t>(row)*tex->width+col)*4+3]>24){l=std::min(l,col);r=std::max(r,col+1);t=std::min(t,row);b=std::max(b,row+1);}
+                    if(l<r&&t<b)cached->second={static_cast<float>(l)/tex->width,static_cast<float>(t)/tex->height,static_cast<float>(r)/tex->width,static_cast<float>(b)/tex->height};
+                }
+            }
+            const auto uv=cached->second;
+            const float aspect=(uv[2]-uv[0])*static_cast<float>(asset.width)/((uv[3]-uv[1])*static_cast<float>(asset.height));
+            const float gw=disc*aspect;
+            const auto first=static_cast<std::uint32_t>(pause_vertices.size());
+            constexpr int corners[6][2]={{0,0},{1,0},{1,1},{0,0},{1,1},{0,1}};
+            for(const auto& k:corners){render::UiVertex v;to_clip(bx+(k[0]?gw:0.f),by+(k[1]?disc:0.f),v);
+                v.uv[0]=k[0]?uv[2]:uv[0];v.uv[1]=k[1]?uv[3]:uv[1];v.colour[0]=v.colour[1]=v.colour[2]=v.colour[3]=1.f;v.texture=asset.slot;pause_vertices.push_back(v);}
+            pause_batches.push_back({first,6,false});
+            return true;};
+        float total=0.f;
+        for(const auto& h:hints)total+=disc+8.f+advance(h.label,22.f/std::max(1.f,metrics.line_height))+hint_gap;
+        float x=left+panel_w-pad-(total-hint_gap);
+        const float y=top+panel_h-foot_h*.5f-disc*.5f+2.f;
+        for(const auto& h:hints){
+            if(!game_button(h.letter,x,y)){
+                round_box(x,y,x+disc,y+disc,disc*.5f,h.colour);
+                text(h.letter,x+disc*.5f-.5f*advance(h.letter,18.f/std::max(1.f,metrics.line_height)),y+5.f,18.f,{1.f,1.f,1.f,1.f},false);}
+            x+=disc+8.f;
+            text(h.label,x,y+1.f,22.f,{.12f,.12f,.14f,1.f},false);
+            x+=advance(h.label,22.f/std::max(1.f,metrics.line_height))+hint_gap;
+        }
     }
     void render_fps_counter(double fps) {
         if (fps <= 0.0) return;
@@ -3646,6 +3864,7 @@ private:
     bool trace_analyzer_=false;
     assets::OptionsScreen* options_=nullptr;
     assets::OptionsScreen* mods_=nullptr;
+    std::optional<assets::AptTextureBinding> other_panel_; // ==== Game Settings > Mods > Other ==== the card's texture (other_panel_art.hpp)
     std::unique_ptr<assets::TextEntryPopup> mods_entry_;
     std::unique_ptr<assets::TextEntryPopup> cas_hex_entry_; // ==== hex colours ==== Edit Skater's typed colour code
     assets::GameSettings settings_;

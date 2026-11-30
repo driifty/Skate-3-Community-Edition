@@ -182,6 +182,7 @@ public:
     };
     CrossbarScreen(Movies, CrossbarMenuModel&);
     std::optional<AptTextureBinding> mods_icon;
+    std::optional<AptTextureBinding> challenge_options_icon; // ==== online ==== the host's Challenge Options row (ce_challenge_options_icon.hpp)
     ~CrossbarScreen() override;
 
     // FE state 7 entered/left: OpenScreen + ActivateDimmer(true) / CloseScreen + ActivateDimmer(false).

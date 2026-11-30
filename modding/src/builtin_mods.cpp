@@ -1927,6 +1927,7 @@ struct ModManager::Impl {
     std::map<std::string, bool> launcher;      // the launcher's word per mod id
     std::function<void(const ModInfo&)> on_choice;
     std::vector<std::pair<std::string, bool>> pending; // switches made in the menu, applied at the next frame
+    std::vector<assets::HostSettingRow> other_rows;    // ==== Game Settings > Mods > Other ==== the game's own settings (set_other_rows)
 
     ModInfo* info(const std::string& id) {
         for (auto& m : mods) if (m.id == id) return &m;
@@ -2060,6 +2061,36 @@ struct ModManager::Impl {
             screens.push_back(std::move(page));
             for (auto& sub : subs) screens.push_back(std::move(sub));
         }
+        if (!other_rows.empty()) { // the game's own settings: one more entry after the mods, a page of its own rows
+            assets::HostSettingRow entry;
+            entry.title = "Other";
+            entry.opens = "core:mods/other";
+            list.rows.push_back(std::move(entry));
+            assets::HostSettingsScreen page;
+            page.owner = "core:mods";
+            page.id = "other";
+            page.title = "Other";
+            page.listed = false;
+            page.columns = 2; // two settings to a line, drawn by the host (OptionsScreen::grid)
+            page.rows = other_rows;
+            screens.push_back(std::move(page));
+        }
+        { // test aid (HOST): SKATE3_TEST_BLANK_MODS=<rows> makes the Mods list N rows with no text and no title: the retail panel's art, for a picture of it
+            char* env = nullptr;
+            std::size_t env_size = 0;
+            const int blank = _dupenv_s(&env, &env_size, "SKATE3_TEST_BLANK_MODS") == 0 && env ? std::atoi(env) : 0;
+            std::free(env);
+            if (blank > 0) {
+                list.title = " ";
+                list.rows.clear();
+                for (int i = 0; i < blank; ++i) {
+                    assets::HostSettingRow row;
+                    row.title = " ";
+                    row.opens = "core:mods/other"; // an `option` row (all-label rows make the movie's cursor search recurse)
+                    list.rows.push_back(std::move(row));
+                }
+            }
+        }
         reg.screens.push_back(std::move(list));
         for (auto& s : screens) reg.screens.push_back(std::move(s));
         ++reg.revision;
@@ -2092,6 +2123,7 @@ ModManager::~ModManager() {
 }
 void ModManager::set_host(ModHost host) { impl_->game.host = std::move(host); }
 void ModManager::set_launcher_choice(const std::string& id, bool enabled) { impl_->launcher[id] = enabled; }
+void ModManager::set_other_rows(std::vector<assets::HostSettingRow> rows) { impl_->other_rows = std::move(rows); }
 void ModManager::on_choice(std::function<void(const ModInfo&)> saved) { impl_->on_choice = std::move(saved); }
 const std::vector<ModInfo>& ModManager::mods() const { return impl_->mods; }
 bool ModManager::is_running(const std::string& id) const {

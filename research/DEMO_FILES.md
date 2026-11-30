@@ -330,6 +330,17 @@ Built (main.cpp, demo_file.hpp / .cpp):
   F10 saves the last two minutes, `...-buffer.s3demo`; a clip still open when the run ends (a map travel, the game
   closing) is saved then. `--demo-record FILE` = the whole run as the clip; test hooks `--demo-start-at FRAME`,
   `--demo-buffer-at FRAME`. No restart any more.
+- F10 IN A CHALLENGE (2026-11-30, user: "if you're in a challenge either online or party play and you click f10 after its your round
+  make it save the full last run instead of saving the flashback length"): `replay::demo::ChallengeRun` (challenge_run.hpp, test
+  `challenge_run_tests`) keeps the stretches of ticks a challenge gave this player: Party Play = the player shown (`party->shown()`,
+  a run a turn), online = this game's player's turn (`online_host->view_player()==local()`; a round every player skates at once is
+  one run). F10 saves `[run start, run end)` (to now while it goes on) as `...-run.s3demo`, "Saved your last run <length>"; runs
+  under 2 s are not runs, a run under 10 s old does not replace an earlier last run (Party Play hands the turn over the moment a
+  round ends), the last run is kept while the challenge goes on and 20 s after it. The recorder's capacity grows to hold the run's
+  frames (to the five-minute cap, steps of ten seconds). Party Play keeps a history now (it had none: `history_allowed` no longer
+  needs an empty `party_play_arg`); every Party Play clip is tainted "Party Play" (unverifiable: a re-run cannot play a party),
+  and plays in the Replay Editor from its recorded frames like an online or challenge clip. F9 works there too. Log lines:
+  "DEMO challenge run: tick T actor A -> B" at each hand-over, "DEMO F10: the last run of a challenge, ticks A to B".
 - Format v2 (header comment in demo_file.hpp): the text header, then the ticks in binary (a flags byte, only what
   changed, the basis only when read, the checksum every tick inside the clip and every 60th outside), packed with LZMS
   through Windows' Compression API (Cabinet.dll: nothing new to ship). Written to `.part` and renamed. v1 files still play.

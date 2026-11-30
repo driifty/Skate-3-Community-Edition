@@ -4290,9 +4290,22 @@ const std::vector<assets::SkateRail>& DebugViewer::map_rails() const { return im
 const std::vector<assets::SkateExtension>& DebugViewer::map_grind_extensions() const { return impl_->map_grind_extensions; }
 bool DebugViewer::key_pressed(int vk) const { return impl_->window->key_pressed(vk); }
 bool DebugViewer::key_down(int vk) const { return impl_->window->key_down(vk); }
+bool DebugViewer::take_key_press(int vk) { return impl_->window->take_key_press(vk); }
 void DebugViewer::set_status(std::string s) { impl_->status = std::move(s); }
 void DebugViewer::set_presentation_clock(std::uint32_t frame, float fraction) { impl_->presentation_clock = std::pair{frame, fraction}; }
 void DebugViewer::set_user_exposure(float scale) { if (std::isfinite(scale) && scale > 0.f) impl_->params.user_exposure = scale; }
+void DebugViewer::set_max_frame_rate(float fps) {
+    impl_->options.max_frame_rate = std::isfinite(fps) && fps > 0.f ? fps : 0.f;
+    impl_->frame_cap_on = true; // a cap chosen in the menu is on (F3 can still switch it off)
+    impl_->pace_deadline = {};
+}
+float DebugViewer::max_frame_rate() const { return impl_->options.max_frame_rate; }
+std::uint32_t DebugViewer::msaa_samples() const { return impl_->renderer ? impl_->renderer->msaa_samples() : 1u; }
+std::uint32_t DebugViewer::max_msaa_samples() const { return impl_->renderer ? impl_->renderer->max_msaa_samples() : 1u; }
+bool DebugViewer::renderer_has_msaa(const std::shared_ptr<void>& carried, std::uint32_t requested) {
+    const auto renderer = std::static_pointer_cast<VulkanRenderer>(carried);
+    return !renderer || renderer->effective_msaa(requested) == renderer->msaa_samples();
+}
 void DebugViewer::set_killed_it_effect(const std::array<std::array<float, 4>, 3>& rows, float mix) {
     impl_->params.killed_it_rows = rows;
     impl_->params.killed_it_mix = std::isfinite(mix) ? std::clamp(mix, 0.f, 1.f) : 0.f;

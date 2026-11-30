@@ -2960,7 +2960,9 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
 - `--validation` enables Vulkan layer checks.
 - `--map-view lit|albedo|lightmap|material|decal` starts in a debug map view (V cycles them in a window); for hidden diagnostic
   screenshots. The material view colours `hash(id * 0x9e3779b9)` (map.frag), so a pixel decodes back to the map's material id.
-- `--msaa N` sets scene anti-aliasing samples (default 4, clamped to the GPU); `--no-aa` turns it off.
+- `--msaa N` sets scene anti-aliasing samples (default 4, clamped to the GPU); `--no-aa` turns it off. config.ini `msaa = off|2|4|8`
+  does the same, and Game Settings > Mods > Other > Anti-Aliasing writes it and applies it when the next map loads (the carried
+  renderer is dropped and rebuilt with the new level; the other game-altering switches in Other are listed in docs/MODDING.md).
   The pause-menu blur and UI draw single-sampled after the resolve, so they are unchanged.
 - `--upscale nearest|linear|bicubic` picks how the 1280x720 image is enlarged into a bigger
   window (presentation only; the game still renders at 720p). Default `bicubic`: a Catmull-Rom

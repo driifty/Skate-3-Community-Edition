@@ -16,6 +16,9 @@
 //                        F5 toggles it in play.
 //   world_dmos = on      off: the open-world maps without their streamed DMOs (world_dmos::enabled, the same switch as
 //                        --no-world-dmos; research/WORLD_DMOS.md). User, 2026-11-09: "in the config file should have a toggle for dmos"
+//   msaa = 4             ==== Game Settings > Mods > Other ==== anti-aliasing of the scene: off, 2, 4, 8 (the samples a pixel; the
+//                        GPU's own best below a level it lacks). Read when a renderer starts: Other > Anti-Aliasing saves it here and
+//                        the next map (or launch) builds its renderer with it. Unset = 4 (--msaa N / --no-aa still win over the file).
 //   exposure_ev = 0      HOST picture brightness in EV stops (2^EV on the game's frame exposure; render::FrameParams::user_exposure),
 //                        -3..+3, 0 = the retail image. Up / Down arrow in play step it by 0.25 and write it back here
 //                        (save_exposure_ev: only that line changes; a file without the key gets it above its first [section]).
@@ -101,6 +104,10 @@ inline constexpr double default_online_speed_percent = (62.0 / 60.0 - 1.0) * 100
 // ==== exposure ==== HOST picture brightness (not a TU3 setting): EV stops on the game's frame exposure, its range and key step.
 inline constexpr float exposure_ev_min = -3.f, exposure_ev_max = 3.f, exposure_ev_step = 0.25f;
 
+// ==== anti-aliasing ==== the scene's MSAA samples a pixel when config.ini has no `msaa` key (1 = off), and how a value is written.
+inline constexpr int default_msaa = 4;
+inline std::string format_msaa(int samples) { return samples <= 1 ? "off" : std::to_string(samples); }
+
 struct Config {
     std::optional<float> max_fps;
     std::optional<bool> fps_counter;
@@ -114,6 +121,7 @@ struct Config {
     std::optional<std::string> ps3_files;          // [controls] ==== button prompts ==== the PS3 game's folder; empty = found by the game
     std::optional<bool> v10_bounce_pop;            // ==== v10 bounce pop ====
     std::optional<float> exposure_ev;              // ==== exposure ==== HOST, clamped to exposure_ev_min..max
+    std::optional<int> msaa;                       // ==== anti-aliasing ==== samples a pixel: 1 (off), 2, 4, 8 or 16
     std::optional<float> speed_wobble_strength;    // [dev] ==== speed wobble ==== 0..5
     std::optional<float> speed_wobble_start;       // [dev] m/s, -20..50
     std::optional<float> speed_camera_shake;       // [dev] 0..5
@@ -171,6 +179,10 @@ inline const char* default_text =
     "# Brightness (exposure) in stops, -3 to 3: 0 = the game's own picture, 1 = twice as bright, -1 = half as bright.\n"
     "# The Up and Down arrow keys change it while you play (a quarter stop, 0.25, a press) and save it here.\n"
     "exposure_ev = 0\n"
+    "\n"
+    "# Anti-aliasing (MSAA): off, 2, 4 or 8 samples a pixel; a GPU that lacks a level uses its best one below it. Game Settings >\n"
+    "# Mods > Other > Anti-Aliasing changes it while you play (it takes effect when the next map loads).\n"
+    "msaa = 4\n"
     "\n"
     "# Discord status (on / off): while you play, your Discord profile shows Skate 3, this build's number and a button\n"
     "# to join the playtest Discord.\n"
@@ -390,6 +402,20 @@ inline Config load(const std::filesystem::path& path) {
             } catch (const std::exception&) {
                 std::cout << "CONFIG line " << number << ": exposure_ev needs a number of stops from -3 to 3 (0 = the game's picture), got \"" << value << "\"\n";
             }
+        } else if (key == "msaa") { // ==== anti-aliasing ====
+            std::string lower = value;
+            std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (lower == "off" || lower == "none" || lower == "no") config.msaa = 1;
+            else {
+                try {
+                    std::size_t used = 0;
+                    const int samples = std::stoi(lower, &used);
+                    if (used != lower.size() || samples < 1 || samples > 16 || (samples & (samples - 1)) != 0) throw std::invalid_argument(value);
+                    config.msaa = samples;
+                } catch (const std::exception&) {
+                    std::cout << "CONFIG line " << number << ": msaa needs off, 2, 4, 8 or 16, got \"" << value << "\"\n";
+                }
+            }
         } else if (key == "speed_wobble_strength" || key == "speed_wobble_start" || key == "speed_camera_shake") { // ==== speed wobble ==== [dev]
             const bool start = key == "speed_wobble_start";
             const float low = start ? speed_wobble_start_min : 0.f;
@@ -447,6 +473,7 @@ inline Config load(const std::filesystem::path& path) {
               << ", ps3_files " << (config.ps3_files && !config.ps3_files->empty() ? *config.ps3_files : "(unset)")
               << ", v10_bounce_pop " << (config.v10_bounce_pop ? (*config.v10_bounce_pop ? "on" : "off") : "(unset)")
               << ", exposure_ev " << (config.exposure_ev ? std::to_string(*config.exposure_ev) : "(unset)")
+              << ", msaa " << (config.msaa ? format_msaa(*config.msaa) : "(unset: " + format_msaa(default_msaa) + ")")
               << ", speed_wobble_strength " << (config.speed_wobble_strength ? std::to_string(*config.speed_wobble_strength) : "(unset)")
               << ", speed_wobble_start " << (config.speed_wobble_start ? std::to_string(*config.speed_wobble_start) : "(unset)")
               << ", speed_camera_shake " << (config.speed_camera_shake ? std::to_string(*config.speed_camera_shake) : "(unset)")

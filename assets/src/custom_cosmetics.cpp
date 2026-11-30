@@ -1145,6 +1145,35 @@ std::optional<SkateTexture> load_custom_cosmetic_thumbnail(std::string_view name
     return out;
 }
 
+#ifdef _WIN32
+namespace {
+// The decoder's first frame as RGBA8 (scaled to width x height; 0 x 0: its own size, at most 4096 a side): the end of decode_image_file / decode_image_memory.
+std::optional<SkateTexture> decode_first_frame(Microsoft::WRL::ComPtr<IWICImagingFactory> factory, Microsoft::WRL::ComPtr<IWICBitmapDecoder> decoder,
+                                               std::string name, std::uint32_t width, std::uint32_t height);
+}
+#endif
+
+std::optional<SkateTexture> decode_image_memory(std::span<const unsigned char> bytes, std::uint32_t width, std::uint32_t height) {
+#ifdef _WIN32
+    if (bytes.empty() || bytes.size() > 256u * 1024u * 1024u) return std::nullopt;
+    const Com com;
+    if (!com.ok()) return std::nullopt;
+    using Microsoft::WRL::ComPtr;
+    ComPtr<IWICImagingFactory> factory;
+    ComPtr<IWICStream> stream;
+    ComPtr<IWICBitmapDecoder> decoder;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(factory.GetAddressOf()))) ||
+        FAILED(factory->CreateStream(&stream)) ||
+        FAILED(stream->InitializeFromMemory(const_cast<BYTE*>(bytes.data()), static_cast<DWORD>(bytes.size()))) ||
+        FAILED(factory->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand, &decoder)))
+        return std::nullopt;
+    return decode_first_frame(factory, decoder, "memory", width, height);
+#else
+    (void)bytes; (void)width; (void)height;
+    return std::nullopt;
+#endif
+}
+
 std::optional<SkateTexture> decode_image_file(const std::filesystem::path& path, std::uint32_t width, std::uint32_t height) {
 #ifdef _WIN32
     std::error_code ec;
@@ -1154,14 +1183,27 @@ std::optional<SkateTexture> decode_image_file(const std::filesystem::path& path,
     using Microsoft::WRL::ComPtr;
     ComPtr<IWICImagingFactory> factory;
     ComPtr<IWICBitmapDecoder> decoder;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(factory.GetAddressOf()))) ||
+        FAILED(factory->CreateDecoderFromFilename(skate3::io::long_path(path).c_str(), nullptr, GENERIC_READ,
+                                                  WICDecodeMetadataCacheOnDemand, &decoder)))
+        return std::nullopt;
+    return decode_first_frame(factory, decoder, path.filename().string(), width, height);
+#else
+    (void)path; (void)width; (void)height;
+    return std::nullopt;
+#endif
+}
+
+#ifdef _WIN32
+namespace {
+std::optional<SkateTexture> decode_first_frame(Microsoft::WRL::ComPtr<IWICImagingFactory> factory, Microsoft::WRL::ComPtr<IWICBitmapDecoder> decoder,
+                                               std::string name, std::uint32_t width, std::uint32_t height) {
+    using Microsoft::WRL::ComPtr;
     ComPtr<IWICBitmapFrameDecode> frame;
     ComPtr<IWICBitmapScaler> scaler;
     ComPtr<IWICFormatConverter> converter;
     UINT w = 0, h = 0;
-    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(factory.GetAddressOf()))) ||
-        FAILED(factory->CreateDecoderFromFilename(skate3::io::long_path(path).c_str(), nullptr, GENERIC_READ,
-                                                  WICDecodeMetadataCacheOnDemand, &decoder)) ||
-        FAILED(decoder->GetFrame(0, &frame)) || FAILED(frame->GetSize(&w, &h)) || !w || !h || w > 16384 || h > 16384)
+    if (FAILED(decoder->GetFrame(0, &frame)) || FAILED(frame->GetSize(&w, &h)) || !w || !h || w > 16384 || h > 16384)
         return std::nullopt;
     if (!width || !height) {
         width = w; height = h;
@@ -1177,17 +1219,15 @@ std::optional<SkateTexture> decode_image_file(const std::filesystem::path& path,
         FAILED(converter->Initialize(source, GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)))
         return std::nullopt;
     SkateTexture out;
-    out.name = path.filename().string();
+    out.name = std::move(name);
     out.width = width;
     out.height = height;
     out.rgba.resize(std::size_t(width) * height * 4);
     if (FAILED(converter->CopyPixels(nullptr, width * 4, static_cast<UINT>(out.rgba.size()), out.rgba.data()))) return std::nullopt;
     return out;
-#else
-    (void)path; (void)width; (void)height;
-    return std::nullopt;
-#endif
 }
+} // namespace
+#endif
 
 bool write_png_file(const std::filesystem::path& path, const SkateTexture& image) {
 #ifdef _WIN32

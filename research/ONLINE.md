@@ -614,7 +614,10 @@ at all").**
   "You are the only player in the session." instead of the list, and so does the port. HOST: TU3's rows for everyone
   (Send Friend Request, View gamer card) are the console's and are left out, so A does nothing for a guest.
 - Quit Session leaves at once. The port had put a Yes / No popup in front with No as its default, so A did nothing; TU3
-  has no confirmation (the user's capture goes straight to the loading screen).
+  has no confirmation (the user's capture goes straight to the loading screen). HOST, 2026-11-30 (the user: "leave should have a
+  confirm on it"): it asks again, the same No / Yes popup over the crossbar as Leave Challenge and End Challenge ("Are you sure
+  you want to leave the online session?", opening on No; down + A is Yes; `confirm_crossbar_row`). Test aid:
+  SKATE3_ONLINE_TEST_QUIT_AFTER_LEAVE now walks down + A on the popup (quit_popup.png).
 - An online mode's tab with no row to press is not shown (`CrossbarMenuModel::visible_tabs`): TU3's tables give
   ONLINE_FREESKATE a Main tab (skate.Profile: Career) and a Create tab (Replay Editor), whose rows the port greys out.
   The pause menu of a session then opens on the Xbox LIVE tab, with Learn and Options beside it, as ONLINE_CHALLENGE's.

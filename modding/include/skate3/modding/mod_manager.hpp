@@ -9,6 +9,7 @@
 //  - in the game: Game Settings > Mods > <mod> > Enabled (saved in local/mods.txt, and written back to the launcher's config.ini).
 // Everything runs on the main thread: construct it once the front end exists, call frame() once a frame and file_drop() for each
 // file dropped on the window.
+#include "skate3/assets/host_settings.hpp"
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -76,6 +77,10 @@ public:
     void set_launcher_choice(const std::string& id, bool enabled);
     // Called after the player switches a mod (set_enabled / Game Settings > Mods): main.cpp writes it back to the launcher's config.
     void on_choice(std::function<void(const ModInfo&)>);
+    // ==== Game Settings > Mods > Other ==== the game's own settings (frame-rate cap, online speed, anti-aliasing ...): the rows of the
+    // page "Other" after the last mod in Game Settings > Mods. The game builds them (main.cpp), over its own variables. Call before
+    // load_all; no rows = no page.
+    void set_other_rows(std::vector<assets::HostSettingRow> rows);
     // Starts every mod that is switched on and registers Game Settings > Mods.
     void load_all();
     const std::vector<ModInfo>& mods() const;

@@ -618,6 +618,14 @@ struct VulkanRenderer::Impl {
     // MSAA: the scene renders into msaa_image (and a multisampled depth_image) and
     // resolves into colour_image; blur and UI then work on the resolved image.
     VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
+    // The sample counts the GPU takes for colour and depth together (bit mask, 1 = off always): ==== Game Settings > Mods > Other ====
+    // lists the levels it offers from this and asks whether a carried renderer already has the level a request means.
+    VkSampleCountFlags supported_samples_mask = VK_SAMPLE_COUNT_1_BIT;
+    static VkSampleCountFlagBits pick_samples(std::uint32_t requested, VkSampleCountFlags supported) {
+        for (std::uint32_t c = std::bit_floor(std::clamp(requested, 1u, 64u)); c > 1; c >>= 1)
+            if (supported & c) return static_cast<VkSampleCountFlagBits>(c);
+        return VK_SAMPLE_COUNT_1_BIT;
+    }
     VkImage msaa_image = VK_NULL_HANDLE;
     VkDeviceMemory msaa_memory = VK_NULL_HANDLE;
     VkImageView msaa_view = VK_NULL_HANDLE;
@@ -1310,9 +1318,8 @@ struct VulkanRenderer::Impl {
             throw std::runtime_error("the GPU's uniform buffers are too small for the frame block (maxUniformBufferRange " +
                                      std::to_string(limits.maxUniformBufferRange) + " < " + std::to_string(sizeof(ShadowUniform)) + ")");
         // Largest supported power of two not above the request, for colour and depth together.
-        const VkSampleCountFlags supported_samples = limits.framebufferColorSampleCounts & limits.framebufferDepthSampleCounts;
-        for (std::uint32_t c = std::bit_floor(std::clamp(options.msaa_samples, 1u, 64u)); c > 1; c >>= 1)
-            if (supported_samples & c) { samples = static_cast<VkSampleCountFlagBits>(c); break; }
+        supported_samples_mask = (limits.framebufferColorSampleCounts & limits.framebufferDepthSampleCounts) | VK_SAMPLE_COUNT_1_BIT;
+        samples = pick_samples(options.msaa_samples, supported_samples_mask);
         std::vector<const char*> device_extensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
         if (surface_capabilities2) {
             std::uint32_t extension_count = 0;
@@ -8493,5 +8500,11 @@ Rect VulkanRenderer::presented_rect() const {
 std::uint64_t VulkanRenderer::validation_messages() const { return impl_->validation_count; }
 std::uint64_t VulkanRenderer::swapchain_recreations() const { return impl_->recreations; }
 std::uint32_t VulkanRenderer::msaa_samples() const { return static_cast<std::uint32_t>(impl_->samples); }
+std::uint32_t VulkanRenderer::effective_msaa(std::uint32_t requested) const {
+    return static_cast<std::uint32_t>(Impl::pick_samples(requested, impl_->supported_samples_mask));
+}
+std::uint32_t VulkanRenderer::max_msaa_samples() const {
+    return static_cast<std::uint32_t>(Impl::pick_samples(64u, impl_->supported_samples_mask));
+}
 
 } // namespace skate3::render

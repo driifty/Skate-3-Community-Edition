@@ -358,12 +358,13 @@ public:
         next.line_capacity = retail_->tuning.LineTimerMaxPoints;
         next.multiplier = shown_multiplier(s.multiplier);
         next.clean = clean_; next.sketchy = sketchy_;
-        // GetCurrentTrickStance [0],[1],[3]: the movie shows 'switch' for (1,1,_,0) and 'fakie' for (0,1,_,0)
-        // (research/TRICKDISPLAY2_HUD.md UpdateStance). The flag meanings are UNKNOWN; these inputs produce the
-        // matching label (PROVISIONAL).
+        // GetCurrentTrickStance [0],[1],[3]: run in the port the movie's own UpdateStance shows 'switch' for (1,0,_,0) and 'fakie'
+        // for (0,1,_,0), and nothing for (1,1) or (0,0) (research/TRICKDISPLAY2_HUD.md; tests/rendering/hud_colour_dump walks all
+        // eight). The flag meanings are UNKNOWN; these inputs produce the matching label (PROVISIONAL). (Until 2026-11-30 this was
+        // {sw, sw || fk}: fakie showed, switch never did, because (1,1) is the empty state.)
         bool sw = out.riding_switch, fk = out.riding_fakie;
         if (sw && fk) sw = fk = false;
-        next.stance = {sw, sw || fk, false, false};
+        next.stance = {sw, fk, false, false};
         next.localized_trick_name = name_;
         // TrickDisplayCmdTranslator::sMethod_TrickDisplay_GetAllTrickData 825C2B80: [7, slotFull_i, text_i ...]; a big trick's
         // text is sub_82501FD0(index, measurement), formatted when the movie asks (ContextTrickDone), so it shows the value
@@ -458,7 +459,7 @@ public:
         next.clean = watched_clean_; next.sketchy = watched_sketchy_;
         bool sw = r.switched, fk = r.fakie;
         if (sw && fk) sw = fk = false;
-        next.stance = {sw, sw || fk, false, false};
+        next.stance = {sw, fk, false, false}; // as above: (1,0) switch, (0,1) fakie
         next.localized_trick_name = watched_name_;
         next.context_tricks.clear();
         next.context_tricks.push_back(assets::AptValue::of(static_cast<double>(list_.size())));

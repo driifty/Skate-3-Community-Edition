@@ -879,6 +879,25 @@ void remote_looks() {
                                 "tint\tHair\t1,2\t1,2,3\n", "stamp\tHat\t12\t0\t1\t-1\t-1\t12\n", "male\t2\n", "run\tsomething\n", "male\t1\n"})
             check(checked_profile_text(bad).empty(), std::string("a profile text is refused whole: ") + bad);
         check(encode_skate3_look({Kind::Created, "run\tsomething\n"}) == Bytes({'S', '3', 1, 0}), "a text that does not check is not sent");
+        // ==== Custom Cosmetics / hex colours ==== (user, 2026-11-30: two clients in custom cosmetics each saw their own skater twice,
+        // because the text of such a skater was refused whole and both sent the stock look): the lines those features write are kept
+        {
+            const std::string custom = "select\tOuterTorso\tc1bfb2aab883833c\t2c7f3817001721df\nselect\tAccessory_1\ta841a65d5c4dd593\t000044e603e38817\n"
+                                       "tint\tOuterTorso\t0.5,0.4,0.3\t0.9,0.8,0.7\twhole\ntint\tHair\t0.02,0.01,0.01\t0.05,0.03,0.01\n"
+                                       "skin\tOuterTorso\t1122334455667788\taabbccddeeff0011\n"
+                                       "stamp_png\tOuterTorso\t00000c4c03e38817\t0\t1\t-1\t-1\t1\tlocal/graphics/mine.png\t7\n"
+                                       "stamp\tHat\t00000c4c03e38817\t0\t1\t-1\t-1\t4\nmale\t1\ncorrected\n";
+            std::string why = "x";
+            const std::string kept_custom = checked_profile_text(custom, &why);
+            check(why.empty() && kept_custom.find("\twhole\n") != std::string::npos && kept_custom.find("skin\tOuterTorso\t1122334455667788\taabbccddeeff0011\n") != std::string::npos &&
+                      kept_custom.find("stamp_png") == std::string::npos && kept_custom.find("select\tAccessory_1\t") != std::string::npos && kept_custom.find("stamp\tHat\t") != std::string::npos,
+                  "a custom-cosmetics skater's text is kept (a whole tint, a skin line, the extras), its local graphic left out");
+            check(checked_profile_text(kept_custom) == kept_custom, "and checks to itself");
+            check(decode_look(encode_skate3_look({Kind::Created, custom})).skate3.text == kept_custom, "and goes through the Recipe");
+            check(checked_profile_text("select\tArm\t1\t2\ntint\tHair\t0.1,0.1,0.1\t0.2,0.2,0.2\tpart\n", &why).empty() && why == "line 2 (tint)", "a tint's fifth field is only 'whole'; the refusal names the line");
+            check(checked_profile_text("select\tArm\t1\t2\nskin\tOuterTorso\tzz\t1\n").empty(), "a skin line's ids are hex");
+            check(checked_profile_text("male\t1\n", &why).empty() && why == "no part selected", "no part selected");
+        }
         check(checked_profile_text(std::string(SKATE3_LOOK_TEXT + 1, 'a')).empty(), "a text over the limit is refused");
         std::string many;
         for (std::size_t k = 0; k <= SKATE3_LOOK_LINES; ++k) many += "male\t1\n";

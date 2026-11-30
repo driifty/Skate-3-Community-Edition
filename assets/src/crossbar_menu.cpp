@@ -541,7 +541,8 @@ CrossbarMenuModel::CrossbarMenuModel(const CrossbarTables& tables, const AptLoca
     : tables_(&tables), localization_(localization), mode_(tables.mode(mode_key)) {
     if (!mode_) throw std::runtime_error("crossbar mode not found: " + mode_key);
     option_.assign(mode_->tabs.size(), 0);
-    if (const auto* settings = tables.item("GameSettings")) mods_item_.icon = settings->icon;
+    const auto* settings = tables.item("GameSettings");
+    if (settings) mods_item_.icon = settings->icon;
     // Mission-only rows are based on the supplied retail Career Challenge pause
     // reference. Reuse the retail icons while keeping their host action IDs distinct.
     if (const auto* objective_source = tables.item("SkateProfileOffline")) challenge_objectives_item_ = *objective_source;
@@ -568,6 +569,9 @@ CrossbarMenuModel::CrossbarMenuModel(const CrossbarTables& tables, const AptLoca
     challenge_options_item_.name = "ChallengeOptions";
     challenge_options_item_.label = "##Challenge Options";
     challenge_options_item_.help = "##The challenge's options (host)";
+    // HOST (user, 2026-11-30: "challenge options needs a new icon (make yourself)"): its own icon (ce_challenge_options_icon.hpp, drawn
+    // over the Game Settings label as the Mods tile is) instead of Quit Session's
+    if (settings) challenge_options_item_.icon = settings->icon;
     end_challenge_item_ = leave_challenge_item_;
     end_challenge_item_.name = "EndChallenge";
     end_challenge_item_.label = "##End Challenge";
@@ -1098,7 +1102,7 @@ struct CrossbarScreen::CoreMenu final : NativeClass {
                 const auto* item = model.option_item(i, category);
                 // The Mods tile uses the Game Settings frame's bounds and the row's own themed backing.
                 icon->goto_label(item->icon, true);
-                icon->image_override = item->name == "Mods" ? owner.mods_icon : std::nullopt;
+                icon->image_override = item->name == "Mods" ? owner.mods_icon : item->name == "ChallengeOptions" ? owner.challenge_options_icon : std::nullopt;
             }
         }
         if (auto* column = at("mColumnAnim.mColumn"))

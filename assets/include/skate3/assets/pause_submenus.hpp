@@ -104,7 +104,10 @@ public:
     struct Player { std::string name; std::uint64_t id = 0; bool operator==(const Player&) const = default; };
     std::function<std::vector<Player>()> players; // the session's other players, by slot
     std::function<bool()> is_host;                // this game hosts the session
-    // What the player chose to do to someone (TU3's action codes: 5 Kick, 9 Make Host). The host takes it and closes the menu.
+    // ==== online ==== HOST: Spectate (the Skate 2 Rust port's Player List > Spectate; code 20, "#Spectate"), listed for a player this
+    // returns true for (the game can show his view: he is not in a round of this game, his frames are arriving). Unset: not offered.
+    std::function<bool(const Player&)> can_spectate;
+    // What the player chose to do to someone (TU3's action codes: 5 Kick, 9 Make Host; HOST: 20 Spectate). The host takes it and closes the menu.
     struct Action { int code = 0; std::uint64_t id = 0; std::string name; };
     std::optional<Action> take_action() { return std::exchange(action_, std::nullopt); }
     AptValue global(std::string_view) override;
@@ -239,6 +242,7 @@ private:
 // (CrossbarTables::settings_rows / settings_screens); values live in GameSettings.
 class VideoCalibrationScreen;
 struct HostSettingRow; // host_settings.hpp
+struct HostSettingsScreen;
 class OptionsScreen final : public RetailScreen {
 public:
     OptionsScreen(std::shared_ptr<const AptMovieContext>, const CrossbarTables&, GameSettings&,
@@ -260,11 +264,20 @@ public:
     std::string open_on;
     // HOST: the text entry popup a typed host row opens (HostSettingRow::typed), drawn over this screen; null: such rows say so.
     TextEntryPopup* text_popup = nullptr;
+    // ==== Game Settings > Mods > Other ==== A host screen with `columns` > 1 (host_settings.hpp) is a grid the HOST draws (the retail
+    // list is one column and cannot lay rows out two to a line): this holds what it draws while that screen is current, else nothing.
+    // plain: an entry or label with no value; arrows: a setting that steps through values with left / right (the game's chevrons)
+    struct GridCell { std::string title, value; bool selected = false, plain = false, arrows = false; };
+    struct Grid { std::string title; int columns = 2; std::vector<GridCell> cells; };
+    std::optional<Grid> grid() const;
 protected:
     void on_open() override;
     bool on_input(FeInput) override;
     std::optional<AptValue> native(std::string_view object, std::string_view method, std::span<const AptValue> args) override;
 private:
+    const HostSettingsScreen* grid_screen() const; // the current host screen when it is a grid and nothing is over it
+    bool grid_input(FeInput);
+    int grid_selection_ = 0;
     int row_at(int index) const;  // screens[+68][index] (-1 outside the list)
     void render_list(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const; // the retail list (and a long mod screen fitted)
     const HostSettingRow* host_row_of(int row) const; // HOST: a mod's row (host_settings.hpp), else nullptr

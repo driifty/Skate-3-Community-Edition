@@ -273,7 +273,35 @@ bool ChallengeMapScreen::input(FeInput input) {
         const auto key = tables_->apt_keys.find(input == FeInput::up ? "AptUp" : "AptDown");
         if (key == tables_->apt_keys.end()) return false;
         const AptValue args[2] = {AptValue::of(static_cast<double>(key->second)), AptValue::of(0)};
+        const int selected_before = model_.selected;
         screen_->call_method(screen_class_, "UpdateInput", args);
+        // ==== online ==== the later lines of a wrapped row are not rows: the cursor goes on past them (the movie only skips headers). At
+        // the end of a listing the cursor comes back the other way to the row that owns them. A listing of nothing but such lines
+        // ("No sessions right now ...") has nothing to select: the cursor stays where it was.
+        const auto on_continuation = [&] {
+            return model_.selected >= 0 && static_cast<std::size_t>(model_.selected) < model_.items.size() &&
+                   model_.items[static_cast<std::size_t>(model_.selected)].continuation;
+        };
+        if (on_continuation() && !details_) {
+            const auto press = [&](FeInput direction) {
+                const auto k = tables_->apt_keys.find(direction == FeInput::up ? "AptUp" : "AptDown");
+                if (k == tables_->apt_keys.end()) return false;
+                const int before = model_.selected;
+                const AptValue again[2] = {AptValue::of(static_cast<double>(k->second)), AptValue::of(0)};
+                screen_->call_method(screen_class_, "UpdateInput", again);
+                return model_.selected != before;
+            };
+            const FeInput back = input == FeInput::up ? FeInput::down : FeInput::up;
+            const bool has_rows = std::any_of(model_.items.begin(), model_.items.end(), [](const auto& item) { return !item.continuation && !item.header; });
+            if (!has_rows) {
+                if (model_.selected != selected_before) press(back); // one step undoes the one the movie took
+            } else {
+                for (std::size_t guard = 0; guard < model_.items.size() && on_continuation(); ++guard)
+                    if (!press(input)) break;
+                for (std::size_t guard = 0; guard < model_.items.size() && on_continuation(); ++guard)
+                    if (!press(back)) break;
+            }
+        }
         // Same rule as when the screen opens/refreshes: the helper box exists only while the highlighted row has helper text
         // (a category header with none keeps the box hidden instead of showing an empty one).
         if(!details_)set_screen_state(model_.selected>=0&&static_cast<std::size_t>(model_.selected)<model_.items.size()&&!model_.items[static_cast<std::size_t>(model_.selected)].helper.empty()?show_helper_text:hide_info_component);

@@ -38,6 +38,74 @@ LIVE AREAS (as of 2026-11-29; the latest entry for each is in full below; GitHub
 
 ENTRIES, NEWEST FIRST
 
+COMMUNITY EDITION: BUG FIXES OF 2026-11-30 (branch `bugfix-nov30` from main 1e33d6c7, worktree ..\skate3-ce-edit-skater, session "Edit Skater changes"
+turned into bug fixes; user's list: "leave should have a confirm on it / challenge options needs a new icon (make yourself) / player character
+just doenst work / lods dont work when spectating / spectating in freeplay doesnt work / other skate 3 clients audio sounds off / player can
+open replay editor while in a challenge"). Full notes: research/BUGFIX_NOV30.md.
+- Done, built (deck viewer + cas / online_net / grain_player / online_boundary / asset tests pass), NOT committed, NOT merged or pushed:
+  Quit Session now asks (No / Yes, as Leave / End Challenge); Challenge Options has its own icon (ce_challenge_options_icon.hpp: chequered
+  flag over a cog, the Mods tile's cut-out style); Back no longer opens the Replay Editor in an online game (TU3's MP type 22 refusal);
+  the stream focus follows the watched skater while spectating (the LOD / streaming fix); Player List > Spectate in online free skate
+  (any player with frames, B / Backspace stops, this game's skater stands); the heard skater uses its own wheel type (the TU3 NPC rule
+  made two default-wheel players sound unlike) and a watched one writes the local board's inputs 11 / 13.
+- "Player character doesn't work" (the user: two clients in Custom Cosmetics each saw their OWN skater twice; after leaving and joining again
+  the other's showed, "but something is clearly wrong"): `checked_profile_text` refused the whole created-skater text at the first line type
+  it did not know (`tint ... whole`, `skin`, `stamp_png`, written by the hex-colour / Custom Cosmetics work), so both games sent the stock look,
+  both slot keys were "default" and no puppet was rebuilt ("its puppet already shows it"). Fixed (the lines are kept / dropped, the refusal
+  names its line, the puppets' start key is `bundle:<file>` when the own character is not the stock one); online_net tests pass. NOT run with two
+  clients; what was "clearly wrong" after the rejoin is not known: needs the user's retest (log lines "ONLINE look of ...", "ONLINE look for puppet N built").
+- Checked live afterwards (hidden clients on a local skate2-server, recorded as a video the user got): the Quit Session popup, the icon in the
+  real crossbar, Player List > Spectate (B on the pad stops it), Back refused online ("BACK_REPLAY refused: online game"). NOT seen or heard:
+  the LOD fix on a far skater and the audio change (compiled and read only). Still open from the audio audit:
+  seams / AEMS rolling / foot-drag / body impacts are local-only, the flip whoosh runs on a private mixer, reverb / ambience follow the local
+  skater while watching. Test hook added: `--menu-input "F:padbtn=<A|B|X|Y|BACK|START|LB|RB>[:frames]"` (a hidden run has no pad).
+- F10 IN A CHALLENGE (user, same day, "not really a bug but you can work on it": "if you're in a challenge either online or party play and you
+  click f10 after its your round make it save the full last run instead of saving the flashback length"): `replay/demo/.../challenge_run.hpp`
+  (`ChallengeRun`, test `challenge_run_tests`) + main.cpp (F10 block, `challenge_run.tick` in `demo_recorded_tick`): F10 saves this player's last
+  run (`...-run.s3demo`, "Saved your last run <length>"), see research/DEMO_FILES.md "F10 IN A CHALLENGE" and docs/DEMOS.md. Party Play keeps a
+  history now (clips "NOT VERIFIABLE: Party Play"). Checked in a hidden Party Play S.K.A.T.E.: F10 at tick 3760, 241 ticks into the next player's
+  turn, saved the round that had just ended (ticks 2050 to 3519).
+- GAME SETTINGS > MODS > OTHER (user, 2026-11-30, "make the toggles like online speed, fps cap, v10 bounce and any other game altering shi
+  togglable in game ... put in the mods section under other" and "add a setting for levels of msaa so it can be turned off"):
+  `ModManager::set_other_rows` + main.cpp's block before `mod_manager.load_all()` + `tools/deck_viewer/other_settings.hpp` (test
+  `other_settings`): rows Frame Rate Cap, Online Speed, 1.0 Bounce Pop, Barrier Break, Brightness, Button Prompts (at once), Anti-Aliasing,
+  World Objects, Living World, Speed Wobble, Speed Camera Shake ("(next map)"). Each writes its config.ini key and `g_session_config`
+  (applied after the argument loop: every map re-parses the arguments). MSAA: new config.ini `msaa = off|2|4|8|16` (default 4); the
+  renderer is carried between maps, so a changed level drops it at the next map load (`DebugViewer::renderer_has_msaa`, `MSAA the
+  carried renderer has another level ...`) and a new one is built on the same window. Checked in hidden runs: all 11 rows (log lines
+  `OTHER ...`, config.ini keys written, screenshots), 4x -> 2x then Play Mode reload = `msaa=2x` renderer, `msaa = off` start = `1x`.
+  Not run: a real window / pad, a launch with no config.ini, the 8x level on another GPU. Notes: research/BUGFIX_NOV30.md, docs/MODDING.md.
+  The Other page is a HOST-DRAWN GRID, two settings to a line with a faint line between (user: "two sides per line"): `HostSettingsScreen::columns`,
+  `OptionsScreen::grid` / `grid_input` (the game's own controls: left / right change the value, up / down walk the cells down the left column
+  then the right, A next value, X previous, B back; the cursor's text glows line by line with the game's chevrons round the value),
+  `PauseMenuHost::render_options_grid`. The card is the USER'S ART
+  (they edited the empty retail Mods card we sent, local/ui-art/mods_panel_empty_4k.png): assets/art/other_panel/other_panel.png, embedded
+  (assets/CMakeLists.txt, other_panel_art.hpp), drawn as three bands; flat quads are only the fallback.
+- WRAPPED ROWS (user: "the wordwrap you did is half assed you can select the next line down of the wrap"): `ChallengeMapModel::Item::continuation`
+  + ChallengeMapScreen::input (up / down skip a wrapped row's later lines); checked on the empty Sessions tab only (research/BUGFIX_NOV30.md).
+- HUD COLOURS (user: "driftys recolor mod ... missing the fakie and switch text plus those arrows"): apt_renderer.cpp `emit` puts `mcSwitch`
+  (trickdisplay2) and `mArrowleft` / `mArrowright` on the accent (glow swatch) layer; the Other page follows both swatches. ALSO FIXED: the
+  score feed's stance flags (switch showed nothing, only fakie did): `{sw, fk}`. `skate3_hud_colour_check` covers the arrows, the word and
+  the table; not checked in play. Notes: research/BUGFIX_NOV30.md.
+- HUD COLOURS FOLLOW-UP (user's two Edit Skater screenshots: "this needs its color changing, and the arrow on the right is off color"): slider
+  segments (`mNotchHolder`) joined the accent layer, and the arrow names match without case (Edit Style's `mArrowRight`); test aid
+  `SKATE3_APT_TRACE=1` lists a screen's shapes at each `shot=`; checked in hidden Edit Skater runs with Red / Red. Notes: BUGFIX_NOV30.md.
+- F10 RUN LENGTH (user: "saved run with f10, should only save the length of the run atm it saves the last like 50s when the run was 35"): the run
+  is now the time the skater is free (unpinned) until the round's timer runs out / the pin comes back, not from the challenge's start;
+  `ChallengeRun` rejoin (5 s) + tests, `run_timer_counting` in main.cpp. Checked in a hidden solo Spot Battle (BUGFIX_NOV30.md "LENGTH").
+  Test folder `... - bug fixes` refreshed in place = build 345464 (this + the slider / arrow recolour); the user's demos, profile, config kept.
+- F10 FOLLOW-UP (user: "should say saved your last run not saved xx seconds also it just didnt save a demo for me?"): the notice is "Saved your
+  last run"; the user's log shows F10 never reached the save code in a second game (no log line at all): F10 (a system key) now stays out of
+  DefWindowProc and F9 / F10 use `take_key_press` (latched). Not reproduced with posted key messages; `DEMO F10 pressed ...` is logged now.
+  Notes: research/BUGFIX_NOV30.md "F10 follow-up". The test folder (the user renamed Edit Skater to `... - bug fixes`) refreshed in place =
+  build 710774 with this; the user's demos\ and profile untouched.
+- Test folder (user: "i wanna test it is there a test build?"): `<clone>\.TESTING BUILDS\Skate 3 Community Edition - Edit Skater` refreshed in
+  place = build 461493 (every item of this branch's uncommitted work: Other page + MSAA, wrapped rows, F10 run, HUD Colours; make_test_folder.py
+  `--skip-launcher-build --no-addon-install --online-key-dir <cpp>\private\online`; launcher.exe is still the 29/11 one, it verifies against
+  gamedata\sce-build.json). Smoke from gamedata\ (hidden, muted, no pad, scratch profile): msaa=4x, SHUTDOWN clean, validation 0; the run's
+  local\ + private\ removed, config.ini / last_run.log / profile unchanged. The folder's config.ini has no `msaa` key yet (defaults to 4).
+- The Import Skater / Swap Skater commit is separate: `edit-skater-no-import` 005bda5a (not merged).
+
 COMMUNITY EDITION: SKATER XL GRIND SPLINES: TOO LOW, NO COLLISION UNDER (2026-11-29, branch `skaterxl` from 11e89ac3, worktree
 ..\skate3-ce-skaterxl (removed); session ce-skaterxl-bugs; user: "theres a major issue with splines, alot are placed too low and so sliding
 doesnt actually work it, and then also some splines dont have collision underneath on skater xl maps so there needs to be fix for that")

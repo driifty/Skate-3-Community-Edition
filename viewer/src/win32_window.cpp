@@ -109,6 +109,10 @@ bool Win32Window::consume_resized() {
 
 bool Win32Window::key_down(int vk) const { return vk >= 0 && vk < 256 && down_[static_cast<std::size_t>(vk)]; }
 bool Win32Window::key_pressed(int vk) const { return vk >= 0 && vk < 256 && pressed_[static_cast<std::size_t>(vk)]; }
+bool Win32Window::take_key_press(int vk) {
+    if (vk < 0 || vk >= 256) return false;
+    return std::exchange(latched_[static_cast<std::size_t>(vk)], false);
+}
 
 std::pair<float, float> Win32Window::consume_mouse_delta() {
     const std::pair<float, float> d{dx_, dy_};
@@ -257,6 +261,7 @@ long long Win32Window::handle(void* window, unsigned message, unsigned long long
         return 0;
     case WM_KILLFOCUS:
         down_.fill(false);
+        latched_.fill(false);
         text_input_.clear();
         text_keys_.clear();
         right_button_ = false;
@@ -270,8 +275,12 @@ long long Win32Window::handle(void* window, unsigned message, unsigned long long
         }
         if (wparam < 256) {
             if (!down_[wparam]) pressed_[wparam] = true;
+            if (!(lparam & (1ll << 30))) latched_[wparam] = true; // bit 30: the key was already down (an auto-repeat)
             down_[wparam] = true;
         }
+        // Plain F10 (Alt up, bit 29) is a game key here (the demo's "save the last run"): DefWindowProc would take it for "activate the
+        // window's menu" and keep its key-up, leaving the key stuck down so that the next F10 was never seen as a press.
+        if (message == WM_SYSKEYDOWN && wparam == VK_F10 && !(lparam & (1ll << 29))) return 0;
         if (message == WM_SYSKEYDOWN) break; // keep Alt+F4 working
         queue_text_key(wparam); // every WM_KEYDOWN, the auto-repeat ones too
         return 0;
@@ -281,6 +290,7 @@ long long Win32Window::handle(void* window, unsigned message, unsigned long long
     case WM_KEYUP:
     case WM_SYSKEYUP:
         if (wparam < 256) down_[wparam] = false;
+        if (message == WM_SYSKEYUP && wparam == VK_F10 && !(lparam & (1ll << 29))) return 0; // (see WM_SYSKEYDOWN)
         if (message == WM_SYSKEYUP) break;
         return 0;
     case WM_CHAR:

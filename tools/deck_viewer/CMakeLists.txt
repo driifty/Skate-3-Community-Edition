@@ -212,6 +212,11 @@ add_test(NAME presentation_helpers_units COMMAND skate3_presentation_helpers_tes
 add_executable(skate3_playtest_config_tests playtest_config_tests.cpp)
 target_compile_features(skate3_playtest_config_tests PRIVATE cxx_std_20)
 add_test(NAME playtest_config_exposure COMMAND skate3_playtest_config_tests)
+# ==== Game Settings > Mods > Other ==== the page's widgets and value lists (other_settings.hpp) and config.ini's msaa key.
+add_executable(skate3_other_settings_tests other_settings_tests.cpp)
+target_compile_features(skate3_other_settings_tests PRIVATE cxx_std_20)
+target_link_libraries(skate3_other_settings_tests PRIVATE skate3_assets)
+add_test(NAME other_settings COMMAND skate3_other_settings_tests)
 # ==== debug leftovers ==== TU3's Manual Cam step (manual_cam.hpp, CameraPresentation::UpdateManualCam 827A0490).
 add_executable(skate3_manual_cam_tests manual_cam_tests.cpp)
 target_compile_features(skate3_manual_cam_tests PRIVATE cxx_std_20)

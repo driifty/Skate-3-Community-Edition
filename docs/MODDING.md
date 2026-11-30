@@ -15,7 +15,7 @@ carry over.
 | Clean Replays | `clean-replays` | `clean_replays` | Hides the Show LS prompt and the optional FPS counter while the replay controls are hidden. Click the left stick again to show the controls. |
 | Custom Logos | `custom-logos` | `custom_logos` | Your own PNG, JPEG and MP4 graphics in Edit Skater (Merchandise > Add Team Logo > Custom Logos): drop them on the game window while Edit Skater is open. Adds Control Settings > Mouse Lock. |
 | Graphics Overhaul | `graphics-overhaul` | `graphics_overhaul` | Dynamic lighting and shadows, live reflections, skin that scatters light, challenge arrows as glowing neon tubes, custom HDRI skies (drop an `.hdr` or `.exr` on the window), street lamps that light up at night with a lamp and spotlight editor, fog and light bloom. Adds Control Settings > Debug Camera (when On, D-pad Left + right stick click flies it). |
-| HUD Colours | `hud-colours` | `hud_colours` | Customizes HUD and menu text colour, glow colour, and glow strength. Pause-menu icons and trick metric strips use the glow swatch. The blue challenge arrows and race markers in the world take the glow colour (or the text colour when only that is picked). |
+| HUD Colours | `hud-colours` | `hud_colours` | Customizes HUD and menu text colour, glow colour, and glow strength. Pause-menu icons and trick metric strips use the glow swatch, and so do the SWITCH / FAKIE word beside the trick-score badge, the arrows either side of a setting's value and the segments of the sliders (Audio Settings, Edit Skater's Trucks and Wheels). The Mods > Other page follows both swatches too (its text, glow and arrows). The blue challenge arrows and race markers in the world take the glow colour (or the text colour when only that is picked). |
 | Media Controls | `media-controls` | `media_controls` | Off by default. The game's music controls play your own music: whatever plays in Windows (Spotify, a browser, any app your keyboard's media keys reach). In the LB quick menu, D-pad Left goes back a track and D-pad Right skips to the next, and LB + A plays or pauses. The now-playing popup shows the Windows track. Its rows: Now Playing (what Windows plays), Game Music (the game's own soundtrack: Muted, When Paused, On) and Now Playing Popup. See below. |
 | Party Play+ | `party-play-plus` | `party_play_plus` | Drifty's party mod (the recomp's "1 player party play" patch) in the game: Party Play for 1 to 4 players (1 to start with), The Legend (your own skater, with your gestures, stance and style) as every player's first skater, Easy physics, and no ready screen between turns when you play alone. |
 | Regular Board Catch | `regular-board-catch` | `regular_board_catch` | Off by default. In your natural regular stance, the automatic board catch out of an off-board jump only takes a jump already headed for the deck, so a board that is merely near does not pull you off your jump. Goofy, held-board mounts and hippy jumps keep the stock catch. From Drifty's `mount-assist` branch (a Lua drop-in there). |
@@ -49,6 +49,34 @@ key; several `--mod` are fine) and `--mods off` / `--mods on` for all of them. T
 
 Every mod is on unless it was switched off, except Media Controls, Regular Board Catch and the Skater Trail, which are off
 until they are switched on.
+
+## Other: the game's own settings
+
+Options > Mods ends with **Other**, which holds the settings that used to need `config.ini` and a restart. A row changes the
+game at once where it can and writes its key back to `config.ini` (the keys are the ones the file always had), so the
+launcher and the game agree. A row for something the game reads when a map loads says `(next map)` until the map you go to
+next has it.
+
+The page is two columns of settings with a faint line between them. Up and down walk the settings (the left column, then the
+right one) and the highlighted one glows; left and right change its value, as in the game's own settings lists (its chevrons
+show it), **A** steps to the next value, **B** goes back.
+
+| Row | `config.ini` key | Takes effect |
+| --- | --- | --- |
+| Frame Rate Cap | `max_fps` | at once (Off = no cap; F3 still switches a cap off and on) |
+| Online Speed | `online_speed` | at once |
+| 1.0 Bounce Pop | `v10_bounce_pop` | at once (F5 does the same in play) |
+| Barrier Break | `skate_barrier_break` | at once (the next challenge) |
+| Brightness | `exposure_ev` | at once (the Up / Down keys do the same) |
+| Button Prompts | `button_prompts` | at once (Automatic, Xbox, PlayStation; from Xbox to PlayStation: next map) |
+| Anti-Aliasing | `msaa` | next map: Off, 2x, 4x or 8x (only the levels your GPU takes are listed) |
+| World Objects | `world_dmos` | next map |
+| Living World | `living_world` | next map |
+| Speed Wobble | `speed_wobble_strength` | next map |
+| Speed Camera Shake | `speed_camera_shake` | next map |
+
+Anti-Aliasing builds the next map's renderer with the level you chose, so the next map load takes a little longer than usual
+once. `--msaa N` / `--no-aa` on the command line still win over `config.ini` at start-up, but not over a change made in the game.
 
 ## Where a mod keeps its things
 

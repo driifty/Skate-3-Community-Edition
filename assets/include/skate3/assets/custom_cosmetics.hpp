@@ -253,6 +253,8 @@ CasPartGeometry trim_custom_cosmetic_under(const CasPartGeometry& under, const C
 void clean_custom_cosmetic_skin(std::vector<std::pair<std::string, SkateTexture>>& textures);
 // PNG / JPEG decode (WIC) of a whole image scaled to width x height (0 x 0: its own size, at most 4096 a side). RGBA8, top-down.
 std::optional<SkateTexture> decode_image_file(const std::filesystem::path& path, std::uint32_t width = 0, std::uint32_t height = 0);
+// The same from the bytes of a PNG / JPEG held in memory (art built into the game).
+std::optional<SkateTexture> decode_image_memory(std::span<const unsigned char> bytes, std::uint32_t width = 0, std::uint32_t height = 0);
 // PNG encode (WIC) of an RGBA8 top-down image (the cosmetics tool's templates). False when it cannot be written.
 bool write_png_file(const std::filesystem::path& path, const SkateTexture& image);
 
