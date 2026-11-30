@@ -15,7 +15,7 @@ HOW THIS FILE WORKS
   reproduction, 5 Open problems and failed checks, 6 Next actions in order. Replace stale state with the real current state; do not copy an old
   chat prompt over newer work. Stable preferences go in PROJECT_MEMORY.md, findings and proof in research/. The rules for every session: AGENTS.md.
 
-LIVE AREAS (as of 2026-11-30; the latest entry for each is in full below; GitHub main is 50a9d665 (76aa22d1 merged with Drifty's eaa97ba0), then this list's status fix; playtest 598832)
+LIVE AREAS (as of 2026-11-30; the latest entry for each is in full below; GitHub main is 95d45cab (the 2026-11-30 bug fixes on 5540d78c), then this list's status fix; playtest 689175 from main a7da661d)
 - Custom maps / Blender: CUSTOM MAPS DRAWN FAST (nearest first, LODs, Map Picture camera; pushed), then MAP
   PACKS, BLENDER LIGHTS, SESSION SPOTS (pushed). The base design is a footnote.
 - Skater XL maps: SKATER XL GRIND SPLINES, SKATER XL MAPS: ONLY THE LINKED FOLDERS (both pushed). The first version is a footnote.
@@ -34,8 +34,8 @@ LIVE AREAS (as of 2026-11-30; the latest entry for each is in full below; GitHub
 - Mods: DEBUG CAMERA TOGGLE, DRIFTY'S feature/ce-mods-nov26 MERGED (pushed). Media Controls, Neon Indicators, custom cosmetics are footnotes.
 - Camera / clock: NO BIG-AIR SLOW MOTION (pushed).
 - Bug fixes 2026-11-30 (Quit Session confirm, Challenge Options icon, spectating, Mods > Other + MSAA, F10 last run, HUD Colours gaps): BUG FIXES OF
-  2026-11-30, merged into main ee07d35e, NOT pushed (not in playtest 598832).
-- GPU load / performance: PERFORMANCE MODE, then GPU LOAD: FRAME FEATURE VARIANTS (76aa22d1; not in playtest 598832), merged with
+  2026-11-30, merged into main ee07d35e, pushed; in playtest 689175.
+- GPU load / performance: PERFORMANCE MODE, then GPU LOAD: FRAME FEATURE VARIANTS (76aa22d1; in playtest 689175), merged with
   Drifty's OPTIMIZE PASS + GPU LIMIT TOGGLE (eaa97ba0, end of this file): one depth pre-pass slot, see the MERGE OF DRIFTY'S GPU-LOAD
   WORK entry. research/PERFORMANCE.md 8-9.
 - Neon / lamps (Drifty, eaa97ba0): NEON SIGNS KEEP THEIR BRIGHTNESS AT NIGHT, UNIVERSITY LAMPS REMOVED + GLOW PAINTER LAMP BULBS.
@@ -43,7 +43,7 @@ LIVE AREAS (as of 2026-11-30; the latest entry for each is in full below; GitHub
 - Water: THE OCEAN (pushed with the above). research/WATER.md 7c.
 - Cheat codes: ONION (pushed); TU3's codes are in research/CHEAT_CODES.md.
 - Playtest builds: made by the CE main session (tools/make_playtest.py, docs/TEST_FOLDER.md; layout in SKATE 3 CPP SYNC); older build entries are footnotes.
-- Entries below that say "not pushed" / "not merged" (online, cosmetics, launcher, Drifty merge, Skate 1, Skate 2, cosmetics meshes, rings multi-select, Skater XL grinds, Performance Mode, the ocean, frame feature variants) are out of date: everything up to 50a9d665 is pushed.
+- Entries below that say "not pushed" / "not merged" (online, cosmetics, launcher, Drifty merge, Skate 1, Skate 2, cosmetics meshes, rings multi-select, Skater XL grinds, Performance Mode, the ocean, frame feature variants, bug fixes 2026-11-30) are out of date: everything up to 95d45cab is pushed.
 
 ENTRIES, NEWEST FIRST
 
