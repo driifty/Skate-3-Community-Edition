@@ -58,7 +58,9 @@ with github.com/cookingwithsimon/Skate1Recompiled as the reference: a ReXGlue re
   (smeared stripes): `__skate1_decal_wrap` (2,261 materials) clears decal_clamp. New tool: `skate3_district_check --skate1-big`.
 - Checked: full ctest 233 / 233 (skate1_world_tests: the ramp texels), hidden runs at the mound, the Community Centre spawn and the Library
   spawn (sheet: shared notes ce-edit-skater-skate1-community-centre-before-after.png). NOT ported: kd, ambient_color, specular, time of day.
-  NOT committed; test folder `... - bug fixes` is still build 995847 (without this). Notes: research/SKATE1_WORLD.md 4 / 6 / 9.
+  COMMITTED 7a7b69be and main fast-forwarded to it (user: "Yes, do all three, refresh the playtest folder too"), NOT pushed. build-dist\playtest
+  = build 351606, test folder `... - bug fixes` = build 459541 (both with a launcher rebuilt from main: pytest 159 passed; the clone's
+  launcher\.venv). Notes: research/SKATE1_WORLD.md 4 / 6 / 9.
 
 COMMUNITY EDITION: BUG FIXES OF 2026-11-30 (branch `bugfix-nov30` from main 1e33d6c7, worktree ..\skate3-ce-edit-skater, session "Edit Skater changes"
 turned into bug fixes; user's list: "leave should have a confirm on it / challenge options needs a new icon (make yourself) / player character
