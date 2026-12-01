@@ -173,13 +173,19 @@ inline constexpr const char* performance_mode_description =
     "anti-aliasing (from the next start) or Graphics Overhaul, the world's detail drawn 300 m around you. Also in Game Settings > "
     "Video Settings.";
 
+// ==== vsync switch ==== the comment save_setting writes above vsync in a file that lacks it (and the Mods > Other row's).
+inline constexpr const char* vsync_description =
+    "VSync (on / off): on = frames wait for the monitor's refresh, so the game never runs faster than the screen shows (a 240 Hz "
+    "monitor caps it at 240); off = no wait, only max_fps caps it. Also in Game Settings > Mods > Other.";
+
 inline const char* default_text =
     "# Skate 3 Native playtest settings. Save this file and restart the game to apply them.\n"
     "\n"
     "# Frame-rate cap (frames per second). 0 = uncapped. F3 turns the cap off and on while playing.\n"
     "# Lower = less load on the graphics card (60 is smooth; a cap above what your card can draw keeps it at 100%).\n"
     "max_fps = 60\n"
-    "# Vsync (on / off): frames wait for the monitor's refresh, so the game never draws faster than the screen shows.\n"
+    "# VSync (on / off): on = frames wait for the monitor's refresh, so the game never runs faster than the screen shows (a 240 Hz\n"
+    "# monitor caps it at 240, whatever max_fps or F3 say); off = no wait, only max_fps caps it. Also in Game Settings > Mods > Other.\n"
     "vsync = on\n"
     "# Frame-rate cap while another program has the focus (alt-tabbed), so the PC stays responsive. 0 = off.\n"
     "background_fps = 30\n"

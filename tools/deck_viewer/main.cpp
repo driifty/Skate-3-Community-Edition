@@ -3063,6 +3063,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const auto config=playtest_config::load(argv[++i]);
                 if(config.max_fps)options.max_frame_rate=*config.max_fps;
                 if(config.vsync)vsync_config=*config.vsync;                       // ==== gpu load ====
+                else playtest_config::save_setting(argv[i],"vsync","on",playtest_config::vsync_description); // ==== vsync switch ==== once, so the launcher lists it
                 if(config.background_fps)background_fps=*config.background_fps;   // ==== gpu load ====
                 if(config.gpu_limit)gpu_limit=*config.gpu_limit;                   // ==== gpu load ====
                 if(config.gpu_limit_on&&!*config.gpu_limit_on){gpu_limit=100.f;std::cout<<"GPU_LIMIT off ([dev] gpu_limit_on = off)\n";} // ==== gpu limit toggle ====
@@ -3306,6 +3307,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // so automated runs never reach the speakers. --hidden-audio keeps the sound for work on the audio itself.
         if (options.hidden && !hidden_audio && !audio_out_chosen) menu_options.mute_audio = true;
         options.vsync = vsync_arg ? *vsync_arg : !options.hidden && vsync_config.value_or(true); // ==== gpu load ====
+        if(g_session_config.vsync)options.vsync=!options.hidden&&*g_session_config.vsync; // ==== vsync switch ==== Mods > Other's choice this launch
         // HOST test plumbing (2026-11-11): the user plays on this PC while tests run; a --hidden run reading XInput took their pad
         // (a test skater sprinted / accepted a challenge on its own). Hidden runs ignore real controllers unless --hidden-controller.
         if (options.hidden && !hidden_controller) controller_enabled = false;
@@ -5365,6 +5367,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     viewer.set_max_frame_rate(fps);options.max_frame_rate=fps;g_session_config.max_fps=fps;
                     std::cout<<"OTHER frame rate cap "<<os::fps_label(fps)<<'\n';
                     other_keep("max_fps",std::to_string(static_cast<int>(std::lround(fps))),"Frame-rate cap (frames per second). 0 = uncapped.");}));
+            // ==== vsync switch ==== the present mode at once (the swapchain is rebuilt before the next frame); a --hidden run keeps its
+            // uncapped swapchain and only saves the choice.
+            other_rows.push_back(os::toggle_row("VSync",[&]{return g_session_config.vsync.value_or(options.vsync);},[&](bool on){
+                g_session_config.vsync=on;if(!options.hidden){options.vsync=on;viewer.set_vsync(on);}
+                std::cout<<"OTHER vsync "<<other_on_off(on)<<(options.hidden?" (hidden run: not applied)":"")<<'\n';
+                other_keep("vsync",other_on_off(on),playtest_config::vsync_description);}));
             other_rows.push_back(os::toggle_row("Online Speed",[&]{return online_speed;},[&](bool on){
                 online_speed=on;g_session_config.online_speed=on;std::cout<<"OTHER online speed "<<other_on_off(on)<<'\n';
                 other_keep("online_speed",other_on_off(on),"Online speed (on / off): the game runs 3.3% faster, like the real game online.");}));

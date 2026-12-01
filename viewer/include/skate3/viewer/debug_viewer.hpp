@@ -431,6 +431,9 @@ public:
     // the last map (a shared_ptr<void> as share_renderer() gives it) has the level a request for `requested` samples means on this GPU.
     void set_max_frame_rate(float fps);
     float max_frame_rate() const;
+    // ==== vsync switch ==== the renderer's present mode from the next frame on (VulkanRenderer::set_vsync).
+    void set_vsync(bool on);
+    bool vsync() const;
     std::uint32_t msaa_samples() const;
     std::uint32_t max_msaa_samples() const;
     static bool renderer_has_msaa(const std::shared_ptr<void>& carried, std::uint32_t requested);

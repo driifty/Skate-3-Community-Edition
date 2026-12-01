@@ -2844,7 +2844,8 @@ struct DebugViewer::Impl {
             if(!IsWindow(parent)||!IsWindow(child)||GetParent(child)!=parent||GetAncestor(child,GA_ROOT)!=parent||!(style&WS_CHILD))
                 throw std::runtime_error("Reused viewer window is not embedded in the requested parent");
         }
-        if(options.reuse_renderer){renderer=std::static_pointer_cast<VulkanRenderer>(options.reuse_renderer);std::cout<<"LOADING renderer retained\n";}
+        if(options.reuse_renderer){renderer=std::static_pointer_cast<VulkanRenderer>(options.reuse_renderer);std::cout<<"LOADING renderer retained\n";
+            renderer->set_vsync(options.vsync);} // ==== vsync switch ==== the carried renderer takes this map's choice (Mods > Other)
         else renderer = std::make_shared<VulkanRenderer>(window->native(), window->width(), window->height(),
                                                     VulkanRenderer::Options{options.validation, options.vsync, options.resolution,
                                                                             options.msaa_samples, options.upscale, options.prepare_map_pipelines});
@@ -4470,6 +4471,11 @@ void DebugViewer::set_max_frame_rate(float fps) {
     impl_->pace_deadline = {};
 }
 float DebugViewer::max_frame_rate() const { return impl_->options.max_frame_rate; }
+void DebugViewer::set_vsync(bool on) { // ==== vsync switch ====
+    impl_->options.vsync = on;
+    if (impl_->renderer) impl_->renderer->set_vsync(on);
+}
+bool DebugViewer::vsync() const { return impl_->renderer ? impl_->renderer->vsync() : impl_->options.vsync; }
 std::uint32_t DebugViewer::msaa_samples() const { return impl_->renderer ? impl_->renderer->msaa_samples() : 1u; }
 std::uint32_t DebugViewer::max_msaa_samples() const { return impl_->renderer ? impl_->renderer->max_msaa_samples() : 1u; }
 bool DebugViewer::renderer_has_msaa(const std::shared_ptr<void>& carried, std::uint32_t requested) {

@@ -47,6 +47,23 @@ LIVE AREAS (as of 2026-11-30; the latest entry for each is in full below; GitHub
 
 ENTRIES, NEWEST FIRST
 
+COMMUNITY EDITION: VSYNC SWITCH IN MODS > OTHER + NO LAUNCHER SETUP WIZARD (2026-12-01, main, CE main session; user: "why does my game not go
+above 240fps even if i press f3 to unlock or set the cap to 0", then "yes add it in the other thing", then "dont worry about a test build do it
+straight into the playtest also please remove this when the game doesnt find a gamedata folder like wtf" with a screenshot of the empty
+"Skate 3 Community Edition Setup" wizard)
+- Cause: Drifty's 3f602641 made config.ini `vsync` default on (FIFO, capped at the monitor's refresh: 240 on a 240 Hz screen); F3 only switches
+  the max_fps cap, and nothing in the game or launcher could turn vsync off; old configs had no line.
+- VSync row: Game Settings > Mods > Other > "VSync" (after Frame Rate Cap) switches it at once: `VulkanRenderer::set_vsync` marks the swapchain
+  dirty and create_swapchain picks FIFO or IMMEDIATE / MAILBOX; `DebugViewer::set_vsync`; a carried renderer takes the next map's choice;
+  g_session_config.vsync wins for the maps that follow; the row saves `vsync` to config.ini. A config.ini without `vsync` gets `vsync = on`
+  once (as performance_mode), so the launcher's Settings > Game lists it. --hidden runs stay uncapped (the row only saves there).
+- Launcher: gui/setup_wizard.py (+ ui/setup_wizard.ui, generated/setupwizardui.py) deleted; main.py opens the main window whatever
+  setup_complete says. The game beside the launcher is still adopted (bundled_game.restore + adopt_bundled_game); without one, Settings >
+  Game executable picks it.
+- Checked: full ctest 234 / 234 (playtest_config_exposure: vsync default, off reads, the added line), launcher pytest 159, hidden run with a
+  config lacking vsync (the line added above [mods], clean exit, screenshot). NOT checked: the live switch in a visible window (hidden runs
+  never use FIFO), the launcher with no game beside it.
+
 COMMUNITY EDITION: CHALLENGE STARTS SET THE MARKER + CONFIRMATIONS ACT AT ONCE (2026-12-01, branch `bugfix-nov30` = main 323d3a55 + uncommitted
 edits, worktree ..\skate3-ce-edit-skater; user: "challenges dont set marker on spawn, including online", then "the interaction of the leave menu
 should be able to be interacted with instantly please make a note in the mds that any confirmation menus should be immidiatly interactable")
