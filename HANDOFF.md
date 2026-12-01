@@ -63,6 +63,8 @@ straight into the playtest also please remove this when the game doesnt find a g
 - Checked: full ctest 234 / 234 (playtest_config_exposure: vsync default, off reads, the added line), launcher pytest 159, hidden run with a
   config lacking vsync (the line added above [mods], clean exit, screenshot). NOT checked: the live switch in a visible window (hidden runs
   never use FIFO), the launcher with no game beside it.
+- COMMITTED 40986ea2 on main, NOT pushed. build-dist\playtest = build 127340 from main 40986ea2 (hidden start: `vsync = on` added to its
+  config.ini, clean shutdown). No test folder (the user's words).
 
 COMMUNITY EDITION: CHALLENGE STARTS SET THE MARKER + CONFIRMATIONS ACT AT ONCE (2026-12-01, branch `bugfix-nov30` = main 323d3a55 + uncommitted
 edits, worktree ..\skate3-ce-edit-skater; user: "challenges dont set marker on spawn, including online", then "the interaction of the leave menu
