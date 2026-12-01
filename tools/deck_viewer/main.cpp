@@ -125,6 +125,7 @@ namespace party_ghost = skate3::viewer::party_ghost;
 #include "skate3/assets/skater_photo.hpp" // ==== skater photo ====
 #include "skate3/assets/skater_setups.hpp" // ==== skater setups ==== Edit Skaters > Swap Skater
 #include "skate3/render/png_writer.hpp" // ==== skater photo ==== SKATE3_PHOTO_DUMP
+#include "skate3/render/game_closing.hpp" // ==== closing ==== the window's close ends the game without hanging
 #include "skate3/anim/animation_banks.hpp"
 #include "skate3/anim/animation_frames.hpp"
 #include "skate3/anim/pose_math.hpp"
@@ -2432,7 +2433,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
     const auto run_load_began=std::chrono::steady_clock::now();
     // ==== pause ==== a scene that ends (map travel, Edit Skater, the Free Play set) leaves its world sounds silent through the loading
     // screen (TU3: AudioSystem::UnloadInGameData 82487CD0 stops them); the next scene's first game tick opens the gate again.
-    struct WorldSoundGate{~WorldSoundGate(){if(viewer::audio::rwac::AudioEngine::enabled())viewer::audio::rwac::AudioEngine::get().set_world_open(false);}} world_sound_gate;
+    // ==== stuck sounds ==== (user 2026-12-01: "stuck sounds ... when switching maps") destroyed after every sound owner of the run:
+    // the AEMS objects still alive on the engine then are the utilities' and whatever the next scene must not inherit (each patch
+    // now releases its object with it, aems_flip_audio.hpp AemsEngineObject); the count is logged for that check.
+    struct WorldSoundGate{~WorldSoundGate(){if(!viewer::audio::rwac::AudioEngine::enabled())return;auto& e=viewer::audio::rwac::AudioEngine::get();e.set_world_open(false);
+        std::size_t live=0;{auto guard=e.lock();live=e.aems.instance_count();}std::cout<<"AUDIO_ENGINE scene ended: "<<live<<" AEMS instances live\n";}} world_sound_gate;
     const int load_run=++g_load_run;const std::string load_kind=load_timing_kind(arrival);
     std::cout<<"LOAD_TIMING run="<<load_run<<" begin t_ms="<<load_timing_now()<<" kind="<<load_kind
              <<" since_request_ms="<<(arrival?std::chrono::duration<double,std::milli>(run_load_began-arrival->requested_at).count():load_timing_now())<<'\n';
@@ -17492,6 +17497,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // (no createacharacter.big / db.big + shaders_final.big) Edit Skater shows the skater it entered with and builds nothing (the old
                 // Python build, tools/cas/cas_build.py, is no longer run).
                 static std::uint64_t cas_shown_revision=0;
+                // The revision a gender reload put on show (the set reloads with it, built synchronously). A live build submitted
+                // before it lands after the reload and must not replace that skater: the Cosmetic Builder dresses the new skater on
+                // the set's first frames, while the entry's build of the default skater is still running, so a female item's preview
+                // reloaded with her and then showed the default male skater again (user 2026-12-01: "the edit skater / preview
+                // doesnt work if its a female piece of clothing").
+                static std::uint64_t cas_reload_revision=0;
                 static const std::filesystem::path cas_set="private/cas/CreateSkater.skate",cas_custom="private/cas/custom.s3skater"; // cas_set only names the set
                 auto& cas_live=cas_live_skater();static bool cas_live_initial=true;
                 if(cas_scene||menu->cas_open())open_cas_live(options.game_big_dir);
@@ -17558,6 +17569,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 const auto out=std::filesystem::absolute("private/cas/preview/live.s3skater");
                                 if(cas_live.save(request,out)){
                                     cas_shown_revision=cas.revision;cas.shown_revision=cas.revision;cas_live_male=request.male;
+                                    cas_reload_revision=cas.revision;
                                     carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
                                     MapTravelRequest swap{};swap.scene=true;swap.scene_swap=true;swap.cas=true;swap.character=out;
                                     next_map=swap;carried_loader=std::move(menu);
@@ -17581,7 +17593,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             else cas_live.submit(std::move(request));
                             cas_live_initial=false;cas_shown_revision=cas.revision;
                         }
-                        if(auto built=cas_live.take()){
+                        if(auto built=cas_live.take();built&&built->revision<cas_reload_revision)
+                            std::cout<<"CAS dropped revision "<<built->revision<<": built before the set reloaded with revision "<<cas_reload_revision<<'\n';
+                        else if(built){
                             const auto revision=built->revision;
                             // ==== skin ancestry ==== the swapped skater's palette roots ride on their presentation-skeleton ancestor, as the
                             // player's, the picker's and Party Play's do: the joints the set's pose does not cover (a new part's) take their
@@ -17948,6 +17962,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // ==== pause ==== the world sounds go quiet while the game is held (the MixMap Pause object's gate, AudioEngine::set_world_open);
             // the Replay Editor plays its own sound (TU3: IsInReplay keeps the Pause object off)
             if(viewer::audio::rwac::AudioEngine::enabled())viewer::audio::rwac::AudioEngine::get().set_world_open((!held||(menu&&menu->replay_active()))&&!(render_cover&&!render_paced)); // (==== demo render ==== a render in the game: quiet until its sound goes into the video)
+            if(viewer::audio::rwac::AudioEngine::enabled()&&viewer.presented_frames()==120){ // ==== stuck sounds ==== the scene's own sounds 2 s in (the last scene's released ones are gone)
+                auto& e=viewer::audio::rwac::AudioEngine::get();std::size_t live=0;{auto guard=e.lock();live=e.aems.instance_count();}
+                std::cout<<"AUDIO_ENGINE 2 s into the scene: "<<live<<" AEMS instances live\n";}
             if (held) {
                 accumulator = 0.0;
             } else if (demo_file && !demo_done) {
@@ -21338,6 +21355,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #endif
         return exit_code;
     } catch (const std::exception& e) {
+        // ==== closing ==== (render/game_closing.hpp) the window was closed during a load ("Window closed while loading"): the
+        // player quit, not an error (the playtest showed "The game closed with an error" for it)
+        if (render::game_closing()) { std::cout << "SHUTDOWN the window was closed during a load: " << e.what() << '\n'; return 0; }
         std::cerr << "ERROR: " << e.what() << '\n';
         return 1;
     }
@@ -21705,6 +21725,10 @@ static int deck_viewer_main(int argc,char** argv){
         arguments[2]="private/cas/CreateSkater.skate";
         arguments.insert(arguments.begin()+3,{"--scene-picker","--cas"});
         arguments.insert(arguments.end(),{"--spawn","-0.05,0,-2.5","--mission-bundle","private/none.s3mission","--menu-open","0"});
+        // the game's own renderer (user 2026-12-01: "rendering a preview should turn off the custom renderer"): after config.ini's
+        // [mods] (the --config the playtest puts first), so the player's Graphics Overhaul / Skater Trail / Performance Mode stay
+        // out of the pictures. The launcher's word is not saved: the player's own settings are untouched.
+        arguments.insert(arguments.end(),{"--mod","graphics-overhaul=off","--mod","skater-trail=off","--performance-mode","off"});
     }
     if(arguments.size()>=3)try{if(const auto skater=launch_player_skater(arguments))arguments.insert(arguments.end(),{"--character",skater->string()});}
     catch(const std::exception& e){std::cerr<<"CAS_SAVE the saved skater is not used: "<<e.what()<<'\n';}
@@ -22065,7 +22089,8 @@ int main(int argc,char** argv){
     if(!layout){
         if(controller_only)return open_controller_settings({},hidden)?0:1;
         const int dev_code=deck_viewer_main(argc,argv);
-        return !dev_code&&!g_demo_restart_arguments.empty()?demo_restart_process(g_demo_restart_arguments,hidden,false):dev_code;
+        return skate3::render::end_process_if_compiles_left( // ==== closing ==== a compile left running ends with the process
+            !dev_code&&!g_demo_restart_arguments.empty()?demo_restart_process(g_demo_restart_arguments,hidden,false):dev_code);
     }
     if(controller_only){ // gamedata\last_run.log keeps the last game's output; --hidden: only says which window it would open
         try{playtest_layout::prepare_files(*layout);}
@@ -22112,11 +22137,13 @@ int main(int argc,char** argv){
     g_game_layout=true; // ==== demo render / validate ==== a headless copy of this game starts with --demo-restart-game
     int code=deck_viewer_main(static_cast<int>(args.size()),pointers.data());
     std::cout<<std::flush;
+    skate3::render::close_watchdog_hold(true); // ==== closing ==== the player reads a message box below; the watchdog waits
     if(!code&&!g_demo_restart_arguments.empty())code=demo_restart_process(g_demo_restart_arguments,hidden,true); // ==== demo files ==== F9
     if(!hidden&&!code&&!g_exit_note.empty())playtest_layout::message_box(g_exit_note,false); // ==== demo render ==== the video is ready
     if(!hidden&&code&&!g_exit_problem.empty())playtest_layout::message_box(g_exit_problem,true);
     else if(code!=0&&!hidden)
         playtest_layout::message_box("The game closed with an error (code "+std::to_string(code)+").\n\nSend the build number ("+build+
                                      ") and this file to whoever gave you this build:\n"+layout->log.string(),true);
-    return code;
+    skate3::render::close_watchdog_hold(false);
+    return skate3::render::end_process_if_compiles_left(code); // ==== closing ==== a compile left running ends with the process
 }

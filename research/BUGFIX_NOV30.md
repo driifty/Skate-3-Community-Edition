@@ -255,6 +255,67 @@ move made before it. Rule written down for every session: AGENTS.md "Project rul
   then "ONLINE left the challenge for the lobby" and the lobby on screen; `=2` the popup shot shows Yes lit (the early down replayed to
   the picker), then A left the challenge. NOT run: the boot sequence by hand, Party Play's end popups, the park editor's popups.
 
+## Pictures without the custom renderer (2026-12-01, "rendering a preview should turn off the custom renderer same with the edit skater photo")
+
+"The custom renderer" = the Graphics Overhaul (its lighting, sky, lamps, skin scatter, fog, reflections). Two kinds of picture:
+- The Edit Skater card photo and the Cosmetic Builder's Edit Skater pictures (`--cosmetic-thumbnail`) are drawn off screen through
+  `DebugViewer::PhotoFrame`. That draw now holds a `render::GameRendererScope` (render/host_sky.hpp): while it lives `host_lighting()`
+  is the defaults (the water reflection's size kept), `host_lamps()` is none and `host_performance_mode()` is false, whatever the mods
+  published (kept, back on the next frame). The draw runs on the viewer's thread with the render thread joined. A frame feature variant
+  the picture needs that is not compiled draws with the base pipelines (all features, branched), so nothing waits.
+- The Cosmetic Builder's turning previews (`--cosmetic-preview`) capture the set's own frames: their runs now start with
+  `--mod graphics-overhaul=off --mod skater-trail=off --performance-mode off` after the playtest's `--config`, so config.ini's [mods]
+  is overridden for that run only (the launcher's word is not saved; the player's settings stay).
+
+## Cosmetic Builder: a female item showed the default male skater (2026-12-01, "the edit skater/ preview doesnt work if its a female peice of clothing")
+
+Reproduced with the test folder's build and the `ce_women` pack's Pleated Mini (hidden `--cosmetic-preview`): the pictures showed the
+default male skater in his own clothes. Edit Skater's entry submits a live build of the skater it opens with (revision 0); the
+Cosmetic Builder dresses a new skater of the item's gender on the next frame (revision 1). A female item is the other gender, so the set
+reloads with her at once (built synchronously, "CAS showing revision 1 (gender: the set reloads)"), and the entry's revision-0 build,
+still running, then landed in the reloaded set: "CAS showing revision 0 in place" put the male default back. In play the entry's build
+is long done before anyone changes gender. Fix (main.cpp CAS block): `cas_reload_revision` = the revision a gender reload put on show; a
+live build of an older revision is dropped ("CAS dropped revision N: built before the set reloaded with revision M").
+
+## Closing the game hung (2026-12-01, "the game when closing just freezes, make sure the game actually handles its closes so it doesnt just hang when you click close")
+
+Evidence: Windows' Application log has "skate 3.exe stopped interacting with Windows and was closed" (event 1002) at 17:48, 18:46,
+19:29 and 19:40 today (and on 28 and 30 Nov). The playtest's last_run.log ends with "SHUTDOWN clean" followed, many seconds later, by a
+frame feature variant's compile finishing (`MAP_VARIANT off=0x170 workers=2`: 27 / 44 / 46 s per pipeline in the driver) and the
+pipeline cache save. The renderer's teardown (`destroy_visual_map` -> `drop_map_variants`, and `~Impl`'s start-up compile) waits for a
+compile still running on its worker threads, with the window still on screen and no messages pumped: "not responding". A close during
+the first load (a cold cache's ~70 s start-up compile) also threw "Window closed while loading" and ended as an ERROR, exit 1: the
+playtest's "The game closed with an error" box.
+Fix (render/game_closing.hpp):
+- The player's close (WM_CLOSE not from `Win32Window::close()`) hides the window at once and arms a watchdog: anything still holding
+  the process 30 s later is ended (TerminateProcess, exit 0), held while the game shows its own message box after the run.
+- Any close marks the game as closing: a `VulkanRenderer` destroyed then with a map pipeline compile still running (the start-up
+  compile, a variant, a given-up load's per-map compile, now kept in `load_compile_left`) is kept for the process's end instead of waiting
+  ("SHUTDOWN renderer kept for the process's end ..."); main ends the process with TerminateProcess once its output is flushed
+  (`end_process_if_compiles_left`), so no DLL unload or static destructor runs under the compile's threads. The pipeline cache is written
+  to a temp file and renamed, so an ended compile cannot leave a broken cache.
+- The game's own closes (a `--frames` run's end, a finished Cosmetic Builder run, a rendered demo) keep their window and arm no
+  watchdog (a video may still be finishing), but do not wait for a compile either.
+- A close during a load ends the run as a quit ("SHUTDOWN the window was closed during a load"), exit 0, no error box.
+
+## Stuck sounds after a map switch (2026-12-01, "the audio bug still exists with stuck sounds it happens when switching maps")
+
+Cause (code-proved, and seen in a run): every AEMS sound class of the player and the world (aems_flip_audio.hpp `AemsFlipPatch`:
+sense of speed's wind and rattle, Class_rolling's layers, Class_Seams, grinds, board slides, wheel skids, squeaks, foot drag, clothing,
+treatment, footsteps, the world emitters' c_emitter loops, the remote skaters' ...) plays as a Csis object on the process-wide
+`AudioEngine::aems`, created by `post()` and let go only by an explicit `release()`. The classes live in one `run_viewer` call and none
+of them released at a map switch: `AemsFlipPatch` had no destructor (its `ClassObject` is a plain struct). A loop posted when the map
+changed kept playing in the engine with no owner, silent through the load (`WorldSoundGate` closes the world gate) and back as soon as
+the next scene opened the gate, until the game was closed. The 2026-11-28 "wind that never goes away" (HANDOFF OPEN 10) fits: sense
+of speed's wind is posted above its speed threshold and released only when the speed drops.
+Seen (test folder build 971373, hidden University -> Edit Skater set -> University with `--audio-out null` and SKATE2_TRACE_AUDIO=1):
+University ran 16 AEMS instances (3 engine utilities + treatment, 4 seams, wind, 2 rolling, an emitter, 2 footsteps, skid); the Edit
+Skater set's first create reported 14 live, the set itself needing the utilities and a treatment.
+Fix: `AemsEngineObject` (aems_flip_audio.hpp) holds the patch's object, move-only, and releases it (Class::Release: its authored
+envelope / destructor ends it, inaudible behind the closed gate) when the patch is destroyed; `post()` / `release()` use it under the
+lock they already hold. Diagnostics: "AUDIO_ENGINE scene ended: N AEMS instances live" (WorldSoundGate, after every owner of the run is
+gone) and "AUDIO_ENGINE 2 s into the scene: N AEMS instances live".
+
 ## 3. "player character just doesn't work": two clients each saw their own skater twice
 
 The user explained: two Skate 3 clients connected, each wearing Custom Cosmetics (both had the pack installed); on his screen he

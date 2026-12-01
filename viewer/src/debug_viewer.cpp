@@ -4064,6 +4064,8 @@ struct DebugViewer::Impl {
             // (photo_params without photo_frame is the Replay Editor's look for this frame: drawn and presented below)
             Capture photo;
             bool drawn = false;
+            // the game's own renderer: no Graphics Overhaul lighting / Performance Mode in a picture (render/host_sky.hpp GameRendererScope)
+            const GameRendererScope game_renderer;
             if (photo_frame->matte) { // ==== Cosmetic Builder ==== the same frame on black and on white: coverage from the difference
                 auto on_black = *photo_params, on_white = *photo_params;
                 on_black.backdrop = {}; on_white.backdrop = {};

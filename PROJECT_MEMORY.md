@@ -205,6 +205,17 @@ ignored and local; no commits/uploads without explicit instruction.
   at once and are replayed to the movie's picker when it is up, so the highlight shows what A will pick; the picker's own starting
   `OnMenuHilight` is ignored then. A new confirmation uses ChoicePopup, or does the same.
 
+## Pictures use the game's own renderer; closing never hangs (2026-12-01)
+
+- RULE (user, 2026-12-01: "rendering a preview should turn off the custom renderer same with the edit skater photo"): the Edit Skater
+  photo and the Cosmetic Builder's pictures / previews are drawn without the Graphics Overhaul, Skater Trail or Performance Mode. An
+  off-screen picture holds `render::GameRendererScope` (render/host_sky.hpp) over its draw; a picture run (`--cosmetic-preview`,
+  `--cosmetic-thumbnail`) starts with those mods off. A new kind of picture does the same.
+- RULE (user, 2026-12-01: "make sure the game actually handles its closes so it doesnt just hang when you click close"): the window's
+  close hides it at once, a background job never holds the exit (a running pipeline compile is left to the process's end), a close
+  during a load is a quit, not an error, and a watchdog ends the process 30 s after the close (render/game_closing.hpp). Anything new
+  that runs on its own thread must not be waited for at exit for longer than a save takes.
+
 ## Sound (2026-11-13, branch `sounds`, merged)
 - Every gameplay and FE sound plays on `viewer/src/rwac/`: a C++ port of TU3's sound engine (RenderWare Audio Core, Splicer,
   AEMS, Nicotine MixMap, GlobalEffects) taken from Wispp's Skate 2 Rust rewrite (GPL-3.0, credit Wispp; user 2026-11-13: "see

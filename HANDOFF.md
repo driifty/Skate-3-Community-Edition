@@ -47,6 +47,26 @@ LIVE AREAS (as of 2026-11-30; the latest entry for each is in full below; GitHub
 
 ENTRIES, NEWEST FIRST
 
+COMMUNITY EDITION: PICTURES WITHOUT THE GRAPHICS OVERHAUL, FEMALE PREVIEWS, CLOSING NEVER HANGS, NO STUCK SOUNDS AFTER A MAP SWITCH (2026-12-01,
+branch `bugfix-nov30` = main 9bb28526 + uncommitted edits, worktree ..\skate3-ce-edit-skater; user: "rendering a preview should turn off the
+custom renderer same with the edit skater photo", "the edit skater/ preview doesnt work if its a female peice of clothing", "the game when
+closing just freezes, make sure the game actually handles its closes so it doesnt just hang when you click close", then "the audio bug still
+exists with stuck sounds it happens when switching maps")
+- Pictures: the Edit Skater photo / Cosmetic Builder Edit Skater pictures draw under `render::GameRendererScope` (host_sky.hpp: default
+  lighting, no lamps, no Performance Mode); picture runs start with Graphics Overhaul, Skater Trail and Performance Mode off. Checked: the
+  old build's photo with the Overhaul on had its skin scatter on the face / hands; the new one's face and hands match the Overhaul-off photo.
+- Female items: a stale live build of the default skater replaced her after the gender reload; dropped now (`cas_reload_revision`). Checked
+  with the ce_women pack: skirt and the three top styles previewed on a female skater, the skirt's Edit Skater picture right.
+- Closing: the player's close hides the window at once; a renderer with a pipeline compile still running is kept for the process's end and
+  the process ends after its output (render/game_closing.hpp); a close during a load is a quit (no error box); 30 s watchdog. Checked: a
+  close during a cold start-up compile 51 s -> 0.7 s, exit 0; a close in play 1.4 s with the career save. Not reproduced: a 30-45 s frame
+  feature variant at the close (the driver's own cache now answers in ms); same code path.
+- Stuck sounds: AEMS patches never released their engine object when their owner went at a map switch (wind, rolling, seams, emitter
+  loops ...); `AemsEngineObject` releases it with the patch. Checked: University -> Edit Skater set -> University, 14 live AEMS instances
+  carried into the set before, 3 (the engine's utilities) at each scene end now ("AUDIO_ENGINE ..." lines). Not heard by the user.
+- Rules in PROJECT_MEMORY.md "Pictures use the game's own renderer; closing never hangs". Notes: research/BUGFIX_NOV30.md (four 2026-12-01
+  sections). Test folder `... - bug fixes` = build 137697 (this branch, uncommitted). NOT committed, NOT pushed.
+
 COMMUNITY EDITION: CHALLENGE STARTS SET THE MARKER + CONFIRMATIONS ACT AT ONCE (2026-12-01, branch `bugfix-nov30` = main 323d3a55 + uncommitted
 edits, worktree ..\skate3-ce-edit-skater; user: "challenges dont set marker on spawn, including online", then "the interaction of the leave menu
 should be able to be interacted with instantly please make a note in the mds that any confirmation menus should be immidiatly interactable")
@@ -59,7 +79,8 @@ should be able to be interacted with instantly please make a note in the mds tha
   down shows Yes lit.
 - Full ctest 233 / 233 (build\game, Release, after a full build). Notes: research/BUGFIX_NOV30.md (two 2026-12-01 sections).
   COMMITTED 02763387 and main fast-forwarded to it (user: "Commit, merge, refresh"), NOT pushed. Test folder `... - bug fixes` = build
-  971373; build-dist\playtest is still 351606 (without these two).
+  971373; build-dist\playtest = build 779943 from main 9bb28526 (user: "Refresh the playtest"; launcher copied from the worktree's
+  launcher\dist of 2026-12-01; hidden smoke start clean, gamedata put back).
 
 COMMUNITY EDITION: SKATE 1 LIGHT RAMP + WRAPPED DECALS (2026-12-01, branch `bugfix-nov30` = main 2ae17566, worktree ..\skate3-ce-edit-skater; user: "the
 skate 1 map is still kinda rendering wrong ... weird rendering on the skate 1 community centre where the 'nipple' is with a bunch of graffiti",

@@ -163,7 +163,21 @@ inline std::optional<std::array<float, 4>>& host_lamp_cursor_storage() { static 
 // (record_bloom), the shadow atlases kept (record_shadow_passes), no MSAA from the next start (main.cpp), the shadow fits
 // (debug_viewer.cpp shadows_wanted). The game keeps its full resolution (user: "its gotta be at 1440p").
 inline std::atomic<bool>& host_performance_mode_storage() { static std::atomic<bool> on{false}; return on; }
-inline bool host_performance_mode() { return host_performance_mode_storage().load(std::memory_order_relaxed); }
+// ==== skater photo ==== the game's own renderer for a picture (user, 2026-12-01: "rendering a preview should turn off the custom
+// renderer same with the edit skater photo"): while a GameRendererScope lives, host_lighting() is the defaults (no Graphics Overhaul
+// lighting, sky, street lamps, skin scatter, fog, reflections ...), host_lamps() is none and Performance Mode is off, whatever the
+// mods and the settings published (they are kept). The Edit Skater photo and the Cosmetic Builder's Edit Skater pictures hold one
+// over their off-screen draws (viewer/src/debug_viewer.cpp PhotoFrame), which run on the viewer's thread with the render thread
+// joined, so no frame on screen is drawn while it lives.
+inline std::atomic<int>& host_game_renderer_storage() { static std::atomic<int> scopes{0}; return scopes; }
+inline bool host_game_renderer() { return host_game_renderer_storage().load(std::memory_order_relaxed) > 0; }
+struct GameRendererScope {
+    GameRendererScope() { host_game_renderer_storage().fetch_add(1, std::memory_order_relaxed); }
+    ~GameRendererScope() { host_game_renderer_storage().fetch_sub(1, std::memory_order_relaxed); }
+    GameRendererScope(const GameRendererScope&) = delete;
+    GameRendererScope& operator=(const GameRendererScope&) = delete;
+};
+inline bool host_performance_mode() { return !host_game_renderer() && host_performance_mode_storage().load(std::memory_order_relaxed); }
 inline void set_host_performance_mode(bool on) { host_performance_mode_storage().store(on, std::memory_order_relaxed); }
 // Performance Mode's render distance: world clusters whose box is farther from the camera than this are not drawn (the sky, water and
 // boxes over 250 m across are: visibility.hpp DrawCluster::keep_far).
@@ -176,10 +190,18 @@ inline HostLighting performance_host_lighting() {
 }
 // What the renderer draws: the mods' lighting, or Performance Mode's. published_host_lighting: what the mods set.
 inline HostLighting published_host_lighting() { std::scoped_lock lock(host_sky_mutex()); return host_lighting_storage(); }
-inline HostLighting host_lighting() { return host_performance_mode() ? performance_host_lighting() : published_host_lighting(); }
+inline HostLighting host_lighting() {
+    if (host_game_renderer()) { // the defaults; the water reflection's size stays (its target is not resized for one picture)
+        HostLighting game;
+        game.water.reflection_detail = published_host_lighting().water.reflection_detail;
+        return game;
+    }
+    return host_performance_mode() ? performance_host_lighting() : published_host_lighting();
+}
 inline void set_host_lighting(const HostLighting& l) { std::scoped_lock lock(host_sky_mutex()); host_lighting_storage() = l; }
 // The lamps in use: a mod's list for this district when it set one, else the detected ones.
 inline std::shared_ptr<const HostLamps> host_lamps() {
+    if (host_game_renderer()) return nullptr; // ==== skater photo ==== GameRendererScope
     std::scoped_lock lock(host_sky_mutex());
     return host_lamps_override_storage() ? host_lamps_override_storage() : host_lamps_storage();
 }
