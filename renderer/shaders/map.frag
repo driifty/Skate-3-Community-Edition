@@ -257,6 +257,7 @@ const uint FLAG_HOST_SUN_LIT = 33554432u; // visual_material_flags::host_sun_lit
 const uint FLAG_HOST_DETAIL = 2147483648u;     // visual_material_flags::host_detail, bit 31 (custom maps' surface detail: m2.y normal, m2.z mask, m3.z height)
 const uint HOST_DETAIL_GRAPH_BIT = 2147483648u; // visual_material_flags::host_detail_graph_mask, m3.z's bit 31 (the mask is R roughness, G metallic, B occlusion)
 const uint FLAG_SKATE2_LIGHTMAP = 8192u; // ==== skate 2 world ==== visual_material_flags::skate2_lightmap (m3.z = chroma id | channel << 30)
+const uint SKATE1_RAMP_BIT = 536870912u; // ==== skate 1 lighting ==== m3.z bit 29: the low 29 bits name Skate 1's lightmap ramp, not a chroma
 const uint FLAG_SKATE2_SKY = 16384u;    // ==== skate 2 world ==== visual_material_flags::skate2_sky (m2.x = the sky_detail clouds)
 const uint FLAG_SKATE2_DECAL = 32768u;  // ==== skate 2 world ==== visual_material_flags::skate2_decal (decalzbias: alpha test 16 / 255)
 // ==== skate 2 world ==== a word of a material's 96-word bank row (viewer/src/retail_world.cpp; the same layout s3_world_word reads):
@@ -1505,8 +1506,35 @@ void main() {
         const vec4 lm4 = textureLod(sampler2D(textures[nonuniformEXT(m.y)], samplers[1]), lightmap_uv, 0.0);
         const uint channel = m3.z >> 30;
         const float selected = channel == 0u ? lm4.r : channel == 1u ? lm4.g : channel == 2u ? lm4.b : dot(lm4.rgb, vec3(0.33, 0.34, 0.33));
-        const vec3 chroma = textureLod(sampler2D(textures[nonuniformEXT(m3.z & 0x3FFFFFFFu)], samplers[1]), lightmap_uv, 0.0).rgb;
-        lightmap = selected * sqrt(chroma * 4.5);
+        if ((m3.z & SKATE1_RAMP_BIT) != 0u) {
+            // GetLightMap's four fetches (tfetch2D OffsetX / OffsetY = +-0.5 texel, each filtered) averaged: a 2 x 2 box over the
+            // bilinear lightmap, which softens the baked shadows' texel steps (the Community Centre pyramid's stair-stepped edge)
+            const vec2 half_texel = 0.5 / vec2(textureSize(sampler2D(textures[nonuniformEXT(m.y)], samplers[1]), 0));
+            vec4 taps = vec4(0.0);
+            for (int k = 0; k < 4; ++k)
+                taps += textureLod(sampler2D(textures[nonuniformEXT(m.y)], samplers[1]),
+                                   lightmap_uv + half_texel * vec2((k & 1) != 0 ? 1.0 : -1.0, (k & 2) != 0 ? 1.0 : -1.0), 0.0);
+            taps *= 0.25;
+            const float selected = channel == 0u ? taps.r : channel == 1u ? taps.g : channel == 2u ? taps.b : dot(taps.rgb, vec3(0.33, 0.34, 0.33));
+            // ==== skate 1 lighting ==== (research/SKATE1_WORLD.md "Lighting", RECOVERED from Skate 1's common_lighting.h GetLightMap and
+            // RenderMan::Update_LightmapLUTTexture): lm_col = lightmapLUTTexture(lm_val, 0.5) x diffuse_scale, the 32-texel ramp sampled
+            // linearly (texel centres at (i + 0.5) / 32), the diffuse scale in the ramp texture's alpha x 4 (assets/world_district.cpp).
+            // The pixel programs multiply the diffuse by it in display space (vDiffuse = cDiffuse x (lm_col + kd)) and write the result
+            // with no further gain (PS_Fog_Bloom_Tone_SpecBias: fog, exposure.x = 1), so the division below takes back the Skate 3
+            // postfx gain (c254.x = 1.41) bloom.frag puts on every frame, as the Skate 1 sky does. NOT ported: HackDiffuse_NDotL's kd,
+            // ambient_color (0 on most materials) and the specular terms.
+            const uint ramp = m3.z & 0x1FFFFFFFu;
+            const float x = clamp(selected * 32.0 - 0.5, 0.0, 31.0);
+            const int i0 = int(floor(x));
+            const int i1 = min(i0 + 1, 31);
+            const vec4 r0 = texelFetch(sampler2D(textures[nonuniformEXT(ramp)], samplers[1]), ivec2(i0, 0), 0);
+            const vec4 r1 = texelFetch(sampler2D(textures[nonuniformEXT(ramp)], samplers[1]), ivec2(i1, 0), 0);
+            const vec4 c = mix(r0, r1, x - float(i0));
+            lightmap = c.rgb * (c.a * 4.0) / uintBitsToFloat(0x3fb47ae1u);
+        } else {
+            const vec3 chroma = textureLod(sampler2D(textures[nonuniformEXT(m3.z & 0x1FFFFFFFu)], samplers[1]), lightmap_uv, 0.0).rgb;
+            lightmap = selected * sqrt(chroma * 4.5);
+        }
     }
     vec2 duv = (m2.w & FLAG_DECAL_CLAMP) != 0u ? clamp(decal_uv, 0.0, 1.0) : decal_uv;
     decal = texture(sampler2D(textures[nonuniformEXT(m2.x)], samplers[0]), duv);

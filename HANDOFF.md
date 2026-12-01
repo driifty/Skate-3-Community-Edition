@@ -47,6 +47,19 @@ LIVE AREAS (as of 2026-11-30; the latest entry for each is in full below; GitHub
 
 ENTRIES, NEWEST FIRST
 
+COMMUNITY EDITION: SKATE 1 LIGHT RAMP + WRAPPED DECALS (2026-12-01, branch `bugfix-nov30` = main 2ae17566, worktree ..\skate3-ce-edit-skater; user: "the
+skate 1 map is still kinda rendering wrong ... weird rendering on the skate 1 community centre where the 'nipple' is with a bunch of graffiti",
+with github.com/cookingwithsimon/Skate1Recompiled as the reference: a ReXGlue recompilation running Skate 1's own shaders, no renderer code to compare)
+- The nipple = CCD_rampConcreteART, a 14 m mural mound at about (-478.9, 195.4, -1829.8). Two causes, both RECOVERED from the disc / Skate 1 source:
+  (1) lighting: the Skate 2 stand-in (selected x 2.12, then Skate 3's postfx gain 1.41) blew sunlit ground to white; Skate 1 lights through
+  its 32-texel ramp (RenderMan::Update_LightmapLUTTexture, `rendering` collection: low 6, med 24, four colours) x material diffuse_scale 1.7,
+  four-tap lightmap average, no gain. `Skate1LightmapRamp` + ramp textures (`__skate1_ramp`, 32,054 materials) + map.frag bit 29 branch.
+  (2) decal addressing: decaldetailspeclightmap and 8 other decal effects sample their decal with a WRAP state (.fxml), the port clamped
+  (smeared stripes): `__skate1_decal_wrap` (2,261 materials) clears decal_clamp. New tool: `skate3_district_check --skate1-big`.
+- Checked: full ctest 233 / 233 (skate1_world_tests: the ramp texels), hidden runs at the mound, the Community Centre spawn and the Library
+  spawn (sheet: shared notes ce-edit-skater-skate1-community-centre-before-after.png). NOT ported: kd, ambient_color, specular, time of day.
+  NOT committed; test folder `... - bug fixes` is still build 995847 (without this). Notes: research/SKATE1_WORLD.md 4 / 6 / 9.
+
 COMMUNITY EDITION: BUG FIXES OF 2026-11-30 (branch `bugfix-nov30` from main 1e33d6c7, worktree ..\skate3-ce-edit-skater, session "Edit Skater changes"
 turned into bug fixes; user's list: "leave should have a confirm on it / challenge options needs a new icon (make yourself) / player character
 just doenst work / lods dont work when spectating / spectating in freeplay doesnt work / other skate 3 clients audio sounds off / player can

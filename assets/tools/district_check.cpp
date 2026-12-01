@@ -177,6 +177,24 @@ int compare_native(const char* data_dir, const char* district_name, const SkateM
 }
 
 int main(int argc, char** argv) try {
+    if (argc >= 5 && std::string_view(argv[1]) == "--skate1-big") {
+        // Diagnostic: an entry of one of the disc's BIG archives printed as text (the effects' .fxml in big/render.big: their sampler and
+        // rasterizer states): argv[3] = the archive under data/ ("big/render.big"), argv[4] = the entry ("data/render/decalmap.fxml"),
+        // or "list" and an optional name filter (argv[5]) to list the entries.
+        const auto data = resolve_skate1_data(argv[2]);
+        if (!data) { std::fprintf(stderr, "no Skate 1 data in %s\n", argv[2]); return 2; }
+        BigArchive big(*data / argv[3]);
+        if (std::string_view(argv[4]) == "list") {
+            for (const auto& e : big.entries())
+                if (argc < 6 || e.path.find(argv[5]) != std::string::npos) std::printf("%s\n", e.path.c_str());
+            return 0;
+        }
+        const auto* entry = big.find(argv[4]);
+        if (!entry) { std::fprintf(stderr, "no entry %s\n", argv[4]); return 2; }
+        const auto bytes = big.read(*entry);
+        std::fwrite(bytes.data(), 1, bytes.size(), stdout);
+        return 0;
+    }
     if (argc == 3 && std::string_view(argv[1]) == "--skate1-data") {
         std::map<std::uint32_t, std::size_t> assets;
         std::map<std::string, std::size_t> errors;
