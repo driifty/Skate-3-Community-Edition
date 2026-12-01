@@ -36,6 +36,11 @@ HANDOFF.md: READ THIS FIRST. Shared by Codex and Claude (format version 1). Trim
 
 HOW THIS FILE WORKS
 - One root HANDOFF.md for every agent; no Claude-only copy. New entries go at the TOP of "ENTRIES, NEWEST FIRST" below: a CAPS heading line
+PARTY PLAY: 1 S SPAWN HOLD AFTER A ROUND RESET (2026-12-01, party-reset-spawn-hold merged to local main 2952d890, Claude side session) ["make the reset instant but make it wait a while before the timer starts and then gets skipped"]
+- party_play_tweaks.hpp: kGoHoldSeconds 0.5 / kResetSpawnHoldSeconds 1.0; fast_forward(rt, keep) spares the skipped countdown timer. party_play_host.hpp: begin_fast_reset arms the longer hold; held() keeps the skater still through the countdown.
+- Checked: party_play_tweaks_tests (build/better-party-play) ALL PASSED, 60 updates of hold after a reset in Spot Battle, Hall of Meat and 1-Up (S.K.A.T.E. has no countdown). Not checked in game.
+- Installed into G:\Skate 3 recomp\Skate 3 CE GPU Limit (includes the board light 3d10c2ed), sha256 cf845d02...8fce. Rollback: *.before-reset-delay. Not pushed.
+
   (WHAT, then date, branch, worktree, session and the user's words in brackets), then "- " bullets: what was done, what was checked, what is
   NOT checked or open, and the commit / merged / pushed state. Link research/ and docs/ instead of copying proof in here.
 - Keep an entry in full only while it is current: open or unfinished work, something waiting on the user, or the latest state of a live area.
