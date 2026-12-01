@@ -58,7 +58,8 @@ should be able to be interacted with instantly please make a note in the mds tha
   Checked in hidden online runs (test aid SKATE3_ONLINE_TEST_LEAVE_AT_ONCE=1 / 2): down + A on the Leave popup's first frame leaves; an early
   down shows Yes lit.
 - Full ctest 233 / 233 (build\game, Release, after a full build). Notes: research/BUGFIX_NOV30.md (two 2026-12-01 sections).
-  NOT committed (waiting on the user).
+  COMMITTED 02763387 and main fast-forwarded to it (user: "Commit, merge, refresh"), NOT pushed. Test folder `... - bug fixes` = build
+  971373; build-dist\playtest is still 351606 (without these two).
 
 COMMUNITY EDITION: SKATE 1 LIGHT RAMP + WRAPPED DECALS (2026-12-01, branch `bugfix-nov30` = main 2ae17566, worktree ..\skate3-ce-edit-skater; user: "the
 skate 1 map is still kinda rendering wrong ... weird rendering on the skate 1 community centre where the 'nipple' is with a bunch of graffiti",
