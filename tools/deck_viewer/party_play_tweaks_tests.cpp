@@ -309,6 +309,34 @@ int main(int argc, char** argv) {
                 else check(took < normal, c + ": instant restart plays again sooner (" + std::to_string(took) + " v " + std::to_string(normal) + ")");
             }
         }
+        // 5b. The spawn hold after an instant reset (Better Party Play): the reset stays fast, but the skipped countdown's timer is
+        //     kept by fast_forward and runs kResetSpawnHoldSeconds (v kGoHoldSeconds at a run's start) before the run plays.
+        check(tw::countdown_hold_seconds(false) == tw::kGoHoldSeconds && tw::countdown_hold_seconds(true) == tw::kResetSpawnHoldSeconds &&
+              tw::kResetSpawnHoldSeconds > tw::kGoHoldSeconds, "spawn hold: the reset's hold is the longer tunable");
+        for (const auto& c : challenges) {
+            auto step = std::make_shared<int>(0);
+            auto serial = std::make_shared<int>(0);
+            auto hold = std::make_shared<int>(-1);
+            auto left = std::make_shared<double>(0.0);
+            auto ff = std::make_shared<bool>(false);
+            const auto r = play(db, c, 2, [=](ChallengeRuntime& rt, ChallengeContext& ctx, int, Run& run) {
+                if (*step == 0 && tw::in_play(rt) && tw::can_restart(rt, ctx)) { tw::restart(rt); *step = 1; *ff = true; ++run.restarts; return; }
+                const auto& cd = ctx.hud.countdown;
+                if (*ff) *ff = tw::fast_forward(rt, cd.on && cd.serial == *serial ? cd.value : -1) &&
+                               !(ctx.results.dialog == "press_a" && (ctx.results.dialog.clear(), rt.post("hudcomplete"), false));
+                if (*step == 1 && !tw::in_play(rt)) *step = 2;
+                if (*step == 2 && tw::skip_countdown(rt, ctx, *serial, tw::kResetSpawnHoldSeconds)) {
+                    *left = rt.timer_seconds_left(cd.value).value_or(0.0); *hold = 0; *step = 3; ++run.skipped; return;
+                }
+                if (*step == 3) { if (tw::in_play(rt)) *step = 4; else ++*hold; }
+                if (*step == 0 || *step >= 4) tw::skip_countdown(rt, ctx, *serial);
+            });
+            std::cout << "  " << c << " reset spawn hold: " << *hold << " updates, " << *left << " s on the timer\n";
+            if (*step < 3) continue; // no countdown after this challenge's reset
+            check(r.finished && !r.errors, c + ": with the reset's spawn hold the game finishes");
+            check(*left > tw::kResetSpawnHoldSeconds - 0.05, c + ": the reset's countdown timer holds the spawn time (" + std::to_string(*left) + " s)");
+            check(*hold >= 50, c + ": fast_forward kept the spawn hold (" + std::to_string(*hold) + " updates before play)");
+        }
         {
             auto seen = std::make_shared<int>(-1);
             auto at = std::make_shared<int>(-1);
