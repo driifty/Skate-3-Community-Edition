@@ -1,5 +1,9 @@
 // Local research tool (not shipped): lists a retail district's materials (shader, textures, parameters) to find the lit signs.
 #include "skate3/assets/world_district.hpp"
+#include "skate3/assets/skate1_world.hpp"
+#include "skate3/assets/skate2_world.hpp"
+#include <memory>
+#include "skate3/assets/game_volume.hpp"
 #include <iostream>
 #include <map>
 #include "skate3/assets/custom_cosmetics.hpp"
@@ -8,15 +12,18 @@
 using namespace skate3::assets;
 int main(int argc, char** argv) {
     if (argc < 3) { std::cerr << "neon_dump <data_dir> <district>\n"; return 2; }
-    WorldArchive a(argv[1], argv[2]);
     DistrictLoadOptions o; o.textures = argc > 4; o.collision = false; o.flip_rows = false;
-    auto d = load_district(a, o);
+    const std::string which = argv[2];
+    District d;
+    if (which == "skate1") d = load_skate1_district(*resolve_skate1_data(argv[1]), o);
+    else if (which == "skate2") { mount_container(argv[1]); WorldArchive a(skate2_world_location(std::filesystem::path(argv[1]) / "data")); d = load_district(a, o); }
+    else { WorldArchive a(argv[1], argv[2]); d = load_district(a, o); }
     std::map<std::string, int> counts;
     for (std::size_t i = 0; i < d.map.materials.size(); ++i) {
         const auto& m = d.map.materials[i];
         if (!m.retail) continue;
         counts[m.retail->shader]++;
-        std::cout << i << "\t" << m.retail->shader << "\t" << m.name;
+        std::cout << i << "\t" << m.retail->shader << "\ta" << m.alpha_mode << "/" << m.alpha_cutoff << "\t" << m.name;
         for (const auto& b : m.retail->bindings)
             std::cout << "\t" << b.role << "=" << (b.texture ? d.map.textures[b.texture - 1].name : std::string("-"));
         for (const auto& p : m.retail->parameters) {

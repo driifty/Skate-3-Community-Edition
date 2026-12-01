@@ -29,6 +29,22 @@ treated as any wall. TU3 has no night, so retail has no night rule for signs.
   black backing stay lit as the world. Display choices, not retail data.
 - Test: `skate3_rendering_tests` test_incandescent_keeps_own_light.
 
+## Glow cards: the black square around a lantern (2026-11-30)
+User (screenshot, Skate 2 Old Town alley at night): "erm why the light thing got no alpha". The wall lantern showed a black diamond
+around its bulb.
+- Cause: not the incandescent rule (host_emissive never changes alpha). Skate 2 has 177 `glare.default` flare cards (solflare /
+  flare02 / flare03 sprites: a glow on black) and 46 `godray.spotlight` shafts. assets/src/world_district.cpp gives them alpha mode
+  0, so the port drew them as opaque, lit quads: black by day and at night only the hot centre stayed (the night dims the falloff).
+  Found with `skate3_neon_dump <Skate_2.iso> skate2` (the tool now also reads `skate1` / `skate2` and prints the alpha mode).
+- REFERENCE (Skate 2 port docs/GRAPHICS.md, evidence/world-material-audit-2026-09-30.md, from the shipped microcode): glare_defaultPS
+  returns the diffuse texel, unlit, ONE / ONE, no depth write, alpha test >= 1 / 255, camera-facing billboard scaled by glareScale;
+  godrayspotlight adds diffuse^2 x |dot(normal, view)|, no fog.
+- HOST: renderer/src/visual_map.cpp blends them (alpha mode 2) on host families 41 / 42; map.frag (end of main) writes the added
+  light as (light / peak, peak) in the SRC_ALPHA blend pass: the black is transparent, the glow added (the background dims by the
+  glow's peak, the difference from ONE / ONE), the same by day and night. The billboard is not ported (the quad stays as authored).
+- Every incandescent / neon material keeps its alpha: host_emissive and host_neon_page change only colour (Skate 2's 151
+  incandescentzbias and 99 backlitzbias stay alpha tested, incandescent.transparent stays blended). Test asserts both.
+
 ## Not covered
 - Skate 1 worlds' `decalincandescentmap` overlays (marked only `__skate1_decal`), Skate 2 worlds, DLC parks, custom maps
   (they have their own emission). Any other sign can be lit with the Glow Painter.

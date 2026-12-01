@@ -2042,7 +2042,20 @@ void main() {
         // + fog.rgb, then the exposure and the tone. Every San Vanelona map material on this path (the frame's fog is Skate 2's only there).
         if (s3_frame.skate2_environment[0].w != 0.0 && !character && !glass && (m2.w & FLAG_DYNAMIC_LIT) == 0u && !native_character) {
             const vec4 fog = s2_fog(world_position, pc.camera_position.xyz);
-            const vec3 xe = (lit * lit * fog.a + fog.rgb) * uintBitsToFloat(pc.extra.z);
+            // HOST mod Dynamic Lighting under a custom sky: lit^2 already carries the sky's live light (night: a few % of the day's),
+            // but Skate 2's fog colour is a daylight value, and the sky tint that scales a lightmapped pixel's whole fogged result
+            // (fog included) does not run on a dynamic pixel. Added unscaled, the day fog lay over the night-lit walls as a pale
+            // blue-grey veil (2026-11-30, user: "the buildings look super pale and washed out"). Scale the fog by the same sky
+            // light the tint gives (t^2 + the night fill), divided by host_light_tint^2, which the end of main() multiplies in.
+            vec3 fog_light = fog.rgb;
+            if (host_dynamic && s3_frame.host_sky.x != 0.0 && s3_frame.host_sky.w > 0.0 && dot(world_normal, world_normal) > 1e-8) {
+                vec3 fn = normalize(world_normal);
+                if (!gl_FrontFacing) fn = -fn;
+                const vec3 t = host_sky_tint(fn);
+                const vec3 sky_fill = host_scene_refinements() ? vec3(0.006, 0.009, 0.014) * host_night() : vec3(0.0);
+                fog_light *= (t * t + sky_fill) / (host_light_tint * host_light_tint);
+            }
+            const vec3 xe = (lit * lit * fog.a + fog_light) * uintBitsToFloat(pc.extra.z);
             if (s3_frame.skate2_environment[4].y != 0.0) { // diagnostic (FrameParams::skate2_tone): Skate 2's tonemap + sqrt, no x1.41
                 const vec3 t1 = clamp(1.0 - xe, 0.0, 1.0);
                 colour = sqrt(max((max(xe * 0.25 + 0.75, vec3(1.0)) - t1 * t1) * 0.5, vec3(0.0)));
@@ -2396,6 +2409,25 @@ void main() {
             const float most = mode == 1 ? 0.6 : mode == 2 ? 0.75 : 0.88;
             colour = mix(colour, host_fog_colour(view), most * (1.0 - smoothstep(-0.02, 0.1, elevation)));
         }
+    }
+    // ==== glow cards ==== glare.default / godray.spotlight (HOST families 41 / 42, blended: renderer/src/visual_map.cpp). REFERENCE: the
+    // glare adds its diffuse texel (alpha test >= 1 / 255), the godray diffuse^2 x |dot(normal, view)|, both unlit, ONE / ONE, no fog.
+    // Drawn ONE / ONE (their own pipeline, after the sorted blend list), so the card's black adds nothing. The glare's camera-facing
+    // billboard is not ported: the authored quad is drawn where it stands. Light-independent, so as bright by night.
+    if (pc.mode.x == VIEW_LIT && (m3.x == 41u || m3.x == 42u)) {
+        const vec4 card = textureGrad(sampler2D(textures[nonuniformEXT(m.x)], samplers[0]), uv, dFdx(uv), dFdy(uv));
+        if (m3.x == 41u && card.a < 1.0 / 255.0) discard;
+        const vec3 card_normal = dot(world_normal, world_normal) > 1e-12 ? normalize(world_normal) : vec3(0.0, 1.0, 0.0);
+        const vec3 card_light = min(m3.x == 41u ? card.rgb
+                                               : card.rgb * card.rgb * abs(dot(card_normal, normalize(pc.camera_position.xyz - world_position))),
+                                    vec3(1.0));
+        const float card_peak = max(card_light.r, max(card_light.g, card_light.b));
+        if (card_peak < 1.0 / 255.0) discard;
+        // ONE / ONE (vk_renderer.cpp map_blend_add_pipeline draws these triangles last): the light itself, added. The earlier
+        // SRC_ALPHA / ONE_MINUS_SRC_ALPHA form (light / peak, peak) dimmed what was behind by the peak: a light shaft over a billboard
+        // showed as a grey wedge (user 2026-11-30, "crazy z fighting on some of these bilboards").
+        colour = card_light;
+        alpha = 0.0;
     }
     out_colour = vec4(min(colour, vec3(1.0)), alpha);
 }

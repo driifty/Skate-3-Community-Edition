@@ -5,6 +5,9 @@
 //   skate3_district_check <data dir> <District> MAP.skate [--dump N]   N materials: package fields next to the raw RX2 elements
 #include "skate3/assets/rx2_world.hpp"
 #include "skate3/assets/skate1_world.hpp"
+#include "skate3/assets/skate2_world.hpp"
+#include <memory>
+#include <stdlib.h>
 #include "skate3/io/long_path.hpp"
 #include "skate3/assets/big_archive.hpp"
 #include "skate3/assets/skate_map.hpp"
@@ -359,18 +362,34 @@ int main(int argc, char** argv) try {
         std::printf("%zu collections of %s, %zu shown\n", total, argv[3], shown);
         return 0;
     }
-    if (argc >= 3 && std::string_view(argv[1]) == "--skate1-near") {
+    if (argc >= 3 && (std::string_view(argv[1]) == "--skate1-near" || std::string_view(argv[1]) == "--skate2-near")) {
         // Diagnostic: the meshes (materials) whose box holds a point, argv[3..5] = x y z (default: the Cathedral locator), with their
-        // asset, shader, triangle count and box: shows surfaces that exist twice (coplanar copies).
-        const auto data = resolve_skate1_data(argv[2]);
-        if (!data) { std::fprintf(stderr, "no Skate 1 world stream in %s\n", argv[2]); return 2; }
+        // asset, shader, triangle count and box: shows surfaces that exist twice (coplanar copies). --skate2-near: Skate 2's San
+        // Vanelona (argv[2] = its .iso or data folder, as config.ini skate2_data) with the free-roam dynamic hulls, as the game reads it.
+        const bool skate2 = std::string_view(argv[1]) == "--skate2-near";
         const float px = argc >= 6 ? static_cast<float>(std::atof(argv[3])) : 1266.2f, py = argc >= 6 ? static_cast<float>(std::atof(argv[4])) : -5.2f,
                     pz = argc >= 6 ? static_cast<float>(std::atof(argv[5])) : 519.8f;
         const float reach = argc >= 7 ? static_cast<float>(std::atof(argv[6])) : 6.f;
         DistrictLoadOptions options;
         options.collision = false;
         options.textures = false;
-        const auto district = load_skate1_district(*data, options);
+        const auto district = [&] {
+            if (!skate2) {
+                const auto data = resolve_skate1_data(argv[2]);
+                if (!data) throw std::runtime_error(std::string("no Skate 1 world stream in ") + argv[2]);
+                return load_skate1_district(*data, options);
+            }
+            _putenv_s("SKATE2_DATA", argv[2]);
+            const auto data = find_skate2_data();
+            if (!data) throw std::runtime_error(std::string("no Skate 2 data in ") + argv[2]);
+            WorldArchive archive(skate2_world_location(*data));
+            std::vector<std::unique_ptr<WorldArchive>> hulls;
+            for (const auto& hull : skate2_free_roam_hulls()) {
+                try { hulls.push_back(std::make_unique<WorldArchive>(skate2_hull_location(*data, hull))); options.extra_streams.push_back(hulls.back().get()); }
+                catch (const std::exception& e) { std::printf("hull %s unreadable: %s\n", hull.c_str(), e.what()); }
+            }
+            return load_district(archive, options);
+        }();
         const auto& g = district.map.geometry;
         struct Box { float lo[3]{1e30f, 1e30f, 1e30f}, hi[3]{-1e30f, -1e30f, -1e30f}; std::size_t triangles = 0; };
         std::vector<Box> boxes(district.map.materials.size() + 1);

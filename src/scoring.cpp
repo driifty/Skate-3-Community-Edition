@@ -881,7 +881,7 @@ struct ModuleImpl {
             p.in_air_frames = air_frames; p.spin180 = spin180; p.num_flips = num_flips;
             p.height_to_peak = height_to_peak; p.horizontal_distance = horizontal; p.grab_time = grab_time;
         }
-        reward_pending = true; reward_frames = 2;
+        reward_pending = true; reward_frames = 2 + std::max(0, in.reward_delay_extra);
     }
 
     // ================================================================ Grind collector

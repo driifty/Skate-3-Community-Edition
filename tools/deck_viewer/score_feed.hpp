@@ -105,6 +105,7 @@ public:
     // ==== online ==== Physics::IsScoringMultiplierActive of the running challenge (the sequence multiplier and the line score;
     // true outside a challenge). The viewer sets it from the online round (online_challenge.hpp Host::multiplier_active).
     bool multiplier_active = true;
+    int reward_delay_extra = 0; // ==== score parity ==== extra air-reward ticks (0: TU3's two; the grade window fits inside it)
     // The multiplier the trick display (and the HUD record) shows. HOST: while the challenge scores without it the module keeps
     // whatever tier the skater had before the round and never changes it, so the display takes 1 (the user's retail Spot
     // Battle capture shows no multiplier at all).
@@ -129,6 +130,7 @@ public:
     // The scoring module input of one tick (public for tests and the replay tools).
     scoring::FrameInput input(const TickOutput& out, const ScoreFrame& f) {
         scoring::FrameInput in;
+        in.reward_delay_extra = reward_delay_extra; // ==== score parity ==== the viewer's later landing grade
         in.manuals_are_connectors = manuals_are_connectors; // ==== online ==== ChallengeManager.SetManualsAreConnectors
         in.multiplier_active = multiplier_active;           // ==== online ==== Physics::IsScoringMultiplierActive
         // Respawn / marker teleport: entering Teleporting 702 resets scoring like the S2 PhysOut reset
@@ -350,6 +352,16 @@ public:
 
         assets::TrickDisplayInput next = input;
         next.available = true; // the movie hides its root until RefreshTrickName and fades its own score
+        // ==== score parity ==== the landing grade reaches the HUD label as soon as it is taken (1-2 ground ticks after the
+        // touchdown, research/SCORE_PARITY_CLIPS.md Round 7), while the combo's score is still up: the movie draws CLEAN /
+        // SKETCHY only for a score above 0 and the scorer's reward can come on the tick the combo banks. The points still
+        // take the grade at the reward (same rule as check_air_reward).
+        if (out.landing_analyzed && !landing_seen_ && s.hud_points > 0) {
+            const bool sk = out.landing_type == 1u && out.landing_side_speed > retail_->tuning.MinSideSpeedForSketchyLanding &&
+                            std::fabs(out.landing_spin) > 0.5f;
+            clean_ = out.landing_type == 0u; sketchy_ = sk;
+        }
+        landing_seen_ = out.landing_analyzed;
         next.sequence_score = s.hud_points;       // ScoreHolder::FillPhysOut: (int)sequence + (int)trick
         next.line_score = s.line_points_int;
         const float rate = retail_->tuning.MomentumMeterPointsPerSecond;
@@ -391,7 +403,20 @@ public:
                     << (in.landing_analyzed ? std::to_string(in.landing_result) : std::string("-")) << '\t' << in.landing_side_speed << '\t'
                     << in.landing_anim_scalar << '\t' << (clean_ ? "clean" : sketchy_ ? "sketchy" : "-") << '\t' << ev << '\t' << out.state
                     << '\t' << s.air_spin_degrees << '\t' << s.hud.air_spin_180 << '\t' << s.hud.air_body_flips << '\t' << (in.flipping ? 1 : 0)
-                    << '\t' << display_->name() << '\n';
+                    << '\t' << display_->name()
+                    // Diagnostic (clean-landing parity): planar deck speed, signed deck-forward vs velocity angle (deg, XZ),
+                    // body spin speed (Reckoning1572), wheels in contact.
+                    << '\t' << std::sqrt(f.deck_velocity[0] * f.deck_velocity[0] + f.deck_velocity[2] * f.deck_velocity[2])
+                    << '\t' << std::atan2(f.deck_forward[2] * f.deck_velocity[0] - f.deck_forward[0] * f.deck_velocity[2],
+                                          f.deck_forward[0] * f.deck_velocity[0] + f.deck_forward[2] * f.deck_velocity[2]) * 57.29578f
+                    << '\t' << out.air_spin_speed << '\t' << f.wheels_in_contact << '\t' << f.deck_position[0] << ',' << f.deck_position[1]
+                    << ',' << f.deck_position[2] << '\t' << out.wheel_normal[0] << ',' << out.wheel_normal[1] << ',' << out.wheel_normal[2]
+                    << '\t' << f.deck_velocity[1] << '\t' << f.deck_forward[1] << '\t' << landing_diag(out, f)
+                    // Diagnostic (score parity): the stance the module reads (anim +0x9D switch, +0x9B fakie) and the stance byte.
+                    << "\tsw=" << (in.switched ? 1 : 0) << " fk=" << (in.fakie ? 1 : 0) << " reg=" << (out.regular_stance ? 1 : 0)
+                    // Diagnostic (score parity): deck heading and deck travel direction (deg, atan2(x, z)) and planar speed.
+                    << "\tdy=" << std::atan2(f.deck_forward[0], f.deck_forward[2]) * 57.29578f
+                    << " vy=" << std::atan2(f.deck_velocity[0], f.deck_velocity[2]) * 57.29578f << '\n';
         }
         input = std::move(next);
         return changed;
@@ -645,8 +670,33 @@ private:
     int num_big_ = 0, num_context_ = 0, context_counter_ = 0, units_ = 0;
     bool dirty_ = false;
     bool clean_ = false, sketchy_ = false, was_teleporting_ = false;
+    bool landing_seen_ = false; // ==== score parity ==== the landing grade's rising edge (out.landing_analyzed)
     scoring::FrameInput last_input_{};
     std::unique_ptr<skate3::io::ofstream> trace_;
+    // Diagnostic (clean-landing parity, trace only): CalcLandingQuality 82DE61D0's orientation with the wheel normal standing in
+    // for Collision+32, the in-plane speed, and the in-plane angles (deg) of the velocity and of the board from the fall line.
+    static std::string landing_diag(const TickOutput& out, const ScoreFrame& f) {
+        const float n[3] = {out.wheel_normal[0], out.wheel_normal[1], out.wheel_normal[2]};
+        const auto dot = [](const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+        const auto plane = [&](const float* v, float* o) { const float d = dot(n, v); for (int i = 0; i < 3; ++i) o[i] = v[i] - n[i] * d; };
+        const auto norm = [&](float* v) { const float l = std::sqrt(dot(v, v)); if (l > 0.f) for (int i = 0; i < 3; ++i) v[i] /= l; return l; };
+        float p[3], q[3], down[3];
+        const float vel[3] = {f.deck_velocity[0], f.deck_velocity[1], f.deck_velocity[2]};
+        const float fwd[3] = {f.deck_forward[0], f.deck_forward[1], f.deck_forward[2]};
+        const float g[3] = {0.f, -1.f, 0.f};
+        plane(vel, p); plane(fwd, q); plane(g, down);
+        const float speed = norm(p); norm(q); const float dl = norm(down);
+        const float o = q[2] * p[0] - q[0] * p[2]; // cross(q, p).y
+        const auto angle = [&](const float* v) {
+            if (dl < 1e-3f) return 0.f;
+            const float side[3] = {n[1] * down[2] - n[2] * down[1], n[2] * down[0] - n[0] * down[2], n[0] * down[1] - n[1] * down[0]};
+            return std::atan2(dot(v, side), dot(v, down)) * 57.29578f;
+        };
+        char text[192];
+        std::snprintf(text, sizeof text, "o=%.4f ps=%.2f va=%.1f ba=%.1f com=%.2f,%.2f,%.2f", o, speed, angle(p), angle(q),
+                      out.com_velocity[0], out.com_velocity[1], out.com_velocity[2]);
+        return text;
+    }
 };
 
 } // namespace skate3::viewer::graph_skater
