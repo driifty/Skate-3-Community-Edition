@@ -278,6 +278,9 @@ public:
     // skaters drawn `scale` times bigger about its own base (it stays on the head; 1 = as built). Cheap when nothing changes; a new skater
     // or new body-shape positions start at 1 again and the next call scales them. Returns the hat vertices it rescaled.
     std::size_t set_hat_scale(float scale);
+    // ==== cheat codes ==== shxsta (HOST, CE): the player's skater's own height, its built mesh in the bind (T) pose from the lowest
+    // to the highest vertex (+y up), the hat ("Retail_Hat") left out. nullopt: no skinned skater.
+    std::optional<float> character_bind_height() const;
     // HOST (map packs' picture camera, --picture-camera): the player's skater and board not drawn (the map alone in the picture).
     void set_player_hidden(bool hidden);
     // ==== colour grade toggle ==== the map's colour cube on / off at once (Video Settings > Colour Grade; the LUT stays loaded)

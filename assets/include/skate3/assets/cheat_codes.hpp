@@ -40,9 +40,10 @@ enum Id : int {
     kDeadSpaceToo = 8,
     kDontBeSoMayo = 9,
     kOnionHats = 100,          // HOST (CE): "onion", every hat 5x bigger; not a TU3 record (user, 2026-11-29)
+    kShxsta = 101,             // HOST (CE): "shxsta", the player 6'8" and skinny; not a TU3 record (user, 2026-12-01)
 };
 // The eight TU3 records, then CE's own (HOST) codes after them.
-inline constexpr std::array<Entry, 9> kTable{{
+inline constexpr std::array<Entry, 10> kTable{{
     {nullptr, kInvalid, "ID_INVALID_CODE_TITLE", "ID_INVALID_CODE_DESC", "ID_INVALID_CODE_DESC"},
     {nullptr, kGesturesAndThrowback, "ID_VALID_CODE_TITLE", "ID_VALID_CODE_DESC", "ID_VALID_CODE_DESC"},
     {"streetsweeper", kStreetSweeper, "ID_VALID_CODE_TITLE", "ID_VALID_CODE_CHEAT_STREETSWEEPER", "ID_VALID_CODE_CHEAT_STREETSWEEPER"},
@@ -56,6 +57,9 @@ inline constexpr std::array<Entry, 9> kTable{{
     // ==== cheat codes ==== HOST (CE): user, 2026-11-29: "add a cheat code to the game where you type onion and makes all the hats in
     // the game 5x bigger use the scale shi that miniskaters uses to do this". A session toggle like miniskaters, in every mode.
     {"onion", kOnionHats, "ID_VALID_CODE_TITLE", "#Onion hats: every hat is 5x bigger", "#Onion hats off"},
+    // HOST (CE): user, 2026-12-01: "add a cheat code into the game where if u type shxsta u become a 6 foot 8 twink". A session
+    // toggle like onion, in every mode: the player's skater drawn 6'8" (2.032 m) tall and lean (the shxsta pass below).
+    {"shxsta", kShxsta, "ID_VALID_CODE_TITLE", "#Shxsta: 6'8\" and skinny", "#Shxsta off: back to your own height"},
 }};
 inline constexpr std::size_t kMaxCodeLength = 32; // 0x82655F98 copies at most 32 bytes (+124 = 0 terminates)
 
@@ -69,6 +73,7 @@ struct State {
     bool miniskaters = false;
     bool hoverboards = false;
     bool onion = false; // HOST (CE): kOnionHats; not free-skate gated, never saved
+    bool shxsta = false; // HOST (CE): kShxsta; not free-skate gated, never saved
 };
 
 // "Free skate" as 0x82656198 / 0x8278E270 / 0x826C1438 test it: sGameInfo.gameMode is GM_NoProfileFreeSkate (0), GM_ProfileFreeSkate
@@ -120,6 +125,33 @@ float miniskater_hips_translation(unsigned wipeout_ticks);
 // Every hat (a skater's "Retail_Hat" part) is drawn this many times bigger, scaled about its own base so it stays seated on the
 // head (DebugViewer::set_hat_scale: the player and the living world's skaters).
 inline constexpr float kOnionHatScale = 5.0f;
+
+// ---- shxsta (HOST, CE) ----
+// The player's skater drawn 6'8" and skinny. Presentation only, on the render pose after it is composed (like mini skaters, which
+// TU3 also does on the presentation pose): the physical skater (its 24 parts, collision, grinds, the camera's anchor) keeps its size.
+// 1. Height: every body bone's animation-space global (not the board's: skateboard_root, trucks, wheels) is scaled uniformly by
+//    kShxstaHeight / the skater's own height about the feet (the mean of LeftFoot / RightFoot / LeftToeBase / RightToeBase), so the
+//    feet stay planted on the deck while everything above them grows. The skater's own height: its built mesh in the bind (T) pose,
+//    lowest to highest vertex, hat left out (DebugViewer::character_bind_height).
+// 2. Lean: each torso / limb bone's skin is squeezed toward the bone's own axis (the line from the bone to its main child) by the
+//    bone's factor perpendicular to it: skinning matrix = global * (k I + (1 - k) d d^T) * inverse bind, the bone's children untouched
+//    (they compose before). It stands in for Body Shape Size at its thinnest: a pro's model has no fat / thin targets, and a
+//    created skater's built model carries the record's morphs, so the lean works on any skater without rebuilding it.
+inline constexpr float kShxstaHeight = 2.032f; // 6 ft 8 in = 80 in x 0.0254 m
+// kShxstaHeight / `own_height`; 1 when `own_height` is not a positive finite height.
+float shxsta_height_scale(float own_height);
+// The perpendicular factor k for a render bone by name (case-insensitive); 1 = left as it is (head, hands, feet, fingers, board).
+float shxsta_lean(std::string_view bone);
+// skateboard_root / Truck_* / *wheel*: never scaled (the board is the physics' size).
+bool shxsta_board_bone(std::string_view bone);
+// The child whose direction is the bone's axis: a Spine* / Neck* / Head child first (the hips and chest), then the limb's next segment
+// (Shoulder -> Arm -> ForeArm -> Hand, UpLeg -> Leg -> Foot), else the first child that is not a board bone. -1: none.
+int shxsta_axis_child(std::string_view bone, const std::vector<std::string>& child_names);
+using Mat4f = std::array<float, 16>; // column-major, translation in [12..14]
+// k I + (1 - k) d d^T for the unit direction of `axis` (identity for a zero axis or k = 1).
+Mat4f shxsta_lean_matrix(const std::array<float, 3>& axis, float k);
+// translate(pivot) * scale(s) * translate(-pivot).
+Mat4f shxsta_scale_about(const std::array<float, 3>& pivot, float s);
 
 // ---- hoverboards (same pass 0x8278E270) ----
 // The local scale of Truck_Front and Truck_Back becomes (0, 0, 0, 1): both trucks, and the wheels under them in the skater

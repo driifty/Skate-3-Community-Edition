@@ -4359,6 +4359,22 @@ std::size_t rescale_hat(assets::SkaterModel& m, float from, float to) {
 }
 } // namespace
 
+std::optional<float> DebugViewer::character_bind_height() const {
+    const auto& I = *impl_;
+    if (!I.character || I.character->vertices.empty()) return {};
+    const auto& m = *I.character;
+    std::uint32_t base = m.vertices.front().material;
+    for (const auto& v : m.vertices) base = std::min(base, v.material);
+    float lo = INFINITY, hi = -INFINITY;
+    for (const auto& v : m.vertices) {
+        const auto local = static_cast<std::size_t>(v.material - base);
+        if (v.material >= base && local < m.materials.size() && m.materials[local].name == "Retail_Hat") continue;
+        lo = std::min(lo, v.position[1]), hi = std::max(hi, v.position[1]);
+    }
+    if (!(lo < hi)) return {};
+    return hi - lo;
+}
+
 std::size_t DebugViewer::set_hat_scale(float scale) {
     auto& I = *impl_;
     if (scale <= 0.f) scale = 1.f;
