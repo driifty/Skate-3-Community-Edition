@@ -21,9 +21,9 @@
 //                        landing leaves the board instead of wiping out (TU3 added that wipeout; research/V10_BOUNCE_POP.md).
 //                        F5 toggles it in play.
 //   clean_landings = retail  ==== score parity ==== retail: the CLEAN / SKETCHY grade the points read is taken on the first
-//                        ground tick after touchdown (the deck velocity has turned toward the board, like the retail recording;
+//                        ground ticks after touchdown (the deck velocity has turned toward the board, like the retail recording;
 //                        held grabs and flick-outs land clean as in the real game). strict: the touchdown tick itself (the
-//                        build before 2026-12-01). research/SCORE_PARITY_CLIPS.md "Round 3".
+//                        build before 2026-12-01). research/SCORE_PARITY_CLIPS.md.
 //   score_multiplier = on  ==== score parity ==== off: no x1.5 / x2 / x3 multiplier and no line in any mode (every sequence
 //                        banks its own points, like the 1-Ups, Spot Battles and Own the Spot in the real game).
 //   world_dmos = on      off: the open-world maps without their streamed DMOs (world_dmos::enabled, the same switch as
