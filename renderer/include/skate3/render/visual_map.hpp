@@ -37,6 +37,10 @@ struct VisualMaterial {
     std::uint32_t reserved[2]{};
 };
 static_assert(sizeof(VisualMaterial) == 48);
+// HOST families of the retail glow cards (map.frag draws them blended, unlit; not retail family numbers): glare.default (glare effect:
+// the diffuse texel added ONE / ONE) and godray.spotlight (godrayspotlight: diffuse^2 x |dot(normal, view)| added). visual_map.cpp.
+inline constexpr std::uint32_t host_family_glare = 41u;
+inline constexpr std::uint32_t host_family_godray = 42u;
 
 namespace visual_material_flags {
 inline constexpr std::uint32_t decal_clamp = 1u << 0;   // INFERRED by the Rust writer (non-tileable decals)
@@ -74,6 +78,9 @@ inline constexpr std::uint32_t skate2_lightmap = 1u << 13;
 inline constexpr std::uint32_t skate2_sky = 1u << 14;
 // ==== skate 2 world ==== Skate 2's decal.default (decalzbias): blended, alpha test 16 / 255, pulled toward the camera (DEPTHBIAS -0.0001).
 inline constexpr std::uint32_t skate2_decal = 1u << 15;
+// ==== skate 1 world ==== with skate2_decal: Skate 1's own decal pull (decal.vsh Out.Pos.z -= 0.0001 * Out.Pos.z at its camera near
+// 0.11 m, camera NearClipMin / Max of Skate 1's skater.vlt), map.vert; Skate 2's decals keep their small bias. Bit 29 (free in the map flags).
+inline constexpr std::uint32_t skate1_decal = 1u << 29;
 // TU3 cac_alpha (the Create-A-Skater Glasses): its default pass blends SrcAlpha / InvSrcAlpha (8307DE98) with depth test and WRITE
 // (8307DDAC), unlike every other blend the actor range holds (hair, vehicle glass: 8307DDD8, no write). Those triangles lead the
 // actor blend range (actor_blend_depth_count) and draw with the char blend pipeline that writes depth (research/CHARACTER_BLEND.md).
@@ -236,9 +243,12 @@ std::array<Mat4, 7> board_skin_poses(const assets::SkaterModel::BoardRig&,
     float wobble_tilt = 0.f, float wobble_squish = 0.f);
 
 // Map (not actor) blended triangles with their centres, for per-frame sorting.
-struct BlendTriangle { std::array<std::uint32_t, 3> indices; Vec3 centre; };
+// additive: a glow card (host_family_glare / host_family_godray), drawn ONE / ONE as Skate 2 does (vk_renderer.cpp: after the rest).
+struct BlendTriangle { std::array<std::uint32_t, 3> indices; Vec3 centre; bool additive = false; };
 std::vector<BlendTriangle> build_blend_triangles(const VisualMapData&);
-// Presentation approximation: stable far-to-near clip-W order, never a native scheduler claim.
-std::vector<std::uint32_t> sort_blend_triangles(std::span<const BlendTriangle>, const std::array<float, 16>& view_projection);
+// Presentation approximation: stable far-to-near clip-W order, never a native scheduler claim. The additive triangles go last (their
+// order does not matter); *additive_first (when given) receives the index count before them.
+std::vector<std::uint32_t> sort_blend_triangles(std::span<const BlendTriangle>, const std::array<float, 16>& view_projection,
+                                                std::size_t* additive_first = nullptr);
 
 } // namespace skate3::render

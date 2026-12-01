@@ -148,7 +148,12 @@ void main() {
     // ==== skate 2 world ==== Skate 2's decal.default (decalzbias.xml DEPTHBIAS -0.0001, SLOPESCALEDEPTHBIAS 1.0): the overlay sits on the
     // ground it decorates. HOST: a relative pull toward the camera in this reverse-Z depth (2e-4 of the distance) instead of the
     // rasterizer's constant + slope bias.
-    if((materials[3u*in_material+1u].w&32768u)!=0u)gl_Position.z*=1.0002;
+    // ==== skate 1 world ==== Skate 1's decals (visual_material_flags::skate1_decal, bit 29): decal.vsh / decalincandescent.vsh
+    // Out.Pos.z -= 0.0001 * Out.Pos.z in D3D's [0, 1] depth with the camera near n = 0.11 m (Skate 1's skater.vlt camera NearClipMin =
+    // NearClipMax) moves a point at distance d to d' with n / d' = n / d + 0.0001 (1 - n / d). In this infinite reverse-Z depth
+    // (clip z = the port's near, w = d) that is clip z x d / d' = 1 + 0.0001 (d - n) / n: ~0.8 m nearer at 30 m, as retail.
+    if((materials[3u*in_material+1u].w&536870912u)!=0u)gl_Position.z*=1.0+0.0001*max(gl_Position.w-0.11,0.0)/0.11;
+    else if((materials[3u*in_material+1u].w&32768u)!=0u)gl_Position.z*=1.0002;
 #ifdef SKATE3_NATIVE_CHARACTER
     uint profile=materials[3u*in_material+2u].w;
     if(profile!=0u&&(materials[3u*in_material+1u].w&8u)!=0u){vec4 ramp=native_strip4(profile,1056),colour=native_strip4(profile,1060);

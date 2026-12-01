@@ -143,10 +143,12 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
         // ==== skate 1 world ==== an overlay decal of Skate 1 (effects decalmap / decalincandescentmap: signs, banners and posters laid
         // exactly on a wall, drawn after the world; assets/world_district.cpp load_skate1_district marks them from Skate 1's attribute
         // database). decal.vsh pulls the vertex toward the eye (Out.Pos.z -= 0.0001 * Out.Pos.z); here Skate 2's decal treatment does
-        // it (map.vert's relative pull, the 16 / 255 alpha test: HOST bridge, Skate 1's near plane is not known). Without it the
-        // Library's banners z-fought with their wall.
+        // it (the 16 / 255 alpha test, the blended pass) with Skate 1's own pull (skate1_decal: map.vert, at Skate 1's camera near 0.11 m,
+        // RECOVERED from its skater.vlt camera NearClipMin / Max). Without it the Library's banners z-fought with their wall; with
+        // Skate 2's small bias alone (2e-4 of the distance, 6 mm at 30 m) billboards a little behind their wall still did (user
+        // 2026-11-30: "crazy z fighting on some of these bilboards"): retail's pull is ~0.8 m at 30 m.
         for (const auto& p : m.retail->parameters)
-            if (p.name == "__skate1_decal") v.flags |= visual_material_flags::skate2_decal;
+            if (p.name == "__skate1_decal") v.flags |= visual_material_flags::skate2_decal | visual_material_flags::skate1_decal;
         for (const auto& p : m.retail->parameters)
             if (p.name == "__skate2_sky") {
                 v.flags |= visual_material_flags::skate2_sky;
@@ -178,6 +180,16 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
                 }
         if(m.tree_animation&&m.native_world_params)v.flags|=visual_material_flags::tree_animate; // the bank is the material's native one
         if (v.family == 0 && m.retail->shader == "environment.transparent") v.family = 16;
+        // ==== glow cards ==== glare.default (effect glare) and godray.spotlight (godrayspotlight), the flares around street lamps and
+        // the light shafts (Skate 2: 177 / 46 materials; Old Town's wall lanterns). REFERENCE (Skate 2 port's docs/GRAPHICS.md and
+        // evidence/world-material-audit-2026-09-30.md, from the shipped microcode): glare_defaultPS returns the diffuse texel, unlit,
+        // blended ONE / ONE with no depth write and alpha test >= 1 / 255; godrayspotlight adds diffuse^2 x |dot(normal, view)|. The
+        // reader gave them no alpha (opaque), so a flare drew as a black card around its bulb, black all over at night. HOST: blended,
+        // their own families for map.frag's glow-card step.
+        if (v.family == 0 && (m.retail->shader == "glare.default" || m.retail->shader == "godray.spotlight")) {
+            v.family = m.retail->shader == "glare.default" ? host_family_glare : host_family_godray;
+            v.alpha_mode = 2;
+        }
         // Only complete height = 6 x width strips become cubes; a legacy single
         // face is never repeated into a fake cube. Shared cubes are bound once.
         if (const auto* e = m.retail->binding("environment"); (v.family == 13 || v.family == 5 || v.family == 6 || v.family == 30 || v.family == 33) && e && e->texture &&
@@ -576,12 +588,14 @@ std::vector<BlendTriangle> build_blend_triangles(const VisualMapData& data) {
             const auto& p = data.vertices[index].position;
             t.centre.x += p[0] / 3.f, t.centre.y += p[1] / 3.f, t.centre.z += p[2] / 3.f;
         }
+        if (const auto m = data.vertices[t.indices[0]].material; m < data.materials.size())
+            t.additive = data.materials[m].family == host_family_glare || data.materials[m].family == host_family_godray;
         out.push_back(t);
     }
     return out;
 }
 
-std::vector<std::uint32_t> sort_blend_triangles(std::span<const BlendTriangle> triangles, const std::array<float, 16>& vp) {
+std::vector<std::uint32_t> sort_blend_triangles(std::span<const BlendTriangle> triangles, const std::array<float, 16>& vp, std::size_t* additive_first) {
     std::vector<std::size_t> order(triangles.size());
     std::iota(order.begin(), order.end(), std::size_t{0});
     // Clip-space w of the centre (column-major view-projection, row 3).
@@ -589,10 +603,18 @@ std::vector<std::uint32_t> sort_blend_triangles(std::span<const BlendTriangle> t
         const Vec3 p = triangles[i].centre;
         return vp[3] * p.x + vp[7] * p.y + vp[11] * p.z + vp[15];
     };
-    std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return depth(a) > depth(b); });
+    std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+        if (triangles[a].additive != triangles[b].additive) return !triangles[a].additive; // the glow cards last
+        return depth(a) > depth(b);
+    });
     std::vector<std::uint32_t> out;
     out.reserve(triangles.size() * 3);
-    for (const auto i : order) out.insert(out.end(), triangles[i].indices.begin(), triangles[i].indices.end());
+    std::size_t additive = 0;
+    for (const auto i : order) {
+        additive += triangles[i].additive ? 1u : 0u;
+        out.insert(out.end(), triangles[i].indices.begin(), triangles[i].indices.end());
+    }
+    if (additive_first) *additive_first = out.size() - 3 * additive;
     return out;
 }
 

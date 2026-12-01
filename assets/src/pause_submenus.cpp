@@ -1511,7 +1511,7 @@ void PartyPlayScreen::on_prepare() {
 }
 void PartyPlayScreen::on_open() { // OnEnter 0x8260EAB8: 2 players, editing player 0, every skater index 0, event 0, location 0
     page_ = player_ = event_ = location_ = 0;
-    // ==== Party Play+ ==== one player to start with, and The Legend (the player's own skater, Free Play's label for it) first
+    // ==== Better Party Play ==== one player to start with, and The Legend (the player's own skater, Free Play's label for it) first
     const bool own_listed = !recipes_.empty() && recipes_.front() == "player";
     if (party_plus && !own_listed) {
         skaters_.insert(skaters_.begin(), "#The Legend");
@@ -1523,6 +1523,8 @@ void PartyPlayScreen::on_open() { // OnEnter 0x8260EAB8: 2 players, editing play
     players_ = party_plus ? 1 : 2;
     skater_ = {};
     started_ = false;
+    extra_.clear();
+    extra_page_ = 0;
     queue_state(1); // page 0's setup (0x8260EB78): SelectPlayers
 }
 bool PartyPlayScreen::on_input(FeInput in) { // ReceiveInput 0x8260F0B8 (the movie's UpdateInput is empty)
@@ -1554,6 +1556,9 @@ bool PartyPlayScreen::on_input(FeInput in) { // ReceiveInput 0x8260F0B8 (the mov
         if (in == FeInput::select) {
             // 0x8260EB78 page 4: input stops (+124), the screen fades and 0x8260F838 starts the challenge as GM_PartyPlay.
             if (location_ < static_cast<int>(locations().size())) {
+                // ==== Better Party Play ==== (HOST) the host's extra pages first, on this page's picker (page 4 + n)
+                extra_ = extra_pages ? extra_pages(locations()[static_cast<std::size_t>(location_)]) : std::vector<ExtraPage>{};
+                if (!extra_.empty()) { page_ = 4; extra_page_ = 0; queue_state(8); queue_state(9); break; }
                 started_ = true;
                 if (start) start(locations()[static_cast<std::size_t>(location_)], players_);
             }
@@ -1561,9 +1566,34 @@ bool PartyPlayScreen::on_input(FeInput in) { // ReceiveInput 0x8260F0B8 (the mov
         else if (in == FeInput::back) { page_ = 2; queue_state(6); }
         else if (in == FeInput::left || in == FeInput::right) { location_ = wrap(location_ + step, static_cast<int>(locations().size())); queue_state(9); }
         break;
-    default: break;
+    default: { // ==== Better Party Play ==== (HOST) an extra page, drawn as the location page
+        if (extra_page_ < 0 || extra_page_ >= static_cast<int>(extra_.size())) break;
+        auto& page = extra_[static_cast<std::size_t>(extra_page_)];
+        if (in == FeInput::select) {
+            if (extra_page_ + 1 < static_cast<int>(extra_.size())) { ++extra_page_; queue_state(8); queue_state(9); }
+            else { started_ = true; if (start) start(locations()[static_cast<std::size_t>(location_)], players_); }
+        }
+        else if (in == FeInput::back) {
+            if (extra_page_ > 0) { --extra_page_; queue_state(8); queue_state(9); }
+            else { page_ = 3; extra_.clear(); queue_state(8); queue_state(9); } // back on the location page, its pick kept
+        }
+        else if ((in == FeInput::left || in == FeInput::right) && !page.values.empty()) {
+            page.index = wrap(page.index + step, static_cast<int>(page.values.size()));
+            if (extra_changed) extra_changed(page.id, page.index);
+            queue_state(9);
+        }
+        break;
+    }
     }
     return false;
+}
+std::vector<std::pair<std::string, int>> PartyPlayScreen::extra_picks() const {
+    std::vector<std::pair<std::string, int>> out;
+    for (const auto& page : extra_) out.emplace_back(page.id, page.index);
+    return out;
+}
+std::string PartyPlayScreen::extra_title() const {
+    return page_ >= 4 && extra_page_ >= 0 && extra_page_ < static_cast<int>(extra_.size()) ? extra_[static_cast<std::size_t>(extra_page_)].title : std::string();
 }
 std::vector<std::string> PartyPlayScreen::player_recipes() const {
     std::vector<std::string> out;
@@ -1585,6 +1615,10 @@ std::optional<AptValue> PartyPlayScreen::native(std::string_view object, std::st
     if (method == "GetPlayerName") return AptValue::of(name(static_cast<int>(arg_number(args, 0))));
     if (method == "GetActivePlayerName") return AptValue::of(name(-1));
     if (method == "GetPartyPlayChallenge") return AptValue::of(event_);
+    if (method == "GetPartyPlayLocation" && page_ >= 4 && extra_page_ < static_cast<int>(extra_.size())) { // Better Party Play's page
+        const auto& page = extra_[static_cast<std::size_t>(extra_page_)];
+        return AptValue::of(page.values.empty() ? std::string("#") : "#" + page.values[static_cast<std::size_t>(std::clamp(page.index, 0, static_cast<int>(page.values.size()) - 1))]);
+    }
     if (method == "GetPartyPlayLocation") // PartyPlayBackEnd::GetPartyPlayName 0x825BAB78: the challenge's Title
         return AptValue::of(location_ < static_cast<int>(locations().size()) ? locations()[static_cast<std::size_t>(location_)].title : std::string("#Invalid Title"));
     return std::nullopt; // GetPartyPlayLargeImage (SetState 10) is not registered by TU3 and TU3 never sends 10

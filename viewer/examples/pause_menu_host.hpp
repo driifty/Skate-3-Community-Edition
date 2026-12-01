@@ -1373,8 +1373,57 @@ public:
         crossbar_model->facts.online_signed_in=on;
         if(crossbar&&crossbar->is_open())crossbar->refresh_row_labels();
     }
-    // ==== Party Play+ ==== the built-in mod's switch for the Party Play setup screen (1 player, The Legend)
-    void set_party_play_plus(bool on){if(party_play_)party_play_->party_plus=on;}
+    // ==== Better Party Play ==== the built-in mod's switch for the Party Play setup screen (1 player, The Legend)
+    void set_party_play_plus(bool on){if(party_play_)party_play_->party_plus=on;party_better_=on;set_party_edit_skater(on);}
+    // ==== Better Party Play ==== the "#Party Play" pause menu's Create tab (the one with the Replay Editor) gets Edit Skaters (MyCareerTeam,
+    // the career pause menu's row) at its top; Finish in Edit Skater returns to the same event (main.cpp keeps the party arguments). HOST.
+    bool party_edit_skater_=false;
+    void set_party_edit_skater(bool on){
+        if(!crossbar_tables||on==party_edit_skater_)return;
+        for(auto& mode:crossbar_tables->modes){if(mode.key!="#Party Play")continue;
+            for(auto& tab:mode.tabs){auto& items=tab.items;
+                if(std::find(items.begin(),items.end(),std::string("ReplayEditor"))==items.end())continue;
+                const auto it=std::find(items.begin(),items.end(),std::string("MyCareerTeam"));
+                if(on&&it==items.end())items.insert(items.begin(),"MyCareerTeam");
+                if(!on&&it!=items.end())items.erase(it);}}
+        party_edit_skater_=on;}
+    // ==== Better Party Play ==== the setup's choices for the travel request (-1 / 0 = none), and each 1-Up's number of rounds.
+    int party_play_physics()const{return party_play_physics_;}   // 0 Easy, 1 Normal, 2 Hardcore
+    int party_play_round()const{return party_play_round_;}       // 1-based; 0 All Rounds
+    int party_play_cutscenes()const{return party_play_cutscenes_;} // 1 on, 0 off
+    std::function<int(const std::string&)> party_round_count;
+    // The saved choices: the built-in mod's own storage (local/mod-data/party-play-plus/storage.txt, its "key<TAB>n:value" lines), so
+    // the difficulty and the cutscene switch are kept between sessions. HOST.
+    static std::filesystem::path party_storage_path(){return std::filesystem::path("local")/"mod-data"/"party-play-plus"/"storage.txt";}
+    static std::map<std::string,std::string> read_party_storage(){
+        std::map<std::string,std::string> out;skate3::io::ifstream f(party_storage_path());
+        for(std::string line;std::getline(f,line);){if(!line.empty()&&line.back()=='\r')line.pop_back();const auto tab=line.find('\t');if(tab!=std::string::npos)out[line.substr(0,tab)]=line.substr(tab+1);}
+        return out;}
+    static int party_saved(const std::string& key,int fallback){
+        const auto all=read_party_storage();const auto it=all.find(key);
+        return it!=all.end()&&it->second.size()>2&&it->second[0]=='n'?std::atoi(it->second.c_str()+2):fallback;}
+    // The mod page's Cutscenes switch (its "b:0|1" value; an older "n:" one counts too). On unless switched off.
+    static bool party_cutscenes_on(){
+        const auto all=read_party_storage();const auto it=all.find("cutscenes");
+        if(it==all.end()||it->second.size()<3)return true;
+        return it->second[2]!='0';}
+    static void party_save(const std::string& key,int value){
+        auto all=read_party_storage();all[key]="n:"+std::to_string(value);
+        std::error_code ec;skate3::io::create_directories(party_storage_path().parent_path(),ec);
+        skate3::io::ofstream f(party_storage_path());for(const auto& [k,v]:all)f<<k<<'\t'<<v<<'\n';}
+    // The setup box's label (authored ID_PARTY_PLAY_SELECT_LOCATION, "Select location") is a static text field the movie fills once,
+    // so an extra page's title is written into it every frame it shows, and the label goes back on the location page.
+    void sync_party_page_title(){
+        auto* player=party_play_->player();if(!player)return;
+        const std::string title=party_play_->extra_title();
+        const std::u16string location=crossbar_model->localize("ID_PARTY_PLAY_SELECT_LOCATION");
+        const std::u16string want=title.empty()?location:std::u16string(title.begin(),title.end());
+        const auto visit=[&](auto&& self,assets::AptInstance& node)->void{
+            if(node.is_text()){const auto& t=node.text();
+                const bool label=(node.field_string()&&*node.field_string()=="ID_PARTY_PLAY_SELECT_LOCATION")||t==location||t==u"Select difficulty"||t==u"Select round"||t==u"Cutscenes";
+                if(label&&t!=want)node.set_text(want);}
+            node.for_each_child([&](const assets::AptInstance& c){self(self,const_cast<assets::AptInstance&>(c));});};
+        visit(visit,player->root());}
     bool in_spawn_skater()const{return pause_fe->in_spawn_skater();}
     bool in_crossbar()const{return pause_fe->in_crossbar();}
     void open_spawn_picker(){pause_fe->open_spawn_picker();}
@@ -1406,6 +1455,7 @@ public:
     void frame(DebugViewer& viewer, WORD buttons, double dt) {
         using assets::FeInput;
         if(!deferred_.empty()){auto run=std::move(deferred_);deferred_.clear();for(auto& f:run)f();}
+        if(party_play_&&party_play_->is_open()&&party_better_)sync_party_page_title(); // ==== Better Party Play ==== the extra pages' titles
         if(park_popup_elapsed_&&park_popup_&&pause_fe->current_screen()==park_popup_.get()){ // PopupWait::elapsed (the owner closes it)
             park_popup_wait_ms_-=dt*1000.0;
             if(park_popup_wait_ms_<=0.0){auto f=std::move(park_popup_elapsed_);park_popup_elapsed_=nullptr;f();}
@@ -2500,9 +2550,40 @@ private:
             try{
                 party_play_=std::make_unique<assets::PartyPlayScreen>(context);configure_screen(*party_play_);
                 party_play_->start=[this](const assets::PartyPlayScreen::Location& at,int players){
+                    party_play_physics_=-1;party_play_round_=0;party_play_cutscenes_=-1;
+                    for(const auto& [id,pick]:party_play_->extra_picks()){ // ==== Better Party Play ==== the extra pages
+                        if(id=="difficulty")party_play_physics_=std::clamp(pick,0,2);
+                        if(id=="round")party_play_round_=std::max(0,pick);
+                        if(id=="cutscenes")party_play_cutscenes_=pick==0?1:0;}
                     party_play_request_=at;party_play_recipes_=party_play_->player_recipes();
-                    std::cout<<"PARTY_PLAY start "<<at.challenge<<" ("<<at.world<<" at "<<at.start<<", "<<players<<" players)\n";
+                    std::cout<<"PARTY_PLAY start "<<at.challenge<<" ("<<at.world<<" at "<<at.start<<", "<<players<<" players)"
+                             <<(party_play_physics_>=0?", difficulty "+std::to_string(party_play_physics_):std::string())
+                             <<(party_play_round_>0?", 1-Up round "+std::to_string(party_play_round_):std::string())
+                             <<(party_play_cutscenes_>=0?std::string(", cutscenes ")+(party_play_cutscenes_?"on":"off"):std::string())<<"\n";
                 };
+                // ==== Better Party Play ==== after the location, the same Party Play Settings box asks: Select difficulty (Play Mode's
+                // Easy / Normal / Hardcore physics for the whole party), for a 1-Up Select round (All Rounds or one of its spots: as many
+                // as its StartLocationRotation lists). (Cutscenes On / Off is on the mod's page: Game Settings > Mods > Better Party Play.) Drawn on the location page's
+                // picker with its title replaced (PartyPlayScreen::extra_pages). The difficulty and the cutscene switch are saved (the
+                // mod's storage) and come back next time; the round is kept per 1-Up for the session. HOST.
+                party_play_->extra_pages=[this](const assets::PartyPlayScreen::Location& at){
+                    std::vector<assets::PartyPlayScreen::ExtraPage> pages;
+                    if(!party_better_)return pages;
+                    const auto text=[this](const char* id,const char* fallback){auto t=localize_utf8(id);return t.empty()||t==id?std::string(fallback):t;};
+                    pages.push_back({"difficulty","Select difficulty",{text("ID_GAMESETTINGS_DIFFICULTY_EASY","Easy"),text("ID_GAMESETTINGS_DIFFICULTY_NORMAL","Normal"),
+                        text("ID_GAMESETTINGS_DIFFICULTY_HARDCORE","Hardcore")},std::clamp(party_saved("difficulty",0),0,2)});
+                    if(const int rounds=party_round_count?party_round_count(at.challenge):0;rounds>=1){
+                        assets::PartyPlayScreen::ExtraPage round{"round","Select round",{"All Rounds"},0};
+                        for(int r=1;r<=rounds;++r){auto t=assets::fe_format(localize_utf8("ID_PARTY_PLAY_ROUND"),{std::to_string(r)});
+                            if(t.empty()||t.starts_with("ID_"))t="Round "+std::to_string(r);
+                            round.values.push_back(t);}
+                        if(const auto it=party_round_picks_.find(at.challenge);it!=party_round_picks_.end())round.index=std::clamp(it->second,0,rounds);
+                        party_round_challenge_=at.challenge;
+                        pages.push_back(std::move(round));}
+                    return pages;};
+                party_play_->extra_changed=[this](const std::string& id,int index){ // kept: saved, or remembered for the session
+                    if(id=="difficulty")party_save("difficulty",index);
+                    else if(id=="round")party_round_picks_[party_round_challenge_]=index;};
                 // The characters from db.big at run time. RECOVERED (export_menu_data.py's notes): the marquee list 0x830C1220 =
                 // every leaf characters_marquee (0x82C2BCB8), offered when Hash_95E4332C22316FF9 (layout +8, 0x8260FA08) and
                 // Hash_9A19F602E62EC9E0 (+9, 0x82461550) are set; the label Hash_174B301910A902C9 (+4, 0x8260FCE0); collection order.
@@ -3599,6 +3680,9 @@ private:
     std::optional<ParkRequest> park_request_;
     std::optional<assets::PartyPlayScreen::Location> party_play_request_;
     std::vector<std::string> party_play_recipes_;
+    bool party_better_=false;                                            // ==== Better Party Play ==== the built-in mod is on
+    int party_play_physics_=-1,party_play_round_=0,party_play_cutscenes_=-1; // the request's choices
+    std::map<std::string,int> party_round_picks_;std::string party_round_challenge_; // Select round's pick per 1-Up (this session)
     std::unique_ptr<assets::PartyPlayStartScreen> party_start_; // ==== Party Play ==== ready screen
     std::array<float,2> party_fade_{}; bool party_blur_=false,party_nis_=false; // ==== Party Play ==== set_party_fade; the ready screen holds the dark FE blur
     void party_black(float alpha){ // one full-screen black quad (untextured UI vertices, as LoadingScreen::render_black_transition)

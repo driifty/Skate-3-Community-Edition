@@ -723,7 +723,7 @@ struct MapTravelRequest { std::string id,district; std::filesystem::path map; bo
                         std::string physics_mode; /* Game Settings > Play Mode: reload this map with --physics-mode easy|normal|hardcore, at spawn_at */
                         bool park=false; /* skate.Park > New Park: travel to this park map (no missions there) */
                         bool accept=false; /* ==== career chain ==== with signup: the arrival accepts the challenge (a world switch on accept) */
-                        bool party_play=false, party_settings=false; std::string party_play_arg; /* Party Play: this map (the challenge's district) at spawn_at (its start locator); --party-play CHALLENGE:recipes */
+                        bool party_play=false, party_settings=false; int party_physics=-1, party_round=0, party_cutscenes=-1; /* Better Party Play: Easy 0 / Normal 1 / Hardcore 2, 1-Up round (0 all), cutscenes 0 / 1 (-1 none) */ std::string party_play_arg; /* Party Play: this map (the challenge's district) at spawn_at (its start locator); --party-play CHALLENGE:recipes */
                         bool teleport=false; std::string spawn_yaw, world; /* ==== worlds ==== a walk-in teleport: this map, entered as `world`, at spawn_at facing spawn_yaw (the exit locator) */ };
 // ==== Create-A-Skater ==== the skater's turn in the set about the vertical axis through the pose root: the cac_body of the
 // current body key (its turn Hash_4591287983616615 against the standing body's 260 deg, e.g. left_arm 181.9 shows that arm)
@@ -2394,7 +2394,7 @@ std::optional<bool> g_session_colour_grade; // ==== colour grade toggle ==== swi
 // ==== mods ==== The mods the player switched in Game Settings > Mods during this launch (mod id -> on): they win over config.ini
 // [mods] and --mod in every later run_viewer of the process, as the exposure above.
 std::map<std::string,bool> g_session_mods;
-// ==== Party Play+ ==== the built-in mod's switch where the game reads it (the party scene's set-up runs before the mod manager):
+// ==== Better Party Play ==== the built-in mod's switch where the game reads it (the party scene's set-up runs before the mod manager):
 // the choice made in the game this launch, else config.ini [mods] / --mod, else on (its default).
 static bool party_play_plus_on(const std::map<std::string,bool>& launcher){
     if(const auto s=g_session_mods.find("party-play-plus");s!=g_session_mods.end())return s->second;
@@ -2467,6 +2467,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         options.vsync = false; // uncapped frame rate (IMMEDIATE, else MAILBOX); --vsync caps it at the display refresh (FIFO)
         options.msaa_samples = 4; // light scene anti-aliasing; --no-aa or --msaa 1 turns it off
         options.map = argv[2];
+        for(int i=3;i+1<argc;++i)if(std::string_view(argv[i])=="--map")options.map=argv[i+1]; // ==== score parity ==== HOST test start in another map (DownTown.skate)
         // Sun, fog, colour grade and lighting come from the district's render_locations collection (university, downtown, industrial, skateschool);
         // an explicit --render-location below still wins. Unknown names keep the University defaults.
         { std::string district=options.map.stem().string();for(auto& c:district)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -2540,6 +2541,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // ==== v10 bounce pop ==== config.ini v10_bounce_pop / --v10-bounce-pop (--no-v10-bounce-pop) / F5 in play: KnownAir
         // selection as the 1.0 base default.xex has it (no late-dismount wipeouts; research/V10_BOUNCE_POP.md). Off = TU3.
         bool v10_bounce_pop=false;
+        bool clean_landings_retail=true,score_multiplier=true; // ==== score parity ==== config.ini clean_landings / score_multiplier
         // ==== exposure ==== HOST picture brightness in EV stops (render::FrameParams::user_exposure = 2^EV on the game's frame
         // exposure; 0 = the retail image): config.ini exposure_ev, --exposure-ev N (wins over the file for this launch), Up / Down
         // arrow in play (written back to the --config file, playtest_config::save_exposure_ev).
@@ -2754,6 +2756,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::filesystem::path camera_profile_path=retail_cache?retail_cache->camera_profile:std::filesystem::path("private/camera.s3cam");bool retail_camera=true,camera_goofy=false,camera_shake=true;std::uint64_t camera_trace_every=0;
         std::filesystem::path retail_xex, retail_update;
         bool menu_enabled=true,open_menu=false,open_freeskate_options=false,scene_picker=false;int scene_row=1;bool cas_scene=false,cas_resume=false,trick_guide_scene=false,call_skater_scene=false,swap_skater_scene=false;viewer::host::PauseMenuOptions menu_options;std::string open_menu_screen,menu_inputs,party_play_arg;bool replay_trace=false;XINPUT_GAMEPAD replay_test_pad{};int replay_test_frames=0;
+        int party_physics_arg=-1,party_round_arg=0,party_cutscenes_arg=1; // ==== Better Party Play ==== (--party-physics / --party-round / --party-cutscenes)
         std::optional<std::array<float,3>> menu_test_lamp_pointer;
         std::optional<std::array<float,3>> menu_test_mouse; // --menu-input "mouse=x/y/down" (the window 0..1 from its top left; "mouse=off")
         std::array<std::array<float,2>,2> menu_test_sticks{}; // --menu-input lstick= / rstick= (the park editor's cursor and camera)
@@ -2947,6 +2950,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--host-dismount-latch"){host_dismount_latch=true;continue;} // diagnostic: no Processed2480 0x10000 (82DB4134, the preceding tick's OB_Dismount)
             if(arg=="--v10-bounce-pop"){v10_bounce_pop=true;continue;}     // ==== v10 bounce pop ==== the 1.0 KnownAir dismount (F5 toggles in play)
             if(arg=="--no-v10-bounce-pop"){v10_bounce_pop=false;continue;} // TU3 (the default; overrides config.ini)
+            if(arg=="--clean-landings"&&i+1<argc){const std::string v=argv[++i];clean_landings_retail=v!="strict";continue;} // ==== score parity ==== retail | strict
+            if(arg=="--score-multiplier"&&i+1<argc){const std::string v=argv[++i];score_multiplier=v!="off";continue;}       // ==== score parity ==== on | off
             if(arg=="--blender"&&i+1<argc){blender_path=argv[++i];continue;} // ==== custom maps ====
             if(arg=="--skaterxl-maps"&&i+1<argc){skate3::viewer::set_skaterxl_linked_folders(argv[++i]);continue;} // ==== Skater XL maps ==== folders, ';' between
             if(arg=="--mod"&&i+1<argc){ // ==== mods ==== --mod graphics-overhaul=off (the id or its config key; on / off)
@@ -3065,6 +3070,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(config.ps3_files&&!config.ps3_files->empty())ps3_files=*config.ps3_files;
                 if(config.pad_trace)pad_trace=*config.pad_trace;
                 if(config.v10_bounce_pop)v10_bounce_pop=*config.v10_bounce_pop; // ==== v10 bounce pop ====
+                if(config.clean_landings_retail)clean_landings_retail=*config.clean_landings_retail; // ==== score parity ====
+                if(config.score_multiplier)score_multiplier=*config.score_multiplier;
                 exposure_config=argv[i]; // ==== exposure ==== the file Up / Down write back to (and Game Settings > Mods its [mods] keys)
                 for(const auto& [key,on]:config.mods)if(const auto id=skate3::modding::mod_id(key))mod_launcher[*id]=on; // ==== mods ==== [mods]
                 if(config.blender&&!config.blender->empty())blender_path=*config.blender; // ==== custom maps ====
@@ -3154,6 +3161,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             else if(arg=="--board-model") { board_model=argv[++i]; explicit_board_model=true; }
             else if(arg=="--render-location"){options.shadow_location=argv[++i];explicit_render_location=true;}
             else if(arg=="--world") world_override=argv[++i];
+            else if(arg=="--map") ++i; // ==== score parity ==== read with argv[2] above
             else if(arg=="--spawn-ground") spawn_ground=true;
             else if(arg=="--game-data") options.game_big_dir=argv[++i];
             else if(arg=="--fe-audio") menu_options.decoded_fe_audio=argv[++i];
@@ -3202,7 +3210,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             else if(arg=="--on-screen-help"){const std::string v=argv[++i];on_screen_help_preset=v;menu_options.settings.trick_analyzer=v=="analyzer";menu_options.settings.manual_meter=v=="meter";} // ==== pause submenus ==== preset Learn > On Screen Help (analyzer|meter|off)
             else if(arg=="--menu-trace") menu_options.trace_screens=true; // ==== pause submenus ==== log the submenu movies' trace() output
             else if(arg=="--replay-trace") replay_trace=true; // ==== replay editor ==== one REPLAY_FRAME line per presented editor frame (frame-time captures)
-            else if(arg=="--party-play") party_play_arg=argv[++i]; // ==== Party Play ==== "CHALLENGE:recipe,recipe[,..]": run that challenge's rounds here
+            else if(arg=="--party-play") party_play_arg=argv[++i];
+            else if(arg=="--party-physics") party_physics_arg=std::stoi(argv[++i]);   // ==== Better Party Play ==== the setup's difficulty: 0 Easy, 1 Normal, 2 Hardcore
+            else if(arg=="--party-round") party_round_arg=std::stoi(argv[++i]);       // Better Party Play: the 1-Up round (1-based; 0 All Rounds)
+            else if(arg=="--party-cutscenes") party_cutscenes_arg=std::stoi(argv[++i]); // Better Party Play: 0 = no Party Play cutscenes // ==== Party Play ==== "CHALLENGE:recipe,recipe[,..]": run that challenge's rounds here
             else if(arg=="--menu-input") menu_inputs=argv[++i]; // ==== pause submenus ==== "frame:action,..." FE inputs for captures (up down left right select back option legend tab_next tab_previous pause type=TEXT enter_code)
             else if(arg=="--save-icon-shot") viewer::host::PauseMenuHost::save_icon_shot()=argv[++i]; // ==== saves ==== HOST capture: PNGs of each save icon
             else if(arg=="--scene-row") scene_row=std::stoi(argv[++i]); // the picker row whose skater this scene viewer shows
@@ -3577,12 +3588,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // below): TU3 spawns every player's skater with the party, and player 1 is on show from the start (party_play_host.hpp restart).
         // HOST: an in-place swap rebuilds the whole visual map (DebugViewer::replace_character, about 0.6 s), which froze the intro.
         std::string party_initial_recipe;
-        const std::filesystem::path party_own_model=character_model; // ==== Party Play+ ==== The Legend: the player's own (saved) skater
+        const std::filesystem::path party_own_model=character_model; // ==== Better Party Play ==== The Legend: the player's own (saved) skater
 #if defined(SKATE3_HAS_MISSIONS)
         if(!party_play_arg.empty()&&options.game_big_dir&&physical_skater&&draw_character){
             const auto colon=party_play_arg.find(':');
             if(colon!=std::string::npos){std::string first=party_play_arg.substr(colon+1);first=first.substr(0,first.find(','));
-                if(first=="player"){party_initial_recipe=first;std::cout<<"PARTY_PLAY scene skater: The Legend, the player's own (player 1)\n";} // ==== Party Play+ ====
+                if(first=="player"){party_initial_recipe=first;std::cout<<"PARTY_PLAY scene skater: The Legend, the player's own (player 1)\n";} // ==== Better Party Play ====
                 else if(!first.empty())if(const auto named=freeplay_row_model(first,{});freeplay_model_available(named,options.game_big_dir)){
                     character_model=named;party_initial_recipe=first;std::cout<<"PARTY_PLAY scene skater "<<first<<" (player 1)\n";}}
         }
@@ -4097,7 +4108,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             const auto colon=party_play_arg.find(':');
             if(colon!=std::string::npos){std::istringstream in(party_play_arg.substr(colon+1));int player=0;
                 for(std::string r;std::getline(in,r,',');++player){
-                    const auto named=r=="player"&&!party_own_model.empty()?party_own_model:freeplay_row_model(r,{}); // ==== Party Play+ ==== The Legend
+                    const auto named=r=="player"&&!party_own_model.empty()?party_own_model:freeplay_row_model(r,{}); // ==== Better Party Play ==== The Legend
                     if(!freeplay_model_available(named,options.game_big_dir)){std::cout<<"PARTY_PLAY ghost: no model for "<<r<<"\n";continue;}
                     const auto model=marquee_character(named,options.game_big_dir);
                     if(!skate3::io::exists(model)){std::cout<<"PARTY_PLAY ghost: "<<r<<" did not build\n";continue;}
@@ -4348,7 +4359,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // ApplyPlayerAttributes 0x827D8450 copies the profile's Play Mode (ProfileBackEnd +180) into a player's PlayersBackEnd row (+172)
         // only for the profile's own player (row +24 == 1); the party's players keep the row's own value. INFERRED (the user's retail
         // play): that value is TU3's factory Normal. Only this scene: the arguments keep the player's --physics-mode for the way back.
-        if(!party_play_arg.empty())physics_mode=party_play_plus_on(mod_launcher)?0:1; // ==== Party Play+ ==== the mod plays Easy (PP.CT "always easy")
+        // ==== Better Party Play ==== the setup's Select difficulty (Play Mode's Easy / Normal / Hardcore physics for the whole party);
+        // without a choice the mod's Easy (PP.CT "always easy"); mod off: TU3's Normal
+        if(!party_play_arg.empty())physics_mode=party_play_plus_on(mod_launcher)?(party_physics_arg>=0&&party_physics_arg<=2?static_cast<std::size_t>(party_physics_arg):0u):1u;
         menu_options.settings.difficulty=static_cast<int>(physics_mode); // ==== pause submenus ==== Play Mode shows the physics in use
         menu_options.goofy=camera_goofy;
         if(previous_menu){
@@ -6436,6 +6449,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                +", posture "+std::to_string(skater_setup.posture)+" (0 none, 1 stiff, 2 slouch, 3 buff)"
                               :std::string(" (a pro: its own stance)"))<<'\n';
         }else if(demo_header)std::cout<<"CAS_RECORD none applied: the demo was recorded without a saved skater record\n";
+        if(graph){graph->set_landing_grade_next_tick(clean_landings_retail); // ==== score parity ==== research/SCORE_PARITY_CLIPS.md "Round 3"
+            std::cout<<"SCORE_PARITY clean landings "<<(clean_landings_retail?"retail (graded on the first ground tick after touchdown)":"strict (graded on the touchdown tick)")
+                     <<", score multiplier "<<(score_multiplier?"on":"off")<<"\n";}
         if(graph&&(speed_wobble_strength!=1.f||speed_wobble_start!=0.f)){ // ==== speed wobble ==== config.ini [dev] (HOST tuning; 1 / 0 = TU3)
             graph->set_speed_wobble_tuning(speed_wobble_strength,speed_wobble_start);
             std::cout<<"SPEED_WOBBLE tuning: strength x"<<speed_wobble_strength<<", start "<<(speed_wobble_start>=0.f?"+":"")<<speed_wobble_start<<" m/s (1 / +0 = TU3)\n";}
@@ -6522,6 +6538,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // sends the graph restartchallenge
         std::string party_pause_row;
         bool party_end_open=false;WORD party_buttons=0;
+        WORD party_marker_mask=0;                                    // Better Party Play: the D-pad buttons the session marker loses this frame
         // the end option waiting for its popup's Yes (0xD5 / 0xD9), and the end options' +61 (OpenContinueRetryDialog's "won")
         std::optional<assets::EndMissionOption> party_end_asked;bool party_end_won=false;int party_stick=0;std::uint64_t party_end_frame=0;
         std::optional<assets::FeInput> party_fe_scripted;                          // a --menu-input select / back / option for the party screens
@@ -10134,6 +10151,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         };
         float audio_steering_turn{},audio_deck_tilt{};
         bool audio_manual_balance{};
+        // ==== camera parity ==== this graph tick's camera steering, PhysOutAnimation +48 / +44 (conditioned turn [4] / [3], turn
+        // conditioner 82DEFF38) / +64 (Processed2676, 82DB7A0C) / +68 (Processed2672, 82DB7A20); research/CAMERA.md "Manual sharp turns".
+        std::array<float,4> camera_graph_steering{};
         bool audio_braking{},audio_special{},audio_trick_active{},audio_push_contact{};
         float audio_deck_impact{};
         bool audio_is_dark{}; // Processed2484 IsDark 0x00200000 (graph attribute kIsDark)
@@ -10215,6 +10235,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 audio_braking=out.ground.brake_2728>0.f||(out.ground.flags_2468&0x2000'0000u)!=0u;
                 audio_special=(out.ground.flags_2468&0x2000'0000u)!=0u||out.ground.balance_2720!=0.f||out.doing_trick;
                 audio_manual_balance=out.ground.balance_2720!=0.f;
+                camera_graph_steering={out.conditioned_turn[4],out.conditioned_turn[3],out.ground.turn_2676,out.ground.spin_2672}; // ==== camera parity ====
                 // Retail's +343 tests either scoring packet bit 24 or bit 25
                 // (skate_events.rs). The physics DoingTrick flag is a separate
                 // signal and must not extend the audio trick lifetime.
@@ -10283,8 +10304,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     score_feed.manuals_are_connectors=!(online_host&&online_host->running())||online_host->manuals_connect(); // ==== online ==== the running round's rule for the local skater
                     // ==== online ==== Spot Battle and 1-Up score without the multiplier. ==== Party Play ==== a local party's game
                     // too (user, 2026-11-26: "in party play points shouldnt have multipliers"; the trick display shows none)
-                    score_feed.multiplier_active=!(party&&party->running())&&(!(online_host&&online_host->running())||online_host->multiplier_active());
+                    score_feed.reward_delay_extra=0; /* the reward must land before the combo banks or the HUD never shows CLEAN */score_feed.multiplier_active=score_multiplier&&!(party&&party->running())&&(!(online_host&&online_host->running())||online_host->multiplier_active()); // ==== score parity ==== score_multiplier = off
 #endif
+                    if(!score_trace.empty()&&trajectory){ // Diagnostic (clean-landing parity, --score-trace runs only): the air selector's pick
+                        static std::size_t last_index=~std::size_t{0};static float last_vx=1e9f;
+                        if(const auto& sel=trajectory->selector().selection()){const auto& t=sel->prediction.request.trajectory;
+                            if(sel->candidate_index!=last_index||t.velocity[0]!=last_vx){last_index=sel->candidate_index;last_vx=t.velocity[0];
+                                std::cout<<"AIR_SELECTION tick "<<lab.ticks()<<" candidate "<<sel->candidate_index<<" v "<<t.velocity[0]<<','<<t.velocity[1]<<','<<t.velocity[2]
+                                         <<" start_v "<<sel->start_velocity[0]<<','<<sel->start_velocity[1]<<','<<sel->start_velocity[2]
+                                         <<" com_v "<<sel->com_trajectory.velocity[0]<<','<<sel->com_trajectory.velocity[1]<<','<<sel->com_trajectory.velocity[2]
+                                         <<" landing_n "<<sel->landing_normal[0]<<','<<sel->landing_normal[1]<<','<<sel->landing_normal[2]<<'\n';}}}
                     if(score_feed.tick(out,frame,hud_input,events)&&!online_hud_watching)menu->trick_display_screen()->publish(hud_input,events);
                     online_play::Session::instance().set_local_hud(online_hud::encode(score_feed.hud_record())); // ==== online ==== this tick's trick HUD record for the frames
                     if(hom_bonus){ // ==== Party Play ==== Hall of Meat's bail bonus, once per game tick (WipeoutScorer::Update 82DAE4F0)
@@ -12843,8 +12872,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // A pinned player stands with a foot down: TU3's ForceBrake action intent (graph_skater.hpp set_force_brake).
             // ==== online ==== the same for the local skater pinned by an online round's script
             const bool online_pinned=online_host&&online_host->running()&&online_host->pinned();
-            if(graph)graph->set_force_brake((party&&party->running()&&party->pinned())||online_pinned);
-            if((party&&party->running()&&(party->pinned()||party->nis_playing()))||online_pinned){for(auto& p:tick_pads)if(p)*p=gs::PadState{0,0,0,0,0,0,0,p->subtype_7};push=0.f;steer=0.f;brake=false;}
+            if(graph)graph->set_force_brake((party&&party->running()&&party->held())||online_pinned); // ==== Better Party Play ==== held() = pinned, or a turn being set up
+            if((party&&party->running()&&(party->held()||party->nis_playing()))||online_pinned){for(auto& p:tick_pads)if(p)*p=gs::PadState{0,0,0,0,0,0,0,p->subtype_7};push=0.f;steer=0.f;brake=false;}
 #endif
             if(!graph){audio_steering_turn=steer;audio_braking=brake;audio_special=false;audio_trick_active=false;audio_push_contact=false;audio_scorable_name.clear();}
             // Positive host steer means left. The earlier negation turned the board
@@ -12986,6 +13015,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 s.look={invert_x?-camera_look[0]:camera_look[0],invert_y?-camera_look[1]:camera_look[1]};
                 s.running_out=(flags_2480&4u)!=0u; // Processed2480 bit 2 (IsOffboard also holds while running out)
                 s.onboard_air=category==200u;
+                // ==== camera parity ==== IsInManual = Subject+580: 82DF6E0C..6E30 publishes PhysOut State+60 (82DB7518..7528: Processed2720,
+                // the manual balance, != 0) unless PhysOut+52 byte 51 (the animation-output intents bit 28, 82DB7D4C..7D58) is set; that
+                // one-tick animation event bit is not produced by the port (PROVISIONAL 0, as in the Rust candidate). Without it the Low
+                // graph never reached Ground.Manual (bl_manual, transitionIn 2.0), so a manual ran the chase / Turning shots.
+                s.manual=audio_manual_balance;
+                // ==== camera parity ==== the four steering words (Subject steering, CameraSubject::steering): the conditioned turn
+                // [4] / [3], the processed turn and the kickturn spin, not the raw stick in all four (the Turning state's 0.9 dead zone
+                // and blend type 13 read them).
+                s.steering=camera_graph_steering;
                 s.footplant=state==PS::FootPlant;s.boneless=(flags_2480&0x800u)!=0u; // ==== skate3-offboard ==== 601; Processed2480 bit 11 (PushTricking)
                 if(grind){ // ==== high camera ==== PhysOut Grinds of this tick's Fill (82DF69C0): +316 grinding, +0 direction, +320 ledge, +112 high side
                     const auto& g=grind->output();
@@ -14725,10 +14763,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     for(std::size_t i=0;i<5;++i){d.bonus_scores[i]=party_hom_metrics.scores[i];d.bonus_data[i]=party_hom_metrics.values[i];}
                     hom->set(d);}
             }
+            party_marker_mask=0; // ==== Better Party Play ==== set again below while a party round runs
             if(menu&&!party_play_arg.empty()){ // ==== Party Play ==== (party_play_host.hpp)
                 if(!party&&viewer.presented_frames()>=30&&options.game_big_dir&&(!party_prepared.valid()||party_prepared.wait_for(std::chrono::seconds(0))==std::future_status::ready)){ // the scene has settled (the arrival's own teleport is done) and its data is read
                     party=std::make_unique<party_play::Host>();
-                    party->min_players=party_play_plus_on(mod_launcher)?1:2; // ==== Party Play+ ====
+                    party->min_players=party_play_plus_on(mod_launcher)?1:2; // ==== Better Party Play ====
                     party->scorable=[&](int id){return score_feed.loaded()?score_feed.catalog().info(id):nullptr;};
                     party->trick_label=[&](int id)->std::string{const auto* i=score_feed.loaded()?score_feed.catalog().info(id):nullptr;return i?i->name:std::to_string(id);};
                     // ABDHUDData's trick: TrickScoringSettings(trick)'s HAL name and its first input's gesture (research/PARTY_PLAY.md 14)
@@ -14743,7 +14782,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // PlayerUI+192 in a party was not traced; each TU3 player has his own skater with his pro's stance), HOST: one skater,
                     // so the pro's natural stance is set at the swap (show_player) before the teleport asks for its leading foot.
                     party->teleport=[&](const party_play::Matrix& m,bool on_board){return location_teleport(m,on_board,graph?std::optional<std::uint32_t>(graph->natural_checkpoint_stance()):std::nullopt);};
-                    // ==== Party Play+ ==== the player's own stance: the one the skater has in free skate when the party starts (his saved
+                    // ==== Better Party Play ==== the player's own stance: the one the skater has in free skate when the party starts (his saved
                     // Create-A-Skater record's, else the skater's own), not skater_setup's regular default (user, 2026-11-27: "party play
                     // spawns you in reg, it shouldnt": a skater without a saved record is goofy in free skate and was made regular here).
                     static std::optional<bool> party_own_regular;
@@ -14759,6 +14798,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const std::string challenge=party_play_arg.substr(0,colon);std::vector<std::string> pros;
                     if(colon!=std::string::npos){std::istringstream in(party_play_arg.substr(colon+1));for(std::string r;std::getline(in,r,',');)pros.push_back(r);}
                     bool started=false;
+                    party->better=party_play_plus_on(mod_launcher);party->round_choice=party_round_arg;party->cutscenes=viewer::host::PauseMenuHost::party_cutscenes_on()&&party_cutscenes_arg!=0; // ==== Better Party Play ==== (cutscenes: the mod page's switch)
                     if(custom_map)party->customs=party_play::custom_games(custom_map->file,custom_map->name); // ==== custom maps ==== its challenge boxes
                     if(party_prepared.valid())started=party->start(party_prepared.get(),challenge,pros);
                     else{std::vector<std::filesystem::path> packs;try{packs=assets::find_dlc_bigs();}catch(const std::exception&){}
@@ -14787,7 +14827,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         else for(const auto& pl:party->players())if(!pl.recipe.empty()&&pl.recipe!=party_shown_recipe&&!party_swaps.contains(pl.recipe)&&!party_unread.contains(pl.recipe)){next=pl.recipe;break;}
                         if(next){
                             const std::string recipe=*next;
-                            const auto model=recipe=="player"&&!party_own_model.empty()?party_own_model:freeplay_row_model(recipe,session.career_character); // ==== Party Play+ ==== The Legend
+                            const auto model=recipe=="player"&&!party_own_model.empty()?party_own_model:freeplay_row_model(recipe,session.career_character); // ==== Better Party Play ==== The Legend
                             if(!freeplay_model_available(model,options.game_big_dir)){std::cout<<"PARTY_PLAY no model for "<<recipe<<'\n';party_unread.insert(recipe);if(party_want&&recipe==*party_swap_wanted)party_shown_recipe=recipe;}
                             else{
                                 const assets::CasBankContext* live_banks=cas_live_skater().ready()?cas_live_skater().banks():nullptr;
@@ -14928,8 +14968,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             for(std::size_t i=0;i<5;++i){d.bonus_scores[i]=party_hom_metrics.scores[i];d.bonus_data[i]=party_hom_metrics.values[i];}
                             hom->set(d);}
                         static std::set<std::string> hom_missing;for(const auto& m:hom->missing())if(hom_missing.insert(m).second)std::cout<<"PARTY_PLAY HoM score native not answered: "<<m<<'\n';}
+                    // ==== Better Party Play ==== no pre-round 3-2-1: the timer HUD2.StartCountdown names expires now, so the graph's
+                    // countdown state starts the run on its next update (no wait) and the HUD shows only GO! (party_play_tweaks.hpp)
+                    // (the host expires the countdown's timer in the update that starts it: party_play_host.hpp take_countdown_skip)
                     // HUD2.StartCountdown: the 3-2-1-GO (hud2/hudcountdown) follows the countdown timer's whole seconds (INFERRED)
                     if(auto* cd=menu->hud_countdown_screen()){
+                        // ==== Better Party Play ==== the 3-2-1 removed: GO! (the movie's "#0") at once, never a number
+                        if(party->take_countdown_skip()){cd->show(0);party_countdown_shown=0;party_countdown_hide=hud_clock+1.0;} // ==== Better Party Play ==== GO! at once
                         std::optional<double> left;
                         if(ctx.hud.countdown.on)left=party->runtime().timer_seconds_left(ctx.hud.countdown.value);
                         if(left){const int n=std::max(0,static_cast<int>(std::ceil(*left-1e-6)));
@@ -15071,12 +15116,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         static std::set<std::string> banner_missing;for(const auto& m:banner->missing())if(banner_missing.insert(m).second)std::cout<<"PARTY_PLAY banner native not answered: "<<m<<"\n";
                     }
                     // FrontEnd.OpenPressADialog: the ready screen; A answers hudcomplete
-                    if(ctx.results.dialog=="press_a"&&party->players().size()==1&&party_play_plus_on(mod_launcher)){ // ==== Party Play+ ==== alone: no hand-over
-                        ctx.results.dialog.clear();party->post("hudcomplete");std::cout<<"PARTY_PLAY ready screen skipped: one player (Party Play+)\n";}
+                    if(ctx.results.dialog=="press_a"&&party->players().size()==1&&party_play_plus_on(mod_launcher)){ // ==== Better Party Play ==== alone: no hand-over
+                        ctx.results.dialog.clear();party->post("hudcomplete");std::cout<<"PARTY_PLAY ready screen skipped: one player (Better Party Play)\n";}
                     if(ctx.results.dialog=="press_a"){ctx.results.dialog="press_a_open";menu->open_party_start(ctx.results.press_a_player,ctx.results.press_a_round);party_shot("ready",30);
                         std::cout<<"PARTY_PLAY ready screen: round "<<ctx.results.press_a_round<<", player "<<ctx.results.press_a_player<<'\n';}
                     const WORD pad=pad_state.Gamepad.wButtons;const auto edge=[&](WORD bit){return (pad&bit)&&!(party_buttons&bit);};
                     std::optional<assets::FeInput> party_in;
+                    // ==== Better Party Play ==== LB + D-pad Up resets the round (the session marker's Go To Marker in a party round)
+                    const bool party_lb=(pad&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0,party_reset_combo=party_lb&&edge(XINPUT_GAMEPAD_DPAD_UP);
                     if(edge(XINPUT_GAMEPAD_A))party_in=assets::FeInput::select;else if(edge(XINPUT_GAMEPAD_B))party_in=assets::FeInput::back;else if(edge(XINPUT_GAMEPAD_X))party_in=assets::FeInput::option;
                     { // the end options' popup (0xD5 / 0xD9) moves No / Yes with the D-pad or the left stick past half way (fe_stick's 0.5)
                         const int stick=pad_state.Gamepad.sThumbLY>16383?1:pad_state.Gamepad.sThumbLY<-16384?-1:0;
@@ -15147,13 +15194,29 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         }
                         party_in.reset();
                     }
+                    if(party_play_plus_on(mod_launcher)){ // ==== Better Party Play ==== LB + D-pad Up: the round again, at once
+                        namespace tw=party_play::tweaks;
+                        if(party_lb)party_marker_mask|=XINPUT_GAMEPAD_DPAD_UP;
+                        auto& pctx=party->context();
+                        const bool in_play=!debug_cam&&!party->nis_playing()&&!menu->party_start_active()&&!menu->end_popup_active()&&!menu->active()&&!party_end_open;
+                        if(party_reset_combo&&in_play){
+                            // 1-Up: the current player's run again at the round's spot (the abandoned attempt is not scored); the other events (one
+                            // turn each, no per-run state to keep) restart from their setup, as the pause menu's Restart Challenge without the popup
+                            const std::string was=party->runtime().state();
+                            if(auto* cd=menu->hud_countdown_screen())cd->hide();party_countdown_shown=-1;party_countdown_hide=0;
+                            if(tw::retry_turn(party->runtime(),pctx)){party->begin_fast_reset();std::cout<<'['<<viewer.presented_frames()<<"] PARTY_PLAY round reset: the 1-Up run again from "<<was<<" (Better Party Play)\n";}
+                            else if(!tw::is_1up(pctx)&&tw::can_restart(party->runtime(),pctx)){pctx.results.dialog.clear();party->reset_round_plan();tw::restart(party->runtime());party->begin_fast_reset();
+                                std::cout<<'['<<viewer.presented_frames()<<"] PARTY_PLAY round reset: the event again from "<<was<<" (Better Party Play)\n";}
+                            else std::cout<<'['<<viewer.presented_frames()<<"] PARTY_PLAY round reset not available in "<<was<<'\n';
+                        }
+                    }
                     for(const auto& l:std::exchange(party->log,{}))std::cout<<'['<<viewer.presented_frames()<<"] "<<l<<'\n';
                     // Exit Party Play / Change Settings once the graph is done: back to this district without the party (the career's
                     // own skater), with the Party Play setup open for Change Settings (INFERRED: TU3 restores the saved game mode).
                     // Restart Challenge's Yes: RestartMainChallenge(mgr, 0) 0x82BD2008 tells the activity's listeners; the graph's
                     // global/restartchallenge (turn_based_uniform: DisablePauseMenuAndBackpack, then restarted -> setup) runs the whole
                     // challenge again with the same players (R mechanism, I: the message is that handler's).
-                    if(party_pause_row=="restart"){party_pause_row.clear();std::cout<<"PARTY_PLAY restart challenge (pause row)"<<std::endl;party->post("restartchallenge");}
+                    if(party_pause_row=="restart"){party_pause_row.clear();std::cout<<"PARTY_PLAY restart challenge (pause row)"<<std::endl;party->reset_round_plan();party->post("restartchallenge");}
                     // Exit Party Play's Yes (pause row) leaves at once, the graph unfinished: TU3's Flow message 30 unloads the challenge
                     // (cChallengeAssetManager::UnloadAll), sets GM_SinglePlayer, ResetGame and re-applies the career skater, with no world
                     // reload and no teleport (StateLoading 0x82708308 / 0x82708390): the career skater where the player stands. HOST: the
@@ -16593,7 +16656,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // the graphs set and clear with Pause.DisablePauseMenuAndBackpack / EnablePauseMenuAndBackpack (0x82840A28 / 0x82840A58):
                 // turn_based_uniform disables it from `initial` until the countdown's timerexpired, so no pause in the intro, the ready
                 // screen's setup or the 3-2-1 (research/PARTY_PLAY.md section 13). A menu already open still takes Start.
-                if(party&&party->running()&&party->context().pause_disabled&&!menu->active())menu_buttons&=static_cast<WORD>(~XINPUT_GAMEPAD_START);
+                // ==== Better Party Play ==== the "#Party Play" pause menu (Restart Challenge / Exit Party Play / Edit Skaters ...) in every
+                // event: 1-Up's graph disables it for the whole game (Pause.DisablePauseMenuAndBackpack in initial, never enabled again),
+                // so with the mod Start opens it while a turn plays or is set up; still not in an intro NIS, on a ready / end screen, or
+                // while a round reset rushes the setup (HOST).
+                const bool party_pause_open=party_play_plus_on(mod_launcher)&&party&&party->running()&&!party->nis_playing()&&!menu->party_start_active()&&!party_end_open&&!party->fast_resetting();
+                if(party&&party->running()&&party->context().pause_disabled&&!menu->active()&&!party_pause_open)menu_buttons&=static_cast<WORD>(~XINPUT_GAMEPAD_START);
 #endif
 #if defined(SKATE3_HAS_CHALLENGE)
                 // ==== cutscenes ==== a scene or a story movie has the pad (TU3 pins the player and the pause is off during a NIS):
@@ -17532,6 +17600,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     else{
                         carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
                         MapTravelRequest request{};request.map=map;request.spawn_at=party_request->start;request.party_play=true;
+                        request.party_physics=menu->party_play_physics();request.party_round=menu->party_play_round();request.party_cutscenes=menu->party_play_cutscenes(); // Better Party Play
                         {std::string pros;for(const auto& r:menu->party_play_recipes())pros+=(pros.empty()?"":",")+r;request.party_play_arg=party_request->challenge+":"+pros;}
                         next_map=request;carried_loader=std::move(menu);
                         std::cout<<"PARTY_PLAY travelling to "<<party_request->challenge<<" ("<<map.string()<<" at "<<party_request->start<<")\n";break;
@@ -17854,6 +17923,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             {
                 // ==== skate3-phys ==== --record replays a script's Go To Marker / place like the scripted runner does
                 WORD marker_buttons=static_cast<WORD>((record_script?std::exchange(record_marker_buttons,WORD{0}):WORD{0})|(found_slot>=0?pad_state.Gamepad.wButtons:0));
+                marker_buttons&=static_cast<WORD>(~party_marker_mask); // ==== Better Party Play ==== LB + D-pad Up resets the party round instead
                 if(demo_file&&!demo_done)marker_buttons=0; // ==== demo files ==== playback: the recording's own teleports, not the live pad's marker
 #if defined(SKATE3_HAS_CHALLENGE)
                 if(story_movie||(story_nis&&!story_nis->held)||nis_fade_out>0.)marker_buttons=0; // ==== cutscenes ==== no LB quick menu / session marker / editor shortcuts in a scene
@@ -18560,7 +18630,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 auto& online_for_menu=online_play::Session::instance();
                 const bool online_in=online_for_menu.enabled()&&online_for_menu.in_game();
                 menu->set_online_mode(online_in?(online_for_menu.challenge_game()?"ONLINE_CHALLENGE":"ONLINE_FREESKATE"):"",online_in&&online_for_menu.is_host(),online_in&&online_for_menu.round_busy(),online_for_menu.game_private(),online_in&&online_for_menu.can_leave_challenge());
-                menu->set_party_play_plus(party_play_plus_on(mod_launcher)); // ==== Party Play+ ====
+                menu->set_party_play_plus(party_play_plus_on(mod_launcher)); // ==== Better Party Play ====
+                if(!menu->party_round_count)menu->party_round_count=[](const std::string& c){const auto& m=party_play::one_up_round_counts();const auto it=m.find(c);return it==m.end()?0:it->second;};
                 menu->set_online_host_rows(online_in&&online_for_menu.challenge_option_kind()!=0,online_in&&online_for_menu.end_challenge_offered()); // ==== online 0.3.6 ====
                 menu->set_online_signed_in(online_for_menu.connected()); // ==== EA Nation sign-out ==== the Options tab's Sign in / Sign out row
                 if(menu_open&&!online_in)online_for_menu.refresh_sessions(); // the Online Challenge Map's Sessions tab: the server's list while the pause menu is up
@@ -21458,7 +21529,8 @@ static int deck_viewer_main(int argc,char** argv){
         for(std::size_t i=3;i<arguments.size();){const auto& a=arguments[i];
             if(a=="--demo-record"||a=="--demo-play"||a=="--demo-verify"||a=="--demo-start-at")arguments.erase(arguments.begin()+static_cast<std::ptrdiff_t>(i),arguments.begin()+static_cast<std::ptrdiff_t>(std::min(arguments.size(),i+2)));
             else if(a=="--no-living-world")arguments.erase(arguments.begin()+static_cast<std::ptrdiff_t>(i));else ++i;}
-        if(!arrival->party_play)for(std::size_t i=3;i+1<arguments.size();){if(arguments[i]=="--party-play")arguments.erase(arguments.begin()+i,arguments.begin()+i+2);else ++i;} // ==== Party Play ==== only a party arrival runs the rounds
+        // ==== Better Party Play ==== Edit Skater from the party's pause menu keeps the party arguments in the ones saved for the way back
+        if(!arrival->party_play&&!(arrival->scene&&arrival->cas))for(std::size_t i=3;i+1<arguments.size();){if(arguments[i]=="--party-play"||arguments[i]=="--party-physics"||arguments[i]=="--party-round"||arguments[i]=="--party-cutscenes")arguments.erase(arguments.begin()+i,arguments.begin()+i+2);else ++i;} // ==== Party Play ==== only a party arrival runs the rounds
         if(arrival->park){ // ==== skate.Park ==== another map (a park world): its own spawn, no mission bundle
             for(std::size_t i=3;i<arguments.size();){if(arguments[i]=="--spawn"||arguments[i]=="--spawn-yaw"||arguments[i]=="--world"||arguments[i]=="--menu-open"||arguments[i]=="--menu-screen"||arguments[i]=="--menu-input"
                 ||arguments[i]=="--mission-inspect"||arguments[i]=="--mission-entry-input"||arguments[i]=="--mission-bundle"||arguments[i]=="--lw-skate-with"){
@@ -21489,6 +21561,10 @@ static int deck_viewer_main(int argc,char** argv){
             arguments.insert(arguments.end(),{"--spawn",arrival->spawn_at,"--mission-inspect","fe:party_play","--menu-open","0"});
             for(std::size_t i=3;i+1<arguments.size();){if(arguments[i]=="--party-play"){arguments.erase(arguments.begin()+i,arguments.begin()+i+2);}else ++i;}
             if(!arrival->party_play_arg.empty())arguments.insert(arguments.end(),{"--party-play",arrival->party_play_arg}); // ==== Party Play ==== the rounds run there
+            for(std::size_t i=3;i+1<arguments.size();){if(arguments[i]=="--party-physics"||arguments[i]=="--party-round"||arguments[i]=="--party-cutscenes")arguments.erase(arguments.begin()+i,arguments.begin()+i+2);else ++i;}
+            if(arrival->party_physics>=0)arguments.insert(arguments.end(),{"--party-physics",std::to_string(arrival->party_physics)}); // ==== Better Party Play ====
+            if(arrival->party_round>0)arguments.insert(arguments.end(),{"--party-round",std::to_string(arrival->party_round)});
+            if(arrival->party_cutscenes>=0)arguments.insert(arguments.end(),{"--party-cutscenes",std::to_string(arrival->party_cutscenes)});
             if(!party_play_next_inputs.empty())arguments.insert(arguments.end(),{"--menu-input",party_play_next_inputs}); // a --menu-input script runs one "|" part per scene
             arrival.reset();continue;
         }
@@ -21544,6 +21620,7 @@ static int deck_viewer_main(int argc,char** argv){
             }
             if(arrival->scene){ // character-creator set: remember the current map and arguments, show the set with the picker open
                 saved_arguments=arguments;
+                drop({"--party-play","--party-physics","--party-round","--party-cutscenes"},true); // ==== Better Party Play ==== no party in the set (Finish brings it back)
                 drop({"--mission-inspect","--menu-open","--mission-bundle"},true);
                 arguments[2]=arrival->map.string();
                 arguments.insert(arguments.begin()+3,"--scene-picker"); // flag first: trailing flags are read as valued options

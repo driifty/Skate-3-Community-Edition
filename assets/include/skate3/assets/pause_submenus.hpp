@@ -421,7 +421,7 @@ public:
     struct Location { std::string challenge, title, world, start; }; // start: "x,y,z" of its start locator
     // A on a location: TU3 0x8260F838 sets GM_PartyPlay and starts that challenge in its world (the rounds are challenges).
     std::function<void(const Location&, int players)> start;
-    // ==== Party Play+ ==== (the built-in mod; set by the host): 1 to 4 players (1 to start with), and The Legend (recipe
+    // ==== Better Party Play ==== (the built-in mod; set by the host): 1 to 4 players (1 to start with), and The Legend (recipe
     // "player": the player's own skater) as every player's first skater.
     bool party_plus = false;
     // The lists, read from the game data at run time by the host (db.big characters_marquee, the challenges and missions.big
@@ -431,12 +431,23 @@ public:
     std::function<std::array<std::vector<Location>, 4>()> load_locations;
     // The players' skaters (marquee recipe names, e.g. "mike_carroll"), in player order: what vt[4] 0x8260ED48 loads.
     std::vector<std::string> player_recipes() const;
+    // ==== Better Party Play ==== (HOST) more pages after the location (Select difficulty, Select round, Cutscenes), drawn on the
+    // location page's own picker with its title and value replaced: left / right pick, A the next page (the last starts the
+    // challenge), B the page before (the location page after the first). Asked when A is pressed on a location; none = TU3's start
+    // at once. Going back keeps every page's pick (asked again with the host's remembered values). extra_picks() for `start`.
+    struct ExtraPage { std::string id, title; std::vector<std::string> values; int index = 0; }; // title / values: UTF-8 text
+    std::function<std::vector<ExtraPage>(const Location&)> extra_pages;
+    std::function<void(const std::string& id, int index)> extra_changed; // a page's pick changed (the host remembers it)
+    std::vector<std::pair<std::string, int>> extra_picks() const;
+    std::string extra_title() const; // the shown extra page's title ("" on TU3's pages)
 protected:
     void on_prepare() override;
     void on_open() override;
     bool on_input(FeInput) override;
     std::optional<AptValue> native(std::string_view object, std::string_view method, std::span<const AptValue> args) override;
 private:
+    std::vector<ExtraPage> extra_;              // HOST: the extra pages (page_ 4 + extra_page_)
+    int extra_page_ = 0;
     const std::vector<Location>& locations() const { return locations_[static_cast<std::size_t>(event_)]; }
     std::vector<std::string> skaters_;          // name ids, the marquee list 0x830C1220 (usable entries)
     std::vector<std::string> recipes_;          // the same rows' recipe names
