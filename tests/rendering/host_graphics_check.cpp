@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -312,6 +313,22 @@ int main() {
         std::cout << "    night: auto scale " << dark.auto_scale << ", sun " << dark.sun[0] << ", light level " << level(dark) << '\n';
         check(dark.auto_scale == 1.f && dark.sun[0] == 0.f, "a night sky keeps its own (dark) level and has no sun");
         check(level(dark) < 0.1f && level(flat) == 1.f, "a night sky darkens the scene's light (level < 10 %); a sky at day level leaves it");
+        { // Dynamic Lighting + Skate 2's fog (San Vanelona) under the night sky: map.frag PS_Fog_Bloom_Tone adds the fog in linear light.
+            // Off: the whole fogged result takes the sky tint (t^2). On: the surface light is already the night's, so the fog must take
+            // t^2 too, or a daylight fog veils the night walls pale blue-grey (2026-11-30). Tone curve ~ sqrt here; a neutral light tint.
+            const auto t = tint(dark, 0.f, 0.f, 1.f); // a wall facing +z
+            const float t2 = t[1] * level(dark), fog = 0.133f * 0.38f, wall = 0.25f * 0.25f;
+            const float baked = 0.12f, live = 0.16f * level(dark); // open shade: baked lightmap^2 vs Dynamic Lighting's sky light
+            const float off = std::sqrt(wall * baked * 0.62f + fog) * std::sqrt(t2);
+            const float on_before = std::sqrt(wall * live * 0.62f + fog), on_now = std::sqrt(wall * live * 0.62f + fog * t2);
+            std::cout << "    night wall in fog: lighting off " << off << ", on (before the fix) " << on_before << ", on now " << on_now << '\n';
+            check(on_before > 3.f * off && on_now < 1.5f * off, "Dynamic Lighting at night: Skate 2's fog takes the night like the off path");
+            std::ifstream frag(fs::path(__FILE__).parent_path() / "../../renderer/shaders/map.frag");
+            const std::string src((std::istreambuf_iterator<char>(frag)), std::istreambuf_iterator<char>());
+            check(src.find("fog_light *= (t * t + sky_fill) / (host_light_tint * host_light_tint);") != std::string::npos &&
+                      src.find("(lit * lit * fog.a + fog_light)") != std::string::npos,
+                  "map.frag scales Skate 2's fog by the sky light on a Dynamic Lighting pixel");
+        }
         std::error_code dir_error;
         for (fs::directory_iterator it(skies, dir_error), end; !dir_error && it != end; it.increment(dir_error)) { // for reference (no pass / fail)
             if (!assets::is_custom_sky_file(it->path())) continue;

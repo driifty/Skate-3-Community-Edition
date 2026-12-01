@@ -345,3 +345,20 @@ if(BUILD_TESTING AND SKATE3_PYTHON)
   add_test(NAME setup_readers COMMAND "${SKATE3_PYTHON}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tools/setup/test_setup_readers.py")
   add_test(NAME no_new_private_reads COMMAND "${SKATE3_PYTHON}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tools/setup/check_private_reads.py")
 endif()
+
+# ==== tests find the game files ==== The tests run from build/<preset>/..., so a checkout outside the folder that holds
+# 'skate 3 files' (skate3::game_files::search_up finds nothing there) left every test that looks the files up itself
+# (DLC packs, the front end's db.big) without them, and they aborted. Hand every test the configured SKATE3_FILES.
+function(skate3_tests_use_game_files dir)
+  get_property(_tests DIRECTORY "${dir}" PROPERTY TESTS)
+  foreach(_test IN LISTS _tests)
+    set_property(TEST "${_test}" DIRECTORY "${dir}" APPEND PROPERTY ENVIRONMENT "SKATE3_FILES=${SKATE3_FILES}")
+  endforeach()
+  get_property(_subdirs DIRECTORY "${dir}" PROPERTY SUBDIRECTORIES)
+  foreach(_sub IN LISTS _subdirs)
+    skate3_tests_use_game_files("${_sub}")
+  endforeach()
+endfunction()
+if(BUILD_TESTING AND SKATE3_HAVE_GAME_FILES)
+  skate3_tests_use_game_files("${CMAKE_CURRENT_SOURCE_DIR}")
+endif()

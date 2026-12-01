@@ -187,6 +187,9 @@ struct FrameInput {
     // cSequenceConnectorManager spot volumes). The players' reset sets it TRUE (Skate 2 PlayersData.Reset 0x82561E68 via
     // the Skate 2 port; the TU3 reset writer is not located: INFERRED), so outside a challenge manuals connect combos.
     bool manuals_are_connectors = true;
+    // ==== score parity ==== HOST: extra ticks the air reward waits for the landing grade (the viewer grades up to three
+    // ground ticks after touchdown, research/SCORE_PARITY_CLIPS.md); 0 = TU3's two-frame delay.
+    int reward_delay_extra = 0;
     bool score_over_skaters = false;
     std::array<bool, kTrickTypeCount> trick_type_enabled{true, true, true, true, true, true, true, true, true, true, true, true, true, true};
     // physics state
@@ -259,6 +262,13 @@ struct ScoreState {
     float hud_sequence_score = 0;         // (int)sequence + (int)trick, as TU3's integer HUD sum
     float pre_multiplied_hud_score = 0;
     int session_points = 0, line_points_int = 0, sequence_points = 0, trick_points = 0, hud_points = 0, finished_sequence_points = 0;
+    // ==== clean bonus HUD (port only, research/SCORE_PARITY_CLIPS.md Round 8) ==== the trick HUD's active number and line
+    // score for this tick. Normally hud_points / line_points_int. On a tick where the landed air's reward (clean x1.1,
+    // sketchy x0.9, manual, grind...) and the combo's bank both happen (the reward's two-tick delay ends on the third ground
+    // tick, the same tick a four-wheel landing stops being sequence worthy), they are the rewarded combo and the line
+    // before the bank, so the HUD shows the bonus in the active number first (retail: "1,767 -> 1,922 CLEAN") and the bank
+    // on the next tick, instead of the pre-bonus number vanishing while the line takes the bonus.
+    int display_sequence_points = 0, display_line_points = 0;
     float multiplier = 1.f;
     float momentum_points = 0, line_points = 0, line_seconds = 0, momentum_seconds = 0;
     bool in_sequence = false, running_out = false;
