@@ -401,6 +401,10 @@ public:
     bool has_visual_map() const;
     // Marks the swapchain for recreation; zero size pauses drawing (minimised).
     void resize(std::uint32_t width, std::uint32_t height);
+    // ==== vsync switch ==== on: FIFO (frames wait for the display refresh); off: IMMEDIATE, else MAILBOX. A change rebuilds the
+    // swapchain before the next frame (Game Settings > Mods > Other > VSync, config.ini vsync).
+    void set_vsync(bool);
+    bool vsync() const;
     // Takes effect on the next frame; render targets are rebuilt as needed.
     void set_resolution(const RenderResolution&);
     void set_upscale(UpscaleFilter); // next frame

@@ -9229,6 +9229,12 @@ void VulkanRenderer::resize(std::uint32_t width, std::uint32_t height) {
     impl_->requested_height = height;
     impl_->swapchain_dirty = true;
 }
+void VulkanRenderer::set_vsync(bool on) { // ==== vsync switch ==== create_swapchain picks the present mode from options.vsync
+    if (impl_->options.vsync == on) return;
+    impl_->options.vsync = on;
+    impl_->swapchain_dirty = true;
+}
+bool VulkanRenderer::vsync() const { return impl_->options.vsync; }
 bool VulkanRenderer::draw_frame(const FrameParams& p, Capture* capture) { return impl_->draw(p, capture); }
 bool VulkanRenderer::draw_offscreen(const FrameParams& p, Extent size, Capture& capture) { // ==== skater photo ====
     // The scene pass only: the passes that read or write other internal-size images (bloom / native output, the FE blurs, the
