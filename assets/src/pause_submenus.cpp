@@ -1874,14 +1874,26 @@ std::optional<AptValue> TextEntryPopup::native(std::string_view object, std::str
 // should be immidiatly interactable"; AGENTS.md "Confirmation menus"): a confirmation takes A / B / up / down from the frame it opens, not
 // once the movie's intro has called Game.IntroComplete (RetailScreen::ready). Up / down during the intro move the option at once; the
 // movie's picker is not up yet, so the moves are replayed to it when it is (update), and its highlight shows the option A picks.
+// (2026-12-01 later, user: "it takes the input but it doesnt like update the UI to say yes but it has it selected make it change
+// immidiatly too") The highlight waited for the intro: the first update now runs the intro to IntroComplete, as ConfirmPopup does
+// (retail shows the popup whole on its first frame, the user's capture), so the picker is up on the first frame drawn and a move
+// made before it is replayed in the same update.
 ChoicePopup::ChoicePopup(std::shared_ptr<const AptMovieContext> movie) : RetailScreen(std::move(movie), "Popup", {"Popup"}) { waits_for_intro_ = false; }
 void ChoicePopup::on_open() {
     index_ = std::clamp(default_option, 0, std::max(0, static_cast<int>(options.size()) - 1));
     pending_moves_ = 0;
+    shown_ = false;
     queue_state(0);
     if (auto* p = player()) p->root().set_visible(true); // ScreenManager.ShowScreen(id, 'true'), as TextEntryPopup
 }
 void ChoicePopup::update(double seconds) {
+    if (!shown_ && is_open() && !closing()) { // (one answered on its open frame is already playing its outro)
+        if (auto* p = player()) {
+            for (int n = 0; n < 64 && !intro_complete(); ++n) p->advance();
+            flush_states();
+        }
+        shown_ = true;
+    }
     RetailScreen::update(seconds);
     if (pending_moves_ == 0 || !intro_complete() || !ready()) return;
     const auto key = key_of(pending_moves_ > 0 ? FeInput::down : FeInput::up);

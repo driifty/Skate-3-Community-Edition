@@ -254,6 +254,17 @@ move made before it. Rule written down for every session: AGENTS.md "Project rul
 - Checked (hidden solo Spot Battle, local skate2-server, `build\game` Release): `=1` "down + A on the confirmation's first frame (402)",
   then "ONLINE left the challenge for the lobby" and the lobby on screen; `=2` the popup shot shows Yes lit (the early down replayed to
   the picker), then A left the challenge. NOT run: the boot sequence by hand, Party Play's end popups, the park editor's popups.
+- Follow-up (2026-12-01 later, user with a screenshot of the online pause menu: "it takes the input but it doesnt like update the UI to
+  say yes but it has it selected make it change immidiatly too also when like canceling the quit overlay it removes the darkening thing"):
+  - The highlight waited for the movie's intro (the replay ran at IntroComplete). `ChoicePopup::update` now runs the intro to
+    IntroComplete on the popup's first update, as Edit Skater's ConfirmPopup does (retail shows the popup whole on its first frame), so
+    the picker is up on the first frame drawn and an early move is replayed in that same update.
+  - Quit Session still closed the crossbar when chosen (from before it asked): its confirmation then opened as a screen of its own and
+    No / B brought the crossbar back without its dark blur. It is now one of the rows that ask over the crossbar (PauseFrontEnd::input,
+    with Leave / End Challenge): the crossbar and its blur stay under the popup.
+  - Test aids: `SKATE3_ONLINE_TEST_LEAVE_AT_ONCE=2` also shoots the frame after the early down (leave_popup_first.png);
+    `SKATE3_ONLINE_TEST_QUIT_CANCEL=1` (with SKATE3_ONLINE_TEST_QUIT_AFTER_LEAVE=1) answers Quit Session's confirmation with B and shoots
+    the menu before (quit_row.png) and after (quit_cancelled.png).
 
 ## Pictures without the custom renderer (2026-12-01, "rendering a preview should turn off the custom renderer same with the edit skater photo")
 

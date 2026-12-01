@@ -19738,7 +19738,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             static const std::string online_leave_shots=[]{char* e=nullptr;std::size_t n=0;std::string v;if(_dupenv_s(&e,&n,"SKATE3_ONLINE_SHOTS")==0&&e)v=e;std::free(e);return v;}();
                             static int online_leave_step=0,online_leave_tries=0;static std::uint64_t online_leave_frame=0;
                             const auto online_leave_shot=[&](const char* online_shot_name){if(!online_leave_shots.empty())viewer.request_screenshot(std::filesystem::path(online_leave_shots)/online_shot_name);};
-                            if(online_leave_tick>=0&&online_leave_step<8&&viewer.presented_frames()>=online_leave_frame){
+                            if(online_leave_tick>=0&&(online_leave_step<8||(online_leave_step>=20&&online_leave_step<23))&&viewer.presented_frames()>=online_leave_frame){
                                 online_leave_frame=viewer.presented_frames()+10;
                                 if(online_leave_step==0){
                                     if(online_host&&online_host->running()&&static_cast<long long>(online_host->processed())>=online_leave_tick&&online.can_leave_challenge()){
@@ -19753,12 +19753,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                     online_leave_frame=viewer.presented_frames()+1;
                                     if(menu->pause_frontend().crossbar_popup_open()&&online_leave_at_once==2){ // down only: the shot 40 frames on shows Yes lit
                                         std::cout<<"ONLINE leave test: down on the confirmation's first frame ("<<viewer.presented_frames()<<")\n";
-                                        menu->input(assets::FeInput::down);online_leave_step=4;online_leave_frame+=40;}
+                                        menu->input(assets::FeInput::down);online_leave_shot("leave_popup_f0.png"); // this frame, then the next three
+                                        online_leave_step=20;online_leave_frame=viewer.presented_frames()+1;}
                                     else if(menu->pause_frontend().crossbar_popup_open()){
                                         std::cout<<"ONLINE leave test: down + A on the confirmation's first frame ("<<viewer.presented_frames()<<")\n";
                                         menu->input(assets::FeInput::down);menu->input(assets::FeInput::select);
                                         online_leave_step=6;online_leave_frame+=110;}
                                     else if(++online_leave_tries>200){std::cout<<"ONLINE leave test: no confirmation opened\n";online_leave_step=8;}}
+                                else if(online_leave_step>=20&&online_leave_step<23){ // the frames after the early down, one shot each
+                                    const std::string online_shot="leave_popup_f"+std::to_string(online_leave_step-19)+".png";online_leave_shot(online_shot.c_str());
+                                    online_leave_frame=viewer.presented_frames()+1;if(++online_leave_step==23){online_leave_step=4;online_leave_frame+=40;}}
                                 else if(online_leave_step==3){menu->input(assets::FeInput::down);online_leave_step=4;}
                                 else if(online_leave_step==4){online_leave_shot("leave_popup.png");online_leave_step=5;}
                                 else if(online_leave_step==5){menu->input(assets::FeInput::select);online_leave_step=6;online_leave_frame+=110;std::cout<<"ONLINE leave test: answered Yes\n";}
@@ -19768,19 +19772,30 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             }
                             // test aid: env SKATE3_ONLINE_TEST_QUIT_AFTER_LEAVE=1 (with SKATE3_ONLINE_TEST_LEAVE): three seconds after leaving, the
                             // pause menu again, every row of every tab logged ("ONLINE quit test row"), Quit Session taken if one is listed.
+                            // SKATE3_ONLINE_TEST_QUIT_CANCEL=1: B on the confirmation instead, with shots of the menu before (quit_row.png) and
+                            // after (quit_cancelled.png): the crossbar keeps its dark blur.
                             static const bool online_quit_test=[]{char* e=nullptr;std::size_t n=0;bool v=false;if(_dupenv_s(&e,&n,"SKATE3_ONLINE_TEST_QUIT_AFTER_LEAVE")==0&&e&&*e=='1')v=true;std::free(e);return v;}();
+                            static const bool online_quit_cancel=[]{char* e=nullptr;std::size_t n=0;bool v=false;if(_dupenv_s(&e,&n,"SKATE3_ONLINE_TEST_QUIT_CANCEL")==0&&e&&*e=='1')v=true;std::free(e);return v;}();
                             static int online_quit_step=0,online_quit_tries=0;static std::uint64_t online_quit_frame=0;
                             if(online_quit_test&&online_leave_step==8&&online_quit_step<6&&viewer.presented_frames()>=online_quit_frame){
                                 online_quit_frame=viewer.presented_frames()+10;
+                                const auto online_blur_log=[&](const char* when){const auto& b=menu->pause_frontend().blur();
+                                    std::cout<<"ONLINE quit test blur "<<when<<": requested "<<b.requested<<" enabled "<<b.enabled<<" dark "<<b.dark<<" lit "<<b.lit
+                                             <<" tint "<<b.tint[0]<<','<<b.tint[1]<<','<<b.tint[2]<<" radius "<<b.radius[0]<<','<<b.radius[1]<<'\n';};
                                 if(online_quit_step==0){online_quit_step=1;online_quit_frame+=180;}
                                 else if(online_quit_step==1){if(!menu->active())menu->toggle();online_quit_step=2;online_quit_frame+=30;
                                     std::cout<<"ONLINE quit test: menu opened (host "<<online.is_host()<<", round busy "<<online.round_busy()<<", can leave "<<online.can_leave_challenge()<<")\n";}
                                 else if(online_quit_step==2){
                                     const auto row=menu->selected_crossbar_item();
                                     std::cout<<"ONLINE quit test row "<<online_quit_tries/8<<'/'<<online_quit_tries%8<<' '<<row<<'\n';
-                                    if(row=="QuitSession"){menu->input(assets::FeInput::select);online_quit_step=3;online_quit_frame+=30;}
+                                    if(row=="QuitSession"&&online_quit_cancel&&online_quit_tries>=0){online_leave_shot("quit_row.png");online_blur_log("before");online_quit_tries=-1;} // the shot first, select next pass
+                                    else if(row=="QuitSession"){menu->input(assets::FeInput::select);online_quit_step=3;online_quit_frame+=30;}
                                     else if(++online_quit_tries>40){std::cout<<"ONLINE quit test: no Quit Session row\n";online_quit_step=6;}
                                     else menu->input(online_quit_tries%8==0?assets::FeInput::tab_next:assets::FeInput::down);}
+                                else if(online_quit_step==3&&online_quit_cancel){online_leave_shot("quit_popup.png");menu->input(assets::FeInput::back);online_quit_step=5;online_quit_frame+=30;
+                                    std::cout<<"ONLINE quit test: cancelled (B), popup "<<(menu->pause_frontend().crossbar_popup_open()?"open":"closed")<<", menu "<<(menu->active()?"open":"closed")<<'\n';}
+                                else if(online_quit_step==5&&online_quit_cancel){online_leave_shot("quit_cancelled.png");online_blur_log("after the cancel");online_quit_step=6;
+                                    std::cout<<"ONLINE quit test: after the cancel the menu is "<<(menu->active()?"open":"closed")<<", in a game "<<online.in_game()<<'\n';}
                                 else if(online_quit_step==3){online_leave_shot("quit_popup.png");menu->input(assets::FeInput::down);online_quit_step=4;} // the confirmation opens on No: down to Yes
                                 else if(online_quit_step==4){menu->input(assets::FeInput::select);online_quit_step=5;online_quit_frame+=120;std::cout<<"ONLINE quit test: answered Yes\n";}
                                 else{std::cout<<"ONLINE quit test: after Quit Session in a game "<<online.in_game()<<", menu "<<(menu->active()?"open":"closed")<<'\n';online_quit_step=6;}

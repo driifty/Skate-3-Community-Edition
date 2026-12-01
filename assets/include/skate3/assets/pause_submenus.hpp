@@ -557,6 +557,7 @@ protected:
 private:
     int index_ = 0;
     int pending_moves_ = 0; // up / down taken during the intro, replayed to the movie's picker once it is up
+    bool shown_ = false;    // the first update ran the intro to IntroComplete
 };
 
 class TextEntryPopup final : public RetailScreen {

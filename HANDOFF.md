@@ -68,6 +68,13 @@ exists with stuck sounds it happens when switching maps")
   sections). Test folder `... - bug fixes` = build 137697 (this work, before the merge of main 30f2849c).
 - COMMITTED 8308a4be on `bugfix-nov30`, main 30f2849c (the VSync switch) merged into it, main fast-forwarded to the merge (user: "omg merge
   that rn into main"). NOT pushed.
+- build-dist\playtest = build 739880 from main bec492a9 (user: "Refresh the playtest"; its own launcher.exe of 19:01, built from
+  40986ea2, put back: the worktree's launcher\dist predates the setup wizard removal; hidden smoke start clean, gamedata put back).
+- Follow-up (user, with a screenshot of the online pause menu: "it takes the input but it doesnt like update the UI to say yes ... also
+  when like canceling the quit overlay it removes the darkening thing"): ChoicePopup runs its intro to IntroComplete on its first update
+  (the highlight moves the frame after the press: hidden online run, shots of each frame); Quit Session's confirmation opens over the
+  crossbar like Leave / End Challenge (it closed the crossbar first: No brought it back unblurred); the blur is the same before and after
+  a B (requested, tint 90/85/81, radius 8). research/BUGFIX_NOV30.md "Confirmation menus act at once". UNCOMMITTED on bugfix-nov30.
 
 COMMUNITY EDITION: VSYNC SWITCH IN MODS > OTHER + NO LAUNCHER SETUP WIZARD (2026-12-01, main, CE main session; user: "why does my game not go
 above 240fps even if i press f3 to unlock or set the cap to 0", then "yes add it in the other thing", then "dont worry about a test build do it

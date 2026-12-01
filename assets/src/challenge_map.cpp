@@ -794,15 +794,17 @@ void PauseFrontEnd::input(FeInput input) {
                 challenge_action_=item->name;crossbar_.close();state_=State::closed;
                 events.push_back("FE challenge action "+item->name);
             } else if(item->name=="LeaveChallenge"||item->name=="ChallengeOptions"||item->name=="EndChallenge"||
-                      item->name=="SignIn"){ // ==== online 0.3.6 ==== a popup over the crossbar (==== EA Nation sign-in / sign-out ==== too)
+                      item->name=="SignIn"||item->name=="QuitSession"){ // ==== online 0.3.6 ==== a popup over the crossbar (==== EA Nation sign-in / sign-out ==== too)
                 // ==== online ==== Leave Challenge asks first, as the Party Play rows do: the crossbar stays up and the host shows the
-                // No / Yes popup over it (confirm_crossbar_row).
+                // No / Yes popup over it (confirm_crossbar_row). Quit Session too since it asks (2026-11-30): it used to close the
+                // crossbar first, so its popup opened as a screen of its own and No brought the crossbar back without its dark blur
+                // (user 2026-12-01: "when like canceling the quit overlay it removes the darkening thing").
                 online_action_=item->name;
                 events.push_back("FE online action "+item->name+" (asks first)");
-            } else if(item->name=="OnlineChallengeMap"||item->name=="OnlineStartChallenge"||item->name=="QuitSession"||
+            } else if(item->name=="OnlineChallengeMap"||item->name=="OnlineStartChallenge"||
                       (item->name=="PlayerList"&&!(screens_.contains("PlayerList")&&player_list_ready&&player_list_ready()))){
-                // ==== online ==== the online modes' Multiplayer rows the host acts on: the menu closes (Start Challenge, Quit
-                // Session; the Player List alone in the session, whose popup is the host's).
+                // ==== online ==== the online modes' Multiplayer rows the host acts on: the menu closes (Start Challenge; the
+                // Player List alone in the session, whose popup is the host's).
                 online_action_=item->name;crossbar_.close();state_=State::closed;
                 events.push_back("FE online action "+item->name);
             } else if (item->sub_option_kind >= 0 && crossbar_.model().num_sub_options() > 0) { // row select 0x8261BC30 -> 0x8261DA58
