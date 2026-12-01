@@ -432,6 +432,10 @@ public:
     const sm::ChallengeDatabase::Challenge& challenge() const { return challenge_; }
     const std::vector<Player>& players() const { return players_; }
     int shown() const { return shown_; }
+    // ==== session marker ==== the round's marker requests (teleport_player / session_marker), each taken once (main.cpp marker step)
+    bool take_marker_spawn() { return std::exchange(marker_spawn_request_, false); }
+    bool take_marker_set() { return std::exchange(marker_set_request_, false); }
+    bool take_marker_clear() { return std::exchange(marker_clear_request_, false); }
     bool pinned() const { return pinned_; }
     // The challenge's VisualIndicators nodes now up (every group): a location's world matrix (row-major, row 3 = position),
     // its ribbon_indicator / ribbon_spline_colour keys. Type 1 (a world-space arena spline): arena_spline, drawn by main.cpp.
@@ -582,12 +586,20 @@ public:
         if (show_player) show_player(id, p.recipe);
         if (p.placed && teleport) {
             teleport(p.at, spawn_on_board_);
+            marker_spawn_request_ = true; // ==== session marker ==== HOST: this turn's start becomes the marker (user 2026-12-01)
             position_ = {p.at[12], p.at[13], p.at[14]}; // the skater is there now (a later swap in this tick must not keep the old spot)
         }
         log.push_back("PARTY_PLAY active player " + std::to_string(id + 1) + " (" + p.recipe + ")");
     }
-    void teleport_player(sm::ChallengeRuntime& rt, int id, const std::string& locator, int pos, bool, double seconds, bool set_local) override {
+    void teleport_player(sm::ChallengeRuntime& rt, int id, const std::string& locator, int pos, bool reposition_marker, double seconds, bool set_local) override {
         if (id < 0 || id >= player_count()) return;
+        // ==== session marker ==== AI.RepositionAI's repositionMarker (RECOVERED, TU3 TeleportPlayerNow 0x82D550A8: only the local player,
+        // forced): the start becomes the session marker. One controller plays every turn here, so the local player is the one teleported
+        // with the flag (the graphs pass it for the player whose turn starts). User 2026-12-01: "challenges dont set marker on spawn".
+        if (reposition_marker) {
+            marker_spawn_request_ = true;
+            log.push_back("PARTY_PLAY the start " + locator + " becomes the session marker (AI.RepositionAI repositionMarker, player " + std::to_string(id + 1) + ")");
+        }
         if (custom_ && !index_.locations.contains(locator)) custom_location(locator, custom_->start); // a custom map's game: any other location it names is its start
         const auto it = index_.locations.find(locator);
         if (it == index_.locations.end()) { log.push_back("PARTY_PLAY teleport: no location " + locator + " (player " + std::to_string(id + 1) + ")"); return; }
@@ -616,6 +628,7 @@ public:
             p.inside.clear();
             if (id == shown_ && teleport) {
                 teleport(m, spawn_on_board_);
+                marker_spawn_request_ = true; // ==== session marker ==== HOST: the start becomes the marker (user 2026-12-01)
                 position_ = {m[12], m[13], m[14]}; // the skater is there now (set_active_player keeps the old player's spot)
             }
             // TeleportPlayer's last argument: this player becomes the local one (SetLocalIndex + SetPlayer), swapped in here
@@ -688,7 +701,11 @@ public:
     int trick_index(int id) const override { return id; } // INFERRED: TrickScoringSettings::LookupTrick's index = the scorable id here
     std::optional<std::pair<int, bool>> last_trick(int id) const override { const auto it = last_trick_.find(id); if (it == last_trick_.end()) return std::nullopt; return it->second; }
     double random(double lo, double hi) override { std::uniform_real_distribution<double> d(lo, hi); return d(rng_); }
-    void session_marker(bool) override {}
+    // ==== session marker ==== SessionMarker.SetSessionMarker (a forced marker at the player as he stands) / ClearSessionMarker
+    void session_marker(bool set) override {
+        (set ? marker_set_request_ : marker_clear_request_) = true;
+        log.push_back(std::string("PARTY_PLAY SessionMarker.") + (set ? "SetSessionMarker" : "ClearSessionMarker"));
+    }
     void reset_dmos() override {}
 
 private:
@@ -932,6 +949,7 @@ private:
     std::function<void()> pending_done_; // an NIS that completed at once: its completion runs on the next update
     std::map<int, std::vector<V>> presentation_events_; // ChallengePresentation groups' events
     bool pinned_ = false;
+    bool marker_spawn_request_ = false, marker_set_request_ = false, marker_clear_request_ = false; // ==== session marker ====
     std::map<int, std::map<std::string, Indicator>> indicator_groups_; // VisualIndicators groups by CreateGroup id
     int shown_ = -1, input_ = 0;
     std::array<float, 3> position_{};

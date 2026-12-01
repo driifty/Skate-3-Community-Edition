@@ -7495,6 +7495,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // then puts it in the animation pose at the new root (reset_to_animation 82BE27B0).
         // ==== session marker ==== (session_marker.hpp): the marker, the LB + D-pad down edge waiting for the next tick.
         viewer::marker::SessionMarker session_marker;bool marker_set_pending=false,marker_down_held=false;std::uint64_t marker_test_clock=0; // --marker-test ticks (lab.ticks() restarts at a reset)
+        bool marker_from_round=false; // ==== session marker ==== the marker was set by a running online / Party Play round (its start)
+        bool challenge_start_mark=false; // ==== session marker ==== an accepted career challenge has just put the player at its start
         float marker_progress=0.f; // the last tick's cMsgTeleport value (the static), held across frames that run no tick
         // The marker's return data (SetSessionMarker 8289B6D8: transform +5376, foot-forward +5444, isOnBoard +5452) and this
         // tick's 82591E30 inputs (the respawn observation below: riding = effective deck + 0.2 m re-headed along the deck
@@ -13277,27 +13279,53 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             history.note(e);
         };
         const auto marker_step=[&](bool set,bool use)->std::pair<viewer::marker::SessionMarker::Result,bool>{
+            bool spawn_mark=false; // a challenge's start as the marker, forced
+            bool forced_set=false; // SessionMarker.SetSessionMarker of a running challenge: the player as he stands, forced
+            // TeleportPlayerNow posts cMsgSetSessionMarker after the move: here a few marker steps after the request, once the teleport
+            // has put the player at the start (the marked transform is the player's there; TU3: the raw spawn matrix). Steps, not
+            // ticks: an accept's respawn restarts the tick count.
+            static int spawn_mark_wait=0;
+            // HOST (user 2026-12-01: "challenges dont set marker on spawn, including online"): every challenge spawn marks its start, the
+            // accept of a career challenge (MISSION_SPAWN) as an online round's or a Party Play turn's start below. TU3 marks only the
+            // spawns whose graph passes AI.RepositionAI's repositionMarker (objectives, own the spot, 1-up; marker-on-spawn-report.md).
+            if(std::exchange(challenge_start_mark,false)){spawn_mark_wait=3;std::cout<<"MARKER the accepted challenge's start asked for at tick "<<lab.ticks()<<std::endl;}
 #if defined(SKATE3_HAS_CHALLENGE)
-            bool spawn_mark=false; // ==== career story ==== the challenge start as the marker (AI.RepositionAI repositionMarker)
+            if(challenge_bridge&&challenge_bridge->take_marker_spawn()){spawn_mark_wait=3;std::cout<<"MARKER the challenge start asked for (AI.RepositionAI repositionMarker) at tick "<<lab.ticks()<<std::endl;}
+#endif
+#if defined(SKATE3_HAS_MISSIONS)
+            // ==== online / Party Play ==== the round's own marker requests (online_challenge.hpp / party_play_host.hpp take_marker_*): its
+            // start teleports, SessionMarker.SetSessionMarker / ClearSessionMarker as TU3 (both forced). TU3 clears the marker when the
+            // challenge completes (cChallengeSimManager::CompleteChallenge 0x82D573D8 posts cMsgClearSessionMarker): a marker the round
+            // set is cleared when the round ends.
+            const bool party_round=party&&party->running(),online_round=online_host&&online_host->running();
+            {
+                static bool round_was_running=false;
+                const auto take=[&](auto& host,const char* who){
+                    if(host.take_marker_spawn()){spawn_mark_wait=3;std::cout<<"MARKER the "<<who<<" round's start asked for at tick "<<lab.ticks()<<std::endl;}
+                    if(host.take_marker_clear()){session_marker.clear();marker_from_round=false;std::cout<<"MARKER cleared by the "<<who<<" round (ClearSessionMarker)"<<std::endl;}
+                    if(host.take_marker_set()){forced_set=true;std::cout<<"MARKER set by the "<<who<<" round (SetSessionMarker)"<<std::endl;}};
+                if(party_round)take(*party,"Party Play");
+                if(online_round)take(*online_host,"online");
+                const bool round=party_round||online_round;
+                if(round_was_running&&!round&&marker_from_round){session_marker.clear();marker_from_round=false;std::cout<<"MARKER the round's marker cleared: the round ended (CompleteChallenge)"<<std::endl;}
+                round_was_running=round;
+            }
+#endif
+            if(spawn_mark_wait>0&&--spawn_mark_wait==0)spawn_mark=true;
+#if defined(SKATE3_HAS_CHALLENGE)
             if(challenge_bridge){ // ==== career story ==== the running challenge's marker overrides and requests (ChallengeBridge)
-                // TeleportPlayerNow posts cMsgSetSessionMarker after the move: here a few ticks after the request, once the accept /
-                // restart has put the player at the start (the marked transform is the player's there; TU3: the raw spawn matrix)
-                static int spawn_mark_wait=0; // marker steps to go (the accept's respawn restarts the tick count, so steps, not ticks)
-                if(challenge_bridge->take_marker_spawn()){spawn_mark_wait=3;std::cout<<"MARKER the challenge start asked for (AI.RepositionAI repositionMarker) at tick "<<lab.ticks()<<std::endl;}
-                if(spawn_mark_wait>0&&--spawn_mark_wait==0)spawn_mark=true;
                 if(set&&!spawn_mark&&!challenge_bridge->marker_set_allowed()){set=false;static std::uint64_t told=0;if(told!=lab.ticks()/600){told=lab.ticks()/600;std::cout<<"MARKER set refused: the challenge disables it (DisableSetSessionMarker)"<<std::endl;}}
                 if(use&&!challenge_bridge->marker_use_allowed())use=false;
                 if(challenge_bridge->take_marker_clear()){session_marker.clear();std::cout<<"MARKER cleared by the challenge (ClearSessionMarker)"<<std::endl;}
-                if(challenge_bridge->take_marker_set()){set=true;std::cout<<"MARKER set by the challenge (SetSessionMarker)"<<std::endl;}
+                if(challenge_bridge->take_marker_set()){forced_set=true;std::cout<<"MARKER set by the challenge (SetSessionMarker)"<<std::endl;}
             }
 #endif
 #if defined(SKATE3_HAS_MISSIONS)
-            // ==== online / Party Play ==== HOST (user 2026-11-29: "you shouldnt be able to use set and teleport to marker while in
-            // challenge"): no session marker while an online round or a Party Play round runs (TU3's VerifyChallengeOkToSet and
-            // the rounds' marker natives are not ported; the career's challenges disable it through ChallengeBridge above).
-            if((set||use)&&((party&&party->running())||(online_host&&online_host->running()))){
-                static std::uint64_t told=0;if(told!=lab.ticks()/600+1){told=lab.ticks()/600+1;std::cout<<"MARKER "<<(set?"set":"use")<<" refused: a "<<(party&&party->running()?"Party Play":"online")<<" round is running"<<std::endl;}
-                set=use=false;}
+            // HOST (user 2026-11-29: "you shouldnt be able to use set and teleport to marker while in challenge"): while an online or
+            // Party Play round runs the player sets no marker of his own (TU3's VerifyChallengeOkToSet), and returns only to the one the
+            // round set (its start), not to one placed before the round.
+            if((party_round||online_round)&&set){static std::uint64_t told=0;if(told!=lab.ticks()/600+1){told=lab.ticks()/600+1;std::cout<<"MARKER set refused: a "<<(party_round?"Party Play":"online")<<" round is running"<<std::endl;}set=false;}
+            if((party_round||online_round)&&use&&!marker_from_round){static std::uint64_t told=0;if(told!=lab.ticks()/600+1){told=lab.ticks()/600+1;std::cout<<"MARKER use refused: the round set no marker (a "<<(party_round?"Party Play":"online")<<" round is running)"<<std::endl;}use=false;}
 #endif
             const bool off_board=rf::state_category(state)==500u;
             const auto& tu3=off_board||publication.state_59?marker_offboard_82591E30:marker_riding_82591E30;
@@ -13308,8 +13336,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // reset (State69) and, while wiping out (State59), the bail's auto reset not armed yet (PhysOut Skeleton+604 = the
             // Wipeout300 Fill's copy of wipeoutState+569, set by ShouldTeleport 82D3E980 with the 0.5 s fade-out timer). A bail
             // still flailing / sliding may return; once it has settled into its auto respawn it may not (RECOVERED).
-            const bool safe=spawn_mark||(state!=PS::Teleporting&&!wipeout_teleport_pending&&!(publication.state_59&&wipeout_reset_armed_604));
-            if(spawn_mark){set=true;use=false;} // force 1 (PlayerUI::ReceiveSetSessionMarkerMsg 0x82899E08): no refusal
+            const bool forced=spawn_mark||forced_set; // force 1 (PlayerUI::ReceiveSetSessionMarkerMsg 0x82899E08): no refusal
+            const bool safe=forced||(state!=PS::Teleporting&&!wipeout_teleport_pending&&!(publication.state_59&&wipeout_reset_armed_604));
+            if(forced){set=true;use=false;}
             const auto r=session_marker.tick(set,use,here,safe);
             if(menu){ // UpdateSessionMarker 82898FC8 -> GlobalFEPlaySound: fe cellphone_place_marker / cellphone_marker_error / cellphone_goto_marker
                 using E=viewer::marker::SessionMarker::Event;
@@ -13318,9 +13347,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 else if(r.event==E::teleport)menu->queue_fe_sound(0xD28F7F21u);
             }
             if(r.event==viewer::marker::SessionMarker::Event::placed){
+#if defined(SKATE3_HAS_MISSIONS)
+                marker_from_round=forced&&((party&&party->running())||(online_host&&online_host->running())); // the round's own marker
+#endif
                 if(tu3){marker_return=*tu3;marker_return->on_board=spawn_mark||!off_board;}else marker_return.reset(); // (the spawn mark is stored on board)
                 std::cout<<"MARKER tick "<<lab.ticks()<<" placed at "<<here[3][0]<<','<<here[3][1]<<','<<here[3][2]<<(tu3?(off_board?" (off board)":" (on board)"):" (HOST deck)")
-                         <<(spawn_mark?" (the challenge start: AI.RepositionAI repositionMarker)":"")<<'\n';
+                         <<(spawn_mark?" (a challenge's start)":forced?" (SessionMarker.SetSessionMarker)":"")<<'\n';
 #if defined(SKATE3_HAS_MISSIONS)
                 if(mission_host)mission_host->note_session_marker_set(); // ==== career chain ==== ObjectiveSessionMarker.JustSetSessionMarker (cMsgSetMarker)
 #endif
@@ -15969,6 +16001,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     }
                 }
                 if(mission_host->accepts()!=mission_spawn_accepts){mission_spawn_accepts=mission_host->accepts(); // every accept, including an end-screen Retry
+                    challenge_start_mark=true; // ==== session marker ==== the start becomes the marker once the player stands there (marker_step)
                     // ==== missions ==== accepting a challenge places the player at its retail-authored start locator.
                     // Prefer the mission-local start over the signup transform. The host deck spawn lift is +1 m.
                     // ==== career chain ==== objectives_shared countdown: AI.RepositionAI(LocalPlayerID, StartLocation, ..., SpawnOffboard) is a
@@ -16907,7 +16940,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(!b.entered){b.entered=true;if(auto* press=menu->boot_screen(true);press&&press->is_open())press->close();
                             if(warning){warning->open();menu->queue_fe_sound(0x17CECF40u);}std::cout<<"BOOT_STAGE autosave warning"<<(warning?"":" (no movie)")<<std::endl;}
                         if(!warning)next(6);
-                        else if(warning->ready()&&(pressed&XINPUT_GAMEPAD_A)){warning->close();std::cout<<"BOOT autosave warning: Continue"<<std::endl;next(6);}
+                        // b.ms>0: a press from the frame after it opened. Popups act at once (no wait for the intro: confirmation menus
+                        // act at once, AGENTS.md), so the A that took Press Start (stage 4, this same pass) must not also close the warning.
+                        else if(b.ms>0.&&warning->ready()&&(pressed&XINPUT_GAMEPAD_A)){warning->close();std::cout<<"BOOT autosave warning: Continue"<<std::endl;next(6);}
                     }
                     if(b.stage==6){ // black with the loading tag (EnableLoadingTag(true)) until the DLC flow's popup
                         if(!b.entered){b.entered=true;menu->set_boot_wheel(true);}
@@ -19670,7 +19705,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(menu){
                         { // test aid (HOST): env SKATE3_ONLINE_TEST_LEAVE=<round tick>: from that tick of a round this client opens the pause
                           // menu, walks its rows to Leave Challenge, takes it and answers Yes; with SKATE3_ONLINE_SHOTS=<dir> PNGs of the
-                          // row (leave_row.png), the popup (leave_popup.png) and the game two seconds later (leave_after.png).
+                          // row (leave_row.png), the popup (leave_popup.png) and the game two seconds later (leave_after.png). With
+                          // SKATE3_ONLINE_TEST_LEAVE_AT_ONCE=1 it answers down + A on the confirmation's first frame, during its intro; =2
+                          // only down there, then the popup shot and A as usual (confirmation menus act at once: AGENTS.md, user rule 2026-12-01).
+                            static const int online_leave_at_once=[]{char* e=nullptr;std::size_t n=0;int v=0;if(_dupenv_s(&e,&n,"SKATE3_ONLINE_TEST_LEAVE_AT_ONCE")==0&&e&&*e)v=std::atoi(e);std::free(e);return v;}();
                             static const long long online_leave_tick=[]{char* e=nullptr;std::size_t n=0;long long v=-1;if(_dupenv_s(&e,&n,"SKATE3_ONLINE_TEST_LEAVE")==0&&e&&*e)v=std::atoll(e);std::free(e);return v;}();
                             static const std::string online_leave_shots=[]{char* e=nullptr;std::size_t n=0;std::string v;if(_dupenv_s(&e,&n,"SKATE3_ONLINE_SHOTS")==0&&e)v=e;std::free(e);return v;}();
                             static int online_leave_step=0,online_leave_tries=0;static std::uint64_t online_leave_frame=0;
@@ -19685,7 +19723,17 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                     if(menu->selected_crossbar_item()=="LeaveChallenge"){online_leave_shot("leave_row.png");online_leave_step=2;online_leave_frame+=20;}
                                     else if(++online_leave_tries>60){std::cout<<"ONLINE leave test: no Leave Challenge row\n";online_leave_step=8;}
                                     else menu->input(online_leave_tries%8==0?assets::FeInput::tab_next:assets::FeInput::down);}
-                                else if(online_leave_step==2){menu->input(assets::FeInput::select);online_leave_step=3;online_leave_frame+=30;}
+                                else if(online_leave_step==2){menu->input(assets::FeInput::select);online_leave_step=3;online_leave_frame=online_leave_at_once?viewer.presented_frames()+1:online_leave_frame+30;}
+                                else if(online_leave_step==3&&online_leave_at_once){ // the confirmation's first frame: down + A at once, no wait
+                                    online_leave_frame=viewer.presented_frames()+1;
+                                    if(menu->pause_frontend().crossbar_popup_open()&&online_leave_at_once==2){ // down only: the shot 40 frames on shows Yes lit
+                                        std::cout<<"ONLINE leave test: down on the confirmation's first frame ("<<viewer.presented_frames()<<")\n";
+                                        menu->input(assets::FeInput::down);online_leave_step=4;online_leave_frame+=40;}
+                                    else if(menu->pause_frontend().crossbar_popup_open()){
+                                        std::cout<<"ONLINE leave test: down + A on the confirmation's first frame ("<<viewer.presented_frames()<<")\n";
+                                        menu->input(assets::FeInput::down);menu->input(assets::FeInput::select);
+                                        online_leave_step=6;online_leave_frame+=110;}
+                                    else if(++online_leave_tries>200){std::cout<<"ONLINE leave test: no confirmation opened\n";online_leave_step=8;}}
                                 else if(online_leave_step==3){menu->input(assets::FeInput::down);online_leave_step=4;}
                                 else if(online_leave_step==4){online_leave_shot("leave_popup.png");online_leave_step=5;}
                                 else if(online_leave_step==5){menu->input(assets::FeInput::select);online_leave_step=6;online_leave_frame+=110;std::cout<<"ONLINE leave test: answered Yes\n";}

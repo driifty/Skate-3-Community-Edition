@@ -545,6 +545,13 @@ public:
     float loading_fade() const { return fades_.loading_alpha(); }
     bool finished() const { return context_ && context_->challenge_completed; }
     int local() const { return local_; }
+    // ==== session marker ==== the round's marker requests (teleport_player / session_marker), each taken once. HOST (user 2026-12-01:
+    // "challenges dont set marker on spawn, including online"): every teleport that puts this game's skater at the round's start asks for
+    // the marker there too, not only a Skate 3 RepositionAI with repositionMarker (Skate 2's online graphs, which this port runs, never pass
+    // it: their fourth argument is a location).
+    bool take_marker_spawn() { return std::exchange(marker_spawn_request_, false); }
+    bool take_marker_set() { return std::exchange(marker_set_request_, false); }
+    bool take_marker_clear() { return std::exchange(marker_clear_request_, false); }
     std::uint32_t processed() const { return processed_; }
     // The scene this game is counting (start_scene), for the picture (nis_show.hpp): its name, its length and how much of it
     // has run in simulation ticks, and a number that changes with every scene started. Read only: the round does not depend on it.
@@ -706,7 +713,15 @@ public:
     }
     // AI.RepositionAI: the player is teleporting from now (it paces until its facts say the teleport finished) and, moved
     // with the camera, is the turn player. Only the local player's skater moves here; every other game moves its own.
-    void teleport_player(sm::ChallengeRuntime& rt, int id, const std::string& locator, int pos, bool, double seconds, bool set_local) override {
+    void teleport_player(sm::ChallengeRuntime& rt, int id, const std::string& locator, int pos, bool reposition_marker, double seconds, bool set_local) override {
+        // ==== session marker ==== AI.RepositionAI's repositionMarker (RECOVERED, TU3 TeleportPlayerNow 0x82D550A8: after the move, only for
+        // this game's own player, cMsgSetSessionMarker with force 1): the start becomes the session marker. main.cpp's marker step takes
+        // the request (take_marker_spawn) and marks the player a few steps later, once the teleport has landed, as the career's
+        // ChallengeBridge does. User 2026-12-01: "challenges dont set marker on spawn, including online".
+        if (reposition_marker && id == local_) {
+            marker_spawn_request_ = true;
+            log.push_back("ONLINE_CHALLENGE the start " + locator + " becomes the session marker (AI.RepositionAI repositionMarker)");
+        }
         if (skate2_graph_) return teleport_player_skate2(rt, id, locator, pos, seconds, set_local);
         if (id < 0 || id >= player_count()) return;
         const auto it = index_.locations.find(locator);
@@ -735,6 +750,7 @@ public:
             if (!moved || id != local_) return;
             const Matrix spot = online_spawn(locator, pos).value_or(m); // GetSpawnLocation(location, posID): the posID's spawn point
             if (teleport) teleport(spot, spawn_on_board_);
+            marker_spawn_request_ = true; // ==== session marker ==== HOST: the round's start becomes the marker (see take_marker_spawn)
             teleport_done_ = true; // this game's next facts say so (PhysOut: skaterteleportcomplete the frame after)
             log.push_back("ONLINE_CHALLENGE local skater to " + locator + " spawn " + std::to_string(pos) + where(online_spawn(locator, pos)));
         };
@@ -878,7 +894,12 @@ public:
     int trick_index(int id) const override { return facts_.catalog ? facts_.trick_index(id) : id; } // ==== online facts ==== GetTrickIndexFromScorableID
     std::optional<std::pair<int, bool>> last_trick(int id) const override { return seat(id) ? seat(id)->last_trick : std::nullopt; }
     double random(double lo, double hi) override { return random_.range(static_cast<float>(lo), static_cast<float>(hi)); }
-    void session_marker(bool) override {}
+    // ==== session marker ==== SessionMarker.SetSessionMarker (0x82D4E3D8: a forced marker at the player as he stands) / ClearSessionMarker
+    // (0x82D4E400), taken by main.cpp's marker step (take_marker_set / take_marker_clear)
+    void session_marker(bool set) override {
+        (set ? marker_set_request_ : marker_clear_request_) = true;
+        log.push_back(std::string("ONLINE_CHALLENGE SessionMarker.") + (set ? "SetSessionMarker" : "ClearSessionMarker"));
+    }
     void reset_dmos() override {}
     // ==== online ==== the Skate 2 natives (challenge_natives.hpp ChallengeGame): the frames of the tick being run
     bool skate2_graph() const override { return skate2_graph_; }
@@ -973,6 +994,7 @@ private:
             if (m) {
                 const Matrix spot = online_spawn(locator, pos).value_or(*m); // GetSpawnLocation(location, posID): the posID's spawn point
                 if (teleport) teleport(spot, spawn_on_board_);
+                marker_spawn_request_ = true; // ==== session marker ==== HOST: the round's start becomes the marker (see take_marker_spawn)
             }
             teleport_done_ = true; // this game's next facts say so
             log.push_back("ONLINE_CHALLENGE local skater to " + locator + " spawn " + std::to_string(pos) + where(online_spawn(locator, pos)));
@@ -1559,6 +1581,7 @@ private:
     std::uint32_t nis_delivered_ = 0;
     std::map<std::pair<std::int32_t, std::int32_t>, std::uint32_t> speech_delivered_;
     bool turn_based_ = false, spawn_on_board_ = true, pinned_ = false, teleport_done_ = false, completed_ = false, finished_reported_ = false;
+    bool marker_spawn_request_ = false, marker_set_request_ = false, marker_clear_request_ = false; // ==== session marker ====
     // ==== online ==== a Skate 2 graph round (set_skate2_graph) and what its natives asked of the local skater
     bool skate2_graph_ = false, manuals_connect_ = true, hom_visuals_ = true;
     // ==== online 0.3.6 ==== the extended rounds (the Rust port's Round / OnlineChallenge fields of the same names)

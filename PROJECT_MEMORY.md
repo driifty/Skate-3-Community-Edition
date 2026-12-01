@@ -195,6 +195,16 @@ ignored and local; no commits/uploads without explicit instruction.
   (`skate3_startup_viewer`, viewer/src/startup_preview.cpp) keep their own framed sk8popup rows but edit through the same
   `TextEdit` and key queue.
 
+## Confirmation menus (2026-12-01)
+
+- RULE (user, 2026-12-01, after the online Leave / Quit Session confirmation ignored the first presses: "the interaction of the leave menu
+  should be able to be interacted with instantly ... any confirmation menus should be immidiatly interactable"): every confirmation or
+  choice popup accepts input from the frame it opens. `RetailScreen::ready()` normally waits for the movie's `Game.IntroComplete`;
+  `assets::ChoicePopup` (pause_submenus.hpp: the crossbar's No / Yes confirmations via `PauseMenuHost::confirm_crossbar_row`, the park
+  flows' and the other `show_park_popup` choices) sets `waits_for_intro_ = false`. Up / down pressed during the intro change the option
+  at once and are replayed to the movie's picker when it is up, so the highlight shows what A will pick; the picker's own starting
+  `OnMenuHilight` is ignored then. A new confirmation uses ChoicePopup, or does the same.
+
 ## Sound (2026-11-13, branch `sounds`, merged)
 - Every gameplay and FE sound plays on `viewer/src/rwac/`: a C++ port of TU3's sound engine (RenderWare Audio Core, Splicer,
   AEMS, Nicotine MixMap, GlobalEffects) taken from Wispp's Skate 2 Rust rewrite (GPL-3.0, credit Wispp; user 2026-11-13: "see

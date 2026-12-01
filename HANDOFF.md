@@ -47,6 +47,19 @@ LIVE AREAS (as of 2026-11-30; the latest entry for each is in full below; GitHub
 
 ENTRIES, NEWEST FIRST
 
+COMMUNITY EDITION: CHALLENGE STARTS SET THE MARKER + CONFIRMATIONS ACT AT ONCE (2026-12-01, branch `bugfix-nov30` = main 323d3a55 + uncommitted
+edits, worktree ..\skate3-ce-edit-skater; user: "challenges dont set marker on spawn, including online", then "the interaction of the leave menu
+should be able to be interacted with instantly please make a note in the mds that any confirmation menus should be immidiatly interactable")
+- Marker: a challenge's spawn (career accept, online / Party Play round start, TU3 TeleportPlayerNow with repositionMarker, Lua
+  SessionMarker.Set / Clear) places the session marker 3 frames later; the round's end clears it. Files: online_challenge.hpp,
+  party_play_host.hpp, main.cpp marker step. Checked in a hidden solo Spot Battle; Party Play and career not run.
+- Confirmations: `assets::ChoicePopup` takes A / B / up / down from its first frame (early moves replayed to the movie's picker). The boot's
+  autosave warning now ignores the A that took Press Start (same pass). Rule in AGENTS.md + PROJECT_MEMORY.md "Confirmation menus".
+  Checked in hidden online runs (test aid SKATE3_ONLINE_TEST_LEAVE_AT_ONCE=1 / 2): down + A on the Leave popup's first frame leaves; an early
+  down shows Yes lit.
+- Full ctest 233 / 233 (build\game, Release, after a full build). Notes: research/BUGFIX_NOV30.md (two 2026-12-01 sections).
+  NOT committed (waiting on the user).
+
 COMMUNITY EDITION: SKATE 1 LIGHT RAMP + WRAPPED DECALS (2026-12-01, branch `bugfix-nov30` = main 2ae17566, worktree ..\skate3-ce-edit-skater; user: "the
 skate 1 map is still kinda rendering wrong ... weird rendering on the skate 1 community centre where the 'nipple' is with a bunch of graffiti",
 with github.com/cookingwithsimon/Skate1Recompiled as the reference: a ReXGlue recompilation running Skate 1's own shaders, no renderer code to compare)

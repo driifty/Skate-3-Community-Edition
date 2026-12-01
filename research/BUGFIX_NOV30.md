@@ -222,6 +222,39 @@ stance word, and writes the textures of the stance word and of the option arrows
   false}`; `hud_colour_check` asserts each word and "both / none = nothing". research/TRICKDISPLAY2_HUD.md's UpdateStance table was
   wrong (it had the `A && B` and `A && !B` branches swapped): corrected there. Not checked in play (a real switch ride): needs a run.
 
+## A challenge's start sets the session marker (2026-12-01, "challenges dont set marker on spawn, including online")
+
+TU3 (RECOVERED): TeleportPlayerNow sets a forced session marker when the RepositionAI's `repositionMarker` is set; Lua
+`SessionMarker.SetSessionMarker` / `ClearSessionMarker` set / clear it the same way; CompleteChallenge clears it. HOST rule (the user,
+2026-12-01): every challenge spawn sets the marker, so Y-back goes to the start of the line.
+- `online_challenge.hpp` / `party_play_host.hpp`: `teleport_player(..., reposition_marker)` and the round-start moves (the Skate 3 and the
+  Skate 2 move lambdas; Party Play's `set_active_player`) raise `marker_spawn_request_`; `session_marker(set)` raises set / clear requests;
+  `take_marker_spawn/set/clear()` hand them to main.cpp once.
+- `main.cpp` marker step: a career mission's accept (`challenge_start_mark`) or a round's request waits 3 frames (the skater settled on the
+  spawn), then places the marker as a forced set (no Y-back with it). A marker the round placed is `marker_from_round`; the round's end
+  (CompleteChallenge) clears it. The 2026-11-29 rule stays: in an online / Party Play round the player cannot set a marker, and Y-back
+  only works on the marker the round set.
+- Checked: hidden solo Spot Battle on a local skate2-server (`ots_univ_01_ol`): "MARKER the online round's start asked for", then
+  "placed at -268.15,196.165,-740.338 (on board)" at every round start, "the round's marker cleared: the round ended (CompleteChallenge)".
+  NOT run: Party Play and a career mission (same code path, different callers).
+
+## Confirmation menus act at once (2026-12-01, "the interaction of the leave menu should be able to be interacted with instantly")
+
+The Leave / Quit Session / End Challenge confirmations (and every other No / Yes or option popup: `assets::ChoicePopup`, the ParkPopup
+over the crossbar, Party Play's end popups, the boot warnings, Call Skater / Swap Skater limits) ignored A / B / up / down until the
+popup movie's intro had called `Game.IntroComplete` (`RetailScreen::ready`). Now `ChoicePopup` sets `waits_for_intro_ = false`: A / B act
+on the open frame; up / down during the intro move the option at once and are replayed to the movie's picker (`pending_moves_`,
+`ChoicePopup::update`) once it is up, so the highlight shows the option A picks; the picker's own start-up `OnMenuHilight` does not undo a
+move made before it. Rule written down for every session: AGENTS.md "Project rules" and PROJECT_MEMORY.md "Confirmation menus".
+- The boot's autosave warning is a ChoicePopup too: it now ignores the A that took Press Start in the same pass (`b.ms>0.`), so the
+  warning still shows on every boot.
+- Test aid: `SKATE3_ONLINE_TEST_LEAVE_AT_ONCE=1` (with `SKATE3_ONLINE_TEST_LEAVE=<round tick>`) answers down + A on the confirmation's
+  first frame; `=2` presses only down there, then shoots the popup 40 frames on and answers A. A mods_check unit test was tried and
+  dropped: opening the pause crossbar in that test host fails ("ActionScript call depth exceeded") before any popup.
+- Checked (hidden solo Spot Battle, local skate2-server, `build\game` Release): `=1` "down + A on the confirmation's first frame (402)",
+  then "ONLINE left the challenge for the lobby" and the lobby on screen; `=2` the popup shot shows Yes lit (the early down replayed to
+  the picker), then A left the challenge. NOT run: the boot sequence by hand, Party Play's end popups, the park editor's popups.
+
 ## 3. "player character just doesn't work": two clients each saw their own skater twice
 
 The user explained: two Skate 3 clients connected, each wearing Custom Cosmetics (both had the pack installed); on his screen he
