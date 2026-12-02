@@ -399,7 +399,15 @@ be at max board sales", then "import skater is still in this build it needs remo
   a new profile: no sign-up character out (0 of 23), Challenge Map = Locations only, crossbar 1,000,000 ("You did it!"), skate.Profile
   1,000,000 / 1,000,000 with every milestone; Edit Skaters menu = Edit Skater / Change Name / Swap Skater. One run lost the Vulkan device
   at frame 3 while a full build ran (Overhaul off, nothing new on the GPU); the re-run and two more were clean.
-- Test folder `.TESTING BUILDS\Skate 3 Community Edition - bug fixes`: build 600835 (all of the above, with the spotlight). Not in game with a pad.
+- Export Assets (uncommitted, after merge e8ab44ec; user: "when enabling dev mode add another tab in launcher, its called export assets it
+  takes either the aliased shi or these code ... gives you the model as either a glb or obj let them pick"): assets/asset_export.hpp
+  export_cas_asset (alias / model name / 0x<model>[:0x<variant>] -> LOD 0 bind-pose mesh + the variant's diffuse; .glb with the PNG
+  inside, or .obj + .mtl + _diffuse.png); skate 3.exe --export-asset ITEM glb|obj OUT [--export-report FILE] exits before any window;
+  launcher sidebar page Export Assets (developer mode, gui/export_assets_page.py, backend/asset_export.py, tests/test_asset_export.py).
+  Checked: launcher pytest 181; exports from the test folder (backpack, the user's code = ai_skater_09__cargo_pants, skateboard, a bad
+  code's message), each ~3 s, rendered in Blender 4.2: textured, right way out, OBJ v flipped right.
+- Test folder `.TESTING BUILDS\Skate 3 Community Edition - bug fixes`: build 959042 (all of the above, spotlight + Export Assets, new
+  launcher.exe). Not in game with a pad.
 
 COMMUNITY EDITION: PICTURES WITHOUT THE GRAPHICS OVERHAUL, FEMALE PREVIEWS, CLOSING NEVER HANGS, NO STUCK SOUNDS AFTER A MAP SWITCH (2026-12-01,
 branch `bugfix-nov30`, worktree ..\skate3-ce-edit-skater; user: "rendering a preview should turn off the

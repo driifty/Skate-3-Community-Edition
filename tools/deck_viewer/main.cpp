@@ -162,6 +162,7 @@ namespace party_ghost = skate3::viewer::party_ghost;
 #include "mission_npcs.hpp" // ==== career story ==== the mission NPC tables (retail archives at run time; converted sidecars with --mission-bundle)
 #if defined(SKATE3_HAS_CHALLENGE)
 #include "skate3/assets/cas_sources.hpp"
+#include "skate3/assets/asset_export.hpp" // ==== Export Assets ==== --export-asset
 #include "skate3/assets/challenge_db.hpp"
 #include "skate3/challenge/retail_catalog.hpp"
 // ==== career story ==== the challenge database (db.big + the DLC packs' vaults) and the mission catalogue, built once per
@@ -22179,6 +22180,31 @@ static int deck_viewer_main(int argc,char** argv){
         if(config.skate2_data&&!config.skate2_data->empty())_putenv_s("SKATE2_DATA",config.skate2_data->c_str());
         if(config.skate1_data&&!config.skate1_data->empty())_putenv_s("SKATE1_DATA",config.skate1_data->c_str());
     }catch(const std::exception&){}
+    // ==== Export Assets ==== (assets/asset_export.hpp; the launcher's Export Assets tab in developer mode) --export-asset ITEM glb|obj
+    // OUT [--export-report FILE]: ITEM's model written to OUT, then exit (no window, no world). ITEM: an alias, a model name or Edit
+    // Skater's item code. The result line (or why not) goes to the log and to FILE, which the launcher reads.
+    for(std::size_t i=1;i+3<arguments.size();++i)if(arguments[i]=="--export-asset"){
+        const std::string ref=arguments[i+1],format=arguments[i+2];const std::filesystem::path out=arguments[i+3];
+        std::optional<std::filesystem::path> big,report;
+        for(std::size_t k=1;k+1<arguments.size();++k){
+            if(arguments[k]=="--game-data")big=arguments[k+1];
+            if(arguments[k]=="--dlc-dir")assets::set_dlc_root(arguments[k+1]);
+            if(arguments[k]=="--export-report")report=arguments[k+1];}
+        if(!big)big=default_game_big_dir();
+        if(big){assets::set_cas_createacharacter(assets::find_createacharacter_big(*big));assets::set_cas_game_data(*big);}
+        std::string line;int code=1;
+        try{
+            if(format!="glb"&&format!="obj")throw std::runtime_error("the format is glb or obj, not \""+format+"\"");
+            const auto sources=assets::cas_sources();
+            if(!sources)throw std::runtime_error("the game's Create-A-Skater data (createacharacter.big) was not found");
+            line="exported "+assets::export_cas_asset(*sources,ref,format=="glb"?assets::AssetExportFormat::glb:assets::AssetExportFormat::obj,out).summary();
+            code=0;
+        }catch(const std::exception& e){line=std::string("failed: ")+e.what();}
+        std::cout<<"EXPORT_ASSET "<<line<<'\n'<<std::flush;
+        if(report){std::error_code ec;if(report->has_parent_path())skate3::io::create_directories(report->parent_path(),ec);
+            skate3::io::ofstream file(*report,std::ios::trunc);file<<line<<'\n';}
+        return code;
+    }
     if(arguments.size()>=3)try{if(const auto skater=launch_player_skater(arguments))arguments.insert(arguments.end(),{"--character",skater->string()});}
     catch(const std::exception& e){std::cerr<<"CAS_SAVE the saved skater is not used: "<<e.what()<<'\n';}
     for(;;){std::vector<char*> raw;for(auto& arg:arguments)raw.push_back(arg.data());std::optional<MapTravelRequest> next;

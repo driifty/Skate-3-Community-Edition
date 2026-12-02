@@ -285,6 +285,11 @@ Skate 3's own, Skate 2's, Skate 1's and the marquee characters' (a Skate 2 / Ska
 Edit Skater). A pack item on one of those is fitted to the skater as the item itself is and is listed under Custom Cosmetics in
 the Y filter.
 
+**Export Assets.** Developer mode also shows Export Assets in the launcher's sidebar: type an alias (`skateboard`,
+`cigarette`, `backpack` ...) or paste an item code, pick GLB or OBJ, and Export... asks where to save it. The game writes the item's
+model out of your own game data (its LOD 0 in the bind pose, in metres, y up) with the variant's texture: inside the `.glb`, or a
+`.mtl` and a `_diffuse.png` beside the `.obj`. The same from a command line: `skate 3.exe --hidden --export-asset ITEM glb|obj OUT`.
+
 **Installing.** In the launcher's Mods page: Import SCE (an `.sce`, a `.zip` of the same layout, or drop the pack's folder on
 the window), then tick it. At the next launch the launcher copies the enabled cosmetics mods into the `cosmetics` folder beside
 `skate 3.exe`, and takes out the ones you switched off or uninstalled. The items are in Edit Skater > Merchandise, first in the grid
