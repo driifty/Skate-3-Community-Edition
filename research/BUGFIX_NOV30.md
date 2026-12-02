@@ -327,6 +327,22 @@ envelope / destructor ends it, inaudible behind the closed gate) when the patch 
 lock they already hold. Diagnostics: "AUDIO_ENGINE scene ended: N AEMS instances live" (WorldSoundGate, after every owner of the run is
 gone) and "AUDIO_ENGINE 2 s into the scene: N AEMS instances live".
 
+## New exes in an old folder: "Unsupported executable build." (2026-12-02, "we need to make it where if a person like drops the new exes in the old folder it doesnt shout incorrect build")
+
+Seen in the user's `build-dist\My version`: the 644296 `skate 3.exe` beside the 19:01 launcher.exe, no `gamedata\sce-build.json`.
+The launcher accepted a Community Edition exe only through a stamp naming its SHA-256: `gamedata\sce-build.json` (written by
+make_test_folder.py), or the copy launcher.exe carries (bundled_game.restore, only when it names the exe there). A newer exe
+dropped into an older folder matched neither: "Unsupported executable build." (no readable stamp) or "The game changed since its
+build stamp was written" (a stamp for the older exe).
+Fix (launcher/backend/verification.py `read_pack_build`): a playtest exe names its own build in the pack make_playtest.py appends
+(trailer S3PLYPK1 + index offset / size, index header `S3PACK <v> <build id> <pack id>`, as playtest_layout.hpp read_pack). The
+launcher accepts it when that pack is intact (index inside the file, S3PACK 1 / 2, pack id = BLAKE2b-64 of the index lines + build
+id), with the pack's build id, and `GameLauncher._restamp` writes the folder's stamp for it (on Play and when it adopts the game
+beside it), so the stamp follows the exe. A dev build (no pack) still needs its stamp; a damaged pack or a plain exe still fails.
+Checks: launcher pytest 161 (test_new_exes_in_an_older_folder, test_a_damaged_pack_does_not_verify); the real 644296 exe with no
+stamp and with the 127340 stamp verifies as build 644296; the built launcher.exe run off screen (QT_QPA_PLATFORM=offscreen) in a
+copy of an old folder adopted the exe and rewrote the stamp. A folder keeps the old behaviour until its launcher.exe is the new one.
+
 ## 3. "player character just doesn't work": two clients each saw their own skater twice
 
 The user explained: two Skate 3 clients connected, each wearing Custom Cosmetics (both had the pack installed); on his screen he

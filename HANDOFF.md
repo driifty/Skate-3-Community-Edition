@@ -108,7 +108,24 @@ exists with stuck sounds it happens when switching maps")
   when like canceling the quit overlay it removes the darkening thing"): ChoicePopup runs its intro to IntroComplete on its first update
   (the highlight moves the frame after the press: hidden online run, shots of each frame); Quit Session's confirmation opens over the
   crossbar like Leave / End Challenge (it closed the crossbar first: No brought it back unblurred); the blur is the same before and after
-  a B (requested, tint 90/85/81, radius 8). research/BUGFIX_NOV30.md "Confirmation menus act at once". UNCOMMITTED on bugfix-nov30.
+  a B (requested, tint 90/85/81, radius 8). research/BUGFIX_NOV30.md "Confirmation menus act at once". Committed 40f353a3.
+- Drifty's work merged (user: "pull down all of driftys recent pushes and merge then merge into main and build playtest", then "driftys
+  push was to cpp keep his new shi on here too but pull from the cpp build and merge the changes into here too"): CE origin/gpu-load-dec01
+  a66a54ac (score parity / clean landings, Better Party Play tweaks, glow and neon rendering) merged as 4a4b8b1f (conflicts: main.cpp
+  globals + pinned test, party_play_host.hpp place_shown: the session marker now raised where a placement is applied, also the deferred
+  Better Party Play one); then skate3-cpp GitHub main's c678b358 (score parity rounds: second-tick grade with the touchdown grade kept for
+  bounces, score_multiplier) cherry-picked as 6e135300 (Drifty the author; CE's online / party wiring and the SCORE_LANDING print kept,
+  duplicate members / --clean-landings parse dropped). Main = 6e135300. NOT merged: origin/fix/ce-spot-battle-picker-layer (27 Nov: Party
+  Play cutscene skip, skip / restart controls, Skate 1 local Spot Battle): 10 files / ~30 conflicts with main's Skate 1 disc-image work and
+  the newer Better Party Play; left for the user / Drifty. Not built or run here on the user's word (only the playtest build). NOT pushed.
+  build-dist\playtest = build 644296 from main 6e135300 (launcher.exe of 40986ea2 kept); hidden smoke start clean (first load 64 s: the
+  map shaders changed, a new pipeline cache). (A stopped build had left a 2 MiB truncated `skate 3.exe` in build\playtest that the next
+  build counted as linked: the first refresh, 920025, could not start; its exe and the target's link tlogs were deleted and it relinked.)
+- 2026-12-02 (user: "drops the new exes in the old folder it doesnt shout incorrect build", then "get on it"): the launcher accepts a
+  playtest skate 3.exe by the intact pack it carries (verification.py read_pack_build) and rewrites gamedata\sce-build.json for it;
+  research/BUGFIX_NOV30.md "New exes in an old folder". Launcher pytest 161; build-dist\playtest launcher.exe rebuilt (--launcher-only,
+  the clone's launcher\.venv; SCEPatchRuntime.dll checked out again), off-screen run in an old-folder copy rewrote the stamp. The
+  Discord notes (build-dist\playtest-644296-discord.md) now say replace the two exes. UNCOMMITTED.
 
 COMMUNITY EDITION: VSYNC SWITCH IN MODS > OTHER + NO LAUNCHER SETUP WIZARD (2026-12-01, main, CE main session; user: "why does my game not go
 above 240fps even if i press f3 to unlock or set the cap to 0", then "yes add it in the other thing", then "dont worry about a test build do it
