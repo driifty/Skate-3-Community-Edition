@@ -207,10 +207,11 @@ inline std::shared_ptr<const HostLamps> host_lamps() {
 }
 inline std::shared_ptr<const HostLamps> host_detected_lamps() { std::scoped_lock lock(host_sky_mutex()); return host_lamps_storage(); }
 // ==== Edit Skater light ==== (user, 2026-12-02: "when the graphics mod when on there should be a light in edit skater"): while the
-// Graphics Overhaul runs and Edit Skater is open (modding/src/builtin_mods.cpp GraphicsOverhaul::frame) the renderer adds one studio
-// light that rides with the camera, above it and to its side (vk_renderer.cpp with_studio_light): lit day and night whatever the
-// Street Lamps setting (a day light, HostLampStyle::day), a soft warm white. The Overhaul's sky light (a dusk or night HDRI, Sky
-// Brightness turned down) left the skater a dark figure in the set. A picture (GameRendererScope) has none: the Edit Skater photo
+// Graphics Overhaul runs and Edit Skater is open (modding/src/builtin_mods.cpp GraphicsOverhaul::frame) the renderer adds one
+// spotlight over the skater (vk_renderer.cpp with_studio_light; user, same day: "it doesnt need to look like skate 3 edit skater aim
+// for like a cool looking spotlight that just shows the player, make it follow the lighting temp of the lamps"): lit day and night
+// whatever the Street Lamps setting (a day light, HostLampStyle::day), in the street lamps' colour. The Overhaul's sky light (a dusk
+// or night HDRI, Sky Brightness turned down) left the skater a dark figure in the set. A picture (GameRendererScope) has none: the Edit Skater photo
 // stays the game's own renderer ("rendering of the skater when you exit edit skater should be rendered withe graphics mod off").
 inline std::atomic<bool>& host_studio_light_storage() { static std::atomic<bool> on{false}; return on; }
 inline bool host_studio_light() { return !host_game_renderer() && host_studio_light_storage().load(std::memory_order_relaxed); }

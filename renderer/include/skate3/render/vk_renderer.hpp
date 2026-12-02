@@ -184,6 +184,9 @@ struct FrameParams {
     ShadowParams shadows;
     // World-space centre and radius of the posed skater for street-lamp shadow fitting.
     std::array<float, 4> host_skater_bounds{};
+    // ==== Edit Skater light ==== the posed skater's centre and radius in Edit Skater (the "cas" render location), which the
+    // spotlight over him aims at (vk_renderer.cpp with_studio_light); w = 0 elsewhere.
+    std::array<float, 4> host_studio_target{};
     WorldShadowParams world_shadow;
     ParkShadowParams park_shadow;
     std::array<std::array<float,4>,7> water_pca{};

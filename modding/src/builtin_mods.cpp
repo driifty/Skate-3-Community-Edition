@@ -1803,7 +1803,7 @@ public:
         if (cfg_.debug_camera && !cfg_.lamp_editor && game->down(kLeft) && game->down(kRightStick) &&
             (game->pressed(kLeft) || game->pressed(kRightStick)))
             assets::request_debug_camera_toggle();
-        // ---- Edit Skater light: a studio light over the skater while Edit Skater is open (render/host_sky.hpp host_studio_light)
+        // ---- Edit Skater light: a spotlight over the skater while Edit Skater is open (render/host_sky.hpp host_studio_light)
         render::set_host_studio_light(game->host.cas_open && game->host.cas_open());
         // ---- street lamp lists and the Lamp Editor
         const auto detected = render::host_detected_lamps();

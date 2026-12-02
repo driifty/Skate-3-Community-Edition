@@ -347,30 +347,50 @@ static_assert(sizeof(ShadowUniform) <= shadow_uniform_stride);
 static_assert(offsetof(ShadowUniform, water_time) == 336);
 static_assert(offsetof(ShadowUniform, host_ocean) == 30352); // map.vert reads it at this offset (18064 + 12288: the 32 x 32 lamp grid)
 
-// ==== Edit Skater light ==== (render/host_sky.hpp host_studio_light): the lamps in use and one studio light riding with the camera,
-// 1 m above it and 0.9 m to its side, a little behind it: the side of the skater the camera sees is lit, he turns under it (LT / RT)
-// and a close-up (Body Mods) takes a little more of it. Lit day and night whatever the Street Lamps setting (style.day), a soft warm
-// white; size 1.5 softens the inverse square, so a close-up is ~1.3 x a full-length view. `level`: how lit the scene is without it
-// (map.frag host_sky_level: 1 a day, the retail sky; down to 0.02 a night HDRI): a day takes a gentle fill, a night the whole key.
-std::shared_ptr<const HostLamps> with_studio_light(const std::shared_ptr<const HostLamps>& lamps, const Mat4& vp, const Vec3& eye, float level) {
+// ==== Edit Skater light ==== (render/host_sky.hpp host_studio_light): the lamps in use and one spotlight over the skater (user,
+// 2026-12-02: "it doesnt need to look like skate 3 edit skater aim for like a cool looking spotlight that just shows the player,
+// make it follow the lighting temp of the lamps"; the first version, a studio light riding with the camera, lit the whole set).
+// `target`: the posed skater's centre and radius (FrameParams::host_studio_target; w = 0: none, then a point 3 m ahead of the camera).
+// The spot hangs 4.2 m over him, 1.8 m out toward the camera and 0.6 m to its right, aimed a little below his centre, so his face,
+// the front of him and a pool round his feet are lit and he turns under it (LT / RT); the set beyond the cone is left to the sky.
+// A Blender-style spot (HostLampStyle::physical, map.frag host_lamp_reach): the inverse square softened by its 0.3 m radius, a cone
+// just wider than him with a soft edge (Spot Blend 0.45), no glow of its own. Lit day and night whatever the Street Lamps setting
+// (style.day). Its colour is the street lamps' (no custom colour: map.frag lamp_base, the Lamp Temperature setting) and its strength
+// follows Lamp Brightness as theirs does. `level`: how lit the scene is without it (map.frag host_sky_level: 1 a day, the retail
+// sky; down to 0.02 a night HDRI): Power 500 W at night (his face about 0.5 of the day's full light, the floor round him 0.25), 200 W
+// by day.
+std::shared_ptr<const HostLamps> with_studio_light(const std::shared_ptr<const HostLamps>& lamps, const Mat4& vp, const Vec3& eye,
+                                                   const std::array<float, 4>& target, float level) {
     auto out = lamps ? std::make_shared<HostLamps>(*lamps) : std::make_shared<HostLamps>();
-    const auto row = [&](int r) { // the view's axes from the view-projection's rows (row 0 screen right, row 3 the view direction)
-        const float x = vp[static_cast<std::size_t>(r)], y = vp[static_cast<std::size_t>(4 + r)], z = vp[static_cast<std::size_t>(8 + r)];
+    const auto unit = [](float x, float y, float z) {
         const float len = std::sqrt(x * x + y * y + z * z);
-        return len > 0.f ? Vec3{x / len, y / len, z / len} : Vec3{};
+        return len > 1e-6f ? Vec3{x / len, y / len, z / len} : Vec3{};
+    };
+    const auto row = [&](int r) { // the view's axes from the view-projection's rows (row 0 screen right, row 3 the view direction)
+        return unit(vp[static_cast<std::size_t>(r)], vp[static_cast<std::size_t>(4 + r)], vp[static_cast<std::size_t>(8 + r)]);
     };
     const Vec3 right = row(0), forward = row(3);
-    constexpr float size = 1.5f, key = 2.f, fill = 0.7f;
-    const float weight = key + (fill - key) * std::clamp(level, 0.f, 1.f);
-    out->light_sizes.resize(out->lights.size(), 1.f); // (both run beside `lights`; empty meant all 1 / the default style)
-    out->light_styles.resize(out->lights.size());
-    out->lights.push_back({eye.x + 0.9f * right.x - 0.3f * forward.x, eye.y + 1.f - 0.3f * forward.y, eye.z + 0.9f * right.z - 0.3f * forward.z, weight});
-    out->light_sizes.push_back(size);
+    const bool aimed = target[3] > 0.f;
+    const Vec3 centre = aimed ? Vec3{target[0], target[1], target[2]} : Vec3{eye.x + 3.f * forward.x, eye.y + 3.f * forward.y, eye.z + 3.f * forward.z};
+    const float radius = aimed ? target[3] : 1.f;
+    Vec3 back = unit(eye.x - centre.x, 0.f, eye.z - centre.z); // level, from him toward the camera
+    if (back.x == 0.f && back.z == 0.f) back = unit(-forward.x, 0.f, -forward.z);
+    const Vec3 side = unit(right.x, 0.f, right.z);
+    constexpr float height = 4.2f, toward = 1.8f, aside = 0.6f, below = 0.35f, size = 0.3f, blend = 0.45f, night = 0.5f, day = 0.2f;
+    const Vec3 at{centre.x + toward * back.x + aside * side.x, centre.y + height, centre.z + toward * back.z + aside * side.z};
+    const float ax = centre.x - at.x, ay = centre.y - below - at.y, az = centre.z - at.z;
+    const float distance = std::sqrt(ax * ax + ay * ay + az * az);
+    const Vec3 axis = unit(ax, ay, az);
     HostLampStyle style;
     style.day = true;
-    style.custom_colour = true;
-    style.colour = {1.f, 0.93f, 0.84f};
-    out->light_styles.push_back(style);
+    style.physical = true;
+    style.cone = std::cos(std::clamp(std::atan((radius + 0.4f) / std::max(distance, 1.f)), 0.2f, 0.45f)); // half angle, 11 .. 26 degrees
+    style.shape = {0.f, 0.f, 0.f, blend};
+    style.intensity = night + (day - night) * std::clamp(level, 0.f, 1.f); // Power / 1000 (debug_viewer.cpp custom_map_lamp)
+    style.range = 16.f;
+    out->spot_styles.resize(out->spots.size()); // (runs beside `spots`; empty meant the default style)
+    out->spots.push_back({at.x, at.y, at.z, axis.x, axis.y, axis.z, size});
+    out->spot_styles.push_back(style);
     return out;
 }
 
@@ -3521,7 +3541,7 @@ struct VulkanRenderer::Impl {
             // the day lights (map.frag host_lamp_level: a day light at full strength, the others at the street lamps').
             auto lit_lamps = host_lamps();
             if (host_studio_light()) // ==== Edit Skater light ==== (a day light: it is sent whatever the time of day)
-                lit_lamps = with_studio_light(lit_lamps, p.view_projection, p.camera_position,
+                lit_lamps = with_studio_light(lit_lamps, p.view_projection, p.camera_position, p.host_studio_target,
                                               u.host_sky[0] != 0.f ? std::clamp(l.sky_median * l.sky_scale / 0.35f, 0.02f, 1.f) : 1.f);
             const bool night_lit = l.street_lamps == 2 || (l.street_lamps == 1 && u.host_sky[0] != 0.f && l.sky_median * l.sky_scale <= 0.1751f);
             const auto day_style = [](const HostLampStyle& style) { return style.day; };

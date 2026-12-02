@@ -221,6 +221,11 @@ be at max board sales", then "import skater is still in this build it needs remo
 - Edit Skater light: GraphicsOverhaul::frame sets render::set_host_studio_light(cas_open); vk_renderer.cpp with_studio_light adds one day
   lamp riding with the camera (weight 2 at night .. 0.7 by day). The Finish photo (GameRendererScope) has none: checked with the user's
   sunset sky at -4 EV (set dark before, lit after; the photo unchanged but for pose-timing edge pixels).
+- Edit Skater spotlight (after 43886919, uncommitted; user: "tone the light down ... aim for like a cool looking spotlight that just
+  shows the player, make it follow the lighting temp of the lamps"): with_studio_light now adds one Blender-style spot (physical, no
+  glow) 4.2 m over the skater aimed at him (FrameParams::host_studio_target from debug_viewer.cpp, the posed character in the "cas"
+  location), ~16 degree soft cone, 500 W at night .. 200 W by day, the street lamps' colour (Lamp Temperature) and Lamp Brightness.
+  Checked: build 600835 with the user's sunset sky: the skater and a pool round his feet lit, the set dark; the photo unchanged.
 - No story: main.cpp `kCareerStory = false`: no RetailCareer, every MissionHost in its no-career state (Locations-only Challenge Map, no
   sign-ups), every progression reward granted to each profile (Progression::all_rewards: 175 of 176 on a new profile, 218 of 500 slots).
 - Max board sales: save_components.hpp kMaxBoardSales / shown_board_sales (profile Progression tab), PauseMenuOptions::career_progress
@@ -232,7 +237,7 @@ be at max board sales", then "import skater is still in this build it needs remo
   a new profile: no sign-up character out (0 of 23), Challenge Map = Locations only, crossbar 1,000,000 ("You did it!"), skate.Profile
   1,000,000 / 1,000,000 with every milestone; Edit Skaters menu = Edit Skater / Change Name / Swap Skater. One run lost the Vulkan device
   at frame 3 while a full build ran (Overhaul off, nothing new on the GPU); the re-run and two more were clean.
-- Test folder `.TESTING BUILDS\Skate 3 Community Edition - bug fixes`: build 159988 (all of the above). Not in game with a pad.
+- Test folder `.TESTING BUILDS\Skate 3 Community Edition - bug fixes`: build 600835 (all of the above, with the spotlight). Not in game with a pad.
 
 COMMUNITY EDITION: PICTURES WITHOUT THE GRAPHICS OVERHAUL, FEMALE PREVIEWS, CLOSING NEVER HANGS, NO STUCK SOUNDS AFTER A MAP SWITCH (2026-12-01,
 branch `bugfix-nov30`, worktree ..\skate3-ce-edit-skater; user: "rendering a preview should turn off the
