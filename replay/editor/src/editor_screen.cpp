@@ -439,7 +439,7 @@ void EditorScreen::change_key(int index, float delta) { // ChangeKeyElementValue
         else bubble_tilt_ = std::clamp(bubble_tilt_ + d, -kTiltLimit, kTiltLimit);
         from_bubble();
     } else if (index == -1) {
-        bubble_size_ = std::clamp(bubble_size_ + delta, 0.5f, 1000.f);
+        bubble_size_ = std::clamp(bubble_size_ + delta, 0.05f, 100000.f);
         from_bubble();
     } else if (index == 2) edit_camera_keys([&](CameraKey& k) { k.eye.z += delta; });
     else if (index == 5) edit_camera_keys([&](CameraKey& k) { k.look.z += delta; });
@@ -472,8 +472,11 @@ void EditorScreen::free_height(float d) { // 0x82C80DE0: eye and look rise toget
     height_offset_ = off;
     if (d != 0.f) { change_key(2, d); change_key(5, d); }
 }
-void EditorScreen::zoom(float delta) { // UpdateCameraZoom 0x82C80B48: LENS_LENGTH 24..75 mm (CLIPPING_NEAR 0.1)
-    edit_camera_keys([&](CameraKey& k) { k.lens = std::clamp(k.lens + delta, 24.f, 75.f); });
+void EditorScreen::zoom(float delta) { // UpdateCameraZoom 0x82C80B48: retail LENS_LENGTH 24..75 mm (CLIPPING_NEAR 0.1)
+    // CE: unlocked to 10 mm (ultra-wide) .. effectively unlimited tele. Retail's step inside its range, faster above it.
+    edit_camera_keys([&](CameraKey& k) {
+        k.lens = std::clamp(k.lens + delta * std::max(1.f, k.lens / 48.f), kReplayLensMin, kReplayLensMax);
+    });
 }
 bool EditorScreen::any_soft_markers_in_clip() const { // 0x82508828: a shared-key boundary inside the clip at the cursor (current channel)
     return on_channel(take_, tab_, [&](const auto& c) {
