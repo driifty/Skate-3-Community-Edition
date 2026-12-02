@@ -205,7 +205,7 @@ CameraPose evaluate_camera(const Take& take, double param, const Avatars& a, int
     pose.eye = to_world(sel.eye_space, sel.eye_avatar, k.eye, a);
     pose.look = to_world(sel.look_space, sel.look_avatar, k.look, a);
     pose.dutch = k.dutch;
-    pose.lens = std::clamp(k.lens, 10.f, 500.f); // element 9 limits (ICELITEUserChannelLens::UpdateFrameEnd 0x82684C68)
+    pose.lens = std::clamp(k.lens, kReplayLensMin, kReplayLensMax); // CE: retail element 9 limits are 10..500 (ICELITEUserChannelLens::UpdateFrameEnd 0x82684C68)
     pose.avoid_static = sel.avoid_static != 0;
     return pose;
 }
