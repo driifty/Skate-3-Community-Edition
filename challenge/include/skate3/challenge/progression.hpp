@@ -101,6 +101,10 @@ public:
     // A reward record's fields (class progression_rewards; Category and Name through the collection's parents).
     struct Reward { std::uint64_t key{}; std::string record, name, description, hal, icon; std::uint32_t category{}; int speaker{104}, speech{}; bool online{}; };
     std::optional<Reward> reward(std::uint64_t key) const;
+    // Every reward record (class progression_rewards, leaf collections) of the progression banks (the game's and each pack's) and
+    // the banks reward() also looks in: what a whole career could pay. The Community Edition has no story and grants them all
+    // (tools/deck_viewer/main.cpp grant_story_rewards).
+    std::vector<Reward> all_rewards() const;
     // The reward summary's tabs (data class progression_reward_tabs, 5 leaves: Characters 0 .. skate.Park 4) holding the rewards of
     // `keys` (the transient list), as FERewardSummary groups them: tabs in id order, rewards in list order (0x825B1660, 0x825B24E8).
     struct RewardTab { int id{}; std::string hal; bool list{true}; std::vector<std::uint32_t> categories; std::vector<Reward> rewards; };

@@ -212,6 +212,28 @@ docs/MODDING.md; notes `ce-cosmetics-filter.md` (state, the run recipe) and `ce-
   Skate 3 jeans (user: fine); every game's body skins (heads, eyes, arms, legs) are not offered.
 - A hidden run once pressed Finish and overwrote the clone's private\cas record.txt + custom.* : restored from skate 3 cpp\private\cas (see the notes file); the
   worktree's private is a real folder now.
+COMMUNITY EDITION: EDIT SKATER LIGHT, NO STORY, MAX BOARD SALES, NO IMPORT SKATER (2026-12-02, branch `bugfix-nov30` (= main 589d1617 +
+these, uncommitted), worktree ..\skate3-ce-edit-skater; user: "rendering of the skater when you exit edit skater should be rendered withe
+graphics mod off / also when the graphics mod when on there should be a light in edit skater, / ... remove the story completely dont make it
+togglable on ... keep the references tho cause some thing online wise rely on career challenges but no story to play / make everyone allways
+be at max board sales", then "import skater is still in this build it needs removing please"). Details: research/BUGFIX_NOV30.md
+"Edit Skater light, no story, max board sales".
+- Edit Skater light: GraphicsOverhaul::frame sets render::set_host_studio_light(cas_open); vk_renderer.cpp with_studio_light adds one day
+  lamp riding with the camera (weight 2 at night .. 0.7 by day). The Finish photo (GameRendererScope) has none: checked with the user's
+  sunset sky at -4 EV (set dark before, lit after; the photo unchanged but for pose-timing edge pixels).
+- No story: main.cpp `kCareerStory = false`: no RetailCareer, every MissionHost in its no-career state (Locations-only Challenge Map, no
+  sign-ups), every progression reward granted to each profile (Progression::all_rewards: 175 of 176 on a new profile, 218 of 500 slots).
+- Max board sales: save_components.hpp kMaxBoardSales / shown_board_sales (profile Progression tab), PauseMenuOptions::career_progress
+  ("finish", 1,000,000 in the crossbar). retail_stats_tests expects it.
+- Import Skater: the Edit Skaters row removal of 005bda5a (branch edit-skater-no-import, never merged) applied here for pause_submenus.hpp /
+  .cpp, pause_menu_host.hpp and the docs only; that commit's Swap Skater host-text part (stacked rings / necklaces in setups) does not apply
+  on today's create_skater.cpp and is NOT in (still only on edit-skater-no-import).
+- Checked: full build + ctest 234/234; hidden runs of the test folder: Edit Skater lit under the user's Overhaul sky, the photo unchanged;
+  a new profile: no sign-up character out (0 of 23), Challenge Map = Locations only, crossbar 1,000,000 ("You did it!"), skate.Profile
+  1,000,000 / 1,000,000 with every milestone; Edit Skaters menu = Edit Skater / Change Name / Swap Skater. One run lost the Vulkan device
+  at frame 3 while a full build ran (Overhaul off, nothing new on the GPU); the re-run and two more were clean.
+- Test folder `.TESTING BUILDS\Skate 3 Community Edition - bug fixes`: build 159988 (all of the above). Not in game with a pad.
+
 COMMUNITY EDITION: PICTURES WITHOUT THE GRAPHICS OVERHAUL, FEMALE PREVIEWS, CLOSING NEVER HANGS, NO STUCK SOUNDS AFTER A MAP SWITCH (2026-12-01,
 branch `bugfix-nov30`, worktree ..\skate3-ce-edit-skater; user: "rendering a preview should turn off the
 custom renderer same with the edit skater photo", "the edit skater/ preview doesnt work if its a female peice of clothing", "the game when

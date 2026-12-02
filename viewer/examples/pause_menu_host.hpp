@@ -124,7 +124,9 @@ struct PauseMenuOptions {
     std::filesystem::path exe_image;                // Legacy explicit mapped image override
     std::shared_ptr<const std::vector<std::uint8_t>> retail_executable;
     std::string crossbar_mode="Career";
-    assets::CrossbarProgression career_progress;
+    // ==== Community Edition ==== the crossbar's board-sales panel at the top of the ladder ("finish": every milestone, the total;
+    // save_components.hpp kMaxBoardSales); the retail default (-1) was the new career's "welcome"
+    assets::CrossbarProgression career_progress{{6,6,600000,static_cast<std::int32_t>(assets::kMaxBoardSales),static_cast<std::int32_t>(assets::kMaxBoardSales)}};
     bool mission_entries=false;
     bool trace_screens=false; // ==== pause submenus ==== log the submenu movies' trace() output (--menu-trace)
     assets::GameSettings settings; // ==== pause submenus ==== the profile settings block (carried across district reloads)
@@ -2828,7 +2830,7 @@ private:
             pause_fe->add_screen("CreateSkater",create_skater_.get());
             if(team_)team_->edit_skater=[this]{team_->close();cas_enter_request_=true;}; // StateCAC: the set loads, then the screen opens
         }
-        // Edit Skaters: the team save, the logo art (Game.ImageRenderer_Load "teamlogo:<asset id>") and Import Skater (state 68).
+        // Edit Skaters: the team save, the logo art (Game.ImageRenderer_Load "teamlogo:<asset id>") and the import-skater movie (state 68; only the career story's Preset Skaters opens it, the Edit Skaters menu has no Import Skater row).
         if(team_){
             team_->save_path=resolve_demo_asset("private/cas")/"team.txt";
             team_->profile=&profile_save(); // ==== saves ==== team name / logo / player name in SKATER.P (TeamData, ProfileData)
@@ -2910,7 +2912,6 @@ private:
             if(const auto context=load_movie("source/screens/TeamSkater_Selection/import_skater")){
                 try{
                     import_skater_=std::make_unique<assets::ImportSkaterScreen>(context);configure_screen(*import_skater_);
-                    team_->set_import(import_skater_.get());
                     pause_fe->add_screen("ImportSkater",import_skater_.get()); // ==== career story ==== the New Teammate screen's Preset Skaters (FE 68)
                 }catch(const std::exception& e){std::cerr<<"FE screen ImportSkater unavailable: "<<e.what()<<'\n';}
             }

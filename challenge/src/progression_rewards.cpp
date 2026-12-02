@@ -145,6 +145,26 @@ std::optional<Progression::Reward> Progression::reward(std::uint64_t key) const 
     return out;
 }
 
+std::vector<Progression::Reward> Progression::all_rewards() const {
+    std::vector<Reward> out;
+    const auto reward_class = assets::attrib_hash64("progression_rewards");
+    std::set<std::uint64_t> seen;
+    for (const auto& info : db_.vaults()) {
+        if (info.path.find("/progressionbanks/") == std::string::npos && info.path != "data/db/challengebanks/main" &&
+            info.path != "data/db/challenge_local_data_framework")
+            continue;
+        const auto* vault = db_.vault(info.path);
+        if (!vault) continue;
+        std::set<std::uint64_t> parents; // (a parent holds the fields its rewards share: not a reward)
+        for (const auto& collection : vault->collections())
+            if (collection.class_key == reward_class && collection.parent) parents.insert(collection.parent);
+        for (const auto& collection : vault->collections())
+            if (collection.class_key == reward_class && !parents.contains(collection.key) && seen.insert(collection.key).second)
+                if (auto item = reward(collection.key); item && !item->name.empty()) out.push_back(std::move(*item));
+    }
+    return out;
+}
+
 std::vector<Progression::RewardTab> Progression::reward_tabs(const std::vector<std::uint64_t>& keys) const {
     std::vector<RewardTab> tabs;
     const auto* vault = db_.vault("data/db/skatercollections");

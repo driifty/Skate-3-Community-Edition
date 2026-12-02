@@ -347,6 +347,33 @@ static_assert(sizeof(ShadowUniform) <= shadow_uniform_stride);
 static_assert(offsetof(ShadowUniform, water_time) == 336);
 static_assert(offsetof(ShadowUniform, host_ocean) == 30352); // map.vert reads it at this offset (18064 + 12288: the 32 x 32 lamp grid)
 
+// ==== Edit Skater light ==== (render/host_sky.hpp host_studio_light): the lamps in use and one studio light riding with the camera,
+// 1 m above it and 0.9 m to its side, a little behind it: the side of the skater the camera sees is lit, he turns under it (LT / RT)
+// and a close-up (Body Mods) takes a little more of it. Lit day and night whatever the Street Lamps setting (style.day), a soft warm
+// white; size 1.5 softens the inverse square, so a close-up is ~1.3 x a full-length view. `level`: how lit the scene is without it
+// (map.frag host_sky_level: 1 a day, the retail sky; down to 0.02 a night HDRI): a day takes a gentle fill, a night the whole key.
+std::shared_ptr<const HostLamps> with_studio_light(const std::shared_ptr<const HostLamps>& lamps, const Mat4& vp, const Vec3& eye, float level) {
+    auto out = lamps ? std::make_shared<HostLamps>(*lamps) : std::make_shared<HostLamps>();
+    const auto row = [&](int r) { // the view's axes from the view-projection's rows (row 0 screen right, row 3 the view direction)
+        const float x = vp[static_cast<std::size_t>(r)], y = vp[static_cast<std::size_t>(4 + r)], z = vp[static_cast<std::size_t>(8 + r)];
+        const float len = std::sqrt(x * x + y * y + z * z);
+        return len > 0.f ? Vec3{x / len, y / len, z / len} : Vec3{};
+    };
+    const Vec3 right = row(0), forward = row(3);
+    constexpr float size = 1.5f, key = 2.f, fill = 0.7f;
+    const float weight = key + (fill - key) * std::clamp(level, 0.f, 1.f);
+    out->light_sizes.resize(out->lights.size(), 1.f); // (both run beside `lights`; empty meant all 1 / the default style)
+    out->light_styles.resize(out->lights.size());
+    out->lights.push_back({eye.x + 0.9f * right.x - 0.3f * forward.x, eye.y + 1.f - 0.3f * forward.y, eye.z + 0.9f * right.z - 0.3f * forward.z, weight});
+    out->light_sizes.push_back(size);
+    HostLampStyle style;
+    style.day = true;
+    style.custom_colour = true;
+    style.colour = {1.f, 0.93f, 0.84f};
+    out->light_styles.push_back(style);
+    return out;
+}
+
 std::uint32_t pack_lamp_colour(const HostLampStyle& style) {
     constexpr std::uint32_t has_colour = 1u << 27;
     const auto form = (static_cast<std::uint32_t>(style.form) << 28) | (style.day ? 1u << 30 : 0u) | (style.physical ? 1u << 31 : 0u);
@@ -3492,7 +3519,10 @@ struct VulkanRenderer::Impl {
             // always). A custom map's Blender lights lit day and night (HostLampStyle::day) are sent whatever the setting and the time
             // of day; the others (every street lamp, a night-only light) only while the street lamps are lit, so a day's 64 lights are
             // the day lights (map.frag host_lamp_level: a day light at full strength, the others at the street lamps').
-            const auto lit_lamps = host_lamps();
+            auto lit_lamps = host_lamps();
+            if (host_studio_light()) // ==== Edit Skater light ==== (a day light: it is sent whatever the time of day)
+                lit_lamps = with_studio_light(lit_lamps, p.view_projection, p.camera_position,
+                                              u.host_sky[0] != 0.f ? std::clamp(l.sky_median * l.sky_scale / 0.35f, 0.02f, 1.f) : 1.f);
             const bool night_lit = l.street_lamps == 2 || (l.street_lamps == 1 && u.host_sky[0] != 0.f && l.sky_median * l.sky_scale <= 0.1751f);
             const auto day_style = [](const HostLampStyle& style) { return style.day; };
             const bool day_lamps = lit_lamps && (std::any_of(lit_lamps->light_styles.begin(), lit_lamps->light_styles.end(), day_style) ||

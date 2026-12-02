@@ -2445,6 +2445,15 @@ std::string load_timing_kind(const std::optional<MapTravelRequest>& a){
 }
 // ==== exposure ==== The Up / Down value of this launch: once the keys changed it, it wins over config.ini and --exposure-ev in every
 // later run_viewer of the process (a scene / map travel parses the original arguments again).
+// ==== Community Edition: no story ==== (user, 2026-12-02: "remove the story completely dont make it togglable on, just keep it gone,
+// keep the references tho cause some thing online wise rely on career challenges but no story to play"). The career's progression
+// graphs never run (no RetailCareer: no starting action, Coach Frank, story scenes or movies, milestone / teammate / reward screens)
+// and every scene's MissionHost is in its no-career (Free Play) state: no sign-ups or walk-up challenges, no Own the Spot discovery, the
+// Challenge Map lists its Locations only. The challenge catalogue, the ChallengeDb and the career code stay: Party Play, online
+// challenges and the Online Challenge Map run on them. A constant, not a setting. What the story would have unlocked is granted to
+// every profile (the progression's reward records: grant_story_rewards), and every board-sales count shows the top of the ladder
+// (assets::kMaxBoardSales).
+constexpr bool kCareerStory=false;
 std::optional<float> g_session_exposure_ev;
 std::optional<bool> g_session_fps_counter;
 std::optional<bool> g_session_colour_grade; // ==== colour grade toggle ==== switched in the game this launch
@@ -4330,7 +4339,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // ==== custom maps ==== no career (walk-up sign-up) challenges on a custom map any more: its boxes are Party Play and online
             // games (custom_party_play.hpp; the user, 2026-11-27: "party play and online challenges we dont care for the story at
             // all"). custom_challenges::build stays (the bridge check's --custom-test-map runs it: ctest custom_challenge_*); developer
-            // switch SKATE3_CUSTOM_CAREER=1 brings the walk-up challenges back.
+            // switch SKATE3_CUSTOM_CAREER=1 adds the boxes to the catalogue (no sign-up in the CE: kCareerStory).
             static const bool custom_career_signups=[]{char* e=nullptr;std::size_t n=0;const bool on=_dupenv_s(&e,&n,"SKATE3_CUSTOM_CAREER")==0&&e&&*e=='1';std::free(e);return on;}();
             if(custom_map&&custom_career_signups){
                 custom_set=viewer::host::custom_challenges::build(custom_map->file,custom_map->name,worlds.district_of(options.map),catalog,retail_challenges->db.get());
@@ -4358,7 +4367,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         mission_entries_enabled=mission_entries_enabled||retail_challenges!=nullptr;
         // ==== career story ==== the career of this session runs on the game's own progression graphs (one object for the whole process:
         // scenes come and go, the career stays). --legacy-challenge-flow keeps the packed career and the host's own challenge flow.
-        if(retail_challenges&&!legacy_challenge_flow&&!retail_career){
+        // ==== Community Edition: no story ==== (kCareerStory): never in the CE
+        if constexpr(kCareerStory)if(retail_challenges&&!legacy_challenge_flow&&!retail_career){
             retail_career=std::make_unique<viewer::host::RetailCareer>(*retail_challenges->db,assets::find_dlc_bigs());
             // the progression graphs' popups are shown to a player; a hidden (scripted) run answers them at once
             retail_career->interactive_popups=!options.hidden||career_popups=="on";
@@ -4448,6 +4458,20 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 granted=true;
             }
         }
+#if defined(SKATE3_HAS_CHALLENGE)
+        if(!kCareerStory&&retail_challenges){ // ==== Community Edition: no story ==== what the story would have unlocked, on every profile: the
+            // progression's reward records (characters, gestures, clothing, skate.Park sets, locations, worlds, replay items, movies, eggs;
+            // not entitlements, challenges or DLC products, which are not the career's to give), as Unlock 82503C30's profile grant
+            static const auto story_rewards=[&]{std::vector<std::pair<std::uint32_t,std::string>> out;
+                const skate3::challenge::Progression progression(*retail_challenges->db);
+                for(const auto& r:progression.all_rewards())if(r.category<13&&r.category!=8&&r.category!=10&&r.category!=12)out.emplace_back(r.category,r.name);
+                return out;}();
+            std::size_t story_granted=0;
+            for(const auto& [category,name]:story_rewards)if(session.saved_unlocks.unlock(category,assets::native_unlock_name_hash(name)))++story_granted;
+            if(story_granted){new_unlock=true;std::cout<<"UNLOCK_SAVE no story: "<<story_granted<<" of the career's "<<story_rewards.size()
+                <<" rewards granted (active="<<session.saved_unlocks.active_count<<" of "<<assets::NativeUnlockChunk::capacity<<")\n";}
+        }
+#endif
         // ==== skate.Park editor ==== the newly-unlocked clear of 828A2A08 -> 82511688 runs where this world is unloaded (the map
         // travel at the end of the frame loop); its cleared bytes reach SKATER.P with this load's profile write (unlock_component_dirty).
         session.unlock_component_dirty=session.unlock_component_dirty||new_unlock;
@@ -4648,10 +4672,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::unique_ptr<viewer::host::MissionHost> mission_host;
 #if defined(SKATE3_HAS_CHALLENGE)
         if(mission_entries_enabled&&retail_challenges) // ==== career story ==== (a copy per scene: the host keeps pointers into its own catalogue)
-            mission_host=std::make_unique<viewer::host::MissionHost>(retail_challenges->catalog,viewer::host::resolve_demo_asset("private/mission-data/world-mapinfo.tsv"),mission_inspect,worlds.district_of(options.map),false,session.active);
+            mission_host=std::make_unique<viewer::host::MissionHost>(retail_challenges->catalog,viewer::host::resolve_demo_asset("private/mission-data/world-mapinfo.tsv"),mission_inspect,worlds.district_of(options.map),false,session.active||!kCareerStory); // ==== Community Edition: no story ==== no career in any scene
         else
 #endif
-        if(mission_entries_enabled)mission_host=std::make_unique<viewer::host::MissionHost>(viewer::host::resolve_demo_asset(mission_bundle),mission_inspect,worlds.district_of(options.map),false,session.active);
+        if(mission_entries_enabled)mission_host=std::make_unique<viewer::host::MissionHost>(viewer::host::resolve_demo_asset(mission_bundle),mission_inspect,worlds.district_of(options.map),false,session.active||!kCareerStory);
         if(mission_host)mission_host->set_worlds(&worlds); // ==== worlds ====
         if(mission_host)mission_host->set_custom_maps(custom_districts); // ==== custom maps ==== their Locations rows travel to the .blend
         // ==== skate 2 world ==== San Vanelona's teleports in the Locations tab: Skate 2's own pause Map groups (Landmarks, Plazas, Skate
@@ -6428,7 +6452,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             party_ghosts.push_back(std::move(g));
         }catch(const std::exception& e){std::cout<<"PARTY_PLAY ghost player "<<player+1<<" unavailable: "<<e.what()<<"\n";}
         // A Party Play arrival ("fe:party_play") only opens the district; its --spawn (the challenge's start locator) stays.
-        if(mission_host&&!mission_inspect.empty()&&mission_inspect!="fe:party_play"&&(!session.active||mission_inspect.starts_with("fe:")||mission_inspect.starts_with("park:"))){
+        if(mission_host&&!mission_inspect.empty()&&mission_inspect!="fe:party_play"&&((kCareerStory&&!session.active)||mission_inspect.starts_with("fe:")||mission_inspect.starts_with("park:"))){ // (no story: a challenge id is not a destination)
             const auto destination=mission_inspect.starts_with("fe:")||mission_inspect.starts_with("park:")?mission_inspect:mission_host->definition().id;const auto p=mission_host->teleport_to(destination);spawn={p[0],p[1],p[2]};
             if(const auto m=mission_host->take_teleport_matrix()){ // ==== worlds ==== facing the destination's locator, then TU3's teleport there
                 if(!spawn_yaw)spawn_yaw=viewer::host::MissionHost::locator_yaw(*m);
