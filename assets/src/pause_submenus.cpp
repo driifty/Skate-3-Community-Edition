@@ -1058,6 +1058,12 @@ bool OptionsScreen::on_input(FeInput in) {
         }
         return false;
     default:
+        if (in == FeInput::select) // HOST: A on a host selector row steps it (an On / Off row toggles)
+            if (const auto* host = host_row_of(row); host && host->select_toggles && host->change) {
+                play_sound("FE sound 0x1C45EA28");
+                change(row, 1);
+                return false;
+            }
         if (row == row_difficulty && (in == FeInput::select || in == FeInput::up || in == FeInput::down)) return false; // Play Mode swallows them
         update_input(key_of(in));
         return false;

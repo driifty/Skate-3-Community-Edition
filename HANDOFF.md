@@ -45,6 +45,128 @@ LIVE AREAS (as of 2026-11-30; the latest entry for each is in full below; GitHub
 
 ENTRIES, NEWEST FIRST
 
+COMMUNITY EDITION: SKATE 2 + SKATE 1 ITEMS IN EDIT SKATER, AND THE Y FILTER (2026-11-30 / 12-01, branch `cosmetics-filter` from main 5540d78c, worktree
+..\skate3-ce-cosmetics-filter; session started by the CE main session; READY FOR THE USER'S TEST, NOT COMMITTED / MERGED / PUSHED; user: "make it implement all of the skate 2 and skate 1
+make a filter popup that uses the same like bg that the settings page does that lets you toggle off types so you can just show skate 3/2/1 or only custom
+cosmetics make the filter show up when pressing Y on the controller"). research/CREATE_A_SKATER.md "Items from Skate 2 and Skate 1, and the Y filter";
+docs/MODDING.md; notes `ce-cosmetics-filter.md` (state, the run recipe) and `ce-cosmetics-filter-skate1-mesh.md` in the session notes folder.
+- MARQUEE ITEMS (2026-12-02; user: "your gonna add all of marquee from skate 3 too ... rendering the photos for these ... the custom shi like the
+  cigerettes and backpacks"; "The cigarette offset will need moving btw"): every marquee character's clothes and props from Skate 3's own marquee.big,
+  a fifth source **Marquee** (CosmeticSource::marquee, marker 0x534D, online bit 4, badge MQ): 303 items of 63 characters, a **Props** row in
+  Accessories (the Equipment slot, multi-select: phone, cameras, can, cigarette, cup, bottle, pen, Mike's backpack and crowbar, bolt cutter, horn ...).
+  Every part moved onto Skate 3's skeleton (`marquee_rebind`): the cigarette sits at the skater's lips, the hand props (skinned to RIGHT_PROP, a joint
+  Skate 3's skater lacks) ride the right hand with TU3's grips (`skate3_clip_bank_list --hold`). z_legend (Isaac Clarke, the Dead Space cheat
+  character) left out: its "backpack" is his suit's spine. Marquee decks (one atlas for deck, trucks and wheels) laid out as Skate 3's
+  deck map (`marquee_deck_texture`: same spot on each deck, grip / underside by layer, turned when the graphic runs the other way).
+  267 pictures rendered by the game's picture tool into assets/art/marquee_cas_icons (MQ_ resources; small items pictured alone and
+  grown about their middle, `grown_for_picture`); `--cosmetic-thumbnail-retail` no longer grows on a set reload. Then (user: "stuff
+  doesn't fit especially like hats", "these three look wrong") hats and cuts put on Skate 3's head from their character's own
+  (`fit_marquee_headwear`: moved as one by the skulls' difference, pushed smoothly 5 mm clear where they cover the skull); the women's
+  items pictured as their own primed run (`render_skate1_icons.py --prime`; the first woman's item had shown the man). Big Black's tee
+  and jeans are cut for his body (12.4 / 10.5 cm past Skate 3's body, its loosest 6.1 / 3.0): a narrowing was tried and taken out,
+  the user to decide. Test build 870437 (full build, ctest 233/233). Then the user's list of eight: hats moved as one piece first and
+  shrunk to Skate 3's caps' stand-off (1.5 cm); multi-layer tops (the pro's own tee inside the jacket / hoodie) fitted with layers
+  moving together (`fit_garment_layered`), a hidden or hanging-out under layer dropped (`drop_hidden_layers`), the head's neck flap
+  trimmed under a marquee top; men's marquee shorts fitted over Skate 3's legs and reweighted (Jason Dill's knees). Test build 998089
+  (full build, ctest 233/233). research/
+  CREATE_A_SKATER.md "Marquee items". NOT checked: a prop on a woman, the props while riding, online with a marquee item.
+- Done: Skate 2's and Skate 1's own createacharacter.big (config.ini skate2_data / skate1_data, read in place, nothing converted) merged into the cas_db
+  (assets/foreign_cosmetics.{hpp,cpp}, cosmetic_source.hpp, PartDb::add_foreign_parts, Part::source, marked model ids 0x5332 / 0x5331): 3044 Skate 2 and 1737
+  Skate 1 part rows (tops, pants, shoes, hats, hair, glasses, necklaces, rings, wrist items, socks, board parts; never the body skins). Skate 1 part meshes read
+  through a Skate 1 branch of read_cas_part_geometry (tRMeshData 0x00EB0000). Skate 2's own pictures and names; Skate 1's names from english.big, its pictures
+  rendered in this game and built into the exe (below). Y on a part list opens "Filter Items" (Game Settings' own movie as a host screen over Edit Skater): Skate 3 / Skate 2 / Skate 1 /
+  Custom Cosmetics On / Off, live lists, saved as config.ini cosmetics_sources; "Y Filter" on the button strip.
+- User asks of 2026-12-01, done: (a) items Skate 3 has no list for go where they make sense: Skate 1's 6 belts = a new "Belts" list at the end of Accessories (HOST
+  option 121, filter f_belts, a Remove Item entry, recolourable, colour slot 21, saved in SKATER.P); (b) every Skate 2 / Skate 1 tile carries a small "S2" / "S1" badge
+  where a DLC item's icon is, as a custom item has its S3CE mark. User 2026-12-01: "if you just gonna type S1 or S2 just use skate 3s normal font" and "make the font
+  smaller thats a little big": the badge is the two letters typed in the movie's own Futura bitmap font (CreateSkaterScreen::shape_override over the movie's font atlas,
+  CreateSkaterScreen::game_item_badges), light blue, about half the DLC glyph box high.
+- Packaged-exe fix (12-01): main() opened the part data (launch_player_skater) before run_viewer applied --config, so skate2_data / skate1_data were not set yet and
+  only Skate 3's parts loaded; main now reads --config's two keys into SKATE2_DATA / SKATE1_DATA first (tools/deck_viewer/main.cpp, before launch_player_skater).
+  Start-up cost of both games ~1.8 s (FOREIGN_CAS lines: Skate 2 ~1.1 s, Skate 1 ~0.65 s); a missing game just leaves its items out.
+- Review (Opus, 2026-12-01, the user asked to double check the work done on Sonnet): two filter bugs fixed. The filter emptied Body Mods' lists (Skate 3
+  items only) when Skate 3 was off, and config.ini kept that: `update_parts_list` now filters only a list holding items of more than one source
+  (`CreateSkaterScreen::list_sources_`), Y and its hint only there. A saved filter that shows no source with items falls back to every source at load.
+  After it: the 10 CAS ctests pass (foreign_cosmetics, cas_dlc_tests, custom_cosmetics, skater_setups_tests, cas_*); the full ctest was not re-run.
+- Hair (user 2026-12-01: "have you done the hair and shi skate 1/2", then "just modify the texture at runtime so its desaturated so that you can recolor it"):
+  Skate 3's Hair screen is a Style selector + Color row. Skate 2's 58 cuts were already in; Skate 1's 20 (10 styles, each with its cut for under a hat) are added:
+  one entry per style (its blonde map made grey at run time, the cut-out moved from the diffuse alpha to the alpha map Skate 3's hair reads), coloured by the Color
+  row; names "Afro (Skate 1)" / Skate 3's style names for Skate 2's; a hat swaps to the same game's hat cut, same colour. The Y filter applies to the item grids
+  only, not to the selectors. Neither game has facial hair; heads / eyes / body skins stay Skate 3's.
+- Checked: full build + ctest 233/233 (2026-12-01 evening, after the Skate 1 look / icons / online / Swap Skater work) with SKATE1_DATA + SKATE2_DATA set (foreign_cosmetics_tests: every part file and texture in the archives, a part of every slot
+  reads; cas_dlc_tests, custom_cosmetics, skater_setups_tests, no_new_private_reads 0 new). Hidden runs (--hidden --mute-audio, scratch profile): the popup, the lists
+  with each source on / off, Skate 2 tee / cap / shoes / glasses / necklace / deck, Skate 1 tee / shorts (legs + matte) / watch / belts, a Skate 2 cap saved with Finish
+  and read back from SKATER.P, the S2 / S1 badges, and the PACKAGED test-folder exe printing both FOREIGN_CAS lines with only --config naming the games.
+- Test folder: `.TESTING BUILDS\Skate 3 Community Edition - Cosmetics Filter` (build 220681, 2026-12-01 evening: the Skate 1 look and fit fixes, the built-in Skate 1
+  pictures, online / Swap Skater; skate 3.exe 71.8 MB; its gamedata\config.ini already names skate2_data / skate1_data; Y in Edit Skater's item grids opens the
+  filter). The packaged exe was smoke-run hidden (both FOREIGN_CAS lines, clean shutdown); make_test_folder ran with --no-addon-install and the add-on zip
+  beside the test folders was put back (53AAE4F9...). Video (3 min, hidden runs + ffmpeg, captioned): every Skate 2 / Skate 1 list worn once, the filter, the hair; in the session notes folder
+  (skate1-skate2-cosmetics-and-filter.mp4 + a 720p copy), sent to the user; the scripts are scratch (vidplan.py / videoruns.py in the session scratchpad).
+- Skate 1 look and fit (user 2026-12-01: "fix those issues bar the belt", "skate 1s rendering is shiny and skate 1s hairs shadows look off"; then "pad through
+  shape key ... past the fattest", "just turn off the undershirt it doesnt need it", "The jackets are not clean tf it's jagged asf", "1 if it's closer to the
+  game"): Skate 1's normal maps repacked for Skate 3's .ag read and its specular map moved into the diffuse alpha Skate 3 reads as gloss (the shine; Skate 1's
+  shader source in `skate 1 codebase\Skate 1 Shaders`); the hair cut in the masked list (cut-out shadows, they were solid); Skate 1 hair / hats widened and
+  stretched to Skate 3's taller skull (fit_skate1_headwear); Skate 2 / Skate 1 tops padded 6 mm outside Skate 3's undershirt at its fattest, smoothly
+  (push_outside: the collar patches); Skate 1 tops / pants / belts take Skate 3's fat / thin morphs (transfer_morphs); Skate 1 tops ask for no undershirt;
+  NOT SOLVED: the band of forehead under Skate 1 cuts (Skate 1 painted the hairline on its heads); the user picked a scalp layer, four versions drew dark
+  fragments across the forehead, so it is off (add_scalp_layer behind SKATE3_SKATE1_SCALP=1; CREATE_A_SKATER.md says what to try next). A skater
+  built with a foreign item by an older exe is built again (custom_cosmetics.cpp foreign_cosmetics_build_version in the .cosmetics.txt stamp). research/CREATE_A_SKATER.md has the measurements.
+- Skate 1 item pictures (user 2026-12-01: "render the icons for the skate 1 items using the existing render thing for cosmetics, make sure the graphics overhaul
+  is off", then "PNG 128 ... I'm ok with packing these icons directly into the exe ... so ye put it in the repo it's fine"): 1,620 pictures (tops, pants, hats,
+  glasses, shoes, decks) taken with --cosmetic-thumbnail-retail, Graphics Overhaul off, 128 px PNGs in assets/art/skate1_cas_icons, packed as RCDATA S1_<name>
+  (tools/deck_viewer/CMakeLists.txt), shown by load_foreign_cosmetic_thumbnail; tools/render_skate1_icons.py takes them again. Belts, wrist items, trucks,
+  wheels keep the diffuse-map picture.
+- Online and Swap Skater (user 2026-12-01: "make sure all these work with the swap skater thing, and online, including with skate 2 items visible to skate 2
+  client"): a Skate 2 item goes to a Skate 2 game as it is (its files are that game's own: same cas_db paths, arena ids); a Skate 1 item goes as its slot's
+  default part (no Skate 2 game has Skate 1's files; before, the look was not built at all and Skate 2 players saw their default skater); this port's
+  players without a game set up draw the sender's "without" parts (new look lines, an older build shows the stock skater for such a skater); Swap
+  Skater's preview / swap give an item of a game not set up its slot's default. research/ONLINE.md "Skate 2 and Skate 1 items online".
+- 2026-12-01 night (user: "the shapekeys expand thing it doesnt work it looks goofy asf find a better way", "allow in the body mods section to pick which body
+  base you want skate 1 2 or 3", "rewrite the shader so it actually does zdepth checks on hair so they dont overlap", "clipping on the arms"):
+  (a) FIT: the push for the fattest is gone. foreign_cosmetics `fit_garment`: a Skate 2 / Skate 1 top kept 3 mm outside Skate 3's undershirt + the arms it asks
+  for + jeans at the base shape and at each Body Shape end on its own (`fat_fit` / `thin_fit` targets), every body piece asked (the most any needs), a short
+  spread; then `transfer_skin_weights` (sleeve points take the arms' weights within 6 cm, others the undershirt's within 3 cm) and the arm under the top
+  trimmed away (trim_custom_cosmetic_covered, 5 cm of cover): a Skate 1 loose tee's sleeve showed the top of the arm at its back in the hanging pose.
+  Then (user: "Fix the sliver") the push also looks from the body's side: a body point under the middle of a top's face but less than 3 mm inside it
+  (the arm poking out between the sleeve's hem points) moves that face's corners out (`pushed_outside`, two passes; unit test "push_outside: a body
+  point under the middle of a face"). Then (user: "females tshirts sit like high asf she look like she got shoulder pads") a Skate 2 top
+  on Skate 3's body is first brought from Skate 2's bare torso onto Skate 3's (`retarget_garment`, matched by surface; Skate 2's women
+  are ~2 cm broader and higher in the shoulder, the men's and every joint match: "INFO BODY"); SKATE3_NO_RETARGET=1 = without.
+  foreign_cosmetics_build_version 4 (skaters wearing a foreign item are built again). Then (user: "why are her shoulders pointy bro")
+  the fit pushed points behind the top rim of Skate 3's female undershirt (a front panel at the shoulder) as if inside it: a piece whose
+  nearest spot is on its open rim no longer pushes (`on_open_edge`; INFO SECTION / INFO FITSTEP in the data test; HOST diagnostics
+  SKATE3_NO_FIT / SKATE3_NO_REWEIGHT). foreign_cosmetics_build_version 5.
+  (b) BODY: Body Mods > Body Shape > **Body** (Skate 3 / Skate 2 / Skate 1; CasSession::set_body, the body = the head's game, saved with the skater). Skate 2's
+  and Skate 1's arms / legs / heads / eyes / bare torsos merged as never-listed body parts; Skate 1's put in Skate 3's words (eight tones `s1:tone<N>` picked from
+  the skin colour, its 8 beards = Skate 3's 8 styles, hair colours); Assembler keeps every body pick in the head's game; Skate 1 parts bound with Skate 3's
+  joints (its twist joints are oriented up to 180 degrees apart), its skins drawn with the cloth program tinted by the skin colour's hue, Skate 3's face
+  sliders / Body Shape copied onto them (their default shape taken out), Skate 3's hair and hats brought down to its skull. Online / Swap Skater: a player
+  without that game gets the nearest Skate 3 head; a Skate 2 game gets a Skate 1 body as Skate 3's. The Body Shape screen closes with A (no B, as Skate 3's
+  other selector screens). research/CREATE_A_SKATER.md "the body base".
+  (c) HAIR: a depth-writing core pass (alpha >= 0.7 opaque) before the two blended passes, which now test depth strictly (docs/rendering/HAIR_COVERAGE.md;
+  SKATE3_HAIR_CORE=0 = without it). Cache stamp foreign_cosmetics_build_version 3. The Skate 1 ISO moved to `M:\Skate 3 Modding and saves\ISOs\Skate_1.iso`.
+  Checked (2026-12-01 night, hidden runs): full build + ctest 233/233; tops on 4 turns (scratchpad fitprev.py): Skate 2 tee's hem clean, less boxy; the
+  Skate 1 loose tee's arm patch then a sliver at the back of its sleeve hem (the sleeve whole without the arm, SKATE3_CAS_SKIP_SLOT=Arm), gone with
+  the body-side check from both sides (fit_after8; seven tops as before, no ballooning); green-dyed cuts before / after the hair pass (SKATE3_PREVIEW_HAIR_COLOUR): the moosed-up cut's top solid, the
+  far side no longer washing through; the Body row in Edit Skater (Skate 3 -> Skate 2 -> Skate 1, CAS_BODY lines); Skate 1 heads clean / full beard /
+  stache and a Skate 2 head on the head camera; a Skate 1 body saved with Finish and sent online on a local Rust 0.3.6 server: 10 without lines (the eyes
+  line: a recheck found the stand-in head had none), a port client without Skate 1 built it, the REAL Skate 2 game built it (208 ms) and showed it.
+  With the body-side check (final43): full build + ctest 233/233 again. Women's Skate 2 tops without / with retarget_garment (scratchpad
+  checks45 / 46, SKATE3_NO_RETARGET): the square, raised shoulders gone on three tees, a hoodie and a leather jacket (now slope like Skate
+  3's own women's tee); Skate 2 men's tee / jacket / hoodie a touch less boxy; no clipping. Then the rim rule (scratchpad checks48 /
+  49): the women's shoulder tops round again (shoulder_rim.png: raw / 101717 / now), men's tops and the Skate 1 loose tee's sleeve
+  unchanged. final51: full build + ctest 233/233. Test folder: build 215096 (packaged smoke clean, both games from ISOs\, its
+  config.ini names ISOs\Skate_1.iso / Skate_2.iso); add-on zip put back.
+- Checked in the running game (hidden runs): a female skater (gender switch, Skate 2 women's cuts and tees, one worn); the missing-game fallback (a Skate 1 tee
+  saved with Finish, restarted without Skate 1: "CAS_RECORD ... not set up ... default part", skater built); the Skate 1 grid's built-in pictures; Swap
+  Skater with a Skate 2 cap + Skate 1 tee setup (saved, previewed, swapped in; without Skate 1 the tank top stands in); online on a local Rust 0.3.6 server:
+  the REAL Skate 2 game built and showed our skater in the Skate 2 cap (tank top for the Skate 1 tee), a port client without Skate 1 drew the sender's
+  without-Skate-1 parts (log). Runs and pictures: research/ONLINE.md "Skate 2 and Skate 1 items online", notes ce-cosmetics-filter.md section 15.
+- NOT checked / open: the launcher tests (launcher not touched). Known: the forehead band under Skate 1 cuts (above); Skate 1's belt is not visible under
+  Skate 3 jeans (user: fine); every game's body skins (heads, eyes, arms, legs) are not offered.
+- A hidden run once pressed Finish and overwrote the clone's private\cas record.txt + custom.* : restored from skate 3 cpp\private\cas (see the notes file); the
+  worktree's private is a real folder now.
+
 COMMUNITY EDITION: MERGE OF DRIFTY'S GPU-LOAD WORK (eaa97ba0) WITH PERFORMANCE MODE (76aa22d1) (2026-11-30, CE main session; the
 user in ce-mods-a: "cool looks good push it"; GitHub main had moved from 1e33d6c7 to Drifty's eaa97ba0 meanwhile, so merged, not forced).
 - Conflicts: both sides added a world depth pre-pass in the same pipeline slot (mp_depth_prepass) and a Video Settings row with id

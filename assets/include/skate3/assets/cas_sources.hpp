@@ -15,6 +15,7 @@
 // and the models / LODs / material textures from its authored .xml twin (the format parse_cas_db reads).
 #include "skate3/assets/big_archive.hpp"
 #include "skate3/assets/cas_parts.hpp"
+#include "skate3/assets/foreign_cosmetics.hpp"
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -68,6 +69,9 @@ struct CasSources {
     std::vector<std::string> dlc_unlock_lines; // "<pack big>: CATEGORY,name"
     // lower-case '/' path -> {archives[] index, entry}: the first archive holding it
     std::unordered_map<std::string, std::pair<std::size_t, const BigEntry*>> index;
+    // ==== foreign cosmetics ==== (HOST, foreign_cosmetics.hpp) the player's Skate 2 / Skate 1 character data merged into `db`: their
+    // part files and textures are read from these archives when no Skate 3 archive holds the path.
+    std::vector<ForeignCas> foreign;
 
     int version() const { return chosen >= 0 ? recipes[static_cast<std::size_t>(chosen)].version : -1; }
     // sub_825806C8: a DlcID is owned when it is not above the loaded version and a cas_db file of that version is mounted.
@@ -81,8 +85,12 @@ struct CasSources {
 
 // Opens the archives and loads the database TU3 would pick. Unreadable DLC files are skipped (logged); throws when the base
 // createacharacter.big cannot be read or holds no cas_db recipe.
+// ==== foreign cosmetics ==== `foreign`: when given, the Skate 2 / Skate 1 character data of those folders (empty paths: found as the
+// worlds find them) is merged in too (CasSources::foreign); the process-wide cas_sources() passes it, the tests that check Skate 3's own
+// data do not.
 std::shared_ptr<const CasSources> open_cas_sources(const std::filesystem::path& createacharacter,
-                                                    std::span<const std::filesystem::path> dlc_bigs);
+                                                    std::span<const std::filesystem::path> dlc_bigs,
+                                                    const ForeignCasPaths* foreign = nullptr);
 
 // Process-wide sources for the viewer: the createacharacter.big the host found (set_cas_createacharacter, else found from the
 // working folder: --game-data's content/, ../game_data[/content], private/game-data/content, "skate 3 data/game/data/content"

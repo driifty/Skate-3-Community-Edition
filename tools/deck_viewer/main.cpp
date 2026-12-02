@@ -793,6 +793,7 @@ struct CosmeticPreview {
     int angle = 0, wait = 0;
     bool dressed = false, capturing = false, done = false;
     std::uint64_t revision = 0;
+    std::chrono::steady_clock::time_point reloaded_at{}; // ==== marquee items ==== the last gender switch's set reload (cosmetic_preview_frame)
     // the picture's pose: a held cac_edit clip in place of the waiting loop (CAS_STAND holds the board up in one hand; the retail
     // pictures have the arms hanging), and for a hat the head bowed (the retail cap pictures look down on the crown)
     std::string pose, slot;                  // pose: HOST diagnostic, another cac_edit clip (empty: cosmetic_thumbnail_pose)
@@ -831,6 +832,7 @@ static std::uint64_t cosmetic_preview_camera(std::string_view slot){ // the cac_
     if(slot=="Pants")return 0xDB2F5ED81CBD0EEBull;                                       // Legs
     if(slot=="Feet"||slot=="Sock")return 0xBFA91A11EC028D11ull;                         // Shoes, Socks
     if(slot=="SkateBoard"||slot=="SkateTruck"||slot=="SkateWheel")return 0xA9A4A1C434A3E055ull; // Boards
+    if(slot=="Hair"||slot=="Rostral")return 0x379CADECE541E342ull; // Body Mods' Hair / Facial Hair: the head (==== hair depth ==== checks, HOST)
     return 0xAD454A0ECD0E2EDFull;                                                         // standing
 }
 static bool cosmetic_board_slot(std::string_view slot){return slot=="SkateBoard"||slot=="SkateTruck"||slot=="SkateWheel";}
@@ -842,6 +844,7 @@ static std::array<float,2> cosmetic_thumbnail_band(std::string_view slot){
     if(slot=="Pants")return {.5f,.94f};  // below the belt to the ankles
     if(slot=="Feet")return {.93f,1.f};   // the rows the pair's width is measured over
     if(slot=="Sock")return {.78f,1.f};
+    if(slot=="Glasses")return {.035f,.115f}; // ==== foreign cosmetics ==== (P, by eye) the face: brows to the nose's tip
     return {0.f,1.f};
 }
 static float cosmetic_thumbnail_head_pitch(std::string_view slot){return slot=="Hat"?40.f:0.f;}
@@ -1002,6 +1005,11 @@ static void cosmetic_preview_frame(viewer::DebugViewer& viewer){
             cosmetic_preview_log("item "+std::to_string(p.item)+" \""+name+"\": not in Edit Skater's part table");
             ++p.item;return;
         }
+        { // HOST diagnostic SKATE3_PREVIEW_HAIR_COLOUR=#RRGGBB: the new skater's hair colour (==== hair depth ==== checks on a dyed cut)
+            char* e=nullptr;std::size_t n=0;
+            if(_dupenv_s(&e,&n,"SKATE3_PREVIEW_HAIR_COLOUR")==0&&e&&*e){cas.set_colour(1,e);++cas.revision;}
+            std::free(e);
+        }
         cas.camera_key=p.thumbnail&&!cosmetic_board_slot(slot)&&!p.slot_camera.value_or(false)?0xAD454A0ECD0E2EDFull:cosmetic_preview_camera(slot);
         cas.rotation=p.thumbnail&&!cosmetic_user_camera(slot)?p.turn.value_or(cosmetic_thumbnail_turn(slot))*3.14159265f/180.f:0.f;
         p.slot=slot;
@@ -1009,6 +1017,10 @@ static void cosmetic_preview_frame(viewer::DebugViewer& viewer){
         cosmetic_preview_log("item "+std::to_string(p.item)+" \""+name+"\": "+slot+" "+what);
         return;
     }
+    // ==== marquee items ==== a woman's item after a man's switches the gender: the set reloads (about a second) with the item on, and
+    // its frames until then counted toward the settling wait, so the picture showed the man before it (the first woman's top came out
+    // as the default man in his tank top): the wait starts again 3 seconds after a reload began
+    if(std::chrono::steady_clock::now()-p.reloaded_at<std::chrono::seconds(3)){p.wait=0;return;}
     if(cas.shown_revision<p.revision||p.capturing)return; // the live skater is being rebuilt / a capture is on its way
     if(++p.wait<(p.angle==0?45:8))return;                // the pose, shadows and textures settle (longer for a new skater)
     p.capturing=true;
@@ -2107,12 +2119,52 @@ static std::pair<std::optional<std::filesystem::path>,std::optional<std::filesys
 // pro (private/npcs/pros_f/<recipe>, or his marquee.big build private/cas/marquee/<recipe>) by his recipe name, the created skater
 // (private/cas/custom.s3skater) by the profile text it was built from (private/cas/custom.profile.txt, as launch_player_skater
 // and Edit Skater's Finish write it), anything else as the stock skater.
+// ==== foreign cosmetics ==== (research/ONLINE.md "Skate 2 and Skate 1 items online") the "without" lines of a created skater's text
+// (remote_look.hpp profile_text_for): for every non-empty set of the other games its parts come from, the select lines `without(mask)`
+// gives (CasSession::profile_text_without: those parts as their slots' default parts, corrected again). Empty when it wears none.
+// the sources of a foreign_bit mask in words ("Skate 2, Skate 1 and the marquee characters")
+static std::string online_sources_text(unsigned mask){
+    std::vector<std::string> names;
+    if(mask&1)names.push_back("Skate 2");if(mask&2)names.push_back("Skate 1");if(mask&4)names.push_back("the marquee characters");
+    std::string out;
+    for(std::size_t k=0;k<names.size();++k)out+=(k==0?"":k+1==names.size()?" and ":", ")+names[k];
+    return out;
+}
+static std::string online_without_lines(const std::string& text,const std::function<std::string(unsigned)>& without){
+    unsigned used=0;
+    for(const auto& p:viewer::host::CasLiveSkater::parse(text).parts)used|=online_play::net::foreign_bit(p.asset);
+    std::string out;
+    for(unsigned mask=1;mask<=7;++mask){ // ==== marquee items ==== bit 4: the marquee items
+        if((mask&used)!=mask)continue;
+        std::istringstream in(without(mask));
+        for(std::string line;std::getline(in,line);)if(line.rfind("select\t",0)==0)out+="without\t"+std::to_string(mask)+'\t'+line.substr(7)+'\n';
+    }
+    if(used)std::cout<<"ONLINE look: the created skater wears items of "<<online_sources_text(used)
+                     <<"; it goes with how it is drawn without them ("<<std::count(out.begin(),out.end(),'\n')<<" lines)\n";
+    return out;
+}
+// ==== foreign cosmetics ==== another player's created skater as this game draws it: the games (Skate 2 / Skate 1) its parts come from
+// that this game's part data lacks (not set up here) take the sender's "without" parts (profile_text_for), so the puppet keeps a top /
+// pants / hair; from an older sender (no such lines) those parts are left out, as before. Main thread (the part database is read).
+static std::string online_drawable_text(const std::string& text){
+    const auto db=cas_live_skater().ready()?cas_live_skater().db():nullptr;
+    unsigned missing=0;
+    if(db)for(const auto& p:viewer::host::CasLiveSkater::parse(text).parts)
+        if(const unsigned bit=online_play::net::foreign_bit(p.asset);bit&&db->models.find(p.asset)==db->models.end())missing|=bit;
+    auto out=online_play::net::profile_text_for(text,missing);
+    if(missing)std::cout<<"ONLINE look: its items of "<<online_sources_text(missing)<<" are not set up here: "
+                        <<(text.find("\nwithout\t")!=std::string::npos||text.rfind("without\t",0)==0?"drawn as its player's game draws it without them":"left out (an older sender)")<<'\n';
+    return out;
+}
 static online_play::net::Skate3Look online_local_look(const std::filesystem::path& character){
     using Look=online_play::net::Skate3Look;
     const auto folder=character.parent_path().filename();const auto stem=character.stem().string();
     if((folder=="pros_f"||folder=="pros"||folder=="marquee")&&online_play::net::valid_look_name(stem))return Look{Look::Kind::Marquee,stem};
     if(folder=="cas"&&character.filename()=="custom.s3skater"){
         std::ostringstream text;{skate3::io::ifstream in("private/cas/custom.profile.txt");text<<in.rdbuf();}
+        text<<online_without_lines(text.str(),[](unsigned mask){ // ==== foreign cosmetics ====
+            auto& cas=viewer::host::PauseMenuHost::cas_session();
+            return cas.ensure_loaded()?cas.profile_text_without(mask):std::string();});
         auto checked=online_play::net::checked_profile_text(text.str());
         if(!checked.empty())return Look{Look::Kind::Created,std::move(checked)};
     }
@@ -3090,6 +3142,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(config.skate_barrier_break)skate_barrier_break=*config.skate_barrier_break; // ==== barrier break ====
                 if(config.skate2_data&&!config.skate2_data->empty())_putenv_s("SKATE2_DATA",config.skate2_data->c_str()); // ==== online ==== where online_facts::Skate2Tricks::find_db_big looks first
                 if(config.skate1_data&&!config.skate1_data->empty())_putenv_s("SKATE1_DATA",config.skate1_data->c_str()); // ==== skate 1 world ==== the Skate 1 disc image / data folder assets::find_skate1_data reads
+                { // ==== foreign cosmetics ==== Edit Skater's Y filter: the sources shown (config.ini cosmetics_sources), saved when it changes
+                    auto& cas_filter=viewer::host::PauseMenuHost::cas_session();
+                    if(config.cosmetics_sources)cas_filter.shown=assets::CosmeticSources::parse(*config.cosmetics_sources);
+                    cas_filter.shown_changed=[path=std::filesystem::path(argv[i])](const assets::CosmeticSources& shown){
+                        std::cout<<"CAS_FILTER items shown: "<<shown.text()<<'\n';
+                        playtest_config::save_setting(path,"cosmetics_sources",shown.text(),playtest_config::cosmetics_sources_description);};
+                }
                 if(config.living_world)lw_enabled=*config.living_world; // ==== iso playtest ==== living_world = on / off (a later --living-world still turns it on)
                 if(config.input_delay_ms)input_delay_ms=*config.input_delay_ms; // ==== input delay ==== [dev]
                 if(config.pad_poll_hz)pad_poll_hz=*config.pad_poll_hz; // ==== pad poll rate ==== [dev]
@@ -3240,7 +3299,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(s>>slot&&std::all_of(c.begin(),c.end(),[&](float& v){return static_cast<bool>(s>>v);}))cosmetic_preview().cameras[slot]=c;}
                 std::cout<<"COSMETIC_PREVIEW "<<cosmetic_preview().cameras.size()<<" picture cameras from "<<file.string()<<'\n';
             }
-            else if(arg=="--cosmetic-thumbnail-retail"){std::stringstream names(argv[++i]);for(std::string n;std::getline(names,n,',');)if(!n.empty())cosmetic_preview().retail.push_back(n);} // HOST diagnostic
+            else if(arg=="--cosmetic-thumbnail-retail"){ // HOST diagnostic. Replaced, not appended: a set reload (a woman's item after a man's
+                // switches the gender) reads the command line again, and appending made the list grow by itself on every reload (2026-12-02:
+                // two board names, one a woman's, ran 2 hours)
+                std::vector<std::string> list;std::stringstream names(argv[++i]);for(std::string n;std::getline(names,n,',');)if(!n.empty())list.push_back(n);
+                cosmetic_preview().retail=std::move(list);}
             else if(arg=="--all-skaters") menu_options.all_skaters=true; // Explicit extracted-content inspection; normal FreePlay uses profile admission.
             else if(arg=="--scene-picker") {scene_picker=true;viewer::scene_sun_yaw_degrees=90.f;char* e=nullptr;std::size_t len=0;if(_dupenv_s(&e,&len,"SKATE3_SCENE_SUN_YAW")==0&&e&&*e)viewer::scene_sun_yaw_degrees=std::stof(e);std::free(e);} // started on the character-creator set with the Free Play skater picker open
             else if(arg=="--freeskate-options") open_freeskate_options=true; // opens the Free Play options screen (no crossbar route traced yet)
@@ -6892,6 +6955,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 else online_record.reset();}
                             std::free(online_dress);
                         }
+                        // ==== foreign cosmetics ==== no Skate 2 game has Skate 1's files (one it lacks and it shows its default skater):
+                        // Skate 1 items go as their slots' default parts, the skater corrected again (CasSession::record_text_without). A
+                        // Skate 2 item goes as it is: its part files are the Skate 2 game's own (same cas_db paths and arena ids).
+                        // ==== marquee items ==== nor Skate 3's marquee characters' (mask 2 | 4)
+                        if(online_record)if(auto online_no_s1=viewer::host::PauseMenuHost::cas_session().record_text_without(*online_record,6)){
+                            online_text=std::move(*online_no_s1);
+                            std::cout<<"ONLINE Skate 2 look: its Skate 1 and marquee items as their slots' default parts (no Skate 2 game has their files)\n";}
                         if(online_test_look)std::cout<<"ONLINE Skate 2 look: not built (SKATE3_ONLINE_TEST_LOOK sends its file)\n";
                         else if(!online_record)std::cout<<"ONLINE Skate 2 look: "<<(online_what.empty()?"a pro or another character: Skate 2 games show their default skater":"no CAC record for "+online_what)<<'\n';
                         else{
@@ -17338,6 +17408,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                     carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
                                     MapTravelRequest swap{};swap.scene=true;swap.scene_swap=true;swap.cas=true;swap.character=out;
                                     next_map=swap;carried_loader=std::move(menu);
+                                    cosmetic_preview().reloaded_at=std::chrono::steady_clock::now(); // ==== marquee items ==== (the picture tool waits for it)
                                     std::cout<<"CAS showing revision "<<cas.revision<<" (gender: the set reloads)\n";break;
                                 }
                             }
@@ -19166,7 +19237,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             const auto online_s2=online_look.format==OnlineFormat::Skate2?online_skate2_characters():nullptr;
                             std::optional<online_play::net::Skate2Look> online_s2_look;
                             if(online_s2)online_s2_look=std::move(online_look.skate2);
-                            online_look_board.start(std::async(std::launch::async,[online_puppet=view.puppet,online_user=view.user_id,online_serial=view.look_serial,online_key,online_text=online_created&&cas_live_skater().ready()?online_look.skate3.text:std::string(),
+                            online_look_board.start(std::async(std::launch::async,[online_puppet=view.puppet,online_user=view.user_id,online_serial=view.look_serial,online_key,online_text=online_created&&cas_live_skater().ready()?online_drawable_text(online_look.skate3.text):std::string(),
                                     online_pro,online_s2,online_s2_look=std::move(online_s2_look),big=options.game_big_dir,online_banks,material=shared_material_maps,native=shared_native_maps,anim=anim_assets,v=&viewer]{
                                 online_looks::Built out;out.puppet=online_puppet;out.user=online_user;out.serial=online_serial;out.key=online_key;
                                 const auto began=std::chrono::steady_clock::now();
@@ -21433,6 +21504,13 @@ static int deck_viewer_main(int argc,char** argv){
         arguments.insert(arguments.begin()+3,{"--scene-picker","--cas"});
         arguments.insert(arguments.end(),{"--spawn","-0.05,0,-2.5","--mission-bundle","private/none.s3mission","--menu-open","0"});
     }
+    // ==== foreign cosmetics ==== the part data (Create-A-Skater's CasSources, opened once, below) reads Skate 2's and Skate 1's character data
+    // from SKATE2_DATA / SKATE1_DATA: --config's skate2_data / skate1_data are set here, before that first open (run_viewer sets them again).
+    for(std::size_t i=1;i+1<arguments.size();++i)if(arguments[i]=="--config")try{
+        const auto config=playtest_config::load(arguments[i+1]);
+        if(config.skate2_data&&!config.skate2_data->empty())_putenv_s("SKATE2_DATA",config.skate2_data->c_str());
+        if(config.skate1_data&&!config.skate1_data->empty())_putenv_s("SKATE1_DATA",config.skate1_data->c_str());
+    }catch(const std::exception&){}
     if(arguments.size()>=3)try{if(const auto skater=launch_player_skater(arguments))arguments.insert(arguments.end(),{"--character",skater->string()});}
     catch(const std::exception& e){std::cerr<<"CAS_SAVE the saved skater is not used: "<<e.what()<<'\n';}
     for(;;){std::vector<char*> raw;for(auto& arg:arguments)raw.push_back(arg.data());std::optional<MapTravelRequest> next;

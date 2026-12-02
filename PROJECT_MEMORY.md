@@ -60,7 +60,7 @@ Workspace parent: `M:\Skate 3 Modding and saves\Native build`.
 | `skate 3 cpp` | Active C++ repository, origin `https://github.com/l-S4M-l/skate3-cpp.git` |
 | `skate 3 recomp` | Skate 3 Rust reference; read only |
 | `skate 2 rust rewrite` | Skate 2 Rust port, workspace version 0.2.8 when inspected; read only |
-| `skate 1 codebase` | Partial reconstructed Skate 1 source; structure/symbol clues |
+| `skate 1 codebase` | Partial reconstructed Skate 1 source; structure/symbol clues; Skate 1's real shader source in `Skate 1 Shaders\Source\xbox2` (charactercloth.psh, hairnormalspec.psh: research/CREATE_A_SKATER.md) |
 | `Skate3Recomp-Windows` | Existing ReXGlue Skate 3 build/reference |
 | `skate 3 data`, `recomp build` | Existing extracted/converted private data and playable package (superseded by `skate 3 files`, research/DEV_SETUP.md) |
 

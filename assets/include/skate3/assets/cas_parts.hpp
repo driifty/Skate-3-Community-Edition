@@ -38,6 +38,9 @@ struct CasDbModel {
         std::vector<std::vector<std::pair<std::uint64_t, std::string>>> instances;
     };
     std::vector<Lod> lods;
+    // ==== foreign cosmetics ==== (HOST, foreign_cosmetics.hpp) the model's folder under data/content/createacharacter/model/ when it is
+    // not "cas_db/<slot>": Skate 1's parts sit in "big_cac/<component>" (its component names are not Skate 3's slot names).
+    std::string path_dir;
     std::string attribute(std::string_view key) const { const auto a = attributes.find(std::string(key)); return a == attributes.end() ? std::string() : a->second; }
 };
 struct CasDbMaterial {
@@ -52,8 +55,10 @@ struct CasDb {
     std::unordered_map<std::uint64_t, CasDbMaterial> materials; // by material id
     std::vector<std::uint64_t> model_order;                    // asset ids in file order
 };
+// A <ud n="FE"> block (Skate 1's cas_db, schema 5.5: <FE.Name value="..."/>) is read into the same attribute maps as "FE.Name" beside the
+// <ud n="cas"> ones ("Name"); Skate 3's own files have none.
 CasDb parse_cas_db(std::string_view xml);
-std::string cas_model_path(const CasDbModel&);  // data/content/createacharacter/model/cas_db/<slot>/0x<arena>.rx2
+std::string cas_model_path(const CasDbModel&);  // data/content/createacharacter/model/cas_db/<slot>/0x<arena>.rx2 (or <path_dir>/...)
 std::string cas_texture_path(std::uint64_t id); // data/content/createacharacter/texture/0x<id>.rx2
 
 // ------------------------------------------------------------------ geometry (cas_part_geometry.cpp)

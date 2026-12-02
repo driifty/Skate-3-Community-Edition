@@ -3,6 +3,7 @@
 #include "skate3/assets/custom_cosmetics.hpp"
 #include "skate3/assets/cas_parts.hpp"
 #include "skate3/assets/create_skater.hpp"
+#include "skate3/assets/foreign_cosmetics.hpp"
 #include "skate3/io/long_path.hpp"
 
 #include "skate3/assets/skater_model.hpp"
@@ -977,6 +978,17 @@ namespace {
 // ==== cached builds ==== the version of the rules an item is built by: a change here rebuilds every cached skater with custom items
 // (2: the game's shading takes the retail variant's gloss, copy_custom_cosmetic_gloss; 3: the meshes' files, mesh wear styles)
 constexpr int custom_cosmetics_build_version = 3;
+// ==== foreign cosmetics ==== a Skate 2 / Skate 1 item is built by rules of the host too (their look and fit: foreign_cosmetics.hpp), so a
+// skater wearing one is stamped with this version and built again when it changes (2: 2026-12-01, Skate 1's normal / gloss repack, the
+// tops padded outside Skate 3's body at its fattest, Skate 1's body-shape morphs, the Skate 1 hair's scalp layer). A skater built before
+// the stamp named its items too (custom_cosmetics_build_current: no stamp and a foreign item in its profile = built again). 3: 2026-12-01
+// night, a top fitted per Body Shape end over the undershirt, arms and jeans (fit_garment) instead of padded for the fattest. 4: same
+// night, the fit's check from the body's side (an arm between a sleeve's points) and a Skate 2 top brought from Skate 2's body onto
+// Skate 3's first (retarget_garment: its women's shoulders). 5: same night, the fit no longer pushes points past the rim of an open
+// body piece (on_open_edge: the women's pointy shoulders).
+constexpr int foreign_cosmetics_build_version = 5;
+bool is_foreign_item(std::uint64_t id) { return foreign_model_source(id) != CosmeticSource::skate3; }
+bool is_stamped_item(std::uint64_t id) { return is_custom_cosmetic_material(id) || is_custom_cosmetic_model(id) || is_foreign_item(id); }
 std::filesystem::path stamp_path(const std::filesystem::path& skater) {
     auto p = skater;
     p.replace_extension(".cosmetics.txt");
@@ -996,7 +1008,7 @@ std::string file_stamp(const std::filesystem::path& file) {
 
 std::string custom_cosmetics_build_stamp(std::span<const std::uint64_t> materials) {
     std::vector<std::uint64_t> ids;
-    for (const auto m : materials) if (is_custom_cosmetic_material(m) || is_custom_cosmetic_model(m)) ids.push_back(m);
+    for (const auto m : materials) if (is_stamped_item(m)) ids.push_back(m);
     std::sort(ids.begin(), ids.end());
     ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
     if (ids.empty()) return {};
@@ -1004,7 +1016,8 @@ std::string custom_cosmetics_build_stamp(std::span<const std::uint64_t> material
     o << "custom-cosmetics " << custom_cosmetics_build_version << '\n';
     for (const auto id : ids) {
         o << hex16(id);
-        if (const auto* c = custom_cosmetic_by_material(id)) {
+        if (is_foreign_item(id)) o << " foreign " << foreign_cosmetics_build_version; // ==== foreign cosmetics ====
+        else if (const auto* c = custom_cosmetic_by_material(id)) {
             o << " base " << hex16(c->base_material) << (c->pbr ? " pbr" : " game") << (c->maps.normal_opengl ? " gl" : "");
             if (c->under_material) o << " under " << hex16(c->under_material);
             if (c->cloth > 0) o << " cloth " << c->cloth;
@@ -1041,8 +1054,7 @@ bool custom_cosmetics_build_current(const std::filesystem::path& skater) {
         had = text.str();
         std::istringstream lines(had);
         for (std::string line; std::getline(lines, line);)
-            if (const auto id = parse_id(line.substr(0, line.find(' '))); id && (is_custom_cosmetic_material(*id) || is_custom_cosmetic_model(*id)))
-                ids.push_back(*id);
+            if (const auto id = parse_id(line.substr(0, line.find(' '))); id && is_stamped_item(*id)) ids.push_back(*id);
         return !ids.empty() && custom_cosmetics_build_stamp(ids) == had;
     }
     // no stamp: built before the stamps, or without a custom item (the profile text it was built from says which, when it is kept)
@@ -1052,7 +1064,7 @@ bool custom_cosmetics_build_current(const std::filesystem::path& skater) {
     if (!in) return true;
     for (std::string word; in >> word;)
         if (word.size() == 16)
-            if (const auto id = parse_id(word); id && (is_custom_cosmetic_material(*id) || is_custom_cosmetic_model(*id))) return false;
+            if (const auto id = parse_id(word); id && is_stamped_item(*id)) return false;
     return true;
 }
 
@@ -1185,6 +1197,55 @@ std::optional<SkateTexture> decode_image_file(const std::filesystem::path& path,
     return out;
 #else
     (void)path; (void)width; (void)height;
+    return std::nullopt;
+#endif
+}
+
+std::optional<SkateTexture> decode_image_resource(std::string_view name, std::uint32_t width, std::uint32_t height) {
+#ifdef _WIN32
+    const std::string id(name);
+    const HMODULE exe = GetModuleHandleW(nullptr);
+    const HRSRC found = FindResourceA(exe, id.c_str(), MAKEINTRESOURCEA(10)); // RT_RCDATA
+    if (!found) return std::nullopt;
+    const HGLOBAL loaded = LoadResource(exe, found);
+    const DWORD size = SizeofResource(exe, found);
+    const void* bytes = loaded ? LockResource(loaded) : nullptr;
+    if (!bytes || !size) return std::nullopt;
+    const Com com;
+    if (!com.ok()) return std::nullopt;
+    using Microsoft::WRL::ComPtr;
+    ComPtr<IWICImagingFactory> factory;
+    ComPtr<IWICStream> stream;
+    ComPtr<IWICBitmapDecoder> decoder;
+    ComPtr<IWICBitmapFrameDecode> frame;
+    ComPtr<IWICBitmapScaler> scaler;
+    ComPtr<IWICFormatConverter> converter;
+    UINT w = 0, h = 0;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(factory.GetAddressOf()))) ||
+        FAILED(factory->CreateStream(&stream)) ||
+        FAILED(stream->InitializeFromMemory(static_cast<BYTE*>(const_cast<void*>(bytes)), size)) ||
+        FAILED(factory->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand, &decoder)) ||
+        FAILED(decoder->GetFrame(0, &frame)) || FAILED(frame->GetSize(&w, &h)) || !w || !h || w > 4096 || h > 4096)
+        return std::nullopt;
+    if (!width || !height) { width = w; height = h; }
+    IWICBitmapSource* source = frame.Get();
+    if (width != w || height != h) {
+        if (FAILED(factory->CreateBitmapScaler(&scaler)) || FAILED(scaler->Initialize(frame.Get(), width, height, WICBitmapInterpolationModeFant)))
+            return std::nullopt;
+        source = scaler.Get();
+    }
+    if (FAILED(factory->CreateFormatConverter(&converter)) ||
+        FAILED(converter->Initialize(source, GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)))
+        return std::nullopt;
+    SkateTexture out;
+    out.name = id;
+    out.width = width;
+    out.height = height;
+    out.rgba.resize(std::size_t(width) * height * 4);
+    if (FAILED(converter->CopyPixels(nullptr, width * 4, static_cast<UINT>(out.rgba.size()), out.rgba.data()))) return std::nullopt;
+    return out;
+#else
+    (void)name; (void)width; (void)height;
     return std::nullopt;
 #endif
 }
@@ -2187,8 +2248,9 @@ namespace {
 float luminance(const std::uint8_t* p) { return (0.2126f * p[0] + 0.7152f * p[1] + 0.0722f * p[2]) / 255.f; }
 } // namespace
 
-CasPartGeometry trim_custom_cosmetic_covered(const CasPartGeometry& part, const CasPartGeometry& garment) {
-    constexpr float kOver = 0.015f, kThrough = 0.010f;
+CasPartGeometry trim_custom_cosmetic_covered(const CasPartGeometry& part, const CasPartGeometry& garment, float over) {
+    const float kOver = over;
+    constexpr float kThrough = 0.010f;
     TriGrid grid(0.03f);
     const auto& gm = garment.model;
     const auto frame_normal = [](const SkateVertex& v) {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // ==== skater setups ==== the setup files and their folder (skater_setups.hpp), on records made here: no game data needed.
 #include "skate3/assets/skater_setups.hpp"
+#include "skate3/assets/foreign_cosmetics.hpp"
 
 #include <cstdlib>
 #include <filesystem>
@@ -38,6 +39,16 @@ void file_tests() {
     CHECK(back.name == "Night Look" && !back.portrait);
     CHECK(encode_cac_record(back.record) == encode_cac_record(setup.record)); // the record byte for byte
     CHECK(!back.record.male && back.record.style == 2 && back.record.body() == "slim" && back.record.gestures[0] == 18);
+
+    // ==== foreign cosmetics ==== a setup wearing a Skate 2 cap and a Skate 1 tee keeps the marked model ids (foreign_model_id): Swap Skater
+    // builds it like the saved skater (CasSession::record_text, the live builder)
+    auto foreign = setup;
+    foreign.record.installed[0] = {foreign_model_id(CosmeticSource::skate2, 0x0000c4c03e38817ull), 0x2c7f3817001715dcull};
+    foreign.record.installed[1] = {foreign_model_id(CosmeticSource::skate1, 0x0000129b03e38817ull), 0x2c7f38170017199cull};
+    const auto foreign_back = decode_skater_setup(encode_skater_setup(foreign));
+    CHECK(foreign_back.record.installed[0] == foreign.record.installed[0] && foreign_back.record.installed[1] == foreign.record.installed[1]);
+    CHECK(foreign_model_source(foreign_back.record.installed[0].model) == CosmeticSource::skate2 &&
+          foreign_model_source(foreign_back.record.installed[1].model) == CosmeticSource::skate1);
 
     SaveTeamData::Slot photo;
     photo.width = 128;

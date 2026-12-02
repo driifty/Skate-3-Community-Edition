@@ -1824,6 +1824,15 @@ void main() {
         // Hair's alpha is continuous strand coverage, composited by its two
         // opposite-cull passes. The GLB's inferred MASK cutoff must not clip it.
         if((m2.w & FLAG_HAIR_PASSES)==0u&&m.z==1u&&native_alpha<uintBitsToFloat(m.w))discard;
+        // ==== hair depth ==== (HOST, user 2026-12-01: "rewrite the shader so it actually does zdepth checks on hair so they dont overlap")
+        // The renderer draws hair three times: this core pass first (pc.mode.w == 2, the char blend pipeline WITH depth write): only the
+        // strands' solid part, drawn opaque, so it writes depth; then the two blended passes with a strict depth test, which draw only
+        // what lies in front of that (the soft edges, a card in front of another's strands). Without it the blended cards wrote no depth
+        // and a card behind painted over the one in front whenever it came later in the mesh.
+        if((m2.w & FLAG_HAIR_PASSES)!=0u&&pc.mode.w==2u){
+            if(native_alpha<0.7)discard;
+            native_alpha=1.0;
+        }
     }else
 #endif
     if (pbr_material) {

@@ -1,9 +1,13 @@
 #include "skate3/online/remote_look.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
+#include <string>
+#include <system_error>
+#include <vector>
 
 namespace skate3::online {
 namespace {
@@ -468,10 +472,64 @@ std::string checked_profile_text(std::string_view text) {
         } else if (f[0] == "male") {
             if (f.size() != 2 || (f[1] != "0" && f[1] != "1")) return {};
             keep = true;
+        } else if (f[0] == "without") { // ==== foreign cosmetics ==== the skater drawn without Skate 2 / Skate 1 (profile_text_for)
+            if (f.size() != 5 || f[1].size() != 1 || f[1][0] < '1' || f[1][0] > '3' || !name_text(f[2], 32, "_") || !hex_id(f[3]) || !hex_id(f[4]))
+                return {};
+            keep = true;
         } else if (f[0] != "posture" && f[0] != "colour" && f[0] != "corrected") return {}; // the three a builder does not read
         if (keep) { out.append(line); out.push_back('\n'); }
     }
     return selected ? out : std::string();
+}
+
+unsigned foreign_bit(std::uint64_t model) {
+    const auto marker = model >> 48;
+    return marker == 0x5332u ? 1u : marker == 0x5331u ? 2u : marker == 0x534Du ? 4u : 0u; // ==== marquee items ==== 0x534D
+}
+
+std::string profile_text_for(std::string_view text, unsigned missing) {
+    const auto lines_of = [](std::string_view t) {
+        std::vector<std::string_view> out;
+        while (!t.empty()) {
+            const auto end = t.find('\n');
+            auto line = t.substr(0, end);
+            if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+            if (!line.empty()) out.push_back(line);
+            t.remove_prefix(end == std::string_view::npos ? t.size() : end + 1);
+        }
+        return out;
+    };
+    const auto lines = lines_of(text);
+    // the sender's select lines for a mask: "without\t<mask>\t" + the select line's fields
+    const auto selects_for = [&](unsigned mask) {
+        std::vector<std::string> out;
+        const std::string tag = "without\t" + std::to_string(mask) + '\t';
+        for (const auto line : lines)
+            if (line.starts_with(tag)) out.push_back("select\t" + std::string(line.substr(tag.size())));
+        return out;
+    };
+    // the games the skater's parts come from that the receiver lacks: the sender sent lines for each such set (every non-empty subset
+    // of the games it wears)
+    unsigned used = 0;
+    for (const auto line : lines)
+        if (line.starts_with("select\t")) {
+            const auto model_at = line.find('\t', 7);
+            if (model_at == std::string_view::npos) continue;
+            const auto model = line.substr(model_at + 1, line.find('\t', model_at + 1) - model_at - 1);
+            std::uint64_t id = 0;
+            if (model.size() <= 16 && std::from_chars(model.data(), model.data() + model.size(), id, 16).ec == std::errc{}) used |= foreign_bit(id);
+        }
+    std::vector<std::string> replacement;
+    if (const unsigned want = missing & used) replacement = selects_for(want);
+    std::string out;
+    if (!replacement.empty())
+        for (const auto& line : replacement) { out += line; out += '\n'; }
+    for (const auto line : lines) {
+        if (line.starts_with("without\t") || (!replacement.empty() && line.starts_with("select\t"))) continue;
+        out.append(line);
+        out.push_back('\n');
+    }
+    return out;
 }
 
 Bytes encode_skate3_look(const Skate3Look& look) {

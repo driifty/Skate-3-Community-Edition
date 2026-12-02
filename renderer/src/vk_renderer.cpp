@@ -1221,6 +1221,29 @@ struct VulkanRenderer::Impl {
     VkPipeline char_opaque_pipeline = VK_NULL_HANDLE, char_blend_pipeline = VK_NULL_HANDLE;
     VkPipeline char_blend_depth_pipeline = VK_NULL_HANDLE; // TU3 cac_alpha: blend 8307DE98 + depth write 8307DDAC
     VkPipeline hair_back_faces = VK_NULL_HANDLE, hair_front_faces = VK_NULL_HANDLE;
+    // ==== hair depth ==== (HOST, user 2026-12-01: "rewrite the shader so it actually does zdepth checks on hair so they dont overlap")
+    // The hair range in three passes: the strands' solid core first, opaque WITH depth write (the char blend-depth pipeline; map.frag
+    // pc.mode.w == 2 keeps alpha 0.7 and up), then TU3's two blended passes (far faces, then near) with a strict depth test, so only the
+    // soft edges and what lies in front of the core blend. Before, the blended passes wrote no depth and a card behind painted over the
+    // one in front when it came later in the mesh. `push`: the range's push constants (put back after). `draw`: the range's draw.
+    // HOST diagnostic SKATE3_HAIR_CORE=0: no core pass (the A / B of the change; the blended passes keep their strict test).
+    template <class Draw> void hair_passes(VkCommandBuffer cb, const PushConstants& push, VkShaderStageFlags stages, Draw&& draw) {
+        static const bool core = [] { char* e = nullptr; std::size_t n = 0; const bool off = _dupenv_s(&e, &n, "SKATE3_HAIR_CORE") == 0 && e && *e == '0'; std::free(e); return !off; }();
+        PushConstants pass = push;
+        if (char_blend_depth_pipeline && core) {
+            pass.mode[3] = 2u;
+            vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, char_blend_depth_pipeline);
+            vkCmdPushConstants(cb, map_layout, stages, 0, sizeof pass, &pass);
+            draw();
+        }
+        pass.mode[3] = 0u;
+        vkCmdPushConstants(cb, map_layout, stages, 0, sizeof pass, &pass);
+        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, hair_back_faces);
+        draw();
+        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, hair_front_faces);
+        draw();
+        vkCmdPushConstants(cb, map_layout, stages, 0, sizeof push, &push);
+    }
     // skate.Park item states: `foreground` pass 0 (depth ALWAYS + write, back faces culled; pass 1 is map_opaque_pipeline) and
     // the 0x14D5E4F4 stencil mark (park_mask.frag, single-sampled into blur_images[1]); park_edge_pipeline is the edge pass.
     VkPipeline park_foreground_pipeline = VK_NULL_HANDLE, park_mask_pipeline = VK_NULL_HANDLE, park_edge_pipeline = VK_NULL_HANDLE;
@@ -6721,8 +6744,10 @@ struct VulkanRenderer::Impl {
             const std::array<std::function<VkPipeline()>,mp_count> jobs{
                 [&]{return make_pipeline(cv,cf,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,true,false,pipeline_layout,false,true,VK_CULL_MODE_NONE,false,map_pipeline_cache,true);},
                 [&]{return make_pipeline(cv,cf,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,false,false,pipeline_layout,true,true,VK_CULL_MODE_NONE,false,map_pipeline_cache);},
-                [&]{return make_pipeline(cv,cf,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,false,false,pipeline_layout,true,true,VK_CULL_MODE_FRONT_BIT,true,map_pipeline_cache);},
-                [&]{return make_pipeline(cv,cf,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,false,false,pipeline_layout,true,true,VK_CULL_MODE_BACK_BIT,true,map_pipeline_cache);},
+                // ==== hair depth ==== (HOST) the two blended hair passes test depth strictly (GREATER, reverse-Z): they draw only in
+                // front of the opaque core the char blend-depth pipeline laid first (map.frag pc.mode.w == 2), not over it again
+                [&]{return make_pipeline(cv,cf,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,false,false,pipeline_layout,true,true,VK_CULL_MODE_FRONT_BIT,true,map_pipeline_cache,false,false,VK_COMPARE_OP_GREATER);},
+                [&]{return make_pipeline(cv,cf,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,false,false,pipeline_layout,true,true,VK_CULL_MODE_BACK_BIT,true,map_pipeline_cache,false,false,VK_COMPARE_OP_GREATER);},
                 [&]{return make_pipeline(wv,wf,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,true,false,pipeline_layout,false,true,VK_CULL_MODE_NONE,false,map_pipeline_cache,true);},
                 [&]{return make_pipeline(wv,wf,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,false,false,pipeline_layout,true,true,VK_CULL_MODE_NONE,false,map_pipeline_cache);},
                 // skate.Park `foreground` pass 0: depth-stencil state 8307DDB0 / 8307DDB8 (depth ALWAYS, write on), blend 8307DE80
@@ -8237,10 +8262,7 @@ struct VulkanRenderer::Impl {
                     if (actor_blend_indices > depth_n) vkCmdDrawIndexed(cb, actor_blend_indices - depth_n, 1, actor_blend_first + depth_n, 0, 0);
                 }
                 if(actor_hair_indices) {
-                    vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,hair_back_faces);
-                    vkCmdDrawIndexed(cb,actor_hair_indices,1,actor_hair_first,0,0);
-                    vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,hair_front_faces);
-                    vkCmdDrawIndexed(cb,actor_hair_indices,1,actor_hair_first,0,0);
+                    hair_passes(cb,map_push,stages,[&](){vkCmdDrawIndexed(cb,actor_hair_indices,1,actor_hair_first,0,0);});
                 }
             }
             checkpoint(11);
@@ -8279,10 +8301,7 @@ struct VulkanRenderer::Impl {
                         if (actor_blend_indices > depth_n) stream(actor_blend_indices - depth_n, actor_blend_first + depth_n);
                     }
                     if(actor_hair_indices) {
-                        vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,hair_back_faces);
-                        stream(actor_hair_indices, actor_hair_first);
-                        vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,hair_front_faces);
-                        stream(actor_hair_indices, actor_hair_first);
+                        hair_passes(cb,map_push,stages,[&](){stream(actor_hair_indices, actor_hair_first);});
                     }
                 }
             }

@@ -27,6 +27,26 @@
       ],
       "notes": "Tested with the retail disc image and the August 7, 2007 preview. The runtime reads the original files in place. Material, collision and rail decoding use the original assets with CE's renderer and physics; the colour grade uses Skate 1's own cubes and world-painter layer. No assets are shipped."
     },
+    "optional_foreign_cosmetics": {
+      "entry": "Skate 2 and Skate 1 clothes and wearables in Edit Skater (and the Y filter that shows or hides them), enabled by config.ini skate2_data / skate1_data (env SKATE2_DATA / SKATE1_DATA).",
+      "inputs": [
+        {
+          "path": "skate2_data = the Skate 2 data folder or Xbox 360 disc image: data/content/createacharacter.big (cas_db_000.xml, part models, textures), data/fe/cas.big (the pictures of the lists), data/big/miscboot.big (English strings)",
+          "status": "retail-direct",
+          "producer": "User-provided Skate 2 game data (the same input as the Skate 2 world). Read in place at run time; nothing is converted, copied or shipped. Independent of the Skate 3 installer.",
+          "used_by": "assets/foreign_cosmetics.hpp (merged into the cas_db), create_skater.cpp (add_foreign_parts), tools/deck_viewer/cas_live_skater.hpp (the parts and textures), viewer/examples/pause_menu_host.hpp (pictures and names)",
+          "verification": "skate3_foreign_cosmetics_tests <game data> (SKATE2_DATA set): every merged model's part file and texture is in the archive, a part of every slot reads"
+        },
+        {
+          "path": "skate1_data = the Skate 1 Xbox 360 disc image: data/content/createacharacter.big (big_cac.xml, part models, textures), data/big/english.big (English strings)",
+          "status": "retail-direct",
+          "producer": "User-provided Skate 1 disc image (the same input as the Skate 1 world). Read in place at run time; nothing is converted, copied or shipped. Independent of the Skate 3 installer.",
+          "used_by": "as above; Skate 1 has no pictures of its items, the Edit Skater lists show each item's diffuse map",
+          "verification": "skate3_foreign_cosmetics_tests <game data> (SKATE1_DATA set)"
+        }
+      ],
+      "notes": "Without either game the lists and the filter are Skate 3's own (the filter popup lists the games it finds). PROVISIONAL: what Skate 1's attributes mean for Skate 3's lists (top, arm and leg types) is read from the item names (foreign_cosmetics.cpp). research/CREATE_A_SKATER.md 'Items from Skate 2 and Skate 1, and the Y filter'."
+    },
     "ce_mods_menu_icon": {
       "entry": "Mods row in the pause menu Options tab.",
       "inputs": [],

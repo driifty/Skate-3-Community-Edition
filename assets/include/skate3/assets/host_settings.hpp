@@ -23,6 +23,8 @@ struct HostSettingRow {
     std::function<void(int direction)> change; // left (-1) / right (+1)
     // HOST (Community Edition): an `option` row that acts on A and shows no value ("Render", ...).
     std::function<void()> activate;
+    // HOST: A on a selector row steps it like Right does (an On / Off row: A toggles it)
+    bool select_toggles = false;
     // HOST: a typed value: an `option` row titled "<title>: <text()>" whose A opens the text entry popup over the screen
     // (OptionsScreen::text_popup, the one text-entry framework) with text() in it; the accepted text goes to `typed`.
     // max_length characters of valid_characters (empty: letters, digits and space).

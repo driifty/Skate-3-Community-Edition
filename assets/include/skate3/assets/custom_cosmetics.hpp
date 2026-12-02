@@ -241,7 +241,9 @@ std::size_t tie_custom_cosmetic_skin(CasPartGeometry& skin, const CasPartGeometr
 // comes with a tee, reaches across the front of the shoulder) a part of the body drawn with a top that has its own mesh (the arms),
 // without its triangles the top covers: every corner and the centre under the top's outside (within 1.5 cm out along the part's
 // face) or just out through it (within 1 cm, the top's face running along). Same slot and material; only the indices change.
-CasPartGeometry trim_custom_cosmetic_covered(const CasPartGeometry& part, const CasPartGeometry& garment);
+// ==== foreign cosmetics ==== `over`: how far out the top may be and still cover (a Skate 2 / Skate 1 top: 5 cm, its loose sleeve hangs off
+// the arm, and the arm under it came through it in the hanging pose)
+CasPartGeometry trim_custom_cosmetic_covered(const CasPartGeometry& part, const CasPartGeometry& garment, float over = 0.015f);
 // ==== meshes ==== an item's "base_under" shape (the base model as the part "<slot>Under") without its triangles that come within
 // `reach` of the item's mesh (the corners or the centre): under a skirt the game's short shorts keep the seat and the leg openings
 // a low camera sees, and lose the hips that the skirt hugs (in a pose and a body shape they would come out through it).
@@ -253,6 +255,9 @@ CasPartGeometry trim_custom_cosmetic_under(const CasPartGeometry& under, const C
 void clean_custom_cosmetic_skin(std::vector<std::pair<std::string, SkateTexture>>& textures);
 // PNG / JPEG decode (WIC) of a whole image scaled to width x height (0 x 0: its own size, at most 4096 a side). RGBA8, top-down.
 std::optional<SkateTexture> decode_image_file(const std::filesystem::path& path, std::uint32_t width = 0, std::uint32_t height = 0);
+// ==== foreign cosmetics ==== the same of an image built into the exe: its RCDATA resource `name` (a resource script the build writes);
+// nullopt when the exe has no such resource (a test, a tool) or it does not decode.
+std::optional<SkateTexture> decode_image_resource(std::string_view name, std::uint32_t width = 0, std::uint32_t height = 0);
 // PNG encode (WIC) of an RGBA8 top-down image (the cosmetics tool's templates). False when it cannot be written.
 bool write_png_file(const std::filesystem::path& path, const SkateTexture& image);
 

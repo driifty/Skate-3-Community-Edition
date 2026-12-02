@@ -136,6 +136,7 @@ struct Config {
     std::optional<bool> skate_barrier_break;       // ==== barrier break ==== Skate 2's S.K.A.T.E. rule: getting off the board does not fail the attempt
     std::optional<std::string> skate2_data;        // ==== online ==== the user's Skate 2 data folder (holds data/db/db.big); empty = look beside the game's folders
     std::optional<std::string> skate1_data;        // ==== skate 1 world ==== the user's Skate 1 disc image, or a folder holding content/world/stream/BAM.xst; empty = no Skate 1
+    std::optional<std::string> cosmetics_sources;  // ==== foreign cosmetics ==== the Edit Skater filter (Y): "skate3,skate2,skate1,custom", the ones that are on; unset = all
     std::optional<bool> living_world;              // ==== iso playtest ==== unset = off
     std::optional<float> input_delay_ms;           // [dev] ==== input delay ==== 0..input_delay_ms_max, unset = 0
     std::optional<int> pad_poll_hz;                // [dev] ==== pad poll rate ==== 0..pad_poll_hz_max, unset = default_pad_poll_hz
@@ -159,6 +160,9 @@ inline constexpr int default_pad_poll_hz = 60, pad_poll_hz_max = 1000;
 // ==== gpu load ==== the frame cap while another program has the focus (HOST; 0 = none).
 inline constexpr float default_background_fps = 30.f;
 
+// ==== foreign cosmetics ==== the comment save_setting writes above cosmetics_sources in a file that lacks it.
+inline constexpr const char* cosmetics_sources_description =
+    "Edit Skater's items shown (Y on an item list): any of skate3, skate2, skate1, custom, comma separated. Skate 2 and Skate 1 items need skate2_data / skate1_data.";
 // ==== performance mode ==== the one-line comment save_setting writes above performance_mode in a file that lacks it.
 inline constexpr const char* performance_mode_description =
     "Performance Mode (on / off): the most frames a second: simpler shading (no shine or reflections), no shadows, bloom, "
@@ -442,6 +446,8 @@ inline Config load(const std::filesystem::path& path) {
             config.skate2_data = value;
         } else if (key == "skate1_data") { // ==== skate 1 world ====
             config.skate1_data = value;
+        } else if (key == "cosmetics_sources") { // ==== foreign cosmetics ==== written by Edit Skater's Y filter popup
+            config.cosmetics_sources = value;
         } else if (key == "skate_barrier_break") { // ==== barrier break ====
             config.skate_barrier_break = parse_bool(value);
             if (!config.skate_barrier_break) std::cout << "CONFIG line " << number << ": skate_barrier_break needs on or off, got \"" << value << "\"\n";

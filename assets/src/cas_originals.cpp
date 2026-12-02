@@ -255,13 +255,15 @@ CasOriginalStats attach_cas_originals(const CasSources& src, SkaterModel* model,
     if (!src.db) return st;
     // slot -> channel -> candidate texture ids (every material variant the slot's models allow)
     std::unordered_map<std::string, std::unordered_map<std::string, std::set<std::uint64_t>>> candidates;
-    for (const auto& [asset, m] : src.db->models)
+    for (const auto& [asset, m] : src.db->models) {
+        if (foreign_model_source(asset) != CosmeticSource::skate3) continue; // ==== foreign cosmetics ==== Skate 2's / Skate 1's parts are not Skate 3's pictures
         for (const auto& loop : m.material_loops)
             for (const auto variant : loop) {
                 const auto mat = src.db->materials.find(variant);
                 if (mat == src.db->materials.end()) continue;
                 for (const auto& [channel, texture] : mat->second.textures) candidates[lower(m.slot)][lower(channel)].insert(texture);
             }
+    }
     auto jobs = make_jobs(model, maps, [&](const SkateTexture&, std::string_view material, const char* channel) {
         std::vector<std::uint64_t> ids;
         if (const auto s = candidates.find(slot_of(material)); s != candidates.end())
