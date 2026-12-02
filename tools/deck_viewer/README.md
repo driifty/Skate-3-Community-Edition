@@ -2601,7 +2601,7 @@ strings from the extracted DLC), then `python tools/menus/export_menu_data.py`.
 - **SinglePlayer > Edit Skaters**: your card shows a picture of your skater (taken from one frame about 1.5 s after a map
   loads, so you may see a one-frame camera cut then). X names the team and Change Name renames your skater: each opens the name
   popup over the screen (TU3's titles `ID_TEAM_MANAGEMENT_ENTER_NEW_TEAM_NAME` / `..._TEAMMATE_NAME`, the current name to start
-  from, 16 characters; **Typing** below). Y picks a team logo, Import Skater shows the import list (empty: there are no other profiles' saves). Kept in
+  from, 16 characters; **Typing** below). Y picks a team logo (the menu has no Import Skater row: nobody has other profiles' saves to import). Kept in
   `private/cas/team.txt`.
 - **Create > Save Park** (in a park): type a name for the park in the name popup (Enter saves, Esc cancels; **Typing** below);
   My Parks then lists it under that name. **Create > skate.Reel > My Replays / My Photos** open the game's browser (empty: replays and photos are not saved yet).

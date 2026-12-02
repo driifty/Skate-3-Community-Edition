@@ -125,6 +125,9 @@ float Win32Window::consume_wheel() {
     wheel_ = 0.f;
     return w;
 }
+void Win32Window::release_capture_if_idle() {
+    if (!mouse_.left && !mouse_.middle && !right_button_) ReleaseCapture();
+}
 std::optional<Click> Win32Window::consume_click() {
     auto c = click_;
     click_.reset();
@@ -273,6 +276,7 @@ long long Win32Window::handle(void* window, unsigned message, unsigned long long
         text_input_.clear();
         text_keys_.clear();
         right_button_ = false;
+        mouse_.left = mouse_.middle = mouse_.right = false;
         ReleaseCapture();
         return 0;
     case WM_KEYDOWN:
@@ -324,18 +328,50 @@ long long Win32Window::handle(void* window, unsigned message, unsigned long long
         return 0;
     case WM_RBUTTONDOWN:
         right_button_ = true;
+        mouse_.right = true;
         last_x_ = GET_X_LPARAM(lparam);
         last_y_ = GET_Y_LPARAM(lparam);
         SetCapture(hwnd);
         return 0;
     case WM_RBUTTONUP:
         right_button_ = false;
-        ReleaseCapture();
+        mouse_.right = false;
+        release_capture_if_idle();
         return 0;
     case WM_LBUTTONDOWN:
         click_ = Click{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
+        mouse_.left = true; // ==== replay studio ==== held, captured so a drag past the window's edge keeps going
+        mouse_.x = GET_X_LPARAM(lparam); mouse_.y = GET_Y_LPARAM(lparam); mouse_.inside = true;
+        SetCapture(hwnd);
+        return 0;
+    case WM_LBUTTONUP:
+        mouse_.left = false;
+        release_capture_if_idle();
+        return 0;
+    case WM_MBUTTONDOWN:
+        mouse_.middle = true;
+        mouse_.x = GET_X_LPARAM(lparam); mouse_.y = GET_Y_LPARAM(lparam); mouse_.inside = true;
+        SetCapture(hwnd);
+        return 0;
+    case WM_MBUTTONUP:
+        mouse_.middle = false;
+        release_capture_if_idle();
+        return 0;
+    case WM_MOUSELEAVE:
+        tracking_leave_ = false;
+        if (!mouse_.left && !mouse_.middle && !mouse_.right) mouse_.inside = false;
+        return 0;
+    case WM_CAPTURECHANGED: // the capture taken away (another window, a dialog): the buttons are let go
+        if (reinterpret_cast<HWND>(lparam) != hwnd) { mouse_.left = mouse_.middle = false; }
         return 0;
     case WM_MOUSEMOVE:
+        mouse_.x = GET_X_LPARAM(lparam); // ==== replay studio ==== where the cursor is, buttons or not
+        mouse_.y = GET_Y_LPARAM(lparam);
+        mouse_.inside = true;
+        if (!tracking_leave_) {
+            TRACKMOUSEEVENT track{sizeof(TRACKMOUSEEVENT), TME_LEAVE, hwnd, 0};
+            tracking_leave_ = TrackMouseEvent(&track) != FALSE;
+        }
         if (right_button_) {
             const int x = GET_X_LPARAM(lparam), y = GET_Y_LPARAM(lparam);
             dx_ += static_cast<float>(x - last_x_);

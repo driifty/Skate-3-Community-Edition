@@ -276,6 +276,21 @@ struct FrameParams {
         float warp[4]{0.f, 1.f, 0.f, 0.f}; // f_Fisheye_Warp (x * rr^2 + y, z the vignette radius scale)
         float tint[4]{0.f, 1.f, 0.f, 0.f}; // f_bTint (y: the vignette's weight)
     } lens;
+    // ==== replay studio ==== (HOST) the reworked Replay Editor's look (replay_fx.frag): drawn after the lens pass, before screen_blur and
+    // `ui`. A LUT / overlay picture shows only once set_replay_fx_textures has one (strength / opacity 0 otherwise).
+    struct ReplayFx {
+        bool enabled = false;
+        float exposure = 0.f, contrast = 1.f, saturation = 1.f, sharpen = 0.f; // EV; multipliers; 0..1
+        float temperature = 0.f, tint = 0.f;                                    // -1..1
+        float frame_aspect = 0.f;                                               // width / height of the frame's shape (0 = the image's)
+        float fisheye = 0.f, chromatic = 0.f, vignette = 0.f, scanlines = 0.f;  // 0..1
+        float grain = 0.f, time = 0.f;                                          // 0..1; seconds (grain and scan lines move with it)
+        float lut_strength = 0.f, overlay_opacity = 0.f;                        // 0..1
+        // The fisheye as a lens (replay/studio camera_rig.hpp lens_render_fov): lens_tan = tan(the rendered vertical FOV / 2), lens_half
+        // = half the picture's vertical field as seen (radians); the picture is bent from one to the other (black past 82 degrees off
+        // the middle). 0: the plain barrel of before.
+        float lens_tan = 0.f, lens_half = 0.f;
+    } replay_fx;
     UiFrame ui; // original APT frontend geometry, composited after the 3D scene
     std::span<const RibbonVertex> ribbons; // visual-indicator ribbons (world space), needs upload_ui_textures
     std::span<const RibbonBatch> ribbon_batches;
@@ -339,6 +354,9 @@ public:
         // HOST (loading times): build the map pipelines on worker threads from the renderer's start, on one fixed descriptor layout
         // shared by every visual map that fits it, so no later map load compiles or waits for them (research/LOADING_TIMES.md).
         bool prepare_map_pipelines = false;
+        // HOST (replay studio, Render Video's quality): the map textures' anisotropic filtering (0 = 8x, the default), clamped to the
+        // device. Read when a map's samplers are made.
+        float max_anisotropy = 0.f;
     };
     VulkanRenderer(NativeWindow, std::uint32_t width, std::uint32_t height, Options);
     ~VulkanRenderer();
@@ -386,6 +404,8 @@ public:
     void set_board_occlusion_texture(const assets::SkateTexture&);
     // The fisheye pass's f_vignette_texture (miscboot.big globaltextures.rx2 `vignette_gradient`, FrameParams::lens).
     void set_vignette_texture(const assets::SkateTexture&);
+    // ==== replay studio ==== the replay look's colour LUT (1024 x 32, the colour LUT's layout) and overlay picture; nullptr = none.
+    void set_replay_fx_textures(const assets::SkateTexture* lut, const assets::SkateTexture* overlay);
     void set_colour_lut_texture(const assets::SkateTexture&);
     // ==== skate 1 world ==== The same LUT swapped while the game runs (Skate 1 crossfades its nine cubes as the camera crosses regions):
     // no render-target rebuild, only the LUT image and its descriptors are replaced (a device wait idle and a 128 KB upload).

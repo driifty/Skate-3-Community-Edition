@@ -206,6 +206,15 @@ inline std::shared_ptr<const HostLamps> host_lamps() {
     return host_lamps_override_storage() ? host_lamps_override_storage() : host_lamps_storage();
 }
 inline std::shared_ptr<const HostLamps> host_detected_lamps() { std::scoped_lock lock(host_sky_mutex()); return host_lamps_storage(); }
+// ==== Edit Skater light ==== (user, 2026-12-02: "when the graphics mod when on there should be a light in edit skater"): while the
+// Graphics Overhaul runs and Edit Skater is open (modding/src/builtin_mods.cpp GraphicsOverhaul::frame) the renderer adds one studio
+// light that rides with the camera, above it and to its side (vk_renderer.cpp with_studio_light): lit day and night whatever the
+// Street Lamps setting (a day light, HostLampStyle::day), a soft warm white. The Overhaul's sky light (a dusk or night HDRI, Sky
+// Brightness turned down) left the skater a dark figure in the set. A picture (GameRendererScope) has none: the Edit Skater photo
+// stays the game's own renderer ("rendering of the skater when you exit edit skater should be rendered withe graphics mod off").
+inline std::atomic<bool>& host_studio_light_storage() { static std::atomic<bool> on{false}; return on; }
+inline bool host_studio_light() { return !host_game_renderer() && host_studio_light_storage().load(std::memory_order_relaxed); }
+inline void set_host_studio_light(bool on) { host_studio_light_storage().store(on, std::memory_order_relaxed); }
 // A newly loaded map: its detected lamps. A mod's list stays when it is for this same district (a reload of the map: a new scene, a
 // visit to Edit Skater, or the mod having set it a moment before the map finished loading); a list for another district and the
 // cursor are dropped. (It used to be dropped always, while the mod only sends its list again when the district name changes: the

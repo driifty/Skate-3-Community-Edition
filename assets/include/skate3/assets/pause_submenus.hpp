@@ -339,21 +339,19 @@ private:
 // and logos are career-save data; without a save the team is the player alone with the empty team name.
 // TeamManagement is FE state 63 (vtable 0x82305898, OnEnter 0x82651900 opens screen 108, ReceiveInput 0x82651EE0, OnMenuSelect
 // 0x82651C70). X / Change Name push the keyboard state 46 (team name / the selected teammate's name); Y shows the logo grid
-// (SetState 20); Import Skater pushes state 68. HOST: the keyboard's stand-in is the host's TextEntryPopup on popup/sk8popup,
+// (SetState 20). TU3's third menu row, Import Skater (pushes state 68), is dropped: HOST (user, 2026-11-29: "remove the import
+// skaters thing on this list no ones gonna use"); the movie's rows are Edit Skater, Change Name and, when the host runs it,
+// Swap Skater. HOST: the keyboard's stand-in is the host's TextEntryPopup on popup/sk8popup,
 // drawn over this screen (name_popup, as ExtrasScreen::code_popup); the team name, logo and player name are kept in
 // `save_path` (the port has no career save).
-class ImportSkaterScreen;
 class TextEntryPopup;
 class TeamManagementScreen final : public RetailScreen {
 public:
     explicit TeamManagementScreen(std::shared_ptr<const AptMovieContext>);
     std::function<void()> edit_skater;   // "Edit Skater": the host pushes Create-A-Skater
-    // ==== skater setups ==== HOST (skater_setups.hpp): a fourth option of the Edit Skater menu, "Swap Skater", shown when set:
+    // ==== skater setups ==== HOST (skater_setups.hpp): a third option of the Edit Skater menu, "Swap Skater", shown when set:
     // the host opens the saved setups in the Free Play picker's list (cas/spawnskater) over the character-creator set.
     std::function<void()> swap_skater;
-    void fit_edit_menu(); // the menu one row step higher with the fourth row (pause_submenus.cpp)
-    // "Import Skater" pushes state 68 over this one; B there pops back here.
-    void set_import(ImportSkaterScreen* screen) { import_ = screen; }
     void close() override;
     bool is_open() const override;
     bool input(FeInput) override;
@@ -401,12 +399,12 @@ public:
 private:
     int selected_ = 0;          // dword_83083A04
     int mode_ = 0;              // +68: 0 teammates, 1 logos
-    ImportSkaterScreen* import_ = nullptr;
 };
 
-// Edit Skaters > Import Skater: TeamSkater_Selection/import_skater (FE state 68, vtable 0x82305678, OnEnter 0x82653460 opens screen
+// TeamSkater_Selection/import_skater (FE state 68, vtable 0x82305678, OnEnter 0x82653460 opens screen
 // 114, ReceiveInput 0x82654270). ImportSkaters.GetSkaters (825C3E20) lists the skaters other profiles have saved, grouped under
-// each source's name; the port has no other saves, so the list is empty. B pops.
+// each source's name; the port has no other saves, so the list is empty. B pops. TU3 reaches it from Edit Skaters > Import
+// Skater; HOST: that row is gone (TeamManagementScreen), only the career story's Preset Skaters (mode 1) opens it.
 class ImportSkaterScreen final : public RetailScreen {
 public:
     explicit ImportSkaterScreen(std::shared_ptr<const AptMovieContext>);

@@ -1771,6 +1771,7 @@ public:
         render::set_automatic_sign_glow_enabled(false);
         render::set_host_lamp_override(nullptr);
         render::set_host_lamp_cursor(std::nullopt);
+        render::set_host_studio_light(false);
         auto g = assets::host_graphics();
         const assets::HostGraphics retail;
         g.dynamic_lighting = retail.dynamic_lighting; g.dynamic_shadows = retail.dynamic_shadows; g.sky.clear();
@@ -1802,6 +1803,8 @@ public:
         if (cfg_.debug_camera && !cfg_.lamp_editor && game->down(kLeft) && game->down(kRightStick) &&
             (game->pressed(kLeft) || game->pressed(kRightStick)))
             assets::request_debug_camera_toggle();
+        // ---- Edit Skater light: a studio light over the skater while Edit Skater is open (render/host_sky.hpp host_studio_light)
+        render::set_host_studio_light(game->host.cas_open && game->host.cas_open());
         // ---- street lamp lists and the Lamp Editor
         const auto detected = render::host_detected_lamps();
         const std::string district = detected ? detected->district : std::string();

@@ -343,6 +343,47 @@ Checks: launcher pytest 161 (test_new_exes_in_an_older_folder, test_a_damaged_pa
 stamp and with the 127340 stamp verifies as build 644296; the built launcher.exe run off screen (QT_QPA_PLATFORM=offscreen) in a
 copy of an old folder adopted the exe and rewrote the stamp. A folder keeps the old behaviour until its launcher.exe is the new one.
 
+## Edit Skater light, no story, max board sales (2026-12-02)
+
+User: "right rendering of the skater when you exit edit skater should be rendered withe graphics mod off / also when the graphics mod
+when on there should be a light in edit skater, / also seeing as this is the community edition, remove the story completely dont make
+it togglable on, just keep it gone, keep the references tho cause some thing online wise rely on career challenges but no story to
+play / make everyone allways be at max board sales".
+
+**Exit photo.** Already the game's own renderer (GameRendererScope, above). Re-checked with the user's own Overhaul set-up (copied from
+the Performance Mode test folder: belfast_sunset_4k.exr, Sky Brightness -4, Sky Lighting on, Street Lamps auto): Edit Skater itself
+is very dark (scratchpad cas_before_on/shots/cas_on.png), the Finish photo is the retail look. Read as the rule for the new light: the
+photo must not take it. host_lamps() is none under the scope, so it does not.
+
+**Edit Skater light.** With a dusk / night HDRI (or Sky Brightness turned down) the Overhaul's sky light (map.frag host_sky_tint x
+host_sky_level, down to 0.02) leaves the skater a dark figure in the set. GraphicsOverhaul::frame (modding/src/builtin_mods.cpp) sets
+`render::set_host_studio_light(cas_open)`; vk_renderer.cpp `with_studio_light` then adds one light to the frame's lamp list: 1 m
+above the camera, 0.9 m to its side, 0.3 m behind it (it rides with the camera: the side the camera sees is lit, the skater turns
+under it), a day light (HostLampStyle::day: lit whatever Street Lamps says and whatever the time), soft warm white, size 1.5 (a
+close-up is ~1.3 x a full-length view), weight from 2 (a night sky) down to 0.7 (a day / the retail sky: a fill). It goes through the
+street lamps' own paths (map.frag host_lamp_dynamic on the skater, host_lamp_light on the set's walls, lamp shadows). Off when the
+Overhaul stops; off in pictures (host_studio_light false under GameRendererScope).
+
+**No story.** tools/deck_viewer/main.cpp `kCareerStory = false` (a constant, not a setting):
+- `retail_career` is never made (`if constexpr`), so no starting action / Coach Frank / story scenes, movies, popups, milestone,
+  teammate or reward screens; every `retail_career&&` branch is dead.
+- every MissionHost is made in its no-career state (`freeplay = session.active || !kCareerStory`): no sign-up characters,
+  indicators, posters, walk-up / auto sign-ups, Own the Spot discovery, Anywhere photos, no challenge can run through it; the
+  Challenge Map shows its Locations tab only (travel, worlds, DLC, custom maps, Skate 1 / 2 kept).
+- kept: the catalogue, ChallengeDb, ChallengeBridge, the career code. Online games never used the career (MissionHost::set_online_game
+  shut it during one; the round runs on the online host); the Online Challenge Map is MissionHost::populate_online_map (no freeplay
+  check). Party Play scenes had no MissionHost already.
+- `--mission-inspect <challenge>` no longer teleports to a challenge (no story: not a destination); fe: / park: rows still do.
+  SKATE3_CUSTOM_CAREER only adds custom-map boxes to the catalogue now (no sign-up); `--legacy-challenge-flow` / `--career-*` are inert.
+- what the story would have unlocked is granted to every profile at each load (`Progression::all_rewards`: every leaf
+  progression_rewards record of the progression banks; categories other than ENTITLEMENTS 8, CHALLENGES 10, DLC_PRODUCT 12), as a
+  profile grant into SKATER.P: Free Play's pro roster and the skate.Park sets were only reachable through the story.
+
+**Max board sales.** save_components.hpp `kMaxBoardSales = 1,000,000` (the last milestone) and `shown_board_sales(saved)` (at least
+that): the profile's Progression tab (every milestone row unlocked) and the crossbar's board-sales panel (PauseMenuOptions
+career_progress: "finish" with 1,000,000; it was the new career's "welcome" because nothing ever set it). The save's own counts are
+not written.
+
 ## 3. "player character just doesn't work": two clients each saw their own skater twice
 
 The user explained: two Skate 3 clients connected, each wearing Custom Cosmetics (both had the pack installed); on his screen he

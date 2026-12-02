@@ -156,7 +156,8 @@ Selectors per interval (86 SPACE_EYE, 87 SPACE_LOOK, 88 / 89 / 90 AVATAR_EYE / L
   `REPLAY shake takes 13 (1634 frames) from scene.big` (equal to the Python cross-check). The trace's shake angle (the frame's
   camera against the same frame without shake): 0 on unshaken clips, median 1.84 deg / max 2.97 deg and 2.5 / 3.5 cm while
   the Medium clip plays (the Jog take peaks at 3.9 deg / 3 cm before the sin(fov / 2) / sin 30 scale).
-- HOST / not ported: photos, saved replays, upload / render-to-web (CanSaveMedia false: the menu falls back to TU3's quit popup);
+- HOST / not ported: photos, upload / render-to-web (CanSaveMedia false: the menu falls back to TU3's quit popup); saved replays
+  are HOST rows of the editor menu since 2026-11-30 (Save Replay / Load Replay: .s3replay projects, research/REPLAY_STUDIO.md);
   the CCF0007 colour channels; Replay Mode (green screen); the online instant replay; living-world / particle / audio replay.
 - INFERRED: the 30 Hz camera-update rate; the take length; instant-replay A -> edit timeline; avatar orientations for the hips;
   the collision slide and when the collision manager resets.
@@ -263,3 +264,31 @@ forwarders: `replay_capture`, `replay_frame`, `replay_editor()`).
 Camera picker confirmation is scoped to the active clip. Before the first advanced key of a different camera type is inserted, the editor converts the clip as a whole. Both intervals sharing the key then interpret the same camera data. The picker highlights the current clip's camera and confirms a change that would discard authored camera data. Returning to the same advanced camera preserves the earlier keys.
 
 Marker selection uses half a source frame at 30 Hz. Adjacent keys can be one frame apart, with allowance for rounding the stored u16 positions. The editor snaps to stored key and cut boundaries after placement. In the edit timeline, right stick left or right steps one source frame. The triggers still scrub. These are Community Edition input and authoring choices.
+
+### Community Edition: lens, roll / pitch, the trimmed timeline, saved replays (2026-11-30, HOST)
+
+User: "good fishey (no limit on zoom basically) bottom limit 10", "pitch and roll", "trip clips with shifting timeline", "save
+replay files", then "all those things i said were for the non advanced editor", "the trim is not the normal one, make it so when
+it trims it shrinks the timeline, while you at it make the length thing actually report the length of the clip with seconds".
+All HOST (the retail rules are kept where these do not reach); branch `replay-editor-rework`.
+
+- Zoom (D-pad left / right while a camera is edited): 10 mm up to effectively unlimited (`kReplayLensMin` / `kReplayLensMax`,
+  Drifty's 3b0f6bb1 on main; the retail editor's UpdateCameraZoom 0x82C80B48 stops at 24..75). Half steps under 24 mm, steps
+  growing with the lens past 48 mm. Under 24 mm the
+  lens turns into a fisheye, all of it at 10 mm (`lens_fisheye`, editor_host.hpp): the frame is rendered wider and bent back by
+  the replay_fx pass (the same lens as the Advanced Editor's Fisheye, research/REPLAY_STUDIO.md section 1 round 5: the vertical
+  field kept, black past 82 degrees off the middle, so 10 mm is a round-edged fisheye). The edit bar's "Zoom N mm" shows it.
+  Render Video of the take does the same (main.cpp: a Game clip with its own lens / roll / pitch now goes through the take too).
+- Roll: LB / RB held while a camera is edited (any kind): the key's DUTCH, 22.5 degrees a second, +-180. Pitch: LT / RT held:
+  Follow / Tripod / Game the point looked at up / down about the eye (LOOK_Z, up to +-80 degrees, past the D-pad's +-1 m look
+  height); Free its own tilt (as the R stick). Both buttons do nothing in TU3's camera edit modes (ReceiveInput: Start, A).
+  Not in the retail help pages.
+- The timeline bar shows the trim alone: after LB + sticks move the heads, the bar is the trimmed clip (mReplayIn at its left
+  end, mReplayOut at its right, the bands and markers spread over it); while LB is held it shows the whole take again, so the
+  heads can grow back. `view_from` / `view_to` / `shown`: GetPlayheadPosition, GetCursorPosition, GetFrameCount,
+  Get{Start,End}HeadPosition and the CustomTimeline draw are on that part; `place_heads` re-places the In / Out heads (the movie
+  takes them from the playhead, so it is put on each head in turn) when LB is pressed / let go and when a saved take opens.
+- "Estimated Video Length": the trimmed clip's playing time with its slow motion, in seconds ("6.77 seconds"; TU3 shows the
+  rounded whole seconds alone). `footage_seconds` (whole, for IsEncodedLengthValid <= 60) is unchanged.
+- Save Replay / Load Replay (the editor menu, after Advanced Editor): .s3replay files with the ride, this take (take.txt) and the
+  Advanced Editor's edit; Load Replay reopens one with its take (heads, cameras) as the edit timeline. Section 6 "saved replays".

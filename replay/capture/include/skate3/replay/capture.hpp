@@ -291,7 +291,11 @@ public:
         samples_.assign(std::make_move_iterator(frames.begin()), std::make_move_iterator(frames.end()));
         offset_ = 0.0;
         if (capacity_ < samples_.size()) capacity_ = samples_.size();
+        ++loads_;
     }
+    // ==== replay studio ==== how many recordings were loaded in place of the game's (a demo's frames): a loaded one is always a new
+    // recording to the Advanced Editor, even when it holds the same ticks (an opened project of this very ride).
+    std::uint64_t loads() const { return loads_; }
     // HOST (Community Edition): how many frames are kept (TU3: kFrames). A played demo keeps its whole clip.
     void set_capacity(std::size_t frames) { capacity_ = frames < 2 ? 2 : frames; }
     std::size_t capacity() const { return capacity_; }
@@ -303,6 +307,8 @@ public:
     double first() const { return samples_.empty() ? 0.0 : samples_.front().time; }
     double seconds() const { return samples_.size() < 2 ? 0.0 : samples_.back().time - samples_.front().time; }
     std::size_t size() const { return samples_.size(); }
+    // ==== replay studio ==== (HOST) the recorded frames as they are, in time order (the reworked editor reads the skater's path from them).
+    const std::deque<Sample>& frames() const { return samples_; }
 
     // The presentation at time t (first() .. first() + seconds()), blended between the two recorded samples around it.
     Sample sample(double t) const {
@@ -376,6 +382,7 @@ private:
     std::deque<Sample> samples_;
     double offset_ = 0.0; // recording clock - game presentation time (grows at each reset, see capture)
     std::size_t capacity_ = kFrames;
+    std::uint64_t loads_ = 0; // ==== replay studio ==== loads()
     std::uint64_t next_tick_ = 0;
 };
 

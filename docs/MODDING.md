@@ -351,6 +351,45 @@ deck) and `launcher/examples/example_pbr_cosmetics` (a test-pattern tee with PBR
 The game reads `local/cosmetics` when started from a checkout, the `cosmetics` folder beside the exe in a game folder, or
 `--cosmetics-dir DIR`; `--no-cosmetics` reads none. The game log says what each pack gave (`CUSTOM_COSMETICS ...`).
 
+## Replay FX packs
+
+Looks and cameras for the Replay Editor, like Skater XL's graphics / camera presets: a pack is an `.sce` mod of type `replay_fx`
+(or the same folder put in the game's FX folder by hand). Its **presets** appear in the editor's FX tab (a click lays one over the
+timeline as a clip with an intensity and fades); its **cameras** in the Cameras tab (a click keys that camera at the playhead, with
+its shake and the preset it brings).
+
+```json
+{
+  "id": "my-looks", "name": "My Looks", "version": "1.0.0", "type": "replay_fx", "author": "me",
+  "presets": [
+    {"id": "teal-orange", "name": "Teal Orange", "category": "Colour",
+     "lut": "luts/teal_orange.cube", "lut_strength": 1.0, "look": {"contrast": 1.05, "vignette": 0.2}},
+    {"id": "camcorder", "name": "Camcorder", "category": "Film", "overlay": "overlays/rec.png", "overlay_opacity": 0.9,
+     "look": {"letterbox": 1.3333, "scanlines": 0.5, "chromatic": 0.3, "grain": 0.3}}
+  ],
+  "cameras": [
+    {"id": "vx-low", "name": "VX Low Follow", "mode": "follow", "offset": [0.25, -0.35, -1.3], "aim": [0, 0.1, 0],
+     "pitch": 4, "fov": 105, "smoothing": 0.1, "shake": {"amount": 0.3, "speed": 1.5}, "fx": "camcorder"}
+  ]
+}
+```
+
+- **look** values (each optional; anything left out is left as the timeline has it): `exposure` (-3..3 EV), `contrast` (0.5..2),
+  `saturation` (0..2), `temperature` (-1 cool..1 warm), `tint` (-1 green..1 magenta), `vignette`, `grain`, `chromatic`, `fisheye`,
+  `sharpen`, `scanlines` (each 0..1), `letterbox` (the frame's width / height, e.g. 1.3333 or 2.39; 0 = the screen's), `bloom`
+  (0..3 times the game's), `lut_strength`, `overlay_opacity` (0..1).
+- **lut**: a `.cube` 3D LUT (Resolve / Photoshop / OBS), or a LUT picture 1024 x 32, 256 x 16 or 512 x 512. **overlay**: a PNG or
+  JPEG with transparency, stretched over the frame (inside its letterbox).
+- **cameras**: `mode` is `free`, `orbit`, `follow`, `tripod`, `game` or `head`. `offset` (metres): orbit = from the aim point in
+  world axes; follow / head = in the skater's travel frame (x right, y up, z forward: behind is negative z); free / tripod keep where
+  the camera is. `aim` is added to the skater's hips; `yaw` / `pitch` / `roll` in degrees; `fov` vertical degrees; `smoothing` the lag
+  in seconds; `fx` a preset of this pack (or `"<pack>/<preset>"`).
+- Files go under `mod/` in an `.sce` (`info.json`, `thumb.png` and `mod/` at its root); paths are relative to `mod/` (or the pack
+  folder) and may not leave it. Ids use a-z, 0-9, `-`, `_`, `.`.
+
+The launcher copies enabled `replay_fx` mods into `gamedata\replay_fx` at each launch (a pack placed there by hand is left alone);
+the game also reads `local/replay-fx` and `replay_fx` beside the exe when started from a checkout, or `--replay-fx-dir DIR`
+(repeatable). A pack the game cannot read is listed in the FX tab with its reason. The example: `launcher/examples/example_replay_fx`.
 ## Skate 2 and Skate 1 items, and the Y filter in Edit Skater
 
 If you set up your own Skate 2 (`skate2_data`) and / or Skate 1 (`skate1_data`) in the launcher's settings (or `config.ini`), Edit Skater also
@@ -394,6 +433,10 @@ Skate 2 player sees the slot's default item in place of a marquee one.
 
 ## For developers
 
+- Replay FX packs: `replay/studio/include/skate3/replay/studio/fx.hpp` (the game: load_fx_packs, the look), `pictures.hpp`
+  (LUTs / overlays), `launcher/backend/replay_fx.py` (the launcher), ctest `replay_studio_tests`, launcher `tests/test_replay_fx.py`,
+  `research/REPLAY_STUDIO.md`. A new look value goes in `kLookFields`, `replay_fx.frag`, `FrameParams::ReplayFx` and the launcher's
+  `LOOK_FIELDS`.
 - Custom cosmetics: `assets/include/skate3/assets/custom_cosmetics.hpp` (the game), `launcher/backend/cosmetics.py` (the
   launcher), ctest `custom_cosmetics`, launcher `tests/test_cosmetics.py`, `research/modding/CUSTOM_COSMETICS.md`. A new alias
   goes in both alias lists (a launcher test keeps them equal) and the table in the research note.

@@ -124,7 +124,9 @@ struct PauseMenuOptions {
     std::filesystem::path exe_image;                // Legacy explicit mapped image override
     std::shared_ptr<const std::vector<std::uint8_t>> retail_executable;
     std::string crossbar_mode="Career";
-    assets::CrossbarProgression career_progress;
+    // ==== Community Edition ==== the crossbar's board-sales panel at the top of the ladder ("finish": every milestone, the total;
+    // save_components.hpp kMaxBoardSales); the retail default (-1) was the new career's "welcome"
+    assets::CrossbarProgression career_progress{{6,6,600000,static_cast<std::int32_t>(assets::kMaxBoardSales),static_cast<std::int32_t>(assets::kMaxBoardSales)}};
     bool mission_entries=false;
     bool trace_screens=false; // ==== pause submenus ==== log the submenu movies' trace() output (--menu-trace)
     assets::GameSettings settings; // ==== pause submenus ==== the profile settings block (carried across district reloads)
@@ -138,6 +140,12 @@ struct PauseMenuOptions {
     std::filesystem::path decoded_fe_audio;
     float audio_volume=1.f;
     bool mute_audio=false;
+    // ==== replay studio ==== (research/REPLAY_STUDIO.md) config.ini `replay_editor = advanced`: the editor opens as the Advanced Editor
+    // (else the normal one, whose menu has it); where its FX packs are (default: `replay_fx` beside the game, local/replay-fx) and its
+    // projects go.
+    bool advanced_replay_editor=false;
+    std::vector<std::filesystem::path> replay_fx_dirs;
+    std::filesystem::path replay_edits_dir;
 };
 
 // Gates come from native Observatory reward references, never NPC spawn lists.
@@ -1228,6 +1236,7 @@ public:
         replay::Pad pad{};
         if(render_over_editor_&&!(options_&&options_->is_open()))render_over_editor_=false;
         if(has_pad&&!render_over_editor_)pad={g.wButtons,g.bLeftTrigger,g.bRightTrigger,g.sThumbLX,g.sThumbLY,g.sThumbRX,g.sThumbRY};
+        replay_editor_.covered=render_over_editor_; // ==== replay studio ==== Render Video's settings over the Advanced Editor
         if(replay_editor_.frame(viewer,pad,seconds,replay_trace_)&&pause_fe->active())pause_fe->toggle(); // Flow 145
     }
     bool replay_trace_=false; // --replay-trace: one line per presented editor frame
@@ -1702,6 +1711,7 @@ public:
                 for(const auto& m:map_tutorial_->missing())std::cout<<"MAP_TUTORIAL native not answered: "<<m<<std::endl;
                 map_tutorial_->hide();map_tutorial_on_=false;if(!pause_fe->active())pause_fe->release_pause_blur();}}
         pause_fe->render(pause_vertices,pause_batches);
+        if(replay_editor_.studio_active()&&!render_over_editor_)replay_editor_.studio->render(pause_vertices,pause_batches); // ==== replay studio ==== over the (hidden) normal editor
         if(pause_fe->active()&&!loading_outro)render_options_grid(); // ==== Game Settings > Mods > Other ==== a two-column host screen
         { // test aid (HOST): SKATE3_DUMP_UI_TEXTURES=<folder> writes the UI textures on screen while the Mods screen is open (PNG, named by slot and fe image key), once
             static const std::string dump_dir=[]{char* e=nullptr;std::size_t n=0;std::string out;if(_dupenv_s(&e,&n,"SKATE3_DUMP_UI_TEXTURES")==0&&e)out=e;std::free(e);return out;}();
@@ -2303,6 +2313,21 @@ private:
             {std::size_t takes=0,frames=0;for(const auto& s:editor->shake_takes)if(!s.frames.empty()){++takes;frames+=s.frames.size();}
              if(takes==0)std::cerr<<"Replay Editor: no camera shake takes (needs --game-data: big/scene.big data/scene/ICELite.bin)\n";
              else std::cout<<"REPLAY shake takes "<<takes<<" ("<<frames<<" frames) from scene.big\n";}
+            { // ==== replay studio ==== the Advanced Editor (over the normal editor: its menu's "Advanced Editor" row)
+                replay_editor_.studio=std::make_unique<replay::studio::StudioScreen>();
+                replay_editor_.advanced_first=o.advanced_replay_editor;
+                auto& st=*replay_editor_.studio;
+                st.font=fe_font("Futura Std Medium");
+                st.links.edits_dir=o.replay_edits_dir.empty()?std::filesystem::path("local")/"replay-edits":o.replay_edits_dir;
+                st.links.videos_dir=std::filesystem::absolute(st.links.edits_dir.parent_path()/"videos"); // beside the edits (the playtest: gamedata\videos, as Render Video)
+                st.links.skies_dir=std::filesystem::absolute(std::filesystem::path("local")/"mod-data"/"graphics-overhaul"/"skies"); // the Graphics tab's skies (the Graphics Overhaul's folder: ModManager's data dir "local")
+                wchar_t module[MAX_PATH]{};
+                const std::filesystem::path exe_dir=GetModuleFileNameW(nullptr,module,MAX_PATH)?std::filesystem::path(module).parent_path():std::filesystem::path();
+                st.links.fx_roots=replay::studio_play::fx_roots(o.replay_fx_dirs,exe_dir);
+                std::cout<<"REPLAY_EDITOR Advanced Editor "<<(o.advanced_replay_editor?"first":"in the menu")<<" (FX packs from";
+                for(const auto& d:st.links.fx_roots)std::cout<<' '<<d.string();
+                std::cout<<"; font "<<(st.font?"Futura Std Medium":"missing")<<")\n";
+            }
             replay_editor_.wire();
         }
         if(const auto board=load_movie("source/screens/hud2/leaderboardhud"))try{hud_leaderboard_=std::make_unique<assets::HudLeaderboardScreen>(board); // ==== Party Play ====
@@ -2828,7 +2853,7 @@ private:
             pause_fe->add_screen("CreateSkater",create_skater_.get());
             if(team_)team_->edit_skater=[this]{team_->close();cas_enter_request_=true;}; // StateCAC: the set loads, then the screen opens
         }
-        // Edit Skaters: the team save, the logo art (Game.ImageRenderer_Load "teamlogo:<asset id>") and Import Skater (state 68).
+        // Edit Skaters: the team save, the logo art (Game.ImageRenderer_Load "teamlogo:<asset id>") and the import-skater movie (state 68; only the career story's Preset Skaters opens it, the Edit Skaters menu has no Import Skater row).
         if(team_){
             team_->save_path=resolve_demo_asset("private/cas")/"team.txt";
             team_->profile=&profile_save(); // ==== saves ==== team name / logo / player name in SKATER.P (TeamData, ProfileData)
@@ -2910,7 +2935,6 @@ private:
             if(const auto context=load_movie("source/screens/TeamSkater_Selection/import_skater")){
                 try{
                     import_skater_=std::make_unique<assets::ImportSkaterScreen>(context);configure_screen(*import_skater_);
-                    team_->set_import(import_skater_.get());
                     pause_fe->add_screen("ImportSkater",import_skater_.get()); // ==== career story ==== the New Teammate screen's Preset Skaters (FE 68)
                 }catch(const std::exception& e){std::cerr<<"FE screen ImportSkater unavailable: "<<e.what()<<'\n';}
             }

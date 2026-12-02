@@ -132,6 +132,7 @@ struct Config {
     std::optional<float> background_fps;       // ==== gpu load ==== unset = default_background_fps, 0 = off
     std::optional<float> gpu_limit;            // ==== gpu load ==== percent of the GPU's time the game may use; unset / 100 = no limit
     std::optional<bool> fps_counter;
+    std::optional<bool> advanced_replay_editor; // ==== replay studio ==== replay_editor = normal | advanced
     std::optional<bool> colour_grade; // ==== colour grade toggle ==== the map's colour cube (Video Settings > Colour Grade)
     std::optional<bool> performance_mode;      // ==== performance mode ==== unset = off
     std::optional<int> fov_percent;            // ==== field of view ==== unset = 100, clamped to fov_percent_min..max
@@ -224,6 +225,10 @@ inline const char* default_text =
     "# Field of view (percent of the game's camera, 70 to 130): 100 = the real game's view, higher = wider. Also in Game\n"
     "# Settings > Video Settings.\n"
     "fov_percent = 100\n"
+    "\n"
+    "# Replay Editor (normal / advanced): normal opens the game's own editor (its menu has the Advanced Editor: keyframes,\n"
+    "# mouse and keyboard, FX packs, projects); advanced opens the Advanced Editor first.\n"
+    "replay_editor = normal\n"
     "\n"
     "# Online speed (on / off): the game runs 3.3% faster, like the real game online (and the comp community's mod).\n"
     "online_speed = on\n"
@@ -407,6 +412,9 @@ inline Config load(const std::filesystem::path& path) {
             } catch (const std::exception&) {
                 std::cout << "CONFIG line " << number << ": max_fps needs a number (0 = uncapped), got \"" << value << "\"\n";
             }
+        } else if (key == "replay_editor") { // ==== replay studio ====
+            if (value == "normal" || value == "advanced") config.advanced_replay_editor = value == "advanced";
+            else std::cout << "CONFIG line " << number << ": replay_editor needs normal or advanced, got \"" << value << "\"\n";
         } else if (key == "vsync") { // ==== gpu load ====
             config.vsync = parse_bool(value);
             if (!config.vsync) std::cout << "CONFIG line " << number << ": vsync needs on or off, got \"" << value << "\"\n";

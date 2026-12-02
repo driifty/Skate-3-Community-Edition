@@ -66,6 +66,10 @@ LIVE AREAS (as of 2026-11-30; the latest entry for each is in full below; GitHub
   Drifty's SKATE 1 LODS + BACK-FACE CULLING (eaa97ba0, end of this file).
 - Skate 2 (New San Van): SKATE 2 MAP: SKATE 2'S COLOUR GRADE + TERRAIN + SUN + FOG / SKY (pushed): per-area
   colour cubes, terrain, sun map, fog and sky; Locations "New San Van" with headers. research/SKATE2_WORLD.md.
+- Replay Editor: REPLAY EDITOR REWORK (branch `replay-editor-rework` with main 43886919 merged in; for the CE main session to fast-forward main and push): the normal (retail) editor first, the Advanced
+  Editor from its menu (replay_editor = advanced opens it first), projects (.s3replay) and Render Video through the demo renderer;
+  its Graphics tab (the Graphics Overhaul per edit, Render Video's supersampling / MSAA / 16x textures / motion blur).
+  research/REPLAY_STUDIO.md.
 - Mods: DEBUG CAMERA TOGGLE, DRIFTY'S feature/ce-mods-nov26 MERGED (pushed). Media Controls, Neon Indicators, custom cosmetics are footnotes.
 - Camera / clock: NO BIG-AIR SLOW MOTION (pushed).
 - Bug fixes 2026-11-30 (Quit Session confirm, Challenge Options icon, spectating, Mods > Other + MSAA, F10 last run, HUD Colours gaps): BUG FIXES OF
@@ -104,6 +108,97 @@ you can press ctrl c with the keybind showing in the top left and it copys the c
   Community Edition - Cosmetics Filter` = build 379513 (launcher rebuilt). NOT checked: Ctrl+C with a real keyboard, a pack item on a
   marquee / Skate 2 model in game, the backpack under a hoodie.
 
+REPLAY EDITOR REWORK: KEYFRAMES, MOUSE + KEYBOARD, CAMERAS, FX PACKS, EXPORT (2026-11-30, branch `replay-editor-rework` from main 1e33d6c7,
+worktree ..\skate3-ce-replay-editor, side session of the CE main session; user: "this is now going to be the session for reworking the
+replay editor, firstly anything you implement you should be able to do with a keyboard and mouse in replay editor, i want u to be able to
+keyframe properly, custom camera support like the mod for skater xl has where you can add custom effects loaded from fx packs as a mod,
+implement anything you think would be good in a modern replay editor")
+- User, later the same day: "can we have a complete implementation of the normal skate 3 replay editor and then have this as the
+  advanced editor, can we make so theres like a recording project that packs the demo in and the project along with the cool shi and
+  have a button thats the render that uses the demo render shi". Done: the normal editor is the FE screen again; its menu's first row
+  "Advanced Editor" opens StudioScreen over it on the same recording (EditorScreen::set_suppressed), "Normal Editor" goes back.
+  Projects: replay/studio bundle.hpp (.s3replay: manifest with the edit, clip.s3demo = the ride from the demo in the editor or this
+  run's history over the recording's ticks, the used FX packs' files); Open unpacks to <projects>\.open\, loads the ride (Load Demo's
+  path, same map) and applies the edit. Render Video: the ride as a demo, the Render Video settings, a headless copy with
+  --render-edit (studio_play::EditRender: camera and look from the demo's own track, the clock at the speed track; --render-fx-dir).
+  Quick Export (in-game, no sound) kept.
+- User, later again: "allow toggle of graphics overhaul in this and have all the graphics overhaul settings even add stuff in that
+  realistically tanks frame rate but is fine for rendering if we want it to look better". Done: the Advanced Editor's Graphics tab
+  (replay/studio graphics.hpp, saved in the edit as "graphics"): Overhaul Game's / Off / On with every Graphics Overhaul setting
+  (lighting, shadows, reflections, AO, sun / lamp kelvin, the mod's skies with rotation / brightness / sky lighting, lamps, bloom, fog,
+  season, skin, surface detail, neon, refinements), shown live while the editor is open (studio_play::GraphicsOverride: the game's
+  own back on leaving) and in Render Video's copy (EditRender::graphics); a project carries its sky. Render Video quality:
+  supersampling 2-4x (--render-supersample), MSAA up to 8x (--msaa), 16x texture filtering (--anisotropy, new renderer Option
+  max_anisotropy), motion blur 4-32 exposures with a shutter angle (--render-motion-blur); studio::FrameBlender averages in linear
+  light. research/REPLAY_STUDIO.md section 7.
+- Checked (Graphics tab): replay_studio_tests (graphics JSON, blur / size plans, FrameBlender averages) pass; hidden runs SHUTDOWN clean, 0
+  validation: runG1 (Graphics tab, On, Dynamic Lighting, a test .hdr sky from the skies folder decoded and lighting the scene, Fog
+  Heavy, project saved with "graphics" and sky/<file>), runG2 (Best Quality + the sky, Render Video 640x360 30 fps: the copy drew
+  1280x720, 32 renders a frame, MSAA 8, 16x textures, its sky ready before the first frame; 89 frames + AAC, motion blur visible).
+  FOUND: the render copy's re-run "differs from tick 0" in these scripted hidden runs (also in the earlier runB / runB2), so the
+  recorded camera did not show the re-run's skater; an edit without camera / shake keys now renders through the demo's own camera.
+  NOT checked: by hand; 3x / 4x supersampling at 1080p+ (memory); the drift itself (not looked into).
+- User, later still: "need to be able to trim a clip, also you cant disable a effect once youve turned it on". Done (Advanced Editor):
+  the trim's ends always on the ruler to drag (before, they showed only after I / O), Set In / Set Out / Clear Trim in the transport;
+  FX clips switch off / on without deleting (FxClip::enabled, "enabled": false in the edit; M, the FX tab's lit preset buttons and its
+  "Effects at" list, the clip's menu); an FX clip's start / end at the playhead ([ / ], Start Here / End Here). The normal editor
+  trims as retail (LB + sticks). research/REPLAY_STUDIO.md section 1.
+- Checked (trim / FX switches): replay_studio_tests pass (a switched-off clip weighs 0, "enabled": false round trip); hidden run runT1
+  SHUTDOWN clean, 0 validation: FX tab, Black & White added at 0 s (picture grey, button lit, "Effects at" On), its button clicked again
+  (picture in colour, clip grey "(off)"), M (on again), 1 s + ] (clip 0 to 1 s), the trim's out end dragged from the end of the ruler
+  and its in end from the start (2.13 to 13.25 s, the playhead following), Set Out (3.13 s), M (off), Ctrl+S (the project's edit: in
+  2.133, out 3.133, the clip 0..1 "enabled": false), Clear Trim. NOT checked: by hand; the "Effects at" X and the clip menu's new rows.
+- Committed as 5c0da77f (user: "commit it at this point but i got more to do"). Round 5, user: "good fishey (no limit on zoom
+  basically) bottom limit 10", "pitch and roll", "trip clips with shifting timeline", "save replay files". Done: FOV
+  10..170; the Fisheye a lens (the picture keeps its vertical field, the corners see further, black past 82 degrees: a round
+  fisheye at 170); Pitch on every camera kind, Roll +-180; Ripple (R, on): the timeline is the trimmed clip and shifts when the
+  trim changes; the timeline's zoom held at last (set_recording reset it every frame); the normal editor's Save Replay / Load Replay
+  over .s3replay projects, which now carry its take (take.txt). research/REPLAY_STUDIO.md section 1 "Round 5".
+- User then: "all those things i said were for the non advanced editor", "the trim is not the normal one, make it so when it trims
+  it shrinks the timeline, while you at it make the length thing actually report the length of the clip with seconds". Done in the
+  normal editor: zoom from 10 mm (Drifty's unlocked range on main), a fisheye under 24 mm (all of it at 10), in the editor and its Render Video;
+  roll LB / RB, pitch LT / RT while a camera is edited; the timeline bar shows the trim alone (the whole take while LB is held);
+  "Estimated Video Length: 6.77 seconds". research/REPLAY_EDITOR.md, its last section.
+- Checked (normal editor): build clean; hidden runN1 (pad only, SHUTDOWN clean, 0 validation): A; LB + left stick, LB + right stick
+  (heads 0.384..0.786; while LB was held the bar showed the whole take, "12.4 seconds"; let go, the trimmed clip filled the bar,
+  "Estimated Video Length: 6.77 seconds"); A, A (Follow camera edit); D-pad left held: "Zoom 10 mm", the render at 148 degrees,
+  a round-edged fisheye; RB held: roll 0.40 rad; RT held: pitch 0.21 -> 1.00 rad; A: kept after the commit. NOT checked: by hand;
+  a long lens; Render Video of a fisheye / rolled take; Free and Tripod pitch; the help pages (retail, they do not list LB / RB / LT / RT).
+- Round 5 committed on the user's word ("Yes, commit it") on branch `replay-editor-rework` after 5c0da77f (4231ac36).
+- User 2026-12-02: "merge this into main please". Main (43886919, 42 commits on) merged into the branch: conflicts in HANDOFF.md,
+  docs/MODDING.md, renderer CMakeLists (replay_fx.frag + map_depth.frag), vk_renderer.cpp (checkpoint(23) after the lens pass, then the
+  replay look), editor_screen.cpp zoom (Drifty's 3b0f6bb1 unlocked 10 mm .. kReplayLensMax: kept, with the fisheye's half steps under
+  24 mm and tilt_view), main.cpp (--msaa's msaa_asked + --anisotropy; config lines), playtest_config.hpp (replay_editor + main's keys),
+  pause_menu_host.hpp, debug_viewer.hpp: both sides kept. Checked on the merge: full build clean, ctest 235/235, hidden runM1 (the normal
+  editor as runN1: trim bar, 10 mm fisheye, roll 0.40, pitch 1.01) and runS1 (Save / Load Replay, the trim back), validation 0.
+- Checked (round 5): build clean (/W4 /WX); replay_studio_tests pass (orbit / tripod / game pitch, a tilted pose keyed back, FOV
+  10..170, lens_render_fov). Hidden runs (SHUTDOWN clean, 0 validation each): runL1 (wheel to 170, X held: roll 0.54 rad, the
+  slider 30.9); runL3 (Fisheye 0.94 at 170 / 124 / 90 / 66: a round picture, then a full-frame fisheye with dark corners, then a
+  gentle one; the middle soft when strong); runR1 (the in end dragged to 3.48 s: the view eased to 3.23 + 13.87 s, the ruler 0:00
+  at the in point; the out end to 14.07: the view 10.93 s; R off / on; the in end dragged past the left edge: scrolled to 0, the
+  view back at the clip's start); runS1 (the normal editor, pad only: A, LB + stick (start head 0.37), X > Save Replay (the ride
+  499 frames + take.txt in replay-...s3replay), X > Load Replay > the first: the ride reloaded and the take back, heads 0.3717..1).
+  NOT checked: by hand; Render Video of a fisheye edit (its headless copy uses the same camera / look code); the Advanced Editor
+  opening a project saved from the normal editor.
+- replay/studio (new): the model (keys at any time with their own ease, six camera kinds blended through each other, cuts, shake,
+  speed ramps, a keyed look, FX clips, FX packs, the edit file, undo) and StudioScreen (own UI in the FE font: timeline with Camera /
+  Shake / Speed / Look / FX lanes, inspector Camera / Look / FX / Cameras, help, right-click menus, save / load, copy / paste, export).
+  EditorHost::studio_frame plays the recording through it (config.ini `replay_editor = normal | advanced`,
+  `--advanced-replay-editor`).
+- Mouse: Win32Window::mouse(), DebugViewer::mouse_input() (pointer in UI units, buttons, the frame's wheel / right-drag).
+- Renderer: replay_fx.frag (FrameParams::replay_fx, set_replay_fx / set_replay_fx_textures): lens, colour, film, LUT, overlay, frame.
+- FX packs: `replay_fx` mods (launcher/backend/replay_fx.py synced into gamedata\replay_fx; game --replay-fx-dir, playtest layout
+  passes it; edits in gamedata\replay-edits, videos in gamedata\videos). Example: launcher/examples/example_replay_fx. docs/MODDING.md
+  "Replay FX packs".
+- Quick Export (Ctrl+E): the trim at 24 / 30 / 60 fps, speed ramps as more frames, scene without UI (set_offline_render), no sound.
+  Render Video (Ctrl+R): demo renderer with sound (checked: 640x360 30 fps, 508 frames, AAC sound, from a reopened project).
+- Checked: ctest-style `skate3_replay_studio_tests` passes; launcher tests test_replay_fx + cosmetics + mods (60) pass; hidden runs
+  (build\game Release, University, Easy, clip_ride.txt, SKATE3_STUDIO_INPUT scripts) all SHUTDOWN clean, 0 validation: keys / modes /
+  playback, FX presets (B&W, VX 4:3 fisheye, the example pack's camcorder overlay and .cube LUT), exposure slider key, key drag, box
+  select, copy / paste, undo / redo, speed key by double-click and drag (35 %), in / out, save / new / load, context menu.
+- NOT checked: by hand with a real mouse / pad; the full ctest; the playtest build; Export Video's file played back (see the entry's
+  later lines). Open: export has no sound; Head cam uses hips + 0.72 m; no DOF focus.
+- Other session's overlap: bugfix-nov30 (..\skate3-ce-edit-skater) changes replay/CMakeLists.txt, pause_menu_host.hpp, main.cpp.
 PARTY PLAY: 1 S SPAWN HOLD AFTER A ROUND RESET (2026-12-01, party-reset-spawn-hold merged to local main 2952d890, Claude side session) ["make the reset instant but make it wait a while before the timer starts and then gets skipped"]
 - party_play_tweaks.hpp: kGoHoldSeconds 0.5 / kResetSpawnHoldSeconds 1.0; fast_forward(rt, keep) spares the skipped countdown timer. party_play_host.hpp: begin_fast_reset arms the longer hold; held() keeps the skater still through the countdown.
 - Checked: party_play_tweaks_tests (build/better-party-play) ALL PASSED, 60 updates of hold after a reset in Spot Battle, Hall of Meat and 1-Up (S.K.A.T.E. has no countdown). Not checked in game.
@@ -234,6 +329,28 @@ docs/MODDING.md; notes `ce-cosmetics-filter.md` (state, the run recipe) and `ce-
   Skate 3 jeans (user: fine); every game's body skins (heads, eyes, arms, legs) are not offered.
 - A hidden run once pressed Finish and overwrote the clone's private\cas record.txt + custom.* : restored from skate 3 cpp\private\cas (see the notes file); the
   worktree's private is a real folder now.
+COMMUNITY EDITION: EDIT SKATER LIGHT, NO STORY, MAX BOARD SALES, NO IMPORT SKATER (2026-12-02, branch `bugfix-nov30` (= main 589d1617 +
+these, uncommitted), worktree ..\skate3-ce-edit-skater; user: "rendering of the skater when you exit edit skater should be rendered withe
+graphics mod off / also when the graphics mod when on there should be a light in edit skater, / ... remove the story completely dont make it
+togglable on ... keep the references tho cause some thing online wise rely on career challenges but no story to play / make everyone allways
+be at max board sales", then "import skater is still in this build it needs removing please"). Details: research/BUGFIX_NOV30.md
+"Edit Skater light, no story, max board sales".
+- Edit Skater light: GraphicsOverhaul::frame sets render::set_host_studio_light(cas_open); vk_renderer.cpp with_studio_light adds one day
+  lamp riding with the camera (weight 2 at night .. 0.7 by day). The Finish photo (GameRendererScope) has none: checked with the user's
+  sunset sky at -4 EV (set dark before, lit after; the photo unchanged but for pose-timing edge pixels).
+- No story: main.cpp `kCareerStory = false`: no RetailCareer, every MissionHost in its no-career state (Locations-only Challenge Map, no
+  sign-ups), every progression reward granted to each profile (Progression::all_rewards: 175 of 176 on a new profile, 218 of 500 slots).
+- Max board sales: save_components.hpp kMaxBoardSales / shown_board_sales (profile Progression tab), PauseMenuOptions::career_progress
+  ("finish", 1,000,000 in the crossbar). retail_stats_tests expects it.
+- Import Skater: the Edit Skaters row removal of 005bda5a (branch edit-skater-no-import, never merged) applied here for pause_submenus.hpp /
+  .cpp, pause_menu_host.hpp and the docs only; that commit's Swap Skater host-text part (stacked rings / necklaces in setups) does not apply
+  on today's create_skater.cpp and is NOT in (still only on edit-skater-no-import).
+- Checked: full build + ctest 234/234; hidden runs of the test folder: Edit Skater lit under the user's Overhaul sky, the photo unchanged;
+  a new profile: no sign-up character out (0 of 23), Challenge Map = Locations only, crossbar 1,000,000 ("You did it!"), skate.Profile
+  1,000,000 / 1,000,000 with every milestone; Edit Skaters menu = Edit Skater / Change Name / Swap Skater. One run lost the Vulkan device
+  at frame 3 while a full build ran (Overhaul off, nothing new on the GPU); the re-run and two more were clean.
+- Test folder `.TESTING BUILDS\Skate 3 Community Edition - bug fixes`: build 159988 (all of the above). Not in game with a pad.
+
 COMMUNITY EDITION: PICTURES WITHOUT THE GRAPHICS OVERHAUL, FEMALE PREVIEWS, CLOSING NEVER HANGS, NO STUCK SOUNDS AFTER A MAP SWITCH (2026-12-01,
 branch `bugfix-nov30`, worktree ..\skate3-ce-edit-skater; user: "rendering a preview should turn off the
 custom renderer same with the edit skater photo", "the edit skater/ preview doesnt work if its a female peice of clothing", "the game when
