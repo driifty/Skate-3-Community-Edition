@@ -892,7 +892,7 @@ public:
                 listing.items.push_back(header("Online Sessions ("+std::to_string(online.sessions.size())+")"));
                 // HOST: the movie draws each row on one line, past the list's column when it is long (user: "add wordwrap ... especially
                 // with the no sessions thing it just kinda keeps going"): a long row goes on over the next rows, which are text only.
-                const auto continuation=[](std::u16string line){Item more;more.text=std::move(line);more.selectable=false;more.can_travel=false;return more;};
+                const auto continuation=[](std::u16string line){Item more;more.text=std::move(line);more.selectable=false;more.can_travel=false;more.continuation=true;return more;};
                 for(const auto& session:online.sessions){
                     const auto* m=session.place.empty()?nullptr:catalog_.find(session.place);
                     const auto lines=wrap_row_text(text(session.text));

@@ -367,7 +367,7 @@ std::optional<AptValue> PlayerListScreen::native(std::string_view object, std::s
         if (method == "GetMenuItems") { // level 0: "#%s" a player; level 1: the action labels (table 0x83027B54 by action code)
             std::vector<AptValue> items;
             if (level_ == 0) for (const auto& p : rows_) items.push_back(AptValue::of("#" + p.name));
-            else for (const int code : actions_) items.push_back(AptValue::of(std::string(code == 5 ? "ID_ONLINE_HUB_KICK_PLAYER" : "ID_PLAYER_LIST_MAKE_HOST")));
+            else for (const int code : actions_) items.push_back(AptValue::of(std::string(code == 5 ? "ID_ONLINE_HUB_KICK_PLAYER" : code == 20 ? "#Spectate" : "ID_PLAYER_LIST_MAKE_HOST")));
             return array(std::move(items));
         }
         if (method == "OnMenuGetItemEnabled") return AptValue::of(true);
@@ -379,6 +379,7 @@ std::optional<AptValue> PlayerListScreen::native(std::string_view object, std::s
                 selected_ = index;
                 actions_.clear();
                 if (is_host && is_host()) actions_ = {5, 9}; // 8262C5B8: Kick and Make Host are the host's, on a player who is not the host
+                if (can_spectate && can_spectate(rows_[static_cast<std::size_t>(index)])) actions_.push_back(20); // HOST: Spectate, anyone's
                 if (actions_.empty()) return AptValue{};     // HOST: nothing a guest can do to a player here
                 level_ = 1;
                 queue_state(1); // GoToSubMenu
@@ -862,6 +863,87 @@ OptionsScreen::OptionsScreen(std::shared_ptr<const AptMovieContext> movie, const
     if (tables_.settings_rows.empty() || tables_.settings_screens.empty()) events.push_back("GameSettings: no settings tables in the executable image");
 }
 bool OptionsScreen::is_open() const { return RetailScreen::is_open() || (calibration_ && calibration_->is_open()) || (text_popup && text_popup->is_open()); }
+// ==== Game Settings > Mods > Other ==== a host screen of two columns: the host draws it as a grid and this screen runs its cursor.
+const HostSettingsScreen* OptionsScreen::grid_screen() const {
+    if (!RetailScreen::is_open() || (calibration_ && calibration_->is_open()) || (text_popup && text_popup->is_open())) return nullptr;
+    if (screen_ < kHostScreen || screen_ >= kHostEntry) return nullptr;
+    const auto& host = host_settings();
+    const auto k = static_cast<std::size_t>(screen_ - kHostScreen);
+    return k < host.screens.size() && host.screens[k].columns > 1 && !host.screens[k].rows.empty() ? &host.screens[k] : nullptr;
+}
+std::optional<OptionsScreen::Grid> OptionsScreen::grid() const {
+    const auto* screen = grid_screen();
+    if (!screen) return std::nullopt;
+    Grid out;
+    out.title = screen->title;
+    out.columns = screen->columns;
+    const int count = static_cast<int>(screen->rows.size());
+    for (int i = 0; i < count; ++i) {
+        const auto& row = screen->rows[static_cast<std::size_t>(i)];
+        GridCell cell;
+        cell.title = row.title;
+        cell.selected = i == std::clamp(grid_selection_, 0, count - 1);
+        if (!row.opens.empty() || row.label || row.activate) cell.plain = true;
+        else if (row.slider && row.number) { cell.value = std::to_string(std::clamp(row.number(), 0, 10) * 10) + "%"; cell.arrows = true; }
+        else if (row.text) { cell.value = row.text(); cell.arrows = static_cast<bool>(row.change) && !row.typed; }
+        else cell.plain = true;
+        out.cells.push_back(std::move(cell));
+    }
+    return out;
+}
+// The cells are one list to the cursor, as the game's lists are: up / down walk it (the left column, then the right one), left / right
+// change the highlighted setting (the chevrons show it), A steps to its next value (an entry opens, an action acts), X to the previous
+// one, B goes back as on every host screen.
+bool OptionsScreen::grid_input(FeInput in) {
+    const auto* screen = grid_screen();
+    if (!screen) return RetailScreen::input(in);
+    const int count = static_cast<int>(screen->rows.size());
+    int selection = std::clamp(grid_selection_, 0, count - 1);
+    const auto row = kHostRow + 100 * (screen_ - kHostScreen) + selection;
+    const auto move_to = [&](int next) {
+        if (next < 0 || next >= count || next == selection) return;
+        grid_selection_ = next;
+        play_sound("FE sound 0x1C45EA28");
+    };
+    const auto step = [&](int direction) { // the value one step on (or back), with the list's own left / right cues
+        const auto* host = host_row_of(row);
+        if (!host || !host->change || !host->opens.empty() || host->label || host->activate || host->typed) return;
+        play_sound(direction > 0 ? "FE sound 0x1C45EA28" : "FE sound 0xB4997B49");
+        change(row, direction);
+    };
+    switch (in) {
+    case FeInput::up: move_to(selection - 1); return false;
+    case FeInput::down: move_to(selection + 1); return false;
+    case FeInput::left: step(-1); return false;
+    case FeInput::right: step(1); return false;
+    case FeInput::back: grid_selection_ = 0; return RetailScreen::input(in); // the screen's own back (to the list the Mods entry was opened from)
+    case FeInput::select: case FeInput::option: {
+        grid_selection_ = selection;
+        const auto* host = host_row_of(row);
+        if (!host) return false;
+        if (!host->opens.empty()) { // an entry: opens its screen as the list's `option` row does
+            const auto target = host_settings().find(host->opens);
+            if (target < 0) return false;
+            host_stack_.push_back(screen_);
+            screen_ = kHostScreen + target;
+            grid_selection_ = 0;
+            queue_state(1);
+            return false;
+        }
+        if (host->activate) {
+            const std::string title = host->title;
+            const auto activate = host->activate; // a copy: the callback may rebuild the registry
+            activate();
+            events.push_back("GameSettings host row " + title + " selected");
+            return false;
+        }
+        play_sound(in == FeInput::option ? "FE sound 0xB4997B49" : "FE sound 0x1C45EA28");
+        change(row, in == FeInput::option ? -1 : 1);
+        return false;
+    }
+    default: return false;
+    }
+}
 void OptionsScreen::update(double seconds) {
     RetailScreen::update(seconds);
     if (calibration_ && calibration_->is_open()) calibration_->update(seconds);
@@ -892,7 +974,7 @@ void OptionsScreen::render(std::vector<render::UiVertex>& v, std::vector<render:
         calibration_->render(v, b); // state 51 is pushed over Options
         return;
     }
-    render_list(v, b);
+    if (!grid_screen()) render_list(v, b); // a grid screen (two columns) is drawn by the host (PauseMenuHost::render_options_grid)
     if (text_popup && text_popup->is_open()) text_popup->render(v, b); // HOST: a typed row's entry, over the list
 }
 void OptionsScreen::render_list(std::vector<render::UiVertex>& v, std::vector<render::UiBatch>& b) const {
@@ -919,6 +1001,7 @@ void OptionsScreen::render_list(std::vector<render::UiVertex>& v, std::vector<re
 bool OptionsScreen::input(FeInput in) {
     if (calibration_ && calibration_->is_open()) { if (calibration_->input(in)) calibration_->close(); return false; }
     if (text_popup && text_popup->is_open()) { if (text_popup->input(in)) text_popup->close(); return false; } // HOST: A accepts, B cancels
+    if (grid_screen()) return grid_input(in);
     return RetailScreen::input(in);
 }
 int OptionsScreen::row_at(int index) const {
@@ -965,6 +1048,7 @@ const HostSettingRow* OptionsScreen::host_row_of(int row) const {
 void OptionsScreen::on_open() { // OnEnter 0x8260BF58 (+68 = 0) and intro complete 0x8260C010: SetScreenState(1)
     screen_ = 0;
     selection_ = -1;
+    grid_selection_ = 0;
     host_stack_.clear();                       // HOST
     host_revision_ = host_settings().revision; // HOST
     direct_ = false;
@@ -1113,6 +1197,7 @@ std::optional<AptValue> OptionsScreen::native(std::string_view object, std::stri
             if (k >= host.screens.size()) return AptValue{};
             host_stack_.push_back(screen_);
             screen_ = kHostScreen + static_cast<int>(k);
+            grid_selection_ = 0;
             events.push_back("GameSettings open " + title);
             queue_state(1);
             return AptValue{};
@@ -1158,6 +1243,7 @@ std::optional<AptValue> OptionsScreen::native(std::string_view object, std::stri
             if (k < 0) return AptValue{};
             host_stack_.push_back(screen_);
             screen_ = kHostScreen + k;
+            grid_selection_ = 0;
             events.push_back("GameSettings open " + host.screens[static_cast<std::size_t>(k)].title);
             queue_state(1);
             return AptValue{};
@@ -1531,7 +1617,7 @@ void PartyPlayScreen::on_prepare() {
 }
 void PartyPlayScreen::on_open() { // OnEnter 0x8260EAB8: 2 players, editing player 0, every skater index 0, event 0, location 0
     page_ = player_ = event_ = location_ = 0;
-    // ==== Party Play+ ==== one player to start with, and The Legend (the player's own skater, Free Play's label for it) first
+    // ==== Better Party Play ==== one player to start with, and The Legend (the player's own skater, Free Play's label for it) first
     const bool own_listed = !recipes_.empty() && recipes_.front() == "player";
     if (party_plus && !own_listed) {
         skaters_.insert(skaters_.begin(), "#The Legend");
@@ -1543,6 +1629,8 @@ void PartyPlayScreen::on_open() { // OnEnter 0x8260EAB8: 2 players, editing play
     players_ = party_plus ? 1 : 2;
     skater_ = {};
     started_ = false;
+    extra_.clear();
+    extra_page_ = 0;
     queue_state(1); // page 0's setup (0x8260EB78): SelectPlayers
 }
 bool PartyPlayScreen::on_input(FeInput in) { // ReceiveInput 0x8260F0B8 (the movie's UpdateInput is empty)
@@ -1574,6 +1662,9 @@ bool PartyPlayScreen::on_input(FeInput in) { // ReceiveInput 0x8260F0B8 (the mov
         if (in == FeInput::select) {
             // 0x8260EB78 page 4: input stops (+124), the screen fades and 0x8260F838 starts the challenge as GM_PartyPlay.
             if (location_ < static_cast<int>(locations().size())) {
+                // ==== Better Party Play ==== (HOST) the host's extra pages first, on this page's picker (page 4 + n)
+                extra_ = extra_pages ? extra_pages(locations()[static_cast<std::size_t>(location_)]) : std::vector<ExtraPage>{};
+                if (!extra_.empty()) { page_ = 4; extra_page_ = 0; queue_state(8); queue_state(9); break; }
                 started_ = true;
                 if (start) start(locations()[static_cast<std::size_t>(location_)], players_);
             }
@@ -1581,9 +1672,34 @@ bool PartyPlayScreen::on_input(FeInput in) { // ReceiveInput 0x8260F0B8 (the mov
         else if (in == FeInput::back) { page_ = 2; queue_state(6); }
         else if (in == FeInput::left || in == FeInput::right) { location_ = wrap(location_ + step, static_cast<int>(locations().size())); queue_state(9); }
         break;
-    default: break;
+    default: { // ==== Better Party Play ==== (HOST) an extra page, drawn as the location page
+        if (extra_page_ < 0 || extra_page_ >= static_cast<int>(extra_.size())) break;
+        auto& page = extra_[static_cast<std::size_t>(extra_page_)];
+        if (in == FeInput::select) {
+            if (extra_page_ + 1 < static_cast<int>(extra_.size())) { ++extra_page_; queue_state(8); queue_state(9); }
+            else { started_ = true; if (start) start(locations()[static_cast<std::size_t>(location_)], players_); }
+        }
+        else if (in == FeInput::back) {
+            if (extra_page_ > 0) { --extra_page_; queue_state(8); queue_state(9); }
+            else { page_ = 3; extra_.clear(); queue_state(8); queue_state(9); } // back on the location page, its pick kept
+        }
+        else if ((in == FeInput::left || in == FeInput::right) && !page.values.empty()) {
+            page.index = wrap(page.index + step, static_cast<int>(page.values.size()));
+            if (extra_changed) extra_changed(page.id, page.index);
+            queue_state(9);
+        }
+        break;
+    }
     }
     return false;
+}
+std::vector<std::pair<std::string, int>> PartyPlayScreen::extra_picks() const {
+    std::vector<std::pair<std::string, int>> out;
+    for (const auto& page : extra_) out.emplace_back(page.id, page.index);
+    return out;
+}
+std::string PartyPlayScreen::extra_title() const {
+    return page_ >= 4 && extra_page_ >= 0 && extra_page_ < static_cast<int>(extra_.size()) ? extra_[static_cast<std::size_t>(extra_page_)].title : std::string();
 }
 std::vector<std::string> PartyPlayScreen::player_recipes() const {
     std::vector<std::string> out;
@@ -1605,6 +1721,10 @@ std::optional<AptValue> PartyPlayScreen::native(std::string_view object, std::st
     if (method == "GetPlayerName") return AptValue::of(name(static_cast<int>(arg_number(args, 0))));
     if (method == "GetActivePlayerName") return AptValue::of(name(-1));
     if (method == "GetPartyPlayChallenge") return AptValue::of(event_);
+    if (method == "GetPartyPlayLocation" && page_ >= 4 && extra_page_ < static_cast<int>(extra_.size())) { // Better Party Play's page
+        const auto& page = extra_[static_cast<std::size_t>(extra_page_)];
+        return AptValue::of(page.values.empty() ? std::string("#") : "#" + page.values[static_cast<std::size_t>(std::clamp(page.index, 0, static_cast<int>(page.values.size()) - 1))]);
+    }
     if (method == "GetPartyPlayLocation") // PartyPlayBackEnd::GetPartyPlayName 0x825BAB78: the challenge's Title
         return AptValue::of(location_ < static_cast<int>(locations().size()) ? locations()[static_cast<std::size_t>(location_)].title : std::string("#Invalid Title"));
     return std::nullopt; // GetPartyPlayLargeImage (SetState 10) is not registered by TU3 and TU3 never sends 10
@@ -1790,17 +1910,43 @@ std::optional<AptValue> TextEntryPopup::native(std::string_view object, std::str
 }
 
 // ================================================================ Option popups (popup/sk8popup)
-ChoicePopup::ChoicePopup(std::shared_ptr<const AptMovieContext> movie) : RetailScreen(std::move(movie), "Popup", {"Popup"}) {}
+// HOST rule (user 2026-12-01: "the interaction of the leave menu should be able to be interacted with instantly ... any confirmation menus
+// should be immidiatly interactable"; AGENTS.md "Confirmation menus"): a confirmation takes A / B / up / down from the frame it opens, not
+// once the movie's intro has called Game.IntroComplete (RetailScreen::ready). Up / down during the intro move the option at once; the
+// movie's picker is not up yet, so the moves are replayed to it when it is (update), and its highlight shows the option A picks.
+// (2026-12-01 later, user: "it takes the input but it doesnt like update the UI to say yes but it has it selected make it change
+// immidiatly too") The highlight waited for the intro: the first update now runs the intro to IntroComplete, as ConfirmPopup does
+// (retail shows the popup whole on its first frame, the user's capture), so the picker is up on the first frame drawn and a move
+// made before it is replayed in the same update.
+ChoicePopup::ChoicePopup(std::shared_ptr<const AptMovieContext> movie) : RetailScreen(std::move(movie), "Popup", {"Popup"}) { waits_for_intro_ = false; }
 void ChoicePopup::on_open() {
     index_ = std::clamp(default_option, 0, std::max(0, static_cast<int>(options.size()) - 1));
+    pending_moves_ = 0;
+    shown_ = false;
     queue_state(0);
     if (auto* p = player()) p->root().set_visible(true); // ScreenManager.ShowScreen(id, 'true'), as TextEntryPopup
+}
+void ChoicePopup::update(double seconds) {
+    if (!shown_ && is_open() && !closing()) { // (one answered on its open frame is already playing its outro)
+        if (auto* p = player()) {
+            for (int n = 0; n < 64 && !intro_complete(); ++n) p->advance();
+            flush_states();
+        }
+        shown_ = true;
+    }
+    RetailScreen::update(seconds);
+    if (pending_moves_ == 0 || !intro_complete() || !ready()) return;
+    const auto key = key_of(pending_moves_ > 0 ? FeInput::down : FeInput::up);
+    for (int k = std::abs(pending_moves_); k > 0; --k) update_input(key);
+    pending_moves_ = 0;
 }
 bool ChoicePopup::on_input(FeInput in) {
     const int n = static_cast<int>(options.size());
     if (in == FeInput::up || in == FeInput::down) {
+        const int before = index_;
         if (in == FeInput::up && index_ > 0) --index_;
         else if (in == FeInput::down && index_ + 1 < n) ++index_;
+        if (!intro_complete()) { pending_moves_ += index_ - before; return false; } // the picker is not up yet: replayed in update
         // sk8popup UpdateInput (0x17E3 in the movie): any key but a cancelling AptPrevious goes to mcPanel.mMenuPicker.UpdateInput, which
         // moves the highlight and answers Game.OnMenuHilight (native below). Without it the highlight never moved (Party Play's Exit /
         // Restart confirmations, 2026-11-15).
@@ -1814,7 +1960,8 @@ bool ChoicePopup::on_input(FeInput in) {
 std::optional<AptValue> ChoicePopup::native(std::string_view object, std::string_view method, std::span<const AptValue> args) {
     if (object == "Game" && method == "OnMenuHilight") { // the picker's row (menu, row), as the other menu_picker screens read it
         const int row = static_cast<int>(arg_number(args, 1));
-        if (row >= 0 && row < static_cast<int>(options.size())) index_ = row;
+        // (during the intro the picker announces its starting row: the option a move before it was up chose stays)
+        if (row >= 0 && row < static_cast<int>(options.size()) && intro_complete() && pending_moves_ == 0) index_ = row;
         return AptValue{};
     }
     if (object != "Popup") return std::nullopt;

@@ -456,7 +456,30 @@ std::vector<std::uint8_t> read_skate1_fe_file(const std::filesystem::path& data_
     return entry ? archive.read(*entry) : std::vector<std::uint8_t>{};
 }
 
-std::vector<std::pair<std::string, Skate1MaterialRule>> read_skate1_material_rules(const std::filesystem::path& data_dir, std::span<const std::string> shaders) {
+std::array<std::uint32_t, 32> Skate1LightmapRamp::texels() const {
+    // RenderMan::Update_LightmapLUTTexture 0x82EE7550 (RECOVERED): the levels clamped (med < width, low <= med), then three linear runs,
+    // each colour channel x 255 and truncated to an integer, alpha 0xFF. The last run divides by (width - med - 1), so texel 31 is `top`.
+    constexpr int width = 32;
+    int med_at = std::max(std::min(med_level, width - 1), 0), low_at = std::max(std::min(low_level, med_at), 0);
+    std::array<std::uint32_t, 32> out{};
+    const auto pack = [](const std::array<float, 4>& a, const std::array<float, 4>& b, float t) {
+        std::uint32_t c = 0xFF000000u;
+        for (int k = 0; k < 3; ++k) {
+            const float v = (t * b[static_cast<std::size_t>(k)] + (1.f - t) * a[static_cast<std::size_t>(k)]) * 255.f;
+            c |= static_cast<std::uint32_t>(std::clamp(static_cast<int>(v), 0, 255)) << (16 - 8 * k);
+        }
+        return c;
+    };
+    int i = 0;
+    for (; i < low_at; ++i) out[static_cast<std::size_t>(i)] = pack(base, low, static_cast<float>(i) / static_cast<float>(low_at));
+    for (; i < med_at; ++i) out[static_cast<std::size_t>(i)] = pack(low, med, static_cast<float>(i - low_at) / static_cast<float>(med_at - low_at));
+    for (; i < width; ++i)
+        out[static_cast<std::size_t>(i)] = pack(med, top, width - med_at - 1 > 0 ? static_cast<float>(i - med_at) / static_cast<float>(width - med_at - 1) : 1.f);
+    return out;
+}
+
+std::vector<std::pair<std::string, Skate1MaterialRule>> read_skate1_material_rules(const std::filesystem::path& data_dir, std::span<const std::string> shaders,
+                                                                                   std::optional<Skate1LightmapRamp>* ramp) {
     std::vector<std::pair<std::string, Skate1MaterialRule>> out;
     const auto slurp = [&](const char* name) {
         std::error_code ec;
@@ -474,12 +497,13 @@ std::vector<std::pair<std::string, Skate1MaterialRule>> read_skate1_material_rul
         const auto path = data_dir / "big" / "render.big";
         if (skate3::io::is_regular_file(path, ec)) render_big = std::make_unique<BigArchive>(path);
     }
-    std::unordered_map<std::string, Skate1MaterialRule::Cull> effect_cull;
-    const auto cull_of = [&](const std::string& effect) {
+    struct EffectStates { Skate1MaterialRule::Cull cull = Skate1MaterialRule::Cull::unknown; bool decal_wrap = false; };
+    std::unordered_map<std::string, EffectStates> effect_states;
+    const auto states_of = [&](const std::string& effect) {
         using Cull = Skate1MaterialRule::Cull;
-        if (effect.empty() || !render_big) return Cull::unknown;
-        if (const auto it = effect_cull.find(effect); it != effect_cull.end()) return it->second;
-        Cull cull = Cull::unknown;
+        if (effect.empty() || !render_big) return EffectStates{};
+        if (const auto it = effect_states.find(effect); it != effect_states.end()) return it->second;
+        EffectStates states;
         if (const auto* entry = render_big->find("data/render/" + effect + ".fxml")) {
             const auto bytes = render_big->read(*entry);
             const std::string_view xml(reinterpret_cast<const char*>(bytes.data()), bytes.size());
@@ -487,18 +511,29 @@ std::vector<std::pair<std::string, Skate1MaterialRule>> read_skate1_material_rul
             auto at = xml.find("<Technique Name=\"default\"");
             if (at == std::string_view::npos) at = 0;
             const auto pass_end = xml.find("</Pass>", at);
+            const auto in_pass = [&](std::size_t where) { return where != std::string_view::npos && (pass_end == std::string_view::npos || where < pass_end); };
             constexpr std::string_view key = "<RasterizerState value=\"";
             const auto state = xml.find(key, at);
-            if (state != std::string_view::npos && (pass_end == std::string_view::npos || state < pass_end)) {
+            if (in_pass(state)) {
                 const auto begin = state + key.size(), end = xml.find('"', begin);
                 const auto value = xml.substr(begin, end == std::string_view::npos ? 0 : end - begin);
-                if (value == "RasterizerState_CullMode_Front") cull = Cull::clockwise;
-                else if (value == "RasterizerState_CullMode_Back") cull = Cull::counter_clockwise;
-                else if (value == "RasterizerState_Solid" || value == "RasterizerState_Wireframe") cull = Cull::none;
+                if (value == "RasterizerState_CullMode_Front") states.cull = Cull::clockwise;
+                else if (value == "RasterizerState_CullMode_Back") states.cull = Cull::counter_clockwise;
+                else if (value == "RasterizerState_Solid" || value == "RasterizerState_Wireframe") states.cull = Cull::none;
+            }
+            // the decal texture's sampler state: <SamplerState value="BilinearAniso8FilteredWrap" texture="decal"/>
+            constexpr std::string_view sampler = "<SamplerState value=\"";
+            for (auto s = xml.find(sampler, at); in_pass(s); s = xml.find(sampler, s + 1)) {
+                const auto begin = s + sampler.size(), end = xml.find('"', begin);
+                if (end == std::string_view::npos) break;
+                const auto value = xml.substr(begin, end - begin);
+                const auto close = xml.find("/>", end);
+                const auto tag = xml.substr(end, close == std::string_view::npos ? 0 : close - end);
+                if (tag.find("texture=\"decal\"") != std::string_view::npos) states.decal_wrap = value.ends_with("Wrap");
             }
         }
-        effect_cull.emplace(effect, cull);
-        return cull;
+        effect_states.emplace(effect, states);
+        return states;
     };
     // Skate 1's one vault holds its classes and its collections (as Skate 2's skater.vlt: skate2_data.cpp)
     const auto db = AttribDatabase::load(vlt, bin, vlt, bin);
@@ -517,9 +552,44 @@ std::vector<std::pair<std::string, Skate1MaterialRule>> read_skate1_material_rul
                 rule.uv_speed = {std::bit_cast<float>(be32(f->value->raw.data())), std::bit_cast<float>(be32(f->value->raw.data() + 4))};
         rule.decal = rule.effect == "decalmap" || rule.effect == "decalincandescentmap";
         if (!std::isfinite(rule.uv_speed[0]) || !std::isfinite(rule.uv_speed[1])) rule.uv_speed = {};
-        rule.cull = cull_of(rule.effect);
-        if (rule.decal || rule.uv_speed[0] != 0.f || rule.uv_speed[1] != 0.f || rule.cull != Skate1MaterialRule::Cull::unknown)
+        const auto states = states_of(rule.effect);
+        rule.cull = states.cull;
+        rule.decal_wrap = states.decal_wrap;
+        if (const auto f = db.resolve_field(*collection, std::string_view("diffuse_scale")); f && f->value && f->value->raw.size() >= 16)
+            for (std::size_t k = 0; k < 4; ++k) {
+                const float v = std::bit_cast<float>(be32(f->value->raw.data() + 4 * k));
+                rule.diffuse_scale[k] = std::isfinite(v) ? v : 0.f;
+            }
+        if (rule.decal || rule.decal_wrap || rule.uv_speed[0] != 0.f || rule.uv_speed[1] != 0.f || rule.cull != Skate1MaterialRule::Cull::unknown ||
+            rule.diffuse_scale[0] != 0.f)
             out.emplace_back(shader, std::move(rule));
+    }
+    if (ramp) {
+        // ==== skate 1 lighting ==== the `rendering` collection that holds the lightmap ramp (RenderMan's m_lightMapLUTAttrib; the disc has
+        // one such collection of the class's 14)
+        ramp->reset();
+        const std::uint64_t rendering_class = attrib_hash64("rendering");
+        const auto vec4 = [&](const AttribCollection& c, std::string_view field) -> std::optional<std::array<float, 4>> {
+            const auto f = db.resolve_field(c, field);
+            if (!f || !f->value || f->value->raw.size() < 16) return std::nullopt;
+            std::array<float, 4> v{};
+            for (std::size_t k = 0; k < 4; ++k) v[k] = std::bit_cast<float>(be32(f->value->raw.data() + 4 * k));
+            return v;
+        };
+        const auto integer = [&](const AttribCollection& c, std::string_view field) -> std::optional<int> {
+            const auto f = db.resolve_field(c, field);
+            if (!f || !f->value || f->value->raw.size() < 4) return std::nullopt;
+            return static_cast<int>(be32(f->value->raw.data()));
+        };
+        for (const auto& c : db.collections()) {
+            if (c.class_key != rendering_class) continue;
+            const auto base = vec4(c, "lightmaplut_colour_base"), low = vec4(c, "lightmaplut_colour_low"), med = vec4(c, "lightmaplut_colour_med"),
+                       top = vec4(c, "lightmaplut_colour_top");
+            const auto low_level = integer(c, "lightmap_low_level"), med_level = integer(c, "lightmaplut_med_level");
+            if (!base || !low || !med || !top || !low_level || !med_level) continue;
+            *ramp = Skate1LightmapRamp{*low_level, *med_level, *base, *low, *med, *top};
+            break;
+        }
     }
     return out;
 }

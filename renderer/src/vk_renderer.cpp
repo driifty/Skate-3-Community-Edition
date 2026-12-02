@@ -3,6 +3,7 @@
 #include "skate3/io/long_path.hpp"
 #include "skate3/render/png_writer.hpp"
 #include "skate3/render/host_sky.hpp"
+#include "skate3/render/game_closing.hpp" // ==== closing ====
 #include "skate3/render/host_glow_paint.hpp"
 #include "skate3/assets/xenos_texture.hpp"
 #include <windows.h>
@@ -636,6 +637,14 @@ struct VulkanRenderer::Impl {
     // MSAA: the scene renders into msaa_image (and a multisampled depth_image) and
     // resolves into colour_image; blur and UI then work on the resolved image.
     VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
+    // The sample counts the GPU takes for colour and depth together (bit mask, 1 = off always): ==== Game Settings > Mods > Other ====
+    // lists the levels it offers from this and asks whether a carried renderer already has the level a request means.
+    VkSampleCountFlags supported_samples_mask = VK_SAMPLE_COUNT_1_BIT;
+    static VkSampleCountFlagBits pick_samples(std::uint32_t requested, VkSampleCountFlags supported) {
+        for (std::uint32_t c = std::bit_floor(std::clamp(requested, 1u, 64u)); c > 1; c >>= 1)
+            if (supported & c) return static_cast<VkSampleCountFlagBits>(c);
+        return VK_SAMPLE_COUNT_1_BIT;
+    }
     VkImage msaa_image = VK_NULL_HANDLE;
     VkDeviceMemory msaa_memory = VK_NULL_HANDLE;
     VkImageView msaa_view = VK_NULL_HANDLE;
@@ -1097,6 +1106,13 @@ struct VulkanRenderer::Impl {
     std::array<VkDrawIndexedIndirectCommand*, frames_in_flight> map_indirect_mapped{};
     std::vector<BlendTriangle> visible_blend_scratch;
     std::uint32_t map_blend_drawn = 0;  // indices in this frame's sorted_blend buffer
+    // ==== glow cards ==== the sorted list's tail [map_blend_additive_first, map_blend_drawn): Skate 2's glare / godray cards, drawn
+    // ONE / ONE (map_blend_add_pipeline, made on first use for the map layout it was made with) as Skate 2 does, so a light shaft
+    // brightens what is behind it and never dims it.
+    std::uint32_t map_blend_additive_first = 0;
+    VkPipeline map_blend_add_pipeline = VK_NULL_HANDLE;
+    VkPipelineLayout map_blend_add_layout = VK_NULL_HANDLE;
+    std::pair<std::uint32_t, std::uint32_t> map_blend_add_capacity{}; // (a reused layout handle of another size is another layout)
     bool multi_draw_indirect = false;   // VkPhysicalDeviceFeatures::multiDrawIndirect enabled
     VkPhysicalDeviceFeatures physical_features{}; // what the device supports (queried at creation)
     bool map_islands = false;           // the clusters are TU3 islands (island sidecar), else HOST blocks
@@ -1170,6 +1186,9 @@ struct VulkanRenderer::Impl {
         std::future<std::array<VkPipeline, mp_count>> pending;
         std::chrono::steady_clock::time_point started{};
     } prepared_map;
+    // ==== closing ==== (render/game_closing.hpp) a per-map layout's compile whose load was given up (the window closed while it
+    // ran): kept here so the renderer's end knows of it (compiling) instead of the load's own future waiting in its destructor
+    std::future<std::array<VkPipeline, mp_count>> load_compile_left;
     // ==== frame feature variants ==== (research/PERFORMANCE.md "Frame feature variants") copies of the map pipelines specialised to
     // leave out the map.frag feature blocks a frame has off (map.frag s3_frame_off, map_frame_off). map_base: the set without
     // (compile_map_pipelines' default); the pipelines in use (map_opaque_pipeline ...) are map_base's or a variant's. A variant compiles
@@ -1478,9 +1497,8 @@ struct VulkanRenderer::Impl {
             throw std::runtime_error("the GPU's uniform buffers are too small for the frame block (maxUniformBufferRange " +
                                      std::to_string(limits.maxUniformBufferRange) + " < " + std::to_string(sizeof(ShadowUniform)) + ")");
         // Largest supported power of two not above the request, for colour and depth together.
-        const VkSampleCountFlags supported_samples = limits.framebufferColorSampleCounts & limits.framebufferDepthSampleCounts;
-        for (std::uint32_t c = std::bit_floor(std::clamp(options.msaa_samples, 1u, 64u)); c > 1; c >>= 1)
-            if (supported_samples & c) { samples = static_cast<VkSampleCountFlagBits>(c); break; }
+        supported_samples_mask = (limits.framebufferColorSampleCounts & limits.framebufferDepthSampleCounts) | VK_SAMPLE_COUNT_1_BIT;
+        samples = pick_samples(options.msaa_samples, supported_samples_mask);
         std::vector<const char*> device_extensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
         if (surface_capabilities2) {
             std::uint32_t extension_count = 0;
@@ -5450,6 +5468,8 @@ struct VulkanRenderer::Impl {
         retire_map_variants(); // ==== frame feature variants ==== (the members are the base set again)
         if (map_opaque_pipeline) vkDestroyPipeline(device, map_opaque_pipeline, nullptr);
         if (map_blend_pipeline) vkDestroyPipeline(device, map_blend_pipeline, nullptr);
+        if (map_blend_add_pipeline) vkDestroyPipeline(device, map_blend_add_pipeline, nullptr); // ==== glow cards ====
+        map_blend_add_pipeline = VK_NULL_HANDLE; map_blend_add_layout = VK_NULL_HANDLE;
         if (char_opaque_pipeline) vkDestroyPipeline(device, char_opaque_pipeline, nullptr);
         if (char_blend_pipeline) vkDestroyPipeline(device, char_blend_pipeline, nullptr);
         if (char_blend_depth_pipeline) vkDestroyPipeline(device, char_blend_depth_pipeline, nullptr);
@@ -6151,8 +6171,8 @@ struct VulkanRenderer::Impl {
             throw std::runtime_error("Vulkan: too many map textures for one descriptor array on this device");
         for (const VisualMaterial& m : data.materials)
             if (m.albedo >= actual_slots || m.lightmap >= actual_slots || m.decal >= actual_slots || m.normal >= actual_slots || m.specular >= actual_slots ||
-                m.environment >= cube_slots || ((m.flags & visual_material_flags::skate2_lightmap) ? (m.reserved[0] & 0x3FFFFFFFu)
-                                                : (m.flags & visual_material_flags::host_detail) ? (m.reserved[0] & 0xFFFFu) : m.reserved[0])>=actual_slots || // ==== skate 2 world ==== chroma id | channel << 30; surface detail: height id | depth << 16
+                m.environment >= cube_slots || ((m.flags & visual_material_flags::skate2_lightmap) ? (m.reserved[0] & 0x1FFFFFFFu)
+                                                : (m.flags & visual_material_flags::host_detail) ? (m.reserved[0] & 0xFFFFu) : m.reserved[0])>=actual_slots || // ==== skate 2 world ==== chroma id (Skate 1: its lightmap ramp, bit 29) | channel << 30; surface detail: height id | depth << 16
                 m.reserved[1]>=actual_slots)
                 throw std::runtime_error("Vulkan: material references a missing texture");
         for (const std::uint32_t id : data.environment_textures) {
@@ -6255,6 +6275,7 @@ struct VulkanRenderer::Impl {
             map_curtains = data.curtains;
             actor_instance_runs = data.actor_instances;
             map_blend_drawn = data.map_blend_count;
+            map_blend_additive_first = map_blend_drawn;
             water_indirect_stride = std::max<std::size_t>(map_opaque_clusters.size(), 1);
             const VkDeviceSize indirect_size = water_indirect_stride * sizeof(VkDrawIndexedIndirectCommand);
             const VkDeviceSize reflection_size = indirect_size * (water_patches.empty() ? 1 : 1 + max_water_reflections);
@@ -6487,7 +6508,8 @@ struct VulkanRenderer::Impl {
         const auto compile=[&]{return compile_map_pipelines(map_layout);};
         std::array<VkPipeline,mp_count> ready;
         if(progress){auto pending=std::async(std::launch::async,compile);
-            while(pending.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready)progress();
+            try{while(pending.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready)progress();}
+            catch(...){load_compile_left=std::move(pending);throw;} // ==== closing ==== the load was given up: the compile is not waited for here
             ready=pending.get();
         }else ready=compile();
         adopt_map_pipelines(ready);
@@ -7594,8 +7616,10 @@ struct VulkanRenderer::Impl {
                                                  blend_triangles.begin() + (r.first + r.count) / 3);
                 candidates = visible_blend_scratch;
             }
-            const auto sorted = sort_blend_triangles(candidates, p.view_projection);
+            std::size_t additive_first = 0;
+            const auto sorted = sort_blend_triangles(candidates, p.view_projection, &additive_first);
             map_blend_drawn = static_cast<std::uint32_t>(sorted.size());
+            map_blend_additive_first = static_cast<std::uint32_t>(additive_first);
             Buffer& b = sorted_blend[frame];
             void* mapped = nullptr;
             check(vkMapMemory(device, b.memory, 0, b.size, 0, &mapped), "vkMapMemory(blend indices)");
@@ -8199,7 +8223,25 @@ struct VulkanRenderer::Impl {
                 if (map_blend_indices) {
                     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, map_blend_pipeline);
                     vkCmdBindIndexBuffer(cb, sorted_blend[frame].buffer, 0, VK_INDEX_TYPE_UINT32);
-                    if (map_blend_drawn) vkCmdDrawIndexed(cb, map_blend_drawn, 1, 0, 0, 0);
+                    const std::uint32_t plain = std::min(map_blend_additive_first, map_blend_drawn);
+                    if (plain) vkCmdDrawIndexed(cb, plain, 1, 0, 0, 0);
+                    if (map_blend_drawn > plain) { // ==== glow cards ==== ONE / ONE, no depth write, unculled
+                        const std::pair<std::uint32_t, std::uint32_t> capacity{static_cast<std::uint32_t>(map_texture_capacity), static_cast<std::uint32_t>(map_cube_capacity)};
+                        if (map_blend_add_pipeline && (map_blend_add_layout != map_layout || map_blend_add_capacity != capacity)) {
+                            vkDeviceWaitIdle(device); // (a new map's layout: the old pipeline may be in flight)
+                            vkDestroyPipeline(device, map_blend_add_pipeline, nullptr);
+                            map_blend_add_pipeline = VK_NULL_HANDLE;
+                        }
+                        if (!map_blend_add_pipeline) {
+                            map_blend_add_pipeline = make_pipeline(map_world_vert_spv, map_world_frag(), map_vertex_binding, map_vertex_attributes,
+                                                                   VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, false, false, map_layout, false, true,
+                                                                   VK_CULL_MODE_NONE, false, map_pipeline_cache, false, true);
+                            map_blend_add_layout = map_layout;
+                            map_blend_add_capacity = capacity;
+                        }
+                        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, map_blend_add_pipeline);
+                        vkCmdDrawIndexed(cb, map_blend_drawn - plain, 1, plain, 0, 0);
+                    }
                     vkCmdBindIndexBuffer(cb, map_indices.buffer, 0, VK_INDEX_TYPE_UINT32);
                 }
                 // ==== DMO ghost ==== open-world DMOs fading with distance (`ghost` 0xEFCD14BE, DynamicPropRanges [ghost_first,
@@ -9032,12 +9074,24 @@ struct VulkanRenderer::Impl {
         return presented == VK_SUCCESS || presented == VK_SUBOPTIMAL_KHR;
     }
 
+    // ==== closing ==== (render/game_closing.hpp) a map pipeline compile still running on worker threads: the start-up compile, a
+    // frame feature variant, a given-up load's
+    bool compiling() {
+        const auto running = [](std::future<std::array<VkPipeline, mp_count>>& f) {
+            return f.valid() && f.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
+        };
+        return running(prepared_map.pending) || running(map_variant_pending) || running(load_compile_left);
+    }
+
     ~Impl() {
         if (device) {
             vkDeviceWaitIdle(device);
             destroy_ui();
             if(prepared_map.pending.valid()){ // ==== loading times ==== a start-up compile no map took
                 try{for(const auto pipeline:prepared_map.pending.get())if(pipeline)vkDestroyPipeline(device,pipeline,nullptr);}catch(...){}
+            }
+            if(load_compile_left.valid()){ // ==== closing ==== a given-up load's compile (waited for: the device goes below)
+                try{for(const auto pipeline:load_compile_left.get())if(pipeline)vkDestroyPipeline(device,pipeline,nullptr);}catch(...){}
             }
             if(prepared_map.layout)vkDestroyPipelineLayout(device,prepared_map.layout,nullptr);
             if(prepared_map.set_layout)vkDestroyDescriptorSetLayout(device,prepared_map.set_layout,nullptr);
@@ -9154,7 +9208,16 @@ VulkanRenderer::VulkanRenderer(NativeWindow window, std::uint32_t width, std::ui
     std::cout << "LOADING renderer_init ms=" << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count() << steps.str() << '\n';
 }
 
-VulkanRenderer::~VulkanRenderer() = default;
+// ==== closing ==== (render/game_closing.hpp) While the game closes, a renderer with a map pipeline compile still running is kept
+// for the process's end instead of waiting for the driver (27..46 s for a feature variant, ~70 s for a cold start-up compile: the
+// "frozen" close): the compile's threads use it until the host ends the process (end_process_if_compiles_left).
+VulkanRenderer::~VulkanRenderer() {
+    if (impl_ && game_closing() && impl_->compiling()) {
+        std::cout << "SHUTDOWN renderer kept for the process's end: a map pipeline compile is still running\n";
+        note_compiles_left_running();
+        (void)impl_.release();
+    }
+}
 
 void VulkanRenderer::prepare_map_pipelines() { impl_->start_map_pipelines(); }
 
@@ -9215,6 +9278,12 @@ void VulkanRenderer::resize(std::uint32_t width, std::uint32_t height) {
     impl_->requested_height = height;
     impl_->swapchain_dirty = true;
 }
+void VulkanRenderer::set_vsync(bool on) { // ==== vsync switch ==== create_swapchain picks the present mode from options.vsync
+    if (impl_->options.vsync == on) return;
+    impl_->options.vsync = on;
+    impl_->swapchain_dirty = true;
+}
+bool VulkanRenderer::vsync() const { return impl_->options.vsync; }
 bool VulkanRenderer::draw_frame(const FrameParams& p, Capture* capture) { return impl_->draw(p, capture); }
 bool VulkanRenderer::draw_offscreen(const FrameParams& p, Extent size, Capture& capture) { // ==== skater photo ====
     // The scene pass only: the passes that read or write other internal-size images (bloom / native output, the FE blurs, the
@@ -9290,5 +9359,11 @@ Rect VulkanRenderer::presented_rect() const {
 std::uint64_t VulkanRenderer::validation_messages() const { return impl_->validation_count; }
 std::uint64_t VulkanRenderer::swapchain_recreations() const { return impl_->recreations; }
 std::uint32_t VulkanRenderer::msaa_samples() const { return static_cast<std::uint32_t>(impl_->samples); }
+std::uint32_t VulkanRenderer::effective_msaa(std::uint32_t requested) const {
+    return static_cast<std::uint32_t>(Impl::pick_samples(requested, impl_->supported_samples_mask));
+}
+std::uint32_t VulkanRenderer::max_msaa_samples() const {
+    return static_cast<std::uint32_t>(Impl::pick_samples(64u, impl_->supported_samples_mask));
+}
 
 } // namespace skate3::render

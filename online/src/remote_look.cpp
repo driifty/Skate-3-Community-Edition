@@ -435,10 +435,16 @@ bool valid_look_name(std::string_view name) {
     return std::all_of(name.begin(), name.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'; });
 }
 
-std::string checked_profile_text(std::string_view text) {
-    if (text.empty() || text.size() > SKATE3_LOOK_TEXT) return {};
-    std::string out;
+std::string checked_profile_text(std::string_view text, std::string* problem) {
+    if (problem) problem->clear();
     std::size_t lines = 0;
+    const auto refuse = [&](const std::string& why) {
+        if (problem) *problem = why;
+        return std::string();
+    };
+    if (text.empty()) return refuse("empty");
+    if (text.size() > SKATE3_LOOK_TEXT) return refuse("longer than " + std::to_string(SKATE3_LOOK_TEXT) + " bytes");
+    std::string out;
     bool selected = false;
     while (!text.empty()) {
         const auto end = text.find('\n');
@@ -446,7 +452,7 @@ std::string checked_profile_text(std::string_view text) {
         text.remove_prefix(end == std::string_view::npos ? text.size() : end + 1);
         if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
         if (line.empty()) continue;
-        if (++lines > SKATE3_LOOK_LINES) return {};
+        if (++lines > SKATE3_LOOK_LINES) return refuse("more than " + std::to_string(SKATE3_LOOK_LINES) + " lines");
         std::vector<std::string_view> f;
         for (std::string_view rest = line;;) {
             const auto tab = rest.find('\t');
@@ -454,32 +460,40 @@ std::string checked_profile_text(std::string_view text) {
             if (tab == std::string_view::npos) break;
             rest.remove_prefix(tab + 1);
         }
+        const auto bad = [&] { return refuse("line " + std::to_string(lines) + " (" + std::string(f[0].substr(0, 24)) + ")"); };
         bool keep = false;
         if (f[0] == "select") {
-            if (f.size() != 4 || !name_text(f[1], 32, "_") || !hex_id(f[2]) || !hex_id(f[3])) return {};
+            if (f.size() != 4 || !name_text(f[1], 32, "_") || !hex_id(f[2]) || !hex_id(f[3])) return bad();
             keep = selected = true;
         } else if (f[0] == "scalar") {
-            if (f.size() != 3 || !name_text(f[1], 64, "._") || !number(f[2])) return {};
+            if (f.size() != 3 || !name_text(f[1], 64, "._") || !number(f[2])) return bad();
             keep = f[1].starts_with("morphs."); // truck / wheel belong to the sender's physics
         } else if (f[0] == "tint") {
-            if (f.size() != 4 || !name_text(f[1], 32, "_") || !number_triple(f[2]) || !number_triple(f[3])) return {};
+            // ==== hex colours ==== an item tinted whole ends in "whole" (CasLiveSkater multiplies its whole image)
+            if ((f.size() != 4 && !(f.size() == 5 && f[4] == "whole")) || !name_text(f[1], 32, "_") || !number_triple(f[2]) || !number_triple(f[3])) return bad();
+            keep = true;
+        } else if (f[0] == "skin") {
+            // ==== Custom Cosmetics meshes ==== the bare torso a top with its own shape shows where it does not cover (a model and a material)
+            if (f.size() != 4 || !name_text(f[1], 32, "_") || !hex_id(f[2]) || !hex_id(f[3])) return bad();
             keep = true;
         } else if (f[0] == "stamp") {
             if (f.size() != 8 || !name_text(f[1], 32, "_") || !hex_id(f[2]) || !number(f[3]) || !number(f[4]) || !number(f[5]) || !number(f[6]) ||
                 f[7].size() != 1 || f[7][0] < '0' || f[7][0] > '9')
-                return {};
+                return bad();
             keep = true;
+        } else if (f[0] == "stamp_png") {
+            keep = false; // a graphic from the sender's own folder (a path and a revision): no other game has the file, so it is not sent
         } else if (f[0] == "male") {
-            if (f.size() != 2 || (f[1] != "0" && f[1] != "1")) return {};
+            if (f.size() != 2 || (f[1] != "0" && f[1] != "1")) return bad();
             keep = true;
         } else if (f[0] == "without") { // ==== foreign cosmetics ==== the skater drawn without Skate 2 / Skate 1 (profile_text_for)
-            if (f.size() != 5 || f[1].size() != 1 || f[1][0] < '1' || f[1][0] > '3' || !name_text(f[2], 32, "_") || !hex_id(f[3]) || !hex_id(f[4]))
-                return {};
+            if (f.size() != 5 || f[1].size() != 1 || f[1][0] < '1' || f[1][0] > '7' || !name_text(f[2], 32, "_") || !hex_id(f[3]) || !hex_id(f[4]))
+                return bad();
             keep = true;
-        } else if (f[0] != "posture" && f[0] != "colour" && f[0] != "corrected") return {}; // the three a builder does not read
+        } else if (f[0] != "posture" && f[0] != "colour" && f[0] != "corrected") return bad(); // the three a builder does not read
         if (keep) { out.append(line); out.push_back('\n'); }
     }
-    return selected ? out : std::string();
+    return selected ? out : refuse("no part selected");
 }
 
 unsigned foreign_bit(std::uint64_t model) {

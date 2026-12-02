@@ -165,10 +165,13 @@ So the timeline position is seeded with the remaining time and then free-runs at
 s = _global.Tricks.GetCurrentTrickStance();   A = s[0]; B = s[1]; C = s[3];     (s[2] unused)
 sw = root.mcSwitch;
 if (!A && !B)           { sw.mcTextSwitch.gotoAndPlay('empty'); sw._visible = false; return; }
-if (A && B)             { sw.mcTextSwitch.gotoAndPlay(C ? 'fakie'  : 'switch'); sw._visible = true; }
+if (A && !B)            { sw.mcTextSwitch.gotoAndPlay(C ? 'fakie'  : 'switch'); sw._visible = true; }
 else if (!A && B)       { sw.mcTextSwitch.gotoAndPlay(C ? 'switch' : 'fakie');  sw._visible = true; }
-else /* A && !B */      { sw.mcTextSwitch.gotoAndPlay('empty'); /* _visible unchanged */ }
+else /* A && B */       { sw.mcTextSwitch.gotoAndPlay('empty'); /* _visible unchanged */ }
 ```
+CORRECTED 2026-11-30: this block used to have the `A && B` and `A && !B` branches the other way round. Run in the port (the movie's own
+script, tests/rendering/hud_colour_dump walks all eight (A,B,C)): (1,0,0) SWITCH, (0,1,0) FAKIE, (1,0,1) FAKIE, (0,1,1) SWITCH, (1,1,_)
+and (0,0,_) nothing. So the host publishes `{switch, fakie, -, -}` (tools/deck_viewer/score_feed.hpp); `{sw, sw || fk}` showed no SWITCH.
 mcTextSwitch labels: `switch` (f0..f8 stop), `fakie` (f9..f19 stop), `empty` (f20..f29 stop). (Skate 2 hints: stance flags were regular/fakie/nollie; exact mapping of A/B/C UNKNOWN - the host just returns three bools; implement the truth table above.) Also SetState(9) forces the hidden/empty state.
 Also `root.mcSwitch` text/localised words are inside the timeline (`switch`/`fakie` art), nothing is set by script.
 

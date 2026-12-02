@@ -36,6 +36,11 @@ struct HostSettingRow {
 struct HostSettingsScreen {
     std::string owner, id, title;
     bool listed = true; // an entry in the Game Settings list; false = opened only from an `opens` row
+    // ==== Game Settings > Mods > Other ==== 2: the host draws the rows in two columns, side by side, with a faint line between them
+    // (OptionsScreen::grid; the retail list has one column): the first half of the rows down the left, the rest down the right. It is
+    // still one list to the cursor: up / down walk it (the left column, then the right one), left / right change the highlighted
+    // setting as in the game's own lists (its chevrons), A steps to its next value, B goes back.
+    int columns = 1;
     std::vector<HostSettingRow> rows;
     std::string key() const { return owner + "/" + id; }
 };

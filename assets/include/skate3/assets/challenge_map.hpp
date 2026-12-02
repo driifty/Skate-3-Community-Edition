@@ -26,6 +26,9 @@ struct ChallengeMapModel {
         std::string icon, second_icon; // [4][i], [5][i]: menu_picker icon frame labels
         std::u16string helper;   // GetMapHelperInfoString
         bool selectable = true;  // IsSelectAvailable
+        // ==== online ==== a later line of a wrapped row (mission_host.hpp): text only. The cursor goes past it (up / down), so a
+        // wrapped row is one row to the player (user, 2026-11-30: "you can select the next line down of the wrap").
+        bool continuation = false;
         bool can_sign_up=false,can_travel=true;
         // ==== online ==== the Online Challenge Map's rows. `options`: the details panel's choices in place of Teleport /
         // Sign Up (string ids: Join Public Game, Create Private Game, Move to Challenge); the one chosen is

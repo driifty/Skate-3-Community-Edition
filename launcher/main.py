@@ -53,7 +53,6 @@ def main() -> int:
             except OSError: return 1
             if not lock.tryLock(100): return 1
     from gui.main_window import MainWindow
-    from gui.setup_wizard import SetupWizard
     window = MainWindow(services)
     QLocalServer.removeServer(server_name)
     server = QLocalServer(window); server.listen(server_name)
@@ -65,10 +64,9 @@ def main() -> int:
             else: window.show_and_raise()
             connection.disconnectFromServer()
     server.newConnection.connect(activate_existing)
-    if not services.settings.load()["setup_complete"]:
-        wizard = SetupWizard(services, window)
-        if not wizard.exec_(): return 0
-        window.refresh()
+    # No setup wizard (user, 2026-12-01: "remove this when the game doesnt find a gamedata folder"): the launcher takes the game
+    # beside it (Services.create: bundled_game.restore + adopt_bundled_game); without one it opens anyway and Settings > Game
+    # executable picks it.
     window.show()
     if controllers: window.show_controllers(input_configs or None)
     else:

@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -1113,6 +1115,21 @@ bool TrajectorySelector::score(std::size_t count, const SelectorInput& input, co
         c.score = s.landing_time_bonus.evaluate(c.prediction.result.contact_time) +
                   (((((direction_score + 1.f) + force_score) + middle_bonus) + grind_score) + transition);
         c.score += surface_score;
+        static const bool selector_trace = [] { // Diagnostic (clean-landing parity): per-candidate score terms
+#if defined(_MSC_VER)
+            char* value = nullptr; std::size_t size = 0;
+            const bool on = _dupenv_s(&value, &size, "SKATE3_SELECTOR_TRACE") == 0 && value != nullptr;
+            std::free(value); return on;
+#else
+            return std::getenv("SKATE3_SELECTOR_TRACE") != nullptr;
+#endif
+        }();
+        if (selector_trace)
+            std::printf("SELECTOR_SCORE pass %u cand %zu v %.3f,%.3f,%.3f t %.3f n %.3f,%.3f,%.3f time %.3f dir %.2f force %.2f mid %.2f grind %.2f trans %.2f surf %.2f total %.2f\n",
+                        static_cast<unsigned>(pass_), index, c.start_velocity[0], c.start_velocity[1], c.start_velocity[2],
+                        c.prediction.result.contact_time, c.normal[0], c.normal[1], c.normal[2],
+                        s.landing_time_bonus.evaluate(c.prediction.result.contact_time), direction_score, force_score, middle_bonus,
+                        grind_score, transition, surface_score, c.score);
     }
     // AddWallRideScores runs after ALL candidates, using the final highest Y.
     for (std::size_t index = 0; index < count; ++index) {

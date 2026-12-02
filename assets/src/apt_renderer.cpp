@@ -859,6 +859,14 @@ void publish_palette(const AptHudPalette& p) {
     put(p.glow, 4);
 }
 AptHudPalette& hud_palette_state() { static AptHudPalette palette; return palette; }
+// Instance names are matched without case (as AptInstance::child does): controls/highlight_category places `mArrowRight` where the
+// option rows of the Options screens place `mArrowright`.
+bool same_name_nocase(const std::string& name, std::string_view wanted) {
+    if (name.size() != wanted.size()) return false;
+    for (std::size_t i = 0; i < name.size(); ++i)
+        if (std::tolower(static_cast<unsigned char>(name[i])) != std::tolower(static_cast<unsigned char>(wanted[i]))) return false;
+    return true;
+}
 } // namespace
 namespace { std::function<void(const AptDrawTraceItem&)> g_draw_trace; }
 void set_apt_draw_trace(std::function<void(const AptDrawTraceItem&)> trace) { g_draw_trace = std::move(trace); }
@@ -898,6 +906,14 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
     // The manual distance and other context metrics use the same backing shape in trickdisplay2.
     if (inst.character_id_ == 82 && inst.parent_ && inst.parent_->name_ == "dmo1_mc" &&
         inst.movie_->asset->source.ends_with("trickdisplay2.apt"))
+        layer = PaletteLayer::accent;
+    // The stance word (SWITCH / FAKIE, root.mcSwitch), the selector arrows (mArrowleft / mArrowright on every row that has options:
+    // the Edit Style rows call the right one mArrowRight) and the slider's segments (mNotchHolder: Audio Settings, Edit Skater's Trucks
+    // and Wheels) are authored bitmaps and solid fills, not font text, so the text swap never reached them. They sit beside the
+    // multiplier badge and the rows' own glow, which use the glow swatch, so they take it too. Glow clips inside them (mGlow)
+    // keep their own layer.
+    if ((inst.name_ == "mcSwitch" && inst.parent_ == root_.get() && inst.movie_->asset->source.ends_with("trickdisplay2.apt")) ||
+        same_name_nocase(inst.name_, "mArrowleft") || same_name_nocase(inst.name_, "mArrowright") || inst.name_ == "mNotchHolder")
         layer = PaletteLayer::accent;
 
     const auto tint = [&](render::UiVertex& v, PaletteLayer text_or_effect) {

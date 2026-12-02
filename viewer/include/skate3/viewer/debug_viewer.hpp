@@ -420,11 +420,23 @@ public:
     // F4-F12, arrows, Enter, Tab, and letters not listed above.
     bool key_pressed(int virtual_key) const; // went down this frame
     bool key_down(int virtual_key) const;
+    bool take_key_press(int virtual_key); // a fresh press since the last take, kept until taken (a skipped frame or a second pump loses no press)
 
     // Appended to the window title (e.g. "tick 1200 | paused").
     void set_status(std::string);
     // HOST user exposure from the next frame on: linear scale 2^EV (1 = the retail image); see render::FrameParams::user_exposure.
     void set_user_exposure(float scale);
+    // ==== Game Settings > Mods > Other ==== the frame-rate cap from the next frame on (0 = uncapped; F3 still switches a cap off and on),
+    // and the scene's anti-aliasing: the sample count this renderer has, the most this GPU takes, and whether a renderer carried from
+    // the last map (a shared_ptr<void> as share_renderer() gives it) has the level a request for `requested` samples means on this GPU.
+    void set_max_frame_rate(float fps);
+    float max_frame_rate() const;
+    // ==== vsync switch ==== the renderer's present mode from the next frame on (VulkanRenderer::set_vsync).
+    void set_vsync(bool on);
+    bool vsync() const;
+    std::uint32_t msaa_samples() const;
+    std::uint32_t max_msaa_samples() const;
+    static bool renderer_has_msaa(const std::shared_ptr<void>& carried, std::uint32_t requested);
     // ==== Killed It effect ==== the FxMatrix rows (ApplyFX_NEW of tKilledItEffect) and the blend (0 = off); see render::FrameParams.
     void set_killed_it_effect(const std::array<std::array<float, 4>, 3>& rows, float mix);
     // ==== cheat codes ==== zombie mode's picture, on until set false (research/CHEAT_CODES.md "Zombie filter"). TU3 (RECOVERED):

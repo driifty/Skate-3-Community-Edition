@@ -18,7 +18,7 @@ from .errors import LauncherError
 from .play_time import STEP, PlayTimeService, format_duration
 from .settings import SettingsService
 from .runtime import RuntimeManager
-from .verification import BUNDLED_GAME_NAME, VerificationResult, read_build_stamp, verify_executable
+from .verification import BUNDLED_GAME_NAME, KIND_COMMUNITY, VerificationResult, verify_executable, write_build_stamp
 
 log = logging.getLogger(__name__)
 
@@ -85,7 +85,21 @@ class GameLauncher:
         path = Path(str(self.settings.get("game.executable")))
         result = verify_executable(path)
         log.info("Executable verification: path=%s valid=%s hash=%s error=%s", path, result.valid, result.actual_hash, result.error)
+        self._restamp(path, result)
         return result
+
+    @staticmethod
+    def _restamp(path: Path, result: VerificationResult) -> None:
+        """A playtest exe verified by its own pack (newer exes dropped into an older game folder): the folder's stamp is written
+        for it, so the stamp, the build shown and anything that reads gamedata\\sce-build.json agree. A stamp that cannot be
+        written never stops a launch (the pack check passes again next time)."""
+        if not (result.valid and result.restamp):
+            return
+        try:
+            write_build_stamp(path, result.build_id)
+            log.info("Build stamp written for %s: build %s (the folder's stamp named another exe or was missing)", path, result.build_id)
+        except OSError as exc:
+            log.warning("Could not write the build stamp for %s: %s", path, exc)
 
     def launch(self, arguments: str | None = None, on_exit: Callable[[int], None] | None = None, profile_id: str | None = None) -> subprocess.Popen[bytes]:
         with self._lock:
@@ -148,7 +162,11 @@ class GameLauncher:
         if configured and Path(configured).is_file():
             return None
         for candidate in (root.parent / BUNDLED_GAME_NAME, root / BUNDLED_GAME_NAME):
-            if candidate.is_file() and read_build_stamp(candidate) is not None and verify_executable(candidate).valid:
+            if not candidate.is_file():
+                continue
+            result = verify_executable(candidate)  # stamped, or a playtest exe naming its own build (its stamp written below)
+            if result.valid and result.kind == KIND_COMMUNITY:
+                self._restamp(candidate, result)
                 settings = self.settings.load()
                 settings["game"]["executable"] = str(candidate)
                 settings["setup_complete"] = True

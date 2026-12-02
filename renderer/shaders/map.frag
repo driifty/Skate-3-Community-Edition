@@ -257,6 +257,7 @@ const uint FLAG_HOST_SUN_LIT = 33554432u; // visual_material_flags::host_sun_lit
 const uint FLAG_HOST_DETAIL = 2147483648u;     // visual_material_flags::host_detail, bit 31 (custom maps' surface detail: m2.y normal, m2.z mask, m3.z height)
 const uint HOST_DETAIL_GRAPH_BIT = 2147483648u; // visual_material_flags::host_detail_graph_mask, m3.z's bit 31 (the mask is R roughness, G metallic, B occlusion)
 const uint FLAG_SKATE2_LIGHTMAP = 8192u; // ==== skate 2 world ==== visual_material_flags::skate2_lightmap (m3.z = chroma id | channel << 30)
+const uint SKATE1_RAMP_BIT = 536870912u; // ==== skate 1 lighting ==== m3.z bit 29: the low 29 bits name Skate 1's lightmap ramp, not a chroma
 const uint FLAG_SKATE2_SKY = 16384u;    // ==== skate 2 world ==== visual_material_flags::skate2_sky (m2.x = the sky_detail clouds)
 const uint FLAG_SKATE2_DECAL = 32768u;  // ==== skate 2 world ==== visual_material_flags::skate2_decal (decalzbias: alpha test 16 / 255)
 // ==== skate 2 world ==== a word of a material's 96-word bank row (viewer/src/retail_world.cpp; the same layout s3_world_word reads):
@@ -1505,8 +1506,35 @@ void main() {
         const vec4 lm4 = textureLod(sampler2D(textures[nonuniformEXT(m.y)], samplers[1]), lightmap_uv, 0.0);
         const uint channel = m3.z >> 30;
         const float selected = channel == 0u ? lm4.r : channel == 1u ? lm4.g : channel == 2u ? lm4.b : dot(lm4.rgb, vec3(0.33, 0.34, 0.33));
-        const vec3 chroma = textureLod(sampler2D(textures[nonuniformEXT(m3.z & 0x3FFFFFFFu)], samplers[1]), lightmap_uv, 0.0).rgb;
-        lightmap = selected * sqrt(chroma * 4.5);
+        if ((m3.z & SKATE1_RAMP_BIT) != 0u) {
+            // GetLightMap's four fetches (tfetch2D OffsetX / OffsetY = +-0.5 texel, each filtered) averaged: a 2 x 2 box over the
+            // bilinear lightmap, which softens the baked shadows' texel steps (the Community Centre pyramid's stair-stepped edge)
+            const vec2 half_texel = 0.5 / vec2(textureSize(sampler2D(textures[nonuniformEXT(m.y)], samplers[1]), 0));
+            vec4 taps = vec4(0.0);
+            for (int k = 0; k < 4; ++k)
+                taps += textureLod(sampler2D(textures[nonuniformEXT(m.y)], samplers[1]),
+                                   lightmap_uv + half_texel * vec2((k & 1) != 0 ? 1.0 : -1.0, (k & 2) != 0 ? 1.0 : -1.0), 0.0);
+            taps *= 0.25;
+            const float selected = channel == 0u ? taps.r : channel == 1u ? taps.g : channel == 2u ? taps.b : dot(taps.rgb, vec3(0.33, 0.34, 0.33));
+            // ==== skate 1 lighting ==== (research/SKATE1_WORLD.md "Lighting", RECOVERED from Skate 1's common_lighting.h GetLightMap and
+            // RenderMan::Update_LightmapLUTTexture): lm_col = lightmapLUTTexture(lm_val, 0.5) x diffuse_scale, the 32-texel ramp sampled
+            // linearly (texel centres at (i + 0.5) / 32), the diffuse scale in the ramp texture's alpha x 4 (assets/world_district.cpp).
+            // The pixel programs multiply the diffuse by it in display space (vDiffuse = cDiffuse x (lm_col + kd)) and write the result
+            // with no further gain (PS_Fog_Bloom_Tone_SpecBias: fog, exposure.x = 1), so the division below takes back the Skate 3
+            // postfx gain (c254.x = 1.41) bloom.frag puts on every frame, as the Skate 1 sky does. NOT ported: HackDiffuse_NDotL's kd,
+            // ambient_color (0 on most materials) and the specular terms.
+            const uint ramp = m3.z & 0x1FFFFFFFu;
+            const float x = clamp(selected * 32.0 - 0.5, 0.0, 31.0);
+            const int i0 = int(floor(x));
+            const int i1 = min(i0 + 1, 31);
+            const vec4 r0 = texelFetch(sampler2D(textures[nonuniformEXT(ramp)], samplers[1]), ivec2(i0, 0), 0);
+            const vec4 r1 = texelFetch(sampler2D(textures[nonuniformEXT(ramp)], samplers[1]), ivec2(i1, 0), 0);
+            const vec4 c = mix(r0, r1, x - float(i0));
+            lightmap = c.rgb * (c.a * 4.0) / uintBitsToFloat(0x3fb47ae1u);
+        } else {
+            const vec3 chroma = textureLod(sampler2D(textures[nonuniformEXT(m3.z & 0x1FFFFFFFu)], samplers[1]), lightmap_uv, 0.0).rgb;
+            lightmap = selected * sqrt(chroma * 4.5);
+        }
     }
     vec2 duv = (m2.w & FLAG_DECAL_CLAMP) != 0u ? clamp(decal_uv, 0.0, 1.0) : decal_uv;
     decal = texture(sampler2D(textures[nonuniformEXT(m2.x)], samplers[0]), duv);
@@ -2023,7 +2051,20 @@ void main() {
         // + fog.rgb, then the exposure and the tone. Every San Vanelona map material on this path (the frame's fog is Skate 2's only there).
         if (s3_frame.skate2_environment[0].w != 0.0 && !character && !glass && (m2.w & FLAG_DYNAMIC_LIT) == 0u && !native_character) {
             const vec4 fog = s2_fog(world_position, pc.camera_position.xyz);
-            const vec3 xe = (lit * lit * fog.a + fog.rgb) * uintBitsToFloat(pc.extra.z);
+            // HOST mod Dynamic Lighting under a custom sky: lit^2 already carries the sky's live light (night: a few % of the day's),
+            // but Skate 2's fog colour is a daylight value, and the sky tint that scales a lightmapped pixel's whole fogged result
+            // (fog included) does not run on a dynamic pixel. Added unscaled, the day fog lay over the night-lit walls as a pale
+            // blue-grey veil (2026-11-30, user: "the buildings look super pale and washed out"). Scale the fog by the same sky
+            // light the tint gives (t^2 + the night fill), divided by host_light_tint^2, which the end of main() multiplies in.
+            vec3 fog_light = fog.rgb;
+            if (host_dynamic && s3_frame.host_sky.x != 0.0 && s3_frame.host_sky.w > 0.0 && dot(world_normal, world_normal) > 1e-8) {
+                vec3 fn = normalize(world_normal);
+                if (!gl_FrontFacing) fn = -fn;
+                const vec3 t = host_sky_tint(fn);
+                const vec3 sky_fill = host_scene_refinements() ? vec3(0.006, 0.009, 0.014) * host_night() : vec3(0.0);
+                fog_light *= (t * t + sky_fill) / (host_light_tint * host_light_tint);
+            }
+            const vec3 xe = (lit * lit * fog.a + fog_light) * uintBitsToFloat(pc.extra.z);
             if (s3_frame.skate2_environment[4].y != 0.0) { // diagnostic (FrameParams::skate2_tone): Skate 2's tonemap + sqrt, no x1.41
                 const vec3 t1 = clamp(1.0 - xe, 0.0, 1.0);
                 colour = sqrt(max((max(xe * 0.25 + 0.75, vec3(1.0)) - t1 * t1) * 0.5, vec3(0.0)));
@@ -2377,6 +2418,25 @@ void main() {
             const float most = mode == 1 ? 0.6 : mode == 2 ? 0.75 : 0.88;
             colour = mix(colour, host_fog_colour(view), most * (1.0 - smoothstep(-0.02, 0.1, elevation)));
         }
+    }
+    // ==== glow cards ==== glare.default / godray.spotlight (HOST families 41 / 42, blended: renderer/src/visual_map.cpp). REFERENCE: the
+    // glare adds its diffuse texel (alpha test >= 1 / 255), the godray diffuse^2 x |dot(normal, view)|, both unlit, ONE / ONE, no fog.
+    // Drawn ONE / ONE (their own pipeline, after the sorted blend list), so the card's black adds nothing. The glare's camera-facing
+    // billboard is not ported: the authored quad is drawn where it stands. Light-independent, so as bright by night.
+    if (pc.mode.x == VIEW_LIT && (m3.x == 41u || m3.x == 42u)) {
+        const vec4 card = textureGrad(sampler2D(textures[nonuniformEXT(m.x)], samplers[0]), uv, dFdx(uv), dFdy(uv));
+        if (m3.x == 41u && card.a < 1.0 / 255.0) discard;
+        const vec3 card_normal = dot(world_normal, world_normal) > 1e-12 ? normalize(world_normal) : vec3(0.0, 1.0, 0.0);
+        const vec3 card_light = min(m3.x == 41u ? card.rgb
+                                               : card.rgb * card.rgb * abs(dot(card_normal, normalize(pc.camera_position.xyz - world_position))),
+                                    vec3(1.0));
+        const float card_peak = max(card_light.r, max(card_light.g, card_light.b));
+        if (card_peak < 1.0 / 255.0) discard;
+        // ONE / ONE (vk_renderer.cpp map_blend_add_pipeline draws these triangles last): the light itself, added. The earlier
+        // SRC_ALPHA / ONE_MINUS_SRC_ALPHA form (light / peak, peak) dimmed what was behind by the peak: a light shaft over a billboard
+        // showed as a grey wedge (user 2026-11-30, "crazy z fighting on some of these bilboards").
+        colour = card_light;
+        alpha = 0.0;
     }
     out_colour = vec4(min(colour, vec3(1.0)), alpha);
 }

@@ -1946,12 +1946,20 @@ public:
     void stop() override { set_media_controls({}); }
 };
 
-// ==== Party Play+ ==== (user 2026-11-24: Drifty's party mod, PP.CT / the launcher's "extended pp" patch for the recomp exe,
+// ==== Better Party Play ==== (formerly Party Play+; user 2026-11-24: Drifty's party mod, PP.CT / the launcher's "extended pp" patch for the recomp exe,
 // brought into the game: "Yes, build it"). The game reads the switch itself (main.cpp party_play_plus_on,
 // PartyPlayScreen::party_plus, party_play::Host::min_players): nothing to start or stop here.
+// Its page (Game Settings > Mods > Better Party Play): Cutscenes On / Off, the Party Play intro scenes (saved here as "cutscenes";
+// the game reads the saved value when a party starts, pause_menu_host.hpp party_cutscenes_on). The storage is read again before a
+// save: the Party Play setup writes the difficulty into the same file.
 class PartyPlayPlus final : public Mod {
 public:
-    void start() override {}
+    void start() override {
+        screens.push_back(screen("party", "Better Party Play", {
+            toggle_row("Cutscenes", [this] { storage.load(); return storage.flag("cutscenes", true); },
+                       [this](bool on) { storage.load(); storage.set("cutscenes", on); storage.save(); }),
+        }));
+    }
     void stop() override {}
 };
 
@@ -2012,8 +2020,8 @@ const std::vector<Entry>& entries() {
             "pauses, and the now-playing popup shows the Windows track. The game's own soundtrack is muted while it runs (Game "
             "Settings > Mods > Media Controls). Starts off.",
             make_mod<MediaControls>, false);
-        add("party-play-plus", "party_play_plus", "Party Play+", "1.0.0",
-            "Party Play for 1 to 4 players (1 to start with), with The Legend (your own skater: your look, gestures, stance and style) as every player's first skater, Easy physics, and no ready screen between turns when you play alone.", make_mod<PartyPlayPlus>);
+        add("party-play-plus", "party_play_plus", "Better Party Play", "2.0.0", // id / config key kept: saved choices and configs stay valid
+            "Party Play for 1 to 4 players (1 to start with), with The Legend (your own skater: your look, gestures, stance and style) as every player's first skater. After the location the Party Play setup asks the difficulty (Easy, Normal or Hardcore physics), for a 1-Up the round (All Rounds or one round) and whether to play the cutscenes. 1-Up works with one player, there is no 3-2-1 before a run, LB + D-pad Up resets the round, and alone there is no ready screen between turns.", make_mod<PartyPlayPlus>);
         add("regular-board-catch", "regular_board_catch", "Regular Board Catch", "1.0.0",
             "In your natural regular stance, the automatic board catch out of an off-board jump only takes a jump already headed for the deck (a board that is merely near does not pull you off your jump). Goofy, held-board mounts and hippy jumps keep the stock catch. Off unless you switch it on.",
             make_mod<RegularBoardCatch>, false);
@@ -2048,6 +2056,7 @@ struct ModManager::Impl {
     std::map<std::string, bool> launcher;      // the launcher's word per mod id
     std::function<void(const ModInfo&)> on_choice;
     std::vector<std::pair<std::string, bool>> pending; // switches made in the menu, applied at the next frame
+    std::vector<assets::HostSettingRow> other_rows;    // ==== Game Settings > Mods > Other ==== the game's own settings (set_other_rows)
 
     ModInfo* info(const std::string& id) {
         for (auto& m : mods) if (m.id == id) return &m;
@@ -2185,6 +2194,36 @@ struct ModManager::Impl {
             screens.push_back(std::move(page));
             for (auto& sub : subs) screens.push_back(std::move(sub));
         }
+        if (!other_rows.empty()) { // the game's own settings: one more entry after the mods, a page of its own rows
+            assets::HostSettingRow entry;
+            entry.title = "Other";
+            entry.opens = "core:mods/other";
+            list.rows.push_back(std::move(entry));
+            assets::HostSettingsScreen page;
+            page.owner = "core:mods";
+            page.id = "other";
+            page.title = "Other";
+            page.listed = false;
+            page.columns = 2; // two settings to a line, drawn by the host (OptionsScreen::grid)
+            page.rows = other_rows;
+            screens.push_back(std::move(page));
+        }
+        { // test aid (HOST): SKATE3_TEST_BLANK_MODS=<rows> makes the Mods list N rows with no text and no title: the retail panel's art, for a picture of it
+            char* env = nullptr;
+            std::size_t env_size = 0;
+            const int blank = _dupenv_s(&env, &env_size, "SKATE3_TEST_BLANK_MODS") == 0 && env ? std::atoi(env) : 0;
+            std::free(env);
+            if (blank > 0) {
+                list.title = " ";
+                list.rows.clear();
+                for (int i = 0; i < blank; ++i) {
+                    assets::HostSettingRow row;
+                    row.title = " ";
+                    row.opens = "core:mods/other"; // an `option` row (all-label rows make the movie's cursor search recurse)
+                    list.rows.push_back(std::move(row));
+                }
+            }
+        }
         reg.screens.push_back(std::move(list));
         for (auto& s : screens) reg.screens.push_back(std::move(s));
         ++reg.revision;
@@ -2217,6 +2256,7 @@ ModManager::~ModManager() {
 }
 void ModManager::set_host(ModHost host) { impl_->game.host = std::move(host); }
 void ModManager::set_launcher_choice(const std::string& id, bool enabled) { impl_->launcher[id] = enabled; }
+void ModManager::set_other_rows(std::vector<assets::HostSettingRow> rows) { impl_->other_rows = std::move(rows); }
 void ModManager::on_choice(std::function<void(const ModInfo&)> saved) { impl_->on_choice = std::move(saved); }
 const std::vector<ModInfo>& ModManager::mods() const { return impl_->mods; }
 bool ModManager::is_running(const std::string& id) const {

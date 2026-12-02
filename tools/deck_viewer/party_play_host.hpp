@@ -23,6 +23,7 @@
 #include "skate3/assets/trick_guide.hpp"
 #include "skate3/assets/rx2_world.hpp"
 #include "indicator_spline.hpp"
+#include "party_play_tweaks.hpp" // ==== Better Party Play ====
 #include <cstring>
 #include "skate3/io/long_path.hpp"
 #include "skate3/missions/challenge_data.hpp"
@@ -59,6 +60,10 @@ using Matrix = std::array<float, 16>; // rows: x axis, y axis, z axis, translati
 // `world` row has a WorldStream; the templates have none) in collection order; the start is the challenge's Location locator in
 // content/global_locators/**/<stream>/*.rx2 (0x00EB0009 records, the DLC packs' too), as world_district.cpp resolves a district
 // start. A location whose locator is not found keeps an empty start (the travel then reports it).
+// ==== Better Party Play ==== each 1-Up's number of rounds (its StartLocationRotation: the spots it rotates through), filled by
+// locations() for the setup's Select round page. Main thread.
+inline std::map<std::string, int>& one_up_round_counts() { static std::map<std::string, int> counts; return counts; }
+
 inline std::array<std::vector<sa::PartyPlayScreen::Location>, 4> locations(const std::filesystem::path& big_dir) {
     std::array<std::vector<sa::PartyPlayScreen::Location>, 4> out;
     try {
@@ -122,6 +127,7 @@ inline std::array<std::vector<sa::PartyPlayScreen::Location>, 4> locations(const
                 start = text;
             } else ++missing;
             out[static_cast<std::size_t>(event - types.begin())].push_back({c.name, c.title_id, stream, start});
+            if (c.type == 32) try { one_up_round_counts()[c.name] = tweaks::round_count(*db.data(c)); } catch (const std::exception&) {} // Better Party Play
             if (trace) std::printf("PARTY_PLAY location key %016llX source %d %s %s at %s\n", static_cast<unsigned long long>(c.key), c.source, c.name.c_str(), stream.c_str(), start.c_str());
         }
         std::printf("PARTY_PLAY locations from the game data: %zu Spot Battle, %zu S.K.A.T.E., %zu Hall of Meat, %zu 1-Up (%zu without a start, %zu global locators)\n",
@@ -378,6 +384,11 @@ public:
             }
             if (players_.size() < static_cast<std::size_t>(min_players)) { error = "Party Play needs " + std::to_string(min_players) + "-4 players"; return false; }
             self_ = custom_ ? custom_data(db_->data(challenge_), *custom_) : db_->data(challenge_);
+            // ==== Better Party Play ==== 1-Up's chosen round (its spot only), and the rounds to play (solo / a chosen round)
+            if (better) {
+                self_ = tweaks::with_round(self_, challenge_.type, round_choice);
+                if (round_choice > 0 && challenge_.type == 32) log.push_back("PARTY_PLAY 1-Up round " + std::to_string(round_choice) + " only (Better Party Play)");
+            }
             for (const char* f : {"SpotVolumes", "TurnBasedStartVolume", "ScoringBoundary", "ChallengeBoundary"})
                 if (const auto v = self_->field(f)) {
                     if (v->kind == V::Kind::String && v->s != "0000000000000000") volumes_.insert(v->s);
@@ -406,6 +417,8 @@ public:
         // has the bail presentation on without a Lua call (research/PARTY_PLAY.md section 15)
         context_->hom_visuals = challenge_.type == 31 || challenge_.type == 33;
         runtime_ = std::make_unique<sm::ChallengeRuntime>(db_->graph(challenge_), self_, challenge_.key);
+        round_plan_ = tweaks::round_plan(*self_, static_cast<int>(players_.size()), round_choice); // ==== Better Party Play ====
+        skip_serial_ = 0; countdown_skips_ = 0; // a new context counts its countdowns from 0
         sm::register_challenge_natives(*runtime_, *this, *context_);
         for (auto& l : runtime_->take_log()) log.push_back("PARTY_PLAY " + l);
         delayed_.clear();
@@ -424,7 +437,41 @@ public:
         drain();
     }
     std::string error;
-    int min_players = 2; // ==== Party Play+ ==== 1 with the built-in mod (TU3: 2..4)
+    int min_players = 2; // ==== Better Party Play ==== 1 with the built-in mod (TU3: 2..4)
+    // ==== Better Party Play ==== (set before start()): the mod is on; 1-Up's round to play (1-based, 0 = All Rounds); the Party Play
+    // cutscenes (the intro fly-through, the presentations' scenes) played or not.
+    bool better = false;
+    int round_choice = 0;
+    bool cutscenes = true;
+    // GO! for main.cpp's countdown HUD: once per removed 3-2-1.
+    bool take_countdown_skip() { const bool any = countdown_skips_ > 0; countdown_skips_ = 0; return any; }
+    // The skater stays put while a turn is set up and counted in (TU3 pins him with AI.PinAI / the countdown; 1-Up pins only at the
+    // game's start, so after a round reset the port's skater could roll during setup_run): with the mod on, held through setup_run
+    // and countdown in every event, as through the graph's own pin.
+    bool held() const {
+        if (pinned_) return true;
+        if (!better || !runtime_) return false;
+        const auto& s = runtime_->state();
+        return s == "setup_run" || s == "countdown" || s == "setup_round";
+    }
+    // ==== Better Party Play ==== LB + D-pad Up: the skater goes back to his turn's start at once (where the graph's setup will place
+    // him again: that placement is then dropped as already done), and the graph's setup runs fast (tick above).
+    bool fast_resetting() const { return fast_reset_; }
+    void begin_fast_reset() {
+        fast_reset_ = true;
+        fast_reset_left_play_ = false;
+        fast_reset_frames_ = 0;
+        if (shown_ >= 0 && shown_ < static_cast<int>(players_.size()) && teleport) {
+            const auto& p = players_[static_cast<std::size_t>(shown_)];
+            if (p.placed) { pending_place_.reset(); teleport(p.at, spawn_on_board_); last_place_ = p.at; position_ = {p.at[12], p.at[13], p.at[14]}; }
+        }
+    }
+    bool skip_nis() {
+        if (nis_.phase != 1 && nis_.phase != 2) return false;
+        nis_.t = nis_.length; nis_.overlay = 0; nis_.phase = 3; nis_.frames = 1;
+        return true;
+    }
+    void reset_round_plan() { if (self_) round_plan_ = tweaks::round_plan(*self_, static_cast<int>(players_.size()), round_choice); } // a restart
     bool running() const { return runtime_ != nullptr; }
     const sm::ChallengeContext& context() const { return *context_; }
     sm::ChallengeContext& context() { return *context_; }
@@ -432,6 +479,10 @@ public:
     const sm::ChallengeDatabase::Challenge& challenge() const { return challenge_; }
     const std::vector<Player>& players() const { return players_; }
     int shown() const { return shown_; }
+    // ==== session marker ==== the round's marker requests (teleport_player / session_marker), each taken once (main.cpp marker step)
+    bool take_marker_spawn() { return std::exchange(marker_spawn_request_, false); }
+    bool take_marker_set() { return std::exchange(marker_set_request_, false); }
+    bool take_marker_clear() { return std::exchange(marker_clear_request_, false); }
     bool pinned() const { return pinned_; }
     // The challenge's VisualIndicators nodes now up (every group): a location's world matrix (row-major, row 3 = position),
     // its ribbon_indicator / ribbon_spline_colour keys. Type 1 (a world-space arena spline): arena_spline, drawn by main.cpp.
@@ -545,7 +596,9 @@ public:
     void tick(const Tick& t) {
         if (!runtime_) return;
         ++frame_;
-        position_ = t.position;
+        if (!pending_place_) position_ = t.position; // while a placement waits, the player is (logically) at its spot already
+        physical_ = t.position; physical_valid_ = t.valid; // where the skater on show really is (the "already there" test)
+        apply_placement();
         position_valid_ = t.valid;
         // delayed completions (one sim frame later, as PhysOut / the effect manager report them)
         for (auto it = delayed_.begin(); it != delayed_.end();) {
@@ -553,9 +606,24 @@ public:
             else ++it;
         }
         fades_.update([this](const std::string& message, V fields) { runtime_->post(message, std::move(fields)); });
+        if (fast_reset_) { // ==== Better Party Play ==== the round reset's setup at 8x: fades, the intro skipped, every wait expired
+            for (int k = 0; k < 7; ++k) fades_.update([this](const std::string& message, V fields) { runtime_->post(message, std::move(fields)); });
+            skip_nis();
+            for (auto& d : delayed_) d.frames = std::min(d.frames, 1);
+            const bool playing = tweaks::in_play(*runtime_);
+            if (!playing) fast_reset_left_play_ = true; // the graph has left the run (its restart / setup_run took effect)
+            if (fast_reset_left_play_) tweaks::fast_forward(*runtime_);
+            if ((fast_reset_left_play_ && playing) || ++fast_reset_frames_ > 900) { fast_reset_ = false; log.push_back("PARTY_PLAY round reset: playing again after " + std::to_string(fast_reset_frames_) + " updates (Better Party Play)"); }
+        }
         update_nis();
         gameplay(t);
         runtime_->tick();
+        // ==== Better Party Play ==== no 3-2-1: the countdown's timer expires in the same update HUD2.StartCountdown named it, so the
+        // HUD never shows a number (main.cpp shows GO! on take_countdown_skip) and the graph starts the run on the next update
+        if (better && tweaks::skip_countdown(*runtime_, *context_, skip_serial_, 0.5)) { ++countdown_skips_; log.push_back("PARTY_PLAY 3-2-1 removed (Better Party Play)"); }
+        if (better && tweaks::follow_rounds(*runtime_, *context_, round_plan_)) // ==== Better Party Play ==== solo 1-Up / a chosen round
+            log.push_back("PARTY_PLAY rounds: " + std::string(tweaks::challenge_over(*runtime_) ? "the game ends after round " : "carried on after round ") +
+                          std::to_string(round_plan_.rounds_done) + " (Better Party Play)");
         drain();
         if (finished() && !finished_reported_) { finished_reported_ = true; log.push_back("PARTY_PLAY challenge complete (winner " + std::to_string(context_->winner) + ")"); }
     }
@@ -580,14 +648,18 @@ public:
         shown_ = id;
         auto& p = players_[static_cast<std::size_t>(id)];
         if (show_player) show_player(id, p.recipe);
-        if (p.placed && teleport) {
-            teleport(p.at, spawn_on_board_);
-            position_ = {p.at[12], p.at[13], p.at[14]}; // the skater is there now (a later swap in this tick must not keep the old spot)
-        }
+        if (p.placed && teleport) place_shown(p.at); // the skater is there now (a later swap in this tick must not keep the old spot)
         log.push_back("PARTY_PLAY active player " + std::to_string(id + 1) + " (" + p.recipe + ")");
     }
-    void teleport_player(sm::ChallengeRuntime& rt, int id, const std::string& locator, int pos, bool, double seconds, bool set_local) override {
+    void teleport_player(sm::ChallengeRuntime& rt, int id, const std::string& locator, int pos, bool reposition_marker, double seconds, bool set_local) override {
         if (id < 0 || id >= player_count()) return;
+        // ==== session marker ==== AI.RepositionAI's repositionMarker (RECOVERED, TU3 TeleportPlayerNow 0x82D550A8: only the local player,
+        // forced): the start becomes the session marker. One controller plays every turn here, so the local player is the one teleported
+        // with the flag (the graphs pass it for the player whose turn starts). User 2026-12-01: "challenges dont set marker on spawn".
+        if (reposition_marker) {
+            marker_spawn_request_ = true;
+            log.push_back("PARTY_PLAY the start " + locator + " becomes the session marker (AI.RepositionAI repositionMarker, player " + std::to_string(id + 1) + ")");
+        }
         if (custom_ && !index_.locations.contains(locator)) custom_location(locator, custom_->start); // a custom map's game: any other location it names is its start
         const auto it = index_.locations.find(locator);
         if (it == index_.locations.end()) { log.push_back("PARTY_PLAY teleport: no location " + locator + " (player " + std::to_string(id + 1) + ")"); return; }
@@ -614,10 +686,7 @@ public:
             p.pos = pos; // TU3 GetSpawnLocation(location, posID): the spot's slot (HOST: the ghosts stand 1.5 m apart by it)
             p.locator = locator;
             p.inside.clear();
-            if (id == shown_ && teleport) {
-                teleport(m, spawn_on_board_);
-                position_ = {m[12], m[13], m[14]}; // the skater is there now (set_active_player keeps the old player's spot)
-            }
+            if (id == shown_ && teleport) place_shown(m); // the skater is there now (set_active_player keeps the old player's spot)
             // TeleportPlayer's last argument: this player becomes the local one (SetLocalIndex + SetPlayer), swapped in here
             if (set_local) { input_ = id; set_active_player(id); }
             if (moved) { V f = V::table(); f.set("PlayerID", V::number(id)); later("skaterteleportcomplete", f, 1); }
@@ -688,7 +757,11 @@ public:
     int trick_index(int id) const override { return id; } // INFERRED: TrickScoringSettings::LookupTrick's index = the scorable id here
     std::optional<std::pair<int, bool>> last_trick(int id) const override { const auto it = last_trick_.find(id); if (it == last_trick_.end()) return std::nullopt; return it->second; }
     double random(double lo, double hi) override { std::uniform_real_distribution<double> d(lo, hi); return d(rng_); }
-    void session_marker(bool) override {}
+    // ==== session marker ==== SessionMarker.SetSessionMarker (a forced marker at the player as he stands) / ClearSessionMarker
+    void session_marker(bool set) override {
+        (set ? marker_set_request_ : marker_clear_request_) = true;
+        log.push_back(std::string("PARTY_PLAY SessionMarker.") + (set ? "SetSessionMarker" : "ClearSessionMarker"));
+    }
     void reset_dmos() override {}
 
 private:
@@ -744,6 +817,7 @@ private:
             pending_done_ = std::move(done);
         };
         if (scene.empty()) return complete("no scene, done at once");
+        if (better && !cutscenes) return complete("cutscenes off (Better Party Play), done at once");
         if (custom_) return complete("a custom map's game: the retail place's scene is not played");
         const auto info = scene_info(scene);
         if (info.found && info.entities > 0) return complete("a scene with characters (type " + std::to_string(info.type) + "), not played");
@@ -919,6 +993,56 @@ private:
     std::unique_ptr<sm::ChallengeDatabase> db_;
     sm::ChallengeDatabase::Challenge challenge_;
     std::shared_ptr<const sm::ChallengeDataProvider> self_;
+    tweaks::RoundPlan round_plan_; // ==== Better Party Play ==== solo 1-Up / a chosen round (tweaks::follow_rounds)
+    int skip_serial_ = 0, countdown_skips_ = 0; // the 3-2-1 removed in tick (StartCountdown serial), GO! still to show
+    // ==== Better Party Play ==== one spawn per turn setup. RECOVERED (the graphs, headless lab): a turn's setup moves the players in
+    // steps: every player to the waiting spot, then the active one to the start (AI.RepositionAI), and Spot Battle / Hall of Meat's
+    // countdown repeats that reposition on its 0.5 s timer; S.K.A.T.E. / 1-Up's SetPlayer calls go through each player. TU3 moves one
+    // skater per player behind its fades. HOST: the port has one simulated skater, so each step was a visible respawn (the user's
+    // log: three Teleporting 702 per Spot Battle turn on a custom map, where nothing is black). With the mod on, the skater on
+    // show takes only the last of a setup's moves: a placement waits until no other comes for kPlaceSettleFrames, the screen starts
+    // to show again (a fade-in begins), or a run starts. The graph's own completions are unchanged (still one update after each
+    // request), so the turn's setup runs exactly as before.
+    static constexpr std::uint64_t kPlaceSettleFrames = 40; // the graphs' steps are 31-32 updates apart
+    std::optional<Matrix> pending_place_;
+    std::uint64_t pending_since_ = 0;
+    float last_cover_ = 1.f;
+    void place_shown(const Matrix& m) {
+        position_ = {m[12], m[13], m[14]};
+        // ==== session marker ==== HOST (user 2026-12-01): a turn's start becomes the marker, raised where the skater is put there
+        if (!better) { teleport(m, spawn_on_board_); marker_spawn_request_ = true; return; } // TU3 order: at once
+        if (pending_place_) ++merged_places_;
+        pending_place_ = m;
+        pending_since_ = frame_;
+    }
+    void apply_placement() {
+        const float cover = std::max(effect_fade(), loading_fade());
+        const bool revealing = last_cover_ >= 0.99f && cover < 0.99f;
+        last_cover_ = cover;
+        if (!pending_place_ || !teleport) return;
+        const bool playing = runtime_ && tweaks::in_play(*runtime_);
+        if (fast_reset_ && !playing) return; // a fast reset: the setup's moves wait for the run (its last is the spot he is held on)
+        if (frame_ < pending_since_ + kPlaceSettleFrames && !revealing && !playing) return;
+        // already there: the fast reset put the skater on this spot (he is held still while the turn is set up)
+        if (last_place_) {
+            const auto& a = *last_place_; const auto& b = *pending_place_;
+            const float dx = a[12] - b[12], dy = a[13] - b[13], dz = a[14] - b[14];
+            const float mx = a[12] - physical_[0], mz = a[14] - physical_[2];
+            if (physical_valid_ && dx * dx + dy * dy + dz * dz < 0.25f && mx * mx + mz * mz < 1.f) { pending_place_.reset(); merged_places_ = 0; marker_spawn_request_ = true; return; }
+        }
+        last_place_ = *pending_place_;
+        teleport(*pending_place_, spawn_on_board_);
+        marker_spawn_request_ = true; // ==== session marker ==== the deferred placement put him on the start: it becomes the marker
+        pending_place_.reset();
+        if (merged_places_) log.push_back("PARTY_PLAY one spawn for " + std::to_string(merged_places_ + 1) + " placements (Better Party Play)");
+        merged_places_ = 0;
+    }
+    int merged_places_ = 0;
+    std::optional<Matrix> last_place_; // the last placement applied (a repeat to the same spot is dropped)
+    std::array<float, 3> physical_{};
+    bool physical_valid_ = false;
+    bool fast_reset_ = false, fast_reset_left_play_ = false;
+    int fast_reset_frames_ = 0;
     sa::MissionSpatialIndex index_;
     std::unique_ptr<sm::ChallengeContext> context_;
     std::unique_ptr<sm::ChallengeRuntime> runtime_;
@@ -932,6 +1056,7 @@ private:
     std::function<void()> pending_done_; // an NIS that completed at once: its completion runs on the next update
     std::map<int, std::vector<V>> presentation_events_; // ChallengePresentation groups' events
     bool pinned_ = false;
+    bool marker_spawn_request_ = false, marker_set_request_ = false, marker_clear_request_ = false; // ==== session marker ====
     std::map<int, std::map<std::string, Indicator>> indicator_groups_; // VisualIndicators groups by CreateGroup id
     int shown_ = -1, input_ = 0;
     std::array<float, 3> position_{};

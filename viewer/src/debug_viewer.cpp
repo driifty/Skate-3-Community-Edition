@@ -2844,7 +2844,8 @@ struct DebugViewer::Impl {
             if(!IsWindow(parent)||!IsWindow(child)||GetParent(child)!=parent||GetAncestor(child,GA_ROOT)!=parent||!(style&WS_CHILD))
                 throw std::runtime_error("Reused viewer window is not embedded in the requested parent");
         }
-        if(options.reuse_renderer){renderer=std::static_pointer_cast<VulkanRenderer>(options.reuse_renderer);std::cout<<"LOADING renderer retained\n";}
+        if(options.reuse_renderer){renderer=std::static_pointer_cast<VulkanRenderer>(options.reuse_renderer);std::cout<<"LOADING renderer retained\n";
+            renderer->set_vsync(options.vsync);} // ==== vsync switch ==== the carried renderer takes this map's choice (Mods > Other)
         else renderer = std::make_shared<VulkanRenderer>(window->native(), window->width(), window->height(),
                                                     VulkanRenderer::Options{options.validation, options.vsync, options.resolution,
                                                                             options.msaa_samples, options.upscale, options.prepare_map_pipelines});
@@ -4064,6 +4065,8 @@ struct DebugViewer::Impl {
             // (photo_params without photo_frame is the Replay Editor's look for this frame: drawn and presented below)
             Capture photo;
             bool drawn = false;
+            // the game's own renderer: no Graphics Overhaul lighting / Performance Mode in a picture (render/host_sky.hpp GameRendererScope)
+            const GameRendererScope game_renderer;
             if (photo_frame->matte) { // ==== Cosmetic Builder ==== the same frame on black and on white: coverage from the difference
                 auto on_black = *photo_params, on_white = *photo_params;
                 on_black.backdrop = {}; on_white.backdrop = {};
@@ -4460,9 +4463,27 @@ const std::vector<assets::SkateRail>& DebugViewer::map_rails() const { return im
 const std::vector<assets::SkateExtension>& DebugViewer::map_grind_extensions() const { return impl_->map_grind_extensions; }
 bool DebugViewer::key_pressed(int vk) const { return impl_->window->key_pressed(vk); }
 bool DebugViewer::key_down(int vk) const { return impl_->window->key_down(vk); }
+bool DebugViewer::take_key_press(int vk) { return impl_->window->take_key_press(vk); }
 void DebugViewer::set_status(std::string s) { impl_->status = std::move(s); }
 void DebugViewer::set_presentation_clock(std::uint32_t frame, float fraction) { impl_->presentation_clock = std::pair{frame, fraction}; }
 void DebugViewer::set_user_exposure(float scale) { if (std::isfinite(scale) && scale > 0.f) impl_->params.user_exposure = scale; }
+void DebugViewer::set_max_frame_rate(float fps) {
+    impl_->options.max_frame_rate = std::isfinite(fps) && fps > 0.f ? fps : 0.f;
+    impl_->frame_cap_on = true; // a cap chosen in the menu is on (F3 can still switch it off)
+    impl_->pace_deadline = {};
+}
+float DebugViewer::max_frame_rate() const { return impl_->options.max_frame_rate; }
+void DebugViewer::set_vsync(bool on) { // ==== vsync switch ====
+    impl_->options.vsync = on;
+    if (impl_->renderer) impl_->renderer->set_vsync(on);
+}
+bool DebugViewer::vsync() const { return impl_->renderer ? impl_->renderer->vsync() : impl_->options.vsync; }
+std::uint32_t DebugViewer::msaa_samples() const { return impl_->renderer ? impl_->renderer->msaa_samples() : 1u; }
+std::uint32_t DebugViewer::max_msaa_samples() const { return impl_->renderer ? impl_->renderer->max_msaa_samples() : 1u; }
+bool DebugViewer::renderer_has_msaa(const std::shared_ptr<void>& carried, std::uint32_t requested) {
+    const auto renderer = std::static_pointer_cast<VulkanRenderer>(carried);
+    return !renderer || renderer->effective_msaa(requested) == renderer->msaa_samples();
+}
 void DebugViewer::set_killed_it_effect(const std::array<std::array<float, 4>, 3>& rows, float mix) {
     impl_->params.killed_it_rows = rows;
     impl_->params.killed_it_mix = std::isfinite(mix) ? std::clamp(mix, 0.f, 1.f) : 0.f;

@@ -5,6 +5,9 @@
 //   skate3_district_check <data dir> <District> MAP.skate [--dump N]   N materials: package fields next to the raw RX2 elements
 #include "skate3/assets/rx2_world.hpp"
 #include "skate3/assets/skate1_world.hpp"
+#include "skate3/assets/skate2_world.hpp"
+#include <memory>
+#include <stdlib.h>
 #include "skate3/io/long_path.hpp"
 #include "skate3/assets/big_archive.hpp"
 #include "skate3/assets/skate_map.hpp"
@@ -177,6 +180,24 @@ int compare_native(const char* data_dir, const char* district_name, const SkateM
 }
 
 int main(int argc, char** argv) try {
+    if (argc >= 5 && std::string_view(argv[1]) == "--skate1-big") {
+        // Diagnostic: an entry of one of the disc's BIG archives printed as text (the effects' .fxml in big/render.big: their sampler and
+        // rasterizer states): argv[3] = the archive under data/ ("big/render.big"), argv[4] = the entry ("data/render/decalmap.fxml"),
+        // or "list" and an optional name filter (argv[5]) to list the entries.
+        const auto data = resolve_skate1_data(argv[2]);
+        if (!data) { std::fprintf(stderr, "no Skate 1 data in %s\n", argv[2]); return 2; }
+        BigArchive big(*data / argv[3]);
+        if (std::string_view(argv[4]) == "list") {
+            for (const auto& e : big.entries())
+                if (argc < 6 || e.path.find(argv[5]) != std::string::npos) std::printf("%s\n", e.path.c_str());
+            return 0;
+        }
+        const auto* entry = big.find(argv[4]);
+        if (!entry) { std::fprintf(stderr, "no entry %s\n", argv[4]); return 2; }
+        const auto bytes = big.read(*entry);
+        std::fwrite(bytes.data(), 1, bytes.size(), stdout);
+        return 0;
+    }
     if (argc == 3 && std::string_view(argv[1]) == "--skate1-data") {
         std::map<std::uint32_t, std::size_t> assets;
         std::map<std::string, std::size_t> errors;
@@ -341,18 +362,34 @@ int main(int argc, char** argv) try {
         std::printf("%zu collections of %s, %zu shown\n", total, argv[3], shown);
         return 0;
     }
-    if (argc >= 3 && std::string_view(argv[1]) == "--skate1-near") {
+    if (argc >= 3 && (std::string_view(argv[1]) == "--skate1-near" || std::string_view(argv[1]) == "--skate2-near")) {
         // Diagnostic: the meshes (materials) whose box holds a point, argv[3..5] = x y z (default: the Cathedral locator), with their
-        // asset, shader, triangle count and box: shows surfaces that exist twice (coplanar copies).
-        const auto data = resolve_skate1_data(argv[2]);
-        if (!data) { std::fprintf(stderr, "no Skate 1 world stream in %s\n", argv[2]); return 2; }
+        // asset, shader, triangle count and box: shows surfaces that exist twice (coplanar copies). --skate2-near: Skate 2's San
+        // Vanelona (argv[2] = its .iso or data folder, as config.ini skate2_data) with the free-roam dynamic hulls, as the game reads it.
+        const bool skate2 = std::string_view(argv[1]) == "--skate2-near";
         const float px = argc >= 6 ? static_cast<float>(std::atof(argv[3])) : 1266.2f, py = argc >= 6 ? static_cast<float>(std::atof(argv[4])) : -5.2f,
                     pz = argc >= 6 ? static_cast<float>(std::atof(argv[5])) : 519.8f;
         const float reach = argc >= 7 ? static_cast<float>(std::atof(argv[6])) : 6.f;
         DistrictLoadOptions options;
         options.collision = false;
         options.textures = false;
-        const auto district = load_skate1_district(*data, options);
+        const auto district = [&] {
+            if (!skate2) {
+                const auto data = resolve_skate1_data(argv[2]);
+                if (!data) throw std::runtime_error(std::string("no Skate 1 world stream in ") + argv[2]);
+                return load_skate1_district(*data, options);
+            }
+            _putenv_s("SKATE2_DATA", argv[2]);
+            const auto data = find_skate2_data();
+            if (!data) throw std::runtime_error(std::string("no Skate 2 data in ") + argv[2]);
+            WorldArchive archive(skate2_world_location(*data));
+            std::vector<std::unique_ptr<WorldArchive>> hulls;
+            for (const auto& hull : skate2_free_roam_hulls()) {
+                try { hulls.push_back(std::make_unique<WorldArchive>(skate2_hull_location(*data, hull))); options.extra_streams.push_back(hulls.back().get()); }
+                catch (const std::exception& e) { std::printf("hull %s unreadable: %s\n", hull.c_str(), e.what()); }
+            }
+            return load_district(archive, options);
+        }();
         const auto& g = district.map.geometry;
         struct Box { float lo[3]{1e30f, 1e30f, 1e30f}, hi[3]{-1e30f, -1e30f, -1e30f}; std::size_t triangles = 0; };
         std::vector<Box> boxes(district.map.materials.size() + 1);

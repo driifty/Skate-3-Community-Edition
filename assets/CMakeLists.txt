@@ -118,6 +118,18 @@ add_custom_command(
   COMMENT "PS3 button pictures -> ps3_buttons_art.cpp"
   VERBATIM)
 target_sources(skate3_assets PRIVATE "${SKATE3_PS3_BUTTONS_SOURCE}")
+# ==== Game Settings > Mods > Other ==== the page's card (art/other_panel/other_panel.png, the user's own art, 2026-11-30) built into the
+# game the same way (other_panel_file() in other_panel_art.hpp).
+set(SKATE3_OTHER_PANEL_DIR "${CMAKE_CURRENT_LIST_DIR}/art/other_panel")
+set(SKATE3_OTHER_PANEL_SOURCE "${CMAKE_CURRENT_BINARY_DIR}/generated/other_panel_art.cpp")
+add_custom_command(
+  OUTPUT "${SKATE3_OTHER_PANEL_SOURCE}"
+  COMMAND "${CMAKE_COMMAND}" "-DDIR=${SKATE3_OTHER_PANEL_DIR}" "-DGLOB=*.png" "-DOUTPUT=${SKATE3_OTHER_PANEL_SOURCE}"
+          -DNAMESPACE=skate3::assets -DFUNCTION=other_panel_file -P "${CMAKE_CURRENT_LIST_DIR}/../cmake/embed_files.cmake"
+  DEPENDS "${SKATE3_OTHER_PANEL_DIR}/other_panel.png" "${CMAKE_CURRENT_LIST_DIR}/../cmake/embed_files.cmake"
+  COMMENT "Other page card -> other_panel_art.cpp"
+  VERBATIM)
+target_sources(skate3_assets PRIVATE "${SKATE3_OTHER_PANEL_SOURCE}")
 # Unity's crunch transcoder (third_party/crunch, zlib licence): Skater XL maps' Crunched textures (src/unity_crunch.cpp only)
 set_source_files_properties(src/unity_crunch.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/crunch")
 # The Replay Editor's take (replay/take: keys, channels, the ICE camera): the trick guide reads the retail game's takes into it.

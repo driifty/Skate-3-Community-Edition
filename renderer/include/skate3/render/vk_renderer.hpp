@@ -401,6 +401,10 @@ public:
     bool has_visual_map() const;
     // Marks the swapchain for recreation; zero size pauses drawing (minimised).
     void resize(std::uint32_t width, std::uint32_t height);
+    // ==== vsync switch ==== on: FIFO (frames wait for the display refresh); off: IMMEDIATE, else MAILBOX. A change rebuilds the
+    // swapchain before the next frame (Game Settings > Mods > Other > VSync, config.ini vsync).
+    void set_vsync(bool);
+    bool vsync() const;
     // Takes effect on the next frame; render targets are rebuilt as needed.
     void set_resolution(const RenderResolution&);
     void set_upscale(UpscaleFilter); // next frame
@@ -431,6 +435,11 @@ public:
     std::uint64_t validation_messages() const; // warnings + errors reported by layers
     std::uint64_t swapchain_recreations() const;
     std::uint32_t msaa_samples() const; // effective scene sample count
+    // ==== Game Settings > Mods > Other ==== the sample count a request for `requested` samples gets on this GPU (the largest supported
+    // power of two not above it), and the largest this GPU takes: the menu lists the levels up to it, and a carried renderer is kept
+    // for the next map only while it has the level the request means.
+    std::uint32_t effective_msaa(std::uint32_t requested) const;
+    std::uint32_t max_msaa_samples() const;
 
 private:
     struct Impl;
