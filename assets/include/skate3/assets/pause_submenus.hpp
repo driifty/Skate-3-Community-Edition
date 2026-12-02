@@ -266,6 +266,14 @@ public:
         save_performance_mode_ = std::move(apply);
     }
     bool performance_mode() const { return performance_mode_; }
+    // ==== field of view ==== HOST: Video Settings > Field of View after Performance Mode, a percent of the game's camera FOV
+    // (min..max in `step`s, shown "100%"); `apply` runs on each change (the host sets the camera and saves it). No setter: no row.
+    void set_fov_percent(int percent, int min, int max, int step, std::function<void(int)> apply) {
+        fov_min_ = min; fov_max_ = max; fov_step_ = step;
+        fov_percent_ = std::clamp(percent, min, max);
+        save_fov_percent_ = std::move(apply);
+    }
+    int fov_percent() const { return fov_percent_; }
     bool free_play = false;      // Video Settings picks screen 6 (free skate) instead of 4 (career)
     bool input(FeInput) override;
     void update(double seconds) override;
@@ -305,6 +313,8 @@ private:
     std::function<void(bool)> save_colour_grade_;
     bool performance_mode_ = false;
     std::function<void(bool)> save_performance_mode_;
+    int fov_percent_ = 100, fov_min_ = 70, fov_max_ = 130, fov_step_ = 5;
+    std::function<void(int)> save_fov_percent_;
     int screen_ = 0, selection_ = -1; // Options +68 / +72
     std::vector<int> host_stack_; // HOST: the screens a mod system screen was opened from (B returns to the last)
     bool direct_ = false; // HOST: opened on a host screen (open_on): B there closes the screen

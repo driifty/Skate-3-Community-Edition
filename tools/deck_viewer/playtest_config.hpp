@@ -116,6 +116,12 @@ inline constexpr double default_online_speed_percent = (62.0 / 60.0 - 1.0) * 100
 // ==== exposure ==== HOST picture brightness (not a TU3 setting): EV stops on the game's frame exposure, its range and key step.
 inline constexpr float exposure_ev_min = -3.f, exposure_ev_max = 3.f, exposure_ev_step = 0.25f;
 
+// ==== field of view ==== HOST (Game Settings > Video Settings > Field of View): the gameplay camera's FOV in percent of the game's own
+// (TU3's camera rig lens), 100 = retail. Stepped by 5 in the menu.
+inline constexpr int fov_percent_min = 70, fov_percent_max = 130, fov_percent_step = 5, default_fov_percent = 100;
+inline constexpr const char* fov_percent_description =
+    "Field of view (percent of the game's camera, 70 to 130): 100 = the real game's view, higher = wider. Also in Game Settings > Video Settings.";
+
 // ==== anti-aliasing ==== the scene's MSAA samples a pixel when config.ini has no `msaa` key (1 = off), and how a value is written.
 inline constexpr int default_msaa = 4;
 inline std::string format_msaa(int samples) { return samples <= 1 ? "off" : std::to_string(samples); }
@@ -128,6 +134,7 @@ struct Config {
     std::optional<bool> fps_counter;
     std::optional<bool> colour_grade; // ==== colour grade toggle ==== the map's colour cube (Video Settings > Colour Grade)
     std::optional<bool> performance_mode;      // ==== performance mode ==== unset = off
+    std::optional<int> fov_percent;            // ==== field of view ==== unset = 100, clamped to fov_percent_min..max
     std::optional<bool> online_speed;
     std::optional<bool> world_dmos;            // unset = on (world_dmos::enabled's default)
     std::optional<float> online_speed_percent; // [dev]
@@ -203,6 +210,10 @@ inline const char* default_text =
     "# anti-aliasing (from the next start) or the Graphics Overhaul (it waits until this is off); the world's detail is drawn\n"
     "# only 300 m around you. Off = the normal look. Also in Game Settings > Video Settings.\n"
     "performance_mode = off\n"
+    "\n"
+    "# Field of view (percent of the game's camera, 70 to 130): 100 = the real game's view, higher = wider. Also in Game\n"
+    "# Settings > Video Settings.\n"
+    "fov_percent = 100\n"
     "\n"
     "# Online speed (on / off): the game runs 3.3% faster, like the real game online (and the comp community's mod).\n"
     "online_speed = on\n"
@@ -488,6 +499,16 @@ inline Config load(const std::filesystem::path& path) {
         } else if (key == "discord_status") { // ==== discord ====
             config.discord_status = parse_bool(value);
             if (!config.discord_status) std::cout << "CONFIG line " << number << ": discord_status needs on or off, got \"" << value << "\"\n";
+        } else if (key == "fov_percent") { // ==== field of view ====
+            try {
+                std::size_t used = 0;
+                const int percent = std::stoi(value, &used);
+                if (used != value.size()) throw std::invalid_argument(value);
+                config.fov_percent = std::clamp(percent, fov_percent_min, fov_percent_max);
+                if (*config.fov_percent != percent) std::cout << "CONFIG line " << number << ": fov_percent " << percent << " is outside 70..130, using " << *config.fov_percent << '\n';
+            } catch (const std::exception&) {
+                std::cout << "CONFIG line " << number << ": fov_percent needs a whole percent from 70 to 130 (100 = the game's view), got \"" << value << "\"\n";
+            }
         } else if (key == "exposure_ev") { // ==== exposure ====
             try {
                 std::size_t used = 0;
@@ -680,6 +701,17 @@ inline bool save_setting(const std::filesystem::path& path, std::string_view key
 inline bool save_exposure_ev(const std::filesystem::path& path, float ev) {
     return save_setting(path, "exposure_ev", format_exposure_ev(ev),
         "Brightness (exposure) in stops, -3 to 3: 0 = the game's own picture. The Up and Down arrow keys change it in play.");
+}
+
+// ==== field of view ==== the vertical FOV (radians) the gameplay camera shows for the rig's own and a percent: the lens's view height
+// (tan of half the angle) scaled, so 130 % is a 1.3x as tall view at any lens, kept under 170 degrees.
+inline float scaled_fov(float fov_radians, int percent) {
+    if (percent == 100) return fov_radians;
+    const float s = static_cast<float>(std::clamp(percent, fov_percent_min, fov_percent_max)) / 100.f;
+    return std::min(2.f * std::atan(std::tan(fov_radians * 0.5f) * s), 2.96f);
+}
+inline bool save_fov_percent(const std::filesystem::path& path, int percent) {
+    return save_setting(path, "fov_percent", std::to_string(std::clamp(percent, fov_percent_min, fov_percent_max)), fov_percent_description);
 }
 
 // ==== mods ==== Writes `<key> = on|off` for one of the [mods] keys into the config file, as save_exposure_ev does for its key:

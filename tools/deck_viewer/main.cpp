@@ -2396,6 +2396,7 @@ std::optional<float> g_session_exposure_ev;
 std::optional<bool> g_session_fps_counter;
 std::optional<bool> g_session_colour_grade; // ==== colour grade toggle ==== switched in the game this launch
 std::optional<bool> g_session_performance_mode; // ==== performance mode ==== the Video Settings row's choice this launch
+std::optional<int> g_session_fov_percent; // ==== field of view ==== the Video Settings row's choice this launch
 // ==== mods ==== The mods the player switched in Game Settings > Mods during this launch (mod id -> on): they win over config.ini
 // [mods] and --mod in every later run_viewer of the process, as the exposure above.
 std::map<std::string,bool> g_session_mods;
@@ -2558,6 +2559,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool colour_grade_setting = true; // ==== colour grade toggle ==== config.ini colour_grade
         // ==== performance mode ==== config.ini performance_mode, --performance-mode on|off (render/host_sky.hpp host_performance_mode)
         bool performance_mode = false;
+        int fov_percent = playtest_config::default_fov_percent; // ==== field of view ==== config.ini fov_percent
         bool msaa_asked = false; // --msaa / --no-aa given: Performance Mode leaves the sample count alone
         // ==== mods ==== the launcher's word for the built-in mods (mod id -> on): config.ini [mods] graphics_overhaul / hud_colours /
         // custom_logos, then --mod <id>=on|off (--mods off = none). A mod it does not name keeps the choice saved in the game.
@@ -3074,6 +3076,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if (config.fps_counter) fps_counter = *config.fps_counter;
                 if (config.colour_grade) colour_grade_setting = *config.colour_grade;
                 if (config.performance_mode) performance_mode = *config.performance_mode;
+                if (config.fov_percent) fov_percent = *config.fov_percent;
                 else playtest_config::save_setting(argv[i], "performance_mode", "off", playtest_config::performance_mode_description); // ==== performance mode ==== once, so the launcher lists it
                 // ==== playtest ==== online speed is on unless config.ini says off (user, 2026-11-27: "have online speed on by default");
                 // a run without a config.ini (dev / scripted runs) stays at 60 Hz unless --online-speed
@@ -5286,6 +5289,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 std::cout << "PERFORMANCE_MODE " << (enabled ? "on" : "off") << '\n';
                 if (!config.empty())
                     playtest_config::save_setting(config, "performance_mode", enabled ? "on" : "off", playtest_config::performance_mode_description);
+            });
+            // ==== field of view ==== the row scales the gameplay camera from the next camera tick and saves it (config.ini fov_percent)
+            video->set_fov_percent(g_session_fov_percent.value_or(fov_percent), playtest_config::fov_percent_min, playtest_config::fov_percent_max,
+                playtest_config::fov_percent_step, [config = exposure_config](int percent) {
+                g_session_fov_percent = percent;
+                std::cout << "FIELD_OF_VIEW " << percent << "%\n";
+                if (!config.empty()) playtest_config::save_fov_percent(config, percent);
             });
         }
         { // ==== colour grade toggle ==== Video Settings > Colour Grade: applied at once, kept for the launch, written to config.ini
@@ -13295,6 +13305,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             camera_was_air=host_trajectory;
             ++camera_ticks;
             camera_previous2=camera_previous;camera_previous=camera_current;camera_rig->update(s,static_cast<float>(lab.timestep()));camera_current=camera_rig->view();
+            camera_current.fov_y=playtest_config::scaled_fov(camera_current.fov_y,g_session_fov_percent.value_or(fov_percent)); // ==== field of view ==== Video Settings (100 = TU3)
             for(const auto& m:camera_rig->take_sim_rates())sim_rate.post(m); // ==== camera ==== the graph's cMsgSetSimRate, for the next tick
             if(graph)graph->set_camera_basis(camera_rig->basis()); // the completed presentation frame for PlayerUI's off-board stick remap 82898D20
             if(!camera_started){camera_previous=camera_current;camera_previous2=camera_current;camera_started=true;}

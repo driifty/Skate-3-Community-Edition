@@ -65,6 +65,25 @@ int main() {
             require(added.find("performance_mode = off") < added.find("[mods]") && !pc::load(on).performance_mode.value_or(true),
                     "a file without performance_mode gets it above its first section");
         }
+        // ==== field of view ==== 100 in the default file; read, clamped to 70..130, a bad value ignored; saved like the other rows;
+        // 100 % leaves the rig's FOV as it is, 130 % widens the view height 1.3x.
+        require(config.fov_percent && *config.fov_percent == 100, "default file has fov_percent = 100");
+        {
+            const auto f = dir / "fov.ini";
+            write_bytes(f, "fov_percent = 115\n");
+            require(pc::load(f).fov_percent.value_or(0) == 115, "fov_percent = 115 reads");
+            write_bytes(f, "fov_percent = 400\n");
+            require(pc::load(f).fov_percent.value_or(0) == pc::fov_percent_max, "fov_percent is clamped to 130");
+            write_bytes(f, "fov_percent = wide\n");
+            require(!pc::load(f).fov_percent, "a bad fov_percent is ignored");
+            write_bytes(f, "max_fps = 60\n[mods]\n");
+            require(pc::save_fov_percent(f, 85) && pc::load(f).fov_percent.value_or(0) == 85, "fov_percent saves and reads back");
+            require(pc::save_fov_percent(f, 90) && read_bytes(f).find("fov_percent = 85") == std::string::npos, "a second save replaces the line");
+            const float retail = 0.8f;
+            require(pc::scaled_fov(retail, 100) == retail, "100% is the game's FOV");
+            require(std::fabs(std::tan(pc::scaled_fov(retail, 130) * 0.5f) - 1.3f * std::tan(retail * 0.5f)) < 1e-5f, "130% is a 1.3x view");
+            require(pc::scaled_fov(retail, 70) < retail, "70% is narrower");
+        }
 
         // Saving into the default file changes that one line only (and keeps its line endings).
         const std::string before = read_bytes(fresh);
