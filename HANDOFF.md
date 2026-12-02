@@ -86,6 +86,23 @@ LIVE AREAS (as of 2026-11-30; the latest entry for each is in full below; GitHub
 
 ENTRIES, NEWEST FIRST
 
+DLC LINK: EVERY DLC CAREER CHALLENGE OPEN, PARTY PLAY DLC LISTS CLEANED (2026-12-02, CE tree branch dlc-link merged into local main, Claude side session; user: "can u link all my dlcs and all the dlc 1ups and spot battles and stuff")
+- Findings and proof: research/WORLDS.md section 4 (closed "DLC challenges"). The 9 packs were already loaded (catalogue 95 DLC challenges,
+  all 7 DLC worlds in Challenge Map > Locations, career = retail progression Lua, so the DLC chains are retail's). Never opened by any
+  career action: DLC 1-Ups, Dominations, Spot Battles, S.K.A.T.E., free-skate locations; DLC Own the Spots only by discovery.
+- tools/deck_viewer/dlc_link.hpp + main.cpp (after RetailCareer::begin): config.ini `dlc_challenges_all` (default on) opens the 35 shipped DLC
+  career challenges (photos, films, contests, demos, Dominations, Own the Lots, Own the Spots) at career load; completion stays retail's.
+  Opened challenges land in the save's available list. 1-Ups only with a Competitors list: the 4 DLC 1-Ups have none (online / party
+  type; played solo they end at round 1), so DLC 1-Ups, Spot Battles and S.K.A.T.E. are played in Party Play (already listed there).
+- party_play_host.hpp: the 4 Danny Way's Greatest Hits battles (world dist_dannywaydlc, shipped in no pack, no start) are left out of the
+  Party Play lists instead of being rows that cannot travel. The 22 dwgh challenges stay unplayable (no stream in any pack).
+- Tools: skate3_progression_run --complete-reachable (career reach sweep), skate3_retail_catalog_check --list-dlc.
+- Checks (build/playtest Release): game build build-dlc-link.log exit 0; ctest dlc_link_challenges (new: 35 of 35 complete on the retail
+  progression, 0 script errors), playtest_config_exposure, playtest_layout, other_settings: 4/4 passed. skate3_challenge_bridge_check --all:
+  every DLC photo / film / contest / demo / Own the Spot / Own the Lot ends Owned or Killed. NOT checked in game (no boot).
+- Installed into G:\Skate 3 recomp\Skate 3 CE GPU Limit: skate 3.exe sha256 f8c40135...ccd2, gamedata\sce-build.json updated (CRLF, no BOM).
+  Rollback: skate 3.exe.before-dlc-link, gamedata\sce-build.json.before-dlc-link. Not pushed.
+
 CLEAN BONUS IN THE ACTIVE HUD NUMBER (2026-12-01, CE tree branch fix/clean-bonus-active-score merged into local gpu-load, Claude
 side session; user: "when landing clean in our build it scores the clean points in the bottom of the hud in the line score when it
 is meant to be in the numbers above where it stores active points").
