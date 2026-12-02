@@ -364,6 +364,18 @@ close-up is ~1.3 x a full-length view), weight from 2 (a night sky) down to 0.7 
 street lamps' own paths (map.frag host_lamp_dynamic on the skater, host_lamp_light on the set's walls, lamp shadows). Off when the
 Overhaul stops; off in pictures (host_studio_light false under GameRendererScope).
 
+**Edit Skater spotlight (same day).** User: "can we tone the light down in edit skater it doesnt need to look like skate 3 edit
+skater aim for like a cool looking spotlight that just shows the player, make it follow the lighting temp of the lamps". The light
+above lit the whole set (wall and floor as bright as the retail studio, scratchpad cas_after_on). Now `with_studio_light` adds one
+spot instead (HostLamps::spots, HostLampStyle::physical: map.frag's Blender-light path, the inverse square softened by its 0.3 m
+radius, no glow): 4.2 m over the skater, 1.8 m out toward the camera, 0.6 m to its right, aimed 0.35 m below his centre; the cone's
+half angle is atan((radius + 0.4) / distance) (about 16 degrees, 11 .. 26) with Spot Blend 0.45, so he and a pool round his feet are
+lit and the set beyond is left to the sky. Power 500 W under a night sky down to 200 W by day / the retail sky (style.intensity =
+P / 1000, debug_viewer.cpp custom_map_lamp's calibration: his face about 0.5 of the day's full light, the floor 0.25). Colour: no
+custom colour, so map.frag's lamp_base, the street lamps' colour or the Lamp Temperature setting; Lamp Brightness scales it as it
+does the lamps. The skater's place: debug_viewer.cpp sets FrameParams::host_studio_target (the posed character's bounds, not the
+board; only in the "cas" render location, else zero and the spot aims 3 m ahead of the camera).
+
 **No story.** tools/deck_viewer/main.cpp `kCareerStory = false` (a constant, not a setting):
 - `retail_career` is never made (`if constexpr`), so no starting action / Coach Frank / story scenes, movies, popups, milestone,
   teammate or reward screens; every `retail_career&&` branch is dead.

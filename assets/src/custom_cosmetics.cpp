@@ -281,6 +281,26 @@ CE_MODELS(m_knee_socks_female, "kneehigh_socks_female");
 // marquee props (marquee.big, foreign_cosmetics.hpp open_marquee_cas: in the cas_db before the packs are read, under their own names)
 CE_MODELS(m_cigarette, "dan_drehobl__cigarette_prop");
 CE_MODELS(m_backpack, "mike_prop__bag_mike");
+// ==== item sections ==== (user 2026-12-02: "add all those like wrist and all the other sections that are missing") a stock item of each
+// Edit Skater list that had no alias: Wrist Items, Rings, Necklaces, Glasses and the undershirt
+CE_MODELS(m_wristband, "wristband_leather");
+CE_MODELS(m_watch_male, "watch_nixon_0");
+CE_MODELS(m_watch_female, "watch_plexi");
+CE_MODELS(m_bracelet_female, "bracelets_bead_flag");
+CE_MODELS(m_ring_male, "ring_regular_77ee18");
+CE_MODELS(m_ring_female, "ring_08rr18_female"); // (ring_regular_77ee18_female has no textured variant)
+CE_MODELS(m_necklace_male, "necklace_leather_male");
+CE_MODELS(m_necklace_female, "necklace_leather_female");
+CE_MODELS(m_chain_male, "necklaces_long_silver_chain_male");
+CE_MODELS(m_chain_female, "necklace_long_silver_chain_female");
+CE_MODELS(m_pendant_male, "pendant_dogtag_male");
+CE_MODELS(m_pendant_female, "pendant_dogtag_female");
+CE_MODELS(m_glasses_male, "glasses_0_fullframe_male");
+CE_MODELS(m_glasses_female, "glasses_0_fullframe_female");
+CE_MODELS(m_sunglasses_male, "aviator_sunglasses_male");
+CE_MODELS(m_sunglasses_female, "aviator_sunglasses_female");
+CE_MODELS(m_undershirt_male, "shortsleeve_tshirt_medium_hem_inner_male");
+CE_MODELS(m_undershirt_female, "shortsleeve_tshirt_medium_inner_female");
 #undef CE_MODELS
 
 constexpr CustomCosmeticAlias kAliases[] = {
@@ -342,6 +362,24 @@ constexpr CustomCosmeticAlias kAliases[] = {
     {"knee_socks_female", "Sock", "knee-high socks (female)", m_knee_socks_female},
     {"cigarette", "Equipment", "Dan Drehobl's cigarette, at the lips (marquee prop)", m_cigarette},
     {"backpack", "Equipment", "Mike's backpack (marquee prop)", m_backpack},
+    {"wristband", "WristItem", "leather wristband (male)", m_wristband},
+    {"watch_male", "WristItem", "Nixon watch (male)", m_watch_male},
+    {"watch_female", "WristItem", "plexi watch (female)", m_watch_female},
+    {"bracelet_female", "WristItem", "bead bracelets (female)", m_bracelet_female},
+    {"ring_male", "Accessory", "plain ring (male)", m_ring_male},
+    {"ring_female", "Accessory", "ring (female)", m_ring_female},
+    {"necklace_male", "Jewellery", "leather necklace (male)", m_necklace_male},
+    {"necklace_female", "Jewellery", "leather necklace (female)", m_necklace_female},
+    {"chain_male", "Jewellery", "long silver chain (male)", m_chain_male},
+    {"chain_female", "Jewellery", "long silver chain (female)", m_chain_female},
+    {"pendant_male", "Jewellery", "dog tag pendant (male)", m_pendant_male},
+    {"pendant_female", "Jewellery", "dog tag pendant (female)", m_pendant_female},
+    {"glasses_male", "Glasses", "full-frame glasses (male)", m_glasses_male},
+    {"glasses_female", "Glasses", "full-frame glasses (female)", m_glasses_female},
+    {"sunglasses_male", "Glasses", "aviator sunglasses (male)", m_sunglasses_male},
+    {"sunglasses_female", "Glasses", "aviator sunglasses (female)", m_sunglasses_female},
+    {"undershirt_male", "InnerTorso", "the tee under an open top (male)", m_undershirt_male},
+    {"undershirt_female", "InnerTorso", "the tee under an open top (female)", m_undershirt_female},
 };
 
 // ------------------------------------------------------------------ the registry
@@ -569,9 +607,13 @@ std::vector<std::string_view> custom_cosmetic_category_slots(std::string_view ca
     if (c == "hat" || c == "hats" || c == "cap" || c == "beanie") return {"Hat"};
     if (c == "shoes" || c == "feet" || c == "shoe") return {"Feet"};
     if (c == "socks" || c == "sock") return {"Sock"};
-    if (c == "glasses") return {"Glasses"};
-    if (c == "gloves" || c == "wrist") return {"WristItem"};
-    if (c == "accessory" || c == "accessories") return {"Accessory"};
+    if (c == "glasses" || c == "sunglasses" || c == "eyewear") return {"Glasses"};
+    if (c == "gloves" || c == "wrist" || c == "watch" || c == "watches" || c == "wristband" || c == "bracelet" || c == "bracelets")
+        return {"WristItem"};
+    if (c == "accessory" || c == "accessories" || c == "ring" || c == "rings") return {"Accessory"}; // Edit Skater's Rings
+    if (c == "necklace" || c == "necklaces" || c == "chain" || c == "pendant" || c == "jewellery" || c == "jewelry") return {"Jewellery"};
+    if (c == "undershirt") return {"InnerTorso"};
+    if (c == "belt" || c == "belts") return {"Belt"}; // ==== foreign cosmetics ==== Skate 1's belts (Skate 3 has none)
     if (c == "prop" || c == "props" || c == "equipment") return {"Equipment"}; // ==== marquee items ==== the Props list
     return {};
 }
@@ -610,10 +652,21 @@ std::size_t apply_custom_cosmetics(CasDb& db) {
 std::size_t apply_custom_cosmetics(CasDb& db, std::span<const CustomCosmeticPack> packs, std::vector<std::string>* log) {
     const auto say = [&](std::string line) { if (log) log->push_back(std::move(line)); };
     // the model an entry names: an id, an alias, else a cas_db model name (nullptr: said why)
+    // ==== item codes ==== (user 2026-12-02, kirky-wrist.sce: "model" and "material" both 0x2c7f38170002067e) a variant's id given
+    // as the model: the model whose LOD 0 offers that variant, the variant itself the base (`variant_as_model`)
+    std::uint64_t variant_as_model = 0;
     const auto resolve = [&](const CustomCosmeticItem& item, const std::string& where, std::uint64_t& model_id) -> const CasDbModel* {
+        variant_as_model = 0;
         if (const auto id = parse_id(item.model)) {
             if (const auto m = db.models.find(*id); m != db.models.end()) { model_id = *id; return &m->second; }
-            say(where + "the game has no model " + item.model);
+            for (const auto k : db.model_order) {
+                const auto& m = db.models.at(k);
+                if (const auto* l = lod0(m))
+                    for (const auto& inst : l->instances)
+                        for (const auto& [v, n] : inst)
+                            if (v == *id) { model_id = k; variant_as_model = v; return &m; }
+            }
+            say(where + "the game has no model " + item.model + " (nor a variant of that id)");
             return nullptr;
         }
         std::vector<std::string_view> names;
@@ -647,7 +700,9 @@ std::size_t apply_custom_cosmetics(CasDb& db, std::span<const CustomCosmeticPack
             // the base variant: the one asked for, else the first of the model's first <matinst> with a diffuse map, preferring a
             // shop variant (not IsUsedInGame: the one Edit Skater lists) that is not colourized
             std::uint64_t base = 0;
-            if (!item.material.empty()) {
+            if (variant_as_model && (item.material.empty() || parse_id(item.material) == variant_as_model)) {
+                base = variant_as_model;
+            } else if (!item.material.empty()) {
                 const auto want = parse_id(item.material);
                 bool listed = false;
                 if (want) for (const auto& inst : l0->instances) for (const auto& [v, n] : inst) listed = listed || v == *want;

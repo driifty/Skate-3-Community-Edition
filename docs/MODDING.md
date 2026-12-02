@@ -275,8 +275,10 @@ The aliases: `skateboard` (or `deck`), `wheels`, `trucks`; tops `shortsleeve_*`,
 `jeans_*`, `skinny_jeans_*`, `baggy_jeans_male`, `cargo_pants_male`, `sweatpants_female`, `shorts_*`, `cargo_shorts_*`; hats
 `cap_*`, `cap_backwards_*`, `snapback_*`, `trucker_hat_*`, `beanie_*`, `bucket_hat_*`, `helmet_*`; `shoes`, `hightops`; socks
 `socks_*`, `knee_socks_*` (`*` = `male` or `female`: Edit Skater shows an item only to that gender); props `cigarette` (at the
-lips) and `backpack` (Accessories > Props, `"cosmetic_category": "props"`). The table with each one's model is in
-`research/modding/CUSTOM_COSMETICS.md`.
+lips) and `backpack` (Accessories > Props, `"cosmetic_category": "props"`); wrist items `wristband`, `watch_*`,
+`bracelet_female`; rings `ring_*`; necklaces `necklace_*`, `chain_*`, `pendant_*`; `glasses_*`, `sunglasses_*`; the tee under an
+open top `undershirt_*`. The table with each one's model is in `research/modding/CUSTOM_COSMETICS.md`. A variant's id alone works
+as `model` too (the model that offers it, with that variant).
 
 **Item codes.** With developer mode on in the launcher (Settings > Developer), Edit Skater shows a Ctrl+C key at the top left over
 its item lists: Ctrl+C copies the code of the item the highlight is on (not the one worn), `0x<model>:0x<variant>`, and shows it
@@ -286,6 +288,11 @@ Edit Skater). A pack item on one of those is fitted to the skater as the item it
 the Y filter. `skate3_cosmetics_tool template <code> OUT.png` writes that item's own texture to paint over (its layout), and
 `skate3_cosmetics_tool list <text or id>` names it, its gender and its variants (marquee items always, Skate 2 / Skate 1 ones when
 those games are set up).
+
+**Export Assets.** Developer mode also shows Export Assets in the launcher's sidebar: type an alias (`skateboard`,
+`cigarette`, `backpack` ...) or paste an item code, pick GLB or OBJ, and Export... asks where to save it. The game writes the item's
+model out of your own game data (its LOD 0 in the bind pose, in metres, y up) with the variant's texture: inside the `.glb`, or a
+`.mtl` and a `_diffuse.png` beside the `.obj`. The same from a command line: `skate 3.exe --hidden --export-asset ITEM glb|obj OUT`.
 
 **Installing.** In the launcher's Mods page: Import SCE (an `.sce`, a `.zip` of the same layout, or drop the pack's folder on
 the window), then tick it. At the next launch the launcher copies the enabled cosmetics mods into the `cosmetics` folder beside

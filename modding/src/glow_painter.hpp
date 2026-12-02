@@ -297,7 +297,9 @@ public:
     const render::GlowPaintLayers& layers() const { return layers_; }
     const render::GlowLampSizes& lamps() const { return lamps_; }
 
-    void district(const std::filesystem::path& folder, std::string name) {
+    // `shipped`: the install's read-only copies (mods/graphics-overhaul/glow-paint), read when the player has no file of their own;
+    // painting always saves to the player's file.
+    void district(const std::filesystem::path& folder, std::string name, const std::filesystem::path& shipped = {}) {
         finish_stroke();
         layers_.clear();
         lamps_.clear();
@@ -308,7 +310,9 @@ public:
             for (char& c : name)
                 if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_' && c != '-') c = '_';
             file_ = folder / (name + ".s3glow");
-            io::ifstream input(file_,std::ios::binary);
+            std::error_code ec;
+            const bool own = io::is_regular_file(file_,ec);
+            io::ifstream input(own || shipped.empty() ? file_ : shipped / (name + ".s3glow"),std::ios::binary);
             std::array<char,magic.size()> header{};
             if (input.read(header.data(),header.size()) && (header == magic || header == magic_v2 || header == legacy_magic)) {
                 const int count = input.get();

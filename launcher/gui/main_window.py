@@ -19,6 +19,7 @@ from generated.mainui import Ui_MainWindowForm
 from . import ui_scale
 from .controllers_page import ControllersPage, input_configs_for
 from .cosmetic_builder_page import CosmeticBuilderPage
+from .export_assets_page import ExportAssetsPage
 from .game_settings_panel import GameSettingsPanel
 from backend.game_settings import GameSettings, config_for
 from .mod_cards import (CARD_MIN_WIDTH, LIST_HEIGHT, ROLE_BADGE, ROLE_PICTURE, ROLE_SUBTITLE, ROLE_SUMMARY, TEXT_HEIGHT, ModCardDelegate,
@@ -160,7 +161,7 @@ class MainWindow(QMainWindow):
 
     def _connect(self) -> None:
         self.nav = [(self.ui.homeButton, 0), (self.ui.modsButton, 1), (self.ui.profilesButton, 2), (self.ui.settingsButton, self.SETTINGS_PAGE), (self.ui.controllersButton, self.CONTROLLERS_PAGE),
-                    (self.cosmetic_builder_button, self.COSMETIC_BUILDER_PAGE)]
+                    (self.cosmetic_builder_button, self.COSMETIC_BUILDER_PAGE), (self.export_assets_button, self.EXPORT_ASSETS_PAGE)]
         for button, page in self.nav:
             button.setCheckable(True); button.clicked.connect(lambda _=False, i=page: self.navigate(i))
         self.ui.manageProfilesButton.clicked.connect(lambda: self.navigate(2)); self.ui.playButton.clicked.connect(self.launch_game)
@@ -213,12 +214,18 @@ class MainWindow(QMainWindow):
         self.COSMETIC_BUILDER_PAGE = self.ui.pages.addWidget(self.cosmetic_builder)
         self.cosmetic_builder_button = QPushButton("✎  Cosmetic Builder")
         self.ui.sideLayout.insertWidget(self.ui.sideLayout.indexOf(self.ui.controllersButton) + 1, self.cosmetic_builder_button)
+        # ==== Export Assets ==== (developer mode too) an Edit Skater item's model as a .glb / .obj (gui/export_assets_page.py)
+        self.export_assets = ExportAssetsPage(lambda: str(self.services.settings.get("game.executable") or ""), work / "exports")
+        self.EXPORT_ASSETS_PAGE = self.ui.pages.addWidget(self.export_assets)
+        self.export_assets_button = QPushButton("⇩  Export Assets")
+        self.ui.sideLayout.insertWidget(self.ui.sideLayout.indexOf(self.cosmetic_builder_button) + 1, self.export_assets_button)
         developer = QWidget(); layout = QVBoxLayout(developer); layout.setContentsMargins(0, 0, 0, 0); layout.setSpacing(8)
         self.developer_mode_box = ToggleSwitch(bool(self.services.settings.load()["ui"].get("developer_mode", False)))
         layout.addWidget(section_title("Tools"))
         card = SettingsCard()
         card.add_row(setting_row("Developer mode", "Shows the Cosmetic Builder in the sidebar: it makes a cosmetics pack from your images and a "
-                                 "form, previews each item on the game's own skater and installs the pack here or exports it as an .sce.",
+                                 "form, previews each item on the game's own skater and installs the pack here or exports it as an .sce; and Export Assets: "
+                                 "an Edit Skater item's model (by its alias or item code) as a .glb or an .obj.",
                                  self.developer_mode_box))
         layout.addWidget(card); layout.addSpacing(10)
         self.testing_settings = GameSettingsPanel(developer=True)  # config.ini's [dev] keys
@@ -226,11 +233,12 @@ class MainWindow(QMainWindow):
         self.ui.settingsTabs.addTab(developer, "Developer")
         self.developer_mode_box.toggled.connect(self.set_developer_mode)
         self.cosmetic_builder_button.setVisible(self.developer_mode_box.isChecked())
+        self.export_assets_button.setVisible(self.developer_mode_box.isChecked())
 
     def set_developer_mode(self, on: bool) -> None:
         settings = self.services.settings.load(); settings["ui"]["developer_mode"] = bool(on); self.services.settings.save(settings)
-        self.cosmetic_builder_button.setVisible(bool(on))
-        if not on and self.ui.pages.currentIndex() == self.COSMETIC_BUILDER_PAGE: self.navigate(self.SETTINGS_PAGE)
+        self.cosmetic_builder_button.setVisible(bool(on)); self.export_assets_button.setVisible(bool(on))
+        if not on and self.ui.pages.currentIndex() in (self.COSMETIC_BUILDER_PAGE, self.EXPORT_ASSETS_PAGE): self.navigate(self.SETTINGS_PAGE)
 
     def _install_built_pack(self, folder: Path) -> str:
         metadata = self.services.mods.install_folder(folder, replace=True)

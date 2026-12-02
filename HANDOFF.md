@@ -66,7 +66,7 @@ LIVE AREAS (as of 2026-11-30; the latest entry for each is in full below; GitHub
   Drifty's SKATE 1 LODS + BACK-FACE CULLING (eaa97ba0, end of this file).
 - Skate 2 (New San Van): SKATE 2 MAP: SKATE 2'S COLOUR GRADE + TERRAIN + SUN + FOG / SKY (pushed): per-area
   colour cubes, terrain, sun map, fog and sky; Locations "New San Van" with headers. research/SKATE2_WORLD.md.
-- Replay Editor: REPLAY EDITOR REWORK (branch `replay-editor-rework` with main 43886919 merged in; for the CE main session to fast-forward main and push): the normal (retail) editor first, the Advanced
+- Replay Editor: REPLAY EDITOR REWORK (merged into main 6d94c8e0 and pushed 2026-12-02): the normal (retail) editor first, the Advanced
   Editor from its menu (replay_editor = advanced opens it first), projects (.s3replay) and Render Video through the demo renderer;
   its Graphics tab (the Graphics Overhaul per edit, Render Video's supersampling / MSAA / 16x textures / motion blur).
   research/REPLAY_STUDIO.md.
@@ -82,9 +82,36 @@ LIVE AREAS (as of 2026-11-30; the latest entry for each is in full below; GitHub
 - Water: THE OCEAN (pushed with the above). research/WATER.md 7c.
 - Cheat codes: ONION (pushed); TU3's codes are in research/CHEAT_CODES.md.
 - Playtest builds: made by the CE main session (tools/make_playtest.py, docs/TEST_FOLDER.md; layout in SKATE 3 CPP SYNC); older build entries are footnotes.
-- Entries below that say "not pushed" / "not merged" (online, cosmetics, launcher, Drifty merge, Skate 1, Skate 2, cosmetics meshes, rings multi-select, Skater XL grinds, Performance Mode, the ocean, frame feature variants, bug fixes 2026-11-30) are out of date: everything up to 95d45cab is pushed.
+- Entries below that say "not pushed" / "not merged" (online, cosmetics, launcher, Drifty merge, Skate 1, Skate 2, cosmetics meshes, rings multi-select, Skater XL grinds, Performance Mode, the ocean, frame feature variants, bug fixes 2026-11-30, Skate 1 / 2 / marquee items, the backpack and item codes, the replay editor rework, no story / max board sales, Drifty's DLC link and Glow Painter paint) are out of date: everything up to the 2026-12-02 merge of Drifty's 4a4a49ba is pushed.
 
 ENTRIES, NEWEST FIRST
+
+PAINTED LIGHTS PACKED IN SKATE 3.EXE + NO SESSION MARKER IN CHALLENGES (2026-12-02 night, CE main session; user: "erm driftys street
+lights still dont work", "the set marker when spawn in online is great but it sets it at the start of every challenge too, remove it
+setting anndd disable both set and teleport buttons when in a challenge and clear the marker if somehow the user has managed to bug it
+and set one")
+- Lights: the user updates by copying the two exes, so 176b3073's loose gamedata\mods\graphics-overhaul\glow-paint never reached the
+  user's folder (log: "glow paint University: 0 painted light(s)"). tools/playtest_files.txt now packs modding/data/glow-paint/** (+~0.8 MB
+  exe); it unpacks into gamedata\cache\files, the working folder. builtin_mods.cpp shipped_glow_paint(): modding/data/glow-paint under
+  the working folder first (playtest, or a dev run from the checkout), else <exe>/mods/... make_playtest.py removes 279052's loose copy.
+- Session marker (main.cpp marker_challenge / marker_step, replaces 02763387's start marks): while an online / Party Play round, a
+  mission or a ChallengeBridge challenge runs, no challenge sets or clears the marker (start marks, repositionMarker, SetSessionMarker /
+  ClearSessionMarker requests are drained and logged "ignored"), set / use are refused, the LB quick menu's Place / Go To Marker rows
+  are off (phone list can_place_marker / can_use_marker), the player's pre-challenge marker stays, and one that appears during the
+  challenge is cleared ("MARKER cleared: it was set during a challenge"). Party Play's LB + D-pad Up reset is separate (unchanged).
+- Checked (build\game Release, hidden): free skate --marker-test 20,50 places at tick 21; --party-play ots_univ_01_ol:player
+  --marker-test 200,300: "QUICK_MENU marker rows off", "the Party Play round's start ignored", "set refused". ctest 237/237.
+  NOT run: an online round (same code path), the clear-a-bugged-marker branch (no way to set one now).
+
+PLAYTEST SHIPS DRIFTY'S PAINTED LIGHTS (2026-12-02 night, CE main session; user: "does this have driftys lights in it?", then "Yes, fix it")
+- Drifty's 3dfb9fc8 ships modding/data/glow-paint/*.s3glow (5 maps, 53.5 MB) by a post-build copy next to the dev exe
+  (mods/graphics-overhaul/glow-paint); tools/make_playtest.py copied only skate 3.exe, so playtests had the Glow Painter but no paint.
+- tools/make_playtest.py copy_glow_paint: every refresh puts them in gamedata\mods\graphics-overhaul\glow-paint (stale files go;
+  the testers' zip carries them, ~0.8 MB compressed). The exe does not grow.
+- modding/src/builtin_mods.cpp shipped_glow_paint(): <exe>/gamedata/mods/graphics-overhaul/glow-paint when that folder exists, else
+  <exe>/mods/... (dev build). The player's own paint (local/mod-data/graphics-overhaul/glow-paint) still wins. New log line on each
+  map: "MOD graphics-overhaul: glow paint <district>: N painted light(s)".
+- Not handled: a folder rebuilt by the launcher from the two bare exes (bundled_game) gets no paint back.
 
 EDIT SKATER: MIKE'S BACKPACK DRAWN AS CLOTH AND FITTED, PROP ALIASES + ITEM CODES (CTRL+C IN DEVELOPER MODE), WRIST ITEMS MULTI-SELECT
 (2026-12-02 evening, branch `cosmetics-filter`, worktree ..\skate3-ce-cosmetics-filter; COMMITTED a1952ee4, merged with main 6d94c8e0 as
@@ -201,6 +228,24 @@ implement anything you think would be good in a modern replay editor")
 - NOT checked: by hand with a real mouse / pad; the full ctest; the playtest build; Export Video's file played back (see the entry's
   later lines). Open: export has no sound; Head cam uses hips + 0.72 m; no DOF focus.
 - Other session's overlap: bugfix-nov30 (..\skate3-ce-edit-skater) changes replay/CMakeLists.txt, pause_menu_host.hpp, main.cpp.
+
+DLC LINK: EVERY DLC CAREER CHALLENGE OPEN, PARTY PLAY DLC LISTS CLEANED (2026-12-02, CE tree branch dlc-link merged into local main, Claude side session; user: "can u link all my dlcs and all the dlc 1ups and spot battles and stuff")
+- Findings and proof: research/WORLDS.md section 4 (closed "DLC challenges"). The 9 packs were already loaded (catalogue 95 DLC challenges,
+  all 7 DLC worlds in Challenge Map > Locations, career = retail progression Lua, so the DLC chains are retail's). Never opened by any
+  career action: DLC 1-Ups, Dominations, Spot Battles, S.K.A.T.E., free-skate locations; DLC Own the Spots only by discovery.
+- tools/deck_viewer/dlc_link.hpp + main.cpp (after RetailCareer::begin): config.ini `dlc_challenges_all` (default on) opens the 35 shipped DLC
+  career challenges (photos, films, contests, demos, Dominations, Own the Lots, Own the Spots) at career load; completion stays retail's.
+  Opened challenges land in the save's available list. 1-Ups only with a Competitors list: the 4 DLC 1-Ups have none (online / party
+  type; played solo they end at round 1), so DLC 1-Ups, Spot Battles and S.K.A.T.E. are played in Party Play (already listed there).
+- party_play_host.hpp: the 4 Danny Way's Greatest Hits battles (world dist_dannywaydlc, shipped in no pack, no start) are left out of the
+  Party Play lists instead of being rows that cannot travel. The 22 dwgh challenges stay unplayable (no stream in any pack).
+- Tools: skate3_progression_run --complete-reachable (career reach sweep), skate3_retail_catalog_check --list-dlc.
+- Checks (build/playtest Release): game build build-dlc-link.log exit 0; ctest dlc_link_challenges (new: 35 of 35 complete on the retail
+  progression, 0 script errors), playtest_config_exposure, playtest_layout, other_settings: 4/4 passed. skate3_challenge_bridge_check --all:
+  every DLC photo / film / contest / demo / Own the Spot / Own the Lot ends Owned or Killed. NOT checked in game (no boot).
+- Installed into G:\Skate 3 recomp\Skate 3 CE GPU Limit: skate 3.exe sha256 f8c40135...ccd2, gamedata\sce-build.json updated (CRLF, no BOM).
+  Rollback: skate 3.exe.before-dlc-link, gamedata\sce-build.json.before-dlc-link. Not pushed.
+
 PARTY PLAY: 1 S SPAWN HOLD AFTER A ROUND RESET (2026-12-01, party-reset-spawn-hold merged to local main 2952d890, Claude side session) ["make the reset instant but make it wait a while before the timer starts and then gets skipped"]
 - party_play_tweaks.hpp: kGoHoldSeconds 0.5 / kResetSpawnHoldSeconds 1.0; fast_forward(rt, keep) spares the skipped countdown timer. party_play_host.hpp: begin_fast_reset arms the longer hold; held() keeps the skater still through the countdown.
 - Checked: party_play_tweaks_tests (build/better-party-play) ALL PASSED, 60 updates of hold after a reset in Spot Battle, Hall of Meat and 1-Up (S.K.A.T.E. has no countdown). Not checked in game.
@@ -340,6 +385,11 @@ be at max board sales", then "import skater is still in this build it needs remo
 - Edit Skater light: GraphicsOverhaul::frame sets render::set_host_studio_light(cas_open); vk_renderer.cpp with_studio_light adds one day
   lamp riding with the camera (weight 2 at night .. 0.7 by day). The Finish photo (GameRendererScope) has none: checked with the user's
   sunset sky at -4 EV (set dark before, lit after; the photo unchanged but for pose-timing edge pixels).
+- Edit Skater spotlight (after 43886919, uncommitted; user: "tone the light down ... aim for like a cool looking spotlight that just
+  shows the player, make it follow the lighting temp of the lamps"): with_studio_light now adds one Blender-style spot (physical, no
+  glow) 4.2 m over the skater aimed at him (FrameParams::host_studio_target from debug_viewer.cpp, the posed character in the "cas"
+  location), ~16 degree soft cone, 500 W at night .. 200 W by day, the street lamps' colour (Lamp Temperature) and Lamp Brightness.
+  Checked: build 600835 with the user's sunset sky: the skater and a pool round his feet lit, the set dark; the photo unchanged.
 - No story: main.cpp `kCareerStory = false`: no RetailCareer, every MissionHost in its no-career state (Locations-only Challenge Map, no
   sign-ups), every progression reward granted to each profile (Progression::all_rewards: 175 of 176 on a new profile, 218 of 500 slots).
 - Max board sales: save_components.hpp kMaxBoardSales / shown_board_sales (profile Progression tab), PauseMenuOptions::career_progress
@@ -351,7 +401,23 @@ be at max board sales", then "import skater is still in this build it needs remo
   a new profile: no sign-up character out (0 of 23), Challenge Map = Locations only, crossbar 1,000,000 ("You did it!"), skate.Profile
   1,000,000 / 1,000,000 with every milestone; Edit Skaters menu = Edit Skater / Change Name / Swap Skater. One run lost the Vulkan device
   at frame 3 while a full build ran (Overhaul off, nothing new on the GPU); the re-run and two more were clean.
-- Test folder `.TESTING BUILDS\Skate 3 Community Edition - bug fixes`: build 159988 (all of the above). Not in game with a pad.
+- Export Assets (uncommitted, after merge e8ab44ec; user: "when enabling dev mode add another tab in launcher, its called export assets it
+  takes either the aliased shi or these code ... gives you the model as either a glb or obj let them pick"): assets/asset_export.hpp
+  export_cas_asset (alias / model name / 0x<model>[:0x<variant>] -> LOD 0 bind-pose mesh + the variant's diffuse; .glb with the PNG
+  inside, or .obj + .mtl + _diffuse.png); skate 3.exe --export-asset ITEM glb|obj OUT [--export-report FILE] exits before any window;
+  launcher sidebar page Export Assets (developer mode, gui/export_assets_page.py, backend/asset_export.py, tests/test_asset_export.py).
+  Checked: launcher pytest 181; exports from the test folder (backpack, the user's code = ai_skater_09__cargo_pants, skateboard, a bad
+  code's message), each ~3 s, rendered in Blender 4.2: textured, right way out, OBJ v flipped right.
+- Export Assets committed 5ffa8055, local main fast-forwarded; build-dist\playtest rebuilt from it: build 337255 (smoke run clean).
+- Item sections (uncommitted; user: "kirky-wrist.sce ... doesnt work when clicking make edit skater photo and i dont see it ... add all
+  those like wrist and all the other sections that are missing"): the pack's model AND material were 0x2c7f38170002067e, the VARIANT of
+  marquee coach_frank__wristbands (0x534d236f2e5b93ae); custom_cosmetics.cpp resolve now takes a variant id as the model (its model, that
+  variant), asset_export the same. Aliases for the lists that had none: wristband, watch_*, bracelet_female, ring_*, necklace_*,
+  chain_*, pendant_*, glasses_*, sunglasses_*, undershirt_* (C++ kAliases = launcher MODEL_ALIASES, research table); categories watch,
+  bracelet, ring(s), necklace(s), chain, pendant, jewellery, sunglasses, eyewear, undershirt, belt(s). Edit Skater picture bands for
+  Jewellery, WristItem, Accessory (main.cpp cosmetic_thumbnail_band). Checked: ctest 237/237, launcher pytest 181, the user's pack
+  loads and makes its picture in test folder build 844863.
+- Test folder `.TESTING BUILDS\Skate 3 Community Edition - bug fixes`: build 844863 (all of the above). Not in game with a pad.
 
 COMMUNITY EDITION: PICTURES WITHOUT THE GRAPHICS OVERHAUL, FEMALE PREVIEWS, CLOSING NEVER HANGS, NO STUCK SOUNDS AFTER A MAP SWITCH (2026-12-01,
 branch `bugfix-nov30`, worktree ..\skate3-ce-edit-skater; user: "rendering a preview should turn off the

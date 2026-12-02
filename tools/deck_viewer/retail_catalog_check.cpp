@@ -391,7 +391,7 @@ int main(int argc, char** argv) try {
     }
     const std::filesystem::path data = argv[1];
     std::filesystem::path reference, dlc_root;
-    bool no_dlc = false, show_allowed = false, show_warnings = false; bool show_left_out = false;
+    bool no_dlc = false, show_allowed = false, show_warnings = false; bool show_left_out = false; bool list_dlc = false;
     unsigned workers = 0;
     for (int i = 2; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -401,6 +401,7 @@ int main(int argc, char** argv) try {
         else if (arg == "--show-allowed") show_allowed = true;
         else if (arg == "--warnings") show_warnings = true;
         else if (arg == "--left-out") show_left_out = true;
+        else if (arg == "--list-dlc") list_dlc = true;
         else if (arg == "--workers" && i + 1 < argc) workers = static_cast<unsigned>(std::atoi(argv[++i]));
         else {
             std::cerr << "unknown argument " << arg << "\n";
@@ -430,6 +431,16 @@ int main(int argc, char** argv) try {
               << " mission_locators=" << stats.mission_locators << " mission_splines=" << stats.mission_splines << " global_locators=" << stats.global_locators
               << " dlc_missions=" << stats.mission_package.size() << " lua_chunk_errors=" << stats.lua_chunk_errors << " warnings=" << warnings.size() << "\n";
     print_counts(catalog);
+    if (list_dlc) // every DLC challenge in the catalogue: world, family, type, start, Own the Spot volume, teleport
+        for (const auto& m : catalog.missions)
+            if (const auto it = stats.mission_package.find(m.id); it != stats.mission_package.end())
+                std::cout << "RETAIL_CATALOG dlc " << m.id << " district=" << m.district << " family=" << m.family << " type=" << m.challenge_type << " start=" << (m.start ? 1 : 0)
+                          << " spot_volume=" << (m.spot_trigger_volume_id ? 1 : 0) << " teleport=" << (m.teleport ? 1 : 0) << " title=" << m.title << " filters=" << [&] {
+                                 std::string names;
+                                 for (const auto& filter : catalog.map_filters)
+                                     if (missions::evaluate_map_filter(m, filter).value.value_or(false)) names += (names.empty() ? "" : ",") + filter.label;
+                                 return names;
+                             }() << '\n';
     if (show_left_out) { // every `challenges` row the catalogue does not hold: its template, world and stream
         std::set<std::string> held;
         for (const auto& m : catalog.missions) held.insert(m.id);

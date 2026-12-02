@@ -3684,6 +3684,7 @@ struct DebugViewer::Impl {
         params.board_stream_includes_actor = false;
         params.shadows.enabled = false;
         params.host_skater_bounds = {};
+        params.host_studio_target = {};
         params.deck_occlusion.enabled = false;
         if (rigid_board) {
             std::array<Mat4, 7> poses;
@@ -3818,6 +3819,20 @@ struct DebugViewer::Impl {
                 params.actor_instances = actor_views;
                 params.actor_looks = actor_looks;
                 params.board_view_projection = params.view_projection;
+                if (options.shadow_location == "cas" && character && params.board_stream_includes_actor) {
+                    // ==== Edit Skater light ==== the posed skater (not the board in his hand) for the spotlight over him
+                    const std::size_t end = std::min(player_vertex_end, posed_board.size());
+                    std::array<float, 3> lo{INFINITY, INFINITY, INFINITY}, hi{-INFINITY, -INFINITY, -INFINITY};
+                    for (std::size_t i = std::min(board_vertex_count, end); i < end; ++i)
+                        for (std::size_t c = 0; c < 3; ++c) {
+                            lo[c] = std::min(lo[c], posed_board[i].position[c]);
+                            hi[c] = std::max(hi[c], posed_board[i].position[c]);
+                        }
+                    const float dx = hi[0] - lo[0], dy = hi[1] - lo[1], dz = hi[2] - lo[2];
+                    const float radius = 0.5f * std::sqrt(dx * dx + dy * dy + dz * dz);
+                    if (std::isfinite(radius) && radius > 0.f)
+                        params.host_studio_target = {0.5f * (lo[0] + hi[0]), 0.5f * (lo[1] + hi[1]), 0.5f * (lo[2] + hi[2]), radius};
+                }
                 if (retail_shadows) apply_retail_shadows(poses[6]);
             }
         }

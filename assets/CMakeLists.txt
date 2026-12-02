@@ -45,6 +45,7 @@ add_library(skate3_assets STATIC
   src/cas_part_material.cpp
   src/local_cas_graphics.cpp
   src/custom_cosmetics.cpp
+  src/asset_export.cpp
   src/foreign_cosmetics.cpp
   src/local_cas_video.cpp
   src/host_graphics.cpp

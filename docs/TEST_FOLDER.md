@@ -18,7 +18,7 @@ in the exe par gamedata, that should be a folder alongside the exe like the skat
 | | |
 |---|---|
 | `launcher.exe` | the launcher, one file (built from `launcher/`: `build.bat onefile`); it finds `skate 3.exe` beside it by itself |
-| `skate 3.exe` | the game (`cmake --preset playtest`), its data files packed onto its end (tools/make_playtest.py) |
+| `skate 3.exe` | the game (`cmake --preset playtest`), its data files packed onto its end (tools/make_playtest.py, tools/playtest_files.txt: today the controller settings window and Drifty's painted lights, `modding\data\glow-paint`) |
 | `gamedata\` | everything else: |
 | `gamedata\config.ini` | the game's settings (`[mods]` turns the built-in mods on and off) |
 | `gamedata\sce-build.json` | the build stamp: the exe's SHA-256 and build id. The launcher plays only the exe that matches it |

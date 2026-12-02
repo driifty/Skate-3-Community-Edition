@@ -157,16 +157,19 @@ namespace party_ghost = skate3::viewer::party_ghost;
 #include "../../viewer/examples/mission_host.hpp"
 #include "skate3/missions/career_progress_save.hpp"
 #include "../../viewer/examples/retail_career.hpp" // ==== career story ==== the session's career: the retail progression graphs (research/CAREER_STORY.md sections 9, 10)
+#include "dlc_link.hpp" // ==== DLC link ==== every DLC challenge open from the career's start
 #include "../../viewer/examples/challenge_bridge.hpp" // ==== career story ==== the running challenge's retail state graph (research/CAREER_STORY.md section 11)
 #include "mission_npcs.hpp" // ==== career story ==== the mission NPC tables (retail archives at run time; converted sidecars with --mission-bundle)
 #if defined(SKATE3_HAS_CHALLENGE)
 #include "skate3/assets/cas_sources.hpp"
+#include "skate3/assets/asset_export.hpp" // ==== Export Assets ==== --export-asset
 #include "skate3/assets/challenge_db.hpp"
 #include "skate3/challenge/retail_catalog.hpp"
 // ==== career story ==== the challenge database (db.big + the DLC packs' vaults) and the mission catalogue, built once per
 // process straight from the retail archives (challenge::build_retail_catalog; no converted bundle). nullptr when the retail
 // data is not there or does not build (the caller then falls back to --mission-bundle / private/missions/*.s3mission).
 struct RetailChallengeData{std::unique_ptr<skate3::assets::ChallengeDb> db;skate3::missions::Catalog catalog;
+    std::set<std::string> dlc_missions; // ==== DLC link ==== the catalogue's DLC challenges (RetailCatalogStats::mission_package)
     std::vector<skate3::challenge::RetailCatalogStats::GlobalLocator> locators; // every global locator (the story's teleport events name them)
     skate3::viewer::host::MissionNpcTables npcs;}; // ==== career story ==== sign-up characters, leaders, indicators, props (mission_npcs.hpp)
 static const RetailChallengeData* retail_challenge_data(const std::optional<std::filesystem::path>& game_big_dir){
@@ -181,6 +184,7 @@ static const RetailChallengeData* retail_challenge_data(const std::optional<std:
         skate3::challenge::RetailCatalogOptions catalog_options;catalog_options.game_data=game_big_dir->parent_path();catalog_options.dlc_bigs=packs;
         std::vector<std::string> warnings;skate3::challenge::RetailCatalogStats stats;
         built->catalog=skate3::challenge::build_retail_catalog(*built->db,catalog_options,&warnings,&stats);
+        for(const auto& [id,package]:stats.mission_package)built->dlc_missions.insert(id);
         std::cout<<"MISSION_CATALOG retail archives: missions="<<built->catalog.missions.size()<<" completion_actions="<<built->catalog.completion_actions.size()
                  <<" dlc_packs="<<packs.size()<<" warnings="<<warnings.size()<<" build_ms="<<static_cast<int>(stats.total_ms)<<std::endl;
         // ==== career story ==== the mission NPC tables from the same archives (challenge/retail_npcs.hpp), in place of the converted
@@ -858,6 +862,11 @@ static std::array<float,2> cosmetic_thumbnail_band(std::string_view slot){
     if(slot=="Feet")return {.93f,1.f};   // the rows the pair's width is measured over
     if(slot=="Sock")return {.78f,1.f};
     if(slot=="Glasses")return {.035f,.115f}; // ==== foreign cosmetics ==== (P, by eye) the face: brows to the nose's tip
+    // ==== item sections ==== (P, by eye, the arms hanging: CAS_SINGLE_POSE_1) a necklace: neck to chest; wrist items and rings: the
+    // hands (both: which wrist or finger the item is on is the model's)
+    if(slot=="Jewellery")return {.1f,.36f};
+    if(slot=="WristItem")return {.42f,.6f};
+    if(slot=="Accessory")return {.46f,.62f};
     return {0.f,1.f};
 }
 static float cosmetic_thumbnail_head_pitch(std::string_view slot){return slot=="Hat"?40.f:0.f;}
@@ -2680,6 +2689,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::string lw_test_cars; // --lw-test-cars a,b,...: vehicle bundles (private/livingworld/vehicles) driving straight ahead
         std::string lw_test_peds; // --lw-test-peds a,b,...: pedestrian bundles (private/livingworld/peds) walking near the spawn
         unsigned lw_test_walkers=0; // --lw-test-walk N: copies of the character skin walking NPC_WNDR_WLK_N_0_CYC (bank / root motion check)
+        bool dlc_challenges_all=true; // ==== DLC link ==== config.ini dlc_challenges_all (dlc_link.hpp)
         bool lw_enabled=false; // --living-world: pedestrians / traffic / AI skaters (living_world.hpp, research/LIVING_WORLD.md)
         std::vector<std::string> lw_skate_with; // --lw-skate-with a,b,c: Call Skater's called pros (recipes; reserved AI slots, max 3)
         std::vector<std::string> lw_ai_cast; // --lw-ai-cast a,b,c: HOST test flag, the ambient AI skaters' characters (marquee recipes) instead of a random draw
@@ -3207,6 +3217,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(config.skate_barrier_break)skate_barrier_break=*config.skate_barrier_break; // ==== barrier break ====
                 if(config.skate2_data&&!config.skate2_data->empty())_putenv_s("SKATE2_DATA",config.skate2_data->c_str()); // ==== online ==== where online_facts::Skate2Tricks::find_db_big looks first
                 if(config.skate1_data&&!config.skate1_data->empty())_putenv_s("SKATE1_DATA",config.skate1_data->c_str()); // ==== skate 1 world ==== the Skate 1 disc image / data folder assets::find_skate1_data reads
+                if(config.dlc_challenges_all)dlc_challenges_all=*config.dlc_challenges_all; // ==== DLC link ====
                 { // ==== foreign cosmetics ==== Edit Skater's Y filter: the sources shown (config.ini cosmetics_sources), saved when it changes
                     auto& cas_filter=viewer::host::PauseMenuHost::cas_session();
                     if(config.cosmetics_sources)cas_filter.shown=assets::CosmeticSources::parse(*config.cosmetics_sources);
@@ -4790,6 +4801,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 retail_career->begin(session.career_progress); // once: the save's career, or a new one (starting_action)
                 // the Killed It tier of the save's completions (ChallengeStatusData tier-1 list): a replay then knows it is already Killed
                 career_story_killed_tiers(*retail_career);
+                if(dlc_challenges_all&&retail_challenges){ // ==== DLC link ==== every DLC challenge the career can play, open from the start
+                    std::size_t opened=0;
+                    for(const auto& id:viewer::host::dlc_link::challenges(*retail_challenges->db,retail_challenges->catalog,retail_challenges->dlc_missions,
+                                                                           [](const skate3::missions::Mission& m){return viewer::host::MissionHost::graph_startable(m);}))
+                        if(!retail_career->completed(id)&&retail_career->progression().active_challenges.insert(retail_career->progression().key_of(id)).second)++opened;
+                    std::cout<<"DLC_LINK "<<opened<<" DLC challenge(s) opened ("<<retail_challenges->dlc_missions.size()<<" in the packs; config.ini dlc_challenges_all)"<<std::endl;}
                 for(std::size_t at=0;at<career_activate.size();){ // --career-activate: a test's way to a challenge the save has not reached
                     const auto comma=career_activate.find(',',at);const auto id=career_activate.substr(at,comma==std::string::npos?std::string::npos:comma-at);
                     if(!id.empty()&&retail_career->progression().active_challenges.insert(retail_career->progression().key_of(id)).second)std::cout<<"CAREER test hook: "<<id<<" activated (--career-activate)"<<std::endl;
@@ -7700,7 +7717,6 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // then puts it in the animation pose at the new root (reset_to_animation 82BE27B0).
         // ==== session marker ==== (session_marker.hpp): the marker, the LB + D-pad down edge waiting for the next tick.
         viewer::marker::SessionMarker session_marker;bool marker_set_pending=false,marker_down_held=false;std::uint64_t marker_test_clock=0; // --marker-test ticks (lab.ticks() restarts at a reset)
-        bool marker_from_round=false; // ==== session marker ==== the marker was set by a running online / Party Play round (its start)
         bool challenge_start_mark=false; // ==== session marker ==== an accepted career challenge has just put the player at its start
         float marker_progress=0.f; // the last tick's cMsgTeleport value (the static), held across frames that run no tick
         // The marker's return data (SetSessionMarker 8289B6D8: transform +5376, foot-forward +5444, isOnBoard +5452) and this
@@ -13505,55 +13521,51 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             e.stance=c.stance;e.offboard=c.offboard;e.score=c.score;e.on_board=manual_on_board.value_or(false);
             history.note(e);
         };
+        // ==== session marker ==== HOST (user 2026-12-02: "the set marker when spawn in online is great but it sets it at the start of
+        // every challenge too, remove it setting anndd disable both set and teleport buttons when in a challenge and clear the marker if
+        // somehow the user has managed to bug it and set one"; replaces the 2026-12-01 "challenge starts set the marker" rule of
+        // 02763387). While a challenge runs (an online or Party Play round, a career / custom challenge): no challenge sets or clears
+        // the marker (its start marks, AI.RepositionAI repositionMarker and the graphs' SetSessionMarker / ClearSessionMarker are
+        // dropped), the player can neither place nor use one (the LB quick menu's Place / Go To Marker rows are off too), the marker
+        // the player placed before the challenge is left as it was, and one that turns up during the challenge anyway is cleared.
+        const auto marker_challenge=[&]{
+            bool on=false;
+#if defined(SKATE3_HAS_MISSIONS)
+            on=on||(party&&party->running())||(online_host&&online_host->running())||(mission_host&&mission_host->active_mission());
+#endif
+#if defined(SKATE3_HAS_CHALLENGE)
+            on=on||(challenge_bridge&&challenge_bridge->running());
+#endif
+            return on;};
         const auto marker_step=[&](bool set,bool use)->std::pair<viewer::marker::SessionMarker::Result,bool>{
-            bool spawn_mark=false; // a challenge's start as the marker, forced
-            bool forced_set=false; // SessionMarker.SetSessionMarker of a running challenge: the player as he stands, forced
-            // TeleportPlayerNow posts cMsgSetSessionMarker after the move: here a few marker steps after the request, once the teleport
-            // has put the player at the start (the marked transform is the player's there; TU3: the raw spawn matrix). Steps, not
-            // ticks: an accept's respawn restarts the tick count.
-            static int spawn_mark_wait=0;
-            // HOST (user 2026-12-01: "challenges dont set marker on spawn, including online"): every challenge spawn marks its start, the
-            // accept of a career challenge (MISSION_SPAWN) as an online round's or a Party Play turn's start below. TU3 marks only the
-            // spawns whose graph passes AI.RepositionAI's repositionMarker (objectives, own the spot, 1-up; marker-on-spawn-report.md).
-            if(std::exchange(challenge_start_mark,false)){spawn_mark_wait=3;std::cout<<"MARKER the accepted challenge's start asked for at tick "<<lab.ticks()<<std::endl;}
+            const bool in_challenge=marker_challenge();
+            static bool was_in_challenge=false;
+            static std::optional<viewer::marker::Mark> mark_before_challenge; // the player's own marker when the challenge began
+            if(in_challenge&&!was_in_challenge)mark_before_challenge=session_marker.mark();
+            was_in_challenge=in_challenge;
+            const auto dropped=[&](const std::string& what){std::cout<<"MARKER "<<what<<" ignored: challenges never set or clear the marker"<<std::endl;};
+            if(std::exchange(challenge_start_mark,false))dropped("the accepted challenge's start");
 #if defined(SKATE3_HAS_CHALLENGE)
-            if(challenge_bridge&&challenge_bridge->take_marker_spawn()){spawn_mark_wait=3;std::cout<<"MARKER the challenge start asked for (AI.RepositionAI repositionMarker) at tick "<<lab.ticks()<<std::endl;}
-#endif
-#if defined(SKATE3_HAS_MISSIONS)
-            // ==== online / Party Play ==== the round's own marker requests (online_challenge.hpp / party_play_host.hpp take_marker_*): its
-            // start teleports, SessionMarker.SetSessionMarker / ClearSessionMarker as TU3 (both forced). TU3 clears the marker when the
-            // challenge completes (cChallengeSimManager::CompleteChallenge 0x82D573D8 posts cMsgClearSessionMarker): a marker the round
-            // set is cleared when the round ends.
-            const bool party_round=party&&party->running(),online_round=online_host&&online_host->running();
-            {
-                static bool round_was_running=false;
-                const auto take=[&](auto& host,const char* who){
-                    if(host.take_marker_spawn()){spawn_mark_wait=3;std::cout<<"MARKER the "<<who<<" round's start asked for at tick "<<lab.ticks()<<std::endl;}
-                    if(host.take_marker_clear()){session_marker.clear();marker_from_round=false;std::cout<<"MARKER cleared by the "<<who<<" round (ClearSessionMarker)"<<std::endl;}
-                    if(host.take_marker_set()){forced_set=true;std::cout<<"MARKER set by the "<<who<<" round (SetSessionMarker)"<<std::endl;}};
-                if(party_round)take(*party,"Party Play");
-                if(online_round)take(*online_host,"online");
-                const bool round=party_round||online_round;
-                if(round_was_running&&!round&&marker_from_round){session_marker.clear();marker_from_round=false;std::cout<<"MARKER the round's marker cleared: the round ended (CompleteChallenge)"<<std::endl;}
-                round_was_running=round;
-            }
-#endif
-            if(spawn_mark_wait>0&&--spawn_mark_wait==0)spawn_mark=true;
-#if defined(SKATE3_HAS_CHALLENGE)
-            if(challenge_bridge){ // ==== career story ==== the running challenge's marker overrides and requests (ChallengeBridge)
-                if(set&&!spawn_mark&&!challenge_bridge->marker_set_allowed()){set=false;static std::uint64_t told=0;if(told!=lab.ticks()/600){told=lab.ticks()/600;std::cout<<"MARKER set refused: the challenge disables it (DisableSetSessionMarker)"<<std::endl;}}
-                if(use&&!challenge_bridge->marker_use_allowed())use=false;
-                if(challenge_bridge->take_marker_clear()){session_marker.clear();std::cout<<"MARKER cleared by the challenge (ClearSessionMarker)"<<std::endl;}
-                if(challenge_bridge->take_marker_set()){forced_set=true;std::cout<<"MARKER set by the challenge (SetSessionMarker)"<<std::endl;}
+            if(challenge_bridge){
+                if(challenge_bridge->take_marker_spawn())dropped("the challenge's start (AI.RepositionAI repositionMarker)");
+                if(challenge_bridge->take_marker_set())dropped("the challenge's SetSessionMarker");
+                if(challenge_bridge->take_marker_clear())dropped("the challenge's ClearSessionMarker");
             }
 #endif
 #if defined(SKATE3_HAS_MISSIONS)
-            // HOST (user 2026-11-29: "you shouldnt be able to use set and teleport to marker while in challenge"): while an online or
-            // Party Play round runs the player sets no marker of his own (TU3's VerifyChallengeOkToSet), and returns only to the one the
-            // round set (its start), not to one placed before the round.
-            if((party_round||online_round)&&set){static std::uint64_t told=0;if(told!=lab.ticks()/600+1){told=lab.ticks()/600+1;std::cout<<"MARKER set refused: a "<<(party_round?"Party Play":"online")<<" round is running"<<std::endl;}set=false;}
-            if((party_round||online_round)&&use&&!marker_from_round){static std::uint64_t told=0;if(told!=lab.ticks()/600+1){told=lab.ticks()/600+1;std::cout<<"MARKER use refused: the round set no marker (a "<<(party_round?"Party Play":"online")<<" round is running)"<<std::endl;}use=false;}
+            const auto take=[&](auto& host,const std::string& who){ // online_challenge.hpp / party_play_host.hpp take_marker_*
+                if(host.take_marker_spawn())dropped("the "+who+" round's start");
+                if(host.take_marker_set())dropped("the "+who+" round's SetSessionMarker");
+                if(host.take_marker_clear())dropped("the "+who+" round's ClearSessionMarker");};
+            if(party)take(*party,"Party Play");
+            if(online_host)take(*online_host,"online");
 #endif
+            if(in_challenge){
+                if(set||use){static std::uint64_t told=0;if(told!=lab.ticks()/600+1){told=lab.ticks()/600+1;std::cout<<"MARKER "<<(set?"set":"use")<<" refused: a challenge is running"<<std::endl;}}
+                set=use=false;
+                if(session_marker.mark()&&session_marker.mark()!=mark_before_challenge){
+                    session_marker.clear();marker_return.reset();std::cout<<"MARKER cleared: it was set during a challenge"<<std::endl;}
+            }
             const bool off_board=rf::state_category(state)==500u;
             const auto& tu3=off_board||publication.state_59?marker_offboard_82591E30:marker_riding_82591E30;
             viewer::marker::Mark here{};
@@ -13563,9 +13575,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // reset (State69) and, while wiping out (State59), the bail's auto reset not armed yet (PhysOut Skeleton+604 = the
             // Wipeout300 Fill's copy of wipeoutState+569, set by ShouldTeleport 82D3E980 with the 0.5 s fade-out timer). A bail
             // still flailing / sliding may return; once it has settled into its auto respawn it may not (RECOVERED).
-            const bool forced=spawn_mark||forced_set; // force 1 (PlayerUI::ReceiveSetSessionMarkerMsg 0x82899E08): no refusal
-            const bool safe=forced||(state!=PS::Teleporting&&!wipeout_teleport_pending&&!(publication.state_59&&wipeout_reset_armed_604));
-            if(forced){set=true;use=false;}
+            const bool safe=state!=PS::Teleporting&&!wipeout_teleport_pending&&!(publication.state_59&&wipeout_reset_armed_604);
             const auto r=session_marker.tick(set,use,here,safe);
             if(menu){ // UpdateSessionMarker 82898FC8 -> GlobalFEPlaySound: fe cellphone_place_marker / cellphone_marker_error / cellphone_goto_marker
                 using E=viewer::marker::SessionMarker::Event;
@@ -13574,12 +13584,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 else if(r.event==E::teleport)menu->queue_fe_sound(0xD28F7F21u);
             }
             if(r.event==viewer::marker::SessionMarker::Event::placed){
-#if defined(SKATE3_HAS_MISSIONS)
-                marker_from_round=forced&&((party&&party->running())||(online_host&&online_host->running())); // the round's own marker
-#endif
-                if(tu3){marker_return=*tu3;marker_return->on_board=spawn_mark||!off_board;}else marker_return.reset(); // (the spawn mark is stored on board)
-                std::cout<<"MARKER tick "<<lab.ticks()<<" placed at "<<here[3][0]<<','<<here[3][1]<<','<<here[3][2]<<(tu3?(off_board?" (off board)":" (on board)"):" (HOST deck)")
-                         <<(spawn_mark?" (a challenge's start)":forced?" (SessionMarker.SetSessionMarker)":"")<<'\n';
+                if(tu3){marker_return=*tu3;marker_return->on_board=!off_board;}else marker_return.reset();
+                std::cout<<"MARKER tick "<<lab.ticks()<<" placed at "<<here[3][0]<<','<<here[3][1]<<','<<here[3][2]<<(tu3?(off_board?" (off board)":" (on board)"):" (HOST deck)")<<'\n';
 #if defined(SKATE3_HAS_MISSIONS)
                 if(mission_host)mission_host->note_session_marker_set(); // ==== career chain ==== ObjectiveSessionMarker.JustSetSessionMarker (cMsgSetMarker)
 #endif
@@ -18731,8 +18737,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(menu){
                     auto& model=menu->phone_list_model();
                     if(auto* quick=menu->phone_list_screen()){
-                        const bool can_use=session_marker.mark().has_value();
+                        // ==== session marker ==== no Place / Go To Marker rows while a challenge runs (user 2026-12-02, marker_challenge)
+                        const bool marker_rows=!marker_challenge();
+                        const bool can_use=marker_rows&&session_marker.mark().has_value();
                         if(model.can_use_marker!=can_use){model.can_use_marker=can_use;quick->refresh();}
+                        if(model.can_place_marker!=marker_rows){model.can_place_marker=marker_rows;quick->refresh();std::cout<<"QUICK_MENU marker rows "<<(marker_rows?"on":"off (a challenge is running)")<<'\n';}
                         // ==== LB quick menu ==== the music rows (GetPhoneListCanShowMusicOption 826611A8): Restart Song / Next Track
                         // ==== Media Controls mod ==== with the mod on they are the Windows music's: shown while an app has a media session,
                         // D-pad Left = previous track (an app restarts the song first when it is a few seconds in, as its media key does),
@@ -22176,6 +22185,31 @@ static int deck_viewer_main(int argc,char** argv){
         if(config.skate2_data&&!config.skate2_data->empty())_putenv_s("SKATE2_DATA",config.skate2_data->c_str());
         if(config.skate1_data&&!config.skate1_data->empty())_putenv_s("SKATE1_DATA",config.skate1_data->c_str());
     }catch(const std::exception&){}
+    // ==== Export Assets ==== (assets/asset_export.hpp; the launcher's Export Assets tab in developer mode) --export-asset ITEM glb|obj
+    // OUT [--export-report FILE]: ITEM's model written to OUT, then exit (no window, no world). ITEM: an alias, a model name or Edit
+    // Skater's item code. The result line (or why not) goes to the log and to FILE, which the launcher reads.
+    for(std::size_t i=1;i+3<arguments.size();++i)if(arguments[i]=="--export-asset"){
+        const std::string ref=arguments[i+1],format=arguments[i+2];const std::filesystem::path out=arguments[i+3];
+        std::optional<std::filesystem::path> big,report;
+        for(std::size_t k=1;k+1<arguments.size();++k){
+            if(arguments[k]=="--game-data")big=arguments[k+1];
+            if(arguments[k]=="--dlc-dir")assets::set_dlc_root(arguments[k+1]);
+            if(arguments[k]=="--export-report")report=arguments[k+1];}
+        if(!big)big=default_game_big_dir();
+        if(big){assets::set_cas_createacharacter(assets::find_createacharacter_big(*big));assets::set_cas_game_data(*big);}
+        std::string line;int code=1;
+        try{
+            if(format!="glb"&&format!="obj")throw std::runtime_error("the format is glb or obj, not \""+format+"\"");
+            const auto sources=assets::cas_sources();
+            if(!sources)throw std::runtime_error("the game's Create-A-Skater data (createacharacter.big) was not found");
+            line="exported "+assets::export_cas_asset(*sources,ref,format=="glb"?assets::AssetExportFormat::glb:assets::AssetExportFormat::obj,out).summary();
+            code=0;
+        }catch(const std::exception& e){line=std::string("failed: ")+e.what();}
+        std::cout<<"EXPORT_ASSET "<<line<<'\n'<<std::flush;
+        if(report){std::error_code ec;if(report->has_parent_path())skate3::io::create_directories(report->parent_path(),ec);
+            skate3::io::ofstream file(*report,std::ios::trunc);file<<line<<'\n';}
+        return code;
+    }
     if(arguments.size()>=3)try{if(const auto skater=launch_player_skater(arguments))arguments.insert(arguments.end(),{"--character",skater->string()});}
     catch(const std::exception& e){std::cerr<<"CAS_SAVE the saved skater is not used: "<<e.what()<<'\n';}
     for(;;){std::vector<char*> raw;for(auto& arg:arguments)raw.push_back(arg.data());std::optional<MapTravelRequest> next;
