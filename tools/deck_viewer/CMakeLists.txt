@@ -718,3 +718,9 @@ endif()
 add_executable(skate3_sim_rate_tests sim_rate_tests.cpp)
 target_link_libraries(skate3_sim_rate_tests PRIVATE skate3_core)
 add_test(NAME sim_rate COMMAND skate3_sim_rate_tests)
+
+# Graphics Overhaul's shipped Glow Painter paint (modding/data/glow-paint): next to the exe in mods/graphics-overhaul/glow-paint,
+# read when the player has not painted that map themselves.
+add_custom_command(TARGET skate3_deck_viewer POST_BUILD
+  COMMAND "${CMAKE_COMMAND}" -E copy_directory "${PROJECT_SOURCE_DIR}/modding/data/glow-paint"
+          "$<TARGET_FILE_DIR:skate3_deck_viewer>/mods/graphics-overhaul/glow-paint")
