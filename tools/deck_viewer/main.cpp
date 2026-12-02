@@ -5296,10 +5296,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if (!config.empty())
                     playtest_config::save_setting(config, "performance_mode", enabled ? "on" : "off", playtest_config::performance_mode_description);
             });
-            // ==== field of view ==== the row scales the gameplay camera from the next camera tick and saves it (config.ini fov_percent);
-            // Mods > Other > Field of View is the same setting (it re-syncs this row through fov_sync_video).
-            video->set_fov_percent(g_session_fov_percent.value_or(fov_percent), playtest_config::fov_percent_min, playtest_config::fov_percent_max,
-                playtest_config::fov_percent_step, fov_save);
+            // ==== field of view ==== lives only in Mods > Other (no Video Settings row: set_fov_percent is never called)
         }
         { // ==== colour grade toggle ==== Video Settings > Colour Grade: applied at once, kept for the launch, written to config.ini
             const bool grade_on = g_session_colour_grade.value_or(colour_grade_setting);
@@ -5409,13 +5406,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     exposure_ev=next;g_session_exposure_ev=next;viewer.set_user_exposure(std::exp2(next));
                     std::cout<<"EXPOSURE "<<playtest_config::format_exposure_ev(next)<<" EV (x"<<std::exp2(next)<<") (Mods > Other)\n";
                     if(!exposure_config.empty())playtest_config::save_exposure_ev(exposure_config,next);}));
-            other_rows.push_back(os::choice_row("Field of View", // ==== field of view ==== the Video Settings row's setting, also here
+            other_rows.push_back(os::choice_row("Field of View", // ==== field of view ==== config.ini fov_percent
                 []{std::vector<std::string> out;for(int p=playtest_config::fov_percent_min;p<=playtest_config::fov_percent_max;p+=playtest_config::fov_percent_step)out.push_back(std::to_string(p)+"%");return out;},
                 [&]{return (g_session_fov_percent.value_or(fov_percent)-playtest_config::fov_percent_min)/playtest_config::fov_percent_step;},
                 [&,fov_save](int i){
                     const int p=std::clamp(playtest_config::fov_percent_min+i*playtest_config::fov_percent_step,playtest_config::fov_percent_min,playtest_config::fov_percent_max);
-                    fov_save(p);
-                    if(auto* video=menu?menu->options_screen():nullptr)video->set_fov_percent(p,playtest_config::fov_percent_min,playtest_config::fov_percent_max,playtest_config::fov_percent_step,fov_save);}));
+                    fov_save(p);}));
             other_rows.push_back(os::choice_row("Button Prompts",[]{return os::prompt_labels();},[&]{return static_cast<int>(button_prompts);},
                 [&](int i){
                     const char* key=os::prompt_key(i);
