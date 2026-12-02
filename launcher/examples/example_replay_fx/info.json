@@ -1,0 +1,96 @@
+{
+  "id": "example-replay-fx",
+  "name": "Example Replay FX",
+  "version": "1.0.0",
+  "type": "replay_fx",
+  "author": "Skate 3 Community Edition",
+  "description": "An example FX pack for the Replay Editor: a teal / orange grade from a .cube LUT, a camcorder look with a REC overlay, and two cameras that bring their look along.",
+  "tags": [
+    "replay",
+    "fx",
+    "example"
+  ],
+  "presets": [
+    {
+      "id": "teal-orange",
+      "name": "Teal Orange",
+      "category": "Colour",
+      "description": "A film grade from a .cube LUT.",
+      "lut": "luts/teal_orange.cube",
+      "lut_strength": 1.0,
+      "look": {
+        "contrast": 1.05,
+        "vignette": 0.2
+      }
+    },
+    {
+      "id": "camcorder-rec",
+      "name": "Camcorder REC",
+      "category": "Film",
+      "description": "A home video: 4:3, scan lines, a REC frame.",
+      "overlay": "overlays/rec.png",
+      "overlay_opacity": 0.9,
+      "look": {
+        "letterbox": 1.3333,
+        "scanlines": 0.5,
+        "chromatic": 0.3,
+        "grain": 0.3,
+        "saturation": 1.15,
+        "sharpen": 0.25
+      }
+    },
+    {
+      "id": "night-out",
+      "name": "Night Out",
+      "category": "Colour",
+      "description": "Cool, dark and grainy.",
+      "look": {
+        "exposure": -0.35,
+        "temperature": -0.5,
+        "contrast": 1.15,
+        "grain": 0.35,
+        "vignette": 0.45
+      }
+    }
+  ],
+  "cameras": [
+    {
+      "id": "vx-low",
+      "name": "VX Low Follow",
+      "description": "Low behind the board on a fisheye, with the camcorder look.",
+      "mode": "follow",
+      "offset": [
+        0.25,
+        -0.35,
+        -1.3
+      ],
+      "aim": [
+        0,
+        0.1,
+        0
+      ],
+      "pitch": 4,
+      "fov": 105,
+      "smoothing": 0.1,
+      "shake": {
+        "amount": 0.3,
+        "speed": 1.5
+      },
+      "fx": "camcorder-rec"
+    },
+    {
+      "id": "long-side",
+      "name": "Long Lens Side",
+      "description": "Far to the side on a long lens, graded teal / orange.",
+      "mode": "follow",
+      "offset": [
+        5.0,
+        0.4,
+        0.5
+      ],
+      "fov": 24,
+      "smoothing": 0.35,
+      "fx": "teal-orange"
+    }
+  ]
+}

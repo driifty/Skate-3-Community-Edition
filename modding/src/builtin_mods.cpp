@@ -24,6 +24,15 @@
 #include <set>
 #include <sstream>
 #include <utility>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -112,6 +121,28 @@ struct Context {
     bool down(std::uint16_t bit) const { return (pad.buttons & bit) != 0; }
     bool pressed(std::uint16_t bit) const { return (pad.buttons & bit) != 0 && (previous_pad.buttons & bit) == 0; }
 };
+
+// Graphics Overhaul's shipped Glow Painter paint (Drifty 3dfb9fc8, modding/data/glow-paint), read for a map the player has not
+// painted (empty path when there is none): modding/data/glow-paint under the working folder (a playtest / player folder: skate
+// 3.exe carries it packed, tools/playtest_files.txt, unpacked into gamedata\cache\files, the working folder; a dev run from the
+// checkout reads the repository's own), else <exe folder>/mods/graphics-overhaul/glow-paint (the dev build's post-build copy).
+// User 2026-12-02: the lights must come with the two exes ("driftys street lights still dont work" after copying only those).
+inline fs::path shipped_glow_paint() {
+    std::error_code ec;
+    const fs::path packed = fs::path("modding") / "data" / "glow-paint";
+    if (io::is_directory(packed,ec)) {
+        auto full = fs::absolute(packed,ec);
+        return ec ? packed : full;
+    }
+#ifdef _WIN32
+    wchar_t exe[32768];
+    const DWORD n = GetModuleFileNameW(nullptr,exe,static_cast<DWORD>(std::size(exe)));
+    if (n == 0 || n >= std::size(exe)) return {};
+    return fs::path(std::wstring(exe,n)).parent_path() / "mods" / "graphics-overhaul" / "glow-paint";
+#else
+    return {};
+#endif
+}
 
 // One built-in mod: what it is, and what it does while it is switched on.
 class Mod {
@@ -1816,7 +1847,9 @@ public:
             grab_.reset();
             if (!district.empty()) load_lamps(district);
             else lamps_.reset();
-            glow_painter_.district(data_dir / "glow-paint",district);
+            glow_painter_.district(data_dir / "glow-paint",district,shipped_glow_paint());
+            if (!district.empty())
+                say("glow paint " + district + ": " + std::to_string(glow_painter_.layers().size()) + " painted light(s)");
         }
         refresh_painted_lamps();
         // About once a second: the list really is the one in use (a map reload must never bring the detected lamps back over it).

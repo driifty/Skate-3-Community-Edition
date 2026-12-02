@@ -140,6 +140,12 @@ struct PauseMenuOptions {
     std::filesystem::path decoded_fe_audio;
     float audio_volume=1.f;
     bool mute_audio=false;
+    // ==== replay studio ==== (research/REPLAY_STUDIO.md) config.ini `replay_editor = advanced`: the editor opens as the Advanced Editor
+    // (else the normal one, whose menu has it); where its FX packs are (default: `replay_fx` beside the game, local/replay-fx) and its
+    // projects go.
+    bool advanced_replay_editor=false;
+    std::vector<std::filesystem::path> replay_fx_dirs;
+    std::filesystem::path replay_edits_dir;
 };
 
 // Gates come from native Observatory reward references, never NPC spawn lists.
@@ -1230,6 +1236,7 @@ public:
         replay::Pad pad{};
         if(render_over_editor_&&!(options_&&options_->is_open()))render_over_editor_=false;
         if(has_pad&&!render_over_editor_)pad={g.wButtons,g.bLeftTrigger,g.bRightTrigger,g.sThumbLX,g.sThumbLY,g.sThumbRX,g.sThumbRY};
+        replay_editor_.covered=render_over_editor_; // ==== replay studio ==== Render Video's settings over the Advanced Editor
         if(replay_editor_.frame(viewer,pad,seconds,replay_trace_)&&pause_fe->active())pause_fe->toggle(); // Flow 145
     }
     bool replay_trace_=false; // --replay-trace: one line per presented editor frame
@@ -1704,6 +1711,7 @@ public:
                 for(const auto& m:map_tutorial_->missing())std::cout<<"MAP_TUTORIAL native not answered: "<<m<<std::endl;
                 map_tutorial_->hide();map_tutorial_on_=false;if(!pause_fe->active())pause_fe->release_pause_blur();}}
         pause_fe->render(pause_vertices,pause_batches);
+        if(replay_editor_.studio_active()&&!render_over_editor_)replay_editor_.studio->render(pause_vertices,pause_batches); // ==== replay studio ==== over the (hidden) normal editor
         if(pause_fe->active()&&!loading_outro)render_options_grid(); // ==== Game Settings > Mods > Other ==== a two-column host screen
         { // test aid (HOST): SKATE3_DUMP_UI_TEXTURES=<folder> writes the UI textures on screen while the Mods screen is open (PNG, named by slot and fe image key), once
             static const std::string dump_dir=[]{char* e=nullptr;std::size_t n=0;std::string out;if(_dupenv_s(&e,&n,"SKATE3_DUMP_UI_TEXTURES")==0&&e)out=e;std::free(e);return out;}();
@@ -1724,7 +1732,7 @@ public:
         // "Select the ramp" with the button glyphs while the dropper's own legend is hidden; user play 2026-11-25)
         if(hud_tutorial_&&hud_off&&object_dropper_open()&&!loading_outro){hud_tutorial_->update(dt);hud_tutorial_->render(pause_vertices,pause_batches);}
         if(search_entry_&&search_entry_->is_open()){search_entry_->update(dt);if(pause_fe->active())search_entry_->render(pause_vertices,pause_batches);} // ==== menu search ====
-        else if(!loading_outro&&!cutscene_)render_search_hint(); // ==== menu search ==== the keys, over a list that can be searched
+        else if(!loading_outro&&!cutscene_){render_search_hint();render_cas_code_hint();} // ==== menu search ==== the keys, over a list that can be searched; ==== item codes ====
         if(chyron&&!loading_outro){chyron->update(dt);chyron->render(pause_vertices,pause_batches);} // ==== music ==== now playing, over the menus too
         watch_save_screens();
         update_save_indicator(dt);
@@ -2305,6 +2313,21 @@ private:
             {std::size_t takes=0,frames=0;for(const auto& s:editor->shake_takes)if(!s.frames.empty()){++takes;frames+=s.frames.size();}
              if(takes==0)std::cerr<<"Replay Editor: no camera shake takes (needs --game-data: big/scene.big data/scene/ICELite.bin)\n";
              else std::cout<<"REPLAY shake takes "<<takes<<" ("<<frames<<" frames) from scene.big\n";}
+            { // ==== replay studio ==== the Advanced Editor (over the normal editor: its menu's "Advanced Editor" row)
+                replay_editor_.studio=std::make_unique<replay::studio::StudioScreen>();
+                replay_editor_.advanced_first=o.advanced_replay_editor;
+                auto& st=*replay_editor_.studio;
+                st.font=fe_font("Futura Std Medium");
+                st.links.edits_dir=o.replay_edits_dir.empty()?std::filesystem::path("local")/"replay-edits":o.replay_edits_dir;
+                st.links.videos_dir=std::filesystem::absolute(st.links.edits_dir.parent_path()/"videos"); // beside the edits (the playtest: gamedata\videos, as Render Video)
+                st.links.skies_dir=std::filesystem::absolute(std::filesystem::path("local")/"mod-data"/"graphics-overhaul"/"skies"); // the Graphics tab's skies (the Graphics Overhaul's folder: ModManager's data dir "local")
+                wchar_t module[MAX_PATH]{};
+                const std::filesystem::path exe_dir=GetModuleFileNameW(nullptr,module,MAX_PATH)?std::filesystem::path(module).parent_path():std::filesystem::path();
+                st.links.fx_roots=replay::studio_play::fx_roots(o.replay_fx_dirs,exe_dir);
+                std::cout<<"REPLAY_EDITOR Advanced Editor "<<(o.advanced_replay_editor?"first":"in the menu")<<" (FX packs from";
+                for(const auto& d:st.links.fx_roots)std::cout<<' '<<d.string();
+                std::cout<<"; font "<<(st.font?"Futura Std Medium":"missing")<<")\n";
+            }
             replay_editor_.wire();
         }
         if(const auto board=load_movie("source/screens/hud2/leaderboardhud"))try{hud_leaderboard_=std::make_unique<assets::HudLeaderboardScreen>(board); // ==== Party Play ====
@@ -3106,6 +3129,42 @@ private:
     void render_search_hint(){
         const auto* target=menu_search();
         if(!target)return;
+        std::vector<std::pair<std::string,std::string>> items{{"Tab","Search"}};
+        if(!target->search().empty())items.push_back({"Backspace","Clear search"});
+        draw_key_hints(items,true,20.f);
+    }
+    // ==== item codes ==== (HOST, user 2026-12-02: "if you have dev mode enabled you can press ctrl c with the keybind showing in the top
+    // left and it copys the code you need to make that custom texture in the cosmetic builder") Over Edit Skater's item lists in developer
+    // mode (the launcher's Settings > Developer passes --developer-mode): a Ctrl+C keycap and "Copy item code" at the top left (under the
+    // FPS counter when it shows); for a few seconds after a copy, the code copied and the item's name.
+public:
+    static bool& developer_mode(){static bool on=false;return on;}
+    // Ctrl+C over an item list: the highlighted item's code into `clipboard` (main.cpp, the system clipboard). True when it copied.
+    bool copy_cas_item_code(const std::function<void(const std::string&)>& clipboard){
+        if(!developer_mode()||!cas_open()||typing())return false;
+        const int part=create_skater_->highlighted_part();
+        if(part<0)return false;
+        const auto code=create_skater_->item_code(part);
+        if(code.empty())return false;
+        if(clipboard)clipboard(code);
+        copied_code_=code+"  "+create_skater_->item_name(part);
+        copied_at_=std::chrono::steady_clock::now();
+        queue_fe_sound(0x394015B6u);
+        std::cout<<"CAS_ITEM_CODE "<<code<<" ("<<create_skater_->item_name(part)<<")\n";
+        return true;
+    }
+private:
+    void render_cas_code_hint(){
+        if(!developer_mode()||!cas_open()||create_skater_->highlighted_part()<0)return;
+        const float top=options_&&options_->fps_counter()?54.f:20.f;
+        const bool recent=!copied_code_.empty()&&std::chrono::steady_clock::now()-copied_at_<std::chrono::seconds(4);
+        draw_key_hints({{"Ctrl+C",recent?"Copied "+copied_code_:"Copy item code"}},false,top);
+    }
+    std::string copied_code_;
+    std::chrono::steady_clock::time_point copied_at_{};
+    // Keycaps and their labels in a row: at the top right (`right`) or the top left, `top` down from the screen's top (720 units)
+    void draw_key_hints(const std::vector<std::pair<std::string,std::string>>& hint_items,bool right,float top){
+        if(hint_items.empty())return;
         const auto font=pause_fonts.find("Futura Std Medium");
         if(font==pause_fonts.end())return;
         const auto& metrics=font->second.metrics;
@@ -3116,12 +3175,12 @@ private:
         const float scale=22.f/std::max(1.f,metrics.line_height),key_scale=18.f/std::max(1.f,metrics.line_height);
         const auto advance=[&](std::string_view text,float s){float w=0.f;for(const unsigned char ch:text)if(const auto* g=metrics.mapped_glyph(ch))w+=g->advance*s;return w;};
         struct Item{std::string key,label;};
-        std::vector<Item> items{{"Tab","Search"}};
-        if(!target->search().empty())items.push_back({"Backspace","Clear search"});
-        constexpr float pad=6.f,key_gap=8.f,item_gap=22.f,top=20.f,box_h=26.f;
+        std::vector<Item> items;
+        for(const auto& [k,l]:hint_items)items.push_back({k,l});
+        constexpr float pad=6.f,key_gap=8.f,item_gap=22.f,box_h=26.f;
         float total=0.f;
         for(std::size_t i=0;i<items.size();++i)total+=(i?item_gap:0.f)+advance(items[i].key,key_scale)+2.f*pad+key_gap+advance(items[i].label,scale);
-        float x=width-24.f-total;
+        float x=right?width-24.f-total:24.f;
         const auto to_clip=[&](float px,float py,render::UiVertex& v){v.position[0]=2.f*px/width-1.f;v.position[1]=2.f*py/720.f-1.f;};
         const auto box=[&](float x0,float y0,float x1,float y1,float radius,const float rgba[4]){ // rounded: a fan over the outline
             constexpr int steps=6; // per quarter circle

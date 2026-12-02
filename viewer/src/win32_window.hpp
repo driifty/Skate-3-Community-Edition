@@ -47,6 +47,13 @@ public:
     std::pair<float, float> consume_mouse_delta();
     float consume_wheel();
     std::optional<Click> consume_click();
+    // ==== replay studio ==== (HOST) the cursor in client pixels (where it last moved over the window) and the buttons held, for
+    // the mouse-driven Replay Editor. `inside`: the cursor is over the client area (or a button is held with the mouse captured).
+    struct MouseState {
+        int x = 0, y = 0;
+        bool inside = false, left = false, middle = false, right = false;
+    };
+    MouseState mouse() const { return mouse_; }
 
     void set_title(const std::wstring&);
     void set_client_size(int width, int height);
@@ -76,6 +83,9 @@ private:
     int last_x_{}, last_y_{};
     float dx_{}, dy_{}, wheel_{};
     std::optional<Click> click_;
+    MouseState mouse_;
+    bool tracking_leave_ = false; // TrackMouseEvent(TME_LEAVE) armed
+    void release_capture_if_idle();
 };
 
 } // namespace skate3::viewer

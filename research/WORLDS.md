@@ -97,8 +97,23 @@ Code:
 - (Closed 2026-11-04) The three undefined DLC render locations are undefined in retail too (`default`, as the port does); their skies are
   generated (tools/prepare_dlc_skies.py). Still open: dynamic objects (the skater) are lit as by day in the night worlds; TU3 lights them
   from the world's baked light probes (`mUseWorldLightProbes`, INFERRED), and no port code reads `private/maps/*.irradiance`.
-- DLC challenges: in the bundle (95), activated by the packs' starting graphs (INFERRED trigger); their completion chains beyond the single-step
-  actions are not ported. DLC frames: done (WorldArchive(WorldStreamLocation)).
+- (Closed 2026-12-02, DLC link) DLC challenges. The catalogue is built at run time from the packs (95 DLC challenges; the 22 Danny Way's
+  Greatest Hits records of `dist_dannywaydlc` are left out: their stream ships in no pack). The career is the retail progression
+  (viewer/examples/retail_career.hpp), so the chains are TU3's own Lua: `skate3_progression_run <data> --start --complete-reachable`
+  (Own every active challenge round after round) reaches 290 challenges, the DLC chains included; RECOVERED: each pack's
+  `*_starting_action` opens street_mmcn_01, photo_artg_02 / film_artg_02, film_dark_01 / photo_dark_01, demo_dwmc_01 + the four Mega
+  Compound teleports, Black Box's unlock file otl_bbx_01 / 1up_bbpk_01. Never opened by any career action: the DLC 1-Ups, Dominations,
+  Spot Battles (`_ol`), S.K.A.T.E. and free-skate locations; the DLC Own the Spots only by discovery. HOST (config.ini `dlc_challenges_all`,
+  default on; tools/deck_viewer/dlc_link.hpp): every shipped DLC challenge the career can start is opened at career load (35: photos,
+  films, contests, demos, Dominations, Own the Lots, Own the Spots); completion stays the retail progression's (ctest
+  `dlc_link_challenges`: 35 of 35 complete, 0 script errors). 1-Ups only with a Competitors list (RECOVERED: the career's 1-Ups have an
+  AI rival, the online / party ones, all four DLC 1-Ups among them, have none and their graph ends a lone player's game at the first
+  round), so the DLC 1-Ups, Spot Battles and S.K.A.T.E. are Party Play's (its location lists hold every shipped DLC one; the four
+  `dwgh` battles with no locator are now left out). `skate3_challenge_bridge_check --all` (headless MissionHost + retail graph): every
+  DLC photo, film, contest, demo, Own the Spot and Own the Lot ends Owned / Killed; DLC Dominations run like the career's dom_univ_01.
+  Not checked in game. Retail Challenge Map filters list 1-Up, S.K.A.T.E., photo, film, contests, demos (Pros) and Own the Spot only;
+  Dominations and Own the Lots have no map filter and start at their sign-up in the world, as in the base game. DLC frames: done
+  (WorldArchive(WorldStreamLocation)).
 - DLC world map icons (their tMapInfo is not in world-mapinfo.tsv); the teleport yes/no popup; walk-in teleports keep the HOST drop
   (1 m above the exit locator, on board) instead of the Actor::Teleport route.
 - Public build: DLC maps are derived from the player's DLC packages, which the playtest bundles (mates-only).

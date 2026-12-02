@@ -121,8 +121,9 @@ std::uint16_t PartDb::intern(const std::string& v) {
     return it->second;
 }
 void PartDb::add(Part p) {
-    if (p.source == CosmeticSource::skate3 && (is_custom_cosmetic_material(hex64(p.material)) || is_custom_cosmetic_model(hex64(p.model))))
-        p.source = CosmeticSource::custom; // ==== foreign cosmetics ==== a custom pack's item (the Y filter's "Custom Cosmetics")
+    // ==== foreign cosmetics ==== a custom pack's item (the Y filter's "Custom Cosmetics"), also one made on a Skate 2 / Skate 1 / marquee
+    // model (user 2026-12-02: "allow any of the skate 1-2 or marquee available with the right code"): its part is a copy of that model's
+    if (is_custom_cosmetic_material(hex64(p.material)) || is_custom_cosmetic_model(hex64(p.model))) p.source = CosmeticSource::custom;
     p.index = static_cast<int>(parts.size());
     by_slot[static_cast<std::size_t>(p.slot)].push_back(p.index);
     by_id_[p.model + ':' + p.material] = p.index;
@@ -229,6 +230,9 @@ bool PartDb::load(const CasDb& db, std::vector<int> mounted, int loaded) {
         if (lod0 == m.lods.end()) continue;
         for (const auto& inst : lod0->instances)
             for (const auto& [material, variant] : inst) {
+                // ==== item codes ==== a custom pack's item on this model (apply_custom_cosmetics lists its material in LOD 0): its part is
+                // add_custom_cosmetic_parts', not a game row (taken for one, it was hidden as an in-game variant and the item never listed)
+                if (is_custom_cosmetic_material(material)) continue;
                 std::unordered_map<std::string, std::string> f = m.attributes; // the model's ud, the material's non-empty ones over it
                 if (const auto mat = db.materials.find(material); mat != db.materials.end())
                     for (const auto& [k, v] : mat->second.attributes)
@@ -275,6 +279,9 @@ std::size_t PartDb::add_foreign_parts(const CasDb& db, std::span<const std::uint
         if (lod0 == m.lods.end()) continue;
         for (const auto& inst : lod0->instances)
             for (const auto& [material, variant] : inst) {
+                // ==== item codes ==== a custom pack's item on this model (apply_custom_cosmetics lists its material in LOD 0): its part is
+                // add_custom_cosmetic_parts', not a game row (taken for one, it was hidden as an in-game variant and the item never listed)
+                if (is_custom_cosmetic_material(material)) continue;
                 std::unordered_map<std::string, std::string> f = m.attributes; // the model's ud, the material's non-empty ones over it
                 if (const auto mat = db.materials.find(material); mat != db.materials.end())
                     for (const auto& [k, v] : mat->second.attributes)
@@ -2811,6 +2818,31 @@ void CreateSkaterScreen::remove_listed() {
     changed();
     set_screen_state(top());
 }
+// ==== item codes ==== (HOST, create_skater.hpp)
+int CreateSkaterScreen::highlighted_part() const {
+    if (!is_open() || top() != m_part_thumbs || current_part_ < 0 || static_cast<std::size_t>(current_part_) >= s_.parts.parts.size()) return -1;
+    return current_part_;
+}
+std::string CreateSkaterScreen::item_code(int p) const {
+    if (p < 0 || static_cast<std::size_t>(p) >= s_.parts.parts.size()) return {};
+    const auto& part = s_.parts.parts[static_cast<std::size_t>(p)];
+    std::string variant = part.material;
+    if (const auto* c = custom_cosmetic_by_material(part.material)) { // a pack's item: the retail variant it was made from
+        char hex[17];
+        std::snprintf(hex, sizeof hex, "%016llx", static_cast<unsigned long long>(c->base_material));
+        variant = hex;
+    }
+    return "0x" + part.model + ":0x" + variant;
+}
+std::string CreateSkaterScreen::item_name(int p) const {
+    if (p < 0 || static_cast<std::size_t>(p) >= s_.parts.parts.size()) return {};
+    const auto key = part_description(p);
+    if (key.starts_with("#")) return key.substr(1);
+    if (!localize) return key;
+    std::string out;
+    for (const char16_t c : localize(key)) out.push_back(c < 0x80 ? static_cast<char>(c) : '?');
+    return out;
+}
 std::string CreateSkaterScreen::part_status(int part) const { // GetPartStatus 0x825FF5E8
     if (part < 0) return "none";
     const auto& db = s_.parts;
@@ -4086,7 +4118,8 @@ void CreateSkaterScreen::select(int index) { // OnMenuSelect 0x825FE3C0
         if (current_part_ >= 0 && multi_slot(s_.parts.parts[static_cast<std::size_t>(current_part_)].slot) && stack_.size() >= 2 && stack_[stack_.size() - 2] == m_part_thumbs) {
             pop();
             // pop stands the skater up; the list's own camera and body (the ring list raises the hand) are given back
-            const int want = s_.parts.parts[static_cast<std::size_t>(current_part_)].slot == accessory ? f_accessories : f_jewellery;
+            const int sl = s_.parts.parts[static_cast<std::size_t>(current_part_)].slot;
+            const int want = sl == accessory ? f_accessories : sl == equipment ? f_props : sl == wrist_item ? f_wrist : f_jewellery;
             for (const auto& option : kOptions)
                 if (option.filter == want && option.sub == m_part_thumbs) { s_.camera_key = option.camera_key; s_.body_key = option.body_key; }
         } else pop_to(m_slappys);

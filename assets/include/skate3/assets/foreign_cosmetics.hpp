@@ -205,6 +205,21 @@ struct HeadwearFit {
 // `stand_off` (> 0): a part standing off the skull more than that (its median over the same points) is shrunk evenly to it, then
 // settled again (Skate 3's caps: median 1.5 cm; the trucker stood 2.3 cm off: "too big").
 HeadwearFit fit_marquee_headwear(CasPartGeometry& part, const CasPartGeometry& from, const CasPartGeometry& to, float room, float stand_off = 0.f);
+// ==== marquee items ==== Mike's backpack (marquee.big mike_prop__bag_mike) on the skater as worn (user 2026-12-02: its strap stood off
+// her chest; "do the strap too"). Its strap (one loop round the left shoulder, the pieces weighted to a shoulder / clavicle joint) was
+// made round Mike's own top: a median 6.8 cm off Skate 3's male undershirt, the bag 6 cm behind its back (foreign_cosmetics_tests INFO
+// MARQUEE ISLAND). `body`: what the skater wears there (the top, the undershirt under an open one, the arms), bind pose. The bag and the
+// tools in it move as one until the bag's front stands `bag_off` from the back (8 cm at most), then the strap is wrapped on: each strap
+// point moves along the body's normal under it until the strap's inner face (the nearest of its points within 1.5 cm) stands
+// `stand_off` out, those moves smoothed over 2.5 cm (the band keeps its thickness and runs smooth), fading out within 8 cm of the bag (it
+// stays sewn on), then any strap point still under `stand_off` pushed out. The strap points take the skin weights of the body under them
+// (transfer_skin_weights) and the bag the body-shape targets of the first body part (the top), so both follow the skater. Returns what
+// moved (m): the strap's median distance off the body before / after, the bag's gap before / after, the largest strap move.
+struct BackpackFit {
+    std::size_t strap_points = 0, bag_points = 0, reweighted = 0, targets = 0;
+    float strap_before = 0.f, strap_after = 0.f, gap_before = 0.f, gap_after = 0.f, largest = 0.f;
+};
+BackpackFit fit_marquee_backpack(CasPartGeometry& bag, std::span<const CasPartGeometry* const> body, float stand_off = 0.006f, float bag_off = 0.012f);
 // How far a garment stands out past Skate 3's body (foreign_cosmetics_tests INFO MARQUEE LOOSE): its outline in 2 cm bands of height
 // over the body's middle (a top waist to chest, front to back only: its sleeves hang beside the torso in the bind pose; pants thigh to
 // shin, each leg apart when `legs`), the 90th centile of its points' distance from the middle of `reference` (Skate 3's bare torso

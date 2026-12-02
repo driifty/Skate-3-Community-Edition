@@ -277,6 +277,10 @@ CE_MODELS(m_socks_male, "regular_socks");
 CE_MODELS(m_socks_female, "regular_socks_female");
 CE_MODELS(m_knee_socks_male, "kneehigh_socks");
 CE_MODELS(m_knee_socks_female, "kneehigh_socks_female");
+// ==== marquee items ==== (user 2026-12-02: "expose the cigerette and blackpack by name in the custom cosmetics") two of Skate 3's
+// marquee props (marquee.big, foreign_cosmetics.hpp open_marquee_cas: in the cas_db before the packs are read, under their own names)
+CE_MODELS(m_cigarette, "dan_drehobl__cigarette_prop");
+CE_MODELS(m_backpack, "mike_prop__bag_mike");
 #undef CE_MODELS
 
 constexpr CustomCosmeticAlias kAliases[] = {
@@ -336,6 +340,8 @@ constexpr CustomCosmeticAlias kAliases[] = {
     {"socks_female", "Sock", "regular socks (female)", m_socks_female},
     {"knee_socks_male", "Sock", "knee-high socks (male)", m_knee_socks_male},
     {"knee_socks_female", "Sock", "knee-high socks (female)", m_knee_socks_female},
+    {"cigarette", "Equipment", "Dan Drehobl's cigarette, at the lips (marquee prop)", m_cigarette},
+    {"backpack", "Equipment", "Mike's backpack (marquee prop)", m_backpack},
 };
 
 // ------------------------------------------------------------------ the registry
@@ -426,6 +432,12 @@ CustomCosmeticPack parse_custom_cosmetic_pack(std::string_view info_json, const 
             item.name = text_field(e, "name");
             item.model = lower(text_field(e, "model"));
             item.material = lower(text_field(e, "material"));
+            // ==== item codes ==== (HOST, user 2026-12-02) Edit Skater's Ctrl+C (developer mode) copies "0x<model>:0x<variant>": the
+            // model and the variant in one ("material" given as well wins)
+            if (const auto colon = item.model.find(':'); colon != std::string::npos) {
+                if (item.material.empty()) item.material = item.model.substr(colon + 1);
+                item.model.resize(colon);
+            }
             item.category = lower(text_field(e, "cosmetic_category"));
             if (item.category.empty()) item.category = lower(text_field(e, "comsetic_category")); // the launcher example's spelling
             if (item.model.empty()) throw std::runtime_error("\"model\" is missing (an alias such as skateboard, a model name or 0x<id>)");
@@ -560,6 +572,7 @@ std::vector<std::string_view> custom_cosmetic_category_slots(std::string_view ca
     if (c == "glasses") return {"Glasses"};
     if (c == "gloves" || c == "wrist") return {"WristItem"};
     if (c == "accessory" || c == "accessories") return {"Accessory"};
+    if (c == "prop" || c == "props" || c == "equipment") return {"Equipment"}; // ==== marquee items ==== the Props list
     return {};
 }
 

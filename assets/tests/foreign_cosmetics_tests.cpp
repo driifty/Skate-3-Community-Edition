@@ -1135,6 +1135,20 @@ void with_data(const fs::path& game, const fs::path& skate2, const fs::path& ska
                 if (tops.size() < 900) tops += " " + m.name + "=" + m.attribute("TopType") + "/" + m.attribute("ArmModelRequired");
             }
         }
+        { // INFO MARQUEE SHADERS: the marquee items' shader variants per slot (the backpack is drawn with a skin one, user: "shiny")
+            std::map<std::string, std::map<std::string, int>> shaders;
+            for (const auto id : mq->models) {
+                const auto& m = sources->db->models.at(id);
+                for (const auto& loop : m.material_loops)
+                    for (const auto variant : loop)
+                        if (const auto mat = sources->db->materials.find(variant); mat != sources->db->materials.end()) ++shaders[m.slot][mat->second.shader];
+            }
+            for (const auto& [slot, counts] : shaders) {
+                std::string text;
+                for (const auto& [shader, n] : counts) text += " " + shader + "=" + std::to_string(n);
+                std::printf("INFO MARQUEE SHADERS %s:%s\n", slot.c_str(), text.c_str());
+            }
+        }
         std::string slots;
         for (const auto& [slot, n] : by_slot) slots += " " + slot + "=" + std::to_string(n);
         std::printf("INFO MARQUEE items per slot:%s\nINFO MARQUEE props: %s\nINFO MARQUEE tops (type / arms):%s\n", slots.c_str(), props.c_str(), tops.c_str());
@@ -1211,7 +1225,101 @@ void with_data(const fs::path& game, const fs::path& skate2, const fs::path& ska
                                     piece.points, piece.low[0], piece.low[1], piece.low[2], piece.high[0], piece.high[1], piece.high[2], joints.c_str());
                     }
                 };
-                if (m.name.find("bag_") != std::string::npos) pieces_of(m.name, g);
+                { // INFO MARQUEE VARIANT: each prop's program (its part file's character.<variant>) and its cas_db shader
+                    std::string shader;
+                    if (!m.material_loops.empty() && !m.material_loops.front().empty())
+                        if (const auto mat = sources->db->materials.find(m.material_loops.front().front()); mat != sources->db->materials.end()) shader = mat->second.shader;
+                    std::printf("INFO MARQUEE VARIANT %s: the part's program \"%s\", cas_db shader \"%s\"\n", m.name.c_str(), g.shader_variant.c_str(), shader.c_str());
+                }
+                if (m.name.find("bag_") != std::string::npos) {
+                    pieces_of(m.name, g);
+                    // INFO MARQUEE ISLAND: the backpack's connected pieces (by index), each against Skate 3's male undershirt (bind
+                    // spaces within 1 cm): points, box, the joints they follow, how far off the body they stand (user 2026-12-02: the
+                    // strap stands off her chest)
+                    const CasPartGeometry* shirt = nullptr;
+                    std::optional<CasPartGeometry> shirt_g;
+                    for (const auto& [sid, sm] : sources->db->models) // (Skate 3's male bare torso: the first InnerTorso is only a front panel)
+                        if (!shirt && sm.slot == "OuterTorso" && foreign_model_source(sid) == CosmeticSource::skate3 && sm.attribute("Gender") == "male" &&
+                            sm.name.find("wholetorso") != std::string::npos)
+                            if (const auto sb = sources->read(cas_model_path(sm))) { shirt_g = read_cas_part_geometry(*sb, sm.slot, false); shirt = &*shirt_g; }
+                    const auto& vs = g.model.vertices;
+                    std::vector<std::size_t> up(vs.size());
+                    for (std::size_t v = 0; v < up.size(); ++v) up[v] = v;
+                    const auto root = [&](std::size_t v) { while (up[v] != v) v = up[v] = up[up[v]]; return v; };
+                    for (std::size_t k = 0; k + 2 < g.model.indices.size(); k += 3)
+                        for (int e = 1; e < 3; ++e) up[root(g.model.indices[k + static_cast<std::size_t>(e)])] = root(g.model.indices[k]);
+                    // weld by position too (seams split points)
+                    for (std::size_t a = 0; a < vs.size(); ++a)
+                        for (std::size_t b = a + 1; b < vs.size(); ++b) {
+                            float d = 0.f;
+                            for (int c = 0; c < 3; ++c) d += (vs[a].position[c] - vs[b].position[c]) * (vs[a].position[c] - vs[b].position[c]);
+                            if (d < 1e-8f) up[root(b)] = root(a);
+                        }
+                    std::map<std::size_t, std::vector<std::size_t>> islands;
+                    for (std::size_t v = 0; v < vs.size(); ++v) islands[root(v)].push_back(v);
+                    for (const auto& [r, pts] : islands) {
+                        std::array<float, 3> lo{1e9f, 1e9f, 1e9f}, hi{-1e9f, -1e9f, -1e9f};
+                        std::vector<float> off;
+                        std::map<std::string, float> joints;
+                        for (const auto v : pts) {
+                            for (int c = 0; c < 3; ++c) lo[c] = std::min(lo[c], vs[v].position[c]), hi[c] = std::max(hi[c], vs[v].position[c]);
+                            if (g.model.skin)
+                                for (std::size_t k = 0; k < 4; ++k)
+                                    if (const auto j = g.model.skin->joints[v][k]; j < g.model.skin->joint_names.size()) joints[g.model.skin->joint_names[j]] += g.model.skin->weights[v][k];
+                            if (shirt) {
+                                float best = 1e9f;
+                                for (const auto& s : shirt->model.vertices) {
+                                    float d = 0.f;
+                                    for (int c = 0; c < 3; ++c) d += (vs[v].position[c] - s.position[c]) * (vs[v].position[c] - s.position[c]);
+                                    best = std::min(best, d);
+                                }
+                                off.push_back(std::sqrt(best));
+                            }
+                        }
+                        std::sort(off.begin(), off.end());
+                        std::string js;
+                        for (const auto& [n, w] : joints) if (w >= 1.f) js += " " + n + "=" + std::to_string(static_cast<int>(w));
+                        const auto at = [&](double f) { return off.empty() ? 0.f : off[static_cast<std::size_t>(f * static_cast<double>(off.size() - 1))]; };
+                        std::printf("INFO MARQUEE ISLAND %s: %zu pts, %.3f %.3f %.3f .. %.3f %.3f %.3f; off the bare torso min %.3f median %.3f max %.3f;%s\n",
+                                    m.name.c_str(), pts.size(), lo[0], lo[1], lo[2], hi[0], hi[1], hi[2], at(0), at(0.5), at(1), js.c_str());
+                    }
+                    // the backpack fitted to Skate 3's male bare torso (fit_marquee_backpack): the strap in from its 7 cm, the bag in to the back
+                    if (shirt) {
+                        auto fitted = g;
+                        const std::array<const CasPartGeometry*, 1> body{shirt};
+                        const auto fit = fit_marquee_backpack(fitted, body);
+                        std::printf("INFO MARQUEE BACKPACK FIT: strap %zu points %.1f -> %.1f mm off on median, moved %.1f mm at most, %zu reweighted; "
+                                    "bag %zu points %.1f -> %.1f mm off the back; %zu targets\n",
+                                    fit.strap_points, fit.strap_before * 1000.f, fit.strap_after * 1000.f, fit.largest * 1000.f, fit.reweighted,
+                                    fit.bag_points, fit.gap_before * 1000.f, fit.gap_after * 1000.f, fit.targets);
+                        check(fit.strap_points > 20 && fit.strap_after < fit.strap_before && fit.strap_after < 0.02f,
+                              "backpack: the strap wrapped onto the body (median under 2 cm off)");
+                        check(std::abs(fit.gap_after - 0.012f) < 0.002f && fitted.model.vertices.size() == g.model.vertices.size(),
+                              "backpack: the bag 12 mm off the back, no point lost");
+                    }
+                    // INFO MARQUEE MATERIAL: the backpack's variants (shader, maps, attributes): it draws shiny (user 2026-12-02)
+                    for (const auto& loop : m.material_loops)
+                        for (const auto variant : loop)
+                            if (const auto mat = sources->db->materials.find(variant); mat != sources->db->materials.end()) {
+                                std::string text = "shader " + mat->second.shader + "; maps";
+                                for (const auto& [channel, tex] : mat->second.textures) {
+                                    text += " " + channel;
+                                    if (const auto map = sources->read(cas_texture_path(tex))) {
+                                        const auto t = decode_cas_texture(*map);
+                                        double sum[4] = {};
+                                        for (std::size_t q = 0; q + 3 < t.rgba.size(); q += 4)
+                                            for (int c = 0; c < 4; ++c) sum[c] += t.rgba[q + static_cast<std::size_t>(c)];
+                                        const double n = std::max<double>(1.0, static_cast<double>(t.rgba.size() / 4));
+                                        char mean[96];
+                                        std::snprintf(mean, sizeof mean, "(%ux%u mean %.0f %.0f %.0f %.0f)", t.width, t.height, sum[0] / n, sum[1] / n, sum[2] / n, sum[3] / n);
+                                        text += mean;
+                                    }
+                                }
+                                text += "; attributes";
+                                for (const auto& [k, v] : mat->second.attributes) text += " " + k + "=" + v;
+                                std::printf("INFO MARQUEE MATERIAL %s %016llx: %s\n", m.name.c_str(), static_cast<unsigned long long>(variant), text.c_str());
+                            }
+                }
             }
         }
         // its part rows: one per item, the pictures' names unique, every row in Skate 3's words

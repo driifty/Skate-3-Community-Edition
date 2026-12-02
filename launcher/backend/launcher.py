@@ -124,11 +124,22 @@ class GameLauncher:
                             ", ".join(prepared.cosmetics_blocked))
                 self.activity.add("cosmetics_blocked", "Cosmetics mods not copied: the game's cosmetics folder has its own pack of that name",
                                   {"mods": list(prepared.cosmetics_blocked)})
+            if prepared.replay_fx_mods or prepared.replay_fx_copied:
+                log.info("Replay Editor FX packs in the game's replay_fx folder: %s (copied now: %s)", ", ".join(prepared.replay_fx_mods) or "none",
+                         ", ".join(prepared.replay_fx_copied) or "none")
+            if prepared.replay_fx_blocked:
+                log.warning("FX packs not copied (a pack of the same name is already in the game's replay_fx folder): %s",
+                            ", ".join(prepared.replay_fx_blocked))
             if prepared.cosmetics_not_applied:
                 log.warning("Cosmetics mods are for the Community Edition game: not applied to the recomp: %s", ", ".join(prepared.cosmetics_not_applied))
             raw_args = arguments if arguments is not None else str(self.settings.get("game.launch_arguments"))
             try:
                 args = [str(executable), *shlex.split(raw_args, posix=False)]
+                # Developer mode (Settings > Developer) tells the Community Edition game too: Ctrl+C in Edit Skater copies the
+                # highlighted item's code for the Cosmetic Builder.
+                developer = bool((self.settings.load().get("ui") or {}).get("developer_mode", False))
+                if result.kind == KIND_COMMUNITY and developer and "--developer-mode" not in args:
+                    args.append("--developer-mode")
                 with external_process_dll_search():
                     self._process = subprocess.Popen(
                         args,

@@ -249,7 +249,7 @@ One entry per item:
 | Field | |
 | --- | --- |
 | `image_file` | The texture, under `mod/`. It replaces the model's diffuse map, so it uses the same layout: a deck is the grip on the top half, the graphic on the bottom half and the ply edge in a strip down the right. Any size (it is scaled to at most 2048 a side); the game's own are 512 x 512. Only its colour is used: with the game's shading the item keeps the retail item's gloss (the game keeps that in the diffuse map's alpha), so a deck stays matte wood and grip; for your own gloss use PBR maps. |
-| `model` | What it goes on: an alias (below), the game's model name (e.g. `windbreaker_closed_male`) or its id (`0x9ca4448c26d404ce`). |
+| `model` | What it goes on: an alias (below), the game's model name (e.g. `windbreaker_closed_male`) or its id (`0x9ca4448c26d404ce`). Skate 2, Skate 1 and marquee items work too, by the code Edit Skater copies (developer mode: Ctrl+C on the item): `0x<model>:0x<variant>`, the model and its `material` in one. |
 | `name` | The name in Edit Skater (default: the image's file name). |
 | `thumbnail` | Optional: the picture in Edit Skater's grid. Default: the pack's `thumb.png` when the pack has one item, else the image itself (so the items of a bigger pack stay told apart); any item can name `thumb.png` too. |
 | `cosmetic_category` | Optional: a check that the model is that kind of item (`skateboard`, `shirt`, `pants`, `hat`, `shoes`, `socks` ...). `comsetic_category` is read too. |
@@ -274,8 +274,16 @@ The aliases: `skateboard` (or `deck`), `wheels`, `trucks`; tops `shortsleeve_*`,
 `buttonshirt_*`, `longsleeve_buttonshirt_*`, `hoodie_*`, `zip_hoodie_*`, `sweater_*`, `jacket_*`, `windbreaker_male`; pants
 `jeans_*`, `skinny_jeans_*`, `baggy_jeans_male`, `cargo_pants_male`, `sweatpants_female`, `shorts_*`, `cargo_shorts_*`; hats
 `cap_*`, `cap_backwards_*`, `snapback_*`, `trucker_hat_*`, `beanie_*`, `bucket_hat_*`, `helmet_*`; `shoes`, `hightops`; socks
-`socks_*`, `knee_socks_*` (`*` = `male` or `female`: Edit Skater shows an item only to that gender). The table with each one's
-model is in `research/modding/CUSTOM_COSMETICS.md`.
+`socks_*`, `knee_socks_*` (`*` = `male` or `female`: Edit Skater shows an item only to that gender); props `cigarette` (at the
+lips) and `backpack` (Accessories > Props, `"cosmetic_category": "props"`). The table with each one's model is in
+`research/modding/CUSTOM_COSMETICS.md`.
+
+**Item codes.** With developer mode on in the launcher (Settings > Developer), Edit Skater shows a Ctrl+C key at the top left over
+its item lists: Ctrl+C copies the code of the item the highlight is on (not the one worn), `0x<model>:0x<variant>`, and shows it
+for a few seconds. Paste it into the Cosmetic Builder's Model box (it fills Variant too) or a pack's `model`: any item works,
+Skate 3's own, Skate 2's, Skate 1's and the marquee characters' (a Skate 2 / Skate 1 item needs that game's files set up, as in
+Edit Skater). A pack item on one of those is fitted to the skater as the item itself is and is listed under Custom Cosmetics in
+the Y filter.
 
 **Installing.** In the launcher's Mods page: Import SCE (an `.sce`, a `.zip` of the same layout, or drop the pack's folder on
 the window), then tick it. At the next launch the launcher copies the enabled cosmetics mods into the `cosmetics` folder beside
@@ -343,6 +351,45 @@ deck) and `launcher/examples/example_pbr_cosmetics` (a test-pattern tee with PBR
 The game reads `local/cosmetics` when started from a checkout, the `cosmetics` folder beside the exe in a game folder, or
 `--cosmetics-dir DIR`; `--no-cosmetics` reads none. The game log says what each pack gave (`CUSTOM_COSMETICS ...`).
 
+## Replay FX packs
+
+Looks and cameras for the Replay Editor, like Skater XL's graphics / camera presets: a pack is an `.sce` mod of type `replay_fx`
+(or the same folder put in the game's FX folder by hand). Its **presets** appear in the editor's FX tab (a click lays one over the
+timeline as a clip with an intensity and fades); its **cameras** in the Cameras tab (a click keys that camera at the playhead, with
+its shake and the preset it brings).
+
+```json
+{
+  "id": "my-looks", "name": "My Looks", "version": "1.0.0", "type": "replay_fx", "author": "me",
+  "presets": [
+    {"id": "teal-orange", "name": "Teal Orange", "category": "Colour",
+     "lut": "luts/teal_orange.cube", "lut_strength": 1.0, "look": {"contrast": 1.05, "vignette": 0.2}},
+    {"id": "camcorder", "name": "Camcorder", "category": "Film", "overlay": "overlays/rec.png", "overlay_opacity": 0.9,
+     "look": {"letterbox": 1.3333, "scanlines": 0.5, "chromatic": 0.3, "grain": 0.3}}
+  ],
+  "cameras": [
+    {"id": "vx-low", "name": "VX Low Follow", "mode": "follow", "offset": [0.25, -0.35, -1.3], "aim": [0, 0.1, 0],
+     "pitch": 4, "fov": 105, "smoothing": 0.1, "shake": {"amount": 0.3, "speed": 1.5}, "fx": "camcorder"}
+  ]
+}
+```
+
+- **look** values (each optional; anything left out is left as the timeline has it): `exposure` (-3..3 EV), `contrast` (0.5..2),
+  `saturation` (0..2), `temperature` (-1 cool..1 warm), `tint` (-1 green..1 magenta), `vignette`, `grain`, `chromatic`, `fisheye`,
+  `sharpen`, `scanlines` (each 0..1), `letterbox` (the frame's width / height, e.g. 1.3333 or 2.39; 0 = the screen's), `bloom`
+  (0..3 times the game's), `lut_strength`, `overlay_opacity` (0..1).
+- **lut**: a `.cube` 3D LUT (Resolve / Photoshop / OBS), or a LUT picture 1024 x 32, 256 x 16 or 512 x 512. **overlay**: a PNG or
+  JPEG with transparency, stretched over the frame (inside its letterbox).
+- **cameras**: `mode` is `free`, `orbit`, `follow`, `tripod`, `game` or `head`. `offset` (metres): orbit = from the aim point in
+  world axes; follow / head = in the skater's travel frame (x right, y up, z forward: behind is negative z); free / tripod keep where
+  the camera is. `aim` is added to the skater's hips; `yaw` / `pitch` / `roll` in degrees; `fov` vertical degrees; `smoothing` the lag
+  in seconds; `fx` a preset of this pack (or `"<pack>/<preset>"`).
+- Files go under `mod/` in an `.sce` (`info.json`, `thumb.png` and `mod/` at its root); paths are relative to `mod/` (or the pack
+  folder) and may not leave it. Ids use a-z, 0-9, `-`, `_`, `.`.
+
+The launcher copies enabled `replay_fx` mods into `gamedata\replay_fx` at each launch (a pack placed there by hand is left alone);
+the game also reads `local/replay-fx` and `replay_fx` beside the exe when started from a checkout, or `--replay-fx-dir DIR`
+(repeatable). A pack the game cannot read is listed in the FX tab with its reason. The example: `launcher/examples/example_replay_fx`.
 ## Skate 2 and Skate 1 items, and the Y filter in Edit Skater
 
 If you set up your own Skate 2 (`skate2_data`) and / or Skate 1 (`skate1_data`) in the launcher's settings (or `config.ini`), Edit Skater also
@@ -378,11 +425,18 @@ watches and boards, and Cuz's, Seb's, Mike's, Sammy's, Coach Frank's and the cha
 up), carry an **MQ** badge and the Filter's **Marquee** row. **Accessories > Props** has their props: Andrew Reynolds' cell phone, Attiba's DSLR
 camera, Reda's video camera, Cuz's pop can, Dan Drehobl's cigarette (at the lips), Dennis Busenitz's coffee cup, Josh Kalis' water bottle, the Lizard
 King's pen, Mike's backpack and crowbar, Sammy's bolt cutter, Seb's bullhorn and more. Pick several at once (picking one again takes it off). A held
-prop sits in your skater's right hand. Each item has a picture taken in this game. Online, a Skate 2 player sees the slot's default item in place of
-a marquee one.
+prop sits in your skater's right hand. Mike's backpack sits against your skater's back with its strap on the shoulder over whatever top is worn, and
+is drawn as cloth (the original game draws it with Mike's skin material, which made it shiny). Each item has a picture taken in this game. Online, a
+Skate 2 player sees the slot's default item in place of a marquee one.
+
+**Wrist items** can be worn several at once too (a wristband on each wrist, a watch with them), as rings, necklaces and props are.
 
 ## For developers
 
+- Replay FX packs: `replay/studio/include/skate3/replay/studio/fx.hpp` (the game: load_fx_packs, the look), `pictures.hpp`
+  (LUTs / overlays), `launcher/backend/replay_fx.py` (the launcher), ctest `replay_studio_tests`, launcher `tests/test_replay_fx.py`,
+  `research/REPLAY_STUDIO.md`. A new look value goes in `kLookFields`, `replay_fx.frag`, `FrameParams::ReplayFx` and the launcher's
+  `LOOK_FIELDS`.
 - Custom cosmetics: `assets/include/skate3/assets/custom_cosmetics.hpp` (the game), `launcher/backend/cosmetics.py` (the
   launcher), ctest `custom_cosmetics`, launcher `tests/test_cosmetics.py`, `research/modding/CUSTOM_COSMETICS.md`. A new alias
   goes in both alias lists (a launcher test keeps them equal) and the table in the research note.

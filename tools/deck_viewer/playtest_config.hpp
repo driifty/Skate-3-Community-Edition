@@ -132,6 +132,7 @@ struct Config {
     std::optional<float> background_fps;       // ==== gpu load ==== unset = default_background_fps, 0 = off
     std::optional<float> gpu_limit;            // ==== gpu load ==== percent of the GPU's time the game may use; unset / 100 = no limit
     std::optional<bool> fps_counter;
+    std::optional<bool> advanced_replay_editor; // ==== replay studio ==== replay_editor = normal | advanced
     std::optional<bool> colour_grade; // ==== colour grade toggle ==== the map's colour cube (Video Settings > Colour Grade)
     std::optional<bool> performance_mode;      // ==== performance mode ==== unset = off
     std::optional<int> fov_percent;            // ==== field of view ==== unset = 100, clamped to fov_percent_min..max
@@ -161,6 +162,7 @@ struct Config {
     std::optional<std::string> skate1_data;        // ==== skate 1 world ==== the user's Skate 1 disc image, or a folder holding content/world/stream/BAM.xst; empty = no Skate 1
     std::optional<std::string> cosmetics_sources;  // ==== foreign cosmetics ==== the Edit Skater filter (Y): "skate3,skate2,skate1,custom", the ones that are on; unset = all
     std::optional<bool> living_world;              // ==== iso playtest ==== unset = off
+    std::optional<bool> dlc_challenges_all;        // ==== DLC link ==== unset = on (dlc_link.hpp)
     std::optional<float> input_delay_ms;           // [dev] ==== input delay ==== 0..input_delay_ms_max, unset = 0
     std::optional<int> pad_poll_hz;                // [dev] ==== pad poll rate ==== 0..pad_poll_hz_max, unset = default_pad_poll_hz
     std::optional<bool> startup_sequence;          // [dev] ==== startup sequence ==== unset = off (every build)
@@ -221,9 +223,19 @@ inline const char* default_text =
     "# only 300 m around you. Off = the normal look. Also in Game Settings > Video Settings.\n"
     "performance_mode = off\n"
     "\n"
+    "# DLC challenges (on / off): every career challenge of your DLC packs (Maloof NYC, Art Gallery, After Dark, Danny Way's\n"
+    "# Mega Compound: photos, films, contests, demos, Dominations, Own the Lots, Own the Spots) is open from the start of the\n"
+    "# career. Off = the real game: each pack opens its challenges one at a time as you complete them. The DLC 1-Ups, Spot\n"
+    "# Battles and S.K.A.T.E. are played in Party Play.\n"
+    "dlc_challenges_all = on\n"
+    "\n"
     "# Field of view (percent of the game's camera, 70 to 130): 100 = the real game's view, higher = wider. Also in Game\n"
     "# Settings > Video Settings.\n"
     "fov_percent = 100\n"
+    "\n"
+    "# Replay Editor (normal / advanced): normal opens the game's own editor (its menu has the Advanced Editor: keyframes,\n"
+    "# mouse and keyboard, FX packs, projects); advanced opens the Advanced Editor first.\n"
+    "replay_editor = normal\n"
     "\n"
     "# Online speed (on / off): the game runs 3.3% faster, like the real game online (and the comp community's mod).\n"
     "online_speed = on\n"
@@ -407,6 +419,9 @@ inline Config load(const std::filesystem::path& path) {
             } catch (const std::exception&) {
                 std::cout << "CONFIG line " << number << ": max_fps needs a number (0 = uncapped), got \"" << value << "\"\n";
             }
+        } else if (key == "replay_editor") { // ==== replay studio ====
+            if (value == "normal" || value == "advanced") config.advanced_replay_editor = value == "advanced";
+            else std::cout << "CONFIG line " << number << ": replay_editor needs normal or advanced, got \"" << value << "\"\n";
         } else if (key == "vsync") { // ==== gpu load ====
             config.vsync = parse_bool(value);
             if (!config.vsync) std::cout << "CONFIG line " << number << ": vsync needs on or off, got \"" << value << "\"\n";
@@ -508,6 +523,9 @@ inline Config load(const std::filesystem::path& path) {
         } else if (key == "living_world") { // ==== iso playtest ====
             config.living_world = parse_bool(value);
             if (!config.living_world) std::cout << "CONFIG line " << number << ": living_world needs on or off, got \"" << value << "\"\n";
+        } else if (key == "dlc_challenges_all") { // ==== DLC link ====
+            config.dlc_challenges_all = parse_bool(value);
+            if (!config.dlc_challenges_all) std::cout << "CONFIG line " << number << ": dlc_challenges_all needs on or off, got \"" << value << "\"\n";
         } else if (key == "discord_status") { // ==== discord ====
             config.discord_status = parse_bool(value);
             if (!config.discord_status) std::cout << "CONFIG line " << number << ": discord_status needs on or off, got \"" << value << "\"\n";

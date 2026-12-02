@@ -1773,6 +1773,167 @@ std::size_t transfer_all_morphs(CasPartGeometry& part, const CasPartGeometry& re
     return shapes.size();
 }
 
+BackpackFit fit_marquee_backpack(CasPartGeometry& bag, std::span<const CasPartGeometry* const> body, float stand_off, float bag_off) {
+    BackpackFit out;
+    if (!bag.model.skin || bag.model.vertices.empty()) return out;
+    const auto& skin = *bag.model.skin;
+    if (skin.joints.size() != bag.model.vertices.size() || skin.weights.size() != bag.model.vertices.size()) return out;
+    // the body as one list of triangles with outward normals (each part its own pieces)
+    std::vector<V3> body_at;
+    std::vector<std::uint32_t> body_idx;
+    for (const auto* part : body) {
+        if (!part) continue;
+        const auto base = static_cast<std::uint32_t>(body_at.size());
+        for (const auto& v : part->model.vertices) body_at.push_back({v.position[0], v.position[1], v.position[2]});
+        for (const auto i : part->model.indices) body_idx.push_back(base + i);
+    }
+    constexpr float reach = 0.25f;
+    const auto tris = body_triangles(body_at, body_idx, reach);
+    if (tris.empty()) return out;
+    struct Near { bool found = false; V3 spot{}, n{}; float s = 0.f; };
+    const auto nearest = [&](const V3& p) {
+        Near best;
+        float dd_best = reach * reach;
+        for (const auto& t : tris) {
+            if (p[0] < t.lo[0] || p[0] > t.hi[0] || p[1] < t.lo[1] || p[1] > t.hi[1] || p[2] < t.lo[2] || p[2] > t.hi[2]) continue;
+            const V3 c = closest_on_triangle(p, t.a, t.b, t.c);
+            const V3 d = sub(p, c);
+            const float dd = dot(d, d);
+            if (dd >= dd_best || on_open_edge(t, c)) continue;
+            // a point far behind a sheet is not inside the body: it is behind a front panel (an undershirt is only the front), the
+            // bag behind the back read as 25 cm inside it
+            if (dot(d, t.n) < -0.03f) continue;
+            dd_best = dd;
+            best = {true, c, t.n, dot(d, t.n)};
+        }
+        return best;
+    };
+    // the bag's pieces (welded, by index): the strap is the pieces weighted to a shoulder / clavicle joint, the rest (the bag, the tools)
+    // moves as one
+    const auto positions = positions_of(bag);
+    const auto w = weld(positions);
+    const std::size_t groups = w.at.size();
+    std::vector<std::uint32_t> root(groups);
+    for (std::uint32_t i = 0; i < groups; ++i) root[i] = i;
+    const auto find = [&](std::uint32_t i) { while (root[i] != i) i = root[i] = root[root[i]]; return i; };
+    const auto& idx = bag.model.indices;
+    for (std::size_t i = 0; i + 2 < idx.size(); i += 3)
+        for (int k = 0; k < 3; ++k) {
+            const auto a = w.group_of[idx[i + static_cast<std::size_t>(k)]], b = w.group_of[idx[i + static_cast<std::size_t>((k + 1) % 3)]];
+            if (find(a) != find(b)) root[find(a)] = find(b);
+        }
+    const auto upper = [](std::string s) { for (auto& c : s) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c))); return s; };
+    std::unordered_set<std::uint32_t> strap_pieces;
+    for (std::size_t v = 0; v < positions.size(); ++v)
+        for (int k = 0; k < 4; ++k)
+            if (const auto j = skin.joints[v][static_cast<std::size_t>(k)]; skin.weights[v][static_cast<std::size_t>(k)] >= 0.1f && j < skin.joint_names.size()) {
+                const auto n = upper(skin.joint_names[j]);
+                if (n.find("SHOULDER") != std::string::npos || n.find("CLAVICLE") != std::string::npos) strap_pieces.insert(find(w.group_of[v]));
+            }
+    if (strap_pieces.empty()) return out;
+    std::vector<char> strap(groups, 0);
+    for (std::uint32_t g = 0; g < groups; ++g) strap[g] = strap_pieces.contains(find(g)) ? 1 : 0;
+    for (std::uint32_t g = 0; g < groups; ++g) (strap[g] ? out.strap_points : out.bag_points) += 1;
+    std::vector<V3> at = w.at;
+    const auto median_off = [&]() {
+        std::vector<float> s;
+        for (std::uint32_t g = 0; g < groups; ++g)
+            if (strap[g]) if (const auto n = nearest(at[g]); n.found) s.push_back(n.s);
+        if (s.empty()) return 0.f;
+        std::nth_element(s.begin(), s.begin() + static_cast<std::ptrdiff_t>(s.size() / 2), s.end());
+        return s[s.size() / 2];
+    };
+    out.strap_before = median_off();
+    // 1. the bag (and everything with it) in to the back: its point standing nearest the body sets the move, along the body's normal there
+    {
+        Near closest;
+        for (std::uint32_t g = 0; g < groups; ++g)
+            if (!strap[g])
+                if (const auto n = nearest(at[g]); n.found && (!closest.found || n.s < closest.s)) closest = n;
+        if (closest.found) {
+            out.gap_before = closest.s;
+            const float by = std::clamp(bag_off - closest.s, -0.08f, 0.08f);
+            const V3 move = mul(closest.n, by);
+            for (auto& p : at) p = add(p, move);
+            out.gap_after = closest.s + by;
+        }
+    }
+    // 2. the strap wrapped on: each point's need along the body's normal under it (its inner face's distance), faded near the bag
+    std::vector<V3> move(groups, V3{0.f, 0.f, 0.f});
+    {
+        std::vector<Near> near_of(groups);
+        for (std::uint32_t g = 0; g < groups; ++g) if (strap[g]) near_of[g] = nearest(at[g]);
+        for (std::uint32_t g = 0; g < groups; ++g) {
+            if (!strap[g] || !near_of[g].found) continue;
+            float inner = near_of[g].s;
+            for (std::uint32_t h = 0; h < groups; ++h)
+                if (strap[h] && near_of[h].found) {
+                    const V3 d = sub(at[h], at[g]);
+                    if (dot(d, d) < 0.015f * 0.015f) inner = std::min(inner, near_of[h].s);
+                }
+            float to_bag = 1e9f;
+            for (std::uint32_t h = 0; h < groups; ++h)
+                if (!strap[h]) {
+                    const V3 d = sub(at[h], at[g]);
+                    to_bag = std::min(to_bag, dot(d, d));
+                }
+            const float fade = std::clamp((std::sqrt(to_bag) - 0.01f) / 0.07f, 0.f, 1.f);
+            move[g] = mul(near_of[g].n, (stand_off - inner) * fade);
+        }
+        // smoothed: each strap point by the moves of the strap points within 2.5 cm (a cone falloff)
+        std::vector<V3> smooth(groups, V3{0.f, 0.f, 0.f});
+        constexpr float bell = 0.025f;
+        for (std::uint32_t g = 0; g < groups; ++g) {
+            if (!strap[g]) continue;
+            V3 sum{0.f, 0.f, 0.f};
+            float total = 0.f;
+            for (std::uint32_t h = 0; h < groups; ++h) {
+                if (!strap[h]) continue;
+                const V3 d = sub(at[h], at[g]);
+                const float r = std::sqrt(dot(d, d));
+                if (r >= bell) continue;
+                const float f = (1.f - r / bell) * (1.f - r / bell);
+                sum = add(sum, mul(move[h], f));
+                total += f;
+            }
+            smooth[g] = total > 0.f ? mul(sum, 1.f / total) : move[g];
+        }
+        for (std::uint32_t g = 0; g < groups; ++g)
+            if (strap[g]) {
+                at[g] = add(at[g], smooth[g]);
+                out.largest = std::max(out.largest, std::sqrt(dot(smooth[g], smooth[g])));
+            }
+        // 3. nothing of the strap left inside: a point under `stand_off` (where the smoothing took a dip in the body) pushed out
+        for (std::uint32_t g = 0; g < groups; ++g)
+            if (strap[g])
+                if (const auto n = nearest(at[g]); n.found && n.s < stand_off) at[g] = add(at[g], mul(n.n, stand_off - n.s));
+    }
+    out.strap_after = median_off();
+    for (std::size_t v = 0; v < positions.size(); ++v)
+        for (int k = 0; k < 3; ++k) bag.model.vertices[v].position[k] = at[w.group_of[v]][static_cast<std::size_t>(k)];
+    // the strap bends with the body under it (its weights; the bag keeps its spine weights, the joint table only grows)
+    {
+        CasPartGeometry copy = bag;
+        transfer_skin_weights(copy, body);
+        auto& mine = *bag.model.skin;
+        const auto& theirs = *copy.model.skin;
+        const auto old_joints = mine.joints;
+        const auto old_weights = mine.weights;
+        mine.joint_names = theirs.joint_names;
+        mine.joint_parents = theirs.joint_parents;
+        mine.inverse_bind = theirs.inverse_bind;
+        for (std::size_t v = 0; v < positions.size(); ++v) {
+            const bool on_strap = strap[w.group_of[v]] != 0;
+            mine.joints[v] = on_strap ? theirs.joints[v] : old_joints[v];
+            mine.weights[v] = on_strap ? theirs.weights[v] : old_weights[v];
+            if (on_strap && (theirs.joints[v] != old_joints[v] || theirs.weights[v] != old_weights[v])) ++out.reweighted;
+        }
+    }
+    // and with Body Shape: the body-shape targets of the first body part (the top) for the whole bag
+    if (!body.empty() && body.front()) out.targets = transfer_morphs(bag, *body.front(), "worn_top");
+    return out;
+}
+
 std::optional<std::array<float, 2>> skate1_scalp_uv(const SkateTexture& diffuse) {
     const std::uint32_t w = diffuse.width, h = diffuse.height;
     if (!w || !h || diffuse.rgba.size() < std::size_t(w) * h * 4) return std::nullopt;

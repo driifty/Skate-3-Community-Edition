@@ -1129,6 +1129,7 @@ struct DebugViewer::Impl {
     // ==== replay-camera-menu ==== set_replay_look (one frame) and the inputs of the default colour matrix (post_fx/colour_matrix, the
     // stand-in for TU3's block A at Presentation+0x7A90, whose fill was not traced: PROVISIONAL)
     std::optional<DebugViewer::ReplayLook> replay_look;
+    std::optional<render::FrameParams::ReplayFx> replay_fx; // ==== replay studio ==== set_replay_fx (one frame)
     std::optional<std::array<float, 3>> lens_warp; // ==== Party Play ==== postfx/main's fisheye warp (the fisheye pass's f_Fisheye_Warp)
     std::vector<render::RibbonVertex> replay_overlay;
     struct ColourInputs { float c = 1.f, m = 0.5f, s = 1.f; std::array<float, 4> b{}, k{1.f, 1.f, 1.f, 0.f}; };
@@ -1351,6 +1352,7 @@ struct DebugViewer::Impl {
     std::chrono::steady_clock::time_point frame_times_last{};
     bool low_camera = false;
     bool text_input = false; // host text entry: the viewer's own key controls are suspended
+    float host_wheel = 0.f, host_look_dx = 0.f, host_look_dy = 0.f; // ==== replay studio ==== this frame's wheel / right-drag (the game: not the viewer's)
     bool board_trucks_hidden = false; // ==== cheat codes ==== mcfly: the trucks and wheels drawn at zero scale (0x8278E270)
     // ==== cheat codes ==== onion (set_hat_scale): the scale the character's hat vertices are at now (1 = as built; a new character
     // or set_character_positions puts it back to 1), and each living-world skater bundle's
@@ -2848,7 +2850,8 @@ struct DebugViewer::Impl {
             renderer->set_vsync(options.vsync);} // ==== vsync switch ==== the carried renderer takes this map's choice (Mods > Other)
         else renderer = std::make_shared<VulkanRenderer>(window->native(), window->width(), window->height(),
                                                     VulkanRenderer::Options{options.validation, options.vsync, options.resolution,
-                                                                            options.msaa_samples, options.upscale, options.prepare_map_pipelines});
+                                                                            options.msaa_samples, options.upscale, options.prepare_map_pipelines,
+                                                                            options.max_anisotropy});
         assets::set_apt_screen(renderer->render_extent()); // widescreen: the UI the host builds lays out on this image
         renderer->upload_collision(mesh.vertices,options.loading_tick);
         renderer->upload_lines(lines);
@@ -3308,6 +3311,10 @@ struct DebugViewer::Impl {
         const auto [mdx, mdy] = w.consume_mouse_delta();
         if (options.debug_controls && w.look_active()) camera.rotate(-mdx * 0.0035f, -mdy * 0.0035f);
         float wheel = w.consume_wheel();
+        // ==== replay studio ==== in the game the wheel and the right-button drag are the host's (mouse_input()), this frame's only
+        host_wheel = options.debug_controls ? 0.f : wheel;
+        host_look_dx = options.debug_controls ? 0.f : mdx;
+        host_look_dy = options.debug_controls ? 0.f : mdy;
         if (!options.debug_controls) wheel = 0.f; // the game: the mouse does not move the camera
         // Follow stays armed while the body is absent (e.g. before the first snapshot);
         // the camera is free until it appears.
@@ -3989,6 +3996,11 @@ struct DebugViewer::Impl {
                 q.deck_occlusion.enabled = false;
             }
         }
+        if (!photo_frame && replay_fx) { // ==== replay studio ==== the reworked Replay Editor's look, this frame only (set_replay_fx)
+            auto& q = photo_params ? *photo_params : photo_params.emplace(params); // a copy: `params` persists
+            q.replay_fx = *std::exchange(replay_fx, std::nullopt);
+            q.replay_fx.enabled = true;
+        }
         // ==== cheat codes ==== zombie mode's picture (set_zombie_look): the Replay Editor's pass list with the zombie grade's rows,
         // near (7..9) and far (10..12), in place of the default grade's. Not over a skater photo or the Replay Editor's own look,
         // and not while the Kill It grade runs (VisualFX_Animation 0x827F5450 tests Kill It before the zombie bit).
@@ -4492,6 +4504,28 @@ std::optional<std::uint32_t> DebugViewer::dropper_material_base(const std::strin
 }
 const std::vector<assets::SkateRail>& DebugViewer::map_rails() const { return impl_->map_rails; }
 const std::vector<assets::SkateExtension>& DebugViewer::map_grind_extensions() const { return impl_->map_grind_extensions; }
+DebugViewer::MouseInput DebugViewer::mouse_input() const {
+    MouseInput in;
+    if (!impl_->window || !impl_->renderer) return in;
+    const auto m = impl_->window->mouse();
+    const auto hwnd = static_cast<HWND>(impl_->window->native().hwnd);
+    in.focused = hwnd && GetForegroundWindow() == hwnd;
+    in.left = m.left;
+    in.middle = m.middle;
+    in.right = m.right;
+    in.wheel = impl_->host_wheel;
+    in.look_dx = impl_->host_look_dx;
+    in.look_dy = impl_->host_look_dy;
+    const auto internal = impl_->renderer->render_extent();
+    if (m.inside && in.focused && internal.width && internal.height) {
+        // the window pixel -> the drawn image (bars excluded) -> UI units (720 high, the image's width at that scale)
+        if (const auto px = output_to_internal(static_cast<float>(m.x), static_cast<float>(m.y), impl_->renderer->presented_rect(), internal)) {
+            const float s = 720.f / static_cast<float>(internal.height);
+            in.pointer = std::array<float, 2>{px->first * s, px->second * s};
+        }
+    }
+    return in;
+}
 bool DebugViewer::key_pressed(int vk) const { return impl_->window->key_pressed(vk); }
 bool DebugViewer::key_down(int vk) const { return impl_->window->key_down(vk); }
 bool DebugViewer::take_key_press(int vk) { return impl_->window->take_key_press(vk); }
@@ -4621,6 +4655,10 @@ bool DebugViewer::export_posed_obj(const std::filesystem::path& dir, bool board,
     return true;
 }
 void DebugViewer::set_replay_look(std::optional<ReplayLook> look) { impl_->replay_look = std::move(look); } // ==== replay-camera-menu ====
+void DebugViewer::set_replay_fx(std::optional<render::FrameParams::ReplayFx> fx) { impl_->replay_fx = fx; } // ==== replay studio ====
+void DebugViewer::set_replay_fx_textures(const assets::SkateTexture* lut, const assets::SkateTexture* overlay) {
+    if (impl_->renderer) impl_->renderer->set_replay_fx_textures(lut, overlay);
+}
 void DebugViewer::set_zombie_look(bool on) { impl_->zombie_look = on; } // ==== cheat codes ====
 void DebugViewer::set_presentation_held(bool held) { impl_->presentation_held = held; }
 float DebugViewer::render_aspect() const { impl_->join_render();

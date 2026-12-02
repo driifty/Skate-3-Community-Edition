@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .cosmetics import COSMETICS_TYPE, sync_cosmetics
+from .replay_fx import REPLAY_FX_TYPE, sync_replay_fx
 from .errors import LauncherError
 from .mod_manager import ModManager
 from .patch_format import validate_patch_file
@@ -30,6 +31,11 @@ class RuntimePreparation:
     cosmetics_copied: tuple[str, ...] = ()
     cosmetics_blocked: tuple[str, ...] = ()
     cosmetics_not_applied: tuple[str, ...] = ()
+    # ==== replay studio ==== (backend/replay_fx.py) the enabled FX packs now in the game's replay_fx folder, those copied this launch,
+    # and enabled ones whose folder there is the player's own.
+    replay_fx_mods: tuple[str, ...] = ()
+    replay_fx_copied: tuple[str, ...] = ()
+    replay_fx_blocked: tuple[str, ...] = ()
 
 
 def _sha256(path: Path) -> str:
@@ -68,7 +74,11 @@ class RuntimeManager:
             # its Edit Skater items: the enabled cosmetics mods copied into the cosmetics folder beside the exe
             cosmetics = [(m, installed[m].version) for m in profile.enabled_mods if m in installed and installed[m].type == COSMETICS_TYPE]
             synced = sync_cosmetics(executable.resolve().parent, self.paths.mods, cosmetics)
-            return RuntimePreparation(profile.id, (), 0, False, skipped, synced.staged, synced.copied, synced.blocked)
+            # its Replay Editor FX packs: the enabled replay_fx mods copied into the replay_fx folder beside the exe
+            packs = [(m, installed[m].version) for m in profile.enabled_mods if m in installed and installed[m].type == REPLAY_FX_TYPE]
+            fx = sync_replay_fx(executable.resolve().parent, self.paths.mods, packs)
+            return RuntimePreparation(profile.id, (), 0, False, skipped, synced.staged, synced.copied, synced.blocked,
+                                      replay_fx_mods=fx.staged, replay_fx_copied=fx.copied, replay_fx_blocked=fx.blocked)
         game_dir = executable.resolve().parent
         proxy_source = self.runtime_assets / "XInput1_4.dll"
         runtime_source = self.runtime_assets / "SCEPatchRuntime.dll"

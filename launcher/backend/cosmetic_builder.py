@@ -312,3 +312,13 @@ def start_preview(run: PreviewRun) -> subprocess.Popen[bytes]:
 
 def model_choices() -> Iterable[tuple[str, str]]:
     return MODEL_ALIASES.items()
+
+
+ITEM_CODE_RE = re.compile(r"^\s*(0x[0-9a-fA-F]{1,16})\s*:\s*(0x[0-9a-fA-F]{1,16})\s*$")
+
+
+def split_item_code(text: str) -> tuple[str, str] | None:
+    """An item code copied in Edit Skater (developer mode, Ctrl+C on the highlighted item): "0x<model>:0x<variant>" -> (model,
+    variant), lower case; None for anything else (an alias, a model name, a bare id)."""
+    match = ITEM_CODE_RE.match(text or "")
+    return (match.group(1).lower(), match.group(2).lower()) if match else None

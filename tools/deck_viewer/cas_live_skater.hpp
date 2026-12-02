@@ -328,6 +328,15 @@ private:
         // so a prop with its character's face binds would have bent the head's lips toward his. A man's prop, ring, glasses or wrist item
         // on a woman likewise sits in her hand, not where his would be.
         if (source == assets::CosmeticSource::marquee && g->model.skin) marquee_rebind(*g, p.female, model->second.name);
+        // ==== marquee items ==== (user 2026-12-02: Mike's backpack "looks shiny", "a bug from retail with this backpack but fix it in
+        // ours") the backpack shares Mike's arm material in marquee.big: the skin program (its part file "default_skin", the cas_db's
+        // marquee_skin_light: an environment map and skin sheen) on a nylon bag (foreign_cosmetics_tests INFO MARQUEE VARIANT / MATERIAL:
+        // the only prop drawn so; the other cloth props are "default_cloth"). Drawn with that cloth program instead, its gloss Skate 3's
+        // cloth average (material()).
+        if (source == assets::CosmeticSource::marquee && p.slot.starts_with("Equipment") && g->shader_variant == "default_skin") {
+            g->shader_variant = "default_cloth";
+            std::cout << "CAS marquee " << p.slot << " " << model->second.name << ": drawn as cloth, not with its character's skin program\n";
+        }
         // ==== marquee items ==== (user 2026-12-02: "stuff doesn't fit especially like hats") a marquee hat or cut was made over its own
         // character's head (every pro has his own head mesh): the skater's forehead came through the front of some caps, other caps' crowns
         // sat inside his head under the hat hair. Put on Skate 3's head of the skater's gender as one piece, by how the skulls differ
@@ -616,6 +625,24 @@ private:
                         t = std::move(normal);
                     }
                 }
+        // ==== marquee items ==== a prop drawn with its character's skin material, now as cloth (geometry(): Mike's backpack): no
+        // environment map, and its gloss (the cloth program reads the diffuse alpha, 255 across the skin atlas) Skate 3's cloth average
+        if (g.shader_variant == "default_cloth" && m->second.shader == "marquee_skin_light") {
+            std::erase_if(in.textures, [](const auto& t) { return t.first == "environment" || t.first == "blurmask"; });
+            for (auto& [channel, t] : in.textures) {
+                if (channel == "diffuse")
+                    for (std::size_t i = 3; i < t.rgba.size(); i += 4) t.rgba[i] = 34;
+                // (user 2026-12-02, the bag drawn as cloth: "it still looks off rendered ... like normals") its normal map is an RGB one
+                // (INFO MARQUEE MATERIAL: mean 128 127 251, alpha 255); the cloth program reads Skate 3's packing (y in green, x in
+                // alpha), so every normal leant one way: repacked as Skate 1's are
+                if (channel == "normal" && t.rgba.size() >= 4) {
+                    std::uint64_t blue = 0, alpha = 0;
+                    for (std::size_t i = 0; i + 3 < t.rgba.size(); i += 4) blue += t.rgba[i + 2], alpha += t.rgba[i + 3];
+                    const auto n = t.rgba.size() / 4;
+                    if (alpha > 250 * n && blue > 200 * n) assets::skate1_normal_to_skate3(t);
+                }
+            }
+        }
         // ==== Custom Cosmetics meshes ==== the skin a top leaves bare: the bare torso without what is painted on it (a bra)
         if (p.slot.ends_with("Skin")) assets::clean_custom_cosmetic_skin(in.textures);
         if (stamp != r.stamps.end() && !stamp->second.local_png.empty()) {
@@ -719,6 +746,7 @@ private:
         const auto began = std::chrono::steady_clock::now();
         std::vector<Geometry> parts;
         std::vector<const assets::CasPartGeometry*> raw;
+        std::vector<const Request::Part*> raw_part; // ==== marquee items ==== the request part of each raw one (the parts loop only)
         std::vector<assets::MaterialMap> maps;
         std::vector<std::pair<std::string, assets::SkateTexture>> albedo;
         std::vector<std::string> masked; // Retail_<slot> whose material binds an alpha map: MASK at 0.5 (glb_to_skater alphaMode)
@@ -803,6 +831,7 @@ private:
                                   : cm != db_->materials.end() && cm->second.shader.size() > 5 && cm->second.shader.ends_with("_ropa")));
             if (!only_slots.empty()) g = grown_for_picture(*g, p.slot);
             raw.push_back(g.get());
+            raw_part.push_back(&p);
             parts.push_back(std::move(g));
         }
         // ==== Custom Cosmetics meshes ==== (HOST, 2026-11-29: specks of skin through the user's off-shoulder) the arms worn with a
@@ -869,6 +898,47 @@ private:
                     raw[i] = trimmed.get();
                     parts[i] = trimmed;
                 }
+            }
+        }
+        // ==== marquee items ==== (user 2026-12-02: Mike's backpack on her, the strap standing off her chest, "do the strap too") the
+        // backpack fitted to what the skater wears (assets::fit_marquee_backpack): the bag in to the back, the strap wrapped on the top,
+        // the undershirt under an open one and the arms; by bag + those parts
+        // HOST diagnostic SKATE3_NO_BACKPACK_FIT=1: the backpack as marquee.big has it (A/B pictures)
+        static const bool no_backpack_fit = [] { char* e = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&e, &n, "SKATE3_NO_BACKPACK_FIT") == 0 && e && *e == '1'; std::free(e); return on; }();
+        if (raw_part.size() == raw.size() && !no_backpack_fit) {
+            std::vector<const assets::CasPartGeometry*> torso;
+            std::string worn;
+            for (const auto want : {"OuterTorso", "InnerTorso", "Arm"}) // the top first: its body-shape targets go to the bag
+                for (std::size_t i = 0; i < raw.size(); ++i)
+                    if (raw[i]->slot == want) {
+                        torso.push_back(raw[i]);
+                        worn += ' ' + std::to_string(raw_part[i]->asset) + ':' + std::to_string(raw_part[i]->material);
+                    }
+            for (std::size_t i = 0; !torso.empty() && i < raw.size(); ++i) {
+                const auto* req = raw_part[i];
+                if (!req->slot.starts_with("Equipment") || assets::foreign_model_source(req->asset) != assets::CosmeticSource::marquee) continue;
+                const auto model = db_->models.find(req->asset);
+                if (model == db_->models.end() || model->second.name.find("bag_") == std::string::npos) continue;
+                const auto key = "bag " + std::to_string(req->asset) + ' ' + std::to_string(req->material) + (req->female ? " female" : "") +
+                                 " body" + std::to_string(static_cast<int>(req->body)) + worn;
+                Geometry fitted;
+                {
+                    std::lock_guard lock(cache_mutex_);
+                    if (const auto it = arms_trimmed_.find(key); it != arms_trimmed_.end()) fitted = it->second;
+                }
+                if (!fitted) {
+                    auto copy = std::make_shared<assets::CasPartGeometry>(*raw[i]);
+                    const auto fit = assets::fit_marquee_backpack(*copy, torso);
+                    std::cout << "CAS marquee " << req->slot << " " << model->second.name << ": on the skater as worn (strap " << fit.strap_points
+                              << " points, " << fit.strap_before * 1000.f << " -> " << fit.strap_after * 1000.f << " mm off the body on median, moved "
+                              << fit.largest * 1000.f << " mm at most, " << fit.reweighted << " reweighted; bag " << fit.gap_before * 1000.f << " -> "
+                              << fit.gap_after * 1000.f << " mm off the back; " << fit.targets << " body-shape targets)\n";
+                    fitted = copy;
+                    std::lock_guard lock(cache_mutex_);
+                    arms_trimmed_.emplace(key, fitted);
+                }
+                raw[i] = fitted.get();
+                parts[i] = fitted;
             }
         }
         // ==== Custom Cosmetics meshes ==== (HOST, user 2026-11-29: "could you add the short shorts that skate 3 already has otherwise
