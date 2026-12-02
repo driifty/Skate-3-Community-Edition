@@ -4,6 +4,7 @@
 //
 //   skate3_progression_run <game data folder> [--trace] [--no-dlc] [--frames N]
 //                          [--start] [--complete <challenge>[:killed]] ... [--rewards a,b,c,d,e,f] [--list]
+//                          [--complete-reachable]
 //
 // --start runs `starting_stategraph` (a new career) and each DLC pack's `*_starting_stategraph`; each --complete marks
 // that challenge Owned (or Killed), in order, and runs what follows; --rewards sets the six RewardData counters first
@@ -11,6 +12,7 @@
 // and the requests made to the game are printed.
 #include "skate3/assets/cas_sources.hpp"
 #include "skate3/assets/challenge_db.hpp"
+#include "skate3/challenge/graph_data.hpp"
 #include "skate3/challenge/progression.hpp"
 #include <cstdlib>
 #include <exception>
@@ -29,7 +31,7 @@ int main(int argc, char** argv) try {
         return 2;
     }
     const std::filesystem::path data = argv[1];
-    bool trace = false, no_dlc = false, start = false, list = false;
+    bool trace = false, no_dlc = false, start = false, list = false, complete_reachable = false;
     int frames = 1200; // per step: a completion late in the career can queue a few hundred graphs (one runs at a time)
     std::vector<std::string> completes;
     std::string rewards;
@@ -39,6 +41,7 @@ int main(int argc, char** argv) try {
         else if (arg == "--no-dlc") no_dlc = true;
         else if (arg == "--start") start = true;
         else if (arg == "--list") list = true;
+        else if (arg == "--complete-reachable") complete_reachable = true;
         else if (arg == "--frames" && i + 1 < argc) frames = std::atoi(argv[++i]);
         else if (arg == "--complete" && i + 1 < argc) completes.emplace_back(argv[++i]);
         else if (arg == "--rewards" && i + 1 < argc) rewards = argv[++i];
@@ -129,6 +132,53 @@ int main(int argc, char** argv) try {
         std::cout << '\n';
         settle("completed " + id + (killed ? " (Killed It)" : " (Owned)"));
         progression.reward_summary_done();
+    }
+    // --complete-reachable: Own every active challenge, round after round, until the career activates nothing new; then name
+    // each challenge of a DLC pack's bank that never became active (what the career alone never offers).
+    if (complete_reachable) {
+        std::set<std::uint64_t> ever;
+        for (int round = 0; round < 200; ++round) {
+            std::vector<std::uint64_t> open;
+            for (const auto key : progression.active_challenges) {
+                ever.insert(key);
+                if (progression.status(key) == challenge::Progression::kNotCompleted) open.push_back(key);
+            }
+            if (open.empty()) break;
+            for (const auto key : open) {
+                progression.complete_challenge(progression.name_of(key), 1);
+                progression.reward_summary_done();
+            }
+            settle("reachable round " + std::to_string(round + 1) + " (" + std::to_string(open.size()) + " owned)");
+        }
+        for (const auto key : progression.active_challenges) ever.insert(key);
+        const auto banks = challenge::challenge_banks(db);
+        std::size_t dlc_total = 0, never = 0;
+        std::string missing;
+        const auto challenge_class = assets::attrib_hash64("challenges");
+        std::string base_missing;
+        for (std::size_t b = 0; b < banks.size(); ++b) {
+            const auto* vault = db.vault(banks[b]);
+            if (!vault) continue;
+            std::set<std::uint64_t> parents;
+            for (const auto& c : vault->collections())
+                if (c.class_key == challenge_class && c.parent) parents.insert(c.parent);
+            for (const auto& c : vault->collections()) {
+                if (c.class_key != challenge_class || parents.contains(c.key)) continue;
+                const auto name = vault->name(c.key);
+                if (name.empty() || name.starts_with("Hash_") || name == "default") continue;
+                if (b == 0) {
+                    if (!ever.contains(c.key)) base_missing += ' ' + name;
+                    continue;
+                }
+                ++dlc_total;
+                if (!ever.contains(c.key)) {
+                    ++never;
+                    missing += ' ' + name;
+                }
+            }
+        }
+        std::cout << "PROGRESSION_RUN reachable: " << ever.size() << " challenges ever active; DLC bank leaf records " << dlc_total << ", never active " << never << ':' << missing << '\n';
+        if (list) std::cout << "PROGRESSION_RUN base bank leaf records never active:" << base_missing << '\n';
     }
     std::cout << "PROGRESSION_RUN totals: board sales " << progression.rewards[0] + progression.rewards[1] + progression.rewards[2] + progression.rewards[3] << " cash " << progression.rewards[4]
               << " unlocks " << progression.unlocks.size() << " teammates " << progression.teammates << " milestones " << progression.tracker.milestones << " rewards to show " << progression.tracker.shown.size() << '\n';
