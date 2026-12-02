@@ -275,8 +275,10 @@ The aliases: `skateboard` (or `deck`), `wheels`, `trucks`; tops `shortsleeve_*`,
 `jeans_*`, `skinny_jeans_*`, `baggy_jeans_male`, `cargo_pants_male`, `sweatpants_female`, `shorts_*`, `cargo_shorts_*`; hats
 `cap_*`, `cap_backwards_*`, `snapback_*`, `trucker_hat_*`, `beanie_*`, `bucket_hat_*`, `helmet_*`; `shoes`, `hightops`; socks
 `socks_*`, `knee_socks_*` (`*` = `male` or `female`: Edit Skater shows an item only to that gender); props `cigarette` (at the
-lips) and `backpack` (Accessories > Props, `"cosmetic_category": "props"`). The table with each one's model is in
-`research/modding/CUSTOM_COSMETICS.md`.
+lips) and `backpack` (Accessories > Props, `"cosmetic_category": "props"`); wrist items `wristband`, `watch_*`,
+`bracelet_female`; rings `ring_*`; necklaces `necklace_*`, `chain_*`, `pendant_*`; `glasses_*`, `sunglasses_*`; the tee under an
+open top `undershirt_*`. The table with each one's model is in `research/modding/CUSTOM_COSMETICS.md`. A variant's id alone works
+as `model` too (the model that offers it, with that variant).
 
 **Item codes.** With developer mode on in the launcher (Settings > Developer), Edit Skater shows a Ctrl+C key at the top left over
 its item lists: Ctrl+C copies the code of the item the highlight is on (not the one worn), `0x<model>:0x<variant>`, and shows it

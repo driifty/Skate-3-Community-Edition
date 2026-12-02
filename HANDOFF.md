@@ -406,8 +406,16 @@ be at max board sales", then "import skater is still in this build it needs remo
   launcher sidebar page Export Assets (developer mode, gui/export_assets_page.py, backend/asset_export.py, tests/test_asset_export.py).
   Checked: launcher pytest 181; exports from the test folder (backpack, the user's code = ai_skater_09__cargo_pants, skateboard, a bad
   code's message), each ~3 s, rendered in Blender 4.2: textured, right way out, OBJ v flipped right.
-- Test folder `.TESTING BUILDS\Skate 3 Community Edition - bug fixes`: build 959042 (all of the above, spotlight + Export Assets, new
-  launcher.exe). Not in game with a pad.
+- Export Assets committed 5ffa8055, local main fast-forwarded; build-dist\playtest rebuilt from it: build 337255 (smoke run clean).
+- Item sections (uncommitted; user: "kirky-wrist.sce ... doesnt work when clicking make edit skater photo and i dont see it ... add all
+  those like wrist and all the other sections that are missing"): the pack's model AND material were 0x2c7f38170002067e, the VARIANT of
+  marquee coach_frank__wristbands (0x534d236f2e5b93ae); custom_cosmetics.cpp resolve now takes a variant id as the model (its model, that
+  variant), asset_export the same. Aliases for the lists that had none: wristband, watch_*, bracelet_female, ring_*, necklace_*,
+  chain_*, pendant_*, glasses_*, sunglasses_*, undershirt_* (C++ kAliases = launcher MODEL_ALIASES, research table); categories watch,
+  bracelet, ring(s), necklace(s), chain, pendant, jewellery, sunglasses, eyewear, undershirt, belt(s). Edit Skater picture bands for
+  Jewellery, WristItem, Accessory (main.cpp cosmetic_thumbnail_band). Checked: ctest 237/237, launcher pytest 181, the user's pack
+  loads and makes its picture in test folder build 844863.
+- Test folder `.TESTING BUILDS\Skate 3 Community Edition - bug fixes`: build 844863 (all of the above). Not in game with a pad.
 
 COMMUNITY EDITION: PICTURES WITHOUT THE GRAPHICS OVERHAUL, FEMALE PREVIEWS, CLOSING NEVER HANGS, NO STUCK SOUNDS AFTER A MAP SWITCH (2026-12-01,
 branch `bugfix-nov30`, worktree ..\skate3-ce-edit-skater; user: "rendering a preview should turn off the

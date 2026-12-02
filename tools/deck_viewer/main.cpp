@@ -862,6 +862,11 @@ static std::array<float,2> cosmetic_thumbnail_band(std::string_view slot){
     if(slot=="Feet")return {.93f,1.f};   // the rows the pair's width is measured over
     if(slot=="Sock")return {.78f,1.f};
     if(slot=="Glasses")return {.035f,.115f}; // ==== foreign cosmetics ==== (P, by eye) the face: brows to the nose's tip
+    // ==== item sections ==== (P, by eye, the arms hanging: CAS_SINGLE_POSE_1) a necklace: neck to chest; wrist items and rings: the
+    // hands (both: which wrist or finger the item is on is the model's)
+    if(slot=="Jewellery")return {.1f,.36f};
+    if(slot=="WristItem")return {.42f,.6f};
+    if(slot=="Accessory")return {.46f,.62f};
     return {0.f,1.f};
 }
 static float cosmetic_thumbnail_head_pitch(std::string_view slot){return slot=="Hat"?40.f:0.f;}

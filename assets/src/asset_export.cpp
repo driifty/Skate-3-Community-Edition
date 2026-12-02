@@ -94,15 +94,21 @@ struct Mesh {
     std::vector<std::uint32_t> indices;
 };
 
-const CasDbModel* find_model(const CasDb& db, const std::string& part, std::uint64_t& id) {
+// `variant`: set when the id given is a variant's (custom_cosmetics.cpp's variant_as_model): the model whose LOD 0 offers it
+const CasDbModel* find_model(const CasDb& db, const std::string& part, std::uint64_t& id, std::uint64_t& variant) {
     if (part.starts_with("0x")) {
         const auto want = parse_hex(part);
         if (!want) throw std::runtime_error("\"" + part + "\" is not a 0x model id");
-        const auto m = db.models.find(*want);
-        if (m == db.models.end())
-            throw std::runtime_error("the game data has no model " + part + " (a Skate 1 / Skate 2 item needs that game set up in the launcher)");
-        id = *want;
-        return &m->second;
+        if (const auto m = db.models.find(*want); m != db.models.end()) { id = *want; return &m->second; }
+        for (const auto k : db.model_order) {
+            const auto& m = db.models.at(k);
+            for (const auto& l : m.lods)
+                if (l.index == 0)
+                    for (const auto& inst : l.instances)
+                        for (const auto& [v, n] : inst)
+                            if (v == *want) { id = k; variant = v; return &m; }
+        }
+        throw std::runtime_error("the game data has no model or variant " + part + " (a Skate 1 / Skate 2 item needs that game set up in the launcher)");
     }
     std::vector<std::string_view> names;
     for (const auto& a : custom_cosmetic_aliases())
@@ -233,7 +239,8 @@ AssetExportResult export_cas_asset(const CasSources& sources, std::string_view r
         variant_part = trim(std::string_view(ref).substr(colon + 1));
     }
     AssetExportResult result;
-    const CasDbModel* model = find_model(db, model_part, result.model);
+    std::uint64_t variant_of_id = 0;
+    const CasDbModel* model = find_model(db, model_part, result.model, variant_of_id);
     result.model_name = model->name;
     result.slot = model->slot;
 
@@ -242,7 +249,9 @@ AssetExportResult export_cas_asset(const CasSources& sources, std::string_view r
     for (const auto& l : model->lods)
         if (l.index == 0) for (const auto& inst : l.instances) for (const auto& [v, n] : inst) offered.push_back(v);
     for (const auto& loop : model->material_loops) offered.insert(offered.end(), loop.begin(), loop.end());
-    if (!variant_part.empty()) {
+    if (variant_of_id && (variant_part.empty() || parse_hex(variant_part) == variant_of_id)) {
+        result.variant = variant_of_id;
+    } else if (!variant_part.empty()) {
         const auto want = parse_hex(variant_part);
         if (!want) throw std::runtime_error("\"" + variant_part + "\" is not a 0x variant id");
         if (std::find(offered.begin(), offered.end(), *want) == offered.end())
@@ -319,7 +328,7 @@ AssetExportResult export_cas_asset(const CasSources& sources, std::string_view r
         if (textured) {
             png = read_file(png_path);
             std::error_code ec;
-            std::filesystem::remove(skate3::io::long_path(png_path), ec);
+            skate3::io::remove(png_path, ec);
         }
         write_glb(out, name, mesh, png);
         result.textured = !png.empty();

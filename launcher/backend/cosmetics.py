@@ -88,13 +88,32 @@ MODEL_ALIASES: dict[str, str] = {
     "knee_socks_female": "knee-high socks (female)",
     "cigarette": "Dan Drehobl's cigarette, at the lips (marquee prop)",
     "backpack": "Mike's backpack (marquee prop)",
+    "wristband": "leather wristband (male)",
+    "watch_male": "Nixon watch (male)",
+    "watch_female": "plexi watch (female)",
+    "bracelet_female": "bead bracelets (female)",
+    "ring_male": "plain ring (male)",
+    "ring_female": "ring (female)",
+    "necklace_male": "leather necklace (male)",
+    "necklace_female": "leather necklace (female)",
+    "chain_male": "long silver chain (male)",
+    "chain_female": "long silver chain (female)",
+    "pendant_male": "dog tag pendant (male)",
+    "pendant_female": "dog tag pendant (female)",
+    "glasses_male": "full-frame glasses (male)",
+    "glasses_female": "full-frame glasses (female)",
+    "sunglasses_male": "aviator sunglasses (male)",
+    "sunglasses_female": "aviator sunglasses (female)",
+    "undershirt_male": "the tee under an open top (male)",
+    "undershirt_female": "the tee under an open top (female)",
 }
 # cosmetic_category values (custom_cosmetic_category_slots): only a check that the model is that kind of item.
 CATEGORIES = frozenset({
     "skateboard", "deck", "board", "wheels", "wheel", "trucks", "truck", "shirt", "tshirt", "t-shirt", "top", "hoodie", "jacket",
     "sweater", "longsleeve", "shortsleeve", "buttonshirt", "tanktop", "pants", "trousers", "jeans", "shorts", "hat", "hats", "cap",
     "beanie", "shoes", "feet", "shoe", "socks", "sock", "glasses", "gloves", "wrist", "accessory", "accessories", "prop", "props",
-    "equipment",
+    "equipment", "sunglasses", "eyewear", "watch", "watches", "wristband", "bracelet", "bracelets", "ring", "rings", "necklace",
+    "necklaces", "chain", "pendant", "jewellery", "jewelry", "undershirt", "belt", "belts",
 })
 MODEL_ID_RE = re.compile(r"^(0x[0-9a-fA-F]{1,16}|[0-9a-fA-F]{16})$")
 MODEL_NAME_RE = re.compile(r"^[a-z0-9_]{2,96}$")

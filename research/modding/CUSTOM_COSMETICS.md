@@ -382,6 +382,24 @@ Every alias resolving to a part with a loadable texture is checked by ctest `cus
 | `knee_socks_female` | Sock | knee-high socks (female) | `kneehigh_socks_female` | `0xd63c75b4f8bc8c46` |
 | `cigarette` | Equipment | Dan Drehobl's cigarette, at the lips (marquee prop) | `dan_drehobl__cigarette_prop` | marker 0x534D (marquee.big) |
 | `backpack` | Equipment | Mike's backpack (marquee prop) | `mike_prop__bag_mike` | marker 0x534D (marquee.big) |
+| `wristband` | WristItem | leather wristband (male) | `wristband_leather` | `0xc63864daf384f549` |
+| `watch_male` | WristItem | Nixon watch (male) | `watch_nixon_0` | `0xec68daa7fa0b9457` |
+| `watch_female` | WristItem | plexi watch (female) | `watch_plexi` | `0x8aae0ed5d0e4cc92` |
+| `bracelet_female` | WristItem | bead bracelets (female) | `bracelets_bead_flag` | `0xd45622cc20a4d7d8` |
+| `ring_male` | Accessory | plain ring (male) | `ring_regular_77ee18` | `0xfb7831ff8d3c359b` |
+| `ring_female` | Accessory | ring (female) | `ring_08rr18_female` | `0x8ecb3a4fd3b7ed8f` |
+| `necklace_male` | Jewellery | leather necklace (male) | `necklace_leather_male` | `0x97777ef21fb840b8` |
+| `necklace_female` | Jewellery | leather necklace (female) | `necklace_leather_female` | `0xeb4f1b88c519e390` |
+| `chain_male` | Jewellery | long silver chain (male) | `necklaces_long_silver_chain_male` | `0xf104685e7fe58276` |
+| `chain_female` | Jewellery | long silver chain (female) | `necklace_long_silver_chain_female` | `0x80afd9ac6842540a` |
+| `pendant_male` | Jewellery | dog tag pendant (male) | `pendant_dogtag_male` | `0xb367944ae036eafa` |
+| `pendant_female` | Jewellery | dog tag pendant (female) | `pendant_dogtag_female` | `0x89a7f1790e0140ed` |
+| `glasses_male` | Glasses | full-frame glasses (male) | `glasses_0_fullframe_male` | `0xc299827937b843cf` |
+| `glasses_female` | Glasses | full-frame glasses (female) | `glasses_0_fullframe_female` | `0xb83c6dc7084a5377` |
+| `sunglasses_male` | Glasses | aviator sunglasses (male) | `aviator_sunglasses_male` | `0x951c81a16716fbff` |
+| `sunglasses_female` | Glasses | aviator sunglasses (female) | `aviator_sunglasses_female` | `0xe30984fc8ff1eef4` |
+| `undershirt_male` | InnerTorso | the tee under an open top (male) | `shortsleeve_tshirt_medium_hem_inner_male` | `0xae9ed937cdae2b01` |
+| `undershirt_female` | InnerTorso | the tee under an open top (female) | `shortsleeve_tshirt_medium_inner_female` | `0x99682ac8c94c94ac` |
 
 **Marquee props and item codes (HOST, user 2026-12-02: "expose the cigerette and blackpack by name in the custom cosmetics then allow
 any of the skate 1-2 or marquee available with the right code").** open_cas_sources merges the Skate 2 / Skate 1 cas_dbs and
