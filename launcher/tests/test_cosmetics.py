@@ -50,6 +50,19 @@ def test_models_aliases_names_and_ids(tmp_path: Path) -> None:
     assert len(result.warnings) == 1 and "model name" in result.warnings[0]
 
 
+def test_marquee_props_and_item_codes(tmp_path: Path) -> None:
+    """User, 2026-12-02: the cigarette and the backpack by name, and any Skate 1 / 2 / marquee item by the code Edit Skater copies
+    (developer mode, Ctrl+C): "0x<model>:0x<variant>" (the game splits it into model and material)."""
+    items = [{"image_file": "deck.png", "model": "cigarette", "id": "a"},
+             {"image_file": "deck.png", "model": "backpack", "cosmetic_category": "props", "id": "b"},
+             {"image_file": "deck.png", "model": "0x534D000000000001:0x0000059603E38817", "id": "c"}]
+    result = inspect_package(make_cosmetics_sce(tmp_path / "p.sce", cosmetics_info(items=items), {"mod/deck.png": PNG}))
+    assert result.warnings == []
+    bad = [{"image_file": "deck.png", "model": "0x534d000000000001:notanid", "id": "d"}]
+    with pytest.raises(ValidationError):
+        inspect_package(make_cosmetics_sce(tmp_path / "q.sce", cosmetics_info(items=bad), {"mod/deck.png": PNG}))
+
+
 @pytest.mark.parametrize("item, files, message", [
     ({"model": "skateboard"}, None, "image_file"),
     ({"image_file": "deck.png"}, None, "model"),

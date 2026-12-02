@@ -86,12 +86,15 @@ MODEL_ALIASES: dict[str, str] = {
     "socks_female": "regular socks (female)",
     "knee_socks_male": "knee-high socks (male)",
     "knee_socks_female": "knee-high socks (female)",
+    "cigarette": "Dan Drehobl's cigarette, at the lips (marquee prop)",
+    "backpack": "Mike's backpack (marquee prop)",
 }
 # cosmetic_category values (custom_cosmetic_category_slots): only a check that the model is that kind of item.
 CATEGORIES = frozenset({
     "skateboard", "deck", "board", "wheels", "wheel", "trucks", "truck", "shirt", "tshirt", "t-shirt", "top", "hoodie", "jacket",
     "sweater", "longsleeve", "shortsleeve", "buttonshirt", "tanktop", "pants", "trousers", "jeans", "shorts", "hat", "hats", "cap",
-    "beanie", "shoes", "feet", "shoe", "socks", "sock", "glasses", "gloves", "wrist", "accessory", "accessories",
+    "beanie", "shoes", "feet", "shoe", "socks", "sock", "glasses", "gloves", "wrist", "accessory", "accessories", "prop", "props",
+    "equipment",
 })
 MODEL_ID_RE = re.compile(r"^(0x[0-9a-fA-F]{1,16}|[0-9a-fA-F]{16})$")
 MODEL_NAME_RE = re.compile(r"^[a-z0-9_]{2,96}$")
@@ -239,6 +242,11 @@ def check_cosmetics(raw: dict[str, Any], names: Iterable[str], read: Callable[[s
         category = (_text(entry, "cosmetic_category", where) or _text(entry, "comsetic_category", where)).casefold()
         thumbnail = _text(entry, "thumbnail", where)
         material = _text(entry, "material", where)
+        # ==== item codes ==== Edit Skater's Ctrl+C (developer mode) copies "0x<model>:0x<variant>"; the game splits it the same way
+        if ":" in model:
+            model, _, variant = model.partition(":")
+            if not material:
+                material = variant
         if not model:
             raise ValidationError(f"{where}: \"model\" is missing (an alias such as skateboard, a model name or 0x<model id>).")
         if not (model in MODEL_ALIASES or MODEL_ID_RE.fullmatch(model) or MODEL_NAME_RE.fullmatch(model)):

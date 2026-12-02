@@ -82,6 +82,28 @@ LIVE AREAS (as of 2026-11-30; the latest entry for each is in full below; GitHub
 
 ENTRIES, NEWEST FIRST
 
+EDIT SKATER: MIKE'S BACKPACK DRAWN AS CLOTH AND FITTED, PROP ALIASES + ITEM CODES (CTRL+C IN DEVELOPER MODE), WRIST ITEMS MULTI-SELECT
+(2026-12-02 evening, branch `cosmetics-filter` = main 589d1617 + these, worktree ..\skate3-ce-cosmetics-filter, UNCOMMITTED; user: "this is
+actually a bug from retail with this backpack but fix it in ours so it looks right", "do the strap too but i was on about how it looks
+shiny", "it still looks off rendered i think like normals", "expose the cigerette and blackpack by name in the custom cosmetics then allow
+any of the skate 1-2 or marquee available with the right code", "make wrist items available for multiselect", "if you have dev mode enabled
+you can press ctrl c with the keybind showing in the top left and it copys the code ... make it like the item you have hovered over")
+- Backpack: its part file runs "default_skin" with Mike's arm material (environment map, an RGB normal map): drawn with "default_cloth",
+  no environment map, cloth gloss 34, the normal map repacked for Skate 3's packing; fitted when the skater is put together
+  (assets::fit_marquee_backpack: bag 12 mm off the back, strap wrapped 6 mm off the worn top, reweighted, body-shape targets). Woman in a
+  tee: strap 34 -> 13 mm off on median, bag 22 -> 12 mm. research/CREATE_A_SKATER.md "Marquee items"; photos sent (build/backpack_*.png).
+- Custom cosmetics: aliases `cigarette`, `backpack`, category `props`; any Skate 1 / 2 / marquee item by its code `0x<model>:0x<variant>`
+  (pack reader, launcher check and the Cosmetic Builder's Model box split it); such an item lists under Custom Cosmetics. Found by the
+  test: add_foreign_parts made a hidden game row of the pack material, so a pack item on a foreign / marquee model never listed: fixed.
+  research/modding/CUSTOM_COSMETICS.md "Marquee props and item codes", docs/MODDING.md "Item codes".
+- Developer mode: the launcher passes --developer-mode; Edit Skater's item lists show a Ctrl+C keycap at the top left, Ctrl+C copies the
+  highlighted entry's code ("Copied <code> <name>" for 4 s); menu-input action copy_code for hidden runs.
+- Wrist Items toggle like rings / necklaces / props (two watches of the same wrist sit on top of each other).
+- Checked: full build, ctest 235/235, launcher pytest 165 (run without QT_QPA_PLATFORM=offscreen: the builder fit test fails offscreen
+  only); hidden Edit Skater run: hint + copy (Cuz Pop Can's code), two wrist items ticked and worn. Test folder `.TESTING BUILDS\Skate 3
+  Community Edition - Cosmetics Filter` = build 379513 (launcher rebuilt). NOT checked: Ctrl+C with a real keyboard, a pack item on a
+  marquee / Skate 2 model in game, the backpack under a hoodie.
+
 PARTY PLAY: 1 S SPAWN HOLD AFTER A ROUND RESET (2026-12-01, party-reset-spawn-hold merged to local main 2952d890, Claude side session) ["make the reset instant but make it wait a while before the timer starts and then gets skipped"]
 - party_play_tweaks.hpp: kGoHoldSeconds 0.5 / kResetSpawnHoldSeconds 1.0; fast_forward(rt, keep) spares the skipped countdown timer. party_play_host.hpp: begin_fast_reset arms the longer hold; held() keeps the skater still through the countdown.
 - Checked: party_play_tweaks_tests (build/better-party-play) ALL PASSED, 60 updates of hold after a reset in Spot Battle, Hall of Meat and 1-Up (S.K.A.T.E. has no countdown). Not checked in game.

@@ -249,7 +249,7 @@ One entry per item:
 | Field | |
 | --- | --- |
 | `image_file` | The texture, under `mod/`. It replaces the model's diffuse map, so it uses the same layout: a deck is the grip on the top half, the graphic on the bottom half and the ply edge in a strip down the right. Any size (it is scaled to at most 2048 a side); the game's own are 512 x 512. Only its colour is used: with the game's shading the item keeps the retail item's gloss (the game keeps that in the diffuse map's alpha), so a deck stays matte wood and grip; for your own gloss use PBR maps. |
-| `model` | What it goes on: an alias (below), the game's model name (e.g. `windbreaker_closed_male`) or its id (`0x9ca4448c26d404ce`). |
+| `model` | What it goes on: an alias (below), the game's model name (e.g. `windbreaker_closed_male`) or its id (`0x9ca4448c26d404ce`). Skate 2, Skate 1 and marquee items work too, by the code Edit Skater copies (developer mode: Ctrl+C on the item): `0x<model>:0x<variant>`, the model and its `material` in one. |
 | `name` | The name in Edit Skater (default: the image's file name). |
 | `thumbnail` | Optional: the picture in Edit Skater's grid. Default: the pack's `thumb.png` when the pack has one item, else the image itself (so the items of a bigger pack stay told apart); any item can name `thumb.png` too. |
 | `cosmetic_category` | Optional: a check that the model is that kind of item (`skateboard`, `shirt`, `pants`, `hat`, `shoes`, `socks` ...). `comsetic_category` is read too. |
@@ -274,8 +274,16 @@ The aliases: `skateboard` (or `deck`), `wheels`, `trucks`; tops `shortsleeve_*`,
 `buttonshirt_*`, `longsleeve_buttonshirt_*`, `hoodie_*`, `zip_hoodie_*`, `sweater_*`, `jacket_*`, `windbreaker_male`; pants
 `jeans_*`, `skinny_jeans_*`, `baggy_jeans_male`, `cargo_pants_male`, `sweatpants_female`, `shorts_*`, `cargo_shorts_*`; hats
 `cap_*`, `cap_backwards_*`, `snapback_*`, `trucker_hat_*`, `beanie_*`, `bucket_hat_*`, `helmet_*`; `shoes`, `hightops`; socks
-`socks_*`, `knee_socks_*` (`*` = `male` or `female`: Edit Skater shows an item only to that gender). The table with each one's
-model is in `research/modding/CUSTOM_COSMETICS.md`.
+`socks_*`, `knee_socks_*` (`*` = `male` or `female`: Edit Skater shows an item only to that gender); props `cigarette` (at the
+lips) and `backpack` (Accessories > Props, `"cosmetic_category": "props"`). The table with each one's model is in
+`research/modding/CUSTOM_COSMETICS.md`.
+
+**Item codes.** With developer mode on in the launcher (Settings > Developer), Edit Skater shows a Ctrl+C key at the top left over
+its item lists: Ctrl+C copies the code of the item the highlight is on (not the one worn), `0x<model>:0x<variant>`, and shows it
+for a few seconds. Paste it into the Cosmetic Builder's Model box (it fills Variant too) or a pack's `model`: any item works,
+Skate 3's own, Skate 2's, Skate 1's and the marquee characters' (a Skate 2 / Skate 1 item needs that game's files set up, as in
+Edit Skater). A pack item on one of those is fitted to the skater as the item itself is and is listed under Custom Cosmetics in
+the Y filter.
 
 **Installing.** In the launcher's Mods page: Import SCE (an `.sce`, a `.zip` of the same layout, or drop the pack's folder on
 the window), then tick it. At the next launch the launcher copies the enabled cosmetics mods into the `cosmetics` folder beside
@@ -378,8 +386,11 @@ watches and boards, and Cuz's, Seb's, Mike's, Sammy's, Coach Frank's and the cha
 up), carry an **MQ** badge and the Filter's **Marquee** row. **Accessories > Props** has their props: Andrew Reynolds' cell phone, Attiba's DSLR
 camera, Reda's video camera, Cuz's pop can, Dan Drehobl's cigarette (at the lips), Dennis Busenitz's coffee cup, Josh Kalis' water bottle, the Lizard
 King's pen, Mike's backpack and crowbar, Sammy's bolt cutter, Seb's bullhorn and more. Pick several at once (picking one again takes it off). A held
-prop sits in your skater's right hand. Each item has a picture taken in this game. Online, a Skate 2 player sees the slot's default item in place of
-a marquee one.
+prop sits in your skater's right hand. Mike's backpack sits against your skater's back with its strap on the shoulder over whatever top is worn, and
+is drawn as cloth (the original game draws it with Mike's skin material, which made it shiny). Each item has a picture taken in this game. Online, a
+Skate 2 player sees the slot's default item in place of a marquee one.
+
+**Wrist items** can be worn several at once too (a wristband on each wrist, a watch with them), as rings, necklaces and props are.
 
 ## For developers
 

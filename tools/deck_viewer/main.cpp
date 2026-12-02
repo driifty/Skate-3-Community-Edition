@@ -1008,6 +1008,14 @@ static void cosmetic_preview_frame(viewer::DebugViewer& viewer){
             cosmetic_preview_log("item "+std::to_string(p.item)+" \""+name+"\": not in Edit Skater's part table");
             ++p.item;return;
         }
+        { // HOST diagnostic SKATE3_PREVIEW_GENDER=male|female: the part on a skater of that gender (==== marquee items ==== a prop, the
+          // backpack on a woman, user 2026-12-02)
+            char* e=nullptr;std::size_t n=0;
+            if(_dupenv_s(&e,&n,"SKATE3_PREVIEW_GENDER")==0&&e&&*e){
+                const int index=static_cast<int>(part-cas.parts.parts.data());
+                cas.new_player(std::string_view(e)!="female");cas.record.installed[static_cast<std::size_t>(part->slot)]=index;++cas.revision;}
+            std::free(e);
+        }
         { // HOST diagnostic SKATE3_PREVIEW_HAIR_COLOUR=#RRGGBB: the new skater's hair colour (==== hair depth ==== checks on a dyed cut)
             char* e=nullptr;std::size_t n=0;
             if(_dupenv_s(&e,&n,"SKATE3_PREVIEW_HAIR_COLOUR")==0&&e&&*e){cas.set_colour(1,e);++cas.revision;}
@@ -3311,6 +3319,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             else if(arg=="--call-skater") call_skater_scene=true; // ==== Call Skater ==== (with --scene-picker) the set runs Call Skater, not the Free Play picker
             else if(arg=="--dlc-dir") assets::set_dlc_root(argv[++i]); // ==== Create-A-Skater / DLC ==== the DLC packs' .big folder (cas_sources.hpp)
             else if(arg=="--cosmetics-dir") ++i; // ==== Custom Cosmetics ==== read at the start of deck_viewer_main
+            else if(arg=="--developer-mode") viewer::host::PauseMenuHost::developer_mode()=true; // ==== item codes ==== the launcher's Settings > Developer: Ctrl+C in Edit Skater
             else if(arg=="--cosmetic-preview") {cosmetic_preview().out=argv[++i];std::error_code ec;skate3::io::create_directories(cosmetic_preview().out,ec);} // ==== Cosmetic Builder ==== (deck_viewer_main starts the set)
             else if(arg=="--cosmetic-preview-angles") cosmetic_preview().angles=std::clamp(std::stoi(argv[++i]),1,64);
             else if(arg=="--cosmetic-thumbnail") {cosmetic_preview().out=argv[++i];cosmetic_preview().thumbnail=true;std::error_code ec;skate3::io::create_directories(cosmetic_preview().out,ec);} // the Edit Skater pictures instead
@@ -16858,7 +16867,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // Ctrl+A, Ctrl+C / X / V. Enter accepts (A), Esc or pad B cancels. The viewer's own keys are suspended meanwhile.
                     // ==== menu search ==== (HOST) Tab over a list that can be searched (the Challenge Map) opens its "Search" entry,
                     // Backspace clears the search (PauseMenuHost::open_search / clear_search).
-                    if(!menu->typing()){if(viewer.key_pressed(VK_TAB))menu->open_search();else if(viewer.key_pressed(VK_BACK))menu->clear_search();}
+                    if(!menu->typing()){if(viewer.key_pressed(VK_TAB))menu->open_search();else if(viewer.key_pressed(VK_BACK))menu->clear_search();
+                        // ==== item codes ==== (HOST, developer mode) Ctrl+C over an Edit Skater item list: the highlighted item's code
+                        else if(viewer.key_down(VK_CONTROL)&&viewer.key_pressed('C'))menu->copy_cas_item_code(viewer.text_clipboard().set);}
                     auto* entry=menu->typing();
                     viewer.set_text_input(entry!=nullptr);
                     if(entry){
@@ -16931,6 +16942,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         else if(action=="online_map"){if(!menu->active())menu->toggle();std::cout<<"MENU_INPUT online challenge map "<<(menu->pause_frontend().open_challenge_map(true)?"open":"refused")<<'\n';} // test aid: as the Multiplayer tab's Online Challenge Map row
                         else if(action=="search")std::cout<<"MENU_INPUT search "<<(menu->open_search()?"open":"refused (no list to search)")<<'\n'; // ==== menu search ==== Tab
                         else if(action=="clear_search")menu->clear_search(); // ==== menu search ==== Backspace
+                        else if(action=="copy_code")std::cout<<"MENU_INPUT copy_code "<<(menu->copy_cas_item_code([](const std::string& t){std::cout<<"MENU_INPUT clipboard '"<<t<<"'\n";})?"copied":"refused (developer mode off or no item highlighted)")<<'\n'; // ==== item codes ==== Ctrl+C (the script's clipboard)
                         else if(action=="spawn_picker"){if(!menu->active())menu->toggle();menu->open_spawn_picker();} // Career > Free Play's skater picker (SoloFreeskate): A enters Free Play
                         else if(action.starts_with("rpad=")){ // ==== replay editor ==== held editor pad: buttons hex; LT; RT; LX; LY; RX; RY; frames
                             std::istringstream values(action.substr(5));std::string v;std::vector<std::string> f;while(std::getline(values,v,';'))f.push_back(v);

@@ -380,6 +380,22 @@ Every alias resolving to a part with a loadable texture is checked by ctest `cus
 | `socks_female` | Sock | regular socks (female) | `regular_socks_female` | `0xb627ee1994c797bd` |
 | `knee_socks_male` | Sock | knee-high socks (male) | `kneehigh_socks` | `0x8970f0fe6b3de278` |
 | `knee_socks_female` | Sock | knee-high socks (female) | `kneehigh_socks_female` | `0xd63c75b4f8bc8c46` |
+| `cigarette` | Equipment | Dan Drehobl's cigarette, at the lips (marquee prop) | `dan_drehobl__cigarette_prop` | marker 0x534D (marquee.big) |
+| `backpack` | Equipment | Mike's backpack (marquee prop) | `mike_prop__bag_mike` | marker 0x534D (marquee.big) |
+
+**Marquee props and item codes (HOST, user 2026-12-02: "expose the cigerette and blackpack by name in the custom cosmetics then allow
+any of the skate 1-2 or marquee available with the right code").** open_cas_sources merges the Skate 2 / Skate 1 cas_dbs and
+marquee.big into the cas_db before apply_custom_cosmetics, and CasSession::ensure_loaded adds their parts before
+add_custom_cosmetic_parts, so an item can name any of their models: by name (the two aliases above), by marked id, or by the code
+Edit Skater copies in developer mode (launcher Settings > Developer passes `--developer-mode`; Ctrl+C over an item list, the
+highlighted entry, CreateSkaterScreen::item_code): `0x<model>:0x<variant>` (a pack item: its model and base variant). The pack
+reader splits it into `model` and `material` (an explicit `material` wins); the launcher's check and the Cosmetic Builder's Model
+box do the same. Such an item's part copies the model's part (fit, slot, gender) and is listed as Custom Cosmetics (PartDb::add:
+every pack material / model, whatever its base's source); the geometry still goes through that source's fitting (the asset id keeps
+its marker: marquee rebind, foreign garment fit, the backpack fit). Category `props` / `prop` / `equipment` = the Equipment slot.
+PartDb::add_foreign_parts (and the .xml fallback PartDb::load) skip a pack material listed in the model's LOD 0: taken as one of the
+model's own rows (an in-game variant, IsUsedInGame 1) it hid the item, and add_custom_cosmetic_parts found the row there and added
+none (custom_cosmetics_tests: every alias item an Edit Skater part, the two marquee props included).
 
 Base variants seen with `template`: `skateboard` 0x0000477803e38817 (diffuse 512 x 512: grip on the top half with the bolt holes,
 the graphic on the bottom half, the ply edge in a strip at the right: the same layout as the launcher example's 4096 x 4096

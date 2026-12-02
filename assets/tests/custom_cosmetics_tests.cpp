@@ -154,6 +154,18 @@ int main(int argc, char** argv) {
               "images are found under mod/");
         check(parsed.items[1].name == "deck" && parsed.items[1].key == "second" && parsed.items[1].model == "0x0000157803e38811",
               "a missing name is the image's; the id is the key; the model is lower case");
+        { // ==== item codes ==== Edit Skater's Ctrl+C (developer mode) copies "0x<model>:0x<variant>": split into model and material
+            const auto coded = parse_custom_cosmetic_pack(R"({"id":"code_pack","type":"cosmetics_texture","cosmetic_data":[
+                {"image_file":"deck.png","model":"0x534D000000000001:0x0000059603E38817"},
+                {"image_file":"deck.png","model":"0x534d000000000001:0x0000059603e38817","material":"0x0000000000000002","id":"b"},
+                {"image_file":"deck.png","model":"backpack","cosmetic_category":"props","id":"c"}]})", pack);
+            check(coded.items[0].model == "0x534d000000000001" && coded.items[0].material == "0x0000059603e38817",
+                  "an item code: the model and the variant");
+            check(coded.items[1].model == "0x534d000000000001" && coded.items[1].material == "0x0000000000000002",
+                  "an item code with \"material\" too: the material named wins");
+            check(coded.items[2].model == "backpack" && coded.items[2].category == "props", "the backpack alias, category props");
+            check(custom_cosmetic_category_slots("props") == std::vector<std::string_view>{"Equipment"}, "props are the Equipment slot");
+        }
         const auto refused = [&](const char* json, const char* what) { check(throws([&] { parse_custom_cosmetic_pack(json, pack); }), what); };
         refused(R"({"id":"x","type":"cosmetics_texture","cosmetic_data":[]})", "refused: no items");
         refused(R"({"id":"x","type":"patch","cosmetic_data":[{"image_file":"deck.png","model":"skateboard"}]})", "refused: another type");
@@ -288,7 +300,10 @@ int main(int argc, char** argv) {
             std::printf("SKIP: the game data part (no createacharacter.big)\n");
         } else {
             set_custom_cosmetics_dir({});
-            const auto retail = open_cas_sources(cac, dlc.empty() ? std::vector<fs::path>{} : dlc_bigs_in(dlc));
+            // opened as the game opens it (with the Skate 2 / Skate 1 paths, none set here): marquee.big is merged too, so the marquee
+            // aliases (cigarette, backpack) find their props
+            const ForeignCasPaths game_paths{};
+            const auto retail = open_cas_sources(cac, dlc.empty() ? std::vector<fs::path>{} : dlc_bigs_in(dlc), &game_paths);
             for (const auto& a : custom_cosmetic_aliases()) {
                 bool found = false;
                 for (const auto name : a.models)
@@ -298,7 +313,7 @@ int main(int argc, char** argv) {
             }
             check(custom_cosmetics().empty(), "no folder: no items (tools and tests see the retail data)");
             set_custom_cosmetics_dir(tmp / "packs");
-            const auto sources = open_cas_sources(cac, dlc.empty() ? std::vector<fs::path>{} : dlc_bigs_in(dlc));
+            const auto sources = open_cas_sources(cac, dlc.empty() ? std::vector<fs::path>{} : dlc_bigs_in(dlc), &game_paths);
             const auto items = custom_cosmetics();
             const auto want = custom_cosmetic_aliases().size() + 6;
             check(items.size() == want, "every alias item, the PBR tee, the styles pack's tee and 4 of the test pack's 5 load (the missing model is left out): " +
@@ -349,6 +364,7 @@ int main(int argc, char** argv) {
             std::vector<int> mounted;
             for (const auto& r : sources->recipes) mounted.push_back(r.version);
             parts.load_recipe(*sources->part_recipe, mounted, sources->version());
+            for (const auto& f : sources->foreign) parts.add_foreign_parts(*sources->db, f.models, f.source); // (as CasSession::ensure_loaded)
             const auto before = parts.parts.size();
             std::size_t style_count = 0;
             for (const auto& c : items) style_count += c.styles.size();
@@ -423,6 +439,7 @@ int main(int argc, char** argv) {
                       what + ": a listed part, recolourable (the whole image), not locked, its own thumbnail");
                 if (p) {
                     check(cac::slot_name(p->slot) == c.slot, what + ": in its model's slot");
+                    check(p->source == CosmeticSource::custom, what + ": listed as Custom Cosmetics (a marquee prop's item too)");
                     const auto group = parts.wear_style_parts(*p); // the item (its group's default) and its wear styles, nothing else
                     const auto crops_in = static_cast<std::size_t>(std::count_if(group.begin(), group.end(), [&](int g) { return is_crop(parts.parts[static_cast<std::size_t>(g)]); }));
                     bool own_group = std::find(group.begin(), group.end(), p->index) != group.end() && group.size() <= 1 + c.styles.size() + crops_in;
@@ -476,7 +493,7 @@ int main(int argc, char** argv) {
                 check(!custom_cosmetics_build_current(skater), "stamp: none, and the profile names a Skate 1 item: built before the stamps");
             }
             const auto first = std::vector<CustomCosmetic>(items.begin(), items.end());
-            const auto again = open_cas_sources(cac, {});
+            const auto again = open_cas_sources(cac, {}, &game_paths);
             bool stable = custom_cosmetics().size() == first.size();
             for (std::size_t i = 0; stable && i < first.size(); ++i) stable = custom_cosmetics()[i].material == first[i].material;
             check(stable, "the same ids on another load");

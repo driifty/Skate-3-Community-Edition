@@ -1722,7 +1722,7 @@ public:
         // "Select the ramp" with the button glyphs while the dropper's own legend is hidden; user play 2026-11-25)
         if(hud_tutorial_&&hud_off&&object_dropper_open()&&!loading_outro){hud_tutorial_->update(dt);hud_tutorial_->render(pause_vertices,pause_batches);}
         if(search_entry_&&search_entry_->is_open()){search_entry_->update(dt);if(pause_fe->active())search_entry_->render(pause_vertices,pause_batches);} // ==== menu search ====
-        else if(!loading_outro&&!cutscene_)render_search_hint(); // ==== menu search ==== the keys, over a list that can be searched
+        else if(!loading_outro&&!cutscene_){render_search_hint();render_cas_code_hint();} // ==== menu search ==== the keys, over a list that can be searched; ==== item codes ====
         if(chyron&&!loading_outro){chyron->update(dt);chyron->render(pause_vertices,pause_batches);} // ==== music ==== now playing, over the menus too
         watch_save_screens();
         update_save_indicator(dt);
@@ -3105,6 +3105,42 @@ private:
     void render_search_hint(){
         const auto* target=menu_search();
         if(!target)return;
+        std::vector<std::pair<std::string,std::string>> items{{"Tab","Search"}};
+        if(!target->search().empty())items.push_back({"Backspace","Clear search"});
+        draw_key_hints(items,true,20.f);
+    }
+    // ==== item codes ==== (HOST, user 2026-12-02: "if you have dev mode enabled you can press ctrl c with the keybind showing in the top
+    // left and it copys the code you need to make that custom texture in the cosmetic builder") Over Edit Skater's item lists in developer
+    // mode (the launcher's Settings > Developer passes --developer-mode): a Ctrl+C keycap and "Copy item code" at the top left (under the
+    // FPS counter when it shows); for a few seconds after a copy, the code copied and the item's name.
+public:
+    static bool& developer_mode(){static bool on=false;return on;}
+    // Ctrl+C over an item list: the highlighted item's code into `clipboard` (main.cpp, the system clipboard). True when it copied.
+    bool copy_cas_item_code(const std::function<void(const std::string&)>& clipboard){
+        if(!developer_mode()||!cas_open()||typing())return false;
+        const int part=create_skater_->highlighted_part();
+        if(part<0)return false;
+        const auto code=create_skater_->item_code(part);
+        if(code.empty())return false;
+        if(clipboard)clipboard(code);
+        copied_code_=code+"  "+create_skater_->item_name(part);
+        copied_at_=std::chrono::steady_clock::now();
+        queue_fe_sound(0x394015B6u);
+        std::cout<<"CAS_ITEM_CODE "<<code<<" ("<<create_skater_->item_name(part)<<")\n";
+        return true;
+    }
+private:
+    void render_cas_code_hint(){
+        if(!developer_mode()||!cas_open()||create_skater_->highlighted_part()<0)return;
+        const float top=options_&&options_->fps_counter()?54.f:20.f;
+        const bool recent=!copied_code_.empty()&&std::chrono::steady_clock::now()-copied_at_<std::chrono::seconds(4);
+        draw_key_hints({{"Ctrl+C",recent?"Copied "+copied_code_:"Copy item code"}},false,top);
+    }
+    std::string copied_code_;
+    std::chrono::steady_clock::time_point copied_at_{};
+    // Keycaps and their labels in a row: at the top right (`right`) or the top left, `top` down from the screen's top (720 units)
+    void draw_key_hints(const std::vector<std::pair<std::string,std::string>>& hint_items,bool right,float top){
+        if(hint_items.empty())return;
         const auto font=pause_fonts.find("Futura Std Medium");
         if(font==pause_fonts.end())return;
         const auto& metrics=font->second.metrics;
@@ -3115,12 +3151,12 @@ private:
         const float scale=22.f/std::max(1.f,metrics.line_height),key_scale=18.f/std::max(1.f,metrics.line_height);
         const auto advance=[&](std::string_view text,float s){float w=0.f;for(const unsigned char ch:text)if(const auto* g=metrics.mapped_glyph(ch))w+=g->advance*s;return w;};
         struct Item{std::string key,label;};
-        std::vector<Item> items{{"Tab","Search"}};
-        if(!target->search().empty())items.push_back({"Backspace","Clear search"});
-        constexpr float pad=6.f,key_gap=8.f,item_gap=22.f,top=20.f,box_h=26.f;
+        std::vector<Item> items;
+        for(const auto& [k,l]:hint_items)items.push_back({k,l});
+        constexpr float pad=6.f,key_gap=8.f,item_gap=22.f,box_h=26.f;
         float total=0.f;
         for(std::size_t i=0;i<items.size();++i)total+=(i?item_gap:0.f)+advance(items[i].key,key_scale)+2.f*pad+key_gap+advance(items[i].label,scale);
-        float x=width-24.f-total;
+        float x=right?width-24.f-total:24.f;
         const auto to_clip=[&](float px,float py,render::UiVertex& v){v.position[0]=2.f*px/width-1.f;v.position[1]=2.f*py/720.f-1.f;};
         const auto box=[&](float x0,float y0,float x1,float y1,float radius,const float rgba[4]){ // rounded: a fan over the outline
             constexpr int steps=6; // per quarter circle

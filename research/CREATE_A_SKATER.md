@@ -760,6 +760,26 @@ the Props row (create_skater.cpp option 123). Test: `skate3_foreign_cosmetics_te
   2.4 cm past it on median (loosest 6.1), its pants 1.7 (3.0); Big Black's tee 12.4 and jeans 10.5 (made for his body), a few pants
   3.1 - 3.8. A narrowing toward Skate 3's loosest was tried and taken out (his tee kept its width, his jeans came out pinched, pockets of
   the near ones squeezed); whether to bring his clothes to a normal fit is the user's call.
+- R + P (Mike's backpack; user 2026-12-02: "a bug from retail with this backpack but fix it in ours", "how it looks shiny", "do the
+  strap too"): R: its part file runs "default_skin" and its cas_db material is Mike's arm material (shader marquee_skin_light, an
+  environment map, a 16 x 16 specular, a diffuse atlas shared with his arms, alpha 255): the skin program on a nylon bag, shiny in the
+  original game too; every other cloth prop runs "default_cloth" (data test INFO MARQUEE VARIANT / MATERIAL). P: drawn with
+  "default_cloth", no environment map, its gloss (the diffuse alpha) Skate 3's cloth average 34, and its normal map repacked: it is an
+  RGB one (mean 128 127 251, alpha 255) and the cloth program reads Skate 3's packing (y in green, x in alpha), so drawn as it was every
+  normal leant one way (user: "it still looks off rendered ... like normals"); repacked as Skate 1's maps are (skate1_normal_to_skate3). R: its strap (one loop round the left
+  shoulder, the pieces weighted to LEFTSHOULDER) stood a median 6.8 cm off Skate 3's male undershirt, the bag 6 cm behind its back (INFO
+  MARQUEE ISLAND): made round Mike's own top. P: `assets::fit_marquee_backpack` when the skater is put together (cas_live_skater build():
+  the top worn, the undershirt under an open one, the arms; by bag + those parts): the bag and the tools in it moved as one to 12 mm off
+  the back, the strap wrapped to 6 mm off what is worn (its inner face, moves smoothed over 2.5 cm, faded near the bag), its points
+  reweighted to the body under them, the bag given the top's body-shape targets. On a woman in a tee the strap went from 34 to 13 mm off
+  on median, the bag from 22 to 12 mm; posed (the picture pose, exported), the strap's points stand 1 - 2.5 cm off the tee and arm
+  vertices. HOST diagnostics SKATE3_NO_BACKPACK_FIT=1, SKATE3_PREVIEW_GENDER=male|female.
+- P (user 2026-12-02: "make wrist items available for multiselect"): Wrist Items is a multi-select list too (multi_slot), as rings,
+  necklaces and props: a wristband on each wrist, a watch with them.
+- P (item codes, user 2026-12-02): with the launcher's developer mode the game gets `--developer-mode`; over an item list Edit Skater
+  shows a Ctrl+C keycap at the top left and Ctrl+C copies the highlighted item's code (not the worn one): `0x<model>:0x<variant>`, what a
+  custom cosmetics pack's `model` and the Cosmetic Builder's Model box take (research/modding/CUSTOM_COSMETICS.md "Marquee props and item
+  codes"); the aliases `cigarette` and `backpack` name the two props.
 - Not done / known: marquee hair has no hat-hair twin (bald under a hat); LEFT_PROP has no item; a man's prop on a woman sits in her hand by her bind
   (not pictured); the props do not animate (no TU3 clip holds them on the riding skater).
 

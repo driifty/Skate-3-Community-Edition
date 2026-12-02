@@ -147,6 +147,47 @@ def test_the_builder_page_shows_only_in_developer_mode(qtbot, services: Services
     assert not window.cosmetic_builder_button.isVisibleTo(window) and window.ui.pages.currentIndex() == window.SETTINGS_PAGE
 
 
+def test_an_item_code_from_edit_skater_fills_model_and_variant(qtbot, services: Services, tmp_path: Path) -> None:
+    """User, 2026-12-02: Ctrl+C in Edit Skater (developer mode) copies the highlighted item's code, "0x<model>:0x<variant>";
+    pasted into the Model box it becomes the model and the variant."""
+    assert cb.split_item_code("0x534D000000000001:0x0000059603E38817") == ("0x534d000000000001", "0x0000059603e38817")
+    assert cb.split_item_code(" 0x5332aaaaaaaaaaaa : 0x1 ") == ("0x5332aaaaaaaaaaaa", "0x1")
+    for other in ("backpack", "0x534d000000000001", "mike_prop__bag_mike", "0xzz:0x1", ""):
+        assert cb.split_item_code(other) is None
+    from gui.main_window import MainWindow
+    window = MainWindow(services)
+    qtbot.addWidget(window)
+    page = window.cosmetic_builder
+    page.pack = tee_pack(tmp_path); page.load_pack_into_form()
+    page.item_model.setEditText("0x534d000000000001:0x0000059603e38817")
+    item = page.pack.items[page.current]
+    assert item.model == "0x534d000000000001" and item.material == "0x0000059603e38817"
+    assert page.item_material.text() == "0x0000059603e38817"
+
+
+@pytest.mark.parametrize("developer", [False, True])
+def test_developer_mode_tells_the_game(services: Services, tmp_path: Path, monkeypatch, developer: bool) -> None:
+    """Developer mode (Settings > Developer) starts the Community Edition game with --developer-mode: Edit Skater's Ctrl+C copies
+    the highlighted item's code."""
+    from backend import launcher as launcher_module
+    from backend.runtime import RuntimePreparation
+    from backend.verification import VerificationResult
+    exe = tmp_path / "game" / "skate 3.exe"; exe.parent.mkdir(parents=True, exist_ok=True); exe.write_bytes(b"MZ")
+    settings = services.settings.load(); settings["ui"]["developer_mode"] = developer; services.settings.save(settings)
+    game = services.launcher
+    started: list[list[str]] = []
+
+    class Ended:
+        pid, code = 1, 0
+        def poll(self): return 0
+        def wait(self, timeout=None): return 0
+    monkeypatch.setattr(game, "verify", lambda: VerificationResult(str(exe), True, kind="community", build_id="1"))
+    monkeypatch.setattr(game.runtime, "prepare", lambda *a: RuntimePreparation("default", (), 0, False))
+    monkeypatch.setattr(launcher_module.subprocess, "Popen", lambda args, **k: started.append(list(args)) or Ended())
+    game.launch(arguments="")
+    assert started and ("--developer-mode" in started[0]) == developer
+
+
 def test_the_builder_fits_the_window_at_full_size(qtbot, services: Services, monkeypatch) -> None:
     """User, 2026-11-29: "cosmetic tools is completly broken with the smaller UI" (the page no longer scales down): its columns
     scroll instead of squashing, nothing is cut off at the side, and when narrow the item editor and the preview are two tabs
