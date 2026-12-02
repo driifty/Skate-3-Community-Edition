@@ -14,6 +14,8 @@
 #include "skate3/assets/apt_renderer.hpp"
 #include "skate3/assets/host_graphics.hpp"
 #include "ce_mods_icon.hpp"
+#include "ce_challenge_options_icon.hpp"
+#include "skate3/assets/other_panel_art.hpp" // ==== Game Settings > Mods > Other ==== the card's art
 #include "skate3/assets/crossbar_menu.hpp"
 #include "skate3/assets/challenge_map.hpp"
 #include "skate3/assets/mission_entry.hpp"
@@ -41,6 +43,8 @@
 #include "skate3/assets/cas_sources.hpp"
 #include "skate3/assets/local_cas_graphics.hpp"
 #include "skate3/assets/custom_cosmetics.hpp" // ==== Custom Cosmetics ==== the items' thumbnails
+#include "skate3/assets/foreign_cosmetics.hpp" // ==== foreign cosmetics ==== Skate 2 / Skate 1 items' thumbnails
+#include "skate3/assets/host_settings.hpp" // ==== foreign cosmetics ==== the Filter popup is a host settings screen
 #include "skate3/assets/skate2_world.hpp" // ==== skate 2 world ==== find_skate2_data
 #include "skate3/assets/skate1_world.hpp" // ==== skate 1 world ==== location photos
 #include "skate3/assets/profile_save.hpp"
@@ -120,7 +124,9 @@ struct PauseMenuOptions {
     std::filesystem::path exe_image;                // Legacy explicit mapped image override
     std::shared_ptr<const std::vector<std::uint8_t>> retail_executable;
     std::string crossbar_mode="Career";
-    assets::CrossbarProgression career_progress;
+    // ==== Community Edition ==== the crossbar's board-sales panel at the top of the ladder ("finish": every milestone, the total;
+    // save_components.hpp kMaxBoardSales); the retail default (-1) was the new career's "welcome"
+    assets::CrossbarProgression career_progress{{6,6,600000,static_cast<std::int32_t>(assets::kMaxBoardSales),static_cast<std::int32_t>(assets::kMaxBoardSales)}};
     bool mission_entries=false;
     bool trace_screens=false; // ==== pause submenus ==== log the submenu movies' trace() output (--menu-trace)
     assets::GameSettings settings; // ==== pause submenus ==== the profile settings block (carried across district reloads)
@@ -1144,7 +1150,7 @@ public:
     // state's input but the FE state manager's global pre-handler 0x825EB998 (called by StateManagerFrontEnd::ReceiveInput 0x825EC0E8
     // before the active state), which sends the Start hub row's Flow message 144. Its refusals, in the port's terms; nullptr = open.
     // Not checked by TU3 (so allowed): on / off board, bail, air, challenges, free skate, the session marker. Not ported (no port
-    // state): teleport countdown (FEMgr+0x1C4 / +0x1C0), SaveLoadManager busy, online session (MP type 22 only), Flow state-type 20,
+    // state): teleport countdown (FEMgr+0x1C4 / +0x1C0), SaveLoadManager busy, Flow state-type 20,
     // the FEMgr mode word and dword_83085418+0x58C list in 0x8250B8F8.
     const char* back_replay_refusal(WORD buttons)const{
         if(!replay_editor_.screen)return "no replay editor movie";
@@ -1152,6 +1158,10 @@ public:
         if(loading_outro)return "loading screen / fade";                                                   // G1 ScreenHider fade, G7 LoadScreenManager
         if(pause_fe->active())return "an FE screen is up (Start hub, popup or pushed state)";              // G8 popups, G9 active state / hub screenState != 0
         if(freeskate_options&&freeskate_options->is_open())return "free skate options screen";            // G9
+        // TU3's pre-handler refuses it in an online session (MP type 22) and the port's online crossbar has the Replay Editor row off
+        // (crossbar_menu.cpp online_row_enabled: the game goes on under the pause menu there); HOST (user, 2026-11-30: "player can open
+        // replay editor while in a challenge"): Back is refused in an online game, in its lobby, free skate and rounds alike.
+        if(!crossbar_model->mode().variants.empty())return "online game (the Replay Editor row is off there too)";
         if(entry_model.view==assets::MissionEntryModel::View::confirmation)return "challenge poster";      // G9 (ChallengeInfo state)
         if(end_challenge_active())return "end of challenge screen";                                        // G9 (FrontEndState_EndChallengeOptions)
         // INFERRED: the LB quick menu (hud2/hudphonelist) is the HUD-popup state 825EC0E8 sends input to alone (Back never reaches
@@ -1178,6 +1188,25 @@ public:
             std::cout<<"DEMO_EDITOR open ("<<replay_editor_.recorder.size()<<" recorded frames, "<<replay_editor_.recorder.seconds()<<" s)\n";return true;}
         replay_editor_.closed();
         return open_replay_editor();
+    }
+    // ==== foreign cosmetics ==== the Filter popup's screen: one On / Off row per source of Edit Skater's items (CasSession::shown). A source
+    // the player has no items of (Skate 2 / Skate 1 not set up, no cosmetics pack) says "Not found"; the last source that has items stays on.
+    static void register_cas_filter_screen(){
+        auto& registry=assets::host_settings();
+        if(registry.find("core:cas/filter")>=0)return;
+        assets::HostSettingsScreen screen;
+        screen.owner="core:cas";screen.id="filter";screen.title="Filter Items";screen.listed=false; // key "core:cas/filter"
+        for(std::size_t k=0;k<assets::cosmetic_source_count;++k){
+            const auto source=static_cast<assets::CosmeticSource>(k);
+            assets::HostSettingRow row;
+            row.title=assets::cosmetic_source_title(source);
+            row.select_toggles=true;
+            row.text=[source]{const auto& s=cas_session();return std::string(!s.has.has(source)?"Not found":s.shown.has(source)?"On":"Off");};
+            row.change=[source](int){auto& s=cas_session();if(s.has.has(source))s.set_source(source,!s.shown.has(source));};
+            screen.rows.push_back(std::move(row));
+        }
+        registry.screens.push_back(std::move(screen));
+        ++registry.revision;
     }
     // ==== demo render ==== the Render Video settings (Game Settings' host screen core:demo/render) over the editor; B there
     // closes them and the editor is current again. While they are up the editor gets no pad and the front end gets it.
@@ -1380,8 +1409,57 @@ public:
         crossbar_model->facts.online_signed_in=on;
         if(crossbar&&crossbar->is_open())crossbar->refresh_row_labels();
     }
-    // ==== Party Play+ ==== the built-in mod's switch for the Party Play setup screen (1 player, The Legend)
-    void set_party_play_plus(bool on){if(party_play_)party_play_->party_plus=on;}
+    // ==== Better Party Play ==== the built-in mod's switch for the Party Play setup screen (1 player, The Legend)
+    void set_party_play_plus(bool on){if(party_play_)party_play_->party_plus=on;party_better_=on;set_party_edit_skater(on);}
+    // ==== Better Party Play ==== the "#Party Play" pause menu's Create tab (the one with the Replay Editor) gets Edit Skaters (MyCareerTeam,
+    // the career pause menu's row) at its top; Finish in Edit Skater returns to the same event (main.cpp keeps the party arguments). HOST.
+    bool party_edit_skater_=false;
+    void set_party_edit_skater(bool on){
+        if(!crossbar_tables||on==party_edit_skater_)return;
+        for(auto& mode:crossbar_tables->modes){if(mode.key!="#Party Play")continue;
+            for(auto& tab:mode.tabs){auto& items=tab.items;
+                if(std::find(items.begin(),items.end(),std::string("ReplayEditor"))==items.end())continue;
+                const auto it=std::find(items.begin(),items.end(),std::string("MyCareerTeam"));
+                if(on&&it==items.end())items.insert(items.begin(),"MyCareerTeam");
+                if(!on&&it!=items.end())items.erase(it);}}
+        party_edit_skater_=on;}
+    // ==== Better Party Play ==== the setup's choices for the travel request (-1 / 0 = none), and each 1-Up's number of rounds.
+    int party_play_physics()const{return party_play_physics_;}   // 0 Easy, 1 Normal, 2 Hardcore
+    int party_play_round()const{return party_play_round_;}       // 1-based; 0 All Rounds
+    int party_play_cutscenes()const{return party_play_cutscenes_;} // 1 on, 0 off
+    std::function<int(const std::string&)> party_round_count;
+    // The saved choices: the built-in mod's own storage (local/mod-data/party-play-plus/storage.txt, its "key<TAB>n:value" lines), so
+    // the difficulty and the cutscene switch are kept between sessions. HOST.
+    static std::filesystem::path party_storage_path(){return std::filesystem::path("local")/"mod-data"/"party-play-plus"/"storage.txt";}
+    static std::map<std::string,std::string> read_party_storage(){
+        std::map<std::string,std::string> out;skate3::io::ifstream f(party_storage_path());
+        for(std::string line;std::getline(f,line);){if(!line.empty()&&line.back()=='\r')line.pop_back();const auto tab=line.find('\t');if(tab!=std::string::npos)out[line.substr(0,tab)]=line.substr(tab+1);}
+        return out;}
+    static int party_saved(const std::string& key,int fallback){
+        const auto all=read_party_storage();const auto it=all.find(key);
+        return it!=all.end()&&it->second.size()>2&&it->second[0]=='n'?std::atoi(it->second.c_str()+2):fallback;}
+    // The mod page's Cutscenes switch (its "b:0|1" value; an older "n:" one counts too). On unless switched off.
+    static bool party_cutscenes_on(){
+        const auto all=read_party_storage();const auto it=all.find("cutscenes");
+        if(it==all.end()||it->second.size()<3)return true;
+        return it->second[2]!='0';}
+    static void party_save(const std::string& key,int value){
+        auto all=read_party_storage();all[key]="n:"+std::to_string(value);
+        std::error_code ec;skate3::io::create_directories(party_storage_path().parent_path(),ec);
+        skate3::io::ofstream f(party_storage_path());for(const auto& [k,v]:all)f<<k<<'\t'<<v<<'\n';}
+    // The setup box's label (authored ID_PARTY_PLAY_SELECT_LOCATION, "Select location") is a static text field the movie fills once,
+    // so an extra page's title is written into it every frame it shows, and the label goes back on the location page.
+    void sync_party_page_title(){
+        auto* player=party_play_->player();if(!player)return;
+        const std::string title=party_play_->extra_title();
+        const std::u16string location=crossbar_model->localize("ID_PARTY_PLAY_SELECT_LOCATION");
+        const std::u16string want=title.empty()?location:std::u16string(title.begin(),title.end());
+        const auto visit=[&](auto&& self,assets::AptInstance& node)->void{
+            if(node.is_text()){const auto& t=node.text();
+                const bool label=(node.field_string()&&*node.field_string()=="ID_PARTY_PLAY_SELECT_LOCATION")||t==location||t==u"Select difficulty"||t==u"Select round"||t==u"Cutscenes";
+                if(label&&t!=want)node.set_text(want);}
+            node.for_each_child([&](const assets::AptInstance& c){self(self,const_cast<assets::AptInstance&>(c));});};
+        visit(visit,player->root());}
     bool in_spawn_skater()const{return pause_fe->in_spawn_skater();}
     bool in_crossbar()const{return pause_fe->in_crossbar();}
     void open_spawn_picker(){pause_fe->open_spawn_picker();}
@@ -1413,6 +1491,7 @@ public:
     void frame(DebugViewer& viewer, WORD buttons, double dt) {
         using assets::FeInput;
         if(!deferred_.empty()){auto run=std::move(deferred_);deferred_.clear();for(auto& f:run)f();}
+        if(party_play_&&party_play_->is_open()&&party_better_)sync_party_page_title(); // ==== Better Party Play ==== the extra pages' titles
         if(park_popup_elapsed_&&park_popup_&&pause_fe->current_screen()==park_popup_.get()){ // PopupWait::elapsed (the owner closes it)
             park_popup_wait_ms_-=dt*1000.0;
             if(park_popup_wait_ms_<=0.0){auto f=std::move(park_popup_elapsed_);park_popup_elapsed_=nullptr;f();}
@@ -1633,6 +1712,22 @@ public:
                 map_tutorial_->hide();map_tutorial_on_=false;if(!pause_fe->active())pause_fe->release_pause_blur();}}
         pause_fe->render(pause_vertices,pause_batches);
         if(replay_editor_.studio_active()&&!render_over_editor_)replay_editor_.studio->render(pause_vertices,pause_batches); // ==== replay studio ==== over the (hidden) normal editor
+        if(pause_fe->active()&&!loading_outro)render_options_grid(); // ==== Game Settings > Mods > Other ==== a two-column host screen
+        { // test aid (HOST): SKATE3_DUMP_UI_TEXTURES=<folder> writes the UI textures on screen while the Mods screen is open (PNG, named by slot and fe image key), once
+            static const std::string dump_dir=[]{char* e=nullptr;std::size_t n=0;std::string out;if(_dupenv_s(&e,&n,"SKATE3_DUMP_UI_TEXTURES")==0&&e)out=e;std::free(e);return out;}();
+            static int open_frames=0;
+            if(!dump_dir.empty()&&((mods_&&mods_->is_open())||(options_&&options_->is_open()))&&pause_fe->active()&&++open_frames==40){
+                std::set<std::uint32_t> slots;
+                for(const auto& v:pause_vertices)if(v.texture!=std::numeric_limits<std::uint32_t>::max())slots.insert(v.texture);
+                std::error_code ec;skate3::io::create_directories(dump_dir,ec);
+                for(const auto slot:slots){
+                    const auto* tex=ui_texture(slot);if(!tex||!tex->width||!tex->height)continue;
+                    std::string key="slot";for(const auto& [name,binding]:fe_images)if(binding.slot==slot){key=name;break;}
+                    for(auto& c:key)if(!std::isalnum(static_cast<unsigned char>(c)))c='_';
+                    const auto file=std::filesystem::path(dump_dir)/(std::to_string(slot)+"_"+key+".png");
+                    std::cout<<"UI_TEXTURE "<<slot<<' '<<key<<' '<<tex->name<<' '<<tex->width<<'x'<<tex->height<<(assets::write_png_file(file,*tex)?" written":" not written")<<'\n';}
+            }
+        }
         // ==== career story ==== a challenge's tutorial callout stays up over the object dropper (DIY Skate Park: "Create a new ramp",
         // "Select the ramp" with the button glyphs while the dropper's own legend is hidden; user play 2026-11-25)
         if(hud_tutorial_&&hud_off&&object_dropper_open()&&!loading_outro){hud_tutorial_->update(dt);hud_tutorial_->render(pause_vertices,pause_batches);}
@@ -1834,6 +1929,15 @@ private:
             if(global&&histogram){dlc_strings.push_back(std::make_shared<assets::AptLocalization>(assets::AptLocalization::parse(misc.read(*global),misc.read(*histogram))));
                 std::cout<<"SKATE2_WORLD English strings from "<<misc.path().string()<<" (last fallback)\n";}
         }catch(const std::exception& e){std::cerr<<"Skate 2 strings unavailable: "<<e.what()<<'\n';}
+        // ==== foreign cosmetics ==== Skate 1's English strings, after Skate 2's: the names of its Edit Skater items (ID_CAC_PART_...). From
+        // the user's Skate 1 disc (data\big\english.big data\fe\languages\english\LANGUAGE_English_{Global,HISTOGRAM}.BIN), read in place.
+        if(const auto skate1_data=assets::find_skate1_data())try{
+            const assets::BigArchive english(*skate1_data/"big"/"english.big");
+            const auto* global=english.find("data/fe/languages/english/LANGUAGE_English_Global.BIN");
+            const auto* histogram=english.find("data/fe/languages/english/LANGUAGE_English_HISTOGRAM.BIN");
+            if(global&&histogram){dlc_strings.push_back(std::make_shared<assets::AptLocalization>(assets::AptLocalization::parse(english.read(*global),english.read(*histogram))));
+                std::cout<<"SKATE1 English strings from "<<english.path().string()<<" (last fallback)\n";}
+        }catch(const std::exception& e){std::cerr<<"Skate 1 strings unavailable: "<<e.what()<<'\n';}
         for(std::size_t k=dlc_strings.size();k-->1;)dlc_strings[k-1]->set_fallback(dlc_strings[k]);
         if(!dlc_strings.empty())localization->set_fallback(dlc_strings.front());
         return localization;
@@ -2523,9 +2627,40 @@ private:
             try{
                 party_play_=std::make_unique<assets::PartyPlayScreen>(context);configure_screen(*party_play_);
                 party_play_->start=[this](const assets::PartyPlayScreen::Location& at,int players){
+                    party_play_physics_=-1;party_play_round_=0;party_play_cutscenes_=-1;
+                    for(const auto& [id,pick]:party_play_->extra_picks()){ // ==== Better Party Play ==== the extra pages
+                        if(id=="difficulty")party_play_physics_=std::clamp(pick,0,2);
+                        if(id=="round")party_play_round_=std::max(0,pick);
+                        if(id=="cutscenes")party_play_cutscenes_=pick==0?1:0;}
                     party_play_request_=at;party_play_recipes_=party_play_->player_recipes();
-                    std::cout<<"PARTY_PLAY start "<<at.challenge<<" ("<<at.world<<" at "<<at.start<<", "<<players<<" players)\n";
+                    std::cout<<"PARTY_PLAY start "<<at.challenge<<" ("<<at.world<<" at "<<at.start<<", "<<players<<" players)"
+                             <<(party_play_physics_>=0?", difficulty "+std::to_string(party_play_physics_):std::string())
+                             <<(party_play_round_>0?", 1-Up round "+std::to_string(party_play_round_):std::string())
+                             <<(party_play_cutscenes_>=0?std::string(", cutscenes ")+(party_play_cutscenes_?"on":"off"):std::string())<<"\n";
                 };
+                // ==== Better Party Play ==== after the location, the same Party Play Settings box asks: Select difficulty (Play Mode's
+                // Easy / Normal / Hardcore physics for the whole party), for a 1-Up Select round (All Rounds or one of its spots: as many
+                // as its StartLocationRotation lists). (Cutscenes On / Off is on the mod's page: Game Settings > Mods > Better Party Play.) Drawn on the location page's
+                // picker with its title replaced (PartyPlayScreen::extra_pages). The difficulty and the cutscene switch are saved (the
+                // mod's storage) and come back next time; the round is kept per 1-Up for the session. HOST.
+                party_play_->extra_pages=[this](const assets::PartyPlayScreen::Location& at){
+                    std::vector<assets::PartyPlayScreen::ExtraPage> pages;
+                    if(!party_better_)return pages;
+                    const auto text=[this](const char* id,const char* fallback){auto t=localize_utf8(id);return t.empty()||t==id?std::string(fallback):t;};
+                    pages.push_back({"difficulty","Select difficulty",{text("ID_GAMESETTINGS_DIFFICULTY_EASY","Easy"),text("ID_GAMESETTINGS_DIFFICULTY_NORMAL","Normal"),
+                        text("ID_GAMESETTINGS_DIFFICULTY_HARDCORE","Hardcore")},std::clamp(party_saved("difficulty",0),0,2)});
+                    if(const int rounds=party_round_count?party_round_count(at.challenge):0;rounds>=1){
+                        assets::PartyPlayScreen::ExtraPage round{"round","Select round",{"All Rounds"},0};
+                        for(int r=1;r<=rounds;++r){auto t=assets::fe_format(localize_utf8("ID_PARTY_PLAY_ROUND"),{std::to_string(r)});
+                            if(t.empty()||t.starts_with("ID_"))t="Round "+std::to_string(r);
+                            round.values.push_back(t);}
+                        if(const auto it=party_round_picks_.find(at.challenge);it!=party_round_picks_.end())round.index=std::clamp(it->second,0,rounds);
+                        party_round_challenge_=at.challenge;
+                        pages.push_back(std::move(round));}
+                    return pages;};
+                party_play_->extra_changed=[this](const std::string& id,int index){ // kept: saved, or remembered for the session
+                    if(id=="difficulty")party_save("difficulty",index);
+                    else if(id=="round")party_round_picks_[party_round_challenge_]=index;};
                 // The characters from db.big at run time. RECOVERED (export_menu_data.py's notes): the marquee list 0x830C1220 =
                 // every leaf characters_marquee (0x82C2BCB8), offered when Hash_95E4332C22316FF9 (layout +8, 0x8260FA08) and
                 // Hash_9A19F602E62EC9E0 (+9, 0x82461550) are set; the label Hash_174B301910A902C9 (+4, 0x8260FCE0); collection order.
@@ -2569,6 +2704,8 @@ private:
                 create_skater_=std::make_unique<assets::CreateSkaterScreen>(context,cas_session());configure_screen(*create_skater_);
                 // ==== Custom Cosmetics ==== a custom item's tile shows the S3CE badge where a DLC item's shows the DLC icon
                 create_skater_->custom_item_icon=assets::AptTextureBinding{add_texture(ce_mods_icon::make_badge_texture()),ce_mods_icon::size,ce_mods_icon::size};
+                // ==== foreign cosmetics ==== a Skate 2 / Skate 1 item's tile shows "S2" / "S1" in the movie's own font where the DLC icon is
+                create_skater_->game_item_badges=true;
                 if(const auto popup=load_movie("source/screens/popup/sk8popup")){ // Edit Skater's confirmations (OpenPopup)
                     cas_popup_=std::make_unique<assets::ConfirmPopup>(popup);configure_screen(*cas_popup_);create_skater_->popup_screen=cas_popup_.get();
                     // ==== hex colours ==== the Colour rows' typed code (a typed entry: typing())
@@ -2578,6 +2715,16 @@ private:
                 create_skater_->solid_texture=[this](std::uint32_t rgba){return swatch_texture(rgba);};
                 cas_session().data_dir=resolve_demo_asset("private/menu/cas");cas_session().record_path=resolve_demo_asset("private/cas")/"record.txt";
                 create_skater_->finished=[this]{cas_exit_request_=true;std::cout<<"CAS record saved ("<<cas_session().record_path.string()<<")\n";};
+                // ==== foreign cosmetics ==== (user 2026-11-30: "make a filter popup that uses the same like bg that the settings page does that lets
+                // you toggle off types so you can just show skate 3/2/1 or only custom cosmetics make the filter show up when pressing Y on the
+                // controller") Y on a part list opens Game Settings' own screen on a host screen of four On / Off rows, over Edit Skater
+                // (the Replay Editor's Render Video pattern: OptionsScreen::open_on + push_overlay); B closes it. The lists change at once.
+                register_cas_filter_screen();
+                create_skater_->open_filter=[this]{
+                    if(!options_)return;
+                    register_cas_filter_screen(); // the mod manager clears the registry whenever a mod starts or stops: again if it is gone
+                    options_->open_on="core:cas/filter";
+                    if(!pause_fe->push_overlay("GameSettings")){options_->open_on.clear();std::cout<<"CAS filter: the settings screen could not be opened\n";}};
                 // Thumbnails (GetThumbnailFileName "fe\\cas\\..."): the fe/cas RX2s are streamed into a few reserved UI slots on demand,
                 // read at run time from the retail big/fedynamic.big (data/fe/cas/<name>.rx2), then the DLC packs (cas_image_bytes).
                 try{
@@ -2687,6 +2834,11 @@ private:
             crossbar_model->facts.mods_available=true;
             crossbar->mods_icon={add_texture(ce_mods_icon::make_texture()),ce_mods_icon::size,ce_mods_icon::size};
         }
+        crossbar->challenge_options_icon={add_texture(ce_challenge_options_icon::make_texture()),ce_challenge_options_icon::size,ce_challenge_options_icon::size};
+        if(auto card=assets::decode_image_memory(assets::other_panel_file("other_panel.png"))){ // ==== Game Settings > Mods > Other ==== the user's card art
+            card->name="ce_other_panel";const auto card_w=card->width,card_h=card->height;
+            other_panel_=assets::AptTextureBinding{add_texture(std::move(*card)),card_w,card_h};}
+        else std::cout<<"OTHER_PANEL art did not load: the page is drawn in flat shapes\n";
         pause_fe->player_list_ready=[this]{return player_list_&&player_list_->players&&!player_list_->players().empty();}; // ==== online ====
         // Crossbar sub-options (StartHub OnMenuSelect 0x8261E4A0). Learn > On Screen Help (kind 4): sub 0 toggles the Trick
         // Analyzer (+0x9F) and turns the Manual Meter (+0xA1) off, sub 1 the reverse; then PopToState(0) closes the pause menu.
@@ -2701,7 +2853,7 @@ private:
             pause_fe->add_screen("CreateSkater",create_skater_.get());
             if(team_)team_->edit_skater=[this]{team_->close();cas_enter_request_=true;}; // StateCAC: the set loads, then the screen opens
         }
-        // Edit Skaters: the team save, the logo art (Game.ImageRenderer_Load "teamlogo:<asset id>") and Import Skater (state 68).
+        // Edit Skaters: the team save, the logo art (Game.ImageRenderer_Load "teamlogo:<asset id>") and the import-skater movie (state 68; only the career story's Preset Skaters opens it, the Edit Skaters menu has no Import Skater row).
         if(team_){
             team_->save_path=resolve_demo_asset("private/cas")/"team.txt";
             team_->profile=&profile_save(); // ==== saves ==== team name / logo / player name in SKATER.P (TeamData, ProfileData)
@@ -2783,7 +2935,6 @@ private:
             if(const auto context=load_movie("source/screens/TeamSkater_Selection/import_skater")){
                 try{
                     import_skater_=std::make_unique<assets::ImportSkaterScreen>(context);configure_screen(*import_skater_);
-                    team_->set_import(import_skater_.get());
                     pause_fe->add_screen("ImportSkater",import_skater_.get()); // ==== career story ==== the New Teammate screen's Preset Skaters (FE 68)
                 }catch(const std::exception& e){std::cerr<<"FE screen ImportSkater unavailable: "<<e.what()<<'\n';}
             }
@@ -3078,6 +3229,197 @@ private:
         }
         const auto count = static_cast<std::uint32_t>(pause_vertices.size()) - first;
         if (count) pause_batches.push_back({first, count, false});
+    }
+    // ==== Game Settings > Mods > Other ==== (user, 2026-11-30: "two sides per line but then have a faint like line between em to
+    // seperate the options") A host screen of two columns (HostSettingsScreen::columns, OptionsScreen::grid): the rows two to a line in
+    // one panel dressed like the game's list screens (cream frame, dark body, the Futura menu font, blue text, the cursor's cell
+    // lit), a faint line between the two sides and between the lines, and the buttons at the bottom. OptionsScreen runs the cursor.
+    void render_options_grid(){
+        // the Mods crossbar row's own OptionsScreen (mods_) or Game Settings' (options_): whichever is on a two-column screen
+        std::optional<assets::OptionsScreen::Grid> grid;
+        if(mods_)grid=mods_->grid();
+        if(!grid&&options_)grid=options_->grid();
+        if(!grid||grid->cells.empty())return;
+        const auto font=pause_fonts.find("Futura Std Medium");
+        if(font==pause_fonts.end())return;
+        const auto& metrics=font->second.metrics;
+        const auto& atlas=font->second.atlas;
+        const auto screen=assets::apt_screen();
+        if(!atlas.width||!atlas.height||!screen.width||!screen.height)return;
+        const float width=720.f*screen.width/screen.height;
+        const auto to_clip=[&](float px,float py,render::UiVertex& v){v.position[0]=2.f*px/width-1.f;v.position[1]=2.f*py/720.f-1.f;};
+        using Rgba=std::array<float,4>;
+        const auto fill=[&](float x0,float y0,float x1,float y1,const Rgba& c){
+            const auto first=static_cast<std::uint32_t>(pause_vertices.size());
+            constexpr int corners[6][2]={{0,0},{1,0},{1,1},{0,0},{1,1},{0,1}};
+            for(const auto& k:corners){render::UiVertex v;to_clip(k[0]?x1:x0,k[1]?y1:y0,v);for(int i=0;i<4;++i)v.colour[i]=c[static_cast<std::size_t>(i)];
+                v.texture=std::numeric_limits<std::uint32_t>::max();pause_vertices.push_back(v);}
+            pause_batches.push_back({first,6,false});};
+        const auto round_box=[&](float x0,float y0,float x1,float y1,float radius,const Rgba& c){ // a fan over a rounded outline
+            constexpr int steps=6;
+            std::vector<std::array<float,2>> outline;
+            const std::array<std::array<float,3>,4> arcs{{{x1-radius,y0+radius,-.5f},{x1-radius,y1-radius,0.f},{x0+radius,y1-radius,.5f},{x0+radius,y0+radius,1.f}}};
+            for(const auto& a:arcs)for(int k=0;k<=steps;++k){const float t=3.14159265f*(a[2]+.5f*static_cast<float>(k)/steps);
+                outline.push_back({a[0]+radius*std::cos(t),a[1]+radius*std::sin(t)});}
+            const auto first=static_cast<std::uint32_t>(pause_vertices.size());
+            const float cx=.5f*(x0+x1),cy=.5f*(y0+y1);
+            const auto put=[&](float px,float py){render::UiVertex v;to_clip(px,py,v);for(int i=0;i<4;++i)v.colour[i]=c[static_cast<std::size_t>(i)];
+                v.texture=std::numeric_limits<std::uint32_t>::max();pause_vertices.push_back(v);};
+            for(std::size_t k=0;k<outline.size();++k){const auto& a=outline[k];const auto& b=outline[(k+1)%outline.size()];put(cx,cy);put(a[0],a[1]);put(b[0],b[1]);}
+            pause_batches.push_back({first,static_cast<std::uint32_t>(pause_vertices.size())-first,false});};
+        const auto advance=[&](std::string_view s,float sc){float w=0.f;for(const unsigned char ch:s)if(const auto* g=metrics.mapped_glyph(ch))w+=g->advance*sc;return w;};
+        // Text in one of the game's font faces (the body face, or its glow face for the cursor's halo), laid out on the body face's line.
+        // HUD Colours (the mod's text / glow swatches, like every APT screen): the text takes the text swatch, the halo and the chevrons the
+        // glow swatch (strength scales the halo); Retail (-1) leaves them as drawn.
+        const auto palette=assets::apt_hud_palette();
+        const std::uint32_t text_flags=palette.text>=0?(render::ui_recolour|render::ui_recolour_text):0u;
+        const std::uint32_t glow_flags=palette.glow>=0?(render::ui_recolour|render::ui_recolour_glow|render::ui_recolour_always):0u;
+        const float glow_strength=static_cast<float>(palette.glow_strength)/10.f;
+        std::uint32_t face_flags=text_flags; // the flags the lit pass of text_face carries (the halo switches it to the glow's)
+        const auto glow_tint=[&](Rgba c){if(glow_flags)render::recolour_ui_colour(c.data(),glow_flags);return c;};
+        const auto text_face=[&](const assets::AptFontBinding& face,std::string_view s,float pen,float top,float line_height,const Rgba& c,bool shadow){
+            const auto& face_metrics=face.metrics;const auto& face_atlas=face.atlas;
+            const float sc=line_height/std::max(1.f,metrics.line_height);
+            const float baseline=top+metrics.ascent*sc;
+            const auto first=static_cast<std::uint32_t>(pause_vertices.size());
+            for(int pass=shadow?0:1;pass<2;++pass){
+                const bool back=pass==0;const float offset=back?1.5f:0.f;float at=pen+offset;
+                for(const unsigned char ch:s){
+                    const auto* g=face_metrics.mapped_glyph(ch);
+                    if(!g)continue;
+                    if(g->width>0.f&&g->height>0.f){
+                        constexpr int corners[6][2]={{0,0},{1,0},{1,1},{0,0},{1,1},{0,1}};
+                        for(const auto& k:corners){render::UiVertex v;
+                            to_clip(at+g->x_offset*sc+k[0]*g->width*sc,baseline+g->y_offset*sc+offset+k[1]*g->height*sc,v);
+                            v.uv[0]=(g->u+k[0]*g->width)/face_atlas.width;v.uv[1]=(g->v+k[1]*g->height)/face_atlas.height;v.texture=face_atlas.slot|(back?0u:face_flags);
+                            if(back){v.colour[0]=v.colour[1]=v.colour[2]=0.f;v.colour[3]=.7f*c[3];}else for(int i=0;i<4;++i)v.colour[i]=c[static_cast<std::size_t>(i)];
+                            pause_vertices.push_back(v);}}
+                    at+=g->advance*sc;}}
+            const auto count=static_cast<std::uint32_t>(pause_vertices.size())-first;
+            if(count)pause_batches.push_back({first,count,false});};
+        const auto text=[&](std::string_view s,float pen,float top,float line_height,const Rgba& c,bool shadow){text_face(font->second,s,pen,top,line_height,c,shadow);};
+        // ---- layout (a 720-high screen)
+        const int columns=std::max(1,grid->columns),count=static_cast<int>(grid->cells.size()),lines=(count+columns-1)/columns;
+        // The card is the user's own art (assets/art/other_panel, 2000 x 1301: a title band on top, a dark body, a cream footer) when
+        // it loaded: its top and bottom keep their size and its middle stretches to the rows. Without it: flat shapes in its colours.
+        const bool art=other_panel_.has_value();
+        constexpr float art_w=2000.f,art_h=1301.f,art_top=150.f,art_foot=1180.f,art_panel_w=820.f;
+        constexpr float frame=7.f;
+        float cell_w=352.f,cell_h=60.f,pad=26.f,title_h=64.f,foot_h=52.f;
+        if(art){const float s=art_panel_w/art_w;cell_w=(art_panel_w-40.f)/static_cast<float>(columns);cell_h=62.f;pad=20.f;title_h=art_top*s;foot_h=(art_h-art_foot)*s;}
+        const float body_w=cell_w*static_cast<float>(columns),panel_w=art?art_panel_w:body_w+2.f*pad,body_h=cell_h*static_cast<float>(lines);
+        const float panel_h=art?title_h+body_h+28.f+foot_h:title_h+body_h+16.f+foot_h;
+        const float left=.5f*(width-panel_w),top=.5f*(720.f-panel_h);
+        const float body_top=top+title_h+(art?10.f:0.f),body_left=left+pad,body_bottom=body_top+body_h+8.f;
+        constexpr Rgba cream{.84f,.80f,.70f,1.f},navy{.105f,.14f,.185f,.97f},title_bar{.075f,.095f,.125f,1.f};
+        constexpr Rgba ink{.22f,.333f,.44f,1.f},ink_value{.06f,.275f,.44f,1.f},lit{.76f,.88f,1.f,1.f},lit_value{.22f,.65f,1.f,1.f}; // read off the game's lists
+        constexpr Rgba rule{.62f,.76f,.92f,.15f},title_ink{.86f,.83f,.74f,1.f};
+        if(art){
+            const auto slice=[&](float y0,float y1,float v0,float v1){ // one band of the card, the full width
+                const auto first=static_cast<std::uint32_t>(pause_vertices.size());
+                constexpr int corners[6][2]={{0,0},{1,0},{1,1},{0,0},{1,1},{0,1}};
+                for(const auto& k:corners){render::UiVertex v;to_clip(k[0]?left+panel_w:left,k[1]?y1:y0,v);
+                    v.uv[0]=static_cast<float>(k[0]);v.uv[1]=k[1]?v1:v0;v.colour[0]=v.colour[1]=v.colour[2]=v.colour[3]=1.f;v.texture=other_panel_->slot;pause_vertices.push_back(v);}
+                pause_batches.push_back({first,6,false});};
+            slice(top,top+title_h,0.f,art_top/art_h);
+            slice(top+title_h,top+panel_h-foot_h,art_top/art_h,art_foot/art_h);
+            slice(top+panel_h-foot_h,top+panel_h,art_foot/art_h,1.f);
+            text(grid->title,left+pad+8.f,top+title_h*.5f-17.f,34.f,title_ink,true);
+        }else{
+            round_box(left,top,left+panel_w,top+panel_h,8.f,cream);
+            round_box(left+frame,top+frame+2.f,left+panel_w-frame,body_bottom+6.f,5.f,navy);
+            round_box(left+frame,top+frame+2.f,left+panel_w-frame,top+title_h-4.f,5.f,title_bar);
+            text(grid->title,left+pad,top+frame+10.f,38.f,title_ink,true);
+        }
+        // The game's list styling: the cursor's setting is bright and its TEXT glows, each line on its own (no box behind it), with the game's
+        // chevrons round the value of a setting that steps with left / right; the others are dim blue. The halo is the letters (and the
+        // chevrons) drawn again, blue and faint, spread round a few pixels. (Colours read off the game's own Mods / Game Settings lists;
+        // the game's "Futura Glow" face is an outline set for the overprint, not this soft halo.)
+        const auto halo=[&](const auto& draw,const Rgba& c){ // draw(dx, dy, colour)
+            constexpr float rings[3][2]{{1.5f,.16f},{3.f,.09f},{4.6f,.045f}};
+            for(const auto& ring:rings)for(int k=0;k<8;++k){const float a=.785398163f*static_cast<float>(k);
+                draw(ring[0]*std::cos(a),ring[0]*std::sin(a),Rgba{c[0],c[1],c[2],ring[1]*glow_strength});}};
+        const auto glow_text=[&](std::string_view s,float pen,float top,float line_height,const Rgba& c){
+            face_flags=glow_flags;
+            halo([&](float dx,float dy,const Rgba& colour){text(s,pen+dx,top+dy,line_height,colour,false);},c);
+            face_flags=text_flags;};
+        // a chevron (a thick "<" or ">") in a box of w x h at (x, y): two slanted bars
+        const auto chevron=[&](float x,float y,float w,float h,bool pointing_left,const Rgba& c){
+            const auto bars=[&](float dx,float dy,const Rgba& colour){
+                const float t=w*.46f,xs=x+dx,ys=y+dy;
+                const auto at=[&](float u,float v){return std::array<float,2>{pointing_left?xs+w*u:xs+w*(1.f-u),ys+h*v};};
+                const float inner=t/w; // the inner tip's depth along the width
+                const std::array<std::array<float,2>,4> upper{at(1.f,0.f),at(1.f-inner,0.f),at(inner,.5f),at(0.f,.5f)},lower{at(0.f,.5f),at(inner,.5f),at(1.f-inner,1.f),at(1.f,1.f)};
+                const auto first=static_cast<std::uint32_t>(pause_vertices.size());
+                for(const auto* quad:{&upper,&lower})for(const int k:{0,1,2,0,2,3}){
+                    render::UiVertex v;to_clip((*quad)[static_cast<std::size_t>(k)][0],(*quad)[static_cast<std::size_t>(k)][1],v);
+                    for(int i=0;i<4;++i)v.colour[i]=colour[static_cast<std::size_t>(i)];v.texture=std::numeric_limits<std::uint32_t>::max();pause_vertices.push_back(v);}
+                pause_batches.push_back({first,static_cast<std::uint32_t>(pause_vertices.size())-first,false});};
+            halo(bars,glow_tint({.12f,.5f,1.f,1.f}));
+            bars(0.f,0.f,glow_tint(c));};
+        constexpr float title_size=26.5f,value_size=21.5f,text_inset=24.f;
+        // the cells run down the left column, then down the right one (the cursor walks them in that order)
+        const int per_column=lines;
+        for(int i=0;i<count;++i){
+            const auto& cell=grid->cells[static_cast<std::size_t>(i)];
+            const float x=body_left+static_cast<float>(i/per_column)*cell_w,y=body_top+static_cast<float>(i%per_column)*cell_h+6.f;
+            const float tx=x+text_inset,ty=y+3.f,vy=y+31.f;
+            if(cell.selected){
+                glow_text(cell.title,tx,ty,title_size,{.25f,.65f,1.f,.95f});
+                if(!cell.value.empty())glow_text(cell.value,tx,vy,value_size,{.12f,.5f,1.f,.95f});
+            }
+            text(cell.title,tx,ty,title_size,cell.selected?lit:ink,false);
+            if(!cell.value.empty())text(cell.value,tx,vy,value_size,cell.selected?lit_value:ink_value,false);
+            if(cell.selected&&cell.arrows&&!cell.value.empty()){
+                const float value_w=advance(cell.value,value_size/std::max(1.f,metrics.line_height));
+                const float cy=vy+value_size*.5f+1.f;
+                chevron(tx-17.f,cy-8.f,9.f,16.f,true,lit_value);
+                chevron(tx+value_w+8.f,cy-8.f,9.f,16.f,false,lit_value);
+            }
+        }
+        for(int c=1;c<columns;++c){ // the faint line between the sides
+            const float x=body_left+cell_w*static_cast<float>(c);
+            fill(x-.75f,body_top+10.f,x+.75f,body_top+body_h+2.f,rule);}
+        // ---- the buttons, bottom right on the cream (A the next value, X the previous, B back): the GAME's own button pictures
+        // (button_A.Texture ...: the Xbox set, or the PlayStation set while the pad shown is one: set_playstation_buttons swaps them in
+        // fe_images), cut to their drawn pixels as the lamp editor does; flat discs only when a picture is missing
+        struct Hint{const char* letter;const char* label;Rgba colour;};
+        const Hint hints[]{{"A","Change",{.38f,.62f,.12f,1.f}},{"B","Back",{.72f,.12f,.08f,1.f}}};
+        constexpr float disc=30.f,hint_gap=24.f;
+        const auto game_button=[&](std::string_view letter,float bx,float by)->bool{
+            const auto it=fe_images.find("button_"+std::string(letter)+".Texture");
+            if(it==fe_images.end()||it->second.height==0)return false;
+            const auto& asset=it->second;
+            auto [cached,inserted]=lamp_glyph_bounds_.try_emplace(asset.slot,std::array<float,4>{0,0,1,1});
+            if(inserted){
+                if(const auto* tex=ui_texture(asset.slot);tex&&tex->width&&tex->height&&tex->rgba.size()==static_cast<std::size_t>(tex->width)*tex->height*4){
+                    auto l=tex->width,t=tex->height;std::uint32_t r=0,b=0;
+                    for(std::uint32_t row=0;row<tex->height;++row)for(std::uint32_t col=0;col<tex->width;++col)
+                        if(tex->rgba[(static_cast<std::size_t>(row)*tex->width+col)*4+3]>24){l=std::min(l,col);r=std::max(r,col+1);t=std::min(t,row);b=std::max(b,row+1);}
+                    if(l<r&&t<b)cached->second={static_cast<float>(l)/tex->width,static_cast<float>(t)/tex->height,static_cast<float>(r)/tex->width,static_cast<float>(b)/tex->height};
+                }
+            }
+            const auto uv=cached->second;
+            const float aspect=(uv[2]-uv[0])*static_cast<float>(asset.width)/((uv[3]-uv[1])*static_cast<float>(asset.height));
+            const float gw=disc*aspect;
+            const auto first=static_cast<std::uint32_t>(pause_vertices.size());
+            constexpr int corners[6][2]={{0,0},{1,0},{1,1},{0,0},{1,1},{0,1}};
+            for(const auto& k:corners){render::UiVertex v;to_clip(bx+(k[0]?gw:0.f),by+(k[1]?disc:0.f),v);
+                v.uv[0]=k[0]?uv[2]:uv[0];v.uv[1]=k[1]?uv[3]:uv[1];v.colour[0]=v.colour[1]=v.colour[2]=v.colour[3]=1.f;v.texture=asset.slot;pause_vertices.push_back(v);}
+            pause_batches.push_back({first,6,false});
+            return true;};
+        float total=0.f;
+        for(const auto& h:hints)total+=disc+8.f+advance(h.label,22.f/std::max(1.f,metrics.line_height))+hint_gap;
+        float x=left+panel_w-pad-(total-hint_gap);
+        const float y=top+panel_h-foot_h*.5f-disc*.5f+2.f;
+        for(const auto& h:hints){
+            if(!game_button(h.letter,x,y)){
+                round_box(x,y,x+disc,y+disc,disc*.5f,h.colour);
+                text(h.letter,x+disc*.5f-.5f*advance(h.letter,18.f/std::max(1.f,metrics.line_height)),y+5.f,18.f,{1.f,1.f,1.f,1.f},false);}
+            x+=disc+8.f;
+            text(h.label,x,y+1.f,22.f,{.12f,.12f,.14f,1.f},false);
+            x+=advance(h.label,22.f/std::max(1.f,metrics.line_height))+hint_gap;
+        }
     }
     void render_fps_counter(double fps) {
         if (fps <= 0.0) return;
@@ -3459,6 +3801,8 @@ private:
         const auto reference=std::string_view(key).substr(0,key.find('\t'));
         if(dir==cas_thumb_dir_&&assets::is_local_cas_graphic(reference))return assets::load_local_cas_graphic(reference,slot.width,slot.height);
         if(dir==cas_thumb_dir_&&assets::is_custom_cosmetic_thumbnail(reference))return assets::load_custom_cosmetic_thumbnail(reference,slot.width,slot.height);
+        // ==== foreign cosmetics ==== an item of Skate 2 / Skate 1: Skate 2's own picture, else the item's diffuse map fitted into the slot
+        if(dir==cas_thumb_dir_&&assets::is_foreign_thumbnail(reference))return assets::load_foreign_cosmetic_thumbnail(reference,slot.width,slot.height);
         std::vector<std::uint8_t> bytes;
         if(!cas_image_bytes(dir,key,bytes))return std::nullopt;
         auto decoded=assets::decode_rx2_ui_textures(bytes,key);
@@ -3622,6 +3966,9 @@ private:
     std::optional<ParkRequest> park_request_;
     std::optional<assets::PartyPlayScreen::Location> party_play_request_;
     std::vector<std::string> party_play_recipes_;
+    bool party_better_=false;                                            // ==== Better Party Play ==== the built-in mod is on
+    int party_play_physics_=-1,party_play_round_=0,party_play_cutscenes_=-1; // the request's choices
+    std::map<std::string,int> party_round_picks_;std::string party_round_challenge_; // Select round's pick per 1-Up (this session)
     std::unique_ptr<assets::PartyPlayStartScreen> party_start_; // ==== Party Play ==== ready screen
     std::array<float,2> party_fade_{}; bool party_blur_=false,party_nis_=false; // ==== Party Play ==== set_party_fade; the ready screen holds the dark FE blur
     void party_black(float alpha){ // one full-screen black quad (untextured UI vertices, as LoadingScreen::render_black_transition)
@@ -3669,6 +4016,7 @@ private:
     bool trace_analyzer_=false;
     assets::OptionsScreen* options_=nullptr;
     assets::OptionsScreen* mods_=nullptr;
+    std::optional<assets::AptTextureBinding> other_panel_; // ==== Game Settings > Mods > Other ==== the card's texture (other_panel_art.hpp)
     std::unique_ptr<assets::TextEntryPopup> mods_entry_;
     std::unique_ptr<assets::TextEntryPopup> cas_hex_entry_; // ==== hex colours ==== Edit Skater's typed colour code
     assets::GameSettings settings_;

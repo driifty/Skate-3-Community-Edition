@@ -57,3 +57,26 @@ as character-native-before-hair-passes.s3matx. SHA256 of active profile:
 This resolves the definite hard-cutout error, not all original render state or
 lighting. Renderer remains1sample; no Xbox/PS3 sample-pattern parity claim.
 Base-XEX/TU3 media identity/signature warning remains unresolved.
+
+## Hair depth pass — 2026-12-01 (HOST)
+
+User 2026-12-01 (a close-up of a dyed cut from behind, strands of the far side
+drawn over the near ones): "rewrite the shader so it actually does zdepth
+checks on hair so they dont overlap". The two blended passes above write no
+depth, so within the hair the card drawn later in the mesh wins wherever two
+overlap, whichever is in front.
+
+HOST change (`vk_renderer.cpp` `hair_passes`, `map.frag` "hair depth"): the
+hair range is drawn three times.
+
+1. Core: the char blend pipeline with depth write (the cac_alpha one, unculled),
+   push constant `mode.w = 2`: map.frag discards hair alpha below 0.7 and draws
+   the rest opaque, so the strands' solid part lays depth.
+2. and 3. TU3's two blended passes as before (far faces, then near), now with
+   a strict depth test (GREATER, reverse-Z): they draw only in front of that
+   core, i.e. the soft edges and any card in front of another's strands; the
+   core itself is not blended over again.
+
+HOST diagnostic `SKATE3_HAIR_CORE=0` leaves the core pass out (the A / B). Not
+TU3: the original keeps its two-pass blend; this trades its order dependence
+for an opaque core at alpha 0.7 and up. The shadow pass is unchanged.

@@ -28,6 +28,8 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <limits>
 #include <optional>
 #include <stdexcept>
@@ -156,6 +158,19 @@ inline float wrap_angle_8258db98(float a) {
 
 namespace detail {
 inline float select(float test, float nonnegative, float negative) { return test >= 0.f ? nonnegative : negative; }
+// Diagnostic (clean-landing parity): env SKATE3_SELECTOR_TRACE=1 also prints KNOWN_ALIGN lines.
+inline bool alignment_trace() {
+    static const bool on = [] {
+#if defined(_MSC_VER)
+        char* value = nullptr; std::size_t size = 0;
+        const bool set = _dupenv_s(&value, &size, "SKATE3_SELECTOR_TRACE") == 0 && value != nullptr;
+        std::free(value); return set;
+#else
+        return std::getenv("SKATE3_SELECTOR_TRACE") != nullptr;
+#endif
+    }();
+    return on;
+}
 inline float native_clamp(float value, float lower, float upper) {
     value = select(lower - value, lower, value);
     return select(upper - value, value, upper);
@@ -314,6 +329,12 @@ inline float calculate_body_spin_speed(const State& s, const Frame& f, const Set
         if (result * current_speed < 0.f) result *= kReverse;
         else if (std::fabs(current_speed) > std::fabs(result)) result *= kDecelerate;
     }
+    if (detail::alignment_trace()) // Diagnostic (clean-landing parity): the KnownAir auto heading alignment inputs
+        std::printf("KNOWN_ALIGN t %.3f valid %d manual %.3f f2484 %X axis %.3f,%.3f,%.3f lh %.3f,%.3f,%.3f ln1152 %.3f,%.3f,%.3f ln64 %.3f,%.3f,%.3f up544y %.3f spin %.3f result %.3f\n",
+                    s.time_in_state_180, s.landing_heading_valid_209 ? 1 : 0, manual_spin, f.flags_2484, r.heading_axis_1200[0],
+                    r.heading_axis_1200[1], r.heading_axis_1200[2], s.landing_heading_80[0], s.landing_heading_80[1], s.landing_heading_80[2],
+                    r.landing_normal_1152[0], r.landing_normal_1152[1], r.landing_normal_1152[2], s.landing_normal_64[0],
+                    s.landing_normal_64[1], s.landing_normal_64[2], f.skater_up_544[1], r.body_spin_speed_1572, result);
     return result;
 }
 

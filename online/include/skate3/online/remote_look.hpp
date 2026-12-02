@@ -33,10 +33,25 @@ inline constexpr std::size_t SKATE3_LOOK_LINES = 400;  // the most lines of a pr
 
 // Whether `name` can be a marquee recipe name on the wire. A receiver checks this before the name goes near a path.
 bool valid_look_name(std::string_view name);
-// The profile text with only the lines a builder reads (select / scalar / tint / stamp / male), each checked:
+// The profile text with only the lines a builder reads (select / scalar / tint / stamp / skin / male, and without), each checked:
 // slot and scalar names of letters, digits, '.', '_' only, ids as hex, numbers finite. Empty when a line is malformed
-// or the text is longer than the limits.
-std::string checked_profile_text(std::string_view text);
+// or the text is longer than the limits; `problem` (when given) then says which line. A tint may end "whole" (an item
+// tinted whole) and a skin line (a custom top's bare torso) is kept; a stamp_png line (a graphic from the sender's own
+// folder, which no other game has) is dropped, not a refusal. (2026-11-30, the user: two clients wearing custom
+// cosmetics each saw their own skater twice: the text of a skater with such lines was refused whole, so both sent the
+// stock look and "the puppet already shows it".)
+std::string checked_profile_text(std::string_view text, std::string* problem = nullptr);
+// ==== foreign cosmetics ==== (DESIGN, this port's own) a created skater wearing items of Skate 2 / Skate 1 (their model ids carry
+// the game's marker in the top 16 bits: 0x5332 Skate 2, 0x5331 Skate 1, assets/foreign_cosmetics.hpp) also sends how it is drawn
+// without those games: "without <mask> <slot> <model> <material>" lines, the select lines of CasSession::profile_text_without(mask)
+// (mask bits: 1 Skate 2, 2 Skate 1, 4 ==== marquee items ==== Skate 3's marquee characters' clothes and props (marker 0x534D): every
+// player of this port has them, a Skate 2 game does not; one set of lines per mask the skater needs). An older build of this port
+// refuses a text with such lines (its check knows no "without") and shows the stock skater, as it would a look it cannot read.
+unsigned foreign_bit(std::uint64_t model); // 1 a Skate 2 model id, 2 a Skate 1 one, 4 a marquee one, 0 any other
+// The text a receiver missing the games in `missing` (mask) draws: the sender's select lines for that mask (the exact one, else the one
+// without both) in place of its own, every without line dropped. With `missing` 0, or no lines for it (an older sender: those parts
+// are then left out of the puppet), the text with the without lines dropped.
+std::string profile_text_for(std::string_view text, unsigned missing);
 // The Recipe bytes of a look. A text over the limits, or a bad name, gives the default look's bytes.
 Bytes encode_skate3_look(const Skate3Look& look);
 

@@ -671,6 +671,102 @@ void test_uv_scroll_material() {
             !(data.materials[1].flags&visual_material_flags::native_world),"A UV scroll material carries its bank without selecting a native program");
     require(!(data.materials[2].flags&visual_material_flags::uv_scroll),"Other world materials do not scroll");
 }
+// Skate 1's wall decals (billboards, banners) take Skate 1's own pull toward the eye (skate1_decal; map.vert), Skate 2's decals
+// keep their small bias. The pull: decal.vsh z -= 0.0001 z in [0, 1] depth at Skate 1's near 0.11 m, against map.vert's reverse-Z factor.
+void test_skate1_decal_pull() {
+    assets::SkateMap map;
+    map.materials.resize(2);
+    auto& s1 = map.materials[0].retail.emplace();
+    s1.shader = "decalmap";
+    s1.parameters.push_back({"__skate1_decal", {"1"}});
+    map.materials[1].retail.emplace().shader = "environment.default";
+    const auto data = build_visual_map(map);
+    require((data.materials[1].flags & visual_material_flags::skate1_decal) && (data.materials[1].flags & visual_material_flags::skate2_decal),
+            "A Skate 1 decal takes Skate 1's pull and the decal pass");
+    require(!(data.materials[2].flags & visual_material_flags::skate1_decal), "A wall does not");
+    require(visual_material_flags::skate1_decal == 536870912u, "map.vert reads skate1_decal as bit 29");
+    const double n = 0.11, far = 10000.0;
+    for (const double d : {2.0, 30.0, 120.0}) {
+        const auto ndc = [&](double x) { return far / (far - n) * (1.0 - n / x); }; // D3D [0, 1] depth
+        const double target = ndc(d) * (1.0 - 0.0001);
+        double lo = n, hi = d; // the distance whose depth is the pulled one
+        for (int i = 0; i < 200; ++i) { const double mid = 0.5 * (lo + hi); (ndc(mid) < target ? lo : hi) = mid; }
+        const double port = d / (1.0 + 0.0001 * (d - n) / n); // map.vert: clip z x k in infinite reverse-Z = distance d / k
+        require(std::abs(port - lo) < 0.002 * d, "map.vert's Skate 1 decal pull matches decal.vsh (2, 30, 120 m)");
+        if (d == 30.0) require(d - port > 0.5 && d - port < 1.0, "a billboard 30 m away is pulled ~0.8 m, not 6 mm");
+    }
+}
+
+// Skate 2's glow cards (glare / godray) are added ONE / ONE in their own draw after the sorted blend list: sort_blend_triangles puts
+// them last and reports where they start; the rest keep their far-to-near order.
+void test_glow_cards_drawn_last() {
+    std::array<float, 16> vp{};
+    vp[0] = vp[5] = 1.f; vp[11] = 1.f; // clip w = z
+    std::vector<BlendTriangle> tris;
+    const float z[] = {5.f, 30.f, 10.f, 20.f, 1.f};
+    const bool add[] = {false, true, false, true, false};
+    for (std::uint32_t i = 0; i < 5; ++i) tris.push_back({{3 * i, 3 * i + 1, 3 * i + 2}, {0.f, 0.f, z[i]}, add[i]});
+    std::size_t first = 99;
+    const auto out = sort_blend_triangles(tris, vp, &first);
+    require(out.size() == 15 && first == 9, "Three blended triangles, then the two glow cards");
+    require(out[0] == 3 * 2 && out[3] == 0 && out[6] == 3 * 4, "The blended triangles stay far to near");
+    require((out[9] == 3 || out[9] == 9) && (out[12] == 3 || out[12] == 9) && out[9] != out[12], "The glow cards are the tail");
+    std::size_t none = 99;
+    (void)sort_blend_triangles(std::span<const BlendTriangle>(tris.data(), 1), vp, &none);
+    require(none == 3, "No glow card: the whole list is the blend draw");
+    assets::SkateMap map;
+    map.materials.resize(2);
+    map.materials[0].retail.emplace().shader = "godray.spotlight";
+    map.materials[1].retail.emplace().shader = "environment.transparent";
+    map.geometry.vertices.resize(6);
+    for (std::uint32_t i = 0; i < 6; ++i) map.geometry.vertices[i].material = i < 3 ? 1u : 2u;
+    map.materials[0].alpha_mode = map.materials[1].alpha_mode = 2;
+    map.geometry.indices = {0, 1, 2, 3, 4, 5};
+    const auto data = build_visual_map(map);
+    const auto built = build_blend_triangles(data);
+    std::size_t cards = 0;
+    for (const auto& t : built) cards += t.additive ? 1u : 0u;
+    require(built.size() == 2 && cards == 1, "A godray card's triangle is marked additive, a transparent wall's is not");
+}
+
+// Neon at night: every retail material_incandescent collection (unlit lit signs) keeps its own light (host_emissive); lit
+// world materials and billboards do not.
+void test_incandescent_keeps_own_light() {
+    assets::SkateMap map;
+    const char* shaders[]={"incandescent.default","incandescent.backlit","incandescent.backlituvscroll","incandescent.videoscreen",
+                           "incandescent.transparent","environment.default","advertisement.default","environmentsimple.default"};
+    map.materials.resize(std::size(shaders));
+    for(std::size_t i=0;i<std::size(shaders);++i)map.materials[i].retail.emplace().shader=shaders[i];
+    const auto data=build_visual_map(map);
+    for(std::size_t i=0;i<5;++i)require((data.materials[i+1].flags&visual_material_flags::host_emissive)!=0u,"An incandescent sign keeps its own light at night");
+    for(std::size_t i=5;i<std::size(shaders);++i)require((data.materials[i+1].flags&visual_material_flags::host_emissive)==0u,"A lit world material still takes the night");
+    // the retail neon pages drawn by a lit program: their tubes glow (host_neon_page); any other sign page does not
+    assets::SkateMap pages;pages.materials.resize(3);
+    const char* diffuse[]={"obj_Signs_GL_UN_CCshops_02_D_0x2c70170a001d0187","obj_SignsAds_SP_DT_JorgenBrwRed_01_D_0x2c70170a000d018f",
+                           "obj_Signs_GL_UN_CCshops_01_D_0x2c70170a001d0186"};
+    for(std::size_t i=0;i<3;++i){auto& r=pages.materials[i].retail.emplace();r.shader="environmentsimple.alphatest";r.parameters.push_back({"diffuse",{diffuse[i]}});}
+    const auto paged=build_visual_map(pages);
+    require((paged.materials[1].flags&visual_material_flags::host_neon_page)&&(paged.materials[2].flags&visual_material_flags::host_neon_page),"The OPEN and BREWERY neon pages glow at night");
+    require(!(paged.materials[3].flags&visual_material_flags::host_neon_page),"A painted sign page does not");
+    require(!(data.materials[6].flags&visual_material_flags::host_neon_page),"An incandescent or plain material is not a neon page");
+    // the lit signs keep their cut-out: host_emissive changes only their light, never their alpha mode or cutoff (Skate 2's zbias neon
+    // is alpha tested, a transparent incandescent blended)
+    assets::SkateMap cut;cut.materials.resize(3);
+    const char* cut_shaders[]={"incandescent.incandescentzbias","incandescent.transparent","incandescent.backlitzbias"};
+    const std::uint32_t cut_modes[]={1u,2u,1u};
+    for(std::size_t i=0;i<3;++i){cut.materials[i].retail.emplace().shader=cut_shaders[i];cut.materials[i].alpha_mode=cut_modes[i];cut.materials[i].alpha_cutoff=.5f;}
+    const auto cut_data=build_visual_map(cut);
+    for(std::size_t i=0;i<3;++i)require(cut_data.materials[i+1].alpha_mode==cut_modes[i]&&cut_data.materials[i+1].alpha_cutoff==.5f&&
+                                        (cut_data.materials[i+1].flags&visual_material_flags::host_emissive),"A lit sign keeps its alpha");
+    // the glow cards (Skate 2's lantern flares, the light shafts): read with no alpha, drawn blended on their own families
+    assets::SkateMap cards;cards.materials.resize(3);
+    const char* card_shaders[]={"glare.default","godray.spotlight","incandescent.default"};
+    for(std::size_t i=0;i<3;++i)cards.materials[i].retail.emplace().shader=card_shaders[i];
+    const auto card_data=build_visual_map(cards);
+    require(card_data.materials[1].alpha_mode==2u&&card_data.materials[1].family==host_family_glare,"A glare card is blended, not a black square");
+    require(card_data.materials[2].alpha_mode==2u&&card_data.materials[2].family==host_family_godray,"A godray is blended");
+    require(card_data.materials[3].alpha_mode==0u&&card_data.materials[3].family!=host_family_glare,"An opaque bulb stays opaque");
+}
 // research/TREE_ANIMATION.md: a treeanimate material sways only with its native bank (m_params rows) and decoded weights.
 void test_tree_animate_material() {
     assets::SkateMap map;map.materials.resize(3);map.textures.resize(3);
@@ -1315,7 +1411,8 @@ void test_frustum_cull() {
     require(data.opaque_clusters.size() == 3 && data.opaque_clusters[0].first == 0 && data.opaque_clusters[0].count == 6 &&
             data.opaque_clusters[0].has_area && data.opaque_clusters[0].area[2] == 3.f && data.opaque_clusters[0].cull_back &&
             data.opaque_clusters[1].first == 6 && !data.opaque_clusters[1].has_area && data.opaque_clusters[1].count == 6 &&
-            data.opaque_clusters[1].group == DrawCluster::no_group &&
+            // ==== optimize ==== (add_host_clusters) a HOST block's group is its material run's: 0x40000000 | the material
+            data.opaque_clusters[1].group != DrawCluster::no_group && (data.opaque_clusters[1].group & 0xC0000000u) == 0x40000000u &&
             data.opaque_clusters[2].first == 12 && !data.opaque_clusters[2].cull_back && !data.opaque_clusters[2].has_area &&
             data.opaque_clusters[2].group == 0,
             "Opaque: the two islands, a HOST block for the uncovered culled triangles, the two-sided island last");
@@ -1617,6 +1714,9 @@ int main() {
         test_glass_materials();
         test_native_world_bindings();
         test_uv_scroll_material();
+        test_incandescent_keeps_own_light();
+        test_skate1_decal_pull();
+        test_glow_cards_drawn_last();
         test_world_presentation_step();
         test_tree_animate_material();
         test_shrub_and_water_materials();

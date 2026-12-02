@@ -16,6 +16,10 @@
 #include <iterator>
 #include <set>
 #include <stdexcept>
+#include <charconv>
+#include <cstdio>
+#include <memory>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace skate3::assets {
@@ -85,7 +89,8 @@ std::optional<std::filesystem::path> find_skate1_data() {
 }
 
 Skate1WorldStats visit_skate1_world(const std::filesystem::path& data_dir,
-    const std::function<void(const AtocRecord&, std::span<const std::uint8_t>)>& visit, bool far_detail) {
+    const std::function<void(const AtocRecord&, std::span<const std::uint8_t>)>& visit, bool far_detail,
+    std::unordered_map<std::uint64_t, std::vector<std::string>>* asset_cells) {
     const auto dir = data_dir / "content" / "world" / "stream";
     const auto atoc = read_table(dir / "BAM.xst");
     const auto table = parse_atoc(atoc);
@@ -123,6 +128,7 @@ Skate1WorldStats visit_skate1_world(const std::filesystem::path& data_dir,
     // are read after the others, and a model or texture that only a far cell holds is left out when a near cell covers that cell's
     // box. Without BAM.xss every cell is read as before.
     std::vector<std::uint8_t> far_cell(stats.cells, 0);
+    std::unordered_map<std::uint64_t, std::string> cell_names; // ==== skate 1 lods ==== BAM.xss cell id -> "c<x>_<z>_high|low"
     {
         std::error_code ec;
         const auto cspa_path = dir / "BAM.xss";
@@ -140,6 +146,12 @@ Skate1WorldStats visit_skate1_world(const std::filesystem::path& data_dir,
                 const Level l{e[8], {be32(e + 16), be32(e + 24), be32(e + 32), be32(e + 40)}};
                 levels.emplace(std::uint64_t(be32(e)) << 32 | be32(e + 4), l);
                 if (l.level == 0) near_boxes.insert(l.box);
+                if (asset_cells) {
+                    const auto f = [&](std::size_t at) { return std::bit_cast<float>(be32(e + at)); };
+                    const int x = static_cast<int>(std::lround((f(16) + f(32)) * 0.5f)), z = static_cast<int>(std::lround((f(24) + f(40)) * 0.5f));
+                    cell_names.emplace(std::uint64_t(be32(e)) << 32 | be32(e + 4),
+                                       "c" + std::to_string(x) + "_" + std::to_string(z) + (l.level == 0 ? "_high" : "_low"));
+                }
             }
             for (std::size_t cell = 0; cell < stats.cells; ++cell) {
                 const auto* entry = cmap.data() + cmap_header + cell * cmap_entry;
@@ -168,6 +180,12 @@ Skate1WorldStats visit_skate1_world(const std::filesystem::path& data_dir,
         std::uint64_t cursor = be32(entry + 16);
         const std::uint64_t end = cursor + be32(entry + 20);
         const auto slots = be32(entry + 24);
+        const std::string* cell_name = nullptr;
+        static const std::string global_cell = "BAM_Global";
+        if (asset_cells) {
+            const auto found = cell_names.find(std::uint64_t(be32(entry)) << 32 | be32(entry + 4));
+            cell_name = found != cell_names.end() ? &found->second : &global_cell;
+        }
         for (std::uint32_t slot = 0; slot < slots; ++slot) {
             if (end - cursor < header.size()) fail("truncated asset slot");
             in.seekg(static_cast<std::streamoff>(cursor));
@@ -183,6 +201,7 @@ Skate1WorldStats visit_skate1_world(const std::filesystem::path& data_dir,
                 fail("invalid SFIL slot size");
             cursor += stride;
             ++stats.slots;
+            if (cell_name) (*asset_cells)[asset_id].push_back(*cell_name);
             if (seen.insert(asset_id).second) {
                 const auto& metadata = *record->second;
                 if (pass == 1 && !far_detail && (metadata.asset_type == kAtocModel || metadata.asset_type == kAtocTexture)) {
@@ -437,7 +456,30 @@ std::vector<std::uint8_t> read_skate1_fe_file(const std::filesystem::path& data_
     return entry ? archive.read(*entry) : std::vector<std::uint8_t>{};
 }
 
-std::vector<std::pair<std::string, Skate1MaterialRule>> read_skate1_material_rules(const std::filesystem::path& data_dir, std::span<const std::string> shaders) {
+std::array<std::uint32_t, 32> Skate1LightmapRamp::texels() const {
+    // RenderMan::Update_LightmapLUTTexture 0x82EE7550 (RECOVERED): the levels clamped (med < width, low <= med), then three linear runs,
+    // each colour channel x 255 and truncated to an integer, alpha 0xFF. The last run divides by (width - med - 1), so texel 31 is `top`.
+    constexpr int width = 32;
+    int med_at = std::max(std::min(med_level, width - 1), 0), low_at = std::max(std::min(low_level, med_at), 0);
+    std::array<std::uint32_t, 32> out{};
+    const auto pack = [](const std::array<float, 4>& a, const std::array<float, 4>& b, float t) {
+        std::uint32_t c = 0xFF000000u;
+        for (int k = 0; k < 3; ++k) {
+            const float v = (t * b[static_cast<std::size_t>(k)] + (1.f - t) * a[static_cast<std::size_t>(k)]) * 255.f;
+            c |= static_cast<std::uint32_t>(std::clamp(static_cast<int>(v), 0, 255)) << (16 - 8 * k);
+        }
+        return c;
+    };
+    int i = 0;
+    for (; i < low_at; ++i) out[static_cast<std::size_t>(i)] = pack(base, low, static_cast<float>(i) / static_cast<float>(low_at));
+    for (; i < med_at; ++i) out[static_cast<std::size_t>(i)] = pack(low, med, static_cast<float>(i - low_at) / static_cast<float>(med_at - low_at));
+    for (; i < width; ++i)
+        out[static_cast<std::size_t>(i)] = pack(med, top, width - med_at - 1 > 0 ? static_cast<float>(i - med_at) / static_cast<float>(width - med_at - 1) : 1.f);
+    return out;
+}
+
+std::vector<std::pair<std::string, Skate1MaterialRule>> read_skate1_material_rules(const std::filesystem::path& data_dir, std::span<const std::string> shaders,
+                                                                                   std::optional<Skate1LightmapRamp>* ramp) {
     std::vector<std::pair<std::string, Skate1MaterialRule>> out;
     const auto slurp = [&](const char* name) {
         std::error_code ec;
@@ -448,6 +490,51 @@ std::vector<std::pair<std::string, Skate1MaterialRule>> read_skate1_material_rul
     };
     const auto vlt = slurp("skater.vlt"), bin = slurp("skater.bin");
     if (vlt.empty() || bin.empty()) return out;
+    // ==== skate 1 cull ==== the effects' rasterizer states: data\render\<effect>.fxml of data/big/render.big, technique "default", pass 0
+    std::unique_ptr<BigArchive> render_big;
+    {
+        std::error_code ec;
+        const auto path = data_dir / "big" / "render.big";
+        if (skate3::io::is_regular_file(path, ec)) render_big = std::make_unique<BigArchive>(path);
+    }
+    struct EffectStates { Skate1MaterialRule::Cull cull = Skate1MaterialRule::Cull::unknown; bool decal_wrap = false; };
+    std::unordered_map<std::string, EffectStates> effect_states;
+    const auto states_of = [&](const std::string& effect) {
+        using Cull = Skate1MaterialRule::Cull;
+        if (effect.empty() || !render_big) return EffectStates{};
+        if (const auto it = effect_states.find(effect); it != effect_states.end()) return it->second;
+        EffectStates states;
+        if (const auto* entry = render_big->find("data/render/" + effect + ".fxml")) {
+            const auto bytes = render_big->read(*entry);
+            const std::string_view xml(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+            // the first pass of <Technique Name="default"> (every world effect has one technique and one pass)
+            auto at = xml.find("<Technique Name=\"default\"");
+            if (at == std::string_view::npos) at = 0;
+            const auto pass_end = xml.find("</Pass>", at);
+            const auto in_pass = [&](std::size_t where) { return where != std::string_view::npos && (pass_end == std::string_view::npos || where < pass_end); };
+            constexpr std::string_view key = "<RasterizerState value=\"";
+            const auto state = xml.find(key, at);
+            if (in_pass(state)) {
+                const auto begin = state + key.size(), end = xml.find('"', begin);
+                const auto value = xml.substr(begin, end == std::string_view::npos ? 0 : end - begin);
+                if (value == "RasterizerState_CullMode_Front") states.cull = Cull::clockwise;
+                else if (value == "RasterizerState_CullMode_Back") states.cull = Cull::counter_clockwise;
+                else if (value == "RasterizerState_Solid" || value == "RasterizerState_Wireframe") states.cull = Cull::none;
+            }
+            // the decal texture's sampler state: <SamplerState value="BilinearAniso8FilteredWrap" texture="decal"/>
+            constexpr std::string_view sampler = "<SamplerState value=\"";
+            for (auto s = xml.find(sampler, at); in_pass(s); s = xml.find(sampler, s + 1)) {
+                const auto begin = s + sampler.size(), end = xml.find('"', begin);
+                if (end == std::string_view::npos) break;
+                const auto value = xml.substr(begin, end - begin);
+                const auto close = xml.find("/>", end);
+                const auto tag = xml.substr(end, close == std::string_view::npos ? 0 : close - end);
+                if (tag.find("texture=\"decal\"") != std::string_view::npos) states.decal_wrap = value.ends_with("Wrap");
+            }
+        }
+        effect_states.emplace(effect, states);
+        return states;
+    };
     // Skate 1's one vault holds its classes and its collections (as Skate 2's skater.vlt: skate2_data.cpp)
     const auto db = AttribDatabase::load(vlt, bin, vlt, bin);
     const std::uint64_t material_class = attrib_hash64("material_model");
@@ -465,8 +552,145 @@ std::vector<std::pair<std::string, Skate1MaterialRule>> read_skate1_material_rul
                 rule.uv_speed = {std::bit_cast<float>(be32(f->value->raw.data())), std::bit_cast<float>(be32(f->value->raw.data() + 4))};
         rule.decal = rule.effect == "decalmap" || rule.effect == "decalincandescentmap";
         if (!std::isfinite(rule.uv_speed[0]) || !std::isfinite(rule.uv_speed[1])) rule.uv_speed = {};
-        if (rule.decal || rule.uv_speed[0] != 0.f || rule.uv_speed[1] != 0.f) out.emplace_back(shader, std::move(rule));
+        const auto states = states_of(rule.effect);
+        rule.cull = states.cull;
+        rule.decal_wrap = states.decal_wrap;
+        if (const auto f = db.resolve_field(*collection, std::string_view("diffuse_scale")); f && f->value && f->value->raw.size() >= 16)
+            for (std::size_t k = 0; k < 4; ++k) {
+                const float v = std::bit_cast<float>(be32(f->value->raw.data() + 4 * k));
+                rule.diffuse_scale[k] = std::isfinite(v) ? v : 0.f;
+            }
+        if (rule.decal || rule.decal_wrap || rule.uv_speed[0] != 0.f || rule.uv_speed[1] != 0.f || rule.cull != Skate1MaterialRule::Cull::unknown ||
+            rule.diffuse_scale[0] != 0.f)
+            out.emplace_back(shader, std::move(rule));
     }
+    if (ramp) {
+        // ==== skate 1 lighting ==== the `rendering` collection that holds the lightmap ramp (RenderMan's m_lightMapLUTAttrib; the disc has
+        // one such collection of the class's 14)
+        ramp->reset();
+        const std::uint64_t rendering_class = attrib_hash64("rendering");
+        const auto vec4 = [&](const AttribCollection& c, std::string_view field) -> std::optional<std::array<float, 4>> {
+            const auto f = db.resolve_field(c, field);
+            if (!f || !f->value || f->value->raw.size() < 16) return std::nullopt;
+            std::array<float, 4> v{};
+            for (std::size_t k = 0; k < 4; ++k) v[k] = std::bit_cast<float>(be32(f->value->raw.data() + 4 * k));
+            return v;
+        };
+        const auto integer = [&](const AttribCollection& c, std::string_view field) -> std::optional<int> {
+            const auto f = db.resolve_field(c, field);
+            if (!f || !f->value || f->value->raw.size() < 4) return std::nullopt;
+            return static_cast<int>(be32(f->value->raw.data()));
+        };
+        for (const auto& c : db.collections()) {
+            if (c.class_key != rendering_class) continue;
+            const auto base = vec4(c, "lightmaplut_colour_base"), low = vec4(c, "lightmaplut_colour_low"), med = vec4(c, "lightmaplut_colour_med"),
+                       top = vec4(c, "lightmaplut_colour_top");
+            const auto low_level = integer(c, "lightmap_low_level"), med_level = integer(c, "lightmaplut_med_level");
+            if (!base || !low || !med || !top || !low_level || !med_level) continue;
+            *ramp = Skate1LightmapRamp{*low_level, *med_level, *base, *low, *med, *top};
+            break;
+        }
+    }
+    return out;
+}
+
+std::uint64_t skate1_rw_hash64(std::string_view text) {
+    std::uint64_t h = 0xCBF29CE484222325ull;
+    for (const char c : text) h = (h * 0x100000001B3ull) ^ static_cast<std::uint8_t>(c);
+    return h;
+}
+
+namespace {
+// "x, z" of a BAM.xml <Center>
+bool parse_centre(std::string_view t, int& x, int& z) {
+    const auto skip = [&](const char* p) { while (p < t.data() + t.size() && (*p == ' ' || *p == ',' || *p == '	')) ++p; return p; };
+    const char* end = t.data() + t.size();
+    auto r = std::from_chars(skip(t.data()), end, x);
+    if (r.ec != std::errc{}) return false;
+    return std::from_chars(skip(r.ptr), end, z).ec == std::errc{};
+}
+} // namespace
+
+std::optional<Skate1StreamLods> read_skate1_stream_lods(const std::filesystem::path& data_dir) {
+    std::error_code ec;
+    const auto xss_path = data_dir / "content" / "world" / "stream" / "BAM.xss";
+    const auto big_path = data_dir / "big" / "miscload.big";
+    if (!skate3::io::is_regular_file(xss_path, ec) || !skate3::io::is_regular_file(big_path, ec)) return std::nullopt;
+    const BigArchive big(big_path);
+    const auto* entry = big.find("data/stream/BAM.xml");
+    if (!entry) return std::nullopt;
+    const auto xml_bytes = big.read(*entry);
+    const std::string_view xml(reinterpret_cast<const char*>(xml_bytes.data()), xml_bytes.size());
+
+    Skate1StreamLods out;
+    // BAM.xss (CSPA): 24-byte header, count at +16, 80-byte records: u64 cell id, level byte at +8, outer box min / max (vec4 at +16 /
+    // +32), inner box min / max. The name is the outer box's centre, checked against the id (RwHash64String of the name): all 429
+    // retail cells agree.
+    const auto cspa = read_table(xss_path);
+    constexpr std::size_t cspa_header = 24, cspa_entry = 80;
+    if (std::memcmp(cspa.data(), "CSPA", 4) != 0 || be32(cspa.data() + 4) != version ||
+        cspa_header + std::uint64_t(be32(cspa.data() + 16)) * cspa_entry != cspa.size())
+        fail("invalid CSPA table");
+    std::unordered_map<std::string, int> by_name;
+    for (std::size_t i = 0; i < be32(cspa.data() + 16); ++i) {
+        const auto* e = cspa.data() + cspa_header + i * cspa_entry;
+        const auto f = [&](std::size_t at) { return std::bit_cast<float>(be32(e + at)); };
+        Skate1StreamLods::Cell c;
+        c.id = std::uint64_t(be32(e)) << 32 | be32(e + 4);
+        c.high = e[8] == 0;
+        c.min_x = f(16); c.min_z = f(24); c.max_x = f(32); c.max_z = f(40);
+        c.x = static_cast<int>(std::lround((c.min_x + c.max_x) * 0.5f));
+        c.z = static_cast<int>(std::lround((c.min_z + c.max_z) * 0.5f));
+        c.name = "c" + std::to_string(c.x) + "_" + std::to_string(c.z) + (c.high ? "_high" : "_low");
+        if (skate1_rw_hash64(c.name) != c.id) fail("BAM.xss cell id is not the hash of its box's name");
+        by_name.emplace(c.name, static_cast<int>(out.cells.size()));
+        out.cells.push_back(std::move(c));
+    }
+    for (auto& c : out.cells) {
+        const auto other = by_name.find("c" + std::to_string(c.x) + "_" + std::to_string(c.z) + (c.high ? "_low" : "_high"));
+        if (other != by_name.end()) c.pair = other->second;
+    }
+    // BAM.xml: <StreamTile><Center>x, z</Center><Collections>name, name, ...</Collections></StreamTile> (cAssetStreamSystem::
+    // StartElement / Characters: the centre names "c%d_%d_high"; a name ending "low" is a low collection; at most 9 high and 25 low).
+    const auto text_of = [&](std::string_view tag, std::size_t from, std::size_t until) -> std::optional<std::string_view> {
+        const std::string open = "<" + std::string(tag) + ">", close = "</" + std::string(tag) + ">";
+        const auto a = xml.find(open, from);
+        if (a == std::string_view::npos || a >= until) return std::nullopt;
+        const auto b = xml.find(close, a);
+        if (b == std::string_view::npos || b > until) fail("unterminated element in BAM.xml");
+        return xml.substr(a + open.size(), b - a - open.size());
+    };
+    const auto separator = [](char c) { return c == ',' || std::isspace(static_cast<unsigned char>(c)); };
+    for (std::size_t at = xml.find("<StreamTile>"); at != std::string_view::npos; at = xml.find("<StreamTile>", at + 1)) {
+        const auto end = xml.find("</StreamTile>", at);
+        if (end == std::string_view::npos) fail("unterminated StreamTile in BAM.xml");
+        const auto centre = text_of("Center", at, end);
+        const auto names = text_of("Collections", at, end);
+        if (!centre || !names) continue;
+        int x = 0, z = 0;
+        if (!parse_centre(*centre, x, z)) fail("bad StreamTile Center in BAM.xml");
+        Skate1StreamLods::Tile tile;
+        const auto c = by_name.find("c" + std::to_string(x) + "_" + std::to_string(z) + "_high");
+        if (c == by_name.end()) { ++out.unresolved_names; continue; }
+        tile.centre = c->second;
+        std::size_t p = 0;
+        while (p < names->size()) {
+            while (p < names->size() && separator((*names)[p])) ++p;
+            std::size_t q = p;
+            while (q < names->size() && !separator((*names)[q])) ++q;
+            if (q > p) {
+                const std::string name(names->substr(p, q - p));
+                const auto cell = by_name.find(name);
+                if (cell == by_name.end()) ++out.unresolved_names;
+                else if (name.ends_with("low")) { if (tile.low.size() < 25) tile.low.push_back(cell->second); }
+                else if (tile.high.size() < 9) tile.high.push_back(cell->second);
+            }
+            p = q;
+        }
+        out.tile_of_high.emplace(tile.centre, static_cast<int>(out.tiles.size()));
+        out.tiles.push_back(std::move(tile));
+    }
+    if (out.tiles.empty()) fail("BAM.xml has no stream tiles");
     return out;
 }
 

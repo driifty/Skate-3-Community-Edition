@@ -410,6 +410,9 @@ public:
     // ==== skate 1 world ==== The same LUT swapped while the game runs (Skate 1 crossfades its nine cubes as the camera crosses regions):
     // no render-target rebuild, only the LUT image and its descriptors are replaced (a device wait idle and a 128 KB upload).
     void update_colour_lut_texture(const assets::SkateTexture&);
+    // ==== colour grade toggle ==== HOST (Game Settings > Video Settings > Colour Grade): false leaves the map's colour cube out of
+    // every frame (the fast uber's flag 1 and the ICE / Replay Editor uber), the LUT stays loaded so it comes back at once.
+    void set_colour_grade_enabled(bool);
     // Uploads decoded RX2 UI textures in the same order used by UiVertex::texture.
     void upload_ui_textures(std::span<const assets::SkateTexture>);
     // Replace pixels in an existing zero-based UI source slot (e.g. original FMV).
@@ -418,6 +421,10 @@ public:
     bool has_visual_map() const;
     // Marks the swapchain for recreation; zero size pauses drawing (minimised).
     void resize(std::uint32_t width, std::uint32_t height);
+    // ==== vsync switch ==== on: FIFO (frames wait for the display refresh); off: IMMEDIATE, else MAILBOX. A change rebuilds the
+    // swapchain before the next frame (Game Settings > Mods > Other > VSync, config.ini vsync).
+    void set_vsync(bool);
+    bool vsync() const;
     // Takes effect on the next frame; render targets are rebuilt as needed.
     void set_resolution(const RenderResolution&);
     void set_upscale(UpscaleFilter); // next frame
@@ -440,11 +447,19 @@ public:
     // Internal size every pass renders at. Before the first swapchain exists it
     // is computed from the requested window size.
     Extent render_extent() const;
+    // ==== gpu load ==== HOST: GPU milliseconds of the most recent finished frame (start to end of its command buffer); 0 before
+    // the first one or without timestamp support. Safe to call from any thread.
+    double last_frame_gpu_ms() const;
     // Where the internal image is shown inside the output (aspect preserved).
     Rect presented_rect() const;
     std::uint64_t validation_messages() const; // warnings + errors reported by layers
     std::uint64_t swapchain_recreations() const;
     std::uint32_t msaa_samples() const; // effective scene sample count
+    // ==== Game Settings > Mods > Other ==== the sample count a request for `requested` samples gets on this GPU (the largest supported
+    // power of two not above it), and the largest this GPU takes: the menu lists the levels up to it, and a carried renderer is kept
+    // for the next map only while it has the level the request means.
+    std::uint32_t effective_msaa(std::uint32_t requested) const;
+    std::uint32_t max_msaa_samples() const;
 
 private:
     struct Impl;

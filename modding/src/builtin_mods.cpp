@@ -331,7 +331,46 @@ class GraphicsOverhaul final : public Mod {
         bool lamp_editor = false;    // not saved: off at every start
         std::string fog = "light";   // "off", "light", "medium" or "heavy"
         double bloom = 5;            // the halo around lit lamps at night: 0 (off) .. 10, 5 = the default
+        // Water (render/host_sky.hpp HostLighting::water): the sea's own shader, the planar reflection's size (0 low .. 3 ultra)
+        // and the sea's parts; Water Quality sets them all (kWaterPresets), each can be changed after (the quality reads Custom).
+        bool water_ocean = true;
+        int water_reflections = 2;
+        bool water_fine = true, water_foam = true, water_caustics = true, water_glitter = true, water_whitecaps = true, water_crest = true;
     } cfg_;
+    struct WaterPreset { const char* name; bool ocean; int reflections; bool fine, foam, caustics, glitter, whitecaps, crest; };
+    static constexpr WaterPreset kWaterPresets[] = {
+        {"Low", true, 0, false, false, false, false, false, false},
+        {"Medium", true, 1, false, true, false, true, false, true},
+        {"High", true, 2, true, true, true, true, true, true}, // the default
+        {"Ultra", true, 3, true, true, true, true, true, true},
+    };
+    int water_preset() const { // the preset the water settings match, -1 = Custom
+        for (int i = 0; i < static_cast<int>(std::size(kWaterPresets)); ++i) {
+            const auto& w = kWaterPresets[i];
+            if (cfg_.water_ocean == w.ocean && cfg_.water_reflections == w.reflections && cfg_.water_fine == w.fine && cfg_.water_foam == w.foam &&
+                cfg_.water_caustics == w.caustics && cfg_.water_glitter == w.glitter && cfg_.water_whitecaps == w.whitecaps && cfg_.water_crest == w.crest)
+                return i;
+        }
+        return -1;
+    }
+    void set_water_preset(int i) {
+        const auto& w = kWaterPresets[std::clamp(i, 0, static_cast<int>(std::size(kWaterPresets)) - 1)];
+        cfg_.water_ocean = w.ocean; cfg_.water_reflections = w.reflections; cfg_.water_fine = w.fine; cfg_.water_foam = w.foam;
+        cfg_.water_caustics = w.caustics; cfg_.water_glitter = w.glitter; cfg_.water_whitecaps = w.whitecaps; cfg_.water_crest = w.crest;
+    }
+    assets::HostSettingRow water_quality_row() {
+        assets::HostSettingRow row;
+        row.title = "Water Quality";
+        row.text = [this] { const int p = water_preset(); return std::string(p < 0 ? "Custom" : kWaterPresets[p].name); };
+        row.number = [] { return 0; };
+        row.change = [this](int direction) {
+            const int n = static_cast<int>(std::size(kWaterPresets)), p = water_preset();
+            set_water_preset(p < 0 ? (direction > 0 ? 0 : n - 1) : ((p + direction) % n + n) % n);
+            save();
+            apply();
+        };
+        return row;
+    }
     static constexpr int kTemperatureStep = 500;
     static constexpr const char* kLampModes[] = {"auto", "on", "off"};
     static constexpr const char* kSeasons[] = {"original", "spring", "summer", "autumn", "winter"};
@@ -415,6 +454,9 @@ class GraphicsOverhaul final : public Mod {
         file.set("neon_indicators", cfg_.neon);
         file.set("scene_refinements", cfg_.scene_refinements);
         file.set("foliage_season", cfg_.foliage_season);
+        file.set("water_ocean", cfg_.water_ocean); file.set("water_reflection_detail", static_cast<double>(cfg_.water_reflections));
+        file.set("water_fine_waves", cfg_.water_fine); file.set("water_shore_foam", cfg_.water_foam); file.set("water_caustics", cfg_.water_caustics);
+        file.set("water_glitter", cfg_.water_glitter); file.set("water_whitecaps", cfg_.water_whitecaps); file.set("water_crest_light", cfg_.water_crest);
     }
     void read_appearance(const Storage& file) {
         const auto number = [&](const char* key, double fallback) {
@@ -438,6 +480,14 @@ class GraphicsOverhaul final : public Mod {
         cfg_.neon = file.flag("neon_indicators", true);
         cfg_.scene_refinements = file.flag("scene_refinements", true);
         cfg_.foliage_season = file.text("foliage_season", "original");
+        cfg_.water_ocean = file.flag("water_ocean", true);
+        cfg_.water_reflections = std::clamp(static_cast<int>(std::lround(number("water_reflection_detail", 2))), 0, 3);
+        cfg_.water_fine = file.flag("water_fine_waves", true);
+        cfg_.water_foam = file.flag("water_shore_foam", true);
+        cfg_.water_caustics = file.flag("water_caustics", true);
+        cfg_.water_glitter = file.flag("water_glitter", true);
+        cfg_.water_whitecaps = file.flag("water_whitecaps", true);
+        cfg_.water_crest = file.flag("water_crest_light", true);
     }
     void save() {
         write_appearance(storage);
@@ -601,9 +651,17 @@ class GraphicsOverhaul final : public Mod {
         g.neon_indicators = cfg_.neon;
         g.scene_refinements = cfg_.scene_refinements;
         g.foliage_season = index_of(kSeasons, cfg_.foliage_season, 0);
+        g.water_ocean = cfg_.water_ocean;
+        g.water_reflection_detail = cfg_.water_reflections;
+        g.water_fine_waves = cfg_.water_fine;
+        g.water_shore_foam = cfg_.water_foam;
+        g.water_caustics = cfg_.water_caustics;
+        g.water_glitter = cfg_.water_glitter;
+        g.water_whitecaps = cfg_.water_whitecaps;
+        g.water_crest_light = cfg_.water_crest;
         g.light_bloom = static_cast<float>(std::clamp(cfg_.bloom / 5.0, 0.0, 2.0));
         g.fog = index_of(kFogModes, cfg_.fog, g.fog);
-        const int mode = cfg_.lamp_editor && !painting_glow_ ? 1 : index_of(kLampModes, cfg_.lamps, 0); // kLampModes order -> street_lamps 1 auto, 2 on, 0 off
+        const int mode = cfg_.lamp_editor ? 1 : index_of(kLampModes, cfg_.lamps, 0); // both editors light the lamps (painted bulbs too) // kLampModes order -> street_lamps 1 auto, 2 on, 0 off
         g.street_lamps = mode == 0 ? 1 : mode == 1 ? 2 : 0;
         g.lamp_brightness = static_cast<float>(std::clamp(cfg_.lamp_level / 5.0, 0.0, 4.0));
         g.sun_temperature_kelvin = cfg_.sun_kelvin;
@@ -726,11 +784,34 @@ class GraphicsOverhaul final : public Mod {
         }
         return std::nullopt;
     }
-    // Hands a list to the renderer (nullopt: back to the detected lamps).
-    static void show_lamps(const std::optional<Lights>& list) {
-        if (!list) { render::set_host_lamp_override(nullptr); return; }
+    // Glow Painter lamp textures -> lights (render::GlowPaintPicker::painted_lamps): rebuilt when the paint, its lights or the map
+    // change; each is a lamp with the Street Lamps settings (Brightness, Temperature unless the bulb is painted in a colour, the
+    // shadows, Auto / On / Off) and the Light size picked in the painter.
+    std::vector<render::PaintedLamp> painted_lamps_;
+    std::uint64_t painted_revision_ = ~0ull;
+    std::shared_ptr<const render::GlowPaintPicker> painted_picker_;
+    void refresh_painted_lamps() {
+        const auto picker = render::glow_paint_picker();
+        if (glow_painter_.revision() == painted_revision_ && picker == painted_picker_) return;
+        painted_revision_ = glow_painter_.revision();
+        painted_picker_ = picker;
+        auto next = picker ? picker->painted_lamps(glow_painter_.layers(), glow_painter_.lamps()) : std::vector<render::PaintedLamp>{};
+        if (next.empty() && painted_lamps_.empty()) return;
+        painted_lamps_ = std::move(next);
+        if (district_ && !district_->empty()) say("painted lamps for " + *district_ + ": " + std::to_string(painted_lamps_.size()));
+        show_lamps(lamps_);
+    }
+    // Hands a list to the renderer (nullopt: back to the detected lamps), with the painted lamps.
+    void show_lamps(const std::optional<Lights>& list) const {
         const auto detected = render::host_detected_lamps();
+        if (!list && painted_lamps_.empty()) { render::set_host_lamp_override(nullptr); return; }
         auto lamps = std::make_shared<render::HostLamps>();
+        if (!list) { // the detected lamps and the painted ones
+            if (detected) *lamps = *detected;
+            add_painted(*lamps);
+            render::set_host_lamp_override(std::move(lamps));
+            return;
+        }
         lamps->district = detected ? detected->district : std::string();
         std::vector<std::array<float, 3>> plain_heads;
         std::vector<float> plain_sizes;
@@ -764,7 +845,21 @@ class GraphicsOverhaul final : public Mod {
         lamps->lights.insert(lamps->lights.end(), grouped.begin(), grouped.end());
         lamps->light_sizes.insert(lamps->light_sizes.end(), grouped_sizes.begin(), grouped_sizes.end());
         lamps->light_styles.resize(lamps->lights.size());
+        add_painted(*lamps);
         render::set_host_lamp_override(std::move(lamps));
+    }
+    void add_painted(render::HostLamps& lamps) const {
+        lamps.light_sizes.resize(lamps.lights.size(), 1.f);
+        lamps.light_styles.resize(lamps.lights.size());
+        for (const auto& painted : painted_lamps_) {
+            lamps.lights.push_back({painted.position.x, painted.position.y, painted.position.z, painted.weight});
+            lamps.light_sizes.push_back(std::clamp(painted.size, .1f, 4.f));
+            render::HostLampStyle style;
+            style.custom_colour = painted.coloured; // white / warm paint: Lamp Temperature, as the street lamps
+            if (style.custom_colour)
+                for (std::size_t k = 0; k < 3; ++k) style.colour[k] = painted.colour[k] * painted.colour[k];
+            lamps.light_styles.push_back(style);
+        }
     }
     // The lights in use (the list, else the detected lamps): the lamps, then the spotlights.
     static Lights active_lamps(bool detected_only = false) {
@@ -1465,8 +1560,17 @@ class GraphicsOverhaul final : public Mod {
         }
         editor_was_on_ = true;
         if (painting_glow_) {
-            if (!glow_painter_.tick(game->pad,game->host,game->pressed(kY),game->pressed(kX),game->pressed(kB)))
-                set_editor(false);
+            GlowPainterInput in;
+            in.repick = game->pressed(kY); in.erase = game->pressed(kX); in.close = game->pressed(kB);
+            in.paint = game->down(kA); in.paint_pressed = game->pressed(kA);
+            in.undo = game->pressed(kBack); in.smaller = game->pressed(kLeftBumper); in.bigger = game->pressed(kRightBumper);
+            in.light = game->pressed(kLeftStick); in.clear = game->pressed(kRightStick);
+            const auto& p = game->pad;
+            in.sticks = std::abs(p.look_x) > .24f || std::abs(p.look_y) > .24f || std::abs(p.move_x) > .24f || std::abs(p.move_y) > .24f ||
+                        p.right_trigger > 40;
+            in.dt = dt;
+            if (!glow_painter_.tick(game->pad,game->host,in)) set_editor(false);
+            refresh_painted_lamps();
             return;
         }
         const auto view = editor_view();
@@ -1601,6 +1705,7 @@ public:
         screens.push_back(screen("renderer", "Graphics Overhaul", {
             submenu_row("Lighting & Shadows", "lighting"),
             submenu_row("Sky & Fog", "sky"),
+            submenu_row("Water", "water"),
             submenu_row("Enhancements", "enhancements"),
             submenu_row("Editing Tools", "tools"),
             submenu_row("Presets", "presets"),
@@ -1627,6 +1732,21 @@ public:
                        [this](double n) { cfg_.brightness = n; save(); apply(); }),
             mode_row("Fog", &Settings::fog, kFogModes, {"Off", "Light", "Medium", "Heavy"}),
         }));
+        // Water (the sea's shader, research/WATER.md 7c): it draws with Live Reflections on (the same switch as in Enhancements).
+        screens.push_back(screen("water", "Water", {
+            water_quality_row(),
+            toggle("Live Reflections", &Settings::reflections),
+            toggle("Ocean", &Settings::water_ocean),
+            selector_row("Reflection Detail", [] { return std::vector<std::string>{"Low", "Medium", "High", "Ultra"}; },
+                         [this] { return cfg_.water_reflections + 1; },
+                         [this](int i) { cfg_.water_reflections = std::clamp(i - 1, 0, 3); save(); apply(); }),
+            toggle("Fine Waves", &Settings::water_fine),
+            toggle("Shore Foam", &Settings::water_foam),
+            toggle("Caustics", &Settings::water_caustics),
+            toggle("Sun Glitter", &Settings::water_glitter),
+            toggle("Whitecaps", &Settings::water_whitecaps),
+            toggle("Crest Light", &Settings::water_crest),
+        }));
         screens.push_back(screen("enhancements", "Enhancements", {
             toggle("Scene Refinements", &Settings::scene_refinements),
             toggle("Live Reflections", &Settings::reflections),
@@ -1651,6 +1771,7 @@ public:
         render::set_automatic_sign_glow_enabled(false);
         render::set_host_lamp_override(nullptr);
         render::set_host_lamp_cursor(std::nullopt);
+        render::set_host_studio_light(false);
         auto g = assets::host_graphics();
         const assets::HostGraphics retail;
         g.dynamic_lighting = retail.dynamic_lighting; g.dynamic_shadows = retail.dynamic_shadows; g.sky.clear();
@@ -1682,6 +1803,8 @@ public:
         if (cfg_.debug_camera && !cfg_.lamp_editor && game->down(kLeft) && game->down(kRightStick) &&
             (game->pressed(kLeft) || game->pressed(kRightStick)))
             assets::request_debug_camera_toggle();
+        // ---- Edit Skater light: a studio light over the skater while Edit Skater is open (render/host_sky.hpp host_studio_light)
+        render::set_host_studio_light(game->host.cas_open && game->host.cas_open());
         // ---- street lamp lists and the Lamp Editor
         const auto detected = render::host_detected_lamps();
         const std::string district = detected ? detected->district : std::string();
@@ -1695,6 +1818,7 @@ public:
             else lamps_.reset();
             glow_painter_.district(data_dir / "glow-paint",district);
         }
+        refresh_painted_lamps();
         // About once a second: the list really is the one in use (a map reload must never bring the detected lamps back over it).
         check_clock_ += dt;
         if (check_clock_ > 1) {
@@ -1825,12 +1949,20 @@ public:
     void stop() override { set_media_controls({}); }
 };
 
-// ==== Party Play+ ==== (user 2026-11-24: Drifty's party mod, PP.CT / the launcher's "extended pp" patch for the recomp exe,
+// ==== Better Party Play ==== (formerly Party Play+; user 2026-11-24: Drifty's party mod, PP.CT / the launcher's "extended pp" patch for the recomp exe,
 // brought into the game: "Yes, build it"). The game reads the switch itself (main.cpp party_play_plus_on,
 // PartyPlayScreen::party_plus, party_play::Host::min_players): nothing to start or stop here.
+// Its page (Game Settings > Mods > Better Party Play): Cutscenes On / Off, the Party Play intro scenes (saved here as "cutscenes";
+// the game reads the saved value when a party starts, pause_menu_host.hpp party_cutscenes_on). The storage is read again before a
+// save: the Party Play setup writes the difficulty into the same file.
 class PartyPlayPlus final : public Mod {
 public:
-    void start() override {}
+    void start() override {
+        screens.push_back(screen("party", "Better Party Play", {
+            toggle_row("Cutscenes", [this] { storage.load(); return storage.flag("cutscenes", true); },
+                       [this](bool on) { storage.load(); storage.set("cutscenes", on); storage.save(); }),
+        }));
+    }
     void stop() override {}
 };
 
@@ -1891,8 +2023,8 @@ const std::vector<Entry>& entries() {
             "pauses, and the now-playing popup shows the Windows track. The game's own soundtrack is muted while it runs (Game "
             "Settings > Mods > Media Controls). Starts off.",
             make_mod<MediaControls>, false);
-        add("party-play-plus", "party_play_plus", "Party Play+", "1.0.0",
-            "Party Play for 1 to 4 players (1 to start with), with The Legend (your own skater: your look, gestures, stance and style) as every player's first skater, Easy physics, and no ready screen between turns when you play alone.", make_mod<PartyPlayPlus>);
+        add("party-play-plus", "party_play_plus", "Better Party Play", "2.0.0", // id / config key kept: saved choices and configs stay valid
+            "Party Play for 1 to 4 players (1 to start with), with The Legend (your own skater: your look, gestures, stance and style) as every player's first skater. After the location the Party Play setup asks the difficulty (Easy, Normal or Hardcore physics), for a 1-Up the round (All Rounds or one round) and whether to play the cutscenes. 1-Up works with one player, there is no 3-2-1 before a run, LB + D-pad Up resets the round, and alone there is no ready screen between turns.", make_mod<PartyPlayPlus>);
         add("regular-board-catch", "regular_board_catch", "Regular Board Catch", "1.0.0",
             "In your natural regular stance, the automatic board catch out of an off-board jump only takes a jump already headed for the deck (a board that is merely near does not pull you off your jump). Goofy, held-board mounts and hippy jumps keep the stock catch. Off unless you switch it on.",
             make_mod<RegularBoardCatch>, false);
@@ -1927,6 +2059,7 @@ struct ModManager::Impl {
     std::map<std::string, bool> launcher;      // the launcher's word per mod id
     std::function<void(const ModInfo&)> on_choice;
     std::vector<std::pair<std::string, bool>> pending; // switches made in the menu, applied at the next frame
+    std::vector<assets::HostSettingRow> other_rows;    // ==== Game Settings > Mods > Other ==== the game's own settings (set_other_rows)
 
     ModInfo* info(const std::string& id) {
         for (auto& m : mods) if (m.id == id) return &m;
@@ -1988,8 +2121,12 @@ struct ModManager::Impl {
         if (auto* i = info(id)) i->loaded = false;
     }
     std::string state(const ModInfo& m) const {
-        for (auto it = pending.rbegin(); it != pending.rend(); ++it) if (it->first == m.id) return it->second ? "On" : "Off"; // switched this frame
-        return m.enabled && m.loaded ? "On" : "Off";
+        bool on = m.enabled && m.loaded;
+        bool switched = false;
+        for (auto it = pending.rbegin(); it != pending.rend() && !switched; ++it) if (it->first == m.id) { on = it->second; switched = true; } // this frame
+        // ==== performance mode ==== the Graphics Overhaul's look waits while Video Settings > Performance Mode is on (render/host_sky.hpp)
+        if (on && m.id == "graphics-overhaul" && render::host_performance_mode()) return "Paused";
+        return on ? "On" : "Off";
     }
 
     // Options > Mods: one `option` row per mod, opening that mod's page (not listed): Enabled
@@ -2060,6 +2197,36 @@ struct ModManager::Impl {
             screens.push_back(std::move(page));
             for (auto& sub : subs) screens.push_back(std::move(sub));
         }
+        if (!other_rows.empty()) { // the game's own settings: one more entry after the mods, a page of its own rows
+            assets::HostSettingRow entry;
+            entry.title = "Other";
+            entry.opens = "core:mods/other";
+            list.rows.push_back(std::move(entry));
+            assets::HostSettingsScreen page;
+            page.owner = "core:mods";
+            page.id = "other";
+            page.title = "Other";
+            page.listed = false;
+            page.columns = 2; // two settings to a line, drawn by the host (OptionsScreen::grid)
+            page.rows = other_rows;
+            screens.push_back(std::move(page));
+        }
+        { // test aid (HOST): SKATE3_TEST_BLANK_MODS=<rows> makes the Mods list N rows with no text and no title: the retail panel's art, for a picture of it
+            char* env = nullptr;
+            std::size_t env_size = 0;
+            const int blank = _dupenv_s(&env, &env_size, "SKATE3_TEST_BLANK_MODS") == 0 && env ? std::atoi(env) : 0;
+            std::free(env);
+            if (blank > 0) {
+                list.title = " ";
+                list.rows.clear();
+                for (int i = 0; i < blank; ++i) {
+                    assets::HostSettingRow row;
+                    row.title = " ";
+                    row.opens = "core:mods/other"; // an `option` row (all-label rows make the movie's cursor search recurse)
+                    list.rows.push_back(std::move(row));
+                }
+            }
+        }
         reg.screens.push_back(std::move(list));
         for (auto& s : screens) reg.screens.push_back(std::move(s));
         ++reg.revision;
@@ -2092,6 +2259,7 @@ ModManager::~ModManager() {
 }
 void ModManager::set_host(ModHost host) { impl_->game.host = std::move(host); }
 void ModManager::set_launcher_choice(const std::string& id, bool enabled) { impl_->launcher[id] = enabled; }
+void ModManager::set_other_rows(std::vector<assets::HostSettingRow> rows) { impl_->other_rows = std::move(rows); }
 void ModManager::on_choice(std::function<void(const ModInfo&)> saved) { impl_->on_choice = std::move(saved); }
 const std::vector<ModInfo>& ModManager::mods() const { return impl_->mods; }
 bool ModManager::is_running(const std::string& id) const {

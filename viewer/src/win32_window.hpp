@@ -32,6 +32,9 @@ public:
 
     bool key_down(int virtual_key) const;
     bool key_pressed(int virtual_key) const; // went down since the previous pump()
+    // A fresh press (not an auto-repeat) of the key since the last take: kept until taken, however many pumps or skipped frames pass
+    // (key_pressed is gone at the next pump, and needs the key's previous release to have been seen).
+    bool take_key_press(int virtual_key);
     std::wstring consume_text(); // queued WM_CHAR/WM_UNICHAR input since the previous consume
     // Text entry (assets::TextEdit, the editor behind every typed entry): while enabled, the typed characters and the editing
     // keys (Backspace, Delete, Left, Right, Home, End, Ctrl+A / C / X / V) are queued in the order typed, with the system's key
@@ -73,8 +76,9 @@ private:
     bool text_keys_enabled_ = false;
     std::uint32_t width_{}, height_{};
     bool open_ = true, resized_ = false, minimized_ = false, right_button_ = false, borderless_ = false;
+    bool closed_by_program_ = false; // ==== closing ==== close() posted the WM_CLOSE (not the player)
     std::array<std::uint8_t, 64> saved_placement_{}; // WINDOWPLACEMENT before going borderless
-    std::array<bool, 256> down_{}, pressed_{};
+    std::array<bool, 256> down_{}, pressed_{}, latched_{};
     std::wstring text_input_;
     int last_x_{}, last_y_{};
     float dx_{}, dy_{}, wheel_{};

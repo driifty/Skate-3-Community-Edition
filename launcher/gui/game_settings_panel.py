@@ -33,6 +33,13 @@ PATH_PICKERS: dict[str, list[tuple[str, str, str]]] = {
 }
 
 
+# ==== gpu limit toggle ==== [dev] keys an older config.ini lacks: (key, value, comment lines, the [dev] keys to put it after,
+# first found). Added the first time the file is shown, so Settings > Developer has the switch.
+DEV_KEYS_ADDED = [("gpu_limit_on", "on", ("GPU limit (on / off): on = the game uses at most gpu_limit percent of the graphics card (the rest stays free for",
+                                          "the PC); off = no limit, whatever gpu_limit says."),
+                   ("startup_sequence", "pad_poll_hz", "input_delay_ms", "debug_camera", "online_speed_percent"))]
+
+
 # Keys of older builds' config.ini that have no switch any more: every game goes online when the player picks something online.
 HIDDEN_KEYS = {"online"}
 
@@ -144,10 +151,31 @@ class GameSettingsPanel(QWidget):
         if self.path is not None and self.path.is_file():
             try:
                 self.settings = GameSettings(self.path).load()
+                self._add_missing_dev_keys()
                 self.watcher.addPath(str(self.path))
             except OSError as exc:
                 self.note.setText(f"Cannot read {self.path}: {exc}")
         self._build()
+
+    def _add_missing_dev_keys(self) -> None:
+        """An older config.ini: the [dev] keys this build added (DEV_KEYS_ADDED), under their [dev] neighbour, saved at once."""
+        if self.settings is None:
+            return
+        added = False
+        for key, value, comment, anchors in DEV_KEYS_ADDED:
+            if self.settings.find("dev", key) is not None:
+                continue
+            for anchor in anchors:
+                if self.settings.find("dev", anchor) is not None and self.settings.add_after(anchor, key, value, comment):
+                    added = True
+                    break
+        if added:
+            try:
+                self._own_write = True
+                self.settings.save()
+            except OSError as exc:
+                self._own_write = False
+                self.note.setText(f"Cannot write {self.path}: {exc}")
 
     def _reload_if_changed(self) -> None:
         if self._own_write:

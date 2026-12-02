@@ -3,7 +3,13 @@
 // settings, read once per launch at the --config argument's place (later command-line flags still override it). A missing
 // file is written with the defaults so there is always one to edit.
 //
-//   max_fps = 300        frame-rate cap, 0 = uncapped (F3 still turns the cap off and on in play)
+//   max_fps = 60         frame-rate cap, 0 = uncapped (F3 still turns the cap off and on in play). Was 300 until 2026-11-29:
+//                        above what an RTX 3070 draws at 1440p, so the cap never held and the GPU sat at 100%.
+//   vsync = on           ==== gpu load ==== on: FIFO (frames wait for the display refresh); off: IMMEDIATE / MAILBOX, the old
+//                        default. Unset = on; --vsync / --no-vsync override it; --hidden runs are always off.
+//   background_fps = 30  ==== gpu load ==== the frame cap while another program's window has the focus; 0 = off.
+//   gpu_limit = 100      ==== gpu load ==== percent of the GPU's time the game may use (DebugViewer::set_gpu_limit: frame starts
+//                        held the last frame's GPU time x 100 / percent apart); 10..100, 100 = no limit.
 //   online_speed = on    on: the game's online speed (research/ONLINE_SPEED.md, RECOVERED): with another player in the
 //                        session OnlineNetwork::UpdateInputRate 82746FC0 sets the game timer to 62 Hz
 //                        (XBox2ExecutionMan::SetTimerHz 82966910) while every tick still steps 1/60 s: 62 / 60 = 3.33% faster.
@@ -14,8 +20,17 @@
 //   v10_bounce_pop = off on: the 1.0 (unpatched default.xex) KnownAir dismount: getting off the board just before a
 //                        landing leaves the board instead of wiping out (TU3 added that wipeout; research/V10_BOUNCE_POP.md).
 //                        F5 toggles it in play.
+//   clean_landings = retail  ==== score parity ==== retail: the CLEAN / SKETCHY grade the points read is taken on the first
+//                        ground ticks after touchdown (the deck velocity has turned toward the board, like the retail recording;
+//                        held grabs and flick-outs land clean as in the real game). strict: the touchdown tick itself (the
+//                        build before 2026-12-01). research/SCORE_PARITY_CLIPS.md.
+//   score_multiplier = on  ==== score parity ==== off: no x1.5 / x2 / x3 multiplier and no line in any mode (every sequence
+//                        banks its own points, like the 1-Ups, Spot Battles and Own the Spot in the real game).
 //   world_dmos = on      off: the open-world maps without their streamed DMOs (world_dmos::enabled, the same switch as
 //                        --no-world-dmos; research/WORLD_DMOS.md). User, 2026-11-09: "in the config file should have a toggle for dmos"
+//   msaa = 4             ==== Game Settings > Mods > Other ==== anti-aliasing of the scene: off, 2, 4, 8 (the samples a pixel; the
+//                        GPU's own best below a level it lacks). Read when a renderer starts: Other > Anti-Aliasing saves it here and
+//                        the next map (or launch) builds its renderer with it. Unset = 4 (--msaa N / --no-aa still win over the file).
 //   exposure_ev = 0      HOST picture brightness in EV stops (2^EV on the game's frame exposure; render::FrameParams::user_exposure),
 //                        -3..+3, 0 = the retail image. Up / Down arrow in play step it by 0.25 and write it back here
 //                        (save_exposure_ev: only that line changes; a file without the key gets it above its first [section]).
@@ -101,10 +116,26 @@ inline constexpr double default_online_speed_percent = (62.0 / 60.0 - 1.0) * 100
 // ==== exposure ==== HOST picture brightness (not a TU3 setting): EV stops on the game's frame exposure, its range and key step.
 inline constexpr float exposure_ev_min = -3.f, exposure_ev_max = 3.f, exposure_ev_step = 0.25f;
 
+// ==== field of view ==== HOST (Game Settings > Video Settings > Field of View): the gameplay camera's FOV in percent of the game's own
+// (TU3's camera rig lens), 100 = retail. Stepped by 5 in the menu.
+inline constexpr int fov_percent_min = 70, fov_percent_max = 130, fov_percent_step = 5, default_fov_percent = 100;
+inline constexpr const char* fov_percent_description =
+    "Field of view (percent of the game's camera, 70 to 130): 100 = the real game's view, higher = wider. Also in Game Settings > Video Settings.";
+
+// ==== anti-aliasing ==== the scene's MSAA samples a pixel when config.ini has no `msaa` key (1 = off), and how a value is written.
+inline constexpr int default_msaa = 4;
+inline std::string format_msaa(int samples) { return samples <= 1 ? "off" : std::to_string(samples); }
+
 struct Config {
     std::optional<float> max_fps;
+    std::optional<bool> vsync;                 // ==== gpu load ==== unset = on (main.cpp: never for --hidden runs)
+    std::optional<float> background_fps;       // ==== gpu load ==== unset = default_background_fps, 0 = off
+    std::optional<float> gpu_limit;            // ==== gpu load ==== percent of the GPU's time the game may use; unset / 100 = no limit
     std::optional<bool> fps_counter;
     std::optional<bool> advanced_replay_editor; // ==== replay studio ==== replay_editor = normal | advanced
+    std::optional<bool> colour_grade; // ==== colour grade toggle ==== the map's colour cube (Video Settings > Colour Grade)
+    std::optional<bool> performance_mode;      // ==== performance mode ==== unset = off
+    std::optional<int> fov_percent;            // ==== field of view ==== unset = 100, clamped to fov_percent_min..max
     std::optional<bool> online_speed;
     std::optional<bool> world_dmos;            // unset = on (world_dmos::enabled's default)
     std::optional<float> online_speed_percent; // [dev]
@@ -114,7 +145,10 @@ struct Config {
     std::optional<std::string> button_prompts;     // [controls] ==== button prompts ==== "auto" / "xbox" / "playstation" (checked text)
     std::optional<std::string> ps3_files;          // [controls] ==== button prompts ==== the PS3 game's folder; empty = found by the game
     std::optional<bool> v10_bounce_pop;            // ==== v10 bounce pop ====
+    std::optional<bool> clean_landings_retail;     // ==== score parity ==== clean_landings = retail (true) / strict (false)
+    std::optional<bool> score_multiplier;          // ==== score parity ==== off: no multiplier / line anywhere
     std::optional<float> exposure_ev;              // ==== exposure ==== HOST, clamped to exposure_ev_min..max
+    std::optional<int> msaa;                       // ==== anti-aliasing ==== samples a pixel: 1 (off), 2, 4, 8 or 16
     std::optional<float> speed_wobble_strength;    // [dev] ==== speed wobble ==== 0..5
     std::optional<float> speed_wobble_start;       // [dev] m/s, -20..50
     std::optional<float> speed_camera_shake;       // [dev] 0..5
@@ -126,10 +160,12 @@ struct Config {
     std::optional<bool> skate_barrier_break;       // ==== barrier break ==== Skate 2's S.K.A.T.E. rule: getting off the board does not fail the attempt
     std::optional<std::string> skate2_data;        // ==== online ==== the user's Skate 2 data folder (holds data/db/db.big); empty = look beside the game's folders
     std::optional<std::string> skate1_data;        // ==== skate 1 world ==== the user's Skate 1 disc image, or a folder holding content/world/stream/BAM.xst; empty = no Skate 1
+    std::optional<std::string> cosmetics_sources;  // ==== foreign cosmetics ==== the Edit Skater filter (Y): "skate3,skate2,skate1,custom", the ones that are on; unset = all
     std::optional<bool> living_world;              // ==== iso playtest ==== unset = off
     std::optional<float> input_delay_ms;           // [dev] ==== input delay ==== 0..input_delay_ms_max, unset = 0
     std::optional<int> pad_poll_hz;                // [dev] ==== pad poll rate ==== 0..pad_poll_hz_max, unset = default_pad_poll_hz
     std::optional<bool> startup_sequence;          // [dev] ==== startup sequence ==== unset = off (every build)
+    std::optional<bool> gpu_limit_on;              // [dev] ==== gpu limit toggle ==== unset = on (gpu_limit applies)
     std::vector<std::pair<std::string, bool>> mods; // [mods] ==== mods ==== the keys the file has (mod_keys), in file order
     std::optional<std::string> blender;             // [maps] ==== custom maps ==== blender.exe (or its folder); empty = found by the game
     std::optional<std::string> skaterxl_maps;       // [maps] ==== Skater XL maps ==== linked folders (';' between); empty = no Skater XL maps
@@ -145,13 +181,50 @@ inline constexpr float speed_wobble_strength_max = 5.f, speed_wobble_start_min =
 inline constexpr float input_delay_ms_max = 500.f;
 // ==== pad poll rate ==== the [dev] pad_poll_hz range and default: 60 = one read per game tick (TU3), 0 = every frame (HOST).
 inline constexpr int default_pad_poll_hz = 60, pad_poll_hz_max = 1000;
+// ==== gpu load ==== the frame cap while another program has the focus (HOST; 0 = none).
+inline constexpr float default_background_fps = 30.f;
+
+// ==== foreign cosmetics ==== the comment save_setting writes above cosmetics_sources in a file that lacks it.
+inline constexpr const char* cosmetics_sources_description =
+    "Edit Skater's items shown (Y on an item list): any of skate3, skate2, skate1, custom, comma separated. Skate 2 and Skate 1 items need skate2_data / skate1_data.";
+// ==== performance mode ==== the one-line comment save_setting writes above performance_mode in a file that lacks it.
+inline constexpr const char* performance_mode_description =
+    "Performance Mode (on / off): the most frames a second: simpler shading (no shine or reflections), no shadows, bloom, "
+    "anti-aliasing (from the next start) or Graphics Overhaul, the world's detail drawn 300 m around you. Also in Game Settings > "
+    "Video Settings.";
+
+// ==== vsync switch ==== the comment save_setting writes above vsync in a file that lacks it (and the Mods > Other row's).
+inline constexpr const char* vsync_description =
+    "VSync (on / off): on = frames wait for the monitor's refresh, so the game never runs faster than the screen shows (a 240 Hz "
+    "monitor caps it at 240); off = no wait, only max_fps caps it. Also in Game Settings > Mods > Other.";
 
 inline const char* default_text =
     "# Skate 3 Native playtest settings. Save this file and restart the game to apply them.\n"
     "\n"
     "# Frame-rate cap (frames per second). 0 = uncapped. F3 turns the cap off and on while playing.\n"
-    "max_fps = 300\n"
+    "# Lower = less load on the graphics card (60 is smooth; a cap above what your card can draw keeps it at 100%).\n"
+    "max_fps = 60\n"
+    "# VSync (on / off): on = frames wait for the monitor's refresh, so the game never runs faster than the screen shows (a 240 Hz\n"
+    "# monitor caps it at 240, whatever max_fps or F3 say); off = no wait, only max_fps caps it. Also in Game Settings > Mods > Other.\n"
+    "vsync = on\n"
+    "# Frame-rate cap while another program has the focus (alt-tabbed), so the PC stays responsive. 0 = off.\n"
+    "background_fps = 30\n"
+    "# GPU limit (percent, 10 to 100): the most of the graphics card's time the game uses, the rest stays free for the PC.\n"
+    "# Works with any frame cap, uncapped too: the game gets fewer frames instead of all of the card. 100 = no limit.\n"
+    "gpu_limit = 100\n"
     "fps_counter = off\n"
+    "# Colour grade (on / off): the map's colour correction (its colour cube). Also in Game Settings > Video Settings.\n"
+    "colour_grade = on\n"
+    "\n"
+    "# Performance Mode (on / off): the most frames a second, for slower graphics cards or streaming while you play. The game\n"
+    "# keeps its resolution but is drawn with simpler shading (no shine or reflections) and without shadows, bloom,\n"
+    "# anti-aliasing (from the next start) or the Graphics Overhaul (it waits until this is off); the world's detail is drawn\n"
+    "# only 300 m around you. Off = the normal look. Also in Game Settings > Video Settings.\n"
+    "performance_mode = off\n"
+    "\n"
+    "# Field of view (percent of the game's camera, 70 to 130): 100 = the real game's view, higher = wider. Also in Game\n"
+    "# Settings > Video Settings.\n"
+    "fov_percent = 100\n"
     "\n"
     "# Replay Editor (normal / advanced): normal opens the game's own editor (its menu has the Advanced Editor: keyframes,\n"
     "# mouse and keyboard, FX packs, projects); advanced opens the Advanced Editor first.\n"
@@ -165,6 +238,14 @@ inline const char* default_text =
     "# on and off while you play.\n"
     "v10_bounce_pop = off\n"
     "\n"
+    "# Clean landings (retail / strict): retail grades CLEAN the way the real game does, a moment after the wheels touch,\n"
+    "# so held grabs and dark-catch flick-outs land clean like on the real game. strict = the older, harder timing.\n"
+    "clean_landings = retail\n"
+    "\n"
+    "# Score multiplier (on / off): off = no x1.5 / x2 / x3 multiplier and no line score, every combo banks its own points\n"
+    "# (how the real game scores 1-Ups, Spot Battles and Own the Spot).\n"
+    "score_multiplier = on\n"
+    "\n"
     "# World objects (on / off): the bins, benches, newspaper boxes and other movable objects placed around the open-world\n"
     "# maps. off = the maps without them (objects you place yourself still work).\n"
     "world_dmos = on\n"
@@ -176,6 +257,10 @@ inline const char* default_text =
     "# Brightness (exposure) in stops, -3 to 3: 0 = the game's own picture, 1 = twice as bright, -1 = half as bright.\n"
     "# The Up and Down arrow keys change it while you play (a quarter stop, 0.25, a press) and save it here.\n"
     "exposure_ev = 0\n"
+    "\n"
+    "# Anti-aliasing (MSAA): off, 2, 4 or 8 samples a pixel; a GPU that lacks a level uses its best one below it. Game Settings >\n"
+    "# Mods > Other > Anti-Aliasing changes it while you play (it takes effect when the next map loads).\n"
+    "msaa = 4\n"
     "\n"
     "# Discord status (on / off): while you play, your Discord profile shows Skate 3, this build's number and a button\n"
     "# to join the playtest Discord.\n"
@@ -192,8 +277,8 @@ inline const char* default_text =
     "custom_logos = on\n"
     "# Hide the Show LS prompt while the replay controls are hidden.\n"
     "clean_replays = on\n"
-    "# Party Play+: Party Play for 1 to 4 players with your own skater (The Legend), Easy physics, no ready screen\n"
-    "# between turns when you play alone.\n"
+    "# Better Party Play: Party Play for 1 to 4 players with your own skater (The Legend); the setup asks the difficulty,\n"
+    "# a 1-Up's round and the cutscenes; solo 1-Up, no 3-2-1, LB + D-pad Up resets the round.\n"
     "party_play_plus = on\n"
     "# Regular Board Catch: in regular stance the automatic board catch only takes a jump already headed for the deck (off by\n"
     "# default).\n"
@@ -282,7 +367,10 @@ inline const char* default_text =
     "pad_poll_hz = 60\n"
     "# Startup sequence (on / off): the game's boot screens before you play, like the real game (the ESRB screen, the EA and\n"
     "# Black Box logos, Press Start). off = straight into the game.\n"
-    "startup_sequence = off\n";
+    "startup_sequence = off\n"
+    "# GPU limit (on / off): on = the game uses at most gpu_limit percent of the graphics card (the rest stays free for\n"
+    "# the PC); off = no limit, whatever gpu_limit says.\n"
+    "gpu_limit_on = on\n";
 
 inline std::string trim(std::string s) {
     const auto not_space = [](unsigned char c) { return !std::isspace(c); };
@@ -327,9 +415,38 @@ inline Config load(const std::filesystem::path& path) {
         } else if (key == "replay_editor") { // ==== replay studio ====
             if (value == "normal" || value == "advanced") config.advanced_replay_editor = value == "advanced";
             else std::cout << "CONFIG line " << number << ": replay_editor needs normal or advanced, got \"" << value << "\"\n";
+        } else if (key == "vsync") { // ==== gpu load ====
+            config.vsync = parse_bool(value);
+            if (!config.vsync) std::cout << "CONFIG line " << number << ": vsync needs on or off, got \"" << value << "\"\n";
+        } else if (key == "gpu_limit") { // ==== gpu load ====
+            try {
+                std::size_t used = 0;
+                std::string text = value;
+                if (!text.empty() && text.back() == '%') text.pop_back();
+                const float percent = std::stof(text, &used);
+                if (used != text.size() || percent < 10.f || percent > 100.f) throw std::invalid_argument(value);
+                config.gpu_limit = percent;
+            } catch (const std::exception&) {
+                std::cout << "CONFIG line " << number << ": gpu_limit needs a percentage from 10 to 100 (100 = no limit), got \"" << value << "\"\n";
+            }
+        } else if (key == "background_fps") { // ==== gpu load ====
+            try {
+                std::size_t used = 0;
+                const float fps = std::stof(value, &used);
+                if (used != value.size() || fps < 0.f || fps > 1000.f) throw std::invalid_argument(value);
+                config.background_fps = fps;
+            } catch (const std::exception&) {
+                std::cout << "CONFIG line " << number << ": background_fps needs a number from 0 to 1000 (0 = off), got \"" << value << "\"\n";
+            }
+        } else if (key == "colour_grade") { // ==== colour grade toggle ====
+            config.colour_grade = parse_bool(value);
+            if (!config.colour_grade) std::cout << "CONFIG line " << number << ": colour_grade needs on or off, got \"" << value << "\"\n";
         } else if (key == "fps_counter") {
             config.fps_counter = parse_bool(value);
             if (!config.fps_counter) std::cout << "CONFIG line " << number << ": fps_counter needs on or off, got \"" << value << "\"\n";
+        } else if (key == "performance_mode") {
+            config.performance_mode = parse_bool(value);
+            if (!config.performance_mode) std::cout << "CONFIG line " << number << ": performance_mode needs on or off, got \"" << value << "\"\n";
         } else if (key == "online_speed") {
             config.online_speed = parse_bool(value);
             if (!config.online_speed) std::cout << "CONFIG line " << number << ": online_speed needs on or off, got \"" << value << "\"\n";
@@ -345,6 +462,9 @@ inline Config load(const std::filesystem::path& path) {
             } catch (const std::exception&) {
                 std::cout << "CONFIG line " << number << ": online_speed_percent needs a number from 0 to 100, got \"" << value << "\"\n";
             }
+        } else if (key == "gpu_limit_on") { // ==== gpu limit toggle ==== [dev]
+            config.gpu_limit_on = parse_bool(value);
+            if (!config.gpu_limit_on) std::cout << "CONFIG line " << number << ": gpu_limit_on needs on or off, got \"" << value << "\"\n";
         } else if (key == "startup_sequence") { // ==== startup sequence ==== [dev]
             config.startup_sequence = parse_bool(value);
             if (!config.startup_sequence) std::cout << "CONFIG line " << number << ": startup_sequence needs on or off, got \"" << value << "\"\n";
@@ -363,6 +483,15 @@ inline Config load(const std::filesystem::path& path) {
             else std::cout << "CONFIG line " << number << ": button_prompts needs auto, xbox or playstation, got \"" << value << "\"\n";
         } else if (key == "ps3_files") { // ==== button prompts ==== [controls]
             config.ps3_files = value;
+        } else if (key == "clean_landings") { // ==== score parity ====
+            std::string lower = value;
+            std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (lower == "retail") config.clean_landings_retail = true;
+            else if (lower == "strict") config.clean_landings_retail = false;
+            else std::cout << "CONFIG line " << number << ": clean_landings needs retail or strict, got \"" << value << "\"\n";
+        } else if (key == "score_multiplier") { // ==== score parity ====
+            config.score_multiplier = parse_bool(value);
+            if (!config.score_multiplier) std::cout << "CONFIG line " << number << ": score_multiplier needs on or off, got \"" << value << "\"\n";
         } else if (key == "v10_bounce_pop") {
             config.v10_bounce_pop = parse_bool(value);
             if (!config.v10_bounce_pop) std::cout << "CONFIG line " << number << ": v10_bounce_pop needs on or off, got \"" << value << "\"\n";
@@ -379,6 +508,8 @@ inline Config load(const std::filesystem::path& path) {
             config.skate2_data = value;
         } else if (key == "skate1_data") { // ==== skate 1 world ====
             config.skate1_data = value;
+        } else if (key == "cosmetics_sources") { // ==== foreign cosmetics ==== written by Edit Skater's Y filter popup
+            config.cosmetics_sources = value;
         } else if (key == "skate_barrier_break") { // ==== barrier break ====
             config.skate_barrier_break = parse_bool(value);
             if (!config.skate_barrier_break) std::cout << "CONFIG line " << number << ": skate_barrier_break needs on or off, got \"" << value << "\"\n";
@@ -388,6 +519,16 @@ inline Config load(const std::filesystem::path& path) {
         } else if (key == "discord_status") { // ==== discord ====
             config.discord_status = parse_bool(value);
             if (!config.discord_status) std::cout << "CONFIG line " << number << ": discord_status needs on or off, got \"" << value << "\"\n";
+        } else if (key == "fov_percent") { // ==== field of view ====
+            try {
+                std::size_t used = 0;
+                const int percent = std::stoi(value, &used);
+                if (used != value.size()) throw std::invalid_argument(value);
+                config.fov_percent = std::clamp(percent, fov_percent_min, fov_percent_max);
+                if (*config.fov_percent != percent) std::cout << "CONFIG line " << number << ": fov_percent " << percent << " is outside 70..130, using " << *config.fov_percent << '\n';
+            } catch (const std::exception&) {
+                std::cout << "CONFIG line " << number << ": fov_percent needs a whole percent from 70 to 130 (100 = the game's view), got \"" << value << "\"\n";
+            }
         } else if (key == "exposure_ev") { // ==== exposure ====
             try {
                 std::size_t used = 0;
@@ -397,6 +538,20 @@ inline Config load(const std::filesystem::path& path) {
                 if (*config.exposure_ev != ev) std::cout << "CONFIG line " << number << ": exposure_ev " << ev << " is outside -3..3, using " << *config.exposure_ev << '\n';
             } catch (const std::exception&) {
                 std::cout << "CONFIG line " << number << ": exposure_ev needs a number of stops from -3 to 3 (0 = the game's picture), got \"" << value << "\"\n";
+            }
+        } else if (key == "msaa") { // ==== anti-aliasing ====
+            std::string lower = value;
+            std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (lower == "off" || lower == "none" || lower == "no") config.msaa = 1;
+            else {
+                try {
+                    std::size_t used = 0;
+                    const int samples = std::stoi(lower, &used);
+                    if (used != lower.size() || samples < 1 || samples > 16 || (samples & (samples - 1)) != 0) throw std::invalid_argument(value);
+                    config.msaa = samples;
+                } catch (const std::exception&) {
+                    std::cout << "CONFIG line " << number << ": msaa needs off, 2, 4, 8 or 16, got \"" << value << "\"\n";
+                }
             }
         } else if (key == "speed_wobble_strength" || key == "speed_wobble_start" || key == "speed_camera_shake") { // ==== speed wobble ==== [dev]
             const bool start = key == "speed_wobble_start";
@@ -445,6 +600,9 @@ inline Config load(const std::filesystem::path& path) {
     }
     for (const auto& [key, on] : config.mods) std::cout << "CONFIG mod " << key << ' ' << (on ? "on" : "off") << '\n';
     std::cout << "CONFIG " << path.string() << ": max_fps " << (config.max_fps ? std::to_string(static_cast<int>(*config.max_fps)) : "(unset)")
+              << ", vsync " << (config.vsync ? (*config.vsync ? "on" : "off") : "(unset: on)")
+              << ", background_fps " << (config.background_fps ? std::to_string(static_cast<int>(*config.background_fps)) : "(unset: 30)")
+              << ", gpu_limit " << (config.gpu_limit ? std::to_string(static_cast<int>(*config.gpu_limit)) + "%" : "(unset: 100%)")
               << ", online_speed " << (config.online_speed ? (*config.online_speed ? "on" : "off") : "(unset)")
               << ", world_dmos " << (config.world_dmos ? (*config.world_dmos ? "on" : "off") : "(unset: on)")
               << ", online_speed_percent " << (config.online_speed_percent ? std::to_string(*config.online_speed_percent) : "(unset)")
@@ -454,7 +612,10 @@ inline Config load(const std::filesystem::path& path) {
               << ", button_prompts " << (config.button_prompts ? *config.button_prompts : "(unset: auto)")
               << ", ps3_files " << (config.ps3_files && !config.ps3_files->empty() ? *config.ps3_files : "(unset)")
               << ", v10_bounce_pop " << (config.v10_bounce_pop ? (*config.v10_bounce_pop ? "on" : "off") : "(unset)")
+              << ", clean_landings " << (config.clean_landings_retail ? (*config.clean_landings_retail ? "retail" : "strict") : "(unset: retail)")
+              << ", score_multiplier " << (config.score_multiplier ? (*config.score_multiplier ? "on" : "off") : "(unset: on)")
               << ", exposure_ev " << (config.exposure_ev ? std::to_string(*config.exposure_ev) : "(unset)")
+              << ", msaa " << (config.msaa ? format_msaa(*config.msaa) : "(unset: " + format_msaa(default_msaa) + ")")
               << ", speed_wobble_strength " << (config.speed_wobble_strength ? std::to_string(*config.speed_wobble_strength) : "(unset)")
               << ", speed_wobble_start " << (config.speed_wobble_start ? std::to_string(*config.speed_wobble_start) : "(unset)")
               << ", speed_camera_shake " << (config.speed_camera_shake ? std::to_string(*config.speed_camera_shake) : "(unset)")
@@ -560,6 +721,17 @@ inline bool save_setting(const std::filesystem::path& path, std::string_view key
 inline bool save_exposure_ev(const std::filesystem::path& path, float ev) {
     return save_setting(path, "exposure_ev", format_exposure_ev(ev),
         "Brightness (exposure) in stops, -3 to 3: 0 = the game's own picture. The Up and Down arrow keys change it in play.");
+}
+
+// ==== field of view ==== the vertical FOV (radians) the gameplay camera shows for the rig's own and a percent: the lens's view height
+// (tan of half the angle) scaled, so 130 % is a 1.3x as tall view at any lens, kept under 170 degrees.
+inline float scaled_fov(float fov_radians, int percent) {
+    if (percent == 100) return fov_radians;
+    const float s = static_cast<float>(std::clamp(percent, fov_percent_min, fov_percent_max)) / 100.f;
+    return std::min(2.f * std::atan(std::tan(fov_radians * 0.5f) * s), 2.96f);
+}
+inline bool save_fov_percent(const std::filesystem::path& path, int percent) {
+    return save_setting(path, "fov_percent", std::to_string(std::clamp(percent, fov_percent_min, fov_percent_max)), fov_percent_description);
 }
 
 // ==== mods ==== Writes `<key> = on|off` for one of the [mods] keys into the config file, as save_exposure_ev does for its key:

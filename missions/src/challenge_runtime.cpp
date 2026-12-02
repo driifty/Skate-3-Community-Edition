@@ -700,4 +700,12 @@ std::optional<ChallengeValue> ChallengeRuntime::var(std::string_view name, int d
     return out;
 }
 
+void ChallengeRuntime::set_var(std::string_view name, const ChallengeValue& value) {
+    lua_rawgeti(L_, LUA_REGISTRYINDEX, vars_ref_);
+    lua_pushlstring(L_, name.data(), name.size());
+    push(L_, value);
+    lua_rawset(L_, -3);
+    lua_pop(L_, 1);
+}
+
 } // namespace skate3::missions

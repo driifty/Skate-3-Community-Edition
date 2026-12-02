@@ -50,6 +50,53 @@ int main() {
             const auto lw = pc::load(on);
             require(lw.living_world && *lw.living_world, "living_world = on reads");
         }
+        // ==== performance mode ==== off in the default file; on read; a bad value ignored; a file without it gets it from
+        // save_setting (main.cpp adds it once, so the launcher lists it), above the first section.
+        require(config.performance_mode && !*config.performance_mode, "default file has performance_mode = off");
+        {
+            const auto on = dir / "performance.ini";
+            write_bytes(on, "performance_mode = on\n");
+            require(pc::load(on).performance_mode.value_or(false), "performance_mode = on reads");
+            write_bytes(on, "performance_mode = fast\n");
+            require(!pc::load(on).performance_mode, "a bad performance_mode is ignored");
+            write_bytes(on, "max_fps = 300\n[mods]\ngraphics_overhaul = on\n");
+            require(pc::save_setting(on, "performance_mode", "off", pc::performance_mode_description), "performance_mode added");
+            const std::string added = read_bytes(on);
+            require(added.find("performance_mode = off") < added.find("[mods]") && !pc::load(on).performance_mode.value_or(true),
+                    "a file without performance_mode gets it above its first section");
+        }
+        // ==== vsync switch ==== on in the default file; off reads; a file without it gets vsync = on from save_setting (main.cpp
+        // adds it once, so the launcher lists it), above the first section.
+        require(config.vsync && *config.vsync, "default file has vsync = on");
+        {
+            const auto file = dir / "vsync.ini";
+            write_bytes(file, "vsync = off\n");
+            require(!pc::load(file).vsync.value_or(true), "vsync = off reads");
+            write_bytes(file, "max_fps = 0\n[mods]\ngraphics_overhaul = on\n");
+            require(pc::save_setting(file, "vsync", "on", pc::vsync_description), "vsync added");
+            const std::string added = read_bytes(file);
+            require(added.find("vsync = on") < added.find("[mods]") && pc::load(file).vsync.value_or(false),
+                    "a file without vsync gets it above its first section");
+        }
+        // ==== field of view ==== 100 in the default file; read, clamped to 70..130, a bad value ignored; saved like the other rows;
+        // 100 % leaves the rig's FOV as it is, 130 % widens the view height 1.3x.
+        require(config.fov_percent && *config.fov_percent == 100, "default file has fov_percent = 100");
+        {
+            const auto f = dir / "fov.ini";
+            write_bytes(f, "fov_percent = 115\n");
+            require(pc::load(f).fov_percent.value_or(0) == 115, "fov_percent = 115 reads");
+            write_bytes(f, "fov_percent = 400\n");
+            require(pc::load(f).fov_percent.value_or(0) == pc::fov_percent_max, "fov_percent is clamped to 130");
+            write_bytes(f, "fov_percent = wide\n");
+            require(!pc::load(f).fov_percent, "a bad fov_percent is ignored");
+            write_bytes(f, "max_fps = 60\n[mods]\n");
+            require(pc::save_fov_percent(f, 85) && pc::load(f).fov_percent.value_or(0) == 85, "fov_percent saves and reads back");
+            require(pc::save_fov_percent(f, 90) && read_bytes(f).find("fov_percent = 85") == std::string::npos, "a second save replaces the line");
+            const float retail = 0.8f;
+            require(pc::scaled_fov(retail, 100) == retail, "100% is the game's FOV");
+            require(std::fabs(std::tan(pc::scaled_fov(retail, 130) * 0.5f) - 1.3f * std::tan(retail * 0.5f)) < 1e-5f, "130% is a 1.3x view");
+            require(pc::scaled_fov(retail, 70) < retail, "70% is narrower");
+        }
 
         // Saving into the default file changes that one line only (and keeps its line endings).
         const std::string before = read_bytes(fresh);
@@ -61,7 +108,7 @@ int main() {
         require(lf(after) == expected, "only the exposure_ev line changed");
         config = pc::load(fresh);
         require(config.exposure_ev && *config.exposure_ev == 0.75f, "the saved value reads back");
-        require(config.max_fps && *config.max_fps == 300.f, "other keys still read");
+        require(config.max_fps && *config.max_fps == 60.f, "other keys still read"); // the default file's max_fps (60 since 2026-11-29)
 
         // An existing line with an inline comment and odd spacing keeps its comment; other lines stay byte for byte.
         const auto edited = dir / "edited.ini";

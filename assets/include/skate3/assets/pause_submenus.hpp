@@ -104,7 +104,10 @@ public:
     struct Player { std::string name; std::uint64_t id = 0; bool operator==(const Player&) const = default; };
     std::function<std::vector<Player>()> players; // the session's other players, by slot
     std::function<bool()> is_host;                // this game hosts the session
-    // What the player chose to do to someone (TU3's action codes: 5 Kick, 9 Make Host). The host takes it and closes the menu.
+    // ==== online ==== HOST: Spectate (the Skate 2 Rust port's Player List > Spectate; code 20, "#Spectate"), listed for a player this
+    // returns true for (the game can show his view: he is not in a round of this game, his frames are arriving). Unset: not offered.
+    std::function<bool(const Player&)> can_spectate;
+    // What the player chose to do to someone (TU3's action codes: 5 Kick, 9 Make Host; HOST: 20 Spectate). The host takes it and closes the menu.
     struct Action { int code = 0; std::uint64_t id = 0; std::string name; };
     std::optional<Action> take_action() { return std::exchange(action_, std::nullopt); }
     AptValue global(std::string_view) override;
@@ -239,6 +242,7 @@ private:
 // (CrossbarTables::settings_rows / settings_screens); values live in GameSettings.
 class VideoCalibrationScreen;
 struct HostSettingRow; // host_settings.hpp
+struct HostSettingsScreen;
 class OptionsScreen final : public RetailScreen {
 public:
     OptionsScreen(std::shared_ptr<const AptMovieContext>, const CrossbarTables&, GameSettings&,
@@ -249,6 +253,27 @@ public:
         save_fps_counter_ = std::move(save);
     }
     bool fps_counter() const { return fps_counter_; }
+    // ==== colour grade toggle ==== HOST: Video Settings > Colour Grade (the map's colour cube), after FPS Counter
+    void set_colour_grade(bool enabled, std::function<void(bool)> save) {
+        colour_grade_ = enabled;
+        save_colour_grade_ = std::move(save);
+    }
+    bool colour_grade() const { return colour_grade_; }
+    // ==== performance mode ==== the Performance Mode row after Colour Grade (render/host_sky.hpp host_performance_mode): `apply`
+    // runs on each change (it switches the renderer and saves the choice).
+    void set_performance_mode(bool enabled, std::function<void(bool)> apply) {
+        performance_mode_ = enabled;
+        save_performance_mode_ = std::move(apply);
+    }
+    bool performance_mode() const { return performance_mode_; }
+    // ==== field of view ==== HOST: Video Settings > Field of View after Performance Mode, a percent of the game's camera FOV
+    // (min..max in `step`s, shown "100%"); `apply` runs on each change (the host sets the camera and saves it). No setter: no row.
+    void set_fov_percent(int percent, int min, int max, int step, std::function<void(int)> apply) {
+        fov_min_ = min; fov_max_ = max; fov_step_ = step;
+        fov_percent_ = std::clamp(percent, min, max);
+        save_fov_percent_ = std::move(apply);
+    }
+    int fov_percent() const { return fov_percent_; }
     bool free_play = false;      // Video Settings picks screen 6 (free skate) instead of 4 (career)
     bool input(FeInput) override;
     void update(double seconds) override;
@@ -260,11 +285,20 @@ public:
     std::string open_on;
     // HOST: the text entry popup a typed host row opens (HostSettingRow::typed), drawn over this screen; null: such rows say so.
     TextEntryPopup* text_popup = nullptr;
+    // ==== Game Settings > Mods > Other ==== A host screen with `columns` > 1 (host_settings.hpp) is a grid the HOST draws (the retail
+    // list is one column and cannot lay rows out two to a line): this holds what it draws while that screen is current, else nothing.
+    // plain: an entry or label with no value; arrows: a setting that steps through values with left / right (the game's chevrons)
+    struct GridCell { std::string title, value; bool selected = false, plain = false, arrows = false; };
+    struct Grid { std::string title; int columns = 2; std::vector<GridCell> cells; };
+    std::optional<Grid> grid() const;
 protected:
     void on_open() override;
     bool on_input(FeInput) override;
     std::optional<AptValue> native(std::string_view object, std::string_view method, std::span<const AptValue> args) override;
 private:
+    const HostSettingsScreen* grid_screen() const; // the current host screen when it is a grid and nothing is over it
+    bool grid_input(FeInput);
+    int grid_selection_ = 0;
     int row_at(int index) const;  // screens[+68][index] (-1 outside the list)
     void render_list(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const; // the retail list (and a long mod screen fitted)
     const HostSettingRow* host_row_of(int row) const; // HOST: a mod's row (host_settings.hpp), else nullptr
@@ -275,6 +309,12 @@ private:
     VideoCalibrationScreen* calibration_ = nullptr;
     bool fps_counter_ = false;
     std::function<void(bool)> save_fps_counter_;
+    bool colour_grade_ = true;
+    std::function<void(bool)> save_colour_grade_;
+    bool performance_mode_ = false;
+    std::function<void(bool)> save_performance_mode_;
+    int fov_percent_ = 100, fov_min_ = 70, fov_max_ = 130, fov_step_ = 5;
+    std::function<void(int)> save_fov_percent_;
     int screen_ = 0, selection_ = -1; // Options +68 / +72
     std::vector<int> host_stack_; // HOST: the screens a mod system screen was opened from (B returns to the last)
     bool direct_ = false; // HOST: opened on a host screen (open_on): B there closes the screen
@@ -299,21 +339,19 @@ private:
 // and logos are career-save data; without a save the team is the player alone with the empty team name.
 // TeamManagement is FE state 63 (vtable 0x82305898, OnEnter 0x82651900 opens screen 108, ReceiveInput 0x82651EE0, OnMenuSelect
 // 0x82651C70). X / Change Name push the keyboard state 46 (team name / the selected teammate's name); Y shows the logo grid
-// (SetState 20); Import Skater pushes state 68. HOST: the keyboard's stand-in is the host's TextEntryPopup on popup/sk8popup,
+// (SetState 20). TU3's third menu row, Import Skater (pushes state 68), is dropped: HOST (user, 2026-11-29: "remove the import
+// skaters thing on this list no ones gonna use"); the movie's rows are Edit Skater, Change Name and, when the host runs it,
+// Swap Skater. HOST: the keyboard's stand-in is the host's TextEntryPopup on popup/sk8popup,
 // drawn over this screen (name_popup, as ExtrasScreen::code_popup); the team name, logo and player name are kept in
 // `save_path` (the port has no career save).
-class ImportSkaterScreen;
 class TextEntryPopup;
 class TeamManagementScreen final : public RetailScreen {
 public:
     explicit TeamManagementScreen(std::shared_ptr<const AptMovieContext>);
     std::function<void()> edit_skater;   // "Edit Skater": the host pushes Create-A-Skater
-    // ==== skater setups ==== HOST (skater_setups.hpp): a fourth option of the Edit Skater menu, "Swap Skater", shown when set:
+    // ==== skater setups ==== HOST (skater_setups.hpp): a third option of the Edit Skater menu, "Swap Skater", shown when set:
     // the host opens the saved setups in the Free Play picker's list (cas/spawnskater) over the character-creator set.
     std::function<void()> swap_skater;
-    void fit_edit_menu(); // the menu one row step higher with the fourth row (pause_submenus.cpp)
-    // "Import Skater" pushes state 68 over this one; B there pops back here.
-    void set_import(ImportSkaterScreen* screen) { import_ = screen; }
     void close() override;
     bool is_open() const override;
     bool input(FeInput) override;
@@ -361,12 +399,12 @@ public:
 private:
     int selected_ = 0;          // dword_83083A04
     int mode_ = 0;              // +68: 0 teammates, 1 logos
-    ImportSkaterScreen* import_ = nullptr;
 };
 
-// Edit Skaters > Import Skater: TeamSkater_Selection/import_skater (FE state 68, vtable 0x82305678, OnEnter 0x82653460 opens screen
+// TeamSkater_Selection/import_skater (FE state 68, vtable 0x82305678, OnEnter 0x82653460 opens screen
 // 114, ReceiveInput 0x82654270). ImportSkaters.GetSkaters (825C3E20) lists the skaters other profiles have saved, grouped under
-// each source's name; the port has no other saves, so the list is empty. B pops.
+// each source's name; the port has no other saves, so the list is empty. B pops. TU3 reaches it from Edit Skaters > Import
+// Skater; HOST: that row is gone (TeamManagementScreen), only the career story's Preset Skaters (mode 1) opens it.
 class ImportSkaterScreen final : public RetailScreen {
 public:
     explicit ImportSkaterScreen(std::shared_ptr<const AptMovieContext>);
@@ -413,7 +451,7 @@ public:
     struct Location { std::string challenge, title, world, start; }; // start: "x,y,z" of its start locator
     // A on a location: TU3 0x8260F838 sets GM_PartyPlay and starts that challenge in its world (the rounds are challenges).
     std::function<void(const Location&, int players)> start;
-    // ==== Party Play+ ==== (the built-in mod; set by the host): 1 to 4 players (1 to start with), and The Legend (recipe
+    // ==== Better Party Play ==== (the built-in mod; set by the host): 1 to 4 players (1 to start with), and The Legend (recipe
     // "player": the player's own skater) as every player's first skater.
     bool party_plus = false;
     // The lists, read from the game data at run time by the host (db.big characters_marquee, the challenges and missions.big
@@ -423,12 +461,23 @@ public:
     std::function<std::array<std::vector<Location>, 4>()> load_locations;
     // The players' skaters (marquee recipe names, e.g. "mike_carroll"), in player order: what vt[4] 0x8260ED48 loads.
     std::vector<std::string> player_recipes() const;
+    // ==== Better Party Play ==== (HOST) more pages after the location (Select difficulty, Select round, Cutscenes), drawn on the
+    // location page's own picker with its title and value replaced: left / right pick, A the next page (the last starts the
+    // challenge), B the page before (the location page after the first). Asked when A is pressed on a location; none = TU3's start
+    // at once. Going back keeps every page's pick (asked again with the host's remembered values). extra_picks() for `start`.
+    struct ExtraPage { std::string id, title; std::vector<std::string> values; int index = 0; }; // title / values: UTF-8 text
+    std::function<std::vector<ExtraPage>(const Location&)> extra_pages;
+    std::function<void(const std::string& id, int index)> extra_changed; // a page's pick changed (the host remembers it)
+    std::vector<std::pair<std::string, int>> extra_picks() const;
+    std::string extra_title() const; // the shown extra page's title ("" on TU3's pages)
 protected:
     void on_prepare() override;
     void on_open() override;
     bool on_input(FeInput) override;
     std::optional<AptValue> native(std::string_view object, std::string_view method, std::span<const AptValue> args) override;
 private:
+    std::vector<ExtraPage> extra_;              // HOST: the extra pages (page_ 4 + extra_page_)
+    int extra_page_ = 0;
     const std::vector<Location>& locations() const { return locations_[static_cast<std::size_t>(event_)]; }
     std::vector<std::string> skaters_;          // name ids, the marquee list 0x830C1220 (usable entries)
     std::vector<std::string> recipes_;          // the same rows' recipe names
@@ -519,12 +568,15 @@ public:
     int default_option = 0;
     std::function<void(int)> chosen;
     std::function<void()> cancelled;
+    void update(double seconds) override;
 protected:
     void on_open() override;
     bool on_input(FeInput) override;
     std::optional<AptValue> native(std::string_view object, std::string_view method, std::span<const AptValue> args) override;
 private:
     int index_ = 0;
+    int pending_moves_ = 0; // up / down taken during the intro, replayed to the movie's picker once it is up
+    bool shown_ = false;    // the first update ran the intro to IntroComplete
 };
 
 class TextEntryPopup final : public RetailScreen {

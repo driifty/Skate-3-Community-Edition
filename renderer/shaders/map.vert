@@ -1,4 +1,9 @@
 #version 450
+// HOST ==== performance mode ==== the worldinvariant variant (renderer/CMakeLists.txt): the depth pre-pass (depth_only.frag) and
+// the full draw give each vertex the same depth. Only Performance Mode's pipelines take it, so the others stay as they were.
+#ifdef SKATE3_INVARIANT_POSITION
+invariant gl_Position;
+#endif
 layout(set=0,binding=1,std430) readonly buffer Materials {uvec4 materials[];};
 #if defined(SKATE3_NATIVE_CHARACTER) || defined(SKATE3_NATIVE_WORLD)
 #extension GL_EXT_nonuniform_qualifier : require
@@ -22,7 +27,8 @@ layout(location = 12) in float in_binormal_z; // S3SKTR05 aliases the final four
 
 // The frame block (map.frag ShadowFrame, binding 10): only g_fAnimationTime, its `water_time` member (GraphicsMan+0x443D0, device
 // parameter 0xE5A76988, written by Sk8::WorldPresentation::Update 0x82791628; vk_renderer.cpp ShadowUniform asserts the offset).
-layout(set = 0, binding = 10, std140) uniform ShadowFrame { layout(offset = 336) vec4 water_time; } s3_frame;
+// ==== the ocean ==== host_ocean (vk_renderer.cpp asserts its offset too): w the lift from the sea plane to its waterline.
+layout(set = 0, binding = 10, std140) uniform ShadowFrame { layout(offset = 336) vec4 water_time; layout(offset = 30352) vec4 host_ocean; } s3_frame;
 
 layout(push_constant) uniform Push {
     mat4 view_projection;
@@ -31,6 +37,8 @@ layout(push_constant) uniform Push {
     uvec4 extra;  // x render width, y exposure (float bits), w glass response
 } pc;
 
+// ==== optimize ==== the depth pre-pass (map_depth.frag) and the world pass must compute the same depth bit for bit
+invariant gl_Position;
 layout(location = 0) out vec2 uv;
 layout(location = 1) out vec2 lightmap_uv;
 layout(location = 2) flat out uint material;
@@ -52,13 +60,17 @@ layout(location = 11) out vec2 native_uv2;
 layout(location = 12) out vec2 tree_noise_uv;
 
 void main() {
-    gl_Position = pc.view_projection * vec4(in_position, 1.0);
+    // ==== the ocean ==== with the overhaul's water the sea (water_surface + water_ocean, not the horizon backdrop) is drawn at the
+    // waterline its pilings and fake reflections were made for (vk_renderer.cpp build_ocean_field: ocean_lift), not 1.2 m under it.
+    vec3 position = in_position;
+    if ((materials[3u * in_material + 1u].w & 0x38000000u) == 0x28000000u) position.y += s3_frame.host_ocean.w;
+    gl_Position = pc.view_projection * vec4(position, 1.0);
     uv = in_uv;                        // writer's V flip and row flip cancel: sample as stored
     lightmap_uv = abs(in_lightmap_uv); // sign bits carry frame data (pipeline convention)
     native_uv2 = in_lightmap_uv;       // character UV1: preserve signed authored coordinates
     decal_uv = in_decal_uv;            // third UV set (decal role)
     material = in_material;
-    world_position = in_position;      // map geometry is authored in world space
+    world_position = position;         // map geometry is authored in world space
     world_normal = in_normal;
     world_tangent = in_tangent;
     // Input bridge until original native vertex fetches are patched. The native
@@ -146,7 +158,12 @@ void main() {
     // ==== skate 2 world ==== Skate 2's decal.default (decalzbias.xml DEPTHBIAS -0.0001, SLOPESCALEDEPTHBIAS 1.0): the overlay sits on the
     // ground it decorates. HOST: a relative pull toward the camera in this reverse-Z depth (2e-4 of the distance) instead of the
     // rasterizer's constant + slope bias.
-    if((materials[3u*in_material+1u].w&32768u)!=0u)gl_Position.z*=1.0002;
+    // ==== skate 1 world ==== Skate 1's decals (visual_material_flags::skate1_decal, bit 29): decal.vsh / decalincandescent.vsh
+    // Out.Pos.z -= 0.0001 * Out.Pos.z in D3D's [0, 1] depth with the camera near n = 0.11 m (Skate 1's skater.vlt camera NearClipMin =
+    // NearClipMax) moves a point at distance d to d' with n / d' = n / d + 0.0001 (1 - n / d). In this infinite reverse-Z depth
+    // (clip z = the port's near, w = d) that is clip z x d / d' = 1 + 0.0001 (d - n) / n: ~0.8 m nearer at 30 m, as retail.
+    if((materials[3u*in_material+1u].w&536870912u)!=0u)gl_Position.z*=1.0+0.0001*max(gl_Position.w-0.11,0.0)/0.11;
+    else if((materials[3u*in_material+1u].w&32768u)!=0u)gl_Position.z*=1.0002;
 #ifdef SKATE3_NATIVE_CHARACTER
     uint profile=materials[3u*in_material+2u].w;
     if(profile!=0u&&(materials[3u*in_material+1u].w&8u)!=0u){vec4 ramp=native_strip4(profile,1056),colour=native_strip4(profile,1060);

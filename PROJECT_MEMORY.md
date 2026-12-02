@@ -60,7 +60,7 @@ Workspace parent: `M:\Skate 3 Modding and saves\Native build`.
 | `skate 3 cpp` | Active C++ repository, origin `https://github.com/l-S4M-l/skate3-cpp.git` |
 | `skate 3 recomp` | Skate 3 Rust reference; read only |
 | `skate 2 rust rewrite` | Skate 2 Rust port, workspace version 0.2.8 when inspected; read only |
-| `skate 1 codebase` | Partial reconstructed Skate 1 source; structure/symbol clues |
+| `skate 1 codebase` | Partial reconstructed Skate 1 source; structure/symbol clues; Skate 1's real shader source in `Skate 1 Shaders\Source\xbox2` (charactercloth.psh, hairnormalspec.psh: research/CREATE_A_SKATER.md) |
 | `Skate3Recomp-Windows` | Existing ReXGlue Skate 3 build/reference |
 | `skate 3 data`, `recomp build` | Existing extracted/converted private data and playable package (superseded by `skate 3 files`, research/DEV_SETUP.md) |
 
@@ -194,6 +194,27 @@ ignored and local; no commits/uploads without explicit instruction.
   Current Skater's name (`SwapSkaterScreen::name_popup`, research/SKATER_SETUPS.md). The new career's team / profile names
   (`skate3_startup_viewer`, viewer/src/startup_preview.cpp) keep their own framed sk8popup rows but edit through the same
   `TextEdit` and key queue.
+
+## Confirmation menus (2026-12-01)
+
+- RULE (user, 2026-12-01, after the online Leave / Quit Session confirmation ignored the first presses: "the interaction of the leave menu
+  should be able to be interacted with instantly ... any confirmation menus should be immidiatly interactable"): every confirmation or
+  choice popup accepts input from the frame it opens. `RetailScreen::ready()` normally waits for the movie's `Game.IntroComplete`;
+  `assets::ChoicePopup` (pause_submenus.hpp: the crossbar's No / Yes confirmations via `PauseMenuHost::confirm_crossbar_row`, the park
+  flows' and the other `show_park_popup` choices) sets `waits_for_intro_ = false`. Up / down pressed during the intro change the option
+  at once and are replayed to the movie's picker when it is up, so the highlight shows what A will pick; the picker's own starting
+  `OnMenuHilight` is ignored then. A new confirmation uses ChoicePopup, or does the same.
+
+## Pictures use the game's own renderer; closing never hangs (2026-12-01)
+
+- RULE (user, 2026-12-01: "rendering a preview should turn off the custom renderer same with the edit skater photo"): the Edit Skater
+  photo and the Cosmetic Builder's pictures / previews are drawn without the Graphics Overhaul, Skater Trail or Performance Mode. An
+  off-screen picture holds `render::GameRendererScope` (render/host_sky.hpp) over its draw; a picture run (`--cosmetic-preview`,
+  `--cosmetic-thumbnail`) starts with those mods off. A new kind of picture does the same.
+- RULE (user, 2026-12-01: "make sure the game actually handles its closes so it doesnt just hang when you click close"): the window's
+  close hides it at once, a background job never holds the exit (a running pipeline compile is left to the process's end), a close
+  during a load is a quit, not an error, and a watchdog ends the process 30 s after the close (render/game_closing.hpp). Anything new
+  that runs on its own thread must not be waited for at exit for longer than a save takes.
 
 ## Sound (2026-11-13, branch `sounds`, merged)
 - Every gameplay and FE sound plays on `viewer/src/rwac/`: a C++ port of TU3's sound engine (RenderWare Audio Core, Splicer,

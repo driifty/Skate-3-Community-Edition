@@ -27,7 +27,9 @@ void main() {
     if (layer == 0u) discard;
     const vec4 ink = glow_filtered(layer,paint_glow_pixel(decal ? decal_uv : uv,clamp_uv),clamp_uv);
     if (ink.a == 0.0) discard;
+    const float lit = painted_lamp(decal ? detail.x : base.x) ? painted_lamp_level() : 1.0; // a lamp bulb: with the street lamps
+    if (lit <= 0.0) discard;
     // Strength is squared for additional control over low and mid settings. The compositing gain
     // is applied after filtering so the scene's LDR target never clips the emission source.
-    emission = vec4(ink.rgb * ink.a * coverage, 0.0);
+    emission = vec4(ink.rgb * ink.a * coverage * lit, 0.0);
 }

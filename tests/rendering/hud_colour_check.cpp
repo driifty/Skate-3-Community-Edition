@@ -74,13 +74,50 @@ int main() {
         check(all_to("385570", reddish), "unselected item text (retail 385570) turns red");
         check(all_to("70BBFF", [](unsigned r, unsigned g, unsigned b) { return r > g + 60 && r > b + 60; }), "the selected item (retail 70BBFF) turns light red");
         check(all_to("0F4670", reddish) && all_to("37A5FF", reddish), "values (retail 0F4670 / 37A5FF) turn red");
-        check(all_to("22435C", [](unsigned r, unsigned g, unsigned b) { return r == 0x22 && g == 0x43 && b == 0x5C; }),
-              "slider artwork keeps its authored colour");
+        // the slider's segments (mNotchHolder: Audio Settings, Edit Skater's Trucks / Wheels) take the glow swatch (user, 2026-11-30: "this
+        // needs its color changing"): the filled blue (retail 22435C) turns a dark cyan, keeping its light / dark
+        check(all_to("22435C", [](unsigned r, unsigned g, unsigned b) { return g > r + 40 && b > r + 40 && g < 0x80 && b < 0x80; }),
+              "slider segments (retail 22435C) turn a dark cyan");
         check(all_to("00CBFF", [](unsigned r, unsigned g, unsigned b) { return b > 200 && g > 200 && r < 80; }), "the outer glow (retail 00CBFF) turns cyan");
         check(all_to("C0B69E", reddish), "the cream title text turns red");
         check(all_to("212121", [](unsigned r, unsigned g, unsigned b) { return r == 0x21 && g == 0x21 && b == 0x21; }), "dark button-help text keeps its colour");
         check(!mapping.contains("555555") || all_to("555555", [](unsigned r, unsigned g, unsigned b) { return r == 0x55 && g == 0x55 && b == 0x55; }), "disabled grey text keeps its grey");
         check(all_to("FEEAC0", [](unsigned r, unsigned g, unsigned b) { return r == 0xFE && g == 0xEA && b == 0xC0; }), "the cream panel keeps its colour");
+
+        // Video Settings (rows with options): the arrows either side of a value (mArrowleft / mArrowright) are authored bitmaps, not
+        // font text, so they take the glow swatch like the glow around them.
+        press(assets::FeInput::back);
+        tick(60);
+        press(assets::FeInput::down);
+        press(assets::FeInput::select);
+        tick(90);
+        std::set<std::uint32_t> arrow_slots;
+        assets::set_apt_draw_trace([&](const assets::AptDrawTraceItem& drawn) {
+            if (drawn.text || drawn.glow || drawn.texture == 0xffffffffu) return;
+            for (const auto* at = drawn.instance; at; at = at->parent())
+                if (at->name() == "mArrowleft" || at->name() == "mArrowright") { arrow_slots.insert(drawn.texture); break; }
+        });
+        std::vector<render::UiVertex> arrows_retail, arrows_tinted; std::vector<render::UiBatch> ab1, ab2;
+        assets::set_apt_hud_palette({});
+        options->render(arrows_retail, ab1);
+        assets::set_apt_draw_trace({});
+        check(!arrow_slots.empty(), "Video Settings draws the option arrows");
+        assets::set_apt_hud_palette({0xFFFFFF, 0xFF2D2D, 0}); // glow strength 0: the arrows are art, not the halo, so they stay visible
+        options->render(arrows_tinted, ab2);
+        check(arrows_retail.size() == arrows_tinted.size(), "the arrows' palette keeps the draw geometry");
+        {
+            const auto glow_flags = render::ui_recolour | render::ui_recolour_glow | render::ui_recolour_always;
+            bool arrow_tinted = false, arrow_opacity_kept = true, arrow_retail_flagged = false;
+            for (std::size_t i = 0; i < arrows_retail.size(); ++i) {
+                if (!arrow_slots.contains(arrows_retail[i].texture)) continue;
+                arrow_retail_flagged |= (arrows_retail[i].texture & render::ui_recolour) != 0;
+                arrow_tinted |= (arrows_tinted[i].texture & render::ui_recolour_mask) == glow_flags;
+                arrow_opacity_kept &= arrows_tinted[i].colour[3] == arrows_retail[i].colour[3];
+            }
+            check(!arrow_retail_flagged, "Retail leaves the option arrows as authored");
+            check(arrow_tinted && arrow_opacity_kept, "the option arrows use the glow swatch at authored opacity");
+        }
+        assets::set_apt_hud_palette({});
         auto* title = host->boot_screen(true);
         check(title != nullptr, "Press Start movie loaded");
         title->open();
@@ -111,6 +148,7 @@ int main() {
         input.multiplier = 3.f;
         input.clean = true;
         input.localized_trick_name = "360 Flip";
+        input.stance = {false, true, false, false}; // FAKIE (UpdateStance: A=0 B=1 C=0)
         input.context_tricks = {assets::AptValue::of(1), assets::AptValue::of(true),
                                  assets::AptValue::of("#Manual Distance 124.9 ft")};
         hud->publish(input, {.new_trick = true, .context_changed = true});
@@ -121,10 +159,11 @@ int main() {
             hud->update(1. / 60.);
         }
 
-        std::set<std::uint32_t> badge_face, badge_timer, badge_halo, metric_backing;
+        std::set<std::uint32_t> badge_face, badge_timer, badge_halo, metric_backing, stance_word;
         assets::set_apt_draw_trace([&](const assets::AptDrawTraceItem& drawn) {
             if (drawn.text || drawn.texture == 0xffffffffu) return;
             for (const auto* at = drawn.instance; at; at = at->parent()) {
+                if (at->name() == "mcSwitch" && !drawn.glow) stance_word.insert(drawn.texture);
                 if (at->character_id() == 82 && at->parent() && at->parent()->name() == "dmo1_mc")
                     metric_backing.insert(drawn.texture);
                 if (at->name() == "multiBG_mc") badge_face.insert(drawn.texture);
@@ -146,10 +185,15 @@ int main() {
         check(retail.size() == tinted.size(), "x3 palette preserves the draw geometry");
         bool face_tinted = false, timer_tinted = false, halo_hidden = false, badge_opacity_preserved = true;
         bool metric_tinted = false, metric_opacity_preserved = true;
+        bool stance_tinted = false, stance_opacity_preserved = true;
         const auto glow_flags = render::ui_recolour | render::ui_recolour_glow | render::ui_recolour_always;
         for (std::size_t i = 0; i < retail.size(); ++i) {
             const auto slot = retail[i].texture;
             if (slot == 0xffffffffu) continue;
+            if (stance_word.contains(slot) && !badge_face.contains(slot) && !badge_timer.contains(slot) && !badge_halo.contains(slot)) {
+                stance_tinted |= (tinted[i].texture & render::ui_recolour_mask) == glow_flags;
+                stance_opacity_preserved &= tinted[i].colour[3] == retail[i].colour[3];
+            }
             const bool uses_glow = (tinted[i].texture & render::ui_recolour_mask) == glow_flags;
             if ((badge_face.contains(slot) || badge_timer.contains(slot)) && !badge_halo.contains(slot)) {
                 badge_opacity_preserved &= uses_glow && tinted[i].colour[3] == retail[i].colour[3];
@@ -166,6 +210,30 @@ int main() {
         check(face_tinted && timer_tinted && badge_opacity_preserved, "x3 face and timer use glow colour at authored opacity");
         check(halo_hidden, "zero glow strength hides the x3 halo");
         check(metric_tinted && metric_opacity_preserved, "Manual Distance backing takes the glow swatch at authored opacity");
+        check(!stance_word.empty(), "FAKIE draws its word");
+        check(stance_tinted && stance_opacity_preserved, "the SWITCH / FAKIE word takes the glow swatch at authored opacity");
+        // The movie's own UpdateStance, fed what the score feed publishes (tools/deck_viewer/score_feed.hpp: {switch, fakie, -, -}):
+        // (1,0) is SWITCH, (0,1) is FAKIE, and (1,1) / (0,0) show nothing. Each word is its own art.
+        const auto stance_art = [&](std::array<bool, 4> stance) {
+            input.stance = stance;
+            hud->publish(input);
+            for (int i = 0; i < 40; ++i) hud->update(1. / 60.);
+            std::set<std::uint32_t> slots;
+            assets::set_apt_draw_trace([&](const assets::AptDrawTraceItem& drawn) {
+                if (drawn.text || drawn.texture == 0xffffffffu) return;
+                for (const auto* at = drawn.instance; at; at = at->parent())
+                    if (at->name() == "mcSwitch") { slots.insert(drawn.texture); break; }
+            });
+            std::vector<render::UiVertex> v; std::vector<render::UiBatch> b;
+            hud->render(v, b);
+            assets::set_apt_draw_trace({});
+            return slots;
+        };
+        const auto switch_art = stance_art({true, false, false, false});
+        const auto fakie_art = stance_art({false, true, false, false});
+        check(!switch_art.empty() && !fakie_art.empty() && switch_art != fakie_art, "riding switch shows SWITCH and riding fakie shows FAKIE, each its own art");
+        check(stance_art({true, true, false, false}).empty() && stance_art({false, false, false, false}).empty(),
+              "both flags (or none) show no stance word");
         assets::set_apt_hud_palette({});
         std::cout << "PASS hud colour check\n";
         return 0;

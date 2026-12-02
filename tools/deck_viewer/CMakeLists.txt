@@ -37,6 +37,35 @@ if(WIN32 AND EXISTS "${SKATE3_APP_ICON}")
   file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/skate3_app_icon.rc" CONTENT "1 ICON \"${SKATE3_APP_ICON}\"\n")
   target_sources(skate3_deck_viewer PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/skate3_app_icon.rc")
 endif()
+# ==== foreign cosmetics ==== The Edit Skater pictures of the Skate 1 clothing (Skate 1's disc has no pictures for them):
+# 128 px PNGs rendered by tools/render_skate1_icons.py, packed as RCDATA resources named S1_<file name>, which
+# foreign_cosmetics.cpp loads by the part's thumbnail name. They are only shown when the player's own Skate 1 files are
+# there (user, 2026-12-01: pictures of the clothes as they look in game, in the repo and the exe).
+file(GLOB _skate1_cas_icons CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/assets/art/skate1_cas_icons/*.png")
+if(WIN32 AND _skate1_cas_icons)
+  set(_skate1_icon_rc "")
+  foreach(_icon IN LISTS _skate1_cas_icons)
+    get_filename_component(_icon_name "${_icon}" NAME_WE)
+    string(APPEND _skate1_icon_rc "S1_${_icon_name} RCDATA \"${_icon}\"\n")
+  endforeach()
+  file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/skate1_cas_icons.rc" CONTENT "${_skate1_icon_rc}")
+  target_sources(skate3_deck_viewer PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/skate1_cas_icons.rc")
+  set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/skate1_cas_icons.rc" PROPERTIES OBJECT_DEPENDS "${_skate1_cas_icons}")
+endif()
+# ==== marquee items ==== the Edit Skater pictures of the marquee characters' clothes and props (Skate 3 has none for them; user
+# 2026-12-02: "this will include rendering the photos for these"): tools/render_skate1_icons.py --set marquee, 128 px PNGs in
+# assets/art/marquee_cas_icons packed as RCDATA resources MQ_<file name>
+file(GLOB _marquee_cas_icons CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/assets/art/marquee_cas_icons/*.png")
+if(WIN32 AND _marquee_cas_icons)
+  set(_marquee_icon_rc "")
+  foreach(_icon IN LISTS _marquee_cas_icons)
+    get_filename_component(_icon_name "${_icon}" NAME_WE)
+    string(APPEND _marquee_icon_rc "MQ_${_icon_name} RCDATA \"${_icon}\"\n")
+  endforeach()
+  file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/marquee_cas_icons.rc" CONTENT "${_marquee_icon_rc}")
+  target_sources(skate3_deck_viewer PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/marquee_cas_icons.rc")
+  set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/marquee_cas_icons.rc" PROPERTIES OBJECT_DEPENDS "${_marquee_cas_icons}")
+endif()
 set(SKATE3_DECK_VIEWER_OUTPUT_NAME "" CACHE STRING "Optional alternate output filename for the deck viewer")
 if(SKATE3_DECK_VIEWER_OUTPUT_NAME)
   set_target_properties(skate3_deck_viewer PROPERTIES OUTPUT_NAME "${SKATE3_DECK_VIEWER_OUTPUT_NAME}")
@@ -212,6 +241,11 @@ add_test(NAME presentation_helpers_units COMMAND skate3_presentation_helpers_tes
 add_executable(skate3_playtest_config_tests playtest_config_tests.cpp)
 target_compile_features(skate3_playtest_config_tests PRIVATE cxx_std_20)
 add_test(NAME playtest_config_exposure COMMAND skate3_playtest_config_tests)
+# ==== Game Settings > Mods > Other ==== the page's widgets and value lists (other_settings.hpp) and config.ini's msaa key.
+add_executable(skate3_other_settings_tests other_settings_tests.cpp)
+target_compile_features(skate3_other_settings_tests PRIVATE cxx_std_20)
+target_link_libraries(skate3_other_settings_tests PRIVATE skate3_assets)
+add_test(NAME other_settings COMMAND skate3_other_settings_tests)
 # ==== debug leftovers ==== TU3's Manual Cam step (manual_cam.hpp, CameraPresentation::UpdateManualCam 827A0490).
 add_executable(skate3_manual_cam_tests manual_cam_tests.cpp)
 target_compile_features(skate3_manual_cam_tests PRIVATE cxx_std_20)

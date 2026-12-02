@@ -265,6 +265,9 @@ public:
     void clear_bodies();
     void set_body_debug_visible(bool visible);
     void set_gizmos_visible(bool visible);
+    // ==== gpu load ==== HOST: keep the GPU busy at most about `percent` of the time (frame starts held the last frame's GPU time
+    // x 100 / percent apart); 0 or 100 = off. config.ini gpu_limit.
+    void set_gpu_limit(float percent);
     // Host text entry (a TextEntryPopup is up): suspends the viewer's own key controls (Esc, letters, digits) and queues the
     // typed keys for it (Win32Window::set_text_keys: characters and editing keys in order, with the system's key repeat).
     void set_text_input(bool active);
@@ -276,8 +279,13 @@ public:
     // skaters drawn `scale` times bigger about its own base (it stays on the head; 1 = as built). Cheap when nothing changes; a new skater
     // or new body-shape positions start at 1 again and the next call scales them. Returns the hat vertices it rescaled.
     std::size_t set_hat_scale(float scale);
+    // ==== cheat codes ==== shxsta (HOST, CE): the player's skater's own height, its built mesh in the bind (T) pose from the lowest
+    // to the highest vertex (+y up), the hat ("Retail_Hat") left out. nullopt: no skinned skater.
+    std::optional<float> character_bind_height() const;
     // HOST (map packs' picture camera, --picture-camera): the player's skater and board not drawn (the map alone in the picture).
     void set_player_hidden(bool hidden);
+    // ==== colour grade toggle ==== the map's colour cube on / off at once (Video Settings > Colour Grade; the LUT stays loaded)
+    void set_colour_grade(bool enabled);
 
     // Camera: follow a published body (orbit with right-drag, wheel = distance), or free-fly.
     void follow(std::optional<std::uint32_t> stable_id);
@@ -426,11 +434,23 @@ public:
         bool focused = false;                 // the game's window is the foreground window
     };
     MouseInput mouse_input() const;
+    bool take_key_press(int virtual_key); // a fresh press since the last take, kept until taken (a skipped frame or a second pump loses no press)
 
     // Appended to the window title (e.g. "tick 1200 | paused").
     void set_status(std::string);
     // HOST user exposure from the next frame on: linear scale 2^EV (1 = the retail image); see render::FrameParams::user_exposure.
     void set_user_exposure(float scale);
+    // ==== Game Settings > Mods > Other ==== the frame-rate cap from the next frame on (0 = uncapped; F3 still switches a cap off and on),
+    // and the scene's anti-aliasing: the sample count this renderer has, the most this GPU takes, and whether a renderer carried from
+    // the last map (a shared_ptr<void> as share_renderer() gives it) has the level a request for `requested` samples means on this GPU.
+    void set_max_frame_rate(float fps);
+    float max_frame_rate() const;
+    // ==== vsync switch ==== the renderer's present mode from the next frame on (VulkanRenderer::set_vsync).
+    void set_vsync(bool on);
+    bool vsync() const;
+    std::uint32_t msaa_samples() const;
+    std::uint32_t max_msaa_samples() const;
+    static bool renderer_has_msaa(const std::shared_ptr<void>& carried, std::uint32_t requested);
     // ==== Killed It effect ==== the FxMatrix rows (ApplyFX_NEW of tKilledItEffect) and the blend (0 = off); see render::FrameParams.
     void set_killed_it_effect(const std::array<std::array<float, 4>, 3>& rows, float mix);
     // ==== cheat codes ==== zombie mode's picture, on until set false (research/CHEAT_CODES.md "Zombie filter"). TU3 (RECOVERED):

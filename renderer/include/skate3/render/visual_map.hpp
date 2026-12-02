@@ -37,6 +37,10 @@ struct VisualMaterial {
     std::uint32_t reserved[2]{};
 };
 static_assert(sizeof(VisualMaterial) == 48);
+// HOST families of the retail glow cards (map.frag draws them blended, unlit; not retail family numbers): glare.default (glare effect:
+// the diffuse texel added ONE / ONE) and godray.spotlight (godrayspotlight: diffuse^2 x |dot(normal, view)| added). visual_map.cpp.
+inline constexpr std::uint32_t host_family_glare = 41u;
+inline constexpr std::uint32_t host_family_godray = 42u;
 
 namespace visual_material_flags {
 inline constexpr std::uint32_t decal_clamp = 1u << 0;   // INFERRED by the Rust writer (non-tileable decals)
@@ -44,6 +48,10 @@ inline constexpr std::uint32_t decal_shader = 1u << 1;  // Attribulator name sta
 inline constexpr std::uint32_t two_sided = 1u << 2;     // retail render flag 4 (INFERRED by the Rust writer)
 inline constexpr std::uint32_t dynamic_lit = 1u << 3;   // HOST: skater/board sun + ambient + normal map path (map.frag)
 inline constexpr std::uint32_t host_emissive = 1u << 26; // HOST (custom maps): an emissive material keeps its own light (SkateMaterial::host_emissive)
+// HOST (neon at night): a retail sign page with neon tubes drawn by a lit (non-incandescent) world program; map.frag lets its saturated
+// texels show at their own colour whatever the night does. Bit 23 is in the look-slot byte (16..23), which only colorize materials
+// (actors) use, so it is set only on world materials without colorize.
+inline constexpr std::uint32_t host_neon_page = 1u << 23;
 inline constexpr std::uint32_t host_sun_lit = 1u << 25; // HOST (custom maps): a world receiver lit live by the sun and sky (SkateMaterial::host_sun_lit); bit 25 since the online merge (14 is skate2_sky)
 inline constexpr std::uint32_t hair_passes = 1u << 4;   // strand alpha blend, never a fixed alpha cutoff
 inline constexpr std::uint32_t native_world = 1u << 6; // original world PS input bank
@@ -70,6 +78,9 @@ inline constexpr std::uint32_t skate2_lightmap = 1u << 13;
 inline constexpr std::uint32_t skate2_sky = 1u << 14;
 // ==== skate 2 world ==== Skate 2's decal.default (decalzbias): blended, alpha test 16 / 255, pulled toward the camera (DEPTHBIAS -0.0001).
 inline constexpr std::uint32_t skate2_decal = 1u << 15;
+// ==== skate 1 world ==== with skate2_decal: Skate 1's own decal pull (decal.vsh Out.Pos.z -= 0.0001 * Out.Pos.z at its camera near
+// 0.11 m, camera NearClipMin / Max of Skate 1's skater.vlt), map.vert; Skate 2's decals keep their small bias. Bit 29 (free in the map flags).
+inline constexpr std::uint32_t skate1_decal = 1u << 29;
 // TU3 cac_alpha (the Create-A-Skater Glasses): its default pass blends SrcAlpha / InvSrcAlpha (8307DE98) with depth test and WRITE
 // (8307DDAC), unlike every other blend the actor range holds (hair, vehicle glass: 8307DDD8, no write). Those triangles lead the
 // actor blend range (actor_blend_depth_count) and draw with the char blend pipeline that writes depth (research/CHARACTER_BLEND.md).
@@ -95,6 +106,9 @@ inline constexpr std::uint32_t host_detail_graph_mask = 1u << 31; // in reserved
 // board parts (skater materials, never water; map.frag reads board_part only without water_surface). Bit 30 in Drifty's
 // feature/ce-mods-nov26; 28 since its merge into main (30 is host_pbr, 31 host_detail: no free bit left).
 inline constexpr std::uint32_t water_horizon = 1u << 28;
+// HOST (Graphics Overhaul water, research/WATER.md "The ocean"): the sea (ocean.default, the horizon backdrop), with water_surface
+// only (bit 29 is a board part otherwise): map.frag shades it with host_ocean_colour instead of the pools' host_water_colour.
+inline constexpr std::uint32_t water_ocean = 1u << 29;
 inline constexpr std::uint32_t actor_slot_shift = 16;
 } // namespace visual_material_flags
 
@@ -187,6 +201,12 @@ void attach_actor_instances(VisualMapData&, const assets::SkaterModel&, std::spa
                             std::span<const std::uint32_t> vertex_count);
 // HOST blocks for the whole map (what the renderer uses without island data): opaque / blended map ranges.
 void make_host_clusters(const VisualMapData&, std::vector<DrawCluster>& opaque, std::vector<DrawCluster>& blend);
+// ==== optimize ==== HOST: for a map without TU3 islands (data.opaque_clusters empty: Skate 1 / Skate 2 worlds, custom maps without
+// levels of detail), each run of consecutive opaque map triangles of one material is put in spatial (Morton) order of the triangle
+// centres, so the HOST cull blocks (<= 256 triangles, <= 32 m) come out full instead of being cut every few triangles where a mesh's
+// own order jumps around the map (Skate 1: ~490k blocks of ~10 triangles). Only the order within one material changes (same
+// triangles, same material, same cull mode); the blended list keeps its order. Call before the upload. Returns the runs sorted.
+std::size_t sort_host_runs_spatially(VisualMapData&);
 // ==== proxy world ==== Each cluster's residency = its first triangle's material set (VisualMapData::residency.material_set); clusters
 // are one material each (islands: one retail mesh; HOST blocks cut at material changes). No-op without an active residency.
 void tag_cluster_residency(const VisualMapData&, std::span<DrawCluster> opaque, std::span<DrawCluster> blend);
@@ -226,9 +246,12 @@ std::array<Mat4, 7> board_skin_poses(const assets::SkaterModel::BoardRig&,
     float wobble_tilt = 0.f, float wobble_squish = 0.f);
 
 // Map (not actor) blended triangles with their centres, for per-frame sorting.
-struct BlendTriangle { std::array<std::uint32_t, 3> indices; Vec3 centre; };
+// additive: a glow card (host_family_glare / host_family_godray), drawn ONE / ONE as Skate 2 does (vk_renderer.cpp: after the rest).
+struct BlendTriangle { std::array<std::uint32_t, 3> indices; Vec3 centre; bool additive = false; };
 std::vector<BlendTriangle> build_blend_triangles(const VisualMapData&);
-// Presentation approximation: stable far-to-near clip-W order, never a native scheduler claim.
-std::vector<std::uint32_t> sort_blend_triangles(std::span<const BlendTriangle>, const std::array<float, 16>& view_projection);
+// Presentation approximation: stable far-to-near clip-W order, never a native scheduler claim. The additive triangles go last (their
+// order does not matter); *additive_first (when given) receives the index count before them.
+std::vector<std::uint32_t> sort_blend_triangles(std::span<const BlendTriangle>, const std::array<float, 16>& view_projection,
+                                                std::size_t* additive_first = nullptr);
 
 } // namespace skate3::render

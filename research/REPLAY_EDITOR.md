@@ -272,8 +272,9 @@ replay files", then "all those things i said were for the non advanced editor", 
 it trims it shrinks the timeline, while you at it make the length thing actually report the length of the clip with seconds".
 All HOST (the retail rules are kept where these do not reach); branch `replay-editor-rework`.
 
-- Zoom (D-pad left / right while a camera is edited): 10..500 mm, the LENS_LENGTH element's own limits (the retail editor's
-  UpdateCameraZoom 0x82C80B48 stops at 24..75). Half steps under 24 mm, steps growing with the lens past 50 mm. Under 24 mm the
+- Zoom (D-pad left / right while a camera is edited): 10 mm up to effectively unlimited (`kReplayLensMin` / `kReplayLensMax`,
+  Drifty's 3b0f6bb1 on main; the retail editor's UpdateCameraZoom 0x82C80B48 stops at 24..75). Half steps under 24 mm, steps
+  growing with the lens past 48 mm. Under 24 mm the
   lens turns into a fisheye, all of it at 10 mm (`lens_fisheye`, editor_host.hpp): the frame is rendered wider and bent back by
   the replay_fx pass (the same lens as the Advanced Editor's Fisheye, research/REPLAY_STUDIO.md section 1 round 5: the vertical
   field kept, black past 82 degrees off the middle, so 10 mm is a round-edged fisheye). The edit bar's "Zoom N mm" shows it.

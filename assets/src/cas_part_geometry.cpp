@@ -25,6 +25,9 @@ namespace {
 constexpr std::uint32_t kModelData = 0x00EB0001; // pegasus::tRModelData (rx2_skeleton TYPE_MODEL_DATA)
 constexpr std::uint32_t kModelHeader = 0x00EB000D; // the model's header: its own 64-bit id at +0x80 (the ROPA r2b key, 0x82C2B930)
 constexpr std::uint32_t kMorphDesc = 0x00EB000E; // retail_character TYPE_MORPH_DESC
+// ==== foreign cosmetics ==== Skate 1's mesh object: pegasus::tRMeshData (0x00EB0000), the older layout of Skate 3's 0x00EB0023
+// (research/CREATE_A_SKATER.md "Items from Skate 2 and Skate 1", side-session notes ce-cosmetics-filter-skate1-mesh.md)
+constexpr std::uint32_t kSkate1MeshData = 0x00EB0000;
 // renderengine::VertexFormat codes rx2_skeleton.VTX_FORMATS decodes (anything else is skipped as it skips it).
 constexpr std::uint32_t kShort4 = 0x001A215A, kUbyte4 = 0x001A2286, kShort2N = 0x002C2159, kFloat2 = 0x002C23A5,
                         kPacked111110 = 0x002A2190, kMorphFactor = 0x002C83A4,
@@ -224,6 +227,7 @@ CasPartGeometry read_cas_part_geometry(std::span<const std::uint8_t> rx2, std::s
     if (rx2.size() < 0x60 || std::memcmp(rx2.data(), kMagic, sizeof kMagic) != 0) throw fail(slot, "not an RW4 .rx2 file");
     CasPartGeometry out;
     out.slot = std::string(slot);
+    bool skate1 = false; // ==== foreign cosmetics ==== a Skate 1 part (no 0x00EB0023 mesh descriptor, a 0x00EB0000 tRMeshData instead)
     try {
         // rx2_skeleton.parse_header / parse_sections.
         const auto section_count = be.u32(0x20), index = be.u32(0x30), gpu_arena = be.u32(0x44);
@@ -238,6 +242,10 @@ CasPartGeometry read_cas_part_geometry(std::span<const std::uint8_t> rx2, std::s
         if (model_data == sections.end()) throw std::runtime_error("no 0x00EB0001 tRModelData section");
         std::vector<const Section*> mesh_descs;
         for (const auto& s : sections) if (s.type == kRx2MeshDescriptor) mesh_descs.push_back(&s);
+        if (mesh_descs.empty()) {
+            for (const auto& s : sections) if (s.type == kSkate1MeshData) mesh_descs.push_back(&s);
+            skate1 = !mesh_descs.empty();
+        }
         // decode_dense_morphs wants exactly one mesh descriptor, and convert one renderable mesh.
         if (mesh_descs.size() != 1) throw std::runtime_error("expected one mesh descriptor, found " + std::to_string(mesh_descs.size()));
 
@@ -257,17 +265,31 @@ CasPartGeometry read_cas_part_geometry(std::span<const std::uint8_t> rx2, std::s
         // rx2_skeleton._parse_mesh_desc / _attach_geometry. The descriptor's section numbers are type checked, else the first
         // section of the type (_section_by_index); raw arena buffers are matched to the VB / IB descriptors by byte size.
         const auto mesh = mesh_descs.front()->file_offset;
-        std::vector<std::uint16_t> palette(be.u32(mesh + 0x48));
-        for (std::size_t i = 0; i < palette.size(); ++i) palette[i] = be.u16(mesh + be.u32(mesh + 0x4C) + 2ull * i);
+        // Skate 1's tRMeshData: the vertex declaration / index / vertex buffer descriptors at +0x20 / +0x28 / +0x2C (Skate 3: +0x28 / +0x30 /
+        // +0x34), every id literal; the bone palette is a 0x200EB descriptor (id at +0x38, length at +0x40) whose raw bytes are the section
+        // before it: u16 big endian model bone indices, what Skate 3 keeps inline (+0x48 count, +0x4C offset)
+        const std::uint32_t at_vdesc = skate1 ? 0x20 : 0x28, at_ibd = skate1 ? 0x28 : 0x30, at_vbd = skate1 ? 0x2C : 0x34;
+        std::vector<std::uint16_t> palette;
+        if (skate1) {
+            const auto rm = be.u32(mesh + 0x38);
+            if (rm < 1 || rm >= sections.size() || sections[rm].type != kRx2IndexBuffer || sections[rm - 1].type != kRx2BaseResource)
+                throw std::runtime_error("Skate 1 mesh has no bone palette");
+            palette.resize(be.u32(mesh + 0x40));
+            for (std::size_t i = 0; i < palette.size(); ++i) palette[i] = be.u16(sections[rm - 1].file_offset + 2ull * i);
+        } else {
+            palette.resize(be.u32(mesh + 0x48));
+            for (std::size_t i = 0; i < palette.size(); ++i) palette[i] = be.u16(mesh + be.u32(mesh + 0x4C) + 2ull * i);
+        }
         const auto section = [&](std::uint32_t at, std::uint32_t type) -> const Section* {
             const auto i = be.u32(mesh + at);
             if (i < sections.size() && sections[i].type == type) return &sections[i];
+            if (skate1) return nullptr; // (a Skate 1 id is always valid: the first section of the type would be the palette's)
             for (const auto& s : sections) if (s.type == type) return &s;
             return nullptr;
         };
-        const auto* vdesc_s = section(0x28, kRx2VertexDeclaration);
-        const auto* ibd_s = section(0x30, kRx2IndexBuffer);
-        const auto* vbd_s = section(0x34, kRx2VertexBuffer);
+        const auto* vdesc_s = section(at_vdesc, kRx2VertexDeclaration);
+        const auto* ibd_s = section(at_ibd, kRx2IndexBuffer);
+        const auto* vbd_s = section(at_vbd, kRx2VertexBuffer);
         if (!vdesc_s || !ibd_s || !vbd_s) throw std::runtime_error("mesh has no vertex / index buffer descriptors");
         const auto vdesc = vertex_descriptor(be, vdesc_s->file_offset, vdesc_s->size);
         const auto vb_bytes = be.u32(vbd_s->file_offset + 0x20);
@@ -282,6 +304,13 @@ CasPartGeometry read_cas_part_geometry(std::span<const std::uint8_t> rx2, std::s
         for (const auto* s : raws) if (!ib_s && s->size == ib_bytes && s != vb_s) ib_s = s;
         if (!vb_s && !raws.empty()) vb_s = raws[0];
         if (!ib_s && raws.size() > 1) ib_s = raws[1];
+        if (skate1) { // the raw bytes of a descriptor are the section before it
+            const auto raw_before = [&](std::uint32_t index) -> const Section* {
+                return index >= 1 && index < sections.size() && sections[index - 1].type == kRx2BaseResource ? &sections[index - 1] : nullptr;
+            };
+            vb_s = raw_before(be.u32(mesh + at_vbd));
+            ib_s = raw_before(be.u32(mesh + at_ibd));
+        }
         if (!vb_s || !ib_s) throw std::runtime_error("mesh vertex / index buffer not found");
         const auto count = vb_bytes / vdesc.stride;
 
@@ -311,7 +340,7 @@ CasPartGeometry read_cas_part_geometry(std::span<const std::uint8_t> rx2, std::s
                 for (unsigned k = 0; k < 3; ++k) out.authored_normal[v][k] = static_cast<float>(normals.v[v][k]);
         }
         if (const auto header = std::find_if(sections.begin(), sections.end(), [](const Section& s) { return s.type == kModelHeader; });
-            header != sections.end() && header->size >= 0x88)
+            !skate1 && header != sections.end() && header->size >= 0x88)
             out.model_key = std::uint64_t{be.u32(header->file_offset + 0x80)} << 32 | be.u32(header->file_offset + 0x84);
         be.need(ib_s->file_offset, 2ull * index_count);
         out.model.indices.resize(index_count);
@@ -323,7 +352,7 @@ CasPartGeometry read_cas_part_geometry(std::span<const std::uint8_t> rx2, std::s
             throw std::runtime_error("triangle list does not cover the index buffer (RX2 topology mismatch)");
         if (uvs.width != 2) throw std::runtime_error("mesh has no TEXCOORD0");
         if (uvs2.width && uvs2.width != 2) throw std::runtime_error("malformed secondary UV stream");
-        if (!uvs2.width && slot == "Hair" && hair_uv2) throw std::runtime_error("Retail_Hair requires TEXCOORD_1"); // secondary_uvs
+        if (!uvs2.width && slot == "Hair" && hair_uv2 && !skate1) throw std::runtime_error("Retail_Hair requires TEXCOORD_1"); // secondary_uvs
         if (tangents.width != 3 || binormals.width != 3) throw std::runtime_error("Missing authored frame Retail_" + out.slot);
         if (weights.width != 4 || joints.width != 4 || palette.empty() || joints.v.size() < count)
             throw std::runtime_error("Missing authored RX2 skin Retail_" + out.slot);
@@ -389,7 +418,7 @@ CasPartGeometry read_cas_part_geometry(std::span<const std::uint8_t> rx2, std::s
         // retail_character.decode_dense_morphs: the descriptor's morph table {u64 hash, u32 stream section, u32 name}; each
         // target is the five sections {raw, VB, decl, descriptor, 0xEB000E} ending at its section, 16-byte vertices
         // {int16 x, y, z, remap; packed normal delta; float factor 1.0}, positions at 2^-14 m.
-        const auto morph_count = be.u32(mesh + 0x50), morph_table = be.u32(mesh + 0x54);
+        const auto morph_count = skate1 ? 0u : be.u32(mesh + 0x50), morph_table = skate1 ? 0u : be.u32(mesh + 0x54); // (Skate 1's blend shapes are left out)
         out.morphs.resize(morph_count);
         for (std::uint32_t m = 0; m < morph_count; ++m) {
             const auto entry = mesh + morph_table + 16ull * m;
@@ -428,6 +457,14 @@ CasPartGeometry read_cas_part_geometry(std::span<const std::uint8_t> rx2, std::s
         auto end = at + key.size();
         while (end < text.size() && ((text[end] >= 'a' && text[end] <= 'z') || (text[end] >= '0' && text[end] <= '9') || text[end] == '_')) ++end;
         out.shader_variant = std::string(text.substr(at + key.size(), end - at - key.size()));
+    }
+    // ==== foreign cosmetics ==== Skate 1 names its material by an Attribulator class ("model_normalspeccloth", "model_ropanormalspecmapcloth",
+    // a board's ...board...), not a "character.<variant>". PROVISIONAL: the Skate 3 variant of the same kind of material: cloth for clothes
+    // and shoes, default_skin for the board parts, hair for the hair (its transparency map is the alpha channel: cas_live_skater.hpp).
+    if (skate1 && out.shader_variant.empty()) {
+        const auto name = text.find("AttribulatorMaterialName");
+        const auto near = name == std::string_view::npos ? std::string_view{} : text.substr(name, 160);
+        out.shader_variant = slot == "Hair" ? "hair" : near.find("board") != std::string_view::npos || slot.starts_with("Skate") ? "default_skin" : "cloth";
     }
     return out;
 }

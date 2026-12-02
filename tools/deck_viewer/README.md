@@ -2601,7 +2601,7 @@ strings from the extracted DLC), then `python tools/menus/export_menu_data.py`.
 - **SinglePlayer > Edit Skaters**: your card shows a picture of your skater (taken from one frame about 1.5 s after a map
   loads, so you may see a one-frame camera cut then). X names the team and Change Name renames your skater: each opens the name
   popup over the screen (TU3's titles `ID_TEAM_MANAGEMENT_ENTER_NEW_TEAM_NAME` / `..._TEAMMATE_NAME`, the current name to start
-  from, 16 characters; **Typing** below). Y picks a team logo, Import Skater shows the import list (empty: there are no other profiles' saves). Kept in
+  from, 16 characters; **Typing** below). Y picks a team logo (the menu has no Import Skater row: nobody has other profiles' saves to import). Kept in
   `private/cas/team.txt`.
 - **Create > Save Park** (in a park): type a name for the park in the name popup (Enter saves, Esc cancels; **Typing** below);
   My Parks then lists it under that name. **Create > skate.Reel > My Replays / My Photos** open the game's browser (empty: replays and photos are not saved yet).
@@ -2960,7 +2960,9 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
 - `--validation` enables Vulkan layer checks.
 - `--map-view lit|albedo|lightmap|material|decal` starts in a debug map view (V cycles them in a window); for hidden diagnostic
   screenshots. The material view colours `hash(id * 0x9e3779b9)` (map.frag), so a pixel decodes back to the map's material id.
-- `--msaa N` sets scene anti-aliasing samples (default 4, clamped to the GPU); `--no-aa` turns it off.
+- `--msaa N` sets scene anti-aliasing samples (default 4, clamped to the GPU); `--no-aa` turns it off. config.ini `msaa = off|2|4|8`
+  does the same, and Game Settings > Mods > Other > Anti-Aliasing writes it and applies it when the next map loads (the carried
+  renderer is dropped and rebuilt with the new level; the other game-altering switches in Other are listed in docs/MODDING.md).
   The pause-menu blur and UI draw single-sampled after the resolve, so they are unchanged.
 - `--upscale nearest|linear|bicubic` picks how the 1280x720 image is enlarged into a bigger
   window (presentation only; the game still renders at 720p). Default `bicubic`: a Catmull-Rom

@@ -99,6 +99,7 @@ protected:
     static AptValue array(std::vector<AptValue>);
     static AptValue text(std::u16string_view);
     bool waits_for_intro_ = true; // movies that never call IntroComplete set this false
+    bool intro_complete() const { return intro_complete_; } // the movie has called Game.IntroComplete since it opened
     // Load the movie afresh on every open (ScreenManager.OpenScreen loadClip / DestroyScreen unloadClip) instead of keeping
     // the first one: for movies whose constructor reads native state once (replay_help's mMode = GetHelpMode()).
     bool rebuild_each_open_ = false;

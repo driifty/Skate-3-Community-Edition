@@ -1,6 +1,7 @@
 #include "win32_window.hpp"
 #include <windows.h>
 #include <windowsx.h>
+#include "skate3/render/game_closing.hpp"
 #include <algorithm>
 #include <cstring>
 #include <stdexcept>
@@ -109,6 +110,10 @@ bool Win32Window::consume_resized() {
 
 bool Win32Window::key_down(int vk) const { return vk >= 0 && vk < 256 && down_[static_cast<std::size_t>(vk)]; }
 bool Win32Window::key_pressed(int vk) const { return vk >= 0 && vk < 256 && pressed_[static_cast<std::size_t>(vk)]; }
+bool Win32Window::take_key_press(int vk) {
+    if (vk < 0 || vk >= 256) return false;
+    return std::exchange(latched_[static_cast<std::size_t>(vk)], false);
+}
 
 std::pair<float, float> Win32Window::consume_mouse_delta() {
     const std::pair<float, float> d{dx_, dy_};
@@ -220,7 +225,7 @@ void Win32Window::set_client_size(int width, int height) {
 }
 void Win32Window::minimize() { ShowWindow(static_cast<HWND>(hwnd_), SW_MINIMIZE); }
 void Win32Window::restore() { ShowWindow(static_cast<HWND>(hwnd_), SW_RESTORE); }
-void Win32Window::close() { PostMessageW(static_cast<HWND>(hwnd_), WM_CLOSE, 0, 0); }
+void Win32Window::close() { closed_by_program_ = true; PostMessageW(static_cast<HWND>(hwnd_), WM_CLOSE, 0, 0); }
 void Win32Window::toggle_borderless() {
     static_assert(sizeof(WINDOWPLACEMENT) <= sizeof(saved_placement_));
     if (parent_window_) return; // an embedded child follows its host window
@@ -251,6 +256,13 @@ long long Win32Window::handle(void* window, unsigned message, unsigned long long
     switch (message) {
     case WM_CLOSE:
         open_ = false;
+        // ==== closing ==== (render/game_closing.hpp) the player's close ends the game: the window goes at once and the game saves
+        // and shuts down behind it, so a slow teardown never shows a window that stopped answering (user 2026-12-01: "the game
+        // when closing just freezes"); the watchdog ends anything that still holds the process. The game's own close (close():
+        // the end of a --frames run, a finished Cosmetic Builder run, a rendered demo) keeps its window until the run ends and arms
+        // no watchdog (a video may still be finishing).
+        if (!closed_by_program_) ShowWindow(hwnd, SW_HIDE);
+        render::game_closing_requested(!closed_by_program_);
         return 0;
     case WM_SIZE:
         minimized_ = wparam == SIZE_MINIMIZED;
@@ -260,6 +272,7 @@ long long Win32Window::handle(void* window, unsigned message, unsigned long long
         return 0;
     case WM_KILLFOCUS:
         down_.fill(false);
+        latched_.fill(false);
         text_input_.clear();
         text_keys_.clear();
         right_button_ = false;
@@ -274,8 +287,12 @@ long long Win32Window::handle(void* window, unsigned message, unsigned long long
         }
         if (wparam < 256) {
             if (!down_[wparam]) pressed_[wparam] = true;
+            if (!(lparam & (1ll << 30))) latched_[wparam] = true; // bit 30: the key was already down (an auto-repeat)
             down_[wparam] = true;
         }
+        // Plain F10 (Alt up, bit 29) is a game key here (the demo's "save the last run"): DefWindowProc would take it for "activate the
+        // window's menu" and keep its key-up, leaving the key stuck down so that the next F10 was never seen as a press.
+        if (message == WM_SYSKEYDOWN && wparam == VK_F10 && !(lparam & (1ll << 29))) return 0;
         if (message == WM_SYSKEYDOWN) break; // keep Alt+F4 working
         queue_text_key(wparam); // every WM_KEYDOWN, the auto-repeat ones too
         return 0;
@@ -285,6 +302,7 @@ long long Win32Window::handle(void* window, unsigned message, unsigned long long
     case WM_KEYUP:
     case WM_SYSKEYUP:
         if (wparam < 256) down_[wparam] = false;
+        if (message == WM_SYSKEYUP && wparam == VK_F10 && !(lparam & (1ll << 29))) return 0; // (see WM_SYSKEYDOWN)
         if (message == WM_SYSKEYUP) break;
         return 0;
     case WM_CHAR:

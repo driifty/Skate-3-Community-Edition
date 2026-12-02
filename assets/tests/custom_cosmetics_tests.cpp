@@ -10,6 +10,7 @@
 #include "skate3/assets/cas_sources.hpp"
 #include "skate3/assets/create_skater.hpp"
 #include "skate3/assets/custom_cosmetics.hpp"
+#include "skate3/assets/foreign_cosmetics.hpp"
 #include "skate3/assets/skater_model.hpp"
 #include "skate3/io/long_path.hpp"
 
@@ -464,6 +465,15 @@ int main(int argc, char** argv) {
                 check(!custom_cosmetics_build_current(skater), "stamp: none, and the profile names a custom item: built before the stamps");
                 write_text(profile, "select\tSkateBoard\t" + hex16(c.model) + '\t' + hex16(base_id) + "\n");
                 check(custom_cosmetics_build_current(skater), "stamp: none, and the profile names retail parts only: current");
+                // ==== foreign cosmetics ==== a Skate 1 / Skate 2 item is stamped with the version of the host's rules for them
+                const std::uint64_t skate1_top = foreign_model_id(CosmeticSource::skate1, 0x0000129b03e38817ull);
+                check(custom_cosmetics_build_stamp(std::vector<std::uint64_t>{base_id, skate1_top}).find(hex16(skate1_top) + " foreign ") != std::string::npos,
+                      "stamp: a Skate 1 item is stamped");
+                save_custom_cosmetics_build_stamp(skater, std::vector<std::uint64_t>{base_id, skate1_top});
+                check(fs::is_regular_file(stamp) && custom_cosmetics_build_current(skater), "stamp: a build with a Skate 1 item, current");
+                fs::remove(stamp);
+                write_text(profile, "select\tOuterTorso\t" + hex16(skate1_top) + '\t' + hex16(base_id) + "\n");
+                check(!custom_cosmetics_build_current(skater), "stamp: none, and the profile names a Skate 1 item: built before the stamps");
             }
             const auto first = std::vector<CustomCosmetic>(items.begin(), items.end());
             const auto again = open_cas_sources(cac, {});

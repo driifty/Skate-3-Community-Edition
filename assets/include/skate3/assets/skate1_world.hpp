@@ -12,6 +12,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace skate3::assets {
@@ -40,8 +41,41 @@ struct Skate1WorldStats {
 // The world holds every 200 m cell twice (BAM.xss: level 0 the near copy, level 1 the far copy of the same ground). Only the near
 // copy is visited: the far copies' own models and textures are left out, or both would be drawn on top of each other
 // (research/SKATE1_WORLD.md "Detail levels"). far_detail = true visits them too (diagnostics).
+// asset_cells (optional): every cell holding each asset (all its slots, not only the visited copy), by the cell's collection name
+// ("c<x>_<z>_high" / "c<x>_<z>_low" as Skate 1 names it, Skate1StreamLods; "BAM_Global" for a cell BAM.xss does not name), for the
+// per-cell levels of detail (far_detail true: both copies are in the map and the draw picks one per cell).
 Skate1WorldStats visit_skate1_world(const std::filesystem::path& data_dir,
-    const std::function<void(const AtocRecord&, std::span<const std::uint8_t>)>& visit, bool far_detail = false);
+    const std::function<void(const AtocRecord&, std::span<const std::uint8_t>)>& visit, bool far_detail = false,
+    std::unordered_map<std::uint64_t, std::vector<std::string>>* asset_cells = nullptr);
+
+// ==== skate 1 lods ==== Skate 1's own level-of-detail rule (research/SKATE1_WORLD.md "Detail levels", RECOVERED from the disc and the
+// Skate 1 source's cAssetStreamSystem, sk8/code/assets/assetstreamsystem.cpp). Every 200 m cell is two collections: "c<x>_<z>_high" (the
+// near copy, BAM.xss level 0) and "c<x>_<z>_low" (the far copy, level 1); the collection id is RwHash64String of the name.
+// data\stream\BAM.xml (data/big/miscload.big, RefPack) is the hand-made table LoadWorldStreamFile 0x828B6Dxx reads: per <StreamTile>
+// its <Center> (the high cell the stream focus stands in) and its <Collections> (up to 9 high and 25 low names, Characters 0x828AAB98).
+// FindCollections takes the focus tile's lists (the focus box is the focus +- 5 m in x / z, +- 1000 m in y, and it keeps the current
+// tile while that box still touches its cell); LoadComplete activates a low collection only while its cell's high one is not active
+// and deactivates the low one when the high one activates: a cell draws its high copy when it is in the focus tile's high list, else
+// its low copy.
+struct Skate1StreamLods {
+    struct Cell {
+        std::string name;     // "c<x>_<z>_high" / "c<x>_<z>_low"
+        std::uint64_t id{};   // RwHash64String(name) = the CMAP / BAM.xss cell id
+        int x{}, z{};         // the name's coordinates (the box centre)
+        bool high = true;     // BAM.xss level 0
+        float min_x{}, min_z{}, max_x{}, max_z{}; // BAM.xss outer box
+        int pair = -1;        // the other level's cell of the same box, -1 when it has none
+    };
+    struct Tile { int centre = -1; std::vector<int> high, low; }; // cell indices (centre = the high cell of <Center>)
+    std::vector<Cell> cells;   // BAM.xss order
+    std::vector<Tile> tiles;   // BAM.xml order
+    std::unordered_map<int, int> tile_of_high; // high cell index -> its tile
+    std::size_t unresolved_names{}; // XML names no cell has (skipped)
+};
+// BAM.xss + miscload.big data\stream\BAM.xml of the data folder. nullopt when either is missing; throws when one is malformed.
+std::optional<Skate1StreamLods> read_skate1_stream_lods(const std::filesystem::path& data_dir);
+// The 64-bit name hash Skate 1's asset system keys collections by (rw::RwHash64String: FNV-1 64, multiply then xor).
+std::uint64_t skate1_rw_hash64(std::string_view text);
 
 // ==== skate 1 world ==== the colour grade (research/SKATE1_WORLD.md "Colour grade"). Skate 1 grades the picture with nine 32^3
 // colour cubes (data\colourcubes\cc_<name>.rgb in big/miscboot.big) and picks one by the camera's position from the world-painter
@@ -111,13 +145,43 @@ std::optional<SkateTexture> read_skate1_photo(const std::filesystem::path& data_
 //  - decal: the technique's effect is `decalmap` or `decalincandescentmap`, the overlays drawn in their own pass after the world
 //    (signs, banners and posters laid exactly on a wall); decal.vsh / decalincandescent.vsh pull the vertex toward the eye
 //    (Out.Pos.z -= 0.0001 * Out.Pos.z) and the pixel's alpha is the diffuse texture's.
+//  - cull: the rasterizer state of the effect's technique "default", pass 0, in data\render\<effect>.fxml (data/big/render.big):
+//    RasterizerState_CullMode_Front = receffects' kStateRasterizerCullMode_Front (1), which stateman.cpp's cullModeTranslation turns
+//    into renderengine CULLMODE_BACK (2) on the default GPUCULL_BACK_FRONTFACE_CCW parameters (stateparams.h): GPUCULL 2, front faces
+//    counter-clockwise, the clockwise (window space) triangles removed: the triangles TU3's cullmode 5 removes (research/CULLING.md),
+//    the port's culls_back. RasterizerState_Solid culls nothing (tree, decalparallaxmap, glare, ...); RasterizerState_CullMode_Back
+//    removes the counter-clockwise ones (only the ribbon effects' first pass, no world material).
+//  - decal_wrap: the effect's pass gives its `decal` texture a WRAP sampler state (`<SamplerState value="BilinearAniso8FilteredWrap"
+//    texture="decal"/>`: decaldetailspeclightmap, decalground, decalgroundlayereddiffuse, decalspecmap, decalterrain, decal2ground,
+//    decal2specmap and the stencil* ones): the decal tiles past its 0..1 coordinate. An effect that names no decal sampler
+//    (decallightmap, decalmap, decalenvironmentmap ...) leaves the port's clamp. User 2026-12-01: the Community Centre's mural mound
+//    (CCD_rampConcreteART, decal coordinate -0.15..1.15 x -1.06..2.06) drew its mural as smeared stripes with the clamp.
+//  - diffuse_scale: material_model `diffuse_scale` (1.7 for nearly every world material, through the inheritance chain): the factor
+//    of the lightmap ramp's colour in GetLightMap (common_lighting.h: lm_col = lightmapLUTTexture(lm_val) x diffuse_scale).
 struct Skate1MaterialRule {
     std::array<float, 2> uv_speed{};
     bool decal = false;
+    bool decal_wrap = false;
+    std::array<float, 4> diffuse_scale{};
     std::string effect; // the first technique's effect name
+    enum class Cull : std::uint8_t { unknown, none, clockwise, counter_clockwise };
+    Cull cull = Cull::unknown;
 };
-// The rules of the given shader names ("model_<collection>"); a shader without a collection, or with neither rule, is left out.
-// Empty when the database is missing. Throws on a malformed database.
-std::vector<std::pair<std::string, Skate1MaterialRule>> read_skate1_material_rules(const std::filesystem::path& data_dir, std::span<const std::string> shaders);
+// ==== skate 1 lighting ==== Skate 1's lightmap colour ramp (RECOVERED: RenderMan::CreateLightmapLUTTexture 0x82EE7D90 makes a 32 x 4
+// A8R8G8B8 texture, RenderMan::Update_LightmapLUTTexture 0x82EE7550 fills each row from the `rendering` attribute collection: texels
+// [0, low) base -> low, [low, med) low -> med, [med, 32) med -> top, each colour x 255 truncated, alpha 255; the pixel programs sample it at
+// (lm_val, 0.5) where lm_val = the selected lightmap grey, common_lighting.h GetLightMap). The disc's one collection: low 6, med 24, base
+// (0, 0, 0), low (0.165, 0.22, 0.3), med (0.9, 0.875, 0.81), top (1, 0.974, 0.897).
+struct Skate1LightmapRamp {
+    int low_level = 0, med_level = 0;
+    std::array<float, 4> base{}, low{}, med{}, top{};
+    // the ramp's 32 texels as 0xAARRGGBB, Update_LightmapLUTTexture's fill
+    std::array<std::uint32_t, 32> texels() const;
+};
+// The rules of the given shader names ("model_<collection>"); a shader without a collection, or with no rule, is left out.
+// Empty when the database is missing. Throws on a malformed database. `ramp` (optional) receives the lightmap ramp when the database
+// holds it.
+std::vector<std::pair<std::string, Skate1MaterialRule>> read_skate1_material_rules(const std::filesystem::path& data_dir, std::span<const std::string> shaders,
+                                                                                   std::optional<Skate1LightmapRamp>* ramp = nullptr);
 
 } // namespace skate3::assets

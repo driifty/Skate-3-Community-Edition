@@ -1,7 +1,42 @@
+Latest checkpoint (2026-12-01, BETTER PARTY PLAY, Claude side session for the coordinator, uncommitted): Party Play+ renamed and extended
+into Better Party Play (built-in mod, id `party-play-plus` / config `party_play_plus` kept). Installed in G:\Skate 3 recomp\Skate 3 CE GPU
+Limit (skate 3.exe SHA E2DDEB2D...0E46, sce-build.json rewritten without a BOM: a BOM made the launcher say "Unsupported executable build.", config.ini comment); rollback skate 3.exe / gamedata\sce-build.json /
+gamedata\config.ini `.before-better-party-play`. Not checked in game (no boot). Nothing committed.
+- Setup (assets/src/pause_submenus.cpp PartyPlayScreen::extra_pages, viewer/examples/pause_menu_host.hpp): after the location the same
+  box shows Select difficulty (Easy / Normal / Hardcore = Play Mode physics for the party; user's choice), for a 1-Up Select round (All
+  Rounds + Round 1..N from StartLocationRotation), Cutscenes (On / Off), on the location page's picker with its label rewritten each frame
+  (sync_party_page_title). B steps back a page, picks kept; the difficulty saved in local/mod-data/party-play-plus/storage.txt.
+  User follow-up: Cutscenes moved to the mod's page (Game Settings > Mods > Better Party Play, builtin_mods.cpp PartyPlayPlus toggle,
+  same storage file, read at party start: PauseMenuHost::party_cutscenes_on). The 3-2-1 is now removed inside Host::tick in the
+  update that starts it (the HUD had drawn "3" for a frame), main.cpp shows GO! via take_countdown_skip; Host::held() keeps the
+  skater still through setup_run / countdown / setup_round (1-Up pins only at its start, so after a reset he could roll).
+  GO! ROOT CAUSE: hudcountdown's mcNumber GO frame is labelled "English" (FELanguage.GetLanguage); the port answered "english" and labels
+  match exactly, so GO never showed in any countdown. hud_countdown.cpp now capitalizes. The 3-2-1 timer is set to 0.5 s (GO! held, skater
+  held), then the run. Pause menu Create tab gets Edit Skaters (MyCareerTeam; pause_menu_host set_party_edit_skater); the
+  CAS trip keeps --party-* args (stripped in the set, restored by saved_arguments) so Finish returns to the event. Start opens the "#Party Play" pause menu in every event with the mod (1-Up disables it all game).
+  Round reset (user: only worked on the ground): the restart walked the whole setup (~800 updates, intro included) while the
+  skater kept going; Host::begin_fast_reset now snaps him to his turn's start at once and runs the setup at 8x (timers expired,
+  NIS skipped) until play: Spot Battle 792 -> 40 updates, 1-Up 144 -> 15, one placement (party_spawn_tests).
+  Carried to the party scene as --party-physics / --party-round / --party-cutscenes.
+- tools/deck_viewer/party_play_tweaks.hpp (new): 3-2-1 removed (the StartCountdown timer expired), LB + D-pad Up round reset (1-Up
+  retry_turn, else restartchallenge), 1-Up round choice (with_round), solo 1-Up / round limit (follow_rounds + new
+  ChallengeRuntime::set_var): the graph ends a lone player's game for want of a second competitor; the host carries the rounds on.
+- Triple spawn ROOT CAUSE: the graphs' turn setup moves players in steps (all to the wait spot, active to the start, Spot Battle / HoM's
+  countdown repeats it on a 0.5 s timer, SetPlayer per player); the port's one skater made each a visible respawn (user log: three
+  Teleporting 702 per turn). Host::place_shown merges a setup's moves into one placement (settle 40 updates / fade-in / run start).
+- Checks: tools/deck_viewer/party_play_tweaks_tests.cpp (lab graphs: skip, restart, retry, rounds, solo All Rounds / each round, duo
+  chosen round, duo All Rounds = retail) and party_spawn_tests.cpp (the real Host: spawns per turn 3,2,2 -> 1,1,1 solo, 6,4,4 -> 1 duo;
+  cutscenes off; solo 1-Up runs), built by build/better-party-play/*.cmd: ALL PASSED. Game build build-better-party-play.log: 0 errors.
+- Not done / not checked: in game; S.K.A.T.E. solo still ends at once (TU3's graph; not in the request); the older Lua Better Party Play
+  in skate3-clean-replays (1.4.1) is a separate, earlier line.
+
+Latest checkpoint (2026-11-30, camera parity: manual sharp turns, Claude side session, uncommitted): research/CAMERA.md "Manual sharp turns". tools/deck_viewer/main.cpp now publishes IsInManual (Processed2720 != 0, TU3 State+60) and TU3's four steering words to the camera; tests/camera_rig_tests.cpp pins it. The rig itself matches TU3. Install (2026-11-30): built in the CE tree, build/playtest Release target skate3_deck_viewer (exit 0, build-camera-parity.log), copied to G:\Skate 3 recomp\Skate 3 CE GPU Limit\skate 3.exe (sha256 1B1347B7...64C7, sce-build.json updated). Rollbacks: skate 3.exe.before-camera-parity (= the previous build e07b21be, the fog-night/glow-additive build) and gamedata\sce-build.json.before-camera-parity. Same tree, so the fog-night, neon, glare cards, glow painter, GPU limit and Switch HUD changes are all still in. The game was running during the install (the old exe was renamed, not killed); the new build loads on the next launch.
+
 HANDOFF.md: READ THIS FIRST. Shared by Codex and Claude (format version 1). Trimmed 2026-11-29: old, finished entries are one-line footnotes at the bottom.
 
 HOW THIS FILE WORKS
 - One root HANDOFF.md for every agent; no Claude-only copy. New entries go at the TOP of "ENTRIES, NEWEST FIRST" below: a CAPS heading line
+
   (WHAT, then date, branch, worktree, session and the user's words in brackets), then "- " bullets: what was done, what was checked, what is
   NOT checked or open, and the commit / merged / pushed state. Link research/ and docs/ instead of copying proof in here.
 - Keep an entry in full only while it is current: open or unfinished work, something waiting on the user, or the latest state of a live area.
@@ -15,7 +50,7 @@ HOW THIS FILE WORKS
   reproduction, 5 Open problems and failed checks, 6 Next actions in order. Replace stale state with the real current state; do not copy an old
   chat prompt over newer work. Stable preferences go in PROJECT_MEMORY.md, findings and proof in research/. The rules for every session: AGENTS.md.
 
-LIVE AREAS (as of 2026-11-29; the latest entry for each is in full below; GitHub main is 5a629e8a, then this list's status fix; playtest 598832)
+LIVE AREAS (as of 2026-11-30; the latest entry for each is in full below; GitHub main is 95d45cab (the 2026-11-30 bug fixes on 5540d78c), then this list's status fix; playtest 689175 from main a7da661d)
 - Custom maps / Blender: CUSTOM MAPS DRAWN FAST (nearest first, LODs, Map Picture camera; pushed), then MAP
   PACKS, BLENDER LIGHTS, SESSION SPOTS (pushed). The base design is a footnote.
 - Skater XL maps: SKATER XL GRIND SPLINES, SKATER XL MAPS: ONLY THE LINKED FOLDERS (both pushed). The first version is a footnote.
@@ -27,18 +62,27 @@ LIVE AREAS (as of 2026-11-29; the latest entry for each is in full below; GitHub
 - Launcher: LAUNCHER PLAY TIME (pushed as c716ff45), LAUNCHER CLEANUP (pushed), then COSMETIC BUILDER FITS
   THE WINDOW (pushed); the two-exe game folder is in
   SKATE 3 CPP SYNC. launcher/README.md.
-- Skate 1 (San Vanelona 2007): SKATE 1 FROM THE DISC IMAGE (pushed): ISO setup in the launcher, teleports, own colour grade.
+- Skate 1 (San Vanelona 2007): SKATE 1 FROM THE DISC IMAGE (pushed): ISO setup in the launcher, teleports, own colour grade; then
+  Drifty's SKATE 1 LODS + BACK-FACE CULLING (eaa97ba0, end of this file).
 - Skate 2 (New San Van): SKATE 2 MAP: SKATE 2'S COLOUR GRADE + TERRAIN + SUN + FOG / SKY (pushed): per-area
   colour cubes, terrain, sun map, fog and sky; Locations "New San Van" with headers. research/SKATE2_WORLD.md.
-- Replay Editor: REPLAY EDITOR REWORK (committed on branch `replay-editor-rework`, not merged): the normal (retail) editor first, the Advanced
+- Replay Editor: REPLAY EDITOR REWORK (branch `replay-editor-rework` with main 43886919 merged in; for the CE main session to fast-forward main and push): the normal (retail) editor first, the Advanced
   Editor from its menu (replay_editor = advanced opens it first), projects (.s3replay) and Render Video through the demo renderer;
   its Graphics tab (the Graphics Overhaul per edit, Render Video's supersampling / MSAA / 16x textures / motion blur).
   research/REPLAY_STUDIO.md.
 - Mods: DEBUG CAMERA TOGGLE, DRIFTY'S feature/ce-mods-nov26 MERGED (pushed). Media Controls, Neon Indicators, custom cosmetics are footnotes.
 - Camera / clock: NO BIG-AIR SLOW MOTION (pushed).
+- Bug fixes 2026-11-30 (Quit Session confirm, Challenge Options icon, spectating, Mods > Other + MSAA, F10 last run, HUD Colours gaps): BUG FIXES OF
+  2026-11-30, merged into main ee07d35e, pushed; in playtest 689175.
+- GPU load / performance: PERFORMANCE MODE, then GPU LOAD: FRAME FEATURE VARIANTS (76aa22d1; in playtest 689175), merged with
+  Drifty's OPTIMIZE PASS + GPU LIMIT TOGGLE (eaa97ba0, end of this file): one depth pre-pass slot, see the MERGE OF DRIFTY'S GPU-LOAD
+  WORK entry. research/PERFORMANCE.md 8-9.
+- Neon / lamps (Drifty, eaa97ba0): NEON SIGNS KEEP THEIR BRIGHTNESS AT NIGHT, UNIVERSITY LAMPS REMOVED + GLOW PAINTER LAMP BULBS.
+- Video Settings rows: FPS Counter, Colour Grade (Drifty's COLOUR GRADE TOGGLE, end of this file), Performance Mode.
+- Water: THE OCEAN (pushed with the above). research/WATER.md 7c.
 - Cheat codes: ONION (pushed); TU3's codes are in research/CHEAT_CODES.md.
 - Playtest builds: made by the CE main session (tools/make_playtest.py, docs/TEST_FOLDER.md; layout in SKATE 3 CPP SYNC); older build entries are footnotes.
-- Entries below that say "not pushed" / "not merged" (online, cosmetics, launcher, Drifty merge, Skate 1, Skate 2, cosmetics meshes, rings multi-select, Skater XL grinds) are out of date: everything up to 5a629e8a is pushed.
+- Entries below that say "not pushed" / "not merged" (online, cosmetics, launcher, Drifty merge, Skate 1, Skate 2, cosmetics meshes, rings multi-select, Skater XL grinds, Performance Mode, the ocean, frame feature variants, bug fixes 2026-11-30) are out of date: everything up to 95d45cab is pushed.
 
 ENTRIES, NEWEST FIRST
 
@@ -90,15 +134,21 @@ implement anything you think would be good in a modern replay editor")
   over .s3replay projects, which now carry its take (take.txt). research/REPLAY_STUDIO.md section 1 "Round 5".
 - User then: "all those things i said were for the non advanced editor", "the trim is not the normal one, make it so when it trims
   it shrinks the timeline, while you at it make the length thing actually report the length of the clip with seconds". Done in the
-  normal editor: zoom 10..500 mm, a fisheye under 24 mm (all of it at 10), in the editor and its Render Video;
+  normal editor: zoom from 10 mm (Drifty's unlocked range on main), a fisheye under 24 mm (all of it at 10), in the editor and its Render Video;
   roll LB / RB, pitch LT / RT while a camera is edited; the timeline bar shows the trim alone (the whole take while LB is held);
   "Estimated Video Length: 6.77 seconds". research/REPLAY_EDITOR.md, its last section.
 - Checked (normal editor): build clean; hidden runN1 (pad only, SHUTDOWN clean, 0 validation): A; LB + left stick, LB + right stick
   (heads 0.384..0.786; while LB was held the bar showed the whole take, "12.4 seconds"; let go, the trimmed clip filled the bar,
   "Estimated Video Length: 6.77 seconds"); A, A (Follow camera edit); D-pad left held: "Zoom 10 mm", the render at 148 degrees,
   a round-edged fisheye; RB held: roll 0.40 rad; RT held: pitch 0.21 -> 1.00 rad; A: kept after the commit. NOT checked: by hand;
-  500 mm; Render Video of a fisheye / rolled take; Free and Tripod pitch; the help pages (retail, they do not list LB / RB / LT / RT).
-- Round 5 committed on the user's word ("Yes, commit it") on branch `replay-editor-rework` after 5c0da77f; not merged or pushed.
+  a long lens; Render Video of a fisheye / rolled take; Free and Tripod pitch; the help pages (retail, they do not list LB / RB / LT / RT).
+- Round 5 committed on the user's word ("Yes, commit it") on branch `replay-editor-rework` after 5c0da77f (4231ac36).
+- User 2026-12-02: "merge this into main please". Main (43886919, 42 commits on) merged into the branch: conflicts in HANDOFF.md,
+  docs/MODDING.md, renderer CMakeLists (replay_fx.frag + map_depth.frag), vk_renderer.cpp (checkpoint(23) after the lens pass, then the
+  replay look), editor_screen.cpp zoom (Drifty's 3b0f6bb1 unlocked 10 mm .. kReplayLensMax: kept, with the fisheye's half steps under
+  24 mm and tilt_view), main.cpp (--msaa's msaa_asked + --anisotropy; config lines), playtest_config.hpp (replay_editor + main's keys),
+  pause_menu_host.hpp, debug_viewer.hpp: both sides kept. Checked on the merge: full build clean, ctest 235/235, hidden runM1 (the normal
+  editor as runN1: trim bar, 10 mm fisheye, roll 0.40, pitch 1.01) and runS1 (Save / Load Replay, the trim back), validation 0.
 - Checked (round 5): build clean (/W4 /WX); replay_studio_tests pass (orbit / tripod / game pitch, a tilted pose keyed back, FOV
   10..170, lens_render_fov). Hidden runs (SHUTDOWN clean, 0 validation each): runL1 (wheel to 170, X held: roll 0.54 rad, the
   slider 30.9); runL3 (Fisheye 0.94 at 170 / 124 / 90 / 66: a round picture, then a full-frame fisheye with dark corners, then a
@@ -127,6 +177,569 @@ implement anything you think would be good in a modern replay editor")
 - NOT checked: by hand with a real mouse / pad; the full ctest; the playtest build; Export Video's file played back (see the entry's
   later lines). Open: export has no sound; Head cam uses hips + 0.72 m; no DOF focus.
 - Other session's overlap: bugfix-nov30 (..\skate3-ce-edit-skater) changes replay/CMakeLists.txt, pause_menu_host.hpp, main.cpp.
+PARTY PLAY: 1 S SPAWN HOLD AFTER A ROUND RESET (2026-12-01, party-reset-spawn-hold merged to local main 2952d890, Claude side session) ["make the reset instant but make it wait a while before the timer starts and then gets skipped"]
+- party_play_tweaks.hpp: kGoHoldSeconds 0.5 / kResetSpawnHoldSeconds 1.0; fast_forward(rt, keep) spares the skipped countdown timer. party_play_host.hpp: begin_fast_reset arms the longer hold; held() keeps the skater still through the countdown.
+- Checked: party_play_tweaks_tests (build/better-party-play) ALL PASSED, 60 updates of hold after a reset in Spot Battle, Hall of Meat and 1-Up (S.K.A.T.E. has no countdown). Not checked in game.
+- Installed into G:\Skate 3 recomp\Skate 3 CE GPU Limit (includes the board light 3d10c2ed), sha256 cf845d02...8fce. Rollback: *.before-reset-delay. Not pushed.
+
+COMMUNITY EDITION: SKATE 2 + SKATE 1 ITEMS IN EDIT SKATER, AND THE Y FILTER (2026-11-30 / 12-01, branch `cosmetics-filter` from main 5540d78c, worktree
+..\skate3-ce-cosmetics-filter; session started by the CE main session; COMMITTED 6d4c6ce2 AND MERGED INTO LOCAL MAIN 2026-12-02 (with local main bc0eeef8 and
+Drifty's fork main 15398f3b), NOT PUSHED; user: "pack all that push this to main and rebuild playtest, make sure to pull any changes to either skate 3 cpp
+or this fork"; earlier: "make it implement all of the skate 2 and skate 1
+make a filter popup that uses the same like bg that the settings page does that lets you toggle off types so you can just show skate 3/2/1 or only custom
+cosmetics make the filter show up when pressing Y on the controller"). research/CREATE_A_SKATER.md "Items from Skate 2 and Skate 1, and the Y filter";
+docs/MODDING.md; notes `ce-cosmetics-filter.md` (state, the run recipe) and `ce-cosmetics-filter-skate1-mesh.md` in the session notes folder.
+- MARQUEE ITEMS (2026-12-02; user: "your gonna add all of marquee from skate 3 too ... rendering the photos for these ... the custom shi like the
+  cigerettes and backpacks"; "The cigarette offset will need moving btw"): every marquee character's clothes and props from Skate 3's own marquee.big,
+  a fifth source **Marquee** (CosmeticSource::marquee, marker 0x534D, online bit 4, badge MQ): 303 items of 63 characters, a **Props** row in
+  Accessories (the Equipment slot, multi-select: phone, cameras, can, cigarette, cup, bottle, pen, Mike's backpack and crowbar, bolt cutter, horn ...).
+  Every part moved onto Skate 3's skeleton (`marquee_rebind`): the cigarette sits at the skater's lips, the hand props (skinned to RIGHT_PROP, a joint
+  Skate 3's skater lacks) ride the right hand with TU3's grips (`skate3_clip_bank_list --hold`). z_legend (Isaac Clarke, the Dead Space cheat
+  character) left out: its "backpack" is his suit's spine. Marquee decks (one atlas for deck, trucks and wheels) laid out as Skate 3's
+  deck map (`marquee_deck_texture`: same spot on each deck, grip / underside by layer, turned when the graphic runs the other way).
+  267 pictures rendered by the game's picture tool into assets/art/marquee_cas_icons (MQ_ resources; small items pictured alone and
+  grown about their middle, `grown_for_picture`); `--cosmetic-thumbnail-retail` no longer grows on a set reload. Then (user: "stuff
+  doesn't fit especially like hats", "these three look wrong") hats and cuts put on Skate 3's head from their character's own
+  (`fit_marquee_headwear`: moved as one by the skulls' difference, pushed smoothly 5 mm clear where they cover the skull); the women's
+  items pictured as their own primed run (`render_skate1_icons.py --prime`; the first woman's item had shown the man). Big Black's tee
+  and jeans are cut for his body (12.4 / 10.5 cm past Skate 3's body, its loosest 6.1 / 3.0): a narrowing was tried and taken out,
+  the user to decide. Test build 870437 (full build, ctest 233/233). Then the user's list of eight: hats moved as one piece first and
+  shrunk to Skate 3's caps' stand-off (1.5 cm); multi-layer tops (the pro's own tee inside the jacket / hoodie) fitted with layers
+  moving together (`fit_garment_layered`), a hidden or hanging-out under layer dropped (`drop_hidden_layers`), the head's neck flap
+  trimmed under a marquee top; men's marquee shorts fitted over Skate 3's legs and reweighted (Jason Dill's knees). Test build 998089
+  (full build, ctest 233/233). research/
+  CREATE_A_SKATER.md "Marquee items". NOT checked: a prop on a woman, the props while riding, online with a marquee item in a real
+  session. Found at the merge: checked_profile_text refused "without" masks above 3, so a skater wearing marquee items (bit 4) would have
+  gone online as the stock skater; masks 1..7 now pass (online_net_tests "marquee masks").
+- Done: Skate 2's and Skate 1's own createacharacter.big (config.ini skate2_data / skate1_data, read in place, nothing converted) merged into the cas_db
+  (assets/foreign_cosmetics.{hpp,cpp}, cosmetic_source.hpp, PartDb::add_foreign_parts, Part::source, marked model ids 0x5332 / 0x5331): 3044 Skate 2 and 1737
+  Skate 1 part rows (tops, pants, shoes, hats, hair, glasses, necklaces, rings, wrist items, socks, board parts; never the body skins). Skate 1 part meshes read
+  through a Skate 1 branch of read_cas_part_geometry (tRMeshData 0x00EB0000). Skate 2's own pictures and names; Skate 1's names from english.big, its pictures
+  rendered in this game and built into the exe (below). Y on a part list opens "Filter Items" (Game Settings' own movie as a host screen over Edit Skater): Skate 3 / Skate 2 / Skate 1 /
+  Custom Cosmetics On / Off, live lists, saved as config.ini cosmetics_sources; "Y Filter" on the button strip.
+- User asks of 2026-12-01, done: (a) items Skate 3 has no list for go where they make sense: Skate 1's 6 belts = a new "Belts" list at the end of Accessories (HOST
+  option 121, filter f_belts, a Remove Item entry, recolourable, colour slot 21, saved in SKATER.P); (b) every Skate 2 / Skate 1 tile carries a small "S2" / "S1" badge
+  where a DLC item's icon is, as a custom item has its S3CE mark. User 2026-12-01: "if you just gonna type S1 or S2 just use skate 3s normal font" and "make the font
+  smaller thats a little big": the badge is the two letters typed in the movie's own Futura bitmap font (CreateSkaterScreen::shape_override over the movie's font atlas,
+  CreateSkaterScreen::game_item_badges), light blue, about half the DLC glyph box high.
+- Packaged-exe fix (12-01): main() opened the part data (launch_player_skater) before run_viewer applied --config, so skate2_data / skate1_data were not set yet and
+  only Skate 3's parts loaded; main now reads --config's two keys into SKATE2_DATA / SKATE1_DATA first (tools/deck_viewer/main.cpp, before launch_player_skater).
+  Start-up cost of both games ~1.8 s (FOREIGN_CAS lines: Skate 2 ~1.1 s, Skate 1 ~0.65 s); a missing game just leaves its items out.
+- Review (Opus, 2026-12-01, the user asked to double check the work done on Sonnet): two filter bugs fixed. The filter emptied Body Mods' lists (Skate 3
+  items only) when Skate 3 was off, and config.ini kept that: `update_parts_list` now filters only a list holding items of more than one source
+  (`CreateSkaterScreen::list_sources_`), Y and its hint only there. A saved filter that shows no source with items falls back to every source at load.
+  After it: the 10 CAS ctests pass (foreign_cosmetics, cas_dlc_tests, custom_cosmetics, skater_setups_tests, cas_*); the full ctest was not re-run.
+- Hair (user 2026-12-01: "have you done the hair and shi skate 1/2", then "just modify the texture at runtime so its desaturated so that you can recolor it"):
+  Skate 3's Hair screen is a Style selector + Color row. Skate 2's 58 cuts were already in; Skate 1's 20 (10 styles, each with its cut for under a hat) are added:
+  one entry per style (its blonde map made grey at run time, the cut-out moved from the diffuse alpha to the alpha map Skate 3's hair reads), coloured by the Color
+  row; names "Afro (Skate 1)" / Skate 3's style names for Skate 2's; a hat swaps to the same game's hat cut, same colour. The Y filter applies to the item grids
+  only, not to the selectors. Neither game has facial hair; heads / eyes / body skins stay Skate 3's.
+- Checked: full build + ctest 233/233 (2026-12-01 evening, after the Skate 1 look / icons / online / Swap Skater work) with SKATE1_DATA + SKATE2_DATA set (foreign_cosmetics_tests: every part file and texture in the archives, a part of every slot
+  reads; cas_dlc_tests, custom_cosmetics, skater_setups_tests, no_new_private_reads 0 new). Hidden runs (--hidden --mute-audio, scratch profile): the popup, the lists
+  with each source on / off, Skate 2 tee / cap / shoes / glasses / necklace / deck, Skate 1 tee / shorts (legs + matte) / watch / belts, a Skate 2 cap saved with Finish
+  and read back from SKATER.P, the S2 / S1 badges, and the PACKAGED test-folder exe printing both FOREIGN_CAS lines with only --config naming the games.
+- Test folder: `.TESTING BUILDS\Skate 3 Community Edition - Cosmetics Filter` (build 220681, 2026-12-01 evening: the Skate 1 look and fit fixes, the built-in Skate 1
+  pictures, online / Swap Skater; skate 3.exe 71.8 MB; its gamedata\config.ini already names skate2_data / skate1_data; Y in Edit Skater's item grids opens the
+  filter). The packaged exe was smoke-run hidden (both FOREIGN_CAS lines, clean shutdown); make_test_folder ran with --no-addon-install and the add-on zip
+  beside the test folders was put back (53AAE4F9...). Video (3 min, hidden runs + ffmpeg, captioned): every Skate 2 / Skate 1 list worn once, the filter, the hair; in the session notes folder
+  (skate1-skate2-cosmetics-and-filter.mp4 + a 720p copy), sent to the user; the scripts are scratch (vidplan.py / videoruns.py in the session scratchpad).
+- Skate 1 look and fit (user 2026-12-01: "fix those issues bar the belt", "skate 1s rendering is shiny and skate 1s hairs shadows look off"; then "pad through
+  shape key ... past the fattest", "just turn off the undershirt it doesnt need it", "The jackets are not clean tf it's jagged asf", "1 if it's closer to the
+  game"): Skate 1's normal maps repacked for Skate 3's .ag read and its specular map moved into the diffuse alpha Skate 3 reads as gloss (the shine; Skate 1's
+  shader source in `skate 1 codebase\Skate 1 Shaders`); the hair cut in the masked list (cut-out shadows, they were solid); Skate 1 hair / hats widened and
+  stretched to Skate 3's taller skull (fit_skate1_headwear); Skate 2 / Skate 1 tops padded 6 mm outside Skate 3's undershirt at its fattest, smoothly
+  (push_outside: the collar patches); Skate 1 tops / pants / belts take Skate 3's fat / thin morphs (transfer_morphs); Skate 1 tops ask for no undershirt;
+  NOT SOLVED: the band of forehead under Skate 1 cuts (Skate 1 painted the hairline on its heads); the user picked a scalp layer, four versions drew dark
+  fragments across the forehead, so it is off (add_scalp_layer behind SKATE3_SKATE1_SCALP=1; CREATE_A_SKATER.md says what to try next). A skater
+  built with a foreign item by an older exe is built again (custom_cosmetics.cpp foreign_cosmetics_build_version in the .cosmetics.txt stamp). research/CREATE_A_SKATER.md has the measurements.
+- Skate 1 item pictures (user 2026-12-01: "render the icons for the skate 1 items using the existing render thing for cosmetics, make sure the graphics overhaul
+  is off", then "PNG 128 ... I'm ok with packing these icons directly into the exe ... so ye put it in the repo it's fine"): 1,620 pictures (tops, pants, hats,
+  glasses, shoes, decks) taken with --cosmetic-thumbnail-retail, Graphics Overhaul off, 128 px PNGs in assets/art/skate1_cas_icons, packed as RCDATA S1_<name>
+  (tools/deck_viewer/CMakeLists.txt), shown by load_foreign_cosmetic_thumbnail; tools/render_skate1_icons.py takes them again. Belts, wrist items, trucks,
+  wheels keep the diffuse-map picture.
+- Online and Swap Skater (user 2026-12-01: "make sure all these work with the swap skater thing, and online, including with skate 2 items visible to skate 2
+  client"): a Skate 2 item goes to a Skate 2 game as it is (its files are that game's own: same cas_db paths, arena ids); a Skate 1 item goes as its slot's
+  default part (no Skate 2 game has Skate 1's files; before, the look was not built at all and Skate 2 players saw their default skater); this port's
+  players without a game set up draw the sender's "without" parts (new look lines, an older build shows the stock skater for such a skater); Swap
+  Skater's preview / swap give an item of a game not set up its slot's default. research/ONLINE.md "Skate 2 and Skate 1 items online".
+- 2026-12-01 night (user: "the shapekeys expand thing it doesnt work it looks goofy asf find a better way", "allow in the body mods section to pick which body
+  base you want skate 1 2 or 3", "rewrite the shader so it actually does zdepth checks on hair so they dont overlap", "clipping on the arms"):
+  (a) FIT: the push for the fattest is gone. foreign_cosmetics `fit_garment`: a Skate 2 / Skate 1 top kept 3 mm outside Skate 3's undershirt + the arms it asks
+  for + jeans at the base shape and at each Body Shape end on its own (`fat_fit` / `thin_fit` targets), every body piece asked (the most any needs), a short
+  spread; then `transfer_skin_weights` (sleeve points take the arms' weights within 6 cm, others the undershirt's within 3 cm) and the arm under the top
+  trimmed away (trim_custom_cosmetic_covered, 5 cm of cover): a Skate 1 loose tee's sleeve showed the top of the arm at its back in the hanging pose.
+  Then (user: "Fix the sliver") the push also looks from the body's side: a body point under the middle of a top's face but less than 3 mm inside it
+  (the arm poking out between the sleeve's hem points) moves that face's corners out (`pushed_outside`, two passes; unit test "push_outside: a body
+  point under the middle of a face"). Then (user: "females tshirts sit like high asf she look like she got shoulder pads") a Skate 2 top
+  on Skate 3's body is first brought from Skate 2's bare torso onto Skate 3's (`retarget_garment`, matched by surface; Skate 2's women
+  are ~2 cm broader and higher in the shoulder, the men's and every joint match: "INFO BODY"); SKATE3_NO_RETARGET=1 = without.
+  foreign_cosmetics_build_version 4 (skaters wearing a foreign item are built again). Then (user: "why are her shoulders pointy bro")
+  the fit pushed points behind the top rim of Skate 3's female undershirt (a front panel at the shoulder) as if inside it: a piece whose
+  nearest spot is on its open rim no longer pushes (`on_open_edge`; INFO SECTION / INFO FITSTEP in the data test; HOST diagnostics
+  SKATE3_NO_FIT / SKATE3_NO_REWEIGHT). foreign_cosmetics_build_version 5.
+  (b) BODY: Body Mods > Body Shape > **Body** (Skate 3 / Skate 2 / Skate 1; CasSession::set_body, the body = the head's game, saved with the skater). Skate 2's
+  and Skate 1's arms / legs / heads / eyes / bare torsos merged as never-listed body parts; Skate 1's put in Skate 3's words (eight tones `s1:tone<N>` picked from
+  the skin colour, its 8 beards = Skate 3's 8 styles, hair colours); Assembler keeps every body pick in the head's game; Skate 1 parts bound with Skate 3's
+  joints (its twist joints are oriented up to 180 degrees apart), its skins drawn with the cloth program tinted by the skin colour's hue, Skate 3's face
+  sliders / Body Shape copied onto them (their default shape taken out), Skate 3's hair and hats brought down to its skull. Online / Swap Skater: a player
+  without that game gets the nearest Skate 3 head; a Skate 2 game gets a Skate 1 body as Skate 3's. The Body Shape screen closes with A (no B, as Skate 3's
+  other selector screens). research/CREATE_A_SKATER.md "the body base".
+  (c) HAIR: a depth-writing core pass (alpha >= 0.7 opaque) before the two blended passes, which now test depth strictly (docs/rendering/HAIR_COVERAGE.md;
+  SKATE3_HAIR_CORE=0 = without it). Cache stamp foreign_cosmetics_build_version 3. The Skate 1 ISO moved to `M:\Skate 3 Modding and saves\ISOs\Skate_1.iso`.
+  Checked (2026-12-01 night, hidden runs): full build + ctest 233/233; tops on 4 turns (scratchpad fitprev.py): Skate 2 tee's hem clean, less boxy; the
+  Skate 1 loose tee's arm patch then a sliver at the back of its sleeve hem (the sleeve whole without the arm, SKATE3_CAS_SKIP_SLOT=Arm), gone with
+  the body-side check from both sides (fit_after8; seven tops as before, no ballooning); green-dyed cuts before / after the hair pass (SKATE3_PREVIEW_HAIR_COLOUR): the moosed-up cut's top solid, the
+  far side no longer washing through; the Body row in Edit Skater (Skate 3 -> Skate 2 -> Skate 1, CAS_BODY lines); Skate 1 heads clean / full beard /
+  stache and a Skate 2 head on the head camera; a Skate 1 body saved with Finish and sent online on a local Rust 0.3.6 server: 10 without lines (the eyes
+  line: a recheck found the stand-in head had none), a port client without Skate 1 built it, the REAL Skate 2 game built it (208 ms) and showed it.
+  With the body-side check (final43): full build + ctest 233/233 again. Women's Skate 2 tops without / with retarget_garment (scratchpad
+  checks45 / 46, SKATE3_NO_RETARGET): the square, raised shoulders gone on three tees, a hoodie and a leather jacket (now slope like Skate
+  3's own women's tee); Skate 2 men's tee / jacket / hoodie a touch less boxy; no clipping. Then the rim rule (scratchpad checks48 /
+  49): the women's shoulder tops round again (shoulder_rim.png: raw / 101717 / now), men's tops and the Skate 1 loose tee's sleeve
+  unchanged. final51: full build + ctest 233/233. Test folder: build 215096 (packaged smoke clean, both games from ISOs\, its
+  config.ini names ISOs\Skate_1.iso / Skate_2.iso); add-on zip put back.
+- Checked in the running game (hidden runs): a female skater (gender switch, Skate 2 women's cuts and tees, one worn); the missing-game fallback (a Skate 1 tee
+  saved with Finish, restarted without Skate 1: "CAS_RECORD ... not set up ... default part", skater built); the Skate 1 grid's built-in pictures; Swap
+  Skater with a Skate 2 cap + Skate 1 tee setup (saved, previewed, swapped in; without Skate 1 the tank top stands in); online on a local Rust 0.3.6 server:
+  the REAL Skate 2 game built and showed our skater in the Skate 2 cap (tank top for the Skate 1 tee), a port client without Skate 1 drew the sender's
+  without-Skate-1 parts (log). Runs and pictures: research/ONLINE.md "Skate 2 and Skate 1 items online", notes ce-cosmetics-filter.md section 15.
+- NOT checked / open: the launcher tests (launcher not touched). Known: the forehead band under Skate 1 cuts (above); Skate 1's belt is not visible under
+  Skate 3 jeans (user: fine); every game's body skins (heads, eyes, arms, legs) are not offered.
+- A hidden run once pressed Finish and overwrote the clone's private\cas record.txt + custom.* : restored from skate 3 cpp\private\cas (see the notes file); the
+  worktree's private is a real folder now.
+COMMUNITY EDITION: EDIT SKATER LIGHT, NO STORY, MAX BOARD SALES, NO IMPORT SKATER (2026-12-02, branch `bugfix-nov30` (= main 589d1617 +
+these, uncommitted), worktree ..\skate3-ce-edit-skater; user: "rendering of the skater when you exit edit skater should be rendered withe
+graphics mod off / also when the graphics mod when on there should be a light in edit skater, / ... remove the story completely dont make it
+togglable on ... keep the references tho cause some thing online wise rely on career challenges but no story to play / make everyone allways
+be at max board sales", then "import skater is still in this build it needs removing please"). Details: research/BUGFIX_NOV30.md
+"Edit Skater light, no story, max board sales".
+- Edit Skater light: GraphicsOverhaul::frame sets render::set_host_studio_light(cas_open); vk_renderer.cpp with_studio_light adds one day
+  lamp riding with the camera (weight 2 at night .. 0.7 by day). The Finish photo (GameRendererScope) has none: checked with the user's
+  sunset sky at -4 EV (set dark before, lit after; the photo unchanged but for pose-timing edge pixels).
+- No story: main.cpp `kCareerStory = false`: no RetailCareer, every MissionHost in its no-career state (Locations-only Challenge Map, no
+  sign-ups), every progression reward granted to each profile (Progression::all_rewards: 175 of 176 on a new profile, 218 of 500 slots).
+- Max board sales: save_components.hpp kMaxBoardSales / shown_board_sales (profile Progression tab), PauseMenuOptions::career_progress
+  ("finish", 1,000,000 in the crossbar). retail_stats_tests expects it.
+- Import Skater: the Edit Skaters row removal of 005bda5a (branch edit-skater-no-import, never merged) applied here for pause_submenus.hpp /
+  .cpp, pause_menu_host.hpp and the docs only; that commit's Swap Skater host-text part (stacked rings / necklaces in setups) does not apply
+  on today's create_skater.cpp and is NOT in (still only on edit-skater-no-import).
+- Checked: full build + ctest 234/234; hidden runs of the test folder: Edit Skater lit under the user's Overhaul sky, the photo unchanged;
+  a new profile: no sign-up character out (0 of 23), Challenge Map = Locations only, crossbar 1,000,000 ("You did it!"), skate.Profile
+  1,000,000 / 1,000,000 with every milestone; Edit Skaters menu = Edit Skater / Change Name / Swap Skater. One run lost the Vulkan device
+  at frame 3 while a full build ran (Overhaul off, nothing new on the GPU); the re-run and two more were clean.
+- Test folder `.TESTING BUILDS\Skate 3 Community Edition - bug fixes`: build 159988 (all of the above). Not in game with a pad.
+
+COMMUNITY EDITION: PICTURES WITHOUT THE GRAPHICS OVERHAUL, FEMALE PREVIEWS, CLOSING NEVER HANGS, NO STUCK SOUNDS AFTER A MAP SWITCH (2026-12-01,
+branch `bugfix-nov30`, worktree ..\skate3-ce-edit-skater; user: "rendering a preview should turn off the
+custom renderer same with the edit skater photo", "the edit skater/ preview doesnt work if its a female peice of clothing", "the game when
+closing just freezes, make sure the game actually handles its closes so it doesnt just hang when you click close", then "the audio bug still
+exists with stuck sounds it happens when switching maps")
+- Pictures: the Edit Skater photo / Cosmetic Builder Edit Skater pictures draw under `render::GameRendererScope` (host_sky.hpp: default
+  lighting, no lamps, no Performance Mode); picture runs start with Graphics Overhaul, Skater Trail and Performance Mode off. Checked: the
+  old build's photo with the Overhaul on had its skin scatter on the face / hands; the new one's face and hands match the Overhaul-off photo.
+- Female items: a stale live build of the default skater replaced her after the gender reload; dropped now (`cas_reload_revision`). Checked
+  with the ce_women pack: skirt and the three top styles previewed on a female skater, the skirt's Edit Skater picture right.
+- Closing: the player's close hides the window at once; a renderer with a pipeline compile still running is kept for the process's end and
+  the process ends after its output (render/game_closing.hpp); a close during a load is a quit (no error box); 30 s watchdog. Checked: a
+  close during a cold start-up compile 51 s -> 0.7 s, exit 0; a close in play 1.4 s with the career save. Not reproduced: a 30-45 s frame
+  feature variant at the close (the driver's own cache now answers in ms); same code path.
+- Stuck sounds: AEMS patches never released their engine object when their owner went at a map switch (wind, rolling, seams, emitter
+  loops ...); `AemsEngineObject` releases it with the patch. Checked: University -> Edit Skater set -> University, 14 live AEMS instances
+  carried into the set before, 3 (the engine's utilities) at each scene end now ("AUDIO_ENGINE ..." lines). Not heard by the user.
+- Rules in PROJECT_MEMORY.md "Pictures use the game's own renderer; closing never hangs". Notes: research/BUGFIX_NOV30.md (four 2026-12-01
+  sections). Test folder `... - bug fixes` = build 137697 (this work, before the merge of main 30f2849c).
+- COMMITTED 8308a4be on `bugfix-nov30`, main 30f2849c (the VSync switch) merged into it, main fast-forwarded to the merge (user: "omg merge
+  that rn into main"). NOT pushed.
+- build-dist\playtest = build 739880 from main bec492a9 (user: "Refresh the playtest"; its own launcher.exe of 19:01, built from
+  40986ea2, put back: the worktree's launcher\dist predates the setup wizard removal; hidden smoke start clean, gamedata put back).
+- Follow-up (user, with a screenshot of the online pause menu: "it takes the input but it doesnt like update the UI to say yes ... also
+  when like canceling the quit overlay it removes the darkening thing"): ChoicePopup runs its intro to IntroComplete on its first update
+  (the highlight moves the frame after the press: hidden online run, shots of each frame); Quit Session's confirmation opens over the
+  crossbar like Leave / End Challenge (it closed the crossbar first: No brought it back unblurred); the blur is the same before and after
+  a B (requested, tint 90/85/81, radius 8). research/BUGFIX_NOV30.md "Confirmation menus act at once". Committed 40f353a3.
+- Drifty's work merged (user: "pull down all of driftys recent pushes and merge then merge into main and build playtest", then "driftys
+  push was to cpp keep his new shi on here too but pull from the cpp build and merge the changes into here too"): CE origin/gpu-load-dec01
+  a66a54ac (score parity / clean landings, Better Party Play tweaks, glow and neon rendering) merged as 4a4b8b1f (conflicts: main.cpp
+  globals + pinned test, party_play_host.hpp place_shown: the session marker now raised where a placement is applied, also the deferred
+  Better Party Play one); then skate3-cpp GitHub main's c678b358 (score parity rounds: second-tick grade with the touchdown grade kept for
+  bounces, score_multiplier) cherry-picked as 6e135300 (Drifty the author; CE's online / party wiring and the SCORE_LANDING print kept,
+  duplicate members / --clean-landings parse dropped). Main = 6e135300. NOT merged: origin/fix/ce-spot-battle-picker-layer (27 Nov: Party
+  Play cutscene skip, skip / restart controls, Skate 1 local Spot Battle): 10 files / ~30 conflicts with main's Skate 1 disc-image work and
+  the newer Better Party Play; left for the user / Drifty. Not built or run here on the user's word (only the playtest build). NOT pushed.
+  build-dist\playtest = build 644296 from main 6e135300 (launcher.exe of 40986ea2 kept); hidden smoke start clean (first load 64 s: the
+  map shaders changed, a new pipeline cache). (A stopped build had left a 2 MiB truncated `skate 3.exe` in build\playtest that the next
+  build counted as linked: the first refresh, 920025, could not start; its exe and the target's link tlogs were deleted and it relinked.)
+- 2026-12-02 (user: "drops the new exes in the old folder it doesnt shout incorrect build", then "get on it"): the launcher accepts a
+  playtest skate 3.exe by the intact pack it carries (verification.py read_pack_build) and rewrites gamedata\sce-build.json for it;
+  research/BUGFIX_NOV30.md "New exes in an old folder". Launcher pytest 161; build-dist\playtest launcher.exe rebuilt (--launcher-only,
+  the clone's launcher\.venv; SCEPatchRuntime.dll checked out again), off-screen run in an old-folder copy rewrote the stamp. The
+  Discord notes (build-dist\playtest-644296-discord.md) now say replace the two exes. UNCOMMITTED.
+
+COMMUNITY EDITION: VSYNC SWITCH IN MODS > OTHER + NO LAUNCHER SETUP WIZARD (2026-12-01, main, CE main session; user: "why does my game not go
+above 240fps even if i press f3 to unlock or set the cap to 0", then "yes add it in the other thing", then "dont worry about a test build do it
+straight into the playtest also please remove this when the game doesnt find a gamedata folder like wtf" with a screenshot of the empty
+"Skate 3 Community Edition Setup" wizard)
+- Cause: Drifty's 3f602641 made config.ini `vsync` default on (FIFO, capped at the monitor's refresh: 240 on a 240 Hz screen); F3 only switches
+  the max_fps cap, and nothing in the game or launcher could turn vsync off; old configs had no line.
+- VSync row: Game Settings > Mods > Other > "VSync" (after Frame Rate Cap) switches it at once: `VulkanRenderer::set_vsync` marks the swapchain
+  dirty and create_swapchain picks FIFO or IMMEDIATE / MAILBOX; `DebugViewer::set_vsync`; a carried renderer takes the next map's choice;
+  g_session_config.vsync wins for the maps that follow; the row saves `vsync` to config.ini. A config.ini without `vsync` gets `vsync = on`
+  once (as performance_mode), so the launcher's Settings > Game lists it. --hidden runs stay uncapped (the row only saves there).
+- Launcher: gui/setup_wizard.py (+ ui/setup_wizard.ui, generated/setupwizardui.py) deleted; main.py opens the main window whatever
+  setup_complete says. The game beside the launcher is still adopted (bundled_game.restore + adopt_bundled_game); without one, Settings >
+  Game executable picks it.
+- Checked: full ctest 234 / 234 (playtest_config_exposure: vsync default, off reads, the added line), launcher pytest 159, hidden run with a
+  config lacking vsync (the line added above [mods], clean exit, screenshot). NOT checked: the live switch in a visible window (hidden runs
+  never use FIFO), the launcher with no game beside it.
+- COMMITTED 40986ea2 on main, NOT pushed. build-dist\playtest = build 127340 from main 40986ea2 (hidden start: `vsync = on` added to its
+  config.ini, clean shutdown). No test folder (the user's words).
+
+COMMUNITY EDITION: CHALLENGE STARTS SET THE MARKER + CONFIRMATIONS ACT AT ONCE (2026-12-01, branch `bugfix-nov30` = main 323d3a55 + uncommitted
+edits, worktree ..\skate3-ce-edit-skater; user: "challenges dont set marker on spawn, including online", then "the interaction of the leave menu
+should be able to be interacted with instantly please make a note in the mds that any confirmation menus should be immidiatly interactable")
+- Marker: a challenge's spawn (career accept, online / Party Play round start, TU3 TeleportPlayerNow with repositionMarker, Lua
+  SessionMarker.Set / Clear) places the session marker 3 frames later; the round's end clears it. Files: online_challenge.hpp,
+  party_play_host.hpp, main.cpp marker step. Checked in a hidden solo Spot Battle; Party Play and career not run.
+- Confirmations: `assets::ChoicePopup` takes A / B / up / down from its first frame (early moves replayed to the movie's picker). The boot's
+  autosave warning now ignores the A that took Press Start (same pass). Rule in AGENTS.md + PROJECT_MEMORY.md "Confirmation menus".
+  Checked in hidden online runs (test aid SKATE3_ONLINE_TEST_LEAVE_AT_ONCE=1 / 2): down + A on the Leave popup's first frame leaves; an early
+  down shows Yes lit.
+- Full ctest 233 / 233 (build\game, Release, after a full build). Notes: research/BUGFIX_NOV30.md (two 2026-12-01 sections).
+  COMMITTED 02763387 and main fast-forwarded to it (user: "Commit, merge, refresh"), NOT pushed. Test folder `... - bug fixes` = build
+  971373; build-dist\playtest = build 779943 from main 9bb28526 (user: "Refresh the playtest"; launcher copied from the worktree's
+  launcher\dist of 2026-12-01; hidden smoke start clean, gamedata put back).
+
+COMMUNITY EDITION: SKATE 1 LIGHT RAMP + WRAPPED DECALS (2026-12-01, branch `bugfix-nov30` = main 2ae17566, worktree ..\skate3-ce-edit-skater; user: "the
+skate 1 map is still kinda rendering wrong ... weird rendering on the skate 1 community centre where the 'nipple' is with a bunch of graffiti",
+with github.com/cookingwithsimon/Skate1Recompiled as the reference: a ReXGlue recompilation running Skate 1's own shaders, no renderer code to compare)
+- The nipple = CCD_rampConcreteART, a 14 m mural mound at about (-478.9, 195.4, -1829.8). Two causes, both RECOVERED from the disc / Skate 1 source:
+  (1) lighting: the Skate 2 stand-in (selected x 2.12, then Skate 3's postfx gain 1.41) blew sunlit ground to white; Skate 1 lights through
+  its 32-texel ramp (RenderMan::Update_LightmapLUTTexture, `rendering` collection: low 6, med 24, four colours) x material diffuse_scale 1.7,
+  four-tap lightmap average, no gain. `Skate1LightmapRamp` + ramp textures (`__skate1_ramp`, 32,054 materials) + map.frag bit 29 branch.
+  (2) decal addressing: decaldetailspeclightmap and 8 other decal effects sample their decal with a WRAP state (.fxml), the port clamped
+  (smeared stripes): `__skate1_decal_wrap` (2,261 materials) clears decal_clamp. New tool: `skate3_district_check --skate1-big`.
+- Checked: full ctest 233 / 233 (skate1_world_tests: the ramp texels), hidden runs at the mound, the Community Centre spawn and the Library
+  spawn (sheet: shared notes ce-edit-skater-skate1-community-centre-before-after.png). NOT ported: kd, ambient_color, specular, time of day.
+  COMMITTED 7a7b69be and main fast-forwarded to it (user: "Yes, do all three, refresh the playtest folder too"), NOT pushed. build-dist\playtest
+  = build 351606, test folder `... - bug fixes` = build 459541 (both with a launcher rebuilt from main: pytest 159 passed; the clone's
+  launcher\.venv). Notes: research/SKATE1_WORLD.md 4 / 6 / 9.
+CLEAN BONUS IN THE ACTIVE HUD NUMBER (2026-12-01, CE tree branch fix/clean-bonus-active-score merged into local gpu-load, Claude
+side session; user: "when landing clean in our build it scores the clean points in the bottom of the hud in the line score when it
+is meant to be in the numbers above where it stores active points").
+- Cause: the scoring module is TU3-exact (Update order, 2-tick reward 82DA88D8 / 82DA3310, IsActivitySequenceWorthy 82DAB2A8 checked
+  in tu3-mapped.bin), but the reward and a four-wheel landing's bank fall in the same update, so the HUD saw 2056 -> 0 while the line
+  took 2262. Fix (display only): ScoreState::display_sequence_points / display_line_points, fed by score_feed.hpp to the HUD and the
+  online HUD record: on that tick the rewarded combo + old line, the bank next tick. research/SCORE_PARITY_CLIPS.md Round 8.
+- Checks: build/playtest Release all targets (build-clean-bonus.log, 0 errors); ctest 233/233 (ctest-clean-bonus.log); new
+  scoring_retail_tests "clean bonus HUD": active 100 -> 110 (line 0) -> 0 (line 110).
+- Installed G:\Skate 3 recomp\Skate 3 CE GPU Limit\skate 3.exe SHA 1922943A...CFC7 (sce-build.json updated, no BOM); rollbacks
+  skate 3.exe.before-clean-bonus (= E45D5FE1..., the CE-merge build) and gamedata\sce-build.json.before-clean-bonus.
+- Not checked in game (no boot). Open: TU3's HUD number is pre-multiplied (GetGeneralInfo [0] = Scoring2 +0x24 = mult x sum);
+  the port shows the plain sum. Commits 77625d0a + merge 448de4e1, local only, not pushed.
+
+SCORE PARITY VS RETAIL COMP CLIPS (2026-12-01, CE tree, Claude side session; user: "fakie 360 hard flip dark catch dark late
+heelflip 360 should give 1075 points but on our build it only gives 1012 ... i think its auto giving me sketchys").
+- Full write-up: research/SCORE_PARITY_CLIPS.md. Retail clips (vari, zermatox) decoded frame by frame: 562 -> 850 -> 1,075 =
+  (300 + 150 + 50 + 180/360) x fakie 1.25; vari's fakie airs run at 1.25 x AirFromManual 1.1. "Dark Late Heelflip" is
+  darktolightheelflip (base 50). The port's 1012 = the same air without that 62.5 (only rule mix that fits).
+- The ScoreModule matches every clip value: new pinned cases in tests/scoring_retail_tests.cpp (625/850/1075, 330, 414,
+  x1.375); the test exe also gained `--dump` (trick table, scorables, graphs, air scales). skate3_scoring_retail_tests passes.
+- Live hidden replays (user-approved, G:\Skate 3 recomp\_clean-parity-run, run_dark.sh): regular 500/550, fakie after a BS 180
+  625 and 850 (= retail). Open: the 1012 itself not reproduced (flatground air too short for a 360 after the flick-out); a
+  flick-out starting on the DarkCatch -> InAirDark tick is ignored (d7), retail behaviour there unknown; sketchy at
+  touchdown when still spinning. Waiting on the user for the port's HUD lines / a clip of the 1012 run.
+- Diagnostic: score_feed.hpp trace gains a `sw= fk= reg=` stance column (trace only). No scoring code change, nothing
+  installed for this (Skate 3 CE GPU Limit unchanged), nothing committed.
+- Round 2 (same day, research/SCORE_PARITY_CLIPS.md "Round 2"): whole clips audited; scoring rules match. Real gaps:
+  (1) grabs held into the landing: the port grades the first ground tick while the board still holds the grab pose (BS
+  grab +5 deg -> no CLEAN; physics squares it 2 ticks later); retail lands these CLEAN (user's RPCS3 clip). Needs a retail
+  recomp recording of held grabs before changing the landing tick. (2) board ~4-7 deg off after board-flipped dark-catch
+  flick-outs. (3) offline career 1-Up / Spot Battle keep the multiplier on (retail: challenge setting). Nothing fixed yet.
+- Round 3 (same day, user: "Fix it without" the recording; research/SCORE_PARITY_CLIPS.md "Round 3"): FIXED and INSTALLED.
+  graph_skater.cpp: the scoring landing grade (out.landing_*, read only by score_feed) is taken on the first ground tick
+  after touchdown (that tick's deck velocity / forward / contact normal, the touchdown's air spin); the animation keeps the
+  touchdown grade. INFERRED from the retail recording's touchdown o values and the user's RPCS3 clip, not traced in TU3.
+  New config.ini keys (playtest_config.hpp, defaults written into new files): clean_landings = retail | strict (strict = old
+  tick; --clean-landings), score_multiplier = on | off (off = no multiplier / line anywhere; --score-multiplier). Replays:
+  held BS Grab 28 CLEAN (was 26), 360 Hardflip Dark Catch -> Dark Late Heelflip 550 CLEAN (was 500, 3 runs), kickflip out of
+  a manual 159 (was 148); plain/FS grab/straight flips and a 6.7-deg landing unchanged.
+- Build: build/playtest Release ALL exit 0 (build-score-parity-all.log). ctest 208/230 (ctest-score-parity.log): failures
+  not from this change: playtest_config_exposure (test expects max_fps 300, committed default 60), rendering_scene
+  (University.s3collision missing), and 20 exit-0xc0000409 tests in libraries this change does not touch (challenge / missions
+  / CAS / retail_stats; skate3_challenge_db_check exits 0 when run directly). Not investigated.
+- Installed to G:\Skate 3 recomp\Skate 3 CE GPU Limit\skate 3.exe, sha256 D5E6E771...B421 (sce-build.json updated). Rollbacks:
+  skate 3.exe.before-score-parity (= 1B1347B7...64C7, the previous camera-parity build) and gamedata\sce-build.json.before-
+  score-parity. Same tree, so every earlier feature is in; also ships the env-gated SKATE3_SELECTOR_TRACE diagnostics
+  (air_trajectory.cpp / known_air.hpp, clean-landing session) and the score trace stance column. Nothing committed.
+- Open: flick-out board ~4-7 deg off after board-flipped dark catches is now mostly inside the clean window but the cause
+  (player-yaw drift 0 -> ~37 deg in those airs) is not found; offline career challenges still keep the multiplier unless
+  score_multiplier = off; the d7 boundary flick (flick-out starting on the DarkCatch -> InAirDark tick) is still dropped.
+- Rounds 4-6 (same day; research/SCORE_PARITY_CLIPS.md): clean grade now regraded on the first three ground ticks after
+  touchdown (graph_skater.cpp score_landing_wait = 3; scoring FrameInput::reward_delay_extra so the reward waits).
+  Near misses on flips / drops / grabs now CLEAN; crooked (k1) and spinning (n1) landings still not. INSTALLED
+  DEBBDBF5...1932, rollbacks before-clean-three-ticks / before-clean-second-tick / before-score-parity. Test-only --map;
+  config clean_landings retail|strict, score_multiplier on|off. Recomp trace mod: F9 start/save, F8 discard,
+  pad_hook on (backups *.before-f9). Not tried by the user yet; nothing committed.
+- Round 7: vert cleans were graded and paid but the HUD never showed CLEAN (reward on the banking tick). score_feed now
+  shows the label when the grade is taken; window back to 2 ground ticks, TU3 reward timing. Screenshots: 144 CLEAN,
+  2,056 CLEAN. INSTALLED AA7AEE2F...E51F, rollback before-clean-hud. research/SCORE_PARITY_CLIPS.md Round 7.
+
+GLOW CARDS ADDITIVE (2026-11-30, branch gpu-load, Claude side session; user: "crazy z fighting on some of these bilboards", Skate 2
+New San Van downtown at night). Cause: glare / godray cards (families 41/42) went through SRC_ALPHA / ONE_MINUS_SRC_ALPHA as
+(light / peak, peak), dimming what is behind by the peak: a lamp's light shaft over a billboard showed as a grey wedge. Fix: BlendTriangle
+.additive; sort_blend_triangles puts them last (additive_first); vk_renderer draws that tail with map_blend_add_pipeline (ONE / ONE, no
+depth write, made on first use per map layout + capacity); map.frag outputs the light. Test test_glow_cards_drawn_last passes. Also added
+district_check --skate2-near (Skate 2 ISO, coplanar / name modes). Installed (SHA E66A4620...C91D); rollback skate 3.exe.before-glow-additive.
+Not checked in game by me. Not committed. (The Skate 1 decal pull entry below did not affect this billboard: it is Skate 2's map.)
+OPEN, user parked it ("just dont worry about it"): the billboard still cuts into its wall in a close shot after this build: the poster
+geometry itself passes through the wall (not coplanar per --skate2-near; maybe a hull/DMO placement). Not investigated further.
+
+SKATE 1 BILLBOARDS: RETAIL DECAL PULL (2026-11-30, branch gpu-load, Claude side session; user: "crazy z fighting on some of these
+bilboards", San Vanelona downtown at night)
+- Cause: Skate 1 decals (__skate1_decal) used Skate 2's decal bias in map.vert (clip z x 1.0002 = 2e-4 of the distance, ~6 mm at 30 m).
+  Skate 1's decal.vsh does Out.Pos.z -= 0.0001 * Out.Pos.z in [0, 1] depth; with its camera near 0.11 m (RECOVERED: Skate 1
+  skater.vlt camera NearClipMin = NearClipMax = 0.11, `skate3_district_check --skate1-attrib <iso> camera NearClipMin`) that is ~0.8 m
+  at 30 m, which hid billboards lying slightly behind their wall.
+- Fix: visual_material_flags::skate1_decal (bit 29) on __skate1_decal materials (visual_map.cpp); map.vert: clip z x (1 + 1e-4 (d - 0.11)
+  / 0.11) (exact in the infinite reverse-Z). Skate 2 decals unchanged. Test: rendering_tests test_skate1_decal_pull (flags + the pull
+  against decal.vsh at 2 / 30 / 120 m) passes; the run still stops later at the pre-existing islands check.
+- NOT confirmed that the billboard in the user's shot is a decal material (game held the log; no position). Installed in Skate 3 CE GPU
+  Limit (SHA 7C1352D5...087F); rollback skate 3.exe.before-skate1-decals + sce-build.json.before-skate1-decals. Not committed.
+
+DYNAMIC LIGHTING AT NIGHT NO LONGER WASHED OUT IN SAN VANELONA (2026-11-30, branch gpu-load, worktree mod-research/skate3-gpu-load, Claude
+side session; user: "whenever dynamic lighting is on the buildings look super pale and washed out")
+- Cause: San Vanelona (Skate 1 / Skate 2 maps) draws its world through Skate 2's PS_Fog_Bloom_Tone in map.frag:
+  (lit^2 x fog.a + fog.rgb) x exposure. Dynamic Lighting off: the sky tint afterwards scales that whole fogged result (fog included) by
+  the night sky's t^2. On: the sky tint is skipped (the live light is already in lit^2), so Skate 2's daylight fog colour went on at
+  full strength over night-dark walls: a pale blue-grey veil with lifted blacks (worse with distance).
+- Fix: map.frag scales the fog on a Dynamic Lighting pixel under a custom sky by t^2 + the night fill (the off path's factor), divided
+  by host_light_tint^2 (multiplied back at the end). No custom sky / Sky Lighting off: unchanged (the live light is the day's).
+- Check: skate3_host_graphics_check "Dynamic Lighting at night: Skate 2's fog takes the night like the off path" (CPU model with the
+  synthetic night sky + source guard): wall in fog, DL off 0.040, DL on before 0.225, now 0.040; PASS host graphics check.
+- Installed in G:\Skate 3 recomp\Skate 3 CE GPU Limit (SHA 550464BC...5DF8, built from this tree on top of the 83A439B1 glare-cards
+  build). Rollback: skate 3.exe.before-fog-night + gamedata\sce-build.json.before-fog-night. Not checked in game. Not committed.
+
+LANTERN GLOW CARDS DRAWN WITHOUT THEIR BLACK SQUARE (2026-11-30, branch gpu-load, worktree mod-research/skate3-gpu-load, Claude side
+session; user: "erm why the light thing got no alpha", Skate 2 Old Town lantern at night)
+- Cause: Skate 2's glare.default (177) and godray.spotlight (46) cards were read with alpha mode 0 and drawn opaque and lit. Fix:
+  renderer/src/visual_map.cpp blends them on HOST families 41 / 42 (visual_map.hpp host_family_glare / _godray); map.frag adds their
+  light (glare: texel; godray: texel^2 x |n.v|) as (light / peak, peak), unlit. Billboard not ported. research/modding/NEON_SIGNS.md.
+- Checked: incandescent / neon alpha unchanged (asserts in test_incandescent_keeps_own_light, which passes). skate3_rendering_tests stops
+  later at "Opaque: the two islands ..." (test_frustum_cull); it fails at HEAD without these changes too (pre-existing, not mine).
+- Installed in G:\Skate 3 recomp\Skate 3 CE GPU Limit (16:57, SHA 83A439B1...0680; includes HEAD's gpu_limit_on toggle). Rollback:
+  skate 3.exe.before-glare-cards + gamedata\sce-build.json.before-glare-cards (the 16:14 build). The game was running: its exe was
+  renamed, not overwritten; the new build is used on the next launch. Not checked in game. Not committed.
+
+COMMUNITY EDITION: BUG FIXES OF 2026-11-30 (branch `bugfix-nov30` from main 1e33d6c7, worktree ..\skate3-ce-edit-skater, session "Edit Skater changes"
+turned into bug fixes; user's list: "leave should have a confirm on it / challenge options needs a new icon (make yourself) / player character
+just doenst work / lods dont work when spectating / spectating in freeplay doesnt work / other skate 3 clients audio sounds off / player can
+open replay editor while in a challenge"). Full notes: research/BUGFIX_NOV30.md.
+- MERGED into the clone's main as ee07d35e (user: "commit this, merge into main and then reset up the branch"; 79c7ad5d + main 5540d78c merged
+  + test fixes, full ctest 233 / 233), NOT pushed to GitHub; the worktree stays on `bugfix-nov30` = main. Test folder `... - bug fixes` = build 995847
+  (refreshed from this merged main, 2026-11-30 night; the user's demos, profile and config kept). Everything below was written before the commit:
+- Done, built (deck viewer + cas / online_net / grain_player / online_boundary / asset tests pass):
+  Quit Session now asks (No / Yes, as Leave / End Challenge); Challenge Options has its own icon (ce_challenge_options_icon.hpp: chequered
+  flag over a cog, the Mods tile's cut-out style); Back no longer opens the Replay Editor in an online game (TU3's MP type 22 refusal);
+  the stream focus follows the watched skater while spectating (the LOD / streaming fix); Player List > Spectate in online free skate
+  (any player with frames, B / Backspace stops, this game's skater stands); the heard skater uses its own wheel type (the TU3 NPC rule
+  made two default-wheel players sound unlike) and a watched one writes the local board's inputs 11 / 13.
+- "Player character doesn't work" (the user: two clients in Custom Cosmetics each saw their OWN skater twice; after leaving and joining again
+  the other's showed, "but something is clearly wrong"): `checked_profile_text` refused the whole created-skater text at the first line type
+  it did not know (`tint ... whole`, `skin`, `stamp_png`, written by the hex-colour / Custom Cosmetics work), so both games sent the stock look,
+  both slot keys were "default" and no puppet was rebuilt ("its puppet already shows it"). Fixed (the lines are kept / dropped, the refusal
+  names its line, the puppets' start key is `bundle:<file>` when the own character is not the stock one); online_net tests pass. NOT run with two
+  clients; what was "clearly wrong" after the rejoin is not known: needs the user's retest (log lines "ONLINE look of ...", "ONLINE look for puppet N built").
+- Checked live afterwards (hidden clients on a local skate2-server, recorded as a video the user got): the Quit Session popup, the icon in the
+  real crossbar, Player List > Spectate (B on the pad stops it), Back refused online ("BACK_REPLAY refused: online game"). NOT seen or heard:
+  the LOD fix on a far skater and the audio change (compiled and read only). Still open from the audio audit:
+  seams / AEMS rolling / foot-drag / body impacts are local-only, the flip whoosh runs on a private mixer, reverb / ambience follow the local
+  skater while watching. Test hook added: `--menu-input "F:padbtn=<A|B|X|Y|BACK|START|LB|RB>[:frames]"` (a hidden run has no pad).
+- F10 IN A CHALLENGE (user, same day, "not really a bug but you can work on it": "if you're in a challenge either online or party play and you
+  click f10 after its your round make it save the full last run instead of saving the flashback length"): `replay/demo/.../challenge_run.hpp`
+  (`ChallengeRun`, test `challenge_run_tests`) + main.cpp (F10 block, `challenge_run.tick` in `demo_recorded_tick`): F10 saves this player's last
+  run (`...-run.s3demo`, "Saved your last run <length>"), see research/DEMO_FILES.md "F10 IN A CHALLENGE" and docs/DEMOS.md. Party Play keeps a
+  history now (clips "NOT VERIFIABLE: Party Play"). Checked in a hidden Party Play S.K.A.T.E.: F10 at tick 3760, 241 ticks into the next player's
+  turn, saved the round that had just ended (ticks 2050 to 3519).
+- GAME SETTINGS > MODS > OTHER (user, 2026-11-30, "make the toggles like online speed, fps cap, v10 bounce and any other game altering shi
+  togglable in game ... put in the mods section under other" and "add a setting for levels of msaa so it can be turned off"):
+  `ModManager::set_other_rows` + main.cpp's block before `mod_manager.load_all()` + `tools/deck_viewer/other_settings.hpp` (test
+  `other_settings`): rows Frame Rate Cap, Online Speed, 1.0 Bounce Pop, Barrier Break, Brightness, Button Prompts (at once), Anti-Aliasing,
+  World Objects, Living World, Speed Wobble, Speed Camera Shake ("(next map)"). Each writes its config.ini key and `g_session_config`
+  (applied after the argument loop: every map re-parses the arguments). MSAA: new config.ini `msaa = off|2|4|8|16` (default 4); the
+  renderer is carried between maps, so a changed level drops it at the next map load (`DebugViewer::renderer_has_msaa`, `MSAA the
+  carried renderer has another level ...`) and a new one is built on the same window. Checked in hidden runs: all 11 rows (log lines
+  `OTHER ...`, config.ini keys written, screenshots), 4x -> 2x then Play Mode reload = `msaa=2x` renderer, `msaa = off` start = `1x`.
+  Not run: a real window / pad, a launch with no config.ini, the 8x level on another GPU. Notes: research/BUGFIX_NOV30.md, docs/MODDING.md.
+  The Other page is a HOST-DRAWN GRID, two settings to a line with a faint line between (user: "two sides per line"): `HostSettingsScreen::columns`,
+  `OptionsScreen::grid` / `grid_input` (the game's own controls: left / right change the value, up / down walk the cells down the left column
+  then the right, A next value, X previous, B back; the cursor's text glows line by line with the game's chevrons round the value),
+  `PauseMenuHost::render_options_grid`. The card is the USER'S ART
+  (they edited the empty retail Mods card we sent, local/ui-art/mods_panel_empty_4k.png): assets/art/other_panel/other_panel.png, embedded
+  (assets/CMakeLists.txt, other_panel_art.hpp), drawn as three bands; flat quads are only the fallback.
+- WRAPPED ROWS (user: "the wordwrap you did is half assed you can select the next line down of the wrap"): `ChallengeMapModel::Item::continuation`
+  + ChallengeMapScreen::input (up / down skip a wrapped row's later lines); checked on the empty Sessions tab only (research/BUGFIX_NOV30.md).
+- HUD COLOURS (user: "driftys recolor mod ... missing the fakie and switch text plus those arrows"): apt_renderer.cpp `emit` puts `mcSwitch`
+  (trickdisplay2) and `mArrowleft` / `mArrowright` on the accent (glow swatch) layer; the Other page follows both swatches. ALSO FIXED: the
+  score feed's stance flags (switch showed nothing, only fakie did): `{sw, fk}`. `skate3_hud_colour_check` covers the arrows, the word and
+  the table; not checked in play. Notes: research/BUGFIX_NOV30.md.
+- HUD COLOURS FOLLOW-UP (user's two Edit Skater screenshots: "this needs its color changing, and the arrow on the right is off color"): slider
+  segments (`mNotchHolder`) joined the accent layer, and the arrow names match without case (Edit Style's `mArrowRight`); test aid
+  `SKATE3_APT_TRACE=1` lists a screen's shapes at each `shot=`; checked in hidden Edit Skater runs with Red / Red. Notes: BUGFIX_NOV30.md.
+- F10 RUN LENGTH (user: "saved run with f10, should only save the length of the run atm it saves the last like 50s when the run was 35"): the run
+  is now the time the skater is free (unpinned) until the round's timer runs out / the pin comes back, not from the challenge's start;
+  `ChallengeRun` rejoin (5 s) + tests, `run_timer_counting` in main.cpp. Checked in a hidden solo Spot Battle (BUGFIX_NOV30.md "LENGTH").
+  Test folder `... - bug fixes` refreshed in place = build 345464 (this + the slider / arrow recolour); the user's demos, profile, config kept.
+- F10 FOLLOW-UP (user: "should say saved your last run not saved xx seconds also it just didnt save a demo for me?"): the notice is "Saved your
+  last run"; the user's log shows F10 never reached the save code in a second game (no log line at all): F10 (a system key) now stays out of
+  DefWindowProc and F9 / F10 use `take_key_press` (latched). Not reproduced with posted key messages; `DEMO F10 pressed ...` is logged now.
+  Notes: research/BUGFIX_NOV30.md "F10 follow-up". The test folder (the user renamed Edit Skater to `... - bug fixes`) refreshed in place =
+  build 710774 with this; the user's demos\ and profile untouched.
+- Test folder (user: "i wanna test it is there a test build?"): `<clone>\.TESTING BUILDS\Skate 3 Community Edition - Edit Skater` refreshed in
+  place = build 461493 (every item of this branch's uncommitted work: Other page + MSAA, wrapped rows, F10 run, HUD Colours; make_test_folder.py
+  `--skip-launcher-build --no-addon-install --online-key-dir <cpp>\private\online`; launcher.exe is still the 29/11 one, it verifies against
+  gamedata\sce-build.json). Smoke from gamedata\ (hidden, muted, no pad, scratch profile): msaa=4x, SHUTDOWN clean, validation 0; the run's
+  local\ + private\ removed, config.ini / last_run.log / profile unchanged. The folder's config.ini has no `msaa` key yet (defaults to 4).
+- The Import Skater / Swap Skater commit is separate: `edit-skater-no-import` 005bda5a (not merged).
+
+COMMUNITY EDITION: MERGE OF DRIFTY'S GPU-LOAD WORK (eaa97ba0) WITH PERFORMANCE MODE (76aa22d1) (2026-11-30, CE main session; the
+user in ce-mods-a: "cool looks good push it"; GitHub main had moved from 1e33d6c7 to Drifty's eaa97ba0 meanwhile, so merged, not forced).
+- Conflicts: both sides added a world depth pre-pass in the same pipeline slot (mp_depth_prepass) and a Video Settings row with id
+  101 after FPS Counter; HANDOFF entries at the same place.
+- Depth pre-pass: one pipeline, depth_prepass_pipeline. The Performance Mode set's is optimization's (map_worldinvariant.vert +
+  depth_only.frag), every other set's is Drifty's (map_world.vert + map_depth.frag). draw_scene: in Performance Mode only its pre-pass
+  runs, on the Range::prepass ranges; Drifty's runs only with Performance Mode off and this frame's set not the Performance Mode one
+  (frame_off bit 262144). Never both in one frame.
+- Drifty's sort_world_nearest_first (retail maps: nearest model first) rebuilt the ranges without Range::prepass, so the Performance
+  Mode pre-pass would have drawn nothing on retail maps: its pieces now carry their range's flag and are not joined across it.
+- Video Settings: FPS Counter, Colour Grade (101, Drifty's place), Performance Mode (102, after it). config.ini keeps both keys.
+- Bloom composite: Drifty's colour_grade_enabled mask together with Performance Mode's bloom-off flag.
+- Drifty's entries follow as written: NEON SIGNS and UNIVERSITY LAMPS below the optimization entries; SKATE 1 LODS, COLOUR GRADE
+  TOGGLE and OPTIMIZE PASS (+ GPU LIMIT TOGGLE) at the end of this file.
+- Also: map.vert reads host_ocean at 30352 (was 18064: Drifty's 32 x 32 lamp grid grew ShadowUniform by 12288; the static_assert
+  caught it). Two tests already failing on GitHub main eaa97ba0 now follow Drifty's changes: playtest_config "other keys still
+  read" (the default max_fps is 60 now) and rendering_scene's HOST block group (0x40000000 | material, add_host_clusters).
+- Checked (build/game, hidden, University, fixed camera 290,78,-430 -> 312,76,-441, tick-paced still, --no-living-world):
+  ctest 232/232, launcher pytest 159; normal shaders frame variant 0x170 vs SKATE3_MAP_VARIANTS=0: 0 px; Performance Mode
+  (variant 0x7fffd) with Drifty's sort vs SKATE3_WORLD_SORT=0: 0 px; world fragments per pixel in Performance Mode 1.56 with the
+  sort, 1.62 without (= research/PERFORMANCE.md's University figure with the pre-pass; 1.79 without it), normal mode 3.46;
+  the Performance Mode still looked at (trees whole). NOT checked: --validation, DownTown / night / custom maps after the merge, the Video Settings rows by hand, timings.
+
+COMMUNITY EDITION: PERFORMANCE MODE (2026-11-30, branch `optimization`, worktree ..\skate3-ce-blender-challenges; session ce-mods-a;
+user: "make a performance mode aim for it to look close to retail ... aim for the highest FPS while keeping the game playable", "like no
+shadows low render distance anything to make it run better", "go for 1500", "its gotta be at 1440p", "Fix the simple shader have this as
+a toggle ... keep the normal shaders too for when it's toggled off"). research/PERFORMANCE.md 9; docs/MODDING.md.
+- Done: Game Settings > Video Settings > Performance Mode (after FPS Counter), config.ini `performance_mode` (added once
+  to an old file so the launcher lists it), `--performance-mode on|off`. On: the overhaul paused (its settings kept, Enabled reads
+  Paused), no shadows / bloom / glow paint, the simple shader (map.frag OFF_PROGRAMS: world + characters on the plain path with a
+  light curve fitted to the programs' output; sky and water programs kept), a depth pre-pass, render distance 300 m (water and big
+  meshes kept), shadow atlases recorded once, the x1.41 composite in place, no MSAA from the next start. Native resolution.
+- Also: remembered pipeline variants no longer delay the frame's own (a cold one cost ~27 s every launch); bloom's chain skipped when
+  bloom is off (same picture).
+- Measured (4070 Ti SUPER, 1440p native, hidden): DownTown ~585 -> ~1,400-1,480 fps, University ~430 -> ~1,120-1,240 fps.
+- Checked: normal shaders 0 px against main's exe (DownTown, University); Performance Mode screenshots vs the normal shaders (DownTown,
+  University, Industrial harbour); ctest 232/232 (mods_check covers Paused and the lighting; playtest_config the key; rendering none).
+- NOT checked: the Video Settings row by hand; night; custom / Skater XL maps; a high view of the 300 m cut; the last two changes'
+  speed (water programs kept, keep_far) because a testing build of the game was using the GPU; the in-game row's MSAA note.
+- User tested the test folder (.TESTING BUILDS\Skate 3 Community Edition - Performance Mode): "cool looks good push it".
+- Open: University short of 1,500 (alpha-tested trees' overdraw); the sky program holds the world variant at ~112 registers.
+  Committed on `optimization` (with THE OCEAN and FRAME FEATURE VARIANTS); main fast-forward and push asked of CE main.
+
+COMMUNITY EDITION: THE OCEAN: A SEA SHADER FOR THE HARBOURS (2026-11-30, branch `optimization`, worktree ..\skate3-ce-blender-challenges;
+session ce-mods-a; user: "the water near industrial at naval looks really wrong have that have a separate shader ... go as hard as you
+can on making it look cool and then we'll tone it down for performance after"). research/WATER.md 7c.
+- Cause: Industrial's sea plane is at -7.707 but its waterline (the pilings, the retail ocean.reflection fake reflections) is -6.50;
+  the overhaul's water reflected at the plane and bent it hard, so fakes, real reflection and floating pilings all showed.
+- Done: water_ocean flag (ocean.default + the horizon backdrop); map.frag host_ocean_colour (16 waves + noise filtered
+  into roughness, planar reflection at the waterline, Fresnel, GGX sun + glitter, crest light, whitecaps, shore foam, caustics on
+  what stands over the sea); map.vert lifts the sea to its waterline; ocean.reflection hidden with the overhaul's water;
+  vk_renderer.cpp build_ocean_field (shore distance field, map binding 19, frame block host_ocean / host_ocean_field); planar
+  reflection tile 1280 x 720. SKATE3_WATER_TRACE=1 lists water materials.
+- Checked: screenshots (Industrial pier / under it / promenade / bay, University reservoir, Downtown horizon); ctest 232/232;
+  0 validation messages. Cost at the naval view 1440p: +0.41 ms GPU with the overhaul's water.
+- Water section (user: "add a water section in the graphics overhaul have presets for quality on the water with manual toggles
+  too"): Options > Mods > Graphics Overhaul > Water: Water Quality Low / Medium / High (default) / Ultra (Custom when a part is
+  changed), Live Reflections, Ocean, Reflection Detail (640x360 .. 1920x1080, fixed-size images: resizing in the frame lost the
+  GPU), Fine Waves, Shore Foam, Caustics, Sun Glitter, Whitecaps, Crest Light; saved and in presets; each a variant mask bit.
+  docs/MODDING.md (table), research/WATER.md 7c; mods_check covers the page.
+- Open: the skater is not reflected; night not looked at; the presets' costs not measured in a clean A/B. Committed on `optimization`.
+
+COMMUNITY EDITION: GPU LOAD: FRAME FEATURE VARIANTS OF THE MAP PIPELINES (2026-11-30, branch `optimization` from main 1e33d6c7,
+worktree ..\skate3-ce-blender-challenges; session ce-mods-a; user: "some play testers are reporting the game is eating there GPU
+massively like they can't even screenshare on discord, he's on 3070 too", "Even capping the FPS doesn't fix it", "1. Including driftys
+graphics mod as it's pretty big performance tank"). research/PERFORMANCE.md 4.16 and 8.
+- Measured (section 8): a cap does cut the load here (University 1440p 58% at 300, 24% at 60), video memory 1.3-1.7 GB and flat;
+  a 3070 is at full load above ~250 fps at 1440p / ~125 at 4K. A 60 cap that still breaks Discord points at the capture path
+  (NVIDIA "Vulkan/OpenGL present method: Prefer layered on DXGI swapchain"), not checked on a 3070; the tester's numbers were asked for.
+- New diagnostic SKATE3_SHADER_STATS=1 (driver register counts): world map.frag 151 registers, character 168 + spills.
+- Done: map.frag `s3_frame_off` (constant_id 1) gates the HOST / Graphics Overhaul blocks; vk_renderer.cpp
+  map_frame_off / select_map_variant / compile_map_pipelines(layout, mask, workers): a pipeline set per frame mask, compiled in the
+  background, remembered in local/cache/map-variants.txt; SKATE3_MAP_VARIANTS=0 off. GPU per frame 13-19% lower where an overhaul
+  setting is off (University 2.53 -> 2.17 ms, DownTown 2.24 -> 1.85 ms, 1440p), ~3% with everything on.
+- Checked: 0 px paused screenshots off vs on in six scenes (University x3, DownTown x2, snow sesh pack); ctest 232/232.
+- Open: the overhaul's own costs when on (lamps ~0.5 ms, Dynamic Lighting + heavy fog ~0.5 ms, water planar reflections ~0.45-0.6 ms
+  at the University channel); material split (stand-in path ~0.3 ms); the character shader. Committed on `optimization`.
+LANTERN GLOW CARDS DRAWN WITHOUT THEIR BLACK SQUARE (2026-11-30, branch gpu-load, worktree mod-research/skate3-gpu-load, Claude side
+session; user: "erm why the light thing got no alpha", Skate 2 Old Town lantern at night)
+- Cause: Skate 2's glare.default (177) and godray.spotlight (46) cards were read with alpha mode 0 and drawn opaque and lit. Fix:
+  renderer/src/visual_map.cpp blends them on HOST families 41 / 42 (visual_map.hpp host_family_glare / _godray); map.frag adds their
+  light (glare: texel; godray: texel^2 x |n.v|) as (light / peak, peak), unlit. Billboard not ported. research/modding/NEON_SIGNS.md.
+- Checked: incandescent / neon alpha unchanged (asserts in test_incandescent_keeps_own_light, which passes). skate3_rendering_tests stops
+  later at "Opaque: the two islands ..." (test_frustum_cull); it fails at HEAD without these changes too (pre-existing, not mine).
+- Installed in G:\Skate 3 recomp\Skate 3 CE GPU Limit (16:57, SHA 83A439B1...0680; includes HEAD's gpu_limit_on toggle). Rollback:
+  skate 3.exe.before-glare-cards + gamedata\sce-build.json.before-glare-cards (the 16:14 build). The game was running: its exe was
+  renamed, not overwritten; the new build is used on the next launch. Not checked in game. Not committed.
+
+NEON SIGNS KEEP THEIR BRIGHTNESS AT NIGHT (2026-11-30, worktree mod-research/skate3-gpu-load, branch gpu-load, Claude side session;
+user: "can u make it so all the neon signs in the game keep there neon brightness when set to night time").
+- Cause: night is the Graphics Overhaul's night HDRI (or Sky Brightness down). map.frag's sky tint multiplies every lit world pixel by
+  host_sky_level (and adds lamp share), so the retail lit signs went as dark as the walls. In TU3 those signs are every
+  material_incandescent collection (incandescent.default / backlit / backlituvscroll / videoscreen / transparent; effects
+  baseincandescent / scrollincandescent / videoscreen / transparentincandescent, docs/rendering/ATTRIBULATOR_MATERIALS.md), whose
+  pixel programs are unlit (i_diffuse x m_params, no lightmap / sun): RECOVERED that they do not depend on the light level.
+- Fix: renderer/src/visual_map.cpp sets visual_material_flags::host_emissive on every retail `incandescent.*` material, the flag a
+  custom map's emission already uses, so map.frag leaves the sky tint, Dynamic Lighting, lamp light and lamp-head glow off them:
+  they draw as by day while the rest of the world darkens. No shader change. Not covered: Skate 1 worlds' decalincandescentmap
+  overlays (marked only as __skate1_decal) and neon painted with a non-incandescent material (Glow Painter covers those).
+- Test: skate3_rendering_tests test_incandescent_keeps_own_light (PASS 1168, University group skipped: no private/University.s3collision);
+  log rendering-tests-neon.log; build build/playtest Release, log build-neon-night.log.
+- Installed: G:\Skate 3 recomp\Skate 3 CE GPU Limit\skate 3.exe (SHA D3DF1F85...2BF1, sce-build.json rewritten); rollback
+  skate 3.exe.before-neon-night + gamedata\sce-build.json.before-neon-night. NOT checked in game (no game boot). Nothing committed.
+- Round 2 (user screenshot: University PCU Tickets OPEN sign still dark): that sign is not incandescent. It is on
+  obj_Signs_GL_UN_CCshops_02 drawn by environmentsimple.alphatest. tools/neon_dump (local research tool, added to the root
+  CMakeLists) dumped every material and exported 180 sign pages of University / DownTown / Industrial: the only neon pages left on a
+  lit program are CCshops_02 and DownTown's JorgenBrwRed (BREWERY). New flag host_neon_page (bit 23, look-slot byte, never with
+  colorize) on those; map.frag shows their saturated texels at their own hue x1.35 after the lighting, before the fog.
+  research/modding/NEON_SIGNS.md has the evidence and counts.
+- AUTO LAMPS REMOVED (user: "also get rid of all the lights on the skate 1 map and completely remove the auto lighter", "and get rid
+  of the skate 2 map lights"): viewer/src/debug_viewer.cpp no longer runs find_host_lamps; the district's HostLamps is published
+  without heads (district name kept for the Graphics Overhaul). Lamp lists, custom-map lights and Glow Painter bulbs still light;
+  Skate 1 / Skate 2 maps have no list, so no lamps. docs/MODDING.md and research/modding/STREET_LAMPS.md updated.
+- Round 2 checks: skate3_rendering_tests PASS 1171 (new neon-page asserts). skate3_mods_check now dies with 0xC0000409 right after
+  "each switch is reported for the launcher's config" (front end load), 28 ok; it does the same with this round's C++ changes backed
+  out (bisected), so it is environmental / pre-existing since the 10:50 glow run (192 ok). Not debugged. Installed 12:20 build:
+  SHA 1D41AA09...1BF8; rollback skate 3.exe.before-neon-pages + gamedata\sce-build.json.before-neon-pages. Not checked in game.
+
+UNIVERSITY LAMPS REMOVED + GLOW PAINTER LAMP BULBS (2026-11-30, worktree mod-research/skate3-gpu-load, branch gpu-load, Claude side
+session; user: "get rid off all of the lights in the uni district and keep them backed up somwhere else i want you to make a glow
+painter type tool when i can draw the lightbulbs on the texture of the lamp posts and it then emits and has all the settings the
+current lights have"). research/modding/STREET_LAMPS.md "University lamps removed; painted lamp bulbs", docs/MODDING.md Glow Painter.
+- University: modding/data/lamps/University.txt keeps only the 8 floodlights (user: "keep the flood lights in uni but only them"),
+  so no lamps and no detected lamps. DownTown and Industrial lists are empty too (user: "just do the same with indust and
+  downtown"; they had no floodlights); backups in G:\Skate 3 recomp\Lamp Backups\<District> 2026-11-30. CE Latest
+  (no rebuild) gets the same through a player file: builds/latest-skate1-spawn/gamedata/cache/files/local/mod-data/graphics-overhaul/
+  lamps/University.txt. Backup of all 30 University lists found on G:\ (5 versions) + the detected heads as a list:
+  G:\Skate 3 recomp\Lamp Backups\University 2026-11-30 (README, MANIFEST).
+- Glow Painter (already in GitHub main) gains Light per texture (Off / Small / Medium default / Large, .s3glow v3): a lamp texture's
+  paint glows with the street lamps (Auto / On / Off, Lamp Temperature) and every painted bulb on every placed copy of the texture is a
+  street lamp light (brightness, temperature or the paint's colour, lamp shadows, bloom). Controller painting at the screen's centre
+  (A pick / hold paint, LB / RB brush, X erase, Y repick, Back undo, LS Light, RS twice Clear, B close); mouse Light and Clear buttons.
+  Both editors keep the street lamps lit while open.
+- Code: renderer host_glow_paint.* (painted_lamps, publish_glow_lamps, publish_glow_paint_picker), vk_renderer.cpp (lookup bit 31,
+  word 0 = lamp level per frame), paint_glow.glsl / map.frag / paint_emission.frag, debug_viewer.cpp (picker published per map),
+  modding glow_painter.hpp, builtin_mods.cpp (refresh_painted_lamps, show_lamps adds them). Test: skate3_mods_check.
+- NOT checked in game: the bulbs' look at night, light count / spread on a fully painted University, rebuild time on a big district.
+- Installed: G:\Skate 3 recomp\Skate 3 CE GPU Limit\skate 3.exe (D:\Skate 3 (PC stays usable) shortcut), gamedata\sce-build.json SHA rewritten; rollback skate 3.exe.before-glow-painter + sce-build.json.before-glow-painter. skate3_mods_check 192 ok (mods-check-glow.log); build logs build-glow-painter.log / build-glow-check.log.
+- Nothing committed. The gpu-load worktree's other changes (GPU limit) are another session's, also uncommitted.
 
 COMMUNITY EDITION: SKATER XL GRIND SPLINES: TOO LOW, NO COLLISION UNDER (2026-11-29, branch `skaterxl` from 11e89ac3, worktree
 ..\skate3-ce-skaterxl (removed); session ce-skaterxl-bugs; user: "theres a major issue with splines, alot are placed too low and so sliding
@@ -1255,3 +1868,47 @@ Example: `git show 8c13399c:HANDOFF.md | sed -n '87,98p'` prints the PLAYSTATION
 - MISSION AUDIT CHECKPOINTS: spline join, result routing, merged audit + parity scope, end-challenge routing (Codex) (2026-11-07..08) - 8c13399c L10055-10184; research/MISSION_SYSTEM_AUDIT.md
 - CUSTOM LOGOS IN THE LOCAL CE CLONE (Codex) (2026-11-17) - 8c13399c L10186; research/modding/CUSTOM_LOGOS_CE.md; open: deck / hat visual testing
 - NATE POP LANDING INVESTIGATION + RPCS3 COMPARISONS (Community Edition, Codex) (2026-11-21) - 8c13399c L10188-10459; research/NATE_POP_TIMING.md
+
+SKATE 1 LODS + BACK-FACE CULLING (2026-11-30, Claude side session; user: "pls make the skate 1 map use its lods and use backface culling").
+- Uncommitted in this tree (on top of the neon session's uncommitted work). Built build/playtest Release (build-skate1-lods.log, 0 errors).
+  NOT installed into Skate 3 CE GPU Limit. research/SKATE1_WORLD.md "Detail levels" has the rule, sources and checks.
+- Files: assets/include/skate3/assets/skate1_world.hpp, assets/src/skate1_world.cpp, assets/include/skate3/assets/world_district.hpp,
+  assets/src/world_district.cpp, renderer/src/visual_map.cpp (__skate1_cull), viewer/src/debug_viewer.cpp (skate1_lod_residency, Skate1Lod).
+- Hidden runs from build/skate1-lod-test (hard-linked Skate_3.iso, copied config.ini, own profile): Z_Zen 12 high / 204 low, X Games
+  7 high / 209 low, frames whole, validation 0. Not covered: skate3_district_check not rebuilt; no unit test for read_skate1_stream_lods.
+- Installed 2026-11-30: G:\Skate 3 recomp\Skate 3 CE GPU Limit\skate 3.exe (SHA 394A2339...20F8, sce-build.json rewritten); rollback
+  skate 3.exe.before-skate1-lods + gamedata\sce-build.json.before-skate1-lods.
+
+COLOUR GRADE TOGGLE + REPLAY EDITOR GRADE (2026-11-30, Claude side session; user: "make the map colour correction thing a toggle in
+video settings and make it so it appears in the replay editor"). Uncommitted, built (build-colour-grade.log, 0 errors), NOT run, NOT installed.
+- Why the editor had no grade: its frames set FrameParams::ice_postfx, so the park / ICE post chain (park_postfx.frag, uber stage 4)
+  replaces the fast uber (bloom.frag stage 5), and only the fast uber sampled the colour LUT.
+- Now: park_postfx.frag binding 5 = the colour LUT (written by ensure_park_post_targets / update_colour_lut via write_park_post_lut);
+  push w = 1 on the uber stage of an ICE frame with the grade on: the same LUT lookup as bloom.frag (HOST; park worlds without ICE unchanged).
+- Toggle: VulkanRenderer::set_colour_grade_enabled masks both; DebugViewer::set_colour_grade; OptionsScreen row_colour_grade (101) after
+  FPS Counter in Video Settings (screens 4 / 6) "Colour Grade On/Off"; config.ini colour_grade = on/off (playtest_config), saved on change.
+- Test plan: hidden run --demo-record, then --demo-play (opens the editor at the end) with --mission-shot-every, colour_grade on vs off.
+- Tested (hidden, build/skate1-lod-test): Skate 1 X Games clip via --demo-buffer-at, --demo-play opens the editor; config colour_grade on vs off: editor frames differ by mean 5 / 8 / 20 (RGB), on = the X Games cube's warm look; validation 0. University shows no difference (its cube cc_financial.rgb is missing in this build: pre-existing). The Video Settings row itself was not driven in a run.
+- Installed 2026-11-30: Skate 3 CE GPU Limit\skate 3.exe (SHA F0F89CF6...8221, includes the Skate 1 LOD work); rollback skate 3.exe.before-colour-grade + gamedata\sce-build.json.before-colour-grade.
+
+OPTIMIZE PASS (2026-11-30, Claude side session; user: "optimise the shit out of the game"). Uncommitted, built (build-optimize.log), NOT installed.
+- Measured (hidden, uncapped, build/skate1-lod-test, SKATE3_GPU_TIMING / GPU_PASSES / FRAME_PROFILE; scratchpad perf.ps1 / perf2.ps1).
+  User config caps the GPU at gpu_limit 75 (frame ~= GPU / 0.75): GPU time is what raises fps. 1440p University GO on: GPU 4.0 ms
+  (world 2.4, skater+board 1.07, reflection 0.12, post 0.12); GO off 3.4; MSAA 1 saves 0.25.
+- 1. renderer/src/visual_map.cpp sort_host_runs_spatially (called in debug_viewer after attach_map_islands): maps without TU3 islands
+  get each opaque material run in Morton order, so HOST cull blocks are full. Skate 1: 489,705 -> 237,117 blocks; 900p frame 3.54 -> 1.90 ms.
+- 2. add_host_clusters: blocks of one material run share a ClusterGroup (0x40000000 | material): one test per off-screen / non-resident run.
+  Skate 1 1440p cull_ms ~1.0 -> 0.71.
+- 3. Depth pre-pass (renderer/shaders/map_depth.frag, pipeline mp_depth_prepass, map.vert `invariant gl_Position`): plain opaque world
+  depth first; exact with the GREATER_OR_EQUAL world test. University 1440p world 2.40 -> 2.27 ms, GPU 4.03 -> 3.90. SKATE3_DEPTH_PREPASS=0 = off.
+- Not done: character / board pass (~1 ms at 1440p, ~0.5 ms fixed), Graphics Overhaul cost (+0.6 ms), translated world uber-shader.
+- Installed 2026-11-30: Skate 3 CE GPU Limit\skate 3.exe (SHA 96AD76A1C5563A00E66560F6CE4550B5BD0E44DC776286360F53682DE2D068F7); rollback skate 3.exe.before-optimize + gamedata\sce-build.json.before-optimize.
+- 2026-11-30 later (user: "85 fps with the custom renderer is just not going to cut it", then "just keep the optimisation u got now"):
+  profiled with the user's own Graphics Overhaul storage (copied into build/skate1-lod-test). Per-feature A/B at 2560x1377: street
+  lamps cost 3.3 ms of 7.2 ms GPU (every other feature <= 0.3 ms). Lamp grid 16 x 16 -> 32 x 32 cells and a circle (not square) stamp
+  per lamp (vk_renderer.cpp build_lamp_grid, map.frag host_lamp_mask, ShadowUniform stride 64 KB): GPU 7.2 -> 6.25 ms, 85 -> 101 fps
+  at gpu_limit 75 (141 fps at gpu_limit 100). Exact: the shader's own range test decides each lamp's light. Tried and reverted: a
+  subgroup-uniform lamp loop (subgroupOr of the masks): no gain. Not done: the remaining ~2.3 ms of lamp shading.
+- Installed 2026-11-30: Skate 3 CE GPU Limit\skate 3.exe = 3f602641 (SHA 55CD042C...50AE, sce-build.json rewritten); rollback skate 3.exe.before-lamp-grid + gamedata\sce-build.json.before-lamp-grid.
+- GPU LIMIT TOGGLE (2026-11-30, user: "make the gpu limit thing a toggle in dev settings"): config.ini [dev] gpu_limit_on = on/off (playtest_config.hpp; main.cpp: off = no limit whatever gpu_limit says). Launcher Settings > Developer shows it; game_settings_panel.py DEV_KEYS_ADDED adds the line under [dev] to an older config.ini. Game built; launcher.exe NOT rebuilt (no PyQt5 in the system Python, skate-3-community-launcher\.venv points at another PC's Python).
+- Installed 2026-11-30: Skate 3 CE GPU Limit\skate 3.exe (SHA 83A439B1...0680) + launcher.exe (8B831312...3CB1, built with mod-research\launcher-build-venv) = eaa97ba0; rollback *.before-gpu-toggle (exe, launcher, sce-build.json).

@@ -23,6 +23,8 @@ struct HostSettingRow {
     std::function<void(int direction)> change; // left (-1) / right (+1)
     // HOST (Community Edition): an `option` row that acts on A and shows no value ("Render", ...).
     std::function<void()> activate;
+    // HOST: A on a selector row steps it like Right does (an On / Off row: A toggles it)
+    bool select_toggles = false;
     // HOST: a typed value: an `option` row titled "<title>: <text()>" whose A opens the text entry popup over the screen
     // (OptionsScreen::text_popup, the one text-entry framework) with text() in it; the accepted text goes to `typed`.
     // max_length characters of valid_characters (empty: letters, digits and space).
@@ -34,6 +36,11 @@ struct HostSettingRow {
 struct HostSettingsScreen {
     std::string owner, id, title;
     bool listed = true; // an entry in the Game Settings list; false = opened only from an `opens` row
+    // ==== Game Settings > Mods > Other ==== 2: the host draws the rows in two columns, side by side, with a faint line between them
+    // (OptionsScreen::grid; the retail list has one column): the first half of the rows down the left, the rest down the right. It is
+    // still one list to the cursor: up / down walk it (the left column, then the right one), left / right change the highlighted
+    // setting as in the game's own lists (its chevrons), A steps to its next value, B goes back.
+    int columns = 1;
     std::vector<HostSettingRow> rows;
     std::string key() const { return owner + "/" + id; }
 };

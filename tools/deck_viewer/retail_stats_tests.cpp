@@ -220,7 +220,9 @@ void test_frontend(const RetailFrontendFiles& frontend, const std::filesystem::p
         return native_career.invoke(AptValue::path("_global." + std::string(object)), method, {});
     };
     const auto career_row = get("Progression", "GetOverallCareerData");
-    check(career_row.object && career_row.object->items[2].to_number() == 17500, "career movie received stale board sales");
+    // (the Community Edition shows at least the top of the ladder: save_components.hpp shown_board_sales; the save holds 17500)
+    check(career_row.object && career_row.object->items[2].to_number() == static_cast<double>(shown_board_sales(17500)) &&
+          shown_board_sales(17500) == kMaxBoardSales, "career movie received stale board sales");
     const auto challenge_row = get("Progression", "GetOverallChallengeData");
     check(challenge_row.object && challenge_row.object->items.size() == 6 && challenge_row.object->items[3].to_number() == 1 &&
           challenge_row.object->items[5].to_number() == 1, "career movie received stale challenge tiers");

@@ -3,6 +3,7 @@
 #include "skate3/assets/hud_countdown.hpp"
 #include "skate3/assets/apt_script.hpp"
 #include <algorithm>
+#include <cctype>
 #include <stdexcept>
 namespace skate3::assets {
 HudCountdownScreen::HudCountdownScreen(std::shared_ptr<const AptMovieContext> movie) : movie_(std::move(movie)) {
@@ -48,7 +49,14 @@ AptValue HudCountdownScreen::invoke(const AptValue& object, std::string_view met
     if (object.text == "_global.ScreenManager" && method == "OnLoaded") { if (args.size() > 1) screen_ = args[1]; return {}; }
     if (object.text == "_global.HUDComponents" && method == "Countdown_GetCountdownTime") return AptValue::of("#" + std::to_string(count_));
     if (object.text == "_global.HUDComponents" && method == "Countdown_IsInStadium") return AptValue::of(false); // HOST: no stadium events
-    if (object.text == "_global.FELanguage" && method == "GetLanguage") return AptValue::of(apt_language());
+    // RECOVERED (the movie's mcNumber labels "#3" "#2" "#1" then "English" "Spanish" "German" "French" "Italian" "Dutch" "Japanese"):
+    // ShowCountdown("#0") goes to the GO frame named by FELanguage.GetLanguage, so TU3 answers the capitalized name. The port's language
+    // is kept lower case ("english") and its label lookup is exact, so GO never showed (mcNumber stayed on its first frame, the "3").
+    if (object.text == "_global.FELanguage" && method == "GetLanguage") {
+        std::string name = apt_language();
+        if (!name.empty()) name[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(name[0])));
+        return AptValue::of(name);
+    }
     if (object.text == "_global.Audio" && method == "PlaySound") { if (!args.empty()) sounds.push_back(args[0].to_string()); return {}; }
     missing_.insert(object.text + "." + std::string(method));
     return {};

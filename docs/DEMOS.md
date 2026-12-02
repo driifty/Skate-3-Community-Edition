@@ -17,6 +17,14 @@ the top right corner. Press **F9** again to save it: "Demo saved" and its length
 
 Press **F10** at any time to save the last two minutes (the replay buffer: it always runs): "Saved the last 2 min 0 s".
 
+In a challenge, Party Play or online, **F10 saves your last run instead**: the whole of it, from the moment your skater is free
+(after the intro scene, the round prompt and the 3-2-1) to where the round ended (its timer ran out, or the spot was owned, or the
+skater is held again; to now while it goes on), however long: "Saved your last run" (no length: it is a run, not a stretch of time), file `...-run.s3demo`. Press it during your
+round, or after it, while the others play or the results show. In Party Play, where the next player's turn begins the moment a
+round ends, a turn less than ten seconds old does not count as "the last" yet: F10 still means the round that just ended. The run
+is kept while the challenge goes on and for 20 seconds after it ends; with no run to save, F10 is the last two minutes as before.
+A round of more than five minutes keeps its last five minutes of picture (all of its inputs are kept).
+
 - The files are `demos\<map>-<date>-<time>.s3demo` (F10: `...-buffer.s3demo`) beside `skate 3.exe` (the dev viewer:
   `local\demos` in its working folder).
 - A clip ends with its map: going to another district or reloading the map saves a clip that is still open, and the new
@@ -29,9 +37,9 @@ Press **F10** at any time to save the last two minutes (the replay buffer: it al
   map's street props are on at all (`world_dmos` in config.ini) is kept in the demo, and so are the career's sign-up
   characters that were standing in the world (a playback puts out the same ones, whatever its own save's progress).
 - The session marker works and is recorded, and so are Challenge Map trips inside a district.
-- Not in Party Play or a menu scene: there F9 / F10 say "Demos record in Free Skate".
+- Not in a menu scene (Edit Skater, the Free Play skater picker, Call Skater): there F9 / F10 say "Demos record in Free Skate".
 - Some things cannot be re-run yet. A clip saved after one of them still plays, but says "not verifiable" and why: an
-  online game, a challenge, switching the 1.0 bounce pop (F5), changing the pedestrian / traffic / AI skater sliders or
+  online game, Party Play, a challenge, switching the 1.0 bounce pop (F5), changing the pedestrian / traffic / AI skater sliders or
   a cheat, the object dropper or the park editor, called pros riding along.
 
 ## Play

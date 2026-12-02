@@ -162,7 +162,19 @@ const BigEntry* CasSources::find(std::string_view path, const BigArchive** in) c
 std::optional<std::vector<std::uint8_t>> CasSources::read(std::string_view path) const {
     const BigArchive* in = nullptr;
     const auto* e = find(path, &in);
-    if (!e) return std::nullopt;
+    if (!e) {
+        for (const auto& f : foreign) { // ==== foreign cosmetics ==== Skate 2's / Skate 1's own archives, after every Skate 3 one
+            if (f.big && f.big->contains(path)) return f.big->read(path);
+            if (f.archive) { // ==== marquee items ==== marquee.big: its parts by their own path, its textures under marquee/texture/
+                if (const auto* m = f.archive->find(path)) return f.archive->read(*m);
+                constexpr std::string_view textures = "data/content/createacharacter/texture/";
+                const auto lower = normalized(path);
+                if (lower.starts_with(textures))
+                    if (const auto* m = f.archive->find("data/content/marquee/texture/" + lower.substr(textures.size()))) return f.archive->read(*m);
+            }
+        }
+        return std::nullopt;
+    }
     return in->read(*e);
 }
 std::optional<std::vector<std::uint8_t>> CasSources::read_dlc(std::string_view path) const {
@@ -177,7 +189,7 @@ std::vector<std::filesystem::path> CasSources::dlc_paths() const {
 }
 
 std::shared_ptr<const CasSources> open_cas_sources(const std::filesystem::path& createacharacter,
-                                                    std::span<const std::filesystem::path> dlc_bigs) {
+                                                    std::span<const std::filesystem::path> dlc_bigs, const ForeignCasPaths* foreign_paths) {
     auto s = std::make_shared<CasSources>();
     s->archives.push_back(std::make_shared<BigArchive>(createacharacter));
     for (const auto& big : dlc_bigs) {
@@ -217,6 +229,11 @@ std::shared_ptr<const CasSources> open_cas_sources(const std::filesystem::path& 
     if (!xml) throw std::runtime_error("cas_db " + pick.name + " has no .xml twin");
     const auto bytes = xml_in->read(*xml);
     auto db = parse_cas_db(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+    if (foreign_paths) // ==== foreign cosmetics ==== (HOST) Skate 2's and Skate 1's items as models of the same database
+        s->foreign = open_foreign_cas(db, [&](const std::string& path) { return s->index.contains(path); }, *foreign_paths);
+    if (foreign_paths) // ==== marquee items ==== (HOST) what Skate 3's marquee characters wear, from the marquee.big beside createacharacter.big
+        if (auto marquee = open_marquee_cas(db, createacharacter.parent_path() / "marquee.big", [&](const std::string& path) { return s->read(path); }))
+            s->foreign.push_back(std::move(*marquee));
     apply_custom_cosmetics(db); // ==== Custom Cosmetics ==== (HOST) the packs' items as materials of their models; none unless the game set a folder
     s->db = std::make_shared<const CasDb>(std::move(db));
     if (const BigEntry* recipe = s->archives[pick.archive]->find(std::string(dir) + pick.name + ".recipe"))
@@ -306,7 +323,8 @@ std::shared_ptr<const CasSources> cas_sources() {
         const auto root = dlc_root();
         const auto bigs = dlc_bigs_in(root);
         if (!root.empty()) std::cout << "CAS_SOURCES DLC root " << root.string() << " (" << bigs.size() << " .big)\n";
-        sources = open_cas_sources(cac, bigs);
+        const ForeignCasPaths foreign; // ==== foreign cosmetics ==== found as the worlds find them (SKATE2_DATA / SKATE1_DATA)
+        sources = open_cas_sources(cac, bigs, &foreign);
     } catch (const std::exception& e) {
         std::cout << "CAS_SOURCES unavailable: " << e.what() << '\n';
     }

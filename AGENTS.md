@@ -42,6 +42,9 @@ Rules for this Skate 3 Community Edition repository. Read `PROJECT_MEMORY.md` an
 - Test builds: `.TESTING_BUILDS\builds\<name>` + a `.TESTING_BUILDS\<name>.bat` launcher; all share `.TESTING_BUILDS\config.ini`; flags go after `--config`.
 - Typed text: only `assets::TextEntryPopup` + `assets::TextEdit` (`PROJECT_MEMORY.md` "Text entry"). Open files through `skate3::io`
   (`platform/include/skate3/io/long_path.hpp`; `research/LONG_PATHS.md`).
+- Confirmation menus (user, 2026-12-01: "any confirmation menus should be immidiatly interactable"): a Yes / No (or any choice) popup takes
+  A / B / up / down from the frame it opens, never only after its intro animation. Use `assets::ChoicePopup` (it does this) or set
+  `waits_for_intro_ = false` and keep the shown highlight in step with the option (`PROJECT_MEMORY.md` "Confirmation menus").
 
 ## Footnotes: older wording at 8c13399c:AGENTS.md (`git show 8c13399c:AGENTS.md | sed -n '<from>,<to>p'`)
 

@@ -61,6 +61,14 @@ void read_attributes(std::string_view xml, std::size_t at, std::size_t end, std:
         const auto name_end = text.find_first_of(" />");
         out.emplace(std::string(text.substr(5, name_end - 5)), std::string(attribute(text, "value")));
     }
+    // ==== foreign cosmetics ==== Skate 1's <FE.Name value="..."/> (kept with the "FE." prefix)
+    for (auto tag = xml.find("<FE.", ud); tag != std::string_view::npos && tag < ud_end; tag = xml.find("<FE.", tag + 1)) {
+        const auto close = xml.find('>', tag);
+        if (close == std::string_view::npos) break;
+        const auto text = xml.substr(tag, close - tag + 1);
+        const auto name_end = text.find_first_of(" />");
+        out.emplace(std::string(text.substr(1, name_end - 1)), std::string(attribute(text, "value")));
+    }
 }
 
 } // namespace
@@ -119,7 +127,9 @@ CasDb parse_cas_db(std::string_view xml) {
 std::string cas_model_path(const CasDbModel& m) {
     char id[24];
     std::snprintf(id, sizeof id, "0x%016llx", static_cast<unsigned long long>(m.lod0_arena));
-    return "data/content/createacharacter/model/cas_db/" + m.slot + "/" + id + ".rx2";
+    // ==== marquee items ==== a path_dir that starts "data/" is the whole folder (a part of marquee.big: data/content/marquee/model/...)
+    if (m.path_dir.starts_with("data/")) return m.path_dir + "/" + id + ".rx2";
+    return "data/content/createacharacter/model/" + (m.path_dir.empty() ? "cas_db/" + m.slot : m.path_dir) + "/" + id + ".rx2";
 }
 std::string cas_texture_path(std::uint64_t texture) {
     char id[24];

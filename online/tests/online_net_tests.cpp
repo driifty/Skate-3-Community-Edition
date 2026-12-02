@@ -879,10 +879,78 @@ void remote_looks() {
                                 "tint\tHair\t1,2\t1,2,3\n", "stamp\tHat\t12\t0\t1\t-1\t-1\t12\n", "male\t2\n", "run\tsomething\n", "male\t1\n"})
             check(checked_profile_text(bad).empty(), std::string("a profile text is refused whole: ") + bad);
         check(encode_skate3_look({Kind::Created, "run\tsomething\n"}) == Bytes({'S', '3', 1, 0}), "a text that does not check is not sent");
+        // ==== Custom Cosmetics / hex colours ==== (user, 2026-11-30: two clients in custom cosmetics each saw their own skater twice,
+        // because the text of such a skater was refused whole and both sent the stock look): the lines those features write are kept
+        {
+            const std::string custom = "select\tOuterTorso\tc1bfb2aab883833c\t2c7f3817001721df\nselect\tAccessory_1\ta841a65d5c4dd593\t000044e603e38817\n"
+                                       "tint\tOuterTorso\t0.5,0.4,0.3\t0.9,0.8,0.7\twhole\ntint\tHair\t0.02,0.01,0.01\t0.05,0.03,0.01\n"
+                                       "skin\tOuterTorso\t1122334455667788\taabbccddeeff0011\n"
+                                       "stamp_png\tOuterTorso\t00000c4c03e38817\t0\t1\t-1\t-1\t1\tlocal/graphics/mine.png\t7\n"
+                                       "stamp\tHat\t00000c4c03e38817\t0\t1\t-1\t-1\t4\nmale\t1\ncorrected\n";
+            std::string why = "x";
+            const std::string kept_custom = checked_profile_text(custom, &why);
+            check(why.empty() && kept_custom.find("\twhole\n") != std::string::npos && kept_custom.find("skin\tOuterTorso\t1122334455667788\taabbccddeeff0011\n") != std::string::npos &&
+                      kept_custom.find("stamp_png") == std::string::npos && kept_custom.find("select\tAccessory_1\t") != std::string::npos && kept_custom.find("stamp\tHat\t") != std::string::npos,
+                  "a custom-cosmetics skater's text is kept (a whole tint, a skin line, the extras), its local graphic left out");
+            check(checked_profile_text(kept_custom) == kept_custom, "and checks to itself");
+            check(decode_look(encode_skate3_look({Kind::Created, custom})).skate3.text == kept_custom, "and goes through the Recipe");
+            check(checked_profile_text("select\tArm\t1\t2\ntint\tHair\t0.1,0.1,0.1\t0.2,0.2,0.2\tpart\n", &why).empty() && why == "line 2 (tint)", "a tint's fifth field is only 'whole'; the refusal names the line");
+            check(checked_profile_text("select\tArm\t1\t2\nskin\tOuterTorso\tzz\t1\n").empty(), "a skin line's ids are hex");
+            check(checked_profile_text("male\t1\n", &why).empty() && why == "no part selected", "no part selected");
+        }
         check(checked_profile_text(std::string(SKATE3_LOOK_TEXT + 1, 'a')).empty(), "a text over the limit is refused");
         std::string many;
         for (std::size_t k = 0; k <= SKATE3_LOOK_LINES; ++k) many += "male\t1\n";
         check(checked_profile_text("select\tArm\t1\t2\n" + many).empty(), "too many lines are refused");
+    }
+    { // ==== foreign cosmetics ==== a skater wearing a Skate 2 cap and a Skate 1 tee, with how it is drawn without those games
+        const std::string text = "select\tHat\t5332aaaaaaaaaaaa\t0000000000000001\n"
+                                 "select\tOuterTorso\t53311111111111111\t0000000000000002\n" // 17 digits: refused below
+                                 "male\t1\n";
+        check(checked_profile_text(text).empty(), "an id of more than 16 digits is refused");
+        const std::string sent = "select\tArm\taf71f8ae8ef28d10\t0000557b03e38817\n"
+                                 "select\tHat\t5332aaaaaaaaaaaa\t0000000000000001\n"
+                                 "select\tOuterTorso\t5331111111111111\t0000000000000002\n"
+                                 "tint\tHair\t0.02,0.01,0.01\t0.05,0.03,0.01\nmale\t1\n"
+                                 "without\t1\tArm\taf71f8ae8ef28d10\t0000557b03e38817\n" // without Skate 2: no hat, the Skate 1 tee kept
+                                 "without\t1\tOuterTorso\t5331111111111111\t0000000000000002\n"
+                                 "without\t2\tArm\tc1bfb2aab883833c\t2c7f3817001721df\n" // without Skate 1: the default top, its arms
+                                 "without\t2\tHat\t5332aaaaaaaaaaaa\t0000000000000001\n"
+                                 "without\t2\tOuterTorso\ta3a732c5dd7e7e2c\t0000129b03e38817\n"
+                                 "without\t3\tArm\tc1bfb2aab883833c\t2c7f3817001721df\n"
+                                 "without\t3\tOuterTorso\ta3a732c5dd7e7e2c\t0000129b03e38817\n";
+        const auto kept = checked_profile_text(sent);
+        check(kept == sent, "the without lines are kept and checked");
+        check(foreign_bit(0x5332aaaaaaaaaaaaull) == 1 && foreign_bit(0x5331111111111111ull) == 2 && foreign_bit(0xaf71f8ae8ef28d10ull) == 0,
+              "the games by the model's marker");
+        const std::string all = "select\tArm\taf71f8ae8ef28d10\t0000557b03e38817\nselect\tHat\t5332aaaaaaaaaaaa\t0000000000000001\n"
+                                "select\tOuterTorso\t5331111111111111\t0000000000000002\ntint\tHair\t0.02,0.01,0.01\t0.05,0.03,0.01\nmale\t1\n";
+        check(profile_text_for(kept, 0) == all, "a receiver with both games draws the skater's own parts");
+        check(profile_text_for(kept, 2) == "select\tArm\tc1bfb2aab883833c\t2c7f3817001721df\nselect\tHat\t5332aaaaaaaaaaaa\t0000000000000001\n"
+                                           "select\tOuterTorso\ta3a732c5dd7e7e2c\t0000129b03e38817\ntint\tHair\t0.02,0.01,0.01\t0.05,0.03,0.01\nmale\t1\n",
+              "a receiver without Skate 1 draws the sender's parts without it (tints and the rest kept)");
+        check(profile_text_for(kept, 3) == "select\tArm\tc1bfb2aab883833c\t2c7f3817001721df\nselect\tOuterTorso\ta3a732c5dd7e7e2c\t0000129b03e38817\n"
+                                           "tint\tHair\t0.02,0.01,0.01\t0.05,0.03,0.01\nmale\t1\n",
+              "a receiver without either game draws the sender's parts without both");
+        check(profile_text_for(all, 3) == all, "an older sender (no without lines): the text as it is");
+        const std::string only_s2 = "select\tHat\t5332aaaaaaaaaaaa\t0000000000000001\nmale\t1\nwithout\t1\tArm\taf71f8ae8ef28d10\t0000557b03e38817\n";
+        check(profile_text_for(only_s2, 3) == "select\tArm\taf71f8ae8ef28d10\t0000557b03e38817\nmale\t1\n",
+              "a receiver without both games, a skater wearing Skate 2 only: the lines without Skate 2");
+        for (const char* bad : {"select\tArm\t1\t2\nwithout\t8\tArm\t1\t2\n", "select\tArm\t1\t2\nwithout\t0\tArm\t1\t2\n",
+                                "select\tArm\t1\t2\nwithout\t1\tArm\t1\n", "select\tArm\t1\t2\nwithout\t1\tArm/..\t1\t2\n"})
+            check(checked_profile_text(bad).empty(), std::string("a bad without line refuses the text: ") + bad);
+        // ==== marquee items ==== a marquee cap (marker 0x534D, bit 4) with a Skate 2 tee: masks 4, 1 and 5 are sent and must check
+        const std::string marquee = "select\tHat\t534d000000000001\t0000000000000001\n"
+                                    "select\tOuterTorso\t5332bbbbbbbbbbbb\t0000000000000002\nmale\t1\n"
+                                    "without\t1\tOuterTorso\ta3a732c5dd7e7e2c\t0000129b03e38817\n"
+                                    "without\t1\tHat\t534d000000000001\t0000000000000001\n"
+                                    "without\t4\tOuterTorso\t5332bbbbbbbbbbbb\t0000000000000002\n"
+                                    "without\t5\tOuterTorso\ta3a732c5dd7e7e2c\t0000129b03e38817\n";
+        check(foreign_bit(0x534d000000000001ull) == 4, "a marquee model's bit");
+        const auto marquee_kept = checked_profile_text(marquee);
+        check(marquee_kept == marquee, "the without lines of a skater wearing marquee items (masks 4 and 5) are kept");
+        check(profile_text_for(marquee_kept, 4) == "select\tOuterTorso\t5332bbbbbbbbbbbb\t0000000000000002\nmale\t1\n",
+              "a receiver without the marquee items draws the sender's parts without them");
     }
     {
         const Bytes blob = skate2_blob(skate2_recipe());

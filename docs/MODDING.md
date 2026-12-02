@@ -14,10 +14,10 @@ carry over.
 | --- | --- | --- | --- |
 | Clean Replays | `clean-replays` | `clean_replays` | Hides the Show LS prompt and the optional FPS counter while the replay controls are hidden. Click the left stick again to show the controls. |
 | Custom Logos | `custom-logos` | `custom_logos` | Your own PNG, JPEG and MP4 graphics in Edit Skater (Merchandise > Add Team Logo > Custom Logos): drop them on the game window while Edit Skater is open. Adds Control Settings > Mouse Lock. |
-| Graphics Overhaul | `graphics-overhaul` | `graphics_overhaul` | Dynamic lighting and shadows, live reflections, skin that scatters light, challenge arrows as glowing neon tubes, custom HDRI skies (drop an `.hdr` or `.exr` on the window), street lamps that light up at night with a lamp and spotlight editor, fog and light bloom. Adds Control Settings > Debug Camera (when On, D-pad Left + right stick click flies it). |
-| HUD Colours | `hud-colours` | `hud_colours` | Customizes HUD and menu text colour, glow colour, and glow strength. Pause-menu icons and trick metric strips use the glow swatch. The blue challenge arrows and race markers in the world take the glow colour (or the text colour when only that is picked). |
+| Graphics Overhaul | `graphics-overhaul` | `graphics_overhaul` | Dynamic lighting and shadows, live reflections (with a real sea at the harbours: waves, sun glitter, foam along the walls and round the pilings, light rippling on the pier's underside), skin that scatters light, challenge arrows as glowing neon tubes, custom HDRI skies (drop an `.hdr` or `.exr` on the window), street lamps that light up at night with a lamp and spotlight editor, fog and light bloom. Adds Control Settings > Debug Camera (when On, D-pad Left + right stick click flies it). |
+| HUD Colours | `hud-colours` | `hud_colours` | Customizes HUD and menu text colour, glow colour, and glow strength. Pause-menu icons and trick metric strips use the glow swatch, and so do the SWITCH / FAKIE word beside the trick-score badge, the arrows either side of a setting's value and the segments of the sliders (Audio Settings, Edit Skater's Trucks and Wheels). The Mods > Other page follows both swatches too (its text, glow and arrows). The blue challenge arrows and race markers in the world take the glow colour (or the text colour when only that is picked). |
 | Media Controls | `media-controls` | `media_controls` | Off by default. The game's music controls play your own music: whatever plays in Windows (Spotify, a browser, any app your keyboard's media keys reach). In the LB quick menu, D-pad Left goes back a track and D-pad Right skips to the next, and LB + A plays or pauses. The now-playing popup shows the Windows track. Its rows: Now Playing (what Windows plays), Game Music (the game's own soundtrack: Muted, When Paused, On) and Now Playing Popup. See below. |
-| Party Play+ | `party-play-plus` | `party_play_plus` | Drifty's party mod (the recomp's "1 player party play" patch) in the game: Party Play for 1 to 4 players (1 to start with), The Legend (your own skater, with your gestures, stance and style) as every player's first skater, Easy physics, and no ready screen between turns when you play alone. |
+| Better Party Play (was Party Play+) | `party-play-plus` | `party_play_plus` | Party Play for 1 to 4 players (1 to start with) with The Legend (your own skater) first in every player's list. After the location the setup box asks Select difficulty (Easy / Normal / Hardcore physics for the whole party, saved), for a 1-Up Select round (All Rounds or one of its rounds, as many as the event has) and Cutscenes (On / Off, saved). Solo 1-Up plays 1-Up's own rules; no 3-2-1 before a run; LB + D-pad Up resets the round (1-Up: the run again; other events: the event again); one spawn per turn setup; alone, no ready screen between turns. The id and config key are unchanged. |
 | Regular Board Catch | `regular-board-catch` | `regular_board_catch` | Off by default. In your natural regular stance, the automatic board catch out of an off-board jump only takes a jump already headed for the deck, so a board that is merely near does not pull you off your jump. Goofy, held-board mounts and hippy jumps keep the stock catch. From Drifty's `mount-assist` branch (a Lua drop-in there). |
 | Skater Trail | `skater-trail` | `skater_trail` | A glowing neon trail behind your board, like the trail behind a leader you follow. Starts off. Its colour (your HUD colour by default, or one of 16), length (2 to 20 m), thickness and whether it lights the ground are its rows. |
 
@@ -49,6 +49,34 @@ key; several `--mod` are fine) and `--mods off` / `--mods on` for all of them. T
 
 Every mod is on unless it was switched off, except Media Controls, Regular Board Catch and the Skater Trail, which are off
 until they are switched on.
+
+## Other: the game's own settings
+
+Options > Mods ends with **Other**, which holds the settings that used to need `config.ini` and a restart. A row changes the
+game at once where it can and writes its key back to `config.ini` (the keys are the ones the file always had), so the
+launcher and the game agree. A row for something the game reads when a map loads says `(next map)` until the map you go to
+next has it.
+
+The page is two columns of settings with a faint line between them. Up and down walk the settings (the left column, then the
+right one) and the highlighted one glows; left and right change its value, as in the game's own settings lists (its chevrons
+show it), **A** steps to the next value, **B** goes back.
+
+| Row | `config.ini` key | Takes effect |
+| --- | --- | --- |
+| Frame Rate Cap | `max_fps` | at once (Off = no cap; F3 still switches a cap off and on) |
+| Online Speed | `online_speed` | at once |
+| 1.0 Bounce Pop | `v10_bounce_pop` | at once (F5 does the same in play) |
+| Barrier Break | `skate_barrier_break` | at once (the next challenge) |
+| Brightness | `exposure_ev` | at once (the Up / Down keys do the same) |
+| Button Prompts | `button_prompts` | at once (Automatic, Xbox, PlayStation; from Xbox to PlayStation: next map) |
+| Anti-Aliasing | `msaa` | next map: Off, 2x, 4x or 8x (only the levels your GPU takes are listed) |
+| World Objects | `world_dmos` | next map |
+| Living World | `living_world` | next map |
+| Speed Wobble | `speed_wobble_strength` | next map |
+| Speed Camera Shake | `speed_camera_shake` | next map |
+
+Anti-Aliasing builds the next map's renderer with the level you chose, so the next map load takes a little longer than usual
+once. `--msaa N` / `--no-aa` on the command line still win over `config.ini` at start-up, but not over a change made in the game.
 
 ## Where a mod keeps its things
 
@@ -91,23 +119,55 @@ the Lamp Editor's paste and the Park Editor's and object dropper's duplicate, an
 
 Open **Options > Mods > Graphics Overhaul**. Enabled controls the whole mod. Its settings are grouped by purpose.
 
+While **Game Settings > Video Settings > Performance Mode** is on, Enabled reads **Paused**: the game is drawn for speed, with
+its own lighting and none of the overhaul's. Your Graphics Overhaul settings are kept and come back when Performance Mode is
+off. Performance Mode also uses simpler shading (no shine or reflections; the sky and water keep theirs), and draws without
+shadows, bloom or anti-aliasing (from the next start), with the world's detail only within 300 m; the resolution stays the
+window's. It is `performance_mode` in `config.ini` and the launcher's game settings.
+
 - **Lighting & Shadows** holds Dynamic Lighting, Dynamic Shadows, Sun Temperature, Street Lamps, Lamp Brightness, Lamp Temperature and Light Bloom.
   - Dynamic Lighting lights the scene from the active sun and sky. Turn it on to see Sun Temperature on terrain with baked lightmaps.
   - Street Lamps can be Auto, On or Off. Auto turns them on under a dark custom sky. Lamp Brightness sets their output and Lamp Temperature sets their colour, including the glow. Light Bloom controls the halos around lamps and neon markers.
   - Both temperatures go from 2000 K to 12000 K in 500 K steps and offer the original colour as Default. [Colour temperature approximation](https://tannerhelland.com/2012/09/18/convert-temperature-rgb-algorithm-code.html)
 - **Sky & Fog** holds Sky, Sky Lighting, Sky Rotation, Sky Brightness and Fog.
   - Sky lists Retail and the panoramas you imported. It accepts `.hdr` and scanline `.exr` with no compression or RLE, ZIP, ZIPS or PIZ. The game shrinks panoramas over 8192 x 4096 while loading. A file it cannot read falls back to the retail sky and logs `HOST_SKY ... could not be read`.
+- **Water** sets how the sea looks (the harbour at Industrial, the reservoir at University, the sea on the horizon). It needs
+  **Live Reflections** on, which this page repeats.
+  - **Water Quality** picks Low, Medium, High (the default) or Ultra and sets everything below to match. Change any of them
+    after and Water Quality reads Custom.
+  - **Ocean** gives the sea its own surface: waves, reflections of the harbour, ships and cliffs, the sun's highlight. Off, the
+    sea gets the same ripples as pools and fountains.
+  - **Reflection Detail** is the size of the mirrored picture on the water: Low, Medium, High or Ultra. It costs the most of
+    any water setting; Low is a quarter of High.
+  - **Fine Waves** adds the smaller waves and the chop. Off keeps half the waves.
+  - **Shore Foam** laps along seawalls and banks and round pier pilings.
+  - **Caustics** ripple the sun's light reflected by the water over pier undersides, pilings and walls just above it.
+  - **Sun Glitter** sparkles where the sun reflects.
+  - **Whitecaps** break on the tallest waves.
+  - **Crest Light** lets the sun shine through the waves' crests.
+
+| Water Quality | Reflection Detail | Fine Waves | Shore Foam | Caustics | Sun Glitter | Whitecaps | Crest Light |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Low | Low (640 x 360) | Off | Off | Off | Off | Off | Off |
+| Medium | Medium (960 x 540) | Off | On | Off | On | Off | On |
+| High | High (1280 x 720) | On | On | On | On | On | On |
+| Ultra | Ultra (1920 x 1080) | On | On | On | On | On | On |
+
 - **Enhancements**
   - **Scene Refinements** reduce shimmer on distant foliage and help scenery keep its detail as you move across streaming boundaries. They also soften cloth shine, tame distant truck highlights, vary window reflections with viewing angle, and add subtle haze, night sky fill and ripples along translucent water. They use the existing render passes.
   - **Live Reflections** reflect nearby scenery in water and other reflective surfaces. Ripples follow spillways and waterfalls. The two closest visible water levels can show mirrored scenery, while steep and distant water use the live environment cube. Water remains visible when surrounding scenery switches to low detail.
   - **Foliage Season** recolours retail foliage with Original, Spring, Summer, Autumn or Winter palettes. Winter gives foliage a muted colour. The same trees and leaf animation carry through each season.
   - **Subsurface Skin** softens the transitions from light to shadow on skin. Thin edges such as ears and fingers pick up a reddish tint from backlighting.
+  - **Neon signs** keep their glow at night: the retail lit signs (every `incandescent` material: neon, backlit signs, the stadium
+    ticker, video screens) are drawn at their own brightness whatever the sky, and the neon tubes of the two sign pages drawn as
+    plain walls (University's OPEN / LUNCH / GATE page, DownTown's BREWERY) show at their own colour. Not a setting.
   - **Neon Indicators** give challenge arrows, race markers and other location guides a tube glow. Nearby surfaces and characters catch their colour. The indicators follow the HUD glow colour where applicable. Light Bloom sets the halo strength.
 - **Editing Tools** holds Lamp Editor and Glow Painter. Lamp Editor works with placed lights. Glow Painter adds emission to textures.
 - **Presets** starts with **Save New Preset**. Give the current look a name to add it to the saved list. Choose a saved name and press A on **Load Preset** to restore it. Presets store the sky, lighting, shadows, fog, bloom, foliage and enhancement settings. Saved fixtures and painted glow stay in the district. Presets that use an imported sky need that sky to stay in the profile.
 
-**Street lamp lists.** The game finds street lamps by their shape when a map loads. A list replaces them for one
-district. The lists that come with the game are in `modding/data/lamps/<District>.txt` and are compiled into the exe;
+**Street lamp lists.** Since 2026-11-30 the game no longer finds street lamps by their shape: a map has only the lights its
+list, its custom-map lights or your painted bulbs give it (the Skate 1 and Skate 2 maps have no list, so no lamps). A list gives
+one district its lights. The lists that come with the game are in `modding/data/lamps/<District>.txt` and are compiled into the exe;
 your own list in `local/mod-data/graphics-overhaul/lamps/` wins over them. One light per line:
 
 ```
@@ -116,8 +176,13 @@ x y z                 a lamp (world metres: the light just under the lamp's head
 x y z size            the same with a size: 0.5 Small, 1 Medium, 2 Large
 x y z dx dy dz        a spotlight shining along (dx, dy, dz): a 35 degree cone, about 70 m
 x y z dx dy dz size
-auto                  alone in the file: use the detected lamps
+auto                  alone in the file: no lamps (it used to mean the lamps found by shape)
 ```
+
+A list with no lights (only comments) means no street lamps at all. Since 2026-11-30 the built-in lists have no street lamps,
+so you can paint the bulbs instead: University keeps only its 8 floodlights (spotlights), and DownTown and Industrial are
+empty (they had no floodlights). The old lists are backed up in `G:\Skate 3 recomp\Lamp Backups\<District> 2026-11-30`
+(local, not in Git).
 
 **Lamp Editor.** Turn it on in Options > Mods > Graphics Overhaul > Editing Tools to enter freecam. The editor lights the scene during the session and restores Street Lamps when you leave.
 
@@ -144,11 +209,15 @@ Each placement and paste saves immediately to the playtest profile's district fi
 
 ### Glow Painter
 
-In the district, open Options > Mods > Graphics Overhaul > Editing Tools and turn on Glow Painter. The game opens freecam. Click a world texture to select it, then hold the left mouse button and paint directly on the surface. Brush radius starts at four mask texels and goes down to one for thin strokes. Glow sets the strength. Use Pick texture to switch targets, Erase to remove paint, and Undo to reverse the last stroke. Done or Esc closes the painter.
+In the district, open Options > Mods > Graphics Overhaul > Editing Tools and turn on Glow Painter. The game opens freecam. Click a world texture to select it, then hold the left mouse button and paint directly on the surface. Brush radius starts at four mask texels and goes down to one for thin strokes. Glow sets the strength, from 2 % to 100 % (the left half of the slider is for subtle glows). Painting moves the glow toward the brush's Glow, so painting over a stroke with a lower Glow tones it down. Use Pick texture to switch targets, Erase to remove paint, and Undo to reverse the last stroke. Done or Esc closes the painter.
 
 Click **Colour** to choose a swatch or drag Hue, Saturation and Brightness for a custom colour. The preview shows the colour of your next stroke. You can paint different colours on one texture. The brush paints a bright core and a halo that spreads around the visible stroke, including when the game's regular bloom is off. The upper end of the Glow slider gives a stronger halo.
 
-Materials that share the same texture within the district share the paint. Finishing a stroke saves it locally to `local/mod-data/graphics-overhaul/glow-paint/<District>.s3glow`. The paint persists after closing the editor or travelling away and back. Original intensity-only saves open as light blue and keep their saved brush shapes. Use the Lamp Editor for separate light cast onto nearby walls or the skater.
+**With a controller** the painter aims at the centre of the screen: fly with the usual freecam sticks, A picks the texture you aim at, then hold A to paint (or erase) while you look across the surface. LB / RB make the brush smaller / bigger, X switches Paint / Erase, Y picks another texture, Back undoes, the left stick click changes Light, the right stick click twice clears the texture, B closes. Moving or clicking the mouse goes back to mouse painting.
+
+**Lamp bulbs (Light).** Each painted texture has a Light setting: Off, Small, Medium (the default for a new texture) or Large. With Light on, the texture is a street lamp: paint the bulbs on one lamp post and every post in the district that uses that texture gets them. The painted bulbs glow only when the street lamps are lit (Street Lamps Auto / On / Off, in the Lamp Temperature's colour), and each painted bulb on every placed post is a street lamp light with the Street Lamps settings: Lamp Brightness, Lamp Temperature, the skater's lamp shadows and Light Bloom. Light sets its size (reach), as the Lamp Editor's Small / Medium / Large, and the paint's Glow sets how bright the light is (Glow squared: 50 % gives a quarter of the light). Bulbs painted in a saturated colour light in that colour; white or warm paint follows Lamp Temperature. All the bulbs of one lamp (within 2.2 m across and 1 m in height) are one light, as the old street lamps were, so more lamps stay lit at once. While either editor is open the street lamps stay lit, so you can see the bulbs by day. Light Off keeps the original behaviour: the paint glows day and night and lights nothing. Painted lamps join the district's lamp list, if it has one. Clear removes the selected texture's paint (press it twice; Undo brings it back).
+
+Materials that share the same texture within the district share the paint. Finishing a stroke saves it locally to `local/mod-data/graphics-overhaul/glow-paint/<District>.s3glow` (version 3 stores each texture's Light; version 1 and 2 files still load, with Light Off). The paint persists after closing the editor or travelling away and back. Original intensity-only saves open as light blue and keep their saved brush shapes. Use the Lamp Editor for separate light cast onto nearby walls or the skater.
 
 All Mart uses sharpened, upscaled copies of its storefront atlases, shop neon and mall banners. Their colored lettering and graphics glow automatically when the district loads. Large filled panels emit less bloom so their graphics stay readable. The sign faces also cast short-range colored light onto nearby surfaces and skaters. Hand-painted strokes can still override the automatic glow where they overlap.
 
@@ -313,6 +382,43 @@ its shake and the preset it brings).
 The launcher copies enabled `replay_fx` mods into `gamedata\replay_fx` at each launch (a pack placed there by hand is left alone);
 the game also reads `local/replay-fx` and `replay_fx` beside the exe when started from a checkout, or `--replay-fx-dir DIR`
 (repeatable). A pack the game cannot read is listed in the FX tab with its reason. The example: `launcher/examples/example_replay_fx`.
+## Skate 2 and Skate 1 items, and the Y filter in Edit Skater
+
+If you set up your own Skate 2 (`skate2_data`) and / or Skate 1 (`skate1_data`) in the launcher's settings (or `config.ini`), Edit Skater also
+lists their clothes and wearables: Skate 2's tops, pants, shoes, hats, hair, glasses, necklaces, rings, wrist items, socks and board parts, Skate 1's
+tops, pants, shoes, hats, hair, glasses, wrist bands, belts and board parts (Skate 1's belts get a **Belts** list in Accessories, which Skate 3 has no list for).
+Their hair is in Body Mods > Hair's Style row, after Skate 3's cuts (named "Afro (Skate 1)" and so on), and the Color row colours it like any Skate 3 cut; under a
+hat the game's own cut for hats is worn. They are read from your own copy while you play (nothing is converted or copied),
+wear and save like any other item, and keep their own wear styles. A saved skater that wears one still loads without that game set up: the slot
+then wears its default item. Skate 2's items have the pictures and names Skate 2 gave them. Skate 1 has no pictures for its items, so the game carries
+its own: pictures of Skate 1's tops, pants, hats, glasses, shoes and decks as they look worn in this game (shown only when your Skate 1 is set up);
+belts, wrist items, trucks and wheels show their texture. Skate 1's clothes follow the body-shape slider, and Skate 1 and Skate 2 tops are fitted
+over Skate 3's body (undershirt, arms, jeans) at every body shape, bend with the arms under them, and the arm under a sleeve is cut away, so skin
+no longer shows at the collar or through a sleeve. Skate 2's women were built broader in the shoulder than Skate 3's, so a Skate 2 women's
+top is first reshaped from Skate 2's body to Skate 3's (it no longer sits high on the shoulders).
+
+**Body Mods > Body Shape > Body** picks the body your skater wears: **Skate 3**, **Skate 2** or **Skate 1** (the games you set up; Skate 1 had no
+women). It swaps the head, arms, legs, eyes and skin for that game's: the nearest head to yours (skin tone, beard, brows, hair colour; Skate 1 paints
+eight skin tones into its skins, picked from your skin colour). The face sliders, Body Shape and the beard / brow lists work on it, Skate 3's hair and
+hats sit down onto Skate 1's smaller head, and the body is saved with your skater. Online, a player who has not set up that game sees the nearest
+Skate 3 head on you, and a Skate 2 player sees a Skate 1 body as Skate 3's.
+
+Online, Skate 2 players see your Skate 2 items as Skate 2's own (their game has
+them) and your Skate 1 items as the slot's default item; another Community Edition player who has not set up that game sees the default item in
+its place too. A saved skater in Swap Skater keeps its Skate 2 / Skate 1 items the same way. Each of their tiles carries a small **S2** or **S1** badge (where a DLC item's icon is, as a custom item's tile has its S3CE mark) so you can tell them apart.
+
+**Y on an item list that mixes sources** (clothes, accessories, board parts; Body Mods' lists are Skate 3's only and are never filtered) opens the Filter: the Game Settings look with a row for each source of items, **Skate 3, Skate 2, Skate 1 and Custom
+Cosmetics**. Left / Right or A turns a source On or Off and the list behind it changes at once; a source you have no items of says Not found, and the
+last source that has items stays on. B closes it. Show only Skate 2's shoes, only Skate 1's tops, or only your own cosmetics. The choice is kept in
+`config.ini` (`cosmetics_sources = skate3,skate2,skate1,custom,marquee`, the sources that are on).
+
+**Marquee items.** Edit Skater also lists everything Skate 3's own marquee characters wear: the pros' shirts, pants, shoes, hats, hair, rings,
+watches and boards, and Cuz's, Seb's, Mike's, Sammy's, Coach Frank's and the challenge skaters'. They come from your Skate 3 itself (nothing to set
+up), carry an **MQ** badge and the Filter's **Marquee** row. **Accessories > Props** has their props: Andrew Reynolds' cell phone, Attiba's DSLR
+camera, Reda's video camera, Cuz's pop can, Dan Drehobl's cigarette (at the lips), Dennis Busenitz's coffee cup, Josh Kalis' water bottle, the Lizard
+King's pen, Mike's backpack and crowbar, Sammy's bolt cutter, Seb's bullhorn and more. Pick several at once (picking one again takes it off). A held
+prop sits in your skater's right hand. Each item has a picture taken in this game. Online, a Skate 2 player sees the slot's default item in place of
+a marquee one.
 
 ## For developers
 

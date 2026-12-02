@@ -455,7 +455,7 @@ void EditorScreen::change_key(int index, float delta) { // ChangeKeyElementValue
         else bubble_tilt_ = std::clamp(bubble_tilt_ + d, -kTiltLimit, kTiltLimit);
         from_bubble();
     } else if (index == -1) {
-        bubble_size_ = std::clamp(bubble_size_ + delta, 0.5f, 1000.f);
+        bubble_size_ = std::clamp(bubble_size_ + delta, 0.05f, 100000.f);
         from_bubble();
     } else if (index == 2) edit_camera_keys([&](CameraKey& k) { k.eye.z += delta; });
     else if (index == 5) edit_camera_keys([&](CameraKey& k) { k.look.z += delta; });
@@ -488,13 +488,13 @@ void EditorScreen::free_height(float d) { // 0x82C80DE0: eye and look rise toget
     height_offset_ = off;
     if (d != 0.f) { change_key(2, d); change_key(5, d); }
 }
-void EditorScreen::zoom(float delta) { // UpdateCameraZoom 0x82C80B48: LENS_LENGTH 24..75 mm (CLIPPING_NEAR 0.1)
-    // HOST (user, 2026-11-30: "good fishey (no limit on zoom basically) bottom limit 10"): 10..500 mm, the LENS_LENGTH element's own
-    // limits (ICELITEUserChannelLens 0x82684C68); under 24 mm the lens turns into a fisheye (editor_host.hpp lens_fisheye), in half
-    // steps there; past 50 mm the steps grow with the lens (a long lens is reached in seconds).
+void EditorScreen::zoom(float delta) { // UpdateCameraZoom 0x82C80B48: retail LENS_LENGTH 24..75 mm (CLIPPING_NEAR 0.1)
+    // CE: unlocked to 10 mm (ultra-wide) .. effectively unlimited tele (kReplayLensMin / Max). Retail's step inside its range, faster
+    // above it. HOST (user, 2026-11-30: "good fishey (no limit on zoom basically) bottom limit 10"): under 24 mm the lens turns into a
+    // fisheye (editor_host.hpp lens_fisheye), in half steps there.
     edit_camera_keys([&](CameraKey& k) {
-        const float rate = k.lens < 24.f ? .5f : std::max(1.f, k.lens / 50.f);
-        k.lens = std::clamp(k.lens + delta * rate, 10.f, 500.f);
+        const float rate = k.lens < 24.f ? .5f : std::max(1.f, k.lens / 48.f);
+        k.lens = std::clamp(k.lens + delta * rate, kReplayLensMin, kReplayLensMax);
     });
 }
 void EditorScreen::tilt_view(float degrees) { // HOST: the view pitched up / down about the eye, +-80 degrees

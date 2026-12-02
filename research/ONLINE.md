@@ -614,7 +614,10 @@ at all").**
   "You are the only player in the session." instead of the list, and so does the port. HOST: TU3's rows for everyone
   (Send Friend Request, View gamer card) are the console's and are left out, so A does nothing for a guest.
 - Quit Session leaves at once. The port had put a Yes / No popup in front with No as its default, so A did nothing; TU3
-  has no confirmation (the user's capture goes straight to the loading screen).
+  has no confirmation (the user's capture goes straight to the loading screen). HOST, 2026-11-30 (the user: "leave should have a
+  confirm on it"): it asks again, the same No / Yes popup over the crossbar as Leave Challenge and End Challenge ("Are you sure
+  you want to leave the online session?", opening on No; down + A is Yes; `confirm_crossbar_row`). Test aid:
+  SKATE3_ONLINE_TEST_QUIT_AFTER_LEAVE now walks down + A on the popup (quit_popup.png).
 - An online mode's tab with no row to press is not shown (`CrossbarMenuModel::visible_tabs`): TU3's tables give
   ONLINE_FREESKATE a Main tab (skate.Profile: Career) and a Create tab (Replay Editor), whose rows the port greys out.
   The pause menu of a session then opens on the Xbox LIVE tab, with Learn and Options beside it, as ONLINE_CHALLENGE's.
@@ -1360,6 +1363,60 @@ the local 0.3.6 server (University `ots_univ_01_ol`, a Spot Battle on SKATE 2's 
   player all name the right one (lobby and mid-round). Diagnostic: `ONLINE_CHALLENGE leaderboard rows [...]` (name, rank,
   score, not counted, you, turn) whenever the board's rows change. Test scripts: scratchpad `kick3.ps1` (3 clients, host kicks
   through the Player List) and `duo.ps1`.
+
+## Skate 2 and Skate 1 items online (2026-12-01, branch cosmetics-filter)
+
+User: "make sure all these work with the swap skater thing, and online, including with skate 2 items visible to skate 2 client".
+Edit Skater offers the player's own Skate 2 and Skate 1 items (research/CREATE_A_SKATER.md "Items from Skate 2 and Skate 1"); a merged
+model's id carries its game's marker in the top 16 bits (0x5332 Skate 2, 0x5331 Skate 1), its LOD, arena, material and texture ids are
+the other game's own. What each kind of receiver gets (RECOVERED from the code; the Rust side from `recipe.rs` `asset_requests`,
+`edit_skater_character.rs` `fill_missing_parts`, `remote_skater.rs` `decode`):
+- **A Skate 2 game** finds a recipe component's files by the schema, the component name and the LOD's arena id
+  (`data\content\createacharacter\model\cas_db\<component>\0x<arena>.rx2`) and its textures by id, never by the model id (that one
+  only binds the customization colours inside the recipe, the marked id consistently). Skate 2's createacharacter.big has the same
+  cas_db layout, so a Skate 2 item names files the Skate 2 game has in its own archive: it goes as it is and the Skate 2 player sees
+  the real Skate 2 part (as with the rest of this skater, the Skate 2 game needs Skate 3's data linked for this port's Skate 3 parts).
+  A Skate 1 item names `model/big_cac/...` files no Skate 2 game has; one missing file and the whole remote skater is its default
+  ("parts this console lacks"). Before this change the look was not even built ("no part file cas_db/OuterTorso/..."), so Skate 2
+  players saw their default skater. Now each Skate 1 item goes as its slot's default part (Skate 3's, GetDefaultPartID), the skater
+  corrected again (the arms the default top asks for ...): `CasSession::record_text_without(record, 2)` gives the text,
+  `build_skate2_look` rebuilds the recipe from it (log "its Skate 1 items as their slots' default parts").
+- **Another player of this port** builds the created skater from its own part data (S3LOOK1 text). One without that game set up
+  left the part out (a bare torso where a Skate 1 tee was). Now the sender adds `without <mask> <slot> <model> <material>` lines
+  (DESIGN, this port's own; mask bits 1 Skate 2, 2 Skate 1): the select lines of `CasSession::profile_text_without(mask)` for every
+  non-empty set of the games it wears. The receiver finds which of those games' models its database lacks and draws the sender's
+  lines for that set (`remote_look.hpp profile_text_for`, main.cpp `online_drawable_text`; log "its items of Skate 1 are not set up
+  here: drawn as its player's game draws it without them"). An older build of this port refuses a text with `without` lines (its
+  check knows no such line) and shows the stock skater; a skater without foreign items sends none, as before.
+- **Swap Skater** (research/SKATER_SETUPS.md): a setup stores the CAC record with the marked ids (skater_setups_tests); its preview
+  (`record_text`) and the swap (`swap_in`) now give an item of a game that is not set up its slot's default part, as the saved
+  skater's load did already (log "CAS_RECORD ... is an item of another game that is not set up"). After a swap the next scene sends
+  the new look (as after Edit Skater).
+- Tests: `online_net` (the without lines checked, refused when malformed, `profile_text_for` for every mask and for an older
+  sender), `skater_setups_tests` (a setup keeps the marked ids), `custom_cosmetics` (the cache stamp of a foreign item).
+- **RUN** (hidden muted clients, a local server of the Rust port 0.3.6 built from its tag with the release key, scratchpad
+  `online_foreign.ps1`; A wears a Skate 2 cap 5332ffffa858b94a and a Skate 1 tee 5331455ff0d839a5, saved with Finish):
+  - A: the look goes with 31 without lines; the Skate 2 look 36,087 bytes, "its Skate 1 items as their slots' default parts", the
+    recipe's OuterTorso the default tank top (a3a732c5dd7e7e2c) in place of the Skate 1 tee, the cap kept with its red tint.
+  - B, this port without Skate 1 (SKATE1_DATA unset): "its items of Skate 1 are not set up here: drawn as its player's game draws it
+    without them", A's puppet built (7,195 vertices). A was off B's camera: the log only.
+  - The real Skate 2 game (Skate 3's data linked, spectating A through its hub): "character building (36087 bytes)", "built in 132.3 ms",
+    "shows"; its window (PrintWindow capture) shows A in the red Skate 2 cap, the tank top and dark jeans, beside B's stock skater
+    (session notes `skate2-game-sees-skate2-cap.png`).
+  - Swap Skater (scratchpad `survey_swap.py`): Save Current Skater wrote the setup; its preview shows the cap and the tee; swapped in;
+    without Skate 1 the preview and the swap log the default part and the preview shows the cap over the default tank top, its arms
+    matching (session notes `swap-skater-foreign-setup-with-and-without-skate1.png`).
+  - NOT RUN: an older build of this port as a receiver (by the code: the stock skater), a receiver without Skate 2 (same code path,
+    mask 1), Party Play's turn swaps with a foreign item.
+- **The body base** (2026-12-01 night; research/CREATE_A_SKATER.md "the body base"): the body is the head's game, so it travels as the
+  Rostral select line (and the arms / legs / eyes / bare torso Correct derived from it). `profile_text_without` gives a receiver without
+  that game the NEAREST Skate 3 head (`body_head`: tone, beard and its colour, brows, hairline) rather than the slot's default, its arms,
+  legs and eyes then Correct's of Skate 3; a Skate 2 game is sent a Skate 2 body as itself (Skate 2's own head_mesh / arms) and a Skate 1
+  body as that Skate 3 head. RUN (`online_foreign.ps1 -Tag ob3 -Profile bodysave`, A saved with Skate 1's body through Body Mods > Body
+  Shape > Body + Finish): A "wears items of Skate 1; it goes with how it is drawn without them (9 lines)", its Skate 2 look 33,631 bytes
+  ("recipe's Rostral 533133043b707c2c, drawn 9461df2eb3d482dc": the Skate 3 head_mesh, the skin tint 0.8,0.68,0.64 on it); B without
+  Skate 1 "drawn as its player's game draws it without them", puppet built; the real Skate 2 game "character building (33631 bytes)",
+  "built in 130.4 ms", "shows" (its spectate view: A in the tank top and jeans).
 
 ## Not done / open
 

@@ -156,6 +156,8 @@ public:
     // The activity's persistent table, read back by the host (scores, letters, turn order ...).
     ChallengeValue vars_snapshot(int depth = 3) const;
     std::optional<ChallengeValue> var(std::string_view name, int depth = 3) const;
+    // HOST (Better Party Play): writes one field of the activity's persistent table (vars.<name>), as a handler would.
+    void set_var(std::string_view name, const ChallengeValue& value);
     lua_State* lua() const { return L_; }
     // ==== online 0.3.6 ==== A global function of the online script fixes, called from the host as a handler of the graph is:
     // `function(self, text, vars)` (pc_end_spot_battle_now(self, state, vars)). Its first result; nullopt when no such
