@@ -283,7 +283,9 @@ its item lists: Ctrl+C copies the code of the item the highlight is on (not the 
 for a few seconds. Paste it into the Cosmetic Builder's Model box (it fills Variant too) or a pack's `model`: any item works,
 Skate 3's own, Skate 2's, Skate 1's and the marquee characters' (a Skate 2 / Skate 1 item needs that game's files set up, as in
 Edit Skater). A pack item on one of those is fitted to the skater as the item itself is and is listed under Custom Cosmetics in
-the Y filter.
+the Y filter. `skate3_cosmetics_tool template <code> OUT.png` writes that item's own texture to paint over (its layout), and
+`skate3_cosmetics_tool list <text or id>` names it, its gender and its variants (marquee items always, Skate 2 / Skate 1 ones when
+those games are set up).
 
 **Installing.** In the launcher's Mods page: Import SCE (an `.sce`, a `.zip` of the same layout, or drop the pack's folder on
 the window), then tick it. At the next launch the launcher copies the enabled cosmetics mods into the `cosmetics` folder beside
