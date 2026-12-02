@@ -157,6 +157,7 @@ namespace party_ghost = skate3::viewer::party_ghost;
 #include "../../viewer/examples/mission_host.hpp"
 #include "skate3/missions/career_progress_save.hpp"
 #include "../../viewer/examples/retail_career.hpp" // ==== career story ==== the session's career: the retail progression graphs (research/CAREER_STORY.md sections 9, 10)
+#include "dlc_link.hpp" // ==== DLC link ==== every DLC challenge open from the career's start
 #include "../../viewer/examples/challenge_bridge.hpp" // ==== career story ==== the running challenge's retail state graph (research/CAREER_STORY.md section 11)
 #include "mission_npcs.hpp" // ==== career story ==== the mission NPC tables (retail archives at run time; converted sidecars with --mission-bundle)
 #if defined(SKATE3_HAS_CHALLENGE)
@@ -167,6 +168,7 @@ namespace party_ghost = skate3::viewer::party_ghost;
 // process straight from the retail archives (challenge::build_retail_catalog; no converted bundle). nullptr when the retail
 // data is not there or does not build (the caller then falls back to --mission-bundle / private/missions/*.s3mission).
 struct RetailChallengeData{std::unique_ptr<skate3::assets::ChallengeDb> db;skate3::missions::Catalog catalog;
+    std::set<std::string> dlc_missions; // ==== DLC link ==== the catalogue's DLC challenges (RetailCatalogStats::mission_package)
     std::vector<skate3::challenge::RetailCatalogStats::GlobalLocator> locators; // every global locator (the story's teleport events name them)
     skate3::viewer::host::MissionNpcTables npcs;}; // ==== career story ==== sign-up characters, leaders, indicators, props (mission_npcs.hpp)
 static const RetailChallengeData* retail_challenge_data(const std::optional<std::filesystem::path>& game_big_dir){
@@ -181,6 +183,7 @@ static const RetailChallengeData* retail_challenge_data(const std::optional<std:
         skate3::challenge::RetailCatalogOptions catalog_options;catalog_options.game_data=game_big_dir->parent_path();catalog_options.dlc_bigs=packs;
         std::vector<std::string> warnings;skate3::challenge::RetailCatalogStats stats;
         built->catalog=skate3::challenge::build_retail_catalog(*built->db,catalog_options,&warnings,&stats);
+        for(const auto& [id,package]:stats.mission_package)built->dlc_missions.insert(id);
         std::cout<<"MISSION_CATALOG retail archives: missions="<<built->catalog.missions.size()<<" completion_actions="<<built->catalog.completion_actions.size()
                  <<" dlc_packs="<<packs.size()<<" warnings="<<warnings.size()<<" build_ms="<<static_cast<int>(stats.total_ms)<<std::endl;
         // ==== career story ==== the mission NPC tables from the same archives (challenge/retail_npcs.hpp), in place of the converted
@@ -2680,6 +2683,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::string lw_test_cars; // --lw-test-cars a,b,...: vehicle bundles (private/livingworld/vehicles) driving straight ahead
         std::string lw_test_peds; // --lw-test-peds a,b,...: pedestrian bundles (private/livingworld/peds) walking near the spawn
         unsigned lw_test_walkers=0; // --lw-test-walk N: copies of the character skin walking NPC_WNDR_WLK_N_0_CYC (bank / root motion check)
+        bool dlc_challenges_all=true; // ==== DLC link ==== config.ini dlc_challenges_all (dlc_link.hpp)
         bool lw_enabled=false; // --living-world: pedestrians / traffic / AI skaters (living_world.hpp, research/LIVING_WORLD.md)
         std::vector<std::string> lw_skate_with; // --lw-skate-with a,b,c: Call Skater's called pros (recipes; reserved AI slots, max 3)
         std::vector<std::string> lw_ai_cast; // --lw-ai-cast a,b,c: HOST test flag, the ambient AI skaters' characters (marquee recipes) instead of a random draw
@@ -3207,6 +3211,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(config.skate_barrier_break)skate_barrier_break=*config.skate_barrier_break; // ==== barrier break ====
                 if(config.skate2_data&&!config.skate2_data->empty())_putenv_s("SKATE2_DATA",config.skate2_data->c_str()); // ==== online ==== where online_facts::Skate2Tricks::find_db_big looks first
                 if(config.skate1_data&&!config.skate1_data->empty())_putenv_s("SKATE1_DATA",config.skate1_data->c_str()); // ==== skate 1 world ==== the Skate 1 disc image / data folder assets::find_skate1_data reads
+                if(config.dlc_challenges_all)dlc_challenges_all=*config.dlc_challenges_all; // ==== DLC link ====
                 { // ==== foreign cosmetics ==== Edit Skater's Y filter: the sources shown (config.ini cosmetics_sources), saved when it changes
                     auto& cas_filter=viewer::host::PauseMenuHost::cas_session();
                     if(config.cosmetics_sources)cas_filter.shown=assets::CosmeticSources::parse(*config.cosmetics_sources);
@@ -4790,6 +4795,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 retail_career->begin(session.career_progress); // once: the save's career, or a new one (starting_action)
                 // the Killed It tier of the save's completions (ChallengeStatusData tier-1 list): a replay then knows it is already Killed
                 career_story_killed_tiers(*retail_career);
+                if(dlc_challenges_all&&retail_challenges){ // ==== DLC link ==== every DLC challenge the career can play, open from the start
+                    std::size_t opened=0;
+                    for(const auto& id:viewer::host::dlc_link::challenges(*retail_challenges->db,retail_challenges->catalog,retail_challenges->dlc_missions,
+                                                                           [](const skate3::missions::Mission& m){return viewer::host::MissionHost::graph_startable(m);}))
+                        if(!retail_career->completed(id)&&retail_career->progression().active_challenges.insert(retail_career->progression().key_of(id)).second)++opened;
+                    std::cout<<"DLC_LINK "<<opened<<" DLC challenge(s) opened ("<<retail_challenges->dlc_missions.size()<<" in the packs; config.ini dlc_challenges_all)"<<std::endl;}
                 for(std::size_t at=0;at<career_activate.size();){ // --career-activate: a test's way to a challenge the save has not reached
                     const auto comma=career_activate.find(',',at);const auto id=career_activate.substr(at,comma==std::string::npos?std::string::npos:comma-at);
                     if(!id.empty()&&retail_career->progression().active_challenges.insert(retail_career->progression().key_of(id)).second)std::cout<<"CAREER test hook: "<<id<<" activated (--career-activate)"<<std::endl;

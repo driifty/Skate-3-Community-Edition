@@ -66,7 +66,7 @@ LIVE AREAS (as of 2026-11-30; the latest entry for each is in full below; GitHub
   Drifty's SKATE 1 LODS + BACK-FACE CULLING (eaa97ba0, end of this file).
 - Skate 2 (New San Van): SKATE 2 MAP: SKATE 2'S COLOUR GRADE + TERRAIN + SUN + FOG / SKY (pushed): per-area
   colour cubes, terrain, sun map, fog and sky; Locations "New San Van" with headers. research/SKATE2_WORLD.md.
-- Replay Editor: REPLAY EDITOR REWORK (branch `replay-editor-rework` with main 43886919 merged in; for the CE main session to fast-forward main and push): the normal (retail) editor first, the Advanced
+- Replay Editor: REPLAY EDITOR REWORK (merged into main 6d94c8e0 and pushed 2026-12-02): the normal (retail) editor first, the Advanced
   Editor from its menu (replay_editor = advanced opens it first), projects (.s3replay) and Render Video through the demo renderer;
   its Graphics tab (the Graphics Overhaul per edit, Render Video's supersampling / MSAA / 16x textures / motion blur).
   research/REPLAY_STUDIO.md.
@@ -82,7 +82,7 @@ LIVE AREAS (as of 2026-11-30; the latest entry for each is in full below; GitHub
 - Water: THE OCEAN (pushed with the above). research/WATER.md 7c.
 - Cheat codes: ONION (pushed); TU3's codes are in research/CHEAT_CODES.md.
 - Playtest builds: made by the CE main session (tools/make_playtest.py, docs/TEST_FOLDER.md; layout in SKATE 3 CPP SYNC); older build entries are footnotes.
-- Entries below that say "not pushed" / "not merged" (online, cosmetics, launcher, Drifty merge, Skate 1, Skate 2, cosmetics meshes, rings multi-select, Skater XL grinds, Performance Mode, the ocean, frame feature variants, bug fixes 2026-11-30) are out of date: everything up to 95d45cab is pushed.
+- Entries below that say "not pushed" / "not merged" (online, cosmetics, launcher, Drifty merge, Skate 1, Skate 2, cosmetics meshes, rings multi-select, Skater XL grinds, Performance Mode, the ocean, frame feature variants, bug fixes 2026-11-30, Skate 1 / 2 / marquee items, the backpack and item codes, the replay editor rework, no story / max board sales, Drifty's DLC link and Glow Painter paint) are out of date: everything up to the 2026-12-02 merge of Drifty's 4a4a49ba is pushed.
 
 ENTRIES, NEWEST FIRST
 
@@ -199,6 +199,24 @@ implement anything you think would be good in a modern replay editor")
 - NOT checked: by hand with a real mouse / pad; the full ctest; the playtest build; Export Video's file played back (see the entry's
   later lines). Open: export has no sound; Head cam uses hips + 0.72 m; no DOF focus.
 - Other session's overlap: bugfix-nov30 (..\skate3-ce-edit-skater) changes replay/CMakeLists.txt, pause_menu_host.hpp, main.cpp.
+
+DLC LINK: EVERY DLC CAREER CHALLENGE OPEN, PARTY PLAY DLC LISTS CLEANED (2026-12-02, CE tree branch dlc-link merged into local main, Claude side session; user: "can u link all my dlcs and all the dlc 1ups and spot battles and stuff")
+- Findings and proof: research/WORLDS.md section 4 (closed "DLC challenges"). The 9 packs were already loaded (catalogue 95 DLC challenges,
+  all 7 DLC worlds in Challenge Map > Locations, career = retail progression Lua, so the DLC chains are retail's). Never opened by any
+  career action: DLC 1-Ups, Dominations, Spot Battles, S.K.A.T.E., free-skate locations; DLC Own the Spots only by discovery.
+- tools/deck_viewer/dlc_link.hpp + main.cpp (after RetailCareer::begin): config.ini `dlc_challenges_all` (default on) opens the 35 shipped DLC
+  career challenges (photos, films, contests, demos, Dominations, Own the Lots, Own the Spots) at career load; completion stays retail's.
+  Opened challenges land in the save's available list. 1-Ups only with a Competitors list: the 4 DLC 1-Ups have none (online / party
+  type; played solo they end at round 1), so DLC 1-Ups, Spot Battles and S.K.A.T.E. are played in Party Play (already listed there).
+- party_play_host.hpp: the 4 Danny Way's Greatest Hits battles (world dist_dannywaydlc, shipped in no pack, no start) are left out of the
+  Party Play lists instead of being rows that cannot travel. The 22 dwgh challenges stay unplayable (no stream in any pack).
+- Tools: skate3_progression_run --complete-reachable (career reach sweep), skate3_retail_catalog_check --list-dlc.
+- Checks (build/playtest Release): game build build-dlc-link.log exit 0; ctest dlc_link_challenges (new: 35 of 35 complete on the retail
+  progression, 0 script errors), playtest_config_exposure, playtest_layout, other_settings: 4/4 passed. skate3_challenge_bridge_check --all:
+  every DLC photo / film / contest / demo / Own the Spot / Own the Lot ends Owned or Killed. NOT checked in game (no boot).
+- Installed into G:\Skate 3 recomp\Skate 3 CE GPU Limit: skate 3.exe sha256 f8c40135...ccd2, gamedata\sce-build.json updated (CRLF, no BOM).
+  Rollback: skate 3.exe.before-dlc-link, gamedata\sce-build.json.before-dlc-link. Not pushed.
+
 PARTY PLAY: 1 S SPAWN HOLD AFTER A ROUND RESET (2026-12-01, party-reset-spawn-hold merged to local main 2952d890, Claude side session) ["make the reset instant but make it wait a while before the timer starts and then gets skipped"]
 - party_play_tweaks.hpp: kGoHoldSeconds 0.5 / kResetSpawnHoldSeconds 1.0; fast_forward(rt, keep) spares the skipped countdown timer. party_play_host.hpp: begin_fast_reset arms the longer hold; held() keeps the skater still through the countdown.
 - Checked: party_play_tweaks_tests (build/better-party-play) ALL PASSED, 60 updates of hold after a reset in Spot Battle, Hall of Meat and 1-Up (S.K.A.T.E. has no countdown). Not checked in game.

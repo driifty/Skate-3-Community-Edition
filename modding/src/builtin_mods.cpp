@@ -24,6 +24,15 @@
 #include <set>
 #include <sstream>
 #include <utility>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -112,6 +121,18 @@ struct Context {
     bool down(std::uint16_t bit) const { return (pad.buttons & bit) != 0; }
     bool pressed(std::uint16_t bit) const { return (pad.buttons & bit) != 0 && (previous_pad.buttons & bit) == 0; }
 };
+
+// The install's shipped Glow Painter paint: <exe folder>/mods/graphics-overhaul/glow-paint (empty path when the exe is not found).
+inline fs::path shipped_glow_paint() {
+#ifdef _WIN32
+    wchar_t exe[32768];
+    const DWORD n = GetModuleFileNameW(nullptr,exe,static_cast<DWORD>(std::size(exe)));
+    if (n == 0 || n >= std::size(exe)) return {};
+    return fs::path(std::wstring(exe,n)).parent_path() / "mods" / "graphics-overhaul" / "glow-paint";
+#else
+    return {};
+#endif
+}
 
 // One built-in mod: what it is, and what it does while it is switched on.
 class Mod {
@@ -1816,7 +1837,7 @@ public:
             grab_.reset();
             if (!district.empty()) load_lamps(district);
             else lamps_.reset();
-            glow_painter_.district(data_dir / "glow-paint",district);
+            glow_painter_.district(data_dir / "glow-paint",district,shipped_glow_paint());
         }
         refresh_painted_lamps();
         // About once a second: the list really is the one in use (a map reload must never bring the detected lamps back over it).
