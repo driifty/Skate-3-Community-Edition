@@ -23,8 +23,6 @@ playtest should have a launcher.exe and skate 3.exe all other shi is stored in t
                             before every launch (launcher/backend/verification.py)
       maps\\                 the repository's example custom maps (maps/: ExamplePlaza.blend), copied over the folder's own
                             (your other .blend maps there are kept); the game lists them under Challenge Map > Locations
-      mods\\graphics-overhaul\\glow-paint\\   Drifty's painted lights (modding/data/glow-paint, make_playtest.py), the
-                            Glow Painter's default for a map the player has not painted; replaced on every refresh
       demos\\, videos\\, cosmetics\\   made by the game / the launcher
 An older folder (config.ini, maps\\, launcher\\, Launcher.bat, pak.bat ... beside the exe) is moved into this layout.
 

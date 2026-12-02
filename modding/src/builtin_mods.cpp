@@ -122,19 +122,23 @@ struct Context {
     bool pressed(std::uint16_t bit) const { return (pad.buttons & bit) != 0 && (previous_pad.buttons & bit) == 0; }
 };
 
-// The install's shipped Glow Painter paint (empty path when the exe is not found): <exe folder>/gamedata/mods/graphics-overhaul/
-// glow-paint in a playtest / player folder (two exes + gamedata, tools/make_playtest.py copies it there; user 2026-12-02: the
-// playtest must have Drifty's painted lights), else <exe folder>/mods/graphics-overhaul/glow-paint (the build's post-build copy).
+// Graphics Overhaul's shipped Glow Painter paint (Drifty 3dfb9fc8, modding/data/glow-paint), read for a map the player has not
+// painted (empty path when there is none): modding/data/glow-paint under the working folder (a playtest / player folder: skate
+// 3.exe carries it packed, tools/playtest_files.txt, unpacked into gamedata\cache\files, the working folder; a dev run from the
+// checkout reads the repository's own), else <exe folder>/mods/graphics-overhaul/glow-paint (the dev build's post-build copy).
+// User 2026-12-02: the lights must come with the two exes ("driftys street lights still dont work" after copying only those).
 inline fs::path shipped_glow_paint() {
+    std::error_code ec;
+    const fs::path packed = fs::path("modding") / "data" / "glow-paint";
+    if (io::is_directory(packed,ec)) {
+        auto full = fs::absolute(packed,ec);
+        return ec ? packed : full;
+    }
 #ifdef _WIN32
     wchar_t exe[32768];
     const DWORD n = GetModuleFileNameW(nullptr,exe,static_cast<DWORD>(std::size(exe)));
     if (n == 0 || n >= std::size(exe)) return {};
-    const fs::path folder = fs::path(std::wstring(exe,n)).parent_path();
-    const fs::path paint = fs::path("mods") / "graphics-overhaul" / "glow-paint";
-    std::error_code ec;
-    if (io::is_directory(folder / "gamedata" / paint,ec)) return folder / "gamedata" / paint;
-    return folder / paint;
+    return fs::path(std::wstring(exe,n)).parent_path() / "mods" / "graphics-overhaul" / "glow-paint";
 #else
     return {};
 #endif

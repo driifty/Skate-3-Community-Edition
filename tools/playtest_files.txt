@@ -41,3 +41,8 @@
 # ==== retail direct ==== (2026-11-23, living world) no longer packed: private/livingworld (pedestrians and vehicles built from
 # livingworld.big like the pros, tools/deck_viewer/marquee_skater.hpp; the census, RAIN roads, navmesh and AI paths built by the
 # game from the world streams into local/cache/livingworld, tools/deck_viewer/living_world_data.hpp).
+
+# ==== shipped glow paint ==== (2026-12-02) not converted game data: Drifty's painted lights (Graphics Overhaul's Glow Painter
+# default paint, 5 maps, 53.5 MB, ~0.8 MB packed). Packed so the two exes alone carry them (user: "driftys street lights still
+# dont work" after copying only the exes); read from the working folder by modding/src/builtin_mods.cpp shipped_glow_paint().
+modding/data/glow-paint/**

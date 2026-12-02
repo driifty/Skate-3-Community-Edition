@@ -343,24 +343,22 @@ def read_build_id(exe: Path) -> str | None:
     return head[2] if len(head) >= 3 and head[0] == "S3PACK" else None
 
 
-# Graphics Overhaul's shipped Glow Painter paint (Drifty 3dfb9fc8, modding/data/glow-paint). User 2026-12-02: the playtest must have
-# Drifty's painted lights. The game reads gamedata\mods\graphics-overhaul\glow-paint (modding/src/builtin_mods.cpp
-# shipped_glow_paint) when the player has not painted that map; a player's own paint is in local\mod-data and never touched here.
-SHIPPED_GLOW_PAINT = Path("mods") / "graphics-overhaul" / "glow-paint"
+# Graphics Overhaul's shipped Glow Painter paint (Drifty 3dfb9fc8) is packed into skate 3.exe (tools/playtest_files.txt
+# modding/data/glow-paint/**), so the two exes alone carry it. Build 279052 had it as loose files in gamedata\mods\...; a refresh
+# removes that copy (only the .s3glow files this tool put there, then the folders if empty).
+OLD_GLOW_PAINT = Path("mods") / "graphics-overhaul" / "glow-paint"
 
 
-def copy_glow_paint(gamedata: Path) -> int:
-    """The repository's shipped paint into gamedata (every refresh replaces it; a map's file dropped from the repository goes)."""
-    source = REPO / "modding" / "data" / "glow-paint"
-    target = gamedata / SHIPPED_GLOW_PAINT
-    target.mkdir(parents=True, exist_ok=True)
-    wanted = {p.name for p in source.glob("*.s3glow")}
-    for old in target.glob("*.s3glow"):
-        if old.name not in wanted:
-            old.unlink()
-    for name in sorted(wanted):
-        shutil.copy2(source / name, target / name)
-    return len(wanted)
+def remove_old_glow_paint(gamedata: Path) -> int:
+    folder = gamedata / OLD_GLOW_PAINT
+    removed = 0
+    for old in folder.glob("*.s3glow"):
+        old.unlink()
+        removed += 1
+    for empty in (folder, folder.parent, folder.parent.parent):
+        if empty.is_dir() and not any(empty.iterdir()):
+            empty.rmdir()
+    return removed
 
 
 def make_zip(folder: Path) -> Path:
@@ -478,7 +476,8 @@ def main() -> int:
             link_or_copy(p, gamedata / "DLC" / p.name, a.copy)
         say(f"  gamedata\\DLC: {len(packs)} package(s) from {dlc}")
 
-    say(f"  gamedata\\{SHIPPED_GLOW_PAINT}: {copy_glow_paint(gamedata)} painted map(s)")
+    if removed := remove_old_glow_paint(gamedata):
+        say(f"  gamedata\\{OLD_GLOW_PAINT}: {removed} loose paint file(s) removed (now packed in skate 3.exe)")
     if a.zip:
         make_zip(out)
     say(f"done: {out} (build {build_id})")

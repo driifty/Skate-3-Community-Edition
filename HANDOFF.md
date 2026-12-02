@@ -86,6 +86,23 @@ LIVE AREAS (as of 2026-11-30; the latest entry for each is in full below; GitHub
 
 ENTRIES, NEWEST FIRST
 
+PAINTED LIGHTS PACKED IN SKATE 3.EXE + NO SESSION MARKER IN CHALLENGES (2026-12-02 night, CE main session; user: "erm driftys street
+lights still dont work", "the set marker when spawn in online is great but it sets it at the start of every challenge too, remove it
+setting anndd disable both set and teleport buttons when in a challenge and clear the marker if somehow the user has managed to bug it
+and set one")
+- Lights: the user updates by copying the two exes, so 176b3073's loose gamedata\mods\graphics-overhaul\glow-paint never reached the
+  user's folder (log: "glow paint University: 0 painted light(s)"). tools/playtest_files.txt now packs modding/data/glow-paint/** (+~0.8 MB
+  exe); it unpacks into gamedata\cache\files, the working folder. builtin_mods.cpp shipped_glow_paint(): modding/data/glow-paint under
+  the working folder first (playtest, or a dev run from the checkout), else <exe>/mods/... make_playtest.py removes 279052's loose copy.
+- Session marker (main.cpp marker_challenge / marker_step, replaces 02763387's start marks): while an online / Party Play round, a
+  mission or a ChallengeBridge challenge runs, no challenge sets or clears the marker (start marks, repositionMarker, SetSessionMarker /
+  ClearSessionMarker requests are drained and logged "ignored"), set / use are refused, the LB quick menu's Place / Go To Marker rows
+  are off (phone list can_place_marker / can_use_marker), the player's pre-challenge marker stays, and one that appears during the
+  challenge is cleared ("MARKER cleared: it was set during a challenge"). Party Play's LB + D-pad Up reset is separate (unchanged).
+- Checked (build\game Release, hidden): free skate --marker-test 20,50 places at tick 21; --party-play ots_univ_01_ol:player
+  --marker-test 200,300: "QUICK_MENU marker rows off", "the Party Play round's start ignored", "set refused". ctest 237/237.
+  NOT run: an online round (same code path), the clear-a-bugged-marker branch (no way to set one now).
+
 PLAYTEST SHIPS DRIFTY'S PAINTED LIGHTS (2026-12-02 night, CE main session; user: "does this have driftys lights in it?", then "Yes, fix it")
 - Drifty's 3dfb9fc8 ships modding/data/glow-paint/*.s3glow (5 maps, 53.5 MB) by a post-build copy next to the dev exe
   (mods/graphics-overhaul/glow-paint); tools/make_playtest.py copied only skate 3.exe, so playtests had the Glow Painter but no paint.

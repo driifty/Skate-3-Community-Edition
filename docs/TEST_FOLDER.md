@@ -18,14 +18,13 @@ in the exe par gamedata, that should be a folder alongside the exe like the skat
 | | |
 |---|---|
 | `launcher.exe` | the launcher, one file (built from `launcher/`: `build.bat onefile`); it finds `skate 3.exe` beside it by itself |
-| `skate 3.exe` | the game (`cmake --preset playtest`), its data files packed onto its end (tools/make_playtest.py) |
+| `skate 3.exe` | the game (`cmake --preset playtest`), its data files packed onto its end (tools/make_playtest.py, tools/playtest_files.txt: today the controller settings window and Drifty's painted lights, `modding\data\glow-paint`) |
 | `gamedata\` | everything else: |
 | `gamedata\config.ini` | the game's settings (`[mods]` turns the built-in mods on and off) |
 | `gamedata\sce-build.json` | the build stamp: the exe's SHA-256 and build id. The launcher plays only the exe that matches it |
 | `gamedata\<iso>`, `<TU3>`, `DLC\` | your ISO, Title Update 3 and DLC, hard-linked from "skate 3 files" (no copies on the same drive) |
 | `gamedata\launcher\` | the launcher's settings, profiles, logs (`data\`) and installed mods (`mods\`) |
 | `gamedata\maps\` | the repository's example custom map (`maps\ExamplePlaza\ExamplePlaza.blend`; your other maps there are kept): pause > Challenge Map > Locations |
-| `gamedata\mods\graphics-overhaul\glow-paint\` | Drifty's painted lights (`modding\data\glow-paint\*.s3glow`), the Glow Painter's default for any map you have not painted yourself (your own paint is saved elsewhere and wins); replaced on every refresh |
 | `gamedata\demos\`, `videos\` | appear with your first recording (F9 in the game) and render: demo files to play back, verify or render to video (docs/DEMOS.md); left out of the testers' zip |
 | `gamedata\cosmetics\` | the launcher's enabled cosmetics mods (docs/MODDING.md "Custom cosmetics") |
 | `gamedata\profile\`, `input_configs\`, `cache\`, `last_run.log` | the save, the controller settings, the game's caches (its working folder is `cache\files`), the last run's log |
