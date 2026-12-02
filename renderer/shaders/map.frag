@@ -2284,7 +2284,9 @@ void main() {
             else if (board_part == BOARD_DECK) {
                 const vec3 sky_energy = t * t;
                 const float neutral = dot(sky_energy, vec3(0.2126, 0.7152, 0.0722));
-                colour = tone_out(host_tone_in(colour) * mix(sky_energy, vec3(neutral), matte_grip));
+                // the deck takes the lamps' warm light like the rest of the skater (it was left out, so under a warm lamp the
+                // board kept only the night sky's blue)
+                colour = tone_out(host_tone_in(colour) * (mix(sky_energy, vec3(neutral), matte_grip) + host_lamp_share));
             }
             else colour = tone_out(host_tone_in(colour) * (t * t * mix(1.0, 2.5, host_night()) + host_lamp_share));
             host_lamp_done = true;
@@ -2293,13 +2295,14 @@ void main() {
     // Street Lamps where the sky tint above did not run (no custom sky, or Sky Lighting off), outside Dynamic Lighting
     if ((host_lamps_lit > 0.0 || host_neon_on) && !host_lamp_done) {
         if (world_receiver) colour *= sqrt(1.0 + host_lamp_share);
-        else if (board_part != BOARD_DECK) colour = tone_out(host_tone_in(colour) * (1.0 + host_lamp_share));
+        else colour = tone_out(host_tone_in(colour) * (1.0 + host_lamp_share));
     }
     // PROVISIONAL CE: lift the printed wood with a uniform diffuse gain.
     // Per-channel boosts through the tone curve push saturated ink towards white.
     if (!world_receiver && board_part == BOARD_DECK) {
         const float lamp_energy = dot(host_lamp_share, vec3(0.2126, 0.7152, 0.0722));
-        const float gain = mix(0.55, 0.28, matte_grip) * sqrt(lamp_energy / (1.0 + lamp_energy));
+        // the lamps' own light now reaches the deck above, so this neutral lift stays small
+        const float gain = mix(0.20, 0.10, matte_grip) * sqrt(lamp_energy / (1.0 + lamp_energy));
         const float peak = max(colour.r, max(colour.g, colour.b));
         const float base_peak = max(deck_base.r, max(deck_base.g, deck_base.b));
         const float headroom = max(0.88 - peak, 0.0);

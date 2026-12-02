@@ -2449,6 +2449,7 @@ std::optional<float> g_session_exposure_ev;
 std::optional<bool> g_session_fps_counter;
 std::optional<bool> g_session_colour_grade; // ==== colour grade toggle ==== switched in the game this launch
 std::optional<bool> g_session_performance_mode; // ==== performance mode ==== the Video Settings row's choice this launch
+std::optional<int> g_session_fov_percent; // ==== field of view ==== the Video Settings row's choice this launch
 // ==== mods ==== The mods the player switched in Game Settings > Mods during this launch (mod id -> on): they win over config.ini
 // [mods] and --mod in every later run_viewer of the process, as the exposure above.
 std::map<std::string,bool> g_session_mods;
@@ -2615,6 +2616,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool colour_grade_setting = true; // ==== colour grade toggle ==== config.ini colour_grade
         // ==== performance mode ==== config.ini performance_mode, --performance-mode on|off (render/host_sky.hpp host_performance_mode)
         bool performance_mode = false;
+        int fov_percent = playtest_config::default_fov_percent; // ==== field of view ==== config.ini fov_percent
         bool msaa_asked = false; // --msaa / --no-aa given: Performance Mode leaves the sample count alone
         // ==== mods ==== the launcher's word for the built-in mods (mod id -> on): config.ini [mods] graphics_overhaul / hud_colours /
         // custom_logos, then --mod <id>=on|off (--mods off = none). A mod it does not name keeps the choice saved in the game.
@@ -3020,6 +3022,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--score-multiplier"&&i+1<argc){const std::string v=argv[++i];score_multiplier=v!="off";continue;}       // ==== score parity ==== on | off
             if(arg=="--v10-bounce-pop"){v10_bounce_pop=true;continue;}     // ==== v10 bounce pop ==== the 1.0 KnownAir dismount (F5 toggles in play)
             if(arg=="--no-v10-bounce-pop"){v10_bounce_pop=false;continue;} // TU3 (the default; overrides config.ini)
+            if(arg=="--clean-landings"&&i+1<argc){const std::string v=argv[++i];clean_landings_retail=v!="strict";continue;} // ==== score parity ==== retail | strict
+            if(arg=="--score-multiplier"&&i+1<argc){const std::string v=argv[++i];score_multiplier=v!="off";continue;}       // ==== score parity ==== on | off
             if(arg=="--blender"&&i+1<argc){blender_path=argv[++i];continue;} // ==== custom maps ====
             if(arg=="--skaterxl-maps"&&i+1<argc){skate3::viewer::set_skaterxl_linked_folders(argv[++i]);continue;} // ==== Skater XL maps ==== folders, ';' between
             if(arg=="--mod"&&i+1<argc){ // ==== mods ==== --mod graphics-overhaul=off (the id or its config key; on / off)
@@ -3132,6 +3136,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if (config.fps_counter) fps_counter = *config.fps_counter;
                 if (config.colour_grade) colour_grade_setting = *config.colour_grade;
                 if (config.performance_mode) performance_mode = *config.performance_mode;
+                if (config.fov_percent) fov_percent = *config.fov_percent;
                 else playtest_config::save_setting(argv[i], "performance_mode", "off", playtest_config::performance_mode_description); // ==== performance mode ==== once, so the launcher lists it
                 // ==== playtest ==== online speed is on unless config.ini says off (user, 2026-11-27: "have online speed on by default");
                 // a run without a config.ini (dev / scripted runs) stays at 60 Hz unless --online-speed
@@ -4598,7 +4603,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     return a.empty()?id:a;};
                 std::cout<<"CHEAT code '"<<code<<"' id "<<outcome.id<<(outcome.refused?" refused (not free skate)":"")<<" popup "<<outcome.title<<" / "<<outcome.text
                          <<" ["<<outcome.option<<"]: \""<<english(outcome.title)<<": "<<english(outcome.text)<<"\" toggles zombie "<<session.cheats.zombie
-                         <<" miniskaters "<<session.cheats.miniskaters<<" hoverboards "<<session.cheats.hoverboards<<" onion "<<session.cheats.onion<<'\n';
+                         <<" miniskaters "<<session.cheats.miniskaters<<" hoverboards "<<session.cheats.hoverboards<<" onion "<<session.cheats.onion<<" shxsta "<<session.cheats.shxsta<<'\n';
                 auto& profile=viewer::host::PauseMenuHost::profile_save();
 #if defined(SKATE3_HAS_MISSIONS)
                 for(const auto& u:outcome.unlocks){ // UnlockablesBackEndCore::Unlock(category, FNV-1(name), false) 82503C30
@@ -5342,6 +5347,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             std::cout<<"MISSION_HULLS San Vanelona sets with geometry:"; // ==== skate 2 world ==== (diagnostics)
             for(const auto& s2_group:options.mission_hulls)if(viewer.mission_hull(s2_group))std::cout<<' '<<s2_group;
             std::cout<<std::endl;}
+        // ==== field of view ==== one setting, two rows (Video Settings and Mods > Other): either sets the launch's value and saves it
+        const std::function<void(int)> fov_save = [config = exposure_config](int percent) {
+            g_session_fov_percent = percent;
+            std::cout << "FIELD_OF_VIEW " << percent << "%\n";
+            if (!config.empty()) playtest_config::save_fov_percent(config, percent);
+        };
         if (auto* video = menu ? menu->options_screen() : nullptr) {
             video->set_fps_counter(g_session_fps_counter.value_or(fps_counter), [config = exposure_config](bool enabled) {
                 g_session_fps_counter = enabled;
@@ -5357,6 +5368,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if (!config.empty())
                     playtest_config::save_setting(config, "performance_mode", enabled ? "on" : "off", playtest_config::performance_mode_description);
             });
+            // ==== field of view ==== lives only in Mods > Other (no Video Settings row: set_fov_percent is never called)
         }
         { // ==== colour grade toggle ==== Video Settings > Colour Grade: applied at once, kept for the launch, written to config.ini
             const bool grade_on = g_session_colour_grade.value_or(colour_grade_setting);
@@ -5472,6 +5484,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     exposure_ev=next;g_session_exposure_ev=next;viewer.set_user_exposure(std::exp2(next));
                     std::cout<<"EXPOSURE "<<playtest_config::format_exposure_ev(next)<<" EV (x"<<std::exp2(next)<<") (Mods > Other)\n";
                     if(!exposure_config.empty())playtest_config::save_exposure_ev(exposure_config,next);}));
+            other_rows.push_back(os::choice_row("Field of View", // ==== field of view ==== config.ini fov_percent
+                []{std::vector<std::string> out;for(int p=playtest_config::fov_percent_min;p<=playtest_config::fov_percent_max;p+=playtest_config::fov_percent_step)out.push_back(std::to_string(p)+"%");return out;},
+                [&]{return (g_session_fov_percent.value_or(fov_percent)-playtest_config::fov_percent_min)/playtest_config::fov_percent_step;},
+                [&,fov_save](int i){
+                    const int p=std::clamp(playtest_config::fov_percent_min+i*playtest_config::fov_percent_step,playtest_config::fov_percent_min,playtest_config::fov_percent_max);
+                    fov_save(p);}));
             other_rows.push_back(os::choice_row("Button Prompts",[]{return os::prompt_labels();},[&]{return static_cast<int>(button_prompts);},
                 [&](int i){
                     const char* key=os::prompt_key(i);
@@ -6770,6 +6788,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // the ones this rig lacks; the tick the current wipeout began (the hips translation ramp, 0x827897B0 record +0xC0)
         std::vector<std::pair<std::size_t,float>> cheat_mini_bones;int cheat_hips_bone=-1;std::vector<std::string> cheat_mini_missing;
         std::optional<std::uint64_t> cheat_wipeout_since;bool cheat_mini_logged=false,cheat_hover_logged=false;
+        // ==== cheat codes ==== shxsta (HOST, CE; assets/cheat_codes.hpp): per render bone whether it is the body's (not the board's),
+        // its lean factor and axis child; the feet (the scale's pivot); the skater's own height (bind mesh, no hat)
+        std::vector<char> shx_body;std::vector<float> shx_lean;std::vector<int> shx_child;std::vector<std::size_t> shx_feet;
+        std::optional<float> shx_height;bool shx_logged=false;
         // ==== hands ==== skin joint per hand bank bone ([0] left, [1] right; -1 unmapped) and this tick's hand locals.
         std::array<std::vector<int>,2> render_hand_joint;std::array<std::vector<Mat4>,2> render_hand_locals;bool retail_hands_ready=false;
         const auto mat_of=[](const std::array<std::array<float,4>,4>& g){Mat4 m{};for(unsigned c=0;c<4;++c)for(unsigned r=0;r<3;++r)m[c*4+r]=g[c][r];m[15]=1.f;return m;};
@@ -6863,6 +6885,20 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 for(std::size_t b=0;b<bones.size();++b)if(lower(bones[b])==lower(m.bone)){found=static_cast<int>(b);break;}
                 if(found<0){cheat_mini_missing.push_back(m.bone);continue;}
                 cheat_mini_bones.push_back({static_cast<std::size_t>(found),m.scale});if(lower(m.bone)=="hips")cheat_hips_bone=found;}
+            { // ==== cheat codes ==== shxsta (HOST, CE): the body bones (a board bone and everything under it is not), lean, axis, feet
+                shx_body.assign(bones.size(),1);shx_lean.assign(bones.size(),1.f);shx_child.assign(bones.size(),-1);shx_feet.clear();
+                for(std::size_t b=0;b<bones.size();++b){const auto p=b<render_parents.size()?render_parents[b]:-1;
+                    if(assets::cheats::shxsta_board_bone(bones[b])||(p>=0&&static_cast<std::size_t>(p)<b&&!shx_body[static_cast<std::size_t>(p)]))shx_body[b]=0;}
+                for(std::size_t b=0;b<bones.size();++b){
+                    if(!shx_body[b])continue;
+                    std::vector<std::string> child_names;std::vector<std::size_t> child_index;
+                    for(std::size_t c=0;c<bones.size()&&c<render_parents.size();++c)if(render_parents[c]==static_cast<std::int32_t>(b)){child_names.push_back(bones[c]);child_index.push_back(c);}
+                    const int k=assets::cheats::shxsta_axis_child(bones[b],child_names);
+                    if(k>=0){shx_child[b]=static_cast<int>(child_index[static_cast<std::size_t>(k)]);shx_lean[b]=assets::cheats::shxsta_lean(bones[b]);}
+                    const auto n=lower(bones[b]);if(n=="leftfoot"||n=="rightfoot"||n=="lefttoebase"||n=="righttoebase")shx_feet.push_back(b);}
+                shx_height=viewer.character_bind_height();shx_logged=false;
+                if(shx_height&&(*shx_height<1.f||*shx_height>2.6f)){std::cout<<"CHEAT shxsta: bind height "<<*shx_height<<" m is not a person's, the pass stays off\n";shx_height.reset();}
+            }
             render_joint_bone.assign(names.size(),-1);
             for(std::size_t j=0;j<names.size();++j){auto n=names[j];if(const auto at=n.find("_REPARENTED");at!=std::string::npos)n=n.substr(0,at);
                 for(std::size_t b=0;b<bones.size();++b)if(lower(bones[b])==lower(n)){render_joint_bone[j]=static_cast<int>(b);break;}}
@@ -13362,6 +13398,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             camera_was_air=host_trajectory;
             ++camera_ticks;
             camera_previous2=camera_previous;camera_previous=camera_current;camera_rig->update(s,static_cast<float>(lab.timestep()));camera_current=camera_rig->view();
+            camera_current.fov_y=playtest_config::scaled_fov(camera_current.fov_y,g_session_fov_percent.value_or(fov_percent)); // ==== field of view ==== Video Settings (100 = TU3)
             for(const auto& m:camera_rig->take_sim_rates())sim_rate.post(m); // ==== camera ==== the graph's cMsgSetSimRate, for the next tick
             if(graph)graph->set_camera_basis(camera_rig->basis()); // the completed presentation frame for PlayerUI's off-board stick remap 82898D20
             if(!camera_started){camera_previous=camera_current;camera_previous2=camera_current;camera_started=true;}
@@ -19152,10 +19189,27 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 <<" bones scaled, hips translation x "<<lift<<(cheat_mini_missing.empty()?"":"; not in this rig:");for(const auto& n:cheat_mini_missing)std::cout<<' '<<n;std::cout<<'\n';}
                         }else if(cheat_mini_logged){cheat_mini_logged=false;std::cout<<"CHEAT miniskaters pose pass off\n";}
                         compose(locals);
+                        // ==== cheat codes ==== shxsta (HOST, CE; assets/cheat_codes.hpp): the body's globals scaled about the feet to 6'8"
+                        // (the board's left alone), and each torso / limb bone's own skin squeezed toward its axis (shx_squeeze, this
+                        // bone's local; its children have composed already, so they do not inherit it)
+                        std::vector<Mat4> shx_squeeze;
+                        if(session.cheats.shxsta&&shx_height&&!shx_feet.empty()&&shx_body.size()==locals.size()){
+                            const float s=assets::cheats::shxsta_height_scale(*shx_height);
+                            std::array<float,3> pivot{};for(const auto b:shx_feet)for(unsigned r=0;r<3;++r)pivot[r]+=locals[b][12+r]/static_cast<float>(shx_feet.size());
+                            shx_squeeze.assign(locals.size(),Mat4{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1});
+                            for(std::size_t b=0;b<locals.size();++b){if(!shx_body[b]||shx_child[b]<0||shx_lean[b]>=1.f)continue;
+                                const auto rel=multiply(rigid_inverse(locals[b]),locals[static_cast<std::size_t>(shx_child[b])]); // the child in this bone's frame
+                                shx_squeeze[b]=assets::cheats::shxsta_lean_matrix({rel[12],rel[13],rel[14]},shx_lean[b]);}
+                            const auto about=assets::cheats::shxsta_scale_about(pivot,s);
+                            for(std::size_t b=0;b<locals.size();++b)if(shx_body[b])locals[b]=multiply(about,locals[b]);
+                            if(!shx_logged){shx_logged=true;std::cout<<"CHEAT shxsta pose pass: own height "<<*shx_height<<" m -> "<<assets::cheats::kShxstaHeight<<" m (x"<<s
+                                <<") about the feet ("<<shx_feet.size()<<" bones), lean on "<<std::count_if(shx_lean.begin(),shx_lean.end(),[](float k){return k<1.f;})<<" bones\n";}
+                        }else if(shx_logged&&!session.cheats.shxsta){shx_logged=false;std::cout<<"CHEAT shxsta pose pass off\n";}
                         for(std::size_t j=0;j<joints.size();++j){const int b=render_joint_bone[j];
                             if(b<0)joints[j]=live[character_part[j]];
                             else {const Mat4& bind=character_inverse_bind.size()==joints.size()?character_inverse_bind[j]:render_bind_inverse[static_cast<std::size_t>(b)];
-                                joints[j]=multiply(a2w,multiply(locals[static_cast<std::size_t>(b)],bind));}}
+                                const auto bi=static_cast<std::size_t>(b);
+                                joints[j]=shx_squeeze.empty()?multiply(a2w,multiply(locals[bi],bind)):multiply(a2w,multiply(multiply(locals[bi],shx_squeeze[bi]),bind));}}
                         for(std::size_t j=0;j<joints.size()&&render_rigid_ancestor.size()==joints.size();++j) // the face on Head (setup above)
                             if(render_rigid_ancestor[j]>=0)joints[j]=joints[static_cast<std::size_t>(render_rigid_ancestor[j])];
                         // ==== hands ==== finger joints: the hand bank hierarchy composed under the body hand bone's
@@ -19185,7 +19239,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             for(const auto d:{S::LeftArmTwist,S::LeftShoulderHlp,S::LeftForeArmTwist,S::LeftForeArmTwist1,S::LeftUpLegTwist,S::LeftUpLegHlp,
                                               S::RightArmTwist,S::RightShoulderHlp,S::RightForeArmTwist,S::RightForeArmTwist1,S::RightUpLegTwist,S::RightUpLegHlp}){
                                 const int j=helper_rig->skin_joint[d];if(j<0)continue;
-                                const auto global=multiply(locals[static_cast<std::size_t>(helper_rig->parent_bone[d])],mat_of(anim::sqt_to_matrix(pose[helper_rig->slots[d]])));
+                                const auto parent=static_cast<std::size_t>(helper_rig->parent_bone[d]);
+                                // ==== cheat codes ==== shxsta: a twist / helper joint's skin squeezed about its parent bone's axis, as that bone's
+                                const auto global=multiply(shx_squeeze.empty()?locals[parent]:multiply(locals[parent],shx_squeeze[parent]),mat_of(anim::sqt_to_matrix(pose[helper_rig->slots[d]])));
                                 joints[static_cast<std::size_t>(j)]=multiply(a2w,multiply(global,character_inverse_bind[static_cast<std::size_t>(j)]));}
                             if(hands_trace&&live_pose){const auto& d=lab.body(); // capture framing aid: hips and both up-legs in world
                                 const auto at=[&](int b){const auto w=multiply(a2w,locals[static_cast<std::size_t>(b)]);std::ostringstream o;o<<w[12]<<' '<<w[13]<<' '<<w[14];return o.str();};

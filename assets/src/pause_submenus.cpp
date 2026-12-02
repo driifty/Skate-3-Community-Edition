@@ -831,6 +831,7 @@ enum SettingsRowId {
     row_fps_counter = 100, // HOST: PC setting, separate from the retail profile
     row_colour_grade = 101, // HOST: ==== colour grade toggle ==== PC setting (config.ini colour_grade)
     row_performance_mode = 102, // HOST ==== performance mode ==== (render/host_sky.hpp host_performance_mode), after Colour Grade
+    row_fov = 103, // HOST ==== field of view ==== after Performance Mode (only when the host gave it a setter)
     // HOST rows (not in TU3's table): the mod system's settings (host_settings.hpp). Entries opening a mod screen (after Video
     // Settings) 2000 + screen, Control Settings rows 3000 + row, a mod screen's rows 10000 + 100 x screen + row.
     };
@@ -1020,6 +1021,7 @@ int OptionsScreen::row_at(int index) const {
     if ((screen_ == 4 || screen_ == 6) && i == rows.size()) return row_fps_counter;
     if ((screen_ == 4 || screen_ == 6) && i == rows.size() + 1) return row_colour_grade;
     if ((screen_ == 4 || screen_ == 6) && i == rows.size() + 2) return row_performance_mode;
+    if ((screen_ == 4 || screen_ == 6) && i == rows.size() + 3) return save_fov_percent_ ? row_fov : -1;
     // HOST: Control Settings gets the mods' control rows after its own.
     if (screen.title.find("CONTROL") != std::string::npos && i >= rows.size())
         return i - rows.size() < host.control_rows.size() ? kHostControl + static_cast<int>(i - rows.size()) : -1;
@@ -1076,6 +1078,15 @@ void OptionsScreen::change(int row, int direction) { // ReceiveInput 0x8260C258,
         performance_mode_ = !performance_mode_;
         if (save_performance_mode_) save_performance_mode_(performance_mode_);
         events.push_back(std::string("GameSettings Performance Mode ") + (performance_mode_ ? "on" : "off"));
+        queue_state(50);
+        return;
+    }
+    if (row == row_fov) { // ==== field of view ====
+        const int next = std::clamp(fov_percent_ + direction * fov_step_, fov_min_, fov_max_);
+        if (next == fov_percent_) return;
+        fov_percent_ = next;
+        if (save_fov_percent_) save_fov_percent_(fov_percent_);
+        events.push_back("GameSettings Field of View " + std::to_string(fov_percent_));
         queue_state(50);
         return;
     }
@@ -1184,6 +1195,11 @@ std::optional<AptValue> OptionsScreen::native(std::string_view object, std::stri
         if (method == "GameSettings_GetOptionType") return AptValue::of("selector");
         if (method == "GameSettings_GetOptionTitle") return AptValue::of("#Performance Mode");
         if (method == "GameSettings_GetStringValue") return AptValue::of(on_off(performance_mode_));
+    }
+    if (row == row_fov) { // ==== field of view ====
+        if (method == "GameSettings_GetOptionType") return AptValue::of("selector");
+        if (method == "GameSettings_GetOptionTitle") return AptValue::of("#Field of View");
+        if (method == "GameSettings_GetStringValue") return text(literal_utf16(std::to_string(fov_percent_) + "%"));
     }
     if (row >= kHostEntry && row < kHostControl) { // HOST: an entry opening a mod's screen (retail `option` row)
         const auto k = static_cast<std::size_t>(row - kHostEntry);

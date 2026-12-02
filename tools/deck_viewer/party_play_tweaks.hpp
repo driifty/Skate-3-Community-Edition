@@ -35,6 +35,12 @@ namespace sm = skate3::missions;
 
 inline bool is_1up(const sm::ChallengeContext& ctx) { return ctx.challenge_type == 32; }
 
+// ==== Better Party Play ==== tunables: GO! stays up (the skater held) this long at a run's start; after a round reset (LB + D-pad
+// Up / Down, a restart) the hold is longer so the skater has spawned in fully before the timer starts. The reset itself stays instant.
+inline constexpr double kGoHoldSeconds = 0.5;
+inline constexpr double kResetSpawnHoldSeconds = 1.0;
+inline constexpr double countdown_hold_seconds(bool after_reset) { return after_reset ? kResetSpawnHoldSeconds : kGoHoldSeconds; }
+
 // Expires the 3-2-1's timer once per HUD2.StartCountdown (serial). True when it did.
 inline bool skip_countdown(sm::ChallengeRuntime& rt, const sm::ChallengeContext& ctx, int& skipped_serial, double seconds = 0.0) {
     const auto& cd = ctx.hud.countdown;
@@ -62,10 +68,10 @@ inline bool in_play_state(const std::string& s) {
     return s == "perform_run" || s == "challenge_running" || s == "wait_for_leader" || s == "wait_for_follower";
 }
 inline bool in_play(const sm::ChallengeRuntime& rt) { return in_play_state(rt.state()); }
-// True while it is still fast-forwarding (not in play yet).
-inline bool fast_forward(sm::ChallengeRuntime& rt) {
+// True while it is still fast-forwarding (not in play yet). `keep`: a timer left running (the skipped countdown's spawn hold).
+inline bool fast_forward(sm::ChallengeRuntime& rt, int keep = -1) {
     if (rt.failed() || in_play(rt)) return false;
-    for (const auto& t : rt.timers()) if (t.frames_left > 0) rt.reset_timer(t.id, 0.0);
+    for (const auto& t : rt.timers()) if (t.frames_left > 0 && t.id != keep) rt.reset_timer(t.id, 0.0);
     return true;
 }
 

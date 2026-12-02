@@ -461,6 +461,7 @@ public:
         fast_reset_ = true;
         fast_reset_left_play_ = false;
         fast_reset_frames_ = 0;
+        spawn_hold_pending_ = true; // the next GO! holds kResetSpawnHoldSeconds: the skater spawns in before the timer starts
         if (shown_ >= 0 && shown_ < static_cast<int>(players_.size()) && teleport) {
             const auto& p = players_[static_cast<std::size_t>(shown_)];
             if (p.placed) { pending_place_.reset(); teleport(p.at, spawn_on_board_); last_place_ = p.at; position_ = {p.at[12], p.at[13], p.at[14]}; }
@@ -612,7 +613,8 @@ public:
             for (auto& d : delayed_) d.frames = std::min(d.frames, 1);
             const bool playing = tweaks::in_play(*runtime_);
             if (!playing) fast_reset_left_play_ = true; // the graph has left the run (its restart / setup_run took effect)
-            if (fast_reset_left_play_) tweaks::fast_forward(*runtime_);
+            const auto& cd = context_->hud.countdown; // the skipped countdown's spawn hold runs its full time
+            if (fast_reset_left_play_) tweaks::fast_forward(*runtime_, cd.on && cd.serial == skip_serial_ ? cd.value : -1);
             if ((fast_reset_left_play_ && playing) || ++fast_reset_frames_ > 900) { fast_reset_ = false; log.push_back("PARTY_PLAY round reset: playing again after " + std::to_string(fast_reset_frames_) + " updates (Better Party Play)"); }
         }
         update_nis();
@@ -620,7 +622,9 @@ public:
         runtime_->tick();
         // ==== Better Party Play ==== no 3-2-1: the countdown's timer expires in the same update HUD2.StartCountdown named it, so the
         // HUD never shows a number (main.cpp shows GO! on take_countdown_skip) and the graph starts the run on the next update
-        if (better && tweaks::skip_countdown(*runtime_, *context_, skip_serial_, 0.5)) { ++countdown_skips_; log.push_back("PARTY_PLAY 3-2-1 removed (Better Party Play)"); }
+        if (better && tweaks::skip_countdown(*runtime_, *context_, skip_serial_, tweaks::countdown_hold_seconds(spawn_hold_pending_))) {
+            if (spawn_hold_pending_) log.push_back("PARTY_PLAY round reset: GO! held " + std::to_string(tweaks::kResetSpawnHoldSeconds) + " s for the spawn");
+            spawn_hold_pending_ = false; ++countdown_skips_; log.push_back("PARTY_PLAY 3-2-1 removed (Better Party Play)"); }
         if (better && tweaks::follow_rounds(*runtime_, *context_, round_plan_)) // ==== Better Party Play ==== solo 1-Up / a chosen round
             log.push_back("PARTY_PLAY rounds: " + std::string(tweaks::challenge_over(*runtime_) ? "the game ends after round " : "carried on after round ") +
                           std::to_string(round_plan_.rounds_done) + " (Better Party Play)");
@@ -1041,7 +1045,7 @@ private:
     std::optional<Matrix> last_place_; // the last placement applied (a repeat to the same spot is dropped)
     std::array<float, 3> physical_{};
     bool physical_valid_ = false;
-    bool fast_reset_ = false, fast_reset_left_play_ = false;
+    bool fast_reset_ = false, fast_reset_left_play_ = false, spawn_hold_pending_ = false;
     int fast_reset_frames_ = 0;
     sa::MissionSpatialIndex index_;
     std::unique_ptr<sm::ChallengeContext> context_;

@@ -344,8 +344,8 @@ public:
             r.spins = std::clamp(s.hud.hippy_jumping ? s.hud.hippy_spin_180 : s.hud.air_spin_180, -online_hud::max_spins, online_hud::max_spins);
             r.flips = std::clamp(s.hud.hippy_jumping ? 0 : s.hud.air_body_flips, -online_hud::max_flips, online_hud::max_flips);
             r.multiplier = std::max(0.f, online_hud::held(shown_multiplier(s.multiplier), online_hud::max_multiplier));
-            r.hud_score = static_cast<std::uint32_t>(std::max(0, s.hud_points));
-            r.line_score = static_cast<std::uint32_t>(std::max(0, s.line_points_int));
+            r.hud_score = static_cast<std::uint32_t>(std::max(0, s.display_sequence_points)); // what this HUD shows (clean bonus HUD)
+            r.line_score = static_cast<std::uint32_t>(std::max(0, s.display_line_points));
             r.line_seconds = online_hud::held(s.line_seconds, online_hud::max_seconds);
             r.line_points = std::clamp(static_cast<int>(s.line_points), -online_hud::max_points, online_hud::max_points);
         }
@@ -362,8 +362,11 @@ public:
             clean_ = out.landing_type == 0u; sketchy_ = sk;
         }
         landing_seen_ = out.landing_analyzed;
-        next.sequence_score = s.hud_points;       // ScoreHolder::FillPhysOut: (int)sequence + (int)trick
-        next.line_score = s.line_points_int;
+        // ScoreHolder::FillPhysOut: (int)sequence + (int)trick, and the line. ==== clean bonus HUD ==== on a tick where the
+        // landing reward and the bank coincide these are the rewarded combo and the old line (the bank shows next tick), so
+        // the clean / sketchy factor appears in the active number, as in retail, not only in the line.
+        next.sequence_score = s.display_sequence_points;
+        next.line_score = s.display_line_points;
         const float rate = retail_->tuning.MomentumMeterPointsPerSecond;
         next.sequence_timer = rate > 0.f ? static_cast<int>(s.momentum_points / rate) : 0;
         next.line_time = s.line_seconds;

@@ -36,6 +36,7 @@ HANDOFF.md: READ THIS FIRST. Shared by Codex and Claude (format version 1). Trim
 
 HOW THIS FILE WORKS
 - One root HANDOFF.md for every agent; no Claude-only copy. New entries go at the TOP of "ENTRIES, NEWEST FIRST" below: a CAPS heading line
+
   (WHAT, then date, branch, worktree, session and the user's words in brackets), then "- " bullets: what was done, what was checked, what is
   NOT checked or open, and the commit / merged / pushed state. Link research/ and docs/ instead of copying proof in here.
 - Keep an entry in full only while it is current: open or unfinished work, something waiting on the user, or the latest state of a live area.
@@ -80,6 +81,11 @@ LIVE AREAS (as of 2026-11-30; the latest entry for each is in full below; GitHub
 - Entries below that say "not pushed" / "not merged" (online, cosmetics, launcher, Drifty merge, Skate 1, Skate 2, cosmetics meshes, rings multi-select, Skater XL grinds, Performance Mode, the ocean, frame feature variants, bug fixes 2026-11-30) are out of date: everything up to 95d45cab is pushed.
 
 ENTRIES, NEWEST FIRST
+
+PARTY PLAY: 1 S SPAWN HOLD AFTER A ROUND RESET (2026-12-01, party-reset-spawn-hold merged to local main 2952d890, Claude side session) ["make the reset instant but make it wait a while before the timer starts and then gets skipped"]
+- party_play_tweaks.hpp: kGoHoldSeconds 0.5 / kResetSpawnHoldSeconds 1.0; fast_forward(rt, keep) spares the skipped countdown timer. party_play_host.hpp: begin_fast_reset arms the longer hold; held() keeps the skater still through the countdown.
+- Checked: party_play_tweaks_tests (build/better-party-play) ALL PASSED, 60 updates of hold after a reset in Spot Battle, Hall of Meat and 1-Up (S.K.A.T.E. has no countdown). Not checked in game.
+- Installed into G:\Skate 3 recomp\Skate 3 CE GPU Limit (includes the board light 3d10c2ed), sha256 cf845d02...8fce. Rollback: *.before-reset-delay. Not pushed.
 
 COMMUNITY EDITION: SKATE 2 + SKATE 1 ITEMS IN EDIT SKATER, AND THE Y FILTER (2026-11-30 / 12-01, branch `cosmetics-filter` from main 5540d78c, worktree
 ..\skate3-ce-cosmetics-filter; session started by the CE main session; READY FOR THE USER'S TEST, NOT COMMITTED / MERGED / PUSHED; user: "make it implement all of the skate 2 and skate 1
@@ -296,6 +302,112 @@ with github.com/cookingwithsimon/Skate1Recompiled as the reference: a ReXGlue re
   COMMITTED 7a7b69be and main fast-forwarded to it (user: "Yes, do all three, refresh the playtest folder too"), NOT pushed. build-dist\playtest
   = build 351606, test folder `... - bug fixes` = build 459541 (both with a launcher rebuilt from main: pytest 159 passed; the clone's
   launcher\.venv). Notes: research/SKATE1_WORLD.md 4 / 6 / 9.
+CLEAN BONUS IN THE ACTIVE HUD NUMBER (2026-12-01, CE tree branch fix/clean-bonus-active-score merged into local gpu-load, Claude
+side session; user: "when landing clean in our build it scores the clean points in the bottom of the hud in the line score when it
+is meant to be in the numbers above where it stores active points").
+- Cause: the scoring module is TU3-exact (Update order, 2-tick reward 82DA88D8 / 82DA3310, IsActivitySequenceWorthy 82DAB2A8 checked
+  in tu3-mapped.bin), but the reward and a four-wheel landing's bank fall in the same update, so the HUD saw 2056 -> 0 while the line
+  took 2262. Fix (display only): ScoreState::display_sequence_points / display_line_points, fed by score_feed.hpp to the HUD and the
+  online HUD record: on that tick the rewarded combo + old line, the bank next tick. research/SCORE_PARITY_CLIPS.md Round 8.
+- Checks: build/playtest Release all targets (build-clean-bonus.log, 0 errors); ctest 233/233 (ctest-clean-bonus.log); new
+  scoring_retail_tests "clean bonus HUD": active 100 -> 110 (line 0) -> 0 (line 110).
+- Installed G:\Skate 3 recomp\Skate 3 CE GPU Limit\skate 3.exe SHA 1922943A...CFC7 (sce-build.json updated, no BOM); rollbacks
+  skate 3.exe.before-clean-bonus (= E45D5FE1..., the CE-merge build) and gamedata\sce-build.json.before-clean-bonus.
+- Not checked in game (no boot). Open: TU3's HUD number is pre-multiplied (GetGeneralInfo [0] = Scoring2 +0x24 = mult x sum);
+  the port shows the plain sum. Commits 77625d0a + merge 448de4e1, local only, not pushed.
+
+SCORE PARITY VS RETAIL COMP CLIPS (2026-12-01, CE tree, Claude side session; user: "fakie 360 hard flip dark catch dark late
+heelflip 360 should give 1075 points but on our build it only gives 1012 ... i think its auto giving me sketchys").
+- Full write-up: research/SCORE_PARITY_CLIPS.md. Retail clips (vari, zermatox) decoded frame by frame: 562 -> 850 -> 1,075 =
+  (300 + 150 + 50 + 180/360) x fakie 1.25; vari's fakie airs run at 1.25 x AirFromManual 1.1. "Dark Late Heelflip" is
+  darktolightheelflip (base 50). The port's 1012 = the same air without that 62.5 (only rule mix that fits).
+- The ScoreModule matches every clip value: new pinned cases in tests/scoring_retail_tests.cpp (625/850/1075, 330, 414,
+  x1.375); the test exe also gained `--dump` (trick table, scorables, graphs, air scales). skate3_scoring_retail_tests passes.
+- Live hidden replays (user-approved, G:\Skate 3 recomp\_clean-parity-run, run_dark.sh): regular 500/550, fakie after a BS 180
+  625 and 850 (= retail). Open: the 1012 itself not reproduced (flatground air too short for a 360 after the flick-out); a
+  flick-out starting on the DarkCatch -> InAirDark tick is ignored (d7), retail behaviour there unknown; sketchy at
+  touchdown when still spinning. Waiting on the user for the port's HUD lines / a clip of the 1012 run.
+- Diagnostic: score_feed.hpp trace gains a `sw= fk= reg=` stance column (trace only). No scoring code change, nothing
+  installed for this (Skate 3 CE GPU Limit unchanged), nothing committed.
+- Round 2 (same day, research/SCORE_PARITY_CLIPS.md "Round 2"): whole clips audited; scoring rules match. Real gaps:
+  (1) grabs held into the landing: the port grades the first ground tick while the board still holds the grab pose (BS
+  grab +5 deg -> no CLEAN; physics squares it 2 ticks later); retail lands these CLEAN (user's RPCS3 clip). Needs a retail
+  recomp recording of held grabs before changing the landing tick. (2) board ~4-7 deg off after board-flipped dark-catch
+  flick-outs. (3) offline career 1-Up / Spot Battle keep the multiplier on (retail: challenge setting). Nothing fixed yet.
+- Round 3 (same day, user: "Fix it without" the recording; research/SCORE_PARITY_CLIPS.md "Round 3"): FIXED and INSTALLED.
+  graph_skater.cpp: the scoring landing grade (out.landing_*, read only by score_feed) is taken on the first ground tick
+  after touchdown (that tick's deck velocity / forward / contact normal, the touchdown's air spin); the animation keeps the
+  touchdown grade. INFERRED from the retail recording's touchdown o values and the user's RPCS3 clip, not traced in TU3.
+  New config.ini keys (playtest_config.hpp, defaults written into new files): clean_landings = retail | strict (strict = old
+  tick; --clean-landings), score_multiplier = on | off (off = no multiplier / line anywhere; --score-multiplier). Replays:
+  held BS Grab 28 CLEAN (was 26), 360 Hardflip Dark Catch -> Dark Late Heelflip 550 CLEAN (was 500, 3 runs), kickflip out of
+  a manual 159 (was 148); plain/FS grab/straight flips and a 6.7-deg landing unchanged.
+- Build: build/playtest Release ALL exit 0 (build-score-parity-all.log). ctest 208/230 (ctest-score-parity.log): failures
+  not from this change: playtest_config_exposure (test expects max_fps 300, committed default 60), rendering_scene
+  (University.s3collision missing), and 20 exit-0xc0000409 tests in libraries this change does not touch (challenge / missions
+  / CAS / retail_stats; skate3_challenge_db_check exits 0 when run directly). Not investigated.
+- Installed to G:\Skate 3 recomp\Skate 3 CE GPU Limit\skate 3.exe, sha256 D5E6E771...B421 (sce-build.json updated). Rollbacks:
+  skate 3.exe.before-score-parity (= 1B1347B7...64C7, the previous camera-parity build) and gamedata\sce-build.json.before-
+  score-parity. Same tree, so every earlier feature is in; also ships the env-gated SKATE3_SELECTOR_TRACE diagnostics
+  (air_trajectory.cpp / known_air.hpp, clean-landing session) and the score trace stance column. Nothing committed.
+- Open: flick-out board ~4-7 deg off after board-flipped dark catches is now mostly inside the clean window but the cause
+  (player-yaw drift 0 -> ~37 deg in those airs) is not found; offline career challenges still keep the multiplier unless
+  score_multiplier = off; the d7 boundary flick (flick-out starting on the DarkCatch -> InAirDark tick) is still dropped.
+- Rounds 4-6 (same day; research/SCORE_PARITY_CLIPS.md): clean grade now regraded on the first three ground ticks after
+  touchdown (graph_skater.cpp score_landing_wait = 3; scoring FrameInput::reward_delay_extra so the reward waits).
+  Near misses on flips / drops / grabs now CLEAN; crooked (k1) and spinning (n1) landings still not. INSTALLED
+  DEBBDBF5...1932, rollbacks before-clean-three-ticks / before-clean-second-tick / before-score-parity. Test-only --map;
+  config clean_landings retail|strict, score_multiplier on|off. Recomp trace mod: F9 start/save, F8 discard,
+  pad_hook on (backups *.before-f9). Not tried by the user yet; nothing committed.
+- Round 7: vert cleans were graded and paid but the HUD never showed CLEAN (reward on the banking tick). score_feed now
+  shows the label when the grade is taken; window back to 2 ground ticks, TU3 reward timing. Screenshots: 144 CLEAN,
+  2,056 CLEAN. INSTALLED AA7AEE2F...E51F, rollback before-clean-hud. research/SCORE_PARITY_CLIPS.md Round 7.
+
+GLOW CARDS ADDITIVE (2026-11-30, branch gpu-load, Claude side session; user: "crazy z fighting on some of these bilboards", Skate 2
+New San Van downtown at night). Cause: glare / godray cards (families 41/42) went through SRC_ALPHA / ONE_MINUS_SRC_ALPHA as
+(light / peak, peak), dimming what is behind by the peak: a lamp's light shaft over a billboard showed as a grey wedge. Fix: BlendTriangle
+.additive; sort_blend_triangles puts them last (additive_first); vk_renderer draws that tail with map_blend_add_pipeline (ONE / ONE, no
+depth write, made on first use per map layout + capacity); map.frag outputs the light. Test test_glow_cards_drawn_last passes. Also added
+district_check --skate2-near (Skate 2 ISO, coplanar / name modes). Installed (SHA E66A4620...C91D); rollback skate 3.exe.before-glow-additive.
+Not checked in game by me. Not committed. (The Skate 1 decal pull entry below did not affect this billboard: it is Skate 2's map.)
+OPEN, user parked it ("just dont worry about it"): the billboard still cuts into its wall in a close shot after this build: the poster
+geometry itself passes through the wall (not coplanar per --skate2-near; maybe a hull/DMO placement). Not investigated further.
+
+SKATE 1 BILLBOARDS: RETAIL DECAL PULL (2026-11-30, branch gpu-load, Claude side session; user: "crazy z fighting on some of these
+bilboards", San Vanelona downtown at night)
+- Cause: Skate 1 decals (__skate1_decal) used Skate 2's decal bias in map.vert (clip z x 1.0002 = 2e-4 of the distance, ~6 mm at 30 m).
+  Skate 1's decal.vsh does Out.Pos.z -= 0.0001 * Out.Pos.z in [0, 1] depth; with its camera near 0.11 m (RECOVERED: Skate 1
+  skater.vlt camera NearClipMin = NearClipMax = 0.11, `skate3_district_check --skate1-attrib <iso> camera NearClipMin`) that is ~0.8 m
+  at 30 m, which hid billboards lying slightly behind their wall.
+- Fix: visual_material_flags::skate1_decal (bit 29) on __skate1_decal materials (visual_map.cpp); map.vert: clip z x (1 + 1e-4 (d - 0.11)
+  / 0.11) (exact in the infinite reverse-Z). Skate 2 decals unchanged. Test: rendering_tests test_skate1_decal_pull (flags + the pull
+  against decal.vsh at 2 / 30 / 120 m) passes; the run still stops later at the pre-existing islands check.
+- NOT confirmed that the billboard in the user's shot is a decal material (game held the log; no position). Installed in Skate 3 CE GPU
+  Limit (SHA 7C1352D5...087F); rollback skate 3.exe.before-skate1-decals + sce-build.json.before-skate1-decals. Not committed.
+
+DYNAMIC LIGHTING AT NIGHT NO LONGER WASHED OUT IN SAN VANELONA (2026-11-30, branch gpu-load, worktree mod-research/skate3-gpu-load, Claude
+side session; user: "whenever dynamic lighting is on the buildings look super pale and washed out")
+- Cause: San Vanelona (Skate 1 / Skate 2 maps) draws its world through Skate 2's PS_Fog_Bloom_Tone in map.frag:
+  (lit^2 x fog.a + fog.rgb) x exposure. Dynamic Lighting off: the sky tint afterwards scales that whole fogged result (fog included) by
+  the night sky's t^2. On: the sky tint is skipped (the live light is already in lit^2), so Skate 2's daylight fog colour went on at
+  full strength over night-dark walls: a pale blue-grey veil with lifted blacks (worse with distance).
+- Fix: map.frag scales the fog on a Dynamic Lighting pixel under a custom sky by t^2 + the night fill (the off path's factor), divided
+  by host_light_tint^2 (multiplied back at the end). No custom sky / Sky Lighting off: unchanged (the live light is the day's).
+- Check: skate3_host_graphics_check "Dynamic Lighting at night: Skate 2's fog takes the night like the off path" (CPU model with the
+  synthetic night sky + source guard): wall in fog, DL off 0.040, DL on before 0.225, now 0.040; PASS host graphics check.
+- Installed in G:\Skate 3 recomp\Skate 3 CE GPU Limit (SHA 550464BC...5DF8, built from this tree on top of the 83A439B1 glare-cards
+  build). Rollback: skate 3.exe.before-fog-night + gamedata\sce-build.json.before-fog-night. Not checked in game. Not committed.
+
+LANTERN GLOW CARDS DRAWN WITHOUT THEIR BLACK SQUARE (2026-11-30, branch gpu-load, worktree mod-research/skate3-gpu-load, Claude side
+session; user: "erm why the light thing got no alpha", Skate 2 Old Town lantern at night)
+- Cause: Skate 2's glare.default (177) and godray.spotlight (46) cards were read with alpha mode 0 and drawn opaque and lit. Fix:
+  renderer/src/visual_map.cpp blends them on HOST families 41 / 42 (visual_map.hpp host_family_glare / _godray); map.frag adds their
+  light (glare: texel; godray: texel^2 x |n.v|) as (light / peak, peak), unlit. Billboard not ported. research/modding/NEON_SIGNS.md.
+- Checked: incandescent / neon alpha unchanged (asserts in test_incandescent_keeps_own_light, which passes). skate3_rendering_tests stops
+  later at "Opaque: the two islands ..." (test_frustum_cull); it fails at HEAD without these changes too (pre-existing, not mine).
+- Installed in G:\Skate 3 recomp\Skate 3 CE GPU Limit (16:57, SHA 83A439B1...0680; includes HEAD's gpu_limit_on toggle). Rollback:
+  skate 3.exe.before-glare-cards + gamedata\sce-build.json.before-glare-cards (the 16:14 build). The game was running: its exe was
+  renamed, not overwritten; the new build is used on the next launch. Not checked in game. Not committed.
 
 COMMUNITY EDITION: BUG FIXES OF 2026-11-30 (branch `bugfix-nov30` from main 1e33d6c7, worktree ..\skate3-ce-edit-skater, session "Edit Skater changes"
 turned into bug fixes; user's list: "leave should have a confirm on it / challenge options needs a new icon (make yourself) / player character
@@ -445,88 +557,6 @@ graphics mod as it's pretty big performance tank"). research/PERFORMANCE.md 4.16
 - Checked: 0 px paused screenshots off vs on in six scenes (University x3, DownTown x2, snow sesh pack); ctest 232/232.
 - Open: the overhaul's own costs when on (lamps ~0.5 ms, Dynamic Lighting + heavy fog ~0.5 ms, water planar reflections ~0.45-0.6 ms
   at the University channel); material split (stand-in path ~0.3 ms); the character shader. Committed on `optimization`.
-SCORE PARITY VS RETAIL COMP CLIPS (2026-12-01, CE tree, Claude side session; user: "fakie 360 hard flip dark catch dark late
-heelflip 360 should give 1075 points but on our build it only gives 1012 ... i think its auto giving me sketchys").
-- Full write-up: research/SCORE_PARITY_CLIPS.md. Retail clips (vari, zermatox) decoded frame by frame: 562 -> 850 -> 1,075 =
-  (300 + 150 + 50 + 180/360) x fakie 1.25; vari's fakie airs run at 1.25 x AirFromManual 1.1. "Dark Late Heelflip" is
-  darktolightheelflip (base 50). The port's 1012 = the same air without that 62.5 (only rule mix that fits).
-- The ScoreModule matches every clip value: new pinned cases in tests/scoring_retail_tests.cpp (625/850/1075, 330, 414,
-  x1.375); the test exe also gained `--dump` (trick table, scorables, graphs, air scales). skate3_scoring_retail_tests passes.
-- Live hidden replays (user-approved, G:\Skate 3 recomp\_clean-parity-run, run_dark.sh): regular 500/550, fakie after a BS 180
-  625 and 850 (= retail). Open: the 1012 itself not reproduced (flatground air too short for a 360 after the flick-out); a
-  flick-out starting on the DarkCatch -> InAirDark tick is ignored (d7), retail behaviour there unknown; sketchy at
-  touchdown when still spinning. Waiting on the user for the port's HUD lines / a clip of the 1012 run.
-- Diagnostic: score_feed.hpp trace gains a `sw= fk= reg=` stance column (trace only). No scoring code change, nothing
-  installed for this (Skate 3 CE GPU Limit unchanged), nothing committed.
-- Round 2 (same day, research/SCORE_PARITY_CLIPS.md "Round 2"): whole clips audited; scoring rules match. Real gaps:
-  (1) grabs held into the landing: the port grades the first ground tick while the board still holds the grab pose (BS
-  grab +5 deg -> no CLEAN; physics squares it 2 ticks later); retail lands these CLEAN (user's RPCS3 clip). Needs a retail
-  recomp recording of held grabs before changing the landing tick. (2) board ~4-7 deg off after board-flipped dark-catch
-  flick-outs. (3) offline career 1-Up / Spot Battle keep the multiplier on (retail: challenge setting). Nothing fixed yet.
-- Round 3 (same day, user: "Fix it without" the recording; research/SCORE_PARITY_CLIPS.md "Round 3"): FIXED and INSTALLED.
-  graph_skater.cpp: the scoring landing grade (out.landing_*, read only by score_feed) is taken on the first ground tick
-  after touchdown (that tick's deck velocity / forward / contact normal, the touchdown's air spin); the animation keeps the
-  touchdown grade. INFERRED from the retail recording's touchdown o values and the user's RPCS3 clip, not traced in TU3.
-  New config.ini keys (playtest_config.hpp, defaults written into new files): clean_landings = retail | strict (strict = old
-  tick; --clean-landings), score_multiplier = on | off (off = no multiplier / line anywhere; --score-multiplier). Replays:
-  held BS Grab 28 CLEAN (was 26), 360 Hardflip Dark Catch -> Dark Late Heelflip 550 CLEAN (was 500, 3 runs), kickflip out of
-  a manual 159 (was 148); plain/FS grab/straight flips and a 6.7-deg landing unchanged.
-- Build: build/playtest Release ALL exit 0 (build-score-parity-all.log). ctest 208/230 (ctest-score-parity.log): failures
-  not from this change: playtest_config_exposure (test expects max_fps 300, committed default 60), rendering_scene
-  (University.s3collision missing), and 20 exit-0xc0000409 tests in libraries this change does not touch (challenge / missions
-  / CAS / retail_stats; skate3_challenge_db_check exits 0 when run directly). Not investigated.
-- Installed to G:\Skate 3 recomp\Skate 3 CE GPU Limit\skate 3.exe, sha256 D5E6E771...B421 (sce-build.json updated). Rollbacks:
-  skate 3.exe.before-score-parity (= 1B1347B7...64C7, the previous camera-parity build) and gamedata\sce-build.json.before-
-  score-parity. Same tree, so every earlier feature is in; also ships the env-gated SKATE3_SELECTOR_TRACE diagnostics
-  (air_trajectory.cpp / known_air.hpp, clean-landing session) and the score trace stance column. Nothing committed.
-- Open: flick-out board ~4-7 deg off after board-flipped dark catches is now mostly inside the clean window but the cause
-  (player-yaw drift 0 -> ~37 deg in those airs) is not found; offline career challenges still keep the multiplier unless
-  score_multiplier = off; the d7 boundary flick (flick-out starting on the DarkCatch -> InAirDark tick) is still dropped.
-- Rounds 4-6 (same day; research/SCORE_PARITY_CLIPS.md): clean grade now regraded on the first three ground ticks after
-  touchdown (graph_skater.cpp score_landing_wait = 3; scoring FrameInput::reward_delay_extra so the reward waits).
-  Near misses on flips / drops / grabs now CLEAN; crooked (k1) and spinning (n1) landings still not. INSTALLED
-  DEBBDBF5...1932, rollbacks before-clean-three-ticks / before-clean-second-tick / before-score-parity. Test-only --map;
-  config clean_landings retail|strict, score_multiplier on|off. Recomp trace mod: F9 start/save, F8 discard,
-  pad_hook on (backups *.before-f9). Not tried by the user yet; nothing committed.
-- Round 7: vert cleans were graded and paid but the HUD never showed CLEAN (reward on the banking tick). score_feed now
-  shows the label when the grade is taken; window back to 2 ground ticks, TU3 reward timing. Screenshots: 144 CLEAN,
-  2,056 CLEAN. INSTALLED AA7AEE2F...E51F, rollback before-clean-hud. research/SCORE_PARITY_CLIPS.md Round 7.
-
-GLOW CARDS ADDITIVE (2026-11-30, branch gpu-load, Claude side session; user: "crazy z fighting on some of these bilboards", Skate 2
-New San Van downtown at night). Cause: glare / godray cards (families 41/42) went through SRC_ALPHA / ONE_MINUS_SRC_ALPHA as
-(light / peak, peak), dimming what is behind by the peak: a lamp's light shaft over a billboard showed as a grey wedge. Fix: BlendTriangle
-.additive; sort_blend_triangles puts them last (additive_first); vk_renderer draws that tail with map_blend_add_pipeline (ONE / ONE, no
-depth write, made on first use per map layout + capacity); map.frag outputs the light. Test test_glow_cards_drawn_last passes. Also added
-district_check --skate2-near (Skate 2 ISO, coplanar / name modes). Installed (SHA E66A4620...C91D); rollback skate 3.exe.before-glow-additive.
-Not checked in game by me. Not committed. (The Skate 1 decal pull entry below did not affect this billboard: it is Skate 2's map.)
-OPEN, user parked it ("just dont worry about it"): the billboard still cuts into its wall in a close shot after this build: the poster
-geometry itself passes through the wall (not coplanar per --skate2-near; maybe a hull/DMO placement). Not investigated further.
-
-SKATE 1 BILLBOARDS: RETAIL DECAL PULL (2026-11-30, branch gpu-load, Claude side session; user: "crazy z fighting on some of these
-bilboards", San Vanelona downtown at night)
-- Cause: Skate 1 decals (__skate1_decal) used Skate 2's decal bias in map.vert (clip z x 1.0002 = 2e-4 of the distance, ~6 mm at 30 m).
-  Skate 1's decal.vsh does Out.Pos.z -= 0.0001 * Out.Pos.z in [0, 1] depth; with its camera near 0.11 m (RECOVERED: Skate 1
-  skater.vlt camera NearClipMin = NearClipMax = 0.11, `skate3_district_check --skate1-attrib <iso> camera NearClipMin`) that is ~0.8 m
-  at 30 m, which hid billboards lying slightly behind their wall.
-- Fix: visual_material_flags::skate1_decal (bit 29) on __skate1_decal materials (visual_map.cpp); map.vert: clip z x (1 + 1e-4 (d - 0.11)
-  / 0.11) (exact in the infinite reverse-Z). Skate 2 decals unchanged. Test: rendering_tests test_skate1_decal_pull (flags + the pull
-  against decal.vsh at 2 / 30 / 120 m) passes; the run still stops later at the pre-existing islands check.
-- NOT confirmed that the billboard in the user's shot is a decal material (game held the log; no position). Installed in Skate 3 CE GPU
-  Limit (SHA 7C1352D5...087F); rollback skate 3.exe.before-skate1-decals + sce-build.json.before-skate1-decals. Not committed.
-
-DYNAMIC LIGHTING AT NIGHT NO LONGER WASHED OUT IN SAN VANELONA (2026-11-30, branch gpu-load, worktree mod-research/skate3-gpu-load, Claude
-side session; user: "whenever dynamic lighting is on the buildings look super pale and washed out")
-- Cause: San Vanelona (Skate 1 / Skate 2 maps) draws its world through Skate 2's PS_Fog_Bloom_Tone in map.frag:
-  (lit^2 x fog.a + fog.rgb) x exposure. Dynamic Lighting off: the sky tint afterwards scales that whole fogged result (fog included) by
-  the night sky's t^2. On: the sky tint is skipped (the live light is already in lit^2), so Skate 2's daylight fog colour went on at
-  full strength over night-dark walls: a pale blue-grey veil with lifted blacks (worse with distance).
-- Fix: map.frag scales the fog on a Dynamic Lighting pixel under a custom sky by t^2 + the night fill (the off path's factor), divided
-  by host_light_tint^2 (multiplied back at the end). No custom sky / Sky Lighting off: unchanged (the live light is the day's).
-- Check: skate3_host_graphics_check "Dynamic Lighting at night: Skate 2's fog takes the night like the off path" (CPU model with the
-  synthetic night sky + source guard): wall in fog, DL off 0.040, DL on before 0.225, now 0.040; PASS host graphics check.
-- Installed in G:\Skate 3 recomp\Skate 3 CE GPU Limit (SHA 550464BC...5DF8, built from this tree on top of the 83A439B1 glare-cards
-  build). Rollback: skate 3.exe.before-fog-night + gamedata\sce-build.json.before-fog-night. Not checked in game. Not committed.
-
 LANTERN GLOW CARDS DRAWN WITHOUT THEIR BLACK SQUARE (2026-11-30, branch gpu-load, worktree mod-research/skate3-gpu-load, Claude side
 session; user: "erm why the light thing got no alpha", Skate 2 Old Town lantern at night)
 - Cause: Skate 2's glare.default (177) and godray.spotlight (46) cards were read with alpha mode 0 and drawn opaque and lit. Fix:

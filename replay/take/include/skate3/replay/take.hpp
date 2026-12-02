@@ -34,6 +34,10 @@ struct Avatars {
 };
 
 // Element values of one key per channel (ICELITE RegisterElements 0x82C8FAD8; channel 0 camera, 4 shake, 5 time).
+// CE replay camera lens range (mm): 10 mm ultra-wide (~116 deg FOV) up to an effectively unlimited telephoto.
+inline constexpr float kReplayLensMin = 10.f;
+inline constexpr float kReplayLensMax = 100000.f;
+
 struct CameraKey {
     V3 eye{};          // 0..2 EYE_X/Y/Z
     V3 look{};         // 3..5 LOOK_X/Y/Z
