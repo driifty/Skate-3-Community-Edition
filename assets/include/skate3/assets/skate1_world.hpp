@@ -151,15 +151,37 @@ std::optional<SkateTexture> read_skate1_photo(const std::filesystem::path& data_
 //    counter-clockwise, the clockwise (window space) triangles removed: the triangles TU3's cullmode 5 removes (research/CULLING.md),
 //    the port's culls_back. RasterizerState_Solid culls nothing (tree, decalparallaxmap, glare, ...); RasterizerState_CullMode_Back
 //    removes the counter-clockwise ones (only the ribbon effects' first pass, no world material).
+//  - decal_wrap: the effect's pass gives its `decal` texture a WRAP sampler state (`<SamplerState value="BilinearAniso8FilteredWrap"
+//    texture="decal"/>`: decaldetailspeclightmap, decalground, decalgroundlayereddiffuse, decalspecmap, decalterrain, decal2ground,
+//    decal2specmap and the stencil* ones): the decal tiles past its 0..1 coordinate. An effect that names no decal sampler
+//    (decallightmap, decalmap, decalenvironmentmap ...) leaves the port's clamp. User 2026-12-01: the Community Centre's mural mound
+//    (CCD_rampConcreteART, decal coordinate -0.15..1.15 x -1.06..2.06) drew its mural as smeared stripes with the clamp.
+//  - diffuse_scale: material_model `diffuse_scale` (1.7 for nearly every world material, through the inheritance chain): the factor
+//    of the lightmap ramp's colour in GetLightMap (common_lighting.h: lm_col = lightmapLUTTexture(lm_val) x diffuse_scale).
 struct Skate1MaterialRule {
     std::array<float, 2> uv_speed{};
     bool decal = false;
+    bool decal_wrap = false;
+    std::array<float, 4> diffuse_scale{};
     std::string effect; // the first technique's effect name
     enum class Cull : std::uint8_t { unknown, none, clockwise, counter_clockwise };
     Cull cull = Cull::unknown;
 };
+// ==== skate 1 lighting ==== Skate 1's lightmap colour ramp (RECOVERED: RenderMan::CreateLightmapLUTTexture 0x82EE7D90 makes a 32 x 4
+// A8R8G8B8 texture, RenderMan::Update_LightmapLUTTexture 0x82EE7550 fills each row from the `rendering` attribute collection: texels
+// [0, low) base -> low, [low, med) low -> med, [med, 32) med -> top, each colour x 255 truncated, alpha 255; the pixel programs sample it at
+// (lm_val, 0.5) where lm_val = the selected lightmap grey, common_lighting.h GetLightMap). The disc's one collection: low 6, med 24, base
+// (0, 0, 0), low (0.165, 0.22, 0.3), med (0.9, 0.875, 0.81), top (1, 0.974, 0.897).
+struct Skate1LightmapRamp {
+    int low_level = 0, med_level = 0;
+    std::array<float, 4> base{}, low{}, med{}, top{};
+    // the ramp's 32 texels as 0xAARRGGBB, Update_LightmapLUTTexture's fill
+    std::array<std::uint32_t, 32> texels() const;
+};
 // The rules of the given shader names ("model_<collection>"); a shader without a collection, or with no rule, is left out.
-// Empty when the database is missing. Throws on a malformed database.
-std::vector<std::pair<std::string, Skate1MaterialRule>> read_skate1_material_rules(const std::filesystem::path& data_dir, std::span<const std::string> shaders);
+// Empty when the database is missing. Throws on a malformed database. `ramp` (optional) receives the lightmap ramp when the database
+// holds it.
+std::vector<std::pair<std::string, Skate1MaterialRule>> read_skate1_material_rules(const std::filesystem::path& data_dir, std::span<const std::string> shaders,
+                                                                                   std::optional<Skate1LightmapRamp>* ramp = nullptr);
 
 } // namespace skate3::assets

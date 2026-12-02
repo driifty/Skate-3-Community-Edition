@@ -21,9 +21,9 @@
 //                        landing leaves the board instead of wiping out (TU3 added that wipeout; research/V10_BOUNCE_POP.md).
 //                        F5 toggles it in play.
 //   clean_landings = retail  ==== score parity ==== retail: the CLEAN / SKETCHY grade the points read is taken on the first
-//                        ground tick after touchdown (the deck velocity has turned toward the board, like the retail recording;
+//                        ground ticks after touchdown (the deck velocity has turned toward the board, like the retail recording;
 //                        held grabs and flick-outs land clean as in the real game). strict: the touchdown tick itself (the
-//                        build before 2026-12-01). research/SCORE_PARITY_CLIPS.md "Round 3".
+//                        build before 2026-12-01). research/SCORE_PARITY_CLIPS.md.
 //   score_multiplier = on  ==== score parity ==== off: no x1.5 / x2 / x3 multiplier and no line in any mode (every sequence
 //                        banks its own points, like the 1-Ups, Spot Battles and Own the Spot in the real game).
 //   world_dmos = on      off: the open-world maps without their streamed DMOs (world_dmos::enabled, the same switch as
@@ -159,6 +159,7 @@ struct Config {
     std::optional<bool> skate_barrier_break;       // ==== barrier break ==== Skate 2's S.K.A.T.E. rule: getting off the board does not fail the attempt
     std::optional<std::string> skate2_data;        // ==== online ==== the user's Skate 2 data folder (holds data/db/db.big); empty = look beside the game's folders
     std::optional<std::string> skate1_data;        // ==== skate 1 world ==== the user's Skate 1 disc image, or a folder holding content/world/stream/BAM.xst; empty = no Skate 1
+    std::optional<std::string> cosmetics_sources;  // ==== foreign cosmetics ==== the Edit Skater filter (Y): "skate3,skate2,skate1,custom", the ones that are on; unset = all
     std::optional<bool> living_world;              // ==== iso playtest ==== unset = off
     std::optional<bool> dlc_challenges_all;        // ==== DLC link ==== unset = on (dlc_link.hpp)
     std::optional<float> input_delay_ms;           // [dev] ==== input delay ==== 0..input_delay_ms_max, unset = 0
@@ -183,11 +184,19 @@ inline constexpr int default_pad_poll_hz = 60, pad_poll_hz_max = 1000;
 // ==== gpu load ==== the frame cap while another program has the focus (HOST; 0 = none).
 inline constexpr float default_background_fps = 30.f;
 
+// ==== foreign cosmetics ==== the comment save_setting writes above cosmetics_sources in a file that lacks it.
+inline constexpr const char* cosmetics_sources_description =
+    "Edit Skater's items shown (Y on an item list): any of skate3, skate2, skate1, custom, comma separated. Skate 2 and Skate 1 items need skate2_data / skate1_data.";
 // ==== performance mode ==== the one-line comment save_setting writes above performance_mode in a file that lacks it.
 inline constexpr const char* performance_mode_description =
     "Performance Mode (on / off): the most frames a second: simpler shading (no shine or reflections), no shadows, bloom, "
     "anti-aliasing (from the next start) or Graphics Overhaul, the world's detail drawn 300 m around you. Also in Game Settings > "
     "Video Settings.";
+
+// ==== vsync switch ==== the comment save_setting writes above vsync in a file that lacks it (and the Mods > Other row's).
+inline constexpr const char* vsync_description =
+    "VSync (on / off): on = frames wait for the monitor's refresh, so the game never runs faster than the screen shows (a 240 Hz "
+    "monitor caps it at 240); off = no wait, only max_fps caps it. Also in Game Settings > Mods > Other.";
 
 inline const char* default_text =
     "# Skate 3 Native playtest settings. Save this file and restart the game to apply them.\n"
@@ -195,7 +204,8 @@ inline const char* default_text =
     "# Frame-rate cap (frames per second). 0 = uncapped. F3 turns the cap off and on while playing.\n"
     "# Lower = less load on the graphics card (60 is smooth; a cap above what your card can draw keeps it at 100%).\n"
     "max_fps = 60\n"
-    "# Vsync (on / off): frames wait for the monitor's refresh, so the game never draws faster than the screen shows.\n"
+    "# VSync (on / off): on = frames wait for the monitor's refresh, so the game never runs faster than the screen shows (a 240 Hz\n"
+    "# monitor caps it at 240, whatever max_fps or F3 say); off = no wait, only max_fps caps it. Also in Game Settings > Mods > Other.\n"
     "vsync = on\n"
     "# Frame-rate cap while another program has the focus (alt-tabbed), so the PC stays responsive. 0 = off.\n"
     "background_fps = 30\n"
@@ -497,6 +507,8 @@ inline Config load(const std::filesystem::path& path) {
             config.skate2_data = value;
         } else if (key == "skate1_data") { // ==== skate 1 world ====
             config.skate1_data = value;
+        } else if (key == "cosmetics_sources") { // ==== foreign cosmetics ==== written by Edit Skater's Y filter popup
+            config.cosmetics_sources = value;
         } else if (key == "skate_barrier_break") { // ==== barrier break ====
             config.skate_barrier_break = parse_bool(value);
             if (!config.skate_barrier_break) std::cout << "CONFIG line " << number << ": skate_barrier_break needs on or off, got \"" << value << "\"\n";

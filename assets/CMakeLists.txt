@@ -45,6 +45,7 @@ add_library(skate3_assets STATIC
   src/cas_part_material.cpp
   src/local_cas_graphics.cpp
   src/custom_cosmetics.cpp
+  src/foreign_cosmetics.cpp
   src/local_cas_video.cpp
   src/host_graphics.cpp
   src/exr_piz.cpp
@@ -318,6 +319,16 @@ if(MSVC)
   target_compile_options(skate3_custom_cosmetics_tests PRIVATE /W4 /WX /permissive-)
 endif()
 add_test(NAME custom_cosmetics COMMAND skate3_custom_cosmetics_tests "${_cas_game_data}" "${_cas_dlc_dir}")
+
+# ==== foreign cosmetics ==== (foreign_cosmetics.hpp) Skate 2's / Skate 1's Edit Skater items: the filter's source set, the merge and the
+# part rows on synthetic databases always; with the game data and the player's Skate 2 / Skate 1 (SKATE2_DATA / SKATE1_DATA, found
+# as the worlds find them) every part file and texture is checked in their archives and a sample is decoded.
+add_executable(skate3_foreign_cosmetics_tests tests/foreign_cosmetics_tests.cpp)
+target_link_libraries(skate3_foreign_cosmetics_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_foreign_cosmetics_tests PRIVATE /W4 /WX /permissive-)
+endif()
+add_test(NAME foreign_cosmetics COMMAND skate3_foreign_cosmetics_tests "${_cas_game_data}")
 
 # ==== skater photo ==== TU3's Edit Skaters card photo (skater_photo.hpp, research/CAS_SKATER_PHOTO.md): crop / resize / TeamData
 # slot / camera checks always; the skater_photo records from the user's db.big and the backgrounds from fedynamic.big when present.

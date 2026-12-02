@@ -36,10 +36,6 @@ HANDOFF.md: READ THIS FIRST. Shared by Codex and Claude (format version 1). Trim
 
 HOW THIS FILE WORKS
 - One root HANDOFF.md for every agent; no Claude-only copy. New entries go at the TOP of "ENTRIES, NEWEST FIRST" below: a CAPS heading line
-PARTY PLAY: 1 S SPAWN HOLD AFTER A ROUND RESET (2026-12-01, party-reset-spawn-hold merged to local main 2952d890, Claude side session) ["make the reset instant but make it wait a while before the timer starts and then gets skipped"]
-- party_play_tweaks.hpp: kGoHoldSeconds 0.5 / kResetSpawnHoldSeconds 1.0; fast_forward(rt, keep) spares the skipped countdown timer. party_play_host.hpp: begin_fast_reset arms the longer hold; held() keeps the skater still through the countdown.
-- Checked: party_play_tweaks_tests (build/better-party-play) ALL PASSED, 60 updates of hold after a reset in Spot Battle, Hall of Meat and 1-Up (S.K.A.T.E. has no countdown). Not checked in game.
-- Installed into G:\Skate 3 recomp\Skate 3 CE GPU Limit (includes the board light 3d10c2ed), sha256 cf845d02...8fce. Rollback: *.before-reset-delay. Not pushed.
 
   (WHAT, then date, branch, worktree, session and the user's words in brackets), then "- " bullets: what was done, what was checked, what is
   NOT checked or open, and the commit / merged / pushed state. Link research/ and docs/ instead of copying proof in here.
@@ -103,6 +99,230 @@ DLC LINK: EVERY DLC CAREER CHALLENGE OPEN, PARTY PLAY DLC LISTS CLEANED (2026-12
 - Installed into G:\Skate 3 recomp\Skate 3 CE GPU Limit: skate 3.exe sha256 f8c40135...ccd2, gamedata\sce-build.json updated (CRLF, no BOM).
   Rollback: skate 3.exe.before-dlc-link, gamedata\sce-build.json.before-dlc-link. Not pushed.
 
+PARTY PLAY: 1 S SPAWN HOLD AFTER A ROUND RESET (2026-12-01, party-reset-spawn-hold merged to local main 2952d890, Claude side session) ["make the reset instant but make it wait a while before the timer starts and then gets skipped"]
+- party_play_tweaks.hpp: kGoHoldSeconds 0.5 / kResetSpawnHoldSeconds 1.0; fast_forward(rt, keep) spares the skipped countdown timer. party_play_host.hpp: begin_fast_reset arms the longer hold; held() keeps the skater still through the countdown.
+- Checked: party_play_tweaks_tests (build/better-party-play) ALL PASSED, 60 updates of hold after a reset in Spot Battle, Hall of Meat and 1-Up (S.K.A.T.E. has no countdown). Not checked in game.
+- Installed into G:\Skate 3 recomp\Skate 3 CE GPU Limit (includes the board light 3d10c2ed), sha256 cf845d02...8fce. Rollback: *.before-reset-delay. Not pushed.
+
+COMMUNITY EDITION: SKATE 2 + SKATE 1 ITEMS IN EDIT SKATER, AND THE Y FILTER (2026-11-30 / 12-01, branch `cosmetics-filter` from main 5540d78c, worktree
+..\skate3-ce-cosmetics-filter; session started by the CE main session; COMMITTED 6d4c6ce2 AND MERGED INTO LOCAL MAIN 2026-12-02 (with local main bc0eeef8 and
+Drifty's fork main 15398f3b), NOT PUSHED; user: "pack all that push this to main and rebuild playtest, make sure to pull any changes to either skate 3 cpp
+or this fork"; earlier: "make it implement all of the skate 2 and skate 1
+make a filter popup that uses the same like bg that the settings page does that lets you toggle off types so you can just show skate 3/2/1 or only custom
+cosmetics make the filter show up when pressing Y on the controller"). research/CREATE_A_SKATER.md "Items from Skate 2 and Skate 1, and the Y filter";
+docs/MODDING.md; notes `ce-cosmetics-filter.md` (state, the run recipe) and `ce-cosmetics-filter-skate1-mesh.md` in the session notes folder.
+- MARQUEE ITEMS (2026-12-02; user: "your gonna add all of marquee from skate 3 too ... rendering the photos for these ... the custom shi like the
+  cigerettes and backpacks"; "The cigarette offset will need moving btw"): every marquee character's clothes and props from Skate 3's own marquee.big,
+  a fifth source **Marquee** (CosmeticSource::marquee, marker 0x534D, online bit 4, badge MQ): 303 items of 63 characters, a **Props** row in
+  Accessories (the Equipment slot, multi-select: phone, cameras, can, cigarette, cup, bottle, pen, Mike's backpack and crowbar, bolt cutter, horn ...).
+  Every part moved onto Skate 3's skeleton (`marquee_rebind`): the cigarette sits at the skater's lips, the hand props (skinned to RIGHT_PROP, a joint
+  Skate 3's skater lacks) ride the right hand with TU3's grips (`skate3_clip_bank_list --hold`). z_legend (Isaac Clarke, the Dead Space cheat
+  character) left out: its "backpack" is his suit's spine. Marquee decks (one atlas for deck, trucks and wheels) laid out as Skate 3's
+  deck map (`marquee_deck_texture`: same spot on each deck, grip / underside by layer, turned when the graphic runs the other way).
+  267 pictures rendered by the game's picture tool into assets/art/marquee_cas_icons (MQ_ resources; small items pictured alone and
+  grown about their middle, `grown_for_picture`); `--cosmetic-thumbnail-retail` no longer grows on a set reload. Then (user: "stuff
+  doesn't fit especially like hats", "these three look wrong") hats and cuts put on Skate 3's head from their character's own
+  (`fit_marquee_headwear`: moved as one by the skulls' difference, pushed smoothly 5 mm clear where they cover the skull); the women's
+  items pictured as their own primed run (`render_skate1_icons.py --prime`; the first woman's item had shown the man). Big Black's tee
+  and jeans are cut for his body (12.4 / 10.5 cm past Skate 3's body, its loosest 6.1 / 3.0): a narrowing was tried and taken out,
+  the user to decide. Test build 870437 (full build, ctest 233/233). Then the user's list of eight: hats moved as one piece first and
+  shrunk to Skate 3's caps' stand-off (1.5 cm); multi-layer tops (the pro's own tee inside the jacket / hoodie) fitted with layers
+  moving together (`fit_garment_layered`), a hidden or hanging-out under layer dropped (`drop_hidden_layers`), the head's neck flap
+  trimmed under a marquee top; men's marquee shorts fitted over Skate 3's legs and reweighted (Jason Dill's knees). Test build 998089
+  (full build, ctest 233/233). research/
+  CREATE_A_SKATER.md "Marquee items". NOT checked: a prop on a woman, the props while riding, online with a marquee item in a real
+  session. Found at the merge: checked_profile_text refused "without" masks above 3, so a skater wearing marquee items (bit 4) would have
+  gone online as the stock skater; masks 1..7 now pass (online_net_tests "marquee masks").
+- Done: Skate 2's and Skate 1's own createacharacter.big (config.ini skate2_data / skate1_data, read in place, nothing converted) merged into the cas_db
+  (assets/foreign_cosmetics.{hpp,cpp}, cosmetic_source.hpp, PartDb::add_foreign_parts, Part::source, marked model ids 0x5332 / 0x5331): 3044 Skate 2 and 1737
+  Skate 1 part rows (tops, pants, shoes, hats, hair, glasses, necklaces, rings, wrist items, socks, board parts; never the body skins). Skate 1 part meshes read
+  through a Skate 1 branch of read_cas_part_geometry (tRMeshData 0x00EB0000). Skate 2's own pictures and names; Skate 1's names from english.big, its pictures
+  rendered in this game and built into the exe (below). Y on a part list opens "Filter Items" (Game Settings' own movie as a host screen over Edit Skater): Skate 3 / Skate 2 / Skate 1 /
+  Custom Cosmetics On / Off, live lists, saved as config.ini cosmetics_sources; "Y Filter" on the button strip.
+- User asks of 2026-12-01, done: (a) items Skate 3 has no list for go where they make sense: Skate 1's 6 belts = a new "Belts" list at the end of Accessories (HOST
+  option 121, filter f_belts, a Remove Item entry, recolourable, colour slot 21, saved in SKATER.P); (b) every Skate 2 / Skate 1 tile carries a small "S2" / "S1" badge
+  where a DLC item's icon is, as a custom item has its S3CE mark. User 2026-12-01: "if you just gonna type S1 or S2 just use skate 3s normal font" and "make the font
+  smaller thats a little big": the badge is the two letters typed in the movie's own Futura bitmap font (CreateSkaterScreen::shape_override over the movie's font atlas,
+  CreateSkaterScreen::game_item_badges), light blue, about half the DLC glyph box high.
+- Packaged-exe fix (12-01): main() opened the part data (launch_player_skater) before run_viewer applied --config, so skate2_data / skate1_data were not set yet and
+  only Skate 3's parts loaded; main now reads --config's two keys into SKATE2_DATA / SKATE1_DATA first (tools/deck_viewer/main.cpp, before launch_player_skater).
+  Start-up cost of both games ~1.8 s (FOREIGN_CAS lines: Skate 2 ~1.1 s, Skate 1 ~0.65 s); a missing game just leaves its items out.
+- Review (Opus, 2026-12-01, the user asked to double check the work done on Sonnet): two filter bugs fixed. The filter emptied Body Mods' lists (Skate 3
+  items only) when Skate 3 was off, and config.ini kept that: `update_parts_list` now filters only a list holding items of more than one source
+  (`CreateSkaterScreen::list_sources_`), Y and its hint only there. A saved filter that shows no source with items falls back to every source at load.
+  After it: the 10 CAS ctests pass (foreign_cosmetics, cas_dlc_tests, custom_cosmetics, skater_setups_tests, cas_*); the full ctest was not re-run.
+- Hair (user 2026-12-01: "have you done the hair and shi skate 1/2", then "just modify the texture at runtime so its desaturated so that you can recolor it"):
+  Skate 3's Hair screen is a Style selector + Color row. Skate 2's 58 cuts were already in; Skate 1's 20 (10 styles, each with its cut for under a hat) are added:
+  one entry per style (its blonde map made grey at run time, the cut-out moved from the diffuse alpha to the alpha map Skate 3's hair reads), coloured by the Color
+  row; names "Afro (Skate 1)" / Skate 3's style names for Skate 2's; a hat swaps to the same game's hat cut, same colour. The Y filter applies to the item grids
+  only, not to the selectors. Neither game has facial hair; heads / eyes / body skins stay Skate 3's.
+- Checked: full build + ctest 233/233 (2026-12-01 evening, after the Skate 1 look / icons / online / Swap Skater work) with SKATE1_DATA + SKATE2_DATA set (foreign_cosmetics_tests: every part file and texture in the archives, a part of every slot
+  reads; cas_dlc_tests, custom_cosmetics, skater_setups_tests, no_new_private_reads 0 new). Hidden runs (--hidden --mute-audio, scratch profile): the popup, the lists
+  with each source on / off, Skate 2 tee / cap / shoes / glasses / necklace / deck, Skate 1 tee / shorts (legs + matte) / watch / belts, a Skate 2 cap saved with Finish
+  and read back from SKATER.P, the S2 / S1 badges, and the PACKAGED test-folder exe printing both FOREIGN_CAS lines with only --config naming the games.
+- Test folder: `.TESTING BUILDS\Skate 3 Community Edition - Cosmetics Filter` (build 220681, 2026-12-01 evening: the Skate 1 look and fit fixes, the built-in Skate 1
+  pictures, online / Swap Skater; skate 3.exe 71.8 MB; its gamedata\config.ini already names skate2_data / skate1_data; Y in Edit Skater's item grids opens the
+  filter). The packaged exe was smoke-run hidden (both FOREIGN_CAS lines, clean shutdown); make_test_folder ran with --no-addon-install and the add-on zip
+  beside the test folders was put back (53AAE4F9...). Video (3 min, hidden runs + ffmpeg, captioned): every Skate 2 / Skate 1 list worn once, the filter, the hair; in the session notes folder
+  (skate1-skate2-cosmetics-and-filter.mp4 + a 720p copy), sent to the user; the scripts are scratch (vidplan.py / videoruns.py in the session scratchpad).
+- Skate 1 look and fit (user 2026-12-01: "fix those issues bar the belt", "skate 1s rendering is shiny and skate 1s hairs shadows look off"; then "pad through
+  shape key ... past the fattest", "just turn off the undershirt it doesnt need it", "The jackets are not clean tf it's jagged asf", "1 if it's closer to the
+  game"): Skate 1's normal maps repacked for Skate 3's .ag read and its specular map moved into the diffuse alpha Skate 3 reads as gloss (the shine; Skate 1's
+  shader source in `skate 1 codebase\Skate 1 Shaders`); the hair cut in the masked list (cut-out shadows, they were solid); Skate 1 hair / hats widened and
+  stretched to Skate 3's taller skull (fit_skate1_headwear); Skate 2 / Skate 1 tops padded 6 mm outside Skate 3's undershirt at its fattest, smoothly
+  (push_outside: the collar patches); Skate 1 tops / pants / belts take Skate 3's fat / thin morphs (transfer_morphs); Skate 1 tops ask for no undershirt;
+  NOT SOLVED: the band of forehead under Skate 1 cuts (Skate 1 painted the hairline on its heads); the user picked a scalp layer, four versions drew dark
+  fragments across the forehead, so it is off (add_scalp_layer behind SKATE3_SKATE1_SCALP=1; CREATE_A_SKATER.md says what to try next). A skater
+  built with a foreign item by an older exe is built again (custom_cosmetics.cpp foreign_cosmetics_build_version in the .cosmetics.txt stamp). research/CREATE_A_SKATER.md has the measurements.
+- Skate 1 item pictures (user 2026-12-01: "render the icons for the skate 1 items using the existing render thing for cosmetics, make sure the graphics overhaul
+  is off", then "PNG 128 ... I'm ok with packing these icons directly into the exe ... so ye put it in the repo it's fine"): 1,620 pictures (tops, pants, hats,
+  glasses, shoes, decks) taken with --cosmetic-thumbnail-retail, Graphics Overhaul off, 128 px PNGs in assets/art/skate1_cas_icons, packed as RCDATA S1_<name>
+  (tools/deck_viewer/CMakeLists.txt), shown by load_foreign_cosmetic_thumbnail; tools/render_skate1_icons.py takes them again. Belts, wrist items, trucks,
+  wheels keep the diffuse-map picture.
+- Online and Swap Skater (user 2026-12-01: "make sure all these work with the swap skater thing, and online, including with skate 2 items visible to skate 2
+  client"): a Skate 2 item goes to a Skate 2 game as it is (its files are that game's own: same cas_db paths, arena ids); a Skate 1 item goes as its slot's
+  default part (no Skate 2 game has Skate 1's files; before, the look was not built at all and Skate 2 players saw their default skater); this port's
+  players without a game set up draw the sender's "without" parts (new look lines, an older build shows the stock skater for such a skater); Swap
+  Skater's preview / swap give an item of a game not set up its slot's default. research/ONLINE.md "Skate 2 and Skate 1 items online".
+- 2026-12-01 night (user: "the shapekeys expand thing it doesnt work it looks goofy asf find a better way", "allow in the body mods section to pick which body
+  base you want skate 1 2 or 3", "rewrite the shader so it actually does zdepth checks on hair so they dont overlap", "clipping on the arms"):
+  (a) FIT: the push for the fattest is gone. foreign_cosmetics `fit_garment`: a Skate 2 / Skate 1 top kept 3 mm outside Skate 3's undershirt + the arms it asks
+  for + jeans at the base shape and at each Body Shape end on its own (`fat_fit` / `thin_fit` targets), every body piece asked (the most any needs), a short
+  spread; then `transfer_skin_weights` (sleeve points take the arms' weights within 6 cm, others the undershirt's within 3 cm) and the arm under the top
+  trimmed away (trim_custom_cosmetic_covered, 5 cm of cover): a Skate 1 loose tee's sleeve showed the top of the arm at its back in the hanging pose.
+  Then (user: "Fix the sliver") the push also looks from the body's side: a body point under the middle of a top's face but less than 3 mm inside it
+  (the arm poking out between the sleeve's hem points) moves that face's corners out (`pushed_outside`, two passes; unit test "push_outside: a body
+  point under the middle of a face"). Then (user: "females tshirts sit like high asf she look like she got shoulder pads") a Skate 2 top
+  on Skate 3's body is first brought from Skate 2's bare torso onto Skate 3's (`retarget_garment`, matched by surface; Skate 2's women
+  are ~2 cm broader and higher in the shoulder, the men's and every joint match: "INFO BODY"); SKATE3_NO_RETARGET=1 = without.
+  foreign_cosmetics_build_version 4 (skaters wearing a foreign item are built again). Then (user: "why are her shoulders pointy bro")
+  the fit pushed points behind the top rim of Skate 3's female undershirt (a front panel at the shoulder) as if inside it: a piece whose
+  nearest spot is on its open rim no longer pushes (`on_open_edge`; INFO SECTION / INFO FITSTEP in the data test; HOST diagnostics
+  SKATE3_NO_FIT / SKATE3_NO_REWEIGHT). foreign_cosmetics_build_version 5.
+  (b) BODY: Body Mods > Body Shape > **Body** (Skate 3 / Skate 2 / Skate 1; CasSession::set_body, the body = the head's game, saved with the skater). Skate 2's
+  and Skate 1's arms / legs / heads / eyes / bare torsos merged as never-listed body parts; Skate 1's put in Skate 3's words (eight tones `s1:tone<N>` picked from
+  the skin colour, its 8 beards = Skate 3's 8 styles, hair colours); Assembler keeps every body pick in the head's game; Skate 1 parts bound with Skate 3's
+  joints (its twist joints are oriented up to 180 degrees apart), its skins drawn with the cloth program tinted by the skin colour's hue, Skate 3's face
+  sliders / Body Shape copied onto them (their default shape taken out), Skate 3's hair and hats brought down to its skull. Online / Swap Skater: a player
+  without that game gets the nearest Skate 3 head; a Skate 2 game gets a Skate 1 body as Skate 3's. The Body Shape screen closes with A (no B, as Skate 3's
+  other selector screens). research/CREATE_A_SKATER.md "the body base".
+  (c) HAIR: a depth-writing core pass (alpha >= 0.7 opaque) before the two blended passes, which now test depth strictly (docs/rendering/HAIR_COVERAGE.md;
+  SKATE3_HAIR_CORE=0 = without it). Cache stamp foreign_cosmetics_build_version 3. The Skate 1 ISO moved to `M:\Skate 3 Modding and saves\ISOs\Skate_1.iso`.
+  Checked (2026-12-01 night, hidden runs): full build + ctest 233/233; tops on 4 turns (scratchpad fitprev.py): Skate 2 tee's hem clean, less boxy; the
+  Skate 1 loose tee's arm patch then a sliver at the back of its sleeve hem (the sleeve whole without the arm, SKATE3_CAS_SKIP_SLOT=Arm), gone with
+  the body-side check from both sides (fit_after8; seven tops as before, no ballooning); green-dyed cuts before / after the hair pass (SKATE3_PREVIEW_HAIR_COLOUR): the moosed-up cut's top solid, the
+  far side no longer washing through; the Body row in Edit Skater (Skate 3 -> Skate 2 -> Skate 1, CAS_BODY lines); Skate 1 heads clean / full beard /
+  stache and a Skate 2 head on the head camera; a Skate 1 body saved with Finish and sent online on a local Rust 0.3.6 server: 10 without lines (the eyes
+  line: a recheck found the stand-in head had none), a port client without Skate 1 built it, the REAL Skate 2 game built it (208 ms) and showed it.
+  With the body-side check (final43): full build + ctest 233/233 again. Women's Skate 2 tops without / with retarget_garment (scratchpad
+  checks45 / 46, SKATE3_NO_RETARGET): the square, raised shoulders gone on three tees, a hoodie and a leather jacket (now slope like Skate
+  3's own women's tee); Skate 2 men's tee / jacket / hoodie a touch less boxy; no clipping. Then the rim rule (scratchpad checks48 /
+  49): the women's shoulder tops round again (shoulder_rim.png: raw / 101717 / now), men's tops and the Skate 1 loose tee's sleeve
+  unchanged. final51: full build + ctest 233/233. Test folder: build 215096 (packaged smoke clean, both games from ISOs\, its
+  config.ini names ISOs\Skate_1.iso / Skate_2.iso); add-on zip put back.
+- Checked in the running game (hidden runs): a female skater (gender switch, Skate 2 women's cuts and tees, one worn); the missing-game fallback (a Skate 1 tee
+  saved with Finish, restarted without Skate 1: "CAS_RECORD ... not set up ... default part", skater built); the Skate 1 grid's built-in pictures; Swap
+  Skater with a Skate 2 cap + Skate 1 tee setup (saved, previewed, swapped in; without Skate 1 the tank top stands in); online on a local Rust 0.3.6 server:
+  the REAL Skate 2 game built and showed our skater in the Skate 2 cap (tank top for the Skate 1 tee), a port client without Skate 1 drew the sender's
+  without-Skate-1 parts (log). Runs and pictures: research/ONLINE.md "Skate 2 and Skate 1 items online", notes ce-cosmetics-filter.md section 15.
+- NOT checked / open: the launcher tests (launcher not touched). Known: the forehead band under Skate 1 cuts (above); Skate 1's belt is not visible under
+  Skate 3 jeans (user: fine); every game's body skins (heads, eyes, arms, legs) are not offered.
+- A hidden run once pressed Finish and overwrote the clone's private\cas record.txt + custom.* : restored from skate 3 cpp\private\cas (see the notes file); the
+  worktree's private is a real folder now.
+COMMUNITY EDITION: PICTURES WITHOUT THE GRAPHICS OVERHAUL, FEMALE PREVIEWS, CLOSING NEVER HANGS, NO STUCK SOUNDS AFTER A MAP SWITCH (2026-12-01,
+branch `bugfix-nov30`, worktree ..\skate3-ce-edit-skater; user: "rendering a preview should turn off the
+custom renderer same with the edit skater photo", "the edit skater/ preview doesnt work if its a female peice of clothing", "the game when
+closing just freezes, make sure the game actually handles its closes so it doesnt just hang when you click close", then "the audio bug still
+exists with stuck sounds it happens when switching maps")
+- Pictures: the Edit Skater photo / Cosmetic Builder Edit Skater pictures draw under `render::GameRendererScope` (host_sky.hpp: default
+  lighting, no lamps, no Performance Mode); picture runs start with Graphics Overhaul, Skater Trail and Performance Mode off. Checked: the
+  old build's photo with the Overhaul on had its skin scatter on the face / hands; the new one's face and hands match the Overhaul-off photo.
+- Female items: a stale live build of the default skater replaced her after the gender reload; dropped now (`cas_reload_revision`). Checked
+  with the ce_women pack: skirt and the three top styles previewed on a female skater, the skirt's Edit Skater picture right.
+- Closing: the player's close hides the window at once; a renderer with a pipeline compile still running is kept for the process's end and
+  the process ends after its output (render/game_closing.hpp); a close during a load is a quit (no error box); 30 s watchdog. Checked: a
+  close during a cold start-up compile 51 s -> 0.7 s, exit 0; a close in play 1.4 s with the career save. Not reproduced: a 30-45 s frame
+  feature variant at the close (the driver's own cache now answers in ms); same code path.
+- Stuck sounds: AEMS patches never released their engine object when their owner went at a map switch (wind, rolling, seams, emitter
+  loops ...); `AemsEngineObject` releases it with the patch. Checked: University -> Edit Skater set -> University, 14 live AEMS instances
+  carried into the set before, 3 (the engine's utilities) at each scene end now ("AUDIO_ENGINE ..." lines). Not heard by the user.
+- Rules in PROJECT_MEMORY.md "Pictures use the game's own renderer; closing never hangs". Notes: research/BUGFIX_NOV30.md (four 2026-12-01
+  sections). Test folder `... - bug fixes` = build 137697 (this work, before the merge of main 30f2849c).
+- COMMITTED 8308a4be on `bugfix-nov30`, main 30f2849c (the VSync switch) merged into it, main fast-forwarded to the merge (user: "omg merge
+  that rn into main"). NOT pushed.
+- build-dist\playtest = build 739880 from main bec492a9 (user: "Refresh the playtest"; its own launcher.exe of 19:01, built from
+  40986ea2, put back: the worktree's launcher\dist predates the setup wizard removal; hidden smoke start clean, gamedata put back).
+- Follow-up (user, with a screenshot of the online pause menu: "it takes the input but it doesnt like update the UI to say yes ... also
+  when like canceling the quit overlay it removes the darkening thing"): ChoicePopup runs its intro to IntroComplete on its first update
+  (the highlight moves the frame after the press: hidden online run, shots of each frame); Quit Session's confirmation opens over the
+  crossbar like Leave / End Challenge (it closed the crossbar first: No brought it back unblurred); the blur is the same before and after
+  a B (requested, tint 90/85/81, radius 8). research/BUGFIX_NOV30.md "Confirmation menus act at once". Committed 40f353a3.
+- Drifty's work merged (user: "pull down all of driftys recent pushes and merge then merge into main and build playtest", then "driftys
+  push was to cpp keep his new shi on here too but pull from the cpp build and merge the changes into here too"): CE origin/gpu-load-dec01
+  a66a54ac (score parity / clean landings, Better Party Play tweaks, glow and neon rendering) merged as 4a4b8b1f (conflicts: main.cpp
+  globals + pinned test, party_play_host.hpp place_shown: the session marker now raised where a placement is applied, also the deferred
+  Better Party Play one); then skate3-cpp GitHub main's c678b358 (score parity rounds: second-tick grade with the touchdown grade kept for
+  bounces, score_multiplier) cherry-picked as 6e135300 (Drifty the author; CE's online / party wiring and the SCORE_LANDING print kept,
+  duplicate members / --clean-landings parse dropped). Main = 6e135300. NOT merged: origin/fix/ce-spot-battle-picker-layer (27 Nov: Party
+  Play cutscene skip, skip / restart controls, Skate 1 local Spot Battle): 10 files / ~30 conflicts with main's Skate 1 disc-image work and
+  the newer Better Party Play; left for the user / Drifty. Not built or run here on the user's word (only the playtest build). NOT pushed.
+  build-dist\playtest = build 644296 from main 6e135300 (launcher.exe of 40986ea2 kept); hidden smoke start clean (first load 64 s: the
+  map shaders changed, a new pipeline cache). (A stopped build had left a 2 MiB truncated `skate 3.exe` in build\playtest that the next
+  build counted as linked: the first refresh, 920025, could not start; its exe and the target's link tlogs were deleted and it relinked.)
+- 2026-12-02 (user: "drops the new exes in the old folder it doesnt shout incorrect build", then "get on it"): the launcher accepts a
+  playtest skate 3.exe by the intact pack it carries (verification.py read_pack_build) and rewrites gamedata\sce-build.json for it;
+  research/BUGFIX_NOV30.md "New exes in an old folder". Launcher pytest 161; build-dist\playtest launcher.exe rebuilt (--launcher-only,
+  the clone's launcher\.venv; SCEPatchRuntime.dll checked out again), off-screen run in an old-folder copy rewrote the stamp. The
+  Discord notes (build-dist\playtest-644296-discord.md) now say replace the two exes. UNCOMMITTED.
+
+COMMUNITY EDITION: VSYNC SWITCH IN MODS > OTHER + NO LAUNCHER SETUP WIZARD (2026-12-01, main, CE main session; user: "why does my game not go
+above 240fps even if i press f3 to unlock or set the cap to 0", then "yes add it in the other thing", then "dont worry about a test build do it
+straight into the playtest also please remove this when the game doesnt find a gamedata folder like wtf" with a screenshot of the empty
+"Skate 3 Community Edition Setup" wizard)
+- Cause: Drifty's 3f602641 made config.ini `vsync` default on (FIFO, capped at the monitor's refresh: 240 on a 240 Hz screen); F3 only switches
+  the max_fps cap, and nothing in the game or launcher could turn vsync off; old configs had no line.
+- VSync row: Game Settings > Mods > Other > "VSync" (after Frame Rate Cap) switches it at once: `VulkanRenderer::set_vsync` marks the swapchain
+  dirty and create_swapchain picks FIFO or IMMEDIATE / MAILBOX; `DebugViewer::set_vsync`; a carried renderer takes the next map's choice;
+  g_session_config.vsync wins for the maps that follow; the row saves `vsync` to config.ini. A config.ini without `vsync` gets `vsync = on`
+  once (as performance_mode), so the launcher's Settings > Game lists it. --hidden runs stay uncapped (the row only saves there).
+- Launcher: gui/setup_wizard.py (+ ui/setup_wizard.ui, generated/setupwizardui.py) deleted; main.py opens the main window whatever
+  setup_complete says. The game beside the launcher is still adopted (bundled_game.restore + adopt_bundled_game); without one, Settings >
+  Game executable picks it.
+- Checked: full ctest 234 / 234 (playtest_config_exposure: vsync default, off reads, the added line), launcher pytest 159, hidden run with a
+  config lacking vsync (the line added above [mods], clean exit, screenshot). NOT checked: the live switch in a visible window (hidden runs
+  never use FIFO), the launcher with no game beside it.
+- COMMITTED 40986ea2 on main, NOT pushed. build-dist\playtest = build 127340 from main 40986ea2 (hidden start: `vsync = on` added to its
+  config.ini, clean shutdown). No test folder (the user's words).
+
+COMMUNITY EDITION: CHALLENGE STARTS SET THE MARKER + CONFIRMATIONS ACT AT ONCE (2026-12-01, branch `bugfix-nov30` = main 323d3a55 + uncommitted
+edits, worktree ..\skate3-ce-edit-skater; user: "challenges dont set marker on spawn, including online", then "the interaction of the leave menu
+should be able to be interacted with instantly please make a note in the mds that any confirmation menus should be immidiatly interactable")
+- Marker: a challenge's spawn (career accept, online / Party Play round start, TU3 TeleportPlayerNow with repositionMarker, Lua
+  SessionMarker.Set / Clear) places the session marker 3 frames later; the round's end clears it. Files: online_challenge.hpp,
+  party_play_host.hpp, main.cpp marker step. Checked in a hidden solo Spot Battle; Party Play and career not run.
+- Confirmations: `assets::ChoicePopup` takes A / B / up / down from its first frame (early moves replayed to the movie's picker). The boot's
+  autosave warning now ignores the A that took Press Start (same pass). Rule in AGENTS.md + PROJECT_MEMORY.md "Confirmation menus".
+  Checked in hidden online runs (test aid SKATE3_ONLINE_TEST_LEAVE_AT_ONCE=1 / 2): down + A on the Leave popup's first frame leaves; an early
+  down shows Yes lit.
+- Full ctest 233 / 233 (build\game, Release, after a full build). Notes: research/BUGFIX_NOV30.md (two 2026-12-01 sections).
+  COMMITTED 02763387 and main fast-forwarded to it (user: "Commit, merge, refresh"), NOT pushed. Test folder `... - bug fixes` = build
+  971373; build-dist\playtest = build 779943 from main 9bb28526 (user: "Refresh the playtest"; launcher copied from the worktree's
+  launcher\dist of 2026-12-01; hidden smoke start clean, gamedata put back).
+
+COMMUNITY EDITION: SKATE 1 LIGHT RAMP + WRAPPED DECALS (2026-12-01, branch `bugfix-nov30` = main 2ae17566, worktree ..\skate3-ce-edit-skater; user: "the
+skate 1 map is still kinda rendering wrong ... weird rendering on the skate 1 community centre where the 'nipple' is with a bunch of graffiti",
+with github.com/cookingwithsimon/Skate1Recompiled as the reference: a ReXGlue recompilation running Skate 1's own shaders, no renderer code to compare)
+- The nipple = CCD_rampConcreteART, a 14 m mural mound at about (-478.9, 195.4, -1829.8). Two causes, both RECOVERED from the disc / Skate 1 source:
+  (1) lighting: the Skate 2 stand-in (selected x 2.12, then Skate 3's postfx gain 1.41) blew sunlit ground to white; Skate 1 lights through
+  its 32-texel ramp (RenderMan::Update_LightmapLUTTexture, `rendering` collection: low 6, med 24, four colours) x material diffuse_scale 1.7,
+  four-tap lightmap average, no gain. `Skate1LightmapRamp` + ramp textures (`__skate1_ramp`, 32,054 materials) + map.frag bit 29 branch.
+  (2) decal addressing: decaldetailspeclightmap and 8 other decal effects sample their decal with a WRAP state (.fxml), the port clamped
+  (smeared stripes): `__skate1_decal_wrap` (2,261 materials) clears decal_clamp. New tool: `skate3_district_check --skate1-big`.
+- Checked: full ctest 233 / 233 (skate1_world_tests: the ramp texels), hidden runs at the mound, the Community Centre spawn and the Library
+  spawn (sheet: shared notes ce-edit-skater-skate1-community-centre-before-after.png). NOT ported: kd, ambient_color, specular, time of day.
+  COMMITTED 7a7b69be and main fast-forwarded to it (user: "Yes, do all three, refresh the playtest folder too"), NOT pushed. build-dist\playtest
+  = build 351606, test folder `... - bug fixes` = build 459541 (both with a launcher rebuilt from main: pytest 159 passed; the clone's
+  launcher\.venv). Notes: research/SKATE1_WORLD.md 4 / 6 / 9.
 CLEAN BONUS IN THE ACTIVE HUD NUMBER (2026-12-01, CE tree branch fix/clean-bonus-active-score merged into local gpu-load, Claude
 side session; user: "when landing clean in our build it scores the clean points in the bottom of the hud in the line score when it
 is meant to be in the numbers above where it stores active points").
@@ -358,6 +578,16 @@ graphics mod as it's pretty big performance tank"). research/PERFORMANCE.md 4.16
 - Checked: 0 px paused screenshots off vs on in six scenes (University x3, DownTown x2, snow sesh pack); ctest 232/232.
 - Open: the overhaul's own costs when on (lamps ~0.5 ms, Dynamic Lighting + heavy fog ~0.5 ms, water planar reflections ~0.45-0.6 ms
   at the University channel); material split (stand-in path ~0.3 ms); the character shader. Committed on `optimization`.
+LANTERN GLOW CARDS DRAWN WITHOUT THEIR BLACK SQUARE (2026-11-30, branch gpu-load, worktree mod-research/skate3-gpu-load, Claude side
+session; user: "erm why the light thing got no alpha", Skate 2 Old Town lantern at night)
+- Cause: Skate 2's glare.default (177) and godray.spotlight (46) cards were read with alpha mode 0 and drawn opaque and lit. Fix:
+  renderer/src/visual_map.cpp blends them on HOST families 41 / 42 (visual_map.hpp host_family_glare / _godray); map.frag adds their
+  light (glare: texel; godray: texel^2 x |n.v|) as (light / peak, peak), unlit. Billboard not ported. research/modding/NEON_SIGNS.md.
+- Checked: incandescent / neon alpha unchanged (asserts in test_incandescent_keeps_own_light, which passes). skate3_rendering_tests stops
+  later at "Opaque: the two islands ..." (test_frustum_cull); it fails at HEAD without these changes too (pre-existing, not mine).
+- Installed in G:\Skate 3 recomp\Skate 3 CE GPU Limit (16:57, SHA 83A439B1...0680; includes HEAD's gpu_limit_on toggle). Rollback:
+  skate 3.exe.before-glare-cards + gamedata\sce-build.json.before-glare-cards (the 16:14 build). The game was running: its exe was
+  renamed, not overwritten; the new build is used on the next launch. Not checked in game. Not committed.
 
 NEON SIGNS KEEP THEIR BRIGHTNESS AT NIGHT (2026-11-30, worktree mod-research/skate3-gpu-load, branch gpu-load, Claude side session;
 user: "can u make it so all the neon signs in the game keep there neon brightness when set to night time").

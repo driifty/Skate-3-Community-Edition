@@ -43,6 +43,8 @@
 #include "skate3/assets/cas_sources.hpp"
 #include "skate3/assets/local_cas_graphics.hpp"
 #include "skate3/assets/custom_cosmetics.hpp" // ==== Custom Cosmetics ==== the items' thumbnails
+#include "skate3/assets/foreign_cosmetics.hpp" // ==== foreign cosmetics ==== Skate 2 / Skate 1 items' thumbnails
+#include "skate3/assets/host_settings.hpp" // ==== foreign cosmetics ==== the Filter popup is a host settings screen
 #include "skate3/assets/skate2_world.hpp" // ==== skate 2 world ==== find_skate2_data
 #include "skate3/assets/skate1_world.hpp" // ==== skate 1 world ==== location photos
 #include "skate3/assets/profile_save.hpp"
@@ -1179,6 +1181,25 @@ public:
         replay_editor_.closed();
         return open_replay_editor();
     }
+    // ==== foreign cosmetics ==== the Filter popup's screen: one On / Off row per source of Edit Skater's items (CasSession::shown). A source
+    // the player has no items of (Skate 2 / Skate 1 not set up, no cosmetics pack) says "Not found"; the last source that has items stays on.
+    static void register_cas_filter_screen(){
+        auto& registry=assets::host_settings();
+        if(registry.find("core:cas/filter")>=0)return;
+        assets::HostSettingsScreen screen;
+        screen.owner="core:cas";screen.id="filter";screen.title="Filter Items";screen.listed=false; // key "core:cas/filter"
+        for(std::size_t k=0;k<assets::cosmetic_source_count;++k){
+            const auto source=static_cast<assets::CosmeticSource>(k);
+            assets::HostSettingRow row;
+            row.title=assets::cosmetic_source_title(source);
+            row.select_toggles=true;
+            row.text=[source]{const auto& s=cas_session();return std::string(!s.has.has(source)?"Not found":s.shown.has(source)?"On":"Off");};
+            row.change=[source](int){auto& s=cas_session();if(s.has.has(source))s.set_source(source,!s.shown.has(source));};
+            screen.rows.push_back(std::move(row));
+        }
+        registry.screens.push_back(std::move(screen));
+        ++registry.revision;
+    }
     // ==== demo render ==== the Render Video settings (Game Settings' host screen core:demo/render) over the editor; B there
     // closes them and the editor is current again. While they are up the editor gets no pad and the front end gets it.
     bool open_render_settings(){
@@ -1898,6 +1919,15 @@ private:
             if(global&&histogram){dlc_strings.push_back(std::make_shared<assets::AptLocalization>(assets::AptLocalization::parse(misc.read(*global),misc.read(*histogram))));
                 std::cout<<"SKATE2_WORLD English strings from "<<misc.path().string()<<" (last fallback)\n";}
         }catch(const std::exception& e){std::cerr<<"Skate 2 strings unavailable: "<<e.what()<<'\n';}
+        // ==== foreign cosmetics ==== Skate 1's English strings, after Skate 2's: the names of its Edit Skater items (ID_CAC_PART_...). From
+        // the user's Skate 1 disc (data\big\english.big data\fe\languages\english\LANGUAGE_English_{Global,HISTOGRAM}.BIN), read in place.
+        if(const auto skate1_data=assets::find_skate1_data())try{
+            const assets::BigArchive english(*skate1_data/"big"/"english.big");
+            const auto* global=english.find("data/fe/languages/english/LANGUAGE_English_Global.BIN");
+            const auto* histogram=english.find("data/fe/languages/english/LANGUAGE_English_HISTOGRAM.BIN");
+            if(global&&histogram){dlc_strings.push_back(std::make_shared<assets::AptLocalization>(assets::AptLocalization::parse(english.read(*global),english.read(*histogram))));
+                std::cout<<"SKATE1 English strings from "<<english.path().string()<<" (last fallback)\n";}
+        }catch(const std::exception& e){std::cerr<<"Skate 1 strings unavailable: "<<e.what()<<'\n';}
         for(std::size_t k=dlc_strings.size();k-->1;)dlc_strings[k-1]->set_fallback(dlc_strings[k]);
         if(!dlc_strings.empty())localization->set_fallback(dlc_strings.front());
         return localization;
@@ -2649,6 +2679,8 @@ private:
                 create_skater_=std::make_unique<assets::CreateSkaterScreen>(context,cas_session());configure_screen(*create_skater_);
                 // ==== Custom Cosmetics ==== a custom item's tile shows the S3CE badge where a DLC item's shows the DLC icon
                 create_skater_->custom_item_icon=assets::AptTextureBinding{add_texture(ce_mods_icon::make_badge_texture()),ce_mods_icon::size,ce_mods_icon::size};
+                // ==== foreign cosmetics ==== a Skate 2 / Skate 1 item's tile shows "S2" / "S1" in the movie's own font where the DLC icon is
+                create_skater_->game_item_badges=true;
                 if(const auto popup=load_movie("source/screens/popup/sk8popup")){ // Edit Skater's confirmations (OpenPopup)
                     cas_popup_=std::make_unique<assets::ConfirmPopup>(popup);configure_screen(*cas_popup_);create_skater_->popup_screen=cas_popup_.get();
                     // ==== hex colours ==== the Colour rows' typed code (a typed entry: typing())
@@ -2658,6 +2690,16 @@ private:
                 create_skater_->solid_texture=[this](std::uint32_t rgba){return swatch_texture(rgba);};
                 cas_session().data_dir=resolve_demo_asset("private/menu/cas");cas_session().record_path=resolve_demo_asset("private/cas")/"record.txt";
                 create_skater_->finished=[this]{cas_exit_request_=true;std::cout<<"CAS record saved ("<<cas_session().record_path.string()<<")\n";};
+                // ==== foreign cosmetics ==== (user 2026-11-30: "make a filter popup that uses the same like bg that the settings page does that lets
+                // you toggle off types so you can just show skate 3/2/1 or only custom cosmetics make the filter show up when pressing Y on the
+                // controller") Y on a part list opens Game Settings' own screen on a host screen of four On / Off rows, over Edit Skater
+                // (the Replay Editor's Render Video pattern: OptionsScreen::open_on + push_overlay); B closes it. The lists change at once.
+                register_cas_filter_screen();
+                create_skater_->open_filter=[this]{
+                    if(!options_)return;
+                    register_cas_filter_screen(); // the mod manager clears the registry whenever a mod starts or stops: again if it is gone
+                    options_->open_on="core:cas/filter";
+                    if(!pause_fe->push_overlay("GameSettings")){options_->open_on.clear();std::cout<<"CAS filter: the settings screen could not be opened\n";}};
                 // Thumbnails (GetThumbnailFileName "fe\\cas\\..."): the fe/cas RX2s are streamed into a few reserved UI slots on demand,
                 // read at run time from the retail big/fedynamic.big (data/fe/cas/<name>.rx2), then the DLC packs (cas_image_bytes).
                 try{
@@ -3735,6 +3777,8 @@ private:
         const auto reference=std::string_view(key).substr(0,key.find('\t'));
         if(dir==cas_thumb_dir_&&assets::is_local_cas_graphic(reference))return assets::load_local_cas_graphic(reference,slot.width,slot.height);
         if(dir==cas_thumb_dir_&&assets::is_custom_cosmetic_thumbnail(reference))return assets::load_custom_cosmetic_thumbnail(reference,slot.width,slot.height);
+        // ==== foreign cosmetics ==== an item of Skate 2 / Skate 1: Skate 2's own picture, else the item's diffuse map fitted into the slot
+        if(dir==cas_thumb_dir_&&assets::is_foreign_thumbnail(reference))return assets::load_foreign_cosmetic_thumbnail(reference,slot.width,slot.height);
         std::vector<std::uint8_t> bytes;
         if(!cas_image_bytes(dir,key,bytes))return std::nullopt;
         auto decoded=assets::decode_rx2_ui_textures(bytes,key);

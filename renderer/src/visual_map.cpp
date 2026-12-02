@@ -83,6 +83,11 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
         apply_detail();
         if (const auto* d = m.retail->binding("decal"); d && (d->clamp_u || d->clamp_v))
             v.flags |= visual_material_flags::decal_clamp;
+        // ==== skate 1 decal ==== the effect samples its decal with a WRAP state (assets/skate1_world.hpp Skate1MaterialRule::decal_wrap:
+        // decaldetailspeclightmap, decalground, decalspecmap ... .fxml): the decal tiles past 0..1, no clamp (user 2026-12-01: the
+        // Community Centre's mural mound drew smeared stripes).
+        if (std::any_of(m.retail->parameters.begin(), m.retail->parameters.end(), [](const auto& q) { return q.name == "__skate1_decal_wrap"; }))
+            v.flags &= ~visual_material_flags::decal_clamp;
         if (m.retail->shader.starts_with("environment.decal")) v.flags |= visual_material_flags::decal_shader;
         if (m.retail->render_flags & 4u) v.flags |= visual_material_flags::two_sided;
         if (retail_material_culls_back(m.retail->shader)) v.flags |= visual_material_flags::culls_back;
@@ -170,14 +175,19 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
                 }
         }
         // ==== skate 1 world ==== Skate 1's lightmap texture and channel selector are Skate 2's, without the chromaticity texture (its pixel
-        // programs, research/SKATE1_WORLD.md "Lighting": lm_val = dot(four-tap lightmap, monoLightmap_Dot), then the time-of-day colour ramp
-        // lightmapLUTTexture). PROVISIONAL stand-in: the selected grey with a white chroma (map texture 0), Skate 2's light = selected^2 x 4.5;
-        // the ramp is not read. Without it the Skate 3 path drew the raw channels: a green world.
+        // programs, research/SKATE1_WORLD.md "Lighting": lm_val = dot(four-tap lightmap, monoLightmap_Dot), then the colour ramp
+        // lightmapLUTTexture x diffuse_scale). `__skate1_ramp` names the ramp texture (assets/world_district.cpp load_skate1_district): bit 29
+        // of reserved[0] tells map.frag to light through it. Without one (a database without the ramp) the PROVISIONAL Skate 2 stand-in:
+        // the selected grey with a white chroma (map texture 0), light = selected^2 x 4.5. Without either the Skate 3 path drew the raw
+        // channels: a green world.
         else if (v.lightmap && !m.retail->binding("chromaticity"))
             for (const auto& p : m.retail->parameters)
                 if (p.name == assets::kSkate2LightmapChannel && !p.values.empty() && p.values.front().size() == 1 && p.values.front()[0] >= '0' && p.values.front()[0] <= '3' &&
                     std::any_of(m.retail->parameters.begin(), m.retail->parameters.end(), [](const auto& q) { return q.name == "__skate1_lightmap"; })) {
-                    v.reserved[0] = std::uint32_t(p.values.front()[0] - '0') << 30; // chromaticity texture 0 = white
+                    std::uint32_t ramp = 0;
+                    for (const auto& q : m.retail->parameters)
+                        if (q.name == "__skate1_ramp" && !q.values.empty()) ramp = static_cast<std::uint32_t>(std::strtoul(q.values.front().c_str(), nullptr, 10));
+                    v.reserved[0] = (ramp && ramp < (1u << 29) ? ramp | 1u << 29 : 0u) | std::uint32_t(p.values.front()[0] - '0') << 30; // 0 = white chroma
                     v.flags |= visual_material_flags::skate2_lightmap;
                     v.flags &= ~visual_material_flags::native_world;
                 }

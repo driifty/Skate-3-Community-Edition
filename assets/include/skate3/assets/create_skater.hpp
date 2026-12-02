@@ -4,6 +4,7 @@
 // cas/createskater movie, with the part database, record, filters and menu tables it uses. Evidence and addresses:
 // research/CREATE_A_SKATER.md. Data, read at run time: the part database (createacharacter.big + DLC, cas_sources.hpp) and the
 // Attrib collections (db.big, AttribDb below); the thumbnails private/menu/cas/thumbs/ (tools/cas/cas_export.py).
+#include "skate3/assets/cosmetic_source.hpp"
 #include "skate3/assets/menu_search.hpp"
 #include "skate3/assets/retail_screen.hpp"
 #include "skate3/assets/save_cac.hpp"
@@ -35,7 +36,8 @@ const char* slot_name(int slot);
 // just turns it off") The slots whose list toggles: the rings (Accessory) and the necklaces (Jewellery) can be worn several at once
 // (the game's piercing slot has no part and no menu: Edit Skater does not reach it). The record's installed[slot] is the first one (what SKATER.P holds); Record::extras the others, the readable record
 // keeps them. In the profile text / the built skater the k-th extra is a part of its own named extra_slot_name(slot, k): "Accessory_1".
-constexpr bool multi_slot(int slot) { return slot == accessory || slot == jewellery; }
+// ==== marquee items ==== (HOST) and the props (Equipment: a cigarette, a backpack and a camera at once)
+constexpr bool multi_slot(int slot) { return slot == accessory || slot == jewellery || slot == equipment; }
 std::string extra_slot_name(int slot, std::size_t k);
 // ==== hex colours ==== (HOST, user 2026-11-28: "have proper hex selector instead of just preset colours") A record colour may be
 // "#RRGGBB" instead of a cac_colour name: picked with Edit Skater's Colour sliders or typed.
@@ -45,7 +47,8 @@ constexpr int shoes_colour_slot = 13;                                  // HOST: 
 // ==== every item recolourable ==== (HOST, user 2026-11-28: "make retail shi recolorable too so like EVERY item be recolorable")
 // the other shop items' colours: no zone, no presets, kept in the readable record only (the profile save has 13 slots)
 constexpr int glasses_colour_slot = 14, wrist_colour_slot = 15, truck_colour_slot = 16, wheel_colour_slot = 17,
-              necklace_colour_slot = 18, ring_colour_slot = 19, piercing_colour_slot = 20, colour_slot_count = 21;
+              necklace_colour_slot = 18, ring_colour_slot = 19, piercing_colour_slot = 20,
+              belt_colour_slot = 21, /* ==== foreign cosmetics ==== Skate 1's belts */ colour_slot_count = 22;
 // The u8 fields after ComponentType (CACPart +36..+68, CACPart::SetUp 0x82DDE1B8); 1 set, 0 clear, 0xFF missing.
 enum Flag : int { is_colourizable, is_default, is_default_wear_style, is_layered_type, is_logoable, is_necklace_removed, is_skinned,
                   is_tattoo_viewing_choice, is_used_in_game, flag_count };
@@ -70,6 +73,9 @@ struct Part {
     std::array<std::uint16_t, field_count> fields{};
     std::array<std::array<float, 4>, 5> stamp{}; // StampBorderConstraint, StampUVConstraintQ1..Q4
     std::string thumbnail;                  // "<gender>/<slot>/<model>_<material>" ('*' = the skater's gender: GetThumbnailPath)
+    // ==== foreign cosmetics ==== (HOST) where the part comes from: Skate 3's data, the player's Skate 2 / Skate 1, a custom pack. The
+    // Y filter shows and hides the lists by it (CasSession::shown).
+    CosmeticSource source = CosmeticSource::skate3;
     bool flag(Flag f) const { return flags[f] != 0 && flags[f] != missing8; }
 };
 
@@ -105,6 +111,10 @@ public:
     // string of its own (an existing one keeps its id).
     void add_part(Part p) { add(std::move(p)); }
     std::uint16_t add_string(const std::string& v) { return intern(v); }
+    // ==== foreign cosmetics ==== (HOST, foreign_cosmetics.hpp) the parts of Skate 2's / Skate 1's models merged into `db`
+    // (ForeignCas::models): one per LOD 0 material variant as load(CasDb) makes them, in Skate 3's words: never a slot default, never
+    // locked or DLC, a wear-style group of their own game, the game's compiled spellings of on / off. Returns how many were added.
+    std::size_t add_foreign_parts(const CasDb& db, std::span<const std::uint64_t> models, CosmeticSource source);
     // ==== undershirt ==== (HOST, user 2026-11-29: "the outtorsos in skate 3 that select a white undershirt that actually uses the
     // same UVs as the normal shirts have a button that when clicked takes you to the normal tshirt select menu so you can pick the
     // undershirt") The open jackets and zip hoodies (InnerCutTypeRequired) wear the retail InnerTorso part (one male, one female
@@ -238,6 +248,16 @@ struct CasSession {
     float rotation = 0.f;                   // skater turn (LT / RT, sub_82536818)
     int gesture_request = -1;               // PlayGestureAnimation (gesture table index)
     std::uint64_t revision = 0;             // bumped whenever the built skater would differ
+    // ==== foreign cosmetics ==== (HOST, user 2026-11-30: "a filter popup ... lets you toggle off types so you can just show skate 3/2/1
+    // or only custom cosmetics") The sources whose items the part lists show (the Y popup's rows), for the session and config.ini. `has`:
+    // the sources that have items at all (the popup says "Not found" for the others); `filter_revision` is bumped on a change so an open
+    // list is built again; `shown_changed` saves it (the host writes config.ini cosmetics_sources).
+    CosmeticSources shown;
+    CosmeticSources has;
+    std::uint64_t filter_revision = 0;
+    std::function<void(const CosmeticSources&)> shown_changed;
+    // Turns a source on or off (the last one on stays on). True when it changed.
+    bool set_source(CosmeticSource source, bool on);
     // FrontEndState_CaC+6144 (the pending swap op, set by WearPart / RemovePart / SetColourForZone ..., cleared by FECASCallback
     // 0x825FAAF0 once the new skater is displayed): until then ReceiveInput takes every key, OnUpdate skips the turn / morph /
     // adjust rows and a preview fire is dropped. The host reports the revision on screen.
@@ -276,6 +296,15 @@ struct CasSession {
     cac::Record built(bool going_into_game = false) const; // record + preview, corrected (CASAssembler::Correct 0x8253F648)
     std::string colour_value(int colour_slot) const;       // the record colour's value string (CASColourHelper::GetCASColourName)
     std::string profile_text(bool going_into_game = false) const; // tools/cas/cas_build.py input for built()
+    // ==== body base ==== (HOST, user 2026-12-01: "allow in the body mods section to pick which body base you want skate 1 2 or 3") the game
+    // whose body skins the skater wears: its head's (Skate 3 until another is picked; saved with the skater as its head). body_sources:
+    // the games with a body for the skater's gender (Skate 3; Skate 2 when set up; Skate 1 when set up, men only). set_body: that game's
+    // head nearest the one worn (the skin colour's tone, a Skate 1 body's own of the eight it paints; the hairline; facial hair and its
+    // colour; brows), and with it its arms, legs, eyes and bare torso, which Correct takes from the head's game when the skater is built.
+    // True when it changed (revision bumped). Body Shape > Body in Edit Skater.
+    CosmeticSource body() const;
+    std::vector<CosmeticSource> body_sources() const;
+    bool set_body(CosmeticSource source);
     // HOST test hook (main.cpp --skater-bare-torso, for skin shading checks): the record's shirt taken off as Edit Skater does
     // (CreateSkaterScreen::remove on the outer torso). In memory only: nothing is saved. False when no bare torso part fits.
     bool bare_torso();
@@ -294,9 +323,19 @@ struct CasSession {
     // preview); and swap_in: `data` becomes the profile's slot 0 (the other slots, the online graphics and the rest of the
     // profile unchanged), the profile is written and it is the record Edit Skater edits from now on (revision bumped). False,
     // and nothing changed, without a profile, before ensure_loaded or when the profile cannot be written.
+    // ==== foreign cosmetics ==== (HOST) a record's (or a setup's) part of Skate 2 / Skate 1 whose game is not set up here takes its
+    // slot's default part in record_text and swap_in, as the saved skater's does at ensure_loaded (logged "CAS_RECORD ... not set up").
     std::optional<CacRecordData> slot_record(int slot) const;
     std::optional<std::string> record_text(const CacRecordData&) const;
     bool swap_in(const CacRecordData& data);
+    // ==== foreign cosmetics ==== (HOST) the skater as a game without some of the other games draws it: profile_text(true) (or a
+    // record's text) with every part of the sources in `missing` (foreign_source_bit: 1 Skate 2, 2 Skate 1) changed for its slot's
+    // default part (GetDefaultPartID, a new player's; a ring / necklace of theirs taken off) and corrected again (the arms a top asks
+    // for, the legs the pants ask for ...). Empty / nullopt when it wears none of them. Online (research/ONLINE.md "Skate 2 and Skate 1
+    // items online"): a player of this port without that game draws this text, and a Skate 2 game, which has no Skate 1 files, is sent
+    // the one without Skate 1 (one part file it lacks and it shows its default skater).
+    std::string profile_text_without(unsigned missing) const;
+    std::optional<std::string> record_text_without(const CacRecordData&, unsigned missing) const;
     std::vector<cac::Colour> colours_for_zone(int colour_slot) const; // CASColourHelper::GetColoursAvailableForZone
     // ==== gender switch ==== the colour InitializePlayer gives a COLOURIZED_SLOT: its zone's (GetColourZoneForComponent 0x82541310:
     // slots 3..5 are the skin zone 2) default cac_colour (cac_colour_zone Hash_74DF44D2C52AFC68); "" when the zone has none.
@@ -380,9 +419,14 @@ public:
     ConfirmPopup* popup_screen = nullptr; // the host's sk8popup (drawn over this screen while a popup is open)
     // ==== hex colours ==== (HOST) the Colour rows' typed code (the host's popup/sk8popup entry, PauseMenuHost::typing)
     TextEntryPopup* hex_popup = nullptr;
+    // ==== foreign cosmetics ==== (HOST) Y on a part list: the host opens the Filter popup (the sources to show) over this screen
+    std::function<void()> open_filter;
     // ==== Custom Cosmetics ==== (HOST) a custom item's tile takes the DLC state ("dlc", part_status), and its icon is drawn as this
     // texture (the S3CE mark, bound by the host) in place of the movie's DLC glyph; unset: the DLC glyph
     std::optional<AptTextureBinding> custom_item_icon;
+    // ==== foreign cosmetics ==== (HOST, user 2026-12-01: "just use skate 3's normal font") the same for a Skate 2 / Skate 1 item's tile: "S2" / "S1" typed
+    // in the movie's own bitmap font (Futura) where the DLC glyph is; false: the DLC glyph
+    bool game_item_badges = false;
     bool shape_override(const AptInstance&, const CustomControlDraw&) const override;
     // (the colour rows' swatches: RetailScreen::solid_texture)
     void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const override;
@@ -416,7 +460,10 @@ private:
     void pop_to(int menu);          // 0x82600820
     void pop();                     // PopScreenState 0x826008C0
     void set_screen_state(int menu); // SetScreenState 0x82600AF8
-    void update_parts_list();       // 0x82603480
+    // 0x82603480. ==== foreign cosmetics ==== `by_source`: the Y filter applies (the item grid, where Y opens it); the selector screens
+    // (Hair's Style, Facial Hair, brows, body shape) list every source's parts
+    void update_parts_list(bool by_source = false);
+    std::string foreign_hair_label(const cac::Part& part) const; // ==== foreign cosmetics ==== Hair's Style text of a Skate 2 / Skate 1 cut
     void sort_parts(std::vector<int>&) const; // SortPartList 0x826035F0
     bool accept(int filter, const cac::Part&) const;
     bool filter_slot(int filter, int slot) const;
@@ -528,6 +575,9 @@ private:
     bool logo_buttons_stale_ = true, logo_buttons_shown_ = false, logo_buttons_unlimited_ = false;
     int toggled_part_ = -1;           // ==== multi-select ==== (HOST) the item A just turned on / off: its list tile is highlighted, but not previewed
     bool logo_buttons_multi_ = false; // ==== multi-select ==== (HOST) the strip shown is the ring / necklace list's (X Colour)
+    bool logo_buttons_filter_ = false; // ==== foreign cosmetics ==== (HOST) the strip shown has the part list's "Y Filter"
+    std::uint64_t filter_revision_ = 0; // ==== foreign cosmetics ==== CasSession::filter_revision this screen last built its list for
+    CosmeticSources list_sources_{0};   // ==== foreign cosmetics ==== the sources the open part list has items of (before the Y filter): Y works where it holds more than one
     std::size_t imported_logo_count_ = 0;
     double import_popup_delay_ = 0.0;
     std::string last_imported_logo_;

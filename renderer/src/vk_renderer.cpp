@@ -3,6 +3,7 @@
 #include "skate3/io/long_path.hpp"
 #include "skate3/render/png_writer.hpp"
 #include "skate3/render/host_sky.hpp"
+#include "skate3/render/game_closing.hpp" // ==== closing ====
 #include "skate3/render/host_glow_paint.hpp"
 #include "skate3/assets/xenos_texture.hpp"
 #include <windows.h>
@@ -1185,6 +1186,9 @@ struct VulkanRenderer::Impl {
         std::future<std::array<VkPipeline, mp_count>> pending;
         std::chrono::steady_clock::time_point started{};
     } prepared_map;
+    // ==== closing ==== (render/game_closing.hpp) a per-map layout's compile whose load was given up (the window closed while it
+    // ran): kept here so the renderer's end knows of it (compiling) instead of the load's own future waiting in its destructor
+    std::future<std::array<VkPipeline, mp_count>> load_compile_left;
     // ==== frame feature variants ==== (research/PERFORMANCE.md "Frame feature variants") copies of the map pipelines specialised to
     // leave out the map.frag feature blocks a frame has off (map.frag s3_frame_off, map_frame_off). map_base: the set without
     // (compile_map_pipelines' default); the pipelines in use (map_opaque_pipeline ...) are map_base's or a variant's. A variant compiles
@@ -1236,6 +1240,29 @@ struct VulkanRenderer::Impl {
     VkPipeline char_opaque_pipeline = VK_NULL_HANDLE, char_blend_pipeline = VK_NULL_HANDLE;
     VkPipeline char_blend_depth_pipeline = VK_NULL_HANDLE; // TU3 cac_alpha: blend 8307DE98 + depth write 8307DDAC
     VkPipeline hair_back_faces = VK_NULL_HANDLE, hair_front_faces = VK_NULL_HANDLE;
+    // ==== hair depth ==== (HOST, user 2026-12-01: "rewrite the shader so it actually does zdepth checks on hair so they dont overlap")
+    // The hair range in three passes: the strands' solid core first, opaque WITH depth write (the char blend-depth pipeline; map.frag
+    // pc.mode.w == 2 keeps alpha 0.7 and up), then TU3's two blended passes (far faces, then near) with a strict depth test, so only the
+    // soft edges and what lies in front of the core blend. Before, the blended passes wrote no depth and a card behind painted over the
+    // one in front when it came later in the mesh. `push`: the range's push constants (put back after). `draw`: the range's draw.
+    // HOST diagnostic SKATE3_HAIR_CORE=0: no core pass (the A / B of the change; the blended passes keep their strict test).
+    template <class Draw> void hair_passes(VkCommandBuffer cb, const PushConstants& push, VkShaderStageFlags stages, Draw&& draw) {
+        static const bool core = [] { char* e = nullptr; std::size_t n = 0; const bool off = _dupenv_s(&e, &n, "SKATE3_HAIR_CORE") == 0 && e && *e == '0'; std::free(e); return !off; }();
+        PushConstants pass = push;
+        if (char_blend_depth_pipeline && core) {
+            pass.mode[3] = 2u;
+            vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, char_blend_depth_pipeline);
+            vkCmdPushConstants(cb, map_layout, stages, 0, sizeof pass, &pass);
+            draw();
+        }
+        pass.mode[3] = 0u;
+        vkCmdPushConstants(cb, map_layout, stages, 0, sizeof pass, &pass);
+        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, hair_back_faces);
+        draw();
+        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, hair_front_faces);
+        draw();
+        vkCmdPushConstants(cb, map_layout, stages, 0, sizeof push, &push);
+    }
     // skate.Park item states: `foreground` pass 0 (depth ALWAYS + write, back faces culled; pass 1 is map_opaque_pipeline) and
     // the 0x14D5E4F4 stencil mark (park_mask.frag, single-sampled into blur_images[1]); park_edge_pipeline is the edge pass.
     VkPipeline park_foreground_pipeline = VK_NULL_HANDLE, park_mask_pipeline = VK_NULL_HANDLE, park_edge_pipeline = VK_NULL_HANDLE;
@@ -6144,8 +6171,8 @@ struct VulkanRenderer::Impl {
             throw std::runtime_error("Vulkan: too many map textures for one descriptor array on this device");
         for (const VisualMaterial& m : data.materials)
             if (m.albedo >= actual_slots || m.lightmap >= actual_slots || m.decal >= actual_slots || m.normal >= actual_slots || m.specular >= actual_slots ||
-                m.environment >= cube_slots || ((m.flags & visual_material_flags::skate2_lightmap) ? (m.reserved[0] & 0x3FFFFFFFu)
-                                                : (m.flags & visual_material_flags::host_detail) ? (m.reserved[0] & 0xFFFFu) : m.reserved[0])>=actual_slots || // ==== skate 2 world ==== chroma id | channel << 30; surface detail: height id | depth << 16
+                m.environment >= cube_slots || ((m.flags & visual_material_flags::skate2_lightmap) ? (m.reserved[0] & 0x1FFFFFFFu)
+                                                : (m.flags & visual_material_flags::host_detail) ? (m.reserved[0] & 0xFFFFu) : m.reserved[0])>=actual_slots || // ==== skate 2 world ==== chroma id (Skate 1: its lightmap ramp, bit 29) | channel << 30; surface detail: height id | depth << 16
                 m.reserved[1]>=actual_slots)
                 throw std::runtime_error("Vulkan: material references a missing texture");
         for (const std::uint32_t id : data.environment_textures) {
@@ -6481,7 +6508,8 @@ struct VulkanRenderer::Impl {
         const auto compile=[&]{return compile_map_pipelines(map_layout);};
         std::array<VkPipeline,mp_count> ready;
         if(progress){auto pending=std::async(std::launch::async,compile);
-            while(pending.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready)progress();
+            try{while(pending.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready)progress();}
+            catch(...){load_compile_left=std::move(pending);throw;} // ==== closing ==== the load was given up: the compile is not waited for here
             ready=pending.get();
         }else ready=compile();
         adopt_map_pipelines(ready);
@@ -6738,8 +6766,10 @@ struct VulkanRenderer::Impl {
             const std::array<std::function<VkPipeline()>,mp_count> jobs{
                 [&]{return make_pipeline(cv,cf,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,true,false,pipeline_layout,false,true,VK_CULL_MODE_NONE,false,map_pipeline_cache,true);},
                 [&]{return make_pipeline(cv,cf,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,false,false,pipeline_layout,true,true,VK_CULL_MODE_NONE,false,map_pipeline_cache);},
-                [&]{return make_pipeline(cv,cf,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,false,false,pipeline_layout,true,true,VK_CULL_MODE_FRONT_BIT,true,map_pipeline_cache);},
-                [&]{return make_pipeline(cv,cf,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,false,false,pipeline_layout,true,true,VK_CULL_MODE_BACK_BIT,true,map_pipeline_cache);},
+                // ==== hair depth ==== (HOST) the two blended hair passes test depth strictly (GREATER, reverse-Z): they draw only in
+                // front of the opaque core the char blend-depth pipeline laid first (map.frag pc.mode.w == 2), not over it again
+                [&]{return make_pipeline(cv,cf,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,false,false,pipeline_layout,true,true,VK_CULL_MODE_FRONT_BIT,true,map_pipeline_cache,false,false,VK_COMPARE_OP_GREATER);},
+                [&]{return make_pipeline(cv,cf,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,false,false,pipeline_layout,true,true,VK_CULL_MODE_BACK_BIT,true,map_pipeline_cache,false,false,VK_COMPARE_OP_GREATER);},
                 [&]{return make_pipeline(wv,wf,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,true,false,pipeline_layout,false,true,VK_CULL_MODE_NONE,false,map_pipeline_cache,true);},
                 [&]{return make_pipeline(wv,wf,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,false,false,pipeline_layout,true,true,VK_CULL_MODE_NONE,false,map_pipeline_cache);},
                 // skate.Park `foreground` pass 0: depth-stencil state 8307DDB0 / 8307DDB8 (depth ALWAYS, write on), blend 8307DE80
@@ -8274,10 +8304,7 @@ struct VulkanRenderer::Impl {
                     if (actor_blend_indices > depth_n) vkCmdDrawIndexed(cb, actor_blend_indices - depth_n, 1, actor_blend_first + depth_n, 0, 0);
                 }
                 if(actor_hair_indices) {
-                    vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,hair_back_faces);
-                    vkCmdDrawIndexed(cb,actor_hair_indices,1,actor_hair_first,0,0);
-                    vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,hair_front_faces);
-                    vkCmdDrawIndexed(cb,actor_hair_indices,1,actor_hair_first,0,0);
+                    hair_passes(cb,map_push,stages,[&](){vkCmdDrawIndexed(cb,actor_hair_indices,1,actor_hair_first,0,0);});
                 }
             }
             checkpoint(11);
@@ -8316,10 +8343,7 @@ struct VulkanRenderer::Impl {
                         if (actor_blend_indices > depth_n) stream(actor_blend_indices - depth_n, actor_blend_first + depth_n);
                     }
                     if(actor_hair_indices) {
-                        vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,hair_back_faces);
-                        stream(actor_hair_indices, actor_hair_first);
-                        vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,hair_front_faces);
-                        stream(actor_hair_indices, actor_hair_first);
+                        hair_passes(cb,map_push,stages,[&](){stream(actor_hair_indices, actor_hair_first);});
                     }
                 }
             }
@@ -9050,12 +9074,24 @@ struct VulkanRenderer::Impl {
         return presented == VK_SUCCESS || presented == VK_SUBOPTIMAL_KHR;
     }
 
+    // ==== closing ==== (render/game_closing.hpp) a map pipeline compile still running on worker threads: the start-up compile, a
+    // frame feature variant, a given-up load's
+    bool compiling() {
+        const auto running = [](std::future<std::array<VkPipeline, mp_count>>& f) {
+            return f.valid() && f.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
+        };
+        return running(prepared_map.pending) || running(map_variant_pending) || running(load_compile_left);
+    }
+
     ~Impl() {
         if (device) {
             vkDeviceWaitIdle(device);
             destroy_ui();
             if(prepared_map.pending.valid()){ // ==== loading times ==== a start-up compile no map took
                 try{for(const auto pipeline:prepared_map.pending.get())if(pipeline)vkDestroyPipeline(device,pipeline,nullptr);}catch(...){}
+            }
+            if(load_compile_left.valid()){ // ==== closing ==== a given-up load's compile (waited for: the device goes below)
+                try{for(const auto pipeline:load_compile_left.get())if(pipeline)vkDestroyPipeline(device,pipeline,nullptr);}catch(...){}
             }
             if(prepared_map.layout)vkDestroyPipelineLayout(device,prepared_map.layout,nullptr);
             if(prepared_map.set_layout)vkDestroyDescriptorSetLayout(device,prepared_map.set_layout,nullptr);
@@ -9172,7 +9208,16 @@ VulkanRenderer::VulkanRenderer(NativeWindow window, std::uint32_t width, std::ui
     std::cout << "LOADING renderer_init ms=" << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count() << steps.str() << '\n';
 }
 
-VulkanRenderer::~VulkanRenderer() = default;
+// ==== closing ==== (render/game_closing.hpp) While the game closes, a renderer with a map pipeline compile still running is kept
+// for the process's end instead of waiting for the driver (27..46 s for a feature variant, ~70 s for a cold start-up compile: the
+// "frozen" close): the compile's threads use it until the host ends the process (end_process_if_compiles_left).
+VulkanRenderer::~VulkanRenderer() {
+    if (impl_ && game_closing() && impl_->compiling()) {
+        std::cout << "SHUTDOWN renderer kept for the process's end: a map pipeline compile is still running\n";
+        note_compiles_left_running();
+        (void)impl_.release();
+    }
+}
 
 void VulkanRenderer::prepare_map_pipelines() { impl_->start_map_pipelines(); }
 
@@ -9233,6 +9278,12 @@ void VulkanRenderer::resize(std::uint32_t width, std::uint32_t height) {
     impl_->requested_height = height;
     impl_->swapchain_dirty = true;
 }
+void VulkanRenderer::set_vsync(bool on) { // ==== vsync switch ==== create_swapchain picks the present mode from options.vsync
+    if (impl_->options.vsync == on) return;
+    impl_->options.vsync = on;
+    impl_->swapchain_dirty = true;
+}
+bool VulkanRenderer::vsync() const { return impl_->options.vsync; }
 bool VulkanRenderer::draw_frame(const FrameParams& p, Capture* capture) { return impl_->draw(p, capture); }
 bool VulkanRenderer::draw_offscreen(const FrameParams& p, Extent size, Capture& capture) { // ==== skater photo ====
     // The scene pass only: the passes that read or write other internal-size images (bloom / native output, the FE blurs, the

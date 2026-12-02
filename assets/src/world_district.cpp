@@ -1087,12 +1087,43 @@ District load_skate1_district(const std::filesystem::path& data_dir, const Distr
         std::vector<std::string> shaders;
         for (const auto& m : district.map.materials)
             if (m.retail && std::find(shaders.begin(), shaders.end(), m.retail->shader) == shaders.end()) shaders.push_back(m.retail->shader);
-        const auto rules = read_skate1_material_rules(data_dir, shaders);
-        std::size_t scrolling = 0, decals = 0, culled = 0, two_sided = 0, cull_unknown = 0;
+        std::optional<Skate1LightmapRamp> ramp;
+        const auto rules = read_skate1_material_rules(data_dir, shaders, &ramp);
+        std::size_t scrolling = 0, decals = 0, culled = 0, two_sided = 0, cull_unknown = 0, ramped = 0, decal_wraps = 0;
+        // ==== skate 1 lighting ==== (research/SKATE1_WORLD.md "Lighting") Skate 1 lights a lightmapped surface with
+        // lightmapLUTTexture(lm_val) x diffuse_scale (common_lighting.h GetLightMap): the ramp of RenderMan::Update_LightmapLUTTexture as a
+        // 32 x 1 texture, its alpha = diffuse_scale / 4 (the ramp's own alpha is 255 and unused: GetLightMap overwrites lm_col.a). One
+        // texture per diffuse_scale value (1.7 nearly everywhere); the materials name theirs in `__skate1_ramp` (renderer/src/visual_map.cpp,
+        // renderer/shaders/map.frag). User 2026-12-01: the Community Centre washed out to white with the Skate 2 stand-in (selected x 2.12).
+        std::map<std::uint32_t, std::uint32_t> ramp_textures; // diffuse_scale / 4 in 1/255 -> texture id
+        const auto ramp_texture = [&](float diffuse_scale) -> std::uint32_t {
+            if (!ramp) return 0;
+            const auto alpha = static_cast<std::uint32_t>(std::clamp(std::lround(diffuse_scale / 4.f * 255.f), 0L, 255L));
+            if (const auto it = ramp_textures.find(alpha); it != ramp_textures.end()) return it->second;
+            SkateTexture t;
+            t.name = "__skate1_lightmap_ramp_" + std::to_string(alpha);
+            t.width = 32;
+            t.height = 1;
+            t.colour_space = 0;
+            for (const auto texel : ramp->texels())
+                for (const std::uint32_t c : {texel >> 16 & 0xFFu, texel >> 8 & 0xFFu, texel & 0xFFu, alpha}) t.rgba.push_back(static_cast<std::uint8_t>(c));
+            district.map.textures.push_back(std::move(t));
+            return ramp_textures[alpha] = static_cast<std::uint32_t>(district.map.textures.size());
+        };
         for (auto& m : district.map.materials) {
             if (!m.retail) continue;
             const auto rule = std::find_if(rules.begin(), rules.end(), [&](const auto& r) { return r.first == m.retail->shader; });
             if (rule == rules.end()) { ++cull_unknown; continue; }
+            if (rule->second.diffuse_scale[0] > 0.f && std::any_of(m.retail->parameters.begin(), m.retail->parameters.end(), [](const auto& q) { return q.name == "__skate1_lightmap"; }))
+                if (const auto id = ramp_texture(rule->second.diffuse_scale[0])) {
+                    m.retail->parameters.push_back({"__skate1_ramp", {std::to_string(id)}});
+                    ++ramped;
+                }
+            // ==== skate 1 decal ==== the effect's decal sampler wraps (Skate1MaterialRule::decal_wrap): no clamp (map.frag FLAG_DECAL_CLAMP)
+            if (rule->second.decal_wrap) {
+                m.retail->parameters.push_back({"__skate1_decal_wrap", {"1"}});
+                ++decal_wraps;
+            }
             // ==== skate 1 cull ==== the effect's rasterizer state (Skate1MaterialRule::cull): "cw" = the port's culls_back
             // (renderer/src/visual_map.cpp), "none" two-sided; "ccw" (no world effect has it) and unknown stay two-sided.
             switch (rule->second.cull) {
@@ -1116,7 +1147,11 @@ District load_skate1_district(const std::filesystem::path& data_dir, const Distr
         }
         std::string note = "Skate 1 material rules (db/skater.vlt, big/render.big effects): " + std::to_string(scrolling) + " scrolling, " +
                            std::to_string(decals) + " overlay decal materials, cull " + std::to_string(culled) + " back-face culled / " +
-                           std::to_string(two_sided) + " two-sided / " + std::to_string(cull_unknown) + " unknown (two-sided);";
+                           std::to_string(two_sided) + " two-sided / " + std::to_string(cull_unknown) + " unknown (two-sided); " +
+                           std::to_string(decal_wraps) + " wrapped-decal materials; lightmap ramp " +
+                           (ramp ? "low " + std::to_string(ramp->low_level) + " med " + std::to_string(ramp->med_level) + ", " + std::to_string(ramped) +
+                                       " materials in " + std::to_string(ramp_textures.size()) + " ramp texture(s);"
+                                 : std::string("not in the database (the Skate 2 stand-in);"));
         for (const auto& [shader, rule] : rules)
             if (rule.decal || rule.uv_speed[0] != 0.f || rule.uv_speed[1] != 0.f)
                 note += " " + shader + (rule.decal ? " decal" : "") +

@@ -343,6 +343,44 @@ deck) and `launcher/examples/example_pbr_cosmetics` (a test-pattern tee with PBR
 The game reads `local/cosmetics` when started from a checkout, the `cosmetics` folder beside the exe in a game folder, or
 `--cosmetics-dir DIR`; `--no-cosmetics` reads none. The game log says what each pack gave (`CUSTOM_COSMETICS ...`).
 
+## Skate 2 and Skate 1 items, and the Y filter in Edit Skater
+
+If you set up your own Skate 2 (`skate2_data`) and / or Skate 1 (`skate1_data`) in the launcher's settings (or `config.ini`), Edit Skater also
+lists their clothes and wearables: Skate 2's tops, pants, shoes, hats, hair, glasses, necklaces, rings, wrist items, socks and board parts, Skate 1's
+tops, pants, shoes, hats, hair, glasses, wrist bands, belts and board parts (Skate 1's belts get a **Belts** list in Accessories, which Skate 3 has no list for).
+Their hair is in Body Mods > Hair's Style row, after Skate 3's cuts (named "Afro (Skate 1)" and so on), and the Color row colours it like any Skate 3 cut; under a
+hat the game's own cut for hats is worn. They are read from your own copy while you play (nothing is converted or copied),
+wear and save like any other item, and keep their own wear styles. A saved skater that wears one still loads without that game set up: the slot
+then wears its default item. Skate 2's items have the pictures and names Skate 2 gave them. Skate 1 has no pictures for its items, so the game carries
+its own: pictures of Skate 1's tops, pants, hats, glasses, shoes and decks as they look worn in this game (shown only when your Skate 1 is set up);
+belts, wrist items, trucks and wheels show their texture. Skate 1's clothes follow the body-shape slider, and Skate 1 and Skate 2 tops are fitted
+over Skate 3's body (undershirt, arms, jeans) at every body shape, bend with the arms under them, and the arm under a sleeve is cut away, so skin
+no longer shows at the collar or through a sleeve. Skate 2's women were built broader in the shoulder than Skate 3's, so a Skate 2 women's
+top is first reshaped from Skate 2's body to Skate 3's (it no longer sits high on the shoulders).
+
+**Body Mods > Body Shape > Body** picks the body your skater wears: **Skate 3**, **Skate 2** or **Skate 1** (the games you set up; Skate 1 had no
+women). It swaps the head, arms, legs, eyes and skin for that game's: the nearest head to yours (skin tone, beard, brows, hair colour; Skate 1 paints
+eight skin tones into its skins, picked from your skin colour). The face sliders, Body Shape and the beard / brow lists work on it, Skate 3's hair and
+hats sit down onto Skate 1's smaller head, and the body is saved with your skater. Online, a player who has not set up that game sees the nearest
+Skate 3 head on you, and a Skate 2 player sees a Skate 1 body as Skate 3's.
+
+Online, Skate 2 players see your Skate 2 items as Skate 2's own (their game has
+them) and your Skate 1 items as the slot's default item; another Community Edition player who has not set up that game sees the default item in
+its place too. A saved skater in Swap Skater keeps its Skate 2 / Skate 1 items the same way. Each of their tiles carries a small **S2** or **S1** badge (where a DLC item's icon is, as a custom item's tile has its S3CE mark) so you can tell them apart.
+
+**Y on an item list that mixes sources** (clothes, accessories, board parts; Body Mods' lists are Skate 3's only and are never filtered) opens the Filter: the Game Settings look with a row for each source of items, **Skate 3, Skate 2, Skate 1 and Custom
+Cosmetics**. Left / Right or A turns a source On or Off and the list behind it changes at once; a source you have no items of says Not found, and the
+last source that has items stays on. B closes it. Show only Skate 2's shoes, only Skate 1's tops, or only your own cosmetics. The choice is kept in
+`config.ini` (`cosmetics_sources = skate3,skate2,skate1,custom,marquee`, the sources that are on).
+
+**Marquee items.** Edit Skater also lists everything Skate 3's own marquee characters wear: the pros' shirts, pants, shoes, hats, hair, rings,
+watches and boards, and Cuz's, Seb's, Mike's, Sammy's, Coach Frank's and the challenge skaters'. They come from your Skate 3 itself (nothing to set
+up), carry an **MQ** badge and the Filter's **Marquee** row. **Accessories > Props** has their props: Andrew Reynolds' cell phone, Attiba's DSLR
+camera, Reda's video camera, Cuz's pop can, Dan Drehobl's cigarette (at the lips), Dennis Busenitz's coffee cup, Josh Kalis' water bottle, the Lizard
+King's pen, Mike's backpack and crowbar, Sammy's bolt cutter, Seb's bullhorn and more. Pick several at once (picking one again takes it off). A held
+prop sits in your skater's right hand. Each item has a picture taken in this game. Online, a Skate 2 player sees the slot's default item in place of
+a marquee one.
+
 ## For developers
 
 - Custom cosmetics: `assets/include/skate3/assets/custom_cosmetics.hpp` (the game), `launcher/backend/cosmetics.py` (the

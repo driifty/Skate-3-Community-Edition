@@ -65,6 +65,19 @@ int main() {
             require(added.find("performance_mode = off") < added.find("[mods]") && !pc::load(on).performance_mode.value_or(true),
                     "a file without performance_mode gets it above its first section");
         }
+        // ==== vsync switch ==== on in the default file; off reads; a file without it gets vsync = on from save_setting (main.cpp
+        // adds it once, so the launcher lists it), above the first section.
+        require(config.vsync && *config.vsync, "default file has vsync = on");
+        {
+            const auto file = dir / "vsync.ini";
+            write_bytes(file, "vsync = off\n");
+            require(!pc::load(file).vsync.value_or(true), "vsync = off reads");
+            write_bytes(file, "max_fps = 0\n[mods]\ngraphics_overhaul = on\n");
+            require(pc::save_setting(file, "vsync", "on", pc::vsync_description), "vsync added");
+            const std::string added = read_bytes(file);
+            require(added.find("vsync = on") < added.find("[mods]") && pc::load(file).vsync.value_or(false),
+                    "a file without vsync gets it above its first section");
+        }
         // ==== field of view ==== 100 in the default file; read, clamped to 70..130, a bad value ignored; saved like the other rows;
         // 100 % leaves the rig's FOV as it is, 130 % widens the view height 1.3x.
         require(config.fov_percent && *config.fov_percent == 100, "default file has fov_percent = 100");

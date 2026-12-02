@@ -222,6 +222,127 @@ stance word, and writes the textures of the stance word and of the option arrows
   false}`; `hud_colour_check` asserts each word and "both / none = nothing". research/TRICKDISPLAY2_HUD.md's UpdateStance table was
   wrong (it had the `A && B` and `A && !B` branches swapped): corrected there. Not checked in play (a real switch ride): needs a run.
 
+## A challenge's start sets the session marker (2026-12-01, "challenges dont set marker on spawn, including online")
+
+TU3 (RECOVERED): TeleportPlayerNow sets a forced session marker when the RepositionAI's `repositionMarker` is set; Lua
+`SessionMarker.SetSessionMarker` / `ClearSessionMarker` set / clear it the same way; CompleteChallenge clears it. HOST rule (the user,
+2026-12-01): every challenge spawn sets the marker, so Y-back goes to the start of the line.
+- `online_challenge.hpp` / `party_play_host.hpp`: `teleport_player(..., reposition_marker)` and the round-start moves (the Skate 3 and the
+  Skate 2 move lambdas; Party Play's `set_active_player`) raise `marker_spawn_request_`; `session_marker(set)` raises set / clear requests;
+  `take_marker_spawn/set/clear()` hand them to main.cpp once.
+- `main.cpp` marker step: a career mission's accept (`challenge_start_mark`) or a round's request waits 3 frames (the skater settled on the
+  spawn), then places the marker as a forced set (no Y-back with it). A marker the round placed is `marker_from_round`; the round's end
+  (CompleteChallenge) clears it. The 2026-11-29 rule stays: in an online / Party Play round the player cannot set a marker, and Y-back
+  only works on the marker the round set.
+- Checked: hidden solo Spot Battle on a local skate2-server (`ots_univ_01_ol`): "MARKER the online round's start asked for", then
+  "placed at -268.15,196.165,-740.338 (on board)" at every round start, "the round's marker cleared: the round ended (CompleteChallenge)".
+  NOT run: Party Play and a career mission (same code path, different callers).
+
+## Confirmation menus act at once (2026-12-01, "the interaction of the leave menu should be able to be interacted with instantly")
+
+The Leave / Quit Session / End Challenge confirmations (and every other No / Yes or option popup: `assets::ChoicePopup`, the ParkPopup
+over the crossbar, Party Play's end popups, the boot warnings, Call Skater / Swap Skater limits) ignored A / B / up / down until the
+popup movie's intro had called `Game.IntroComplete` (`RetailScreen::ready`). Now `ChoicePopup` sets `waits_for_intro_ = false`: A / B act
+on the open frame; up / down during the intro move the option at once and are replayed to the movie's picker (`pending_moves_`,
+`ChoicePopup::update`) once it is up, so the highlight shows the option A picks; the picker's own start-up `OnMenuHilight` does not undo a
+move made before it. Rule written down for every session: AGENTS.md "Project rules" and PROJECT_MEMORY.md "Confirmation menus".
+- The boot's autosave warning is a ChoicePopup too: it now ignores the A that took Press Start in the same pass (`b.ms>0.`), so the
+  warning still shows on every boot.
+- Test aid: `SKATE3_ONLINE_TEST_LEAVE_AT_ONCE=1` (with `SKATE3_ONLINE_TEST_LEAVE=<round tick>`) answers down + A on the confirmation's
+  first frame; `=2` presses only down there, then shoots the popup 40 frames on and answers A. A mods_check unit test was tried and
+  dropped: opening the pause crossbar in that test host fails ("ActionScript call depth exceeded") before any popup.
+- Checked (hidden solo Spot Battle, local skate2-server, `build\game` Release): `=1` "down + A on the confirmation's first frame (402)",
+  then "ONLINE left the challenge for the lobby" and the lobby on screen; `=2` the popup shot shows Yes lit (the early down replayed to
+  the picker), then A left the challenge. NOT run: the boot sequence by hand, Party Play's end popups, the park editor's popups.
+- Follow-up (2026-12-01 later, user with a screenshot of the online pause menu: "it takes the input but it doesnt like update the UI to
+  say yes but it has it selected make it change immidiatly too also when like canceling the quit overlay it removes the darkening thing"):
+  - The highlight waited for the movie's intro (the replay ran at IntroComplete). `ChoicePopup::update` now runs the intro to
+    IntroComplete on the popup's first update, as Edit Skater's ConfirmPopup does (retail shows the popup whole on its first frame), so
+    the picker is up on the first frame drawn and an early move is replayed in that same update.
+  - Quit Session still closed the crossbar when chosen (from before it asked): its confirmation then opened as a screen of its own and
+    No / B brought the crossbar back without its dark blur. It is now one of the rows that ask over the crossbar (PauseFrontEnd::input,
+    with Leave / End Challenge): the crossbar and its blur stay under the popup.
+  - Test aids: `SKATE3_ONLINE_TEST_LEAVE_AT_ONCE=2` also shoots the frame after the early down (leave_popup_first.png);
+    `SKATE3_ONLINE_TEST_QUIT_CANCEL=1` (with SKATE3_ONLINE_TEST_QUIT_AFTER_LEAVE=1) answers Quit Session's confirmation with B and shoots
+    the menu before (quit_row.png) and after (quit_cancelled.png).
+
+## Pictures without the custom renderer (2026-12-01, "rendering a preview should turn off the custom renderer same with the edit skater photo")
+
+"The custom renderer" = the Graphics Overhaul (its lighting, sky, lamps, skin scatter, fog, reflections). Two kinds of picture:
+- The Edit Skater card photo and the Cosmetic Builder's Edit Skater pictures (`--cosmetic-thumbnail`) are drawn off screen through
+  `DebugViewer::PhotoFrame`. That draw now holds a `render::GameRendererScope` (render/host_sky.hpp): while it lives `host_lighting()`
+  is the defaults (the water reflection's size kept), `host_lamps()` is none and `host_performance_mode()` is false, whatever the mods
+  published (kept, back on the next frame). The draw runs on the viewer's thread with the render thread joined. A frame feature variant
+  the picture needs that is not compiled draws with the base pipelines (all features, branched), so nothing waits.
+- The Cosmetic Builder's turning previews (`--cosmetic-preview`) capture the set's own frames: their runs now start with
+  `--mod graphics-overhaul=off --mod skater-trail=off --performance-mode off` after the playtest's `--config`, so config.ini's [mods]
+  is overridden for that run only (the launcher's word is not saved; the player's settings stay).
+
+## Cosmetic Builder: a female item showed the default male skater (2026-12-01, "the edit skater/ preview doesnt work if its a female peice of clothing")
+
+Reproduced with the test folder's build and the `ce_women` pack's Pleated Mini (hidden `--cosmetic-preview`): the pictures showed the
+default male skater in his own clothes. Edit Skater's entry submits a live build of the skater it opens with (revision 0); the
+Cosmetic Builder dresses a new skater of the item's gender on the next frame (revision 1). A female item is the other gender, so the set
+reloads with her at once (built synchronously, "CAS showing revision 1 (gender: the set reloads)"), and the entry's revision-0 build,
+still running, then landed in the reloaded set: "CAS showing revision 0 in place" put the male default back. In play the entry's build
+is long done before anyone changes gender. Fix (main.cpp CAS block): `cas_reload_revision` = the revision a gender reload put on show; a
+live build of an older revision is dropped ("CAS dropped revision N: built before the set reloaded with revision M").
+
+## Closing the game hung (2026-12-01, "the game when closing just freezes, make sure the game actually handles its closes so it doesnt just hang when you click close")
+
+Evidence: Windows' Application log has "skate 3.exe stopped interacting with Windows and was closed" (event 1002) at 17:48, 18:46,
+19:29 and 19:40 today (and on 28 and 30 Nov). The playtest's last_run.log ends with "SHUTDOWN clean" followed, many seconds later, by a
+frame feature variant's compile finishing (`MAP_VARIANT off=0x170 workers=2`: 27 / 44 / 46 s per pipeline in the driver) and the
+pipeline cache save. The renderer's teardown (`destroy_visual_map` -> `drop_map_variants`, and `~Impl`'s start-up compile) waits for a
+compile still running on its worker threads, with the window still on screen and no messages pumped: "not responding". A close during
+the first load (a cold cache's ~70 s start-up compile) also threw "Window closed while loading" and ended as an ERROR, exit 1: the
+playtest's "The game closed with an error" box.
+Fix (render/game_closing.hpp):
+- The player's close (WM_CLOSE not from `Win32Window::close()`) hides the window at once and arms a watchdog: anything still holding
+  the process 30 s later is ended (TerminateProcess, exit 0), held while the game shows its own message box after the run.
+- Any close marks the game as closing: a `VulkanRenderer` destroyed then with a map pipeline compile still running (the start-up
+  compile, a variant, a given-up load's per-map compile, now kept in `load_compile_left`) is kept for the process's end instead of waiting
+  ("SHUTDOWN renderer kept for the process's end ..."); main ends the process with TerminateProcess once its output is flushed
+  (`end_process_if_compiles_left`), so no DLL unload or static destructor runs under the compile's threads. The pipeline cache is written
+  to a temp file and renamed, so an ended compile cannot leave a broken cache.
+- The game's own closes (a `--frames` run's end, a finished Cosmetic Builder run, a rendered demo) keep their window and arm no
+  watchdog (a video may still be finishing), but do not wait for a compile either.
+- A close during a load ends the run as a quit ("SHUTDOWN the window was closed during a load"), exit 0, no error box.
+
+## Stuck sounds after a map switch (2026-12-01, "the audio bug still exists with stuck sounds it happens when switching maps")
+
+Cause (code-proved, and seen in a run): every AEMS sound class of the player and the world (aems_flip_audio.hpp `AemsFlipPatch`:
+sense of speed's wind and rattle, Class_rolling's layers, Class_Seams, grinds, board slides, wheel skids, squeaks, foot drag, clothing,
+treatment, footsteps, the world emitters' c_emitter loops, the remote skaters' ...) plays as a Csis object on the process-wide
+`AudioEngine::aems`, created by `post()` and let go only by an explicit `release()`. The classes live in one `run_viewer` call and none
+of them released at a map switch: `AemsFlipPatch` had no destructor (its `ClassObject` is a plain struct). A loop posted when the map
+changed kept playing in the engine with no owner, silent through the load (`WorldSoundGate` closes the world gate) and back as soon as
+the next scene opened the gate, until the game was closed. The 2026-11-28 "wind that never goes away" (HANDOFF OPEN 10) fits: sense
+of speed's wind is posted above its speed threshold and released only when the speed drops.
+Seen (test folder build 971373, hidden University -> Edit Skater set -> University with `--audio-out null` and SKATE2_TRACE_AUDIO=1):
+University ran 16 AEMS instances (3 engine utilities + treatment, 4 seams, wind, 2 rolling, an emitter, 2 footsteps, skid); the Edit
+Skater set's first create reported 14 live, the set itself needing the utilities and a treatment.
+Fix: `AemsEngineObject` (aems_flip_audio.hpp) holds the patch's object, move-only, and releases it (Class::Release: its authored
+envelope / destructor ends it, inaudible behind the closed gate) when the patch is destroyed; `post()` / `release()` use it under the
+lock they already hold. Diagnostics: "AUDIO_ENGINE scene ended: N AEMS instances live" (WorldSoundGate, after every owner of the run is
+gone) and "AUDIO_ENGINE 2 s into the scene: N AEMS instances live".
+
+## New exes in an old folder: "Unsupported executable build." (2026-12-02, "we need to make it where if a person like drops the new exes in the old folder it doesnt shout incorrect build")
+
+Seen in the user's `build-dist\My version`: the 644296 `skate 3.exe` beside the 19:01 launcher.exe, no `gamedata\sce-build.json`.
+The launcher accepted a Community Edition exe only through a stamp naming its SHA-256: `gamedata\sce-build.json` (written by
+make_test_folder.py), or the copy launcher.exe carries (bundled_game.restore, only when it names the exe there). A newer exe
+dropped into an older folder matched neither: "Unsupported executable build." (no readable stamp) or "The game changed since its
+build stamp was written" (a stamp for the older exe).
+Fix (launcher/backend/verification.py `read_pack_build`): a playtest exe names its own build in the pack make_playtest.py appends
+(trailer S3PLYPK1 + index offset / size, index header `S3PACK <v> <build id> <pack id>`, as playtest_layout.hpp read_pack). The
+launcher accepts it when that pack is intact (index inside the file, S3PACK 1 / 2, pack id = BLAKE2b-64 of the index lines + build
+id), with the pack's build id, and `GameLauncher._restamp` writes the folder's stamp for it (on Play and when it adopts the game
+beside it), so the stamp follows the exe. A dev build (no pack) still needs its stamp; a damaged pack or a plain exe still fails.
+Checks: launcher pytest 161 (test_new_exes_in_an_older_folder, test_a_damaged_pack_does_not_verify); the real 644296 exe with no
+stamp and with the 127340 stamp verifies as build 644296; the built launcher.exe run off screen (QT_QPA_PLATFORM=offscreen) in a
+copy of an old folder adopted the exe and rewrote the stamp. A folder keeps the old behaviour until its launcher.exe is the new one.
+
 ## 3. "player character just doesn't work": two clients each saw their own skater twice
 
 The user explained: two Skate 3 clients connected, each wearing Custom Cosmetics (both had the pack installed); on his screen he

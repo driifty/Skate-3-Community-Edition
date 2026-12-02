@@ -125,6 +125,7 @@ namespace party_ghost = skate3::viewer::party_ghost;
 #include "skate3/assets/skater_photo.hpp" // ==== skater photo ====
 #include "skate3/assets/skater_setups.hpp" // ==== skater setups ==== Edit Skaters > Swap Skater
 #include "skate3/render/png_writer.hpp" // ==== skater photo ==== SKATE3_PHOTO_DUMP
+#include "skate3/render/game_closing.hpp" // ==== closing ==== the window's close ends the game without hanging
 #include "skate3/anim/animation_banks.hpp"
 #include "skate3/anim/animation_frames.hpp"
 #include "skate3/anim/pose_math.hpp"
@@ -798,6 +799,7 @@ struct CosmeticPreview {
     int angle = 0, wait = 0;
     bool dressed = false, capturing = false, done = false;
     std::uint64_t revision = 0;
+    std::chrono::steady_clock::time_point reloaded_at{}; // ==== marquee items ==== the last gender switch's set reload (cosmetic_preview_frame)
     // the picture's pose: a held cac_edit clip in place of the waiting loop (CAS_STAND holds the board up in one hand; the retail
     // pictures have the arms hanging), and for a hat the head bowed (the retail cap pictures look down on the crown)
     std::string pose, slot;                  // pose: HOST diagnostic, another cac_edit clip (empty: cosmetic_thumbnail_pose)
@@ -836,6 +838,7 @@ static std::uint64_t cosmetic_preview_camera(std::string_view slot){ // the cac_
     if(slot=="Pants")return 0xDB2F5ED81CBD0EEBull;                                       // Legs
     if(slot=="Feet"||slot=="Sock")return 0xBFA91A11EC028D11ull;                         // Shoes, Socks
     if(slot=="SkateBoard"||slot=="SkateTruck"||slot=="SkateWheel")return 0xA9A4A1C434A3E055ull; // Boards
+    if(slot=="Hair"||slot=="Rostral")return 0x379CADECE541E342ull; // Body Mods' Hair / Facial Hair: the head (==== hair depth ==== checks, HOST)
     return 0xAD454A0ECD0E2EDFull;                                                         // standing
 }
 static bool cosmetic_board_slot(std::string_view slot){return slot=="SkateBoard"||slot=="SkateTruck"||slot=="SkateWheel";}
@@ -847,6 +850,7 @@ static std::array<float,2> cosmetic_thumbnail_band(std::string_view slot){
     if(slot=="Pants")return {.5f,.94f};  // below the belt to the ankles
     if(slot=="Feet")return {.93f,1.f};   // the rows the pair's width is measured over
     if(slot=="Sock")return {.78f,1.f};
+    if(slot=="Glasses")return {.035f,.115f}; // ==== foreign cosmetics ==== (P, by eye) the face: brows to the nose's tip
     return {0.f,1.f};
 }
 static float cosmetic_thumbnail_head_pitch(std::string_view slot){return slot=="Hat"?40.f:0.f;}
@@ -1007,6 +1011,11 @@ static void cosmetic_preview_frame(viewer::DebugViewer& viewer){
             cosmetic_preview_log("item "+std::to_string(p.item)+" \""+name+"\": not in Edit Skater's part table");
             ++p.item;return;
         }
+        { // HOST diagnostic SKATE3_PREVIEW_HAIR_COLOUR=#RRGGBB: the new skater's hair colour (==== hair depth ==== checks on a dyed cut)
+            char* e=nullptr;std::size_t n=0;
+            if(_dupenv_s(&e,&n,"SKATE3_PREVIEW_HAIR_COLOUR")==0&&e&&*e){cas.set_colour(1,e);++cas.revision;}
+            std::free(e);
+        }
         cas.camera_key=p.thumbnail&&!cosmetic_board_slot(slot)&&!p.slot_camera.value_or(false)?0xAD454A0ECD0E2EDFull:cosmetic_preview_camera(slot);
         cas.rotation=p.thumbnail&&!cosmetic_user_camera(slot)?p.turn.value_or(cosmetic_thumbnail_turn(slot))*3.14159265f/180.f:0.f;
         p.slot=slot;
@@ -1014,6 +1023,10 @@ static void cosmetic_preview_frame(viewer::DebugViewer& viewer){
         cosmetic_preview_log("item "+std::to_string(p.item)+" \""+name+"\": "+slot+" "+what);
         return;
     }
+    // ==== marquee items ==== a woman's item after a man's switches the gender: the set reloads (about a second) with the item on, and
+    // its frames until then counted toward the settling wait, so the picture showed the man before it (the first woman's top came out
+    // as the default man in his tank top): the wait starts again 3 seconds after a reload began
+    if(std::chrono::steady_clock::now()-p.reloaded_at<std::chrono::seconds(3)){p.wait=0;return;}
     if(cas.shown_revision<p.revision||p.capturing)return; // the live skater is being rebuilt / a capture is on its way
     if(++p.wait<(p.angle==0?45:8))return;                // the pose, shadows and textures settle (longer for a new skater)
     p.capturing=true;
@@ -2112,12 +2125,52 @@ static std::pair<std::optional<std::filesystem::path>,std::optional<std::filesys
 // pro (private/npcs/pros_f/<recipe>, or his marquee.big build private/cas/marquee/<recipe>) by his recipe name, the created skater
 // (private/cas/custom.s3skater) by the profile text it was built from (private/cas/custom.profile.txt, as launch_player_skater
 // and Edit Skater's Finish write it), anything else as the stock skater.
+// ==== foreign cosmetics ==== (research/ONLINE.md "Skate 2 and Skate 1 items online") the "without" lines of a created skater's text
+// (remote_look.hpp profile_text_for): for every non-empty set of the other games its parts come from, the select lines `without(mask)`
+// gives (CasSession::profile_text_without: those parts as their slots' default parts, corrected again). Empty when it wears none.
+// the sources of a foreign_bit mask in words ("Skate 2, Skate 1 and the marquee characters")
+static std::string online_sources_text(unsigned mask){
+    std::vector<std::string> names;
+    if(mask&1)names.push_back("Skate 2");if(mask&2)names.push_back("Skate 1");if(mask&4)names.push_back("the marquee characters");
+    std::string out;
+    for(std::size_t k=0;k<names.size();++k)out+=(k==0?"":k+1==names.size()?" and ":", ")+names[k];
+    return out;
+}
+static std::string online_without_lines(const std::string& text,const std::function<std::string(unsigned)>& without){
+    unsigned used=0;
+    for(const auto& p:viewer::host::CasLiveSkater::parse(text).parts)used|=online_play::net::foreign_bit(p.asset);
+    std::string out;
+    for(unsigned mask=1;mask<=7;++mask){ // ==== marquee items ==== bit 4: the marquee items
+        if((mask&used)!=mask)continue;
+        std::istringstream in(without(mask));
+        for(std::string line;std::getline(in,line);)if(line.rfind("select\t",0)==0)out+="without\t"+std::to_string(mask)+'\t'+line.substr(7)+'\n';
+    }
+    if(used)std::cout<<"ONLINE look: the created skater wears items of "<<online_sources_text(used)
+                     <<"; it goes with how it is drawn without them ("<<std::count(out.begin(),out.end(),'\n')<<" lines)\n";
+    return out;
+}
+// ==== foreign cosmetics ==== another player's created skater as this game draws it: the games (Skate 2 / Skate 1) its parts come from
+// that this game's part data lacks (not set up here) take the sender's "without" parts (profile_text_for), so the puppet keeps a top /
+// pants / hair; from an older sender (no such lines) those parts are left out, as before. Main thread (the part database is read).
+static std::string online_drawable_text(const std::string& text){
+    const auto db=cas_live_skater().ready()?cas_live_skater().db():nullptr;
+    unsigned missing=0;
+    if(db)for(const auto& p:viewer::host::CasLiveSkater::parse(text).parts)
+        if(const unsigned bit=online_play::net::foreign_bit(p.asset);bit&&db->models.find(p.asset)==db->models.end())missing|=bit;
+    auto out=online_play::net::profile_text_for(text,missing);
+    if(missing)std::cout<<"ONLINE look: its items of "<<online_sources_text(missing)<<" are not set up here: "
+                        <<(text.find("\nwithout\t")!=std::string::npos||text.rfind("without\t",0)==0?"drawn as its player's game draws it without them":"left out (an older sender)")<<'\n';
+    return out;
+}
 static online_play::net::Skate3Look online_local_look(const std::filesystem::path& character){
     using Look=online_play::net::Skate3Look;
     const auto folder=character.parent_path().filename();const auto stem=character.stem().string();
     if((folder=="pros_f"||folder=="pros"||folder=="marquee")&&online_play::net::valid_look_name(stem))return Look{Look::Kind::Marquee,stem};
     if(folder=="cas"&&character.filename()=="custom.s3skater"){
         std::ostringstream text;{skate3::io::ifstream in("private/cas/custom.profile.txt");text<<in.rdbuf();}
+        text<<online_without_lines(text.str(),[](unsigned mask){ // ==== foreign cosmetics ====
+            auto& cas=viewer::host::PauseMenuHost::cas_session();
+            return cas.ensure_loaded()?cas.profile_text_without(mask):std::string();});
         std::string problem;
         auto checked=online_play::net::checked_profile_text(text.str(),&problem);
         if(!checked.empty())return Look{Look::Kind::Created,std::move(checked)};
@@ -2436,7 +2489,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
     const auto run_load_began=std::chrono::steady_clock::now();
     // ==== pause ==== a scene that ends (map travel, Edit Skater, the Free Play set) leaves its world sounds silent through the loading
     // screen (TU3: AudioSystem::UnloadInGameData 82487CD0 stops them); the next scene's first game tick opens the gate again.
-    struct WorldSoundGate{~WorldSoundGate(){if(viewer::audio::rwac::AudioEngine::enabled())viewer::audio::rwac::AudioEngine::get().set_world_open(false);}} world_sound_gate;
+    // ==== stuck sounds ==== (user 2026-12-01: "stuck sounds ... when switching maps") destroyed after every sound owner of the run:
+    // the AEMS objects still alive on the engine then are the utilities' and whatever the next scene must not inherit (each patch
+    // now releases its object with it, aems_flip_audio.hpp AemsEngineObject); the count is logged for that check.
+    struct WorldSoundGate{~WorldSoundGate(){if(!viewer::audio::rwac::AudioEngine::enabled())return;auto& e=viewer::audio::rwac::AudioEngine::get();e.set_world_open(false);
+        std::size_t live=0;{auto guard=e.lock();live=e.aems.instance_count();}std::cout<<"AUDIO_ENGINE scene ended: "<<live<<" AEMS instances live\n";}} world_sound_gate;
     const int load_run=++g_load_run;const std::string load_kind=load_timing_kind(arrival);
     std::cout<<"LOAD_TIMING run="<<load_run<<" begin t_ms="<<load_timing_now()<<" kind="<<load_kind
              <<" since_request_ms="<<(arrival?std::chrono::duration<double,std::milli>(run_load_began-arrival->requested_at).count():load_timing_now())<<'\n';
@@ -2965,6 +3022,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--host-mirror-2476"){host_mirror_2476=true;continue;} // diagnostic: no Processed2476 bit 2 (82DB452C, the mirrored stance) in the flag word
             if(arg=="--host-danger-latch"){host_danger_latch=true;continue;} // diagnostic: no Processed2472 bit 14 (82DB40CC, the preceding tick's DangerZone)
             if(arg=="--host-dismount-latch"){host_dismount_latch=true;continue;} // diagnostic: no Processed2480 0x10000 (82DB4134, the preceding tick's OB_Dismount)
+            if(arg=="--clean-landings"&&i+1<argc){const std::string v=argv[++i];clean_landings_retail=v!="strict";continue;} // ==== score parity ==== retail | strict
+            if(arg=="--score-multiplier"&&i+1<argc){const std::string v=argv[++i];score_multiplier=v!="off";continue;}       // ==== score parity ==== on | off
             if(arg=="--v10-bounce-pop"){v10_bounce_pop=true;continue;}     // ==== v10 bounce pop ==== the 1.0 KnownAir dismount (F5 toggles in play)
             if(arg=="--no-v10-bounce-pop"){v10_bounce_pop=false;continue;} // TU3 (the default; overrides config.ini)
             if(arg=="--clean-landings"&&i+1<argc){const std::string v=argv[++i];clean_landings_retail=v!="strict";continue;} // ==== score parity ==== retail | strict
@@ -3074,6 +3133,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const auto config=playtest_config::load(argv[++i]);
                 if(config.max_fps)options.max_frame_rate=*config.max_fps;
                 if(config.vsync)vsync_config=*config.vsync;                       // ==== gpu load ====
+                else playtest_config::save_setting(argv[i],"vsync","on",playtest_config::vsync_description); // ==== vsync switch ==== once, so the launcher lists it
                 if(config.background_fps)background_fps=*config.background_fps;   // ==== gpu load ====
                 if(config.gpu_limit)gpu_limit=*config.gpu_limit;                   // ==== gpu load ====
                 if(config.gpu_limit_on&&!*config.gpu_limit_on){gpu_limit=100.f;std::cout<<"GPU_LIMIT off ([dev] gpu_limit_on = off)\n";} // ==== gpu limit toggle ====
@@ -3113,6 +3173,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(config.skate2_data&&!config.skate2_data->empty())_putenv_s("SKATE2_DATA",config.skate2_data->c_str()); // ==== online ==== where online_facts::Skate2Tricks::find_db_big looks first
                 if(config.skate1_data&&!config.skate1_data->empty())_putenv_s("SKATE1_DATA",config.skate1_data->c_str()); // ==== skate 1 world ==== the Skate 1 disc image / data folder assets::find_skate1_data reads
                 if(config.dlc_challenges_all)dlc_challenges_all=*config.dlc_challenges_all; // ==== DLC link ====
+                { // ==== foreign cosmetics ==== Edit Skater's Y filter: the sources shown (config.ini cosmetics_sources), saved when it changes
+                    auto& cas_filter=viewer::host::PauseMenuHost::cas_session();
+                    if(config.cosmetics_sources)cas_filter.shown=assets::CosmeticSources::parse(*config.cosmetics_sources);
+                    cas_filter.shown_changed=[path=std::filesystem::path(argv[i])](const assets::CosmeticSources& shown){
+                        std::cout<<"CAS_FILTER items shown: "<<shown.text()<<'\n';
+                        playtest_config::save_setting(path,"cosmetics_sources",shown.text(),playtest_config::cosmetics_sources_description);};
+                }
                 if(config.living_world)lw_enabled=*config.living_world; // ==== iso playtest ==== living_world = on / off (a later --living-world still turns it on)
                 if(config.input_delay_ms)input_delay_ms=*config.input_delay_ms; // ==== input delay ==== [dev]
                 if(config.pad_poll_hz)pad_poll_hz=*config.pad_poll_hz; // ==== pad poll rate ==== [dev]
@@ -3267,7 +3334,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(s>>slot&&std::all_of(c.begin(),c.end(),[&](float& v){return static_cast<bool>(s>>v);}))cosmetic_preview().cameras[slot]=c;}
                 std::cout<<"COSMETIC_PREVIEW "<<cosmetic_preview().cameras.size()<<" picture cameras from "<<file.string()<<'\n';
             }
-            else if(arg=="--cosmetic-thumbnail-retail"){std::stringstream names(argv[++i]);for(std::string n;std::getline(names,n,',');)if(!n.empty())cosmetic_preview().retail.push_back(n);} // HOST diagnostic
+            else if(arg=="--cosmetic-thumbnail-retail"){ // HOST diagnostic. Replaced, not appended: a set reload (a woman's item after a man's
+                // switches the gender) reads the command line again, and appending made the list grow by itself on every reload (2026-12-02:
+                // two board names, one a woman's, ran 2 hours)
+                std::vector<std::string> list;std::stringstream names(argv[++i]);for(std::string n;std::getline(names,n,',');)if(!n.empty())list.push_back(n);
+                cosmetic_preview().retail=std::move(list);}
             else if(arg=="--all-skaters") menu_options.all_skaters=true; // Explicit extracted-content inspection; normal FreePlay uses profile admission.
             else if(arg=="--scene-picker") {scene_picker=true;viewer::scene_sun_yaw_degrees=90.f;char* e=nullptr;std::size_t len=0;if(_dupenv_s(&e,&len,"SKATE3_SCENE_SUN_YAW")==0&&e&&*e)viewer::scene_sun_yaw_degrees=std::stof(e);std::free(e);} // started on the character-creator set with the Free Play skater picker open
             else if(arg=="--freeskate-options") open_freeskate_options=true; // opens the Free Play options screen (no crossbar route traced yet)
@@ -3325,6 +3396,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // so automated runs never reach the speakers. --hidden-audio keeps the sound for work on the audio itself.
         if (options.hidden && !hidden_audio && !audio_out_chosen) menu_options.mute_audio = true;
         options.vsync = vsync_arg ? *vsync_arg : !options.hidden && vsync_config.value_or(true); // ==== gpu load ====
+        if(g_session_config.vsync)options.vsync=!options.hidden&&*g_session_config.vsync; // ==== vsync switch ==== Mods > Other's choice this launch
         // HOST test plumbing (2026-11-11): the user plays on this PC while tests run; a --hidden run reading XInput took their pad
         // (a test skater sprinted / accepted a challenge on its own). Hidden runs ignore real controllers unless --hidden-controller.
         if (options.hidden && !hidden_controller) controller_enabled = false;
@@ -5399,6 +5471,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     viewer.set_max_frame_rate(fps);options.max_frame_rate=fps;g_session_config.max_fps=fps;
                     std::cout<<"OTHER frame rate cap "<<os::fps_label(fps)<<'\n';
                     other_keep("max_fps",std::to_string(static_cast<int>(std::lround(fps))),"Frame-rate cap (frames per second). 0 = uncapped.");}));
+            // ==== vsync switch ==== the present mode at once (the swapchain is rebuilt before the next frame); a --hidden run keeps its
+            // uncapped swapchain and only saves the choice.
+            other_rows.push_back(os::toggle_row("VSync",[&]{return g_session_config.vsync.value_or(options.vsync);},[&](bool on){
+                g_session_config.vsync=on;if(!options.hidden){options.vsync=on;viewer.set_vsync(on);}
+                std::cout<<"OTHER vsync "<<other_on_off(on)<<(options.hidden?" (hidden run: not applied)":"")<<'\n';
+                other_keep("vsync",other_on_off(on),playtest_config::vsync_description);}));
             other_rows.push_back(os::toggle_row("Online Speed",[&]{return online_speed;},[&](bool on){
                 online_speed=on;g_session_config.online_speed=on;std::cout<<"OTHER online speed "<<other_on_off(on)<<'\n';
                 other_keep("online_speed",other_on_off(on),"Online speed (on / off): the game runs 3.3% faster, like the real game online.");}));
@@ -7085,6 +7163,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 else online_record.reset();}
                             std::free(online_dress);
                         }
+                        // ==== foreign cosmetics ==== no Skate 2 game has Skate 1's files (one it lacks and it shows its default skater):
+                        // Skate 1 items go as their slots' default parts, the skater corrected again (CasSession::record_text_without). A
+                        // Skate 2 item goes as it is: its part files are the Skate 2 game's own (same cas_db paths and arena ids).
+                        // ==== marquee items ==== nor Skate 3's marquee characters' (mask 2 | 4)
+                        if(online_record)if(auto online_no_s1=viewer::host::PauseMenuHost::cas_session().record_text_without(*online_record,6)){
+                            online_text=std::move(*online_no_s1);
+                            std::cout<<"ONLINE Skate 2 look: its Skate 1 and marquee items as their slots' default parts (no Skate 2 game has their files)\n";}
                         if(online_test_look)std::cout<<"ONLINE Skate 2 look: not built (SKATE3_ONLINE_TEST_LOOK sends its file)\n";
                         else if(!online_record)std::cout<<"ONLINE Skate 2 look: "<<(online_what.empty()?"a pro or another character: Skate 2 games show their default skater":"no CAC record for "+online_what)<<'\n';
                         else{
@@ -7557,6 +7642,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // then puts it in the animation pose at the new root (reset_to_animation 82BE27B0).
         // ==== session marker ==== (session_marker.hpp): the marker, the LB + D-pad down edge waiting for the next tick.
         viewer::marker::SessionMarker session_marker;bool marker_set_pending=false,marker_down_held=false;std::uint64_t marker_test_clock=0; // --marker-test ticks (lab.ticks() restarts at a reset)
+        bool marker_from_round=false; // ==== session marker ==== the marker was set by a running online / Party Play round (its start)
+        bool challenge_start_mark=false; // ==== session marker ==== an accepted career challenge has just put the player at its start
         float marker_progress=0.f; // the last tick's cMsgTeleport value (the static), held across frames that run no tick
         // The marker's return data (SetSessionMarker 8289B6D8: transform +5376, foot-forward +5444, isOnBoard +5452) and this
         // tick's 82591E30 inputs (the respawn observation below: riding = effective deck + 0.2 m re-headed along the deck
@@ -13361,27 +13448,53 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             history.note(e);
         };
         const auto marker_step=[&](bool set,bool use)->std::pair<viewer::marker::SessionMarker::Result,bool>{
+            bool spawn_mark=false; // a challenge's start as the marker, forced
+            bool forced_set=false; // SessionMarker.SetSessionMarker of a running challenge: the player as he stands, forced
+            // TeleportPlayerNow posts cMsgSetSessionMarker after the move: here a few marker steps after the request, once the teleport
+            // has put the player at the start (the marked transform is the player's there; TU3: the raw spawn matrix). Steps, not
+            // ticks: an accept's respawn restarts the tick count.
+            static int spawn_mark_wait=0;
+            // HOST (user 2026-12-01: "challenges dont set marker on spawn, including online"): every challenge spawn marks its start, the
+            // accept of a career challenge (MISSION_SPAWN) as an online round's or a Party Play turn's start below. TU3 marks only the
+            // spawns whose graph passes AI.RepositionAI's repositionMarker (objectives, own the spot, 1-up; marker-on-spawn-report.md).
+            if(std::exchange(challenge_start_mark,false)){spawn_mark_wait=3;std::cout<<"MARKER the accepted challenge's start asked for at tick "<<lab.ticks()<<std::endl;}
 #if defined(SKATE3_HAS_CHALLENGE)
-            bool spawn_mark=false; // ==== career story ==== the challenge start as the marker (AI.RepositionAI repositionMarker)
+            if(challenge_bridge&&challenge_bridge->take_marker_spawn()){spawn_mark_wait=3;std::cout<<"MARKER the challenge start asked for (AI.RepositionAI repositionMarker) at tick "<<lab.ticks()<<std::endl;}
+#endif
+#if defined(SKATE3_HAS_MISSIONS)
+            // ==== online / Party Play ==== the round's own marker requests (online_challenge.hpp / party_play_host.hpp take_marker_*): its
+            // start teleports, SessionMarker.SetSessionMarker / ClearSessionMarker as TU3 (both forced). TU3 clears the marker when the
+            // challenge completes (cChallengeSimManager::CompleteChallenge 0x82D573D8 posts cMsgClearSessionMarker): a marker the round
+            // set is cleared when the round ends.
+            const bool party_round=party&&party->running(),online_round=online_host&&online_host->running();
+            {
+                static bool round_was_running=false;
+                const auto take=[&](auto& host,const char* who){
+                    if(host.take_marker_spawn()){spawn_mark_wait=3;std::cout<<"MARKER the "<<who<<" round's start asked for at tick "<<lab.ticks()<<std::endl;}
+                    if(host.take_marker_clear()){session_marker.clear();marker_from_round=false;std::cout<<"MARKER cleared by the "<<who<<" round (ClearSessionMarker)"<<std::endl;}
+                    if(host.take_marker_set()){forced_set=true;std::cout<<"MARKER set by the "<<who<<" round (SetSessionMarker)"<<std::endl;}};
+                if(party_round)take(*party,"Party Play");
+                if(online_round)take(*online_host,"online");
+                const bool round=party_round||online_round;
+                if(round_was_running&&!round&&marker_from_round){session_marker.clear();marker_from_round=false;std::cout<<"MARKER the round's marker cleared: the round ended (CompleteChallenge)"<<std::endl;}
+                round_was_running=round;
+            }
+#endif
+            if(spawn_mark_wait>0&&--spawn_mark_wait==0)spawn_mark=true;
+#if defined(SKATE3_HAS_CHALLENGE)
             if(challenge_bridge){ // ==== career story ==== the running challenge's marker overrides and requests (ChallengeBridge)
-                // TeleportPlayerNow posts cMsgSetSessionMarker after the move: here a few ticks after the request, once the accept /
-                // restart has put the player at the start (the marked transform is the player's there; TU3: the raw spawn matrix)
-                static int spawn_mark_wait=0; // marker steps to go (the accept's respawn restarts the tick count, so steps, not ticks)
-                if(challenge_bridge->take_marker_spawn()){spawn_mark_wait=3;std::cout<<"MARKER the challenge start asked for (AI.RepositionAI repositionMarker) at tick "<<lab.ticks()<<std::endl;}
-                if(spawn_mark_wait>0&&--spawn_mark_wait==0)spawn_mark=true;
                 if(set&&!spawn_mark&&!challenge_bridge->marker_set_allowed()){set=false;static std::uint64_t told=0;if(told!=lab.ticks()/600){told=lab.ticks()/600;std::cout<<"MARKER set refused: the challenge disables it (DisableSetSessionMarker)"<<std::endl;}}
                 if(use&&!challenge_bridge->marker_use_allowed())use=false;
                 if(challenge_bridge->take_marker_clear()){session_marker.clear();std::cout<<"MARKER cleared by the challenge (ClearSessionMarker)"<<std::endl;}
-                if(challenge_bridge->take_marker_set()){set=true;std::cout<<"MARKER set by the challenge (SetSessionMarker)"<<std::endl;}
+                if(challenge_bridge->take_marker_set()){forced_set=true;std::cout<<"MARKER set by the challenge (SetSessionMarker)"<<std::endl;}
             }
 #endif
 #if defined(SKATE3_HAS_MISSIONS)
-            // ==== online / Party Play ==== HOST (user 2026-11-29: "you shouldnt be able to use set and teleport to marker while in
-            // challenge"): no session marker while an online round or a Party Play round runs (TU3's VerifyChallengeOkToSet and
-            // the rounds' marker natives are not ported; the career's challenges disable it through ChallengeBridge above).
-            if((set||use)&&((party&&party->running())||(online_host&&online_host->running()))){
-                static std::uint64_t told=0;if(told!=lab.ticks()/600+1){told=lab.ticks()/600+1;std::cout<<"MARKER "<<(set?"set":"use")<<" refused: a "<<(party&&party->running()?"Party Play":"online")<<" round is running"<<std::endl;}
-                set=use=false;}
+            // HOST (user 2026-11-29: "you shouldnt be able to use set and teleport to marker while in challenge"): while an online or
+            // Party Play round runs the player sets no marker of his own (TU3's VerifyChallengeOkToSet), and returns only to the one the
+            // round set (its start), not to one placed before the round.
+            if((party_round||online_round)&&set){static std::uint64_t told=0;if(told!=lab.ticks()/600+1){told=lab.ticks()/600+1;std::cout<<"MARKER set refused: a "<<(party_round?"Party Play":"online")<<" round is running"<<std::endl;}set=false;}
+            if((party_round||online_round)&&use&&!marker_from_round){static std::uint64_t told=0;if(told!=lab.ticks()/600+1){told=lab.ticks()/600+1;std::cout<<"MARKER use refused: the round set no marker (a "<<(party_round?"Party Play":"online")<<" round is running)"<<std::endl;}use=false;}
 #endif
             const bool off_board=rf::state_category(state)==500u;
             const auto& tu3=off_board||publication.state_59?marker_offboard_82591E30:marker_riding_82591E30;
@@ -13392,8 +13505,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // reset (State69) and, while wiping out (State59), the bail's auto reset not armed yet (PhysOut Skeleton+604 = the
             // Wipeout300 Fill's copy of wipeoutState+569, set by ShouldTeleport 82D3E980 with the 0.5 s fade-out timer). A bail
             // still flailing / sliding may return; once it has settled into its auto respawn it may not (RECOVERED).
-            const bool safe=spawn_mark||(state!=PS::Teleporting&&!wipeout_teleport_pending&&!(publication.state_59&&wipeout_reset_armed_604));
-            if(spawn_mark){set=true;use=false;} // force 1 (PlayerUI::ReceiveSetSessionMarkerMsg 0x82899E08): no refusal
+            const bool forced=spawn_mark||forced_set; // force 1 (PlayerUI::ReceiveSetSessionMarkerMsg 0x82899E08): no refusal
+            const bool safe=forced||(state!=PS::Teleporting&&!wipeout_teleport_pending&&!(publication.state_59&&wipeout_reset_armed_604));
+            if(forced){set=true;use=false;}
             const auto r=session_marker.tick(set,use,here,safe);
             if(menu){ // UpdateSessionMarker 82898FC8 -> GlobalFEPlaySound: fe cellphone_place_marker / cellphone_marker_error / cellphone_goto_marker
                 using E=viewer::marker::SessionMarker::Event;
@@ -13402,9 +13516,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 else if(r.event==E::teleport)menu->queue_fe_sound(0xD28F7F21u);
             }
             if(r.event==viewer::marker::SessionMarker::Event::placed){
+#if defined(SKATE3_HAS_MISSIONS)
+                marker_from_round=forced&&((party&&party->running())||(online_host&&online_host->running())); // the round's own marker
+#endif
                 if(tu3){marker_return=*tu3;marker_return->on_board=spawn_mark||!off_board;}else marker_return.reset(); // (the spawn mark is stored on board)
                 std::cout<<"MARKER tick "<<lab.ticks()<<" placed at "<<here[3][0]<<','<<here[3][1]<<','<<here[3][2]<<(tu3?(off_board?" (off board)":" (on board)"):" (HOST deck)")
-                         <<(spawn_mark?" (the challenge start: AI.RepositionAI repositionMarker)":"")<<'\n';
+                         <<(spawn_mark?" (a challenge's start)":forced?" (SessionMarker.SetSessionMarker)":"")<<'\n';
 #if defined(SKATE3_HAS_MISSIONS)
                 if(mission_host)mission_host->note_session_marker_set(); // ==== career chain ==== ObjectiveSessionMarker.JustSetSessionMarker (cMsgSetMarker)
 #endif
@@ -16078,6 +16195,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     }
                 }
                 if(mission_host->accepts()!=mission_spawn_accepts){mission_spawn_accepts=mission_host->accepts(); // every accept, including an end-screen Retry
+                    challenge_start_mark=true; // ==== session marker ==== the start becomes the marker once the player stands there (marker_step)
                     // ==== missions ==== accepting a challenge places the player at its retail-authored start locator.
                     // Prefer the mission-local start over the signup transform. The host deck spawn lift is +1 m.
                     // ==== career chain ==== objectives_shared countdown: AI.RepositionAI(LocalPlayerID, StartLocation, ..., SpawnOffboard) is a
@@ -17021,7 +17139,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(!b.entered){b.entered=true;if(auto* press=menu->boot_screen(true);press&&press->is_open())press->close();
                             if(warning){warning->open();menu->queue_fe_sound(0x17CECF40u);}std::cout<<"BOOT_STAGE autosave warning"<<(warning?"":" (no movie)")<<std::endl;}
                         if(!warning)next(6);
-                        else if(warning->ready()&&(pressed&XINPUT_GAMEPAD_A)){warning->close();std::cout<<"BOOT autosave warning: Continue"<<std::endl;next(6);}
+                        // b.ms>0: a press from the frame after it opened. Popups act at once (no wait for the intro: confirmation menus
+                        // act at once, AGENTS.md), so the A that took Press Start (stage 4, this same pass) must not also close the warning.
+                        else if(b.ms>0.&&warning->ready()&&(pressed&XINPUT_GAMEPAD_A)){warning->close();std::cout<<"BOOT autosave warning: Continue"<<std::endl;next(6);}
                     }
                     if(b.stage==6){ // black with the loading tag (EnableLoadingTag(true)) until the DLC flow's popup
                         if(!b.entered){b.entered=true;menu->set_boot_wheel(true);}
@@ -17571,6 +17691,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // (no createacharacter.big / db.big + shaders_final.big) Edit Skater shows the skater it entered with and builds nothing (the old
                 // Python build, tools/cas/cas_build.py, is no longer run).
                 static std::uint64_t cas_shown_revision=0;
+                // The revision a gender reload put on show (the set reloads with it, built synchronously). A live build submitted
+                // before it lands after the reload and must not replace that skater: the Cosmetic Builder dresses the new skater on
+                // the set's first frames, while the entry's build of the default skater is still running, so a female item's preview
+                // reloaded with her and then showed the default male skater again (user 2026-12-01: "the edit skater / preview
+                // doesnt work if its a female piece of clothing").
+                static std::uint64_t cas_reload_revision=0;
                 static const std::filesystem::path cas_set="private/cas/CreateSkater.skate",cas_custom="private/cas/custom.s3skater"; // cas_set only names the set
                 auto& cas_live=cas_live_skater();static bool cas_live_initial=true;
                 if(cas_scene||menu->cas_open())open_cas_live(options.game_big_dir);
@@ -17637,9 +17763,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 const auto out=std::filesystem::absolute("private/cas/preview/live.s3skater");
                                 if(cas_live.save(request,out)){
                                     cas_shown_revision=cas.revision;cas.shown_revision=cas.revision;cas_live_male=request.male;
+                                    cas_reload_revision=cas.revision;
                                     carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
                                     MapTravelRequest swap{};swap.scene=true;swap.scene_swap=true;swap.cas=true;swap.character=out;
                                     next_map=swap;carried_loader=std::move(menu);
+                                    cosmetic_preview().reloaded_at=std::chrono::steady_clock::now(); // ==== marquee items ==== (the picture tool waits for it)
                                     std::cout<<"CAS showing revision "<<cas.revision<<" (gender: the set reloads)\n";break;
                                 }
                             }
@@ -17660,7 +17788,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             else cas_live.submit(std::move(request));
                             cas_live_initial=false;cas_shown_revision=cas.revision;
                         }
-                        if(auto built=cas_live.take()){
+                        if(auto built=cas_live.take();built&&built->revision<cas_reload_revision)
+                            std::cout<<"CAS dropped revision "<<built->revision<<": built before the set reloaded with revision "<<cas_reload_revision<<'\n';
+                        else if(built){
                             const auto revision=built->revision;
                             // ==== skin ancestry ==== the swapped skater's palette roots ride on their presentation-skeleton ancestor, as the
                             // player's, the picker's and Party Play's do: the joints the set's pose does not cover (a new part's) take their
@@ -18028,6 +18158,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // ==== pause ==== the world sounds go quiet while the game is held (the MixMap Pause object's gate, AudioEngine::set_world_open);
             // the Replay Editor plays its own sound (TU3: IsInReplay keeps the Pause object off)
             if(viewer::audio::rwac::AudioEngine::enabled())viewer::audio::rwac::AudioEngine::get().set_world_open((!held||(menu&&menu->replay_active()))&&!(render_cover&&!render_paced)); // (==== demo render ==== a render in the game: quiet until its sound goes into the video)
+            if(viewer::audio::rwac::AudioEngine::enabled()&&viewer.presented_frames()==120){ // ==== stuck sounds ==== the scene's own sounds 2 s in (the last scene's released ones are gone)
+                auto& e=viewer::audio::rwac::AudioEngine::get();std::size_t live=0;{auto guard=e.lock();live=e.aems.instance_count();}
+                std::cout<<"AUDIO_ENGINE 2 s into the scene: "<<live<<" AEMS instances live\n";}
             if (held) {
                 accumulator = 0.0;
             } else if (demo_file && !demo_done) {
@@ -19517,7 +19650,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             const auto online_s2=online_look.format==OnlineFormat::Skate2?online_skate2_characters():nullptr;
                             std::optional<online_play::net::Skate2Look> online_s2_look;
                             if(online_s2)online_s2_look=std::move(online_look.skate2);
-                            online_look_board.start(std::async(std::launch::async,[online_puppet=view.puppet,online_user=view.user_id,online_serial=view.look_serial,online_key,online_text=online_created&&cas_live_skater().ready()?online_look.skate3.text:std::string(),
+                            online_look_board.start(std::async(std::launch::async,[online_puppet=view.puppet,online_user=view.user_id,online_serial=view.look_serial,online_key,online_text=online_created&&cas_live_skater().ready()?online_drawable_text(online_look.skate3.text):std::string(),
                                     online_pro,online_s2,online_s2_look=std::move(online_s2_look),big=options.game_big_dir,online_banks,material=shared_material_maps,native=shared_native_maps,anim=anim_assets,v=&viewer]{
                                 online_looks::Built out;out.puppet=online_puppet;out.user=online_user;out.serial=online_serial;out.key=online_key;
                                 const auto began=std::chrono::steady_clock::now();
@@ -19806,12 +19939,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(menu){
                         { // test aid (HOST): env SKATE3_ONLINE_TEST_LEAVE=<round tick>: from that tick of a round this client opens the pause
                           // menu, walks its rows to Leave Challenge, takes it and answers Yes; with SKATE3_ONLINE_SHOTS=<dir> PNGs of the
-                          // row (leave_row.png), the popup (leave_popup.png) and the game two seconds later (leave_after.png).
+                          // row (leave_row.png), the popup (leave_popup.png) and the game two seconds later (leave_after.png). With
+                          // SKATE3_ONLINE_TEST_LEAVE_AT_ONCE=1 it answers down + A on the confirmation's first frame, during its intro; =2
+                          // only down there, then the popup shot and A as usual (confirmation menus act at once: AGENTS.md, user rule 2026-12-01).
+                            static const int online_leave_at_once=[]{char* e=nullptr;std::size_t n=0;int v=0;if(_dupenv_s(&e,&n,"SKATE3_ONLINE_TEST_LEAVE_AT_ONCE")==0&&e&&*e)v=std::atoi(e);std::free(e);return v;}();
                             static const long long online_leave_tick=[]{char* e=nullptr;std::size_t n=0;long long v=-1;if(_dupenv_s(&e,&n,"SKATE3_ONLINE_TEST_LEAVE")==0&&e&&*e)v=std::atoll(e);std::free(e);return v;}();
                             static const std::string online_leave_shots=[]{char* e=nullptr;std::size_t n=0;std::string v;if(_dupenv_s(&e,&n,"SKATE3_ONLINE_SHOTS")==0&&e)v=e;std::free(e);return v;}();
                             static int online_leave_step=0,online_leave_tries=0;static std::uint64_t online_leave_frame=0;
                             const auto online_leave_shot=[&](const char* online_shot_name){if(!online_leave_shots.empty())viewer.request_screenshot(std::filesystem::path(online_leave_shots)/online_shot_name);};
-                            if(online_leave_tick>=0&&online_leave_step<8&&viewer.presented_frames()>=online_leave_frame){
+                            if(online_leave_tick>=0&&(online_leave_step<8||(online_leave_step>=20&&online_leave_step<23))&&viewer.presented_frames()>=online_leave_frame){
                                 online_leave_frame=viewer.presented_frames()+10;
                                 if(online_leave_step==0){
                                     if(online_host&&online_host->running()&&static_cast<long long>(online_host->processed())>=online_leave_tick&&online.can_leave_challenge()){
@@ -19821,7 +19957,21 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                     if(menu->selected_crossbar_item()=="LeaveChallenge"){online_leave_shot("leave_row.png");online_leave_step=2;online_leave_frame+=20;}
                                     else if(++online_leave_tries>60){std::cout<<"ONLINE leave test: no Leave Challenge row\n";online_leave_step=8;}
                                     else menu->input(online_leave_tries%8==0?assets::FeInput::tab_next:assets::FeInput::down);}
-                                else if(online_leave_step==2){menu->input(assets::FeInput::select);online_leave_step=3;online_leave_frame+=30;}
+                                else if(online_leave_step==2){menu->input(assets::FeInput::select);online_leave_step=3;online_leave_frame=online_leave_at_once?viewer.presented_frames()+1:online_leave_frame+30;}
+                                else if(online_leave_step==3&&online_leave_at_once){ // the confirmation's first frame: down + A at once, no wait
+                                    online_leave_frame=viewer.presented_frames()+1;
+                                    if(menu->pause_frontend().crossbar_popup_open()&&online_leave_at_once==2){ // down only: the shot 40 frames on shows Yes lit
+                                        std::cout<<"ONLINE leave test: down on the confirmation's first frame ("<<viewer.presented_frames()<<")\n";
+                                        menu->input(assets::FeInput::down);online_leave_shot("leave_popup_f0.png"); // this frame, then the next three
+                                        online_leave_step=20;online_leave_frame=viewer.presented_frames()+1;}
+                                    else if(menu->pause_frontend().crossbar_popup_open()){
+                                        std::cout<<"ONLINE leave test: down + A on the confirmation's first frame ("<<viewer.presented_frames()<<")\n";
+                                        menu->input(assets::FeInput::down);menu->input(assets::FeInput::select);
+                                        online_leave_step=6;online_leave_frame+=110;}
+                                    else if(++online_leave_tries>200){std::cout<<"ONLINE leave test: no confirmation opened\n";online_leave_step=8;}}
+                                else if(online_leave_step>=20&&online_leave_step<23){ // the frames after the early down, one shot each
+                                    const std::string online_shot="leave_popup_f"+std::to_string(online_leave_step-19)+".png";online_leave_shot(online_shot.c_str());
+                                    online_leave_frame=viewer.presented_frames()+1;if(++online_leave_step==23){online_leave_step=4;online_leave_frame+=40;}}
                                 else if(online_leave_step==3){menu->input(assets::FeInput::down);online_leave_step=4;}
                                 else if(online_leave_step==4){online_leave_shot("leave_popup.png");online_leave_step=5;}
                                 else if(online_leave_step==5){menu->input(assets::FeInput::select);online_leave_step=6;online_leave_frame+=110;std::cout<<"ONLINE leave test: answered Yes\n";}
@@ -19831,19 +19981,30 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             }
                             // test aid: env SKATE3_ONLINE_TEST_QUIT_AFTER_LEAVE=1 (with SKATE3_ONLINE_TEST_LEAVE): three seconds after leaving, the
                             // pause menu again, every row of every tab logged ("ONLINE quit test row"), Quit Session taken if one is listed.
+                            // SKATE3_ONLINE_TEST_QUIT_CANCEL=1: B on the confirmation instead, with shots of the menu before (quit_row.png) and
+                            // after (quit_cancelled.png): the crossbar keeps its dark blur.
                             static const bool online_quit_test=[]{char* e=nullptr;std::size_t n=0;bool v=false;if(_dupenv_s(&e,&n,"SKATE3_ONLINE_TEST_QUIT_AFTER_LEAVE")==0&&e&&*e=='1')v=true;std::free(e);return v;}();
+                            static const bool online_quit_cancel=[]{char* e=nullptr;std::size_t n=0;bool v=false;if(_dupenv_s(&e,&n,"SKATE3_ONLINE_TEST_QUIT_CANCEL")==0&&e&&*e=='1')v=true;std::free(e);return v;}();
                             static int online_quit_step=0,online_quit_tries=0;static std::uint64_t online_quit_frame=0;
                             if(online_quit_test&&online_leave_step==8&&online_quit_step<6&&viewer.presented_frames()>=online_quit_frame){
                                 online_quit_frame=viewer.presented_frames()+10;
+                                const auto online_blur_log=[&](const char* when){const auto& b=menu->pause_frontend().blur();
+                                    std::cout<<"ONLINE quit test blur "<<when<<": requested "<<b.requested<<" enabled "<<b.enabled<<" dark "<<b.dark<<" lit "<<b.lit
+                                             <<" tint "<<b.tint[0]<<','<<b.tint[1]<<','<<b.tint[2]<<" radius "<<b.radius[0]<<','<<b.radius[1]<<'\n';};
                                 if(online_quit_step==0){online_quit_step=1;online_quit_frame+=180;}
                                 else if(online_quit_step==1){if(!menu->active())menu->toggle();online_quit_step=2;online_quit_frame+=30;
                                     std::cout<<"ONLINE quit test: menu opened (host "<<online.is_host()<<", round busy "<<online.round_busy()<<", can leave "<<online.can_leave_challenge()<<")\n";}
                                 else if(online_quit_step==2){
                                     const auto row=menu->selected_crossbar_item();
                                     std::cout<<"ONLINE quit test row "<<online_quit_tries/8<<'/'<<online_quit_tries%8<<' '<<row<<'\n';
-                                    if(row=="QuitSession"){menu->input(assets::FeInput::select);online_quit_step=3;online_quit_frame+=30;}
+                                    if(row=="QuitSession"&&online_quit_cancel&&online_quit_tries>=0){online_leave_shot("quit_row.png");online_blur_log("before");online_quit_tries=-1;} // the shot first, select next pass
+                                    else if(row=="QuitSession"){menu->input(assets::FeInput::select);online_quit_step=3;online_quit_frame+=30;}
                                     else if(++online_quit_tries>40){std::cout<<"ONLINE quit test: no Quit Session row\n";online_quit_step=6;}
                                     else menu->input(online_quit_tries%8==0?assets::FeInput::tab_next:assets::FeInput::down);}
+                                else if(online_quit_step==3&&online_quit_cancel){online_leave_shot("quit_popup.png");menu->input(assets::FeInput::back);online_quit_step=5;online_quit_frame+=30;
+                                    std::cout<<"ONLINE quit test: cancelled (B), popup "<<(menu->pause_frontend().crossbar_popup_open()?"open":"closed")<<", menu "<<(menu->active()?"open":"closed")<<'\n';}
+                                else if(online_quit_step==5&&online_quit_cancel){online_leave_shot("quit_cancelled.png");online_blur_log("after the cancel");online_quit_step=6;
+                                    std::cout<<"ONLINE quit test: after the cancel the menu is "<<(menu->active()?"open":"closed")<<", in a game "<<online.in_game()<<'\n';}
                                 else if(online_quit_step==3){online_leave_shot("quit_popup.png");menu->input(assets::FeInput::down);online_quit_step=4;} // the confirmation opens on No: down to Yes
                                 else if(online_quit_step==4){menu->input(assets::FeInput::select);online_quit_step=5;online_quit_frame+=120;std::cout<<"ONLINE quit test: answered Yes\n";}
                                 else{std::cout<<"ONLINE quit test: after Quit Session in a game "<<online.in_game()<<", menu "<<(menu->active()?"open":"closed")<<'\n';online_quit_step=6;}
@@ -21426,6 +21587,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #endif
         return exit_code;
     } catch (const std::exception& e) {
+        // ==== closing ==== (render/game_closing.hpp) the window was closed during a load ("Window closed while loading"): the
+        // player quit, not an error (the playtest showed "The game closed with an error" for it)
+        if (render::game_closing()) { std::cout << "SHUTDOWN the window was closed during a load: " << e.what() << '\n'; return 0; }
         std::cerr << "ERROR: " << e.what() << '\n';
         return 1;
     }
@@ -21793,7 +21957,18 @@ static int deck_viewer_main(int argc,char** argv){
         arguments[2]="private/cas/CreateSkater.skate";
         arguments.insert(arguments.begin()+3,{"--scene-picker","--cas"});
         arguments.insert(arguments.end(),{"--spawn","-0.05,0,-2.5","--mission-bundle","private/none.s3mission","--menu-open","0"});
+        // the game's own renderer (user 2026-12-01: "rendering a preview should turn off the custom renderer"): after config.ini's
+        // [mods] (the --config the playtest puts first), so the player's Graphics Overhaul / Skater Trail / Performance Mode stay
+        // out of the pictures. The launcher's word is not saved: the player's own settings are untouched.
+        arguments.insert(arguments.end(),{"--mod","graphics-overhaul=off","--mod","skater-trail=off","--performance-mode","off"});
     }
+    // ==== foreign cosmetics ==== the part data (Create-A-Skater's CasSources, opened once, below) reads Skate 2's and Skate 1's character data
+    // from SKATE2_DATA / SKATE1_DATA: --config's skate2_data / skate1_data are set here, before that first open (run_viewer sets them again).
+    for(std::size_t i=1;i+1<arguments.size();++i)if(arguments[i]=="--config")try{
+        const auto config=playtest_config::load(arguments[i+1]);
+        if(config.skate2_data&&!config.skate2_data->empty())_putenv_s("SKATE2_DATA",config.skate2_data->c_str());
+        if(config.skate1_data&&!config.skate1_data->empty())_putenv_s("SKATE1_DATA",config.skate1_data->c_str());
+    }catch(const std::exception&){}
     if(arguments.size()>=3)try{if(const auto skater=launch_player_skater(arguments))arguments.insert(arguments.end(),{"--character",skater->string()});}
     catch(const std::exception& e){std::cerr<<"CAS_SAVE the saved skater is not used: "<<e.what()<<'\n';}
     for(;;){std::vector<char*> raw;for(auto& arg:arguments)raw.push_back(arg.data());std::optional<MapTravelRequest> next;
@@ -22159,7 +22334,8 @@ int main(int argc,char** argv){
     if(!layout){
         if(controller_only)return open_controller_settings({},hidden)?0:1;
         const int dev_code=deck_viewer_main(argc,argv);
-        return !dev_code&&!g_demo_restart_arguments.empty()?demo_restart_process(g_demo_restart_arguments,hidden,false):dev_code;
+        return skate3::render::end_process_if_compiles_left( // ==== closing ==== a compile left running ends with the process
+            !dev_code&&!g_demo_restart_arguments.empty()?demo_restart_process(g_demo_restart_arguments,hidden,false):dev_code);
     }
     if(controller_only){ // gamedata\last_run.log keeps the last game's output; --hidden: only says which window it would open
         try{playtest_layout::prepare_files(*layout);}
@@ -22206,11 +22382,13 @@ int main(int argc,char** argv){
     g_game_layout=true; // ==== demo render / validate ==== a headless copy of this game starts with --demo-restart-game
     int code=deck_viewer_main(static_cast<int>(args.size()),pointers.data());
     std::cout<<std::flush;
+    skate3::render::close_watchdog_hold(true); // ==== closing ==== the player reads a message box below; the watchdog waits
     if(!code&&!g_demo_restart_arguments.empty())code=demo_restart_process(g_demo_restart_arguments,hidden,true); // ==== demo files ==== F9
     if(!hidden&&!code&&!g_exit_note.empty())playtest_layout::message_box(g_exit_note,false); // ==== demo render ==== the video is ready
     if(!hidden&&code&&!g_exit_problem.empty())playtest_layout::message_box(g_exit_problem,true);
     else if(code!=0&&!hidden)
         playtest_layout::message_box("The game closed with an error (code "+std::to_string(code)+").\n\nSend the build number ("+build+
                                      ") and this file to whoever gave you this build:\n"+layout->log.string(),true);
-    return code;
+    skate3::render::close_watchdog_hold(false);
+    return skate3::render::end_process_if_compiles_left(code); // ==== closing ==== a compile left running ends with the process
 }

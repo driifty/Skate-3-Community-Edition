@@ -221,8 +221,9 @@ struct GraphSkater::Impl {
     SpeedAndSlope speed_and_slope;
     core::landing_quality::Settings landing_settings;
     core::landing_quality::Output landing_quality;
-    // ==== score parity ==== the scoring module's landing grade (set_landing_grade_next_tick)
-    core::landing_quality::Output score_landing;
+    // ==== score parity ==== the scoring module's landing grade (set_landing_grade_next_tick); touchdown = the touchdown
+    // tick's own grade, kept for a landing that bounces straight back off the ground
+    core::landing_quality::Output score_landing, score_touchdown;
     bool landing_grade_next_tick = true, score_landing_pending = false;
     int score_landing_wait = 0;
     float score_landing_spin = 0.f;
@@ -1383,24 +1384,26 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     landing.update({I.filtered.previous_category, category, I.overall_normal /* REF Collision+32 (HOST --host-wallride) */, deck_velocity,
                     flipped, deck_z, I.air_state.spin_speed /* REF Reckoning1572 (Ground Enter clears it first) */},
                    I.landing_settings);
-    { // ==== score parity ==== the scoring copy of the grade (research/SCORE_PARITY_CLIPS.md "Round 3")
+    { // ==== score parity ==== the scoring copy of the grade (research/SCORE_PARITY_CLIPS.md "Round 3".."Round 7")
         const bool entry = I.filtered.previous_category != 1u && category == 1u;
         if (!I.landing_grade_next_tick) {
             I.score_landing = landing;
             I.score_landing_pending = false;
         } else {
-            // Graded on the first ground tick after touchdown and, when that is not clean, again on the second (Round 5: the
-            // user's own landings, research/SCORE_PARITY_CLIPS.md: the port's deck velocity needs about one tick more than
-            // TU3's to turn onto the board; the near misses were 3.3-4 deg off on the first tick and 1.1-1.7 on the second,
-            // the range of the retail recording's first ground tick; a board that wobbles across the line, 2.6 then 3.2 deg,
-            // keeps its first-tick clean). The scorer's air reward fires two ticks after the touchdown and keeps the last
-            // grade it saw, so both are in time. Each grade uses that tick's deck motion and contact normal and the
-            // touchdown's air spin. (Round 4 tried the skater's COM velocity instead: worse, reverted.)
+            // Graded on the first ground tick after touchdown and, when that is not clean, again on the second: the port's
+            // deck velocity needs about one tick more than TU3's to turn onto the board (near misses 3.3-4 deg off on the
+            // first tick, 1.1-1.7 on the second, the range of the retail recording's first ground tick; held grabs and
+            // dark-catch flick-outs land CLEAN as in the user's RPCS3 clips). The scorer's air reward fires two ticks after
+            // the touchdown and keeps the last grade it saw, so both are in time. Each grade uses that tick's deck motion
+            // and contact normal and the touchdown's air spin. INFERRED, not traced in TU3. Like `landing` (reset every
+            // tick), the grade is published only on the tick it is taken.
+            I.score_landing.landing_data_167 = false;
             if (I.score_landing_pending) {
                 if (category != 1u) { // bounced straight back off the ground: the touchdown tick's grade
-                    I.score_landing = landing;
+                    I.score_landing = I.score_touchdown;
                     I.score_landing_pending = false;
                 } else {
+                    I.score_landing = core::landing_quality::Output{};
                     I.score_landing.update({2u, 1u, I.overall_normal, deck_velocity, flipped, deck_z, I.score_landing_spin}, I.landing_settings);
                     { // Diagnostic (score parity, vert landings): what this grade saw. o_ov uses the normal the grade used (the
                       // mean board contact normal, held while nothing touches), o_wh the wheel normal.
@@ -1424,7 +1427,7 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
                 I.score_landing_wait = 2; // Round 7: the first clean of the first two ground ticks; both are graded before
                                           // the air reward (TU3's two ticks), so CLEAN reaches the HUD before the combo banks
                 I.score_landing_spin = I.air_state.spin_speed;
-                I.score_landing.landing_data_167 = false; // no stale grade from the previous landing on the touchdown tick
+                I.score_touchdown = landing;
             }
         }
     }

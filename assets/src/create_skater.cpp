@@ -11,6 +11,7 @@
 #include "skate3/assets/cas_unlock_policy.hpp"
 #include "skate3/assets/fe_format.hpp"
 #include "skate3/assets/custom_cosmetics.hpp"
+#include "skate3/assets/foreign_cosmetics.hpp"
 #include "skate3/assets/local_cas_graphics.hpp"
 #include "skate3/assets/native_unlock_save.hpp"
 #include "skate3/assets/profile_save.hpp"
@@ -120,6 +121,8 @@ std::uint16_t PartDb::intern(const std::string& v) {
     return it->second;
 }
 void PartDb::add(Part p) {
+    if (p.source == CosmeticSource::skate3 && (is_custom_cosmetic_material(hex64(p.material)) || is_custom_cosmetic_model(hex64(p.model))))
+        p.source = CosmeticSource::custom; // ==== foreign cosmetics ==== a custom pack's item (the Y filter's "Custom Cosmetics")
     p.index = static_cast<int>(parts.size());
     by_slot[static_cast<std::size_t>(p.slot)].push_back(p.index);
     by_id_[p.model + ':' + p.material] = p.index;
@@ -127,7 +130,7 @@ void PartDb::add(Part p) {
 }
 // ==== undershirt ==== (HOST, create_skater.hpp)
 bool PartDb::undershirt_eligible(const Part& tee) const {
-    if (tee.slot != outer_torso || tee.flag(is_skinned)) return false;
+    if (tee.slot != outer_torso || tee.flag(is_skinned) || tee.source == CosmeticSource::skate1) return false; // (Skate 1's shirt UVs are its own)
     const auto& top = text(tee, top_type);
     if (top != "tshirt" && top != "ls_tshirt") return false;
     // a colour mask blank takes its colour from the top's colour row, which an undershirt has none of (a pack item is tinted whole
@@ -218,6 +221,7 @@ bool PartDb::load(const CasDb& db, std::vector<int> mounted, int loaded) {
     mounted_ = std::move(mounted);
     loaded_ = loaded;
     for (const auto asset : db.model_order) {
+        if (foreign_model_source(asset) != CosmeticSource::skate3) continue; // ==== foreign cosmetics ==== merged models: add_foreign_parts
         const auto& m = db.models.at(asset);
         const int slot = static_cast<int>(std::find(kSlotNames.begin(), kSlotNames.end(), m.slot) - kSlotNames.begin());
         if (slot >= slot_count) continue;
@@ -256,6 +260,88 @@ bool PartDb::load(const CasDb& db, std::vector<int> mounted, int loaded) {
             }
     }
     return !parts.empty();
+}
+// ==== foreign cosmetics ==== (HOST, create_skater.hpp)
+std::size_t PartDb::add_foreign_parts(const CasDb& db, std::span<const std::uint64_t> models, CosmeticSource source) {
+    const char* prefix = source == CosmeticSource::skate1 ? "s1:" : source == CosmeticSource::marquee ? "mq:" : "s2:"; // ==== marquee items ====
+    std::size_t added = 0;
+    for (const auto asset : models) {
+        const auto found = db.models.find(asset);
+        if (found == db.models.end()) continue;
+        const auto& m = found->second;
+        const int slot = static_cast<int>(std::find(kSlotNames.begin(), kSlotNames.end(), m.slot) - kSlotNames.begin());
+        if (slot >= slot_count) continue;
+        const auto lod0 = std::find_if(m.lods.begin(), m.lods.end(), [](const CasDbModel::Lod& l) { return l.index == 0; });
+        if (lod0 == m.lods.end()) continue;
+        for (const auto& inst : lod0->instances)
+            for (const auto& [material, variant] : inst) {
+                std::unordered_map<std::string, std::string> f = m.attributes; // the model's ud, the material's non-empty ones over it
+                if (const auto mat = db.materials.find(material); mat != db.materials.end())
+                    for (const auto& [k, v] : mat->second.attributes)
+                        if (!v.empty()) f[k] = v;
+                if (f["ModelName"].empty()) f["ModelName"] = m.name;
+                f["MaterialVariantName"] = variant;
+                const auto value = [&](const char* k) {
+                    const auto at = f.find(k);
+                    std::string v = at == f.end() ? std::string() : at->second;
+                    for (auto& c : v) if (c == '\t' || c == '\n') c = ' ';
+                    return v;
+                };
+                // a garment's skinned (bare) variant: never worn. ==== body base ==== a bare torso of its own, arms, legs, a head, eyes: body
+                // skins of that game, worn only when the skater's body is that game's (Assembler::body; never in a list: no top type, no list
+                // for those slots)
+                if (flag_value(value("IsSkinned")) == 1 && slot == outer_torso && !value("TopType").empty()) continue;
+                Part p;
+                p.slot = slot;
+                p.source = source;
+                p.model = hex16_id(asset);
+                p.material = hex16_id(material);
+                const auto cost = value("Cost");
+                p.cost = cost.empty() ? 0xFFFFFFFFu : static_cast<std::uint32_t>(std::strtoul(cost.c_str(), nullptr, 10));
+                for (int k = 0; k < flag_count; ++k) p.flags[static_cast<std::size_t>(k)] = flag_value(value(kFlagNames[static_cast<std::size_t>(k)]));
+                p.flags[is_default] = 0; // a slot's default part is Skate 3's
+                // the part table's compiled spellings (research/CAS_PART_TABLE.md 3): on -> 1, off -> 0, no -> 0
+                const auto spelled = [&](const char* k) {
+                    auto v = value(k);
+                    if (v == "on") v = "1";
+                    else if (v == "off" || v == "no") v = "0";
+                    return v;
+                };
+                for (int k = 0; k < field_count; ++k) {
+                    std::string v = value(kFieldNames[static_cast<std::size_t>(k)]);
+                    switch (k) {
+                    case unlock: case sponsor_unlock: case dlc_id: case cost_category: case costume_id: case description_id: v.clear(); break; // never locked, never DLC
+                    case hairline_shadow_style: case requires_hairline_shadow_style: case supports_wrist_item: v = spelled(kFieldNames[static_cast<std::size_t>(k)]); break;
+                    case hair_style: if (!v.empty()) v = prefix + v; break; // a hair's hat variant is found among its own game's
+                    case leg_model_required: // Skate 3's male legs are "knee" / "thigh", its "... down" legs are the women's: a man's short pants name the former
+                    case leg_model_type:     // ==== body base ==== and Skate 2's male legs are named the same way
+                        if (value("Gender") == "male") {
+                            if (v == "knee down") v = "knee";
+                            else if (v == "thigh down" || v == "mid_thigh_down") v = "thigh";
+                        }
+                        break;
+                    case style_subcategory: {
+                        // a wear-style group of the part's own game; Skate 1 names the garment (StyleGroup) and the picture is the material
+                        const auto group = m.attribute("FE.StyleGroup");
+                        if (source == CosmeticSource::skate1) v = group.empty() ? std::string() : group + "/" + p.material;
+                        if (v.empty() && m.slot == "Hat") v = variant; // hats group by their picture (GetWearStyleGroupID)
+                        if (!v.empty()) v = prefix + v;
+                        break;
+                    }
+                    default: break;
+                    }
+                    p.fields[static_cast<std::size_t>(k)] = intern(v);
+                }
+                const auto gender = value("Gender");
+                std::string thumb = (m.slot == "Feet" ? std::string("*/") : gender == "male" || gender == "female" ? gender + "/" : std::string()) +
+                                    m.slot + "/" + m.name + "_" + variant;
+                for (auto& c : thumb) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                p.thumbnail = thumb;
+                add(std::move(p));
+                ++added;
+            }
+    }
+    return added;
 }
 namespace {
 // Big-endian, bounds-checked reads over the cas_db .recipe.
@@ -540,7 +626,9 @@ enum Filter : int {
     // set by SetScreenState for the Body Mods selectors
     f_hair_style, f_facial_hair_style, f_eyebrow_style, f_skin_normal,
     // the Filters menu (options 105..110)
-    f_all, f_new, f_owned, f_brands, f_locked, f_dlc};
+    f_all, f_new, f_owned, f_brands, f_locked, f_dlc,
+    f_belts, // ==== foreign cosmetics ==== (HOST) the Belts list of the Accessories menu (Skate 1 has belts; Skate 3's table has the slot, no list)
+    f_props}; // ==== marquee items ==== (HOST) the Props list of the Accessories menu: the marquee characters' props (the Equipment slot)
 struct OptionDef {
     const char* title; const char* desc; int sub; Filter filter; const char* type;
     std::uint64_t morph_key, camera_key, body_key;
@@ -672,6 +760,15 @@ constexpr OptionDef kOptions[] = {
     // ==== undershirt ==== (HOST, user 2026-11-29) Edit Clothing of an open jacket / zip hoodie: opens the T-shirt list for the shirt
     // shown under it
     {"#Undershirt", "#Pick the T-shirt shown under this top", -1, f_none, "option", 0, 0, 0}, // 120 HOST
+    // ==== foreign cosmetics ==== (HOST, user 2026-12-01: "if a skate 1/2 thing isn't in skate 3 like I think skate 1 has belts put a new category
+    // together where U think it makes sense like belts in accessories") the Belts list, in Accessories, on the legs' camera
+    {"#Belts", nullptr, 10, f_belts, "", 0, 0xDB2F5ED81CBD0EEBull, 0xAD454A0ECD0E2EDFull}, // 121 HOST
+    // ==== body base ==== (HOST, user 2026-12-01: "allow in the body mods section to pick which body base you want skate 1 2 or 3") the
+    // first row of Body Mods > Body Shape: the game whose head, arms, legs and skin the skater wears (CasSession::set_body)
+    {"#Body", "#Wear Skate 3's, Skate 2's or Skate 1's body: the head, arms, legs and skin", -1, f_none, "selector", 0, 0, 0}, // 122 HOST
+    // ==== marquee items ==== (HOST, user 2026-12-02: "we will be adding the custom shi like the cigerettes and backpacks") the Props list,
+    // in Accessories: what the marquee characters hold and carry (Skate 3's Equipment slot, several at once), on the whole skater's camera
+    {"#Props", nullptr, 10, f_props, "", 0, 0xAD454A0ECD0E2EDFull, 0xAD454A0ECD0E2EDFull}, // 123 HOST
 };
 constexpr int kOptionCount = static_cast<int>(std::size(kOptions));
 struct MenuDef { const char* name; const char* title; int layout, shop, a_text, b_type; std::vector<int> options; };
@@ -680,7 +777,7 @@ struct MenuDef { const char* name; const char* title; int layout, shop, a_text, 
 const std::array<MenuDef, CasSession::FeState::menu_count> kMenus{{
     {"Shops", "ID_CAC_SHOPS_TITLE", 0, 0, 1, 2, {1, 0}},
     {"Slappys", "ID_CAC_MAINMENU_TITLE", 0, 1, 1, 2, {4, 5, 6, 7, 8, 9, 10, 11, 12, 2, 3}},
-    {"Accessories", "ID_CAC_ACCESSORIES_TITLE", 0, 1, 1, 2, {13, 14, 43, 44}},
+    {"Accessories", "ID_CAC_ACCESSORIES_TITLE", 0, 1, 1, 2, {13, 14, 43, 44, 121, 123}},
     {"Skateboards", "ID_CAC_SKATEBOARDS_TITLE", 0, 1, 1, 2, {15, 16, 17}},
     {"TattooUpperRegions", "ID_CAC_UPPER_BODY_TATTOO", 0, 2, 1, 2, {27, 28, 29, 30}},
     {"TattooLowerRegions", "ID_CAC_LOWER_BODY_TATTOO", 0, 2, 1, 2, {31, 32}},
@@ -697,7 +794,7 @@ const std::array<MenuDef, CasSession::FeState::menu_count> kMenus{{
     {"EditSkaterStyle", "ID_CAC_SKATE_STYLE_TITLE", 2, 0, 2, 0, {49, 50, 51, 52, 55, 54, 53}},
     {"BackAlleyPete", "ID_CAC_BODY_MODIFICATION_TITLE", 0, 2, 1, 2, {56, 57, 59, 58, 75, 61, 60, 19, 20}},
     {"Skin", "ID_CAC_SKIN_TITLE", 3, 2, 2, 0, {62, 116, 117, 118, 119, 96}},
-    {"BodyShape", "ID_CAC_BODY_SHAPE_TITLE", 3, 2, 2, 0, {64, 97}},
+    {"BodyShape", "ID_CAC_BODY_SHAPE_TITLE", 3, 2, 2, 0, {122, 64, 97}}, // ==== body base ==== (HOST) 122 Body first
     {"Hair", "ID_CAC_HAIR_TITLE", 3, 2, 2, 0, {65, 66, 116, 117, 118, 119, 96}},
     {"FacialHair", "ID_CAC_FACIAL_HAIR_TITLE", 3, 2, 2, 0, {67, 96}},
     {"FaceMod", "ID_CAC_FACE_MODIFICATION_TITLE", 0, 2, 2, 2, {69, 70, 71, 72, 73, 74}},
@@ -807,16 +904,41 @@ namespace {
 using Player = std::array<int, slot_count>; // CASPartContainer: a part per PARTSLOT, -1 = kInvalidPartID
 struct Assembler {
     const PartDb& db;
+    // ==== body base ==== (HOST, user 2026-12-01: "allow in the body mods section to pick which body base you want skate 1 2 or 3") the game
+    // whose body skins the skater wears (its head's: body_source). Every pick of a head, arms, legs, eyes or bare torso stays among that
+    // game's parts; Skate 2's use Skate 3's words, so without it a Skate 2 head could be "the last head that matches" a Skate 3 skater's.
+    CosmeticSource body = CosmeticSource::skate3;
+    bool body_part(const Part& p) const { return p.source == body; }
     const Part* part(int i) const { return i >= 0 ? &db.parts[static_cast<std::size_t>(i)] : nullptr; }
     std::uint16_t id(std::string_view t) const { return db.index(t); }
     // GetRostralID 0x82DDCA28: the last head that matches (no break)
-    int find_rostral(std::uint16_t gender_id, std::uint16_t tone, std::uint16_t hl_style, std::uint16_t hl_colour, std::uint16_t facial, std::uint16_t brow, bool ignore_hairline) const {
+    // ==== body base ==== (HOST) `facial_colour`: the worn head's facial hair colour, for the closest head of another game's body
+    int find_rostral(std::uint16_t gender_id, std::uint16_t tone, std::uint16_t hl_style, std::uint16_t hl_colour, std::uint16_t facial, std::uint16_t brow, bool ignore_hairline,
+                     std::uint16_t facial_colour = missing16) const {
         int out = -1;
         for (const int i : db.by_slot[rostral]) {
             const auto& p = db.parts[static_cast<std::size_t>(i)];
+            if (!body_part(p)) continue;
             bool ok = p.fields[gender] == gender_id && p.fields[skin_tone] == tone;
             if (!ignore_hairline) ok = ok && p.fields[hairline_shadow_style] == hl_style && p.fields[hairline_shadow_colour] == hl_colour;
             if (ok && p.fields[facial_hair_style] == facial && p.fields[eyebrow_style] == brow) out = i;
+        }
+        if (out < 0 && body != CosmeticSource::skate3) out = closest_rostral(gender_id, tone, hl_style, hl_colour, facial, brow, facial_colour);
+        return out;
+    }
+    // ==== body base ==== (HOST) another game's head seldom matches in every field (Skate 1's have one brow, tones of their own, beard
+    // colours apart from the hair's): the closest of the body's game, by tone first, then facial hair and its colour, brows, hairline
+    // colour and style
+    int closest_rostral(std::uint16_t gender_id, std::uint16_t tone, std::uint16_t hl_style, std::uint16_t hl_colour, std::uint16_t facial, std::uint16_t brow,
+                        std::uint16_t facial_colour = missing16) const {
+        int out = -1, best = -1;
+        for (const int i : db.by_slot[rostral]) {
+            const auto& p = db.parts[static_cast<std::size_t>(i)];
+            if (!body_part(p) || p.fields[gender] != gender_id || p.fields[skin_tone] == missing16) continue;
+            const int score = (p.fields[skin_tone] == tone ? 64 : 0) + (p.fields[facial_hair_style] == facial ? 32 : 0) +
+                              (facial_colour != missing16 && p.fields[facial_hair_colour] == facial_colour ? 8 : 0) + (p.fields[eyebrow_style] == brow ? 4 : 0) +
+                              (p.fields[hairline_shadow_colour] == hl_colour ? 2 : 0) + (p.fields[hairline_shadow_style] == hl_style ? 1 : 0);
+            if (score > best) { best = score; out = i; }
         }
         return out;
     }
@@ -825,7 +947,39 @@ struct Assembler {
         if (!torso || torso->fields[arm_model_required] == missing16) return -1;
         for (const int i : db.by_slot[arm]) {
             const auto& p = db.parts[static_cast<std::size_t>(i)];
+            if (!body_part(p)) continue;
             if (p.fields[gender] == torso->fields[gender] && p.fields[arm_model_type] == torso->fields[arm_model_required] && p.fields[skin_tone] == tone && p.fields[skin_normal] == normal) return i;
+        }
+        // ==== body base ==== (HOST) another game's arms: any of its body types (Skate 1 has one), and Skate 1 has no forearm cut (its bicep
+        // cut instead, under the sleeve)
+        if (body != CosmeticSource::skate3) {
+            const auto want = torso->fields[arm_model_required];
+            for (const auto type : {want, want == id("forearm") ? id("bicept") : want})
+                for (const int i : db.by_slot[arm]) {
+                    const auto& p = db.parts[static_cast<std::size_t>(i)];
+                    if (body_part(p) && p.fields[gender] == torso->fields[gender] && p.fields[arm_model_type] == type && p.fields[skin_tone] == tone) return i;
+                }
+        }
+        return -1;
+    }
+    // ==== body base ==== (HOST) the body's eyes for the eyes worn (the same colour; Skate 1 has none: its heads carry their own)
+    int eyes_for(const Part* eyes) const {
+        if (!eyes || body == CosmeticSource::skate1) return -1;
+        if (body_part(*eyes)) return eyes->index;
+        int first = -1;
+        for (const int i : db.by_slot[organ]) {
+            const auto& p = db.parts[static_cast<std::size_t>(i)];
+            if (!body_part(p) || p.fields[gender] != eyes->fields[gender]) continue;
+            if (p.fields[eye_colour] == eyes->fields[eye_colour]) return i;
+            if (first < 0) first = i;
+        }
+        return first;
+    }
+    // ==== body base ==== (HOST) the body's bare torso of that gender, tone and body type (the first skinned one, as RemovePart picks)
+    int bare_torso_for(std::uint16_t gender_id, std::uint16_t tone, std::uint16_t normal) const {
+        for (const int i : db.by_slot[outer_torso]) {
+            const auto& p = db.parts[static_cast<std::size_t>(i)];
+            if (body_part(p) && p.flag(is_skinned) && p.fields[gender] == gender_id) return alternate_skin(i, tone, normal);
         }
         return -1;
     }
@@ -843,6 +997,12 @@ struct Assembler {
                 const auto& c = db.parts[static_cast<std::size_t>(i)];
                 if (c.model == p->model && c.fields[gender] == p->fields[gender] && c.fields[skin_tone] == tone && c.fields[skin_normal] == normal) out = i;
             }
+            // ==== body base ==== (HOST) Skate 1's skins have no body types: the tone alone
+            if (out == skin && p->source != CosmeticSource::skate3 && p->fields[skin_tone] != tone)
+                for (const int i : db.by_slot[static_cast<std::size_t>(p->slot)]) {
+                    const auto& c = db.parts[static_cast<std::size_t>(i)];
+                    if (c.model == p->model && c.fields[gender] == p->fields[gender] && c.fields[skin_tone] == tone) { out = i; break; }
+                }
             return out;
         }
         return skin;
@@ -860,12 +1020,19 @@ struct Assembler {
         return -1;
     }
     // GetHairModelByStyle 0x82DDC250: the first hair part as the fallback
-    int hair_by_style(std::uint16_t style, std::uint16_t gender_id, std::uint16_t model_type) const {
+    // ==== foreign cosmetics ==== (HOST) `colour`: the material of the hair being swapped. TU3's hair has one material per model, so the
+    // first match is the one; Skate 1's full and hat cuts share several colour materials (blonde .. black): the same colour is kept.
+    int hair_by_style(std::uint16_t style, std::uint16_t gender_id, std::uint16_t model_type, const std::string& colour = {}) const {
         if (model_type == id("none")) return -1;
+        int first = -1;
         for (const int i : db.by_slot[hair]) {
             const auto& p = db.parts[static_cast<std::size_t>(i)];
-            if (p.fields[hair_style] == style && p.fields[hair_model_type] == model_type && p.fields[gender] == gender_id) return i;
+            if (p.fields[hair_style] == style && p.fields[hair_model_type] == model_type && p.fields[gender] == gender_id) {
+                if (colour.empty() || p.material == colour) return i;
+                if (first < 0) first = i;
+            }
         }
+        if (first >= 0) return first;
         return db.by_slot[hair].empty() ? -1 : db.by_slot[hair].front();
     }
     bool hat_hair(const Part* p) const { return p && p->slot == hair && p->fields[hair_model_type] == id("hat"); } // IsHatHair 0x82DDC8C0
@@ -875,7 +1042,7 @@ struct Assembler {
         if (!p || p->flag(is_used_in_game) == in_game) return i;
         for (const int c : db.by_slot[static_cast<std::size_t>(p->slot)]) {
             const auto& q = db.parts[static_cast<std::size_t>(c)];
-            if (q.fields[model_name] == p->fields[model_name] && q.fields[material_variant_name] == p->fields[alternate_material_name]) return c;
+            if (q.source == p->source && q.fields[model_name] == p->fields[model_name] && q.fields[material_variant_name] == p->fields[alternate_material_name]) return c;
         }
         return i;
     }
@@ -885,6 +1052,7 @@ struct Assembler {
         if (req == missing16) return -1;
         for (const int i : db.by_slot[leg]) {
             const auto& p = db.parts[static_cast<std::size_t>(i)];
+            if (!body_part(p)) continue;
             const bool sock_ok = sock_part ? p.fields[requires_sock_style] == sock_part->fields[sock_style]
                                            : (p.fields[requires_sock_style] == id("none") || p.fields[requires_sock_style] == missing16);
             if (p.fields[gender] == pants_part.fields[gender] && p.fields[leg_model_type] == req && sock_ok && p.fields[skin_tone] == tone) return i;
@@ -892,7 +1060,15 @@ struct Assembler {
         if (req == id("legs_tight") && sock_part)
             for (const int i : db.by_slot[leg]) {
                 const auto& p = db.parts[static_cast<std::size_t>(i)];
+                if (!body_part(p)) continue;
                 if (p.fields[gender] == id("unisex") && p.fields[leg_model_type] == req && p.fields[requires_sock_style] == id("tiny")) return i;
+            }
+        // ==== body base ==== (HOST) another game's legs without the socks asked for (Skate 1's have none): the bare legs of that cut (the
+        // socks then come off: sock_for_leg)
+        if (body != CosmeticSource::skate3)
+            for (const int i : db.by_slot[leg]) {
+                const auto& p = db.parts[static_cast<std::size_t>(i)];
+                if (body_part(p) && p.fields[gender] == pants_part.fields[gender] && p.fields[leg_model_type] == req && p.fields[skin_tone] == tone) return i;
             }
         return -1;
     }
@@ -949,9 +1125,9 @@ struct Assembler {
             if (hair_needed == 1 && cur && !hat_hair(cur)) {
                 const Part* h = part(pl[hat]);
                 const auto model = h && h->slot == hat ? h->fields[requires_hair_model_type] : id("none");
-                cur = part(hair_by_style(cur->fields[hair_style], cur->fields[gender], model));
+                cur = part(hair_by_style(cur->fields[hair_style], cur->fields[gender], model, cur->material));
             } else if (hair_needed == 2 && cur && hat_hair(cur)) {
-                cur = part(hair_by_style(cur->fields[hair_style], cur->fields[gender], id("full")));
+                cur = part(hair_by_style(cur->fields[hair_style], cur->fields[gender], id("full"), cur->material));
             } else if (hair_needed == 0) cur = nullptr;
             if (cur) pl[hair] = cur->index;
         }
@@ -959,11 +1135,16 @@ struct Assembler {
             const Part* h = part(pl[hair]);
             const auto hl_style = h ? h->fields[requires_hairline_shadow_style] : id("0");
             const bool ignore = r->fields[gender] == id("female") && !h;
-            const int n = find_rostral(r->fields[gender], tone, hl_style, hair_colour, r->fields[facial_hair_style], r->fields[eyebrow_style], ignore);
+            const int n = find_rostral(r->fields[gender], tone, hl_style, hair_colour, r->fields[facial_hair_style], r->fields[eyebrow_style], ignore,
+                                       r->fields[facial_hair_colour]);
             if (n >= 0) pl[rostral] = n;
         }
+        if (pl[organ] >= 0 || body == CosmeticSource::skate1) pl[organ] = eyes_for(part(pl[organ])); // ==== body base ==== (HOST) the body's eyes
         { // CorrectTorso 0x82540828
             const Part* o = outer_required(part(pl[outer_torso]), part(pl[inner_torso]));
+            // ==== body base ==== (HOST) a bare torso of another game than the body's: the body's own
+            if (o && o->flag(is_skinned) && !body_part(*o))
+                if (const int b = bare_torso_for(o->fields[gender], tone, normal); b >= 0) o = part(b);
             const Part* in = inner_required(o, part(pl[inner_torso]));
             int a = arm_for_torso(in, tone, normal);
             if (a < 0) a = arm_for_torso(o, tone, normal);
@@ -1006,10 +1187,18 @@ struct Assembler {
         rec.installed[arm] = pl[arm]; rec.installed[leg] = pl[leg]; rec.installed[rostral] = pl[rostral]; // CorrectColours 0x8253FFA8
     }
 };
+// ==== body base ==== (HOST) the game whose body a record wears: its head's (Skate 3 without one)
+CosmeticSource body_source(const PartDb& db, const Record& r) {
+    const int h = r.installed[rostral];
+    return h >= 0 && static_cast<std::size_t>(h) < db.parts.size() ? db.parts[static_cast<std::size_t>(h)].source : CosmeticSource::skate3;
+}
+Assembler body_assembler(const PartDb& db, const Record& r) { return Assembler{db, body_source(db, r)}; }
 bool nullable_slot(int slot) { // CASAssembler::IsNullablePartSlot 0x82541008
     switch (slot) {
     case hair: case torso: case accessory: case organ: case misc: case beard: case underwear: case sock: case hat: case glasses: case wrist_item:
     case inner_torso: case piercings: case jewellery: return true;
+    case belt: return true; // ==== foreign cosmetics ==== (HOST) a belt can be taken off
+    case equipment: return true; // ==== marquee items ==== (HOST) and a prop put down
     default: return false;
     }
 }
@@ -1048,6 +1237,7 @@ int colour_target(const PartDb& db, const Player& pl, int colour_slot) {
     case wheel_colour_slot: return part(skate_wheel) ? skate_wheel : -1;
     case necklace_colour_slot: return part(jewellery) ? jewellery : -1;
     case ring_colour_slot: return part(accessory) ? accessory : -1;
+    case belt_colour_slot: return part(belt) ? belt : -1; // ==== foreign cosmetics ==== (HOST)
     case piercing_colour_slot: return part(piercings) ? piercings : -1;
     default: return -1;
     }
@@ -1155,6 +1345,7 @@ int part_colour_slot(int part_slot) {
     case jewellery: return necklace_colour_slot;
     case accessory: return ring_colour_slot;
     case piercings: return piercing_colour_slot;
+    case belt: return belt_colour_slot; // ==== foreign cosmetics ==== (HOST)
     default: return -1;
     }
 }
@@ -1454,6 +1645,19 @@ void CasSession::save_record() {
     }
 }
 
+// ==== foreign cosmetics ==== (HOST) the Y filter: one source on or off. At least one source that has items stays on.
+bool CasSession::set_source(CosmeticSource source, bool on) {
+    if (shown.has(source) == on) return false;
+    auto next = shown;
+    next.set(source, on);
+    if (has.bits && !(next.bits & has.bits)) return false;
+    if (!has.bits && !next.bits) return false;
+    shown = next;
+    ++filter_revision;
+    if (shown_changed) shown_changed(shown);
+    return true;
+}
+
 bool CasSession::unlocked(std::uint32_t category, std::string_view name) const {
     if (category == unlock_clothing_sponsor && cac::port_code_gated_unlock(name)) return true; // PORT POLICY (cas_unlock_policy.hpp)
     const auto hash = native_unlock_name_hash(name);
@@ -1483,10 +1687,21 @@ bool CasSession::ensure_loaded() {
             from = ".xml";
         }
         if (!recipe_db) recipe_db = sources->db;
+        if (from_db)                                    // ==== foreign cosmetics ==== (HOST) the player's Skate 2 / Skate 1 items (foreign_cosmetics.hpp)
+            for (const auto& f : sources->foreign) {
+                const auto n = parts.add_foreign_parts(*sources->db, f.models, f.source);
+                std::cout << "CAS_PARTS " << n << " " << f.game << " parts (" << f.models.size() << " models)\n";
+            }
         if (from_db) add_custom_cosmetic_parts(parts); // ==== Custom Cosmetics ==== (HOST) the packs' items (custom_cosmetics.hpp)
         if (from_db) {                                  // ==== undershirt ==== (HOST) after the last part: a pack's tee can go under a jacket too
             const auto undershirts = parts.add_undershirt_parts();
             std::cout << "CAS_PARTS " << undershirts << " undershirt parts (a T-shirt's picture on the retail inner torso)\n";
+        }
+        has.bits = 0; // ==== foreign cosmetics ==== (HOST) the sources that have items (the Filter popup's rows)
+        for (const auto& p : parts.parts) if (p.slot != inner_torso) has.set(p.source, true);
+        if (!(shown.bits & has.bits)) { // the saved filter shows only games that are not set up any more (config.ini): show every source
+            std::cout << "CAS_FILTER the saved filter (" << shown.text() << ") shows no source that has items: every source shown\n";
+            shown.bits = cosmetic_sources_all;
         }
         std::size_t dlc = 0, listed = 0;
         for (const auto& p : parts.parts) if (!parts.text(p, dlc_id).empty()) { ++dlc; listed += parts.dlc_owned(p) ? 1 : 0; }
@@ -1585,6 +1800,13 @@ bool CasSession::ensure_loaded() {
     // default part (GetDefaultPartID, as a new player's), so the skater keeps a torso; Finish writes it into the save.
     for (const auto& [s, model, material] : saved_parts) {
         if (record.installed[static_cast<std::size_t>(s)] >= 0 || parts.find(model, material) || !sources || !sources->db) continue;
+        // ==== foreign cosmetics ==== (HOST) an item of Skate 2 / Skate 1 whose game is no longer set up: the slot's default part
+        if (foreign_model_source(std::strtoull(model.c_str(), nullptr, 16)) != CosmeticSource::skate3) {
+            record.installed[static_cast<std::size_t>(s)] = Assembler{parts}.default_part(s, record.male);
+            std::cout << "CAS_RECORD " << slot_name(s) << " " << model << " / " << material
+                      << " is an item of another game that is not set up (config.ini skate2_data / skate1_data): the slot's default part instead\n";
+            continue;
+        }
         // ==== Custom Cosmetics ==== (HOST) an item of a cosmetics pack that is gone (switched off in the launcher, deleted): the
         // same, so the skater keeps a top / pants / deck
         if (is_custom_cosmetic_material(std::strtoull(material.c_str(), nullptr, 16))) {
@@ -1702,9 +1924,57 @@ std::string record_colour_value(const AttribDb& attrib, const Record& r, int col
 }
 // built()'s correction of a record: CASAssembler::Correct 0x8253F648 (HAIR / SKIN colours), then Correct's stamp tail
 // (sub_8253F9D0): a hat / shirt / board graphic needs its slot's part, and that part IsLogoable
+// ==== body base ==== (HOST) Skate 1's skin tone for a skater's skin colour: Skate 1 paints eight tones into its skins (00 cauc_light ..
+// 07 african_dark), Skate 3 tints a light / dark one. The colour's place between the lightest and the darkest of the skin zone's presets
+// (by luminance) picks the tone.
+int skate1_tone(const AttribDb& attrib, const Record& r) {
+    std::string name = r.colours[2];
+    if (name.empty()) name = zone_default_name(attrib, 2);
+    std::array<float, 3> base{}, highlight{};
+    if (!colour_tones(attrib, 2, name, base, highlight)) return 0;
+    const auto lum = [](const std::array<float, 3>& c) { return .299f * c[0] + .587f * c[1] + .114f * c[2]; };
+    float lo = 1e9f, hi = -1e9f;
+    for (const auto* c : zone_family(attrib, 2)) {
+        const float l = lum(preset_rgb(attrib, *c));
+        lo = std::min(lo, l);
+        hi = std::max(hi, l);
+    }
+    if (hi <= lo) return 0;
+    const float dark = std::clamp((hi - lum(base)) / (hi - lo), 0.f, 1.f);
+    return std::clamp(static_cast<int>(std::lround(dark * 7.f)), 0, 7);
+}
+// ==== body base ==== (HOST) the head of `source`'s body nearest the one a record wears: the skin colour's tone (a Skate 1 body's own:
+// skate1_tone), the hairline the hair asks for in the hair colour, the same facial hair (and its colour) and brows. Correct then takes the
+// arms, legs, eyes and a bare torso from the head's game whenever the skater is built. -1 when that game has no head for the gender.
+int body_head(const PartDb& parts, const AttribDb& attrib, const Record& r, CosmeticSource source) {
+    const int h = r.installed[rostral];
+    if (h < 0) return -1;
+    const auto& head = parts.parts[static_cast<std::size_t>(h)];
+    const Assembler a{parts, source};
+    const auto tone = source == CosmeticSource::skate1 ? parts.index("s1:tone" + std::to_string(skate1_tone(attrib, r))) : parts.index(record_colour_value(attrib, r, 2));
+    const int hair_part = r.installed[hair];
+    const auto hl_style = hair_part >= 0 ? parts.parts[static_cast<std::size_t>(hair_part)].fields[requires_hairline_shadow_style] : parts.index("0");
+    const auto hl_colour = parts.index(record_colour_value(attrib, r, 1));
+    const int n = a.find_rostral(head.fields[gender], tone, hl_style, hl_colour, head.fields[facial_hair_style], head.fields[eyebrow_style], false, head.fields[facial_hair_colour]);
+    return n >= 0 ? n : a.closest_rostral(head.fields[gender], tone, hl_style, hl_colour, head.fields[facial_hair_style], head.fields[eyebrow_style], head.fields[facial_hair_colour]);
+}
+// ==== body base ==== (HOST) a Skate 1 body has no eyes part (its heads carry them: Correct empties the slot), so a skater built with one
+// and then given Skate 3's (or Skate 2's) head again needs eyes back: Skate 3's of its gender in the record's eye colour, else the default
+int eyes_in_colour(const PartDb& parts, const AttribDb& attrib, const Record& r) {
+    const auto want = record_colour_value(attrib, r, 6);
+    const auto gender_of = r.male ? PartDb::male : PartDb::female;
+    for (const int i : parts.by_slot[organ]) {
+        const auto& p = parts.parts[static_cast<std::size_t>(i)];
+        if (p.source == CosmeticSource::skate3 && parts.gender(p) == gender_of && !want.empty() && parts.text(p, eye_colour) == want) return i;
+    }
+    return Assembler{parts}.default_part(organ, r.male);
+}
 Record corrected_record(const PartDb& parts, const AttribDb& attrib, Record r, bool going_into_game) {
     Player pl = r.installed;
-    Assembler{parts}.correct(pl, r, parts.index(record_colour_value(attrib, r, 1)), parts.index(record_colour_value(attrib, r, 2)), going_into_game);
+    const auto a = body_assembler(parts, r);
+    // the skin tone: the skin colour's value (light / dark); a Skate 1 body's own tone for that colour (skate1_tone)
+    const auto tone = a.body == CosmeticSource::skate1 ? parts.index("s1:tone" + std::to_string(skate1_tone(attrib, r))) : parts.index(record_colour_value(attrib, r, 2));
+    a.correct(pl, r, parts.index(record_colour_value(attrib, r, 1)), tone, going_into_game);
     r.installed = pl;
     for (int slot = 0; slot < slot_count; ++slot) // ==== multi-select ==== (HOST) a slot Correct emptied (a top that takes the necklace off) has no others either
         if (multi_slot(slot) && r.installed[static_cast<std::size_t>(slot)] < 0) r.extras[static_cast<std::size_t>(slot)].clear();
@@ -1713,6 +1983,51 @@ Record corrected_record(const PartDb& parts, const AttribDb& attrib, Record r, b
         if (i < 0 || !parts.parts[static_cast<std::size_t>(i)].flag(is_logoable)) r.remove_stamp(key);
     }
     return r;
+}
+// ==== foreign cosmetics ==== (HOST) record_from_save leaves a slot empty when its part is not in the database: an item of Skate 2 /
+// Skate 1 whose game is not set up here takes the slot's default part instead (as ensure_loaded does for the saved skater), so a
+// swapped-in setup keeps a top / pants / hair. Returns how many slots took one.
+int default_unloaded_foreign(const PartDb& parts, const CacRecordData& data, Record& r) {
+    int n = 0;
+    for (int s = 0; s < slot_count; ++s) {
+        const auto& id = data.installed[static_cast<std::size_t>(s)];
+        if (r.installed[static_cast<std::size_t>(s)] >= 0 || !id.valid() || foreign_model_source(id.model) == CosmeticSource::skate3) continue;
+        r.installed[static_cast<std::size_t>(s)] = Assembler{parts}.default_part(s, r.male);
+        std::cout << "CAS_RECORD " << slot_name(s) << " " << hex16(id.model) << " / " << hex16(id.material)
+                  << " is an item of another game that is not set up (config.ini skate2_data / skate1_data): the slot's default part instead\n";
+        ++n;
+    }
+    return n;
+}
+// ==== foreign cosmetics ==== (HOST) `r` (corrected) with the parts of the sources in `missing` changed for their slot's default part
+// and corrected again; false when it wears none of them (CasSession::profile_text_without)
+bool without_sources(const PartDb& parts, const AttribDb& attrib, Record& r, unsigned missing) {
+    const auto gone = [&](int i) {
+        return i >= 0 && (missing & foreign_source_bit(foreign_model_source(std::strtoull(parts.parts[static_cast<std::size_t>(i)].model.c_str(), nullptr, 16)))) != 0;
+    };
+    bool changed = false;
+    // ==== body base ==== a body of a game that is missing: the nearest Skate 3 head; its arms, legs, eyes and bare torso follow it in
+    // Correct (the same cut / colour of Skate 3's), not the slot's default
+    if (gone(r.installed[rostral]))
+        if (const int n = body_head(parts, attrib, r, CosmeticSource::skate3); n >= 0) {
+            r.installed[rostral] = n;
+            if (r.installed[organ] < 0) r.installed[organ] = eyes_in_colour(parts, attrib, r); // (a Skate 1 body's skater has none)
+            changed = true;
+        }
+    for (int s = 0; s < slot_count; ++s) {
+        auto& extras = r.extras[static_cast<std::size_t>(s)];
+        const auto before = extras.size();
+        std::erase_if(extras, gone);
+        changed = changed || extras.size() != before;
+        if (gone(r.installed[static_cast<std::size_t>(s)])) {
+            const auto& p = parts.parts[static_cast<std::size_t>(r.installed[static_cast<std::size_t>(s)])];
+            if (s == organ || s == arm || s == leg || (s == outer_torso && p.flag(is_skinned))) { changed = true; continue; } // ==== body base ==== Correct
+            r.installed[static_cast<std::size_t>(s)] = Assembler{parts}.default_part(s, r.male);
+            changed = true;
+        }
+    }
+    if (changed) r = corrected_record(parts, attrib, std::move(r), true);
+    return changed;
 }
 } // namespace
 
@@ -1771,13 +2086,42 @@ bool CasSession::dress_new_player(int part) {
     return true;
 }
 
+// ==== body base ==== (HOST, create_skater.hpp)
+CosmeticSource CasSession::body() const { return body_source(parts, record); }
+std::vector<CosmeticSource> CasSession::body_sources() const {
+    std::vector<CosmeticSource> out{CosmeticSource::skate3};
+    const auto want = parts.index(record.male ? "male" : "female");
+    for (const auto s : {CosmeticSource::skate2, CosmeticSource::skate1})
+        for (const int i : parts.by_slot[rostral])
+            if (const auto& p = parts.parts[static_cast<std::size_t>(i)]; p.source == s && p.fields[gender] == want && p.fields[skin_tone] != missing16) {
+                out.push_back(s);
+                break;
+            }
+    return out;
+}
+bool CasSession::set_body(CosmeticSource source) {
+    const int h = record.installed[rostral];
+    if (!loaded || h < 0) return false;
+    const auto& head = parts.parts[static_cast<std::size_t>(h)];
+    if (head.source == source) return false;
+    const int n = body_head(parts, attrib, record, source);
+    if (n < 0) return false;
+    std::cout << "CAS_BODY " << slot_name(rostral) << " " << head.model << " / " << head.material << " -> " << parts.parts[static_cast<std::size_t>(n)].model << " / "
+              << parts.parts[static_cast<std::size_t>(n)].material << " (" << cosmetic_source_title(source) << "'s body)\n";
+    record.installed[rostral] = n;
+    // eyes for a body that wears them (a record saved with Skate 1's body, which has none, comes back without)
+    if (source != CosmeticSource::skate1 && record.installed[organ] < 0) record.installed[organ] = eyes_in_colour(parts, attrib, record);
+    preview = -1;
+    ++revision;
+    return true;
+}
 bool CasSession::bare_torso() {
-    const Assembler a{parts};
+    const auto a = body_assembler(parts, record); // ==== body base ==== the body's own bare torso
     const Part* ref = a.part(record.installed[arm]);
     if (!ref) return false;
     for (const int i : parts.by_slot[outer_torso]) {
         const auto& p = parts.parts[static_cast<std::size_t>(i)];
-        if (!p.flag(is_skinned) || p.fields[gender] != ref->fields[gender]) continue;
+        if (!p.flag(is_skinned) || p.fields[gender] != ref->fields[gender] || !a.body_part(p)) continue;
         const int id = a.alternate_skin(i, ref->fields[skin_tone], ref->fields[skin_normal]);
         if (id < 0) return false;
         record.installed[outer_torso] = id;
@@ -1812,7 +2156,22 @@ std::optional<CacRecordData> CasSession::slot_record(int slot) const {
 }
 std::optional<std::string> CasSession::record_text(const CacRecordData& data) const {
     if (!loaded || !data.unparsed.empty() || !cac_record_valid(data)) return std::nullopt;
-    return record_profile_text(parts, attrib, corrected_record(parts, attrib, record_from_save(data, parts, attrib, morph_defaults(attrib)), true));
+    auto r = record_from_save(data, parts, attrib, morph_defaults(attrib));
+    default_unloaded_foreign(parts, data, r); // ==== foreign cosmetics ====
+    return record_profile_text(parts, attrib, corrected_record(parts, attrib, std::move(r), true));
+}
+std::string CasSession::profile_text_without(unsigned missing) const {
+    if (!loaded || !missing) return {};
+    auto r = built(true);
+    return without_sources(parts, attrib, r, missing) ? record_profile_text(parts, attrib, r) : std::string();
+}
+std::optional<std::string> CasSession::record_text_without(const CacRecordData& data, unsigned missing) const {
+    if (!loaded || !missing || !data.unparsed.empty() || !cac_record_valid(data)) return std::nullopt;
+    auto r = record_from_save(data, parts, attrib, morph_defaults(attrib));
+    default_unloaded_foreign(parts, data, r);
+    r = corrected_record(parts, attrib, std::move(r), true);
+    if (!without_sources(parts, attrib, r, missing)) return std::nullopt;
+    return record_profile_text(parts, attrib, r);
 }
 std::optional<std::string> CasSession::slot_profile_text(int slot) const {
     if (!loaded) return std::nullopt;
@@ -1831,6 +2190,7 @@ bool CasSession::swap_in(const CacRecordData& data) {
         return false;
     }
     record = record_from_save(data, parts, attrib, morph_defaults(attrib));
+    default_unloaded_foreign(parts, data, record); // ==== foreign cosmetics ==== a setup's item of a game not set up here
     undo = record;
     closet = {};
     preview = -1;
@@ -1865,6 +2225,10 @@ std::string record_profile_text(const PartDb& parts, const AttribDb& attrib, con
         // ==== every item recolourable ==== (HOST) a colour deck under a hex colour (the lightest colour deck: set_colour) is tinted by it
         if (target < 0 && c == 11 && r.installed[skate_board] >= 0 && hex_colour(r.colours[11])) target = skate_board;
         if (target < 0) continue;
+        // ==== body base ==== (HOST) Skate 1's skin maps are pale and its skin program tints them (characterskin.psh: cDiffuse x diffuse_tint,
+        // a material setting); untinted they drew near white. The skin colour picked the map's tone (skate1_tone, its lightness): the tint
+        // gives its hue at one brightness, so a dark tone is not darkened twice
+        const bool skate1_skin = c >= 2 && c <= 5 && parts.parts[static_cast<std::size_t>(r.installed[static_cast<std::size_t>(target)])].source == CosmeticSource::skate1;
         const int zone = colour_zone(c); // GetColourZoneForComponent 0x82541310
         // ==== hex colours ==== (HOST) a preset or a hex colour; an item tinted whole (and any deck) takes only a colour picked for it
         // and says so ("whole": CasLiveSkater multiplies its whole image, not the program's colour mask)
@@ -1883,6 +2247,11 @@ std::string record_profile_text(const PartDb& parts, const AttribDb& attrib, con
                 if (const auto* d = zone_colour(attrib, r, zone)) name = d->name;
             std::array<float, 3> b{}, h{};
             if (!colour_tones(attrib, zone, name, b, h)) continue;
+            if (skate1_skin) { // ==== body base ==== the hue of the skin colour at one brightness (the Skate 1 tone's map gives the lightness)
+                const float lum = .299f * b[0] + .587f * b[1] + .114f * b[2];
+                const float f = .72f / std::max(lum, .05f);
+                for (std::size_t q = 0; q < 3; ++q) { b[q] = std::min(1.f, b[q] * f); h[q] = std::min(1.f, h[q] * f); }
+            }
             out << "tint\t" << (k == 0 ? std::string(slot_name(target)) : extra_slot_name(target, k)) << '\t' << b[0] << ',' << b[1] << ',' << b[2] << '\t'
                 << h[0] << ',' << h[1] << ',' << h[2] << (whole ? "\twhole" : "") << '\n';
         }
@@ -1893,11 +2262,11 @@ std::string record_profile_text(const PartDb& parts, const AttribDb& attrib, con
     if (const int top = r.installed[outer_torso]; top >= 0) {
         const auto& worn = parts.parts[static_cast<std::size_t>(top)];
         const bool shaped = custom_cosmetic_shape(hex64(worn.model), hex64(worn.material)).has_value(); // its mesh, or a mesh wear style's
-        const Assembler a{parts};
+        const auto a = body_assembler(parts, r); // ==== body base ==== the body's own bare torso
         if (const Part* ref = shaped ? a.part(r.installed[arm]) : nullptr)
             for (const int i : parts.by_slot[outer_torso]) {
                 const auto& p = parts.parts[static_cast<std::size_t>(i)];
-                if (!p.flag(is_skinned) || p.fields[gender] != ref->fields[gender]) continue;
+                if (!p.flag(is_skinned) || p.fields[gender] != ref->fields[gender] || !a.body_part(p)) continue;
                 if (const int bare = a.alternate_skin(i, ref->fields[skin_tone], ref->fields[skin_normal]); bare >= 0)
                     out << "skin\t" << slot_name(outer_torso) << '\t' << parts.parts[static_cast<std::size_t>(bare)].model << '\t'
                         << parts.parts[static_cast<std::size_t>(bare)].material << '\n';
@@ -1968,7 +2337,8 @@ void CasSession::set_colour(int colour_slot, const std::string& name) {
         if (parts.text(cur, eye_colour) != value)
             for (const int i : parts.by_slot[organ]) {
                 const auto& p = parts.parts[static_cast<std::size_t>(i)];
-                if (p.fields[gender] == cur.fields[gender] && parts.text(p, eye_colour) == value) { installed[organ] = i; break; }
+                // ==== body base ==== (HOST) among the eyes of the game the worn eyes are of
+                if (p.fields[gender] == cur.fields[gender] && p.source == cur.source && parts.text(p, eye_colour) == value) { installed[organ] = i; break; }
             }
     }
     // ==== hex colours ==== (HOST) a deck tinted whole (a pack deck, a graphic deck) keeps itself and takes the colour as a tint
@@ -2126,8 +2496,11 @@ void CreateSkaterScreen::update_logo_footer() {
     auto& root = movie->root();
     if (auto* old = root.child("customLogoControls")) movie->remove(*old); // the earlier free-standing hint line
     const bool multi = multi_list(); // ==== multi-select ==== (HOST) the ring / necklace lists show an X hint too
-    if (top() != m_custom_logos && !multi) { logo_buttons_shown_ = false; logo_buttons_stale_ = false; logo_buttons_multi_ = false; return; }
-    if (logo_buttons_shown_ && !logo_buttons_stale_ && logo_buttons_unlimited_ == s_.fe.unlimited_logo_scaling && logo_buttons_multi_ == multi) return;
+    // ==== foreign cosmetics ==== (HOST) a part list shows Y Filter when it holds items of more than one source
+    const bool filter = top() == m_part_thumbs && !picking_undershirt() && open_filter && list_sources_.count() > 1;
+    if (top() != m_custom_logos && !multi && !filter) { logo_buttons_shown_ = false; logo_buttons_stale_ = false; logo_buttons_multi_ = false; logo_buttons_filter_ = false; return; }
+    if (logo_buttons_shown_ && !logo_buttons_stale_ && logo_buttons_unlimited_ == s_.fe.unlimited_logo_scaling && logo_buttons_multi_ == multi &&
+        logo_buttons_filter_ == filter) return;
     logo_buttons_stale_ = false;
     // The strip is createskater's mCreateSkater.panel (UpdateButtonHelp: ClearButtonItems, AddButtonItem("B", text),
     // AddButtonItem("A", text), RefreshButtonHelp). Rebuild it the same way and append X and Y after A, the order retail's
@@ -2143,7 +2516,7 @@ void CreateSkaterScreen::update_logo_footer() {
         panel = search(search, root);
     }
     if (!panel) return;
-    const auto& m = kMenus[multi ? m_part_thumbs : m_custom_logos];
+    const auto& m = kMenus[multi || filter ? m_part_thumbs : m_custom_logos];
     const char* b_text = m.b_type == 1 ? "ID_CAC_EXIT" : m.b_type == 2 ? "ID_COMMON_BACK" : m.b_type == 3 ? "ID_CAC_CHANGE_GRAPHIC" : "#";
     const char* a_text = multi ? "#Toggle" : m.a_text == 1 ? "ID_COMMON_SELECT" : m.a_text == 2 ? "ID_COMMON_ACCEPT" : "#";
     const auto item = [&](const char* button, std::string text) {
@@ -2154,15 +2527,17 @@ void CreateSkaterScreen::update_logo_footer() {
     if (std::string_view(b_text) != "#") item("B", b_text);
     if (std::string_view(a_text) != "#") item("A", a_text);
     if (multi) item("X", "#Colour");
-    else {
+    else if (!filter) {
         item("X", "#Delete");
         item("Y", s_.fe.unlimited_logo_scaling ? "#Unlimited: On" : "#Unlimited: Off");
     }
+    if (filter) item("Y", "#Filter");
     movie->call_method(AptValue::of(panel), "RefreshButtonHelp", {});
     movie->flush_actions();
     logo_buttons_shown_ = true;
     logo_buttons_unlimited_ = s_.fe.unlimited_logo_scaling;
     logo_buttons_multi_ = multi;
+    logo_buttons_filter_ = filter;
 }
 void CreateSkaterScreen::push(int menu) {
     if (menu == s_.fe.search_menu) end_search(); // ==== menu search ==== a list entered again starts unfiltered
@@ -2210,6 +2585,8 @@ bool CreateSkaterScreen::filter_slot(int f, int slot) const {
     case f_pants: return slot == pants;
     case f_glasses: return slot == glasses;
     case f_wrist: return slot == wrist_item;
+    case f_belts: return slot == belt; // ==== foreign cosmetics ==== (HOST)
+    case f_props: return slot == equipment; // ==== marquee items ==== (HOST)
     case f_piercings: case f_ear_left: case f_ear_right: case f_brow_left: case f_brow_right: case f_nose_left: case f_nose_middle: case f_nose_right: case f_lip:
         return slot == piercings;
     case f_jewellery: return slot == jewellery;
@@ -2242,14 +2619,14 @@ bool CreateSkaterScreen::accept(int f, const Part& p) const {
     case f_lip: return false; // Lip Piercings: no part carries a lip location (I)
     case f_hair_style: return field(hair_model_type) == "full";
     case f_eyebrow_style: case f_facial_hair_style: { // 0x825F3DA8 / 0x825F3F38: heads like the current one but this style
-        if (!cur) return false;
+        if (!cur || p.source != cur->source) return false; // ==== body base ==== (HOST) the heads of the body's game
         const auto same = [&](Field k) { return p.fields[k] == cur->fields[k]; };
         if (!same(gender) || !same(skin_tone) || !same(hairline_shadow_colour) || !same(hairline_shadow_style)) return false;
         if (f == f_facial_hair_style) return same(eyebrow_style);
         if (!same(facial_hair_style)) return false;
         return !(s_.record.male && field(eyebrow_style) == "style7");
     }
-    case f_skin_normal: return cur && p.fields[skin_tone] == cur->fields[skin_tone];
+    case f_skin_normal: return cur && p.source == cur->source && p.fields[skin_tone] == cur->fields[skin_tone];
     case f_new: return false;    // NewFilter: nothing is new without a career save (HOST)
     case f_owned: return true;   // OwnedFilter: costs are not charged (every unlocked part is owned, HOST)
     case f_locked: return false; // LockedFilter: every progression unlock is unlocked (HOST)
@@ -2258,11 +2635,12 @@ bool CreateSkaterScreen::accept(int f, const Part& p) const {
     default: return !p.flag(is_used_in_game); // the slot filters 0x825F3230
     }
 }
-void CreateSkaterScreen::update_parts_list() { // UpdatePartsList 0x82603480 -> CASSimManager::GetParts 0x825368A8
+void CreateSkaterScreen::update_parts_list(bool by_source) { // UpdatePartsList 0x82603480 -> CASSimManager::GetParts 0x825368A8
     parts_.clear();
     const auto& db = s_.parts;
     const auto hidden = hidden_unlocks(s_);
     const auto is_hidden = [&](std::uint16_t id) { return id != missing16 && std::find(hidden.begin(), hidden.end(), id) != hidden.end(); };
+    list_sources_.bits = 0;
     for (int slot = 0; slot < slot_count; ++slot) {
         if (!filter_slot(part_filter_, slot)) continue;
         for (const int i : db.by_slot[static_cast<std::size_t>(slot)]) {
@@ -2275,8 +2653,13 @@ void CreateSkaterScreen::update_parts_list() { // UpdatePartsList 0x82603480 -> 
             if (is_hidden(p.fields[unlock]) || is_hidden(p.fields[sponsor_unlock])) continue;
             if (extra_filter_ != f_all && !accept(extra_filter_, p)) continue;
             parts_.push_back(i);
+            list_sources_.set(p.source, true);
         }
     }
+    // ==== foreign cosmetics ==== (HOST) the Y filter: a source switched off shows no item, in an item grid that holds items of more than one
+    // source; a list of one source's items only (Body Mods' tattoos: Skate 3's) is never emptied by it, and the selector screens (Hair's
+    // Style, Facial Hair, brows, body shape: no Y there) list every source
+    if (by_source && list_sources_.count() > 1) std::erase_if(parts_, [&](int i) { return !s_.shown.has(db.parts[static_cast<std::size_t>(i)].source); });
     // PruneWearStyles 0x82539188: decks, pants, hats and shirts keep one entry per wear-style group - its IsDefaultWearStyle member
     // where it has one, else its first member, moved to the end (first-seen order)
     std::vector<int> pruned;
@@ -2325,6 +2708,10 @@ void CreateSkaterScreen::sort_parts(std::vector<int>& list) const { // SortPartL
     list.insert(list.end(), rest.begin(), rest.end());
     list.insert(list.end(), skate.begin(), skate.end());
     list.insert(list.end(), unbranded.begin(), unbranded.end());
+    // ==== foreign cosmetics ==== (HOST) each game's items together: Skate 3's, then Skate 2's, then Skate 1's
+    std::stable_sort(list.begin(), list.end(), [&](int a, int b) {
+        return static_cast<int>(db.parts[static_cast<std::size_t>(a)].source) < static_cast<int>(db.parts[static_cast<std::size_t>(b)].source);
+    });
     // ==== Custom Cosmetics ==== (HOST) the packs' items first in their grid, in pack order, so a player finds them at once
     std::stable_partition(list.begin(), list.end(), [&](int i) {
         return i >= 0 && is_custom_cosmetic_material(std::strtoull(db.parts[static_cast<std::size_t>(i)].material.c_str(), nullptr, 16));
@@ -2438,6 +2825,7 @@ std::string CreateSkaterScreen::part_status(int part) const { // GetPartStatus 0
     if (accept(f_locked, p)) return "locked";
     if (accept(f_dlc, p)) return "dlc";
     if (is_custom_cosmetic_thumbnail(p.thumbnail)) return "dlc"; // ==== Custom Cosmetics ==== its icon: the S3CE mark (shape_override)
+    if (p.source == CosmeticSource::skate2 || p.source == CosmeticSource::skate1 || p.source == CosmeticSource::marquee) return "dlc"; // ==== foreign cosmetics ==== its icon: S2 / S1 / MQ (shape_override)
     return "none";
 }
 
@@ -2448,7 +2836,7 @@ std::string CreateSkaterScreen::part_status(int part) const { // GetPartStatus 0
 // left out; the tile's own transform and fades apply (draw.place, draw.alpha).
 bool CreateSkaterScreen::shape_override(const AptInstance& inst, const CustomControlDraw& draw) const {
     if (colour_bar(inst, draw)) return true; // ==== hex colours ==== the sliders' gradient bars and knobs
-    if (!custom_item_icon) return false;
+    if (!custom_item_icon && !game_item_badges) return false;
     static const bool trace = [] { // HOST diagnostic: SKATE3_CAS_ICON_TRACE=1 logs the tile shapes seen (once each) and the badges drawn
         char* e = nullptr; std::size_t n = 0;
         const bool on = _dupenv_s(&e, &n, "SKATE3_CAS_ICON_TRACE") == 0 && e && *e;
@@ -2487,7 +2875,18 @@ bool CreateSkaterScreen::shape_override(const AptInstance& inst, const CustomCon
     };
     find(*icon->parent());
     const auto slash = asset.find_last_of("\\/");
-    if (asset.empty() || !is_custom_cosmetic_thumbnail(slash == std::string::npos ? asset : asset.substr(slash + 1))) {
+    // the badge: a custom item's S3CE mark, or a Skate 2 / Skate 1 item's "S2" / "S1" text (its picture is "fe\cas\skate2\..." / "fe\cas\skate1\...")
+    const std::optional<AptTextureBinding>* badge = nullptr;
+    std::string_view label; // set: typed in the movie's font instead of the S3CE texture
+    if (custom_item_icon && !asset.empty() && is_custom_cosmetic_thumbnail(slash == std::string::npos ? asset : asset.substr(slash + 1))) badge = &custom_item_icon;
+    else if (game_item_badges) {
+        auto folders = asset;
+        std::replace(folders.begin(), folders.end(), '\\', '/');
+        if (folders.find("/skate2/") != std::string::npos) label = "S2";
+        else if (folders.find("/skate1/") != std::string::npos) label = "S1";
+        else if (folders.find("/marquee/") != std::string::npos) label = "MQ"; // ==== marquee items ====
+    }
+    if (!badge && label.empty()) {
         note("not-custom(" + asset + ")");
         return false;
     }
@@ -2509,13 +2908,63 @@ bool CreateSkaterScreen::shape_override(const AptInstance& inst, const CustomCon
         std::cout << "CAS_ICON " << icon->parent()->name() << ' ' << asset << " shape " << inst.character_id() << " box " << x0 << ',' << y0
                   << ' ' << x1 << ',' << y1 << " elements " << shape->elements.size() << '\n';
     const std::uint32_t start = static_cast<std::uint32_t>(draw.vertices.size());
+    if (!label.empty()) { // ==== foreign cosmetics ==== the game's name in the movie's own font (the Futura bitmap font the tile text uses), light blue, fitted to the glyph's box
+        const AptFontBinding* font = nullptr;
+        for (const AptInstance* at = &inst; at && !font; at = at->parent()) {
+            const auto& fonts = at->movie().fonts;
+            for (const char* family : {"Futura Std Medium", "Futura Std Heavy"})
+                if (const auto it = fonts.find(family); it != fonts.end()) { font = &it->second; break; }
+            if (!font && !fonts.empty()) {
+                const auto it = fonts.find(at->movie().fallback_font);
+                font = &(it != fonts.end() ? it : fonts.begin())->second;
+            }
+        }
+        if (!font) return true;
+        const auto& metrics = font->metrics;
+        const float em = metrics.size > 0.f ? (metrics.weight >= 700.f ? metrics.size - 1.f : metrics.size) * 96.f / 72.f : std::max(1.f, metrics.line_height);
+        constexpr float reference = 100.f; // laid out at this height, then fitted
+        const float scale = font->native_layout ? reference * font->native_layout->scale_x : reference / em;
+        const float scale_y = font->native_layout ? reference * font->native_layout->scale_y : scale;
+        const float atlas_w = static_cast<float>(std::max(1u, font->atlas.width)), atlas_h = static_cast<float>(std::max(1u, font->atlas.height));
+        struct Quad { float x0, y0, x1, y1, u0, v0, u1, v1; };
+        std::vector<Quad> quads;
+        float pen = 0.f, ink_x0 = 1e9f, ink_y0 = 1e9f, ink_x1 = -1e9f, ink_y1 = -1e9f;
+        for (const char ch : label) {
+            const auto* g = metrics.mapped_glyph(static_cast<std::uint16_t>(ch));
+            if (!g) continue;
+            const float gx = pen + g->x_offset * scale, gy = metrics.ascent * scale_y + g->y_offset * scale_y;
+            quads.push_back({gx, gy, gx + g->width * scale, gy + g->height * scale_y, g->u / atlas_w, g->v / atlas_h, (g->u + g->width) / atlas_w, (g->v + g->height) / atlas_h});
+            ink_x0 = std::min(ink_x0, quads.back().x0); ink_x1 = std::max(ink_x1, quads.back().x1);
+            ink_y0 = std::min(ink_y0, quads.back().y0); ink_y1 = std::max(ink_y1, quads.back().y1);
+            pen += g->advance * scale;
+        }
+        if (quads.empty() || ink_x1 <= ink_x0 || ink_y1 <= ink_y0) return true;
+        const float fit = std::min(2.f * half * 1.0f / (ink_x1 - ink_x0), 2.f * half * 0.52f / (ink_y1 - ink_y0)); // user 2026-12-01: "make the font smaller thats a little big": about half the glyph box's height
+        const float mx = (ink_x0 + ink_x1) * .5f, my = (ink_y0 + ink_y1) * .5f;
+        const float tint[3]{165.f / 255.f, 220.f / 255.f, 1.f};
+        for (const auto& q : quads) {
+            const auto corner_at = [&](float x, float y, float u, float v) {
+                render::UiVertex vertex;
+                draw.place(cx + (x - mx) * fit, cy + (y - my) * fit, vertex);
+                vertex.uv[0] = u; vertex.uv[1] = v;
+                for (int k = 0; k < 3; ++k) vertex.colour[k] = tint[k];
+                vertex.colour[3] = std::clamp(draw.alpha, 0.f, 1.f);
+                vertex.texture = font->atlas.slot;
+                draw.vertices.push_back(vertex);
+            };
+            corner_at(q.x0, q.y0, q.u0, q.v0); corner_at(q.x1, q.y0, q.u1, q.v0); corner_at(q.x1, q.y1, q.u1, q.v1);
+            corner_at(q.x0, q.y0, q.u0, q.v0); corner_at(q.x1, q.y1, q.u1, q.v1); corner_at(q.x0, q.y1, q.u0, q.v1);
+        }
+        draw.batches.push_back(render::UiBatch{start, static_cast<std::uint32_t>(quads.size() * 6), false});
+        return true;
+    }
     const auto corner = [&](float u, float v) {
         render::UiVertex vertex;
         draw.place(cx - half + 2.f * half * u, cy - half + 2.f * half * v, vertex);
         vertex.uv[0] = u; vertex.uv[1] = v;
         for (int k = 0; k < 3; ++k) vertex.colour[k] = 1.f;
         vertex.colour[3] = std::clamp(draw.alpha, 0.f, 1.f);
-        vertex.texture = custom_item_icon->slot;
+        vertex.texture = (*badge)->slot;
         draw.vertices.push_back(vertex);
     };
     corner(0.f, 0.f); corner(1.f, 0.f); corner(1.f, 1.f);
@@ -2610,7 +3059,7 @@ void CreateSkaterScreen::set_screen_state(int menu) { // SetScreenState 0x82600A
         break;
     }
     case m_part_thumbs: {
-        update_parts_list();
+        update_parts_list(true);
         int slot = -1;
         for (int sl = 0; sl < slot_count; ++sl) if (filter_slot(part_filter_, sl)) slot = sl;
         if (slot >= 0 && picking_undershirt()) {
@@ -2801,7 +3250,34 @@ std::string CreateSkaterScreen::part_description(int p) const {
         const auto key = upper("ID_CAC_PART_" + s_.parts.text(q, model_name) + "_" + s_.parts.text(q, material_variant_name));
         if (localize && localize(key) != std::u16string(key.begin(), key.end())) return key;
     }
+    // ==== foreign cosmetics ==== an item of Skate 2 / Skate 1 the game's text does not name: its model and picture in words
+    if (part.source == CosmeticSource::skate2 || part.source == CosmeticSource::skate1)
+        return "#" + foreign_item_name(s_.parts.text(part, model_name), s_.parts.text(part, material_variant_name));
+    if (part.source == CosmeticSource::marquee) return "#" + marquee_item_name(s_.parts.text(part, model_name)); // ==== marquee items ====
     return upper(std::string("ID_CAC_COMPONENT_TYPE_") + slot_name(part.slot));
+}
+
+// ==== foreign cosmetics ==== (HOST) Hair's Style selector names a Skate 2 / Skate 1 cut: Skate 3's name of the style when its text has
+// one (ID_CAC_HAIRSTYLE_<STYLE>), else the style's own word; then the game. (Skate 1's cuts are coloured by the colour row as Skate 3's are.)
+std::string CreateSkaterScreen::foreign_hair_label(const Part& part) const {
+    const auto& db = s_.parts;
+    auto style = db.text(part, hair_style);
+    if (const auto colon = style.find(':'); colon != std::string::npos) style.erase(0, colon + 1);
+    const auto words = [](std::string s) {
+        std::string out;
+        bool start = true;
+        for (const char c : s) {
+            if (c == '_' || c == ' ') { if (!out.empty() && out.back() != ' ') out += ' '; start = true; continue; }
+            out += static_cast<char>(start ? std::toupper(static_cast<unsigned char>(c)) : std::tolower(static_cast<unsigned char>(c)));
+            start = false;
+        }
+        return out;
+    };
+    std::string name = words(style);
+    const auto key = halify("ID_CAC_HAIRSTYLE_" + style);
+    if (localize)
+        if (const auto text = localize(key); !text.empty() && text != std::u16string(key.begin(), key.end())) name = fe_utf8(text);
+    return "#" + name + (part.source == CosmeticSource::skate1 ? " (Skate 1)" : " (Skate 2)");
 }
 
 // ==== menu search ==== (HOST, menu_search.hpp)
@@ -2914,8 +3390,13 @@ std::string CreateSkaterScreen::thumbnail(int index) const { // GetThumbnailFile
     const int p = index >= 0 && static_cast<std::size_t>(index) < parts_.size() ? parts_[static_cast<std::size_t>(index)] : -1;
     if (p == kRemove) return "fe\\cas\\general\\remove";
     if (p < 0) return "no_image";
-    auto t = s_.parts.parts[static_cast<std::size_t>(p)].thumbnail;
+    const auto& part = s_.parts.parts[static_cast<std::size_t>(p)];
+    auto t = part.thumbnail;
     if (t.starts_with("*/")) t = (s_.record.male ? "male" : "female") + t.substr(1);
+    // ==== foreign cosmetics ==== "<game>/<material>/<gender>/<slot>/<name>": the host's thumbnail pool reads Skate 2's own picture (or
+    // makes one from the item's diffuse map)
+    if (part.source == CosmeticSource::skate2 || part.source == CosmeticSource::skate1 || part.source == CosmeticSource::marquee) // ==== marquee items ====
+        t = std::string(part.source == CosmeticSource::skate2 ? "skate2/" : part.source == CosmeticSource::skate1 ? "skate1/" : "marquee/") + part.material + "/" + t;
     std::replace(t.begin(), t.end(), '/', '\\');
     return "fe\\cas\\" + t;
 }
@@ -3285,7 +3766,10 @@ std::string CreateSkaterScreen::string_value(int index) const { // GetStringValu
     case 63: { const int p = list_part(); if (p < 0) return "#SkinToneNotTaggedError";
                const auto& v = db.text(db.parts[static_cast<std::size_t>(p)], skin_normal); return v.empty() ? "#SkinToneNotTaggedError" : halify("ID_CAC_SKINTONE_" + v); }
     case 65: { const int p = list_part(); if (p == kRemove) return "ID_CAC_HAIRSTYLE_BALD"; if (p < 0) return "#";
-               return halify("ID_CAC_HAIRSTYLE_" + db.text(db.parts[static_cast<std::size_t>(p)], hair_style)); }
+               const auto& part = db.parts[static_cast<std::size_t>(p)];
+               if (part.source == CosmeticSource::skate2 || part.source == CosmeticSource::skate1) return foreign_hair_label(part); // ==== foreign cosmetics ====
+               if (part.source == CosmeticSource::marquee) return "#" + marquee_item_name(db.text(part, model_name)); // ==== marquee items ====
+               return halify("ID_CAC_HAIRSTYLE_" + db.text(part, hair_style)); }
     case 67: { const int p = list_part(); if (p < 0) return "#FacialHairStyleNotTaggedError";
                const auto& v = db.text(db.parts[static_cast<std::size_t>(p)], facial_hair_style); return v.empty() ? "#FacialHairStyleNotTaggedError" : halify("ID_CAC_FACIAL_HAIR_" + v); }
     case 80: { const int p = list_part(); if (p < 0) return "#BrowStyleNotTaggedError";
@@ -3300,6 +3784,7 @@ std::string CreateSkaterScreen::string_value(int index) const { // GetStringValu
         if (slot < 0) return "#";
         return "#" + hex_colour_name(hsv_dirty_ && slot == hsv_slot_ ? hsv_to_rgb(hsv_) : colour_rgb(slot));
     }
+    case 122: return std::string("#") + cosmetic_source_title(s_.body()); // ==== body base ====
     default: return "#";
     }
 }
@@ -3323,19 +3808,19 @@ int CreateSkaterScreen::bare_pants_part() const {
 }
 int CreateSkaterScreen::bare_torso_part() const {
     const auto& rec = s_.record;
-    const Assembler a{s_.parts};
+    const auto a = body_assembler(s_.parts, rec); // ==== body base ==== the body's own bare torso
     const Part* ref = a.part(rec.installed[arm]);
     if (!ref) ref = a.part(s_.undo.installed[outer_torso]);
     if (ref)
         for (const int i : s_.parts.by_slot[outer_torso]) {
             const auto& p = s_.parts.parts[static_cast<std::size_t>(i)];
-            if (p.flag(is_skinned) && p.fields[gender] == ref->fields[gender]) return a.alternate_skin(i, ref->fields[skin_tone], ref->fields[skin_normal]);
+            if (p.flag(is_skinned) && p.fields[gender] == ref->fields[gender] && a.body_part(p)) return a.alternate_skin(i, ref->fields[skin_tone], ref->fields[skin_normal]);
         }
     return -1;
 }
 void CreateSkaterScreen::remove(int slot, bool discard) { // CASSimManager::RemovePart 0x825377E0
     auto& rec = s_.record;
-    const Assembler a{s_.parts};
+    const auto a = body_assembler(s_.parts, rec); // ==== body base ====
     if (discard && slot == hair) // bald: the head without a hairline shadow
         if (const Part* r = a.part(rec.installed[rostral]))
             rec.installed[rostral] = a.find_rostral(r->fields[gender], r->fields[skin_tone], s_.parts.index("0"), r->fields[hairline_shadow_colour], r->fields[facial_hair_style], r->fields[eyebrow_style], false);
@@ -3387,6 +3872,14 @@ void CreateSkaterScreen::step_value(int o, int dir) { // ReceiveInput 0x825FC7E8
     case 63: cycle_list(false, -1); break;                 // skin tone (SetSkinNormal)
     case 65: cycle_list(true, hair); break;                // hair style (bald removes the hair)
     case 67: case 80: cycle_list(false, -1); break;        // facial hair / brow style: another head
+    case 122: { // ==== body base ==== (HOST) the next game with a body for the skater (Skate 3, Skate 2, Skate 1), wrapping
+        const auto bodies = s_.body_sources();
+        if (bodies.size() < 2) break;
+        const auto at = std::find(bodies.begin(), bodies.end(), s_.body());
+        const int n = static_cast<int>(bodies.size()), i = at == bodies.end() ? 0 : static_cast<int>(at - bodies.begin());
+        if (s_.set_body(bodies[static_cast<std::size_t>(((i + dir) % n + n) % n)])) changed();
+        break;
+    }
     case 95: { // facial presets (ReceiveInput 0x825FD3BC..5E0): preset numbers 0..the gender's highest, wrapping both ways
         // (left from 0 -> the highest, mr r29,r28 at 0x825FD478; right from the highest -> 0); 0 (custom) restores the undo point
         int highest = 0;
@@ -3862,6 +4355,10 @@ bool CreateSkaterScreen::on_input(FeInput in) { // ReceiveInput 0x825FC7E8
         if (in == FeInput::legend) { default_placement(zone); return false; } // key 4 (Y, "Reset"): the table default
         if (in == FeInput::option) { if (zone == 1) toggle_shirt(); else if (zone == 2) toggle_pants(); return false; } // key 5 (X)
     }
+    if (in == FeInput::legend && menu == m_part_thumbs && !picking_undershirt() && open_filter && list_sources_.count() > 1) { // ==== foreign cosmetics ==== (HOST) Y: the Filter popup
+        open_filter();
+        return false;
+    }
     if (in == FeInput::option && multi_list()) { // ==== multi-select ==== (HOST) X: Edit Clothing (the slot's colour) for the highlighted item, else a worn one
         int target = current_part_;
         if (target < 0)
@@ -3930,6 +4427,16 @@ void CreateSkaterScreen::analog(float left_x, float dpad_x, float left_trigger, 
 }
 void CreateSkaterScreen::update(double seconds) {
     RetailScreen::update(seconds);
+    if (filter_revision_ != s_.filter_revision) { // ==== foreign cosmetics ==== (HOST) the Y filter changed: an open part list is built again
+        filter_revision_ = s_.filter_revision;
+        if (is_open() && top() == m_part_thumbs && !s_.swapping()) {
+            auto& list = menus_[m_part_thumbs];
+            list.current = list.window = 0;
+            set_screen_state(m_part_thumbs);
+            flush_states();
+            events.push_back("cas filter: " + s_.shown.text());
+        }
+    }
     update_logo_footer();
     hide_blurb(colour_rows_ && kMenus[top()].layout == 3); // ==== hex colours ====
     if (popup_screen && popup_screen->is_open()) popup_screen->update(seconds);

@@ -570,12 +570,15 @@ public:
     int default_option = 0;
     std::function<void(int)> chosen;
     std::function<void()> cancelled;
+    void update(double seconds) override;
 protected:
     void on_open() override;
     bool on_input(FeInput) override;
     std::optional<AptValue> native(std::string_view object, std::string_view method, std::span<const AptValue> args) override;
 private:
     int index_ = 0;
+    int pending_moves_ = 0; // up / down taken during the intro, replayed to the movie's picker once it is up
+    bool shown_ = false;    // the first update ran the intro to IntroComplete
 };
 
 class TextEntryPopup final : public RetailScreen {

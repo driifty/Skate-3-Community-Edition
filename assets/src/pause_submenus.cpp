@@ -1153,6 +1153,12 @@ bool OptionsScreen::on_input(FeInput in) {
         }
         return false;
     default:
+        if (in == FeInput::select) // HOST: A on a host selector row steps it (an On / Off row toggles)
+            if (const auto* host = host_row_of(row); host && host->select_toggles && host->change) {
+                play_sound("FE sound 0x1C45EA28");
+                change(row, 1);
+                return false;
+            }
         if (row == row_difficulty && (in == FeInput::select || in == FeInput::up || in == FeInput::down)) return false; // Play Mode swallows them
         update_input(key_of(in));
         return false;
@@ -1920,17 +1926,43 @@ std::optional<AptValue> TextEntryPopup::native(std::string_view object, std::str
 }
 
 // ================================================================ Option popups (popup/sk8popup)
-ChoicePopup::ChoicePopup(std::shared_ptr<const AptMovieContext> movie) : RetailScreen(std::move(movie), "Popup", {"Popup"}) {}
+// HOST rule (user 2026-12-01: "the interaction of the leave menu should be able to be interacted with instantly ... any confirmation menus
+// should be immidiatly interactable"; AGENTS.md "Confirmation menus"): a confirmation takes A / B / up / down from the frame it opens, not
+// once the movie's intro has called Game.IntroComplete (RetailScreen::ready). Up / down during the intro move the option at once; the
+// movie's picker is not up yet, so the moves are replayed to it when it is (update), and its highlight shows the option A picks.
+// (2026-12-01 later, user: "it takes the input but it doesnt like update the UI to say yes but it has it selected make it change
+// immidiatly too") The highlight waited for the intro: the first update now runs the intro to IntroComplete, as ConfirmPopup does
+// (retail shows the popup whole on its first frame, the user's capture), so the picker is up on the first frame drawn and a move
+// made before it is replayed in the same update.
+ChoicePopup::ChoicePopup(std::shared_ptr<const AptMovieContext> movie) : RetailScreen(std::move(movie), "Popup", {"Popup"}) { waits_for_intro_ = false; }
 void ChoicePopup::on_open() {
     index_ = std::clamp(default_option, 0, std::max(0, static_cast<int>(options.size()) - 1));
+    pending_moves_ = 0;
+    shown_ = false;
     queue_state(0);
     if (auto* p = player()) p->root().set_visible(true); // ScreenManager.ShowScreen(id, 'true'), as TextEntryPopup
+}
+void ChoicePopup::update(double seconds) {
+    if (!shown_ && is_open() && !closing()) { // (one answered on its open frame is already playing its outro)
+        if (auto* p = player()) {
+            for (int n = 0; n < 64 && !intro_complete(); ++n) p->advance();
+            flush_states();
+        }
+        shown_ = true;
+    }
+    RetailScreen::update(seconds);
+    if (pending_moves_ == 0 || !intro_complete() || !ready()) return;
+    const auto key = key_of(pending_moves_ > 0 ? FeInput::down : FeInput::up);
+    for (int k = std::abs(pending_moves_); k > 0; --k) update_input(key);
+    pending_moves_ = 0;
 }
 bool ChoicePopup::on_input(FeInput in) {
     const int n = static_cast<int>(options.size());
     if (in == FeInput::up || in == FeInput::down) {
+        const int before = index_;
         if (in == FeInput::up && index_ > 0) --index_;
         else if (in == FeInput::down && index_ + 1 < n) ++index_;
+        if (!intro_complete()) { pending_moves_ += index_ - before; return false; } // the picker is not up yet: replayed in update
         // sk8popup UpdateInput (0x17E3 in the movie): any key but a cancelling AptPrevious goes to mcPanel.mMenuPicker.UpdateInput, which
         // moves the highlight and answers Game.OnMenuHilight (native below). Without it the highlight never moved (Party Play's Exit /
         // Restart confirmations, 2026-11-15).
@@ -1944,7 +1976,8 @@ bool ChoicePopup::on_input(FeInput in) {
 std::optional<AptValue> ChoicePopup::native(std::string_view object, std::string_view method, std::span<const AptValue> args) {
     if (object == "Game" && method == "OnMenuHilight") { // the picker's row (menu, row), as the other menu_picker screens read it
         const int row = static_cast<int>(arg_number(args, 1));
-        if (row >= 0 && row < static_cast<int>(options.size())) index_ = row;
+        // (during the intro the picker announces its starting row: the option a move before it was up chose stays)
+        if (row >= 0 && row < static_cast<int>(options.size()) && intro_complete() && pending_moves_ == 0) index_ = row;
         return AptValue{};
     }
     if (object != "Popup") return std::nullopt;

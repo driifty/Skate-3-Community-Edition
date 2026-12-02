@@ -47,7 +47,10 @@ a rebuild (`CAS_SAVE playing the saved skater`).
 - `assets/include/skate3/assets/skater_setups.hpp`, `assets/src/skater_setups.cpp`: the file format and the folder
   (`SkaterSetups`: list / load / add / write / remove / next_name / find_record). Test: `skater_setups_tests`.
 - `assets/src/create_skater.cpp`: `CasSession::slot_record`, `record_text`, `swap_in` (slot 0 replaced, undo / closet /
-  preview reset).
+  preview reset). ==== foreign cosmetics ==== (2026-12-01) a setup can hold Skate 2 / Skate 1 items (their marked model ids, kept
+  byte for byte by the setup file); `record_text` (the preview) and `swap_in` give one whose game is not set up its slot's default
+  part (`default_unloaded_foreign`, logged "CAS_RECORD ... is an item of another game that is not set up"), as the saved skater's
+  load does (research/ONLINE.md "Skate 2 and Skate 1 items online").
 - `assets/src/pause_submenus.cpp`: the fourth menu row (`TeamManagementScreen::swap_skater`, `fit_edit_menu`).
 - `assets/src/spawn_skater.cpp`: `SwapSkaterScreen` (the rows' choices, popups, relabelled panel, `rows_changed`).
 - `viewer/examples/pause_menu_host.hpp`: the screen, its rows (`build_swap_rows`), `skater_setups_dir`, the name entry in

@@ -21,6 +21,47 @@ int main(int argc, char** argv) {
                             rest[b].rotation[3], rest[b].translation[0], rest[b].translation[1], rest[b].translation[2]);
             return 0;
         }
+        // --hold POSE HAND PROP CLIP...: where each clip's first frame puts the prop bone in the hand's frame (Edit Skater's marquee hand
+        // props, create_skater / cas_live_skater.hpp). The prop bone both ways: its local transform taken as a model-space placement
+        // (the skater rig's root prop joints, research/CHALLENGE_SIGNUP_CHARACTERS.md 4) and through the hierarchy.
+        if (argc >= 7 && std::string_view(argv[2]) == "--hold") {
+            namespace lw = skate3::viewer::living_world;
+            const lw::ClipBank cb(argv[1], argv[3]);
+            const auto index = [&](std::string_view name) {
+                for (std::size_t b = 0; b < cb.bone_names().size(); ++b) if (lw::lower(cb.bone_names()[b]) == lw::lower(name)) return static_cast<int>(b);
+                return -1;
+            };
+            const int hand = index(argv[4]), prop = index(argv[5]);
+            if (hand < 0 || prop < 0) { std::printf("no bone %s\n", hand < 0 ? argv[4] : argv[5]); return 1; }
+            std::printf("%s parent %d (%s)\n", argv[5], cb.parents()[prop], cb.parents()[prop] >= 0 ? cb.bone_names()[cb.parents()[prop]].c_str() : "-");
+            const auto inverse = [](const lw::Mat4& m) { // rigid
+                lw::Mat4 o{};
+                for (int r = 0; r < 3; ++r) for (int c = 0; c < 3; ++c) o[c * 4 + r] = m[r * 4 + c];
+                for (int r = 0; r < 3; ++r) o[12 + r] = -(o[r] * m[12] + o[4 + r] * m[13] + o[8 + r] * m[14]);
+                o[15] = 1.f;
+                return o;
+            };
+            const auto multiply = [](const lw::Mat4& a, const lw::Mat4& b) { // column-major, a after b
+                lw::Mat4 o{};
+                for (int c = 0; c < 4; ++c) for (int r = 0; r < 4; ++r) for (int k = 0; k < 4; ++k) o[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k];
+                return o;
+            };
+            const auto print = [](const char* label, const lw::Mat4& m) {
+                std::printf("    %-6s x %7.4f %7.4f %7.4f  y %7.4f %7.4f %7.4f  z %7.4f %7.4f %7.4f  t %7.4f %7.4f %7.4f\n", label, m[0], m[1], m[2], m[4], m[5], m[6],
+                            m[8], m[9], m[10], m[12], m[13], m[14]);
+            };
+            for (int a = 6; a < argc; ++a) {
+                if (!cb.has_clip(argv[a])) { std::printf("%s: no such clip\n", argv[a]); continue; }
+                const auto locals = cb.sample_key(cb.clip(argv[a]), 0);
+                const auto g = cb.globals(locals);
+                const auto as_model = lw::to_mat4(skate3::anim::sqt_to_matrix(locals[prop]));
+                std::printf("%s\n", argv[a]);
+                print("hand", g[hand]);
+                print("model", multiply(inverse(g[hand]), as_model));
+                print("chain", multiply(inverse(g[hand]), g[prop]));
+            }
+            return 0;
+        }
         // --parts NAME: the hierarchy's parts and the clip's part table (which part of the hierarchy each clip part is for).
         if (argc >= 4 && std::string_view(argv[2]) == "--parts") {
             if (const auto* h = bank->hierarchy())

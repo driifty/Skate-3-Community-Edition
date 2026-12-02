@@ -140,6 +140,20 @@ unsigned run_skate1_world_tests() {
     check(skate1_colour_cube_name(0x87) == "cc_financial.rgb" && skate1_colour_cube_name(0x99) == "cc_outskirts.rgb", "cube names");
     check(skate1_colour_cube_name(0x14).empty() && skate1_colour_cube_name(0).empty(), "an id that is not a cube's has no name");
 
+    // the lightmap ramp (RenderMan::Update_LightmapLUTTexture): the disc's values, three runs, each channel x 255 truncated, alpha 0xFF
+    {
+        const Skate1LightmapRamp ramp{6, 24, {0.f, 0.f, 0.f, 1.f}, {0.165f, 0.220066f, 0.3f, 1.f}, {0.9f, 0.8748f, 0.81f, 1.f}, {1.f, 0.974359f, 0.897436f, 1.f}};
+        const auto t = ramp.texels();
+        check(t[0] == 0xFF000000u, "texel 0 is the base colour (black)");
+        check(t[6] == (0xFF000000u | 42u << 16 | 56u << 8 | 76u), "texel 6 (the low level) is the low colour");
+        check(t[24] == (0xFF000000u | 229u << 16 | 223u << 8 | 206u), "texel 24 (the med level) is the med colour");
+        check(t[31] == (0xFF000000u | 255u << 16 | 248u << 8 | 228u), "texel 31 is the top colour");
+        check((t[3] >> 16 & 0xFFu) == 21u, "half-way through the first run: half the low colour, truncated");
+        check((t[15] >> 16 & 0xFFu) > (t[6] >> 16 & 0xFFu) && (t[15] >> 16 & 0xFFu) < (t[24] >> 16 & 0xFFu), "the middle run climbs from low to med");
+        const Skate1LightmapRamp odd{40, 50, {}, {}, {1.f, 1.f, 1.f, 1.f}, {1.f, 1.f, 1.f, 1.f}};
+        check(odd.texels()[31] == 0xFFFFFFFFu && odd.texels()[0] == 0xFF000000u, "levels past the width are clamped (med 31, low 31)");
+    }
+
     // the colour layer: quadrants, tiles outside, other layers, foreign bytes
     {
         Skate1ColourLayer layer;

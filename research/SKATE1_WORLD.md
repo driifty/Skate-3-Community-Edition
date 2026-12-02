@@ -96,9 +96,26 @@ Labels: RECOVERED = read in the disc / code or run; INFERRED; PROVISIONAL = a st
 - Skate 1's own program (skate 1 codebase\Skate 1 Shaders\Source\xbox2\lightmap.psh, common_lighting.h): `lm_val = dot(four taps of the
   lightmap, monoLightmap_Dot)`, colour = `lightmapLUTTexture(lm_val) * diffuse_scale` (a time-of-day colour ramp, runtime constants
   LM_Lo_Col / LM_Hi_Col), `out = ambient_color + diffuse * palette * lm_col`, then fog / bloom / tone.
-- Now: the loader marks Skate 1 materials `__skate1_lightmap` (assets/src/world_district.cpp) and renderer/src/visual_map.cpp gives them the
-  Skate 2 selected-grey path with a white chroma (map texture 0): light = selected^2 x 4.5. The ramp, ambient colour, shadows and the
-  specular / normal terms of Skate 1's programs are NOT ported; the world is drawn at exposure 1 (University's 2.5 blew it out).
+- Was (until 2026-12-01): the Skate 2 selected-grey path with a white chroma: display light = selected x 2.12, then Skate 3's postfx gain
+  1.41, i.e. about 3 x the albedo in full light. User 2026-12-01 ("the skate 1 map is still kinda rendering wrong ... weird rendering on
+  the skate 1 community centre where the nipple is with a bunch of graffiti"): the whole Community Centre plaza was near-white
+  (`--map-view albedo` right, `--map-view lightmap` saturated: an open, fully lit plaza).
+- Now (RECOVERED): the ramp. RenderMan::CreateLightmapLUTTexture (0x82EE7D90) makes a 32 x 4 A8R8G8B8 texture and
+  RenderMan::Update_LightmapLUTTexture (0x82EE7550, Skate 1 source sk8/code/render/renderman.cpp) fills each row from the `rendering`
+  attribute collection (skater.vlt; the one of the class's 14 collections that holds them): `lightmap_low_level` 6, `lightmaplut_med_level`
+  24, `lightmaplut_colour_base` (0, 0, 0), `_low` (0.165, 0.22, 0.3), `_med` (0.9, 0.875, 0.81), `_top` (1, 0.974, 0.897): texels
+  [0, 6) base -> low, [6, 24) low -> med, [24, 32) med -> top (/ 7, so texel 31 = top), each channel x 255 truncated. GetLightMap:
+  lm_val = the four +-0.5-texel fetches averaged, `dot(., monoLightmap_Dot)`, lm_col = ramp(lm_val, 0.5) x `diffuse_scale`
+  (material_model, 1.7 on nearly every world material; 2.0 on one, 1.0 on one), and the programs light the diffuse in display space,
+  `cDiffuse x (lm_col + kd)` (+ ambient_color, 0 on most, + specular), written with no further gain.
+  The port: `assets::Skate1LightmapRamp` (skate1_world.hpp, read by `read_skate1_material_rules`; `texels()` = the fill, unit-tested in
+  skate1_world_tests), `load_skate1_district` adds one 32 x 1 RGBA texture per diffuse_scale (alpha = diffuse_scale / 4) and names it in
+  `__skate1_ramp` (32,054 materials, 2 textures); visual_map.cpp puts it in reserved[0] with bit 29; map.frag's Skate 2 lightmap branch
+  then averages the four lightmap taps, samples the ramp linearly by texelFetch and divides by Skate 3's postfx gain 1.41 (as the sky).
+  NOT ported: HackDiffuse_NDotL's kd (normal_map_brightness (167, 0.3, 1.72, 1.41): a small normal-map term), ambient_color, the specular
+  programs, the time of day (the ramp is the one the disc ships).
+- Checked (hidden runs, fixed cameras, the user's Skate 1 ISO): the Community Centre mural mound and its plaza no longer wash out
+  (before / after sheet in the shared notes folder), the Library spawn unchanged in look.
 
 ## 5. Detail levels (RECOVERED from the disc; the user's "why is it flicking", 2026-11-29)
 
@@ -149,7 +166,16 @@ Labels: RECOVERED = read in the disc / code or run; INFERRED; PROVISIONAL = a st
   `skate3_district_check --skate1-district`). The loader knew only Skate 3's packing (the decal coordinate in TEXCOORD0's z / w) and fell
   back to the BASE coordinate, so the clamped decal showed wherever the wall's own tiling coordinate lay in 0..1: one brick-tile of it.
 - Now (assets/src/world_district.cpp, Rx2Layout::skate1): the decal coordinate is TEXCOORD2; a decal mesh without that element gets
-  D3D's default (0, 0), never the base coordinate (no stray decal rectangles). The decal stays clamped (map.frag FLAG_DECAL_CLAMP).
+  D3D's default (0, 0), never the base coordinate (no stray decal rectangles). The decal stays clamped (map.frag FLAG_DECAL_CLAMP)
+  unless its effect says otherwise:
+- Wrap (RECOVERED, 2026-12-01, the user's Community Centre "nipple with a bunch of graffiti"): the effects' .fxml (big/render.big) name the
+  decal sampler `<SamplerState value="BilinearAniso8FilteredWrap" texture="decal"/>` in decaldetailspeclightmap, decaldetaillightmap,
+  decalground, decalgroundlayereddiffuse, decalspecmap, decalterrain, decal2ground, decal2specmap and the stencil* ones; decallightmap,
+  decalmap, decalenvironmentmap, decal2lightmap ... name none (left clamped). The mural mound (CCD_rampConcreteART,
+  model_decaldetailspeclightmap, decal `communitycenter_mural_d`, decal coordinate -0.15..1.15 x -1.06..2.06, centre about
+  (-478.9, 195.4, -1829.8)) drew its mural once with the edge texels smeared into stripes; with the wrap it tiles round the mound.
+  `Skate1MaterialRule::decal_wrap` -> `__skate1_decal_wrap` (2,261 materials) -> visual_map.cpp clears decal_clamp.
+  `skate3_district_check --skate1-big <iso> big/render.big list [filter] | <entry>` prints an archive entry (the effects' states).
 - NOT done: the second decal (`decal2`, TEXCOORD3: 38 materials) and the ground shaders' second diffuse layer (`diffuse2` on TEXCOORD2,
   1,116 materials): the port's vertex has one decal coordinate and map.frag one decal texture.
 
@@ -205,6 +231,11 @@ Labels: RECOVERED = read in the disc / code or run; INFERRED; PROVISIONAL = a st
   the sky would need; `diffusevideo` (the video screens); transparent-pass meshes that lie on a wall, if any z-fight (none reported).
 
 ## 9. Checks
+
+Reference (user 2026-12-01): github.com/cookingwithsimon/Skate1Recompiled, a ReXGlue static recompilation of Skate 1's default.xex
+(rexglue-skate3 fork, skate1 branch). It runs the game's own code and shaders under the SDK's Xenos GPU emulation, so it is a picture
+reference when run, not code to compare: the repo holds the app shell, the codegen manifest, function-boundary overrides and runtime
+settings (depth float24 conversion, page-state clearing, resolve readback for photos), no renderer of its own.
 
 Hidden runs (--hidden --mute-audio --no-controller --physics-mode easy, scratch profile), the retail disc only through config.ini
 `skate1_data`: see HANDOFF.md SKATE 1 for the list and the screenshots.
