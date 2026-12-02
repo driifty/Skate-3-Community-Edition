@@ -88,7 +88,9 @@ PARTY PLAY: 1 S SPAWN HOLD AFTER A ROUND RESET (2026-12-01, party-reset-spawn-ho
 - Installed into G:\Skate 3 recomp\Skate 3 CE GPU Limit (includes the board light 3d10c2ed), sha256 cf845d02...8fce. Rollback: *.before-reset-delay. Not pushed.
 
 COMMUNITY EDITION: SKATE 2 + SKATE 1 ITEMS IN EDIT SKATER, AND THE Y FILTER (2026-11-30 / 12-01, branch `cosmetics-filter` from main 5540d78c, worktree
-..\skate3-ce-cosmetics-filter; session started by the CE main session; READY FOR THE USER'S TEST, NOT COMMITTED / MERGED / PUSHED; user: "make it implement all of the skate 2 and skate 1
+..\skate3-ce-cosmetics-filter; session started by the CE main session; COMMITTED 6d4c6ce2 AND MERGED INTO LOCAL MAIN 2026-12-02 (with local main bc0eeef8 and
+Drifty's fork main 15398f3b), NOT PUSHED; user: "pack all that push this to main and rebuild playtest, make sure to pull any changes to either skate 3 cpp
+or this fork"; earlier: "make it implement all of the skate 2 and skate 1
 make a filter popup that uses the same like bg that the settings page does that lets you toggle off types so you can just show skate 3/2/1 or only custom
 cosmetics make the filter show up when pressing Y on the controller"). research/CREATE_A_SKATER.md "Items from Skate 2 and Skate 1, and the Y filter";
 docs/MODDING.md; notes `ce-cosmetics-filter.md` (state, the run recipe) and `ce-cosmetics-filter-skate1-mesh.md` in the session notes folder.
@@ -111,7 +113,9 @@ docs/MODDING.md; notes `ce-cosmetics-filter.md` (state, the run recipe) and `ce-
   moving together (`fit_garment_layered`), a hidden or hanging-out under layer dropped (`drop_hidden_layers`), the head's neck flap
   trimmed under a marquee top; men's marquee shorts fitted over Skate 3's legs and reweighted (Jason Dill's knees). Test build 998089
   (full build, ctest 233/233). research/
-  CREATE_A_SKATER.md "Marquee items". NOT checked: a prop on a woman, the props while riding, online with a marquee item.
+  CREATE_A_SKATER.md "Marquee items". NOT checked: a prop on a woman, the props while riding, online with a marquee item in a real
+  session. Found at the merge: checked_profile_text refused "without" masks above 3, so a skater wearing marquee items (bit 4) would have
+  gone online as the stock skater; masks 1..7 now pass (online_net_tests "marquee masks").
 - Done: Skate 2's and Skate 1's own createacharacter.big (config.ini skate2_data / skate1_data, read in place, nothing converted) merged into the cas_db
   (assets/foreign_cosmetics.{hpp,cpp}, cosmetic_source.hpp, PartDb::add_foreign_parts, Part::source, marked model ids 0x5332 / 0x5331): 3044 Skate 2 and 1737
   Skate 1 part rows (tops, pants, shoes, hats, hair, glasses, necklaces, rings, wrist items, socks, board parts; never the body skins). Skate 1 part meshes read
