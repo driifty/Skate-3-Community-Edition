@@ -122,13 +122,19 @@ struct Context {
     bool pressed(std::uint16_t bit) const { return (pad.buttons & bit) != 0 && (previous_pad.buttons & bit) == 0; }
 };
 
-// The install's shipped Glow Painter paint: <exe folder>/mods/graphics-overhaul/glow-paint (empty path when the exe is not found).
+// The install's shipped Glow Painter paint (empty path when the exe is not found): <exe folder>/gamedata/mods/graphics-overhaul/
+// glow-paint in a playtest / player folder (two exes + gamedata, tools/make_playtest.py copies it there; user 2026-12-02: the
+// playtest must have Drifty's painted lights), else <exe folder>/mods/graphics-overhaul/glow-paint (the build's post-build copy).
 inline fs::path shipped_glow_paint() {
 #ifdef _WIN32
     wchar_t exe[32768];
     const DWORD n = GetModuleFileNameW(nullptr,exe,static_cast<DWORD>(std::size(exe)));
     if (n == 0 || n >= std::size(exe)) return {};
-    return fs::path(std::wstring(exe,n)).parent_path() / "mods" / "graphics-overhaul" / "glow-paint";
+    const fs::path folder = fs::path(std::wstring(exe,n)).parent_path();
+    const fs::path paint = fs::path("mods") / "graphics-overhaul" / "glow-paint";
+    std::error_code ec;
+    if (io::is_directory(folder / "gamedata" / paint,ec)) return folder / "gamedata" / paint;
+    return folder / paint;
 #else
     return {};
 #endif
@@ -1838,6 +1844,8 @@ public:
             if (!district.empty()) load_lamps(district);
             else lamps_.reset();
             glow_painter_.district(data_dir / "glow-paint",district,shipped_glow_paint());
+            if (!district.empty())
+                say("glow paint " + district + ": " + std::to_string(glow_painter_.layers().size()) + " painted light(s)");
         }
         refresh_painted_lamps();
         // About once a second: the list really is the one in use (a map reload must never bring the detected lamps back over it).

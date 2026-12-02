@@ -86,6 +86,16 @@ LIVE AREAS (as of 2026-11-30; the latest entry for each is in full below; GitHub
 
 ENTRIES, NEWEST FIRST
 
+PLAYTEST SHIPS DRIFTY'S PAINTED LIGHTS (2026-12-02 night, CE main session; user: "does this have driftys lights in it?", then "Yes, fix it")
+- Drifty's 3dfb9fc8 ships modding/data/glow-paint/*.s3glow (5 maps, 53.5 MB) by a post-build copy next to the dev exe
+  (mods/graphics-overhaul/glow-paint); tools/make_playtest.py copied only skate 3.exe, so playtests had the Glow Painter but no paint.
+- tools/make_playtest.py copy_glow_paint: every refresh puts them in gamedata\mods\graphics-overhaul\glow-paint (stale files go;
+  the testers' zip carries them, ~0.8 MB compressed). The exe does not grow.
+- modding/src/builtin_mods.cpp shipped_glow_paint(): <exe>/gamedata/mods/graphics-overhaul/glow-paint when that folder exists, else
+  <exe>/mods/... (dev build). The player's own paint (local/mod-data/graphics-overhaul/glow-paint) still wins. New log line on each
+  map: "MOD graphics-overhaul: glow paint <district>: N painted light(s)".
+- Not handled: a folder rebuilt by the launcher from the two bare exes (bundled_game) gets no paint back.
+
 EDIT SKATER: MIKE'S BACKPACK DRAWN AS CLOTH AND FITTED, PROP ALIASES + ITEM CODES (CTRL+C IN DEVELOPER MODE), WRIST ITEMS MULTI-SELECT
 (2026-12-02 evening, branch `cosmetics-filter` = main 589d1617 + these, worktree ..\skate3-ce-cosmetics-filter, UNCOMMITTED; user: "this is
 actually a bug from retail with this backpack but fix it in ours so it looks right", "do the strap too but i was on about how it looks

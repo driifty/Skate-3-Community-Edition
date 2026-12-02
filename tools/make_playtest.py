@@ -343,6 +343,26 @@ def read_build_id(exe: Path) -> str | None:
     return head[2] if len(head) >= 3 and head[0] == "S3PACK" else None
 
 
+# Graphics Overhaul's shipped Glow Painter paint (Drifty 3dfb9fc8, modding/data/glow-paint). User 2026-12-02: the playtest must have
+# Drifty's painted lights. The game reads gamedata\mods\graphics-overhaul\glow-paint (modding/src/builtin_mods.cpp
+# shipped_glow_paint) when the player has not painted that map; a player's own paint is in local\mod-data and never touched here.
+SHIPPED_GLOW_PAINT = Path("mods") / "graphics-overhaul" / "glow-paint"
+
+
+def copy_glow_paint(gamedata: Path) -> int:
+    """The repository's shipped paint into gamedata (every refresh replaces it; a map's file dropped from the repository goes)."""
+    source = REPO / "modding" / "data" / "glow-paint"
+    target = gamedata / SHIPPED_GLOW_PAINT
+    target.mkdir(parents=True, exist_ok=True)
+    wanted = {p.name for p in source.glob("*.s3glow")}
+    for old in target.glob("*.s3glow"):
+        if old.name not in wanted:
+            old.unlink()
+    for name in sorted(wanted):
+        shutil.copy2(source / name, target / name)
+    return len(wanted)
+
+
 def make_zip(folder: Path) -> Path:
     build_id = read_build_id(folder / "skate 3.exe")
     zip_path = folder.parent / (folder.name + (f"-{build_id}" if build_id else "") + ".zip")
@@ -458,6 +478,7 @@ def main() -> int:
             link_or_copy(p, gamedata / "DLC" / p.name, a.copy)
         say(f"  gamedata\\DLC: {len(packs)} package(s) from {dlc}")
 
+    say(f"  gamedata\\{SHIPPED_GLOW_PAINT}: {copy_glow_paint(gamedata)} painted map(s)")
     if a.zip:
         make_zip(out)
     say(f"done: {out} (build {build_id})")
