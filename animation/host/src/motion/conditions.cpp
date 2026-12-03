@@ -199,6 +199,10 @@ bool evaluate(const MotionCondition& condition, MotionHost& host, const Frame& f
                 return riding::evaluate(c, host);
             } else if constexpr (std::is_same_v<T, cond::TimeToLand>) {
                 const auto& p = require(host.gameplay_conditions, "TimeToLand requires physical condition publication");
+                if (host.host_manual_catch && // ==== Realistic Mod ==== Manual Catch: a held flip is not caught by the time to land
+                    (host.animation.motion_intent("KickflipHold") || host.animation.motion_intent("HeelflipHold") ||
+                     host.animation.motion_intent("N_KickflipHold") || host.animation.motion_intent("N_HeelflipHold")))
+                    return false;
                 return p.time_to_land_valid && c.numeric.matches(p.time_to_land);
             } else if constexpr (std::is_same_v<T, cond::ObTimeToLand>) {
                 return c.numeric.matches(

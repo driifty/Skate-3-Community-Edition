@@ -1346,6 +1346,13 @@ void integrate_trajectory_fixed_step(ComTrajectory& trajectory) {
     trajectory.velocity = next_velocity;
 }
 
+// ==== Realistic Mod ==== the COM acceleration: TU3's word unless the player's gravity is scaled
+const V4& PhysicsAirTrajectory::com_acceleration() const { return com_acceleration_set_ ? com_acceleration_ : kComAcceleration; }
+void PhysicsAirTrajectory::set_gravity_scale(float scale) {
+    com_acceleration_set_ = scale != 1.f;
+    com_acceleration_ = kComAcceleration;
+    if (com_acceleration_set_) com_acceleration_[1] = kComAcceleration[1] * scale;
+}
 void PhysicsAirTrajectory::enter(const PhysicsAirFrame& frame) {
     selector_latch_174_ = false;
     trajectory_query_countdown_ = 0;
@@ -1363,7 +1370,7 @@ void PhysicsAirTrajectory::enter(const PhysicsAirFrame& frame) {
         if (frame.previous_physics_state_2504 == 500) velocity[1] = fmin_rs(velocity[1] * word(0x3f266666u), 3.f);
         if (frame.frames_since_jump_correction_2576 < 12)
             velocity = calculate_velocity_from_jump(frame, frame.frames_since_jump_correction_2576);
-        centre_of_mass_trajectory_ = ComTrajectory{frame.trajectory_position_592, velocity, kComAcceleration, -1.f};
+        centre_of_mass_trajectory_ = ComTrajectory{frame.trajectory_position_592, velocity, com_acceleration(), -1.f};
     }
 }
 bool PhysicsAirTrajectory::advance(const PhysicsAirFrame& frame, const LaunchInfo& base_info, const SelectorInput& input,
@@ -1380,7 +1387,7 @@ bool PhysicsAirTrajectory::advance(const PhysicsAirFrame& frame, const LaunchInf
         } else if (use_centre_of_mass_velocity_) {
             // COM helper 82D34570 repeats Fill, then offsets start/board and narrows the cone.
             const V4 velocity = centre_of_mass_trajectory_.velocity;
-            for (int i = 0; i < 4; ++i) info.start_velocity[i] = std::fma(kComAcceleration[i], word(0x3c888889u), velocity[i]);
+            for (int i = 0; i < 4; ++i) info.start_velocity[i] = std::fma(com_acceleration()[i], word(0x3c888889u), velocity[i]);
             info.start_position_override = info.animation_com_position;
             info.start_position_override[1] += word(0xbf266666u);
             info.board_position_override = info.animation_com_position;
@@ -1404,7 +1411,7 @@ bool PhysicsAirTrajectory::advance(const PhysicsAirFrame& frame, const LaunchInf
         if (selector_latch_174_) {
             use_centre_of_mass_velocity_ = true;
             centre_of_mass_trajectory_ =
-                ComTrajectory{frame.trajectory_position_592, frame.trajectory_velocity_608, kComAcceleration, -1.f};
+                ComTrajectory{frame.trajectory_position_592, frame.trajectory_velocity_608, com_acceleration(), -1.f};
         }
     }
     if (frame.state_timer_2664 <= 0.f) {

@@ -316,6 +316,8 @@ struct AirReckoningSettings {
     BodySpinSettings body_spin;
     BodyFlipSettings body_flip;
     std::array<PhysicsModeFlags, 5> modes{}; // physics_mode easy, normal, hardcore, motorized, test (82DB1B08..1B78)
+    // ==== Realistic Mod ==== HOST: x the air states' body spin speed (Reckoning1572) the heading turns by; 1 = TU3 (untouched)
+    float host_spin_scale{1.f};
     // skate-game physics/air_reckoning/settings.rs (physics_reckoning 7CE1B6B581709C6F,
     // physics_bodyspin 05EC9CB03A5B2EEE).
     static AirReckoningSettings load(const anim::StockCollections& d) {
@@ -375,6 +377,7 @@ inline void air_reckoning_update(GroundOrientation& orientation, ReckoningFrames
                          static_cast<std::uint8_t>(input.easy_body_spins ? 1 : 0));
         state.spin_speed = body_spin.speed();
     }
+    if (settings.host_spin_scale != 1.f) state.spin_speed *= settings.host_spin_scale; // ==== Realistic Mod ==== Air Spin Speed
     state.spin_angle = std::fma(state.spin_speed, bits(0x3C888889u), state.spin_angle);
     if (state.flip_active) {
         // A call-boundary view, not a second retained owner of 1008.

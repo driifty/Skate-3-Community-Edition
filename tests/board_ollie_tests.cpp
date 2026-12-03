@@ -87,6 +87,45 @@ void smoke(const std::filesystem::path& path) {
     require(landed, "Board comes back down");
     lab.enter_ground();
     require(lab.hook().dynamics[3] == 2 && lab.hook().dynamics[7] == 2 && !lab.hook().animated, "Ground enter disables the hook");
+
+    // ==== Realistic Mod ==== (DeckLab::set_realistic): 1 / 1 changes no word; gravity x1.5 with pop x2 on the same launch: the pop
+    // kernel's speed comes from the (heavier) gravity and its height, so the rise is the stock rise x pop, the air time shorter
+    const auto launch = [&](float gravity, float pop, unsigned& air_ticks) {
+        DeckLab l(profile);
+        l.set_realistic(gravity, pop);
+        l.reset({0, 1, 0});
+        for (unsigned i = 0; i < 600; ++i) l.tick(world);
+        const float rest = f(l.body()[5]);
+        auto j = l.jump_inputs(0);
+        const auto& d = l.body();
+        const auto put2 = [&](unsigned byte, float x, float y, float z) { j.processed[byte / 4] = u(x); j.processed[byte / 4 + 1] = u(y); j.processed[byte / 4 + 2] = u(z); };
+        put2(160, f(d[24]), f(d[25]), f(d[26])); put2(352, f(d[24]), f(d[25]), f(d[26]));
+        put2(400, f(d[8]), f(d[9]), f(d[10])); put2(480, f(d[4]), f(d[5]), f(d[6]));
+        put2(544, 0, 1, 0); put2(576, 0, 1, 0); put2(592, f(d[4]), f(d[5]), f(d[6]));
+        j.processed[2468 / 4] = 0x00400000u; j.processed[2624 / 4] = u(1.f); j.processed[2648 / 4] = d[37];
+        const VectorWords q{d[0], d[1], d[2], d[3]};
+        BoardPose pose{}; for (unsigned c = 0; c < 3; ++c) for (unsigned k = 0; k < 4; ++k) pose[c][k] = d[16 + 4 * c + k];
+        for (unsigned k = 0; k < 3; ++k) pose[3][k] = d[4 + k];
+        require(ground_jump_active(l.launch_jump(j)), "Realistic: the jump launches");
+        l.enter_air(); l.set_hook_target(q, pose);
+        float top = rest; air_ticks = 0;
+        for (bool down = false; air_ticks < 240 && !down; ++air_ticks) { l.tick(world); top = std::max(top, f(l.body()[5])); down = air_ticks > 10 && f(l.body()[5]) < rest + 0.02f; }
+        return std::pair{top - rest, f(l.body()[37])};
+    };
+    {
+        DeckLab same(profile);
+        same.set_realistic(1.f, 1.f);
+        same.reset({0, 1, 0});
+        require(same.body()[36] == lab.body()[36] && same.body()[37] == lab.body()[37] && same.body()[38] == lab.body()[38],
+                "Realistic 1 / 1: the stock gravity words");
+    }
+    unsigned stock_ticks = 0, tuned_ticks = 0;
+    const auto [stock_rise, stock_g] = launch(1.f, 1.f, stock_ticks);
+    const auto [tuned_rise, tuned_g] = launch(1.5f, 2.f, tuned_ticks);
+    std::cout << "REALISTIC_SMOKE stock rise " << stock_rise << " m in " << stock_ticks << " ticks (g " << stock_g << "), gravity x1.5 pop x2: rise "
+              << tuned_rise << " m in " << tuned_ticks << " ticks (g " << tuned_g << ")\n";
+    require(std::fabs(tuned_g - 1.5f * stock_g) < 1e-4f, "Realistic gravity x1.5 is the bodies' gravity");
+    require(tuned_rise > 1.8f * stock_rise && tuned_rise < 2.2f * stock_rise, "Realistic pop x2 doubles the rise, whatever the gravity");
 }
 // Same chain as the deck viewer: flick -> T_Ollie runner (stock clips) -> JUMP
 // -> launch_jump (easy) -> air -> ground on wheel contact. Host skater fields.

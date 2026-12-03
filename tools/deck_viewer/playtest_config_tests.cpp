@@ -254,8 +254,8 @@ int main() {
         config = pc::load(fresh);
         require(config.mods.size() == pc::mod_keys.size(), "default file names every built-in mod");
         for (const auto& [key, on] : config.mods)
-            require(on == (key != "regular_board_catch" && key != "skater_trail" && key != "media_controls"),
-                    "default file has every mod on but Regular Board Catch, the Skater Trail and Media Controls (off by default)");
+            require(on == (key != "regular_board_catch" && key != "skater_trail" && key != "media_controls" && key != "realistic_mod"),
+                    "default file has every mod on but Regular Board Catch, the Skater Trail, Media Controls and the Realistic Mod (off by default)");
         const auto mods = dir / "mods.ini";
         write_bytes(mods, "max_fps = 120\n[mods]\nhud_colours = off  # no recolour\n[dev]\ndebug_camera = on\n");
         config = pc::load(mods);

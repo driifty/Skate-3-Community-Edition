@@ -381,7 +381,12 @@ public:
     bool use_centre_of_mass_velocity() const { return use_centre_of_mass_velocity_; }
     const ComTrajectory& centre_of_mass_trajectory() const { return centre_of_mass_trajectory_; }
     const std::optional<LaunchInfo>& last_launch_info() const { return last_launch_info_; }
+    // ==== Realistic Mod ==== HOST: the player's gravity scale on the COM trajectory's acceleration (1 = TU3's 822F8B40 word).
+    void set_gravity_scale(float scale);
 private:
+    V4 com_acceleration_{};      // the scaled COM acceleration, used only while com_acceleration_set_ (else TU3's kComAcceleration)
+    bool com_acceleration_set_{};
+    const V4& com_acceleration() const;
     bool selector_latch_174_{};
     std::int32_t trajectory_query_countdown_{};
     V4 landing_normal_{0.f, 1.f, 0.f, 0.f};

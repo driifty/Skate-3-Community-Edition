@@ -124,6 +124,11 @@ public:
     PlaybackContext playback_context;
     ConditionInputs condition_inputs;
     std::optional<stock::GameplayConditions> gameplay_conditions;
+    // ==== Realistic Mod ==== HOST (Community Edition): Manual Catch. While a held flip's motion intent (KickflipHold, HeelflipHold,
+    // N_KickflipHold, N_HeelflipHold: the flick still held, TrickFromGesture's successor) is set, TimeToLand is false: the catch states'
+    // "TimeToLand less 0.525 / 0.8" no longer catch the board for the player near the ground; letting the stick go (the hold intent
+    // gone) catches it. False = TU3.
+    bool host_manual_catch{};
     std::optional<bool> manual_exit;
     // Completed Skeleton PhysOut 536/540, native yaw-then-pitch order.
     std::optional<std::array<float, 2>> deck_yaw_pitch;

@@ -14,7 +14,8 @@ endif()
 # grind_*.cpp: the static grind edge provider, the grind leaves, the grind
 # manager / trajectory grind evaluator and the grind physical states (Grinds).
 add_executable(skate3_deck_viewer main.cpp graph_skater.cpp air_trajectory.cpp grind_world.cpp grind_core.cpp grind_game.cpp
-               grind_state.cpp living_world_data.cpp) # living_world_data.cpp: ==== retail direct ==== the living world's district files from the world streams
+               grind_state.cpp living_world_data.cpp # living_world_data.cpp: ==== retail direct ==== the living world's district files from the world streams
+               realistic_screen.cpp) # ==== Realistic Mod ==== the mod's settings window (realistic_screen.hpp)
 if(MSVC)
   target_sources(skate3_deck_viewer PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../long_paths/long_path_aware.manifest") # research/LONG_PATHS.md
 endif()
@@ -392,6 +393,13 @@ endif()
 # ==== replay ==== the Replay Editor, demo files and their videos are in replay/ (replay/CMakeLists.txt, its tests there too)
 target_link_libraries(skate3_deck_viewer PRIVATE skate3_replay_editor skate3_replay_demo)
 target_link_libraries(skate3_deck_viewer PRIVATE skate3_tas_screen) # ==== TAS ==== the TAS tools mod (tas/, docs/TAS.md)
+# ==== Realistic Mod ==== the settings window (realistic_screen.cpp, in the game above) and its test: the window driven with a pretend
+# mouse over a pretend running mod
+target_link_libraries(skate3_deck_viewer PRIVATE skate3_replay_studio)
+add_executable(skate3_realistic_screen_tests realistic_screen_tests.cpp realistic_screen.cpp)
+target_link_libraries(skate3_realistic_screen_tests PRIVATE skate3_replay_studio skate3_modding)
+target_compile_definitions(skate3_realistic_screen_tests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+add_test(NAME realistic_screen COMMAND skate3_realistic_screen_tests)
 # ==== demo render ==== audio_device.hpp's paced mixing on the device path (a render inside a running game), against a stand-in
 # for WinMM: silent
 add_executable(skate3_audio_out_tests audio_out_tests.cpp)

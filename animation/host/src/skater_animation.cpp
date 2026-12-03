@@ -299,7 +299,8 @@ void SkaterAnimation::advance(const StockGraphs& graphs, float dt, const input::
 
     // apply_parameters, advance, refresh_tree_attributes (collected before pose
     // evaluation consumes clip history; 82B98980 uses those exact records).
-    motion.advance_animation(dt, state.phase);
+    // ==== Realistic Mod ==== a trick's clips at host_trick_rate (1 = TU3: dt untouched)
+    motion.advance_animation(host_trick_rate != 1.f && motion.flags.doing_trick ? dt * host_trick_rate : dt, state.phase);
     if (spike_trace) spike_at[3] = spike_clock::now();
     state.apply_stance_events(motion.animation.tree_attributes());
     pose_commands = motion.animation.evaluate_pose(Evaluation{state.cull_threshold(), true});

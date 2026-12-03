@@ -63,6 +63,7 @@ DeckProfile read_deck_profile(const std::filesystem::path& path){
     return p;
 }
 DeckLab::DeckLab(DeckProfile p):profile_(std::move(p)){
+    stock_simulation_=profile_.simulation; // ==== Realistic Mod ====
     if(profile_.board){board_=build_board_records(*profile_.board,reference_board_record_candidate());body_count_=7;deck_index_=6;
 #if !defined(SKATE3_HAS_JOINT_BUILDER) || !defined(SKATE3_HAS_DRIVE_BUILDER)
         throw std::runtime_error("Full board requires regenerated private joint and drive builders; reconfigure CMake");
@@ -475,7 +476,7 @@ void DeckLab::tick(const CollisionWorld& world){
     solved_.actor_base=actor_base;solved_.target_base=target_base;solved_.world_id=world_index;
     solved_.external_base=external_base;solved_.external_bodies.clear();solved_.external_groups.clear();solved_.external_velocities.clear(); // ==== living world ====
     for(std::size_t x=0;x<external_.size();++x){auto& e=external_[x];solved_.external_bodies.push_back(e.body);solved_.external_groups.push_back(e.group);
-        {auto body=e.body;auto reaction=reactions[external_base+x];dynamic_update_candidate(body,reaction,profile_.simulation,e.inertia,reference_body_candidate()); // ==== Party Play ====
+        {auto body=e.body;auto reaction=reactions[external_base+x];dynamic_update_candidate(body,reaction,stock_simulation_,e.inertia,reference_body_candidate()); // ==== Party Play ==== (==== Realistic Mod ==== stock gravity: not the player)
          solved_.external_velocities.push_back({f(body[8]),f(body[9]),f(body[10])});}
         for(unsigned k=0;k<3;++k)e.body[4+k]=u(f(e.body[4+k])+f(e.body[8+k])*f(profile_.simulation[40]));} // HOST: on at its velocity until the owner places it again
     solved_.pool_base=pool_base;solved_.pool_bodies.clear();solved_.pool_groups.clear(); // ==== DMO physics ====
@@ -512,7 +513,16 @@ GroundJumpInputs DeckLab::jump_inputs(std::size_t mode)const{
 }
 GroundJumpWords DeckLab::launch_jump(const GroundJumpInputs& in){
 #if defined(SKATE3_HAS_GROUND_JUMP)
-    const auto jump=ground_jump_candidate(in,reference_joint_build_candidate());
+    auto jump=ground_jump_candidate(in,reference_joint_build_candidate());
+    if(ground_jump_active(jump)&&realistic_pop_!=1.f){ // ==== Realistic Mod ==== the jump's speed off the ground (along the filtered ground
+        // normal, Processed576) x sqrt(pop): the rise x pop. (Not "jump - the deck's velocity": the ollie animation already lifts the deck
+        // at ~2 m/s when the jump event fires, so only a small remainder would scale: MEASURED, pop x2 gave the rise x1.2.)
+        float n[3]={f(in.processed[576/4]),f(in.processed[576/4+1]),f(in.processed[576/4+2])};
+        const float length=std::sqrt(n[0]*n[0]+n[1]*n[1]+n[2]*n[2]);
+        if(!(length>0.5f)||!std::isfinite(length)){n[0]=0.f;n[1]=1.f;n[2]=0.f;}else for(float& c:n)c/=length;
+        const float off=f(jump[0])*n[0]+f(jump[1])*n[1]+f(jump[2])*n[2];
+        if(off>0.f){const float add=(std::sqrt(realistic_pop_)-1.f)*off;for(unsigned i=0;i<3;++i)jump[i]=u(f(jump[i])+add*n[i]);}
+    }
     if(ground_jump_active(jump)){
         set_board_linear_velocity(std::span(bodies_).first(body_count_),VectorWords{jump[0],jump[1],jump[2],jump[3]});
         if(!drag_saved_){for(std::size_t i=0;i<body_count_;++i)saved_drag_[i]=inertias_[i][8];drag_saved_=true;}
@@ -522,6 +532,11 @@ GroundJumpWords DeckLab::launch_jump(const GroundJumpInputs& in){
 #else
     (void)in;throw std::runtime_error("Ground jump needs the private 82D93618 transcription");
 #endif
+}
+void DeckLab::set_realistic(float gravity,float pop){ // ==== Realistic Mod ====
+    realistic_gravity_=std::isfinite(gravity)&&gravity>0.f?gravity:1.f;realistic_pop_=std::isfinite(pop)&&pop>0.f?pop:1.f;
+    profile_.simulation=stock_simulation_;
+    if(realistic_gravity_!=1.f)for(unsigned i=36;i<39;++i)profile_.simulation[i]=u(f(stock_simulation_[i])*realistic_gravity_);
 }
 void DeckLab::restore_linear_drag(){if(!drag_saved_)return;for(std::size_t i=0;i<body_count_;++i)inertias_[i][8]=saved_drag_[i];drag_saved_=false;}
 

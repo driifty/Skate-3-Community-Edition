@@ -199,6 +199,9 @@ public:
     void set_positioner_collision(CameraCollisionFn);
     // The slow-motion controller's attributes; without them the graph posts no sim rate (the clock stays at 60 Hz).
     void set_slow_motion(const CameraSlowMotionSettings&);
+    // ==== Realistic Mod ==== HOST: the shots' height (x the elevation angle and the look-at height over the board) and distance
+    // (x PositionDistance). 1 / 1 = the stock shots.
+    void set_host_framing(float height, float distance);
     // The cMsgSetSimRate messages the graph posted during the updates since the last call, in order.
     std::vector<CameraSimRate> take_sim_rates();
     const CameraView& view() const { return view_; }

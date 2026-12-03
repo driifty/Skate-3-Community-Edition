@@ -792,6 +792,7 @@ void shot_interpolate(ShotParams& out, const ShotParams& from, const ShotParams&
 } // namespace
 
 struct CameraRig::Impl {
+    float host_height{1.f}, host_distance{1.f}; // ==== Realistic Mod ==== set_host_framing
     CameraProfile profile;
     CameraSettings S;
     // CameraMan
@@ -1062,8 +1063,8 @@ struct CameraRig::Impl {
         rig.flags_517 = (rig.flags_517 & 0x7f) | ((s.stance_560 & 1u) << 7);
         const V at = quaternion_at(shot.arm);
         const Angles a = direction_to_angles({at[0], at[1], at[2]});
-        const float elevation = -a.pitch, heading = a.heading;
-        float distance = shot.distance;
+        const float elevation = host_height != 1.f ? -a.pitch * host_height : -a.pitch, heading = a.heading; // ==== Realistic Mod ====
+        float distance = host_distance != 1.f ? shot.distance * host_distance : shot.distance;
         float drop_elevation = 0.f;
         if (state.options & 0x40) {
             const float speed = length(state.anchor_velocity);
@@ -1349,7 +1350,9 @@ struct CameraRig::Impl {
 
     // ---------------- composer / orientation
     std::array<float, 4> compose_single(const ShotParams& shot, const V& fallback, const V& camera_position, float mirror, const Subj& s) {
-        composer.reference = reference_point(shot, s.reference_positions, s.board_offset_direction, fallback);
+        if (host_height != 1.f) { ShotParams low = shot; low.board_offset *= host_height; // ==== Realistic Mod ====
+            composer.reference = reference_point(low, s.reference_positions, s.board_offset_direction, fallback);
+        } else composer.reference = reference_point(shot, s.reference_positions, s.board_offset_direction, fallback);
         composer.yaw = shot.framing[1] * mirror;
         composer.pitch = -shot.framing[2];
         const Basis framing = basis_from_angles(composer.pitch, composer.yaw, 0.f);
@@ -1767,6 +1770,7 @@ CameraRig::~CameraRig() = default;
 void CameraRig::set_collision(CameraCollisionFn fn) { impl_->collision = std::move(fn); }
 void CameraRig::set_positioner_collision(CameraCollisionFn fn) { impl_->positioner_collision = std::move(fn); }
 void CameraRig::set_slow_motion(const CameraSlowMotionSettings& settings) { impl_->slow_settings = settings; }
+void CameraRig::set_host_framing(float height, float distance) { impl_->host_height = height; impl_->host_distance = distance; } // ==== Realistic Mod ====
 std::vector<CameraSimRate> CameraRig::take_sim_rates() { return std::exchange(impl_->sim_rates, {}); }
 void CameraRig::set_shake_samples(int index, const std::vector<std::array<float, 8>>& rows) { if (index == 0 || index == 1) impl_->shake_samples[index] = ShakeSamples::from_rows(rows); }
 bool CameraRig::load_shake_file(int index, const std::filesystem::path& path) {
