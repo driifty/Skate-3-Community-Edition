@@ -1,3 +1,18 @@
+DEMOS VERIFY FROM THEIR REAL START SPOT (2026-12-03, branch `demo-verify-tick0`, worktree ..\skate3-ce-demo-verify, from CE main 4fb1112d;
+  found by the Realistic Mod side session: a scripted `--script-realtime` recording "DEMO differs from tick 0", the stock exe too).
+- Cause: f523bdcf's University start (TU3 plaza spot, plain starts only) and last-position start are chosen in run_viewer and were not in
+  the demo header (only the command line's --spawn / --spawn-yaw). A scripted recording kept the map's spawn, its playback (no script)
+  took the University start 15 m away; a live recording from a last position (any F9 clip of a player who skated that district) failed
+  the same way.
+- Fix (main.cpp): history_begin writes `set start_spot x,y,z,yaw` (float bits, yaw `-` = none), the spot the start rules chose; a
+  playback starts there; the University start is never applied to a playback, so a demo without start_spot starts at the map's spawn
+  (all demos before f523bdcf). TAS free-skate runs drop start_spot (their spawn / yaw are the skater's spot).
+- Checked: hidden capped record + verify, new process, empty profile: scripted kickflip 452 ticks, main's old pinless demo 451, plain
+  University start 1227, last position 1236, clip_long 2522: all VERIFIED (main: tick 0 for all but the plain start). ctest 238/238
+  (fresh tree: online_play_pose not registered until a re-configure). research/DEMO_FILES.md "The start spot".
+- Not covered: demos recorded by f523bdcf builds before this fix that took the University start / a last position (playtest 132252).
+- State: committed on `demo-verify-tick0` and merged into CE local main on the user's "merge it ye" (not pushed).
+
 TAS TRIM + RE-RUNS THAT DO NOT LOOK STUCK (2026-12-03, branch `tas-ui-mouse`; user: "allow me a trim a run and also it seems to get
   hung up frame rate wise after changing anything and rerunning i think its not getting the steps properly").
 - Play from a viewed tick after an edit sent SEEK + RESUME at once; the core's RESUME with changed inputs re-seeks to ITS tick (the

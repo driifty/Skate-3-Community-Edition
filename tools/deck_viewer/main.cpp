@@ -6523,10 +6523,31 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // player 15 m on, on the round plaza, facing back across it toward the bridge: MEASURED, the spawn standstill of the
         // user's own TU3 session tu3-20261115-164145 (research/NATE_POP_TIMING.md 13.2: 308.682, 74.088, -438.965, yaw -63.29). Scripts
         // and test placements keep the map's spawn.
-        if(!spawn_override&&!arrival&&mission_inspect.empty()&&!script_path&&!scene_picker&&!spawn_yaw&&last_position_same_map(options.map,"University.skate")){
+        if(!spawn_override&&!arrival&&mission_inspect.empty()&&!script_path&&!scene_picker&&!spawn_yaw&&!demo_play_path&&last_position_same_map(options.map,"University.skate")){
             spawn=ground({308.682f,74.088f,-438.965f});spawn_yaw=-63.29f;
             std::cout<<"UNIVERSITY start (TU3 measured) at "<<spawn.x<<','<<spawn.y<<','<<spawn.z<<" heading -63.29 deg\n";
         }
+        // ==== demo files ==== the start spot is part of a run's set-up. The rules above read things a playback does not have (the
+        // recorder's script: a scripted run keeps the map's spawn; the recorder's profile: the last position), so a run's history keeps
+        // the spot and heading they chose (header "set start_spot x,y,z,yaw" as float bits, yaw "-" when the drop kept the map's +Z) and
+        // a playback starts there. A demo without it (recorded before 2026-12-03) started at the map's spawn: the University start and
+        // the last position are not applied to it. (Before: a scripted recording at University kept the map's spawn while its playback,
+        // which has no script, took the University start 15 m away: "DEMO differs from tick 0".)
+        if(demo_play_path)try{
+            const auto pin_header=replay::demo::read(*demo_play_path,true).header; // (kept: setting() points into it)
+            if(const auto* pinned=pin_header.setting("start_spot")){
+                std::vector<std::string> f;std::string part;std::istringstream in(*pinned);while(std::getline(in,part,','))f.push_back(part);
+                if(f.size()!=4)throw std::runtime_error("expected x,y,z,yaw");
+                const auto word=[](const std::string& s){return replay::demo::from_bits(static_cast<std::uint32_t>(std::stoul(s,nullptr,16)));};
+                spawn={word(f[0]),word(f[1]),word(f[2])};
+                if(f[3]=="-")spawn_yaw.reset();else spawn_yaw=word(f[3]);
+                std::cout<<"DEMO start spot "<<spawn.x<<','<<spawn.y<<','<<spawn.z
+                         <<(spawn_yaw?" heading "+std::to_string(*spawn_yaw)+" deg":std::string(", the map's heading"))<<'\n';
+            }
+        }catch(const std::exception& e){std::cout<<"DEMO start spot unreadable ("<<e.what()<<"): the spawn as chosen\n";}
+        const std::string start_spot_pin=[&]{ // this run's start spot for its history's header (history_begin)
+            const auto hex=[](float v){char x[16];std::snprintf(x,sizeof x,"%08x",replay::demo::bits(v));return std::string(x);};
+            return hex(spawn.x)+','+hex(spawn.y)+','+hex(spawn.z)+','+(spawn_yaw?hex(*spawn_yaw):std::string("-"));}();
         // ==== teleport-respawn ==== a walk-in teleport to another world: TU3 loads the exit world, then StateLoading's SendTeleportMsg
         // (82706F50) -> SkaterManager::OnCommand case 5 82597A70 -> AdjustSpawnPosition 82598428 -> Actor::Teleport 825926F8 with the
         // Lua's isOnBoard = 1 (Teleport.ToWorldFileLocation 82D5C8F0) -> Teleporting 702 -> TeleportPlayerNow 82DB8998 (RECOVERED,
@@ -14464,6 +14485,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arrived_at_location)h.set("start_inspect",mission_inspect);
             if(spawn_ground)h.set("start_ground","1");
             if(spawn_teleport)h.set("start_teleport","1");
+            h.set("start_spot",start_spot_pin); // where the drop was (the script's map spawn, the University start, the last position ...)
             { // the props this run starts with: the catalogue props in the live list (placed or restored from the save, or left by the run
               // before this reload) and the street props' records (a moved world DMO's transform): a playback puts the same ones out
                 const auto hex=[](float v){char x[16];std::snprintf(x,sizeof x,"%08x",replay::demo::bits(v));return std::string(x);};
@@ -14658,7 +14680,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const auto& d=lab.body();
                 std::ostringstream at,yaw;at<<f(d[4])<<','<<f(d[5])<<','<<f(d[6]);yaw<<std::atan2(f(d[24]),f(d[26]))*57.29578f;
                 h.spawn=at.str();h.yaw=yaw.str();
-                std::erase_if(h.settings,[](const auto& kv){return kv.first=="start_inspect"||kv.first=="start_ground"||kv.first=="start_teleport";});
+                std::erase_if(h.settings,[](const auto& kv){return kv.first=="start_inspect"||kv.first=="start_ground"||kv.first=="start_teleport"||kv.first=="start_spot";});
             }
             h.clip.reset();h.unverifiable.clear();
             std::erase_if(h.settings,[](const auto& kv){return kv.first=="tas"||kv.first.starts_with("party_")||kv.first=="realistic"||kv.first=="realistic_changes";});
