@@ -370,6 +370,27 @@ Built (main.cpp, demo_file.hpp / .cpp):
   keep `start_world` / `start_ground` / `start_teleport`; any other teleport pending at the first tick is the history's
   event at tick 0. Every load also starts with an empty prop pool and fresh pool keys now (an in-process reload kept the
   run before's moving bodies).
+- The start spot (2026-12-03): f523bdcf added two start rules that read things a playback does not have: the last position
+  (a plain start of University / DownTown / Industrial at the profile's `last-position.txt`) and the University start (the
+  TU3-measured plaza spot, 15 m from the map's spawn, for starts without a script). The header kept only the command
+  line's `--spawn` / `--spawn-yaw`, so neither was in it ("spawn the map's"). A scripted recording at University (the rule
+  skips scripts) started at the map's spawn and its playback (no script) at the University start: "DEMO differs from tick
+  0" (every body 15 m apart in the `SKATE3_DEMO_DUMP_TICK=0` dumps). A live recording from a last position failed the same
+  way: every F9 clip of a player who had skated that district before. Now the history's header keeps the spot and heading
+  the rules chose, `set start_spot x,y,z,yaw` (float bits; yaw `-` = none, the map's +Z drop), and a playback starts there
+  (main.cpp, after the University start). The University start is never applied to a playback, so a demo without
+  `start_spot` (recorded before f523bdcf) starts at the map's spawn as it did. Not covered: demos recorded with f523bdcf
+  builds before this fix that took the University start or a last position (that day's local builds, playtest 132252).
+  A TAS run started in free skate drops `start_spot` (its `spawn` / `yaw` are the skater's spot).
+  Checked (hidden, capped, the dev viewer; each verify in a new process on an empty profile; scratch `dv.ps1`):
+
+  | Recording | Before (main 4fb1112d) | Now |
+  | --- | --- | --- |
+  | scripted kickflip pad, `--script-realtime` (map's spawn, no heading) | differs from tick 0 | all 452 ticks |
+  | the same pad's demo recorded by main (no `start_spot`) | differs from tick 0 | all 451 ticks (the map's spawn) |
+  | plain start, empty profile (the University start) | all 53 ticks | all 1227 ticks |
+  | plain start, profile with a University last position | differs from tick 0 | all 1236 ticks |
+  | clip_long, `--script-realtime` (off the board, a bail, props) | - | all 2522 ticks |
 - NOT done yet: the presentation track (the clip's range as the Replay Editor plays it, for watching at once): it is the
   Replay Editor's input and goes with step 4. A render re-runs the history instead (exact picture and the game's sound at
   any size and rate; the part before the clip costs the re-run time).
