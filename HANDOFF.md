@@ -1,3 +1,16 @@
+TAS TRIM + RE-RUNS THAT DO NOT LOOK STUCK (2026-12-03, branch `tas-ui-mouse`; user: "allow me a trim a run and also it seems to get
+  hung up frame rate wise after changing anything and rerunning i think its not getting the steps properly").
+- Play from a viewed tick after an edit sent SEEK + RESUME at once; the core's RESUME with changed inputs re-seeks to ITS tick (the
+  game's), so the run went again all the way to where the game had been (a long choppy fast-forward, not from the viewed tick). Now
+  the screen asks the SEEK and keeps a pending RESUME (TasScreen::Pending, carried across the restart like Record's) for that tick.
+- While a seek runs the picture the player was on is held (tas_host State::freeze, shown_picture) and the bar says "RUNNING THE INPUTS
+  TO TICK n  p %" with a strip (the host passes the core's seek target: set_seek). A viewed tick made stale by an edit still shows its
+  old picture (not the game far ahead). keep_view's "pictures kept" line printed every frame once the count hit a multiple of 1200.
+- Trim (toolbar, Ctrl+T): S3TAS_EDIT_TRUNCATE at the playhead. Export with ticks selected: the demo ends with the selection and its
+  clip is the selection (export_demo's new clip argument).
+- Checked (hidden, --online-speed): view tick 100, edit from 70, Play -> back to 100 (3.1 s, bar at 55 % mid-way) and played on from
+  100; Ctrl+T at 496; Ctrl+E with 123..280 selected -> demo of 280 ticks, clip 123..280, DEMO VERIFIED; ctest 241/241.
+
 TAS EDITOR BESIDE THE GAME / POPPED OUT (2026-12-03, branch `tas-ui-mouse`; user: "could we make it so you can pop out the UI into a
   different window so you can see your full screen while tassing" + "for people with 1 moniter/ wanting to keep it in window allow a
   smaller render thing so you can see the fullscreen and the tas ui at the same time").

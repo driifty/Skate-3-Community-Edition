@@ -66,8 +66,13 @@ the values, B toggles the selected buttons, Ctrl+C / Ctrl+X / Ctrl+V copy, cut a
 Ctrl+Z / Ctrl+Y undo and redo, F fits the take, Home / End go to its ends, Esc clears the selection (again: hides the editor).
 
 Buttons: Play / Pause, Step, Rec, speed - / +, Start (tick 0), Re-run (the inputs as they are now, back to here), the take (< >),
-Branch, Stitch (this take before the playhead + the next take from the playhead on, as a new take), Delete (the take), Save, Save new,
-Open, Export (a demo), New (a new TAS run here), Leave (back to your own game), Table / Graph, Hide.
+Branch, Stitch (this take before the playhead + the next take from the playhead on, as a new take), Delete (the take), **Trim** (the
+take ends at the playhead: the ticks after it go; Ctrl+T; Ctrl+Z brings them back), Save, Save new, Open, Export (a demo; with ticks
+selected, only those: the demo shows the selection, the ticks before it run unseen when it plays and the ones after it are left out),
+New (a new TAS run here), Leave (back to your own game), Table / Graph, Hide.
+
+While the game runs its inputs again (going back for real, or Play after an edit), the picture you were on is held and the bar shows
+`RUNNING THE INPUTS TO TICK n` with how far it is; the game goes on from there.
 
 ## The table
 
