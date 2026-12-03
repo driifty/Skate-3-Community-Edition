@@ -13,6 +13,7 @@
 #include "skate3/replay/studio/ui.hpp"
 #include "skate3/tas/core_loader.hpp"
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -77,9 +78,28 @@ public:
     std::optional<std::uint64_t> pending_record() const { return record_at_; }
     void set_pending_record(std::optional<std::uint64_t> tick) { record_at_ = tick; }
 
+    // ==== TAS tools: layouts ==== (user, 2026-12-03: "could we make it so you can pop out the UI into a different window so you can see
+    // your full screen while tassing" / "for people with 1 moniter/ wanting to keep it in window allow a smaller render thing so you can
+    // see the fullscreen and the tas ui at the same time"): the editor over the game (as it was), BESIDE it (one window: the game's
+    // picture made smaller above the editor, the editor at the window's resolution) or in its own WINDOW (popped out). The host draws
+    // and feeds the screen accordingly; the bar's Beside / Pop out buttons (Ctrl+B / Ctrl+P) ask for a layout.
+    enum class Layout : std::uint8_t { over_game, beside, window };
+    Layout layout() const { return layout_; }
+    void set_layout(Layout l) { layout_ = l; }
+    // The surface the screen is drawn on, width / height (beside: the game's window; window: the popped-out window). Unused over the game.
+    void set_surface_aspect(float aspect) { surface_aspect_ = aspect; }
+    static constexpr float kWindowBand = 392.f + 30.f; // the popped-out window: the editor and the bar above it (UI units)
+    // The part of the canvas (UI units) that fills the surface: all of it, or (window) the bar and the editor.
+    ui::Rect shown() const;
+    // Beside: where the game picture goes in the window (0..1: x0, y0, x1, y1): above the bar and the editor.
+    std::array<float, 4> game_area() const;
+    std::array<float, 4> background() const; // the surface's colour around the picture / behind the editor
+
     // One displayed frame: the mouse and keyboard; draws the status bar (a TAS run) and the editor (open).
     void frame(const ui::Input&, double seconds);
     void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const;
+    // The frame's triangles with shown() filling the surface (clip space of the surface).
+    void render_shown(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const;
     void message(std::string text, double seconds = 3.0);
 
     // Saves the project (as_new: to a new file). "" = saved, else why not.
@@ -94,7 +114,7 @@ private:
     enum class Drag { none, draw, paint, select, pan, scrub };
     enum class Popup { none, open_list, start };
 
-    void layout();
+    void place_panels(); // the panel, toolbar, ruler and lanes on the canvas
     void draw_bar();
     void draw_start_page();
     void draw_editor();
@@ -172,6 +192,8 @@ private:
     bool view_playing_ = false;
     double view_clock_ = 0.0;
     std::optional<std::uint64_t> record_at_;
+    Layout layout_ = Layout::over_game;
+    float surface_aspect_ = 0.f;
     Popup popup_ = Popup::none;
     std::vector<std::filesystem::path> list_;
     std::string message_;

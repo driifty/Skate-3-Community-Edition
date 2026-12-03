@@ -14608,7 +14608,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         const bool tas_run=tas_run_arg&&tas_host::state().session&&demo_file.has_value();
         skate3::tas::TasScreen tas_screen;
         double tas_speed=1.0;bool tas_started=false;
-        std::optional<viewer::DebugViewer::MouseInput> tas_mouse_prev;
+        std::array<bool,3> tas_buttons_prev{}; // the mouse buttons the screen saw last frame (left, middle, right)
+        bool tas_tool_shown=false; // ==== TAS tools: layouts ==== the popped-out window is made (this scene)
+        skate3::tas::TasScreen::Layout tas_layout_now=skate3::tas::TasScreen::Layout::over_game; // where the screen is drawn this frame
         // ==== Realistic Mod ==== the mod's settings window (realistic_screen.hpp): F12, or the mod page's Open Settings Window
         viewer::host::RealisticScreen realistic_screen;
         std::optional<viewer::DebugViewer::MouseInput> realistic_mouse_prev;
@@ -14626,6 +14628,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             ts.done_tick.reset(); // (this run has run no tick yet: no picture of the last run's is this frame's)
             tas_screen.set_session(ts.session.get(),ts.file);
             tas_screen.set_pending_record(std::exchange(ts.record_at,std::nullopt));
+            tas_screen.set_layout(ts.layout); // ==== TAS tools: layouts ==== (beside / popped out: as it was)
             if(ts.editor_open)tas_screen.open();
             if(ts.view)tas_screen.set_view(ts.view->first,ts.view->second);
             std::cout<<"TAS run: "<<ts.session->info().name<<", "<<ts.session->info().length<<" ticks in the active take\n";
@@ -15433,30 +15436,75 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(!tas_screen.is_open())tas_screen.open();else if(!new_at&&!open_at)tas_screen.close();
                         if(new_at){const auto why=tas_screen.links.new_run();std::cout<<"TAS --tas-new-at "<<*tas_new_at<<": "<<(why.empty()?"a new TAS run starts":why)<<'\n';}
                     }
-                    if(menu&&!replay_up&&(tas_run||tas_screen.is_open())&&(!menu_up||tas_screen.is_open())){ // the screen's frame
-                        const auto mouse=viewer.mouse_input();const auto prev=tas_mouse_prev.value_or(mouse);
+                    // ==== TAS tools: layouts ==== (tas_screen.hpp Layout) the editor over the game, BESIDE it (one window: the picture
+                    // smaller above the editor, drawn at the window's resolution) or in its own WINDOW (popped out); only while the editor is
+                    // open in a TAS run (the start page stays over the game). Its window's close button: back over the game.
+                    using TasLayout=skate3::tas::TasScreen::Layout;
+                    const bool screen_runs=menu&&!replay_up&&(tas_run||tas_screen.is_open())&&(!menu_up||tas_screen.is_open());
+                    TasLayout layout=screen_runs&&tas_run&&tas_screen.is_open()?tas_screen.layout():TasLayout::over_game;
+                    if(layout==TasLayout::window){
+                        if(tas_tool_shown&&!viewer.tool_window_open()){ // closed with its close button
+                            viewer.close_tool_window();tas_tool_shown=false;tas_screen.set_layout(TasLayout::over_game);layout=TasLayout::over_game;}
+                        else if(!tas_tool_shown){
+                            if(viewer.open_tool_window(L"Skate 3 - TAS tools",1600,520,ts.tool_rect))tas_tool_shown=true;
+                            else{tas_screen.set_layout(TasLayout::over_game);layout=TasLayout::over_game;tas_screen.message("The editor's own window could not be made");}
+                        }
+                    }else if(tas_tool_shown){viewer.close_tool_window();tas_tool_shown=false;}
+                    if(tas_tool_shown)if(const auto r=viewer.tool_window_rect())ts.tool_rect=r; // (it comes back there after a reload)
+                    if(screen_runs){ // the screen's frame
+                        const auto mouse=viewer.mouse_input();
                         skate3::tas::ui::Input in;
-                        in.pointer=mouse.pointer;in.left=mouse.left;in.middle=mouse.middle;in.right=mouse.right;
-                        in.left_pressed=mouse.left&&!prev.left;in.left_released=!mouse.left&&prev.left;
-                        in.right_pressed=mouse.right&&!prev.right;in.right_released=!mouse.right&&prev.right;
-                        in.middle_pressed=mouse.middle&&!prev.middle;in.middle_released=!mouse.middle&&prev.middle;
-                        in.wheel=mouse.wheel;in.look_dx=mouse.look_dx;in.look_dy=mouse.look_dy;
-                        if(mouse.focused&&tas_screen.captures_keys())
-                            for(int vk=0;vk<256;++vk){in.down[static_cast<std::size_t>(vk)]=viewer.key_down(vk);in.pressed[static_cast<std::size_t>(vk)]=viewer.key_pressed(vk);}
+                        bool keys_from_tool=false;
+                        if(layout==TasLayout::window){ // its own window: the pointer in its pixels -> the shown band of the canvas
+                            const auto tw=viewer.tool_window_input();
+                            if(tw.size[0]>0.f&&tw.size[1]>0.f)tas_screen.set_surface_aspect(tw.size[0]/tw.size[1]);
+                            const auto s=tas_screen.shown();
+                            if(tw.pointer&&tw.size[0]>0.f&&tw.size[1]>0.f)in.pointer=std::array<float,2>{s.x+(*tw.pointer)[0]*s.w/tw.size[0],s.y+(*tw.pointer)[1]*s.h/tw.size[1]};
+                            in.left=tw.left;in.middle=tw.middle;in.right=tw.right;in.wheel=tw.wheel;
+                            keys_from_tool=tw.focused;
+                        }else if(layout==TasLayout::beside){ // the game's window at its own resolution
+                            const auto& ws=mouse.window_size;
+                            if(ws[0]>0.f&&ws[1]>0.f)tas_screen.set_surface_aspect(ws[0]/ws[1]);
+                            const auto s=tas_screen.shown();
+                            if(mouse.window_pointer&&ws[0]>0.f&&ws[1]>0.f)in.pointer=std::array<float,2>{s.x+(*mouse.window_pointer)[0]*s.w/ws[0],s.y+(*mouse.window_pointer)[1]*s.h/ws[1]};
+                            in.left=mouse.left;in.middle=mouse.middle;in.right=mouse.right;in.wheel=mouse.wheel;in.look_dx=mouse.look_dx;in.look_dy=mouse.look_dy;
+                        }else{in.pointer=mouse.pointer;in.left=mouse.left;in.middle=mouse.middle;in.right=mouse.right;in.wheel=mouse.wheel;in.look_dx=mouse.look_dx;in.look_dy=mouse.look_dy;}
+                        in.left_pressed=in.left&&!tas_buttons_prev[0];in.left_released=!in.left&&tas_buttons_prev[0];
+                        in.middle_pressed=in.middle&&!tas_buttons_prev[1];in.middle_released=!in.middle&&tas_buttons_prev[1];
+                        in.right_pressed=in.right&&!tas_buttons_prev[2];in.right_released=!in.right&&tas_buttons_prev[2];
+                        tas_buttons_prev={in.left,in.middle,in.right};
+                        if(tas_screen.captures_keys()){ // the keyboard of the window in front (the popped-out one, or the game's)
+                            if(keys_from_tool)for(int vk=0;vk<256;++vk){in.down[static_cast<std::size_t>(vk)]=viewer.tool_window_key_down(vk);in.pressed[static_cast<std::size_t>(vk)]=viewer.tool_window_take_key_press(vk);}
+                            else if(mouse.focused)for(int vk=0;vk<256;++vk){in.down[static_cast<std::size_t>(vk)]=viewer.key_down(vk);in.pressed[static_cast<std::size_t>(vk)]=viewer.key_pressed(vk);}
+                        }
                         if(tas_run)for(std::size_t k=0;k<std::size(tas_keys);++k){const auto vk=static_cast<std::size_t>(tas_keys[k]);
-                            in.pressed[vk]=taken[k];in.down[vk]=in.down[vk]||viewer.key_down(tas_keys[k]);}
+                            in.pressed[vk]=in.pressed[vk]||taken[k];in.down[vk]=in.down[vk]||viewer.key_down(tas_keys[k]);}
                         if(!tas_run)in.pressed[VK_F7]=false; // (the start page's F7 is the one above)
                         in.shift=in.key(VK_SHIFT);in.ctrl=in.key(VK_CONTROL);in.alt=in.key(VK_MENU);
-                        tas_mouse_prev=mouse;
                         // the editor has the keyboard: the window's text queue is on (the viewer's own keys are off meanwhile); a table
                         // cell being typed into takes its keys (TextEdit), else they are dropped
-                        if(tas_screen.is_open()){viewer.set_text_input(true);auto typed=viewer.consume_text_keys();if(tas_screen.typing())tas_screen.text_keys(std::move(typed),viewer.text_clipboard());}
+                        if(tas_screen.is_open()){
+                            viewer.set_text_input(true);
+                            if(layout==TasLayout::window)viewer.set_tool_window_text_input(true);
+                            auto typed=viewer.consume_text_keys();
+                            if(layout==TasLayout::window){auto more=viewer.consume_tool_window_text_keys();typed.insert(typed.end(),more.begin(),more.end());}
+                            if(tas_screen.typing())tas_screen.text_keys(std::move(typed),keys_from_tool?viewer.tool_window_clipboard():viewer.text_clipboard());
+                        }
                         tas_screen.frame(in,raw_frame_seconds);
                         if(tas_screen.is_open())viewer.set_text_input(true);
                         if(tas_trace&&tas_run)std::cout<<tas_screen.trace_line()<<'\n';
                     }else tas_screen.idle(); // not run this frame (closed, a menu over the run): its last drawing does not stay up
-                    if(menu)menu->host_overlay=[&tas_screen,&realistic_screen](std::vector<render::UiVertex>& v,std::vector<render::UiBatch>& b){
-                        tas_screen.render(v,b);realistic_screen.render(v,b);}; // (==== Realistic Mod ==== its window over both)
+                    if(tas_run)ts.layout=tas_screen.layout(); // (kept for the next run)
+                    { // where the screen is drawn: beside the game (the window's own UI), in its own window, or over the game (below)
+                        std::vector<render::UiVertex> v;std::vector<render::UiBatch> b;
+                        if(layout==TasLayout::beside){tas_screen.render_shown(v,b);viewer.set_window_layout(tas_screen.game_area(),std::move(v),std::move(b),tas_screen.background());}
+                        else viewer.set_window_layout(std::nullopt,{},{},{});
+                        if(layout==TasLayout::window&&tas_tool_shown){std::vector<render::UiVertex> tv;std::vector<render::UiBatch> tb;
+                            if(screen_runs)tas_screen.render_shown(tv,tb);viewer.set_tool_window_ui(std::move(tv),std::move(tb),tas_screen.background());}
+                    }
+                    tas_layout_now=layout;
+                    if(menu)menu->host_overlay=[&tas_screen,&realistic_screen,&tas_layout_now](std::vector<render::UiVertex>& v,std::vector<render::UiBatch>& b){
+                        if(tas_layout_now==skate3::tas::TasScreen::Layout::over_game)tas_screen.render(v,b);realistic_screen.render(v,b);}; // (==== Realistic Mod ==== its window over both)
                     if(menu)menu->host_overlay_mouse=[&tas_screen,&realistic_screen]{return tas_screen.wants_mouse()||realistic_screen.is_open();};
                 }
                 { // ==== Realistic Mod ==== the mod's settings window (realistic_screen.hpp; user, 2026-12-03: "a custom UI popup would be better

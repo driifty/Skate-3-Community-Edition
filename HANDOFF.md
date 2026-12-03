@@ -1,3 +1,19 @@
+TAS EDITOR BESIDE THE GAME / POPPED OUT (2026-12-03, branch `tas-ui-mouse`; user: "could we make it so you can pop out the UI into a
+  different window so you can see your full screen while tassing" + "for people with 1 moniter/ wanting to keep it in window allow a
+  smaller render thing so you can see the fullscreen and the tas ui at the same time").
+- TasScreen::Layout over_game / beside / window (bar buttons Beside / Pop out, Ctrl+B / Ctrl+P), kept across runs (tas_host State).
+- Renderer: FrameParams::window (the picture inside `game` of the window, the rest cleared, `ui` drawn at the window's resolution
+  straight into the swapchain image) and FrameParams::aux + VulkanRenderer::set_aux_window / clear_aux_window (a second surface and
+  swapchain, mailbox / immediate, acquired with timeout 0 so the game never waits for it; its own semaphores in the frame's submit).
+  The UI pipeline is made per swapchain format when needed (make_pipeline's new colour_attachment). set_present_area keeps the
+  mouse over the smaller picture right.
+- Viewer: DebugViewer set_window_layout / open_tool_window (a Win32Window whose close button only closes it: set_ends_game(false)),
+  tool_window_input / keys / text keys / clipboard / rect; MouseInput::window_pointer / window_size. The tool window closes with the
+  viewer (a carried renderer never presents to a dead window) and reopens at its last place.
+- Test aid: SKATE3_CAPTURE_WINDOW=1 films the presented window (SKATE3_CAPTURE_VIDEO).
+- Checked: hidden run with --validation (the SDK layer is installed): over game -> Beside -> Pop out -> back, 0 validation messages;
+  the filmed window shows each layout. NOT checked: the popped-out window on screen (hidden runs), real mouse / keys in it.
+
 TAS SCRUBBING WITHOUT A LOAD (2026-12-03, branch `tas-ui-mouse`, worktree ..\skate3-ce-tas; user: "scrubbing the timeline makes it so it
   sometimes loads which is really anoyying and needs fixing pronto").
 - No savestates are possible here (the sim state is spread over a 9,000-line scene function: research/TAS.md). Instead a TAS run keeps

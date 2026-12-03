@@ -30,6 +30,19 @@ Install it in the launcher (Mods > Install), switch it on, and play. Without it,
 
 Every tick is still 1/60 s of game time, whatever the speed: a run made at 10 % plays back the same at 100 %.
 
+## Where the editor goes: over the game, beside it, or its own window
+
+The bar's **Beside** and **Pop out** buttons (Ctrl+B / Ctrl+P; the same again goes back) move the editor:
+
+- **Over the game** (neither on): the editor covers the lower half of the picture, as it always did.
+- **Beside** (one window; for one monitor or a windowed game): the game's whole picture is made smaller above the editor, nothing of
+  it covered, and the editor is drawn at the window's own resolution.
+- **Pop out**: the editor in a window of its own (move it to another monitor, size it as you like); the game shows full size and
+  uncovered. Its keys work there as in the game's window (F4, F11, PgUp / PgDn, Insert, typing in the table). Closing it puts the
+  editor back over the game; it comes back where it was after a reload (going back for real).
+
+The choice is kept for the next TAS run. Hiding the editor (F7) shows the game full size; F7 again brings the layout back.
+
 While the TAS page or the editor is up, the mouse cursor is shown and free (Custom Logos' Mouse Lock lets go of it, as for a menu); when
 the editor is hidden again, a lock that was on comes back with the game.
 

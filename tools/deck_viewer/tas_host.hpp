@@ -57,6 +57,8 @@ struct State {
     std::vector<std::unique_ptr<ViewFrame>> views;    // by playhead (views[p]: the picture after tick p - 1)
     std::size_t view_count = 0;
     std::optional<std::uint64_t> record_at;           // Record from a viewed tick: recording starts once the new run is there
+    skate3::tas::TasScreen::Layout layout = skate3::tas::TasScreen::Layout::over_game; // the editor's layout (kept across runs)
+    std::optional<std::array<int, 4>> tool_rect;      // the popped-out window's place on screen (it comes back there)
     std::optional<std::uint64_t> done_tick;           // the last tick this run ran, and its checksum (this frame's picture is after it)
     std::uint64_t done_sum = 0;
 };

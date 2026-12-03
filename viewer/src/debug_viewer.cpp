@@ -1018,8 +1018,8 @@ struct DebugViewer::Impl {
     bool renderer_shared = false; // share_renderer: another viewer may use the renderer, so this one draws on its own thread
     FrameParams draw_params;
     std::vector<LineVertex> draw_tested, draw_on_top;
-    std::vector<UiVertex> draw_ui_vertices;
-    std::vector<UiBatch> draw_ui_batches;
+    std::vector<UiVertex> draw_ui_vertices, draw_window_ui_vertices, draw_aux_ui_vertices;
+    std::vector<UiBatch> draw_ui_batches, draw_window_ui_batches, draw_aux_ui_batches;
     std::vector<RibbonVertex> draw_ribbons, draw_gizmo;
     std::vector<RibbonBatch> draw_ribbon_batches;
     std::vector<SplineBlock> draw_splines;
@@ -1049,6 +1049,12 @@ struct DebugViewer::Impl {
         draw_ui_vertices.assign(p.ui.vertices.begin(), p.ui.vertices.end());
         draw_ui_batches.assign(p.ui.batches.begin(), p.ui.batches.end());
         draw_params.ui = {draw_ui_vertices, draw_ui_batches};
+        draw_window_ui_vertices.assign(p.window.ui.vertices.begin(), p.window.ui.vertices.end()); // ==== TAS tools ====
+        draw_window_ui_batches.assign(p.window.ui.batches.begin(), p.window.ui.batches.end());
+        draw_params.window.ui = {draw_window_ui_vertices, draw_window_ui_batches};
+        draw_aux_ui_vertices.assign(p.aux.ui.vertices.begin(), p.aux.ui.vertices.end());
+        draw_aux_ui_batches.assign(p.aux.ui.batches.begin(), p.aux.ui.batches.end());
+        draw_params.aux.ui = {draw_aux_ui_vertices, draw_aux_ui_batches};
         draw_ribbons.assign(p.ribbons.begin(), p.ribbons.end());
         draw_ribbon_batches.assign(p.ribbon_batches.begin(), p.ribbon_batches.end());
         draw_params.ribbons = draw_ribbons;
@@ -1292,6 +1298,12 @@ struct DebugViewer::Impl {
     std::string status, snapshot_error;
     std::vector<UiVertex> ui_vertices;
     std::vector<UiBatch> ui_batches;
+    // ==== TAS tools ==== (HOST) "Beside" (FrameParams::window) and "Pop out" (the tool window, FrameParams::aux)
+    std::vector<UiVertex> window_ui_vertices, aux_ui_vertices;
+    std::vector<UiBatch> window_ui_batches, aux_ui_batches;
+    std::optional<std::array<float, 4>> window_game_area;
+    std::array<float, 4> window_clear{0.f, 0.f, 0.f, 1.f}, aux_clear{0.f, 0.f, 0.f, 1.f};
+    std::unique_ptr<Win32Window> tool_window;
     std::vector<RibbonVertex> ribbon_vertices;
     std::vector<RibbonBatch> ribbon_batches;
     std::vector<RibbonVertex> particle_vertices; // set_particles (retail particles, before the ribbons)
@@ -3485,6 +3497,12 @@ struct DebugViewer::Impl {
         on_top.insert(on_top.end(), bodies_draw.on_top().begin(), bodies_draw.on_top().end());
         params.debug_tested = tested;
         params.ui = {ui_vertices, ui_batches};
+        params.window.on = window_game_area.has_value(); // ==== TAS tools ====
+        if (window_game_area) params.window.game = *window_game_area;
+        params.window.clear = window_clear;
+        params.window.ui = {window_ui_vertices, window_ui_batches};
+        params.aux.clear = aux_clear;
+        params.aux.ui = {aux_ui_vertices, aux_ui_batches};
         if (particle_batches.empty()) {
             params.ribbons = ribbon_vertices;
             params.ribbon_batches = ribbon_batches;
@@ -3866,6 +3884,9 @@ struct DebugViewer::Impl {
         Capture local_capture;
         Capture& capture = frame_sink ? offline_capture : local_capture;
         capture.window = options.screenshot_window && pending_screenshot && !pending_capture && !frame_sink; // the portrait pass (and a video) needs the internal image
+        // test aid (==== TAS tools ====): SKATE3_CAPTURE_WINDOW=1 films the presented window instead (a layout that shrinks the picture)
+        static const bool capture_window_env = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_CAPTURE_WINDOW") == 0 && v && *v == '1'; std::free(v); return on; }();
+        if (frame_sink && capture_window_env && !pending_capture) capture.window = true;
         // Static world-shadow map (research/SHADOWS.md 8): 827F82F8 runs its block while 827FFFB0 left S+0 = 0, which outside
         // Create-A-Skater (RenderMan+0x20 null) means the world is not a skate.Park (S+0 = RenderMan+0x34786); the casters are drawn
         // while the location's use_world_onto_object_shadow is set (and RenderMan+0x34784 is clear: never set in the port). HOST: the
@@ -4223,6 +4244,7 @@ DebugViewer::DebugViewer(const DebugViewerOptions& options) : impl_(std::make_un
 }
 DebugViewer::~DebugViewer() {
     if (impl_) try { impl_->join_render(); } catch (...) {} // ==== render thread ====
+    if (impl_) try { close_tool_window(); } catch (...) {} // ==== TAS tools ==== (a carried renderer must not keep presenting to it)
     if (impl_ && impl_->renderer) impl_->finish();
     if (impl_ && impl_->frame_times) { std::fclose(impl_->frame_times); impl_->frame_times = nullptr; }
 }
@@ -4516,6 +4538,8 @@ DebugViewer::MouseInput DebugViewer::mouse_input() const {
     in.wheel = impl_->host_wheel;
     in.look_dx = impl_->host_look_dx;
     in.look_dy = impl_->host_look_dy;
+    in.window_size = {static_cast<float>(impl_->window->width()), static_cast<float>(impl_->window->height())}; // ==== TAS tools ====
+    if (m.inside && in.focused) in.window_pointer = std::array<float, 2>{static_cast<float>(m.x), static_cast<float>(m.y)};
     const auto internal = impl_->renderer->render_extent();
     if (m.inside && in.focused && internal.width && internal.height) {
         // the window pixel -> the drawn image (bars excluded) -> UI units (720 high, the image's width at that scale)
@@ -4562,6 +4586,84 @@ void DebugViewer::set_ribbon_splines(std::vector<SplineBlock> blocks) { impl_->r
 void DebugViewer::set_neon_paths(std::vector<NeonPath> paths) { impl_->neon_paths = std::move(paths); }
 void DebugViewer::set_park_labels(std::vector<LabelVertex> vertices) { impl_->park_labels = std::move(vertices); }
 void DebugViewer::set_ui_frame(std::vector<UiVertex> vertices, std::vector<UiBatch> batches) { impl_->ui_vertices = std::move(vertices); impl_->ui_batches = std::move(batches); }
+// ---- ==== TAS tools ==== (HOST) "Beside" and "Pop out" (docs/TAS.md)
+void DebugViewer::set_window_layout(std::optional<std::array<float, 4>> game_area, std::vector<UiVertex> vertices, std::vector<UiBatch> batches,
+                                    std::array<float, 4> clear) {
+    auto& I = *impl_;
+    I.window_game_area = game_area;
+    I.window_ui_vertices = std::move(vertices);
+    I.window_ui_batches = std::move(batches);
+    I.window_clear = clear;
+    if (I.renderer) I.renderer->set_present_area(game_area.value_or(std::array<float, 4>{0.f, 0.f, 1.f, 1.f}));
+}
+bool DebugViewer::open_tool_window(const std::wstring& title, int width, int height, std::optional<std::array<int, 4>> at) {
+    auto& I = *impl_;
+    if (I.tool_window && I.tool_window->is_open()) return true;
+    close_tool_window();
+    if (!I.renderer) return false;
+    try {
+        I.tool_window = std::make_unique<Win32Window>(title, width, height, !I.options.hidden);
+        I.tool_window->set_ends_game(false);
+        if (at && (*at)[2] > 100 && (*at)[3] > 60) { // where it was, while that is still on a monitor
+            const RECT r{(*at)[0], (*at)[1], (*at)[0] + (*at)[2], (*at)[1] + (*at)[3]};
+            if (MonitorFromRect(&r, MONITOR_DEFAULTTONULL))
+                SetWindowPos(static_cast<HWND>(I.tool_window->native().hwnd), nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                             SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    } catch (const std::exception& e) {
+        std::cout << "TOOL_WINDOW not made: " << e.what() << '\n';
+        I.tool_window.reset();
+        return false;
+    }
+    I.join_render(); // (no draw in flight while the renderer takes the window)
+    if (!I.renderer->set_aux_window(I.tool_window->native())) {
+        std::cout << "TOOL_WINDOW the renderer cannot present to it\n";
+        I.tool_window.reset();
+        return false;
+    }
+    return true;
+}
+void DebugViewer::close_tool_window() {
+    auto& I = *impl_;
+    if (!I.tool_window) return;
+    I.join_render();
+    if (I.renderer) I.renderer->clear_aux_window();
+    I.tool_window.reset();
+    I.aux_ui_vertices.clear();
+    I.aux_ui_batches.clear();
+}
+bool DebugViewer::tool_window_open() const { return impl_->tool_window && impl_->tool_window->is_open(); }
+std::optional<std::array<int, 4>> DebugViewer::tool_window_rect() const {
+    if (!tool_window_open()) return std::nullopt;
+    RECT r{};
+    if (!GetWindowRect(static_cast<HWND>(impl_->tool_window->native().hwnd), &r) || IsIconic(static_cast<HWND>(impl_->tool_window->native().hwnd))) return std::nullopt;
+    return std::array<int, 4>{r.left, r.top, r.right - r.left, r.bottom - r.top};
+}
+void DebugViewer::set_tool_window_ui(std::vector<UiVertex> vertices, std::vector<UiBatch> batches, std::array<float, 4> clear) {
+    impl_->aux_ui_vertices = std::move(vertices);
+    impl_->aux_ui_batches = std::move(batches);
+    impl_->aux_clear = clear;
+}
+DebugViewer::ToolWindowInput DebugViewer::tool_window_input() {
+    ToolWindowInput in;
+    auto* w = impl_->tool_window.get();
+    if (!w || !w->is_open()) return in;
+    const auto m = w->mouse();
+    const auto hwnd = static_cast<HWND>(w->native().hwnd);
+    in.focused = hwnd && GetForegroundWindow() == hwnd;
+    in.size = {static_cast<float>(w->width()), static_cast<float>(w->height())};
+    in.left = m.left;
+    in.middle = m.middle;
+    in.right = m.right;
+    in.wheel = w->consume_wheel();
+    if (m.inside) in.pointer = std::array<float, 2>{static_cast<float>(m.x), static_cast<float>(m.y)};
+    return in;
+}
+bool DebugViewer::tool_window_key_down(int vk) const { return impl_->tool_window && impl_->tool_window->key_down(vk); }
+bool DebugViewer::tool_window_take_key_press(int vk) { return impl_->tool_window && impl_->tool_window->take_key_press(vk); }
+void DebugViewer::set_tool_window_text_input(bool on) { if (impl_->tool_window) impl_->tool_window->set_text_keys(on); }
+std::vector<assets::TextKey> DebugViewer::consume_tool_window_text_keys() { return impl_->tool_window ? impl_->tool_window->consume_text_keys() : std::vector<assets::TextKey>{}; }
+assets::TextClipboard DebugViewer::tool_window_clipboard() { return impl_->tool_window ? impl_->tool_window->text_clipboard() : assets::TextClipboard{}; }
 void DebugViewer::set_preview_visible(bool value){impl_->preview_visible=value;}
 bool DebugViewer::character_pose_ready() const {return !impl_->character || impl_->character_poses.size()==impl_->character->skin->joint_names.size();}
 std::optional<RayHit> DebugViewer::last_pick() const { return impl_->pick; }

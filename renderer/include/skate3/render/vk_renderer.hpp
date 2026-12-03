@@ -295,6 +295,21 @@ struct FrameParams {
         float lens_tan = 0.f, lens_half = 0.f;
     } replay_fx;
     UiFrame ui; // original APT frontend geometry, composited after the 3D scene
+    // ==== TAS tools ==== (HOST, docs/TAS.md "Beside") the game picture made smaller in the window: `game` is where it goes (0..1 of the
+    // window: x0, y0, x1, y1; its aspect kept inside, the rest cleared to `clear`) and `ui` is drawn over the whole WINDOW at the window's
+    // resolution (clip space of the window), after the picture. Off: presentation as before.
+    struct WindowUi {
+        bool on = false;
+        std::array<float, 4> game{0.f, 0.f, 1.f, 1.f};
+        std::array<float, 4> clear{0.f, 0.f, 0.f, 1.f};
+        UiFrame ui;
+    } window;
+    // ==== TAS tools ==== (HOST, "Pop out") what the second window (VulkanRenderer::set_aux_window) shows: `ui` (clip space of that
+    // window) over `clear`.
+    struct AuxUi {
+        std::array<float, 4> clear{0.f, 0.f, 0.f, 1.f};
+        UiFrame ui;
+    } aux;
     std::span<const RibbonVertex> ribbons; // visual-indicator ribbons (world space), needs upload_ui_textures
     std::span<const RibbonBatch> ribbon_batches;
     // The skate.Park axis gizmo (TU3 render thread 0x8277F838, called by RenderMan 0x827FF7D0 after SceneRenderView::Render, i.e. in
@@ -453,8 +468,16 @@ public:
     // ==== gpu load ==== HOST: GPU milliseconds of the most recent finished frame (start to end of its command buffer); 0 before
     // the first one or without timestamp support. Safe to call from any thread.
     double last_frame_gpu_ms() const;
-    // Where the internal image is shown inside the output (aspect preserved).
+    // Where the internal image is shown inside the output (aspect preserved; inside set_present_area's part of it).
     Rect presented_rect() const;
+    // ==== TAS tools ==== (HOST) the part of the window the game picture is shown in (0..1: x0, y0, x1, y1), for presented_rect (the
+    // mouse over the picture); the drawing takes FrameParams::window. Host thread.
+    void set_present_area(const std::array<float, 4>&);
+    // ==== TAS tools ==== a second window the renderer presents FrameParams::aux into (its own surface and swapchain on the same device
+    // and queue). Call with no draw in flight (the host joins its render first); the window must outlive clear_aux_window(). A frame never
+    // waits for it: when none of its images is free at once that frame leaves it as it was. false: it cannot be presented to.
+    bool set_aux_window(NativeWindow);
+    void clear_aux_window();
     std::uint64_t validation_messages() const; // warnings + errors reported by layers
     std::uint64_t swapchain_recreations() const;
     std::uint32_t msaa_samples() const; // effective scene sample count

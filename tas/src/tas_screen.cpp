@@ -448,7 +448,7 @@ bool TasScreen::button(std::string_view id, const ui::Rect& r, std::string_view 
     return clicked;
 }
 
-void TasScreen::layout() {
+void TasScreen::place_panels() {
     const float panel_h = 392.f;
     panel_ = {0.f, 720.f - panel_h, w_, panel_h};
     ui::Rect r = panel_.inset(8.f, 6.f);
@@ -475,6 +475,8 @@ void TasScreen::frame(const ui::Input& in, double seconds) {
     if (!script_.empty()) apply_script(in_);
     const auto stage = assets::apt_screen();
     w_ = stage.height ? 720.f * static_cast<float>(stage.width) / static_cast<float>(stage.height) : 1280.f;
+    if (layout_ != Layout::over_game && surface_aspect_ > 0.f) // the surface's own shape: shown() fills it at one scale
+        w_ = std::max(640.f, (layout_ == Layout::window ? kWindowBand : 720.f) * surface_aspect_);
     if (session_) {
         info_ = session_->info();
         take_name_ = session_->take_name(info_.active);
@@ -485,7 +487,7 @@ void TasScreen::frame(const ui::Input& in, double seconds) {
         }
         if (view_ && *view_ >= info_.tick) { view_.reset(); view_playing_ = false; }
     }
-    layout();
+    place_panels();
     if (session_) handle_tas_keys(seconds);
     if (session_) run_view(seconds);
     canvas_.begin(w_, font);
@@ -507,6 +509,29 @@ void TasScreen::frame(const ui::Input& in, double seconds) {
 
 void TasScreen::render(std::vector<render::UiVertex>& v, std::vector<render::UiBatch>& b) const { canvas_.emit(v, b); }
 
+// ------------------------------------------------------------------ layouts (over the game / beside / its own window)
+ui::Rect TasScreen::shown() const {
+    if (layout_ == Layout::window) return {0.f, 720.f - kWindowBand, w_, kWindowBand};
+    return {0.f, 0.f, w_, 720.f};
+}
+std::array<float, 4> TasScreen::game_area() const {
+    const float bottom = std::max(120.f, panel_.y - 30.f); // above the bar (panel_.y - 26) and the editor
+    return {0.f, 0.f, 1.f, bottom / 720.f};
+}
+std::array<float, 4> TasScreen::background() const { return {kPanelDark[0], kPanelDark[1], kPanelDark[2], 1.f}; }
+void TasScreen::render_shown(std::vector<render::UiVertex>& v, std::vector<render::UiBatch>& b) const {
+    const auto first = v.size();
+    canvas_.emit(v, b);
+    const ui::Rect s = shown();
+    if (s.x == 0.f && s.y == 0.f && s.w == w_ && s.h == 720.f) return;
+    for (auto i = first; i < v.size(); ++i) { // clip of the canvas -> its units -> clip of the surface (shown() filling it)
+        auto& p = v[i].position;
+        const float x = (p[0] + 1.f) * .5f * w_, y = (p[1] + 1.f) * .5f * 720.f;
+        p[0] = 2.f * (x - s.x) / std::max(s.w, 1.f) - 1.f;
+        p[1] = 2.f * (y - s.y) / std::max(s.h, 1.f) - 1.f;
+    }
+}
+
 // ------------------------------------------------------------------ the status bar (always, over a TAS run)
 void TasScreen::draw_bar() {
     const bool rec = info_.mode == S3TAS_MODE_RECORD;
@@ -521,10 +546,18 @@ void TasScreen::draw_bar() {
     if (links.status) if (const auto extra = links.status(); !extra.empty()) o << "   " << extra;
     const std::string line = o.str();
     const float w = std::max(canvas_.measure(line, kSmall), 300.f) + 20.f;
-    const ui::Rect r{12.f, 10.f, w, open_ ? 22.f : 38.f};
+    // over the game: its top left; beside / popped out: just above the editor
+    const bool docked = open_ && layout_ != Layout::over_game;
+    const ui::Rect r{docked ? 8.f : 12.f, docked ? panel_.y - 26.f : 10.f, w, open_ ? 22.f : 38.f};
     canvas_.rect(r, kPanelDark);
     canvas_.rect({r.x, r.y, 3.f, r.h}, rec ? kRecord : kAccent);
     canvas_.text(line, r.x + 10.f, r.y + 5.f, kSmall, rec ? kRecord : kText);
+    if (open_) { // the layouts: the game smaller beside the editor (one window), or the editor in its own window
+        if (button("bar.beside", {r.right() + 6.f, r.y, 62.f, r.h}, "Beside", layout_ == Layout::beside))
+            layout_ = layout_ == Layout::beside ? Layout::over_game : Layout::beside;
+        if (button("bar.popout", {r.right() + 72.f, r.y, 66.f, r.h}, "Pop out", layout_ == Layout::window))
+            layout_ = layout_ == Layout::window ? Layout::over_game : Layout::window;
+    }
     if (!open_) canvas_.text("F7 editor   F4 pause   F11 step   PgUp / PgDn speed   Insert record   Home start", r.x + 10.f, r.y + 21.f, 11.f, kTextDim);
     if (!open_ && !message_.empty() && clock_ < message_until_) {
         const float mw = canvas_.measure(message_, kText1) + 24.f;
@@ -1097,6 +1130,8 @@ void TasScreen::handle_keys(double seconds) {
     if (ctrl && in_.hit('Y')) { undo(true); return; }
     if (ctrl && in_.hit('S')) { const auto why = save(shift); if (!why.empty()) message(why); return; }
     if (ctrl && in_.hit('O')) { open_list(); return; }
+    if (ctrl && in_.hit('B')) { layout_ = layout_ == Layout::beside ? Layout::over_game : Layout::beside; return; } // the layouts
+    if (ctrl && in_.hit('P')) { layout_ = layout_ == Layout::window ? Layout::over_game : Layout::window; return; }
     if (ctrl && in_.hit('E') && links.export_demo) { const auto why = links.export_demo(links.demos_dir); message(why.empty() ? "Exported the take as a demo" : why); return; }
     if (ctrl && in_.hit('C')) { copy_selection(false); return; }
     if (ctrl && in_.hit('X')) { copy_selection(true); return; }
