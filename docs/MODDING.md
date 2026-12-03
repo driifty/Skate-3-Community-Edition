@@ -18,6 +18,7 @@ carry over.
 | HUD Colours | `hud-colours` | `hud_colours` | Customizes HUD and menu text colour, glow colour, and glow strength. Pause-menu icons and trick metric strips use the glow swatch, and so do the SWITCH / FAKIE word beside the trick-score badge, the arrows either side of a setting's value and the segments of the sliders (Audio Settings, Edit Skater's Trucks and Wheels). The Mods > Other page follows both swatches too (its text, glow and arrows). The blue challenge arrows and race markers in the world take the glow colour (or the text colour when only that is picked). |
 | Media Controls | `media-controls` | `media_controls` | Off by default. The game's music controls play your own music: whatever plays in Windows (Spotify, a browser, any app your keyboard's media keys reach). In the LB quick menu, D-pad Left goes back a track and D-pad Right skips to the next, and LB + A plays or pauses. The now-playing popup shows the Windows track. Its rows: Now Playing (what Windows plays), Game Music (the game's own soundtrack: Muted, When Paused, On) and Now Playing Popup. See below. |
 | Better Party Play (was Party Play+) | `party-play-plus` | `party_play_plus` | Party Play for 1 to 4 players (1 to start with) with The Legend (your own skater) first in every player's list. After the location the setup box asks Select difficulty (Easy / Normal / Hardcore physics for the whole party, saved), for a 1-Up Select round (All Rounds or one of its rounds, as many as the event has) and Cutscenes (On / Off, saved). Solo 1-Up plays 1-Up's own rules; no 3-2-1 before a run; LB + D-pad Up resets the round (1-Up: the run again; other events: the event again); one spawn per turn setup; alone, no ready screen between turns. The id and config key are unchanged. With your Skate 1 disc image set (`skate1_data`), Skate 1's local Spot Battles are in the Party Play location list too, played on Skate 3's Spot Battle rules with Skate 1's spots, turn times and rounds (Drifty). A skips a Party Play cutscene. |
+| Realistic Mod | `realistic-mod` | `realistic_mod` | Off by default. Skater XL-style physics for your own skater with the Flick-It controls kept (one stick does the tricks, never two): gravity, pop height, push strength, top speed, rolling friction, carve, air spin, board weight, landing tolerance, powerslide friction and manual wobble sliders; trick speed, or the speed of your flick setting the trick's speed; Manual Catch; grind magnetism; the auto revert, air auto-align, grind air assist and auto push assists; the follow camera's height, distance and field of view; built-in presets (Realistic, where the mod starts, and Skate 3 Default) and your own saved as preset files. Demos and TAS runs keep their own settings; online play is always stock. See [Realistic Mod](#realistic-mod). |
 | Regular Board Catch | `regular-board-catch` | `regular_board_catch` | Off by default. In your natural regular stance, the automatic board catch out of an off-board jump only takes a jump already headed for the deck, so a board that is merely near does not pull you off your jump. Goofy, held-board mounts and hippy jumps keep the stock catch. From Drifty's `mount-assist` branch (a Lua drop-in there). |
 | Skater Trail | `skater-trail` | `skater_trail` | A glowing neon trail behind your board, like the trail behind a leader you follow. Starts off. Its colour (your HUD colour by default, or one of 16), length (2 to 20 m), thickness and whether it lights the ground are its rows. |
 
@@ -37,6 +38,7 @@ party_play_plus = on
 regular_board_catch = off
 skater_trail = off
 media_controls = off
+realistic_mod = off
 ```
 
 `off` stops that mod for the next start. A key that is not in the file leaves the choice that is saved in the game. The
@@ -47,8 +49,8 @@ key; several `--mod` are fine) and `--mods off` / `--mods on` for all of them. T
 (switching off puts the retail look back; switching on brings the mod's saved settings back). The choice is saved in
 `local/mods.txt` and written back to the launcher's `config.ini`, so the two always agree.
 
-Every mod is on unless it was switched off, except Media Controls, Regular Board Catch and the Skater Trail, which are off
-until they are switched on.
+Every mod is on unless it was switched off, except Media Controls, the Realistic Mod, Regular Board Catch and the Skater Trail,
+which are off until they are switched on.
 
 ## Other: the game's own settings
 
@@ -88,6 +90,7 @@ All under `local/` (the player's own folder, next to the profile and the caches;
 | `local/mod-data/<id>/storage.txt` | the mod's saved settings, one `key<TAB>value` per line (`n:5` a number, `b:1` a switch, `s:text`) |
 | `local/mod-data/graphics-overhaul/skies/` | the skies you dropped on the game |
 | `local/mod-data/graphics-overhaul/lamps/<District>.txt` | your own street lamp list for a district (the Lamp Editor writes it) |
+| `local/mod-data/realistic-mod/presets/<name>.txt` | the Realistic Mod's saved presets (plain text, to share or edit) |
 
 ## Media Controls
 
@@ -114,6 +117,108 @@ Settings > Mods > Media Controls:
 
 It works with any app that registers with Windows' media controls (Windows 10 1809 or later). LB + A keeps its other jobs:
 the Lamp Editor's paste and the Park Editor's and object dropper's duplicate, and it does nothing to your music there.
+
+## Realistic Mod
+
+Skater XL-style physics for your own skater. The controls stay Skate 3's: Flick-It on the right stick does the tricks, the left
+stick steers and spins. There is no two-stick control scheme. Open **Game Settings > Mods > Realistic Mod**, set **Enabled** to
+On, then pick **Open Settings Window** (or press **F12** while you skate). It starts on the Realistic preset (below); every value at
+100 % and every assist On is the stock game (the Skate 3 Default preset). Each change takes effect on the next game tick.
+The sliders scale whichever difficulty you play (Easy, Normal or Hardcore keep their own differences underneath).
+
+**The settings window** sits on the right of the screen, over the game, in the style of the Advanced Replay Editor and the TAS
+tools. The game keeps running while it is open, so you can skate with the pad and change values with the mouse and feel each change
+straight away.
+
+- At the top: **On / Off** switches the whole mod, and **X** (or **F12** / **Esc**) closes the window.
+- Tabs: **Physics**, **Tricks**, **Grinds**, **Assists**, **Camera** (the rows below).
+- A slider for each value: drag it, or roll the mouse wheel over it for one step. Right click or double click puts back Skate 3's
+  own value, which is the mark on the track. A value that differs from Skate 3's is shown in orange.
+- A switch for each on/off setting: click the row.
+- **Presets**: the built-in Realistic and Skate 3 Default, then your saved presets. The one your settings match is marked
+  "current". **Load** uses the preset you picked (a double click does too). **Save** writes your settings under the name typed in
+  the box (Enter saves too). With the box empty, Save writes over the saved preset you picked. If the name is taken, the button
+  turns into **Replace**: click it again to write over it. **Delete** removes the picked saved preset's file (click twice).
+  **Folder** opens the presets folder.
+- The bottom line says what the row under the mouse does.
+
+Without a mouse, **Pad Settings** on the mod's page has the same settings as list pages (one page per tab, plus Presets).
+
+**Physics**
+
+| Row | Range | What it does |
+| --- | --- | --- |
+| Gravity | 50-200 % | How hard the world pulls you and the board down. Your pop still reaches the same height, but higher gravity gets you there and back faster: shorter, snappier air. |
+| Pop Height | 50-200 % | How high an ollie or nollie takes you. |
+| Push Strength | 25-300 % | How much speed each push adds. |
+| Top Speed | 50-200 % | The speed your pushes stop adding to. |
+| Rolling Friction | 0-300 % | How fast the board slows down while you roll. At 0 % it keeps rolling. |
+| Carve Response | 25-200 % | How far the trucks turn for a stick angle. |
+| Air Spin Speed | 25-200 % | How fast the left stick spins your body in the air. |
+| Board Weight | 50-200 % | A heavier board flips more slowly. |
+| Landing Tolerance | 25-200 % | How far off a landing can be (board angle, impact) before you bail. Below 100 % the bad-landing check runs in every difficulty. |
+| Manual Wobble | 0-300 % | How much the board wobbles by itself in a manual. Higher: you correct it with the stick or it drops; 0 %: dead steady. |
+| Powerslide Friction | 25-300 % | The wheels' grip in a powerslide. Lower: longer, slippier slides that lose less speed. Higher: grippier wheels; well above 100 % the slide catches almost at once and you roll on. |
+
+**Tricks & Catch**
+
+| Row | What it does |
+| --- | --- |
+| Trick Speed | How fast flips and other trick animations play in the air, the board's flip with them (25-200 %). |
+| Flick Sets Trick Speed | On: the speed of your flick sets the trick's speed, measured the way Flick-It measures it (how long the stick took over the trick's shape). A full-speed flick spins the board a little faster than Skate 3 (1.15x), a lazy one slower, down to 0.4x. |
+| Flick Sensitivity | How much the flick's speed changes the trick's speed (0-200 %). |
+| Manual Catch | On: the board is caught when you let the right stick go back to the middle. Hold the flick and the board keeps flipping (double, triple, quad); still holding when you land means landing on a flipping board, and you bail. Off: Skate 3 catches the board for you just before you land. Kickflips and heelflips, and their nollie versions, can be held. The other flips catch as they always do. |
+
+**Grinds**: **Grind Magnetism**, 0-200 %. This is how far a grind reaches out for your board in the air and how far the game steers you onto it. At 0 % you have to land on the rail yourself. Above 100 % grinds reach further, but the game never pulls you onto them faster than Skate 3 does.
+
+**Assists** (On = Skate 3)
+
+| Row | Off means |
+| --- | --- |
+| Auto Revert | A board landed off-line is not turned back to the way you are going: it slides until you sort it out. |
+| Air Auto-Align | Your body is not spun round to line up with the landing: only the left stick turns you. |
+| Grind Air Assist | No steering onto the grind in the air. |
+| Auto Push | No automatic pushing (Easy has it; Normal and Hardcore do not). |
+
+**Camera**: Camera Height, Camera Distance and Field of View for the follow camera (a lower, wider camera like Skater XL's).
+
+**Presets**:
+
+- **Realistic** is the mod's starting point: switching the mod on with nothing saved gives you this. It is tuned towards real
+  skating: lower, quicker ollies (75 % pop, 110 % gravity), gentler pushes and top speed, wheels that roll on, slower spins,
+  cleaner landings, a manual you have to hold, Manual Catch, the flick setting the trick's speed, less grind snap, no auto revert or
+  auto push, and a lower, wider camera. Grinds need a truer line than in Skate 3 (an ollie that only just reaches a rail no longer
+  snaps onto it): raise Grind Magnetism if you want Skate 3's reach back.
+- **Skate 3 Default** sets every value back to the game's own (the mod stays on).
+- In the window: pick one and press **Load**. In Pad Settings > Presets: press A on it. You can change any row afterwards.
+- Saving: the window's **Save** (above), or in Pad Settings > Presets **Save New Preset** (a name you type: letters, digits and
+  spaces). There, **Saved Preset** picks one of your saved presets and **Load Preset** uses it.
+
+Preset files are plain text in `local/mod-data/realistic-mod/presets/` (one `.txt` each), so you can share them, edit them by hand, or
+drop in someone else's. The game lists the folder when the mod starts, so switch the mod off and on to pick up a file you just added.
+A preset file looks like this:
+
+```
+format	1
+name	My Setup
+gravity	115
+pop	80
+manual_catch	on
+```
+
+Numbers are percentages of Skate 3's own value (100 = the game's). Switches are `on` or `off`. `key = value` works as well as a tab.
+A setting the file leaves out is the game's own value. The keys are the ones a saved preset lists (gravity, pop, push, top_speed,
+rolling_friction, carve, air_spin, board_weight, landing_tolerance, powerslide_friction, manual_wobble, trick_speed, flick_sensitivity,
+grind_magnet, camera_height, camera_distance, camera_fov, flick_speed, manual_catch, auto_revert, air_align, grind_assist, auto_push).
+
+Recordings and online:
+
+- **Demos and TAS runs.** A demo, a clip you save (F9 / F10) and a TAS run all record the mod's settings. This includes every change
+  you made during the run, with the moment you made it. Playback always uses the recorded settings, never yours. So a run made with
+  the mod replays exactly, and so does one made without it, wherever it is played.
+- **Online.** Online play always uses stock Skate 3 physics. Each player's game simulates only its own skater, so a tuned skater
+  would be playing by different rules from everyone else.
+- **Party Play.** Party Play uses the mod's settings for the whole party (it is one skater, so every player gets the same physics).
 
 ## Graphics Overhaul's menus
 

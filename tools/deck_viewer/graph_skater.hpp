@@ -11,6 +11,7 @@
 #include "skate3/anim/playback_tree.hpp"
 #include "skate3/anim/input/intent_map.hpp"
 #include "skate3/anim/sqt.hpp"
+#include "skate3/realistic_tuning.hpp"
 #include "skate3/deck_lab.hpp"
 #include "skate3/ollie_graph.hpp"
 #include "skate3/skater_profile.hpp"
@@ -622,6 +623,13 @@ public:
     // and the SpeedWobble+36 the turn conditioner reads (0 = no wobble), start_offset m/s added to the mode's activation term.
     // 1 / 0 = TU3.
     void set_speed_wobble_tuning(float strength, float start_offset);
+    // ==== Realistic Mod ==== HOST (skate3/realistic_tuning.hpp): this skater's carve (x the truck tilt's GeneralScalar), PhysicsAir
+    // spin (x MaxSpinSpeed), trick speed (the trick clips' clock in the air: trick_speed / board_weight, x the flick's speed with
+    // flick_speed on) and Manual Catch (MotionHost::host_manual_catch). Stock tuning = TU3, every value untouched. The player only.
+    void set_realistic(const RealisticTuning& tuning);
+    // The trick clips' rate the last tick ran with (1 = TU3), and the right-stick flick strength it came from (Realistic Mod log).
+    float realistic_trick_rate() const;
+    float realistic_flick_strength() const; // the last right-stick flick's GestureSpeed (1 fast .. 0 slow)
     void set_gesture_selections(const std::array<std::uint32_t, 4>& up_down_left_right); // the record's D-pad gestures (+8220..+8232)
     std::uint32_t checkpoint_stance() const;
     std::uint32_t natural_checkpoint_stance() const; // ==== Party Play ==== the natural stance's leading foot (1 regular, 0 goofy)

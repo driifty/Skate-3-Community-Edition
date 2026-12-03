@@ -265,6 +265,12 @@ struct GraphSkater::Impl {
     // ==== speed wobble ==== HOST tuning (set_speed_wobble_tuning): the mode's stock activation / amplitude multiplier and the
     // strength on SpeedWobble+36 for the turn conditioner. 1 / 0 = TU3.
     float wobble_stock_activation{}, wobble_stock_amplitude{}, wobble_strength{1.f};
+    // ==== Realistic Mod ==== (set_realistic) the tuning, the stock values it scales, the last right-stick flick's strength
+    // (GestureSpeed: 1 fast .. 0 slow) and the trick rate the last tick ran with
+    RealisticTuning realistic;
+    bool realistic_stock_taken{};
+    float realistic_stock_general_scalar{}, realistic_stock_steering_general{};
+    float realistic_flick_strength{1.f}, realistic_trick_rate{1.f};
     float previous_board_at_y{};
     float heading_adjust_factor{}; // Processed2740 (82DB5E10)
     // ==== slide/revert ==== SlideGround's own SteeringTilt pair (SlideState steering_push / damped_turn;
@@ -555,6 +561,22 @@ void GraphSkater::set_speed_wobble_tuning(float strength, float start_offset) { 
     impl_->ground_settings.wobble_amplitude = impl_->wobble_stock_amplitude * strength;
     impl_->ground_settings.wobble_activation = impl_->wobble_stock_activation + start_offset;
 }
+void GraphSkater::set_realistic(const RealisticTuning& tuning) { // ==== Realistic Mod ====
+    auto& I = *impl_;
+    if (!I.realistic_stock_taken) {
+        I.realistic_stock_general_scalar = I.ground_settings.steering.general_scalar;
+        I.realistic_stock_steering_general = I.steering_settings.general_scalar;
+        I.realistic_stock_taken = true;
+    }
+    I.realistic = tuning;
+    const auto scaled = [&](float stock, float k) { return tuning.on && k != 1.f ? stock * k : stock; };
+    I.ground_settings.steering.general_scalar = scaled(I.realistic_stock_general_scalar, tuning.carve);
+    I.steering_settings.general_scalar = scaled(I.realistic_stock_steering_general, tuning.carve);
+    I.air_settings.host_spin_scale = tuning.on ? tuning.air_spin : 1.f; // the air states' body spin speed
+    if (I.skater) I.skater->motion.host_manual_catch = tuning.on && tuning.manual_catch;
+}
+float GraphSkater::realistic_trick_rate() const { return impl_->realistic_trick_rate; }
+float GraphSkater::realistic_flick_strength() const { return impl_->realistic_flick_strength; }
 void GraphSkater::set_gesture_selections(const std::array<std::uint32_t, 4>& up_down_left_right) { impl_->gesture_selections = up_down_left_right; }
 std::uint32_t GraphSkater::checkpoint_stance() const { return impl_->skater ? impl_->skater->checkpoint_stance() : 0u; } // a stopped graph has no skater
 std::uint32_t GraphSkater::natural_checkpoint_stance() const { return impl_->skater ? impl_->skater->natural_checkpoint_stance() : 1u; }
@@ -1606,6 +1628,25 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     physical.board_present = offboard.flag_311;          // REF OffBoard 311 ==== offboard ====
     physical.physical_28_byte75 = graph_offboard;        // REF category_12 == 500 (skate3-phys: or the manual target)
     physical.time_since_teleport = m.riding.time_since_teleport;
+
+    // ==== Realistic Mod ==== (set_realistic) the trick clips' rate this tick and Manual Catch. The flick's speed is Flick-It's own
+    // measure, the right-stick gesture's GestureSpeed (82696B18's strength: its ticks per pattern point, 1.75 or less = 1, 4.4 or more
+    // = 0 on Easy / Normal; 1.5 / 3.0 on Hardcore), kept from the flick that started the trick. Only in the air (PhysicsAir / KnownAir,
+    // a grind's flip-out): the ground clip's jump event (the pop's timing) stays TU3's.
+    {
+        auto& R = I.realistic;
+        for (const auto& g : intents.gestures)
+            if (g.stick == 1) I.realistic_flick_strength = g.strength;
+        float rate = 1.f;
+        if (R.on && (phase == PhysicalPhase::air || phase == PhysicalPhase::grind_trick)) {
+            if (R.trick_speed != 1.f || R.board_weight != 1.f) rate = R.trick_speed / R.board_weight;
+            if (R.flick_speed && R.flick_sensitivity != 0.f) // a full-speed flick (strength 1) x1.15, half (0.5) x0.78, the slowest (0) x0.4
+                rate *= std::clamp(1.f + R.flick_sensitivity * (0.75f * I.realistic_flick_strength - 0.6f), 0.25f, 2.f);
+        }
+        I.realistic_trick_rate = rate;
+        skater.host_trick_rate = rate;
+        skater.motion.host_manual_catch = R.on && R.manual_catch;
+    }
 
     // ------------------------------------------------ advance
     AdditionalResetFields reset{};

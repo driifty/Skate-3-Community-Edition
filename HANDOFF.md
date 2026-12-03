@@ -95,6 +95,61 @@ LIVE AREAS (as of 2026-11-30; the latest entry for each is in full below; GitHub
 
 ENTRIES, NEWEST FIRST
 
+REALISTIC MOD: SKATER XL-STYLE PHYSICS SLIDERS, MANUAL CATCH, FLICK-SPEED TRICKS (2026-12-03, branch `realistic-mod`, worktree
+..\skate3-ce-realistic, side session of the CE main session; NOT COMMITTED; user: "make a full skatexl mod style physics sliders including
+manual catch, grind maginitisation animation speed controller with the ability to set it so that the speed of the flick effects, have all
+this packed into a new mod called realistic mod", "add anything else as a toggle or slider you think could make the game more realistic
+towards a sxl style game but keep the flickit system no 2 analog stick bullshit")
+- docs/MODDING.md "Realistic Mod" (players), research/modding/REALISTIC_MOD.md (design, every hook, measurements, test switches).
+- New built-in mod `realistic-mod` / config `realistic_mod` (off by default): include/skate3/realistic_tuning.hpp (the tuning, stock
+  defaults, its text form), modding/src/realistic_mod.cpp (request, presets), builtin_mods.cpp RealisticMod (Game Settings > Mods >
+  Realistic Mod: Physics / Tricks & Catch / Grinds / Assists / Camera / Presets, values shown as "85 %").
+- main.cpp realistic_sync (top of control_tick) / realistic_apply: the player's objects only, each value from a stock copy. Hooks:
+  DeckLab::set_realistic (gravity words, pop), PhysicsAirTrajectory::set_gravity_scale, Processed2648 sites, the player's ground
+  settings (push, top speed, rolling friction, manual wobble, straighten, auto push; kept across surface swaps), GraphSkater::set_realistic (carve,
+  air spin via AirReckoningSettings::host_spin_scale, trick rate via SkaterAnimation::host_trick_rate in the air, Manual Catch via
+  MotionHost::host_manual_catch), ka::Settings::host_auto_heading, grind lock distance + GrindAirAdjust reach, SlideStock materials,
+  wipeout bad-landing scale / deck error, CameraRig::set_host_framing + FOV.
+- Presets (user, later the same day: "Does the mod support preset files, if not it should add that then just based off your knowledge
+  aim to make a realistic base setting and have a preset that's skate 3s default both built in"): built in Realistic (the mod's base:
+  what it starts with) and Skate 3 Default (stock); preset files in local/mod-data/realistic-mod/presets/<name>.txt (percentages,
+  on / off, hand-editable), Save New Preset / Saved Preset / Load Preset on the page. The earlier Skater XL / Lite / Heavy / Floaty
+  presets are gone. Realistic measured against stock (REALISTIC_MOD.md "Realistic base"): ollie 0.81 m / 36 air ticks (stock 0.96 m /
+  44), push cap 7.23 m/s (8.50), coasting loses 0.23 m/s2 (0.35), clip_ride 1 WipeoutGround (3); the stock-scripted handrail ollie
+  (rail1923_side178) no longer locks onto the rail (75 % pop + 60 % magnetism): a Realistic grind needs a truer line. ctest
+  mods_builtin drives the presets page (built-in, a dropped-in file, Load, Save New Preset through the text popup); full ctest
+  240/240 on the presets build (build-8).
+- Settings window (user, later still: "a custom UI popup would be better like the advanced replay editor or tas tool, rework it, add a
+  save and load button too"): tools/deck_viewer/realistic_screen.{hpp,cpp} (Advanced Editor kit, right-hand panel over the running
+  game, tabs, sliders / switches, Presets with Load / Save / Delete / Folder and a name box), F12 or the mod page's Open Settings Window;
+  the page = Open Settings Window + Pad Settings (the old list pages). Link: modding::realistic_control(). ctest realistic_screen (22
+  checks) + mods_builtin; captured in the Realistic test folder's exe (build 496239) in DownTown with the user's skater (tabs, a preset
+  saved through the name box, opened from the page); full ctest 241/241. REALISTIC_MOD.md "The settings window".
+- Manual Catch = TU3's own held-flick states (T_Kickflip.xml Cyc1..Quad / Out1..4) without their TimeToLand auto-catch: let the stick
+  go to catch; held through the landing = a bail. Kick / heel flips and their nollie versions (the only hold states TU3 has).
+- Demos / TAS: header `set realistic <text>` (no line = stock) + `set realistic_changes <tick>=<text>|...` for changes mid-run
+  (History::set_setting); a playback / TAS run uses the file's, never the PC's. Online (signed in or in a game): always stock.
+- Test switches: --realistic "k=v,...", --realistic-later TICK "...", --realistic-trace (RT / RTC lines). Scripts: the session notes
+  folder ce-realistic-tools\.
+- Checked (build\game Release of the worktree; hidden, muted runs; research/modding/REALISTIC_MOD.md "Measurements"; scripts in the
+  session notes folder ce-realistic-tools): ctest 240/240 (build-6; new checks in mods_builtin: the page driven through the real Mods
+  movie, demo_file_tests: a history's changed set line, board_ollie_tests --smoke on the game's board-v4: gravity x1.5 + pop x2 = rise
+  x2.007). MOD OFF = UNCHANGED: per-tick state hashes of the TU3 real-run pad tu3-20261123-174137 and ride_ollie_kickflip equal to the
+  stock exe (the skate3-ce-tas build of eddee1b7) in Easy, Normal and Hardcore, with the mod off and with it on at stock values. Every
+  slider has a measured effect (pop, gravity, push, top speed, rolling friction, carve, air spin, trick speed, board weight, Manual
+  Catch, grind magnetism, landing tolerance, auto revert, powerslide, manual wobble, camera; Normal / Hardcore too). ctest 240/240 again on
+  the final build (build-7); the identity rerun on it holds. TAS: a run with the mod on,
+  saved, reopened in new processes (PC mod off; a conflicting --realistic): 545 ticks, no desync.
+- Test folder: skate 3 community edition\.TESTING BUILDS\Skate 3 Community Edition - Realistic (now build 496239 with the settings
+  window, SHA-256 273117F5...; before it 992607 with the presets, SHA-256 C687903D...DDAE; hidden smoke run of its exe with only --mod realistic-mod=on and a scratch profile: loaded, the Realistic
+  base applied from tick 0, an ollie of 0.82 m, exit 0, nothing written to the folder). The mod is off in its config.ini: switch it on
+  in Game Settings > Mods.
+- NOT checked / open: nothing tried by hand with a controller (feel, the page with a pad, Manual Catch timing by a person); a slow
+  human flick (scripted flicks always score full speed: only the fast side of Flick Sets Trick Speed measured); a demo recorded from a
+  scripted --script-realtime run does not verify from tick 0 in this harness, with the mod off and with the stock exe too (pre-existing,
+  not the mod; follow-up); Manual Catch covers kick / heel flips (nollie too) only (TU3's only hold states); the rail-holding grind forces
+  are stock (Grind Magnetism = lock reach + air assist); online is always stock (no handshake possible on the Rust port's protocol).
+
 TAS TOOLS MOD: SEALED CORE, TAS RUNS, GRAPH EDITOR, PARTY PLAY (2026-12-03, branch `tas-tools`, worktree ..\skate3-ce-tas, side session of the
 CE main session; COMMITTED ecb30265, main 28dd8ce9 merged in, MERGED INTO MAIN by fast-forward on the user's "merge this into main",
 NOT PUSHED; user: "its gonna make a mod that can be shared, you can pack the code into the exe but make some part of the code

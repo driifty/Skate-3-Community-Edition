@@ -173,8 +173,9 @@ struct Config {
 };
 
 // ==== mods ==== the [mods] keys: one per mod built into the game (skate3::modding::builtin_mods' config_key).
-inline constexpr std::array<std::string_view, 8> mod_keys{"graphics_overhaul", "hud_colours", "custom_logos", "clean_replays",
-                                                          "party_play_plus", "regular_board_catch", "skater_trail", "media_controls"};
+inline constexpr std::array<std::string_view, 9> mod_keys{"graphics_overhaul", "hud_colours", "custom_logos", "clean_replays",
+                                                          "party_play_plus", "regular_board_catch", "skater_trail", "media_controls",
+                                                          "realistic_mod"};
 
 // ==== speed wobble ==== the [dev] tuning ranges (HOST; 1 / 0 / 1 = TU3).
 inline constexpr float speed_wobble_strength_max = 5.f, speed_wobble_start_min = -20.f, speed_wobble_start_max = 50.f, speed_camera_shake_max = 5.f;
@@ -295,6 +296,9 @@ inline const char* default_text =
     "# Media Controls: the game's music controls play your own music, whatever plays in Windows (Spotify, a browser): LB quick\n"
     "# menu D-pad Left / Right = previous / next track, LB + A = play / pause; the game's soundtrack is muted (off by default).\n"
     "media_controls = off\n"
+    "# Realistic Mod: Skater XL-style physics sliders with the Flick-It controls kept (gravity, pop, speed, friction, spin,\n"
+    "# trick speed or flick-speed tricks, Manual Catch, grind magnetism, assists, camera; Game Settings > Mods; off by default).\n"
+    "realistic_mod = off\n"
     "\n"
     "# Custom maps: every .blend file in the maps folder is a map. The game reads them with Blender (blender.org). Leave\n"
     "# this empty to let the game find Blender, or give the path to blender.exe.\n"

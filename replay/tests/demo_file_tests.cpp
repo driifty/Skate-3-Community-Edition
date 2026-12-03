@@ -1,6 +1,7 @@
 // ==== demo files ==== demo_file.hpp: what is written comes back exactly (every float by its bits), a file cut short is
 // read but marked incomplete, and a damaged or foreign file is refused.
 #include "skate3/replay/demo_file.hpp"
+#include "skate3/replay/history.hpp"
 #include <cmath>
 #include <fstream>
 #include <iostream>
@@ -126,6 +127,19 @@ int main() {
 
         check(demo::length_text(59) == "0 s" && demo::length_text(60 * 83) == "1 min 23 s", "length text");
         check(demo::text_identity("a") != demo::text_identity("b") && demo::text_identity(header.profile) == demo::text_identity(back.header.profile), "the profile identity");
+
+        { // ==== Realistic Mod ==== a "set" line changed during the run (its realistic_changes) is in every clip the history gives
+            demo::History h;
+            demo::Header start = header;
+            start.set("realistic", "on,gravity=3fa00000");
+            h.begin(start);
+            for (int i = 0; i < 10; ++i) h.record(rows[static_cast<std::size_t>(i)]);
+            h.set_setting("realistic_changes", "5=off");
+            const auto clip = h.copy_clip(0, 10);
+            check(clip && clip->header.setting("realistic") && *clip->header.setting("realistic") == "on,gravity=3fa00000" &&
+                      clip->header.setting("realistic_changes") && *clip->header.setting("realistic_changes") == "5=off",
+                  "a history's changed set line (the Realistic Mod's changes) is in its clips, the start's line kept");
+        }
 
         // ---- version 2: a clip of a history (binary ticks, packed) ----
         demo::Header clip_header = header;

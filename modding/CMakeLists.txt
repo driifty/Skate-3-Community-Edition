@@ -11,8 +11,9 @@ add_custom_command(
   COMMENT "Street lamp lists -> lamp_lists.cpp"
   VERBATIM)
 
-add_library(skate3_modding STATIC src/builtin_mods.cpp src/windows_media.cpp "${SKATE3_LAMP_SOURCE}")
-target_include_directories(skate3_modding PUBLIC include PRIVATE src)
+add_library(skate3_modding STATIC src/builtin_mods.cpp src/windows_media.cpp src/realistic_mod.cpp "${SKATE3_LAMP_SOURCE}")
+# ${PROJECT_SOURCE_DIR}/include: the Realistic Mod's skate3/realistic_tuning.hpp (header only, shared with the physics)
+target_include_directories(skate3_modding PUBLIC include "${PROJECT_SOURCE_DIR}/include" PRIVATE src)
 target_link_libraries(skate3_modding PUBLIC skate3_assets PRIVATE skate3_render_scene)
 if(WIN32)
   # Media Controls (src/windows_media.cpp): Windows.Media.Control through the Windows SDK's C++/WinRT headers; the WinRT runtime

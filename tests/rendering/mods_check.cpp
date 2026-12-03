@@ -14,6 +14,7 @@
 #include "skate3/assets/host_settings.hpp"
 #include "skate3/assets/local_cas_graphics.hpp"
 #include "skate3/modding/mod_manager.hpp"
+#include "skate3/modding/realistic_mod.hpp"
 #include "skate3/modding/windows_media.hpp"
 #include "skate3/render/host_sky.hpp"
 #include <algorithm>
@@ -73,18 +74,20 @@ int main() {
         fs::create_directories(root);
         {
             const auto all = modding::builtin_mods();
-            check(all.size() == 8 && all[0].id == "clean-replays" && all[1].id == "custom-logos" &&
+            check(all.size() == 9 && all[0].id == "clean-replays" && all[1].id == "custom-logos" &&
                       all[2].id == "graphics-overhaul" && all[3].id == "hud-colours" && all[4].id == "media-controls" &&
-                      all[5].id == "party-play-plus" && all[6].id == "regular-board-catch" && all[7].id == "skater-trail",
-                  "the game has eight built-in mods");
+                      all[5].id == "party-play-plus" && all[6].id == "realistic-mod" && all[7].id == "regular-board-catch" &&
+                      all[8].id == "skater-trail",
+                  "the game has nine built-in mods");
             check(all[0].config_key == "clean_replays" && all[1].config_key == "custom_logos" &&
                       all[2].config_key == "graphics_overhaul" && all[3].config_key == "hud_colours" &&
                       all[4].config_key == "media_controls" && all[5].config_key == "party_play_plus" &&
-                      all[6].config_key == "regular_board_catch" && all[7].config_key == "skater_trail",
+                      all[6].config_key == "realistic_mod" && all[7].config_key == "regular_board_catch" &&
+                      all[8].config_key == "skater_trail",
                   "each has its on / off key for the launcher's config.ini");
             check(all[0].default_on && all[1].default_on && all[2].default_on && all[3].default_on && !all[4].default_on &&
-                      all[5].default_on && !all[6].default_on && !all[7].default_on,
-                  "every mod starts on but Media Controls, Regular Board Catch and the Skater Trail");
+                      all[5].default_on && !all[6].default_on && !all[7].default_on && !all[8].default_on,
+                  "every mod starts on but Media Controls, the Realistic Mod, Regular Board Catch and the Skater Trail");
             check(modding::mod_id("Graphics_Overhaul") == std::optional<std::string>("graphics-overhaul") && !modding::mod_id("nope"),
                   "--mod takes a mod's id or its config key, any case");
         }
@@ -134,6 +137,49 @@ int main() {
         mm.set_enabled("regular-board-catch", false);
         check(!mm.is_running("regular-board-catch") && read(priv / "mods.txt").find("regular-board-catch") == std::string::npos,
               "switched off again, it stops and mods.txt no longer names it (off is its default)");
+        // ---- Realistic Mod: off by default (the request is stock), on = its saved settings asked of the game, off = stock again
+        check(!info("realistic-mod").enabled && !info("realistic-mod").loaded && !modding::realistic_request().on &&
+                  !modding::realistic_request().changes_physics(),
+              "the Realistic Mod is off with nothing saved (stock physics asked)");
+        {
+            std::error_code wec;
+            fs::create_directories(priv / "mod-data" / "realistic-mod", wec);
+            std::ofstream saved(priv / "mod-data" / "realistic-mod" / "storage.txt");
+            saved << "gravity\tn:1.25\nmanual_catch\tb:1\nauto_revert\tb:0\ngrind_magnet\tn:9\n";
+        }
+        const auto revision_before = modding::realistic_request_revision();
+        mm.set_enabled("realistic-mod", true);
+        {
+            const auto& r = modding::realistic_request();
+            check(mm.is_running("realistic-mod") && r.on && r.gravity == 1.25f && r.manual_catch && !r.auto_revert && r.grind_magnet == 4.f &&
+                      r.pop == modding::realistic_presets()[0].tuning.pop && r.pop != 1.f && r.air_align && r.changes_physics() &&
+                      modding::realistic_request_revision() != revision_before,
+                  "switched on, it asks for its saved settings (a value past the limit is clamped), the Realistic base for the rest");
+            const auto text = r.to_text();
+            check(skate3::RealisticTuning::from_text(text) == r && skate3::RealisticTuning::from_text("off") == skate3::RealisticTuning{} &&
+                      text.find("gravity=3fa00000") != std::string::npos && text.find("board_weight=") == std::string::npos,
+                  "its text (the demo header's) reads back the same; only the changed fields are written");
+            std::vector<std::string> unknown;
+            const auto newer = skate3::RealisticTuning::from_text("on,gravity=3fa00000,wind=3f800000", &unknown);
+            check(newer.on && newer.gravity == 1.25f && unknown.size() == 1 && unknown[0] == "wind", "a newer build's field is reported, the rest read");
+            const auto& built_in = modding::realistic_presets();
+            check(built_in.size() == 2 && std::string(built_in[0].name) == "Realistic" && built_in[0].tuning.on && built_in[0].tuning.manual_catch &&
+                      built_in[0].tuning.changes_physics() && std::string(built_in[1].name) == "Skate 3 Default" && built_in[1].tuning.on &&
+                      !built_in[1].tuning.changes_physics(),
+                  "the built-in presets: Realistic (the base: Manual Catch) and Skate 3 Default (stock physics)");
+            // the preset file text: percentages and on / off, read back exactly; a hand-written one with = and a newer build's key
+            const auto back = modding::realistic_preset_parse(modding::realistic_preset_text("My Setup", built_in[0].tuning));
+            check(back && back->name == "My Setup" && back->tuning == built_in[0].tuning &&
+                      modding::realistic_preset_text("x", built_in[0].tuning).find("gravity\t110\n") != std::string::npos,
+                  "a preset file's text reads back the same (gravity written as 110)");
+            std::vector<std::string> unknown_keys;
+            const auto hand = modding::realistic_preset_parse("# mine\nformat 1\nname = Hand\ngravity = 150\nmanual_catch = on\nwind 50\n", &unknown_keys);
+            check(hand && hand->name == "Hand" && hand->tuning.gravity == 1.5f && hand->tuning.manual_catch && hand->tuning.pop == 1.f &&
+                      unknown_keys.size() == 1 && unknown_keys[0] == "wind" && !modding::realistic_preset_parse("gravity 150\n"),
+                  "a hand-written preset: = or spaces, left-out values the game's own, an unknown key reported; no format line = not a preset");
+        }
+        mm.set_enabled("realistic-mod", false);
+        check(!mm.is_running("realistic-mod") && !modding::realistic_request().on, "switched off, the game is asked for stock physics again");
         choices.clear(); // the checks below count their own reports
         check(!info("skater-trail").loaded && !info("skater-trail").enabled && !assets::host_skater_trail().on,
               "the Skater Trail starts off (a mod that starts off)");
@@ -315,6 +361,86 @@ int main() {
         mm.set_enabled("media-controls", false);
         pump();
         check(!modding::media_controls().on, "switched off from the check again");
+
+        // ---- the Realistic Mod's page (the seventh mod): Enabled, its six sections; Physics shows percentages; a preset applies
+        {   // a preset file put in the mod's presets folder by hand (gravity 150 %)
+            std::error_code pec;
+            fs::create_directories(priv / "mod-data" / "realistic-mod" / "presets", pec);
+            std::ofstream file(priv / "mod-data" / "realistic-mod" / "presets" / "steep.txt");
+            file << "format\t1\nname\tSteep\ngravity\t150\n";
+        }
+        mm.set_enabled("realistic-mod", true); // its saved values from above: gravity 125 %, Manual Catch on
+        pump();
+        check(modding::realistic_control().running() && modding::realistic_control().saved_presets().size() == 1 &&
+                  modding::realistic_control().saved_presets()[0].name == "Steep" && modding::realistic_control().saved_presets()[0].tuning.gravity == 1.5f,
+              "running, the mod offers the settings window its settings and the preset files (Steep, gravity 150 %)");
+        // the page (user: "a custom UI popup would be better ... rework it"): the window first, the list pages under Pad Settings
+        const auto open_pad_section = [&](int section) {
+            open_mod(6);
+            for (int k = 0; k < kOwnRows + 1; ++k) press(assets::FeInput::down); // Pad Settings
+            press(assets::FeInput::select);
+            tick(90);
+            for (int k = 0; k < section; ++k) press(assets::FeInput::down);
+            press(assets::FeInput::select);
+            tick(90);
+        };
+        open_mod(6);
+        print_shown("in Realistic Mod");
+        check(has(u"Open Settings Window") && has(u"Pad Settings") && has(u"F12"), "the Realistic Mod's page: Open Settings Window, Pad Settings, F12");
+        press(assets::FeInput::down); // Open Settings Window
+        press(assets::FeInput::select);
+        tick(30);
+        check(modding::realistic_control().open_requested, "A on Open Settings Window asks the game for the window");
+        modding::realistic_control().open_requested = false;
+        open_mod(6);
+        for (int k = 0; k < kOwnRows + 1; ++k) press(assets::FeInput::down); // Pad Settings
+        press(assets::FeInput::select);
+        tick(90);
+        print_shown("in Realistic Mod > Pad Settings");
+        check(has(u"Physics") && has(u"Tricks & Catch") && has(u"Grinds") && has(u"Assists") && has(u"Camera") && has(u"Presets"),
+              "Pad Settings lists the six sections");
+        open_pad_section(0); // Physics
+        print_shown("in Realistic Mod > Physics");
+        check(has(u"Gravity") && has(u"Pop Height") && has(u"Rolling Friction") && has(u"125 %") && has(u"75 %"),
+              "Physics lists the sliders as percentages (the saved gravity 125 %, the Realistic base's pop 75 %)");
+        press(assets::FeInput::right); // Gravity, the first row
+        check(modding::realistic_request().gravity == 1.3f && has(u"130 %") &&
+                  read(priv / "mod-data" / "realistic-mod" / "storage.txt").find("gravity\tn:1.3") != std::string::npos,
+              "Right on Gravity: 130 %, asked of the game at once and saved");
+        open_pad_section(5); // Presets
+        print_shown("in Realistic Mod > Presets");
+        check(has(u"Realistic") && has(u"Skate 3 Default") && has(u"Save New Preset") && has(u"Saved Preset") && has(u"Steep") &&
+                  has(u"Load Preset"),
+              "Presets lists Realistic, Skate 3 Default, Save New Preset and the preset file put in the folder (Steep)");
+        press(assets::FeInput::down); // Skate 3 Default
+        press(assets::FeInput::select);
+        tick(30);
+        check(modding::realistic_request() == modding::realistic_presets()[1].tuning && !modding::realistic_request().changes_physics(),
+              "A on Skate 3 Default asks for the game's own physics (the mod on)");
+        for (int k = 0; k < 3; ++k) press(assets::FeInput::down); // Load Preset (Save New Preset, Saved Preset: Steep, Load Preset)
+        press(assets::FeInput::select);
+        tick(30);
+        check(modding::realistic_request().gravity == 1.5f && modding::realistic_request().pop == 1.f && has(u"Loaded"),
+              "Load Preset uses the file: gravity 150 %, the rest the game's own");
+        press(assets::FeInput::up);
+        press(assets::FeInput::up); // Save New Preset
+        press(assets::FeInput::select);
+        auto* name_entry = host->typing();
+        check(name_entry != nullptr, "Save New Preset opens the name entry popup");
+        tick(90);
+        if (name_entry) for (char c : std::string("My Setup")) name_entry->type(c);
+        press(assets::FeInput::select);
+        tick(90);
+        pump();
+        tick(90);
+        const auto saved_preset = read(priv / "mod-data" / "realistic-mod" / "presets" / "my setup.txt");
+        check(saved_preset.find("name\tMy Setup") != std::string::npos && saved_preset.find("gravity\t150") != std::string::npos &&
+                  saved_preset.find("manual_catch\toff") != std::string::npos,
+              "Save New Preset writes presets/my setup.txt with the current settings (gravity 150, Manual Catch off)");
+        mm.set_enabled("realistic-mod", false);
+        pump();
+        check(!modding::realistic_request().on && !modding::realistic_control().running(),
+              "the Realistic Mod switched off from the check again: stock asked, the window sees it off");
         enum class GraphicsSection { lighting, sky, water, enhancements, tools, presets };
         auto open_graphics_section = [&](GraphicsSection section) {
             open_mod(2);

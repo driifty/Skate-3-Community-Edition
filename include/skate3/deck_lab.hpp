@@ -190,6 +190,12 @@ public:
     void restore_linear_drag();
     // Toolkit-cache settings and a physics_mode layout from an S3DECK03 profile.
     GroundJumpInputs jump_inputs(std::size_t mode_index)const;
+    // ==== Realistic Mod ==== HOST (skate3/realistic_tuning.hpp): the player's lab only. `gravity` x the profile's world gravity
+    // (simulation words 36..38) for the board and skater bodies (the living world's / Party Play's external bodies and the street
+    // props keep the stock gravity); `pop` x the rise of an ollie: launch_jump's speed along the filtered ground normal (Processed576)
+    // x sqrt(pop), so the height it reaches scales by `pop`. 1 / 1 = stock: the stock words and arithmetic, untouched.
+    void set_realistic(float gravity,float pop);
+    float realistic_gravity()const{return realistic_gravity_;}
 
     // --- Ground riding services (skate-core physics/force_queue.rs, point_force.rs,
     // deck_angular_correction.rs, riding/grounded/drag.rs; TU3 addresses below) ---
@@ -277,6 +283,8 @@ private:
     std::optional<ContactMaterialWords> board_material_override_;
     SolvedContacts solved_;
     DeckProfile profile_;
+    SimulationWords stock_simulation_{}; // ==== Realistic Mod ==== the profile's own words (external bodies, set_realistic's base)
+    float realistic_gravity_{1.f},realistic_pop_{1.f};
     std::array<BodyWords,7> bodies_{};
     std::array<InertiaWords,7> inertias_{};
     std::optional<BoardRecords> board_;

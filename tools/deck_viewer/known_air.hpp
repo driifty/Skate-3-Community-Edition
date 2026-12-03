@@ -44,6 +44,9 @@ struct Settings {
     float trajectory_error_blend_away_time_384{}, min_target_heading_velocity_420{}, min_auto_body_speed_424{},
         max_spin_speed_428{}, frames_for_grind_air_assist_436{}, body_flip_min_grab_time_fraction_456{};
     float flip_scalar{}; // physics_reckoning FlipScalar
+    // ==== Realistic Mod ==== HOST: false = no automatic heading spin to the landing heading (the body turns only as the stick
+    // spins it: Air Auto-Align off). true = TU3.
+    bool host_auto_heading{true};
     // skate-game physics/known_air/settings.rs load.
     static Settings load(const anim::StockCollections& d) {
         const char* c = "physics_airstates";
@@ -297,7 +300,7 @@ inline float calculate_body_spin_speed(const State& s, const Frame& f, const Set
     const float manual_spin = scaled_input * kDegreesToRadians;
     float result = (f.flags_2472 & 0x1000'0000u) != 0u ? manual_spin : 0.f;
     // Native tests the unmasked manual value, not `result`.
-    if (manual_spin == 0.f && s.landing_heading_valid_209 && (f.flags_2484 & 0x8000u) == 0u) {
+    if (manual_spin == 0.f && s.landing_heading_valid_209 && (f.flags_2484 & 0x8000u) == 0u && settings.host_auto_heading) {
         V4 heading_axis = r.heading_axis_1200;
         if ((((f.flags_2468 >> 20) & 1u) != 0u) != s.start_flipped_210) heading_axis = detail::flip_sign_bits(heading_axis);
         float unwrapped = 0.f;

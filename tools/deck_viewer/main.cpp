@@ -111,11 +111,13 @@ namespace party_ghost = skate3::viewer::party_ghost;
 #include "skate3/assets/host_graphics.hpp" // HOST: lighting, custom skies, debug camera and mouse lock (driven by mods)
 #include "skate3/modding/mod_manager.hpp"   // HOST: the Community Edition mods (docs/MODDING.md)
 #include "skate3/modding/windows_media.hpp" // HOST: the Media Controls mod's connection to Windows' media session
+#include "skate3/modding/realistic_mod.hpp" // HOST: the Realistic Mod's request (Skater XL-style physics, docs/MODDING.md)
 #include "skate3/viewer/custom_map_world.hpp" // HOST: custom maps from .blend files (research/CUSTOM_MAPS.md)
 #include "trick_dump.hpp"                      // HOST: --dump-tricks, the Blender add-on's trick picker list
 #include "../../viewer/examples/custom_challenges.hpp" // HOST: a custom map's challenge boxes on retail challenges
 #include "custom_challenge_lines.hpp"          // HOST: their leader route / race lines as the game's AI paths
 #include "mouse_lock.hpp"
+#include "realistic_screen.hpp" // ==== Realistic Mod ==== the mod's settings window
 #include "../../viewer/src/win32_window.hpp"
 #include "marquee_skater.hpp" // ==== Free Play characters ====
 #include "living_world_data.hpp" // ==== retail direct ==== the living world's district files from the world streams
@@ -2783,6 +2785,22 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::unique_ptr<replay::studio_play::EditRender> edit_render; // ==== replay studio ==== --render-edit over the clip
         std::optional<replay::demo::File> demo_file;std::optional<std::uint64_t> demo_first_difference;std::size_t demo_next_teleport=0;std::uint64_t demo_checked=0;
         std::optional<replay::demo::Header> demo_header; // a played demo's header, read before the skater is set up (its "set" lines)
+        // ==== Realistic Mod ==== (skate3/realistic_tuning.hpp) the tuning the PLAYER's simulation runs with now. Live play: the mod's
+        // request (modding::realistic_request), stock online. A played demo / TAS run: its header's "set realistic" (absent = stock)
+        // and its "set realistic_changes <tick>=<text>|..." (the changes made in the recorded run, each before that tick), never this
+        // PC's mod. A change in live play is applied before the next tick and noted in the history's header the same way.
+        skate3::RealisticTuning realistic_now;
+        bool realistic_from_file=false; // a playback: the file's tuning, not the mod's
+        skate3::RealisticTuning realistic_file_start;
+        std::vector<std::pair<std::uint64_t,skate3::RealisticTuning>> realistic_file_changes;
+        std::string realistic_history_changes; // the history's "realistic_changes" so far
+        std::optional<skate3::RealisticTuning> realistic_cli; // --realistic (test switch): the request instead of the mod's
+        bool realistic_trace=false;                            // --realistic-trace: an RT line a tick
+        std::string realistic_window_script;                   // --realistic-window "F:command;...": the settings window's test input (realistic_screen.hpp)
+        std::optional<std::pair<std::uint64_t,skate3::RealisticTuning>> realistic_later; // --realistic-later TICK TEXT (test switch)
+        // Processed2648 (TU3's typed gravity, -9.8) and the profile's gravity words read outside the lab, x the player's gravity
+        const auto realistic_gravity_y=[&]{const float g=std::bit_cast<float>(0xC11CCCCDu);return realistic_now.on&&realistic_now.gravity!=1.f?g*realistic_now.gravity:g;};
+        const auto realistic_gravity_k=[&]{return realistic_now.on?realistic_now.gravity:1.f;};
         std::optional<std::set<std::string>> demo_signups; // ==== demo files v2 ==== a played demo's sign-up characters ("set lw_signups")
         // The world the off-board skater and a respawn read is a copy, rebuilt on a worker ~250 ms after a prop moves or comes to
         // rest and swapped in when it is ready: by the clock, so on another tick every run (MEASURED: 13 swaps in a recording, none
@@ -3125,7 +3143,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--mod"&&i+1<argc){ // ==== mods ==== --mod graphics-overhaul=off (the id or its config key; on / off)
                 const std::string v=argv[++i];const auto eq=v.find('=');
                 const auto id=skate3::modding::mod_id(v.substr(0,eq));const auto on=eq==std::string::npos?std::optional<bool>(true):playtest_config::parse_bool(v.substr(eq+1));
-                if(!id||!on)throw std::invalid_argument("--mod expects <mod>=on|off (clean-replays, custom-logos, graphics-overhaul, hud-colours, media-controls, party-play-plus, regular-board-catch, skater-trail): "+v);
+                if(!id||!on)throw std::invalid_argument("--mod expects <mod>=on|off (clean-replays, custom-logos, graphics-overhaul, hud-colours, media-controls, party-play-plus, realistic-mod, regular-board-catch, skater-trail): "+v);
                 mod_launcher[*id]=*on;continue;}
             if(arg=="--performance-mode"&&i+1<argc){ // ==== performance mode ==== on / off (overrides config.ini performance_mode)
                 const auto on=playtest_config::parse_bool(argv[++i]);if(!on)throw std::invalid_argument(std::string("--performance-mode expects on or off: ")+argv[i]);
@@ -3284,6 +3302,22 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--pad-poll-hz"&&i+1<argc){pad_poll_hz=std::clamp(std::stoi(argv[++i]),0,playtest_config::pad_poll_hz_max);continue;} // ==== pad poll rate ====
             if(arg=="--speed-wobble-strength"&&i+1<argc){speed_wobble_strength=std::clamp(std::stof(argv[++i]),0.f,playtest_config::speed_wobble_strength_max);continue;} // ==== speed wobble ====
             if(arg=="--speed-wobble-start"&&i+1<argc){speed_wobble_start=std::clamp(std::stof(argv[++i]),playtest_config::speed_wobble_start_min,playtest_config::speed_wobble_start_max);continue;}
+            if(arg=="--realistic-trace"){realistic_trace=true;continue;} // ==== Realistic Mod ==== an RT line a tick (measurements)
+            if(arg=="--realistic-window"&&i+1<argc){realistic_window_script=argv[++i];continue;} // ==== Realistic Mod ==== the window's test input
+            if((arg=="--realistic"||arg=="--realistic-later")&&i+1<argc){ // --realistic-later TICK TEXT: the request changes before that tick (a test of a change mid-run)
+                std::uint64_t later_tick=0;const bool later=arg=="--realistic-later";
+                if(later){if(i+2>=argc)throw std::invalid_argument("--realistic-later expects TICK TEXT");later_tick=std::stoull(argv[++i]);} // ==== Realistic Mod ==== test switch: this run's request instead of the mod's page ("gravity=1.5,manual_catch=1";
+                skate3::RealisticTuning t;t.on=true; // "stock": the mod on with every value stock). A played demo still runs with its own.
+                std::istringstream items(argv[++i]);
+                for(std::string item;std::getline(items,item,',');){
+                    const auto eq=item.find('=');if(eq==std::string::npos){if(item!="stock"&&!item.empty())throw std::invalid_argument("--realistic expects key=value,...: "+item);continue;}
+                    const auto key=item.substr(0,eq),value=item.substr(eq+1);bool known=false;
+                    for(const auto& fld:skate3::RealisticTuning::float_fields())if(key==fld.key){t.*fld.field=std::stof(value);known=true;}
+                    for(const auto& fld:skate3::RealisticTuning::flag_fields())if(key==fld.key){t.*fld.field=value=="1"||value=="on";known=true;}
+                    if(!known)throw std::invalid_argument("--realistic: no setting called "+key);
+                }
+                if(later)realistic_later.emplace(later_tick,t);else realistic_cli=t;
+                continue;}
             if(arg=="--speed-camera-shake"&&i+1<argc){speed_camera_shake=std::clamp(std::stof(argv[++i]),0.f,playtest_config::speed_camera_shake_max);continue;}
             if(arg=="--online-speed"){online_speed=true;continue;} // ==== playtest ==== the comp community's online speed
             if(arg=="--online-speed-percent"&&i+1<argc){online_speed_percent=std::clamp(std::stod(argv[++i]),0.,100.);continue;}
@@ -6805,6 +6839,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // without it a demo recorded with a saved skater differed from tick 130 on a PC with another profile.
         struct SkaterSetup{bool record=false,custom=false;float truck=0.7f,wheel=0.7f;bool regular=true;int style=0,animation_style=0,posture=0;std::array<int,4> gestures{0,1,2,3};};
         SkaterSetup skater_setup;
+        if(demo_play_path)realistic_from_file=true; // ==== Realistic Mod ==== a playback runs with the file's tuning (stock unless it says)
         if(demo_play_path)try{ // the header again (deck_viewer_main read it for the launch): its set-up comes before the skater's
             demo_header=replay::demo::read(*demo_play_path,true).header;
             const auto setup_text=[&](std::string_view setup_key)->std::string{const auto* held_value=demo_header->setting(setup_key);return held_value?*held_value:std::string();};
@@ -6821,6 +6856,21 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(const auto signups=setup_text("lw_signups");!signups.empty()){demo_signups.emplace(); // ==== demo files v2 ==== "-": none
                 std::istringstream list(signups);for(std::string id;std::getline(list,id,',');)if(!id.empty()&&id!="-")demo_signups->insert(id);}
             speed_wobble_strength=setup_real("speed_wobble_strength",speed_wobble_strength);speed_wobble_start=setup_real("speed_wobble_start",speed_wobble_start);
+            { // ==== Realistic Mod ==== the recording's tuning (no line: recorded without the mod, stock) and its changes during the run
+                std::vector<std::string> unknown;
+                const auto start_text=setup_text("realistic");
+                realistic_file_start=skate3::RealisticTuning::from_text(start_text.empty()?std::string_view("off"):std::string_view(start_text),&unknown);
+                std::istringstream changes(setup_text("realistic_changes"));
+                for(std::string item;std::getline(changes,item,'|');){
+                    const auto eq=item.find('=');if(eq==std::string::npos)continue;
+                    try{realistic_file_changes.emplace_back(std::stoull(item.substr(0,eq)),skate3::RealisticTuning::from_text(std::string_view(item).substr(eq+1),&unknown));}
+                    catch(const std::exception&){std::cout<<"REALISTIC a change in the demo's header is damaged: "<<item<<'\n';}
+                }
+                std::cout<<"REALISTIC the demo's tuning: "<<realistic_file_start.to_text()<<", "<<realistic_file_changes.size()<<" change(s) during the run\n";
+                if(!unknown.empty()){std::cout<<"REALISTIC the demo has setting(s) this build does not know (a newer build's), run without them:";
+                    for(const auto& k:unknown)std::cout<<' '<<k;
+                    std::cout<<'\n';}
+            }
         }catch(const std::exception& e){std::cout<<"DEMO header not read for the set-up: "<<e.what()<<'\n';demo_header.reset();}
         // ==== Create-A-Skater ==== the player's record at spawn, as Character::PlayerLoaderImpl::ApplyPlayerAttributes 0x827D8450 reads
         // it (game start, after Create-A-Skater exits, a difficulty change): truck tightness (+8196) and wheel hardness (+8200) go
@@ -8092,7 +8142,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             fr.previous_physics_category_2516=static_cast<std::int32_t>(category_2516);
             fr.frames_since_jump_correction_2576=static_cast<std::int32_t>(post.jump_fix_frames_1308);
             fr.delta_time_2604=lab.timestep();
-            fr.gravity_y_2648=rf::bits(0xC11CCCCDu); // Processed2648 reset value
+            fr.gravity_y_2648=realistic_gravity_y(); // ==== Realistic Mod ==== (TU3: the typed word) // Processed2648 reset value
             fr.state_timer_2664=state_timer_1344;
             return fr;
         };
@@ -8129,7 +8179,26 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // --host-surfaces it stays smooth: HOST, the wheel-line surface vote 82C08818 is not run).
         namespace gr=rf::ground;
         std::optional<gr::Settings> ground_settings;
-        if(game_owner){ground_settings=gr::Settings::load(graph->collections(),gs::physics_mode_key(physics_mode),"smooth");lab.set_force_point_y_offset(host_deck_force_offset?graph->collections().real("physicsdeck","default","DeckForceYOffset"):ground_settings->force_point_y_offset);}
+        // ==== Realistic Mod ==== the surface's own settings (loaded / swapped in), and the player's copy made from them and the tuning:
+        // push (x MaxPushDVStart / End: a push's speed gain per tick), top speed (x MaxPushableSpeed), manual wobble (x the manual's
+        // ProceduralNoiseScalar / AnimationNoiseScalar), rolling friction (x the
+        // FrictionVsSpeedNew and no-input curves), auto revert off (no StraightenOut), auto push off (Easy's AutoPushEnabled). Stock = a
+        // plain copy of the surface's settings.
+        std::optional<gr::Settings> ground_settings_stock;
+        const auto realistic_ground=[&]{
+            if(!ground_settings_stock)return;
+            ground_settings=*ground_settings_stock;
+            if(!realistic_now.on)return;
+            auto& g=*ground_settings;const auto& t=realistic_now;
+            if(t.push!=1.f)for(auto& v:g.propulsion.mode_speed_changes)v*=t.push;
+            if(t.top_speed!=1.f)g.propulsion.maximum_pushable_speed*=t.top_speed;
+            if(t.rolling_friction!=1.f){for(auto& y:g.speed.surface_friction.y)y*=t.rolling_friction;for(auto& y:g.speed.no_input_friction.y)y*=t.rolling_friction;}
+            if(t.manual_wobble!=1.f){g.manual_.procedural_noise_scale*=t.manual_wobble;g.manual_.animation_noise_scale*=t.manual_wobble;} // the manual's wobble
+            if(!t.auto_revert)g.straighten_.strength=0.f;
+            if(!t.auto_push)g.auto_push_enabled=false;
+        };
+        if(game_owner){ground_settings=gr::Settings::load(graph->collections(),gs::physics_mode_key(physics_mode),"smooth");lab.set_force_point_y_offset(host_deck_force_offset?graph->collections().real("physicsdeck","default","DeckForceYOffset"):ground_settings->force_point_y_offset);
+            ground_settings_stock=ground_settings;} // ==== Realistic Mod ==== (realistic_ground)
         // ==== wallride (wallride.hpp; README "Wall rides") ====
         // The riding outputs PhysicsGround's wall ride reads (skate-game riding_outputs.rs): BoardGround
         // 82C07D20 after the solve (the wheel normal Ground96 / 80 -> the next tick's Processed464 and the
@@ -8297,7 +8366,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // gravity step, clamped against the current board velocity (ground_exit.rs); never set with --host-wallride.
         const auto ground_exit=[&]{lab.set_linear_drag_coefficient(0.f);lab.set_wheel_material(lab.standard_wheel_material());
             if(ground_state.flag_2708){
-                const auto v=wr::wall_jump_exit_velocity(ground_state.vector_2688,rf::bits(0xC11CCCCDu) /* Processed2648 */,lab.timestep(),deck_v4(8));
+                const auto v=wr::wall_jump_exit_velocity(ground_state.vector_2688,realistic_gravity_y() /* Processed2648 (==== Realistic Mod ====) */,lab.timestep(),deck_v4(8));
                 lab.set_linear_velocity({v[0],v[1],v[2]});
             }};
         // GroundAnimation Exit 82D33DB8: drag 0, standard wheels, and the jump velocity re-applied (82C04168),
@@ -8307,7 +8376,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             lab.set_wheel_material(lab.standard_wheel_material());
             if(ground_animation_jump){
                 rf::V4 reference=*ground_animation_jump;
-                reference[1]=std::fma(rf::bits(0xC11CCCCDu),lab.timestep(),reference[1]); // Processed2648 (reset value) x 2604
+                reference[1]=std::fma(realistic_gravity_y(),lab.timestep(),reference[1]); // Processed2648 (reset value) x 2604
                 const auto velocity=gr::clamp_jump_velocity(reference,deck_v4(8));
                 lab.set_linear_velocity({velocity[0],velocity[1],velocity[2]});
             }
@@ -8434,7 +8503,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             GroundServices services{lab,surface_wheel_material,dt,t.position,t.deck_y,t.deck_z,wipeout?&wipeout->requests:nullptr};
             services.collision=[&](const rf::V4&){return skater_collision_response(out,"PhysicsGround");}; // Reckoning1216 = in.ground_vector_1216
             if(riding){ // ==== wallride ==== ground_phase.rs WallRidePhysical (Processed464 / 544 / 400, toolkit mass, 2648, 2652, 2556)
-                const wr::WallRidePhysical wall{normal,up,velocity,t.mass,rf::bits(0xC11CCCCDu) /* Processed2648 reset value */,speed_2652,wheel_count};
+                const wr::WallRidePhysical wall{normal,up,velocity,t.mass,realistic_gravity_y() /* Processed2648 reset value (==== Realistic Mod ====) */,speed_2652,wheel_count};
                 services.wall_response=[&,wall](const gr::GroundContactFrame& frame,const rf::V4& previous){
                     const auto r=wr::wall_ride_response(riding->wall_ride,wall,frame,previous);
                     if(r.active_2731)++wall_contact_ticks;
@@ -9256,7 +9325,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                              <<" (2544 +"<<selection.primary_2544<<", 2552 +"<<selection.secondary_2552<<") | state "<<rf::state_value(state)
                              <<" speed "<<rf::length(deck_v4(8))<<'\n';
                     processed_2540=selection.mode_2540;
-                    ground_settings=surface_profiles->ground[processed_2540-1u];
+                    ground_settings_stock=surface_profiles->ground[processed_2540-1u];realistic_ground(); // ==== Realistic Mod ==== (the tuning on the new surface's settings)
                     surface_wheel_material={ground_settings->wheel_material[0],ground_settings->wheel_material[1],ground_settings->wheel_material[2]};
                 }
                 ++surface_mode_ticks[processed_2540];
@@ -9910,7 +9979,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     fr.board_com=skater_com(out)[0];fr.animation_to_world=roots.animation_to_world;fr.world_to_animation=roots.world_to_animation;
                     fr.animation_com={f(out.com[0]),f(out.com[1]),f(out.com[2]),0.f};
                     fr.animation_toes={lanes(out.parts[15]),lanes(out.parts[19])};fr.physical_toes={lanes(rec[15]),lanes(rec[19])};
-                    fr.gravity={f(profile.simulation[36]),f(profile.simulation[37]),f(profile.simulation[38]),0.f};
+                    fr.gravity={f(profile.simulation[36])*realistic_gravity_k(),f(profile.simulation[37])*realistic_gravity_k(),f(profile.simulation[38])*realistic_gravity_k(),0.f}; // ==== Realistic Mod ==== (x 1: TU3)
                     fr.edges=&grind->provider().primitives();
                     pl::PlantEffects fx;auto& fp=plants->footplant;const bool was_active=fp.contact_active;
                     pl::known_air_footplant(fp,flags_2476,known_air.time_in_state_180,known_air.collision_time_196,known_air.collision_position_112,
@@ -10467,7 +10536,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     wpo::AdvanceContext ac;
                     ac.lab=&lab;ac.actor=lab.skater();ac.world=trajectory_world.get();ac.roots=&roots;ac.p=wipeout_p;
                     ac.physical_com=wpo::vec_of(lab.skater()->com.centre_of_mass);
-                    ac.gravity={f(profile.simulation[36]),f(profile.simulation[37]),f(profile.simulation[38]),0.f}; // simulation gravity acceleration
+                    ac.gravity={f(profile.simulation[36])*realistic_gravity_k(),f(profile.simulation[37])*realistic_gravity_k(),f(profile.simulation[38])*realistic_gravity_k(),0.f}; // ==== Realistic Mod ==== (x 1: TU3) // simulation gravity acceleration
                     for(unsigned i=0;i<24;++i)ac.animation_parts[i]=wpo::frame_of(out.parts[i]);
                     ac.animation_to_world_input=roots.animation_to_world;
                     ac.first_tick_drive_frames=[&]{std::array<rf::Frame,24> r{};const auto w=foot_ik_drive_words();
@@ -10953,6 +11022,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(const auto* actor=lab.skater())for(const auto& part:actor->state.parts)for(const std::uint32_t w:part.body)mix(w);
 #endif
                 std::cout<<"HASH tick "<<lab.ticks()<<' '<<std::hex<<h<<std::dec<<'\n';}
+            if(realistic_trace){const auto& d=lab.body(); // ==== Realistic Mod ==== measurement line (--realistic-trace)
+                std::cout<<"RT "<<lab.ticks()<<" s "<<rf::state_value(state)<<" p "<<f(d[4])<<' '<<f(d[5])<<' '<<f(d[6])<<" v "<<f(d[8])<<' '<<f(d[9])<<' '<<f(d[10])
+                         <<" up "<<f(d[20])<<' '<<f(d[21])<<' '<<f(d[22])<<" fw "<<f(d[24])<<' '<<f(d[25])<<' '<<f(d[26])<<" w "<<f(d[12])<<' '<<f(d[13])<<' '<<f(d[14])
+                         <<" rate "<<(graph?graph->realistic_trick_rate():1.f)<<" flick "<<(graph?graph->realistic_flick_strength():1.f)<<" tree "<<graph_tree_name<<'\n';}
             if(pos_trace!=0u&&lab.ticks()%pos_trace==0u){const auto& d=lab.body();
                 std::cout<<"POS tick "<<lab.ticks()<<" | deck "<<f(d[4])<<','<<f(d[5])<<','<<f(d[6])<<" velocity "<<f(d[8])<<','<<f(d[9])<<','<<f(d[10])
                          <<" forward "<<f(d[24])<<','<<f(d[25])<<','<<f(d[26])<<" state "<<rf::state_value(state);
@@ -13323,7 +13396,73 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         };
         skate3::viewer::SimRate sim_rate; // ==== camera ==== Simulation +0x7C / +0x80 and the timer rate (sim_rate.hpp)
         const bool sim_rate_log=[]{char* e=nullptr;std::size_t n=0;const bool on=_dupenv_s(&e,&n,"SKATE3_SIM_RATE_LOG")==0&&e!=nullptr;std::free(e);return on;}();int sim_rate_logged_hz=60;
+        // ==== Realistic Mod ==== before every tick: the tuning this tick runs with (realistic_now). A playback: the file's start and its
+        // changes up to this tick. Live play: the mod's request, stock while online (each player's own game simulates only its own skater
+        // and sends poses, so a tuned skater online would play by other rules than everyone else: never). A live change is noted in the
+        // history's header ("realistic_changes <tick>=<text>|...") so a clip that crosses it plays back with it.
+        // ==== Realistic Mod ==== realistic_now into the player's simulation, each value from its stock copy (taken at the first change).
+        // Stock tuning = every stock value put back, exactly. The player's objects only: Reda, the ghosts and the living world have their own.
+        struct RealisticStock{bool taken=false;float grind_lock=0.f,known_air_spin=0.f;std::optional<gaa::Settings> grind_air;
+            std::optional<sr::SlideStock> slide;std::array<float,5> bad_landing_scale{};std::array<bool,5> check_bad_landing{};float max_deck_error=0.f;};
+        RealisticStock realistic_stock;
+        const auto realistic_apply=[&]{
+            const auto& t=realistic_now;
+            const auto k=[&](float v){return t.on?v:1.f;}; // a multiplier in effect (1 with the mod off)
+            if(!realistic_stock.taken){auto& st=realistic_stock;st.taken=true;st.grind_lock=grind_lock_distance;
+                if(known_air_settings)st.known_air_spin=known_air_settings->max_spin_speed_428;
+                st.grind_air=grind_air_settings;if(slide_revert)st.slide=slide_revert->slide;
+                if(wipeout){for(std::size_t m=0;m<5;++m){st.bad_landing_scale[m]=wipeout->s.modes[m].bad_landing_scale;st.check_bad_landing[m]=wipeout->s.modes[m].check_bad_landing;}
+                    st.max_deck_error=wipeout->s.requests.ground.max_deck_error;}
+                std::cout<<"REALISTIC stock: grind lock "<<st.grind_lock<<" m, KnownAir MaxSpinSpeed "<<st.known_air_spin<<" deg/s, bad landing check "
+                         <<st.check_bad_landing[physics_mode<5?physics_mode:0]<<" scale "<<st.bad_landing_scale[physics_mode<5?physics_mode:0]
+                         <<", max deck error "<<st.max_deck_error<<" rad, gravity "<<f(profile.simulation[37])<<'\n';}
+            const auto& st=realistic_stock;
+            // gravity (the lab's bodies, the COM trajectory, Processed2648 below) and pop
+            lab.set_realistic(k(t.gravity),k(t.pop));
+            physics_air.set_gravity_scale(k(t.gravity));
+            // push, top speed, rolling friction, auto revert, auto push (realistic_ground)
+            realistic_ground();
+            // carve, PhysicsAir spin, trick speed, flick speed, Manual Catch
+            if(graph)graph->set_realistic(t);
+            // Air Auto-Align (KnownAir's automatic heading spin to the landing); the air spin speed is the graph's (set_realistic)
+            if(known_air_settings)known_air_settings->host_auto_heading=!t.on||t.air_align;
+            // grind magnetism: the trajectory's grind lock distance and the air assist's reach (Grind Air Assist off: no reach)
+            grind_lock_distance=k(t.grind_magnet)!=1.f?st.grind_lock*t.grind_magnet:st.grind_lock;
+            if(st.grind_air&&grind_air_settings){*grind_air_settings=*st.grind_air;
+                const float reach=(t.on&&!t.grind_assist)?0.f:k(t.grind_magnet);
+                if(reach!=1.f){auto& g=*grind_air_settings;const float rate=std::min(reach,1.f); // above 100 %: further, never faster
+                    for(auto& type:g.types_0){type.max_distance_8*=reach;type.yaw_assist_12*=rate;} // (a doubled pull a frame yanked the board: 15 m/s, a bail)
+                    g.max_offset_12*=reach;g.max_offset_delta_16*=rate;g.max_angle_delta_36*=rate;}}
+            // powerslide friction (the slide force against speed, every surface)
+            if(st.slide&&slide_revert){slide_revert->slide=*st.slide;
+                if(k(t.powerslide_friction)!=1.f){for(auto& surface:slide_revert->slide.surfaces)for(auto& y:surface.speed_to_force.y)y*=t.powerslide_friction;
+                    // the wheels' static / dynamic friction on the surface while sliding (82D3A900 sets them on all four wheels): the braking
+                    for(auto& m:slide_revert->slide.materials)for(std::size_t w=0;w<2;++w)m[w]=std::bit_cast<std::uint32_t>(std::bit_cast<float>(m[w])*t.powerslide_friction);}}
+            // landing tolerance: the bad-landing check's angle / impact limits (x tolerance; below 100 % the check runs in every mode) and
+            // the ground deck-angle error a landing may have
+            if(wipeout){for(std::size_t m=0;m<5;++m){auto& mode=wipeout->s.modes[m];mode.bad_landing_scale=st.bad_landing_scale[m];mode.check_bad_landing=st.check_bad_landing[m];
+                    if(k(t.landing_tolerance)!=1.f){mode.bad_landing_scale*=t.landing_tolerance;if(t.landing_tolerance<1.f&&mode.bad_landing_scale>0.f)mode.check_bad_landing=true;}}
+                wipeout->s.requests.ground.max_deck_error=k(t.landing_tolerance)!=1.f?st.max_deck_error*t.landing_tolerance:st.max_deck_error;}
+        };
+        const auto realistic_sync=[&]{
+            skate3::RealisticTuning want;
+            if(realistic_from_file){
+                want=realistic_file_start;
+                for(const auto& [at,t]:realistic_file_changes)if(at<=demo_tick)want=t;
+            }else if(!online_play::Session::instance().connected()&&!online_play::Session::instance().in_game()){
+                if(realistic_later&&demo_tick>=realistic_later->first){realistic_cli=realistic_later->second;realistic_later.reset();} // (test switch)
+                want=realistic_cli?*realistic_cli:modding::realistic_request();}
+            if(want==realistic_now)return;
+            realistic_now=want;
+            realistic_apply();
+            if(!realistic_from_file&&history.on()){
+                realistic_history_changes+=(realistic_history_changes.empty()?"":"|")+std::to_string(demo_tick)+"="+want.to_text();
+                history.set_setting("realistic_changes",realistic_history_changes);
+            }
+            std::cout<<"REALISTIC tick "<<demo_tick<<": "<<want.to_text()<<(realistic_from_file?" (the demo's)":"")<<'\n';
+        };
         const auto control_tick = [&](float push,float steer,bool brake=false) {const skate3::viewer::frame_profile::Scope profile_control(skate3::viewer::frame_profile::control_tick);
+            realistic_sync(); // ==== Realistic Mod ====
             { // ==== camera ==== Update1's dispatch of the posted cMsgSetSimRate (OnRequestSetSimRate 82857EC8); online speed = the network game's 1/60
                 sim_rate.dispatch(online_speed);
                 if(sim_rate.timer_hz()!=sim_rate_logged_hz&&(sim_rate_log||sim_rate.timer_hz()==60||sim_rate_logged_hz==60))
@@ -13587,8 +13726,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             s.camera_type=static_cast<unsigned>(menu?menu->game_settings().camera_angle:menu_options.settings.camera_angle)==1u?1u:0u;
             camera_was_air=host_trajectory;
             ++camera_ticks;
-            camera_previous2=camera_previous;camera_previous=camera_current;camera_rig->update(s,static_cast<float>(lab.timestep()));camera_current=camera_rig->view();
-            camera_current.fov_y=playtest_config::scaled_fov(camera_current.fov_y,g_session_fov_percent.value_or(fov_percent)); // ==== field of view ==== Video Settings (100 = TU3)
+            camera_previous2=camera_previous;camera_previous=camera_current;
+            camera_rig->set_host_framing(realistic_now.on?realistic_now.camera_height:1.f,realistic_now.on?realistic_now.camera_distance:1.f); // ==== Realistic Mod ==== the follow camera's height and distance (1 / 1 = TU3)
+            camera_rig->update(s,static_cast<float>(lab.timestep()));camera_current=camera_rig->view();
+            camera_current.fov_y=playtest_config::scaled_fov(camera_current.fov_y,g_session_fov_percent.value_or(fov_percent));
+            if(realistic_now.on&&realistic_now.camera_fov!=1.f)camera_current.fov_y=std::min(2.f*std::atan(std::tan(camera_current.fov_y*0.5f)*realistic_now.camera_fov),2.96f); // ==== Realistic Mod ==== field of view (as scaled_fov: the tangent scaled) // ==== field of view ==== Video Settings (100 = TU3)
+            if(realistic_trace){const auto& d=lab.body(); // ==== Realistic Mod ==== the follow camera against the deck (--realistic-trace)
+                const float dx=camera_current.position[0]-f(d[4]),dy=camera_current.position[1]-f(d[5]),dz=camera_current.position[2]-f(d[6]);
+                std::cout<<"RTC "<<lab.ticks()<<" distance "<<std::sqrt(dx*dx+dy*dy+dz*dz)<<" height "<<dy<<" fov "<<camera_current.fov_y*57.29578f<<'\n';}
             for(const auto& m:camera_rig->take_sim_rates())sim_rate.post(m); // ==== camera ==== the graph's cMsgSetSimRate, for the next tick
             if(graph)graph->set_camera_basis(camera_rig->basis()); // the completed presentation frame for PlayerUI's off-board stick remap 82898D20
             if(!camera_started){camera_previous=camera_current;camera_previous2=camera_current;camera_started=true;}
@@ -14288,6 +14433,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #endif
                 if(h.living_world&&!lw_cast_line.empty())h.set("lw_cast",lw_cast_line); // the ambient AI skaters drawn at start-up
                 h.set("v10_bounce_pop",v10_bounce_pop?"1":"0");h.set("speed_wobble_strength",setup_hex(speed_wobble_strength));h.set("speed_wobble_start",setup_hex(speed_wobble_start));
+                // ==== Realistic Mod ==== the tuning the run starts with (no line = stock: a run without the mod writes what it always did);
+                // a change during the run adds "realistic_changes" (realistic_sync)
+                realistic_history_changes.clear();
+                if(realistic_now.on)h.set("realistic",realistic_now.to_text());
             }
             if(!character_model.empty()){auto text=std::filesystem::path(character_model);text.replace_extension(".profile.txt"); // the skater as built: beside his model
                 std::ostringstream skater_text;{skate3::io::ifstream in(text);skater_text<<in.rdbuf();}h.profile=skater_text.str();}
@@ -14345,6 +14494,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(ticked_world)lw_sim(static_cast<float>(lab.timestep())); // ==== demo files v2 ==== the living world, this tick
             if(dropper_live::dirty||dropper_live::census_dirty||(demo_copy_due&&world_tick>=*demo_copy_due))demo_hold=true;};
         const auto demo_recorded_tick=[&](float push,float steer,float brake,const auto& run){
+            if(!history.on())realistic_sync(); // ==== Realistic Mod ==== the run's first tick: its tuning is the header's start, not a change
             if(!history.on()&&history_allowed)history_begin(); // the run's first tick: the history starts
             if(!history.on()){
                 if(!ticked_world){run();return;}
@@ -14446,6 +14596,17 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         skate3::tas::TasScreen tas_screen;
         double tas_speed=1.0;bool tas_started=false;
         std::optional<viewer::DebugViewer::MouseInput> tas_mouse_prev;
+        // ==== Realistic Mod ==== the mod's settings window (realistic_screen.hpp): F12, or the mod page's Open Settings Window
+        viewer::host::RealisticScreen realistic_screen;
+        std::optional<viewer::DebugViewer::MouseInput> realistic_mouse_prev;
+        if(!realistic_window_script.empty())realistic_screen.set_script(realistic_window_script);
+        realistic_screen.links.mod_on=[&]{return mod_manager.is_running("realistic-mod");};
+        realistic_screen.links.set_mod_on=[&](bool on){mod_manager.set_enabled("realistic-mod",on);};
+        realistic_screen.links.online=[]{auto& s=online_play::Session::instance();return s.connected()||s.in_game();};
+        realistic_screen.links.open_folder=[hidden=options.hidden](const std::filesystem::path& folder){
+            std::error_code ec;skate3::io::create_directories(folder,ec);
+            std::cout<<"REALISTIC_WINDOW presets folder "<<folder.string()<<'\n';
+            if(!hidden)ShellExecuteW(nullptr,L"open",folder.wstring().c_str(),nullptr,nullptr,SW_SHOWNORMAL);};
         if(tas_run){
             auto& ts=tas_host::state();
             tas_screen.set_session(ts.session.get(),ts.file);
@@ -14480,8 +14641,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 std::erase_if(h.settings,[](const auto& kv){return kv.first=="start_inspect"||kv.first=="start_ground"||kv.first=="start_teleport";});
             }
             h.clip.reset();h.unverifiable.clear();
-            std::erase_if(h.settings,[](const auto& kv){return kv.first=="tas"||kv.first.starts_with("party_");});
+            std::erase_if(h.settings,[](const auto& kv){return kv.first=="tas"||kv.first.starts_with("party_")||kv.first=="realistic"||kv.first=="realistic_changes";});
             h.set("tas","1");
+            if(realistic_now.on)h.set("realistic",realistic_now.to_text()); // ==== Realistic Mod ==== the TAS run keeps the tuning it starts with (pinned)
             if(in_party){ // the party's set-up, and the switches that change it (Better Party Play, its cutscenes)
                 h.set("party_play",party_play_arg);h.set("party_physics",std::to_string(party_physics_arg));h.set("party_round",std::to_string(party_round_arg));
                 h.set("party_cutscenes",viewer::host::PauseMenuHost::party_cutscenes_on()&&party_cutscenes_arg!=0?"1":"0");
@@ -15010,7 +15172,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             mouse_lock.set_enabled(assets::host_graphics().mouse_lock && assets::lamp_editor_panel().title.empty());
             { // ==== mouse ==== (user, 2026-11-28: "only disable the mouse when in actual gameplay cause i plan to make the entire game
               // mouse traversable") a menu on screen keeps the cursor shown and free; the lock is for skating only
-                bool menu_mouse=scene_picker||(menu&&(menu->active()||menu->freeskate_open()||menu->cas_open()||menu->replay_active()||
+                bool menu_mouse=scene_picker||realistic_screen.is_open()||(menu&&(menu->active()||menu->freeskate_open()||menu->cas_open()||menu->replay_active()|| // (==== Realistic Mod ==== its window: the cursor shown)
                                                       menu->typing()!=nullptr));
 #if defined(SKATE3_HAS_MISSIONS)
                 menu_mouse=menu_mouse||(mission_host&&(mission_host->modal()||mission_host->objectives_view_open()));
@@ -15272,7 +15434,40 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(tas_screen.is_open())viewer.set_text_input(true);
                         if(tas_trace&&tas_run)std::cout<<tas_screen.trace_line()<<'\n';
                     }
-                    if(menu)menu->host_overlay=[&tas_screen](std::vector<render::UiVertex>& v,std::vector<render::UiBatch>& b){tas_screen.render(v,b);};
+                    if(menu)menu->host_overlay=[&tas_screen,&realistic_screen](std::vector<render::UiVertex>& v,std::vector<render::UiBatch>& b){
+                        tas_screen.render(v,b);realistic_screen.render(v,b);}; // (==== Realistic Mod ==== its window over both)
+                }
+                { // ==== Realistic Mod ==== the mod's settings window (realistic_screen.hpp; user, 2026-12-03: "a custom UI popup would be better
+                  // like the advanced replay editor or tas tool"). F12 opens / shuts it; the mod page's Open Settings Window closes the pause
+                  // menu and opens it. It is over the game (the pad skates meanwhile) and hidden while a menu, the Replay Editor or the TAS
+                  // editor is up. The mouse is its; the keyboard only for Esc / Enter / Ctrl+S and the name box (typing takes the keys).
+                    auto& control=skate3::modding::realistic_control();
+                    const bool replay_up=menu&&menu->replay_active();
+                    if(menu&&!realistic_screen.font)realistic_screen.font=menu->fe_font("Futura Std Medium");
+                    if(control.open_requested){
+                        control.open_requested=false;
+                        if(menu&&menu->holds_game())menu->toggle(); // back to the game (the front end pops all at once), the window over it
+                        realistic_screen.open();
+                    }
+                    if(viewer.take_key_press(VK_F12)&&!replay_up&&!tas_screen.is_open()){
+                        if(realistic_screen.is_open())realistic_screen.close();
+                        else{if(menu&&menu->holds_game())menu->toggle();realistic_screen.open();}
+                    }
+                    const bool visible=menu&&!menu->active()&&!replay_up&&!tas_screen.is_open();
+                    const auto mouse=viewer.mouse_input();const auto prev=realistic_mouse_prev.value_or(mouse);
+                    viewer::host::rui::Input in;
+                    in.pointer=mouse.pointer;in.left=mouse.left;in.middle=mouse.middle;in.right=mouse.right;
+                    in.left_pressed=mouse.left&&!prev.left;in.left_released=!mouse.left&&prev.left;
+                    in.right_pressed=mouse.right&&!prev.right;in.right_released=!mouse.right&&prev.right;
+                    in.middle_pressed=mouse.middle&&!prev.middle;in.middle_released=!mouse.middle&&prev.middle;
+                    in.wheel=mouse.wheel;
+                    realistic_mouse_prev=mouse;
+                    if(mouse.focused&&realistic_screen.is_open()&&visible)
+                        for(const int vk:std::array<int,4>{VK_ESCAPE,VK_RETURN,'S',VK_CONTROL}){in.down[static_cast<std::size_t>(vk)]=viewer.key_down(vk);in.pressed[static_cast<std::size_t>(vk)]=viewer.key_pressed(vk);}
+                    in.ctrl=in.key(VK_CONTROL);
+                    if(realistic_screen.typing()&&visible){viewer.set_text_input(true);realistic_screen.text_keys(viewer.consume_text_keys(),viewer.text_clipboard());}
+                    realistic_screen.frame(in,raw_frame_seconds,visible);
+                    if(realistic_screen.typing()&&visible)viewer.set_text_input(true);
                 }
                 { // ==== exposure ==== Up / Down arrow in play: the HOST picture exposure, 0.25 EV a press on the 0.25 grid (-3..3); a held
                   // key repeats after 0.45 s every 0.12 s. Off while a menu is up (its text boxes type) and while a Keyboard pad of the
@@ -17309,7 +17504,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
                 const bool online_chat_typing=menu->chat_typing()&&!menu->active();
                 // The menus take the pad only: the keyboard types in the open text entry below and nothing else.
-                if(!menu->active()&&!online_chat_typing&&!tas_screen.is_open())viewer.set_text_input(false); // (==== TAS ==== the TAS editor keeps it on)
+                if(!menu->active()&&!online_chat_typing&&!tas_screen.is_open()&&!realistic_screen.typing())viewer.set_text_input(false); // (==== TAS ==== the TAS editor keeps it on; ==== Realistic Mod ==== its name box)
                 if(online_chat_typing){ // the chat prompt: the keyboard alone (the pad is the skater's)
                     viewer.set_text_input(true);
                     const auto clipboard=viewer.text_clipboard();

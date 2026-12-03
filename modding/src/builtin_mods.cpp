@@ -5,6 +5,7 @@
 // player's settings carry over.
 #include "skate3/modding/mod_manager.hpp"
 #include "skate3/modding/windows_media.hpp"
+#include "skate3/modding/realistic_mod.hpp"
 #include "lamp_lists.hpp"
 #include "glow_painter.hpp"
 #include "skate3/assets/apt_renderer.hpp"
@@ -2008,6 +2009,287 @@ public:
     void stop() override {}
 };
 
+// ==== Realistic Mod ==== (user 2026-12-03: "make a full skatexl mod style physics sliders including manual catch, grind maginitisation
+// animation speed controller with the ability to set it so that the speed of the flick effects ... add anything else as a toggle or
+// slider you think could make the game more realistic towards a sxl style game but keep the flickit system no 2 analog stick bullshit").
+// Skater XL-style sliders and switches over the TU3 physics for the player's own skater; Flick-It stays (one stick does the tricks).
+// The mod only keeps the settings and the page: main.cpp makes them the simulation's (skate3/realistic_tuning.hpp; a demo's own
+// header wins in a playback, stock online). Every value at 100 % / every assist On = the stock game. Off by default.
+class RealisticMod final : public Mod {
+    RealisticTuning t_;
+
+    void apply() const { set_realistic_request(t_); }
+    void save() {
+        // rounded to 1/10000 so the file reads "1.3", not the float's "1.2999999523162842" (it loads back to the same float)
+        for (const auto& f : RealisticTuning::float_fields()) storage.set(f.key, std::round(static_cast<double>(t_.*f.field) * 10000.0) / 10000.0);
+        for (const auto& f : RealisticTuning::flag_fields()) storage.set(f.key, t_.*f.field);
+        storage.save();
+    }
+    void changed() { save(); apply(); }
+    // A percentage row: the value as "85 %", left / right step it (the game's selector look, so the number shows).
+    assets::HostSettingRow percent_row(std::string title, float RealisticTuning::*field, double min, double max, double step) {
+        assets::HostSettingRow row;
+        row.title = std::move(title);
+        row.text = [this, field] { return std::to_string(static_cast<int>(std::lround(t_.*field * 100.0))) + " %"; };
+        row.number = [] { return 0; };
+        row.change = [this, field, min, max, step](int direction) {
+            const double now = std::round(static_cast<double>(t_.*field) / step) * step; // on the step grid
+            t_.*field = static_cast<float>(std::clamp(now + step * direction, min, max));
+            if (std::fabs(t_.*field - 1.f) < 1e-6f) t_.*field = 1.f; // 100 % is exactly the stock value
+            changed();
+        };
+        return row;
+    }
+    assets::HostSettingRow switch_row(std::string title, bool RealisticTuning::*field) {
+        auto row = toggle_row(std::move(title), [this, field] { return t_.*field; }, [this, field](bool on) { t_.*field = on; changed(); });
+        row.select_toggles = true;
+        return row;
+    }
+    static assets::HostSettingRow note_row(std::string text) { // plain text (greyed out, not selectable)
+        assets::HostSettingRow row;
+        row.title = std::move(text);
+        row.label = true;
+        return row;
+    }
+    assets::HostSettingRow preset_row(const RealisticPreset& p) { // a built-in preset: A uses it
+        assets::HostSettingRow row;
+        row.title = p.name;
+        row.text = [this, tuning = p.tuning] { return t_ == tuning ? std::string("Current") : std::string(); };
+        row.activate = [this, tuning = p.tuning, name = std::string(p.name)] { t_ = tuning; changed(); preset_status_.clear(); say("preset " + name); };
+        return row;
+    }
+
+    // ---- preset files (user, 2026-12-03: "Does the mod support preset files, if not it should add that"): presets\<name>.txt in the
+    // mod's data folder, the text of realistic_preset_text (percentages, on / off: written to be shared and edited by hand). Save New
+    // Preset names the current settings (the game's text entry popup); Saved Preset picks a file, Load Preset uses it. The folder is
+    // read when the mod starts and after a save.
+    struct SavedPreset { std::string name; fs::path file; RealisticTuning tuning; };
+    static constexpr std::size_t kPresetNameLength = 24;
+    std::vector<SavedPreset> saved_;
+    std::size_t selected_ = 0;
+    std::string preset_status_;
+
+    static bool valid_preset_name(const std::string& name) {
+        return !name.empty() && name.size() <= kPresetNameLength &&
+               std::all_of(name.begin(), name.end(), [](unsigned char c) {
+                   return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ';
+               }) && name.find_first_not_of(' ') != std::string::npos;
+    }
+    void read_preset_files(const fs::path& select = {}) {
+        saved_.clear();
+        std::error_code ec;
+        for (io::directory_iterator it(data_dir / "presets", ec), end; !ec && it != end; it.increment(ec)) {
+            std::error_code item_error;
+            if (lower(to_utf8(it->path().extension())) != ".txt" || !it->is_regular_file(item_error)) continue;
+            const auto parsed = realistic_preset_parse(read_text(it->path()));
+            if (!parsed) continue;
+            auto name = parsed->name.empty() ? to_utf8(it->path().stem()) : parsed->name;
+            if (name.size() > kPresetNameLength) name.resize(kPresetNameLength);
+            saved_.push_back({std::move(name), it->path(), parsed->tuning});
+        }
+        std::sort(saved_.begin(), saved_.end(), [](const SavedPreset& a, const SavedPreset& b) { return lower(a.name) < lower(b.name); });
+        const auto chosen = std::find_if(saved_.begin(), saved_.end(), [&](const SavedPreset& p) { return p.file.filename() == select.filename(); });
+        selected_ = chosen == saved_.end() ? 0 : static_cast<std::size_t>(chosen - saved_.begin());
+    }
+    std::vector<assets::HostSettingRow> preset_rows() {
+        std::vector<assets::HostSettingRow> rows;
+        for (const auto& p : realistic_presets()) rows.push_back(preset_row(p));
+        assets::HostSettingRow save;
+        save.title = "Save New Preset";
+        save.text = [this] { return preset_status_; };
+        save.typed_initial = [] { return std::string(); };
+        save.typed = [this](const std::string& name) { save_preset(name); };
+        save.max_length = kPresetNameLength;
+        rows.push_back(std::move(save));
+        if (!saved_.empty()) {
+            rows.push_back(selector_row("Saved Preset", [this] {
+                std::vector<std::string> names;
+                for (const auto& p : saved_) names.push_back(p.name);
+                return names;
+            }, [this] { return static_cast<int>(selected_) + 1; }, [this](int i) { selected_ = static_cast<std::size_t>(i - 1); preset_status_.clear(); }));
+            assets::HostSettingRow load;
+            load.title = "Load Preset";
+            load.activate = [this] { load_preset(); };
+            rows.push_back(std::move(load));
+        }
+        return rows;
+    }
+    void refresh_preset_page() {
+        const auto page = std::find_if(screens.begin(), screens.end(), [](const auto& s) { return s.id == "presets"; });
+        if (page != screens.end()) page->rows = preset_rows();
+        game->settings_changed = true;
+    }
+    static std::string trimmed(const std::string& s) {
+        const auto first = s.find_first_not_of(' ');
+        return first == std::string::npos ? std::string() : s.substr(first, s.find_last_not_of(' ') - first + 1);
+    }
+    std::vector<SavedPreset>::iterator saved_named(const std::string& name) {
+        const auto key = lower(name);
+        return std::find_if(saved_.begin(), saved_.end(), [&](const SavedPreset& p) { return lower(p.name) == key; });
+    }
+    // The settings as a preset file: "" = saved, "exists" = a preset of that name is there (and `replace` is false), else why not. A
+    // replaced preset keeps its own file (a hand-made one may have another file name); a new one is presets\<name in lower case>.txt.
+    std::string write_preset(const std::string& entered, bool replace) {
+        const auto name = trimmed(entered);
+        if (!valid_preset_name(name)) return "Names are letters, digits and spaces (24 at most)";
+        const auto existing = saved_named(name);
+        auto path = existing != saved_.end() ? existing->file : data_dir / "presets" / (lower(name) + ".txt");
+        std::error_code ec;
+        if (!replace && (existing != saved_.end() || io::exists(path, ec))) return "exists";
+        try {
+            io::create_directories(path.parent_path(), ec);
+            const auto text = realistic_preset_text(name, t_);
+            assets::write_file_atomic(path, {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()});
+        } catch (const std::exception& e) {
+            say("could not save the preset: " + std::string(e.what()));
+            return "Could not save the preset";
+        }
+        read_preset_files(path);
+        say("preset saved: " + to_utf8(path));
+        refresh_preset_page();
+        return "";
+    }
+    void save_preset(const std::string& entered) { // the page's Save New Preset (never replaces)
+        if (trimmed(entered).empty()) return;
+        const auto why = write_preset(entered, false);
+        preset_status_ = why.empty() ? "Saved" : why == "exists" ? "Name already used" : "Invalid name";
+    }
+    // A built-in or saved preset by name: "" = loaded, else why not.
+    std::string load_named(const std::string& name) {
+        for (const auto& p : realistic_presets())
+            if (lower(p.name) == lower(name)) {
+                t_ = p.tuning;
+                changed();
+                say("preset " + std::string(p.name));
+                return "";
+            }
+        const auto saved = saved_named(name);
+        if (saved == saved_.end()) return "No preset named " + name;
+        std::vector<std::string> unknown;
+        const auto parsed = realistic_preset_parse(read_text(saved->file), &unknown);
+        if (!parsed) return "That preset file cannot be read";
+        t_ = parsed->tuning;
+        changed();
+        say("preset loaded: " + saved->name + (unknown.empty() ? std::string() : " (" + std::to_string(unknown.size()) + " setting(s) this build does not know)"));
+        return "";
+    }
+    void load_preset() { // the page's Load Preset (the Saved Preset row's choice)
+        if (selected_ >= saved_.size()) return;
+        preset_status_ = load_named(saved_[selected_].name).empty() ? "Loaded" : "Invalid preset";
+    }
+    std::string delete_named(const std::string& name) {
+        const auto saved = saved_named(name);
+        if (saved == saved_.end()) return "Only saved presets can be deleted";
+        std::error_code ec;
+        io::remove(saved->file, ec);
+        if (ec) return "Could not delete " + saved->name;
+        say("preset deleted: " + to_utf8(saved->file));
+        read_preset_files();
+        refresh_preset_page();
+        return "";
+    }
+    // ---- the window (realistic_control(): tools/deck_viewer/realistic_screen.hpp) reaches the mod through these while it runs
+    void offer_control() {
+        auto& c = realistic_control();
+        c.settings = [this] { return t_; };
+        c.set = [this](const RealisticTuning& t, bool persist) {
+            t_ = t;
+            t_.on = true;
+            apply();
+            if (persist) save();
+        };
+        c.saved_presets = [this] {
+            std::vector<RealisticPresetFile> out;
+            for (const auto& p : saved_) out.push_back({p.name, p.tuning});
+            return out;
+        };
+        c.save_preset = [this](const std::string& name, bool replace) { return write_preset(name, replace); };
+        c.load_preset = [this](const std::string& name) { return load_named(name); };
+        c.delete_preset = [this](const std::string& name) { return delete_named(name); };
+        c.presets_folder = data_dir / "presets";
+    }
+    assets::HostSettingRow open_window_row() { // the mod page's first row: the window (closes the pause menu)
+        assets::HostSettingRow row;
+        row.title = "Open Settings Window";
+        row.activate = [this] {
+            realistic_control().open_requested = true;
+            say("settings window asked for");
+        };
+        return row;
+    }
+
+public:
+    void start() override {
+        // Nothing saved yet: the Realistic preset (the mod's base). Saved values (the page's rows) win.
+        const RealisticTuning base = realistic_presets().front().tuning;
+        t_ = base;
+        t_.on = true;
+        for (const auto& f : RealisticTuning::float_fields()) {
+            const double v = storage.number(f.key, base.*f.field);
+            t_.*f.field = std::isfinite(v) ? static_cast<float>(std::clamp(v, 0.0, 4.0)) : base.*f.field;
+        }
+        for (const auto& f : RealisticTuning::flag_fields()) t_.*f.field = storage.flag(f.key, base.*f.field);
+        apply();
+        read_preset_files();
+        offer_control();
+        // The page (user, 2026-12-03: "a custom UI popup would be better like the advanced replay editor or tas tool, rework it"): the
+        // settings window first; the list pages stay under Pad Settings for a pad without a mouse.
+        screens.push_back(screen("realistic", "Realistic Mod", {
+            open_window_row(),
+            submenu_row("Pad Settings", "pad"),
+            note_row("F12 opens and closes the window while you skate"),
+            note_row("Online play is always stock Skate 3"),
+            note_row("Demos and TAS runs keep their own settings"),
+        }));
+        screens.push_back(screen("pad", "Pad Settings", {
+            submenu_row("Physics", "physics"),
+            submenu_row("Tricks & Catch", "tricks"),
+            submenu_row("Grinds", "grinds"),
+            submenu_row("Assists", "assists"),
+            submenu_row("Camera", "camera"),
+            submenu_row("Presets", "presets"),
+        }));
+        screens.push_back(screen("physics", "Physics", {
+            percent_row("Gravity", &RealisticTuning::gravity, 0.5, 2.0, 0.05),
+            percent_row("Pop Height", &RealisticTuning::pop, 0.5, 2.0, 0.05),
+            percent_row("Push Strength", &RealisticTuning::push, 0.25, 3.0, 0.05),
+            percent_row("Top Speed", &RealisticTuning::top_speed, 0.5, 2.0, 0.05),
+            percent_row("Rolling Friction", &RealisticTuning::rolling_friction, 0.0, 3.0, 0.1),
+            percent_row("Carve Response", &RealisticTuning::carve, 0.25, 2.0, 0.05),
+            percent_row("Air Spin Speed", &RealisticTuning::air_spin, 0.25, 2.0, 0.05),
+            percent_row("Board Weight", &RealisticTuning::board_weight, 0.5, 2.0, 0.05),
+            percent_row("Landing Tolerance", &RealisticTuning::landing_tolerance, 0.25, 2.0, 0.05),
+            percent_row("Powerslide Friction", &RealisticTuning::powerslide_friction, 0.25, 3.0, 0.05),
+            percent_row("Manual Wobble", &RealisticTuning::manual_wobble, 0.0, 3.0, 0.1),
+        }));
+        screens.push_back(screen("tricks", "Tricks & Catch", {
+            percent_row("Trick Speed", &RealisticTuning::trick_speed, 0.25, 2.0, 0.05),
+            switch_row("Flick Sets Trick Speed", &RealisticTuning::flick_speed),
+            percent_row("Flick Sensitivity", &RealisticTuning::flick_sensitivity, 0.25, 2.0, 0.05),
+            switch_row("Manual Catch", &RealisticTuning::manual_catch),
+        }));
+        screens.push_back(screen("grinds", "Grinds", {
+            percent_row("Grind Magnetism", &RealisticTuning::grind_magnet, 0.0, 2.0, 0.05),
+        }));
+        screens.push_back(screen("assists", "Assists", {
+            switch_row("Auto Revert", &RealisticTuning::auto_revert),
+            switch_row("Air Auto-Align", &RealisticTuning::air_align),
+            switch_row("Grind Air Assist", &RealisticTuning::grind_assist),
+            switch_row("Auto Push", &RealisticTuning::auto_push),
+        }));
+        screens.push_back(screen("camera", "Camera", {
+            percent_row("Camera Height", &RealisticTuning::camera_height, 0.25, 2.0, 0.05),
+            percent_row("Camera Distance", &RealisticTuning::camera_distance, 0.5, 2.0, 0.05),
+            percent_row("Field of View", &RealisticTuning::camera_fov, 0.6, 1.5, 0.05),
+        }));
+        screens.push_back(screen("presets", "Presets", preset_rows()));
+    }
+    void stop() override {
+        set_realistic_request({});
+        realistic_control() = {}; // the window sees the mod off
+    }
+};
+
 class CleanReplays final : public Mod {
 public:
     void start() override { if (game->host.hide_replay_show_prompt) game->host.hide_replay_show_prompt(true); }
@@ -2058,6 +2340,15 @@ const std::vector<Entry>& entries() {
             make_mod<MediaControls>, false);
         add("party-play-plus", "party_play_plus", "Better Party Play", "2.0.0", // id / config key kept: saved choices and configs stay valid
             "Party Play for 1 to 4 players (1 to start with), with The Legend (your own skater: your look, gestures, stance and style) as every player's first skater. After the location the Party Play setup asks the difficulty (Easy, Normal or Hardcore physics), for a 1-Up the round (All Rounds or one round) and whether to play the cutscenes. 1-Up works with one player, there is no 3-2-1 before a run, LB + D-pad Up resets the round, and alone there is no ready screen between turns.", make_mod<PartyPlayPlus>);
+        add("realistic-mod", "realistic_mod", "Realistic Mod", "1.0.0",
+            "Skater XL-style physics for your skater, with the Flick-It controls kept (one stick does the tricks): gravity, pop, push and "
+            "top speed, rolling friction, carve, air spin, board weight, landing tolerance, powerslide and manual wobble sliders; trick speed, or the "
+            "speed of your flick setting the trick's speed; Manual Catch (let the stick go back to the middle to catch the board); grind "
+            "magnetism; the auto revert, air auto-align, grind air assist and auto push assists; the follow camera's height, distance and field of view; "
+            "presets: Realistic (where it starts) and Skate 3 Default built in, and your own saved as files (Game Settings > Mods > Realistic "
+            "Mod). Demos and TAS runs keep their own settings; online play is always stock. "
+            "Starts off.",
+            make_mod<RealisticMod>, false);
         add("regular-board-catch", "regular_board_catch", "Regular Board Catch", "1.0.0",
             "In your natural regular stance, the automatic board catch out of an off-board jump only takes a jump already headed for the deck (a board that is merely near does not pull you off your jump). Goofy, held-board mounts and hippy jumps keep the stock catch. Off unless you switch it on.",
             make_mod<RegularBoardCatch>, false);

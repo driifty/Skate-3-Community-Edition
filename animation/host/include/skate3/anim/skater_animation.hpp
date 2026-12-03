@@ -202,6 +202,9 @@ public:
     // This tick's evaluate_pose commands (observability for the graph-level
     // parity replay; the pose above is their evaluation).
     std::vector<PoseCommand> pose_commands;
+    // ==== Realistic Mod ==== HOST (Community Edition): the clips' clock runs at host_trick_rate x dt while the MotionGraph's
+    // IsDoingTrick holds (the flip / trick animations, the board's flip with them); every other clip at dt. 1 = TU3.
+    float host_trick_rate{1.f};
 
 private:
     void publish_physical(const AnimationPhysical& physical);
