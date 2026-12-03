@@ -1,3 +1,30 @@
+TAS EDITOR BESIDE THE GAME / POPPED OUT (2026-12-03, branch `tas-ui-mouse`; user: "could we make it so you can pop out the UI into a
+  different window so you can see your full screen while tassing" + "for people with 1 moniter/ wanting to keep it in window allow a
+  smaller render thing so you can see the fullscreen and the tas ui at the same time").
+- TasScreen::Layout over_game / beside / window (bar buttons Beside / Pop out, Ctrl+B / Ctrl+P), kept across runs (tas_host State).
+- Renderer: FrameParams::window (the picture inside `game` of the window, the rest cleared, `ui` drawn at the window's resolution
+  straight into the swapchain image) and FrameParams::aux + VulkanRenderer::set_aux_window / clear_aux_window (a second surface and
+  swapchain, mailbox / immediate, acquired with timeout 0 so the game never waits for it; its own semaphores in the frame's submit).
+  The UI pipeline is made per swapchain format when needed (make_pipeline's new colour_attachment). set_present_area keeps the
+  mouse over the smaller picture right.
+- Viewer: DebugViewer set_window_layout / open_tool_window (a Win32Window whose close button only closes it: set_ends_game(false)),
+  tool_window_input / keys / text keys / clipboard / rect; MouseInput::window_pointer / window_size. The tool window closes with the
+  viewer (a carried renderer never presents to a dead window) and reopens at its last place.
+- Test aid: SKATE3_CAPTURE_WINDOW=1 films the presented window (SKATE3_CAPTURE_VIDEO).
+- Checked: hidden run with --validation (the SDK layer is installed): over game -> Beside -> Pop out -> back, 0 validation messages;
+  the filmed window shows each layout. NOT checked: the popped-out window on screen (hidden runs), real mouse / keys in it.
+
+TAS SCRUBBING WITHOUT A LOAD (2026-12-03, branch `tas-ui-mouse`, worktree ..\skate3-ce-tas; user: "scrubbing the timeline makes it so it
+  sometimes loads which is really anoyying and needs fixing pronto").
+- No savestates are possible here (the sim state is spread over a 9,000-line scene function: research/TAS.md). Instead a TAS run keeps
+  the PICTURE of every tick it shows (tas_host.hpp ViewFrame: the Replay Editor's Sample, with the tick's checksum), across restarts.
+  The TAS screen shows a tick behind the game from it (`view_tick`, the game holds): ruler drags follow the mouse, Start / Home / the
+  table's tick column / Ctrl+click go there, Play runs the pictures on to the game's tick and the game goes on, Step goes a picture at
+  a time, Rec goes back for real and records from there. A picture counts only while the core still knows that checksum.
+- Real seeks run 24 ticks a frame (was 240): each seek frame's picture is kept too; about the same speed (the ticks cost the time).
+- Checked (hidden): Home went to tick 0 with no load, F11 stepped 1-2-3, F4 ran the pictures on (video frames match the ticks), Rec
+  from a viewed tick 142 went back once (3.5 s) and recorded from 142; ctest 241/241.
+
 GRAPHICS CARDS WITH SMALL TEXTURE LIMITS (2026-12-03, branch `gpu-texture-limits` from CE main f9004311, worktree ..\skate3-ce-edit-skater,
   CE bug-fix side session; a tester's last_run.log (Intel UHD 620, playtest 219781) ended before the first frame with no reason; user:
   "make it dynamically work where it knows how much it can handles so a higher end machine doesnt miss out").

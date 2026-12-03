@@ -1434,6 +1434,24 @@ struct VulkanRenderer::Impl {
     VkPipelineLayout ui_layout = VK_NULL_HANDLE;
     VkPipeline ui_pipeline = VK_NULL_HANDLE;
     std::array<Buffer, frames_in_flight> ui_vertices{};
+    // ==== TAS tools ==== (HOST) UI drawn straight into a swapchain image (FrameParams::window, the second window's FrameParams::aux):
+    // the UI pipeline made for that swapchain's format when first needed (dropped with the UI pipelines), and their vertices.
+    std::vector<std::pair<VkFormat, VkPipeline>> ui_format_pipelines;
+    std::array<Buffer, frames_in_flight> window_ui_vertices{}, aux_ui_vertices{};
+    std::array<float, 4> present_area{0.f, 0.f, 1.f, 1.f}; // set_present_area (host thread): presented_rect's part of the window
+    // The second window ("Pop out"): its surface, swapchain and semaphores (set_aux_window / clear_aux_window, host thread, no draw
+    // in flight); its swapchain is (re)made in draw when dirty or resized.
+    struct AuxWindow {
+        VkSurfaceKHR surface = VK_NULL_HANDLE;
+        VkSwapchainKHR swapchain = VK_NULL_HANDLE;
+        VkFormat format = VK_FORMAT_UNDEFINED;
+        VkExtent2D extent{};
+        std::vector<VkImage> images;
+        std::vector<VkImageView> views;
+        std::vector<VkSemaphore> finished; // one per image
+        std::array<VkSemaphore, frames_in_flight> available{};
+        bool dirty = true;
+    } aux;
     VkPipelineLayout ribbon_layout = VK_NULL_HANDLE; // visual-indicator ribbons (set 0 = the APT texture table)
     VkPipeline ribbon_blend = VK_NULL_HANDLE, ribbon_add = VK_NULL_HANDLE;
     VkPipeline particle_pipeline = VK_NULL_HANDLE; // RibbonProgram::particle: lionREC `default` (ribbon layout / vertex shader)
@@ -1905,6 +1923,170 @@ struct VulkanRenderer::Impl {
         images.clear();
     }
 
+    // ---- ==== TAS tools ==== (HOST) UI straight into a swapchain image, and the second window ("Pop out")
+    VkPipeline ui_pipeline_for(VkFormat format) { // the UI pipeline for a target of this format (made once, while the UI is uploaded)
+        if (!ui_layout || !ui_set) return VK_NULL_HANDLE;
+        for (const auto& [f, p] : ui_format_pipelines) if (f == format) return p;
+        const VkVertexInputBindingDescription binding{0, sizeof(UiVertex), VK_VERTEX_INPUT_RATE_VERTEX};
+        const VkVertexInputAttributeDescription attributes[] = {
+            {0, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(UiVertex, position)},
+            {1, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(UiVertex, uv)},
+            {2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(UiVertex, colour)},
+            {3, 0, VK_FORMAT_R32_UINT, offsetof(UiVertex, texture)}};
+        const VkPipeline p = make_pipeline(ui_vert_spv, ui_frag_spv, binding, attributes, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, false, true, ui_layout, true,
+                                           false, VK_CULL_MODE_NONE, false, VK_NULL_HANDLE, false, false, VK_COMPARE_OP_GREATER_OR_EQUAL,
+                                           VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT, nullptr,
+                                           false, VK_FRONT_FACE_COUNTER_CLOCKWISE, format);
+        ui_format_pipelines.push_back({format, p});
+        return p;
+    }
+    // A UI frame's vertices into this frame's buffer; false (count 0): nothing to draw (none, no UI textures, or a bad batch / texture)
+    bool upload_ui_frame(Buffer& b, const UiFrame& ui) {
+        b.count = 0;
+        if (ui.vertices.empty() || ui.batches.empty() || !ui_set || ui_textures.empty()) return false;
+        const std::size_t texture_count = ui_textures.size() - 1;
+        for (const UiVertex& v : ui.vertices)
+            if (v.texture != std::numeric_limits<std::uint32_t>::max() && (v.texture & ~ui_recolour_mask) >= texture_count) return false;
+        for (const UiBatch& batch : ui.batches)
+            if (batch.vertex_count % 3 || std::uint64_t{batch.first_vertex} + batch.vertex_count > ui.vertices.size()) return false;
+        const VkDeviceSize need = ui.vertices.size_bytes();
+        if (b.size < need) {
+            destroy(b);
+            b = make_buffer(std::max<VkDeviceSize>(need * 2, 64 * 1024), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        }
+        void* mapped = nullptr;
+        check(vkMapMemory(device, b.memory, 0, need, 0, &mapped), "vkMapMemory(window UI vertices)");
+        std::memcpy(mapped, ui.vertices.data(), static_cast<std::size_t>(need));
+        vkUnmapMemory(device, b.memory);
+        b.count = static_cast<std::uint32_t>(ui.vertices.size());
+        return true;
+    }
+    // A UI pass into `view` (COLOR_ATTACHMENT_OPTIMAL): cleared first when `clear` is given, the uploaded frame `b` (count 0: none)
+    void record_ui_pass(VkCommandBuffer cb, VkImageView view, VkExtent2D size, VkFormat format, const UiFrame& ui, const Buffer& b, const float* clear) {
+        VkRenderingAttachmentInfo target{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+        target.imageView = view;
+        target.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        target.loadOp = clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
+        target.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        if (clear) target.clearValue.color = {{clear[0], clear[1], clear[2], clear[3]}};
+        VkRenderingInfo rendering{VK_STRUCTURE_TYPE_RENDERING_INFO};
+        rendering.renderArea = {{0, 0}, size};
+        rendering.layerCount = 1;
+        rendering.colorAttachmentCount = 1;
+        rendering.pColorAttachments = &target;
+        vkCmdBeginRendering(cb, &rendering);
+        const VkPipeline pipeline = b.count ? ui_pipeline_for(format) : VK_NULL_HANDLE;
+        if (pipeline) {
+            const VkViewport vp{0.f, 0.f, static_cast<float>(size.width), static_cast<float>(size.height), 0.f, 1.f};
+            const VkRect2D scissor{{0, 0}, size};
+            const VkDeviceSize zero = 0;
+            vkCmdSetViewport(cb, 0, 1, &vp);
+            vkCmdSetScissor(cb, 0, 1, &scissor);
+            vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+            vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, ui_layout, 0, 1, &ui_set, 0, nullptr);
+            vkCmdSetDepthTestEnable(cb, VK_FALSE);
+            vkCmdBindVertexBuffers(cb, 0, 1, &b.buffer, &zero);
+            for (const UiBatch& batch : ui.batches) {
+                struct { std::uint32_t sampler_id, pad[3]; float palette[8]; } ui_push{batch.wrapped ? 1u : 0u, {}, {}};
+                for (std::size_t k = 0; k < 8; ++k) ui_push.palette[k] = ui_palette()[k];
+                vkCmdPushConstants(cb, ui_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof ui_push, &ui_push);
+                vkCmdDraw(cb, batch.vertex_count, 1, batch.first_vertex, 0);
+            }
+        }
+        vkCmdEndRendering(cb);
+    }
+    bool aux_open(NativeWindow w) {
+        aux_close();
+        VkWin32SurfaceCreateInfoKHR s{VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR};
+        s.hinstance = static_cast<HINSTANCE>(w.hinstance);
+        s.hwnd = static_cast<HWND>(w.hwnd);
+        if (vkCreateWin32SurfaceKHR(instance, &s, nullptr, &aux.surface) != VK_SUCCESS) { aux.surface = VK_NULL_HANDLE; return false; }
+        VkBool32 present = VK_FALSE;
+        vkGetPhysicalDeviceSurfaceSupportKHR(physical, queue_family, aux.surface, &present);
+        if (!present) { vkDestroySurfaceKHR(instance, aux.surface, nullptr); aux.surface = VK_NULL_HANDLE; return false; }
+        VkSemaphoreCreateInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+        for (auto& sem : aux.available) check(vkCreateSemaphore(device, &info, nullptr, &sem), "vkCreateSemaphore(aux)");
+        aux.dirty = true;
+        return true;
+    }
+    void aux_drop_images() { // (the device idle)
+        for (VkSemaphore s : aux.finished) vkDestroySemaphore(device, s, nullptr);
+        aux.finished.clear();
+        for (VkImageView v : aux.views) vkDestroyImageView(device, v, nullptr);
+        aux.views.clear();
+        aux.images.clear();
+    }
+    void aux_close() {
+        if (!aux.surface) return;
+        vkDeviceWaitIdle(device);
+        aux_drop_images();
+        if (aux.swapchain) vkDestroySwapchainKHR(device, aux.swapchain, nullptr);
+        aux.swapchain = VK_NULL_HANDLE;
+        for (auto& sem : aux.available) if (sem) { vkDestroySemaphore(device, sem, nullptr); sem = VK_NULL_HANDLE; }
+        vkDestroySurfaceKHR(instance, aux.surface, nullptr);
+        aux.surface = VK_NULL_HANDLE;
+        aux.extent = {};
+    }
+    // (Re)makes the second window's swapchain at its window's size: mailbox (or immediate), so presenting to it never paces the game.
+    void aux_recreate() {
+        vkDeviceWaitIdle(device);
+        aux_drop_images();
+        aux.dirty = false;
+        VkSurfaceCapabilitiesKHR caps{};
+        const auto drop = [&] { if (aux.swapchain) vkDestroySwapchainKHR(device, aux.swapchain, nullptr); aux.swapchain = VK_NULL_HANDLE; aux.extent = {}; };
+        if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical, aux.surface, &caps) != VK_SUCCESS) { drop(); return; }
+        VkExtent2D e = caps.currentExtent;
+        if (e.width == 0xffffffffu) e = {std::clamp(960u, caps.minImageExtent.width, caps.maxImageExtent.width), std::clamp(540u, caps.minImageExtent.height, caps.maxImageExtent.height)};
+        if (e.width == 0 || e.height == 0 || !(caps.supportedUsageFlags & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)) { drop(); return; } // minimised: later
+        std::uint32_t n = 0;
+        vkGetPhysicalDeviceSurfaceFormatsKHR(physical, aux.surface, &n, nullptr);
+        std::vector<VkSurfaceFormatKHR> formats(n);
+        vkGetPhysicalDeviceSurfaceFormatsKHR(physical, aux.surface, &n, formats.data());
+        if (formats.empty()) { drop(); return; }
+        VkSurfaceFormatKHR chosen = formats.front();
+        for (const auto& f : formats)
+            if ((f.format == VK_FORMAT_B8G8R8A8_UNORM || f.format == VK_FORMAT_R8G8B8A8_UNORM) && f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) { chosen = f; break; }
+        vkGetPhysicalDeviceSurfacePresentModesKHR(physical, aux.surface, &n, nullptr);
+        std::vector<VkPresentModeKHR> modes(n);
+        vkGetPhysicalDeviceSurfacePresentModesKHR(physical, aux.surface, &n, modes.data());
+        VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR;
+        for (VkPresentModeKHR m : modes) if (m == VK_PRESENT_MODE_MAILBOX_KHR) mode = m;
+        if (mode == VK_PRESENT_MODE_FIFO_KHR) for (VkPresentModeKHR m : modes) if (m == VK_PRESENT_MODE_IMMEDIATE_KHR) mode = m;
+        VkSwapchainCreateInfoKHR info{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
+        info.surface = aux.surface;
+        info.minImageCount = caps.maxImageCount ? std::min(caps.minImageCount + 1, caps.maxImageCount) : caps.minImageCount + 1;
+        info.imageFormat = chosen.format;
+        info.imageColorSpace = chosen.colorSpace;
+        info.imageExtent = e;
+        info.imageArrayLayers = 1;
+        info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        info.preTransform = caps.currentTransform;
+        info.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+        info.presentMode = mode;
+        info.clipped = VK_TRUE;
+        const VkSwapchainKHR old = aux.swapchain;
+        info.oldSwapchain = old;
+        VkSwapchainKHR made = VK_NULL_HANDLE;
+        const VkResult r = vkCreateSwapchainKHR(device, &info, nullptr, &made);
+        if (old) vkDestroySwapchainKHR(device, old, nullptr);
+        aux.swapchain = r == VK_SUCCESS ? made : VK_NULL_HANDLE;
+        if (!aux.swapchain) { aux.extent = {}; aux.dirty = true; return; }
+        aux.format = chosen.format;
+        aux.extent = e;
+        vkGetSwapchainImagesKHR(device, aux.swapchain, &n, nullptr);
+        aux.images.resize(n);
+        vkGetSwapchainImagesKHR(device, aux.swapchain, &n, aux.images.data());
+        VkSemaphoreCreateInfo s{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+        for (VkImage image : aux.images) {
+            aux.views.push_back(make_view(image, aux.format, VK_IMAGE_ASPECT_COLOR_BIT));
+            VkSemaphore done = VK_NULL_HANDLE;
+            check(vkCreateSemaphore(device, &s, nullptr, &done), "vkCreateSemaphore(aux finished)");
+            aux.finished.push_back(done);
+        }
+    }
+
     void destroy_image(VkImage& image, VkDeviceMemory& memory, VkImageView& view) {
         if (view) vkDestroyImageView(device, view, nullptr);
         if (image) vkDestroyImage(device, image, nullptr);
@@ -2182,7 +2364,8 @@ struct VulkanRenderer::Impl {
                              VkColorComponentFlags colour_write = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
                                                                   VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT,
                              const VkPipelineColorBlendAttachmentState* blend_state = nullptr, // exact blend (the spline ribbons)
-                             bool single_sampled = false, VkFrontFace front_face = VK_FRONT_FACE_COUNTER_CLOCKWISE) { // HOST: the reflection cube
+                             bool single_sampled = false, VkFrontFace front_face = VK_FRONT_FACE_COUNTER_CLOCKWISE, // HOST: the reflection cube
+                             VkFormat colour_attachment = VK_FORMAT_UNDEFINED) { // ==== TAS tools ==== another target's format (a swapchain's)
         VkShaderModule v = module(vs), f = module(fs);
         VkPipelineShaderStageCreateInfo stages[2]{};
         stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, v, "main", nullptr};
@@ -2249,7 +2432,7 @@ struct VulkanRenderer::Impl {
         dyn.pDynamicStates = dynamic.data();
         VkPipelineRenderingCreateInfo rendering{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
         rendering.colorAttachmentCount = 1;
-        const VkFormat attachment_format = render_format; // internal target, not the swapchain
+        const VkFormat attachment_format = colour_attachment != VK_FORMAT_UNDEFINED ? colour_attachment : render_format; // internal target, not the swapchain
         rendering.pColorAttachmentFormats = &attachment_format;
         rendering.depthAttachmentFormat = scene ? depth_format : VK_FORMAT_UNDEFINED;
 
@@ -5578,6 +5761,8 @@ struct VulkanRenderer::Impl {
         if (spline_block_set_layout) vkDestroyDescriptorSetLayout(device, spline_block_set_layout, nullptr);
         spline_block_set_layout = VK_NULL_HANDLE;
         if (ui_pipeline) vkDestroyPipeline(device, ui_pipeline, nullptr);
+        for (const auto& [format, pipeline] : ui_format_pipelines) if (pipeline) vkDestroyPipeline(device, pipeline, nullptr); // ==== TAS tools ====
+        ui_format_pipelines.clear();
         if (ui_layout) vkDestroyPipelineLayout(device, ui_layout, nullptr);
         if (ui_pool) vkDestroyDescriptorPool(device, ui_pool, nullptr);
         if (ui_set_layout) vkDestroyDescriptorSetLayout(device, ui_set_layout, nullptr);
@@ -9161,8 +9346,21 @@ struct VulkanRenderer::Impl {
         if (timing_pool) vkCmdWriteTimestamp2(cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, timing_pool, frame * 3 + 1);
         VkPipelineStageFlags2 swapchain_wait_stage = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT; // the submit's wait on image_available
         if (!offscreen) { // ==== skater photo ==== an off-screen draw never touches the swapchain image
-        const Rect fit = fit_preserving_aspect(render_size, {extent.width, extent.height});
-        const bool bars = fit.width != extent.width || fit.height != extent.height;
+        // ==== TAS tools ==== (FrameParams::window, "Beside") the picture inside its part of the window, the rest cleared to the UI's
+        // colour; the window's UI drawn over all of it below
+        const bool window_on = p.window.on;
+        Rect fit = fit_preserving_aspect(render_size, {extent.width, extent.height});
+        if (window_on) {
+            const auto& g = p.window.game;
+            const auto px = [](float f, std::uint32_t n) { return static_cast<std::int32_t>(std::lround(std::clamp(f, 0.f, 1.f) * static_cast<float>(n))); };
+            const std::int32_t x0 = px(g[0], extent.width), y0 = px(g[1], extent.height), x1 = px(g[2], extent.width), y1 = px(g[3], extent.height);
+            fit = fit_preserving_aspect(render_size, {static_cast<std::uint32_t>(std::max(1, x1 - x0)), static_cast<std::uint32_t>(std::max(1, y1 - y0))});
+            fit.x += x0;
+            fit.y += y0;
+        }
+        const VkClearColorValue bar_colour = window_on ? VkClearColorValue{{p.window.clear[0], p.window.clear[1], p.window.clear[2], p.window.clear[3]}}
+                                                       : VkClearColorValue{{0.f, 0.f, 0.f, 1.f}};
+        const bool bars = window_on || fit.width != extent.width || fit.height != extent.height;
         const bool enlarge = fit.width > internal.width || fit.height > internal.height;
         const bool bicubic = enlarge && options.upscale == UpscaleFilter::bicubic && !image_views.empty();
         present_path = bicubic ? "bicubic" : enlarge ? (options.upscale == UpscaleFilter::nearest ? "nearest" : "linear")
@@ -9190,7 +9388,7 @@ struct VulkanRenderer::Impl {
             target.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             target.loadOp = bars ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
             target.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-            target.clearValue.color = {{0.f, 0.f, 0.f, 1.f}};
+            target.clearValue.color = bar_colour;
             VkRenderingInfo upscale{VK_STRUCTURE_TYPE_RENDERING_INFO};
             upscale.renderArea = {{0, 0}, extent};
             upscale.layerCount = 1;
@@ -9210,9 +9408,8 @@ struct VulkanRenderer::Impl {
             image_barrier(cb, images[index], VK_IMAGE_ASPECT_COLOR_BIT, present_stage, 0, VK_IMAGE_LAYOUT_UNDEFINED,
                           present_stage, present_access, present_layout);
             if (bars) {
-                const VkClearColorValue black{{0.f, 0.f, 0.f, 1.f}};
                 const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-                vkCmdClearColorImage(cb, images[index], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
+                vkCmdClearColorImage(cb, images[index], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &bar_colour, 1, &range);
                 VkMemoryBarrier2 clear_then_blit{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
                 clear_then_blit.srcStageMask = clear_then_blit.dstStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
                 clear_then_blit.srcAccessMask = clear_then_blit.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
@@ -9231,8 +9428,21 @@ struct VulkanRenderer::Impl {
             vkCmdBlitImage(cb, colour_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, images[index],
                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, filter);
         }
-        if (capture_window) {
+        // the swapchain image's state after the last write (the final barrier's source)
+        VkPipelineStageFlags2 last_stage = present_stage;
+        VkAccessFlags2 last_access = present_access;
+        VkImageLayout last_layout = present_layout;
+        if (window_on && !image_views.empty() && upload_ui_frame(window_ui_vertices[frame], p.window.ui)) { // ==== TAS tools ==== the window's UI
             image_barrier(cb, images[index], VK_IMAGE_ASPECT_COLOR_BIT, present_stage, present_access, present_layout,
+                          VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            record_ui_pass(cb, image_views[index], extent, colour_format, p.window.ui, window_ui_vertices[frame], nullptr);
+            last_stage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+            last_access = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+            last_layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        }
+        if (capture_window) {
+            image_barrier(cb, images[index], VK_IMAGE_ASPECT_COLOR_BIT, last_stage, last_access, last_layout,
                           VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
             VkBufferImageCopy region{};
             region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
@@ -9241,32 +9451,66 @@ struct VulkanRenderer::Impl {
             image_barrier(cb, images[index], VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, 0,
                           VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_2_NONE, 0, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
         } else {
-            image_barrier(cb, images[index], VK_IMAGE_ASPECT_COLOR_BIT, present_stage, present_access, present_layout,
+            image_barrier(cb, images[index], VK_IMAGE_ASPECT_COLOR_BIT, last_stage, last_access, last_layout,
                           VK_PIPELINE_STAGE_2_NONE, 0, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
         }
         swapchain_wait_stage = present_stage;
         } // !offscreen
+        // ==== TAS tools ==== the second window (set_aux_window, "Pop out"): its UI over its colour, straight into its swapchain image.
+        // Never waited for: no image free at once leaves it as it was this frame.
+        std::optional<std::uint32_t> aux_index;
+        if (aux.surface && !offscreen) {
+            if (aux.dirty || !aux.swapchain) aux_recreate();
+            else {
+                VkSurfaceCapabilitiesKHR caps{};
+                if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical, aux.surface, &caps) == VK_SUCCESS && caps.currentExtent.width != 0xffffffffu &&
+                    (caps.currentExtent.width != aux.extent.width || caps.currentExtent.height != aux.extent.height))
+                    aux_recreate(); // resized (or minimised: none until it has area again)
+            }
+            if (aux.swapchain) {
+                std::uint32_t i = 0;
+                const VkResult r = vkAcquireNextImageKHR(device, aux.swapchain, 0, aux.available[frame], VK_NULL_HANDLE, &i);
+                if (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR) aux_index = i;
+                else if (r == VK_ERROR_OUT_OF_DATE_KHR) aux.dirty = true;
+            }
+            if (aux_index) {
+                upload_ui_frame(aux_ui_vertices[frame], p.aux.ui);
+                const VkImage image = aux.images[*aux_index];
+                image_barrier(cb, image, VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, 0, VK_IMAGE_LAYOUT_UNDEFINED,
+                              VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+                record_ui_pass(cb, aux.views[*aux_index], aux.extent, aux.format, p.aux.ui, aux_ui_vertices[frame], p.aux.clear.data());
+                image_barrier(cb, image, VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                              VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_NONE, 0, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+            }
+        }
         checkpoint(20);
         if (timing_pool) vkCmdWriteTimestamp2(cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, timing_pool, frame * 3 + 2);
         if (budget_pool) vkCmdWriteTimestamp2(cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, budget_pool, frame * 2 + 1); // ==== gpu load ====
         if (stats_pool) vkCmdEndQuery(cb, stats_pool, frame);
         check(vkEndCommandBuffer(cb), "vkEndCommandBuffer");
 
-        VkSemaphoreSubmitInfo wait{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
-        wait.semaphore = image_available[frame];
-        wait.stageMask = swapchain_wait_stage; // first swapchain access is the clear/blit or the upscale pass
-        VkSemaphoreSubmitInfo signal{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
-        signal.semaphore = offscreen ? VK_NULL_HANDLE : render_finished[index];
-        signal.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        VkSemaphoreSubmitInfo waits[2]{{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO}, {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO}};
+        waits[0].semaphore = image_available[frame];
+        waits[0].stageMask = swapchain_wait_stage; // first swapchain access is the clear/blit or the upscale pass
+        VkSemaphoreSubmitInfo signals[2]{{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO}, {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO}};
+        signals[0].semaphore = offscreen ? VK_NULL_HANDLE : render_finished[index];
+        signals[0].stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        if (aux_index) { // ==== TAS tools ==== the second window's image too
+            waits[1].semaphore = aux.available[frame];
+            waits[1].stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+            signals[1].semaphore = aux.finished[*aux_index];
+            signals[1].stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        }
+        const std::uint32_t semaphores = offscreen ? 0u : aux_index ? 2u : 1u; // off screen: no swapchain image was acquired, none is presented
         VkCommandBufferSubmitInfo cmd{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
         cmd.commandBuffer = cb;
         VkSubmitInfo2 submit{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
-        submit.waitSemaphoreInfoCount = offscreen ? 0 : 1; // off screen: no swapchain image was acquired, none is presented
-        submit.pWaitSemaphoreInfos = offscreen ? nullptr : &wait;
+        submit.waitSemaphoreInfoCount = semaphores;
+        submit.pWaitSemaphoreInfos = semaphores ? waits : nullptr;
         submit.commandBufferInfoCount = 1;
         submit.pCommandBufferInfos = &cmd;
-        submit.signalSemaphoreInfoCount = offscreen ? 0 : 1;
-        submit.pSignalSemaphoreInfos = offscreen ? nullptr : &signal;
+        submit.signalSemaphoreInfoCount = semaphores;
+        submit.pSignalSemaphoreInfos = semaphores ? signals : nullptr;
         const auto recorded_at = timing_clock::now();
         last_record_ms = timing_ms(record_began, recorded_at);
         const VkResult submitted = vkQueueSubmit2(queue, 1, &submit, in_flight[frame]);
@@ -9282,6 +9526,16 @@ struct VulkanRenderer::Impl {
         present.pImageIndices = &index;
         const auto presenting = timing_now();
         const VkResult presented = offscreen ? VK_SUCCESS : vkQueuePresentKHR(queue, &present);
+        if (aux_index) { // ==== TAS tools ==== the second window
+            VkPresentInfoKHR aux_present{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
+            aux_present.waitSemaphoreCount = 1;
+            aux_present.pWaitSemaphores = &aux.finished[*aux_index];
+            aux_present.swapchainCount = 1;
+            aux_present.pSwapchains = &aux.swapchain;
+            aux_present.pImageIndices = &*aux_index;
+            const VkResult r = vkQueuePresentKHR(queue, &aux_present);
+            if (r != VK_SUCCESS) aux.dirty = true; // out of date / suboptimal (resized), or the window went: made again next frame
+        }
         if (timing_pool) {
             const auto presented_at = timing_now();
             const double present_ms = timing_ms(presenting, presented_at);
@@ -9347,6 +9601,7 @@ struct VulkanRenderer::Impl {
     ~Impl() {
         if (device) {
             vkDeviceWaitIdle(device);
+            aux_close(); // ==== TAS tools ==== the second window's surface (before the instance goes)
             destroy_ui();
             if(prepared_map.pending.valid()){ // ==== loading times ==== a start-up compile no map took
                 try{for(const auto pipeline:prepared_map.pending.get())if(pipeline)vkDestroyPipeline(device,pipeline,nullptr);}catch(...){}
@@ -9373,6 +9628,8 @@ struct VulkanRenderer::Impl {
             for (std::uint32_t i = 0; i < frames_in_flight; ++i) {
                 if (debug_mapped[i]) vkUnmapMemory(device, debug_lines[i].memory);
                 destroy(ui_vertices[i]);
+                destroy(window_ui_vertices[i]); // ==== TAS tools ====
+                destroy(aux_ui_vertices[i]);
                 destroy(ribbon_vertices[i]);
                 destroy(neon_path_vertices[i]);
                 destroy(gizmo_vertices[i]);
@@ -9624,8 +9881,18 @@ Extent VulkanRenderer::render_extent() const {
     return internal_extent(impl_->options.resolution, output);
 }
 Rect VulkanRenderer::presented_rect() const {
-    return fit_preserving_aspect(render_extent(), {impl_->extent.width, impl_->extent.height});
+    const auto& a = impl_->present_area; // ==== TAS tools ==== the part of the window the picture is shown in
+    const std::uint32_t w = impl_->extent.width, h = impl_->extent.height;
+    const auto px = [](float f, std::uint32_t n) { return static_cast<std::int32_t>(std::lround(std::clamp(f, 0.f, 1.f) * static_cast<float>(n))); };
+    const std::int32_t x0 = px(a[0], w), y0 = px(a[1], h), x1 = px(a[2], w), y1 = px(a[3], h);
+    Rect r = fit_preserving_aspect(render_extent(), {static_cast<std::uint32_t>(std::max(1, x1 - x0)), static_cast<std::uint32_t>(std::max(1, y1 - y0))});
+    r.x += x0;
+    r.y += y0;
+    return r;
 }
+void VulkanRenderer::set_present_area(const std::array<float, 4>& area) { impl_->present_area = area; }
+bool VulkanRenderer::set_aux_window(NativeWindow window) { return impl_->aux_open(window); }
+void VulkanRenderer::clear_aux_window() { impl_->aux_close(); }
 std::uint64_t VulkanRenderer::validation_messages() const { return impl_->validation_count; }
 std::uint64_t VulkanRenderer::swapchain_recreations() const { return impl_->recreations; }
 std::uint32_t VulkanRenderer::msaa_samples() const { return static_cast<std::uint32_t>(impl_->samples); }

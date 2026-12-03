@@ -40,6 +40,14 @@ to be used to figure out like perfect scores". Players' and developers' page: do
   Realistic window but not the TAS screen. The host's own overlay screens now say whether they take the mouse
   (`PauseMenuHost::host_overlay_mouse`, next to `host_overlay`), and the mouse block counts that as a menu: the TAS page / editor and
   the Realistic Mod's window; the Advanced Editor was already counted (the Replay Editor's `replay_active`).
+- **Scrubbing loaded the map (user: "really anoyying ... needs fixing pronto").** Savestates were looked at and dropped: the tick's state
+  is in a 9,000-line scene function's locals and lambdas, about 15 function-local statics, unique_ptr hosts (party, living world with
+  per-AI graph drivers), a DeckLab with a raw pool pointer and camera callbacks bound by reference, and demo_checksum covers only the
+  bodies (a missed field would be a silent desync). Instead each shown tick's picture is kept (the Replay Editor's Sample: snapshot,
+  joints, game camera, extra actors) with that tick's checksum, and shown for a tick behind the game while the core still knows that
+  checksum. The capture runs once a frame (the pose is built at draw time), so real seeks now run 24 ticks a frame instead of 240 to
+  leave a picture every 24 ticks (a tick shows the nearest kept picture of the 30 before it). The core's tick reads the target one
+  frame before its seek is over (tick_done sets it), so "record once there" retries until the core accepts RECORD.
 
 ## Measured (hidden, muted runs, Easy, this PC, build\game Release of the worktree)
 

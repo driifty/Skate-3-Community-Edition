@@ -432,8 +432,39 @@ public:
         float wheel = 0.f;                    // notches this frame (+ = rolled away)
         float look_dx = 0.f, look_dy = 0.f;   // window pixels moved this frame with the right button held
         bool focused = false;                 // the game's window is the foreground window
+        // ==== TAS tools ==== the cursor in the window's client pixels (nullopt: off it) and the window's size, for host UI drawn at
+        // the window's own resolution (set_window_layout)
+        std::optional<std::array<float, 2>> window_pointer;
+        std::array<float, 2> window_size{};
     };
     MouseInput mouse_input() const;
+    // ==== TAS tools ==== (HOST, docs/TAS.md) "Beside": the game picture shown in `game_area` of the window (0..1: x0, y0, x1, y1; its
+    // aspect kept, the rest cleared to `clear`) and `ui` drawn over the whole window at its resolution (clip space of the window);
+    // nullopt: the picture fills the window as before. Kept until changed. mouse_input's pointer follows the picture.
+    void set_window_layout(std::optional<std::array<float, 4>> game_area, std::vector<render::UiVertex>, std::vector<render::UiBatch>,
+                           std::array<float, 4> clear);
+    // "Pop out": a second window with its own title bar (closing it does not end the game) the renderer presents `ui` into.
+    // open_tool_window makes it (false: it cannot be shown); close_tool_window takes it away. tool_window_open: made and not closed by
+    // the player (its close button).
+    // `at`: where it was (tool_window_rect: screen pixels x, y, width, height), so it comes back there after a reload.
+    bool open_tool_window(const std::wstring& title, int width, int height, std::optional<std::array<int, 4>> at = std::nullopt);
+    void close_tool_window();
+    bool tool_window_open() const;
+    std::optional<std::array<int, 4>> tool_window_rect() const;
+    void set_tool_window_ui(std::vector<render::UiVertex>, std::vector<render::UiBatch>, std::array<float, 4> clear);
+    struct ToolWindowInput {
+        std::optional<std::array<float, 2>> pointer; // client pixels (nullopt: off it)
+        std::array<float, 2> size{};                 // its client size in pixels
+        bool left = false, middle = false, right = false;
+        float wheel = 0.f;                           // notches since the last call
+        bool focused = false;                        // it is the foreground window
+    };
+    ToolWindowInput tool_window_input();
+    bool tool_window_key_down(int virtual_key) const;
+    bool tool_window_take_key_press(int virtual_key);
+    void set_tool_window_text_input(bool);
+    std::vector<assets::TextKey> consume_tool_window_text_keys();
+    assets::TextClipboard tool_window_clipboard();
     bool take_key_press(int virtual_key); // a fresh press since the last take, kept until taken (a skipped frame or a second pump loses no press)
 
     // Appended to the window title (e.g. "tick 1200 | paused").

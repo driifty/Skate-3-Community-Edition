@@ -256,6 +256,7 @@ long long Win32Window::handle(void* window, unsigned message, unsigned long long
     switch (message) {
     case WM_CLOSE:
         open_ = false;
+        if (!ends_game_) { ShowWindow(hwnd, SW_HIDE); return 0; } // ==== TAS tools ==== a tool window only goes (the host takes it away)
         // ==== closing ==== (render/game_closing.hpp) the player's close ends the game: the window goes at once and the game saves
         // and shuts down behind it, so a slow teardown never shows a window that stopped answering (user 2026-12-01: "the game
         // when closing just freezes"); the watchdog ends anything that still holds the process. The game's own close (close():
