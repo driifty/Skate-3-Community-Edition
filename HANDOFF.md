@@ -96,7 +96,8 @@ LIVE AREAS (as of 2026-11-30; the latest entry for each is in full below; GitHub
 ENTRIES, NEWEST FIRST
 
 TAS TOOLS MOD: SEALED CORE, TAS RUNS, GRAPH EDITOR, PARTY PLAY (2026-12-03, branch `tas-tools`, worktree ..\skate3-ce-tas, side session of the
-CE main session, NOT COMMITTED; user: "its gonna make a mod that can be shared, you can pack the code into the exe but make some part of the code
+CE main session; COMMITTED ecb30265, main 28dd8ce9 merged in, MERGED INTO MAIN by fast-forward on the user's "merge this into main",
+NOT PUSHED; user: "its gonna make a mod that can be shared, you can pack the code into the exe but make some part of the code
 rely on a crucial like rsa key or summit that is only distrubted in the mod ... a complete TAS tooling saving being able to do a run and then go back
 and tweak with a graph editor and being able to slow the game down and stitch inputs", "assume btw the source code is going to public so the
 encryption of the tas tooling must be able to be seen but without the rsa key its impossible to use", "make sure the tas files can be saved and
@@ -121,6 +122,12 @@ loaded", "these tas tools also need to work in like party play too as this is go
   keyboard; another PC. Test folder: (CE clone) .TESTING BUILDS\Skate 3 Community Edition - TAS, build 909014, the TAS mod installed and
   switched on in its launcher (gamedata\tas\tas-tools); hidden smoke run from it: key found, record / table edit / save / replay, no desync.
 - Secret scan (key hex / bytes and the private source's lines over every file git sees): no key; two shared boilerplate lines only.
+- With main's SPAWN FIXES merged in: a played demo / TAS run no longer writes `last-position.txt` (keep_last_position && !demo_play_path),
+  else a TAS session moved the player's next cold start. Checked on the merge: build\game ctest 240/240, launcher pytest 188, a TAS run
+  (clip_long, 966 ticks incl. off-board) recorded and replayed with no desync, no last-position file written.
+- Party Play "on megapark" (user): the stadium MegaPark has no Party Play event in the game data; shown at Danny Way's Mega Compound
+  (ots_dwmc_01_ol, score 762, replayed exactly). Wispp's code: full access, no licence question (user, 2026-12-03).
+- For a push: run push_check (no key, no private source); TAS Tools.sce stays out of every repo (it holds the key).
 
 PAINTED LIGHTS PACKED IN SKATE 3.EXE + NO SESSION MARKER IN CHALLENGES (2026-12-02 night, CE main session; user: "erm driftys street
 lights still dont work", "the set marker when spawn in online is great but it sets it at the start of every challenge too, remove it
