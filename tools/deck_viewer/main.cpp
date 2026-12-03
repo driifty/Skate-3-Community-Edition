@@ -59,6 +59,7 @@ static bool open_controller_settings(const std::filesystem::path& input_configs,
 #include "skate3/replay/inputs.hpp" // ==== demo player ==== View Inputs: a demo's inputs as text
 #include "skate3/replay/controller_cam.hpp" // ==== controller cam ==== the controller over the replay and in rendered videos
 #include "skate3/replay/render_settings.hpp" // ==== demo render ==== the export settings of a render started inside the game
+#include "tas_host.hpp" // ==== TAS ==== the TAS tools mod: the sealed core, TAS runs, the graph editor (docs/TAS.md)
 #include "manual_cam.hpp" // ==== debug camera ==== TU3's Manual Cam (CameraPresentation::UpdateManualCam 827A0490), the F2 debug camera
 #include "grind_trick.hpp" // ==== grind trick ==== PhysState 202 (82D335F8 / 82D33678 / 82D336F8 / 82D33A70)
 #include "board_offset_owners.hpp" // UpdateOffboardAdjust / UpdateLandingOnSkateboardAdjust / UpdateLandingAdjust
@@ -1821,6 +1822,43 @@ static std::filesystem::path local_or_private(const std::filesystem::path& relat
         return std::filesystem::path("private")/relative;
     return std::filesystem::path("local")/relative;
 }
+// ==== last position ==== (HOST; user 2026-12-03: "skating around the game doesn't save your position") Where the player last skated
+// in Port Carverton (University / Downtown / Industrial), kept beside the profile as last-position.txt: the map, and the newest respawn
+// checkpoint (82BFB1E0's recorded spot: on a surface the respawn accepts, grounded) as a position and a heading, written at most every
+// 3 s while checkpoints are recorded. The next start of the default map (the playtest's University) begins there, in that district
+// (deck_viewer_main swaps the map), instead of at the map's spawn. Retail keeps no such spot: a career loads at the last challenge's
+// locator (Progression::Data 40dd4ce8, research/SAVE_CAREER.md), so this is a HOST convenience.
+struct LastPosition{std::string map;std::array<float,3> at{};float yaw=0.f;};
+static bool last_position_district(const std::filesystem::path& map){
+    std::string s=map.stem().string();for(auto& c:s)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s=="university"||s=="downtown"||s=="industrial";
+}
+static bool last_position_same_map(const std::filesystem::path& a,const std::filesystem::path& b){
+    std::string x=a.stem().string(),y=b.stem().string();
+    for(auto& c:x)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    for(auto& c:y)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return x==y;
+}
+static std::optional<LastPosition> read_last_position(const std::filesystem::path& profile_dir){
+    skate3::io::ifstream in(profile_dir/"last-position.txt");
+    if(!in)return std::nullopt;
+    LastPosition p;bool at=false;std::string line;
+    while(std::getline(in,line)){
+        if(!line.empty()&&line.back()=='\r')line.pop_back();
+        const auto eq=line.find('=');if(eq==std::string::npos)continue;
+        const std::string key=line.substr(0,eq),value=line.substr(eq+1);
+        if(key=="map")p.map=value;
+        else if(key=="position"){std::istringstream v(value);at=static_cast<bool>(v>>p.at[0]>>p.at[1]>>p.at[2]);}
+        else if(key=="yaw"){std::istringstream v(value);if(!(v>>p.yaw))p.yaw=0.f;}
+    }
+    if(p.map.empty()||!at||!std::isfinite(p.at[0])||!std::isfinite(p.at[1])||!std::isfinite(p.at[2])||!std::isfinite(p.yaw))return std::nullopt;
+    return p;
+}
+static void write_last_position(const std::filesystem::path& profile_dir,const LastPosition& p){
+    std::error_code ec;skate3::io::create_directories(profile_dir,ec);
+    skate3::io::ofstream out(profile_dir/"last-position.txt",std::ios::trunc);
+    out<<"map="<<p.map<<"\nposition="<<p.at[0]<<' '<<p.at[1]<<' '<<p.at[2]<<"\nyaw="<<p.yaw<<'\n';
+}
 static std::filesystem::path find_upward(const std::filesystem::path& relative){
     std::error_code ec;
     for(auto dir=std::filesystem::absolute(".",ec);;dir=dir.parent_path()){
@@ -2761,6 +2799,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         static const bool ticked_world=[]{char* e=nullptr;std::size_t n=0;const bool old=_dupenv_s(&e,&n,"SKATE3_FRAME_WORLD")==0&&e&&*e=='1';std::free(e);return !old;}();
         std::uint64_t world_tick=0;bool world_untracked_ticks=false; // (a frame whose ticks did not go through demo_recorded_tick: per-frame upkeep)
         bool demo_done=false;std::string demo_notice_text;
+        // ==== TAS ==== (tas_host.hpp, docs/TAS.md) --tas: this run is the TAS project's run (started from its start, a header-only demo:
+        // the props, population and skater as a demo playback has them); its ticks read the pad the TAS core gives. --tas-script /
+        // --tas-new-at / --tas-trace: test hooks (the editor's input, a new TAS run at a presented frame, a line a frame).
+        bool tas_run_arg=false,tas_trace=false;std::string tas_script;std::optional<std::uint64_t> tas_new_at;
         // ==== demo render ==== --demo-play FILE with --render WxH / --fps N / --output FILE: the demo played into a video
         // (replay/demo video_writer.hpp). Every video frame is drawn, however long that takes: the game runs slower (or faster) than real time
         // so that the video has exactly that size and rate on any PC. --bitrate MBIT, --encoder NAME, --no-hud (the scene alone),
@@ -2991,6 +3033,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--state-hash"){state_hash=true;continue;} // HOST diagnostic: a per-tick checksum of the physical state
             if(arg=="--demo-record"&&i+1<argc){demo_record_path=argv[++i];continue;} // ==== demo files ====
             if(arg=="--demo-play"&&i+1<argc){demo_play_path=argv[++i];continue;}
+            if(arg=="--tas"){tas_run_arg=true;continue;} // ==== TAS ==== (tas_host.hpp)
+            if(arg=="--tas-script"&&i+1<argc){tas_script=argv[++i];continue;}
+            if(arg=="--tas-new-at"&&i+1<argc){tas_new_at=std::stoull(argv[++i]);continue;}
+            if(arg=="--tas-trace"){tas_trace=true;continue;}
+            if((arg=="--tas-key"||arg=="--tas-open")&&i+1<argc){++i;continue;} // (read by main: the key places, a project to open)
             if(arg=="--demo-verify"&&i+1<argc){demo_play_path=argv[++i];demo_verify=true;continue;}
             if(arg=="--demo-start-at"&&i+1<argc){demo_start_at=std::stoull(argv[++i]);continue;} // ==== demo files v2 ==== F9 at this presented frame (tests)
             if(arg=="--demo-buffer-at"&&i+1<argc){demo_buffer_at=std::stoull(argv[++i]);continue;} // F10 at this presented frame (tests)
@@ -6392,6 +6439,25 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             std::cout<<"WORLD start locator "<<here_world->start_locator<<" at "<<spawn.x<<','<<spawn.y<<','<<spawn.z<<'\n';
         }
         if(spawn_override&&spawn_ground){spawn=ground(spawn);std::cout<<"WORLD arrival grounded at "<<spawn.x<<','<<spawn.y<<','<<spawn.z<<'\n';}
+        // ==== last position ==== a cold start of a Port Carverton district begins where the player last skated in it (read_last_position),
+        // set down on the ground like an arrival and facing the way the checkpoint did; not for test placements, scripts or scenes
+        const bool keep_last_position=!scene_picker&&!script_path&&party_play_arg.empty()&&mission_inspect.empty()&&!demo_play_path&&last_position_district(options.map); // (==== TAS / demo files ==== a played demo or a TAS run writes nothing of the player's)
+        std::chrono::steady_clock::time_point last_position_written{};
+        if(keep_last_position&&!spawn_override&&!arrival)
+            if(const auto last=read_last_position(viewer::host::resolve_demo_asset(native_profile_dir));last&&last_position_same_map(last->map,options.map)){
+                spawn=ground({last->at[0],last->at[1],last->at[2]});spawn_yaw=last->yaw;
+                std::cout<<"LAST_POSITION start at "<<spawn.x<<','<<spawn.y<<','<<spawn.z<<" heading "<<last->yaw<<" deg ("<<options.map.stem().string()<<")\n";
+            }
+        // ==== University start ==== (user 2026-12-03: "the university spawn is wrong it should be back a bit facing the stairs") University's own
+        // spawn is its gamestart locator ftl_univ_02_challengelocator_01 (294.6, 74.1, -432.6, heading 114.5 deg; resolve_district_start), and
+        // the deck was dropped facing +Z (that heading never reached the drop): the skater faced the campus fence. The real game starts the
+        // player 15 m on, on the round plaza, facing back across it toward the bridge: MEASURED, the spawn standstill of the
+        // user's own TU3 session tu3-20261115-164145 (research/NATE_POP_TIMING.md 13.2: 308.682, 74.088, -438.965, yaw -63.29). Scripts
+        // and test placements keep the map's spawn.
+        if(!spawn_override&&!arrival&&mission_inspect.empty()&&!script_path&&!scene_picker&&!spawn_yaw&&last_position_same_map(options.map,"University.skate")){
+            spawn=ground({308.682f,74.088f,-438.965f});spawn_yaw=-63.29f;
+            std::cout<<"UNIVERSITY start (TU3 measured) at "<<spawn.x<<','<<spawn.y<<','<<spawn.z<<" heading -63.29 deg\n";
+        }
         // ==== teleport-respawn ==== a walk-in teleport to another world: TU3 loads the exit world, then StateLoading's SendTeleportMsg
         // (82706F50) -> SkaterManager::OnCommand case 5 82597A70 -> AdjustSpawnPosition 82598428 -> Actor::Teleport 825926F8 with the
         // Lua's isOnBoard = 1 (Teleport.ToWorldFileLocation 82D5C8F0) -> Teleporting 702 -> TeleportPlayerNow 82DB8998 (RECOVERED,
@@ -7753,9 +7819,22 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         if(arrival&&(arrival->resume_career||arrival->leave_scene)){
             const auto& saved=arrival->resume_career?session.career_transform:session.picker_transform;
             if(saved){
-                drop_at(*saved);
-                spawn={(*saved)[3][0],(*saved)[3][1],(*saved)[3][2]};
-                roots.supplied_prediction=(*saved)[3];
+                // ==== Edit Skater return ==== (user 2026-12-03: "Leaving edit skater sometimes spawns U in the sky") the spot is the deck's
+                // pose when the menu opened: mid-air, mid-bail or with the board flung away it was replayed as it was. It is now set upright
+                // (the deck's heading about +Y only) and down on the ground where TU3's AdjustSpawnPosition puts an arrival (82598428: a ray
+                // from 0.75 m above, 500 m down, + 0.15 m on a hit; the Challenge Map's location_teleport does the same).
+                rsp::Matrix deck=rf::kIdentity;
+                {
+                    float ax=(*saved)[2][0],az=(*saved)[2][2];const float len=std::sqrt(ax*ax+az*az);
+                    if(len>1e-4f){ax/=len;az/=len;}else{ax=0.f;az=1.f;}
+                    deck[0]={az,0.f,-ax,0.f};deck[2]={ax,0.f,az,0.f}; // Ri, Up, At
+                    const Vec3 at{(*saved)[3][0],(*saved)[3][1],(*saved)[3][2]};
+                    const auto hit=viewer.collision().debug_raycast({at.x,at.y+0.75f,at.z},{0.f,-1.f,0.f},500.f);
+                    deck[3]={at.x,hit?at.y+0.75f-hit->distance+0.15f:at.y,at.z,0.f};
+                }
+                drop_at(deck);
+                spawn={deck[3][0],deck[3][1],deck[3][2]};
+                roots.supplied_prediction=deck[3];
                 if(graph)graph->reset_host_trackers();
                 std::cout<<"FREEPLAY_RESTORE root="<<spawn.x<<','<<spawn.y<<','<<spawn.z<<" mode="<<(arrival->resume_career?"career":"picker-return")<<'\n';
             }
@@ -12256,6 +12335,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     ++o.insertions;const auto& e=o.history.entries().back();
                     std::cout<<"RESPAWN tick "<<lab.ticks()<<": checkpoint recorded in "<<rf::state_value(state)<<" at "<<e.transform[3][0]<<','<<e.transform[3][1]<<','
                              <<e.transform[3][2]<<" score "<<e.score<<(e.offboard?" (off board)":"")<<", "<<o.history.entries().size()<<" entries\n";
+                    if(keep_last_position&&std::chrono::steady_clock::now()-last_position_written>=std::chrono::seconds(3)){ // ==== last position ====
+                        last_position_written=std::chrono::steady_clock::now();
+                        write_last_position(viewer::host::resolve_demo_asset(native_profile_dir),
+                            LastPosition{options.map.string(),{e.transform[3][0],e.transform[3][1],e.transform[3][2]},std::atan2(e.transform[2][0],e.transform[2][2])*57.29578f});
+                    }
                 }
             }
 #endif
@@ -14289,6 +14373,24 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             demo_props_after();
             return true;
         };
+        // ==== TAS ==== one tick of a TAS run: the core's pad in (as a scripted tick: push 0, steer / brake decoded from the pad), the
+        // tick, its checksum back to the core (the greenzone, a desync). The camera basis is the one camera_tick left, as in live play.
+        const auto tas_tick=[&](const S3TasPad& p)->std::uint64_t{
+            demo_props_before();
+            tick_pads={};tick_pads[0]=gs::PadState{p.buttons,p.left_trigger,p.right_trigger,p.lx,p.ly,p.rx,p.ry,(p.flags&1u)!=0};tick_device=0;
+            const viewer::host::RawPad raw{p.lx,(p.buttons&(XINPUT_GAMEPAD_A|XINPUT_GAMEPAD_X))!=0,(p.buttons&XINPUT_GAMEPAD_B)!=0,false,false,false,false,p.ly,p.rx,p.ry};
+            const auto sp=viewer::host::decode(raw,{},XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
+            control_tick(0.f,sp.steer,sp.brake);camera_tick(0.f,sp.steer);
+            auto h=demo_checksum();
+#if defined(SKATE3_HAS_MISSIONS)
+            if(party&&party->running()){replay::demo::Checksum c{h}; // the standings too: a score that comes out otherwise is a desync at once
+                for(const auto& r:party->context().hud.leaderboard.rows){c.word(static_cast<std::uint32_t>(r.value));c.word(replay::demo::bits(static_cast<float>(r.fvalue)));}
+                h=c.value;}
+#endif
+            demo_dump(demo_tick);++demo_tick;
+            demo_props_after();
+            return h;
+        };
         const auto demo_report=[&]{
             const auto n=demo_file->rows.size();
             if(!demo_file->header.unverifiable.empty())std::cout<<"DEMO NOT VERIFIABLE: "<<demo_file->header.unverifiable<<" (a re-run from the load cannot repeat it)\n";
@@ -14308,7 +14410,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 <<" (the ticks before it run unseen)\n";
             std::cout<<"DEMO play "<<demo_play_path->string()<<": "<<demo_file->rows.size()<<" ticks ("<<replay::demo::length_text(demo_file->rows.size())<<"), build "
                      <<demo_file->header.build<<", map "<<demo_file->header.map<<", "<<demo_file->header.physics<<", "<<demo_file->teleports.size()<<" teleport(s)\n";
-            demo_notice_text=g_demo_notice_next.empty()?std::string("Playing demo"):std::exchange(g_demo_notice_next,std::string()); // (a render's result first)
+            demo_notice_text=tas_run_arg?std::string():g_demo_notice_next.empty()?std::string("Playing demo"):std::exchange(g_demo_notice_next,std::string()); // (a render's result first)
         }else if(demo_record_path){
             std::cout<<"DEMO recording the whole run into "<<demo_record_path->string()<<" (written when the run ends)\n";
         }
@@ -14317,6 +14419,108 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // (the playtest: gamedata\demos; the dev viewer: local\demos). `file` empty: <map>-<date>-<time><suffix>.s3demo there.
         const auto demos_folder=[&]{return skate3::viewer::custom_maps_folder().has_parent_path()&&skate3::viewer::custom_maps_folder().is_absolute()
             ?skate3::viewer::custom_maps_folder().parent_path()/"demos":std::filesystem::absolute("local/demos");};
+        // ==== TAS ==== (tas_host.hpp, docs/TAS.md) this run is a TAS run when it was started from the open TAS project (--tas); the TAS
+        // screen (status bar, graph editor, the start page outside a TAS run) and what it asks of the game.
+        const bool tas_run=tas_run_arg&&tas_host::state().session&&demo_file.has_value();
+        skate3::tas::TasScreen tas_screen;
+        double tas_speed=1.0;bool tas_started=false;
+        std::optional<viewer::DebugViewer::MouseInput> tas_mouse_prev;
+        if(tas_run){
+            auto& ts=tas_host::state();
+            tas_screen.set_session(ts.session.get(),ts.file);
+            if(ts.editor_open)tas_screen.open();
+            if(ts.view)tas_screen.set_view(ts.view->first,ts.view->second);
+            std::cout<<"TAS run: "<<ts.session->info().name<<", "<<ts.session->info().length<<" ticks in the active take\n";
+        }
+        { // --tas-script "run 1's script|run 2's script|...": the script of this process's n-th run with the TAS screen (a TAS run starts again)
+            const auto index=tas_host::state().runs++;std::size_t at=0;
+            for(std::size_t k=0;k<index&&at!=std::string::npos;++k){at=tas_script.find('|',at);if(at!=std::string::npos)++at;}
+            if(at!=std::string::npos&&at<=tas_script.size()){const auto stop=tas_script.find('|',at);tas_screen.set_script(tas_script.substr(at,stop==std::string::npos?std::string::npos:stop-at));}
+        }
+        tas_screen.links.runs_dir=tas_host::runs_dir();
+        tas_screen.links.demos_dir=demos_folder();
+        tas_screen.links.new_run=[&]()->std::string{ // a new TAS run from the skater's spot and heading, the run's own start otherwise
+            auto& ts=tas_host::state();
+            if(!tas_host::core())return ts.unavailable;
+            const replay::demo::Header* base=history.on()?&history.header():demo_file?&demo_file->header:nullptr;
+            if(!base||!graph)return "TAS runs start in Free Skate or Party Play";
+            // ==== TAS in Party Play ==== (user, 2026-12-03: "these tas tools also need to work in like party play too as this is going to be
+            // used to figure out like perfect scores") a TAS run in a party is the whole event from its start: the scene as it was
+            // started (its own spawn and arrival) and the party's arguments; the party starts at tick kPartyStartTick (tas_party_tick)
+            const bool in_party=!party_play_arg.empty();
+#if defined(SKATE3_HAS_MISSIONS)
+            if((online_host&&online_host->running())||(mission_host&&mission_host->active_mission()))return "TAS runs start in Free Skate or Party Play (not online or in a career challenge)";
+#endif
+            replay::demo::Header h=*base;
+            if(!in_party){ // free skate: from the skater's spot and heading
+                const auto& d=lab.body();
+                std::ostringstream at,yaw;at<<f(d[4])<<','<<f(d[5])<<','<<f(d[6]);yaw<<std::atan2(f(d[24]),f(d[26]))*57.29578f;
+                h.spawn=at.str();h.yaw=yaw.str();
+                std::erase_if(h.settings,[](const auto& kv){return kv.first=="start_inspect"||kv.first=="start_ground"||kv.first=="start_teleport";});
+            }
+            h.clip.reset();h.unverifiable.clear();
+            std::erase_if(h.settings,[](const auto& kv){return kv.first=="tas"||kv.first.starts_with("party_");});
+            h.set("tas","1");
+            if(in_party){ // the party's set-up, and the switches that change it (Better Party Play, its cutscenes)
+                h.set("party_play",party_play_arg);h.set("party_physics",std::to_string(party_physics_arg));h.set("party_round",std::to_string(party_round_arg));
+                h.set("party_cutscenes",viewer::host::PauseMenuHost::party_cutscenes_on()&&party_cutscenes_arg!=0?"1":"0");
+                h.set("party_plus",party_play_plus_on(mod_launcher)?"1":"0");
+            }
+            auto session=tas_host::make_session();
+            const std::string name=std::filesystem::path(h.map).stem().string()+" TAS";
+            if(!session||!session->create(name,tas_host::header_text(h)))return "the TAS core could not start a project";
+            ts.session=std::move(session);ts.file.clear();
+            tas_screen.set_session(nullptr,{}); // (the screen's session is gone: nothing of this frame may use it; the run starts again)
+            if(in_party){ // the ticks before the party starts are the take's first ones (neutral); the run goes there at once
+                S3TasEdit e{};e.op=S3TAS_EDIT_CLEAR;e.channels=S3TAS_CH_ALL;e.buttons=0xFFFF;e.from=0;e.count=tas_host::kPartyStartTick;
+                std::uint64_t first=0;ts.session->api().edit(ts.session->handle(),&e,&first);
+                ts.session->api().action(ts.session->handle(),S3TAS_ACT_SEEK,static_cast<std::int64_t>(tas_host::kPartyStartTick));}
+            if(!tas_host::write_start_demo())return "the TAS run's start could not be written";
+            ts.restart=true;ts.editor_open=tas_screen.is_open();ts.view.reset();
+            std::cout<<"TAS new run at "<<h.spawn<<" heading "<<h.yaw<<" on "<<h.map<<'\n';
+            return "";
+        };
+        tas_screen.links.open_file=[&](const std::filesystem::path& file)->std::string{
+            const auto why=tas_host::open_file(file);
+            if(why.empty()){auto& ts=tas_host::state();ts.restart=true;ts.editor_open=true;ts.view.reset();tas_screen.set_session(nullptr,{});}
+            return why;
+        };
+        tas_screen.links.close_tas=[&]{tas_host::state().leave=true;};
+        tas_screen.links.status=[&]()->std::string{ // ==== TAS in Party Play ==== the standings as the leaderboard HUD has them
+#if defined(SKATE3_HAS_MISSIONS)
+            if(!party||!party->running())return "";
+            const auto& lb=party->context().hud.leaderboard;std::string out;
+            for(std::size_t i=0;i<lb.rows.size()&&i<static_cast<std::size_t>(std::max(lb.count,1))&&i<party->players().size();++i){
+                const auto& r=lb.rows[i];if(!out.empty())out+="   ";
+                out+=party->player_name(static_cast<int>(i))+" "+std::to_string(r.value);
+                if(r.fvalue!=0.0){char b[32];std::snprintf(b,sizeof b," (%.2f)",r.fvalue);out+=b;}}
+            return out.empty()?std::string():"Score: "+out;
+#else
+            return "";
+#endif
+        };
+        tas_screen.links.export_demo=[&](const std::filesystem::path& folder)->std::string{ // the active take as a demo anyone can play (marked "tas")
+            auto& ts=tas_host::state();
+            if(!ts.session||!demo_file)return "no TAS run";
+            replay::demo::Header h=demo_file->header;
+            const auto info=ts.session->info();
+            const auto rows=ts.session->rows(info.active,0,info.length);
+            const auto checks=ts.session->checks(0,info.length);
+            std::vector<replay::demo::Row> out;out.reserve(rows.size());
+            for(std::size_t i=0;i<rows.size();++i){const auto& p=rows[i];replay::demo::Row r;
+                r.buttons=p.buttons;r.left_trigger=p.left_trigger;r.right_trigger=p.right_trigger;r.left_x=p.lx;r.left_y=p.ly;r.right_x=p.rx;r.right_y=p.ry;r.subtype_7=(p.flags&1u)!=0;
+                const viewer::host::RawPad raw{p.lx,(p.buttons&(XINPUT_GAMEPAD_A|XINPUT_GAMEPAD_X))!=0,(p.buttons&XINPUT_GAMEPAD_B)!=0,false,false,false,false,p.ly,p.rx,p.ry};
+                const auto sp=viewer::host::decode(raw,{},XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
+                r.push=0.f;r.steer=sp.steer;r.brake=sp.brake?1.f:0.f;
+                r.hash=i<checks.size()?checks[i]:0;r.checked=r.hash!=0;out.push_back(r);}
+            if(out.empty())return "the take is empty";
+            h.set("tas","1");h.clip=std::make_pair(std::uint64_t{0},static_cast<std::uint64_t>(out.size()));h.checks_every=60;
+            const auto file=replay::demo::History::clip_file(folder,std::filesystem::path(h.map).stem().string(),"-tas");
+            std::string error;std::error_code ec;skate3::io::create_directories(folder,ec);
+            if(!replay::demo::save(file,h,out,{},{},&error))return "the demo could not be written: "+error;
+            std::cout<<"TAS exported "<<file.string()<<" ("<<out.size()<<" ticks, "<<info.greenzone<<" checked)\n";
+            return "";
+        };
         // The file is written on a worker (packing the clip's recorded frames takes seconds): `done` is the notice once it is on disk.
         struct PendingSave{std::future<replay::demo::History::Saved> written;std::filesystem::path file;std::uint64_t from=0,to=0;std::string done;};
         std::vector<PendingSave> pending_saves; // (a run that ends waits for them: the futures' destructors)
@@ -14829,7 +15033,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 std::cout<<(arrival->scene_swap?"CAS_LOAD selection_to_present_ms=":"FREEPLAY_LOAD transition_to_present_ms=")<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-arrival->requested_at).count()<<" recipe="<<character_model.stem().string()<<'\n';
             }
             const auto now = std::chrono::steady_clock::now();
-            const double raw_frame_seconds=demo_render?1.0/(static_cast<double>(render_fps)*std::max(g_render_blur.renders,1)):std::chrono::duration<double>(now-previous).count(); // ==== demo render ==== a frame is its length in the video (==== replay studio ==== motion blur: a render is its share of one)
+            const double raw_frame_seconds=demo_render?1.0/(static_cast<double>(render_fps)*std::max(g_render_blur.renders,1))
+                :(tas_run&&!capture_video_path.empty())?1.0/30.0 // ==== TAS ==== a captured TAS run (SKATE3_CAPTURE_VIDEO): a frame is its 1/30 s in the video
+                :std::chrono::duration<double>(now-previous).count(); // ==== demo render ==== a frame is its length in the video (==== replay studio ==== motion blur: a render is its share of one)
             if(showed_loading&&transition_frames<60){
                 ++transition_frames;transition_max_ms=(std::max)(transition_max_ms,raw_frame_seconds*1000.);
                 if(raw_frame_seconds>.025)std::cout<<"LOADING arrival frame="<<transition_frames<<" gap_ms="<<raw_frame_seconds*1000.<<'\n';
@@ -14846,7 +15052,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // ==== replay studio ==== a render of an Advanced Editor edit: its speed track slows / speeds the clip's clock (more / fewer frames)
             const double edit_rate=demo_render&&edit_render&&render_take&&demo_file
                 ?edit_render->speed((static_cast<double>(demo_tick)-static_cast<double>(demo_file->header.clip?demo_file->header.clip->first:0))/60.0)/100.0:1.0;
-            accumulator += online_speed ? frame_seconds*(1.+online_speed_percent/100.) : frame_seconds*sim_rate.speed()*edit_rate;
+            accumulator += online_speed ? frame_seconds*(1.+online_speed_percent/100.) : frame_seconds*sim_rate.speed()*edit_rate*(tas_run?tas_speed:1.0); // ==== TAS ==== slow motion: fewer ticks a second, each still 1/60 s
             previous = now;
             XINPUT_STATE pad_state{};
             int found_slot=-1;
@@ -15007,11 +15213,51 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(!demo_play_path)v10_bounce_pop=!v10_bounce_pop; // ==== demo files ==== a played demo's set-up is its header's (a history notes the switch)
                     std::cout<<"V10_BOUNCE_POP "<<(v10_bounce_pop?"on (1.0 KnownAir dismount)":"off (TU3)")<<" (F5)\n";
                 }
+                { // ==== TAS ==== (tas_host.hpp, docs/TAS.md) F7: the TAS screen (outside a TAS run its start page: a new TAS run here, open a
+                  // file; in one the graph editor). The TAS screen reads the TAS keys itself (F4 pause / play, F11 one tick, PgUp / PgDn speed,
+                  // Insert record, Home the start): they reach it every frame (taken, so none waits for later); every key while the editor
+                  // is open.
+                    auto& ts=tas_host::state();
+                    const bool replay_up=menu&&menu->replay_active();
+                    static constexpr int tas_keys[]={VK_F7,VK_F4,VK_F11,VK_PRIOR,VK_NEXT,VK_INSERT,VK_HOME};
+                    std::array<bool,std::size(tas_keys)> taken{};
+                    for(std::size_t k=0;k<std::size(tas_keys);++k)taken[k]=viewer.take_key_press(tas_keys[k]);
+                    if(menu&&!tas_screen.font)tas_screen.font=menu->fe_font("Futura Std Medium");
+                    const bool open_at=tas_new_at&&viewer.presented_frames()==*tas_new_at,new_at=tas_new_at&&viewer.presented_frames()==*tas_new_at+45; // test hook: F7, 45 frames later New TAS run here
+                    if(!tas_run&&(taken[0]||open_at||new_at)&&!replay_up&&(!menu_up||tas_screen.is_open())){
+                        tas_screen.links.unavailable=tas_host::core()?std::string():ts.unavailable;
+                        if(!tas_screen.is_open())tas_screen.open();else if(!new_at&&!open_at)tas_screen.close();
+                        if(new_at){const auto why=tas_screen.links.new_run();std::cout<<"TAS --tas-new-at "<<*tas_new_at<<": "<<(why.empty()?"a new TAS run starts":why)<<'\n';}
+                    }
+                    if(menu&&!replay_up&&(tas_run||tas_screen.is_open())&&(!menu_up||tas_screen.is_open())){ // the screen's frame
+                        const auto mouse=viewer.mouse_input();const auto prev=tas_mouse_prev.value_or(mouse);
+                        skate3::tas::ui::Input in;
+                        in.pointer=mouse.pointer;in.left=mouse.left;in.middle=mouse.middle;in.right=mouse.right;
+                        in.left_pressed=mouse.left&&!prev.left;in.left_released=!mouse.left&&prev.left;
+                        in.right_pressed=mouse.right&&!prev.right;in.right_released=!mouse.right&&prev.right;
+                        in.middle_pressed=mouse.middle&&!prev.middle;in.middle_released=!mouse.middle&&prev.middle;
+                        in.wheel=mouse.wheel;in.look_dx=mouse.look_dx;in.look_dy=mouse.look_dy;
+                        if(mouse.focused&&tas_screen.captures_keys())
+                            for(int vk=0;vk<256;++vk){in.down[static_cast<std::size_t>(vk)]=viewer.key_down(vk);in.pressed[static_cast<std::size_t>(vk)]=viewer.key_pressed(vk);}
+                        if(tas_run)for(std::size_t k=0;k<std::size(tas_keys);++k){const auto vk=static_cast<std::size_t>(tas_keys[k]);
+                            in.pressed[vk]=taken[k];in.down[vk]=in.down[vk]||viewer.key_down(tas_keys[k]);}
+                        if(!tas_run)in.pressed[VK_F7]=false; // (the start page's F7 is the one above)
+                        in.shift=in.key(VK_SHIFT);in.ctrl=in.key(VK_CONTROL);in.alt=in.key(VK_MENU);
+                        tas_mouse_prev=mouse;
+                        // the editor has the keyboard: the window's text queue is on (the viewer's own keys are off meanwhile); a table
+                        // cell being typed into takes its keys (TextEdit), else they are dropped
+                        if(tas_screen.is_open()){viewer.set_text_input(true);auto typed=viewer.consume_text_keys();if(tas_screen.typing())tas_screen.text_keys(std::move(typed),viewer.text_clipboard());}
+                        tas_screen.frame(in,raw_frame_seconds);
+                        if(tas_screen.is_open())viewer.set_text_input(true);
+                        if(tas_trace&&tas_run)std::cout<<tas_screen.trace_line()<<'\n';
+                    }
+                    if(menu)menu->host_overlay=[&tas_screen](std::vector<render::UiVertex>& v,std::vector<render::UiBatch>& b){tas_screen.render(v,b);};
+                }
                 { // ==== exposure ==== Up / Down arrow in play: the HOST picture exposure, 0.25 EV a press on the 0.25 grid (-3..3); a held
                   // key repeats after 0.45 s every 0.12 s. Off while a menu is up (its text boxes type) and while a Keyboard pad of the
                   // input config has the arrows (RPCS3's keyboard default: the D-pad). --exposure-key-test FRAME,STEPS: STEPS presses
                   // (signed) from that presented frame, one a frame, through the same path (hidden runs cannot press keys).
-                    const bool up=!online_chat_keys&&viewer.key_down(VK_UP),down=!online_chat_keys&&viewer.key_down(VK_DOWN);
+                    const bool up=!online_chat_keys&&!tas_screen.captures_keys()&&viewer.key_down(VK_UP),down=!online_chat_keys&&!tas_screen.captures_keys()&&viewer.key_down(VK_DOWN); // (==== TAS ==== the editor's arrows)
                     const auto frame_number=viewer.presented_frames();
                     int dir=0;
                     if(exposure_key_test&&frame_number>=exposure_key_test->first&&exposure_key_test->second!=0){
@@ -15306,7 +15552,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             }
             party_marker_mask=0; // ==== Better Party Play ==== set again below while a party round runs
             if(menu&&!party_play_arg.empty()){ // ==== Party Play ==== (party_play_host.hpp)
-                if(!party&&viewer.presented_frames()>=30&&options.game_big_dir&&(!party_prepared.valid()||party_prepared.wait_for(std::chrono::seconds(0))==std::future_status::ready)){ // the scene has settled (the arrival's own teleport is done) and its data is read
+                if(tas_run&&!party&&demo_tick>=tas_host::kPartyStartTick&&party_prepared.valid())party_prepared.wait(); // ==== TAS ==== on its tick, whatever the disk
+                if(!party&&(tas_run?demo_tick>=tas_host::kPartyStartTick:viewer.presented_frames()>=30)&&options.game_big_dir&&(!party_prepared.valid()||party_prepared.wait_for(std::chrono::seconds(0))==std::future_status::ready)){ // the scene has settled (the arrival's own teleport is done) and its data is read
                     party=std::make_unique<party_play::Host>();
                     party->min_players=party_play_plus_on(mod_launcher)?1:2; // ==== Better Party Play ====
                     party->scorable=[&](int id){return score_feed.loaded()?score_feed.catalog().info(id):nullptr;};
@@ -15735,7 +15982,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         }
                         party_in.reset();
                     }
-                    if(party_play_plus_on(mod_launcher)){ // ==== Better Party Play ==== LB + D-pad Up: the round again, at once
+                    if(party_play_plus_on(mod_launcher)&&!tas_run){ // ==== Better Party Play ==== LB + D-pad Up: the round again, at once (==== TAS ==== not in a TAS run)
                         namespace tw=party_play::tweaks;
                         if(party_lb)party_marker_mask|=XINPUT_GAMEPAD_DPAD_UP;
                         auto& pctx=party->context();
@@ -17037,7 +17284,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
                 const bool online_chat_typing=menu->chat_typing()&&!menu->active();
                 // The menus take the pad only: the keyboard types in the open text entry below and nothing else.
-                if(!menu->active()&&!online_chat_typing)viewer.set_text_input(false);
+                if(!menu->active()&&!online_chat_typing&&!tas_screen.is_open())viewer.set_text_input(false); // (==== TAS ==== the TAS editor keeps it on)
                 if(online_chat_typing){ // the chat prompt: the keyboard alone (the pad is the skater's)
                     viewer.set_text_input(true);
                     const auto clipboard=viewer.text_clipboard();
@@ -17898,10 +18145,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         auto& cas=viewer::host::PauseMenuHost::cas_session();cas.ensure_loaded();
                         const std::filesystem::path shown=skate3::io::exists(cas_custom)&&cas_banks_current(cas_custom)?std::filesystem::absolute(cas_custom):character_model;
                         cas_shown_revision=cas.revision;cas.shown_revision=cas.revision;cas_live_initial=true;
-                        // The spot the player stands on, for the way back (FREEPLAY_RESTORE on the leave_scene arrival), as the Free Play
-                        // picker, Call Skater and Swap Skater keep it on their way to the set. Edit Skater did not (user 2026-11-29:
-                        // "closing edit skater doesnt take me back to where i was in the map": the map came back at its start). Not from
-                        // inside the set (the body there is the set's).
+                        // The spot the player stands on, for the way back (FREEPLAY_RESTORE on the leave_scene arrival, set upright on the
+                        // ground there), as the Free Play picker, Call Skater and Swap Skater keep it on their way to the set (user 2026-11-29:
+                        // "closing edit skater doesnt take me back to where i was in the map"). Not from inside the set (the body there is the set's).
                         if(!scene_picker){
                             session.picker_transform=obo::board_pose::body_matrix(lab.body());
                             if(!session.active){session.career_map=options.map;session.career_character=character_model;session.career_transform=session.picker_transform;}
@@ -18354,6 +18600,56 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 std::cout<<"AUDIO_ENGINE 2 s into the scene: "<<live<<" AEMS instances live\n";}
             if (held) {
                 accumulator = 0.0;
+            } else if (tas_run && tas_host::state().session) {
+                // ==== TAS ==== the core says what this frame does (tas_host.hpp): start again (the main loop reloads the run), run unseen
+                // to a tick (seek: up to 240 ticks a frame), the frame-advance ticks while paused, or the ticks the clock (at the TAS
+                // speed) owes. Each tick reads the core's pad (play: the take; record: the player's, written into the take).
+                auto& ts=tas_host::state();const auto& api=ts.session->api();auto* h=ts.session->handle();
+                if(!tas_started){tas_started=true;api.run_started(h);}
+                S3TasControl ctl{};api.frame(h,demo_tick,frame_seconds,&ctl);
+                tas_speed=ctl.speed>0.0?ctl.speed:1.0;
+                if((ctl.restart||ctl.seek_to!=S3TAS_NONE)&&!ts.seek_began)ts.seek_began=std::chrono::steady_clock::now();
+                if(!ctl.restart&&ctl.seek_to==S3TAS_NONE&&ts.seek_began){ // a seek is done: how long it took (a load + the ticks run unseen)
+                    std::cout<<"TAS at tick "<<demo_tick<<" after "<<std::chrono::duration<double>(std::chrono::steady_clock::now()-*ts.seek_began).count()<<" s\n";
+                    ts.seek_began.reset();}
+                if(ctl.restart){ts.restart=true;ts.view=tas_screen.view();ts.editor_open=tas_screen.is_open();accumulator=0.0;}
+                else{
+                    const bool seeking=ctl.seek_to!=S3TAS_NONE;
+                    const auto& live_slot=tick_pads[tick_device<tick_pads.size()?tick_device:0];
+                    S3TasPad live=live_slot?tas_host::row_of(*live_slot):S3TasPad{};
+                    std::uint32_t ran=0;
+                    for(;;){
+                        if(demo_hold)break;
+#if defined(SKATE3_HAS_MISSIONS)
+                        if(!party_play_arg.empty()&&!party&&demo_tick>=tas_host::kPartyStartTick)break; // the party starts here (next frame, before its ticks)
+#endif
+                        if(seeking){if(demo_tick>=ctl.seek_to||ran>=240)break;}
+                        else if(ctl.paused){if(ran>=ctl.step)break;}
+                        else if(accumulator<step||ran>=8)break;
+                        if(record_script){ // test hook: --script-input (with --script-live) is the player's pad while recording (hidden runs have none)
+                            const auto rs=record_script->pad(demo_tick);
+                            live=S3TasPad{};live.buttons=rs.buttons;live.left_trigger=rs.left_trigger;live.right_trigger=rs.right_trigger;
+                            live.lx=rs.left_x;live.ly=rs.left_y;live.rx=rs.right_x;live.ry=rs.right_y;}
+                        S3TasPad pad_now{};
+                        const auto flags=api.tick_pad(h,demo_tick,&live,&pad_now);
+                        if(flags&S3TAS_TICK_END)break; // past the take's end: the core holds the game
+                        const auto at=demo_tick;
+                        const auto sum=tas_tick(pad_now);
+                        api.tick_done(h,at,sum);
+#if defined(SKATE3_HAS_MISSIONS)
+                        if(party&&party->running()){ // ==== TAS in Party Play ==== what the frame's party code does, on this tick
+                            auto& pctx=party->context();
+                            if(pctx.results.dialog=="press_a"){pctx.results.dialog.clear();party->post("hudcomplete");std::cout<<"TAS party ready screen answered at tick "<<demo_tick<<'\n';}
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+                            party_set_shapes();
+#endif
+                        }
+#endif
+                        if(!seeking&&!ctl.paused)accumulator-=step;
+                        ++ran;++steps;
+                    }
+                    if(seeking||ctl.paused)accumulator=0.0;
+                }
             } else if (demo_file && !demo_done) {
                 // ==== demo files ==== playback: the recorded rows feed the ticks, at game speed
                 // --demo-verify: the same playback with nothing to watch, so as many ticks a frame as there are
@@ -18431,6 +18727,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(replay_test_quit)break; // ==== replay editor ==== menu-input `quit`
             if(demo_render_requested)break; // ==== demo render ==== Render Video: the main loop runs the demo into the video
             if(demo_load_requested||g_demo_return_requested)break; // ==== demo player ==== Load Demo / back to the player's own game
+            if(tas_host::state().restart||tas_host::state().leave){ // ==== TAS ==== the TAS run starts again (or the player's own game): the main loop
+                auto& ts=tas_host::state();
+                if(tas_run&&!tas_screen.file().empty()&&ts.session&&tas_screen.session()==ts.session.get())ts.file=tas_screen.file(); // saved meanwhile: the next run saves there too
+                std::cout<<"TAS "<<(ts.leave?"leaving the TAS run":"the run starts again")<<" at tick "<<demo_tick<<'\n';
+                if(menu)menu->host_overlay=nullptr;
+                carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();carried_loader=std::move(menu);break;}
             if(menu&&editor_demo_pending){ // ==== demo player ==== a demo's recorded frames into the editor (Load Demo), this game as it is
                 auto pending=std::move(*editor_demo_pending);editor_demo_pending.reset();
                 if(menu->show_in_editor(std::move(pending.frames))){
@@ -18438,7 +18740,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     auto& model=menu->replay_editor().model;model.render_video=[&]{menu->open_render_settings();};model.validate=editor_demo_validate;model.view_inputs=editor_demo_inputs;
                     std::cout<<"DEMO_EDITOR shows "<<pending.file.string()<<" from its recorded frames\n";}
                 else{editor_messages.push_back("This demo's recorded frames could not be shown");if(auto* sc=menu->replay_editor().screen)sc->clear_pending_take();}}
-            if(demo_file&&!demo_verify&&!demo_render&&menu){ // ==== demo player ==== the editor on the clip (its recording from the clip's start), at its end
+            if(demo_file&&!demo_verify&&!demo_render&&menu&&!tas_run){ // ==== demo player ==== the editor on the clip (its recording from the clip's start), at its end
                 const std::uint64_t clip_start=demo_file->header.clip?demo_file->header.clip->first:0;
                 if(!demo_editor_armed&&demo_tick>=clip_start){demo_editor_armed=true;auto& recorder=menu->replay_editor().recorder;
                     recorder.clear();recorder.set_capacity(static_cast<std::size_t>(demo_file->rows.size()-clip_start)+120);}
@@ -22170,6 +22472,48 @@ static int deck_viewer_main(int argc,char** argv){
     FreePlaySession session;
     std::vector<std::string> arguments(argv,argv+argc);std::optional<MapTravelRequest> arrival;std::vector<std::string> saved_arguments;std::shared_ptr<void> carried_window,carried_renderer;std::unique_ptr<viewer::host::PauseMenuHost> carried_loader;
     if(const int code=demo_launch(arguments);code>=0)return code; // ==== demo files ==== a demo starts the game its own way
+    // ==== TAS ==== (tas_host.hpp, docs/TAS.md) the TAS folders (gamedata\ in the playtest, local\ in a dev run: tas\ holds the TAS mod's
+    // key, tas-runs\ the projects), --tas-key FILE (a key file to try first), --tas-open FILE (a project: its run starts the game).
+    // A TAS run = these arguments without a demo's or the TAS's own, then the project's start (a header-only demo) and --tas.
+    const auto tas_strip=[](std::vector<std::string> a){
+        for(std::size_t i=3;i<a.size();){const auto& x=a[i];
+            const bool value=x=="--demo-play"||x=="--demo-verify"||x=="--demo-record"||x=="--demo-start-at"||x=="--demo-buffer-at"||x=="--render"||x=="--fps"
+                             ||x=="--output"||x=="--quality"||x=="--bitrate"||x=="--encoder"||x=="--render-trim"||x=="--tas-open"||x=="--tas-new-at"
+                             ||x=="--party-play"||x=="--party-physics"||x=="--party-round"||x=="--party-cutscenes";
+            const bool flag=x=="--render-in-game"||x=="--no-hud"||x=="--no-sound"||x=="--startup-sequence"||x=="--tas";
+            if(value||flag)a.erase(a.begin()+static_cast<std::ptrdiff_t>(i),a.begin()+static_cast<std::ptrdiff_t>(std::min(a.size(),i+(value?2u:1u))));else ++i;}
+        return a;};
+    const auto tas_arguments=[&](const std::vector<std::string>& own)->std::optional<std::vector<std::string>>{
+        auto run=tas_strip(own);
+        run.insert(run.end(),{"--demo-play",tas_host::state().start_demo.string(),"--tas"});
+        if(demo_launch(run)>=0){std::cout<<"TAS the run's start cannot be played: "<<g_exit_problem<<std::endl;g_exit_problem.clear();return std::nullopt;}
+        try{ // ==== TAS in Party Play ==== the event again, set up as it was (after demo_launch's arguments: they win)
+            const auto start=replay::demo::read(tas_host::state().start_demo,true).header;
+            if(const auto* party=start.setting("party_play")){
+                run.insert(run.end(),{"--party-play",*party});
+                for(const char* key:{"party_physics","party_round","party_cutscenes"})if(const auto* v=start.setting(key))run.insert(run.end(),{std::string("--")+std::string(key).replace(5,1,"-"),*v});
+                if(const auto* plus=start.setting("party_plus"))run.insert(run.end(),{"--mod",std::string("party-play-plus=")+(*plus=="1"?"on":"off")});
+            }
+        }catch(const std::exception& e){std::cout<<"TAS the run's start: "<<e.what()<<std::endl;}
+        try{if(const auto skater=launch_player_skater(run))run.insert(run.end(),{"--character",skater->string()});}
+        catch(const std::exception& e){std::cerr<<"TAS skater not built: "<<e.what()<<'\n';}
+        return run;};
+    {
+        auto& ts=tas_host::state();
+        const auto& maps=skate3::viewer::custom_maps_folder();
+        ts.base=maps.has_parent_path()&&maps.is_absolute()?maps.parent_path():std::filesystem::absolute("local");
+        std::optional<std::filesystem::path> open;
+        for(std::size_t i=1;i+1<arguments.size();++i){
+            if(arguments[i]=="--tas-key")ts.key_places.emplace_back(std::filesystem::absolute(arguments[i+1]));
+            if(arguments[i]=="--tas-open")open=std::filesystem::absolute(arguments[i+1]);}
+        if(open){
+            if(const auto why=tas_host::open_file(*open);!why.empty()){std::cerr<<"TAS cannot open "<<open->string()<<": "<<why<<'\n';g_exit_problem="This TAS file cannot be opened.\n"+why;return 1;}
+            ts.return_arguments=tas_strip(arguments);
+            auto run=tas_arguments(arguments);
+            if(!run){g_exit_problem="This TAS file's run cannot be started (its map or skater is missing).";return 1;}
+            arguments=std::move(*run);
+        }
+    }
     // ==== Cosmetic Builder ==== --cosmetic-preview: straight into Edit Skater's set, as the crossbar's Edit Skater opens it (the
     // arrival->cas arguments below). The set's skater is launch_player_skater's (--character: the launcher gives an empty profile,
     // so the default skater); the live builder then dresses it as cosmetic_preview_frame asks.
@@ -22214,6 +22558,24 @@ static int deck_viewer_main(int argc,char** argv){
             skate3::io::ofstream file(*report,std::ios::trunc);file<<line<<'\n';}
         return code;
     }
+    // ==== last position ==== (read_last_position) a plain start of the default map (University) goes to the Port Carverton district the
+    // player last skated in; run_viewer then starts at the spot. Anything that places the player itself keeps its map.
+    if(arguments.size()>=3&&last_position_same_map(arguments[2],"University.skate")){
+        static constexpr std::array<std::string_view,17> placed{"--spawn","--world","--map","--mission-inspect","--party-play","--scene-picker","--cas",
+            "--trick-guide-scene","--script-input","--script","--cosmetic-preview","--cosmetic-thumbnail","--export-asset","--replay-trace",
+            "--demo-play","--demo-verify","--demo-record"};
+        std::filesystem::path profile=local_or_private("profile");std::optional<std::filesystem::path> big;bool plain=true;
+        for(std::size_t i=3;i<arguments.size();++i){
+            if(std::find(placed.begin(),placed.end(),arguments[i])!=placed.end())plain=false;
+            if(arguments[i]=="--profile-dir"&&i+1<arguments.size())profile=arguments[i+1];
+            if(arguments[i]=="--game-data"&&i+1<arguments.size())big=arguments[i+1];
+        }
+        if(plain)if(const auto last=read_last_position(viewer::host::resolve_demo_asset(profile));
+                     last&&last_position_district(last->map)&&!last_position_same_map(last->map,arguments[2])&&viewer::map_available(last->map,big)){
+            std::cout<<"LAST_POSITION start map "<<last->map<<" (last skated there)\n";
+            arguments[2]=last->map;
+        }
+    }
     if(arguments.size()>=3)try{if(const auto skater=launch_player_skater(arguments))arguments.insert(arguments.end(),{"--character",skater->string()});}
     catch(const std::exception& e){std::cerr<<"CAS_SAVE the saved skater is not used: "<<e.what()<<'\n';}
     for(;;){std::vector<char*> raw;for(auto& arg:arguments)raw.push_back(arg.data());std::optional<MapTravelRequest> next;
@@ -22244,6 +22606,19 @@ static int deck_viewer_main(int argc,char** argv){
             try{if(const auto skater=launch_player_skater(load))load.insert(load.end(),{"--character",skater->string()});} // the demo's own skater, as a dropped file gets it
             catch(const std::exception& e){std::cerr<<"DEMO skater not built: "<<e.what()<<'\n';}
             arguments=std::move(load);continue;}
+        if(!result&&!next&&(tas_host::state().restart||tas_host::state().leave)){ // ==== TAS ==== the TAS run again from its start, or the player's own game
+            auto& ts=tas_host::state();
+            const bool in_tas=std::find(arguments.begin(),arguments.end(),std::string("--tas"))!=arguments.end();
+            if(!ts.return_arguments&&!in_tas)ts.return_arguments=tas_strip(arguments); // the player's own game, for leaving the TAS
+            world_spawner::restored.clear();dropper_live::drops.clear(); // every start the same: the props as the start has them
+            if(ts.leave||!ts.session){
+                ts.leave=ts.restart=false;ts.session.reset();ts.file.clear();ts.editor_open=false;ts.view.reset();
+                if(ts.return_arguments){arguments=std::move(*ts.return_arguments);ts.return_arguments.reset();}
+                std::cout<<"TAS left: the player's own game\n";continue;}
+            ts.restart=false;
+            if(auto run=tas_arguments(ts.return_arguments?*ts.return_arguments:arguments))arguments=std::move(*run);
+            else{ts.session.reset();if(ts.return_arguments){arguments=std::move(*ts.return_arguments);ts.return_arguments.reset();}}
+            continue;}
         if(!result&&!next&&g_demo_return_requested){ // ==== demo player ==== the loaded demo's editor was left: the player's own game again
             g_demo_return_requested=false;
             if(g_demo_return_arguments){arguments=std::move(*g_demo_return_arguments);g_demo_return_arguments.reset();}

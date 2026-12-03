@@ -1,3 +1,12 @@
+COMMUNITY EDITION: SKATE 3 CPP SPAWN FIXES PULLED IN (2026-12-03, CE bug-fix side session; branch `bugfix-nov30`; user: "Leaving
+  edit skater sometimes spawns U in the sky, Also skating around the game doesn't save your position, also the university spawn is
+  wrong it should be back a bit facing the stairs ... Do all this on skate cpp then repull the changes into the S3CE fork").
+- skate 3 cpp main 73f14711 (branch spawn-fixes f523bdcf; research/SPAWN_FIXES.md) merged in. Conflicts: main.cpp (the Edit Skater
+  capture comment: cpp's; deck_viewer_main: CE's demo / preview / Skate 2 config / Export Assets kept, cpp's last-position start-map
+  swap after them, CE's --demo-play / --demo-verify / --demo-record added to its exclusions), this file (CE's, this entry added).
+- Brings: Edit Skater return upright on the ground (AdjustSpawnPosition ray), last position kept (<profile>\last-position.txt,
+  University / Downtown / Industrial), University starts at the TU3-measured spot (308.682, 74.088, -438.965, yaw -63.29).
+
 Latest checkpoint (2026-12-01, BETTER PARTY PLAY, Claude side session for the coordinator, uncommitted): Party Play+ renamed and extended
 into Better Party Play (built-in mod, id `party-play-plus` / config `party_play_plus` kept). Installed in G:\Skate 3 recomp\Skate 3 CE GPU
 Limit (skate 3.exe SHA E2DDEB2D...0E46, sce-build.json rewritten without a BOM: a BOM made the launcher say "Unsupported executable build.", config.ini comment); rollback skate 3.exe / gamedata\sce-build.json /
@@ -85,6 +94,40 @@ LIVE AREAS (as of 2026-11-30; the latest entry for each is in full below; GitHub
 - Entries below that say "not pushed" / "not merged" (online, cosmetics, launcher, Drifty merge, Skate 1, Skate 2, cosmetics meshes, rings multi-select, Skater XL grinds, Performance Mode, the ocean, frame feature variants, bug fixes 2026-11-30, Skate 1 / 2 / marquee items, the backpack and item codes, the replay editor rework, no story / max board sales, Drifty's DLC link and Glow Painter paint) are out of date: everything up to the 2026-12-02 merge of Drifty's 4a4a49ba is pushed.
 
 ENTRIES, NEWEST FIRST
+
+TAS TOOLS MOD: SEALED CORE, TAS RUNS, GRAPH EDITOR, PARTY PLAY (2026-12-03, branch `tas-tools`, worktree ..\skate3-ce-tas, side session of the
+CE main session; COMMITTED ecb30265, main 28dd8ce9 merged in, MERGED INTO MAIN by fast-forward on the user's "merge this into main",
+NOT PUSHED; user: "its gonna make a mod that can be shared, you can pack the code into the exe but make some part of the code
+rely on a crucial like rsa key or summit that is only distrubted in the mod ... a complete TAS tooling saving being able to do a run and then go back
+and tweak with a graph editor and being able to slow the game down and stitch inputs", "assume btw the source code is going to public so the
+encryption of the tas tooling must be able to be seen but without the rsa key its impossible to use", "make sure the tas files can be saved and
+loaded", "these tas tools also need to work in like party play too as this is going to be used to figure out like perfect scores")
+- docs/TAS.md (players, the lock, developers), research/TAS.md (decisions, measurements), docs/MODDING.md "TAS mods".
+- The lock: tas/ (core_abi.h, seal.* AES-256-GCM via bcrypt, memory_module.* in-memory DLL loader, core_loader.*, tas_screen.*, tools/tas_tool.cpp).
+  The core's source and key are OUTSIDE this repo (skate 3 cpp\private\tas, configure with -DSKATE3_TAS_PRIVATE_DIR); the repo holds
+  tas/sealed/tas_core.sealed only. Without the private folder the committed sealed file is built in. The core has no C++ exceptions (a module
+  mapped from memory cannot throw: research/TAS.md).
+- Game: tools/deck_viewer/tas_host.hpp + `==== TAS ====` blocks in main.cpp (TAS runs = a header-only demo's run + --tas; F7 / F4 / F11 / PgUp /
+  PgDn / Insert / Home; rewind = reload + unseen re-run; Party Play: the party on tick 30, ready screens answered on their tick, standings in the
+  checksum and the bar), viewer/examples/pause_menu_host.hpp `host_overlay`. The editor has a graph and a TABLE view (Tab; user: "it would also
+  be nice to actually be able to type like in a table the inputs per tick"): cells typed through assets::TextEdit + the window's key queue
+  (the editor turns the queue on while it is open, which also keeps the dev viewer's own Esc / keys off).
+- Launcher: backend/tas.py (type `tas`: key check, key id, sync into gamedata\tas), tests/test_tas.py. tools/make_tas_mod.py packs the mod
+  (its output holds the key: never commit it). Built mod: ..\skate3-ce-tas\build-dist\Distributable mods\TAS Tools.sce (key id ae511c1a89689b7c).
+- Checked (build\game Release in the worktree): ctest 240/240 (tas_lock_tests, tas_sealed_core_opens, tas_core_private new); launcher pytest 188.
+  Hidden runs: free skate record / save / replay 1359 ticks, reopened in a new process, edits / undo / branch / stitch / export (the exported demo
+  verifies), off-board walking 2886 ticks, Party Play Spot Battle ots_univ_01_ol solo 2828 ticks: all replay with no desync. A demo video:
+  build\tas_tools_demo.mp4 (sent to the user).
+- NOT done / not checked: online and career challenges (ChallengeBridge runs per frame); Party Play with several players; a real mouse and
+  keyboard; another PC. Test folder: (CE clone) .TESTING BUILDS\Skate 3 Community Edition - TAS, build 909014, the TAS mod installed and
+  switched on in its launcher (gamedata\tas\tas-tools); hidden smoke run from it: key found, record / table edit / save / replay, no desync.
+- Secret scan (key hex / bytes and the private source's lines over every file git sees): no key; two shared boilerplate lines only.
+- With main's SPAWN FIXES merged in: a played demo / TAS run no longer writes `last-position.txt` (keep_last_position && !demo_play_path),
+  else a TAS session moved the player's next cold start. Checked on the merge: build\game ctest 240/240, launcher pytest 188, a TAS run
+  (clip_long, 966 ticks incl. off-board) recorded and replayed with no desync, no last-position file written.
+- Party Play "on megapark" (user): the stadium MegaPark has no Party Play event in the game data; shown at Danny Way's Mega Compound
+  (ots_dwmc_01_ol, score 762, replayed exactly). Wispp's code: full access, no licence question (user, 2026-12-03).
+- For a push: run push_check (no key, no private source); TAS Tools.sce stays out of every repo (it holds the key).
 
 PAINTED LIGHTS PACKED IN SKATE 3.EXE + NO SESSION MARKER IN CHALLENGES (2026-12-02 night, CE main session; user: "erm driftys street
 lights still dont work", "the set marker when spawn in online is great but it sets it at the start of every challenge too, remove it

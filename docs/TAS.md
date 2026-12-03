@@ -1,0 +1,129 @@
+# TAS tools (tool-assisted runs)
+
+The TAS tools mod lets you build a run tick by tick: record it, slow the game down, step one tick at a time, go back to any point and
+record again from there, edit every input in a graph editor, keep several takes side by side and stitch them together, and save the
+whole thing as a `.s3tas` file. It works in Free Skate and in Party Play (the whole event, scored as the game scores it).
+
+The tools are in every Community Edition `skate 3.exe`, but locked: they need the **TAS Tools mod** (`TAS Tools.sce`, type `tas`).
+Install it in the launcher (Mods > Install), switch it on, and play. Without it, F7 says the TAS tools are unavailable.
+
+## Starting a TAS run
+
+- **Free Skate:** F7 opens the TAS page: **New TAS run here** starts a TAS run from the skater's spot and heading (the game loads
+  the spot again, a clean start), **Open a TAS file** opens a saved one.
+- **Party Play:** set the event up as usual (Better Party Play's choices included), then F7 > **New TAS run here**: the TAS run is
+  that event from its start. The party starts on tick 30 of the take (the game's own settle time); the take's first 30 ticks are
+  neutral and the run goes straight there. The ready screen ("Press A") is answered on the tick it opens. The bar shows the
+  standings (the leaderboard's scores) as the run goes.
+- Not yet: online games and career challenges (F7 says so).
+
+## Keys
+
+| Key | |
+| --- | --- |
+| F7 | the graph editor (open / hide) |
+| F4 | pause / play |
+| F11 | one tick (held: ten a second) |
+| PgUp / PgDn | speed: 1, 2, 5, 10, 25, 50, 75, 100, 150, 200 % |
+| Insert | record on / off: from this tick the pad is written into the take |
+| Home | back to tick 0 (editor closed) |
+
+Every tick is still 1/60 s of game time, whatever the speed: a run made at 10 % plays back the same at 100 %.
+
+Recording overwrites the take from the tick it starts at and keeps the ticks after the last one recorded. To try something else from
+a point, **Branch** first (a copy of the take) or just record over it (Ctrl+Z takes a whole recording back).
+
+## The graph editor
+
+The active take over the ticks: the sticks (LX LY RX RY) and triggers (LT RT) as curves, the 14 buttons as bars. The orange line
+is the game's tick (red while recording). Under the ruler: green = the ticks whose result is known (their checksum from the last
+run of these inputs), orange = inputs changed before the playhead (the game shows the old result until it runs them again), red
+= a desync.
+
+Mouse: drag on a stick / trigger lane to draw its values; drag on a button lane to paint it on or off; right-drag (or Shift+drag)
+selects ticks over the lanes it crosses; a click on the ruler (or Ctrl+click on a lane) goes to that tick; the wheel zooms, Shift+wheel
+or a middle-drag scrolls.
+
+Keys on a selection: Delete clears it, Shift+Delete deletes the ticks (later ones move back), Ctrl+I inserts that many empty ticks,
+L draws a straight line from its first value to its last, S smooths it (Shift+S more), 0 sets the sticks to the middle, + / - nudge
+the values, B toggles the selected buttons, Ctrl+C / Ctrl+X / Ctrl+V copy, cut and paste (at the selection or the playhead).
+Ctrl+Z / Ctrl+Y undo and redo, F fits the take, Home / End go to its ends, Esc clears the selection (again: hides the editor).
+
+Buttons: Play / Pause, Step, Rec, speed - / +, Start (tick 0), Re-run (the inputs as they are now, back to here), the take (< >),
+Branch, Stitch (this take before the playhead + the next take from the playhead on, as a new take), Delete (the take), Save, Save new,
+Open, Export (a demo), New (a new TAS run here), Leave (back to your own game), Table / Graph, Hide.
+
+## The table
+
+Tab (or the Table button) shows the same take as a table: a row a tick, a column each for LX LY RX RY, LT RT and the 14 buttons. The
+playhead's row is orange, green tick numbers are the ticks whose result is known.
+
+- Type a value and press Enter: sticks as -1 to 1 (`0.5`, `-1`, `+.25`) or the raw value (`16384`), triggers 0 to 255 (or `0.5` for half).
+  Enter moves down a row, Tab right a column, Up / Down move too, Esc cancels. Enter or F2 (or a double click) on a cell edits its value.
+- With several cells selected (Shift + arrows, or a drag), the typed value goes into every one of them (sticks and triggers each read
+  it their way; buttons: 0 off, anything else on).
+- Buttons: Space (or Enter, or a double click) toggles the selected button cells; 1 presses them, 0 lets them go.
+- A click on a tick number takes the game to that tick. The wheel scrolls; Home / End go to the take's first / last tick.
+- Delete, Shift+Delete, Ctrl+I, Ctrl+C / X / V, Ctrl+Z / Y, L and S work on the selection as in the graph.
+
+Typing goes through the game's one text-entry framework (assets::TextEdit and the window's key queue), as every typed entry does.
+
+## Going back: why it takes a moment
+
+There are no save states. Going back to tick T means the game loads the run's start again (2 to 3 s) and runs every tick up to T unseen
+(about 500 ticks a second here, 240 a frame), then holds. Going forward over inputs that did not change runs on from where the game
+is. After an edit before the playhead, Play first re-runs the inputs to here, then goes on.
+
+Each run of a tick compares its checksum (the board's and skater's bodies, in Party Play the standings too) with the last run of the
+same inputs: if one ever differs, the bar says DESYNC and the tick.
+
+## Files
+
+- `.s3tas` (Ctrl+S, Save new): the run's start, every take, the active take, the playhead, the speed and the known checksums. In
+  `gamedata\tas-runs` (a checkout: `local\tas-runs`). Opening one (Open, or `skate 3.exe --tas-open FILE`) starts its run and goes to
+  where it was saved. The file is checked on load (a changed byte is refused).
+- **Export** writes the active take as an ordinary demo (`gamedata\demos\<map>-<time>-tas.s3demo`, marked `set tas 1` in its header):
+  anyone can play it, check it (Validate / `--demo-verify`) and render it to a video with the demo renderer, with or without the mod.
+
+## The lock (how "no mod, no TAS" works)
+
+The source is public, so a key check alone would be one deleted `if`. Instead the TAS core is not in the source at all:
+
+- The core (the take and its edits, stitching, the `.s3tas` reader / writer, the per-tick choice of pad, the playback controls)
+  is a DLL whose source is kept privately. The repository holds it only **encrypted**: `tas/sealed/tas_core.sealed` = AES-256-GCM of
+  the DLL (Windows' bcrypt), its header authenticated with it. `tas/include/skate3/tas/seal.hpp` describes the format exactly.
+- The key is 32 random bytes that exist only in the TAS mod (`mod/tas.s3taskey`). The game reads it from `gamedata\tas\<mod>\mod`
+  (the launcher copies it there for an enabled mod), opens the sealed core with it and maps the DLL from memory (it is never written
+  to a file: `tas/src/memory_module.cpp`). Everything the game asks of it goes through one C interface, `core_abi.h`.
+- Without the key the ciphertext cannot be opened, so the public build has the hooks and the editor's drawing but nothing to drive
+  them.
+- Not RSA: a signature only says who made something; it hides nothing. Encryption is what makes the code unavailable.
+
+The limits, plainly:
+
+- Anyone who **has** the mod has the key, and anyone running the TAS can read the opened core out of the game's memory and share it.
+  The lock keeps the tools away from people without the mod; it cannot keep them from someone who has it and wants to leak it.
+- The game's own code is public and already re-runs recorded inputs exactly (demos). Someone could write their own TAS on it. The lock
+  protects these tools, not the idea.
+- TAS-made demos are marked `tas`, but the mark is a header line: it can be removed. A demo's checksums prove the inputs give that
+  run; they cannot prove a human played them (research/DEMO_FILES.md said so from the start).
+
+## For developers
+
+- `tas/` (public): `core_abi.h` (the interface), `seal.*` (the format, bcrypt), `memory_module.*` (the in-memory DLL loader),
+  `core_loader.*` (key search, opening, `Session`), `tas_screen.*` (the bar and the editor, on replay/studio's `ui.hpp`),
+  `tools/tas_tool.cpp` (`skate3_tas_tool keygen | seal | check | id`, never prints a key), `tests/` (ctest `tas_lock_tests`: the format
+  against known answers, wrong key / changed bytes refused, a stand-in core sealed with a throwaway key and run from memory).
+- `tools/deck_viewer/tas_host.hpp` + the `==== TAS ====` blocks in main.cpp: TAS runs (a header-only demo is the run's start,
+  `demo_launch` sets the game up from it; `--tas` marks the run), the tick loop, Party Play's start tick and ready screens.
+- The private core is built only when CMake is given `-DSKATE3_TAS_PRIVATE_DIR=<folder>` (its `core/` source and `tas.key`): the build
+  then seals the DLL and refreshes `tas/sealed/tas_core.sealed` (the same DLL seals to the same bytes, so an unchanged core does not
+  change the file). Without it the committed sealed core is built into the game. The core is built for the loader: static C runtime,
+  no thread-local storage (`/Zc:threadSafeInit-`), and **no C++ exceptions** (a module the Windows loader does not know cannot find a
+  throw's type information: `_HAS_EXCEPTIONS=0`, `/EHs-c-`).
+- An ABI change (`S3TAS_ABI_VERSION`) needs the core rebuilt and resealed by whoever has the private folder.
+- `python tools/make_tas_mod.py KEY OUT.sce` packs the mod (never commit its output: it holds the key).
+- Test hooks (hidden runs): `--tas-key FILE`, `--tas-new-at FRAME` (the TAS page, and 45 frames later a new run), `--tas-script
+  "run 1|run 2|..."` (the TAS screen's keys and mouse per run: `F:key=K`, `hold=K/N`, `click=x,y`, `drag=x0,y0,x1,y1,N`,
+  `rdrag=...`, `wheel=N`), `--tas-trace` (a `TAS_SCREEN` line a frame), and with `--script-input FILE --script-realtime` the script is
+  the player's pad while recording. `SKATE3_CAPTURE_VIDEO=<file.mp4>` films a captured TAS run at game speed.

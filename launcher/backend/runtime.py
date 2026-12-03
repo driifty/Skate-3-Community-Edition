@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .cosmetics import COSMETICS_TYPE, sync_cosmetics
 from .replay_fx import REPLAY_FX_TYPE, sync_replay_fx
+from .tas import TAS_TYPE, sync_tas
 from .errors import LauncherError
 from .mod_manager import ModManager
 from .patch_format import validate_patch_file
@@ -36,6 +37,11 @@ class RuntimePreparation:
     replay_fx_mods: tuple[str, ...] = ()
     replay_fx_copied: tuple[str, ...] = ()
     replay_fx_blocked: tuple[str, ...] = ()
+    # ==== TAS ==== (backend/tas.py) the enabled TAS mods (their keys) now in the game's tas folder, those copied this launch, and enabled
+    # ones whose folder there is the player's own.
+    tas_mods: tuple[str, ...] = ()
+    tas_copied: tuple[str, ...] = ()
+    tas_blocked: tuple[str, ...] = ()
 
 
 def _sha256(path: Path) -> str:
@@ -77,8 +83,12 @@ class RuntimeManager:
             # its Replay Editor FX packs: the enabled replay_fx mods copied into the replay_fx folder beside the exe
             packs = [(m, installed[m].version) for m in profile.enabled_mods if m in installed and installed[m].type == REPLAY_FX_TYPE]
             fx = sync_replay_fx(executable.resolve().parent, self.paths.mods, packs)
+            # its TAS tools: the enabled tas mods' keys copied into the tas folder beside the exe (the game opens its TAS core with one)
+            keys = [(m, installed[m].version) for m in profile.enabled_mods if m in installed and installed[m].type == TAS_TYPE]
+            tas = sync_tas(executable.resolve().parent, self.paths.mods, keys)
             return RuntimePreparation(profile.id, (), 0, False, skipped, synced.staged, synced.copied, synced.blocked,
-                                      replay_fx_mods=fx.staged, replay_fx_copied=fx.copied, replay_fx_blocked=fx.blocked)
+                                      replay_fx_mods=fx.staged, replay_fx_copied=fx.copied, replay_fx_blocked=fx.blocked,
+                                      tas_mods=tas.staged, tas_copied=tas.copied, tas_blocked=tas.blocked)
         game_dir = executable.resolve().parent
         proxy_source = self.runtime_assets / "XInput1_4.dll"
         runtime_source = self.runtime_assets / "SCEPatchRuntime.dll"
