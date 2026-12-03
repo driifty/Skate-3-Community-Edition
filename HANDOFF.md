@@ -1,3 +1,19 @@
+SWAP SKATER KEEPS STACKED RINGS / NECKLACES / TATTOOS (2026-12-03, branch `swap-skater-stacks` from CE main ed071251, worktree
+  ..\skate3-ce-edit-skater, CE bug-fix side session for the CE main session; user to the main session: "pull anything uncommitted/
+  unmerged from any branch ... merge it all build playtest").
+- The Swap Skater half of `edit-skater-no-import` 005bda5a (the Import Skater row removal went into main with 43886919), ported onto
+  today's create_skater.cpp: a setup file carries a host text after the portrait (older files read with none):
+  `CasSession::saved_host_text`, `record_text(record, host)`, `swap_in(record, host)` (rewrites record.txt), `find_record(record,
+  host)`. `apply_host_overlay` / `host_overlay_text` are the code ensure_loaded used, now shared, and they carry the stacked tattoos
+  of 2e2070b9 too (the zones' own tattoo stamps + "tattoo" lines; the extra tattoos only while the zone's own tattoo is the
+  record's). research/SKATER_SETUPS.md.
+- Checked: skater_setups_tests (host round trip, older layout, find_record by host) and cas_dlc_tests (setup text with 3 rings /
+  2 necklaces, older setup with one, shop colour, swap_in restores and rewrites record.txt, reload keeps them, an older setup clears
+  them; a setup with its own upper tattoo + 2 stacked: swapped in, host text, reload, not worn under another own tattoo). NOT done:
+  saving / swapping setups in the game by hand.
+- State: committed on `swap-skater-stacks`, NOT merged or pushed (the CE main session merges). `edit-skater-no-import` is then fully
+  superseded.
+
 COMMUNITY EDITION: SKATE 3 CPP SPAWN FIXES PULLED IN (2026-12-03, CE bug-fix side session; branch `bugfix-nov30`; user: "Leaving
   edit skater sometimes spawns U in the sky, Also skating around the game doesn't save your position, also the university spawn is
   wrong it should be back a bit facing the stairs ... Do all this on skate cpp then repull the changes into the S3CE fork").

@@ -89,6 +89,7 @@ std::vector<std::uint8_t> encode_skater_setup(const SkaterSetupData& setup) {
         put32(out, setup.portrait->mips);
         put_bytes(out, setup.portrait->bytes);
     }
+    if (!setup.host.empty()) put_bytes(out, std::span(reinterpret_cast<const std::uint8_t*>(setup.host.data()), setup.host.size()));
     return out;
 }
 
@@ -109,6 +110,10 @@ SkaterSetupData decode_skater_setup(std::span<const std::uint8_t> data) {
         const auto bytes = r.bytes();
         slot.bytes.assign(bytes.begin(), bytes.end());
         setup.portrait = std::move(slot);
+    }
+    if (r.at < r.data.size()) { // the host text, after the portrait (files from before have none)
+        const auto host = r.bytes();
+        setup.host.assign(host.begin(), host.end());
     }
     return setup;
 }
@@ -174,10 +179,10 @@ std::string SkaterSetups::next_name(const std::vector<SkaterSetup>& setups) {
     }
 }
 
-std::optional<std::string> SkaterSetups::find_record(const CacRecordData& record) const {
+std::optional<std::string> SkaterSetups::find_record(const CacRecordData& record, const std::string& host) const {
     const auto wanted = encode_cac_record(record);
     for (const auto& setup : list())
-        if (const auto data = load(setup.id); data && encode_cac_record(data->record) == wanted) return setup.id;
+        if (const auto data = load(setup.id); data && encode_cac_record(data->record) == wanted && data->host == host) return setup.id;
     return std::nullopt;
 }
 

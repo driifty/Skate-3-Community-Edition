@@ -474,7 +474,8 @@ Labels: R recovered from the game's data (tests: cas_dlc_tests), V seen in the g
   `set_worn` takes the first for installed (turning the first off promotes the next). SKATER.P keeps the first only; the readable record
   (`Record::save` / `load`, `extra<TAB>Slot<TAB>model<TAB>material` lines) keeps the rest, and `CasSession::ensure_loaded` applies them to a
   record read from the save only while record.txt's first part of that slot is the save's (another save's record.txt adds nothing).
-  Skater setups (saved looks) and the teammates' records carry the first only.
+  The teammates' records carry the first only. Skater setups (saved looks) carry the rest as a host text beside the CAC record
+  (research/SKATER_SETUPS.md; added after the user found a swapped-in setup lost its stacked items; the stacked tattoos too).
 - H: the built skater: `record_profile_text` writes one `select` line per part, the others under a part name of their own,
   `extra_slot_name(slot, k)` = "Accessory_1", "Jewellery_2" ...; each also gets the slot's `tint` line (one colour for all the rings / all
   the necklaces: colour slots 18 / 19). `CasLiveSkater` keeps a part's geometry per model and slot name (its material is named after the
