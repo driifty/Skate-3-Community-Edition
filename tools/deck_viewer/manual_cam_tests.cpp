@@ -83,6 +83,16 @@ int main() {
             an = mc::angles(v);
             require(near(std::fabs(an.roll), 3.14159265f, 1e-3f), "over the top = roll pi");
         }
+        // The pad toggle: D-pad Left + right stick click, on the frame the pair is completed.
+        {
+            constexpr std::uint16_t left = 0x0004, rs = 0x0080, ls = 0x0040, a_button = 0x1000;
+            require(mc::toggle_chord(left | rs, 0) && mc::toggle_chord(left | rs, left) && mc::toggle_chord(left | rs, rs),
+                    "pressing the second of D-pad Left / RS toggles");
+            require(mc::toggle_chord(left | rs | a_button, a_button), "other buttons held do not matter");
+            require(!mc::toggle_chord(left | rs, left | rs), "holding both does not toggle again");
+            require(!mc::toggle_chord(rs, 0) && !mc::toggle_chord(left, 0), "one of them alone does not toggle");
+            require(!mc::toggle_chord(ls | rs, 0), "both stick clicks (the bail chord) do not toggle");
+        }
         std::cout << "manual_cam_tests: " << checks << " checks passed\n";
         return 0;
     } catch (const std::exception& e) {

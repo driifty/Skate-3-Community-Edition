@@ -81,7 +81,12 @@ struct HostLighting {
     // Water (the Graphics Overhaul's Water section; map.frag host_ocean_colour, research/WATER.md 7c), with Live Reflections:
     // ocean, the sea's own shader (off: the pools' ripples on the sea too, and the retail sea's fake reflections); the planar
     // reflection's size (reflection_detail 0 640 x 360, 1 960 x 540, 2 1280 x 720, 3 1920 x 1080); and the sea's parts.
+    // shader (Water Shader, user 2026-12-03: "make it so the water shader can be completely turned off and it used retail while in
+    // graphics overhaul"): off, every water is the game's own whatever Live Reflections says: no planar reflections or ripples
+    // (map.frag host_water_colour), no ocean (and the retail sea's ocean.reflection meshes stay), the water programs read their
+    // own cube maps, not the live cube (host_water.x bit 128), and the distant water sets are not kept drawn.
     struct Water {
+        bool shader = true;
         bool ocean = true;
         int reflection_detail = 2;
         bool fine_waves = true, shore_foam = true, caustics = true, glitter = true, whitecaps = true, crest_light = true;

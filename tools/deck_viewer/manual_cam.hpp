@@ -131,4 +131,13 @@ inline Angles angles(const Frame& f) {
     return a;
 }
 
+// HOST: the pad toggle (user, 2026-11-28: "debug cam bind is left on the dpad and rs in"; the game's own since 2026-12-03, not the
+// Graphics Overhaul's): D-pad Left and the right stick click held together, on the frame the pair is completed (XInput wButtons
+// of this frame and the last). Holding them does not toggle again; both stick clicks (the bail chord LT+RT+LS+RS) never do.
+inline constexpr std::uint16_t chord_dpad_left = 0x0004, chord_right_thumb = 0x0080; // XINPUT_GAMEPAD_DPAD_LEFT, _RIGHT_THUMB
+constexpr bool toggle_chord(std::uint16_t buttons, std::uint16_t previous) {
+    constexpr std::uint16_t both = chord_dpad_left | chord_right_thumb;
+    return (buttons & both) == both && (previous & both) != both;
+}
+
 } // namespace skate3::viewer::manual_cam

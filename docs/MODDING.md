@@ -14,7 +14,7 @@ carry over.
 | --- | --- | --- | --- |
 | Clean Replays | `clean-replays` | `clean_replays` | Hides the Show LS prompt and the optional FPS counter while the replay controls are hidden. Click the left stick again to show the controls. |
 | Custom Logos | `custom-logos` | `custom_logos` | Your own PNG, JPEG and MP4 graphics in Edit Skater (Merchandise > Add Team Logo > Custom Logos): drop them on the game window while Edit Skater is open. Adds Control Settings > Mouse Lock. |
-| Graphics Overhaul | `graphics-overhaul` | `graphics_overhaul` | Dynamic lighting and shadows, live reflections (with a real sea at the harbours: waves, sun glitter, foam along the walls and round the pilings, light rippling on the pier's underside), skin that scatters light, challenge arrows as glowing neon tubes, custom HDRI skies (drop an `.hdr` or `.exr` on the window), street lamps that light up at night with a lamp and spotlight editor, fog and light bloom. Adds Control Settings > Debug Camera (when On, D-pad Left + right stick click flies it). |
+| Graphics Overhaul | `graphics-overhaul` | `graphics_overhaul` | Dynamic lighting and shadows, live reflections (with a real sea at the harbours: waves, sun glitter, foam along the walls and round the pilings, light rippling on the pier's underside), skin that scatters light, challenge arrows as glowing neon tubes, custom HDRI skies (drop an `.hdr` or `.exr` on the window), street lamps that light up at night with a lamp and spotlight editor, fog and light bloom. Its Water page can turn its water off entirely (Water Shader) for the game's own. |
 | HUD Colours | `hud-colours` | `hud_colours` | Customizes HUD and menu text colour, glow colour, and glow strength. Pause-menu icons and trick metric strips use the glow swatch, and so do the SWITCH / FAKIE word beside the trick-score badge, the arrows either side of a setting's value and the segments of the sliders (Audio Settings, Edit Skater's Trucks and Wheels). The Mods > Other page follows both swatches too (its text, glow and arrows). The blue challenge arrows and race markers in the world take the glow colour (or the text colour when only that is picked). |
 | Media Controls | `media-controls` | `media_controls` | Off by default. The game's music controls play your own music: whatever plays in Windows (Spotify, a browser, any app your keyboard's media keys reach). In the LB quick menu, D-pad Left goes back a track and D-pad Right skips to the next, and LB + A plays or pauses. The now-playing popup shows the Windows track. Its rows: Now Playing (what Windows plays), Game Music (the game's own soundtrack: Muted, When Paused, On) and Now Playing Popup. See below. |
 | Better Party Play (was Party Play+) | `party-play-plus` | `party_play_plus` | Party Play for 1 to 4 players (1 to start with) with The Legend (your own skater) first in every player's list. After the location the setup box asks Select difficulty (Easy / Normal / Hardcore physics for the whole party, saved), for a 1-Up Select round (All Rounds or one of its rounds, as many as the event has) and Cutscenes (On / Off, saved). Solo 1-Up plays 1-Up's own rules; no 3-2-1 before a run; LB + D-pad Up resets the round (1-Up: the run again; other events: the event again); one spawn per turn setup; alone, no ready screen between turns. The id and config key are unchanged. |
@@ -22,6 +22,12 @@ carry over.
 | Skater Trail | `skater-trail` | `skater_trail` | A glowing neon trail behind your board, like the trail behind a leader you follow. Starts off. Its colour (your HUD colour by default, or one of 16), length (2 to 20 m), thickness and whether it lights the ground are its rows. |
 
 With a mod off, the part of the game it touches is as the original.
+
+**Debug Camera** is not a mod (it was the Graphics Overhaul's until 2026-12-03): Game Settings > Control Settings > Debug
+Camera, with every mod on or off. When On, F2 or D-pad Left + right stick click (pressed together) flies the free camera: left
+stick flies, hold RT to go faster, right stick looks, D-pad Up / Down rises and sinks, D-pad Left / Right zooms; B or Esc puts
+you on your board there, F2 again goes back without moving you. It is `debug_camera` in `config.ini`. An On saved by the
+Graphics Overhaul's old row carries over the first time the mod starts.
 
 ## Switching a mod on or off
 
@@ -133,8 +139,12 @@ window's. It is `performance_mode` in `config.ini` and the launcher's game setti
   - Sky lists Retail and the panoramas you imported. It accepts `.hdr` and scanline `.exr` with no compression or RLE, ZIP, ZIPS or PIZ. The game shrinks panoramas over 8192 x 4096 while loading. A file it cannot read falls back to the retail sky and logs `HOST_SKY ... could not be read`.
 - **Water** sets how the sea looks (the harbour at Industrial, the reservoir at University, the sea on the horizon). It needs
   **Live Reflections** on, which this page repeats.
-  - **Water Quality** picks Low, Medium, High (the default) or Ultra and sets everything below to match. Change any of them
-    after and Water Quality reads Custom.
+  - **Water Shader** Off gives every water its retail look while the rest of the overhaul (Live Reflections included) stays on:
+    no mirrored reflections, ripples or sea shader on the pools, rivers, fountains or the sea, the retail sea's own reflections
+    back, and the water reflecting the game's own environment maps instead of the live reflections. The settings below are
+    kept for when it is on again.
+  - **Water Quality** picks Off (the same as Water Shader Off), Low, Medium, High (the default) or Ultra and sets everything
+    below to match. Change any of them after and Water Quality reads Custom.
   - **Ocean** gives the sea its own surface: waves, reflections of the harbour, ships and cliffs, the sun's highlight. Off, the
     sea gets the same ripples as pools and fountains.
   - **Reflection Detail** is the size of the mirrored picture on the water: Low, Medium, High or Ultra. It costs the most of
@@ -148,6 +158,7 @@ window's. It is `performance_mode` in `config.ini` and the launcher's game setti
 
 | Water Quality | Reflection Detail | Fine Waves | Shore Foam | Caustics | Sun Glitter | Whitecaps | Crest Light |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| Off | the game's own water (the other settings are left as they are) | | | | | | |
 | Low | Low (640 x 360) | Off | Off | Off | Off | Off | Off |
 | Medium | Medium (960 x 540) | Off | On | Off | On | Off | On |
 | High | High (1280 x 720) | On | On | On | On | On | On |
@@ -163,7 +174,7 @@ window's. It is `performance_mode` in `config.ini` and the launcher's game setti
     plain walls (University's OPEN / LUNCH / GATE page, DownTown's BREWERY) show at their own colour. Not a setting.
   - **Neon Indicators** give challenge arrows, race markers and other location guides a tube glow. Nearby surfaces and characters catch their colour. The indicators follow the HUD glow colour where applicable. Light Bloom sets the halo strength.
 - **Editing Tools** holds Lamp Editor and Glow Painter. Lamp Editor works with placed lights. Glow Painter adds emission to textures.
-- **Presets** starts with **Save New Preset**. Give the current look a name to add it to the saved list. Choose a saved name and press A on **Load Preset** to restore it. Presets store the sky, lighting, shadows, fog, bloom, foliage and enhancement settings. Saved fixtures and painted glow stay in the district. Presets that use an imported sky need that sky to stay in the profile.
+- **Presets** starts with **Save New Preset**. Give the current look a name to add it to the saved list. Choose a saved name and press A on **Load Preset** to restore it. Presets store the sky, lighting, shadows, fog, bloom, foliage, water and enhancement settings. Saved fixtures and painted glow stay in the district. Presets that use an imported sky need that sky to stay in the profile.
 
 **Street lamp lists.** Since 2026-11-30 the game no longer finds street lamps by their shape: a map has only the lights its
 list, its custom-map lights or your painted bulbs give it (the Skate 1 and Skate 2 maps have no list, so no lamps). A list gives

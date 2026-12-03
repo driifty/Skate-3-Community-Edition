@@ -27,10 +27,13 @@ So that a player's settings and habits carry over:
 - the ids (`custom-logos`, `graphics-overhaul`, `hud-colours`), names, versions (1.0.0, 1.9.2, 1.0.0; Graphics Overhaul is
   1.10.0 since Subsurface Skin, research/modding/SUBSURFACE_SKIN.md, 1.11.0 since Neon Indicators,
   research/modding/NEON_INDICATORS.md, 1.11.1 since the debug-camera toggle moved to D-pad Left + right stick click,
-  research/modding/STREET_LAMPS.md), author line and
-  descriptions;
+  research/modding/STREET_LAMPS.md, 1.12.0 since Water Shader (research/WATER.md 7c) and Debug Camera left the mod), author
+  line and descriptions;
 - Game Settings > Mods and each mod's page (Enabled, its rows, Version, "By ..."), the sub-pages (Sky & Fog, Night Lights,
-  Lamp Editor) and the two Control Settings rows (Mouse Lock, Debug Camera), with the same titles, values and order;
+  Lamp Editor) and the two Control Settings rows (Mouse Lock, Debug Camera), with the same titles, values and order. Since
+  2026-12-03 Debug Camera is the game's own row (main.cpp, ModManager::set_control_rows: listed first, with every mod off too;
+  config.ini `debug_camera`), not the Graphics Overhaul's; an On the mod had saved (its `debug_camera` key) is handed over once
+  (assets::carry_debug_camera_setting) and the key removed;
 - the saved files and their format: `local/mods.txt` (`off <id>`), `local/mod-data/<id>/storage.txt` with the same keys
   (`text`, `glow`, `glow_strength`; `mouse_lock`; `dynamic_lighting`, `dynamic_shadows`, `sky`, `sky_lighting`,
   `sky_rotation`, `sky_brightness`, `debug_camera`, `street_lamps`, `lamp_brightness`, `live_reflections`, `lamp_size`,

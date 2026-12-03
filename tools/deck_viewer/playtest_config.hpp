@@ -56,7 +56,8 @@
 //   [dev] (do not touch: testing settings, they can change between builds)
 //   online_speed_percent = 3.33   how much faster online_speed runs: 3.33 = TU3 online (62 Hz), 3.17 = the comp community's
 //                        S3Native menu (PS3 period 0x0194FC94 16666 -> 16154 us), 1.56 = their RPCS3 trainer byte (16410 us)
-//   debug_camera = off   on: F2 flies TU3's Manual Cam on the controller (manual_cam.hpp); B / Esc spawns the skater there (main.cpp)
+//   debug_camera = off   on: F2 or D-pad Left + right stick click flies TU3's Manual Cam on the controller (manual_cam.hpp); B / Esc
+//                        spawns the skater there (main.cpp). Also Control Settings > Debug Camera in the game (no mod needed).
 //   speed_wobble_strength = 1   ==== speed wobble ==== HOST tuning (research/SPEED_WOBBLE.md): x on the board's speed wobble
 //                        (SpeedWobble 82C0DBE8's displacement through the mode's amplitude multiplier, and SpeedWobble+36 the
 //                        turn conditioner reads), 0 = none, 1 = TU3; 0..5. Above the start speed the steering tilt is still
@@ -193,6 +194,11 @@ inline constexpr const char* performance_mode_description =
     "Performance Mode (on / off): the most frames a second: simpler shading (no shine or reflections), no shadows, bloom, "
     "anti-aliasing (from the next start) or Graphics Overhaul, the world's detail drawn 300 m around you. Also in Game Settings > "
     "Video Settings.";
+
+// ==== debug camera ==== the comment save_setting writes above debug_camera in a file that lacks it (Control Settings > Debug Camera).
+inline constexpr const char* debug_camera_description =
+    "Debug camera (on / off): F2 or D-pad Left + right stick click flies a free camera (left stick flies, hold RT to go faster, right "
+    "stick looks); B or Esc puts you on your board there. Also in Game Settings > Control Settings.";
 
 // ==== vsync switch ==== the comment save_setting writes above vsync in a file that lacks it (and the Mods > Other row's).
 inline constexpr const char* vsync_description =
@@ -354,9 +360,10 @@ inline const char* default_text =
     "# How much faster online_speed runs the game, in percent. 3.33 = the real game online (its timer runs at 62 Hz\n"
     "# instead of 60), 3.17 = the S3Native comp menu (16154 us frame period), 1.56 = the RPCS3 trainer byte (16410 us).\n"
     "online_speed_percent = 3.33\n"
-    "# Debug camera (on / off): F2 flies the real game's hidden Manual Cam with the controller (left stick flies, hold RT\n"
-    "# to go faster, right stick looks, D-pad up / down rises and sinks, D-pad left / right zooms). B or Esc puts you on\n"
-    "# your board there; F2 again goes back without moving you.\n"
+    "# Debug camera (on / off): F2 or D-pad Left + right stick click flies the real game's hidden Manual Cam with the\n"
+    "# controller (left stick flies, hold RT to go faster, right stick looks, D-pad up / down rises and sinks, D-pad left /\n"
+    "# right zooms). B or Esc puts you on your board there; F2 again goes back without moving you. Also in the game:\n"
+    "# Game Settings > Control Settings > Debug Camera.\n"
     "debug_camera = off\n"
     "# Speed wobble: how hard the board shakes side to side when you go very fast. 1 = the real game, 0 = no wobble,\n"
     "# 0.5 = half, 2 = double (0 to 5).\n"

@@ -2801,7 +2801,8 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
   the protocol has no field for it, and a challenge's facts name the tricks by Skate 3's trick keys. The
   build needs the private release key at build time (`private/online`, research/ONLINE.md "The build secret"). `ONLINE` /
   `ONLINE_CHALLENGE` lines in the log say what happened. ctest `online_net`, `online_play_pose`, `online_challenges_lab`.
-- **Debug camera (`[dev] debug_camera = on`):** F2 freezes the game and flies TU3's own Manual Cam (`manual_cam.hpp`,
+- **Debug camera (`[dev] debug_camera = on`, or Game Settings > Control Settings > Debug Camera, which saves it; no mod needed
+  since 2026-12-03):** F2 or D-pad Left + right stick click (`manual_cam.hpp` toggle_chord) freezes the game and flies TU3's own Manual Cam (`manual_cam.hpp`,
   CameraPresentation::UpdateManualCam 827A0490, a retail leftover: research/RETAIL_DEBUG_LEFTOVERS.md) with its Vault tuning
   (debugmanager D7EDBD362D7D2152): left stick flies (RT faster), right stick looks, D-pad up / down rises / sinks, D-pad left /
   right zooms. B or Esc spawns the skater on board below the camera, facing its heading, through the game's spawn-at-position

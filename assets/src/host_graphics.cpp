@@ -405,6 +405,7 @@ void publish() {
     l.neon_indicators = g.neon_indicators;
     l.scene_refinements = g.scene_refinements;
     l.foliage_season = std::clamp(g.foliage_season, 0, 4);
+    l.water.shader = g.water_shader;
     l.water.ocean = g.water_ocean;
     l.water.reflection_detail = std::clamp(g.water_reflection_detail, 0, 3);
     l.water.fine_waves = g.water_fine_waves;
@@ -480,6 +481,9 @@ namespace { bool& debug_flying() { static bool b = false; return b; } }
 void set_debug_camera_active(bool on) { debug_flying() = on; }
 bool debug_camera_active() { return debug_flying(); }
 bool take_debug_camera_toggle() { const bool b = debug_toggle_requested(); debug_toggle_requested() = false; return b; }
+namespace { bool& debug_setting_carried() { static bool b = false; return b; } }
+void carry_debug_camera_setting() { debug_setting_carried() = true; }
+bool take_carried_debug_camera_setting() { return std::exchange(debug_setting_carried(), false); }
 std::string host_sky_status() {
     const auto& j = jobs();
     const std::string& wanted = graphics_state().sky;
