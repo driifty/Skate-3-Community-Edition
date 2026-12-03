@@ -16,6 +16,7 @@
 #include "skate3/assets/cas_sources.hpp"
 #include "skate3/assets/create_skater.hpp"
 #include "skate3/assets/custom_cosmetics.hpp"
+#include "skate3/assets/foreign_cosmetics.hpp"
 #include "skate3/io/long_path.hpp"
 
 #include <algorithm>
@@ -92,8 +93,18 @@ int main(int argc, char** argv) {
             const fs::path folder = args[1];
             set_custom_cosmetics_dir(skate3::io::exists(folder / "info.json", ec) ? folder.parent_path() : folder);
         }
-        const auto sources = open_cas_sources(cac, find_dlc_bigs());
+        // ==== item codes ==== (HOST, 2026-12-02) opened as the game opens it: the marquee items (marquee.big) and Skate 2 / Skate 1's (when
+        // SKATE2_DATA / SKATE1_DATA or the config set them up) are listed and templated too, as a pack can name them by code
+        const ForeignCasPaths foreign{};
+        const auto sources = open_cas_sources(cac, find_dlc_bigs(), &foreign);
         const auto& db = *sources->db;
+        // an item code from Edit Skater's Ctrl+C ("0x<model>:0x<variant>"): the model, and the variant for `template`
+        for (std::size_t i = 1; i < args.size(); ++i)
+            if (const auto colon = args[i].find(':'); colon != std::string::npos && lower(args[i]).starts_with("0x")) {
+                const auto variant = args[i].substr(colon + 1);
+                args[i].resize(colon);
+                if (args[0] == "template" && i == 1 && args.size() == 3) args.push_back(variant);
+            }
         if (args[0] == "aliases") {
             for (const auto& a : custom_cosmetic_aliases()) {
                 std::uint64_t id = 0;
@@ -107,7 +118,9 @@ int main(int argc, char** argv) {
             const auto filter = args.size() > 1 ? lower(args[1]) : std::string();
             for (const auto k : db.model_order) {
                 const auto& m = db.models.at(k);
-                if (!filter.empty() && lower(m.slot).find(filter) == std::string::npos && lower(m.name).find(filter) == std::string::npos) continue;
+                const auto id_text = "0x" + hex16(k);
+                if (!filter.empty() && lower(m.slot).find(filter) == std::string::npos && lower(m.name).find(filter) == std::string::npos &&
+                    id_text.find(filter) == std::string::npos) continue;
                 std::printf("%-11s %-44s 0x%s gender=%s top=%s", m.slot.c_str(), m.name.c_str(), hex16(k).c_str(), m.attribute("Gender").c_str(),
                             m.attribute("TopType").c_str());
                 // which arms / legs a garment shows (the body part Edit Skater wears with it) and which kind a body part is

@@ -123,7 +123,9 @@ PLAYTEST SHIPS DRIFTY'S PAINTED LIGHTS (2026-12-02 night, CE main session; user:
 - Not handled: a folder rebuilt by the launcher from the two bare exes (bundled_game) gets no paint back.
 
 EDIT SKATER: MIKE'S BACKPACK DRAWN AS CLOTH AND FITTED, PROP ALIASES + ITEM CODES (CTRL+C IN DEVELOPER MODE), WRIST ITEMS MULTI-SELECT
-(2026-12-02 evening, branch `cosmetics-filter` = main 589d1617 + these, worktree ..\skate3-ce-cosmetics-filter, UNCOMMITTED; user: "this is
+(2026-12-02 evening, branch `cosmetics-filter`, worktree ..\skate3-ce-cosmetics-filter; COMMITTED a1952ee4, merged with main 6d94c8e0 as
+646d975e and main fast-forwarded on the user's "Commit and merge" (full build, ctest 236/236, launcher pytest 178 on the merge); NOT pushed
+by this session (the CE main session pushes); user: "this is
 actually a bug from retail with this backpack but fix it in ours so it looks right", "do the strap too but i was on about how it looks
 shiny", "it still looks off rendered i think like normals", "expose the cigerette and blackpack by name in the custom cosmetics then allow
 any of the skate 1-2 or marquee available with the right code", "make wrist items available for multiselect", "if you have dev mode enabled

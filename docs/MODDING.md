@@ -285,7 +285,9 @@ its item lists: Ctrl+C copies the code of the item the highlight is on (not the 
 for a few seconds. Paste it into the Cosmetic Builder's Model box (it fills Variant too) or a pack's `model`: any item works,
 Skate 3's own, Skate 2's, Skate 1's and the marquee characters' (a Skate 2 / Skate 1 item needs that game's files set up, as in
 Edit Skater). A pack item on one of those is fitted to the skater as the item itself is and is listed under Custom Cosmetics in
-the Y filter.
+the Y filter. `skate3_cosmetics_tool template <code> OUT.png` writes that item's own texture to paint over (its layout), and
+`skate3_cosmetics_tool list <text or id>` names it, its gender and its variants (marquee items always, Skate 2 / Skate 1 ones when
+those games are set up).
 
 **Export Assets.** Developer mode also shows Export Assets in the launcher's sidebar: type an alias (`skateboard`,
 `cigarette`, `backpack` ...) or paste an item code, pick GLB or OBJ, and Export... asks where to save it. The game writes the item's
