@@ -122,7 +122,8 @@ layout(set = 0, binding = 10, std140) uniform ShadowFrame {
     vec4 skate2_environment[5];
     vec4 host_ocean;       // ==== the ocean ==== x the sea plane, y 1 with a shore field (binding 19), z its cell size (m), w the lift to its waterline
     vec4 host_ocean_field; // its origin X / Z, its size X / Z (m)
-    uvec4 host_water;      // the Water section: x 1 ocean, 2 shore foam, 4 caustics, 8 glitter, 16 whitecaps, 32 fine waves, 64 crest light;
+    uvec4 host_water;      // the Water section: x 1 ocean, 2 shore foam, 4 caustics, 8 glitter, 16 whitecaps, 32 fine waves, 64 crest light,
+                           // 128 Water Shader off (the game's own water: alone, the other bits 0);
                            // yz the planar reflection's size (Reflection Detail: the corner of each atlas tile it fills);
                            // w 1: Performance Mode's world shading (the translated world programs left out: OFF_PROGRAMS)
 } s3_frame;
@@ -1499,6 +1500,11 @@ void main() {
     // HOST mod Live Reflections: decided here, before the stand-in inputs below (skipped for native world pixels), because the
     // native world programs' cube lookups (s3_world_cube_grad) read it too.
     s3_host_live_reflect = s3_on(OFF_LIVE_REFLECT) && s3_frame.host_reflect.x != 0.0 && pc.camera_position.w == 0.0;
+#ifdef SKATE3_NATIVE_WORLD
+    // Water Shader off (host_water.x bit 128, render/host_sky.hpp HostLighting::Water::shader): the water is the game's own, its
+    // programs read their own cube maps
+    if (water_surface && (s3_frame.host_water.x & 128u) != 0u) s3_host_live_reflect = false;
+#endif
 #ifdef SKATE3_NO_SUBGROUP_VOTE
     if (true) { // a device without fragment-stage subgroup vote (VkPhysicalDeviceSubgroupProperties): every pixel, as before
 #else

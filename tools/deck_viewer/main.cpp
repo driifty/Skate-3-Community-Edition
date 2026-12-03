@@ -3519,6 +3519,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(s.speed_wobble_strength)speed_wobble_strength=*s.speed_wobble_strength;
             if(s.speed_camera_shake)speed_camera_shake=*s.speed_camera_shake;
             if(s.button_prompts)if(const auto style=skate3::input::pad::button_style_setting(*s.button_prompts))button_prompts=*style;
+            if(s.debug_camera)debug_camera_enabled=*s.debug_camera; // ==== debug camera ==== Control Settings > Debug Camera
         }
         // ==== anti-aliasing ==== a renderer carried from the last map has the level that map ran; another level is a new renderer (the
         // window stays), built with this map's request: Other > Anti-Aliasing takes effect here.
@@ -5576,6 +5577,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         viewer::host::MouseLock mouse_lock(!options.hidden && win32 ? static_cast<HWND>(win32->native().hwnd) : nullptr); // click to keep the cursor in the game
         struct DebugCamera{viewer::manual_cam::Frame frame;FreeFlyCamera camera,previous;WORD previous_buttons=0;};
         std::optional<DebugCamera> debug_cam;float debug_cam_fov=60.f;std::optional<viewer::manual_cam::Tuning> debug_cam_tuning;
+        // ==== debug camera ==== Control Settings > Debug Camera is the game's own (user, 2026-12-03: "make it so you don't need the
+        // graphics mod on when you want to debug cam"; it was the Graphics Overhaul's): it switches F2 and D-pad Left + right stick
+        // click (manual_cam.hpp toggle_chord) with every mod on or off, is kept for the launch and saved to config.ini debug_camera.
+        WORD debug_chord_previous=0;
+        const auto set_debug_camera=[&](bool on,const char* where){
+            debug_camera_enabled=on;g_session_config.debug_camera=on;
+            std::cout<<"DEBUG_CAMERA setting "<<(on?"on":"off")<<" ("<<where<<")\n";
+            if(!exposure_config.empty())playtest_config::save_setting(exposure_config,"debug_camera",on?"on":"off",playtest_config::debug_camera_description);};
         // ==== mods ==== the Community Edition mods (docs/MODDING.md), built into the game; the player's mod files are in local/ under the
         // working directory. One manager per scene (it starts the mods again; their settings live in their own storage).
         skate3::modding::ModManager mod_manager;
@@ -5722,6 +5731,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     other_keep("speed_camera_shake",os::number_text(v),"Camera shake at speed: 1 = the real game, 0 = none.");},
                 [&]{return other_pending(std::fabs(g_session_config.speed_camera_shake.value_or(other_shake_now)-other_shake_now)>.001f);}));
             mod_manager.set_other_rows(std::move(other_rows));
+            // ==== debug camera ==== Control Settings > Debug Camera, with or without the mods (set_debug_camera above)
+            std::vector<assets::HostSettingRow> control_rows;
+            control_rows.push_back(os::toggle_row("Debug Camera",[&]{return debug_camera_enabled;},[&](bool on){set_debug_camera(on,"Control Settings");}));
+            mod_manager.set_control_rows(std::move(control_rows));
 
         mod_manager.load_all();
         { // ==== demo render ==== the export settings screen (Render Video), kept for the session: opened from the Replay Editor's menu
@@ -15556,7 +15569,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     }
                 }
                 namespace mc=viewer::manual_cam;
-                const bool mod_toggle=assets::take_debug_camera_toggle(); // HOST mod: Graphics Overhaul's D-pad Left + right stick click toggle acts like F2
+                // ==== debug camera ==== an On the Graphics Overhaul had saved for its old Debug Camera row comes over once
+                if(assets::take_carried_debug_camera_setting()&&!debug_camera_enabled)set_debug_camera(true,"the Graphics Overhaul's old setting");
+                // D-pad Left + right stick click toggles it like F2 while Control Settings > Debug Camera is on (not while a mod's editor
+                // flies it: the Lamp Editor and Glow Painter use both)
+                const WORD chord_buttons=found_slot>=0?pad_state.Gamepad.wButtons:WORD{0};
+                const bool chord_toggle=debug_camera_enabled&&!assets::host_graphics().debug_camera&&mc::toggle_chord(chord_buttons,debug_chord_previous);
+                debug_chord_previous=chord_buttons;
+                const bool mod_toggle=assets::take_debug_camera_toggle()||chord_toggle; // a mod's request acts like F2 too
                 const auto requested_camera = assets::take_debug_camera_state();
                 if (requested_camera == true && menu && menu->active()) menu->toggle(); // opening the editor dismisses the pause stack
                 const bool apply_camera_request = requested_camera && *requested_camera != debug_cam.has_value();

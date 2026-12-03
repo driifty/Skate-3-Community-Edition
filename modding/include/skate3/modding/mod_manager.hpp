@@ -81,6 +81,9 @@ public:
     // page "Other" after the last mod in Game Settings > Mods. The game builds them (main.cpp), over its own variables. Call before
     // load_all; no rows = no page.
     void set_other_rows(std::vector<assets::HostSettingRow> rows);
+    // The game's own Control Settings rows (Debug Camera, main.cpp): listed before the running mods' rows, with every mod off too.
+    // Call before load_all.
+    void set_control_rows(std::vector<assets::HostSettingRow> rows);
     // Starts every mod that is switched on and registers Game Settings > Mods.
     void load_all();
     const std::vector<ModInfo>& mods() const;

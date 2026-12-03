@@ -3817,7 +3817,7 @@ struct VulkanRenderer::Impl {
             u.host_water_planes[0] = static_cast<float>(water_reflection_count);
             for (std::uint32_t i = 0; i < water_reflection_count; ++i)
                 u.host_water_planes[i + 1] = water_reflections[i].height;
-            u.host_reflect[3] = l.live_reflections ? 1.f : 0.f;
+            u.host_reflect[3] = l.live_reflections && l.water.shader ? 1.f : 0.f; // the planar water block (Water Shader off: retail water)
             u.host_atmos[0] = static_cast<float>(l.fog);
             u.host_atmos[1] = l.skin_scatter;
             u.host_atmos[2] = l.light_bloom;
@@ -3838,11 +3838,13 @@ struct VulkanRenderer::Impl {
         }
         u.host_ocean[0] = ocean_level; u.host_ocean[1] = ocean_has_field ? 1.f : 0.f; u.host_ocean[2] = ocean_cell; // ==== the ocean ====
         const auto& water = host_lighting().water;
-        u.host_ocean[3] = host_lighting().live_reflections && water.ocean ? ocean_lift : 0.f; // map.vert lifts the sea to its waterline
+        u.host_ocean[3] = host_lighting().live_reflections && water.shader && water.ocean ? ocean_lift : 0.f; // map.vert lifts the sea to its waterline
         u.host_water[1] = water_reflection_extent.width; u.host_water[2] = water_reflection_extent.height; // the atlas tiles' used corner
         u.host_water[3] = host_performance_mode() ? 1u : 0u; // ==== performance mode ==== map.frag OFF_PROGRAMS
-        u.host_water[0] = (water.ocean ? 1u : 0u) | (water.shore_foam ? 2u : 0u) | (water.caustics ? 4u : 0u) | (water.glitter ? 8u : 0u) |
-                          (water.whitecaps ? 16u : 0u) | (water.fine_waves ? 32u : 0u) | (water.crest_light ? 64u : 0u);
+        // Water Shader off (HostLighting::Water::shader): no ocean or part; bit 128 keeps the water programs on their own cube maps
+        u.host_water[0] = water.shader ? (water.ocean ? 1u : 0u) | (water.shore_foam ? 2u : 0u) | (water.caustics ? 4u : 0u) | (water.glitter ? 8u : 0u) |
+                                         (water.whitecaps ? 16u : 0u) | (water.fine_waves ? 32u : 0u) | (water.crest_light ? 64u : 0u)
+                                       : 128u;
         std::copy(ocean_field_box.begin(), ocean_field_box.end(), u.host_ocean_field);
         frame_off = map_frame_off(u, p.glass_response); // ==== frame feature variants ====
         if (u.flags[3] && glow_mapped[frame]) std::memcpy(glow_mapped[frame], &painted_lamp_glow, sizeof painted_lamp_glow);
@@ -7586,7 +7588,7 @@ struct VulkanRenderer::Impl {
                 residency_frame.focus_cell = residency_focus_cell(map_residency, focus);
                 select_residency_sets(map_residency, p.resident_cells, proxies, residency_frame);
             } else select_residency(map_residency, focus, proxies, residency_frame);
-            if (p.show_map && live_reflections) {
+            if (p.show_map && live_reflections && host_lighting().water.shader) { // (Water Shader off: the retail water sets only)
                 std::uint32_t retained = 0;
                 for (std::size_t i = 1; i < map_residency.sets.size(); ++i) {
                     if (map_residency.sets[i].kind != ResidencySet::full_water || residency_frame.set_drawn[i]) continue;
@@ -7687,7 +7689,8 @@ struct VulkanRenderer::Impl {
                 // Planes consume a scene render each. Pick distinct, nearby visible waterlines;
                 // the reflected cube still covers every other water surface in the view.
                 const Vec3 eye = p.camera_position;
-                for (std::uint32_t i = 0; i < max_water_reflections; ++i) {
+                const std::uint32_t planes = host_lighting().water.shader ? max_water_reflections : 0u; // Water Shader off: no planar reflection
+                for (std::uint32_t i = 0; i < planes; ++i) {
                     const WaterPatch* selected = nullptr;
                     float closest = 110.f * 110.f;
                     for (const auto& patch : water_patches) {
@@ -7706,7 +7709,8 @@ struct VulkanRenderer::Impl {
                     }
                     if (!selected) break;
                     auto& water = water_reflections[i];
-                    water.height = selected->elevation() + (selected->ocean && host_lighting().live_reflections && host_lighting().water.ocean ? ocean_lift : 0.f);
+                    water.height = selected->elevation() + (selected->ocean && host_lighting().live_reflections && host_lighting().water.shader &&
+                                                            host_lighting().water.ocean ? ocean_lift : 0.f);
                     const Mat4 mirror{1,0,0,0, 0,-1,0,0, 0,0,1,0, 0,2.f*water.height,0,1};
                     water.matrix = multiply(p.view_projection, mirror);
                     water.eye = {eye.x, 2.f * water.height - eye.y, eye.z};

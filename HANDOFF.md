@@ -79,7 +79,8 @@ LIVE AREAS (as of 2026-11-30; the latest entry for each is in full below; GitHub
   Editor from its menu (replay_editor = advanced opens it first), projects (.s3replay) and Render Video through the demo renderer;
   its Graphics tab (the Graphics Overhaul per edit, Render Video's supersampling / MSAA / 16x textures / motion blur).
   research/REPLAY_STUDIO.md.
-- Mods: DEBUG CAMERA TOGGLE, DRIFTY'S feature/ce-mods-nov26 MERGED (pushed). Media Controls, Neon Indicators, custom cosmetics are footnotes.
+- Mods: DEBUG CAMERA TOGGLE, DRIFTY'S feature/ce-mods-nov26 MERGED (pushed); then WATER SHADER OFF + DEBUG CAMERA WITHOUT THE MOD
+  (committed on branch `optimization`, not merged into main). Media Controls, Neon Indicators, custom cosmetics are footnotes.
 - Camera / clock: NO BIG-AIR SLOW MOTION (pushed).
 - Bug fixes 2026-11-30 (Quit Session confirm, Challenge Options icon, spectating, Mods > Other + MSAA, F10 last run, HUD Colours gaps): BUG FIXES OF
   2026-11-30, merged into main ee07d35e, pushed; in playtest 689175.
@@ -88,7 +89,7 @@ LIVE AREAS (as of 2026-11-30; the latest entry for each is in full below; GitHub
   WORK entry. research/PERFORMANCE.md 8-9.
 - Neon / lamps (Drifty, eaa97ba0): NEON SIGNS KEEP THEIR BRIGHTNESS AT NIGHT, UNIVERSITY LAMPS REMOVED + GLOW PAINTER LAMP BULBS.
 - Video Settings rows: FPS Counter, Colour Grade (Drifty's COLOUR GRADE TOGGLE, end of this file), Performance Mode.
-- Water: THE OCEAN (pushed with the above). research/WATER.md 7c.
+- Water: THE OCEAN (pushed with the above), then WATER SHADER OFF + DEBUG CAMERA WITHOUT THE MOD. research/WATER.md 7c.
 - Cheat codes: ONION (pushed); TU3's codes are in research/CHEAT_CODES.md.
 - Playtest builds: made by the CE main session (tools/make_playtest.py, docs/TEST_FOLDER.md; layout in SKATE 3 CPP SYNC); older build entries are footnotes.
 - Entries below that say "not pushed" / "not merged" (online, cosmetics, launcher, Drifty merge, Skate 1, Skate 2, cosmetics meshes, rings multi-select, Skater XL grinds, Performance Mode, the ocean, frame feature variants, bug fixes 2026-11-30, Skate 1 / 2 / marquee items, the backpack and item codes, the replay editor rework, no story / max board sales, Drifty's DLC link and Glow Painter paint) are out of date: everything up to the 2026-12-02 merge of Drifty's 4a4a49ba is pushed.
@@ -183,6 +184,28 @@ loaded", "these tas tools also need to work in like party play too as this is go
 - Party Play "on megapark" (user): the stadium MegaPark has no Party Play event in the game data; shown at Danny Way's Mega Compound
   (ots_dwmc_01_ol, score 762, replayed exactly). Wispp's code: full access, no licence question (user, 2026-12-03).
 - For a push: run push_check (no key, no private source); TAS Tools.sce stays out of every repo (it holds the key).
+
+WATER SHADER OFF + DEBUG CAMERA WITHOUT THE MOD (2026-12-03, branch `optimization` (fast-forwarded to main 28dd8ce9 first),
+worktree skate3-ce-blender-challenges, ce-mods-a; user: "Can you make it so the water shader can be completely turned off and it
+used retail while in graphics overhaul, also can you make it so you don't need the graphics mod on when you want to debug cam")
+- Water Shader (Graphics Overhaul 1.12.0, Water page's first row; Water Quality's Off before Low): off, every water is the game's
+  own with the rest of the overhaul on (Live Reflections too): no planar block / ripples / ocean / caustics, ocean.reflection back,
+  the water programs on their own cube maps (map.frag: host_water.x bit 128 keeps s3_host_live_reflect off on water_surface),
+  no planar reflection passes, no distant water sets. HostGraphics::water_shader -> HostLighting::Water::shader; `water_shader`
+  in the mod's storage and presets (optional in a preset). research/WATER.md 7c "Water Shader", docs/MODDING.md.
+- Debug Camera is the game's own: Control Settings > Debug Camera (main.cpp, ModManager::set_control_rows, listed with every mod
+  off), config.ini `debug_camera` (save_setting; the existing [dev] key), F2 and D-pad Left + RS (manual_cam.hpp toggle_chord, read
+  in main.cpp; the mod's frame() no longer reads it). The mod keeps HostGraphics::debug_camera only for its editors (Lamp Editor /
+  Glow Painter). An On saved in the mod's storage is handed over once (assets::carry_debug_camera_setting) and its key removed.
+  research/modding/MOD_SYSTEM.md, docs/MODDING.md "Debug Camera".
+- Checked (build\game Release): ctest 237/237 (mods_builtin: Water Shader row and save, Water Quality Off past Ultra, the game's
+  Debug Camera row with the overhaul off, the old setting handed over once; manual_cam_step: the chord). Industrial pier shots
+  (scratchpad water_off_shots.ps1): Water Shader off draws the retail sea (with only Live Reflections on besides, the frame equals
+  the overhaul-off frame: 0.001% of pixels, one 20 px spot); water on, paused, = main's exe 0 px. Hidden run with
+  --mod graphics-overhaul=off --debug-camera-test: DEBUG_CAMERA on, spawn on board.
+- NOT checked: the rows by hand in the game, the pad chord on a real controller (only its unit test), pools / fountains with
+  Water Shader off (same switch as the sea's, not shot).
+- Committed on `optimization` on the user's word ("Commit it"); not merged into main, not pushed.
 
 PAINTED LIGHTS PACKED IN SKATE 3.EXE + NO SESSION MARKER IN CHALLENGES (2026-12-02 night, CE main session; user: "erm driftys street
 lights still dont work", "the set marker when spawn in online is great but it sets it at the start of every challenge too, remove it

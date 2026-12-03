@@ -112,6 +112,16 @@ int main() {
                                                       {x/600.f,y/420.f},false};
                      }});
         mm.on_choice([&](const modding::ModInfo& m) { choices.emplace_back(m.id, m.enabled); });
+        // ==== debug camera ==== the game's own Control Settings > Debug Camera (main.cpp set_control_rows), mods or not
+        bool game_debug_camera = false;
+        {
+            assets::HostSettingRow row;
+            row.title = "Debug Camera";
+            row.text = [&] { return std::string(game_debug_camera ? "On" : "Off"); };
+            row.number = [] { return 0; };
+            row.change = [&](int) { game_debug_camera = !game_debug_camera; };
+            mm.set_control_rows({row});
+        }
         mm.load_all();
         for (const auto& line : mm.take_log()) std::cout << "    " << line << '\n';
         const auto info = [&](const std::string& id) -> const modding::ModInfo& {
@@ -512,14 +522,27 @@ int main() {
         // ==== the ocean ==== the Water section: quality presets over the sea's parts, each still switchable (research/WATER.md 7c)
         open_graphics_section(GraphicsSection::water);
         print_shown("in Water");
-        check(has(u"Water Quality") && has(u"High") && has(u"Ocean") && has(u"Reflection Detail") && has(u"Fine Waves") && has(u"Shore Foam") &&
-                  has(u"Caustics") && has(u"Sun Glitter") && has(u"Whitecaps") && has(u"Crest Light") && graphics_panel_fits(),
-              "Water lists its quality presets and the sea's parts within the viewport, High by default");
-        check(render::host_lighting().water.ocean && render::host_lighting().water.reflection_detail == 2, "High: the ocean, 1280 x 720 reflections");
-        press(assets::FeInput::right); // Water Quality: Ultra
+        check(has(u"Water Shader") && has(u"Water Quality") && has(u"High") && has(u"Ocean") && has(u"Reflection Detail") && has(u"Fine Waves") &&
+                  has(u"Shore Foam") && has(u"Caustics") && has(u"Sun Glitter") && has(u"Whitecaps") && has(u"Crest Light") && graphics_panel_fits(),
+              "Water lists Water Shader, its quality presets and the sea's parts within the viewport, High by default");
+        check(render::host_lighting().water.shader && render::host_lighting().water.ocean && render::host_lighting().water.reflection_detail == 2,
+              "High: the overhaul's water, the ocean, 1280 x 720 reflections");
+        // Water Shader off (user, 2026-12-03: "make it so the water shader can be completely turned off and it used retail while in
+        // graphics overhaul"): the game's own water with the rest of the overhaul (Live Reflections too) still on
+        press(assets::FeInput::right); // Water Shader: Off
+        check(!render::host_lighting().water.shader && render::host_lighting().live_reflections && render::host_lighting().water.ocean &&
+                  read(priv / "mod-data" / "graphics-overhaul" / "storage.txt").find("water_shader\tb:0") != std::string::npos,
+              "Water Shader off: the game's own water, Live Reflections and the parts' settings kept, and it is saved");
+        press(assets::FeInput::right); // Water Shader: On
+        check(render::host_lighting().water.shader && has(u"High"), "Water Shader on again: High as before");
+        press(assets::FeInput::down); // Water Quality
+        press(assets::FeInput::right); // Ultra
         check(has(u"Ultra") && render::host_lighting().water.reflection_detail == 3, "Right on Water Quality picks Ultra");
-        press(assets::FeInput::right); // wraps to Low
-        check(has(u"Low") && render::host_lighting().water.reflection_detail == 0 && !render::host_lighting().water.fine_waves &&
+        press(assets::FeInput::right); // wraps to Off
+        check(!render::host_lighting().water.shader && render::host_lighting().water.reflection_detail == 3,
+              "past Ultra Water Quality reads Off: Water Shader off, the parts left as they were");
+        press(assets::FeInput::right); // Low
+        check(has(u"Low") && render::host_lighting().water.shader && render::host_lighting().water.reflection_detail == 0 && !render::host_lighting().water.fine_waves &&
                   !render::host_lighting().water.caustics && render::host_lighting().water.ocean,
               "Low keeps the ocean with the small reflection and none of its extras");
         for (int k = 0; k < 5; ++k) press(assets::FeInput::down); // Shore Foam
@@ -1115,24 +1138,34 @@ int main() {
         check(mm.file_drop(root / "drop" / "logo.png") && imported_logos.empty(), "a PNG outside Edit Skater is taken by Custom Logos but not imported");
         check(!mm.file_drop(root / "drop" / "notes.txt"), "a file no mod wants is left alone");
 
+        // ==== debug camera ==== Control Settings > Debug Camera is the game's own row (user, 2026-12-03: "make it so you don't need the
+        // graphics mod on when you want to debug cam"); its D-pad Left + right stick click is main.cpp's (manual_cam_tests)
         open_entry(3);
         print_shown("in Control Settings");
-        check(has(u"Debug Camera") && has(u"Mouse Lock"), "Control Settings has the mods' Debug Camera and Mouse Lock rows");
-        check(!assets::host_graphics().debug_camera, "Debug Camera starts off");
-        for (int k = 0; k < 12 && !assets::host_graphics().debug_camera; ++k) { press(assets::FeInput::right); if (!assets::host_graphics().debug_camera) { press(assets::FeInput::left); press(assets::FeInput::down); } }
-        check(assets::host_graphics().debug_camera, "the Debug Camera row turns the camera tool on");
+        check(has(u"Debug Camera") && has(u"Mouse Lock"), "Control Settings has the game's Debug Camera and Custom Logos' Mouse Lock rows");
+        check(!game_debug_camera && !assets::host_graphics().debug_camera, "Debug Camera starts off");
+        for (int k = 0; k < 12 && !game_debug_camera; ++k) { press(assets::FeInput::right); if (!game_debug_camera) { press(assets::FeInput::left); press(assets::FeInput::down); } }
+        check(game_debug_camera && !assets::host_graphics().debug_camera, "the Debug Camera row is the game's own setting (the mods' editors flag stays off)");
         assets::take_debug_camera_toggle();
-        mm.frame(1. / 60., {0x0040 | 0x0080, 0, 0}); // both stick clicks: the bail chord's, no longer the toggle
-        check(!assets::take_debug_camera_toggle(), "both stick clicks leave the debug camera alone");
         mm.frame(1. / 60., {0, 0, 0});
         mm.frame(1. / 60., {0x0004 | 0x0080, 0, 0}); // D-pad Left + right stick click
-        check(assets::take_debug_camera_toggle(), "D-pad Left + right stick click ask for the debug camera");
-        mm.frame(1. / 60., {0x0004 | 0x0080, 0, 0});
-        check(!assets::take_debug_camera_toggle(), "holding them does not toggle again");
+        check(!assets::take_debug_camera_toggle(), "the Graphics Overhaul no longer reads the debug camera's chord (the game does)");
         mm.frame(1. / 60., {0, 0, 0});
-        mm.frame(1. / 60., {0x0080, 0, 0}); // the right stick click alone
-        check(!assets::take_debug_camera_toggle(), "the right stick click alone does not toggle");
-        mm.frame(1. / 60., {0, 0, 0});
+        {
+            const auto storage = priv / "mod-data" / "graphics-overhaul" / "storage.txt";
+            mm.set_enabled("graphics-overhaul", false);
+            pump();
+            open_entry(3);
+            check(has(u"Debug Camera"), "Control Settings keeps Debug Camera with the Graphics Overhaul off");
+            // An On the mod saved for its old row (before 2026-12-03) goes over to the game's row once and leaves its storage
+            assets::take_carried_debug_camera_setting();
+            write(storage, read(storage) + "debug_camera\tb:1\n");
+            mm.set_enabled("graphics-overhaul", true);
+            pump();
+            check(assets::take_carried_debug_camera_setting() && !assets::take_carried_debug_camera_setting() &&
+                      read(storage).find("debug_camera") == std::string::npos,
+                  "the Graphics Overhaul hands its old Debug Camera On to the game once and forgets it");
+        }
 
         // ---- Enabled: switching a mod off on its page
         choices.clear();
