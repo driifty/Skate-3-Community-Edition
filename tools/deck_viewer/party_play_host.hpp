@@ -24,6 +24,7 @@
 #include "skate3/assets/rx2_world.hpp"
 #include "indicator_spline.hpp"
 #include "party_play_tweaks.hpp" // ==== Better Party Play ====
+#include "skate1_party_play.hpp" // ==== Skate 1 Spot Battles ====
 #include <cstring>
 #include "skate3/io/long_path.hpp"
 #include "skate3/missions/challenge_data.hpp"
@@ -141,6 +142,7 @@ inline std::array<std::vector<sa::PartyPlayScreen::Location>, 4> locations(const
     } catch (const std::exception& e) {
         std::printf("PARTY_PLAY no locations from the game data: %s\n", e.what());
     }
+    skate1::append_locations(out[0]);
     return out;
 }
 
@@ -369,7 +371,16 @@ public:
             big_dir_ = prepared.big_dir;
             custom_.reset();
             for (const auto& c : customs) if (c.id == challenge) custom_ = c;
+            std::optional<sa::Skate1SpotBattle> imported;
             auto ch = db_->challenge(challenge);
+            // ==== Skate 1 Spot Battles ==== (Drifty, fix/ce-spot-battle-picker-layer 97f827a4) a "skate1_<id>" party game: Skate 1's
+            // own battle (its spot, volumes, rounds and turn time, skate1_party_play.hpp) run on the retail Spot Battle graph
+            if (std::string_view(challenge).starts_with(skate1::prefix)) {
+                imported = skate1::load(std::string_view(challenge).substr(skate1::prefix.size()));
+                ch = db_->challenge("ots_dwtn_10_ol");
+                if (!ch || ch->type != 53 || ch->graph != "spot_battle")
+                    throw std::runtime_error("Imported Spot Battle needs CE's retail Spot Battle graph");
+            }
             if (custom_) { // the retail game it runs on (custom_template)
                 std::string why, retail;
                 ch = custom_template(*db_, *custom_, &why, &retail);
@@ -378,6 +389,8 @@ public:
             }
             if (!ch) { error = "no challenge " + challenge + " in db.big"; return false; }
             challenge_ = *ch;
+            skate1_observer_ = imported ? imported->observer_locator : std::string();
+            skate1_scene_big_.clear();
             index_ = std::move(prepared.index);
             players_.clear();
             for (std::size_t i = 0; i < recipes.size() && i < 4; ++i) {
@@ -390,11 +403,23 @@ public:
             }
             if (players_.size() < static_cast<std::size_t>(min_players)) { error = "Party Play needs " + std::to_string(min_players) + "-4 players"; return false; }
             self_ = custom_ ? custom_data(db_->data(challenge_), *custom_) : db_->data(challenge_);
+            if (imported) { // ==== Skate 1 Spot Battles ==== the battle's own data over the retail Spot Battle's
+                if (const auto data = sa::find_skate1_data()) skate1_scene_big_ = *data / "big" / "scene.big";
+                index_ = skate1::spatial(*imported);
+                self_ = std::make_shared<skate1::SpotData>(self_, *imported);
+                challenge_.name = challenge;
+                challenge_.title_id = skate1::title(*imported);
+                challenge_.start_locator = imported->attempt_locator;
+                challenge_.world = std::string(sa::kSkate1WorldStem);
+                log.push_back("PARTY_PLAY Skate 1 " + imported->id + ": " + std::to_string(*imported->rounds) +
+                              " rounds, " + std::to_string(*imported->time_limit) + " seconds per turn");
+            }
             // ==== Better Party Play ==== 1-Up's chosen round (its spot only), and the rounds to play (solo / a chosen round)
             if (better) {
                 self_ = tweaks::with_round(self_, challenge_.type, round_choice);
                 if (round_choice > 0 && challenge_.type == 32) log.push_back("PARTY_PLAY 1-Up round " + std::to_string(round_choice) + " only (Better Party Play)");
             }
+            volumes_.clear();
             for (const char* f : {"SpotVolumes", "TurnBasedStartVolume", "ScoringBoundary", "ChallengeBoundary"})
                 if (const auto v = self_->field(f)) {
                     if (v->kind == V::Kind::String && v->s != "0000000000000000") volumes_.insert(v->s);
@@ -648,15 +673,21 @@ public:
     void set_input_player(int id) override { input_ = id; set_active_player(id); }
     void set_active_player(int id) override {
         if (id < 0 || id >= player_count() || id == shown_) return;
+        auto& p = players_[static_cast<std::size_t>(id)];
+        // The Skate 3 graph briefly makes a waiting player local before selecting
+        // the rider. Keep that waiting pose for the ghost without moving the camera.
+        if (is_skate1_observer(p.locator)) return;
         // The player who was on show stays where he is (TU3: his own skater keeps standing there).
         if (shown_ >= 0 && position_valid_) {
             auto& was = players_[static_cast<std::size_t>(shown_)];
             const auto& at = was.at;
             const float dx = at[12] - position_[0], dy = at[13] - position_[1], dz = at[14] - position_[2];
-            if (!was.placed || dx * dx + dy * dy + dz * dz > 1.f) { was.at[12] = position_[0]; was.at[13] = position_[1]; was.at[14] = position_[2]; was.locator.clear(); was.placed = true; }
+            if (!is_skate1_observer(was.locator) && (!was.placed || dx * dx + dy * dy + dz * dz > 1.f)) {
+                was.at[12] = position_[0]; was.at[13] = position_[1]; was.at[14] = position_[2];
+                was.locator.clear(); was.placed = true;
+            }
         }
         shown_ = id;
-        auto& p = players_[static_cast<std::size_t>(id)];
         if (show_player) show_player(id, p.recipe);
         if (p.placed && teleport) place_shown(p.at); // the skater is there now (a later swap in this tick must not keep the old spot)
         log.push_back("PARTY_PLAY active player " + std::to_string(id + 1) + " (" + p.recipe + ")");
@@ -681,7 +712,8 @@ public:
         if (trace_events) log.push_back("PARTY_PLAY teleport player " + std::to_string(id + 1) + " to " + locator + " pos " + std::to_string(pos) + " (" +
                                         std::to_string(it->second.spawn_slots.size()) + " spawn slots) at " + std::to_string(m[12]) + "," + std::to_string(m[13]) + "," + std::to_string(m[14]));
         const auto entry = rt.state_entries();
-        const auto move = [this, id, locator, m, entry, set_local, pos]() {
+        const bool skate1_countdown = !skate1_observer_.empty() && rt.state() == "countdown";
+        const auto move = [this, id, locator, m, entry, set_local, pos, skate1_countdown]() {
             auto& p = players_[static_cast<std::size_t>(id)];
             // PhysOutModule_MissionSystem::Update 0x82DF18B0: skaterteleportcomplete the next sim frame for a skater that was
             // teleported. INFERRED (HeadlessPartyGame::teleport_player, research/PARTY_PLAY.md): not for a player teleported again
@@ -689,6 +721,9 @@ public:
             // position test: TU3 pins the active skater there (AI.PinAI), the port's skater settles / rolls a little, and a
             // distance test re-reported every repeat (the countdown never ended).
             const bool moved = p.teleport_entry != entry || p.teleport_locator != locator;
+            // The completion of each rider's first placement can make the graph
+            // issue the same attempt placement again during this countdown.
+            const bool repeat_attempt = skate1_countdown && locator == challenge_.start_locator && !moved && p.pos == pos;
             p.teleport_entry = entry;
             p.teleport_locator = locator;
             p.at = m;
@@ -696,7 +731,7 @@ public:
             p.pos = pos; // TU3 GetSpawnLocation(location, posID): the spot's slot (HOST: the ghosts stand 1.5 m apart by it)
             p.locator = locator;
             p.inside.clear();
-            if (id == shown_ && teleport) place_shown(m); // the skater is there now (set_active_player keeps the old player's spot)
+            if (id == shown_ && teleport && !is_skate1_observer(locator) && !repeat_attempt) place_shown(m); // the skater is there now (set_active_player keeps the old player's spot)
             // TeleportPlayer's last argument: this player becomes the local one (SetLocalIndex + SetPlayer), swapped in here
             if (set_local) { input_ = id; set_active_player(id); }
             if (moved) { V f = V::table(); f.set("PlayerID", V::number(id)); later("skaterteleportcomplete", f, 1); }
@@ -775,6 +810,9 @@ public:
     void reset_dmos() override {}
 
 private:
+    bool is_skate1_observer(std::string_view locator) const {
+        return !skate1_observer_.empty() && locator == skate1_observer_;
+    }
     struct Delayed { int frames; std::string message; V fields; };
     // ---- NIS (research/PARTY_PLAY.md 8). RECOVERED: NISManager::RunBasicNIS 0x8285E968 starts a black NIS load screen
     // (TRANSITION_TYPE_NISLOADSCREEN), SceneManagerImpl::UpdateNIS 0x8281FB00 runs the scene's ICE take (scene.big
@@ -829,9 +867,11 @@ private:
         if (scene.empty()) return complete("no scene, done at once");
         if (better && !cutscenes) return complete("cutscenes off (Better Party Play), done at once");
         if (custom_) return complete("a custom map's game: the retail place's scene is not played");
-        const auto info = scene_info(scene);
+        const auto info = skate1_scene_big_.empty() ? scene_info(scene) : SceneInfo{};
         if (info.found && info.entities > 0) return complete("a scene with characters (type " + std::to_string(info.type) + "), not played");
-        auto tracks = sa::trick_guide::load_camera_tracks(big_dir_ / "scene.big", sa::trick_guide::scene_hash(scene));
+        const auto hash = sa::trick_guide::scene_hash(scene);
+        auto tracks = skate1_scene_big_.empty() ? sa::trick_guide::load_camera_tracks(big_dir_ / "scene.big", hash)
+                                               : sa::trick_guide::load_skate1_camera_tracks(skate1_scene_big_, hash);
         if (tracks.empty()) return complete("no ICE take in scene.big, not played");
         nis_ = {};
         nis_.scene = scene;
@@ -1059,9 +1099,11 @@ private:
     std::vector<Player> players_;
     std::set<std::string> volumes_;
     std::string volume_state_;
+    std::string skate1_observer_;
     std::vector<Delayed> delayed_;
     sm::ChallengeFades fades_;
     std::filesystem::path big_dir_;
+    std::filesystem::path skate1_scene_big_;
     Nis nis_;
     std::function<void()> pending_done_; // an NIS that completed at once: its completion runs on the next update
     std::map<int, std::vector<V>> presentation_events_; // ChallengePresentation groups' events

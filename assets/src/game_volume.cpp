@@ -177,6 +177,7 @@ struct Volume {
     fs::path long_form;                  // long_path(path), what the file reads open
     std::vector<std::wstring> key;       // segments(long_form)
     MountedContainer info;
+    bool gameplay_only = false;
     fs::file_time_type time{};
     std::vector<Node> nodes;             // [0] = the container's root folder
     std::unordered_map<std::wstring, std::uint32_t> by_path; // lower-case inner path, '\' separated -> node
@@ -283,6 +284,10 @@ void read_disc_directory(Volume& v, const RandomFile& file, std::uint64_t partit
         if (rel + 14u + name_length > size) fail(v.path, "a name runs past its folder at sector " + std::to_string(sector));
         const std::wstring name = latin1(e + 14, name_length);
         if (unsafe_name(name)) fail(v.path, "an unsafe or empty name in the folder at sector " + std::to_string(sector));
+        if (left) pending.push_back(std::uint32_t(left) * 4);
+        if (right) pending.push_back(std::uint32_t(right) * 4);
+        if (v.gameplay_only && depth == 1 && lower(v.nodes[parent].name) == L"data" && lower(name) == L"movies")
+            continue;
         const auto index = static_cast<std::uint32_t>(v.nodes.size());
         Node node;
         node.name = name;
@@ -295,8 +300,6 @@ void read_disc_directory(Volume& v, const RandomFile& file, std::uint64_t partit
         v.nodes.push_back(std::move(node));
         v.nodes[parent].children.push_back(index);
         if (v.nodes[index].dir) read_disc_directory(v, file, partition, start, length, index, depth + 1);
-        if (left) pending.push_back(std::uint32_t(left) * 4);
-        if (right) pending.push_back(std::uint32_t(right) * 4);
     }
 }
 
@@ -629,14 +632,18 @@ ContainerKind identify_container(const std::filesystem::path& path) {
     return ContainerKind::none;
 }
 
-MountedContainer mount_container(const std::filesystem::path& path) {
+static MountedContainer mount_container_impl(const std::filesystem::path& path, bool gameplay_only) {
     auto v = std::make_unique<Volume>();
+    v->gameplay_only = gameplay_only;
     v->path = io::plain_path(path);
     v->long_form = io::long_path(path);
     v->key = segments(v->long_form.native());
     {
         std::shared_lock lock(layer().mutex());
-        if (const Volume* existing = layer().find_volume(v->key)) return existing->info;
+        if (const Volume* existing = layer().find_volume(v->key)) {
+            if (!gameplay_only && existing->gameplay_only) fail(path, "disc already mounted in gameplay-only mode");
+            return existing->info;
+        }
     }
     {
         const RandomFile file(v->long_form);
@@ -645,7 +652,7 @@ MountedContainer mount_container(const std::filesystem::path& path) {
         v->nodes[0].dir = true;
         v->nodes[0].name = v->path.filename().native();
         std::array<std::uint8_t, 0x380> head{};
-        if (file.read(0, head.data(), head.size()) == head.size() && is_package_header(head.data(), head.size()))
+        if (!gameplay_only && file.read(0, head.data(), head.size()) == head.size() && is_package_header(head.data(), head.size()))
             mount_package(*v, file);
         else
             mount_disc(*v, file);
@@ -654,11 +661,22 @@ MountedContainer mount_container(const std::filesystem::path& path) {
     std::error_code ec;
     v->time = io::last_write_time(v->long_form, ec); // not mounted yet: the real file
     std::unique_lock lock(layer().mutex());
-    if (const Volume* existing = layer().find_volume(v->key)) return existing->info;
+    if (const Volume* existing = layer().find_volume(v->key)) {
+        if (!gameplay_only && existing->gameplay_only) fail(path, "disc already mounted in gameplay-only mode");
+        return existing->info;
+    }
     MountedContainer info = v->info;
     layer().volumes().push_back(std::move(v));
     io::virtual_files() = &layer();
     return info;
+}
+
+MountedContainer mount_container(const std::filesystem::path& path) {
+    return mount_container_impl(path, false);
+}
+
+MountedContainer mount_disc_gameplay(const std::filesystem::path& path) {
+    return mount_container_impl(path, true);
 }
 
 std::vector<MountedContainer> mounted_containers() {

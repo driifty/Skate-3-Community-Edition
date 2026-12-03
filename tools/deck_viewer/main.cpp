@@ -88,6 +88,7 @@ namespace party_ghost = skate3::viewer::party_ghost;
 #include "online_boundary.hpp" // ==== online ==== an online game's play-area boundary (static near its edge, sent back outside)
 #if defined(SKATE3_HAS_MISSIONS)
 #include "skate2_online_places.hpp" // ==== skate 2 world ==== Skate 2's own online places in San Vanelona
+#include "skate3/assets/skate1_challenges.hpp"
 #endif
 #include "online_looks.hpp" // ==== online ==== which skater each other player's puppet shows
 #include "skate2_skater.hpp" // ==== online ==== a Skate 2 player's skater from Skate 2's own data
@@ -4781,6 +4782,26 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         if(mission_entries_enabled)mission_host=std::make_unique<viewer::host::MissionHost>(viewer::host::resolve_demo_asset(mission_bundle),mission_inspect,worlds.district_of(options.map),false,session.active||!kCareerStory);
         if(mission_host)mission_host->set_worlds(&worlds); // ==== worlds ====
         if(mission_host)mission_host->set_custom_maps(custom_districts); // ==== custom maps ==== their Locations rows travel to the .blend
+        if(mission_host){
+            static const auto skate1_locations=[]{
+                missions::MapDistrict district;
+                district.title="San Vanelona (Skate.)";
+                district.world=std::string(assets::kSkate1WorldStem);
+                if(const auto data=assets::find_skate1_data())try{
+                    for(const auto& stop:assets::skate1_free_skate_starts(*data)){
+                        const auto& location=stop.location;
+                        missions::MapLocation row{"fe:skate1_"+location.name,stop.title,
+                                                  "Travel to "+stop.title+" in San Vanelona.",location.name};
+                        for(std::size_t i=0;i<4;++i)std::copy(location.rows[i].begin(),location.rows[i].end(),row.transform.begin()+i*4);
+                        row.transform[15]=1.f;
+                        district.locations.push_back(std::move(row));
+                    }
+                }catch(const std::exception& e){std::cout<<"SKATE1_WORLD teleports unavailable: "<<e.what()<<'\n';}
+                std::cout<<"MISSION_MAP San Vanelona (Skate.) locations "<<district.locations.size()<<'\n';
+                return district;
+            }();
+            if(!skate1_locations.locations.empty())mission_host->add_map_district(skate1_locations);
+        }
         // ==== skate 2 world ==== San Vanelona's teleports in the Locations tab: Skate 2's own pause Map groups (Landmarks, Plazas, Skate
         // Parks, Spawn Points: missions/skate2_challenge.hpp skate2_teleport_groups), each place at its start locator in BAM_Sim.loc. A row
         // teleports in San Vanelona and travels there from a Skate 3 district (MissionHost::add_map_district). One entry, "New San Van"
@@ -15913,6 +15934,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // ==== Better Party Play ==== LB + D-pad Up resets the round (the session marker's Go To Marker in a party round)
                     const bool party_lb=(pad&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0,party_reset_combo=party_lb&&edge(XINPUT_GAMEPAD_DPAD_UP);
                     if(edge(XINPUT_GAMEPAD_A))party_in=assets::FeInput::select;else if(edge(XINPUT_GAMEPAD_B))party_in=assets::FeInput::back;else if(edge(XINPUT_GAMEPAD_X))party_in=assets::FeInput::option;
+                    if(edge(XINPUT_GAMEPAD_A)&&party->skip_nis()){ // ==== Party Play ==== (Drifty, aab9cd34) A skips a Party Play cutscene
+                        party_in.reset();
+                        std::cout<<"PARTY_PLAY cutscene skipped: A\n";
+                    }
                     { // the end options' popup (0xD5 / 0xD9) moves No / Yes with the D-pad or the left stick past half way (fe_stick's 0.5)
                         const int stick=pad_state.Gamepad.sThumbLY>16383?1:pad_state.Gamepad.sThumbLY<-16384?-1:0;
                         if(menu->end_popup_active()&&!party_in){
@@ -18425,6 +18450,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         carried_window=viewer.share_window();carried_renderer=viewer.share_renderer();
                         MapTravelRequest request{};request.map=map;request.spawn_at=party_request->start;request.party_play=true;
                         request.party_physics=menu->party_play_physics();request.party_round=menu->party_play_round();request.party_cutscenes=menu->party_play_cutscenes(); // Better Party Play
+                        if(party_request->arrival_heading)request.spawn_yaw=std::to_string(*party_request->arrival_heading*57.29578f);
                         {std::string pros;for(const auto& r:menu->party_play_recipes())pros+=(pros.empty()?"":",")+r;request.party_play_arg=party_request->challenge+":"+pros;}
                         next_map=request;carried_loader=std::move(menu);
                         std::cout<<"PARTY_PLAY travelling to "<<party_request->challenge<<" ("<<map.string()<<" at "<<party_request->start<<")\n";break;
@@ -22667,6 +22693,7 @@ static int deck_viewer_main(int argc,char** argv){
                 const auto last=std::min(i+2,arguments.size());arguments.erase(arguments.begin()+i,arguments.begin()+last);}else ++i;}
             arguments[2]=arrival->map.string();
             arguments.insert(arguments.end(),{"--spawn",arrival->spawn_at,"--mission-inspect","fe:party_play","--menu-open","0"});
+            if(!arrival->spawn_yaw.empty())arguments.insert(arguments.end(),{"--spawn-yaw",arrival->spawn_yaw});
             for(std::size_t i=3;i+1<arguments.size();){if(arguments[i]=="--party-play"){arguments.erase(arguments.begin()+i,arguments.begin()+i+2);}else ++i;}
             if(!arrival->party_play_arg.empty())arguments.insert(arguments.end(),{"--party-play",arrival->party_play_arg}); // ==== Party Play ==== the rounds run there
             for(std::size_t i=3;i+1<arguments.size();){if(arguments[i]=="--party-physics"||arguments[i]=="--party-round"||arguments[i]=="--party-cutscenes")arguments.erase(arguments.begin()+i,arguments.begin()+i+2);else ++i;}

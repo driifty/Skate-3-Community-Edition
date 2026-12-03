@@ -47,6 +47,18 @@
       ],
       "notes": "Without either game the lists and the filter are Skate 3's own (the filter popup lists the games it finds). PROVISIONAL: what Skate 1's attributes mean for Skate 3's lists (top, arm and leg types) is read from the item names (foreign_cosmetics.cpp). research/CREATE_A_SKATER.md 'Items from Skate 2 and Skate 1, and the Y filter'."
     },
+    "optional_skate1_party_play": {
+      "entry": "Spot Battle in Party Play when skate1_data or SKATE1_DATA is set. Inspect with skate3_district_check --skate1-spot-battles <ISO or data folder>.",
+      "inputs": [
+        {
+          "path": "data/db/skater.vlt and skater.bin, data/content/world/stream/BAM.loc, data/big/missions.big, english.big, scene.big (data/scene/ice.bin), and miscgame.big (preview: misc.big)",
+          "status": "retail-direct",
+          "producer": "User-provided Xbox 360 Skate (2007) ISO or preview data folder. The catalog reads these files in place.",
+          "verification": "The retail image resolves all 26 local battles' LocationID display strings, attempt and observer locators, volume references and camera tracks."
+        }
+      ],
+      "notes": "The local party roster uses the Skate 3 Spot Battle graph with Skate's authored turn limits, rounds, and scoring boxes. Retail volumes come from the BAM stream, and the preview supplies mission arenas. Compiled RW4 location descriptors provide indexed spawn transforms. Local turns use SkateAttemptSpawnPoint slot 0 for every active rider and the Location slot of each waiting player. The online variants are outside the local implementation."
+    },
     "ce_mods_menu_icon": {
       "entry": "Mods row in the pause menu Options tab.",
       "inputs": [],

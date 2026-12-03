@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include "skate3/io/long_path.hpp"
 #include "skate3/assets/big_archive.hpp"
+#include "skate3/assets/skate1_challenges.hpp"
 #include "skate3/assets/skate_map.hpp"
 #include "skate3/assets/world_district.hpp"
 #include "skate3/assets/world_frames.hpp"
@@ -197,6 +198,62 @@ int main(int argc, char** argv) try {
         const auto bytes = big.read(*entry);
         std::fwrite(bytes.data(), 1, bytes.size(), stdout);
         return 0;
+    }
+    if (argc == 3 && std::string_view(argv[1]) == "--skate1-spot-battles") {
+        const auto data = resolve_skate1_data(argv[2]);
+        if (!data) { std::fprintf(stderr, "no Skate 1 world stream (content/world/stream/BAM.xst) in %s\n", argv[2]); return 2; }
+        const auto battles = load_skate1_spot_battles(*data);
+        std::printf("Skate 1 Spot Battles: %zu challenge records\n", battles.size());
+        for (const auto& battle : battles) {
+            std::printf("\n%s (%s)\n", battle.id.c_str(), battle.online ? "online" : "local");
+            std::printf("  title key: %s\n", battle.title_key.c_str());
+            std::printf("  Party Play location: %s (%s)\n", battle.location_name.empty() ? "<unresolved>" : battle.location_name.c_str(),
+                battle.location_key.c_str());
+            if (battle.rounds) std::printf("  rounds: %d\n", *battle.rounds);
+            if (battle.time_limit) std::printf("  time limit: %g seconds\n", static_cast<double>(*battle.time_limit));
+            if (battle.point_requirement) std::printf("  point requirement: %d\n", *battle.point_requirement);
+            const auto print_start = [](const char* role, const std::string& name, const std::optional<DistrictStart>& start) {
+                std::printf("  %s: %s", role, name.c_str());
+                if (start) std::printf(" (%g, %g, %g), heading %g", static_cast<double>(start->position[0]),
+                    static_cast<double>(start->position[1]), static_cast<double>(start->position[2]), static_cast<double>(start->heading));
+                std::puts(start ? "" : " (no matching world locator)");
+            };
+            print_start("attempt", battle.attempt_locator, battle.attempt);
+            print_start("observer", battle.observer_locator, battle.observer);
+            for (const auto& indicator : battle.indicator_locators)
+                std::printf("  indicator: %s\n", indicator.c_str());
+            const auto print_volumes = [](const char* role, const std::vector<Skate1BattleVolume>& volumes) {
+                for (const auto& volume : volumes) {
+                    std::printf("  %s: %016llx %s\n", role, static_cast<unsigned long long>(volume.id), volume.name.c_str());
+                    if (!volume.shape) {
+                        std::puts("    world box unresolved");
+                        continue;
+                    }
+                    const auto& box = *volume.shape;
+                    const auto print_vec = [](const std::array<float, 3>& p) {
+                        std::printf(" (%g, %g, %g)", static_cast<double>(p[0]), static_cast<double>(p[1]), static_cast<double>(p[2]));
+                    };
+                    std::printf("    center");
+                    print_vec(box.rows[3]);
+                    std::printf(", half extents");
+                    print_vec(box.half_extent);
+                    std::printf(", axes");
+                    for (std::size_t i = 0; i < 3; ++i) print_vec(box.rows[i]);
+                    std::printf(" [%s]\n", volume.scene_path.c_str());
+                }
+            };
+            print_volumes("scoring boundary", battle.scoring_boundaries);
+            print_volumes("trigger boundary", battle.trigger_boundaries);
+            print_volumes("spot volume", battle.spot_volumes);
+            if (!battle.flythrough.empty()) std::printf("  flythrough scene: %s\n", battle.flythrough.c_str());
+            if (!battle.map_outline.empty()) {
+                std::printf("  challenge map outline:");
+                for (const auto& p : battle.map_outline)
+                    std::printf(" (%g, %g)", static_cast<double>(p[0]), static_cast<double>(p[1]));
+                std::puts("");
+            }
+        }
+        return battles.empty() ? 1 : 0;
     }
     if (argc == 3 && std::string_view(argv[1]) == "--skate1-data") {
         std::map<std::uint32_t, std::size_t> assets;
@@ -730,7 +787,7 @@ int main(int argc, char** argv) try {
         }
         return district.map.geometry.indices.empty() || st.collision_meshes == 0 ? 1 : 0;
     }
-    if (argc < 4) { std::fprintf(stderr, "usage: skate3_district_check <data dir> <District> MAP.skate [--dump N] [--native]\n"); return 2; }
+    if (argc < 4) { std::fprintf(stderr, "usage: skate3_district_check <data dir> <District> MAP.skate [--dump N] [--native]\n       skate3_district_check --skate1-spot-battles <Skate 1 data dir>\n"); return 2; }
     int dump = 3;
     bool native = false;
     for (int i = 4; i < argc; ++i) {

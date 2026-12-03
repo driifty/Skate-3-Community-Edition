@@ -448,7 +448,8 @@ private:
 class PartyPlayScreen final : public RetailScreen {
 public:
     explicit PartyPlayScreen(std::shared_ptr<const AptMovieContext>);
-    struct Location { std::string challenge, title, world, start; }; // start: "x,y,z" of its start locator
+    struct Location { std::string challenge, title, world, start; std::optional<float> arrival_heading; }; // start: "x,y,z" of its start locator;
+    // arrival_heading (radians, Skate 1 Spot Battles: the observer locator's facing), unset = the world's own
     // A on a location: TU3 0x8260F838 sets GM_PartyPlay and starts that challenge in its world (the rounds are challenges).
     std::function<void(const Location&, int players)> start;
     // ==== Better Party Play ==== (the built-in mod; set by the host): 1 to 4 players (1 to start with), and The Legend (recipe
