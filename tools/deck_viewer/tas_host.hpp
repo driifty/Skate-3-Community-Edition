@@ -7,6 +7,7 @@
 // the player's pad, written into the take). Going back to an earlier tick = the run starts again and runs unseen to it (no in-process
 // snapshots: research/DEMO_FILES.md).
 #include "skate3/io/long_path.hpp"
+#include "skate3/replay/capture.hpp"
 #include "skate3/replay/demo_file.hpp"
 #include "skate3/tas/core_loader.hpp"
 #include "skate3/tas/tas_screen.hpp"
@@ -26,6 +27,17 @@ namespace tas_host {
 // first ticks (neutral) lead up to it, so every run of the event starts the party on the same tick.
 inline constexpr std::uint64_t kPartyStartTick = 30;
 
+// ==== TAS scrubbing ==== (user, 2026-12-03: "scrubbing the timeline makes it so it sometimes loads which is really anoyying and needs
+// fixing pronto") no snapshots of the game exist, so going back to a tick re-runs the run from its start (a load). Instead the run keeps
+// the PICTURE of every tick it shows (the Replay Editor's sample: bodies, skater pose, game camera, the extra actors), with that tick's
+// checksum: the TAS screen shows a tick behind the game from it at once while the core still knows that very checksum for the inputs as
+// they are (an edit before it or another take: not shown). Kept across the run's restarts (its pictures stay true for unchanged inputs).
+struct ViewFrame {
+    std::uint64_t sum = 0;          // the checksum of the tick before (as the core stores it: never 0)
+    skate3::replay::Sample sample;  // the picture at this playhead (after that tick)
+};
+inline constexpr std::size_t kMaxViews = 36000; // ten minutes of ticks
+
 struct State {
     bool tried = false;                               // the core was looked for (once a process)
     std::shared_ptr<skate3::tas::Core> core;
@@ -42,8 +54,49 @@ struct State {
     bool editor_open = false;                         // the graph editor was open when the run started again (it stays open)
     std::optional<std::pair<double, double>> view;    // and its view (first tick, ticks shown)
     std::optional<std::chrono::steady_clock::time_point> seek_began; // a restart or seek under way: when it was asked (the log's timing)
+    std::vector<std::unique_ptr<ViewFrame>> views;    // by playhead (views[p]: the picture after tick p - 1)
+    std::size_t view_count = 0;
+    std::optional<std::uint64_t> record_at;           // Record from a viewed tick: recording starts once the new run is there
+    std::optional<std::uint64_t> done_tick;           // the last tick this run ran, and its checksum (this frame's picture is after it)
+    std::uint64_t done_sum = 0;
 };
 inline State& state() { static State s; return s; }
+
+inline void clear_views() {
+    auto& s = state();
+    s.views.clear();
+    s.view_count = 0;
+    s.done_tick.reset();
+}
+// Whether this frame's picture (after tick done_tick) is still to be kept.
+inline bool want_view(std::uint64_t playhead, std::uint64_t sum) {
+    const auto& s = state();
+    const bool have = playhead < s.views.size() && s.views[playhead];
+    if (have) return s.views[playhead]->sum != sum;
+    return s.view_count < kMaxViews;
+}
+inline void keep_view(std::uint64_t playhead, std::unique_ptr<ViewFrame> frame) {
+    auto& s = state();
+    if (playhead >= s.views.size()) s.views.resize(static_cast<std::size_t>(playhead) + 1);
+    if (!s.views[playhead]) ++s.view_count;
+    s.views[playhead] = std::move(frame);
+    if (s.view_count % 1200 == 0) std::cout << "TAS pictures kept: " << s.view_count << " ticks\n";
+}
+// The picture for a playhead: its own, or the nearest of the 30 before it the run showed (a frame can skip ticks), while the core knows
+// the playhead's checksum and that picture's is the one it knows now. Playhead 0 (no tick run yet) shows the first tick's. nullptr: none.
+inline const ViewFrame* view_frame(std::uint64_t playhead) {
+    auto& s = state();
+    if (!s.session) return nullptr;
+    const std::uint64_t at = playhead ? playhead : 1;
+    const std::uint64_t from = at > 30 ? at - 30 : 1;
+    const auto sums = s.session->checks(from - 1, at - from + 1); // the checksums of ticks from - 1 .. at - 1
+    if (sums.size() < at - from + 1 || !sums.back()) return nullptr;
+    for (std::uint64_t p = at + 1; p-- > from;) {
+        const auto sum = sums[static_cast<std::size_t>(p - from)];
+        if (sum && p < s.views.size() && s.views[p] && s.views[p]->sum == sum) return s.views[p].get();
+    }
+    return nullptr;
+}
 
 inline std::filesystem::path runs_dir() { return state().base / "tas-runs"; }
 
@@ -121,6 +174,7 @@ inline std::string open_file(const std::filesystem::path& file) {
     if (!session->load(bytes, &error)) return file.filename().string() + ": " + error;
     s.session = std::move(session);
     s.file = file;
+    clear_views();
     if (!write_start_demo()) return "cannot write the TAS run's start";
     std::cout << "TAS opened " << file.string() << '\n';
     return "";

@@ -1,3 +1,14 @@
+TAS SCRUBBING WITHOUT A LOAD (2026-12-03, branch `tas-ui-mouse`, worktree ..\skate3-ce-tas; user: "scrubbing the timeline makes it so it
+  sometimes loads which is really anoyying and needs fixing pronto").
+- No savestates are possible here (the sim state is spread over a 9,000-line scene function: research/TAS.md). Instead a TAS run keeps
+  the PICTURE of every tick it shows (tas_host.hpp ViewFrame: the Replay Editor's Sample, with the tick's checksum), across restarts.
+  The TAS screen shows a tick behind the game from it (`view_tick`, the game holds): ruler drags follow the mouse, Start / Home / the
+  table's tick column / Ctrl+click go there, Play runs the pictures on to the game's tick and the game goes on, Step goes a picture at
+  a time, Rec goes back for real and records from there. A picture counts only while the core still knows that checksum.
+- Real seeks run 24 ticks a frame (was 240): each seek frame's picture is kept too; about the same speed (the ticks cost the time).
+- Checked (hidden): Home went to tick 0 with no load, F11 stepped 1-2-3, F4 ran the pictures on (video frames match the ticks), Rec
+  from a viewed tick 142 went back once (3.5 s) and recorded from 142; ctest 241/241.
+
 TAS PAGE CLOSE + THE MOUSE OVER HOST SCREENS (2026-12-03, branch `tas-ui-mouse` from CE main 1d6b114a, worktree ..\skate3-ce-tas; the
   user's hand test: "clicking close after pressing f7 the menu just gets stuck also anytime its rendering and custom ui element the mouse
   needs to be enabled"; then "do it quickly ... simple fixes so dont worry about testing too much").

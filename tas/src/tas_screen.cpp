@@ -131,6 +131,9 @@ void TasScreen::set_session(Session* session, std::filesystem::path file) {
     sel_from_.reset();
     sel_to_.reset();
     drag_ = Drag::none;
+    view_.reset();
+    view_playing_ = false;
+    record_at_.reset();
     if (session_) info_ = session_->info();
     fit_view();
 }
@@ -156,8 +159,79 @@ void TasScreen::message(std::string text, double seconds) {
     message_until_ = clock_ + seconds;
 }
 
-void TasScreen::act(std::uint32_t action, std::int64_t arg) {
-    if (session_) session_->api().action(session_->handle(), action, arg);
+bool TasScreen::act(std::uint32_t action, std::int64_t arg) {
+    return session_ && session_->api().action(session_->handle(), action, arg) != 0;
+}
+
+// ------------------------------------------------------------------ scrubbing (the kept pictures, view_)
+bool TasScreen::can_view(std::uint64_t tick) const { return session_ && tick < info_.tick && links.has_view && links.has_view(tick); }
+
+// A tick behind the game with its picture kept: shown at once, the game holds where it is (no load). Otherwise the core's seek: on from
+// here (ahead), or the run again from its start and unseen to the tick (behind, never shown or with inputs changed since).
+bool TasScreen::go_to(std::uint64_t tick) {
+    view_playing_ = false;
+    record_at_.reset();
+    if (can_view(tick)) {
+        if (!info_.paused) act(S3TAS_ACT_PAUSE);
+        view_ = tick;
+        return true;
+    }
+    view_.reset();
+    act(S3TAS_ACT_SEEK, static_cast<std::int64_t>(tick));
+    if (tick < info_.tick) message("Going back to tick " + std::to_string(tick) + " (inputs changed since it was shown: the run starts again)");
+    return false;
+}
+
+// Play / pause. Viewing a tick behind the game: its pictures play on to the game's tick and the game goes on from there. With inputs
+// changed behind the game the pictures are not that run any more: the game goes back to the viewed tick (a load) and plays from it.
+void TasScreen::play_pause() {
+    if (!view_) { act(S3TAS_ACT_TOGGLE_PAUSE); return; }
+    if (view_playing_) { view_playing_ = false; return; }
+    if (info_.stale_from == S3TAS_NONE) { view_playing_ = true; view_clock_ = 0.0; return; }
+    const auto t = *view_;
+    view_.reset();
+    act(S3TAS_ACT_SEEK, static_cast<std::int64_t>(t));
+    act(S3TAS_ACT_RESUME);
+}
+
+// One tick on: through the kept pictures while viewing (the game's tick ends the viewing), else the game's frame advance.
+void TasScreen::step() {
+    if (!view_) { act(S3TAS_ACT_FRAME_ADVANCE, 1); return; }
+    view_playing_ = false;
+    const auto next = *view_ + 1;
+    if (next >= info_.tick) { view_.reset(); return; }
+    if (links.has_view && links.has_view(next)) { view_ = next; return; }
+    view_.reset();
+    act(S3TAS_ACT_SEEK, static_cast<std::int64_t>(next));
+}
+
+// Record on / off. From a viewed tick the game goes there first (a load), then records from it.
+void TasScreen::record() {
+    if (!view_) { act(S3TAS_ACT_TOGGLE_RECORD); return; }
+    const auto t = *view_;
+    view_.reset();
+    view_playing_ = false;
+    act(S3TAS_ACT_SEEK, static_cast<std::int64_t>(t));
+    record_at_ = t;
+    message("Going to tick " + std::to_string(t) + " to record from it");
+}
+
+void TasScreen::run_view(double seconds) {
+    if (!view_ || !view_playing_) return;
+    view_clock_ += seconds * 60.0 * std::max(info_.speed, 0.01);
+    while (view_ && view_clock_ >= 1.0) {
+        view_clock_ -= 1.0;
+        const auto next = *view_ + 1;
+        if (next >= info_.tick) { view_.reset(); view_playing_ = false; act(S3TAS_ACT_RESUME); return; } // the game's tick: it goes on
+        if (links.has_view && !links.has_view(next)) { // inputs changed ahead (an edit meanwhile): the game goes there for real
+            view_.reset();
+            view_playing_ = false;
+            act(S3TAS_ACT_SEEK, static_cast<std::int64_t>(next));
+            act(S3TAS_ACT_RESUME);
+            return;
+        }
+        view_ = next;
+    }
 }
 
 bool TasScreen::edit(S3TasEdit e) {
@@ -301,6 +375,8 @@ std::string TasScreen::trace_line() const {
     o << "TAS_SCREEN open=" << open_ << " tick=" << info_.tick << " length=" << info_.length << " takes=" << info_.takes << " active=" << info_.active
       << " mode=" << info_.mode << " paused=" << info_.paused << " speed=" << info_.speed << " greenzone=" << info_.greenzone
       << " view=" << view_start_ << "+" << view_len_;
+    if (view_) o << " viewing=" << *view_ << (view_playing_ ? " playing" : "");
+    if (record_at_) o << " record_at=" << *record_at_;
     if (sel_from_) o << " sel=" << *sel_from_ << ".." << *sel_to_ << " lanes=" << sel_lane_a_ << ".." << sel_lane_b_;
     if (table_) o << " table cell=" << cur_tick_ << "/" << cur_col_ << (editing_ ? " typing=" + cell_.text() : std::string());
     return o.str();
@@ -323,7 +399,7 @@ void TasScreen::fit_view() {
 }
 
 void TasScreen::follow_playhead() {
-    const double t = static_cast<double>(info_.tick);
+    const double t = static_cast<double>(here());
     if (table_) {
         if (t < table_top_ || t >= table_top_ + table_rows_ - 2) table_top_ = std::max(0.0, t - 3.0);
         return;
@@ -403,14 +479,20 @@ void TasScreen::frame(const ui::Input& in, double seconds) {
         info_ = session_->info();
         take_name_ = session_->take_name(info_.active);
         message(session_->take_message());
+        if (record_at_) { // Record from a viewed tick: once the game is there (the core takes it once its seek is over)
+            if (info_.tick == *record_at_ && info_.paused) { if (act(S3TAS_ACT_RECORD)) record_at_.reset(); }
+            else if (!info_.paused) record_at_.reset(); // the game went on instead: nothing asked for any more
+        }
+        if (view_ && *view_ >= info_.tick) { view_.reset(); view_playing_ = false; }
     }
     layout();
     if (session_) handle_tas_keys(seconds);
+    if (session_) run_view(seconds);
     canvas_.begin(w_, font);
     if (open_) {
         if (session_) {
             handle_keys(seconds);
-            if (follow_ && !info_.paused) follow_playhead();
+            if (follow_ && (!info_.paused || view_playing_)) follow_playhead();
             fetch_rows();
             draw_editor();
             if (table_) handle_table_mouse();
@@ -429,7 +511,9 @@ void TasScreen::render(std::vector<render::UiVertex>& v, std::vector<render::UiB
 void TasScreen::draw_bar() {
     const bool rec = info_.mode == S3TAS_MODE_RECORD;
     std::ostringstream o;
-    o << "TAS  " << (rec ? "REC" : "PLAY") << (info_.paused ? "  PAUSED" : "") << "   tick " << info_.tick << " / " << info_.length << "   "
+    if (view_) o << "TAS  VIEW" << (view_playing_ ? "" : "  PAUSED") << "   tick " << *view_ << " / " << info_.length << " (game at " << info_.tick << ")   ";
+    else o << "TAS  " << (rec ? "REC" : "PLAY") << (info_.paused ? "  PAUSED" : "") << "   tick " << info_.tick << " / " << info_.length << "   ";
+    o
       << static_cast<int>(std::lround(info_.speed * 100.0)) << " %   take " << (info_.active + 1) << "/" << info_.takes;
     if (info_.unsaved) o << "   (unsaved)";
     if (info_.stale_from != S3TAS_NONE) o << "   inputs changed before here";
@@ -513,9 +597,10 @@ void TasScreen::draw_toolbar(ui::Rect r) {
     float x = r.x;
     const auto next = [&](float w) { ui::Rect b{x, r.y, w, r.h}; x += w + 4.f; return b; };
     const bool rec = info_.mode == S3TAS_MODE_RECORD;
-    if (button("tb.play", next(64.f), info_.paused ? "Play" : "Pause")) act(S3TAS_ACT_TOGGLE_PAUSE);
-    if (button("tb.step", next(50.f), "Step")) act(S3TAS_ACT_FRAME_ADVANCE, 1);
-    if (button("tb.rec", next(50.f), "Rec", rec)) act(S3TAS_ACT_TOGGLE_RECORD);
+    const bool playing = view_ ? view_playing_ : !info_.paused;
+    if (button("tb.play", next(64.f), playing ? "Pause" : "Play")) play_pause();
+    if (button("tb.step", next(50.f), "Step")) step();
+    if (button("tb.rec", next(50.f), "Rec", rec)) record();
     if (button("tb.slower", next(24.f), "-")) act(S3TAS_ACT_SPEED_DOWN);
     {
         const ui::Rect s = next(50.f);
@@ -523,8 +608,11 @@ void TasScreen::draw_toolbar(ui::Rect r) {
     }
     if (button("tb.faster", next(24.f), "+")) act(S3TAS_ACT_SPEED_UP);
     x += 8.f;
-    if (button("tb.start", next(50.f), "Start")) act(S3TAS_ACT_SEEK, 0);
-    if (button("tb.rerun", next(60.f), "Re-run", info_.stale_from != S3TAS_NONE)) act(S3TAS_ACT_RERUN);
+    if (button("tb.start", next(50.f), "Start")) go_to(0);
+    if (button("tb.rerun", next(60.f), "Re-run", info_.stale_from != S3TAS_NONE)) {
+        if (view_) { const auto t = *view_; view_.reset(); view_playing_ = false; act(S3TAS_ACT_SEEK, static_cast<std::int64_t>(t)); } // to the viewed tick
+        else act(S3TAS_ACT_RERUN);
+    }
     x += 8.f;
     if (button("tb.prevtake", next(22.f), "<", false, info_.active > 0) && session_)
         session_->api().take_op(session_->handle(), S3TAS_TAKE_SELECT, info_.active - 1, 0, 0, 0);
@@ -543,8 +631,8 @@ void TasScreen::draw_toolbar(ui::Rect r) {
         // stitch: this take before the playhead + the next take (or the one before) from the playhead on
         const std::uint32_t other = info_.takes < 2 ? info_.active : info_.active + 1 < info_.takes ? info_.active + 1 : info_.active - 1;
         if (button("tb.stitch", next(64.f), "Stitch", false, info_.takes >= 2) && session_) {
-            session_->api().take_op(session_->handle(), S3TAS_TAKE_STITCH, info_.active, other, info_.tick, info_.tick);
-            message("Stitched: take " + std::to_string(info_.active + 1) + " before tick " + std::to_string(info_.tick) + " + take " + std::to_string(other + 1) +
+            session_->api().take_op(session_->handle(), S3TAS_TAKE_STITCH, info_.active, other, here(), here());
+            message("Stitched: take " + std::to_string(info_.active + 1) + " before tick " + std::to_string(here()) + " + take " + std::to_string(other + 1) +
                     " from it");
         }
     }
@@ -670,7 +758,8 @@ void TasScreen::draw_lanes() {
     const float top = lane_rects_.front().y, bottom = lane_rects_.back().bottom();
     canvas_.push_clip({lanes_area_.x, ruler_.y, lanes_area_.w, bottom - ruler_.y});
     canvas_.rect({x_of(static_cast<double>(info_.length)), top, 1.f, bottom - top}, kTextFaint);
-    const float px = x_of(static_cast<double>(info_.tick));
+    if (view_) canvas_.rect({x_of(static_cast<double>(info_.tick)) - .5f, ruler_.y, 1.f, bottom - ruler_.y}, kTextDim); // the game's tick (held)
+    const float px = x_of(static_cast<double>(here()));
     canvas_.rect({px - 1.f, ruler_.y, 2.f, bottom - ruler_.y}, info_.mode == S3TAS_MODE_RECORD ? kRecord : kPlayhead);
     canvas_.pop_clip();
 }
@@ -705,7 +794,7 @@ void TasScreen::draw_footer(ui::Rect r) {
             left += "  " + (is_axis(l) ? value_text(l, value_of(p, l.channel)) : std::string((p.buttons & l.button) ? "down" : "up"));
         }
     } else if (sel_from_) left = "selected ticks " + std::to_string(*sel_from_) + " to " + std::to_string(*sel_to_) + " (" + std::to_string(*sel_to_ - *sel_from_) + ")";
-    else left = "tick " + ticks_text(info_.tick) + "   greenzone " + std::to_string(info_.greenzone) + "   " + (file_.empty() ? std::string("not saved yet") : utf8_of(file_));
+    else left = "tick " + ticks_text(here()) + (view_ ? " (shown from the run; the game is at " + std::to_string(info_.tick) + ")" : std::string()) + "   greenzone " + std::to_string(info_.greenzone) + "   " + (file_.empty() ? std::string("not saved yet") : utf8_of(file_));
     canvas_.text_fit(left, r.x, r.y + 2.f, kSmall, r.w * .55f, kText);
     canvas_.text_fit("drag: draw / paint   right-drag: select   Del clear   Shift+Del delete ticks   Ctrl+I insert   L line   S smooth   0 zero   B toggle   "
                      "Ctrl+C/V/X   Ctrl+Z/Y   wheel zoom   F fit   ruler: seek   Tab table",
@@ -882,9 +971,8 @@ void TasScreen::handle_table_mouse() {
         int col = -1;
         cell_at(in_.x(), in_.y(), tick, col);
         if (editing_) commit_edit(0, 0);
-        if (col < 0) { // the tick column: the game goes there
-            act(S3TAS_ACT_SEEK, static_cast<std::int64_t>(tick));
-            message("Going to tick " + std::to_string(tick));
+        if (col < 0) { // the tick column: the game goes there (behind it: its kept picture)
+            if (!go_to(tick) && tick >= info_.tick) message("Going to tick " + std::to_string(tick));
             cur_tick_ = anchor_tick_ = tick;
             select_from_cursor();
             return;
@@ -938,7 +1026,8 @@ void TasScreen::draw_table(ui::Rect r) {
         const float y = r.y + kHeadH + static_cast<float>(i) * kRowH;
         if (y >= r.bottom()) break;
         const bool past_end = t >= info_.length;
-        if (t == info_.tick) canvas_.rect({r.x, y, r.w, kRowH}, ui::with_alpha(info_.mode == S3TAS_MODE_RECORD ? kRecord : kPlayhead, .28f));
+        if (t == here()) canvas_.rect({r.x, y, r.w, kRowH}, ui::with_alpha(info_.mode == S3TAS_MODE_RECORD ? kRecord : kPlayhead, .28f));
+        else if (view_ && t == info_.tick) canvas_.rect({r.x, y, r.w, kRowH}, ui::with_alpha(kTextDim, .16f)); // the game's tick (held)
         else if (i % 2) canvas_.rect({r.x, y, r.w, kRowH}, ui::with_alpha(kLane, .6f));
         const Colour tick_colour = t < info_.greenzone ? kGood : t >= info_.length ? kTextFaint : kTextDim;
         canvas_.text(std::to_string(t), r.x + 6.f, y + 1.f, 12.f, tick_colour);
@@ -974,16 +1063,16 @@ void TasScreen::draw_table(ui::Rect r) {
 // ------------------------------------------------------------------ input
 void TasScreen::handle_tas_keys(double seconds) {
     if (in_.hit(VK_F7)) toggle();
-    if (in_.hit(VK_F4)) act(S3TAS_ACT_TOGGLE_PAUSE);
+    if (in_.hit(VK_F4)) play_pause();
     if (in_.hit(VK_PRIOR)) act(S3TAS_ACT_SPEED_UP);
     if (in_.hit(VK_NEXT)) act(S3TAS_ACT_SPEED_DOWN);
-    if (in_.hit(VK_INSERT)) act(S3TAS_ACT_TOGGLE_RECORD);
-    if (in_.hit(VK_HOME) && !open_) act(S3TAS_ACT_SEEK, 0);
+    if (in_.hit(VK_INSERT)) record();
+    if (in_.hit(VK_HOME) && !open_) go_to(0);
     // F11: one tick a press; held, ten a second after 0.4 s
-    if (in_.hit(VK_F11)) { act(S3TAS_ACT_FRAME_ADVANCE, 1); advance_held_ = 0.0; advance_next_ = .4; }
+    if (in_.hit(VK_F11)) { step(); advance_held_ = 0.0; advance_next_ = .4; }
     else if (in_.key(VK_F11)) {
         advance_held_ += seconds;
-        if (advance_held_ >= advance_next_) { act(S3TAS_ACT_FRAME_ADVANCE, 1); advance_next_ += .1; }
+        if (advance_held_ >= advance_next_) { step(); advance_next_ += .1; }
     }
 }
 
@@ -991,7 +1080,7 @@ void TasScreen::toggle_table() {
     if (editing_) commit_edit(0, 0);
     table_ = !table_;
     if (table_) { // the cursor at the playhead (or the selection's start)
-        cur_tick_ = anchor_tick_ = sel_from_ ? *sel_from_ : info_.tick;
+        cur_tick_ = anchor_tick_ = sel_from_ ? *sel_from_ : here();
         cur_col_ = anchor_col_ = sel_from_ ? std::min(sel_lane_a_, sel_lane_b_) : 0;
         table_top_ = std::max(0.0, static_cast<double>(cur_tick_) - 4.0);
         select_from_cursor();
@@ -1097,7 +1186,7 @@ void TasScreen::paste() {
     e.op = S3TAS_EDIT_PASTE;
     e.channels = clip_channels_;
     e.buttons = clip_buttons_;
-    e.from = sel_from_ ? *sel_from_ : info_.tick;
+    e.from = sel_from_ ? *sel_from_ : here();
     e.count = clip_rows_.size();
     e.rows = clip_rows_.data();
     if (edit(e)) message("Pasted " + std::to_string(clip_rows_.size()) + " ticks at " + std::to_string(e.from));
@@ -1126,16 +1215,20 @@ void TasScreen::handle_mouse() {
         return;
     }
     const auto tick_here = [&] { return static_cast<std::uint64_t>(std::max(0.0, std::floor(tick_of(in_.x())))); };
-    // the ruler: seek (the run goes there: on, or again from the start)
+    // the ruler: scrub. Behind the game the kept pictures follow the mouse at once (the game holds); let go: there (a kept picture,
+    // or the game runs on to a tick ahead / goes back for real to one never shown)
     if (in_.left_pressed && over_ruler && drag_ == Drag::none) { drag_ = Drag::scrub; }
     if (drag_ == Drag::scrub) {
-        if (in_.left_released) {
-            const auto t = tick_here();
-            act(S3TAS_ACT_SEEK, static_cast<std::int64_t>(t));
-            message("Going to tick " + std::to_string(t));
+        const auto t = tick_here();
+        if (in_.left_released || !in_.left) {
+            if (!go_to(t) && t >= info_.tick) message("Going to tick " + std::to_string(t));
             follow_ = true;
             drag_ = Drag::none;
-        }
+        } else if (can_view(t)) {
+            if (!view_ && !info_.paused) act(S3TAS_ACT_PAUSE);
+            view_ = t;
+            view_playing_ = false;
+        } else if (t >= info_.tick) view_.reset();
         return;
     }
     // right-drag (or Shift + left-drag): select ticks over lanes
@@ -1246,7 +1339,7 @@ void TasScreen::handle_mouse() {
     }
     // Ctrl + click on a lane: the playhead there (seek)
     if (in_.left_pressed && in_.ctrl && over_lanes) {
-        act(S3TAS_ACT_SEEK, static_cast<std::int64_t>(tick_here()));
+        go_to(tick_here());
         follow_ = true;
     }
 }

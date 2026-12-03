@@ -71,11 +71,22 @@ playhead's row is orange, green tick numbers are the ticks whose result is known
 
 Typing goes through the game's one text-entry framework (assets::TextEdit and the window's key queue), as every typed entry does.
 
-## Going back: why it takes a moment
+## Going back: scrubbing without a load
 
-There are no save states. Going back to tick T means the game loads the run's start again (2 to 3 s) and runs every tick up to T unseen
-(about 500 ticks a second here, 240 a frame), then holds. Going forward over inputs that did not change runs on from where the game
-is. After an edit before the playhead, Play first re-runs the inputs to here, then goes on.
+There are no save states, but the game keeps the **picture** of every tick it has shown (the skater, the board, the props and the game
+camera: the Replay Editor's recording), with that tick's checksum. Going back to a tick it has shown (the ruler, Start / Home, a tick
+number in the table, Ctrl+click) shows that picture at once and the game holds where it is: drag along the ruler and the pictures follow
+the mouse. The bar says `VIEW` and the game's own tick; a thin line on the ruler marks it.
+
+- From a viewed tick, **Play** runs the pictures on to the game's tick and the game goes on from there (no load), **Step** / F11 goes a
+  picture at a time, **Rec** goes back for real (a load) and records from that tick.
+- A picture counts only while the core still knows that tick's checksum for the inputs as they are: after an edit before it (or on
+  another take) it is not shown, and going there loads.
+
+Going back for real (a tick never shown, inputs changed, Rec from a viewed tick) loads the run's start again (2 to 3 s) and runs every
+tick up to T (about 500 ticks a second here, 24 a frame, so the ticks on the way get pictures too), then holds. Going forward over
+inputs that did not change runs on from where the game is. After an edit before the playhead, Play first re-runs the inputs to there,
+then goes on. The pictures take memory (up to ten minutes of ticks are kept).
 
 Each run of a tick compares its checksum (the board's and skater's bodies, in Party Play the standings too) with the last run of the
 same inputs: if one ever differs, the bar says DESYNC and the tick.

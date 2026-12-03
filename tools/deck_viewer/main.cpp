@@ -14620,9 +14620,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             std::error_code ec;skate3::io::create_directories(folder,ec);
             std::cout<<"REALISTIC_WINDOW presets folder "<<folder.string()<<'\n';
             if(!hidden)ShellExecuteW(nullptr,L"open",folder.wstring().c_str(),nullptr,nullptr,SW_SHOWNORMAL);};
+        tas_screen.links.has_view=[](std::uint64_t tick){return tas_host::view_frame(tick)!=nullptr;}; // ==== TAS scrubbing ==== (tas_host.hpp)
         if(tas_run){
             auto& ts=tas_host::state();
+            ts.done_tick.reset(); // (this run has run no tick yet: no picture of the last run's is this frame's)
             tas_screen.set_session(ts.session.get(),ts.file);
+            tas_screen.set_pending_record(std::exchange(ts.record_at,std::nullopt));
             if(ts.editor_open)tas_screen.open();
             if(ts.view)tas_screen.set_view(ts.view->first,ts.view->second);
             std::cout<<"TAS run: "<<ts.session->info().name<<", "<<ts.session->info().length<<" ticks in the active take\n";
@@ -14665,7 +14668,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             auto session=tas_host::make_session();
             const std::string name=std::filesystem::path(h.map).stem().string()+" TAS";
             if(!session||!session->create(name,tas_host::header_text(h)))return "the TAS core could not start a project";
-            ts.session=std::move(session);ts.file.clear();
+            ts.session=std::move(session);ts.file.clear();tas_host::clear_views();
             tas_screen.set_session(nullptr,{}); // (the screen's session is gone: nothing of this frame may use it; the run starts again)
             if(in_party){ // the ticks before the party starts are the take's first ones (neutral); the run goes there at once
                 S3TasEdit e{};e.op=S3TAS_EDIT_CLEAR;e.channels=S3TAS_CH_ALL;e.buttons=0xFFFF;e.from=0;e.count=tas_host::kPartyStartTick;
@@ -18859,7 +18862,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(!ctl.restart&&ctl.seek_to==S3TAS_NONE&&ts.seek_began){ // a seek is done: how long it took (a load + the ticks run unseen)
                     std::cout<<"TAS at tick "<<demo_tick<<" after "<<std::chrono::duration<double>(std::chrono::steady_clock::now()-*ts.seek_began).count()<<" s\n";
                     ts.seek_began.reset();}
-                if(ctl.restart){ts.restart=true;ts.view=tas_screen.view();ts.editor_open=tas_screen.is_open();accumulator=0.0;}
+                if(ctl.restart){ts.restart=true;ts.view=tas_screen.view();ts.editor_open=tas_screen.is_open();ts.record_at=tas_screen.pending_record();accumulator=0.0;}
                 else{
                     const bool seeking=ctl.seek_to!=S3TAS_NONE;
                     const auto& live_slot=tick_pads[tick_device<tick_pads.size()?tick_device:0];
@@ -18870,7 +18873,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #if defined(SKATE3_HAS_MISSIONS)
                         if(!party_play_arg.empty()&&!party&&demo_tick>=tas_host::kPartyStartTick)break; // the party starts here (next frame, before its ticks)
 #endif
-                        if(seeking){if(demo_tick>=ctl.seek_to||ran>=240)break;}
+                        // (==== TAS scrubbing ==== 24 ticks a frame, not 240: each frame's picture is kept, so a tick run on the way has one
+                        // within 24 to show later; the ticks cost the time, not the frames: about as fast)
+                        if(seeking){if(demo_tick>=ctl.seek_to||ran>=24)break;}
                         else if(ctl.paused){if(ran>=ctl.step)break;}
                         else if(accumulator<step||ran>=8)break;
                         if(record_script){ // test hook: --script-input (with --script-live) is the player's pad while recording (hidden runs have none)
@@ -18883,6 +18888,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         const auto at=demo_tick;
                         const auto sum=tas_tick(pad_now);
                         api.tick_done(h,at,sum);
+                        ts.done_tick=at;ts.done_sum=sum?sum:1; // ==== TAS scrubbing ==== (the core keeps 0 as 1)
 #if defined(SKATE3_HAS_MISSIONS)
                         if(party&&party->running()){ // ==== TAS in Party Play ==== what the frame's party code does, on this tick
                             auto& pctx=party->context();
@@ -21443,6 +21449,23 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         else{const auto [tick_joints,tick_hips]=build_character_pose(1.f,false);record_pose(tick_joints,tick_hips);}
                     }
                 }
+                if(tas_run&&!scene_picker&&!reel_playing){ // ==== TAS scrubbing ==== (tas_host.hpp) the picture after the tick just run, kept to go back to
+                    auto& ts=tas_host::state();
+                    if(ts.session&&ts.done_tick&&tas_host::want_view(*ts.done_tick+1,ts.done_sum)){
+                        auto kept=std::make_unique<tas_host::ViewFrame>();kept->sum=ts.done_sum;
+                        auto& s=kept->sample;s.snapshot=snapshot;s.camera=frame_camera;s.tick=*ts.done_tick+1;
+                        if(alpha!=1.f){ // (the frame drew partway to the next tick: the tick's own, as the Replay Editor's capture above)
+                            for(std::size_t n=0;n<bodies.size()&&n<s.snapshot.bodies.size();++n)
+                                s.snapshot.bodies[n]=viewer::host::interpolate_body(previous_board[n],bodies[n],1.f,static_cast<std::uint32_t>(n+1),replay_cut);
+                            if(s.camera&&camera_rig&&camera_started){
+                                s.camera->position={camera_current.position[0],camera_current.position[1],camera_current.position[2]};
+                                s.camera->yaw=camera_current.yaw;s.camera->pitch=camera_current.pitch;s.camera->roll=camera_current.roll;s.camera->fov_y=camera_current.fov_y;}
+                            const auto [tick_joints,tick_hips]=build_character_pose(1.f,false);s.joints=tick_joints;s.hips=tick_hips;
+                        }else{s.joints=joints;s.hips=hips;}
+                        s.actors=replay::Recorder::record_actors(viewer);
+                        tas_host::keep_view(*ts.done_tick+1,std::move(kept));
+                    }
+                }
                 if(demo_render&&g_render_edit&&demo_file&&frame_camera){ // ==== replay studio ==== the Advanced Editor's edit over the clip
                     if(!edit_render){
                         edit_render=std::make_unique<replay::studio_play::EditRender>();
@@ -22179,6 +22202,18 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 menu->replay_editor().extras=nullptr;
                 lw_posed=false; // the live population is drawn again on the first frame after the editor (its sim state was never touched)
             }else replay_test_frames=0;
+            if(tas_run&&!(menu&&menu->replay_active())){ // ==== TAS scrubbing ==== a tick behind the game: its kept picture instead of the held game's
+                if(const auto vt=tas_screen.view_tick())if(const auto* vf=tas_host::view_frame(*vt)){
+                    const auto& s=vf->sample;
+                    if(viewer.publish(s.snapshot)){
+                        viewer.set_character_joint_poses(s.joints);
+                        replay::Recorder::apply_actors(viewer,s.actors);
+                        if(s.camera){viewer.set_gameplay_camera(*s.camera);viewer.set_gameplay_camera_previous(*s.camera);
+                            viewer.set_replay_stream_focus(std::array<decltype(s.hips),2>{s.camera->position,s.hips});}
+                        lw_posed=false; // (the held game's population is drawn again once the viewing ends)
+                    }
+                }
+            }
             { // ==== skater photo ==== the Edit Skaters card shows the player's saved photo: TU3 82640EB0 builds
               // FrontEndState_TeamManagement_Profile_0.Texture from TeamData slot 1 (research/CAS_SKATER_PHOTO.md). No saved photo,
               // no texture (the slot stays blank). A new one is taken when Edit Skater ends (cas_photo, the CAS set's frames).

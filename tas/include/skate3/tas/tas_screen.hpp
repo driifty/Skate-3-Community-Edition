@@ -36,6 +36,9 @@ struct TasLinks {
     std::filesystem::path demos_dir;                                      // where exported demos go
     std::string unavailable;                                              // why the TAS cannot be used ("": it can)
     std::function<std::string()> status;                                  // a line from the game for the bar (the party's standings)
+    // ==== TAS scrubbing ==== the game kept a picture of this playhead from a run of the inputs as they are now: going back there needs
+    // no load (the picture is shown, the game holds where it is)
+    std::function<bool(std::uint64_t)> has_view;
 };
 
 class TasScreen {
@@ -65,6 +68,14 @@ public:
     bool typing() const { return editing_; }
     void text_keys(std::vector<assets::TextKey> keys, assets::TextClipboard clipboard) { keys_ = std::move(keys); clip_ = std::move(clipboard); }
     bool table() const { return table_; }
+    // ==== TAS scrubbing ==== (user, 2026-12-03: "scrubbing the timeline makes it so it sometimes loads which is really anoyying") the
+    // playhead behind the game: the host shows the kept picture of this tick instead of the game's own, and the game holds. Play runs the
+    // pictures on to the game's tick and the game goes on from there; only inputs changed behind the game (or a tick never shown) make
+    // the game go back for real (a load).
+    std::optional<std::uint64_t> view_tick() const { return view_; }
+    // Record asked for at a viewed tick: the game goes there first (the run starts again: the host carries this into the new run's screen)
+    std::optional<std::uint64_t> pending_record() const { return record_at_; }
+    void set_pending_record(std::optional<std::uint64_t> tick) { record_at_ = tick; }
 
     // One displayed frame: the mouse and keyboard; draws the status bar (a TAS run) and the editor (open).
     void frame(const ui::Input&, double seconds);
@@ -109,7 +120,15 @@ private:
     void handle_mouse();
     void apply_script(ui::Input&);
     // the model through the core
-    void act(std::uint32_t action, std::int64_t arg = 0);
+    bool act(std::uint32_t action, std::int64_t arg = 0); // false: the core refused it (or no session)
+    // the playhead: the viewed tick (scrubbed back) or the game's
+    std::uint64_t here() const { return view_ ? *view_ : info_.tick; }
+    bool can_view(std::uint64_t tick) const;
+    bool go_to(std::uint64_t tick); // true: shown from a kept picture (no load)
+    void play_pause();
+    void step();
+    void record();
+    void run_view(double seconds); // the pictures playing on to the game's tick
     bool edit(S3TasEdit e);
     void undo(bool redo);
     void copy_selection(bool cut);
@@ -148,6 +167,11 @@ private:
     bool paint_on_ = false;
     std::vector<std::pair<std::uint64_t, std::int32_t>> drawn_; // the values a draw stroke put down
     std::uint32_t active_ = 0;
+    // scrubbing: the viewed tick, the pictures playing on, a recording asked for from a viewed tick (once the game is there)
+    std::optional<std::uint64_t> view_;
+    bool view_playing_ = false;
+    double view_clock_ = 0.0;
+    std::optional<std::uint64_t> record_at_;
     Popup popup_ = Popup::none;
     std::vector<std::filesystem::path> list_;
     std::string message_;
