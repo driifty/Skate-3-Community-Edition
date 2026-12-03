@@ -337,9 +337,14 @@ struct CasSession {
     // and nothing changed, without a profile, before ensure_loaded or when the profile cannot be written.
     // ==== foreign cosmetics ==== (HOST) a record's (or a setup's) part of Skate 2 / Skate 1 whose game is not set up here takes its
     // slot's default part in record_text and swap_in, as the saved skater's does at ensure_loaded (logged "CAS_RECORD ... not set up").
+    // ==== multi-select ==== / ==== tattoos ==== `host` is what the profile save cannot hold of a skater (saved_host_text: the rings /
+    // necklaces worn beside a slot's first, the tattoos worn beside a zone's own one, the shop items' colours); record_text puts it over
+    // the record as ensure_loaded does with record_path, and swap_in makes it the readable mirror's too (record_path is rewritten for
+    // the swapped-in skater). research/SKATER_SETUPS.md.
     std::optional<CacRecordData> slot_record(int slot) const;
-    std::optional<std::string> record_text(const CacRecordData&) const;
-    bool swap_in(const CacRecordData& data);
+    std::optional<std::string> record_text(const CacRecordData&, const std::string& host = {}) const;
+    bool swap_in(const CacRecordData& data, const std::string& host = {});
+    std::string saved_host_text() const; // the host lines of record_path (empty before ensure_loaded or without a record)
     // ==== foreign cosmetics ==== (HOST) the skater as a game without some of the other games draws it: profile_text(true) (or a
     // record's text) with every part of the sources in `missing` (foreign_source_bit: 1 Skate 2, 2 Skate 1) changed for its slot's
     // default part (GetDefaultPartID, a new player's; a ring / necklace of theirs taken off) and corrected again (the arms a top asks

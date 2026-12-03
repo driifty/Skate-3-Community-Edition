@@ -2450,7 +2450,7 @@ static std::filesystem::path skater_setup_model(const std::filesystem::path& dir
     if(!cas.ensure_loaded()){std::cout<<"SKATER_SETUPS "<<id<<": no part data to build the skater\n";return {};}
     const auto data=skate3::assets::SkaterSetups(dir).load(id);
     if(!data){std::cout<<"SKATER_SETUPS "<<id<<" is not readable\n";return {};}
-    const auto text=cas.record_text(data->record);
+    const auto text=cas.record_text(data->record,data->host);
     if(!text){std::cout<<"SKATER_SETUPS "<<id<<" holds no skater the game can build\n";return {};}
     std::uint64_t h=0xCBF29CE484222325ull;for(const unsigned char c:*text){h^=c;h*=0x100000001B3ull;}
     std::ostringstream name;name<<"setup_"<<std::hex<<std::setw(16)<<std::setfill('0')<<h<<".s3skater";
@@ -18257,7 +18257,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         const auto current=[&]()->std::optional<assets::SkaterSetupData>{ // the profile's skater (CAC slot 0) and his card photo
                             const auto record=cas.slot_record(0);
                             if(!record){std::cout<<"SKATER_SETUPS the profile holds no skater to save (Edit Skater's Finish saves one)\n";return std::nullopt;}
-                            assets::SkaterSetupData d;d.record=*record;
+                            assets::SkaterSetupData d;d.record=*record;d.host=cas.saved_host_text(); // the stacked rings / necklaces / tattoos and shop-item colours the profile's record cannot hold
                             const auto& save=viewer::host::PauseMenuHost::profile_save();
                             if(!save.path().empty())try{if(auto photo=assets::save_hooks::read_team_slot(save,1);photo&&photo->width&&photo->height)d.portrait=std::move(*photo);}catch(const std::exception&){}
                             return d;};
@@ -18282,13 +18282,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             const assets::SkaterSetups setups(menu->skater_setups_dir());
                             if(const auto data=setups.load(*id)){
                                 // the skater he replaces is kept as a setup when no setup holds him yet (nothing is lost by a swap)
-                                if(const auto old=cas.slot_record(0);old&&!setups.find_record(*old)){
-                                    assets::SkaterSetupData keep;keep.record=*old;keep.name=assets::SkaterSetups::next_name(setups.list());
+                                if(const auto old=cas.slot_record(0);old&&!setups.find_record(*old,cas.saved_host_text())){
+                                    assets::SkaterSetupData keep;keep.record=*old;keep.host=cas.saved_host_text();keep.name=assets::SkaterSetups::next_name(setups.list());
                                     const auto& save=viewer::host::PauseMenuHost::profile_save();
                                     if(!save.path().empty())try{if(auto photo=assets::save_hooks::read_team_slot(save,1);photo&&photo->width&&photo->height)keep.portrait=std::move(*photo);}catch(const std::exception&){}
                                     std::cout<<"SKATER_SETUPS the skater being swapped out had no setup: kept as "<<setups.add(keep)<<" '"<<keep.name<<"'\n";
                                 }
-                                if(cas.swap_in(data->record)){
+                                if(cas.swap_in(data->record,data->host)){
                                     auto& save=viewer::host::PauseMenuHost::profile_save();
                                     if(data->portrait&&!save.path().empty())try{assets::save_hooks::collect_team_slot(1,*data->portrait,save);save.write();}
                                         catch(const std::exception& e){std::cout<<"SKATER_SETUPS the card photo was not written: "<<e.what()<<'\n';}
