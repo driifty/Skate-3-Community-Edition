@@ -38,6 +38,20 @@ TAS SCRUBBING WITHOUT A LOAD (2026-12-03, branch `tas-ui-mouse`, worktree ..\ska
 - Checked (hidden): Home went to tick 0 with no load, F11 stepped 1-2-3, F4 ran the pictures on (video frames match the ticks), Rec
   from a viewed tick 142 went back once (3.5 s) and recorded from 142; ctest 241/241.
 
+GRAPHICS CARDS WITH SMALL TEXTURE LIMITS (2026-12-03, branch `gpu-texture-limits` from CE main f9004311, worktree ..\skate3-ce-edit-skater,
+  CE bug-fix side session; a tester's last_run.log (Intel UHD 620, playtest 219781) ended before the first frame with no reason; user:
+  "make it dynamically work where it knows how much it can handles so a higher end machine doesnt miss out").
+- The renderer reads the device's plain and update-after-bind sampled-image limits (log line TEXTURE_LIMITS). Plain limit >= the map's
+  fixed layout (16,458; every NVIDIA / AMD card): plain sets, unchanged. Below it, with more update-after-bind room: the map's texture
+  set and the UI's image table come from update-after-bind pools. The map's frame block (dynamic UBO) moved to map_layout's set 1 for
+  that (map.frag / map.vert `set = 1, binding = 0`). Too small either way: a readable reason instead of a silent close.
+- The playtest log now has std::cerr lines (the windowed exe's stderr had no descriptor) and the message box gives run_viewer's reason;
+  config.ini `msaa = 0` reads as off.
+- Checked: build + ctest 239/239; hidden `--validation` runs (plain / forced 200 with update-after-bind / forced 8300 per-map / forced 200
+  without) on test folder build 114505: 0 validation messages, same picture, the error case logs its reason. NOT checked: a real
+  low-limit card; the UHD 620's real update-after-bind limits (unknown; the next tester log's TEXTURE_LIMITS line says). research/TEXTURE_LIMITS.md.
+- State: committed on `gpu-texture-limits` and merged into CE local main (not pushed); build-dist playtest not rebuilt.
+
 TAS PAGE CLOSE + THE MOUSE OVER HOST SCREENS (2026-12-03, branch `tas-ui-mouse` from CE main 1d6b114a, worktree ..\skate3-ce-tas; the
   user's hand test: "clicking close after pressing f7 the menu just gets stuck also anytime its rendering and custom ui element the mouse
   needs to be enabled"; then "do it quickly ... simple fixes so dont worry about testing too much").

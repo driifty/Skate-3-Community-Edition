@@ -663,6 +663,7 @@ struct DemoRestart{std::string spawn,yaw,file;};
 // ==== demo render ==== what the game's exe tells the player when the run is over (it has no console): the video that was
 // written, or why there is none.
 static std::string g_exit_note,g_exit_problem;
+static std::string g_exit_error; // ==== texture limits ==== the error a scene ended with (run_viewer's catch): the playtest's message box tells it
 static std::optional<DemoRestart> g_demo_restart;
 static std::vector<std::string> g_demo_restart_arguments;
 // ==== demo render ==== a headless render reads the editor's take (--render-take): its cameras over the clip.
@@ -22464,6 +22465,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // player quit, not an error (the playtest showed "The game closed with an error" for it)
         if (render::game_closing()) { std::cout << "SHUTDOWN the window was closed during a load: " << e.what() << '\n'; return 0; }
         std::cerr << "ERROR: " << e.what() << '\n';
+        g_exit_error = e.what(); // ==== texture limits ==== the playtest's message box says why (a graphics card too small ...)
         return 1;
     }
 }
@@ -23353,15 +23355,23 @@ int main(int argc,char** argv){
     for(auto& a:args)pointers.push_back(a.data());
     pointers.push_back(nullptr);
     g_game_layout=true; // ==== demo render / validate ==== a headless copy of this game starts with --demo-restart-game
-    int code=deck_viewer_main(static_cast<int>(args.size()),pointers.data());
+    int code=0;
+    // ==== texture limits ==== (2026-12-03) the error a scene ended with (run_viewer's catch: g_exit_error), or one nothing caught, is in
+    // the log and in the message box: a tester's Intel UHD 620 closed before its first frame with no reason in either
+    try{code=deck_viewer_main(static_cast<int>(args.size()),pointers.data());}
+    catch(const std::exception& e){
+        std::cout<<"PLAYTEST closed by an error: "<<e.what()<<'\n'<<std::flush;
+        g_exit_error=e.what();
+        code=3;
+    }
     std::cout<<std::flush;
     skate3::render::close_watchdog_hold(true); // ==== closing ==== the player reads a message box below; the watchdog waits
     if(!code&&!g_demo_restart_arguments.empty())code=demo_restart_process(g_demo_restart_arguments,hidden,true); // ==== demo files ==== F9
     if(!hidden&&!code&&!g_exit_note.empty())playtest_layout::message_box(g_exit_note,false); // ==== demo render ==== the video is ready
     if(!hidden&&code&&!g_exit_problem.empty())playtest_layout::message_box(g_exit_problem,true);
     else if(code!=0&&!hidden)
-        playtest_layout::message_box("The game closed with an error (code "+std::to_string(code)+").\n\nSend the build number ("+build+
-                                     ") and this file to whoever gave you this build:\n"+layout->log.string(),true);
+        playtest_layout::message_box("The game closed with an error (code "+std::to_string(code)+")"+(g_exit_error.empty()?std::string("."):":\n\n"+g_exit_error)+
+                                     "\n\nSend the build number ("+build+") and this file to whoever gave you this build:\n"+layout->log.string(),true);
     skate3::render::close_watchdog_hold(false);
     return skate3::render::end_process_if_compiles_left(code); // ==== closing ==== a compile left running ends with the process
 }

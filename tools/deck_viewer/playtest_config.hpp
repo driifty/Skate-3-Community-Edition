@@ -563,7 +563,8 @@ inline Config load(const std::filesystem::path& path) {
         } else if (key == "msaa") { // ==== anti-aliasing ====
             std::string lower = value;
             std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-            if (lower == "off" || lower == "none" || lower == "no") config.msaa = 1;
+            // "0" too: a tester's hand-edited config.ini said msaa = 0 for off (2026-12-03)
+            if (lower == "off" || lower == "none" || lower == "no" || lower == "0") config.msaa = 1;
             else {
                 try {
                     std::size_t used = 0;
