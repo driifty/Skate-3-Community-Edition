@@ -1,3 +1,12 @@
+COMMUNITY EDITION: SKATE 3 CPP SPAWN FIXES PULLED IN (2026-12-03, CE bug-fix side session; branch `bugfix-nov30`; user: "Leaving
+  edit skater sometimes spawns U in the sky, Also skating around the game doesn't save your position, also the university spawn is
+  wrong it should be back a bit facing the stairs ... Do all this on skate cpp then repull the changes into the S3CE fork").
+- skate 3 cpp main 73f14711 (branch spawn-fixes f523bdcf; research/SPAWN_FIXES.md) merged in. Conflicts: main.cpp (the Edit Skater
+  capture comment: cpp's; deck_viewer_main: CE's demo / preview / Skate 2 config / Export Assets kept, cpp's last-position start-map
+  swap after them, CE's --demo-play / --demo-verify / --demo-record added to its exclusions), this file (CE's, this entry added).
+- Brings: Edit Skater return upright on the ground (AdjustSpawnPosition ray), last position kept (<profile>\last-position.txt,
+  University / Downtown / Industrial), University starts at the TU3-measured spot (308.682, 74.088, -438.965, yaw -63.29).
+
 Latest checkpoint (2026-12-01, BETTER PARTY PLAY, Claude side session for the coordinator, uncommitted): Party Play+ renamed and extended
 into Better Party Play (built-in mod, id `party-play-plus` / config `party_play_plus` kept). Installed in G:\Skate 3 recomp\Skate 3 CE GPU
 Limit (skate 3.exe SHA E2DDEB2D...0E46, sce-build.json rewritten without a BOM: a BOM made the launcher say "Unsupported executable build.", config.ini comment); rollback skate 3.exe / gamedata\sce-build.json /

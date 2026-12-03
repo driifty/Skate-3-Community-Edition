@@ -1821,6 +1821,43 @@ static std::filesystem::path local_or_private(const std::filesystem::path& relat
         return std::filesystem::path("private")/relative;
     return std::filesystem::path("local")/relative;
 }
+// ==== last position ==== (HOST; user 2026-12-03: "skating around the game doesn't save your position") Where the player last skated
+// in Port Carverton (University / Downtown / Industrial), kept beside the profile as last-position.txt: the map, and the newest respawn
+// checkpoint (82BFB1E0's recorded spot: on a surface the respawn accepts, grounded) as a position and a heading, written at most every
+// 3 s while checkpoints are recorded. The next start of the default map (the playtest's University) begins there, in that district
+// (deck_viewer_main swaps the map), instead of at the map's spawn. Retail keeps no such spot: a career loads at the last challenge's
+// locator (Progression::Data 40dd4ce8, research/SAVE_CAREER.md), so this is a HOST convenience.
+struct LastPosition{std::string map;std::array<float,3> at{};float yaw=0.f;};
+static bool last_position_district(const std::filesystem::path& map){
+    std::string s=map.stem().string();for(auto& c:s)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s=="university"||s=="downtown"||s=="industrial";
+}
+static bool last_position_same_map(const std::filesystem::path& a,const std::filesystem::path& b){
+    std::string x=a.stem().string(),y=b.stem().string();
+    for(auto& c:x)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    for(auto& c:y)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return x==y;
+}
+static std::optional<LastPosition> read_last_position(const std::filesystem::path& profile_dir){
+    skate3::io::ifstream in(profile_dir/"last-position.txt");
+    if(!in)return std::nullopt;
+    LastPosition p;bool at=false;std::string line;
+    while(std::getline(in,line)){
+        if(!line.empty()&&line.back()=='\r')line.pop_back();
+        const auto eq=line.find('=');if(eq==std::string::npos)continue;
+        const std::string key=line.substr(0,eq),value=line.substr(eq+1);
+        if(key=="map")p.map=value;
+        else if(key=="position"){std::istringstream v(value);at=static_cast<bool>(v>>p.at[0]>>p.at[1]>>p.at[2]);}
+        else if(key=="yaw"){std::istringstream v(value);if(!(v>>p.yaw))p.yaw=0.f;}
+    }
+    if(p.map.empty()||!at||!std::isfinite(p.at[0])||!std::isfinite(p.at[1])||!std::isfinite(p.at[2])||!std::isfinite(p.yaw))return std::nullopt;
+    return p;
+}
+static void write_last_position(const std::filesystem::path& profile_dir,const LastPosition& p){
+    std::error_code ec;skate3::io::create_directories(profile_dir,ec);
+    skate3::io::ofstream out(profile_dir/"last-position.txt",std::ios::trunc);
+    out<<"map="<<p.map<<"\nposition="<<p.at[0]<<' '<<p.at[1]<<' '<<p.at[2]<<"\nyaw="<<p.yaw<<'\n';
+}
 static std::filesystem::path find_upward(const std::filesystem::path& relative){
     std::error_code ec;
     for(auto dir=std::filesystem::absolute(".",ec);;dir=dir.parent_path()){
@@ -6392,6 +6429,25 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             std::cout<<"WORLD start locator "<<here_world->start_locator<<" at "<<spawn.x<<','<<spawn.y<<','<<spawn.z<<'\n';
         }
         if(spawn_override&&spawn_ground){spawn=ground(spawn);std::cout<<"WORLD arrival grounded at "<<spawn.x<<','<<spawn.y<<','<<spawn.z<<'\n';}
+        // ==== last position ==== a cold start of a Port Carverton district begins where the player last skated in it (read_last_position),
+        // set down on the ground like an arrival and facing the way the checkpoint did; not for test placements, scripts or scenes
+        const bool keep_last_position=!scene_picker&&!script_path&&party_play_arg.empty()&&mission_inspect.empty()&&last_position_district(options.map);
+        std::chrono::steady_clock::time_point last_position_written{};
+        if(keep_last_position&&!spawn_override&&!arrival)
+            if(const auto last=read_last_position(viewer::host::resolve_demo_asset(native_profile_dir));last&&last_position_same_map(last->map,options.map)){
+                spawn=ground({last->at[0],last->at[1],last->at[2]});spawn_yaw=last->yaw;
+                std::cout<<"LAST_POSITION start at "<<spawn.x<<','<<spawn.y<<','<<spawn.z<<" heading "<<last->yaw<<" deg ("<<options.map.stem().string()<<")\n";
+            }
+        // ==== University start ==== (user 2026-12-03: "the university spawn is wrong it should be back a bit facing the stairs") University's own
+        // spawn is its gamestart locator ftl_univ_02_challengelocator_01 (294.6, 74.1, -432.6, heading 114.5 deg; resolve_district_start), and
+        // the deck was dropped facing +Z (that heading never reached the drop): the skater faced the campus fence. The real game starts the
+        // player 15 m on, on the round plaza, facing back across it toward the bridge: MEASURED, the spawn standstill of the
+        // user's own TU3 session tu3-20261115-164145 (research/NATE_POP_TIMING.md 13.2: 308.682, 74.088, -438.965, yaw -63.29). Scripts
+        // and test placements keep the map's spawn.
+        if(!spawn_override&&!arrival&&mission_inspect.empty()&&!script_path&&!scene_picker&&!spawn_yaw&&last_position_same_map(options.map,"University.skate")){
+            spawn=ground({308.682f,74.088f,-438.965f});spawn_yaw=-63.29f;
+            std::cout<<"UNIVERSITY start (TU3 measured) at "<<spawn.x<<','<<spawn.y<<','<<spawn.z<<" heading -63.29 deg\n";
+        }
         // ==== teleport-respawn ==== a walk-in teleport to another world: TU3 loads the exit world, then StateLoading's SendTeleportMsg
         // (82706F50) -> SkaterManager::OnCommand case 5 82597A70 -> AdjustSpawnPosition 82598428 -> Actor::Teleport 825926F8 with the
         // Lua's isOnBoard = 1 (Teleport.ToWorldFileLocation 82D5C8F0) -> Teleporting 702 -> TeleportPlayerNow 82DB8998 (RECOVERED,
@@ -7753,9 +7809,22 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         if(arrival&&(arrival->resume_career||arrival->leave_scene)){
             const auto& saved=arrival->resume_career?session.career_transform:session.picker_transform;
             if(saved){
-                drop_at(*saved);
-                spawn={(*saved)[3][0],(*saved)[3][1],(*saved)[3][2]};
-                roots.supplied_prediction=(*saved)[3];
+                // ==== Edit Skater return ==== (user 2026-12-03: "Leaving edit skater sometimes spawns U in the sky") the spot is the deck's
+                // pose when the menu opened: mid-air, mid-bail or with the board flung away it was replayed as it was. It is now set upright
+                // (the deck's heading about +Y only) and down on the ground where TU3's AdjustSpawnPosition puts an arrival (82598428: a ray
+                // from 0.75 m above, 500 m down, + 0.15 m on a hit; the Challenge Map's location_teleport does the same).
+                rsp::Matrix deck=rf::kIdentity;
+                {
+                    float ax=(*saved)[2][0],az=(*saved)[2][2];const float len=std::sqrt(ax*ax+az*az);
+                    if(len>1e-4f){ax/=len;az/=len;}else{ax=0.f;az=1.f;}
+                    deck[0]={az,0.f,-ax,0.f};deck[2]={ax,0.f,az,0.f}; // Ri, Up, At
+                    const Vec3 at{(*saved)[3][0],(*saved)[3][1],(*saved)[3][2]};
+                    const auto hit=viewer.collision().debug_raycast({at.x,at.y+0.75f,at.z},{0.f,-1.f,0.f},500.f);
+                    deck[3]={at.x,hit?at.y+0.75f-hit->distance+0.15f:at.y,at.z,0.f};
+                }
+                drop_at(deck);
+                spawn={deck[3][0],deck[3][1],deck[3][2]};
+                roots.supplied_prediction=deck[3];
                 if(graph)graph->reset_host_trackers();
                 std::cout<<"FREEPLAY_RESTORE root="<<spawn.x<<','<<spawn.y<<','<<spawn.z<<" mode="<<(arrival->resume_career?"career":"picker-return")<<'\n';
             }
@@ -12256,6 +12325,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     ++o.insertions;const auto& e=o.history.entries().back();
                     std::cout<<"RESPAWN tick "<<lab.ticks()<<": checkpoint recorded in "<<rf::state_value(state)<<" at "<<e.transform[3][0]<<','<<e.transform[3][1]<<','
                              <<e.transform[3][2]<<" score "<<e.score<<(e.offboard?" (off board)":"")<<", "<<o.history.entries().size()<<" entries\n";
+                    if(keep_last_position&&std::chrono::steady_clock::now()-last_position_written>=std::chrono::seconds(3)){ // ==== last position ====
+                        last_position_written=std::chrono::steady_clock::now();
+                        write_last_position(viewer::host::resolve_demo_asset(native_profile_dir),
+                            LastPosition{options.map.string(),{e.transform[3][0],e.transform[3][1],e.transform[3][2]},std::atan2(e.transform[2][0],e.transform[2][2])*57.29578f});
+                    }
                 }
             }
 #endif
@@ -17894,10 +17968,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         auto& cas=viewer::host::PauseMenuHost::cas_session();cas.ensure_loaded();
                         const std::filesystem::path shown=skate3::io::exists(cas_custom)&&cas_banks_current(cas_custom)?std::filesystem::absolute(cas_custom):character_model;
                         cas_shown_revision=cas.revision;cas.shown_revision=cas.revision;cas_live_initial=true;
-                        // The spot the player stands on, for the way back (FREEPLAY_RESTORE on the leave_scene arrival), as the Free Play
-                        // picker, Call Skater and Swap Skater keep it on their way to the set. Edit Skater did not (user 2026-11-29:
-                        // "closing edit skater doesnt take me back to where i was in the map": the map came back at its start). Not from
-                        // inside the set (the body there is the set's).
+                        // The spot the player stands on, for the way back (FREEPLAY_RESTORE on the leave_scene arrival, set upright on the
+                        // ground there), as the Free Play picker, Call Skater and Swap Skater keep it on their way to the set (user 2026-11-29:
+                        // "closing edit skater doesnt take me back to where i was in the map"). Not from inside the set (the body there is the set's).
                         if(!scene_picker){
                             session.picker_transform=obo::board_pose::body_matrix(lab.body());
                             if(!session.active){session.career_map=options.map;session.career_character=character_model;session.career_transform=session.picker_transform;}
@@ -22209,6 +22282,24 @@ static int deck_viewer_main(int argc,char** argv){
         if(report){std::error_code ec;if(report->has_parent_path())skate3::io::create_directories(report->parent_path(),ec);
             skate3::io::ofstream file(*report,std::ios::trunc);file<<line<<'\n';}
         return code;
+    }
+    // ==== last position ==== (read_last_position) a plain start of the default map (University) goes to the Port Carverton district the
+    // player last skated in; run_viewer then starts at the spot. Anything that places the player itself keeps its map.
+    if(arguments.size()>=3&&last_position_same_map(arguments[2],"University.skate")){
+        static constexpr std::array<std::string_view,17> placed{"--spawn","--world","--map","--mission-inspect","--party-play","--scene-picker","--cas",
+            "--trick-guide-scene","--script-input","--script","--cosmetic-preview","--cosmetic-thumbnail","--export-asset","--replay-trace",
+            "--demo-play","--demo-verify","--demo-record"};
+        std::filesystem::path profile=local_or_private("profile");std::optional<std::filesystem::path> big;bool plain=true;
+        for(std::size_t i=3;i<arguments.size();++i){
+            if(std::find(placed.begin(),placed.end(),arguments[i])!=placed.end())plain=false;
+            if(arguments[i]=="--profile-dir"&&i+1<arguments.size())profile=arguments[i+1];
+            if(arguments[i]=="--game-data"&&i+1<arguments.size())big=arguments[i+1];
+        }
+        if(plain)if(const auto last=read_last_position(viewer::host::resolve_demo_asset(profile));
+                     last&&last_position_district(last->map)&&!last_position_same_map(last->map,arguments[2])&&viewer::map_available(last->map,big)){
+            std::cout<<"LAST_POSITION start map "<<last->map<<" (last skated there)\n";
+            arguments[2]=last->map;
+        }
     }
     if(arguments.size()>=3)try{if(const auto skater=launch_player_skater(arguments))arguments.insert(arguments.end(),{"--character",skater->string()});}
     catch(const std::exception& e){std::cerr<<"CAS_SAVE the saved skater is not used: "<<e.what()<<'\n';}
