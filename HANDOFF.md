@@ -112,6 +112,29 @@ LIVE AREAS (as of 2026-11-30; the latest entry for each is in full below; GitHub
 
 ENTRIES, NEWEST FIRST
 
+EVERYTHING MERGED + PLAYTEST (2026-12-03 evening, CE main session; user: "pull anything uncommitted/unmerged from any branch or
+upstream on GitHub into here drifty should have some Shi about the skate 2 dlc maps so, merge it all build playtest")
+- GitHub fetched (both remotes): CE origin/main = c7aeaa44 (nothing new); skate3-cpp GitHub main 87fde5f4 (Drifty's 1 Dec score parity /
+  manual camera / clean bonus HUD) is already in CE in content (re-applied by his fork's 28a6a5e0, merged 2026-12-02). NO Skate 2 DLC map
+  work is on GitHub in either repo: Drifty's branch below includes `skate2_party_play.hpp` (Skate 2 Spot Battles), which was never
+  committed. It is still only on his PC.
+- Merged into main (worktree ..\skate3-ce-merge-dec03, branch merge-spot-battle, then main fast-forwarded to 5bcc3f4b):
+  - c9f64c9f Drifty's origin/fix/ce-spot-battle-picker-layer (27 Nov): Skate 1 local Spot Battles in Party Play (skate1_challenges.*,
+    skate1_party_play.hpp; district_check --skate1-spot-battles on the user's Skate_1.iso: 26 local battles, none unresolved) and
+    A skips a Party Play cutscene. Kept from main: the Skate 1 world code (the loader adapted to main's visit_skate1_world) and Better
+    Party Play's cutscenes / 3-2-1 / LB + D-pad Up (his toggles, hud_changed and restart combo dropped). Added
+    PartyPlayScreen::Location::arrival_heading, which his code uses but never declared.
+  - febaf05d realistic-mod (Realistic Mod), 59f76ae7 optimization (Water Shader off, Debug Camera without the mod), a5adb10b
+    swap-skater-stacks (Swap Skater setups keep stacked rings / necklaces / tattoos; the port of edit-skater-no-import, recorded as
+    merged with -s ours in 5bcc3f4b).
+- Checked on the merge: build\game Release clean, ctest 239/239, launcher pytest 188.
+- Not merged: cosmetic-builder's two uncommitted tool changes (assets/tools/cosmetics_tool.cpp `skater` export,
+  tools/blender/cosmetic_garments.py `workspace`): the CE mods C session (local_5a3b49cb) commits them only on the user's word in that
+  session. Left out on purpose: skate 3 cpp pop-hunt (research only) and render-pass-dump (dev only, not for main).
+- Playtest: build-dist\playtest = build 840503 (SHA-256 D1266C4C...46E5) from main 5bcc3f4b; hidden smoke run of its exe clean
+  (exit 0, glow paint University 7 lights, Realistic Mod listed and off, spawn on board).
+- NOT pushed (27 commits ahead of GitHub c7aeaa44). For a push: push_check against both private\online and private\tas.
+
 REALISTIC MOD: SKATER XL-STYLE PHYSICS SLIDERS, MANUAL CATCH, FLICK-SPEED TRICKS (2026-12-03, branch `realistic-mod`, worktree
 ..\skate3-ce-realistic, side session of the CE main session; NOT COMMITTED; user: "make a full skatexl mod style physics sliders including
 manual catch, grind maginitisation animation speed controller with the ability to set it so that the speed of the flick effects, have all
