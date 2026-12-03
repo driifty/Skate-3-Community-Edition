@@ -66,6 +66,25 @@ class CharacterAdapterTests(unittest.TestCase):
         self.assertIn('s3_diffuse_grad(sampler2D(xe_texture3_2d_u,', body)
         self.assertIn('s3_texture_grad(sampler2D(xe_texture4_2d_u,', body)
 
+    def test_decal_fetch_takes_the_tattoo_bridge(self):
+        # ==== tattoos ==== the i_decal fetch goes through s3_decal_grad (map.frag: the part's other tattoos under the stamp sheet);
+        # the equation body still round-trips exactly.
+        source = '''void main()
+{
+    precise vec4 r = xe_uniform_float_constants.float_constants[0];
+    r += textureGrad(sampler2DArray(xe_texture6_2d_u, xe_sampler6_fff), vec3(r.xy, 0.0), r.xy, r.zw);
+    r += textureGrad(sampler2DArray(xe_texture6_2d_s, xe_sampler6_fff), vec3(r.xy, 0.0), r.xy, r.zw);
+    xe_out_fragment_data_0 = r;
+    uint test = bitfieldExtract(xe_uniform_system_constants.flags, int(16u), int(3u));
+}
+'''
+        meta = {'textures': [{'fetch': 6, 'name': 'i_decal'}],
+                'float_constants': [{'packed': 0, 'guest': 9, 'name': 'm_params[0]'}]}
+        _, body, proof = adapt('synthetic', meta, source)
+        self.assertTrue(proof['equation_roundtrip_exact'])
+        self.assertIn('s3_decal_grad(sampler2D(xe_texture6_2d_u,', body)
+        self.assertIn('s3_decal_grad(sampler2D(xe_texture6_2d_s,', body)
+
     def test_banks_preserve_inputs_and_require_maps(self):
         data = {'g_charattributes_default': {'rows': []}, 'default_sh': {'rows': []},
                 'authored_sun': {'normalized_direction': [0,1,0], 'native_sky_environment':

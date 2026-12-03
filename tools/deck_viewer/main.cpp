@@ -17129,6 +17129,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         else if(action=="search")std::cout<<"MENU_INPUT search "<<(menu->open_search()?"open":"refused (no list to search)")<<'\n'; // ==== menu search ==== Tab
                         else if(action=="clear_search")menu->clear_search(); // ==== menu search ==== Backspace
                         else if(action=="copy_code")std::cout<<"MENU_INPUT copy_code "<<(menu->copy_cas_item_code([](const std::string& t){std::cout<<"MENU_INPUT clipboard '"<<t<<"'\n";})?"copied":"refused (developer mode off or no item highlighted)")<<'\n'; // ==== item codes ==== Ctrl+C (the script's clipboard)
+                        else if(action.starts_with("drop=")){ // test aid (HOST): drop=<file> as a picture dropped on the window while Edit Skater is open (CustomLogoDrop)
+                            const auto reference=menu->cas_open()?assets::import_local_cas_graphic(std::filesystem::path(action.substr(5))):std::nullopt;
+                            std::cout<<"MENU_INPUT "<<viewer.presented_frames()<<" drop "<<(reference?"imported "+*reference:std::string("refused"))<<'\n';
+                            if(reference)menu->create_skater()->local_graphic_imported(*reference);}
                         else if(action=="spawn_picker"){if(!menu->active())menu->toggle();menu->open_spawn_picker();} // Career > Free Play's skater picker (SoloFreeskate): A enters Free Play
                         else if(action.starts_with("rpad=")){ // ==== replay editor ==== held editor pad: buttons hex; LT; RT; LX; LY; RX; RY; frames
                             std::istringstream values(action.substr(5));std::string v;std::vector<std::string> f;while(std::getline(values,v,';'))f.push_back(v);

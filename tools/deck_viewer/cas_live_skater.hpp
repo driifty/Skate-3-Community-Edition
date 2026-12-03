@@ -52,6 +52,7 @@ public:
         std::map<std::string, std::array<std::array<float, 3>, 2>> tints;  // by slot
         std::map<std::string, bool> whole;                                  // by slot: the tint multiplies the whole item (HOST)
         std::map<std::string, Stamp> stamps;                                // by slot
+        std::map<std::string, std::vector<Stamp>> tattoos;                  // ==== tattoos ==== (HOST) by slot: the zone's other tattoos
         // ==== Custom Cosmetics meshes ==== (HOST) a top with its own shape: the bare torso whose uncovered skin shows (by slot)
         struct Skin { std::uint64_t asset = 0, material = 0; };
         std::map<std::string, Skin> skins;
@@ -83,9 +84,16 @@ public:
                 if (f.size() >= 5 && f[4] == "whole") r.whole[f[1]] = true; // ==== hex colours ==== (CasSession's profile text)
                 key << line << '\n';
             } else if ((f[0] == "stamp" && f.size() >= 8) || (f[0] == "stamp_png" && f.size() >= 10)) {
+                Request::Stamp read{hex(f[2]), {std::stof(f[3]), std::stof(f[4]), std::stof(f[5]), std::stof(f[6])}, std::stoi(f[7]), {}, {}};
+                if (f[0] == "stamp_png") { read.local_png = f[8]; read.file_revision = f[9]; }
+                // ==== tattoos ==== (HOST) the last stamp line of a part is its stamp; an earlier one of the same tattoo zone is another
+                // tattoo there (CasSession::profile_text writes a zone's other tattoos first)
+                if (const auto had = r.stamps.find(f[1]); had != r.stamps.end() && had->second.zone == read.zone && (read.zone == 1 || read.zone == 2))
+                    r.tattoos[f[1]].push_back(std::move(had->second));
                 auto& stamp = r.stamps[f[1]];
-                stamp = {hex(f[2]), {std::stof(f[3]), std::stof(f[4]), std::stof(f[5]), std::stof(f[6])}, std::stoi(f[7]), {}, {}};
-                if (f[0] == "stamp_png") { stamp.local_png = f[8]; stamp.file_revision = f[9]; }
+                stamp = std::move(read);
+                static const bool trace_stamps = [] { char* e = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&e, &n, "SKATE3_CAS_TRACE") == 0 && e; std::free(e); return on; }();
+                if (trace_stamps) std::cout << "CAS_TRACE stamp " << f[1] << " material " << f[2] << " zone " << f[7] << '\n'; // diagnostic: which part a stamp decorates
                 key << line << '\n'; shape << line << '\n';
             } else if (f[0] == "male" && f.size() >= 2) { r.male = f[1] != "0"; key << line << '\n'; shape << line << '\n'; }
             else if (f[0] == "skin" && f.size() >= 4) { r.skins[f[1]] = {hex(f[2]), hex(f[3])}; key << line << '\n'; shape << line << '\n'; }
@@ -588,6 +596,13 @@ private:
             for (const float v : s.placement) key << ' ' << v;
             if (!s.local_png.empty()) key << '\t' << s.local_png << '\t' << s.file_revision;
         }
+        const auto extras = r.tattoos.find(p.slot); // ==== tattoos ==== (HOST) the zone's other tattoos: the part's tattoo chart
+        if (extras != r.tattoos.end())
+            for (const auto& t : extras->second) {
+                key << " t" << t.material << ' ' << t.zone;
+                for (const float v : t.placement) key << ' ' << v;
+                if (!t.local_png.empty()) key << '\t' << t.local_png << '\t' << t.file_revision;
+            }
         {
             std::lock_guard lock(cache_mutex_);
             if (const auto it = materials_.find(key.str()); it != materials_.end()) return it->second;
@@ -657,6 +672,17 @@ private:
                 for (const auto& [channel, id] : sm->second.textures)
                     if (channel == "decal") { in.stamp = assets::CasStamp{texture(id, "stamp"), stamp->second.placement, stamp->second.zone}; break; }
         }
+        if (extras != r.tattoos.end()) // ==== tattoos ==== (HOST) each one's sheet: a picture of the player's, else its Misc material's decal
+            for (const auto& t : extras->second) {
+                if (!t.local_png.empty()) {
+                    if (auto picture = assets::load_local_cas_graphic(t.local_png)) in.tattoos.push_back({std::move(*picture), t.placement, t.zone, true});
+                    else std::cout << "CAS_GRAPHIC " << p.slot << " tattoo unavailable: " << t.local_png << '\n';
+                    continue;
+                }
+                if (const auto tm = db_->materials.find(t.material); tm != db_->materials.end())
+                    for (const auto& [channel, id] : tm->second.textures)
+                        if (channel == "decal") { in.tattoos.push_back({texture(id, "stamp"), t.placement, t.zone}); break; }
+            }
         // ==== foreign cosmetics ==== (HOST, as skate2_skater.hpp does for a Skate 2 player's parts) a map Skate 3's effect for this
         // variant samples and the other game's material does not have (Skate 2's cloth has no specular map): a flat 1 x 1 stand-in (a dim
         // specular, a flat normal, an opaque alpha) keeps the part on its native bank, lit and shadowed like the rest

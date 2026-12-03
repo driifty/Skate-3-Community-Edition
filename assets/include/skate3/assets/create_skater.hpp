@@ -204,6 +204,17 @@ struct Record {
     void set_worn(int slot, const std::vector<int>& parts);  // the first becomes installed[slot], the rest the extras
     std::array<int, 5> locations{-1, -1, -1, -1, -1};
     std::array<std::array<float, 4>, 5> placements{};  // not reset by Customizations::Initialize (U initial contents)
+    // ==== tattoos ==== (HOST, user 2026-12-03: "allow multi tattoo, like I can with cosmetics") the tattoos worn beside a zone's own one
+    // (stamp key 3 / 4 with locations / placements[1 / 2]: what SKATER.P holds, the one the adjust screen moves): each its zone (1 upper,
+    // 2 lower), location, placement and stamp. The readable record keeps them ("tattoo" lines); the profile text gives them to the
+    // parts they decorate ("tattoo" lines), which CasLiveSkater paints on (one chart image per part, map.frag's diffuse fetch)
+    struct Tattoo {
+        int zone = 1, location = 0;
+        std::array<float, 4> placement{0.f, 1.f, -1.f, -1.f};
+        std::string path, material;
+        bool operator==(const Tattoo&) const = default;
+    };
+    std::vector<Tattoo> tattoos;
     bool topless = false;
     const Stamp* stamp(int key) const { for (const auto& s : stamps) if (s.key == key) return &s; return nullptr; }
     void set_stamp(int key, std::string path, std::string material); // SetStampInformation (replace, or append below 5)
@@ -360,6 +371,7 @@ struct CasSession {
         bool unlimited_logo_scaling = false;
         int tattoo_category = 0;                 // the Tattoo Categories row (cac_tattoo_category_order index)
         int tattoo_lower = 0;                    // +6064: 0 upper, 1 lower tattoo flow
+        int tattoo_location = 0;                 // ==== tattoos ==== (HOST) the location picked for the next tattoo (the zone's own one keeps its)
         int stamp_zone = -1;                     // +6104 the selected cac_stamp_zone, as its zone slot (0 shirt .. 4 hat)
         // tattoo preview (0x825FB718 / 0x825FB8C8): the shirt taken off (+5860) / the pants swapped for shorts (+5861) and
         // what they carried (+5864.. the shirt graphic, +5944 / +5960 the parts)
@@ -534,12 +546,17 @@ private:
     int preset_number(const cac::Collection&) const;  // Hash_0DF636FBCE4D41B0 (0 custom)
     bool stamp_menu(int menu) const;
     const std::string* local_graphic_at(int index) const;
+    const std::string* local_tattoo(int entry) const; // ==== tattoos ==== (HOST) a Custom Tattoos entry's picture (else null)
+    bool tattoo_worn(int entry) const;                // ==== tattoos ==== (HOST) the entry is worn at the location picked (X Adjust)
+    void select_tattoo(int index);                    // ==== tattoos ==== (HOST) A in a tattoo list: on / off, several at once
     void local_graphics_changed();
     void toggle_logo_scaling();
     void update_logo_footer();
     int adjust_zone(int menu) const;  // the zone slot an adjust screen (7 / 8 / 34 / 35 / 36) edits, -1 for other menus
     void begin_tattoo(bool lower, int option); // sub_825FE0E0 / sub_825FE280
     void show_location(int zone);     // the zone's camera / body for its location (0x83044528.. / 0x830445C8..)
+    void show_location(int zone, int location);
+    void adjust_tattoo(int index);    // ==== tattoos ==== (HOST) X in a tattoo list: a worn tattoo back to its adjust screen
     void set_placement(int zone, const std::array<float, 4>&); // sub_82536FA0
     void default_placement(int zone); // the region's table defaults (0x830442B8)
     void adjust_stamp(int zone, int axis, float delta); // sub_82536C40 -> 0x82C2E698
@@ -585,11 +602,13 @@ private:
     int toggled_part_ = -1;           // ==== multi-select ==== (HOST) the item A just turned on / off: its list tile is highlighted, but not previewed
     bool logo_buttons_multi_ = false; // ==== multi-select ==== (HOST) the strip shown is the ring / necklace list's (X Colour)
     bool logo_buttons_filter_ = false; // ==== foreign cosmetics ==== (HOST) the strip shown has the part list's "Y Filter"
+    bool logo_buttons_tattoo_ = false; // ==== tattoos ==== (HOST) the strip shown is the tattoo list's (A Toggle, X Adjust)
     std::uint64_t filter_revision_ = 0; // ==== foreign cosmetics ==== CasSession::filter_revision this screen last built its list for
     CosmeticSources list_sources_{0};   // ==== foreign cosmetics ==== the sources the open part list has items of (before the Y filter): Y works where it holds more than one
     std::size_t imported_logo_count_ = 0;
     double import_popup_delay_ = 0.0;
     std::string last_imported_logo_;
+    std::string imported_tattoo_; // ==== tattoos ==== (HOST) the picture just dropped in the tattoo screens (its local-png reference)
 };
 
 } // namespace skate3::assets

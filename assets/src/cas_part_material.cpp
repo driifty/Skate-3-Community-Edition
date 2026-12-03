@@ -231,6 +231,98 @@ bool finite(std::span<const float> v) { return std::all_of(v.begin(), v.end(), [
 
 } // namespace
 
+// cas_build.custom_graphic, from 0x82C2E3A8: U = s (c u - n v) + .5, V = 2 s (n u + c v) + .5 about the placement's translation
+// (a local picture: V gain 1, cas_stamp_v_gain)
+std::array<double, 6> cas_stamp_map(const CasStamp& stamp) {
+    const auto& q = stamp.placement;
+    const double rot = text_double(q[0]), scale = text_double(q[1]), u0 = text_double(q[2]) - .5, v0 = text_double(q[3]) - .5;
+    const double c = std::cos(rot), s = std::sin(rot);
+    const double v_scale = cas_stamp_v_gain(stamp.local_png) * scale;
+    return {scale * c, -scale * s, scale * (c * u0 - s * v0) + .5, v_scale * s, v_scale * c, v_scale * (s * u0 + c * v0) + .5};
+}
+
+CasTattooChart cas_tattoo_chart(std::span<const CasStamp> tattoos) {
+    struct Placed { const SkateTexture* sheet; std::array<double, 6> m; double x0, y0, x1, y1; bool picture; }; // the chart box it covers (0..1)
+    std::vector<Placed> placed;
+    double texels = 0; // the sheet texels one chart width holds, the sharpest tattoo's
+    for (const auto& t : tattoos) {
+        const auto& d = t.decal;
+        if (!d.width || !d.height || d.rgba.size() != std::size_t(d.width) * d.height * 4) continue;
+        const auto m = cas_stamp_map(t);
+        const double det = m[0] * m[4] - m[1] * m[3];
+        if (!std::isfinite(det) || std::abs(det) < 1e-9) continue;
+        Placed p{&d, m, 1, 1, 0, 0, t.local_png};
+        static constexpr std::array<std::array<double, 2>, 4> corners{{{0, 0}, {1, 0}, {0, 1}, {1, 1}}};
+        for (const auto& [su, sv] : corners) { // the sheet's corners back on the chart
+            const double a = su - m[2], b = sv - m[5];
+            const double u = (m[4] * a - m[1] * b) / det, v = (-m[3] * a + m[0] * b) / det;
+            p.x0 = std::min(p.x0, u); p.y0 = std::min(p.y0, v); p.x1 = std::max(p.x1, u); p.y1 = std::max(p.y1, v);
+        }
+        if (p.x1 <= 0 || p.y1 <= 0 || p.x0 >= 1 || p.y0 >= 1) continue; // off the chart
+        texels = std::max({texels, std::hypot(m[0] * d.width, m[3] * d.height), std::hypot(m[1] * d.width, m[4] * d.height)});
+        placed.push_back(p);
+    }
+    CasTattooChart out;
+    if (placed.empty()) return out;
+    unsigned size = 256;
+    while (size < 2048 && size < texels) size *= 2;
+    const std::size_t texel_count = std::size_t(size) * size;
+    const bool pictures = std::any_of(placed.begin(), placed.end(), [](const Placed& p) { return p.picture; });
+    std::vector<float> ink(texel_count * 3, 1.f);                         // the skin's multiplier
+    std::vector<float> colour(pictures ? texel_count * 4 : 0, 0.f);        // the pictures' colours, premultiplied
+    for (const auto& p : placed) {
+        const auto& d = *p.sheet;
+        const auto texel = [&](int x, int y, int k) {
+            x = std::clamp(x, 0, int(d.width) - 1); y = std::clamp(y, 0, int(d.height) - 1);
+            return d.rgba[(std::size_t(y) * d.width + std::size_t(x)) * 4 + std::size_t(k)] / 255.f;
+        };
+        const int x0 = std::max(0, int(std::floor(p.x0 * size))), x1 = std::min(int(size) - 1, int(std::ceil(p.x1 * size)));
+        const int y0 = std::max(0, int(std::floor(p.y0 * size))), y1 = std::min(int(size) - 1, int(std::ceil(p.y1 * size)));
+        for (int y = y0; y <= y1; ++y)
+            for (int x = x0; x <= x1; ++x) {
+                const double u = (x + .5) / size, v = (y + .5) / size;
+                const double su = p.m[0] * u + p.m[1] * v + p.m[2], sv = p.m[3] * u + p.m[4] * v + p.m[5];
+                if (su < 0 || su > 1 || sv < 0 || sv > 1) continue;
+                const double fx = su * d.width - .5, fy = sv * d.height - .5; // bilinear, the sheet's edge texels repeating
+                const int ix = int(std::floor(fx)), iy = int(std::floor(fy));
+                const float ax = float(fx - ix), ay = float(fy - iy);
+                float s[4] = {0, 0, 0, 0}; // premultiplied, so a clear texel's colour does not bleed in
+                for (int j = 0; j < 2; ++j)
+                    for (int i = 0; i < 2; ++i) {
+                        const float wgt = (i ? ax : 1 - ax) * (j ? ay : 1 - ay), a = texel(ix + i, iy + j, 3);
+                        for (int k = 0; k < 3; ++k) s[k] += wgt * a * texel(ix + i, iy + j, k);
+                        s[3] += wgt * a;
+                    }
+                const std::size_t at = std::size_t(y) * size + std::size_t(x);
+                for (int k = 0; k < 3; ++k) ink[at * 3 + std::size_t(k)] *= 1 - (s[3] - s[k]); // lerp(1, rgb, a), filtered premultiplied
+                if (p.picture) {
+                    float* dst = &colour[at * 4];
+                    for (int k = 0; k < 4; ++k) dst[k] = s[k] + dst[k] * (1 - s[3]); // over
+                }
+            }
+    }
+    const auto byte = [](float f) { return std::uint8_t(std::lround(std::clamp(f, 0.f, 1.f) * 255)); };
+    out.ink.name = "tattoo_ink";
+    out.ink.width = out.ink.height = size;
+    out.ink.rgba.resize(texel_count * 4);
+    for (std::size_t i = 0; i < texel_count; ++i) {
+        for (std::size_t k = 0; k < 3; ++k) out.ink.rgba[i * 4 + k] = byte(ink[i * 3 + k]);
+        out.ink.rgba[i * 4 + 3] = 255;
+    }
+    if (pictures) {
+        out.colour.name = "tattoo_colour";
+        out.colour.width = out.colour.height = size;
+        out.colour.rgba.assign(texel_count * 4, 0);
+        for (std::size_t i = 0; i < texel_count; ++i) {
+            const float a = colour[i * 4 + 3];
+            if (a <= 0) continue;
+            for (std::size_t k = 0; k < 3; ++k) out.colour.rgba[i * 4 + k] = byte(colour[i * 4 + k] / a);
+            out.colour.rgba[i * 4 + 3] = byte(a);
+        }
+    }
+    return out;
+}
+
 // ------------------------------------------------------------------ the bank context
 struct CasBankProgram {
     std::uint32_t id{};                 // program_id(<effect>_defaultPS): the GLSL dispatch key (bank word 7)
@@ -472,12 +564,7 @@ CasPartMaterial build_cas_part_material(const CasPartMaterialInput& in, const Ca
     // zone's i_customGraphic (cas_build.custom_graphic, from 0x82C2E3A8: U = s (c u - n v) + .5, V = 2 s (n u + c v) + .5).
     const bool stamped = in.stamp && in.stamp->decal.width && (w[10] & (1u << 4));
     if (stamped) {
-        const auto& q = in.stamp->placement;
-        const double rot = text_double(q[0]), scale = text_double(q[1]), u0 = text_double(q[2]) - .5, v0 = text_double(q[3]) - .5;
-        const double c = std::cos(rot), s = std::sin(rot);
-        const double v_scale = cas_stamp_v_gain(in.stamp->local_png) * scale;
-        const double map[6] = {scale * c, -scale * s, scale * (c * u0 - s * v0) + .5,
-                               v_scale * s, v_scale * c, v_scale * (s * u0 + c * v0) + .5};
+        const auto map = cas_stamp_map(*in.stamp);
         w[12] = std::uint32_t(in.stamp->zone + 1);
         w[13] = in.stamp->local_png; // host decal highlight handling in map.frag
         for (int k = 0; k < 6; ++k) w[20 + std::size_t(k)] = std::bit_cast<std::uint32_t>(static_cast<float>(map[k]));
@@ -496,6 +583,12 @@ CasPartMaterial build_cas_part_material(const CasPartMaterialInput& in, const Ca
     SkateTexture blank; blank.width = blank.height = 1; blank.rgba.assign(4, 0); // a 1x1 transparent black
     add(9, stamped ? in.stamp->decal : blank); // i_decal: the stamp sheet, else none
     add(10, blank);                            // i_decal2: no producer recovered (as the default banks)
+    // ==== tattoos ==== (HOST) the other tattoos' charts, for a program that samples i_decal (the zone's own tattoo's path, map.frag)
+    if ((w[10] & (1u << 4)) && !in.tattoos.empty())
+        if (auto chart = cas_tattoo_chart(in.tattoos); chart.ink.width) {
+            add(16, std::move(chart.ink));
+            if (chart.colour.width) add(17, std::move(chart.colour));
+        }
 
     // The approximate path's base colour (the native path reads the bank): extract_default_skater.build_composite_images
     // (the diffuse; Hair takes its alpha map's A, or its luminance when A is all 255, multiplied into the diffuse alpha)

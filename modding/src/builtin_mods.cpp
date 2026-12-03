@@ -2040,7 +2040,7 @@ const std::vector<Entry>& entries() {
             make_mod<CleanReplays>);
         add("custom-logos", "custom_logos", "Custom Logos", "1.0.0",
             "Your own PNG, JPEG and MP4 graphics on shirts, decks and hats: drop them on the game while Edit Skater is open, then pick them "
-            "under Custom Logos. Also adds Control Settings > Mouse Lock.",
+            "under Custom Logos. The pictures are tattoos too (Custom Tattoos). Also adds Control Settings > Mouse Lock.",
             make_mod<CustomLogos>);
         add("graphics-overhaul", "graphics_overhaul", "Graphics Overhaul", "1.11.1",
             "Dynamic lighting and shadows, custom HDRI skies (drop an .hdr or .exr on the game), street lamps that light up at night, live "

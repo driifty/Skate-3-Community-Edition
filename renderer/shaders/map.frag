@@ -324,6 +324,20 @@ vec4 s3_native_constant(uint id,int guest){
 vec4 s3_host_diffuse_tint = vec4(1.0);
 #define s3_diffuse_grad(image,p,dx,dy) (textureGrad(image,(p).xy,dx,dy)*s3_host_diffuse_tint)
 #define s3_diffuse_lod(image,p,lod) (textureLod(image,(p).xy,lod)*s3_host_diffuse_tint)
+// ==== tattoos ==== (HOST, user 2026-12-03: "allow multi tattoo") the i_decal fetches (tools/generate_character_shader.py) with the
+// part's other tattoos: cacstamp_skin multiplies the skin by lerp(1, decal.rgb, decal.a), and the part's tattoo ink chart (bank word
+// 15, assets::cas_tattoo_chart: the second-UV square, the others' multiplier, white where none is) at this fragment's second UV
+// multiplies that, so the program inks them all as it inks its own. Only parts with others (the chart): the rest fetch as retail.
+// main() sets the charts and their UV footprint (taken outside the program's branches) before the program runs; 0 = none.
+uint s3_host_tattoos = 0u, s3_host_tattoo_colours = 0u;
+vec2 s3_host_tattoo_dx = vec2(0.0), s3_host_tattoo_dy = vec2(0.0);
+vec4 s3_with_tattoos(vec4 decal){
+    if(s3_host_tattoos==0u)return decal;
+    const vec3 other=textureGrad(sampler2D(textures[nonuniformEXT(s3_host_tattoos)],samplers[0]),native_uv2,s3_host_tattoo_dx,s3_host_tattoo_dy).rgb;
+    return vec4(mix(vec3(1.0),decal.rgb,decal.a)*other,1.0);
+}
+#define s3_decal_grad(image,p,dx,dy) s3_with_tattoos(textureGrad(image,(p).xy,dx,dy))
+#define s3_decal_lod(image,p,lod) s3_with_tattoos(textureLod(image,(p).xy,lod))
 #include "character_native.glsl"
 #endif
 #endif
@@ -1827,6 +1841,8 @@ void main() {
         if(s3_host_light_register==0u){const uint sun_register=s3_native_word(m3.w,16);if(sun_register!=0u)dynamic_sun=strip4(m3.w,32+4*int(sun_register-1u)).xyz;}
         { const vec4 whole_tint=unpackUnorm4x8(s3_native_word(m3.w,14)); // ==== hex colours ==== the whole-item tint (s3_diffuse_grad)
           s3_host_diffuse_tint=whole_tint.a>0.5?vec4(whole_tint.rgb,1.0):vec4(1.0); }
+        s3_host_tattoos=s3_native_texture(m3.w,15);s3_host_tattoo_colours=s3_native_texture(m3.w,19); // ==== tattoos ==== the others' charts
+        s3_host_tattoo_dx=dFdx(native_uv2);s3_host_tattoo_dy=dFdy(native_uv2);
         // SkaterPresEntity / CACPresEntity::Update 0x827823D8: `skatepark` while RenderMan+0x34786 (the world's IsSkatePark, the
         // frame's park_flags.x), else `default` (research/SHADOWS.md 10, RECOVERED); an effect without one keeps its program.
 #ifdef SKATE3_NATIVE_LAMP_SPECULAR
@@ -1840,6 +1856,12 @@ void main() {
 #endif
         vec4 result=s3_frame.park_flags.x!=0u?s3_native_character_program(s3_native_character_skatepark(s3_native_word(m3.w,7)),m3.w,inputs)
                                              :s3_native_character(m3.w,inputs);
+        if(s3_host_tattoo_colours!=0u){ // ==== tattoos ==== the player's pictures among the others: their colours, as for the zone's own below
+            const vec4 ink=textureGrad(sampler2D(textures[nonuniformEXT(s3_host_tattoo_colours)],samplers[0]),native_uv2,s3_host_tattoo_dx,s3_host_tattoo_dy);
+            const float ink_peak=max(ink.r,max(ink.g,ink.b));
+            const float brightness=clamp(max(result.r,max(result.g,result.b)),0.0,1.0);
+            if(ink_peak>0.0)result.rgb=mix(result.rgb,(ink.rgb/ink_peak)*brightness,ink.a);
+        }
         if(stamp_zone!=0u&&stamp_zone<=5u&&s3_native_word(m3.w,13)==1u){
             // Native lighting can clip the decal's channels independently. Keep
             // its visible brightness and restore the imported RGB proportions.

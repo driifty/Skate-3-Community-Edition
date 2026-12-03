@@ -11,6 +11,7 @@
 #include "skate3/assets/create_skater.hpp"
 #include "skate3/assets/custom_cosmetics.hpp"
 #include "skate3/assets/foreign_cosmetics.hpp"
+#include "skate3/assets/profile_save.hpp"
 #include "skate3/assets/skater_model.hpp"
 #include "skate3/io/long_path.hpp"
 
@@ -61,6 +62,34 @@ int main(int argc, char** argv) {
                          ("skate3-custom-cosmetics-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     std::error_code ec;
     fs::remove_all(tmp, ec);
+    {   // ==== tattoos ==== (user 2026-12-03: "allow multi tattoo") cas_tattoo_chart: each tattoo through its placement map on the
+        // second-UV square; the ink chart multiplies (cacstamp_skin: skin x lerp(1, rgb, a)), white elsewhere; the colour chart holds
+        // the player's pictures only, the later over the earlier
+        const auto sheet = [](std::uint8_t r, std::uint8_t g, std::uint8_t b) {
+            SkateTexture t;
+            t.width = t.height = 2;
+            for (int i = 0; i < 4; ++i) t.rgba.insert(t.rgba.end(), {r, g, b, 255});
+            return t;
+        };
+        // (the placement's translation t puts the sheet's middle at .5 - t: U = s (u - (.5 - t)) + .5)
+        const CasStamp red{sheet(255, 0, 0), {0.f, 2.f, .25f, .25f}, 1, true}; // U = 2u, V = 2v: the chart's first quarter
+        const auto px = [](const SkateTexture& t, unsigned x, unsigned y) { const auto* p = &t.rgba[(std::size_t(y) * t.width + x) * 4]; return std::array<int, 4>{p[0], p[1], p[2], p[3]}; };
+        const std::array<int, 4> white{255, 255, 255, 255}, black{0, 0, 0, 255}, r{255, 0, 0, 255}, b{0, 0, 255, 255};
+        const auto one = cas_tattoo_chart(std::vector<CasStamp>{red});
+        check(one.ink.width == 256 && one.ink.height == 256 && px(one.ink, 64, 64) == r && px(one.ink, 192, 192) == white &&
+                  px(one.ink, 64, 192) == white && px(one.ink, 192, 64) == white,
+              "tattoo chart: one tattoo's ink where its placement puts it, white elsewhere");
+        check(one.colour.width == 256 && px(one.colour, 64, 64) == r && px(one.colour, 192, 192)[3] == 0, "tattoo chart: a picture's colours, clear elsewhere");
+        CasStamp blue{sheet(0, 0, 255), {0.f, 2.f, 0.f, 0.f}, 1, true}; // the middle quarter (.25 .. .75), over the red one's corner
+        const auto two = cas_tattoo_chart(std::vector<CasStamp>{red, blue});
+        check(px(two.ink, 32, 32) == r && px(two.ink, 120, 120) == black && px(two.ink, 180, 180) == b, "tattoo chart: inks multiply where they meet");
+        check(px(two.colour, 120, 120) == b, "tattoo chart: the later picture's colours over the earlier's");
+        blue.local_png = false; // a retail sheet: V twice as fast (cas_stamp_v_gain), half as tall on the chart; no colour chart
+        const auto retail = cas_tattoo_chart(std::vector<CasStamp>{blue});
+        check(px(retail.ink, 128, 128) == b && px(retail.ink, 128, 90) == white && px(retail.ink, 90, 128) == b && retail.colour.width == 0,
+              "tattoo chart: a retail sheet's V gain, ink only");
+        check(cas_tattoo_chart(std::vector<CasStamp>{}).ink.width == 0, "tattoo chart: none without tattoos");
+    }
     {   // ==== meshes ==== tie_custom_cosmetic_skin: a skin's open edge along the head's lower edge takes the head's place, weights,
         // shapes and normal there; its other points stay as they were
         const auto vertex = [](float x, float y, float z, std::array<float, 3> t, std::array<float, 3> b) {
@@ -491,6 +520,52 @@ int main(int argc, char** argv) {
                 fs::remove(stamp);
                 write_text(profile, "select\tOuterTorso\t" + hex16(skate1_top) + '\t' + hex16(base_id) + "\n");
                 check(!custom_cosmetics_build_current(skater), "stamp: none, and the profile names a Skate 1 item: built before the stamps");
+            }
+            { // ==== Custom Cosmetics meshes ==== (user 2026-12-03: "the skin exposed on the crop tops don't allow custom tattoos on the
+              // stomach/back area") a woman in a shaped top (the crop wear style) with an upper tattoo: the skin it leaves bare takes it
+                ProfileSave profile;
+                profile.open(tmp / "crop_profile");
+                CasSession s;
+                s.sources = sources;
+                s.recipe_db = sources->db;
+                s.db_big = game / "big" / "db.big";
+                s.data_dir = tmp / "crop_data";
+                s.record_path = tmp / "crop_profile" / "record.txt";
+                s.profile = &profile;
+                if (s.ensure_loaded()) {
+                    s.new_player(false);
+                    int crop = -1;
+                    for (const int i : s.parts.by_slot[cac::outer_torso])
+                        if (is_custom_cosmetic_model(std::strtoull(s.parts.parts[static_cast<std::size_t>(i)].model.c_str(), nullptr, 16))) { crop = i; break; }
+                    check(crop >= 0, "crop tattoo: a part in the crop wear style");
+                    if (crop >= 0) {
+                        s.record.installed[cac::outer_torso] = crop;
+                        s.record.set_stamp(3, "tattoo_test", "00000000deadbeef");
+                        s.record.placements[1] = {0.f, 2.f, .1f, .2f};
+                        const auto text = s.profile_text();
+                        check(text.find("skin\tOuterTorso\t") != std::string::npos && text.find("stamp\tArm\t00000000deadbeef") != std::string::npos &&
+                                  text.find("stamp\tOuterTorsoSkin\t00000000deadbeef") != std::string::npos,
+                              "crop tattoo: the upper tattoo on the arms and on the skin the crop leaves bare");
+                        s.record.topless = true;
+                        check(s.profile_text().find("stamp\tOuterTorsoSkin\t") == std::string::npos, "crop tattoo: topless, on the bare torso only");
+                        // ==== tattoos ==== (user 2026-12-03: "allow multi tattoo") a zone's other tattoos: stamp lines of the same part before
+                        // the zone's own (a reader keeps the last as the stamp), on the skin the crop leaves bare too
+                        s.record.topless = false;
+                        s.record.tattoos = {{1, 2, {.5f, 3.f, .3f, .4f}, "tattoo_two", "00000000deadbee1"},
+                                            {2, 0, {0.f, 2.f, .5f, .5f}, "tattoo_leg", "00000000deadbee2"}};
+                        const auto many = s.profile_text();
+                        const auto own = many.find("stamp\tArm\t00000000deadbeef"), other = many.find("stamp\tArm\t00000000deadbee1");
+                        check(other != std::string::npos && own != std::string::npos && other < own &&
+                                  many.find("stamp\tOuterTorsoSkin\t00000000deadbee1") < many.find("stamp\tOuterTorsoSkin\t00000000deadbeef") &&
+                                  many.find("stamp\tLeg\t00000000deadbee2\t0\t2\t0.5\t0.5\t2") != std::string::npos,
+                              "tattoos: the others before the zone's own, on its part (and the bare skin), the lower one on the legs");
+                        s.record.save(s.record_path, s.parts);
+                        cac::Record back;
+                        check(back.load(s.record_path, s.parts) && back.tattoos == s.record.tattoos && back.stamp(3) && back.stamp(3)->path == "tattoo_test",
+                              "tattoos: record.txt keeps them");
+                        s.record.tattoos.clear();
+                    }
+                } else std::printf("SKIP: crop tattoo (no Edit Skater session: db.big?)\n");
             }
             const auto first = std::vector<CustomCosmetic>(items.begin(), items.end());
             const auto again = open_cas_sources(cac, {}, &game_paths);

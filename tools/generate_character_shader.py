@@ -94,11 +94,13 @@ def adapt(name, meta, source, bank_meta=None):
     # ==== hex colours ==== (HOST) the diffuse map's fetches go through s3_diffuse_grad / _lod (map.frag): the same fetch times the
     # part's host whole-item tint (bank word 14; white without one), so a recoloured item that has no colour mask of its own is
     # multiplied on the GPU instead of in a copy of its texture. A resource bridge like the one above; the ALU is not touched.
+    # ==== tattoos ==== (HOST) the i_decal fetches through s3_decal_grad / _lod (map.frag): the stamp sheet's texel with the part's other
+    # tattoos (its tattoo chart, bank word 15) composited under it, so the program inks every tattoo as it inks the zone's own.
     projected_rewrites = []
     for tf, role in {t['fetch']: t['name'] for t in meta['textures']}.items():
-        if role not in ('skateparkProjectedLightmap', 'i_diffuse'):
+        if role not in ('skateparkProjectedLightmap', 'i_diffuse', 'i_decal'):
             continue
-        bridge = 's3_projected' if role == 'skateparkProjectedLightmap' else 's3_diffuse'
+        bridge = {'skateparkProjectedLightmap': 's3_projected', 'i_diffuse': 's3_diffuse', 'i_decal': 's3_decal'}[role]
         for token in dict.fromkeys(re.findall(r'\bxe_texture' + str(tf) + r'_\w+', body)):
             for op in ('grad', 'lod'):
                 old, new = f's3_texture_{op}(sampler2D({token},', f'{bridge}_{op}(sampler2D({token},'

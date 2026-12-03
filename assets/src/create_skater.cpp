@@ -564,6 +564,7 @@ bool Record::load(const std::filesystem::path& file, const PartDb& db) {
     installed.fill(-1);
     for (auto& e : extras) e.clear();
     stamps.clear();
+    tattoos.clear();
     std::string line;
     while (std::getline(in, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
@@ -592,6 +593,8 @@ bool Record::load(const std::filesystem::path& file, const PartDb& db) {
             if (z < placements.size()) for (std::size_t k = 0; k < 4; ++k) placements[z][k] = static_cast<float>(num(2 + k));
         } else if (c[0] == "topless") topless = num(1) != 0.0;
         else if (c[0] == "body" && c.size() >= 2) body = c[1];
+        else if (c[0] == "tattoo" && c.size() >= 9 && (num(1) == 1.0 || num(1) == 2.0)) // ==== tattoos ==== (HOST) zone, location, placement, material, path
+            tattoos.push_back({static_cast<int>(num(1)), static_cast<int>(num(2)), {static_cast<float>(num(3)), static_cast<float>(num(4)), static_cast<float>(num(5)), static_cast<float>(num(6))}, c[8], c[7]});
     }
     return true;
 }
@@ -615,6 +618,9 @@ void Record::save(const std::filesystem::path& file, const PartDb& db) const {
         out << "placement\t" << z << '\t' << placements[z][0] << '\t' << placements[z][1] << '\t' << placements[z][2] << '\t' << placements[z][3] << '\n';
     out << "topless\t" << (topless ? 1 : 0) << '\n';
     out << "body\t" << body << '\n';
+    for (const auto& t : tattoos) // ==== tattoos ==== (HOST)
+        out << "tattoo\t" << t.zone << '\t' << t.location << '\t' << t.placement[0] << '\t' << t.placement[1] << '\t' << t.placement[2] << '\t'
+            << t.placement[3] << '\t' << t.material << '\t' << t.path << '\n';
 }
 void Record::set_stamp(int key, std::string path, std::string material) { // Customizations::SetTextureStampInfo 0x82C2C9A0
     for (auto& s : stamps) if (s.key == key) { s.path = std::move(path); s.material = std::move(material); return; }
@@ -776,6 +782,9 @@ constexpr OptionDef kOptions[] = {
     // ==== marquee items ==== (HOST, user 2026-12-02: "we will be adding the custom shi like the cigerettes and backpacks") the Props list,
     // in Accessories: what the marquee characters hold and carry (Skate 3's Equipment slot, several at once), on the whole skater's camera
     {"#Props", nullptr, 10, f_props, "", 0, 0xAD454A0ECD0E2EDFull, 0xAD454A0ECD0E2EDFull}, // 123 HOST
+    // ==== tattoos ==== (HOST, user 2026-12-03: "allow a person while on tattoo editor to just be able to drag a png in and it then be a
+    // tattoo you can use that shows up in the list") the last tattoo category: the player's own pictures (the Custom Logos folder)
+    {"#Custom Tattoos", "#Your own pictures: drop PNG or JPG files into the game window", -1, f_none, "option", 0, 0, 0}, // 124 HOST
 };
 constexpr int kOptionCount = static_cast<int>(std::size(kOptions));
 struct MenuDef { const char* name; const char* title; int layout, shop, a_text, b_type; std::vector<int> options; };
@@ -788,7 +797,9 @@ const std::array<MenuDef, CasSession::FeState::menu_count> kMenus{{
     {"Skateboards", "ID_CAC_SKATEBOARDS_TITLE", 0, 1, 1, 2, {15, 16, 17}},
     {"TattooUpperRegions", "ID_CAC_UPPER_BODY_TATTOO", 0, 2, 1, 2, {27, 28, 29, 30}},
     {"TattooLowerRegions", "ID_CAC_LOWER_BODY_TATTOO", 0, 2, 1, 2, {31, 32}},
-    {"TattooCategories", "ID_CAC_TATTOOS_TITLE", 0, 2, 1, 0, {}},
+    // retail B type 0 (no way back: a tattoo was picked, or removed, to leave). ==== tattoos ==== (HOST) B Back: the adjust screen's A
+    // now returns to the tattoo list, so this is the way out (pop puts the shirt / pants back)
+    {"TattooCategories", "ID_CAC_TATTOOS_TITLE", 0, 2, 1, 2, {}},
     {"TattooUpperAdjust", "ID_CAC_GRAPHIC_ADJUST", 5, 2, 2, 3, {}},
     {"TattooLowerAdjust", "ID_CAC_GRAPHIC_ADJUST", 5, 2, 2, 3, {}},
     {"Piercings", "ID_CAC_PIERCINGS_TITLE", 0, 1, 1, 2, {35, 36, 37, 38, 39, 40, 41, 42}},
@@ -830,6 +841,11 @@ enum MenuId : int {
 constexpr std::uint64_t kStanding = 0xAD454A0ECD0E2EDFull; // cac_camera / cac_body "standing"
 constexpr std::uint64_t kTopsCamera = 0x1CDBC33D837B77BFull; // the cac_camera of the T-Shirts .. Sweaters lists (kOptions 5..9)
 constexpr int kRemove = -2;                                 // the remove entry of a part list (FrontEndState_CaC+6788)
+// ==== tattoos ==== (HOST) a picture of the player's own in the Custom Tattoos list (stamps_): kLocalTattoo - its index in
+// fe.local_graphics; and fe.tattoo_category while that list is shown
+constexpr int kLocalTattoo = -1000;
+constexpr int kCustomTattoos = -2;
+constexpr int kCustomTattoosOption = 124;
 
 // The unlocks UpdatePartsList hides until granted, built per list as the filters' Init does (only names the part database holds:
 // CACDBStringContainer::GetIndex != 0xFFFF): Special Filter 0x825F33A0 over the names at 0x8302676C (cac_throwback_pack_inventory,
@@ -1152,6 +1168,11 @@ struct Assembler {
             // ==== body base ==== (HOST) a bare torso of another game than the body's: the body's own
             if (o && o->flag(is_skinned) && !body_part(*o))
                 if (const int b = bare_torso_for(o->fields[gender], tone, normal); b >= 0) o = part(b);
+            // (HOST, user 2026-12-03: "taking your shirt off when female puts the male arms on") a bare torso (the whole-torso mesh, arms
+            // included) of the other gender: the skater's own. The remove entry took the bare torso of the arms' gender, and the arms are a
+            // man's while she wears a man's top (a Skate 2 or marquee one): his torso and arms on her
+            if (const auto own = id(rec.male ? "male" : "female"); o && o->flag(is_skinned) && o->fields[gender] != own)
+                if (const int b = bare_torso_for(own, tone, normal); b >= 0) o = part(b);
             const Part* in = inner_required(o, part(pl[inner_torso]));
             int a = arm_for_torso(in, tone, normal);
             if (a < 0) a = arm_for_torso(o, tone, normal);
@@ -1767,9 +1788,17 @@ bool CasSession::ensure_loaded() {
         // (a preset picked for an item tinted whole is stored as hex, and a hex within 1.5 / 255 of a preset reads back as the preset)
         skate3::io::ifstream txt(record_path);
         std::array<bool, slot_count> first_matches{}; // ==== multi-select ==== (HOST) the readable record's first part of a slot is the save's
+        std::map<int, std::string> txt_stamps;        // ==== tattoos ==== (HOST) the readable record's own stamps (key -> path)
+        std::vector<cac::Record::Tattoo> txt_tattoos;
         for (std::string line; std::getline(txt, line);) {
             if (!line.empty() && line.back() == '\r') line.pop_back();
             const auto c = split(line, '\t');
+            if (c.size() == 4 && c[0] == "stamp") { txt_stamps[std::atoi(c[1].c_str())] = c[2]; continue; }
+            if (c.size() >= 9 && c[0] == "tattoo" && (c[1] == "1" || c[1] == "2")) {
+                txt_tattoos.push_back({std::atoi(c[1].c_str()), std::atoi(c[2].c_str()),
+                                       {std::stof(c[3]), std::stof(c[4]), std::stof(c[5]), std::stof(c[6])}, c[8], c[7]});
+                continue;
+            }
             if (c.size() >= 4 && (c[0] == "part" || c[0] == "extra")) {
                 // the save holds only a slot's first ring / necklace: the others of the readable record are worn with it as
                 // long as it is still the save's (another save's record.txt adds nothing)
@@ -1789,6 +1818,13 @@ bool CasSession::ensure_loaded() {
             if (z >= shoes_colour_slot) now = c[2];
             else if (hex_colour(c[2]) && z != 7 && z != 8)
                 if (const auto* near = colour_preset(attrib, z, c[2]); now == c[2] || (near && near->name == now)) now = c[2];
+        }
+        // ==== tattoos ==== (HOST) the save holds a zone's own tattoo only: the readable record's other tattoos of that zone are worn with
+        // it as long as it is still the save's (another save's record.txt adds none)
+        for (const auto& t : txt_tattoos) {
+            const int key = t.zone == 1 ? 3 : 4;
+            const auto* own = record.stamp(key);
+            if (const auto at = txt_stamps.find(key); own && at != txt_stamps.end() && at->second == own->path) record.tattoos.push_back(t);
         }
     }
     if (!have && record.load(record_path, parts)) {
@@ -2074,6 +2110,7 @@ void CasSession::new_player(bool male) {
     rec.morphs = default_morphs;
     rec.truck = rec.wheel = .7f;
     rec.stamps.clear(); // I: a new player carries no stamps
+    rec.tattoos.clear(); // ==== tattoos ==== (HOST)
     rec.locations.fill(-1);
     rec.topless = false;
     rec.body = "average";
@@ -2126,9 +2163,10 @@ bool CasSession::bare_torso() {
     const auto a = body_assembler(parts, record); // ==== body base ==== the body's own bare torso
     const Part* ref = a.part(record.installed[arm]);
     if (!ref) return false;
+    const auto own = parts.index(record.male ? "male" : "female"); // the skater's gender, not the arms' (bare_torso_part)
     for (const int i : parts.by_slot[outer_torso]) {
         const auto& p = parts.parts[static_cast<std::size_t>(i)];
-        if (!p.flag(is_skinned) || p.fields[gender] != ref->fields[gender] || !a.body_part(p)) continue;
+        if (!p.flag(is_skinned) || p.fields[gender] != own || !a.body_part(p)) continue;
         const int id = a.alternate_skin(i, ref->fields[skin_tone], ref->fields[skin_normal]);
         if (id < 0) return false;
         record.installed[outer_torso] = id;
@@ -2266,19 +2304,41 @@ std::string record_profile_text(const PartDb& parts, const AttribDb& attrib, con
     // ==== Custom Cosmetics meshes ==== (HOST) a top with its own shape shows the body's skin wherever it does not cover the torso
     // (an off-shoulder neckline, a cropped hem): the bare torso of the skater's gender in the arms' skin tone and body (the choice
     // CasSession::bare_torso makes), which CasLiveSkater trims to what no other part covers
+    bool torso_skin = false; // a "skin" line went out: the bare skin part (OuterTorsoSkin) is built
     if (const int top = r.installed[outer_torso]; top >= 0) {
         const auto& worn = parts.parts[static_cast<std::size_t>(top)];
         const bool shaped = custom_cosmetic_shape(hex64(worn.model), hex64(worn.material)).has_value(); // its mesh, or a mesh wear style's
         const auto a = body_assembler(parts, r); // ==== body base ==== the body's own bare torso
+        const auto own = parts.index(r.male ? "male" : "female"); // the skater's gender, not the arms' (bare_torso_part)
         if (const Part* ref = shaped ? a.part(r.installed[arm]) : nullptr)
             for (const int i : parts.by_slot[outer_torso]) {
                 const auto& p = parts.parts[static_cast<std::size_t>(i)];
-                if (!p.flag(is_skinned) || p.fields[gender] != ref->fields[gender] || !a.body_part(p)) continue;
-                if (const int bare = a.alternate_skin(i, ref->fields[skin_tone], ref->fields[skin_normal]); bare >= 0)
+                if (!p.flag(is_skinned) || p.fields[gender] != own || !a.body_part(p)) continue;
+                if (const int bare = a.alternate_skin(i, ref->fields[skin_tone], ref->fields[skin_normal]); bare >= 0) {
                     out << "skin\t" << slot_name(outer_torso) << '\t' << parts.parts[static_cast<std::size_t>(bare)].model << '\t'
                         << parts.parts[static_cast<std::size_t>(bare)].material << '\n';
+                    torso_skin = true;
+                }
                 break;
             }
+    }
+    // ==== tattoos ==== (HOST, user 2026-12-03: "allow multi tattoo") the zones' other tattoos first, as stamp lines of the part their
+    // zone's own goes on (and of the skin a shaped top leaves bare, as below): a reader takes the last stamp line of a part as its stamp
+    // and, where an earlier one is of the same tattoo zone, that one as another tattoo (CasLiveSkater draws those on the part's tattoo
+    // chart, assets::cas_tattoo_chart). A reader that knows only one stamp per part keeps the zone's own (online: an older build).
+    for (const auto& t : r.tattoos) {
+        if (t.zone != 1 && t.zone != 2) continue;
+        const int slot = t.zone == 2 ? leg : r.topless ? outer_torso : arm;
+        const bool local = is_local_cas_graphic(t.path);
+        const auto line = [&](std::string_view slot_text) {
+            const auto& p = t.placement;
+            out << (local ? "stamp_png\t" : "stamp\t") << slot_text << '\t' << t.material << '\t' << p[0] << '\t' << p[1] << '\t' << p[2] << '\t'
+                << p[3] << '\t' << t.zone;
+            if (local) out << '\t' << t.path << '\t' << local_cas_graphic_revision(t.path);
+            out << '\n';
+        };
+        line(slot_name(slot));
+        if (t.zone == 1 && !r.topless && torso_skin) line(std::string(slot_name(outer_torso)) + "Skin");
     }
     // the stamps: the part each one decorates (key -> slot; the upper tattoo on the torso while topless), the stamp's Misc
     // material id, its zone's placement and the zone slot; cas_build.py gives the part the stamp sheet as i_decal and the
@@ -2293,6 +2353,15 @@ std::string record_profile_text(const PartDb& parts, const AttribDb& attrib, con
             << p[0] << '\t' << p[1] << '\t' << p[2] << '\t' << p[3] << '\t' << kKeyZone[s.key];
         if (local) out << '\t' << s.path << '\t' << local_cas_graphic_revision(s.path);
         out << '\n';
+        // ==== Custom Cosmetics meshes ==== (HOST, user 2026-12-03: "the skin exposed on the crop tops don't allow custom tattoos on the
+        // stomach/back area") the upper tattoo goes on the arms while a top is on, the bare torso only when topless; the skin a shaped
+        // top leaves bare is that bare torso (its model, its tattoo chart), so it takes the upper tattoo too, as the torso would
+        if (s.key == 3 && !r.topless && torso_skin) {
+            out << (local ? "stamp_png\t" : "stamp\t") << slot_name(outer_torso) << "Skin\t" << s.material << '\t' << p[0] << '\t' << p[1] << '\t'
+                << p[2] << '\t' << p[3] << '\t' << kKeyZone[s.key];
+            if (local) out << '\t' << s.path << '\t' << local_cas_graphic_revision(s.path);
+            out << '\n';
+        }
     }
     out << "male\t" << (r.male ? 1 : 0) << "\ncorrected\n"; // tools/cas/cas_build.py builds these parts as they are
     return out.str();
@@ -2462,14 +2531,22 @@ const std::string* CreateSkaterScreen::local_graphic_at(int index) const {
     const auto& list = s_.fe.local_graphics;
     return index >= 0 && static_cast<std::size_t>(index) < list.size() ? &list[static_cast<std::size_t>(index)] : nullptr;
 }
+const std::string* CreateSkaterScreen::local_tattoo(int entry) const {
+    if (entry > kLocalTattoo) return nullptr;
+    const auto k = static_cast<std::size_t>(kLocalTattoo - entry);
+    return k < s_.fe.local_graphics.size() ? &s_.fe.local_graphics[k] : nullptr;
+}
 void CreateSkaterScreen::local_graphics_changed() {
-    if (top() == m_custom_logos) refresh_local_graphics_ = true;
+    if (top() == m_custom_logos || top() == m_tattoo_categories || top() == m_tattoo_thumbs) refresh_local_graphics_ = true;
 }
 void CreateSkaterScreen::local_graphic_imported(std::string_view reference) {
     if (!is_local_cas_graphic(reference)) return;
     local_graphics_changed();
     ++imported_logo_count_;
     last_imported_logo_ = reference.substr(local_cas_graphic_prefix.size());
+    // ==== tattoos ==== (HOST, user 2026-12-03: "while on tattoo editor ... drag a png in and it then be a tattoo you can use that shows up
+    // in the list") dropped in the tattoo screens it is one of the Custom Tattoos (the same pictures as Custom Logos); a video is not
+    if (std::find(stack_.begin(), stack_.end(), m_tattoo_categories) != stack_.end() && !is_local_cas_video(reference)) imported_tattoo_ = reference;
     import_popup_delay_ = .15; // group the filenames from one Explorer drop
 }
 void CreateSkaterScreen::delete_highlighted_logo() {
@@ -2505,9 +2582,13 @@ void CreateSkaterScreen::update_logo_footer() {
     const bool multi = multi_list(); // ==== multi-select ==== (HOST) the ring / necklace lists show an X hint too
     // ==== foreign cosmetics ==== (HOST) a part list shows Y Filter when it holds items of more than one source
     const bool filter = top() == m_part_thumbs && !picking_undershirt() && open_filter && list_sources_.count() > 1;
-    if (top() != m_custom_logos && !multi && !filter) { logo_buttons_shown_ = false; logo_buttons_stale_ = false; logo_buttons_multi_ = false; logo_buttons_filter_ = false; return; }
+    const bool tattoo = top() == m_tattoo_thumbs; // ==== tattoos ==== (HOST) A Toggle, X Adjust
+    if (top() != m_custom_logos && !multi && !filter && !tattoo) {
+        logo_buttons_shown_ = false; logo_buttons_stale_ = false; logo_buttons_multi_ = false; logo_buttons_filter_ = false; logo_buttons_tattoo_ = false;
+        return;
+    }
     if (logo_buttons_shown_ && !logo_buttons_stale_ && logo_buttons_unlimited_ == s_.fe.unlimited_logo_scaling && logo_buttons_multi_ == multi &&
-        logo_buttons_filter_ == filter) return;
+        logo_buttons_filter_ == filter && logo_buttons_tattoo_ == tattoo) return;
     logo_buttons_stale_ = false;
     // The strip is createskater's mCreateSkater.panel (UpdateButtonHelp: ClearButtonItems, AddButtonItem("B", text),
     // AddButtonItem("A", text), RefreshButtonHelp). Rebuild it the same way and append X and Y after A, the order retail's
@@ -2523,9 +2604,9 @@ void CreateSkaterScreen::update_logo_footer() {
         panel = search(search, root);
     }
     if (!panel) return;
-    const auto& m = kMenus[multi || filter ? m_part_thumbs : m_custom_logos];
+    const auto& m = kMenus[tattoo ? m_tattoo_thumbs : multi || filter ? m_part_thumbs : m_custom_logos];
     const char* b_text = m.b_type == 1 ? "ID_CAC_EXIT" : m.b_type == 2 ? "ID_COMMON_BACK" : m.b_type == 3 ? "ID_CAC_CHANGE_GRAPHIC" : "#";
-    const char* a_text = multi ? "#Toggle" : m.a_text == 1 ? "ID_COMMON_SELECT" : m.a_text == 2 ? "ID_COMMON_ACCEPT" : "#";
+    const char* a_text = multi || tattoo ? "#Toggle" : m.a_text == 1 ? "ID_COMMON_SELECT" : m.a_text == 2 ? "ID_COMMON_ACCEPT" : "#";
     const auto item = [&](const char* button, std::string text) {
         const AptValue args[] = {AptValue::of(button), AptValue::of(std::move(text))};
         movie->call_method(AptValue::of(panel), "AddButtonItem", args);
@@ -2533,7 +2614,8 @@ void CreateSkaterScreen::update_logo_footer() {
     movie->call_method(AptValue::of(panel), "ClearButtonItems", {});
     if (std::string_view(b_text) != "#") item("B", b_text);
     if (std::string_view(a_text) != "#") item("A", a_text);
-    if (multi) item("X", "#Colour");
+    if (tattoo) item("X", "#Adjust");
+    else if (multi) item("X", "#Colour");
     else if (!filter) {
         item("X", "#Delete");
         item("Y", s_.fe.unlimited_logo_scaling ? "#Unlimited: On" : "#Unlimited: Off");
@@ -2545,6 +2627,7 @@ void CreateSkaterScreen::update_logo_footer() {
     logo_buttons_unlimited_ = s_.fe.unlimited_logo_scaling;
     logo_buttons_multi_ = multi;
     logo_buttons_filter_ = filter;
+    logo_buttons_tattoo_ = tattoo;
 }
 void CreateSkaterScreen::push(int menu) {
     if (menu == s_.fe.search_menu) end_search(); // ==== menu search ==== a list entered again starts unfiltered
@@ -2571,6 +2654,10 @@ void CreateSkaterScreen::pop() {
         s_.camera_key = kTopsCamera;
     }
     if (from == m_style) s_.record.gestures = gesture_slots_;
+    if (from == m_tattoo_categories) { // ==== tattoos ==== (HOST) leaving the tattoo screens: the shirt / pants back on, as A in the adjust screen did
+        if (s_.fe.shirt_hidden) toggle_shirt();
+        if (s_.fe.pants_swapped) toggle_pants();
+    }
     if (from != m_shirt_adjust && from != m_board_adjust && from != m_hat_adjust && from != m_tattoo_upper_adjust && from != m_tattoo_lower_adjust &&
         from != m_brand_graphics && from != m_team_graphics && from != m_custom_logos && from != m_tattoo_thumbs)
         s_.body_key = kStanding;
@@ -3043,6 +3130,18 @@ std::vector<int> CreateSkaterScreen::stamp_parts(bool brand, bool team, bool tat
     return out;
 }
 void CreateSkaterScreen::set_screen_state(int menu) { // SetScreenState 0x82600AF8
+    static const bool trace = [] { // HOST diagnostic: SKATE3_CAS_TRACE=1 logs each screen with the record's stamps / other tattoos
+        char* e = nullptr; std::size_t n = 0;
+        const bool on = _dupenv_s(&e, &n, "SKATE3_CAS_TRACE") == 0 && e && *e;
+        std::free(e);
+        return on;
+    }();
+    if (trace) {
+        std::cout << "CAS_TRACE screen " << menu << " (stack " << stack_.size() << ") revision " << s_.revision << " topless " << s_.record.topless
+                  << " shirt_hidden " << s_.fe.shirt_hidden << " stamps";
+        for (const auto& st : s_.record.stamps) std::cout << ' ' << st.key << ':' << st.path;
+        std::cout << " tattoos " << s_.record.tattoos.size() << " locations " << s_.record.locations[1] << ',' << s_.record.locations[2] << '\n';
+    }
     // ==== menu search ==== the search ends with its list (backed out of, or left for Merchandise after a pick)
     if (s_.fe.search_menu >= 0 && std::find(stack_.begin(), stack_.end(), s_.fe.search_menu) == stack_.end()) end_search();
     const auto& db = s_.parts;
@@ -3142,8 +3241,18 @@ void CreateSkaterScreen::set_screen_state(int menu) { // SetScreenState 0x82600A
             const int n = list.empty() ? 0 : static_cast<int>(std::count(list.begin(), list.end(), '|')) + 1;
             for (int i = 0; i < n; ++i) options.push_back(21 + i);
         }
+        if (local_cas_graphics_enabled()) options.push_back(kCustomTattoosOption); // ==== tattoos ==== (HOST) the player's own pictures (Custom Logos mod)
         break;
     case m_tattoo_thumbs: { // sub_8253E3D8: the category's tattoos (no user-generated stamps offline), the remove entry first
+        if (s_.fe.tattoo_category == kCustomTattoos) { // ==== tattoos ==== (HOST) the player's pictures (no videos: a tattoo is still)
+            s_.fe.local_graphics = local_cas_graphics();
+            std::erase_if(s_.fe.local_graphics, [](const std::string& g) { return is_local_cas_video(g); });
+            stamps_ = {kRemove};
+            for (std::size_t k = 0; k < s_.fe.local_graphics.size(); ++k) stamps_.push_back(kLocalTattoo - static_cast<int>(k));
+            apply_search(menu, stamps_);
+            s_.camera_key = s_.fe.tattoo_lower ? 0x369493F5528C6161ull : 0x732BFDDF02869F89ull;
+            break;
+        }
         const Collection* category = nullptr;
         if (const auto* order = s_.attrib.find("cac_tattoo_category_order", "default")) {
             std::istringstream refs(s_.attrib.field(*order, "categories"));
@@ -3252,6 +3361,8 @@ std::string CreateSkaterScreen::description(int index) const { // GetDescription
     }
     if (menu == m_tattoo_thumbs) { // the placeholder, else the stamp's mLocalizedID ID_CAC_PART_<MODEL>_<VARIANT> (sub_8253DEA0)
         const int p = index >= 0 && static_cast<std::size_t>(index) < stamps_.size() ? stamps_[static_cast<std::size_t>(index)] : -1;
+        if (const auto* local = local_tattoo(p)) return "#" + local->substr(local_cas_graphic_prefix.size()); // ==== tattoos ==== (HOST)
+        if (p == kRemove && s_.fe.tattoo_category == kCustomTattoos && stamps_.size() == 1) return "#Drop PNG or JPG files into the game window";
         if (p < 0) return "ID_CAC_REMOVE_TATTOO";
         const auto& part = s_.parts.parts[static_cast<std::size_t>(p)];
         auto key = "ID_CAC_PART_" + s_.parts.text(part, model_name) + "_" + s_.parts.text(part, material_variant_name);
@@ -3318,6 +3429,10 @@ bool CreateSkaterScreen::search_list(int menu) {
 }
 bool CreateSkaterScreen::searchable() const { return is_open() && !popup && !s_.swapping() && search_list(top()); }
 std::u16string CreateSkaterScreen::search_text(int menu, int p) const {
+    if (const auto* local = local_tattoo(p)) { // ==== tattoos ==== (HOST) a picture of the player's: its file name
+        const auto name = local->substr(local_cas_graphic_prefix.size());
+        return std::u16string(name.begin(), name.end());
+    }
     if (p < 0) return {}; // the remove entry: not found by a search
     const auto shown = [&](const std::string& key) -> std::u16string {
         if (key.starts_with("#")) return std::u16string(key.begin() + 1, key.end());
@@ -3416,6 +3531,7 @@ std::string CreateSkaterScreen::thumbnail(int index) const { // GetThumbnailFile
     if (stamp_menu(top())) { // a stamp: "fe/cas/logos/logo_object_%s" (0x8223AE60) with its MaterialVariantName
         const int p = index >= 0 && static_cast<std::size_t>(index) < stamps_.size() ? stamps_[static_cast<std::size_t>(index)] : -1;
         if (p == kRemove) return "fe\\cas\\general\\remove";
+        if (const auto* local = local_tattoo(p)) return "fe/cas/" + *local; // ==== tattoos ==== (HOST) as Custom Logos shows it
         return p < 0 ? "no_image" : "fe/cas/logos/logo_object_" + s_.parts.text(s_.parts.parts[static_cast<std::size_t>(p)], material_variant_name);
     }
     if (top() != m_part_thumbs) return "no_image";
@@ -3843,10 +3959,13 @@ int CreateSkaterScreen::bare_torso_part() const {
     const auto a = body_assembler(s_.parts, rec); // ==== body base ==== the body's own bare torso
     const Part* ref = a.part(rec.installed[arm]);
     if (!ref) ref = a.part(s_.undo.installed[outer_torso]);
+    // the skater's gender, not the arms' (HOST, user 2026-12-03: "taking your shirt off when female puts the male arms on": under a man's
+    // top, a Skate 2 or marquee one, her arms are a man's); the arms give the tone and body (Correct takes the record's in any case)
+    const auto own = s_.parts.index(rec.male ? "male" : "female");
     if (ref)
         for (const int i : s_.parts.by_slot[outer_torso]) {
             const auto& p = s_.parts.parts[static_cast<std::size_t>(i)];
-            if (p.flag(is_skinned) && p.fields[gender] == ref->fields[gender] && a.body_part(p)) return a.alternate_skin(i, ref->fields[skin_tone], ref->fields[skin_normal]);
+            if (p.flag(is_skinned) && p.fields[gender] == own && a.body_part(p)) return a.alternate_skin(i, ref->fields[skin_tone], ref->fields[skin_normal]);
         }
     return -1;
 }
@@ -4024,13 +4143,15 @@ void CreateSkaterScreen::select(int index) { // OnMenuSelect 0x825FE3C0
         pop_to(m_part_thumbs);
         return;
     }
-    if (menu == m_tattoo_categories) { s_.fe.tattoo_category = index; push(m_tattoo_thumbs); return; }
+    if (menu == m_tattoo_categories) {
+        s_.fe.tattoo_category = option_at(menu, index) == kCustomTattoosOption ? kCustomTattoos : index; // ==== tattoos ==== (HOST)
+        push(m_tattoo_thumbs);
+        return;
+    }
     if ((menu == m_tattoo_upper && o >= 27 && o <= 30) || (menu == m_tattoo_lower && (o == 31 || o == 32))) {
-        // a tattoo already placed there asks first (ID_CAC_UPPER / LOWER_TATTOO_CHANGE_CONFIRMATION, YES = index 0)
-        const bool lower = menu == m_tattoo_lower;
-        if (s_.record.locations[lower ? 2 : 1] == -1) { begin_tattoo(lower, o); return; }
-        show_popup(Popup{"ID_COMMON_WARNING_TITLE", lower ? "ID_CAC_LOWER_TATTOO_CHANGE_CONFIRMATION" : "ID_CAC_UPPER_TATTOO_CHANGE_CONFIRMATION",
-                         {"ID_COMMON_YES", "ID_COMMON_NO"}, [this, lower, o](int choice) { if (choice == 0) begin_tattoo(lower, o); }});
+        // retail asked first when a tattoo was already placed (ID_CAC_UPPER / LOWER_TATTOO_CHANGE_CONFIRMATION): one tattoo per zone.
+        // ==== tattoos ==== (HOST) tattoos stack now, so nothing is replaced and there is nothing to ask
+        begin_tattoo(menu == m_tattoo_lower, o);
         return;
     }
     if (menu == m_shirt_location && o >= 111 && o <= 114) { // the shirt graphic's location with its table defaults, then Graphic Categories
@@ -4061,6 +4182,7 @@ void CreateSkaterScreen::select(int index) { // OnMenuSelect 0x825FE3C0
                 rec.morphs = stored->morphs;
                 rec.body = stored->body;
                 rec.stamps = stored->stamps;
+                rec.tattoos = stored->tattoos; // ==== tattoos ==== (HOST)
                 rec.locations = stored->locations;
                 rec.placements = stored->placements;
                 rec.topless = stored->topless;
@@ -4127,26 +4249,104 @@ void CreateSkaterScreen::select(int index) { // OnMenuSelect 0x825FE3C0
     default: return;
     }
 }
+// ==== tattoos ==== (HOST, user 2026-12-03: "allow multi tattoo, like I can with cosmetics") the tattoo list toggles, as the rings' does: A on
+// a tattoo not worn at the location picked adds it there (the zone's own tattoo, if any, joins the others first: the new one takes the
+// zone's slot, the one SKATER.P holds and the adjust screen moves live) and opens its adjust screen; A on one worn there takes it off; the
+// remove entry takes off every tattoo at the location. A zone whose own tattoo went takes the last of its others back into the slot.
+namespace {
+std::string tattoo_path(const PartDb& db, int p, const std::string* local) {
+    if (local) return *local;
+    return p >= 0 ? db.text(db.parts[static_cast<std::size_t>(p)], material_variant_name) : std::string();
+}
+} // namespace
+bool CreateSkaterScreen::tattoo_worn(int p) const {
+    const auto path = tattoo_path(s_.parts, p, local_tattoo(p));
+    if (path.empty()) return false;
+    const auto& r = s_.record;
+    const int zone = s_.fe.tattoo_lower ? 2 : 1, loc = s_.fe.tattoo_location;
+    if (const auto* own = r.stamp(zone == 1 ? 3 : 4); own && own->path == path && r.locations[static_cast<std::size_t>(zone)] == loc) return true;
+    return std::any_of(r.tattoos.begin(), r.tattoos.end(), [&](const Record::Tattoo& t) { return t.zone == zone && t.location == loc && t.path == path; });
+}
+void CreateSkaterScreen::select_tattoo(int index) {
+    const int p = index >= 0 && static_cast<std::size_t>(index) < stamps_.size() ? stamps_[static_cast<std::size_t>(index)] : -1;
+    auto& r = s_.record;
+    const bool lower = s_.fe.tattoo_lower != 0;
+    const int zone = lower ? 2 : 1, key = lower ? 4 : 3, loc = s_.fe.tattoo_location;
+    const auto z = static_cast<std::size_t>(zone);
+    const auto promote = [&] { // the zone's slot from the last of its other tattoos (the save holds one per zone)
+        if (r.stamp(key)) return;
+        r.locations[z] = -1;
+        for (auto it = r.tattoos.end(); it != r.tattoos.begin();) {
+            --it;
+            if (it->zone != zone) continue;
+            r.set_stamp(key, it->path, it->material);
+            r.locations[z] = it->location;
+            r.placements[z] = it->placement;
+            r.tattoos.erase(it);
+            return;
+        }
+    };
+    const auto* own = r.stamp(key);
+    const bool own_here = own && r.locations[z] == loc;
+    const auto refresh = [&] { changed(); set_screen_state(top()); };
+    if (p == kRemove) { // every tattoo at the location
+        if (own_here) { r.remove_stamp(key); r.locations[z] = -1; }
+        std::erase_if(r.tattoos, [&](const Record::Tattoo& t) { return t.zone == zone && t.location == loc; });
+        promote();
+        refresh();
+        return;
+    }
+    const auto* local = local_tattoo(p);
+    const auto path = tattoo_path(s_.parts, p, local);
+    if (path.empty()) return;
+    if (local && !load_local_cas_graphic(*local, 32, 32)) {
+        show_popup(Popup{"ID_COMMON_WARNING_TITLE", "#Could not open this picture", {"ID_COMMON_OK"}, {}});
+        return;
+    }
+    if (own_here && own->path == path) { r.remove_stamp(key); r.locations[z] = -1; promote(); refresh(); return; } // worn here: off
+    if (const auto at = std::find_if(r.tattoos.begin(), r.tattoos.end(), [&](const Record::Tattoo& t) { return t.zone == zone && t.location == loc && t.path == path; });
+        at != r.tattoos.end()) { r.tattoos.erase(at); refresh(); return; }
+    if (own && r.locations[z] >= 0) r.tattoos.push_back({zone, r.locations[z], r.placements[z], own->path, own->material}); // joins the others
+    r.set_stamp(key, path, local ? hex16(kCacInvalidPart) : s_.parts.parts[static_cast<std::size_t>(p)].material);
+    r.locations[z] = loc;
+    changed();
+    default_placement(zone);
+    push(lower ? m_tattoo_lower_adjust : m_tattoo_upper_adjust); // codes 10 / 9
+}
+void CreateSkaterScreen::adjust_tattoo(int index) {
+    const int p = index >= 0 && static_cast<std::size_t>(index) < stamps_.size() ? stamps_[static_cast<std::size_t>(index)] : -1;
+    if (p == kRemove || !tattoo_worn(p)) return;
+    auto& r = s_.record;
+    const bool lower = s_.fe.tattoo_lower != 0;
+    const int zone = lower ? 2 : 1, key = lower ? 4 : 3, loc = s_.fe.tattoo_location;
+    const auto z = static_cast<std::size_t>(zone);
+    const auto path = tattoo_path(s_.parts, p, local_tattoo(p));
+    const auto* own = r.stamp(key);
+    if (!own || own->path != path || r.locations[z] != loc) { // one of the others: it takes the zone's slot (the one the adjust screen moves)
+        const auto at = std::find_if(r.tattoos.begin(), r.tattoos.end(), [&](const Record::Tattoo& t) { return t.zone == zone && t.location == loc && t.path == path; });
+        if (at == r.tattoos.end()) return;
+        const Record::Tattoo picked = *at;
+        r.tattoos.erase(at);
+        if (own && r.locations[z] >= 0) r.tattoos.push_back({zone, r.locations[z], r.placements[z], own->path, own->material});
+        r.set_stamp(key, picked.path, picked.material);
+        r.locations[z] = picked.location;
+        r.placements[z] = picked.placement;
+        changed();
+    }
+    push(lower ? m_tattoo_lower_adjust : m_tattoo_upper_adjust);
+}
 void CreateSkaterScreen::select_thumbnail(int index) { // CAC_OnThumbnailSelect 0x825FD9F0
+    if (top() == m_tattoo_thumbs) { select_tattoo(index); return; } // ==== tattoos ==== (HOST) several at once
     if (stamp_menu(top())) { // a stamp: ApplyStamp (the character reloads), then the op-completion handler sub_825FAAF0
         const int menu = top();
         const int p = menu != m_custom_logos && index >= 0 && static_cast<std::size_t>(index) < stamps_.size()
             ? stamps_[static_cast<std::size_t>(index)] : -1;
         const auto* local = menu == m_custom_logos ? local_graphic_at(index) : nullptr;
         auto& r = s_.record;
-        const bool lower = s_.fe.tattoo_lower != 0;
-        if (p == kRemove) { // the tattoo placeholder: RemoveStamp, location -1 (codes 13 / 14 re-wear), PopToScreenState(Body Mods)
-            r.locations[lower ? 2 : 1] = -1;
-            r.remove_stamp(lower ? 4 : 3);
-            if (s_.fe.shirt_hidden) toggle_shirt();
-            if (s_.fe.pants_swapped) toggle_pants();
-            changed();
-            pop_to(m_body_mods);
-            return;
-        }
+        // (the tattoo list, with its remove placeholder that took the zone's one tattoo off and went back to Body Mods: select_tattoo)
         if (p < 0 && !local) return;
         const int slot = current_part_ >= 0 ? s_.parts.parts[static_cast<std::size_t>(current_part_)].slot : -1;
-        const int key = menu == m_tattoo_thumbs ? (lower ? 4 : 3) : stamp_key_of_slot(slot);
+        const int key = stamp_key_of_slot(slot);
         if (key < 0) return;
         if (local) {
             if (!load_local_cas_graphic(*local, 32, 32)) {
@@ -4159,8 +4359,7 @@ void CreateSkaterScreen::select_thumbnail(int index) { // CAC_OnThumbnailSelect 
             r.set_stamp(key, s_.parts.text(stamp, material_variant_name), stamp.material);
         }
         changed();
-        if (menu == m_tattoo_thumbs) { default_placement(lower ? 2 : 1); push(lower ? m_tattoo_lower_adjust : m_tattoo_upper_adjust); } // codes 10 / 9
-        else if (slot == skate_board) push(m_board_adjust); // code 11
+        if (slot == skate_board) push(m_board_adjust); // code 11
         else if (slot == hat) push(m_hat_adjust);           // code 12
         else if (slot == outer_torso) push(m_shirt_adjust); // code 8
         return;
@@ -4197,15 +4396,16 @@ void CreateSkaterScreen::begin_tattoo(bool lower, int option) { // sub_825FE0E0 
     s_.fe.tattoo_lower = lower ? 1 : 0;
     s_.fe.stamp_zone = zone; // tattooupper 0x48A4C0A51F96FF17 / tattoolower 0xB1FDC7DC52BFA174
     current_part_ = r.installed[static_cast<std::size_t>(lower ? leg : r.topless ? outer_torso : arm)];
-    r.locations[static_cast<std::size_t>(zone)] = lower ? (option == 31 ? 0 : 1) : option - 27;
-    set_placement(zone, kNoPlacement);
-    show_location(zone);
+    // retail set the zone's location here and cleared its placement (the one tattoo moved). ==== tattoos ==== (HOST) the location is
+    // only remembered: the tattoos already worn stay where they are, a tattoo picked in the list goes to this location (select_tattoo)
+    s_.fe.tattoo_location = lower ? (option == 31 ? 0 : 1) : option - 27;
+    show_location(zone, s_.fe.tattoo_location);
     if (lower ? !s_.fe.pants_swapped : !s_.fe.shirt_hidden) { if (lower) toggle_pants(); else toggle_shirt(); }
     push(m_tattoo_categories);
 }
-void CreateSkaterScreen::show_location(int zone) { // body (sub_82539688 + turntable reset) and camera for the zone's location
-    const int loc = s_.record.locations[static_cast<std::size_t>(zone)];
-    if (loc < 0 || loc > 3 || !kStampCamera[zone][loc]) return;
+void CreateSkaterScreen::show_location(int zone) { show_location(zone, s_.record.locations[static_cast<std::size_t>(zone)]); }
+void CreateSkaterScreen::show_location(int zone, int loc) { // body (sub_82539688 + turntable reset) and camera for a location of the zone
+    if (zone < 0 || zone > 4 || loc < 0 || loc > 3 || !kStampCamera[zone][loc]) return;
     s_.body_key = kStampBody[zone][loc];
     s_.camera_key = kStampCamera[zone][loc];
     s_.rotation = 0.f;
@@ -4231,7 +4431,9 @@ void CreateSkaterScreen::adjust_stamp(int zone, int axis, float delta) { // sub_
     static constexpr int kZoneKey[5] = {1, 3, 4, 2, 0};
     const auto* stamp = r.stamp(kZoneKey[zone]);
     const bool custom = stamp && is_local_cas_graphic(stamp->path);
-    if (custom && s_.fe.unlimited_logo_scaling) {
+    // ==== tattoos ==== (HOST, user 2026-12-03: "remove the scale limit too that skate 3 has") a tattoo scales and moves freely: no
+    // smallest size, no largest (the region's rectangle it had to fit in), as a custom logo does with unlimited scaling
+    if (zone == 1 || zone == 2 || (custom && s_.fe.unlimited_logo_scaling)) {
         auto p = r.placements[static_cast<std::size_t>(zone)];
         if (axis == 1) p[1] *= std::exp(delta * .16f); // inverse scale, so equal stick time changes size by equal ratios
         else p[static_cast<std::size_t>(axis)] += delta;
@@ -4376,9 +4578,13 @@ bool CreateSkaterScreen::on_input(FeInput in) { // ReceiveInput 0x825FC7E8
         if (in == FeInput::option) { delete_highlighted_logo(); return false; }
         if (in == FeInput::legend) { toggle_logo_scaling(); set_screen_state(menu); return false; }
     }
+    if (menu == m_tattoo_thumbs && in == FeInput::option) { adjust_tattoo(menus_[static_cast<std::size_t>(menu)].current); return false; } // ==== tattoos ====
     if (const int zone = adjust_zone(menu); zone >= 0) { // the graphic / tattoo adjust screens (ReceiveInput keys 2, 4, 5)
         if (in == FeInput::select) { // A keeps it: Merchandise, or Body Mods with the shirt / pants back on
-            if (zone == 1 || zone == 2) {
+            // ==== tattoos ==== (HOST) a tattoo goes back to its list instead, for the next one (the clothes come back on leaving the
+            // tattoo screens, pop from Tattoo Categories)
+            if ((zone == 1 || zone == 2) && std::find(stack_.begin(), stack_.end(), m_tattoo_thumbs) != stack_.end()) pop_to(m_tattoo_thumbs);
+            else if (zone == 1 || zone == 2) {
                 pop_to(m_body_mods);
                 if (s_.fe.shirt_hidden) toggle_shirt();
                 if (s_.fe.pants_swapped) toggle_pants();
@@ -4494,16 +4700,34 @@ void CreateSkaterScreen::update(double seconds) {
         const int o = kMenus[menu].layout == 3 ? option_at(menu, menus_[static_cast<std::size_t>(menu)].current) : -1;
         if (o < 116 || o > 118) commit_hsv();
     }
-    if (refresh_local_graphics_ && !popup) {
+    if (refresh_local_graphics_ && !popup && !s_.swapping()) {
         refresh_local_graphics_ = false;
         if (top() == m_custom_logos) { set_screen_state(m_custom_logos); flush_states(); }
+        else if ((top() == m_tattoo_categories || top() == m_tattoo_thumbs) && !imported_tattoo_.empty()) {
+            // ==== tattoos ==== (HOST) the picture dropped: the Custom Tattoos list, on it (A puts it on)
+            if (s_.fe.search_menu == m_tattoo_thumbs) end_search();
+            s_.fe.tattoo_category = kCustomTattoos;
+            if (top() == m_tattoo_thumbs) set_screen_state(m_tattoo_thumbs);
+            else push(m_tattoo_thumbs);
+            auto& list = menus_[m_tattoo_thumbs];
+            for (std::size_t i = 0; i < stamps_.size(); ++i)
+                if (const auto* local = local_tattoo(stamps_[i]); local && *local == imported_tattoo_) {
+                    list.current = static_cast<int>(i);
+                    list.window = std::clamp(list.window, 0, list.current);
+                }
+            set_screen_state(m_tattoo_thumbs);
+            flush_states();
+        } else if (top() == m_tattoo_thumbs && s_.fe.tattoo_category == kCustomTattoos) { set_screen_state(m_tattoo_thumbs); flush_states(); }
     }
     if (imported_logo_count_ && (import_popup_delay_ -= seconds) <= 0.0 && !popup && !s_.swapping()) {
+        const bool tattoo = !imported_tattoo_.empty();
+        const char* list = tattoo ? "Custom Tattoos" : "Custom Logos";
         const auto description = imported_logo_count_ == 1
-            ? "#Added " + last_imported_logo_ + " to Custom Logos."
-            : "#Added " + std::to_string(imported_logo_count_) + " graphics to Custom Logos.";
+            ? "#Added " + last_imported_logo_ + " to " + list + "."
+            : "#Added " + std::to_string(imported_logo_count_) + (tattoo ? " pictures to " : " graphics to ") + list + ".";
         imported_logo_count_ = 0;
-        show_popup(Popup{"#Custom Logos", description, {"ID_COMMON_OK"}, {}});
+        imported_tattoo_.clear();
+        show_popup(Popup{tattoo ? "#Custom Tattoos" : "#Custom Logos", description, {"ID_COMMON_OK"}, {}});
     }
     if (preview_pending_ && top() == m_part_thumbs) { // OnUpdate: preview the highlighted part after 500 ms
         preview_timer_ += seconds;
@@ -4575,6 +4799,7 @@ std::optional<AptValue> CreateSkaterScreen::native(std::string_view object, std:
     if (method == "CAC_GetItemUnlockHALID") return AptValue::of("#");
     if (method == "CAC_GetInfoPanelType") { // 0x825A74F0
         if (colour_rows_) return AptValue::of("noblurb"); // ==== hex colours ==== (HOST) room for the Colour rows
+        // (the tattoo grid's tiles ask for no status icon: only the highlighted entry's info panel is asked, so a worn tattoo has no tick)
         if (banner_ == 1) return AptValue::of("petes");
         if (banner_ == 2) return AptValue::of("blurb");
         if (menu == m_part_thumbs) {

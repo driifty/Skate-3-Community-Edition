@@ -113,6 +113,23 @@ PLAYTEST SHIPS DRIFTY'S PAINTED LIGHTS (2026-12-02 night, CE main session; user:
   map: "MOD graphics-overhaul: glow paint <district>: N painted light(s)".
 - Not handled: a folder rebuilt by the launcher from the two bare exes (bundled_game) gets no paint back.
 
+EDIT SKATER: SEVERAL TATTOOS, CUSTOM TATTOOS (DROP A PNG), NO TATTOO SCALE LIMIT; CROP-TOP TATTOO, TOPLESS BARE TORSO BY GENDER
+(2026-12-03, branch `cosmetics-filter`, worktree ..\skate3-ce-cosmetics-filter; UNCOMMITTED; user: "the skin exposed on the crop tops don't
+allow custom tattoos on the stomach/back area, taking your shirt off when female puts the male arms on", then "allow multi tattoo, like I
+can with cosmetics, also allow a person while on tattoo editor to just be able to drag a png in and it then be a tattoo you can use that
+shows up in the list, remove the scale limit too that skate 3 has")
+- Crop tops: the bare skin a shaped top leaves (OuterTorsoSkin) takes the upper tattoo, pack meshes carry the base's second UV (build
+  version 4). Topless: the bare torso follows the record's gender (Correct swaps a wrong one); the user's male-arms case not reproduced.
+- Tattoos: one per zone stays the retail one (SKATER.P); the others in Record::tattoos (record.txt). The list toggles (A on / off at the
+  picked region, X Adjust, remove entry = all at the region), Accept returns to the list, Tattoo Categories got B Back (clothes back on).
+  Custom Tattoos category = the Custom Logos pictures; a picture dropped in the tattoo screens opens it there. No scale limit on tattoos.
+  Drawing: other tattoos are earlier stamp lines of the part in the profile text (older builds online keep the zone's own); the part's
+  tattoo ink chart (kind 16 / bank word 15, multiplies as cacstamp_skin does) and pictures' colour chart (kind 17 / word 19), map.frag
+  s3_decal_grad (generator bridge). research/CREATE_A_SKATER.md "Several tattoos, Custom Tattoos, no scale limit".
+- Checks: ctest 237/237 (tattoo chart, profile-text order, record.txt round trip, decal bridge); hidden runs multi1..3 (notes section 24):
+  two tribal + a dropped PNG on her, X re-adjust, Back out and in. Not done: the worn tick (the tattoo grid has no status icon), Swap
+  Skater setups carry the zone's own tattoo only, lower-body tattoos not run (same code). Picture build/multi_tattoo.png.
+
 EDIT SKATER: MIKE'S BACKPACK DRAWN AS CLOTH AND FITTED, PROP ALIASES + ITEM CODES (CTRL+C IN DEVELOPER MODE), WRIST ITEMS MULTI-SELECT
 (2026-12-02 evening, branch `cosmetics-filter`, worktree ..\skate3-ce-cosmetics-filter; COMMITTED a1952ee4, merged with main 6d94c8e0 as
 646d975e and main fast-forwarded on the user's "Commit and merge" (full build, ctest 236/236, launcher pytest 178 on the merge); NOT pushed

@@ -143,6 +143,15 @@ An item is a retail model with the pack's image as its `diffuse` texture, added 
     clean_custom_cosmetic_skin takes what is painted on it off in memory (texels under 70 % of the median brightness, grown 4
     texels, filled down each column from the skin above and below; the normal / specular maps the same places). A top's
     "skin_mesh_file" (its own torso skin, UV-mapped on the game's torso texture) stands in for the bare torso's shape.
+  - Tattoos on that skin (HOST, user 2026-12-03: "the skin exposed on the crop tops don't allow custom tattoos on the stomach/back
+    area"). R: a stamp (tattoo, logo) is placed with the part's SECOND UV (TEXCOORD_1, map.frag native_uv2 x the zone's
+    i_customGraphic), the chart the game's skin parts share; the upper tattoo goes on the arms while a top is on and on the bare
+    torso only topless (record_profile_text kKeySlot). P: the profile text gives "OuterTorsoSkin" the upper tattoo too whenever it
+    is built (a "skin" line went out, not topless); and build_custom_cosmetic_geometry gives a pack mesh its base's second UV (the
+    base vertex at the same UV, else interpolated on the nearest base triangle) where it used to copy its first UV there, so the
+    tattoo lands on the crop's stomach (and a logo on a pack top lands where the base's would). custom_cosmetics_build_version 4
+    rebuilds saved skaters with pack items. Checked: custom_cosmetics_tests "crop tattoo", hidden Edit Skater runs with ce_women
+    (Crop and Cropped Off-Shoulder show the stomach tattoo below the hem).
   - Blender: tools/blender/cosmetic_garments.py. `skate3_cosmetics_tool rig RIG.json MODEL...` writes the models composed on one
     skeleton (bones with bind matrices, weights, UVs, normals); `import` makes the armature + skinned meshes; `setup` writes
     one .blend per garment for modelling by hand (the body locked, the retail piece it replaces as a wireframe, a starting

@@ -783,6 +783,42 @@ the Props row (create_skater.cpp option 123). Test: `skate3_foreign_cosmetics_te
 - Not done / known: marquee hair has no hat-hair twin (bald under a hat); LEFT_PROP has no item; a man's prop on a woman sits in her hand by her bind
   (not pictured); the props do not animate (no TU3 clip holds them on the riding skater).
 
+## A top off: the bare torso of the skater's gender (HOST, 2026-12-03; user: "taking your shirt off when female puts the male arms on")
+
+- R (data test cas_dlc "topless"): the bare torsos (`arms_female_wholetorso_female`, `male_arms_wholetorso_male`, IsSkinned) are whole-torso
+  meshes with the arms; they name no ArmModelRequired, so Correct gives no arms part with one (a woman's or a man's). RemovePart's stand-in
+  (CreateSkaterScreen::bare_torso_part, CasSession::bare_torso, the custom tops' skin line) took the first bare torso of the gender of the
+  ARMS part in the record.
+- P: they take the skater's gender (record.male); Correct also swaps a bare torso of the other gender (a record saved so) for the skater's
+  own. Checked: a woman's tee off, a jacket over an undershirt off, the Skate 2 body, a man's arms left in her record, a man's bare torso in
+  her record, going into the game: all her own whole torso. NOT reproduced: the male arms the user saw (default Remove Item, the ce_women
+  Crop style then Remove Item, the tattoo flow all gave her own); asked the user for the steps.
+
+## Several tattoos, Custom Tattoos, no scale limit (HOST, 2026-12-03; user: "allow multi tattoo, like I can with cosmetics, also allow a person while on tattoo editor to just be able to drag a png in and it then be a tattoo you can use that shows up in the list, remove the scale limit too that skate 3 has")
+
+- Record: retail keeps ONE tattoo per zone (stamp key 3 / 4, `locations` / `placements` [1] / [2]; SKATER.P holds only that). The port
+  keeps that one as the zone's own (the one the adjust screen moves live through FrameParams::cas_graphics) and the others in
+  `Record::tattoos` {zone, location, placement, path, material}, saved as record.txt `tattoo` lines (kept on load while the txt's
+  stamp of that zone is the save's). Swap Skater setups carry the SKATER.P record only (no other tattoos, as no ring extras).
+- Flow: the region menu no longer asks ID_CAC_*_TATTOO_CHANGE_CONFIRMATION and no longer moves the zone's tattoo there: the region is
+  remembered (FeState::tattoo_location). The tattoo list toggles like the ring lists: A on one not worn at that region puts it on (the
+  zone's own joins the others; the new one takes the zone's slot) and opens its adjust screen; A on one worn there takes it off (a
+  zone whose own went takes the last of its others back into the slot); the remove entry takes off every tattoo at the region; X
+  (Adjust) brings a worn one back into the slot and opens its adjust screen. The tattoo grid's tiles have no status icon (the movie
+  asks CAC_GetInfoPanelType for the highlighted entry only), so a worn one is not ticked. A in the adjust screen returns to the list;
+  Tattoo Categories now has B Back (retail: none, a tattoo had to be picked or removed to leave), which puts the shirt / pants back.
+- Custom Tattoos: the last tattoo category (option 124) lists the player's pictures (the Custom Logos folder, `custom-graphics/`; no
+  videos). A PNG / JPG dropped on the window while the tattoo screens are open is imported as for Custom Logos and the Custom Tattoos
+  list opens on it ("Added X to Custom Tattoos."). Test aid: `--menu-input "F:drop=<file>"`.
+- Scale: the tattoo adjust screens skip retail's max-15 scale and the StampUVConstraint fit (Custom Logos' Unlimited path).
+- Drawing: the profile text gives the zone's other tattoos as stamp lines of the same part BEFORE the zone's own (a reader takes the
+  last line of a part as its stamp and earlier lines of the same tattoo zone as others; an older build, online, keeps the zone's own).
+  CasLiveSkater bakes the others into the part's tattoo chart (assets::cas_tattoo_chart, the second-UV square, map kind 16 -> bank
+  word 15): cacstamp_skin multiplies the skin by lerp(1, decal.rgb, decal.a), so the chart is the others' ink multiplier (white = none)
+  and map.frag's i_decal fetch (s3_decal_grad / _lod, bridged by tools/generate_character_shader.py) returns the stamp's multiplier
+  times the chart's. The player's own pictures among them also get the colour fix the zone's own picture gets (word 13 path): their
+  colours over one another (map kind 17 -> bank word 19), laid over the lit result at its brightness.
+
 ## Port
 
 `assets/include/skate3/assets/create_skater.hpp`, `assets/src/create_skater.cpp`: PartDb, AttribDb, Record, CasSession and

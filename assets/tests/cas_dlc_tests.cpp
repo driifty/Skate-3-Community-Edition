@@ -513,6 +513,139 @@ int main(int argc, char** argv) {
             }
             fs::remove_all(dir, ec);
         }
+
+        // ---- a woman with her top off (user 2026-12-03: "taking your shirt off when female puts the male arms on"): the bare torso
+        // and the arms Correct gives her are a woman's, with and without an undershirt picked before
+        {
+            const auto dir = fs::temp_directory_path() / "skate3_topless_test";
+            fs::remove_all(dir, ec);
+            fs::create_directories(dir, ec);
+            ProfileSave profile;
+            profile.open(dir);
+            CasSession s;
+            // as the game opens it: the marquee items too (and Skate 2 / Skate 1's when SKATE2_DATA / SKATE1_DATA set them up)
+            const ForeignCasPaths game_paths{};
+            const auto with_foreign = open_cas_sources(cac_big, packs, &game_paths);
+            s.sources = with_foreign;
+            s.recipe_db = with_foreign->db;
+            s.db_big = game / "big" / "db.big";
+            s.data_dir = repo / "private/menu/cas";
+            s.record_path = dir / "record.txt";
+            s.profile = &profile;
+            check(s.ensure_loaded(), "topless: the session loads from the game's data");
+            if (s.loaded) {
+                const auto& db = s.parts;
+                s.new_player(false);
+                const auto describe = [&](const char* what, const cac::Record& r) {
+                    std::string text;
+                    for (const int slot : {cac::outer_torso, cac::inner_torso, cac::arm}) {
+                        const int i = r.installed[static_cast<std::size_t>(slot)];
+                        text += std::string(" ") + cac::slot_name(slot) + "=";
+                        if (i < 0) { text += "-"; continue; }
+                        const auto& p = db.parts[static_cast<std::size_t>(i)];
+                        text += db.text(p, cac::model_name) + "/" + db.text(p, cac::material_variant_name) + "(" + db.text(p, cac::gender) + ")";
+                    }
+                    std::printf("topless %s:%s\n", what, text.c_str());
+                };
+                const auto arms_female = [&](const cac::Record& r) {
+                    const int a = r.installed[cac::arm];
+                    return a >= 0 && db.gender(db.parts[static_cast<std::size_t>(a)]) == cac::PartDb::female;
+                };
+                describe("new woman", s.built());
+                check(arms_female(s.built()), "topless: a new woman has a woman's arms");
+                int tee = -1, jacket = -1;
+                for (const int i : db.by_slot[cac::outer_torso]) {
+                    const auto& p = db.parts[static_cast<std::size_t>(i)];
+                    if (p.flag(cac::is_skinned) || p.flag(cac::is_used_in_game) || db.gender(p) != cac::PartDb::female) continue;
+                    if (tee < 0 && db.text(p, cac::top_type) == "tshirt" && p.fields[cac::inner_cut_type_required] == cac::missing16) tee = i;
+                    if (jacket < 0 && p.fields[cac::inner_cut_type_required] != cac::missing16) jacket = i;
+                }
+                const auto torso_female = [&](const cac::Record& r) {
+                    const int t = r.installed[cac::outer_torso];
+                    return t >= 0 && db.gender(db.parts[static_cast<std::size_t>(t)]) == cac::PartDb::female;
+                };
+                if (tee >= 0) {
+                    s.record.installed[cac::outer_torso] = tee;
+                    s.record = s.built();
+                    describe("tee", s.record);
+                    check(s.bare_torso(), "topless: the bare torso is found");
+                    describe("tee off", s.built());
+                    check(torso_female(s.built()), "topless: her top off, her bare torso (arms included) is a woman's");
+                    describe("tee off, going into the game", s.built(true));
+                    check(torso_female(s.built(true)) && s.built(true).installed[cac::arm] < 0, "topless: in the game too (the in-game twins)");
+                    // the arms Correct left are a man's (as under a man's top: a Skate 2 / marquee one), then the top comes off
+                    int male_arm = -1;
+                    for (const int i : db.by_slot[cac::arm])
+                        if (db.gender(db.parts[static_cast<std::size_t>(i)]) == cac::PartDb::male && db.parts[static_cast<std::size_t>(i)].source == CosmeticSource::skate3) { male_arm = i; break; }
+                    s.record.topless = false;
+                    s.record.installed[cac::outer_torso] = tee;
+                    s.record.installed[cac::arm] = male_arm;
+                    check(male_arm >= 0 && s.bare_torso(), "topless: the bare torso is found with a man's arms in the record");
+                    describe("tee off, a man's arms before", s.built());
+                    check(torso_female(s.built()), "topless: her top off after a man's arms, her bare torso is still a woman's");
+                    // and a record that already holds a man's bare torso (a save made so) is corrected to hers
+                    int male_bare = -1;
+                    for (const int i : db.by_slot[cac::outer_torso]) {
+                        const auto& p = db.parts[static_cast<std::size_t>(i)];
+                        if (p.flag(cac::is_skinned) && p.source == CosmeticSource::skate3 && db.gender(p) == cac::PartDb::male) { male_bare = i; break; }
+                    }
+                    s.record.installed[cac::outer_torso] = male_bare;
+                    s.record.topless = true;
+                    describe("a man's bare torso in her record", s.built());
+                    check(male_bare >= 0 && torso_female(s.built()), "topless: a man's bare torso in her record is built as hers");
+                }
+                if (jacket >= 0) { // an open jacket over the undershirt, then the jacket off
+                    s.record.topless = false;
+                    s.record.installed[cac::outer_torso] = jacket;
+                    s.record = s.built();
+                    describe("open jacket", s.record);
+                    check(s.bare_torso(), "topless: the bare torso is found after a jacket");
+                    describe("jacket off", s.built());
+                    // on another game's body (the Body row): her top off
+                    for (const auto body : s.body_sources()) {
+                        if (body == CosmeticSource::skate3) continue;
+                        auto keep = s.record;
+                        s.record.topless = false;
+                        s.record.installed[cac::outer_torso] = tee;
+                        const bool set = s.set_body(body);
+                        s.record = s.built();
+                        describe((std::string(cosmetic_source_key(body)) + " body, tee").c_str(), s.record);
+                        const bool bare = s.bare_torso();
+                        describe((std::string(cosmetic_source_key(body)) + " body, tee off").c_str(), s.built());
+                        const int t = s.built().installed[cac::outer_torso];
+                        check(set && bare && t >= 0 && db.gender(db.parts[static_cast<std::size_t>(t)]) != cac::PartDb::male,
+                              std::string("topless: on the ") + cosmetic_source_key(body) + " body her top off, not a man's torso");
+                        s.record = keep;
+                        s.set_body(CosmeticSource::skate3);
+                    }
+                    { // which tops a woman can wear leave a man's arms (the record's arms the remove entry used to follow)
+                        std::map<std::string, int> by_source;
+                        std::string sample;
+                        for (const int i : db.by_slot[cac::outer_torso]) {
+                            const auto& p = db.parts[static_cast<std::size_t>(i)];
+                            if (p.flag(cac::is_skinned) || p.flag(cac::is_used_in_game) || db.gender(p) == cac::PartDb::male) continue;
+                            auto r = s.record;
+                            r.topless = false;
+                            r.installed[cac::outer_torso] = i;
+                            std::swap(s.record, r);
+                            const auto b = s.built();
+                            std::swap(s.record, r);
+                            const int a = b.installed[cac::arm];
+                            if (a >= 0 && db.gender(db.parts[static_cast<std::size_t>(a)]) == cac::PartDb::male) {
+                                ++by_source[std::string(cosmetic_source_key(p.source))];
+                                if (sample.size() < 200) sample += " " + db.text(p, cac::model_name);
+                            }
+                        }
+                        std::string text;
+                        for (const auto& [k, n] : by_source) text += " " + k + "=" + std::to_string(n);
+                        std::printf("topless: tops she can wear that leave a man's arms:%s;%s\n", text.empty() ? " none" : text.c_str(), sample.c_str());
+                    }
+                    // (the bare torsos are whole-torso meshes with the arms: Correct gives no arms part with one, a man's or a woman's)
+                    check(torso_female(s.built()) && s.built().installed[cac::arm] < 0, "topless: her jacket off, her own bare torso and arms");
+                }
+            }
+            fs::remove_all(dir, ec);
+        }
     } catch (const std::exception& e) {
         ++g_failures;
         std::printf("FAIL %s\n", e.what());

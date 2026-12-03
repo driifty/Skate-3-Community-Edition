@@ -1044,8 +1044,9 @@ void copy_custom_cosmetic_gloss(SkateTexture& image, const SkateTexture& retail)
 
 namespace {
 // ==== cached builds ==== the version of the rules an item is built by: a change here rebuilds every cached skater with custom items
-// (2: the game's shading takes the retail variant's gloss, copy_custom_cosmetic_gloss; 3: the meshes' files, mesh wear styles)
-constexpr int custom_cosmetics_build_version = 3;
+// (2: the game's shading takes the retail variant's gloss, copy_custom_cosmetic_gloss; 3: the meshes' files, mesh wear styles; 4:
+// 2026-12-03, a mesh's second UV is its base's stamp chart, and the skin a shaped top leaves bare takes the upper tattoo)
+constexpr int custom_cosmetics_build_version = 4;
 // ==== foreign cosmetics ==== a Skate 2 / Skate 1 item is built by rules of the host too (their look and fit: foreign_cosmetics.hpp), so a
 // skater wearing one is stamped with this version and built again when it changes (2: 2026-12-01, Skate 1's normal / gloss repack, the
 // tops padded outside Skate 3's body at its fattest, Skate 1's body-shape morphs, the Skate 1 hair's scalp layer). A skater built before
@@ -1721,6 +1722,52 @@ CasPartGeometry build_custom_cosmetic_geometry(const std::filesystem::path& mesh
                 if (const float dd = dot3(d, d); dd < best) { best = dd; nearest[i] = static_cast<std::uint32_t>(b); }
             }
         }
+        // each vertex's second UV (TEXCOORD_1: the chart a stamp's i_customGraphic places a tattoo or a logo in, map.frag native_uv2):
+        // the base's, at the same UV (frame_of), else interpolated on the base triangle nearest it among the nearest base vertex's
+        // (user 2026-12-03: "the skin exposed on the crop tops don't allow custom tattoos on the stomach/back area": the crop's own
+        // torso skin carried its first UV there, so the upper tattoo the skin is now given landed off the chart). A base whose
+        // second UV is its first keeps the mesh's first.
+        std::vector<std::array<float, 2>> uv2(p.size());
+        {
+            bool own_chart = false;
+            for (const auto& bv : base.model.vertices)
+                if (std::abs(bv.lightmap_uv[0] - bv.uv[0]) > 1e-4f || std::abs(bv.lightmap_uv[1] - bv.uv[1]) > 1e-4f) { own_chart = true; break; }
+            std::vector<std::vector<std::uint32_t>> tris_of(base_p.size());
+            if (own_chart)
+                for (std::size_t t = 0; t + 2 < base.model.indices.size(); t += 3)
+                    for (int c = 0; c < 3; ++c) tris_of[base.model.indices[t + std::size_t(c)]].push_back(static_cast<std::uint32_t>(t));
+            for (std::size_t i = 0; i < p.size(); ++i) {
+                uv2[i] = uv[i];
+                if (!own_chart) continue;
+                if (frame_of[i] >= 0) {
+                    const auto& bv = base.model.vertices[static_cast<std::size_t>(frame_of[i])];
+                    uv2[i] = {bv.lightmap_uv[0], bv.lightmap_uv[1]};
+                    continue;
+                }
+                float best = 1e30f;
+                for (const auto t : tris_of[nearest[i]]) {
+                    const auto ia = base.model.indices[t], ib = base.model.indices[t + 1], ic = base.model.indices[t + 2];
+                    const V3 a = base_p[ia], b = base_p[ib], c = base_p[ic];
+                    // the closest point's barycentric weights (projected onto the triangle's plane, clamped inside it)
+                    const auto e0 = sub3(b, a), e1 = sub3(c, a), e2 = sub3(p[i], a);
+                    const float d00 = dot3(e0, e0), d01 = dot3(e0, e1), d11 = dot3(e1, e1), d20 = dot3(e2, e0), d21 = dot3(e2, e1), den = d00 * d11 - d01 * d01;
+                    if (std::abs(den) < 1e-20f) continue;
+                    float wb = (d11 * d20 - d01 * d21) / den, wc = (d00 * d21 - d01 * d20) / den;
+                    wb = std::clamp(wb, 0.f, 1.f);
+                    wc = std::clamp(wc, 0.f, 1.f - wb);
+                    const float wa = 1.f - wb - wc;
+                    const V3 q{a[0] * wa + b[0] * wb + c[0] * wc, a[1] * wa + b[1] * wb + c[1] * wc, a[2] * wa + b[2] * wb + c[2] * wc};
+                    const auto d = sub3(p[i], q);
+                    if (const float dd = dot3(d, d); dd < best) {
+                        best = dd;
+                        const auto& va = base.model.vertices[ia].lightmap_uv;
+                        const auto& vb = base.model.vertices[ib].lightmap_uv;
+                        const auto& vc = base.model.vertices[ic].lightmap_uv;
+                        uv2[i] = {va[0] * wa + vb[0] * wb + vc[0] * wc, va[1] * wa + vb[1] * wb + vc[1] * wc};
+                    }
+                }
+            }
+        }
         // the vertices: native frames (T from the UVs, B = N x T, so the game's N = T x B is the mesh's normal)
         std::vector<V3> tangent(p.size(), V3{0, 0, 0});
         for (std::size_t t = 0; t + 2 < idx.size(); t += 3) {
@@ -1754,8 +1801,10 @@ CasPartGeometry build_custom_cosmetic_geometry(const std::filesystem::path& mesh
             T = unit3(T);
             const auto B = cross3(N, T);
             for (int k = 0; k < 3; ++k) { v.position[k] = p[i][std::size_t(k)]; v.normal[k] = T[std::size_t(k)]; }
-            v.uv[0] = v.lightmap_uv[0] = uv[i][0];
-            v.uv[1] = v.lightmap_uv[1] = uv[i][1];
+            v.uv[0] = uv[i][0];
+            v.uv[1] = uv[i][1];
+            v.lightmap_uv[0] = uv2[i][0]; // (the stamp chart: above)
+            v.lightmap_uv[1] = uv2[i][1];
             v.decal_uv[0] = B[0];
             v.decal_uv[1] = B[1];
             std::memcpy(v.tangent_frame, &B[2], sizeof(float));

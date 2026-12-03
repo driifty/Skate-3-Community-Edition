@@ -86,8 +86,10 @@ SkaterModel load_skater_model(const std::filesystem::path&);
 // ==== Custom Cosmetics PBR ==== (HOST) 11 PBR strip (custom_cosmetics.cpp: magic, flags, the emissive map's and its own id,
 // patched on attachment, emissive strength), 12 base colour, 13 normal (RGB, tangent space), 14 occlusion / roughness / metallic
 // (R / G / B), 15 emissive.
+// ==== tattoos ==== (HOST) 16 / 17 a native part's tattoo ink / colour chart (cas_tattoo_chart: its other tattoos on the second-UV
+// square), bank words 15 / 19.
 struct MaterialMap { std::string material; std::uint32_t kind{}; SkateTexture texture; };
-inline constexpr std::uint32_t material_map_kind_max = 15;
+inline constexpr std::uint32_t material_map_kind_max = 17;
 inline constexpr std::uint32_t pbr_strip_magic = 0x42503353u; // "S3PB"
 inline constexpr std::uint32_t pbr_strip_words = 8;
 // ==== hex colours ==== (HOST) a part's whole-item tint (an item without a colour mask of its own: a pack item, a retail part that

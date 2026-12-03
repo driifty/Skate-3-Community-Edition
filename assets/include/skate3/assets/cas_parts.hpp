@@ -145,6 +145,21 @@ struct CasStamp {
 // Square PNG canvases use equal scaling on both axes. The twofold V multiplier
 // is part of the retail transform for the built-in stamp sheets.
 inline constexpr float cas_stamp_v_gain(bool local_png) { return local_png ? 1.f : 2.f; }
+// The stamp's i_customGraphic rows: (U, V) on its sheet = (m0 u + m1 v + m2, m3 u + m4 v + m5) for the part's second UV (u, v).
+std::array<double, 6> cas_stamp_map(const CasStamp&);
+// ==== tattoos ==== (HOST, user 2026-12-03: "allow multi tattoo") a part's other tattoos (all but its zone's own, which the program
+// draws through the bank's stamp words and the adjust screens move live) on pictures of its stamp chart: the second-UV square, row
+// v * height as the shader samples it, each tattoo through its own placement map (cas_stamp_map). The size follows the sharpest tattoo
+// (its sheet's texels across the chart), 256..2048.
+// ink: cacstamp_skin multiplies the skin by lerp(1, decal.rgb, decal.a) (research/CREATE_A_SKATER.md "Stamps"): the product of every
+//      tattoo's lerp(1, rgb, a), opaque, white where none is. map.frag's i_decal fetch (s3_decal_grad) multiplies the zone's own by it.
+// colour: the player's own pictures among them (local_png) over one another, straight alpha: map.frag lays their colours over the lit
+//      result at its brightness, as it does for the zone's own picture (bank word 13). Empty without such a picture.
+struct CasTattooChart { SkateTexture ink, colour; };
+CasTattooChart cas_tattoo_chart(std::span<const CasStamp> tattoos);
+// ==== tattoos ==== native bank words 15 / 19: the part's tattoo ink / colour chart (material map kinds 16 / 17), 0 for none
+// (attach_material_maps).
+inline constexpr std::uint32_t native_bank_tattoo_word = 15, native_bank_tattoo_colour_word = 19;
 struct CasPartMaterialInput {
     std::string slot;
     std::string shader_variant;                                    // CasPartGeometry::shader_variant
@@ -155,6 +170,7 @@ struct CasPartMaterialInput {
     // is not IsColourizable)
     bool whole_tint = false;
     std::optional<CasStamp> stamp;
+    std::vector<CasStamp> tattoos; // ==== tattoos ==== (HOST) the part's other tattoos: its tattoo chart (cas_tattoo_chart, map kind 16)
 };
 // ==== hex colours ==== (HOST) the bank words a tint sets on a part of this shader variant: i_modulateColor1 / 2 (the tint, or white
 // for none or a whole tint) and the whole-item tint word (0 unless whole). What build_cas_part_material writes for them, so the
