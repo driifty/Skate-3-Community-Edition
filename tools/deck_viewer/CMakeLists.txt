@@ -391,6 +391,7 @@ endif()
 # the private research/private/board-animation-ref-stage (skips without it).
 # ==== replay ==== the Replay Editor, demo files and their videos are in replay/ (replay/CMakeLists.txt, its tests there too)
 target_link_libraries(skate3_deck_viewer PRIVATE skate3_replay_editor skate3_replay_demo)
+target_link_libraries(skate3_deck_viewer PRIVATE skate3_tas_screen) # ==== TAS ==== the TAS tools mod (tas/, docs/TAS.md)
 # ==== demo render ==== audio_device.hpp's paced mixing on the device path (a render inside a running game), against a stand-in
 # for WinMM: silent
 add_executable(skate3_audio_out_tests audio_out_tests.cpp)

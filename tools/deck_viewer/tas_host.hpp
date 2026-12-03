@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+// ==== TAS ==== The game's side of the TAS tools mod (HOST, Community Edition; docs/TAS.md, research/TAS.md). One TAS session lives for
+// the process: the core (opened once with the installed mod's key, tas/core_loader.hpp), its project, the file it is saved to. A TAS
+// RUN is a run of the game started from the project's start (a header-only demo: demo_launch sets the map, spawn, skater and settings
+// from it, the props and the population as a demo playback has them) whose ticks read the pad the core gives (play: the take; record:
+// the player's pad, written into the take). Going back to an earlier tick = the run starts again and runs unseen to it (no in-process
+// snapshots: research/DEMO_FILES.md).
+#include "skate3/io/long_path.hpp"
+#include "skate3/replay/demo_file.hpp"
+#include "skate3/tas/core_loader.hpp"
+#include "skate3/tas/tas_screen.hpp"
+
+#include <chrono>
+#include <filesystem>
+#include <iostream>
+#include <memory>
+#include <optional>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace tas_host {
+
+// ==== TAS in Party Play ==== the tick a party starts on in a TAS run (the game's own: once the scene has settled, frame 30): the take's
+// first ticks (neutral) lead up to it, so every run of the event starts the party on the same tick.
+inline constexpr std::uint64_t kPartyStartTick = 30;
+
+struct State {
+    bool tried = false;                               // the core was looked for (once a process)
+    std::shared_ptr<skate3::tas::Core> core;
+    std::string unavailable;                          // why not, for the player
+    std::unique_ptr<skate3::tas::Session> session;    // a TAS project is open
+    std::filesystem::path file;                       // its .s3tas (empty: not saved yet)
+    std::filesystem::path start_demo;                 // the project's start as a header-only demo (what a TAS run launches from)
+    std::optional<std::vector<std::string>> return_arguments; // the player's own game, for leaving the TAS
+    bool restart = false;                             // the run must start again from the project's start (the main loop)
+    bool leave = false;                               // back to the player's own game (the main loop)
+    std::vector<std::filesystem::path> key_places;    // --tas-key files first, then the folders
+    std::filesystem::path base;                       // gamedata (the playtest) or local (a dev run): tas\ (keys), tas-runs\ (projects)
+    std::size_t runs = 0;                             // runs with the TAS screen so far (--tas-script's pieces, one a run)
+    bool editor_open = false;                         // the graph editor was open when the run started again (it stays open)
+    std::optional<std::pair<double, double>> view;    // and its view (first tick, ticks shown)
+    std::optional<std::chrono::steady_clock::time_point> seek_began; // a restart or seek under way: when it was asked (the log's timing)
+};
+inline State& state() { static State s; return s; }
+
+inline std::filesystem::path runs_dir() { return state().base / "tas-runs"; }
+
+// The core, opened once (the key places must be set). nullptr: state().unavailable says why.
+inline skate3::tas::Core* core() {
+    auto& s = state();
+    if (!s.tried) {
+        s.tried = true;
+        auto places = s.key_places;
+        places.push_back(s.base / "tas");
+        const auto files = skate3::tas::find_key_files(places);
+        std::string why;
+        auto opened = skate3::tas::Core::open(skate3::tas::sealed_core(), files, &why);
+        if (opened) {
+            std::cout << "TAS core " << opened->version() << " opened with " << opened->key_file().filename().string() << '\n';
+            s.core = std::shared_ptr<skate3::tas::Core>(std::move(opened));
+        } else {
+            s.unavailable = "TAS tools unavailable: " + why;
+            std::cout << "TAS " << s.unavailable << " (" << files.size() << " key file(s) looked at)\n";
+        }
+    }
+    return s.core.get();
+}
+
+inline std::unique_ptr<skate3::tas::Session> make_session() {
+    if (!core()) return nullptr;
+    return std::make_unique<skate3::tas::Session>(state().core, [](const std::string& line) { std::cout << "TAS core: " << line << '\n'; });
+}
+
+// The project's start written as a header-only demo (demo_launch reads it). false: it could not be written.
+inline bool write_start_demo() {
+    auto& s = state();
+    if (!s.session) return false;
+    std::filesystem::path dir = s.base / "tas-runs" / ".work";
+    std::error_code ec;
+    skate3::io::create_directories(dir, ec);
+    s.start_demo = std::filesystem::absolute(dir / "start.s3demo", ec);
+    skate3::io::ofstream out(s.start_demo, std::ios::binary | std::ios::trunc);
+    if (!out) return false;
+    out << "S3DEMO " << skate3::replay::demo::text_format_version << '\n' << s.session->start() << "ticks\nend 0\n";
+    return static_cast<bool>(out);
+}
+
+// The start's header lines from a demo header (the run's own, with the TAS spot and heading).
+inline std::string header_text(const skate3::replay::demo::Header& h) {
+    std::ostringstream out;
+    skate3::replay::demo::write_header_lines(out, h);
+    return out.str();
+}
+
+// A pad (graph_skater.hpp PadState: buttons, triggers, sticks, subtype_7) as a TAS row.
+template <class Pad>
+inline S3TasPad row_of(const Pad& p) {
+    S3TasPad r{};
+    r.buttons = p.buttons;
+    r.left_trigger = p.left_trigger;
+    r.right_trigger = p.right_trigger;
+    r.lx = p.left_x;
+    r.ly = p.left_y;
+    r.rx = p.right_x;
+    r.ry = p.right_y;
+    r.flags = p.subtype_7 ? 1 : 0;
+    return r;
+}
+
+// Reads a .s3tas into a fresh session. "" = loaded.
+inline std::string open_file(const std::filesystem::path& file) {
+    auto& s = state();
+    auto session = make_session();
+    if (!session) return s.unavailable;
+    skate3::io::ifstream in(file, std::ios::binary);
+    if (!in) return "cannot read " + file.string();
+    std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), {});
+    std::string error;
+    if (!session->load(bytes, &error)) return file.filename().string() + ": " + error;
+    s.session = std::move(session);
+    s.file = file;
+    if (!write_start_demo()) return "cannot write the TAS run's start";
+    std::cout << "TAS opened " << file.string() << '\n';
+    return "";
+}
+
+} // namespace tas_host

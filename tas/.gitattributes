@@ -1,0 +1,2 @@
+# The sealed TAS core is ciphertext: never touched as text (no line-ending conversion, no diff).
+*.sealed binary

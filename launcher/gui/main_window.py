@@ -12,6 +12,7 @@ from PyQt5.QtWidgets import (QButtonGroup, QFileDialog, QHBoxLayout, QInputDialo
 from backend import cosmetics
 from backend.cosmetics import COSMETICS_TYPE
 from backend.replay_fx import REPLAY_FX_TYPE, summary_of as replay_fx_summary
+from backend.tas import TAS_TYPE
 from backend.errors import ConfirmationRequired, LauncherError, ValidationError
 from backend.play_time import PlayTime, format_duration, format_last_played
 from backend.services import Services
@@ -453,7 +454,8 @@ class MainWindow(QMainWindow):
         self.ui.detailBody.setText(mod.description or "No description.")
         runtime = ("Native memory patch" if mod.type == "patch" else
                    "Edit Skater items in the Community Edition game" if mod.type == COSMETICS_TYPE else
-                   "Presets and cameras in the Community Edition Replay Editor" if mod.type == REPLAY_FX_TYPE else "Not supported by this launcher yet")
+                   "Presets and cameras in the Community Edition Replay Editor" if mod.type == REPLAY_FX_TYPE else
+                   "The TAS tools in the Community Edition game (F7 in Free Skate or Party Play)" if mod.type == TAS_TYPE else "Not supported by this launcher yet")
         rows = [("Runs as", html.escape(runtime))]
         if mod.tags: rows.append(("Tags", html.escape(", ".join(mod.tags))))
         if mod.dependencies: rows.append(("Needs", html.escape(", ".join(mod.dependencies))))

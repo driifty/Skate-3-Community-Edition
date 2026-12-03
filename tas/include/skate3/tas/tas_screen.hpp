@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+// ==== TAS ==== The TAS tools' screen (HOST, Community Edition; docs/TAS.md): the status bar over a TAS run, and the editor (F7): the
+// graph (below) or the table (Tab; user, 2026-12-03: "it would also be nice to actually be able to type like in a table the inputs per tick"):
+// a row a tick, a column a stick / trigger / button, values typed into the cells (assets::TextEdit through the window's key queue, the
+// project's one typing framework). The graph:
+// the active take's inputs over the ticks, sticks and triggers as curves and the buttons as bars, edited with the mouse and keyboard,
+// the playhead the game's tick (a click on the ruler seeks there: the run is re-run to it). Drawn with the Advanced Editor's kit
+// (replay/studio ui.hpp) in the front end's font. Every change goes through the TAS core (core_abi.h); without the core (no TAS mod)
+// the screen only says why.
+#include "skate3/assets/text_edit.hpp"
+#include "skate3/render/ui.hpp"
+#include "skate3/replay/studio/ui.hpp"
+#include "skate3/tas/core_loader.hpp"
+
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace skate3::assets { struct AptFontBinding; }
+
+namespace skate3::tas {
+
+namespace ui = replay::studio::ui;
+
+// What the screen asks of the game.
+struct TasLinks {
+    std::function<std::string()> new_run;                                 // a new TAS run from the skater's spot ("" = it starts)
+    std::function<std::string(const std::filesystem::path&)> open_file;   // a .s3tas: its run starts ("" = it opens)
+    std::function<std::string(const std::filesystem::path&)> export_demo; // the active take as an .s3demo ("" = written)
+    std::function<void()> close_tas;                                      // back to the player's own game
+    std::filesystem::path runs_dir;                                       // where .s3tas files are saved and opened from
+    std::filesystem::path demos_dir;                                      // where exported demos go
+    std::string unavailable;                                              // why the TAS cannot be used ("": it can)
+    std::function<std::string()> status;                                  // a line from the game for the bar (the party's standings)
+};
+
+class TasScreen {
+public:
+    TasLinks links;
+    const assets::AptFontBinding* font = nullptr; // the front end's "Futura Std Medium"
+
+    // The TAS run's session (nullptr: no TAS run) and the file it was opened from / saved to (empty: not saved yet).
+    void set_session(Session* session, std::filesystem::path file);
+    Session* session() const { return session_; }
+    const std::filesystem::path& file() const { return file_; }
+
+    bool is_open() const { return open_; }
+    void open();
+    void close();
+    void toggle() { if (open_) close(); else open(); }
+    // the timeline's view: the first tick shown and how many (kept across the run's restarts)
+    std::pair<double, double> view() const { return {view_start_, view_len_}; }
+    void set_view(double start, double length) { view_start_ = start; view_len_ = length; follow_ = false; }
+    // the editor has the keyboard (the game's own keys are not read meanwhile)
+    bool captures_keys() const { return open_; }
+    // a table cell is being typed into: the host turns the window's text queue on and hands its keys over (text_keys) before frame()
+    bool typing() const { return editing_; }
+    void text_keys(std::vector<assets::TextKey> keys, assets::TextClipboard clipboard) { keys_ = std::move(keys); clip_ = std::move(clipboard); }
+    bool table() const { return table_; }
+
+    // One displayed frame: the mouse and keyboard; draws the status bar (a TAS run) and the editor (open).
+    void frame(const ui::Input&, double seconds);
+    void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const;
+    void message(std::string text, double seconds = 3.0);
+
+    // Saves the project (as_new: to a new file). "" = saved, else why not.
+    std::string save(bool as_new);
+    // Test hook (hidden runs have no keyboard or mouse): "F:command;..." at editor frames F, as the Advanced Editor's SKATE3_STUDIO_INPUT
+    // (key=K / key=CTRL+S, hold=K/N, click=x,y, drag=x0,y0,x1,y1,N, rdrag=..., wheel=N, open, close). Frames count from the screen's first.
+    void set_script(std::string script);
+    std::string trace_line() const;
+
+private:
+    struct LaneDef { const char* name; std::uint32_t channel; std::uint16_t button; float height; };
+    enum class Drag { none, draw, paint, select, pan, scrub };
+    enum class Popup { none, open_list, start };
+
+    void layout();
+    void draw_bar();
+    void draw_start_page();
+    void draw_editor();
+    void draw_toolbar(ui::Rect r);
+    void draw_ruler(ui::Rect r);
+    void draw_lanes();
+    void draw_footer(ui::Rect r);
+    void draw_open_list();
+    bool button(std::string_view id, const ui::Rect&, std::string_view label, bool on = false, bool enabled = true);
+    std::uint32_t wid(std::string_view id) const;
+    void handle_tas_keys(double seconds); // F7 F4 F11 PgUp PgDn Insert Home
+    void handle_keys(double seconds);
+    // the table
+    void draw_table(ui::Rect r);
+    void handle_table_keys(double seconds);
+    void handle_table_mouse();
+    void begin_edit(std::optional<char> first);
+    void commit_edit(int rows, int cols);
+    void move_cursor(std::int64_t rows, int cols, bool extend);
+    void select_from_cursor();
+    void set_buttons(int value); // 0 off, 1 on, 2 toggle: the selected button cells (the cursor's when it is one)
+    void toggle_table();
+    void handle_mouse();
+    void apply_script(ui::Input&);
+    // the model through the core
+    void act(std::uint32_t action, std::int64_t arg = 0);
+    bool edit(S3TasEdit e);
+    void undo(bool redo);
+    void copy_selection(bool cut);
+    void paste();
+    void open_list();
+    void fetch_rows(); // the visible ticks' rows of the active take
+    // the view
+    float x_of(double tick) const;
+    double tick_of(float x) const;
+    int lane_at(float y) const;
+    void fit_view();
+    void follow_playhead();
+    std::uint32_t lane_channels(int a, int b, std::uint16_t* buttons) const;
+
+    Session* session_ = nullptr;
+    std::filesystem::path file_;
+    bool open_ = false;
+    S3TasInfo info_{};
+    std::string take_name_;
+    std::vector<S3TasPad> rows_;    // ticks [rows_from_, rows_from_ + rows_.size()) of the active take
+    std::uint64_t rows_from_ = 0;
+    double view_start_ = 0.0, view_len_ = 600.0; // ticks shown
+    bool follow_ = true;
+    // selection: ticks [sel_from_, sel_to_) and lanes [sel_lane_a_, sel_lane_b_]
+    std::optional<std::uint64_t> sel_from_, sel_to_;
+    int sel_lane_a_ = 0, sel_lane_b_ = 0;
+    // clipboard
+    std::vector<S3TasPad> clip_rows_;
+    std::uint32_t clip_channels_ = 0;
+    std::uint16_t clip_buttons_ = 0;
+    // interaction
+    Drag drag_ = Drag::none;
+    int drag_lane_ = -1;
+    float press_x_ = 0.f, press_y_ = 0.f, last_x_ = 0.f, last_y_ = 0.f;
+    std::uint64_t paint_from_ = 0, paint_to_ = 0;
+    bool paint_on_ = false;
+    std::vector<std::pair<std::uint64_t, std::int32_t>> drawn_; // the values a draw stroke put down
+    std::uint32_t active_ = 0;
+    Popup popup_ = Popup::none;
+    std::vector<std::filesystem::path> list_;
+    std::string message_;
+    double message_until_ = 0.0, clock_ = 0.0, advance_held_ = 0.0, advance_next_ = 0.0;
+    ui::Input in_;
+    ui::Canvas canvas_;
+    float w_ = 1280.f;
+    ui::Rect panel_, toolbar_, ruler_, headers_, lanes_area_, footer_;
+    std::vector<ui::Rect> lane_rects_;
+    // the table: the cursor cell (a tick, a column = a lane), the selection's other corner, the first row shown, a cell being typed into
+    bool table_ = false;
+    std::uint64_t cur_tick_ = 0, anchor_tick_ = 0;
+    int cur_col_ = 0, anchor_col_ = 0;
+    double table_top_ = 0.0;
+    int table_rows_ = 20;
+    ui::Rect table_rect_;
+    bool editing_ = false, table_drag_ = false;
+    assets::TextEdit cell_;
+    std::vector<assets::TextKey> keys_;
+    assets::TextClipboard clip_;
+    int repeat_vk_ = 0;
+    double repeat_next_ = 0.0, last_click_ = -1.0;
+    std::uint64_t last_click_tick_ = 0;
+    int last_click_col_ = -1;
+    // the test script
+    struct ScriptEvent { std::uint64_t frame = 0; std::string command; };
+    std::vector<ScriptEvent> script_;
+    std::uint64_t script_frame_ = 0;
+    struct ScriptDrag { bool right = false; float x0 = 0.f, y0 = 0.f, x1 = 0.f, y1 = 0.f; std::uint64_t from = 0, to = 0; };
+    std::vector<ScriptDrag> script_drags_;
+    std::vector<std::pair<int, std::uint64_t>> script_holds_; // a key held until a frame
+    std::uint64_t script_release_left_ = 0, script_release_right_ = 0;
+    std::optional<std::array<float, 2>> script_pointer_;
+    bool script_left_ = false, script_right_ = false;
+};
+
+} // namespace skate3::tas

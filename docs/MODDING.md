@@ -399,6 +399,14 @@ its shake and the preset it brings).
 The launcher copies enabled `replay_fx` mods into `gamedata\replay_fx` at each launch (a pack placed there by hand is left alone);
 the game also reads `local/replay-fx` and `replay_fx` beside the exe when started from a checkout, or `--replay-fx-dir DIR`
 (repeatable). A pack the game cannot read is listed in the FX tab with its reason. The example: `launcher/examples/example_replay_fx`.
+## TAS mods (`tas`)
+
+The TAS tools (docs/TAS.md) are built into the game but locked: a `tas` mod carries the key that opens them, `mod/tas.s3taskey`
+("S3TASKEY 1", then the key as 64 hex digits). The launcher checks the key file, shows its id (never the key) and copies enabled `tas`
+mods into `gamedata\tas` at each launch (a folder placed there by hand is left alone); a checkout's game also reads `local\tas` and
+`--tas-key FILE`. The one TAS mod is made with `python tools/make_tas_mod.py KEY OUT.sce` from the private key; its output holds the
+key, so it is never committed.
+
 ## Skate 2 and Skate 1 items, and the Y filter in Edit Skater
 
 If you set up your own Skate 2 (`skate2_data`) and / or Skate 1 (`skate1_data`) in the launcher's settings (or `config.ini`), Edit Skater also

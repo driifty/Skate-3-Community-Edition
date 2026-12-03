@@ -130,6 +130,11 @@ class GameLauncher:
             if prepared.replay_fx_blocked:
                 log.warning("FX packs not copied (a pack of the same name is already in the game's replay_fx folder): %s",
                             ", ".join(prepared.replay_fx_blocked))
+            if prepared.tas_mods or prepared.tas_copied:
+                log.info("TAS tools in the game's tas folder: %s (copied now: %s)", ", ".join(prepared.tas_mods) or "none",
+                         ", ".join(prepared.tas_copied) or "none")
+            if prepared.tas_blocked:
+                log.warning("TAS mods not copied (a folder of the same name is already in the game's tas folder): %s", ", ".join(prepared.tas_blocked))
             if prepared.cosmetics_not_applied:
                 log.warning("Cosmetics mods are for the Community Edition game: not applied to the recomp: %s", ", ".join(prepared.cosmetics_not_applied))
             raw_args = arguments if arguments is not None else str(self.settings.get("game.launch_arguments"))

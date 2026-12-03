@@ -86,6 +86,33 @@ LIVE AREAS (as of 2026-11-30; the latest entry for each is in full below; GitHub
 
 ENTRIES, NEWEST FIRST
 
+TAS TOOLS MOD: SEALED CORE, TAS RUNS, GRAPH EDITOR, PARTY PLAY (2026-12-03, branch `tas-tools`, worktree ..\skate3-ce-tas, side session of the
+CE main session, NOT COMMITTED; user: "its gonna make a mod that can be shared, you can pack the code into the exe but make some part of the code
+rely on a crucial like rsa key or summit that is only distrubted in the mod ... a complete TAS tooling saving being able to do a run and then go back
+and tweak with a graph editor and being able to slow the game down and stitch inputs", "assume btw the source code is going to public so the
+encryption of the tas tooling must be able to be seen but without the rsa key its impossible to use", "make sure the tas files can be saved and
+loaded", "these tas tools also need to work in like party play too as this is going to be used to figure out like perfect scores")
+- docs/TAS.md (players, the lock, developers), research/TAS.md (decisions, measurements), docs/MODDING.md "TAS mods".
+- The lock: tas/ (core_abi.h, seal.* AES-256-GCM via bcrypt, memory_module.* in-memory DLL loader, core_loader.*, tas_screen.*, tools/tas_tool.cpp).
+  The core's source and key are OUTSIDE this repo (skate 3 cpp\private\tas, configure with -DSKATE3_TAS_PRIVATE_DIR); the repo holds
+  tas/sealed/tas_core.sealed only. Without the private folder the committed sealed file is built in. The core has no C++ exceptions (a module
+  mapped from memory cannot throw: research/TAS.md).
+- Game: tools/deck_viewer/tas_host.hpp + `==== TAS ====` blocks in main.cpp (TAS runs = a header-only demo's run + --tas; F7 / F4 / F11 / PgUp /
+  PgDn / Insert / Home; rewind = reload + unseen re-run; Party Play: the party on tick 30, ready screens answered on their tick, standings in the
+  checksum and the bar), viewer/examples/pause_menu_host.hpp `host_overlay`. The editor has a graph and a TABLE view (Tab; user: "it would also
+  be nice to actually be able to type like in a table the inputs per tick"): cells typed through assets::TextEdit + the window's key queue
+  (the editor turns the queue on while it is open, which also keeps the dev viewer's own Esc / keys off).
+- Launcher: backend/tas.py (type `tas`: key check, key id, sync into gamedata\tas), tests/test_tas.py. tools/make_tas_mod.py packs the mod
+  (its output holds the key: never commit it). Built mod: ..\skate3-ce-tas\build-dist\Distributable mods\TAS Tools.sce (key id ae511c1a89689b7c).
+- Checked (build\game Release in the worktree): ctest 240/240 (tas_lock_tests, tas_sealed_core_opens, tas_core_private new); launcher pytest 188.
+  Hidden runs: free skate record / save / replay 1359 ticks, reopened in a new process, edits / undo / branch / stitch / export (the exported demo
+  verifies), off-board walking 2886 ticks, Party Play Spot Battle ots_univ_01_ol solo 2828 ticks: all replay with no desync. A demo video:
+  build\tas_tools_demo.mp4 (sent to the user).
+- NOT done / not checked: online and career challenges (ChallengeBridge runs per frame); Party Play with several players; a real mouse and
+  keyboard; another PC. Test folder: (CE clone) .TESTING BUILDS\Skate 3 Community Edition - TAS, build 909014, the TAS mod installed and
+  switched on in its launcher (gamedata\tas\tas-tools); hidden smoke run from it: key found, record / table edit / save / replay, no desync.
+- Secret scan (key hex / bytes and the private source's lines over every file git sees): no key; two shared boilerplate lines only.
+
 PAINTED LIGHTS PACKED IN SKATE 3.EXE + NO SESSION MARKER IN CHALLENGES (2026-12-02 night, CE main session; user: "erm driftys street
 lights still dont work", "the set marker when spawn in online is great but it sets it at the start of every challenge too, remove it
 setting anndd disable both set and teleport buttons when in a challenge and clear the marker if somehow the user has managed to bug it
