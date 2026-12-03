@@ -15260,7 +15260,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // ==== replay studio ==== a render of an Advanced Editor edit: its speed track slows / speeds the clip's clock (more / fewer frames)
             const double edit_rate=demo_render&&edit_render&&render_take&&demo_file
                 ?edit_render->speed((static_cast<double>(demo_tick)-static_cast<double>(demo_file->header.clip?demo_file->header.clip->first:0))/60.0)/100.0:1.0;
-            accumulator += online_speed ? frame_seconds*(1.+online_speed_percent/100.) : frame_seconds*sim_rate.speed()*edit_rate*(tas_run?tas_speed:1.0); // ==== TAS ==== slow motion: fewer ticks a second, each still 1/60 s
+            // ==== TAS ==== slow motion: fewer ticks a second, each still 1/60 s; with online speed too (on by default in config.ini: the
+            // TAS speed was left out there, so a playtest's slow motion did nothing; user, 2026-12-03: "recording and playing while having
+            // the speed set slower doesnt slow down the game")
+            accumulator += (online_speed ? frame_seconds*(1.+online_speed_percent/100.) : frame_seconds*sim_rate.speed()*edit_rate)*(tas_run?tas_speed:1.0);
             previous = now;
             XINPUT_STATE pad_state{};
             int found_slot=-1;
