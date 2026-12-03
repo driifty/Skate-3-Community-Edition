@@ -1,3 +1,16 @@
+SPAWN FIXES: EDIT SKATER RETURN, LAST POSITION, UNIVERSITY START (2026-12-03, CE bug-fix side session; branch `spawn-fixes`,
+  worktree ..\skate3-spawn-fixes, from main 3d6545c4; user: "Leaving edit skater sometimes spawns U in the sky, Also skating around
+  the game doesn't save your position, also the university spawn is wrong it should be back a bit facing the stairs ... Do all this
+  on skate cpp then repull the changes into the S3CE fork"). Details: research/SPAWN_FIXES.md.
+- Edit Skater: main.cpp take_cas_enter keeps the return spot (cpp had none: the map start or a stale picker spot came back); the
+  FREEPLAY_RESTORE (leave_scene / resume_career) sets the deck upright and on the ground (AdjustSpawnPosition 82598428 ray, +0.15 m).
+- Last position (HOST): <profile>/last-position.txt from the newest respawn checkpoint, every 3 s at most, University / Downtown /
+  Industrial; a plain start begins there (deck_viewer_main swaps the start map to that district).
+- University start: the TU3-measured spawn standstill (308.682, 74.088, -438.965, yaw -63.29; the user's session tu3-20261115-164145)
+  instead of the gamestart locator dropped facing +Z.
+- Checks: playtest preset build, ctest 222 / 222 (fresh tree); hidden screenshots of the spawn candidates. In-game checks in the
+  Community Edition after the merge.
+
 BUGFIX-NOV20B ROUNDS 6-7 MERGED INTO MAIN 22661f8c + PLAYTEST 371347 (2026-11-26, bugfix-nov20b side session; user: "works
   perfectly merge into main and rebuild playtest").
 - Branch first took main (career-story c295dda6; HANDOFF conflict only, both entries kept) as a520e1ed, built + ctest 223 / 223 in
