@@ -30,6 +30,9 @@ Install it in the launcher (Mods > Install), switch it on, and play. Without it,
 
 Every tick is still 1/60 s of game time, whatever the speed: a run made at 10 % plays back the same at 100 %.
 
+While the TAS page or the editor is up, the mouse cursor is shown and free (Custom Logos' Mouse Lock lets go of it, as for a menu); when
+the editor is hidden again, a lock that was on comes back with the game.
+
 Recording overwrites the take from the tick it starts at and keeps the ticks after the last one recorded. To try something else from
 a point, **Branch** first (a copy of the take) or just record over it (Ctrl+Z takes a whole recording back).
 
@@ -125,5 +128,6 @@ The limits, plainly:
 - `python tools/make_tas_mod.py KEY OUT.sce` packs the mod (never commit its output: it holds the key).
 - Test hooks (hidden runs): `--tas-key FILE`, `--tas-new-at FRAME` (the TAS page, and 45 frames later a new run), `--tas-script
   "run 1|run 2|..."` (the TAS screen's keys and mouse per run: `F:key=K`, `hold=K/N`, `click=x,y`, `drag=x0,y0,x1,y1,N`,
-  `rdrag=...`, `wheel=N`), `--tas-trace` (a `TAS_SCREEN` line a frame), and with `--script-input FILE --script-realtime` the script is
+  `rdrag=...`, `wheel=N`), `--tas-trace` (a `TAS_SCREEN` line a frame, and a `TAS mouse` line when the cursor is freed or given
+  back to the game), and with `--script-input FILE --script-realtime` the script is
   the player's pad while recording. `SKATE3_CAPTURE_VIDEO=<file.mp4>` films a captured TAS run at game speed.

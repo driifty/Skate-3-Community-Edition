@@ -15184,13 +15184,18 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             logo_drop.set_skies_enabled(true);
             mouse_lock.set_enabled(assets::host_graphics().mouse_lock && assets::lamp_editor_panel().title.empty());
             { // ==== mouse ==== (user, 2026-11-28: "only disable the mouse when in actual gameplay cause i plan to make the entire game
-              // mouse traversable") a menu on screen keeps the cursor shown and free; the lock is for skating only
-                bool menu_mouse=scene_picker||realistic_screen.is_open()||(menu&&(menu->active()||menu->freeskate_open()||menu->cas_open()||menu->replay_active()|| // (==== Realistic Mod ==== its window: the cursor shown)
-                                                      menu->typing()!=nullptr));
+              // mouse traversable") a menu on screen keeps the cursor shown and free; the lock is for skating only. The host's own screens
+              // drawn over the game (pause_menu_host's host_overlay: the TAS tools' start page / editor, the Realistic Mod's window) count as
+              // menus while they are up (user, 2026-12-03: "anytime its rendering and custom ui element the mouse needs to be enabled");
+              // the Advanced Editor is the Replay Editor's (replay_active)
+                bool menu_mouse=scene_picker||(menu&&(menu->active()||menu->freeskate_open()||menu->cas_open()||menu->replay_active()||
+                                                      menu->typing()!=nullptr||(menu->host_overlay_mouse&&menu->host_overlay_mouse())));
 #if defined(SKATE3_HAS_MISSIONS)
                 menu_mouse=menu_mouse||(mission_host&&(mission_host->modal()||mission_host->objectives_view_open()));
 #endif
                 mouse_lock.set_menu(menu_mouse);
+                if(tas_trace){static std::optional<bool> was;if(was!=menu_mouse){was=menu_mouse; // test aid (--tas-trace): the cursor's state as it changes
+                    std::cout<<"TAS mouse at frame "<<viewer.presented_frames()<<": "<<(menu_mouse?"free (a menu or host screen is up)":"gameplay (a Mouse Lock may lock it)")<<'\n';}}
             }
             mouse_lock.tick();
             for (auto file = logo_drop.next_sky(); file; file = logo_drop.next_sky())
@@ -15446,9 +15451,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         tas_screen.frame(in,raw_frame_seconds);
                         if(tas_screen.is_open())viewer.set_text_input(true);
                         if(tas_trace&&tas_run)std::cout<<tas_screen.trace_line()<<'\n';
-                    }
+                    }else tas_screen.idle(); // not run this frame (closed, a menu over the run): its last drawing does not stay up
                     if(menu)menu->host_overlay=[&tas_screen,&realistic_screen](std::vector<render::UiVertex>& v,std::vector<render::UiBatch>& b){
                         tas_screen.render(v,b);realistic_screen.render(v,b);}; // (==== Realistic Mod ==== its window over both)
+                    if(menu)menu->host_overlay_mouse=[&tas_screen,&realistic_screen]{return tas_screen.wants_mouse()||realistic_screen.is_open();};
                 }
                 { // ==== Realistic Mod ==== the mod's settings window (realistic_screen.hpp; user, 2026-12-03: "a custom UI popup would be better
                   // like the advanced replay editor or tas tool"). F12 opens / shuts it; the mod page's Open Settings Window closes the pause

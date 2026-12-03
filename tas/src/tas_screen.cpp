@@ -420,6 +420,7 @@ void TasScreen::frame(const ui::Input& in, double seconds) {
     }
     if (session_) draw_bar();
     if (!open_ && in_.left_released) active_ = 0;
+    if (!open_ && !session_) canvas_.begin(w_, font); // closed this frame (Close, Esc, F7) with no TAS run: nothing stays drawn
 }
 
 void TasScreen::render(std::vector<render::UiVertex>& v, std::vector<render::UiBatch>& b) const { canvas_.emit(v, b); }

@@ -57,6 +57,10 @@ public:
     void set_view(double start, double length) { view_start_ = start; view_len_ = length; follow_ = false; }
     // the editor has the keyboard (the game's own keys are not read meanwhile)
     bool captures_keys() const { return open_; }
+    // the start page or the editor is up: the mouse is the screen's (the host shows the cursor and lets a Mouse Lock go)
+    bool wants_mouse() const { return open_; }
+    // a frame the host does not run the screen in (its frame() not called): nothing of the last frame stays on screen
+    void idle() { canvas_.begin(w_, font); }
     // a table cell is being typed into: the host turns the window's text queue on and hands its keys over (text_keys) before frame()
     bool typing() const { return editing_; }
     void text_keys(std::vector<assets::TextKey> keys, assets::TextClipboard clipboard) { keys_ = std::move(keys); clip_ = std::move(clipboard); }

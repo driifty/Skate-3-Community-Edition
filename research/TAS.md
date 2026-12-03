@@ -32,6 +32,14 @@ to be used to figure out like perfect scores". Players' and developers' page: do
   `/EHs-c-` (nothing in it throws; out of memory ends the game as anywhere else). The loader also refuses static TLS and delay imports.
 - `SKATE3_CAPTURE_VIDEO` writes 30 frames a second of video but the game's clock followed the real clock, so a hidden run's video
   was slow motion. A captured TAS run now steps 1/30 s a frame (`raw_frame_seconds`).
+- **The user's first hand test (2026-12-03): Close on the F7 page left the page on screen, and nothing could be clicked.** The canvas
+  (replay/studio `ui::Canvas`) keeps its last frame's drawing until `begin`, and the host only runs `TasScreen::frame` while the
+  screen is open or a TAS run is on, so after Close (or Esc / F7) with no run the last drawing of the page stayed up for good. Now
+  the screen clears itself when it closes with no run, and the host calls `idle()` on a frame it does not run it. The mouse: Custom
+  Logos' Mouse Lock (on by default) hid and clipped the cursor on the first click, because the mouse block counted menus and the
+  Realistic window but not the TAS screen. The host's own overlay screens now say whether they take the mouse
+  (`PauseMenuHost::host_overlay_mouse`, next to `host_overlay`), and the mouse block counts that as a menu: the TAS page / editor and
+  the Realistic Mod's window; the Advanced Editor was already counted (the Replay Editor's `replay_active`).
 
 ## Measured (hidden, muted runs, Easy, this PC, build\game Release of the worktree)
 

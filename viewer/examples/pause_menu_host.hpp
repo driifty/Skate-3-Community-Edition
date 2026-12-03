@@ -294,6 +294,7 @@ public:
     // ==== TAS ==== the game's own UI drawn over the menus each frame (the TAS tools' screen); the game sets it and clears it before a
     // run ends (it holds the run's objects)
     std::function<void(std::vector<render::UiVertex>&,std::vector<render::UiBatch>&)> host_overlay;
+    std::function<bool()> host_overlay_mouse; // a host_overlay screen is up that takes the mouse: the cursor shown, a Mouse Lock let go (main.cpp)
     const assets::AptFontBinding* fe_font(std::string_view name) const { const auto it=pause_fonts.find(std::string(name)); return it==pause_fonts.end()?nullptr:&it->second; }
     std::optional<std::u16string> localize(std::string_view key) const { return pause_localization?pause_localization->find(key):std::nullopt; }
     // A texture for world passes that share the APT table (visual-indicator ribbons); by name, added once. If this

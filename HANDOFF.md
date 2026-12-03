@@ -1,3 +1,16 @@
+TAS PAGE CLOSE + THE MOUSE OVER HOST SCREENS (2026-12-03, branch `tas-ui-mouse` from CE main 1d6b114a, worktree ..\skate3-ce-tas; the
+  user's hand test: "clicking close after pressing f7 the menu just gets stuck also anytime its rendering and custom ui element the mouse
+  needs to be enabled"; then "do it quickly ... simple fixes so dont worry about testing too much").
+- Close / Esc / F7 on the F7 page left it drawn: ui::Canvas keeps its last drawing and the host only runs TasScreen::frame while the
+  screen is open or a TAS run is on. The screen now clears when it closes with no run, and main.cpp calls `tas_screen.idle()` on frames
+  it does not run it (the bar no longer stays frozen over a menu either).
+- The cursor: Custom Logos' Mouse Lock (on by default) locked and hid it on a click unless a menu was up, and the TAS screen did not
+  count. `PauseMenuHost::host_overlay_mouse` (beside `host_overlay`; main.cpp sets it to the TAS page / editor or the Realistic Mod's
+  window being up) now counts as a menu in main.cpp's mouse block; the Advanced Editor was already counted (replay_active).
+  `--tas-trace` logs "TAS mouse at frame N: free / gameplay".
+- Checked: build\game Release builds, ctest. NOT checked in a window with a real mouse (hidden runs cannot lock a cursor).
+- State: committed on `tas-ui-mouse`, NOT merged (the CE main session merges and rebuilds the playtest).
+
 SWAP SKATER KEEPS STACKED RINGS / NECKLACES / TATTOOS (2026-12-03, branch `swap-skater-stacks` from CE main ed071251, worktree
   ..\skate3-ce-edit-skater, CE bug-fix side session for the CE main session; user to the main session: "pull anything uncommitted/
   unmerged from any branch ... merge it all build playtest").
@@ -208,7 +221,8 @@ loaded", "these tas tools also need to work in like party play too as this is go
   be nice to actually be able to type like in a table the inputs per tick"): cells typed through assets::TextEdit + the window's key queue
   (the editor turns the queue on while it is open, which also keeps the dev viewer's own Esc / keys off).
 - Launcher: backend/tas.py (type `tas`: key check, key id, sync into gamedata\tas), tests/test_tas.py. tools/make_tas_mod.py packs the mod
-  (its output holds the key: never commit it). Built mod: ..\skate3-ce-tas\build-dist\Distributable mods\TAS Tools.sce (key id ae511c1a89689b7c).
+  (its output holds the key: never commit it). Built mod: (CE clone) build-dist\Distributable mods\TAS Tools.sce (key id ae511c1a89689b7c;
+  moved there from the TAS worktree on the user's word, git-ignored).
 - Checked (build\game Release in the worktree): ctest 240/240 (tas_lock_tests, tas_sealed_core_opens, tas_core_private new); launcher pytest 188.
   Hidden runs: free skate record / save / replay 1359 ticks, reopened in a new process, edits / undo / branch / stitch / export (the exported demo
   verifies), off-board walking 2886 ticks, Party Play Spot Battle ots_univ_01_ol solo 2828 ticks: all replay with no desync. A demo video:
