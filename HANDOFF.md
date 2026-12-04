@@ -9,6 +9,48 @@ BETTER PARTY PLAY: PLAYER NAMES (2026-12-03, branch `better-party-names` from CE
   turn message with a name.
 - State: committed on `better-party-names` and merged into CE local main (not pushed); build-dist playtest not rebuilt.
 
+VARI FIX: THE FLIP BEFORE A QUICK DARK CATCH NOW SCORES (2026-12-04, branch `vari-fix`, worktree ..\skate3-ce-vari-fix; tester: goofy
+  "Nollie 360 Hardflip Dark Catch 360 ... 809 points instead of the expected 1,182", "Nollie Laserflip Dark Catch 360 ... 735 instead of
+  1,148"; the user's clips CONSOLE POINTS.mp4 / recomp points.mp4).
+- Cause: TU3's scorer runs inside the physics tick (Update5_ProcessOutput 82DB6EC0) and copies the trick data and stance bytes from the
+  AnimOut packet of the PREVIOUS animation tick (82DB7974..7980, 82DB7A64..7AA4). score_feed.hpp fed this tick's graph output, so a flip
+  whose dark catch starts on the first air tick (B held through the pop) never reached the Air collector: the port showed "<Flip> Dark
+  Catch" with no flip line and lost 300 / 275 x 1.375. Not goofy-specific.
+- Fix: score_feed.hpp AnimOutScoring keeps the tick's AnimOut fields (trick / grab / handplant names, Score bits, switch, fakie, regular)
+  for the next tick; the module, the trick display and the online HUD record read those. Physics inputs unchanged.
+- Checks: new ctest `score_feed_goofy_dark_catch` (tools/deck_viewer/score_feed_tests.cpp): goofy fakie-nose-manual airs score the flip
+  and add 1,183 / 1,148 HUD points (console 1,182 / 1,148); the old timing gives +770 (the tester's 809 with the manual). Hidden A/B
+  (main exe vs fix, goofy + regular, 12 pads): banked combos identical except the B-from-the-pop dark catch (flip now scored).
+  NOT checked by hand in the game. research/SCORE_PARITY_CLIPS.md Round 9.
+
+DEMOS VERIFY FROM THEIR REAL START SPOT (2026-12-03, branch `demo-verify-tick0`, worktree ..\skate3-ce-demo-verify, from CE main 4fb1112d;
+  found by the Realistic Mod side session: a scripted `--script-realtime` recording "DEMO differs from tick 0", the stock exe too).
+- Cause: f523bdcf's University start (TU3 plaza spot, plain starts only) and last-position start are chosen in run_viewer and were not in
+  the demo header (only the command line's --spawn / --spawn-yaw). A scripted recording kept the map's spawn, its playback (no script)
+  took the University start 15 m away; a live recording from a last position (any F9 clip of a player who skated that district) failed
+  the same way.
+- Fix (main.cpp): history_begin writes `set start_spot x,y,z,yaw` (float bits, yaw `-` = none), the spot the start rules chose; a
+  playback starts there; the University start is never applied to a playback, so a demo without start_spot starts at the map's spawn
+  (all demos before f523bdcf). TAS free-skate runs drop start_spot (their spawn / yaw are the skater's spot).
+- Checked: hidden capped record + verify, new process, empty profile: scripted kickflip 452 ticks, main's old pinless demo 451, plain
+  University start 1227, last position 1236, clip_long 2522: all VERIFIED (main: tick 0 for all but the plain start). ctest 238/238
+  (fresh tree: online_play_pose not registered until a re-configure). research/DEMO_FILES.md "The start spot".
+- Not covered: demos recorded by f523bdcf builds before this fix that took the University start / a last position (playtest 132252).
+- State: committed on `demo-verify-tick0` and merged into CE local main on the user's "merge it ye" (not pushed).
+
+TAS TRIM + RE-RUNS THAT DO NOT LOOK STUCK (2026-12-03, branch `tas-ui-mouse`; user: "allow me a trim a run and also it seems to get
+  hung up frame rate wise after changing anything and rerunning i think its not getting the steps properly").
+- Play from a viewed tick after an edit sent SEEK + RESUME at once; the core's RESUME with changed inputs re-seeks to ITS tick (the
+  game's), so the run went again all the way to where the game had been (a long choppy fast-forward, not from the viewed tick). Now
+  the screen asks the SEEK and keeps a pending RESUME (TasScreen::Pending, carried across the restart like Record's) for that tick.
+- While a seek runs the picture the player was on is held (tas_host State::freeze, shown_picture) and the bar says "RUNNING THE INPUTS
+  TO TICK n  p %" with a strip (the host passes the core's seek target: set_seek). A viewed tick made stale by an edit still shows its
+  old picture (not the game far ahead). keep_view's "pictures kept" line printed every frame once the count hit a multiple of 1200.
+- Trim (toolbar, Ctrl+T): S3TAS_EDIT_TRUNCATE at the playhead. Export with ticks selected: the demo ends with the selection and its
+  clip is the selection (export_demo's new clip argument).
+- Checked (hidden, --online-speed): view tick 100, edit from 70, Play -> back to 100 (3.1 s, bar at 55 % mid-way) and played on from
+  100; Ctrl+T at 496; Ctrl+E with 123..280 selected -> demo of 280 ticks, clip 123..280, DEMO VERIFIED; ctest 241/241.
+
 TAS EDITOR BESIDE THE GAME / POPPED OUT (2026-12-03, branch `tas-ui-mouse`; user: "could we make it so you can pop out the UI into a
   different window so you can see your full screen while tassing" + "for people with 1 moniter/ wanting to keep it in window allow a
   smaller render thing so you can see the fullscreen and the tas ui at the same time").
@@ -161,7 +203,7 @@ LIVE AREAS (as of 2026-11-30; the latest entry for each is in full below; GitHub
   its Graphics tab (the Graphics Overhaul per edit, Render Video's supersampling / MSAA / 16x textures / motion blur).
   research/REPLAY_STUDIO.md.
 - Mods: DEBUG CAMERA TOGGLE, DRIFTY'S feature/ce-mods-nov26 MERGED (pushed); then WATER SHADER OFF + DEBUG CAMERA WITHOUT THE MOD
-  (committed on branch `optimization`, not merged into main). Media Controls, Neon Indicators, custom cosmetics are footnotes.
+  (59f76ae7, merged into main with EVERYTHING MERGED + PLAYTEST). Media Controls, Neon Indicators, custom cosmetics are footnotes.
 - Camera / clock: NO BIG-AIR SLOW MOTION (pushed).
 - Bug fixes 2026-11-30 (Quit Session confirm, Challenge Options icon, spectating, Mods > Other + MSAA, F10 last run, HUD Colours gaps): BUG FIXES OF
   2026-11-30, merged into main ee07d35e, pushed; in playtest 689175.
@@ -176,6 +218,27 @@ LIVE AREAS (as of 2026-11-30; the latest entry for each is in full below; GitHub
 - Entries below that say "not pushed" / "not merged" (online, cosmetics, launcher, Drifty merge, Skate 1, Skate 2, cosmetics meshes, rings multi-select, Skater XL grinds, Performance Mode, the ocean, frame feature variants, bug fixes 2026-11-30, Skate 1 / 2 / marquee items, the backpack and item codes, the replay editor rework, no story / max board sales, Drifty's DLC link and Glow Painter paint) are out of date: everything up to the 2026-12-02 merge of Drifty's 4a4a49ba is pushed.
 
 ENTRIES, NEWEST FIRST
+
+LIGHTING FIXES: SKATE 1 / 2 DYNAMIC LIGHTING + ONE SAN VAN LIST (2026-12-04, branch `lighting-fixes` from main 4fb1112d, worktree
+skate3-ce-blender-challenges, ce-mods-a; user: "dynamic lighting on skate 1 and 2 map have weird lighting issues, also small bug why is san
+val listed twice get rid of san vanelona (skate.)"). Details: research/SKATE1_WORLD.md 4b, research/SKATE2_WORLD.md 3g.
+- San Van twice: Drifty's Skate 1 Spot Battles merge (97f827a4) added a second Skate 1 Locations entry, "San Vanelona (Skate.)" (its 16
+  free-skate starts); main.cpp no longer adds it. "San Van" (34 places) stays (assets::skate1_free_skate_starts is now unused).
+- Cause: map.frag host_dynamic took the baked sun shadow and sky occlusion from the RAW rgb of the lightmap texture; Skate 1 / 2 pack four
+  surfaces' grey lightmaps in its channels (the material's channel selects its own), so other surfaces' shadows showed (streaks, smudges).
+  And these worlds draw at world exposure 1 with lightmaps 1.5..3 x Skate 3's, so the Skate 3-scale live light made Skate 1 half as bright.
+- Fix: a FLAG_SKATE2_LIGHTMAP material gives Dynamic Lighting its decoded `lightmap` x host_foreign_baked_scale k (Skate 1 0.7, Skate 2
+  0.33 = 0.45 / the game's sunlit ground, measured in the lit path), and the live light comes back / k (baked_scale_live). Skate 3 and
+  custom-map pixels: k = 1, unchanged. Skate 1 also gets its own sun (it had University's): assets::read_skate1_sun (rendering `default`
+  LightPosition 0.798, 0.444, 0.408) -> debug_viewer skate1_sun -> world_sun() / FrameParams::world_sun (log SKATE1_SUN, A/B
+  SKATE3_SKATE1_SUN=0). district_check: --skate1-attrib prints array fields; --skate1-near / --skate2-near ... `normals`.
+- Checked (hidden, Easy, scratch profile; scratchpad light_shots.ps1): Skate 1 Cathedral plaza and Skate 2 Old Town, two views each, DL off /
+  on: on now matches off (the tower's baked shadow back, no blotches or smudges, same brightness); University DL on = main's exe, 0 px
+  (paused); logs: no "San Vanelona (Skate.)" list, SKATE1_WORLD 34 teleports. host_graphics_check: new Skate 2 shadow / brightness model
+  (reads the shader's constants). ctest 239/239. Committed 91a5af40 on `lighting-fixes`; main 979fc62e merged in as 70cf10f5 (user: "Merge it"), ctest 239/239; CE main fast-forwards main.
+- NOT checked: the user's exact spots (a Skate 1 indoor pool, an Old Town street); night / custom-sky Dynamic Lighting on these maps.
+  Skate 2's sunlit streets are near-white with Dynamic Lighting OFF too (its PostFX auto exposure / eExposure layer is not ported,
+  SKATE2_WORLD.md 3b); Dynamic Lighting now keeps that brightness instead of its own darker level.
 
 EVERYTHING MERGED + PLAYTEST (2026-12-03 evening, CE main session; user: "pull anything uncommitted/unmerged from any branch or
 upstream on GitHub into here drifty should have some Shi about the skate 2 dlc maps so, merge it all build playtest")
@@ -310,7 +373,8 @@ used retail while in graphics overhaul, also can you make it so you don't need t
   --mod graphics-overhaul=off --debug-camera-test: DEBUG_CAMERA on, spawn on board.
 - NOT checked: the rows by hand in the game, the pad chord on a real controller (only its unit test), pools / fountains with
   Water Shader off (same switch as the sea's, not shot).
-- Committed on `optimization` on the user's word ("Commit it"); not merged into main, not pushed.
+- Committed 59f76ae7 on `optimization` on the user's word ("Commit it"); merged into main by the CE main session (EVERYTHING
+  MERGED + PLAYTEST).
 
 PAINTED LIGHTS PACKED IN SKATE 3.EXE + NO SESSION MARKER IN CHALLENGES (2026-12-02 night, CE main session; user: "erm driftys street
 lights still dont work", "the set marker when spawn in online is great but it sets it at the start of every challenge too, remove it

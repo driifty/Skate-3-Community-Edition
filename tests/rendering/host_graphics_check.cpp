@@ -329,6 +329,36 @@ int main() {
                       src.find("(lit * lit * fog.a + fog_light)") != std::string::npos,
                   "map.frag scales Skate 2's fog by the sky light on a Dynamic Lighting pixel");
         }
+        { // ==== skate 1 / skate 2 worlds ==== Dynamic Lighting's baked sun shadow (map.frag host_dynamic_light, rule 0) on a Skate 2
+            // material (2026-12-03, user: "dynamic lighting on skate 1 and 2 map have weird lighting issues"). A Skate 2 lightmap texel
+            // holds four surfaces' greys, one per channel; this material's is R. The road in the sun (R 1.0, saturated as at Old Town)
+            // under a texel whose G is another surface's shadow (0.1), and the road in shade (R 0.24) under another surface's sunlit G
+            // (1.0). Chroma 0.3 (x 4.5): the decoded light 1.35 / 0.078, the levels measured at Old Town (2026-12-03).
+            std::ifstream frag(fs::path(__FILE__).parent_path() / "../../renderer/shaders/map.frag");
+            const std::string src((std::istreambuf_iterator<char>(frag)), std::istreambuf_iterator<char>());
+            const std::string key = "float host_foreign_baked_scale(bool skate1) { return skate1 ? ";
+            const auto at = src.find(key);
+            check(at != std::string::npos && src.find("const vec3 host_baked_lightmap = foreign_lightmap ? lightmap") != std::string::npos &&
+                      src.find("1e-4) / baked_scale_live;") != std::string::npos,
+                  "map.frag gives Dynamic Lighting a Skate 1 / Skate 2 material's decoded lightmap, scaled, and scales the live light back");
+            const float skate2_scale = std::stof(src.substr(src.find(':', at + key.size()) + 1));
+            const auto luminance2 = [](float r, float g, float b) { return 0.2126f * r * r + 0.7152f * g * g + 0.0722f * b * b; };
+            const auto shadow = [](float baked, float ndl) { return std::clamp((baked - 0.12f) / std::max(0.33f * ndl, 0.02f), 0.f, 1.f); };
+            const float ndl = 0.77f, chroma = std::sqrt(0.3f * 4.5f); // the ground under Old Town's sun (SKATE2_SUN y 0.774 there)
+            const float sun_before = shadow(luminance2(1.f, 0.1f, 0.3f), ndl), shade_before = shadow(luminance2(0.24f, 1.f, 0.3f), ndl);
+            const float sunlit = luminance2(chroma, chroma, chroma), shaded = luminance2(0.24f * chroma, 0.24f * chroma, 0.24f * chroma);
+            const float sun_now = shadow(sunlit * skate2_scale, ndl), shade_now = shadow(shaded * skate2_scale, ndl);
+            std::cout << "    Skate 2 road (scale " << skate2_scale << ", game light " << sunlit << " / " << shaded << "): sunlit texel lit "
+                      << sun_before << " before, " << sun_now << " now; shaded texel lit " << shade_before << " before, " << shade_now << " now\n";
+            check(sun_before < 0.6f && shade_before > 0.99f && sun_now > 0.99f && shade_now < 0.01f,
+                  "Dynamic Lighting on Skate 2: the sun shadow is the material's own lightmap's, not the other channels' surfaces'");
+            // the sunlit road's live light (host_dynamic_light without a custom sky: 0.45 N.L + 0.16 x the up-facing ambient ~1), against
+            // the game's own light there: Skate 2 draws at world exposure 1, so Dynamic Lighting's Skate 3-scale light alone was a quarter
+            const float live = 0.45f * ndl + 0.16f;
+            std::cout << "    sunlit road light: game " << sunlit << ", Dynamic Lighting before " << live << ", now " << live / skate2_scale << '\n';
+            check(live / sunlit < 0.4f && live / skate2_scale > 0.7f * sunlit && live / skate2_scale < 1.3f * sunlit,
+                  "Dynamic Lighting on Skate 2 keeps the game's brightness (within 30 %)");
+        }
         std::error_code dir_error;
         for (fs::directory_iterator it(skies, dir_error), end; !dir_error && it != end; it.increment(dir_error)) { // for reference (no pass / fail)
             if (!assets::is_custom_sky_file(it->path())) continue;

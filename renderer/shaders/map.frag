@@ -992,6 +992,12 @@ float host_world_shadow(vec3 p, vec3 n) {
 // only attenuates that share, so a dim night sun casts a faint shadow and lamp light remains in the shadow.
 float host_sun_share = 0.0;
 bool host_sun_lit_material = false; // main(): this pixel's material is FLAG_HOST_SUN_LIT (a custom map: no baked sun shadow)
+// ==== skate 1 / skate 2 worlds ==== what takes a Skate 1 / Skate 2 decoded lightmap's light (its luminance, linear) to Skate 3's baked
+// scale, where the sunlit ground is 0.45 and open shade 0.12: 0.45 / the game's sunlit ground. main() divides the live light by it again,
+// so Dynamic Lighting keeps the game's own brightness. PROVISIONAL (HOST calibration, 2026-12-03, the baked value read in the lit path
+// in hidden runs): Skate 1 Cathedral plaza sunlit 0.65, the tower's shadow 0.13; Skate 2 Old Town sunlit road 1.35 (its lightmaps
+// saturate there), a tree's shadow 0.08. Both shade much deeper under their sun than Skate 3's lightmaps do.
+float host_foreign_baked_scale(bool skate1) { return skate1 ? 0.7 : 0.33; }
 vec3 host_dynamic_light(vec3 n, vec3 p, float baked) {
     vec3 l = s3_frame.host_sun.xyz;
     if (l.y < 0.0) l = -l; // the sun is above the horizon in every district
@@ -1695,9 +1701,20 @@ void main() {
         }
         // no baked value (the diagnostic slot is empty): open, fully sunlit
         // the baked lightmap, read here (explicit mip: any control flow): the stand-in inputs above skip it for native world pixels
-        const vec3 host_baked_lightmap = m.y != 0u ? textureLod(sampler2D(textures[nonuniformEXT(m.y)], samplers[1]), lightmap_uv, 0.0).rgb : vec3(0.0);
+        // ==== skate 1 / skate 2 worlds ==== (FLAG_SKATE2_LIGHTMAP) their lightmap texture is four grey lightmaps, one per channel, the
+        // material's channel selecting its own, coloured by Skate 2's chromaticity texture or Skate 1's ramp: the stand-in block above
+        // has decoded it into `lightmap` (these materials are never on the native programs). The raw rgb read here before mixed other
+        // surfaces' lightmaps into this one's baked shadow and sky occlusion: shadows of nothing, dark smudges, a dim Skate 1 (user
+        // 2026-12-03: "dynamic lighting on skate 1 and 2 map have weird lighting issues"). The decoded light is the game's own
+        // brightness (world exposure 1), on another scale than Skate 3's lightmaps: x host_foreign_baked_scale puts the game's sunlit
+        // ground where Skate 3's is (0.45), so host_dynamic_light's open-shade / sunlit split (0.12 / 0.33) reads it the same way.
+        const bool foreign_lightmap = (m2.w & FLAG_SKATE2_LIGHTMAP) != 0u;
+        const vec3 host_baked_lightmap = foreign_lightmap ? lightmap
+                                       : m.y != 0u ? textureLod(sampler2D(textures[nonuniformEXT(m.y)], samplers[1]), lightmap_uv, 0.0).rgb : vec3(0.0);
         // a custom map's baked image is occlusion only (1 = open): scaled so host_dynamic_light's occlusion is the image's own value
-        const float baked = m.y != 0u ? dot(host_baked_lightmap * host_baked_lightmap, vec3(0.2126, 0.7152, 0.0722)) * (host_sun_lit_material ? 0.12 : 1.0) : 0.45;
+        const float baked_scale_live = foreign_lightmap ? host_foreign_baked_scale((m3.z & SKATE1_RAMP_BIT) != 0u) : 1.0;
+        const float baked_scale = host_sun_lit_material ? 0.12 : baked_scale_live;
+        const float baked = m.y != 0u ? dot(host_baked_lightmap * host_baked_lightmap, vec3(0.2126, 0.7152, 0.0722)) * baked_scale : 0.45;
         const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
         vec3 light = host_dynamic_light(hn, world_position, baked);
         if (host_detail) {
@@ -1723,7 +1740,11 @@ void main() {
         // Each shadow only blocks its own light. Apply both in linear luminance so the shadow cannot add a colour cast.
         const float s = s3_frame.flags.x != 0u ? s3_environment_csm(world_position) : 1.0;
         host_detail_spec *= s;
-        const float shadowed = max(level - sun_level * (1.0 - s) - dot(blocked_lamps, luma), 1e-4);
+        // ==== skate 1 / skate 2 worlds ==== the live light comes back in the game's own scale (/ host_foreign_baked_scale): these worlds
+        // draw at world exposure 1 (debug_viewer.cpp WORLD_EXPOSURE) with lightmaps 1.5..3 x as bright as Skate 3's, where Skate 3's own
+        // world takes Dynamic Lighting's light x its exposure (2.5 at University). Without it Dynamic Lighting drew Skate 1 at about half
+        // the brightness of its lightmaps.
+        const float shadowed = max(level - sun_level * (1.0 - s) - dot(blocked_lamps, luma), 1e-4) / baked_scale_live;
         lightmap = vec3(sqrt(shadowed));
 #ifdef SKATE3_NATIVE_WORLD
         s3_host_pc.extra.z = floatBitsToUint(uintBitsToFloat(pc.extra.z) * shadowed);

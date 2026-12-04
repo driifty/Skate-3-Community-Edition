@@ -179,3 +179,33 @@ No scoring code change was needed for the clip values. Diagnostic only: score_fe
 - Also seen (not changed): TU3's GetGeneralInfo [0] / GetCurrentSequenceScore read TricksBackEnd +0x90 = Scoring2 +0x24 =
   fctiwz(multiplier x (trick + pending + air + seq)) (82DA42D0..4324, PhysOutModule_Hud 82775750), i.e. the pre-multiplied
   HUD score; the port feeds the plain hud_points.
+
+## Round 9 (2026-12-04, "vari fix"): the flip before a quick dark catch never scored (fixed)
+
+- Tester report (goofy): Nollie 360 Hardflip Dark Catch 360 into a Nose Manual 809 in the port vs 1,182 on console; Nollie
+  Laserflip Dark Catch 360 735 vs 1,148. Console values = (300 / 275 + Dark Catch 150 + Dark Late flip 50 + 360) x 1.375
+  (AirFromFakie 1.25 x AirFromManual 1.1): 1182.5 / 1148.1. Port values = the same airs WITHOUT the flip:
+  (150 + 50 + 360) x 1.375 = 770 (+ the nose manual = 809) and (150 + 25 + 360) x 1.375 = 735.6 (the Dark Late flip's second
+  use in the line at 0.5).
+- The user's clips (CONSOLE POINTS.mp4, recomp points.mp4, 2026-12-03, not in the repo; HUD read frame by frame): console shows
+  "360 Flip" (+378) then "360 Flip Dark Catch" (+206) on every fakie-out-of-a-manual air; the port shows "Laser Flip Dark Catch"
+  / "360 Hardflip Dark Catch" with no flip line and only +206 when the dark catch starts at once (B held through the pop). Airs
+  whose flip carried a spin first ("360 Flip BS Half-Cab") scored the same on both.
+- Cause: TU3's ScoreModule runs inside the physics tick, PhysicalPlayerHiLOD::Update5_ProcessOutput 82DB6EC0, which copies the
+  trick data (82DB7974..7980: AnimOutPhysIn +0x2898 -> PhysOut_Trick mCurrentAnimData, read by ProcessAnimData 82DAC498) and the
+  stance bytes (82DB7A64..7AA4: +0x2883 -> animation +0x9D switch, +0x2884 -> +0x9B fakie, +0x2886 -> +0x9E regular) from the
+  AnimOut packet the previous animation update published (a physics tick reads the animation of the tick before it; the port
+  already does this for physics, graph_skater.cpp "Processed2468 bit20 next tick"). score_feed.hpp fed the module THIS tick's
+  graph output, one tick early: when the graph entered <Flip>.DarkCatch on the first air tick (the graph reads that tick's
+  KnownAir), the Air collector's first tick already saw the dark catch and the flip was never started. In TU3 the first air tick
+  still sees the flip (announced, MinTrickTime 0), the dark catch replaces it on the next tick.
+- Not goofy-specific: any stance, any flip whose dark catch (or other replacing trick) starts on the first air tick. The tester
+  rides goofy.
+- Fix (score_feed.hpp AnimOutScoring): the feed keeps the tick's AnimOut fields (ScoringTrick / grab / handplant names, Score
+  bits, riding_switch, riding_fakie, regular_stance) and gives them to the module, the trick display and the online HUD record
+  one tick later; physics inputs (filtered state, landing analysis, deck, COM) stay on their tick.
+- Checks: new ctest score_feed_goofy_dark_catch (tools/deck_viewer/score_feed_tests.cpp, on db.big + the TU3 image): the goofy
+  fakie-nose-manual airs score the flip (412.5 / 378.125) and add 1,183 / 1,148 HUD points (console 1,182 / 1,148; HUD ints);
+  with the old timing the same test gives the flip -1 (never begun) and +770. Hidden replay (scratch pad fmb330_n360hard, goofy,
+  B from the pop out of a fakie nose manual): before "360 Hardflip Dark Catch" only (41.25 at a stationary x0.2), after
+  "360 Hardflip" 82.5 then the Dark Catch 41.25.

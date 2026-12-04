@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <utility>
 #include <string>
 #include <vector>
 
@@ -31,7 +32,9 @@ namespace ui = replay::studio::ui;
 struct TasLinks {
     std::function<std::string()> new_run;                                 // a new TAS run from the skater's spot ("" = it starts)
     std::function<std::string(const std::filesystem::path&)> open_file;   // a .s3tas: its run starts ("" = it opens)
-    std::function<std::string(const std::filesystem::path&)> export_demo; // the active take as an .s3demo ("" = written)
+    // the active take as an .s3demo ("" = written); `clip`: only these ticks shown [from, to) (a selection: the demo trimmed to it; the
+    // ticks before it run unseen when it plays, the ones after it are left out)
+    std::function<std::string(const std::filesystem::path&, std::optional<std::pair<std::uint64_t, std::uint64_t>> clip)> export_demo;
     std::function<void()> close_tas;                                      // back to the player's own game
     std::filesystem::path runs_dir;                                       // where .s3tas files are saved and opened from
     std::filesystem::path demos_dir;                                      // where exported demos go
@@ -74,9 +77,15 @@ public:
     // pictures on to the game's tick and the game goes on from there; only inputs changed behind the game (or a tick never shown) make
     // the game go back for real (a load).
     std::optional<std::uint64_t> view_tick() const { return view_; }
-    // Record asked for at a viewed tick: the game goes there first (the run starts again: the host carries this into the new run's screen)
-    std::optional<std::uint64_t> pending_record() const { return record_at_; }
-    void set_pending_record(std::optional<std::uint64_t> tick) { record_at_ = tick; }
+    // An action asked for at a viewed tick (Record, or Play after inputs changed): the game goes there first (the run starts again: the
+    // host carries this into the new run's screen), then the action (S3TAS_ACT_RECORD / S3TAS_ACT_RESUME) at that tick.
+    struct Pending { std::uint64_t tick = 0; std::uint32_t action = 0; };
+    std::optional<Pending> pending() const { return pending_; }
+    void set_pending(std::optional<Pending> p) { pending_ = p; }
+    // A seek under way (the host, from the core's control: the tick it runs to; nullopt: none): the bar shows its progress.
+    void set_seek(std::optional<std::uint64_t> target) { seek_target_ = target; }
+    // The viewed tick a seek just left (the host holds its picture while the seek runs), once.
+    std::optional<std::uint64_t> take_seek_from_view() { return std::exchange(seek_from_view_, std::nullopt); }
 
     // ==== TAS tools: layouts ==== (user, 2026-12-03: "could we make it so you can pop out the UI into a different window so you can see
     // your full screen while tassing" / "for people with 1 moniter/ wanting to keep it in window allow a smaller render thing so you can
@@ -148,6 +157,8 @@ private:
     void play_pause();
     void step();
     void record();
+    void trim(); // the take ends at the playhead
+    void export_take(); // the take (or the selected ticks) as a demo
     void run_view(double seconds); // the pictures playing on to the game's tick
     bool edit(S3TasEdit e);
     void undo(bool redo);
@@ -191,7 +202,8 @@ private:
     std::optional<std::uint64_t> view_;
     bool view_playing_ = false;
     double view_clock_ = 0.0;
-    std::optional<std::uint64_t> record_at_;
+    std::optional<Pending> pending_;
+    std::optional<std::uint64_t> seek_target_, seek_from_view_;
     Layout layout_ = Layout::over_game;
     float surface_aspect_ = 0.f;
     Popup popup_ = Popup::none;

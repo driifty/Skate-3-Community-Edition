@@ -1339,8 +1339,10 @@ struct DebugViewer::Impl {
     std::shared_ptr<const assets::Skate2Sun> skate2_sun;
     std::optional<Vec3> skate2_sun_now;
     Vec3 skate2_sun_logged{};
-    // The sun the shadows are fitted to: Skate 2's own in its world, else the render location's sun_position.
-    Vec3 world_sun() const { return skate2_sun_now ? *skate2_sun_now : retail_shadows->sun; }
+    // ==== skate 1 lighting ==== Skate 1's sun (assets/skate1_world.hpp read_skate1_sun: the `rendering` default LightPosition), fixed.
+    std::optional<Vec3> skate1_sun;
+    // The sun the shadows are fitted to: Skate 2's own in its world, Skate 1's in its, else the render location's sun_position.
+    Vec3 world_sun() const { return skate2_sun_now ? *skate2_sun_now : skate1_sun ? *skate1_sun : retail_shadows->sun; }
     // ==== skate 1 world ==== the district is Skate 1's San Vanelona: its colour grade (research/SKATE1_WORLD.md "Colour grade"). Skate 1
     // grades with nine cubes picked by the camera's position from the world-painter colour layer and blends two of them when the camera
     // crosses into another region (PostFX::UpdateColourCubeBegin). PROVISIONAL: the blend's length (BLEND_INC is not in the source): 1 s.
@@ -3103,6 +3105,16 @@ struct DebugViewer::Impl {
                 skate2_sun=offload([&]{return assets::Skate2Sun::load(skate2_data);});
                 std::cout<<"SKATE2_SUN "<<skate2_sun->describe()<<'\n';
             }catch(const std::exception& e){skate2_sun.reset();std::cout<<"SKATE2_SUN off (University's sun): "<<e.what()<<'\n';}
+            // ==== skate 1 lighting ==== Skate 1's sun in its world, as Skate 2's above: the shadows, the characters, the sky and the
+            // Graphics Overhaul's Dynamic Lighting light with it (University's sun lit it before: the skater's shadow and the live light
+            // fell another way than the baked shadows). HOST A/B: SKATE3_SKATE1_SUN=0 keeps University's sun.
+            static const bool skate1_sun_off = [] { char* v = nullptr; std::size_t n = 0; const bool off = _dupenv_s(&v, &n, "SKATE3_SKATE1_SUN") == 0 && v && *v == '0'; std::free(v); return off; }();
+            skate1_sun.reset();
+            if(skate1_world&&!skate1_data_dir.empty()&&!skate1_sun_off)try{
+                if(const auto s=assets::read_skate1_sun(skate1_data_dir)){skate1_sun=Vec3{(*s)[0],(*s)[1],(*s)[2]};
+                    std::cout<<"SKATE1_SUN toward "<<(*s)[0]<<','<<(*s)[1]<<','<<(*s)[2]<<" (rendering default LightPosition)\n";}
+                else std::cout<<"SKATE1_SUN off (University's sun): no LightPosition in skater.vlt\n";
+            }catch(const std::exception& e){skate1_sun.reset();std::cout<<"SKATE1_SUN off (University's sun): "<<e.what()<<'\n';}
             // ==== skate 2 world ==== Skate 2 lights its world at g_envattributes[2].x = 1 (its Vault default; the Rust port's
             // envattributes2.x) with no auto exposure: Skate 2's lightmap / sky programs are authored for it, where University's
             // authored maximum (2.5) washed San Vanelona out. PROVISIONAL: Skate 2's WorldPainter exposure layer (eExposure 17) is not read.
@@ -3573,7 +3585,7 @@ struct DebugViewer::Impl {
                 skate2_sun_logged = *skate2_sun_now;
                 std::cout << "SKATE2_SUN toward " << s[0] << ',' << s[1] << ',' << s[2] << " at " << at.x << ',' << at.y << ',' << at.z << '\n';
             }
-        }
+        } else if (skate1_sun) params.world_sun = *skate1_sun; // ==== skate 1 lighting ==== map.frag host_sun (w = 1), as Skate 2's
         { // ==== proxy world ==== the Pres cell residency follows the stream focus (TU3: the local skater, Pres_LocalPlayerStreamerController)
             const auto f = stream_focus_point();
             params.has_stream_focus = true;

@@ -4818,26 +4818,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         if(mission_entries_enabled)mission_host=std::make_unique<viewer::host::MissionHost>(viewer::host::resolve_demo_asset(mission_bundle),mission_inspect,worlds.district_of(options.map),false,session.active||!kCareerStory);
         if(mission_host)mission_host->set_worlds(&worlds); // ==== worlds ====
         if(mission_host)mission_host->set_custom_maps(custom_districts); // ==== custom maps ==== their Locations rows travel to the .blend
-        if(mission_host){
-            static const auto skate1_locations=[]{
-                missions::MapDistrict district;
-                district.title="San Vanelona (Skate.)";
-                district.world=std::string(assets::kSkate1WorldStem);
-                if(const auto data=assets::find_skate1_data())try{
-                    for(const auto& stop:assets::skate1_free_skate_starts(*data)){
-                        const auto& location=stop.location;
-                        missions::MapLocation row{"fe:skate1_"+location.name,stop.title,
-                                                  "Travel to "+stop.title+" in San Vanelona.",location.name};
-                        for(std::size_t i=0;i<4;++i)std::copy(location.rows[i].begin(),location.rows[i].end(),row.transform.begin()+i*4);
-                        row.transform[15]=1.f;
-                        district.locations.push_back(std::move(row));
-                    }
-                }catch(const std::exception& e){std::cout<<"SKATE1_WORLD teleports unavailable: "<<e.what()<<'\n';}
-                std::cout<<"MISSION_MAP San Vanelona (Skate.) locations "<<district.locations.size()<<'\n';
-                return district;
-            }();
-            if(!skate1_locations.locations.empty())mission_host->add_map_district(skate1_locations);
-        }
+        // ==== skate 1 world ==== Drifty's Skate 1 Spot Battles merge (97f827a4) also listed Skate 1's free-skate starts as a second
+        // entry, "San Vanelona (Skate.)"; removed (user 2026-12-03: "why is san val listed twice get rid of san vanelona (skate.)"):
+        // Skate 1's one list is "San Van" below.
         // ==== skate 2 world ==== San Vanelona's teleports in the Locations tab: Skate 2's own pause Map groups (Landmarks, Plazas, Skate
         // Parks, Spawn Points: missions/skate2_challenge.hpp skate2_teleport_groups), each place at its start locator in BAM_Sim.loc. A row
         // teleports in San Vanelona and travels there from a Skate 3 district (MissionHost::add_map_district). One entry, "New San Van"
@@ -6523,10 +6506,31 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // player 15 m on, on the round plaza, facing back across it toward the bridge: MEASURED, the spawn standstill of the
         // user's own TU3 session tu3-20261115-164145 (research/NATE_POP_TIMING.md 13.2: 308.682, 74.088, -438.965, yaw -63.29). Scripts
         // and test placements keep the map's spawn.
-        if(!spawn_override&&!arrival&&mission_inspect.empty()&&!script_path&&!scene_picker&&!spawn_yaw&&last_position_same_map(options.map,"University.skate")){
+        if(!spawn_override&&!arrival&&mission_inspect.empty()&&!script_path&&!scene_picker&&!spawn_yaw&&!demo_play_path&&last_position_same_map(options.map,"University.skate")){
             spawn=ground({308.682f,74.088f,-438.965f});spawn_yaw=-63.29f;
             std::cout<<"UNIVERSITY start (TU3 measured) at "<<spawn.x<<','<<spawn.y<<','<<spawn.z<<" heading -63.29 deg\n";
         }
+        // ==== demo files ==== the start spot is part of a run's set-up. The rules above read things a playback does not have (the
+        // recorder's script: a scripted run keeps the map's spawn; the recorder's profile: the last position), so a run's history keeps
+        // the spot and heading they chose (header "set start_spot x,y,z,yaw" as float bits, yaw "-" when the drop kept the map's +Z) and
+        // a playback starts there. A demo without it (recorded before 2026-12-03) started at the map's spawn: the University start and
+        // the last position are not applied to it. (Before: a scripted recording at University kept the map's spawn while its playback,
+        // which has no script, took the University start 15 m away: "DEMO differs from tick 0".)
+        if(demo_play_path)try{
+            const auto pin_header=replay::demo::read(*demo_play_path,true).header; // (kept: setting() points into it)
+            if(const auto* pinned=pin_header.setting("start_spot")){
+                std::vector<std::string> f;std::string part;std::istringstream in(*pinned);while(std::getline(in,part,','))f.push_back(part);
+                if(f.size()!=4)throw std::runtime_error("expected x,y,z,yaw");
+                const auto word=[](const std::string& s){return replay::demo::from_bits(static_cast<std::uint32_t>(std::stoul(s,nullptr,16)));};
+                spawn={word(f[0]),word(f[1]),word(f[2])};
+                if(f[3]=="-")spawn_yaw.reset();else spawn_yaw=word(f[3]);
+                std::cout<<"DEMO start spot "<<spawn.x<<','<<spawn.y<<','<<spawn.z
+                         <<(spawn_yaw?" heading "+std::to_string(*spawn_yaw)+" deg":std::string(", the map's heading"))<<'\n';
+            }
+        }catch(const std::exception& e){std::cout<<"DEMO start spot unreadable ("<<e.what()<<"): the spawn as chosen\n";}
+        const std::string start_spot_pin=[&]{ // this run's start spot for its history's header (history_begin)
+            const auto hex=[](float v){char x[16];std::snprintf(x,sizeof x,"%08x",replay::demo::bits(v));return std::string(x);};
+            return hex(spawn.x)+','+hex(spawn.y)+','+hex(spawn.z)+','+(spawn_yaw?hex(*spawn_yaw):std::string("-"));}();
         // ==== teleport-respawn ==== a walk-in teleport to another world: TU3 loads the exit world, then StateLoading's SendTeleportMsg
         // (82706F50) -> SkaterManager::OnCommand case 5 82597A70 -> AdjustSpawnPosition 82598428 -> Actor::Teleport 825926F8 with the
         // Lua's isOnBoard = 1 (Teleport.ToWorldFileLocation 82D5C8F0) -> Teleporting 702 -> TeleportPlayerNow 82DB8998 (RECOVERED,
@@ -14464,6 +14468,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arrived_at_location)h.set("start_inspect",mission_inspect);
             if(spawn_ground)h.set("start_ground","1");
             if(spawn_teleport)h.set("start_teleport","1");
+            h.set("start_spot",start_spot_pin); // where the drop was (the script's map spawn, the University start, the last position ...)
             { // the props this run starts with: the catalogue props in the live list (placed or restored from the save, or left by the run
               // before this reload) and the street props' records (a moved world DMO's transform): a playback puts the same ones out
                 const auto hex=[](float v){char x[16];std::snprintf(x,sizeof x,"%08x",replay::demo::bits(v));return std::string(x);};
@@ -14628,7 +14633,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             auto& ts=tas_host::state();
             ts.done_tick.reset(); // (this run has run no tick yet: no picture of the last run's is this frame's)
             tas_screen.set_session(ts.session.get(),ts.file);
-            tas_screen.set_pending_record(std::exchange(ts.record_at,std::nullopt));
+            tas_screen.set_pending(std::exchange(ts.pending,std::nullopt));
             tas_screen.set_layout(ts.layout); // ==== TAS tools: layouts ==== (beside / popped out: as it was)
             if(ts.editor_open)tas_screen.open();
             if(ts.view)tas_screen.set_view(ts.view->first,ts.view->second);
@@ -14658,7 +14663,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const auto& d=lab.body();
                 std::ostringstream at,yaw;at<<f(d[4])<<','<<f(d[5])<<','<<f(d[6]);yaw<<std::atan2(f(d[24]),f(d[26]))*57.29578f;
                 h.spawn=at.str();h.yaw=yaw.str();
-                std::erase_if(h.settings,[](const auto& kv){return kv.first=="start_inspect"||kv.first=="start_ground"||kv.first=="start_teleport";});
+                std::erase_if(h.settings,[](const auto& kv){return kv.first=="start_inspect"||kv.first=="start_ground"||kv.first=="start_teleport"||kv.first=="start_spot";});
             }
             h.clip.reset();h.unverifiable.clear();
             std::erase_if(h.settings,[](const auto& kv){return kv.first=="tas"||kv.first.starts_with("party_")||kv.first=="realistic"||kv.first=="realistic_changes";});
@@ -14702,7 +14707,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             return "";
 #endif
         };
-        tas_screen.links.export_demo=[&](const std::filesystem::path& folder)->std::string{ // the active take as a demo anyone can play (marked "tas")
+        tas_screen.links.export_demo=[&](const std::filesystem::path& folder,std::optional<std::pair<std::uint64_t,std::uint64_t>> clip)->std::string{ // the active take as a demo anyone can play (marked "tas"); a selection: trimmed to it
             auto& ts=tas_host::state();
             if(!ts.session||!demo_file)return "no TAS run";
             replay::demo::Header h=demo_file->header;
@@ -14717,7 +14722,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 r.push=0.f;r.steer=sp.steer;r.brake=sp.brake?1.f:0.f;
                 r.hash=i<checks.size()?checks[i]:0;r.checked=r.hash!=0;out.push_back(r);}
             if(out.empty())return "the take is empty";
-            h.set("tas","1");h.clip=std::make_pair(std::uint64_t{0},static_cast<std::uint64_t>(out.size()));h.checks_every=60;
+            if(clip){ // (user, 2026-12-03: "allow me a trim a run") the demo ends with the selection and shows only it (the ticks before it run unseen)
+                const auto to=std::min<std::uint64_t>(clip->second,out.size());
+                if(clip->first>=to)return "the selection has no ticks of the take";
+                out.resize(static_cast<std::size_t>(to));}
+            h.set("tas","1");h.clip=std::make_pair(clip?clip->first:std::uint64_t{0},static_cast<std::uint64_t>(out.size()));h.checks_every=60;
             const auto file=replay::demo::History::clip_file(folder,std::filesystem::path(h.map).stem().string(),"-tas");
             std::string error;std::error_code ec;skate3::io::create_directories(folder,ec);
             if(!replay::demo::save(file,h,out,{},{},&error))return "the demo could not be written: "+error;
@@ -15494,6 +15503,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             if(layout==TasLayout::window){auto more=viewer.consume_tool_window_text_keys();typed.insert(typed.end(),more.begin(),more.end());}
                             if(tas_screen.typing())tas_screen.text_keys(std::move(typed),keys_from_tool?viewer.tool_window_clipboard():viewer.text_clipboard());
                         }
+                        tas_screen.set_seek(tas_run?ts.seek_target:std::nullopt); // (the bar's progress; Record / Play from a viewed tick wait for it)
                         tas_screen.frame(in,raw_frame_seconds);
                         if(tas_screen.is_open())viewer.set_text_input(true);
                         if(tas_trace&&tas_run)std::cout<<tas_screen.trace_line()<<'\n';
@@ -18918,7 +18928,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(!ctl.restart&&ctl.seek_to==S3TAS_NONE&&ts.seek_began){ // a seek is done: how long it took (a load + the ticks run unseen)
                     std::cout<<"TAS at tick "<<demo_tick<<" after "<<std::chrono::duration<double>(std::chrono::steady_clock::now()-*ts.seek_began).count()<<" s\n";
                     ts.seek_began.reset();}
-                if(ctl.restart){ts.restart=true;ts.view=tas_screen.view();ts.editor_open=tas_screen.is_open();ts.record_at=tas_screen.pending_record();accumulator=0.0;}
+                { // a seek under way: the bar shows its progress, and the picture the player was on is held until it is done (the run
+                  // going again is no choppy fast-forward; user, 2026-12-03: "it seems to get hung up frame rate wise after changing anything and rerunning")
+                    const bool seek_now=ctl.restart||ctl.seek_to!=S3TAS_NONE;
+                    ts.seek_target=seek_now&&ctl.seek_to!=S3TAS_NONE?std::optional<std::uint64_t>(ctl.seek_to):std::nullopt;
+                    const auto from_view=tas_screen.take_seek_from_view();
+                    if(seek_now&&!ts.freeze)ts.freeze=tas_host::shown_picture(from_view?from_view:tas_screen.view_tick());
+                    if(!seek_now)ts.freeze.reset();
+                }
+                if(ctl.restart){ts.restart=true;ts.view=tas_screen.view();ts.editor_open=tas_screen.is_open();ts.pending=tas_screen.pending();accumulator=0.0;}
                 else{
                     const bool seeking=ctl.seek_to!=S3TAS_NONE;
                     const auto& live_slot=tick_pads[tick_device<tick_pads.size()?tick_device:0];
@@ -22259,7 +22277,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 lw_posed=false; // the live population is drawn again on the first frame after the editor (its sim state was never touched)
             }else replay_test_frames=0;
             if(tas_run&&!(menu&&menu->replay_active())){ // ==== TAS scrubbing ==== a tick behind the game: its kept picture instead of the held game's
-                if(const auto vt=tas_screen.view_tick())if(const auto* vf=tas_host::view_frame(*vt)){
+                const auto& tas_held=tas_host::state().freeze; // (a seek under way: the picture the player was on, held until it is done)
+                const auto vt=tas_screen.view_tick();
+                const tas_host::ViewFrame* vf=tas_held?tas_held.get():vt?tas_host::view_frame(*vt):nullptr;
+                std::shared_ptr<const tas_host::ViewFrame> stale; // the viewed tick after an edit before it: its old picture still (not the
+                if(!vf&&vt){stale=tas_host::shown_picture(vt);vf=stale.get();} // held game's far ahead) until the inputs run again
+                if(vf){
                     const auto& s=vf->sample;
                     if(viewer.publish(s.snapshot)){
                         viewer.set_character_joint_poses(s.joints);
@@ -22952,6 +22975,7 @@ static int deck_viewer_main(int argc,char** argv){
             world_spawner::restored.clear();dropper_live::drops.clear(); // every start the same: the props as the start has them
             if(ts.leave||!ts.session){
                 ts.leave=ts.restart=false;ts.session.reset();ts.file.clear();ts.editor_open=false;ts.view.reset();
+                ts.seek_target.reset();ts.freeze.reset();ts.pending.reset();
                 if(ts.return_arguments){arguments=std::move(*ts.return_arguments);ts.return_arguments.reset();}
                 std::cout<<"TAS left: the player's own game\n";continue;}
             ts.restart=false;
