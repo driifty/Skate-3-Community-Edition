@@ -1102,8 +1102,7 @@ public:
                 auto g=std::find_if(groups.begin(),groups.end(),[&](const Group& x){return x.key==place.group;});
                 if(g==groups.end()){groups.push_back({place.group,place.title,place.order,{}});g=std::prev(groups.end());}
                 const std::string title=at.title.empty()?"#"+at.challenge:at.title;
-                Item row;row.mission_id="party:"+std::to_string(e)+":"+std::to_string(i);row.text=u16(title);row.description=u16(place.description);
-                row.map_offset=place.map_offset;row.can_sign_up=false;row.options={"#Set Up Party"};
+                Item row;row.mission_id="party:"+std::to_string(e)+":"+std::to_string(i);row.text=u16(title);row.description=u16(place.description);                row.map_offset=place.map_offset;row.can_sign_up=false;row.options={"#Set Up Party"};
                 g->rows.push_back({folded(title.starts_with('#')?title.substr(1):localize_utf8(title)),std::move(row)});
             }
             std::stable_sort(groups.begin(),groups.end(),[](const Group& a,const Group& b){return a.order<b.order;});
@@ -1130,6 +1129,8 @@ public:
         PartyMapPlace out;out.group=at.world;
         if(at.world.starts_with("custom:")){out.title="#"+(at.world_title.empty()?std::filesystem::path(at.world.substr(7)).stem().string():at.world_title)+" (custom map)";out.order=3000;}
         else if(at.world=="SanVanelonaSkate1"){out.title="#San Van";out.order=2000;}
+        else if(at.world=="SanVanelona"){const auto area=at.world_title.empty()?std::string("New San Van"):at.world_title; // ==== Skate 2 Party Play ==== its areas
+            out.group=at.world+"|"+area;out.title="#"+area+" (Skate 2)";out.order=1500;out.description="Skate 2's own spot in "+area+".";}
         else out.title="#"+(at.world.starts_with("DIST_")?at.world.substr(5):at.world);
         return out;}
     // A row picked on the Party Play map (PauseFrontEnd::party_pick): the setup page takes its challenge.
@@ -3133,6 +3134,48 @@ private:
             controller_cam_source_=controller_cam_.load(replay::controller_images_folder(),pause_textures);
             std::cout<<"CONTROLLER_CAM "<<controller_cam_source_<<'\n';
         }
+        { // ==== retail arrows ==== the game's own option arrows (mArrowleft / mArrowright on every option row of the retail Options
+          // screens: a 16 x 16 chevron bitmap and the glow blob behind it) for the host's settings grids (Mods > Other, the Party
+          // Play page), found in the loaded movies' definitions: the sprite placed under that name, through imports, to its bitmaps.
+            const auto same=[](std::string_view a,std::string_view b){
+                return a.size()==b.size()&&std::equal(a.begin(),a.end(),b.begin(),[](char x,char y){return std::tolower(static_cast<unsigned char>(x))==std::tolower(static_cast<unsigned char>(y));});};
+            // every bitmap a character draws (a shape's textured elements; a sprite's first-frame placements), through imports
+            std::function<void(const assets::AptMovieContext&,std::uint32_t,int,std::vector<assets::AptTextureBinding>&)> bitmaps=
+                [&](const assets::AptMovieContext& m,std::uint32_t id,int depth,std::vector<assets::AptTextureBinding>& out){
+                    if(depth>6)return;
+                    if(const auto imp=m.imports.find(id);imp!=m.imports.end()){if(imp->second.movie)bitmaps(*imp->second.movie,imp->second.character_id,depth+1,out);return;}
+                    if(m.geometry)if(const auto* shape=m.geometry->shape(static_cast<std::int32_t>(id)))
+                        for(const auto& e:shape->elements)
+                            if(e.kind==assets::AptGeometryElement::Kind::texture_clamped||e.kind==assets::AptGeometryElement::Kind::texture_wrapped)
+                                if(const auto s=m.texture_slots.find(e.texture_id);s!=m.texture_slots.end())out.push_back(s->second);
+                    if(m.asset&&id<m.asset->characters.size()&&m.asset->characters[id]&&m.asset->characters[id]->kind==assets::AptCharacter::Kind::sprite&&!m.asset->characters[id]->frames.empty())
+                        for(const auto& c:m.asset->characters[id]->frames.front().controls)
+                            if(c.kind==assets::AptControl::Kind::place&&c.placement.character_id)bitmaps(m,c.placement.character_id,depth+1,out);};
+            const auto find=[&](std::string_view name)->std::vector<assets::AptTextureBinding>{
+                for(const auto& [path,m]:movie_cache){
+                    if(!m||!m->asset)continue;
+                    for(const auto& ch:m->asset->characters){
+                        if(!ch||ch->kind!=assets::AptCharacter::Kind::sprite)continue;
+                        for(const auto& frame:ch->frames)for(const auto& c:frame.controls)
+                            if(c.kind==assets::AptControl::Kind::place&&c.placement.name&&same(*c.placement.name,name)&&c.placement.character_id){
+                                std::vector<assets::AptTextureBinding> out;bitmaps(*m,c.placement.character_id,0,out);
+                                if(!out.empty()){std::cout<<"RETAIL_ARROWS "<<name<<" in "<<path<<':';for(const auto& b:out)std::cout<<" slot "<<b.slot<<' '<<b.width<<'x'<<b.height;std::cout<<'\n';return out;}
+                            }
+                    }
+                }
+                return {};};
+            // controls/highlight_selector's arrow sprites draw the selector bar's glow pieces too (32 x 32, 8 x 32), then a 32 x 16 glow
+            // and the 16 x 16 chevron (one bitmap for both sides): the chevron is the square one, its glow the 2:1 one
+            const auto pick=[](const std::vector<assets::AptTextureBinding>& found,bool chevron)->std::optional<assets::AptTextureBinding>{
+                std::optional<assets::AptTextureBinding> best;
+                for(const auto& b:found){
+                    const bool fits=chevron?b.width==b.height&&b.width<=16:b.width==2*b.height&&b.height<=16;
+                    if(fits&&(!best||b.width*b.height<best->width*best->height))best=b;}
+                return best;};
+            const auto left=find("mArrowleft"),right=find("mArrowright");
+            retail_arrow_left_=pick(left,true);retail_arrow_right_=pick(right,true);retail_arrow_glow_=pick(left,false);
+            if(!retail_arrow_left_)std::cout<<"RETAIL_ARROWS not found in the loaded movies: the settings grids draw their own chevrons\n";
+        }
         std::cout << "FrontEnd screen registry: " << crossbar_tables->screen_templates.size() << " templates";
         for(const auto& screen : crossbar_tables->screen_templates) if(screen.name=="TeamManagement"||screen.name=="OfflineProfile"||screen.name=="FreeSkateOption"||screen.name=="PartyPlay") std::cout << " [" << screen.name << "=" << screen.movie << "]";
         std::cout << std::endl;
@@ -3522,8 +3565,32 @@ private:
             if(cell.selected&&cell.arrows&&!value.empty()){
                 const float value_w=advance(value,value_size/std::max(1.f,metrics.line_height));
                 const float cy=vy+value_size*.5f+1.f;
-                chevron(tx-17.f,cy-8.f,9.f,16.f,true,lit_value);
-                chevron(tx+value_w+8.f,cy-8.f,9.f,16.f,false,lit_value);
+                if(retail_arrow_left_){ // ==== retail arrows ==== the retail rows' own bitmaps (authored colour; HUD Colours: the glow swatch)
+                    const auto bitmap=[&](const assets::AptTextureBinding& b,float x0,float y0,float w,float h,bool mirror,float alpha){
+                        const auto first=static_cast<std::uint32_t>(pause_vertices.size());
+                        constexpr int corners[6][2]={{0,0},{1,0},{1,1},{0,0},{1,1},{0,1}};
+                        for(const auto& k:corners){render::UiVertex v;to_clip(x0+(k[0]?w:0.f),y0+(k[1]?h:0.f),v);
+                            v.uv[0]=mirror?1.f-static_cast<float>(k[0]):static_cast<float>(k[0]);v.uv[1]=static_cast<float>(k[1]);
+                            v.colour[0]=v.colour[1]=v.colour[2]=1.f;v.colour[3]=alpha;v.texture=b.slot|glow_flags;pause_vertices.push_back(v);}
+                        pause_batches.push_back({first,6,false});};
+                    constexpr float size=18.f,gap=7.f; // the chevron's 16 x 16 at about the value's cap height
+                    const auto& l=*retail_arrow_left_;
+                    const auto& r=retail_arrow_right_?*retail_arrow_right_:l;
+                    // one bitmap for both sides, pointing right (highlight_selector draws mArrowleft turned round)
+                    const bool mirror_left=r.slot==l.slot;
+                    const float lx=tx-gap-size,rx=tx+value_w+gap,ay=cy-.5f*size;
+                    if(retail_arrow_glow_){ // the glow behind each arrow, at the chevron's scale
+                        const float s=size/static_cast<float>(std::max(1u,l.width));
+                        const float gw=s*static_cast<float>(retail_arrow_glow_->width),gh=s*static_cast<float>(retail_arrow_glow_->height);
+                        bitmap(*retail_arrow_glow_,lx+.5f*size-.5f*gw,cy-.5f*gh,gw,gh,mirror_left,.6f*std::max(.2f,glow_strength));
+                        bitmap(*retail_arrow_glow_,rx+.5f*size-.5f*gw,cy-.5f*gh,gw,gh,false,.6f*std::max(.2f,glow_strength));
+                    }
+                    bitmap(l,lx,ay,size,size,mirror_left,1.f);
+                    bitmap(r,rx,ay,size,size,false,1.f);
+                }else{
+                    chevron(tx-17.f,cy-8.f,9.f,16.f,true,lit_value);
+                    chevron(tx+value_w+8.f,cy-8.f,9.f,16.f,false,lit_value);
+                }
             }
         }
         for(int c=1;c<columns;++c){ // the faint line between the sides
@@ -4172,6 +4239,8 @@ private:
     assets::OptionsScreen* options_=nullptr;
     assets::OptionsScreen* mods_=nullptr;
     std::optional<assets::AptTextureBinding> other_panel_; // ==== Game Settings > Mods > Other ==== the card's texture (other_panel_art.hpp)
+    // ==== retail arrows ==== the retail option rows' arrow bitmaps (mArrowleft / mArrowright) and their glow, for the settings grids
+    std::optional<assets::AptTextureBinding> retail_arrow_left_, retail_arrow_right_, retail_arrow_glow_;
     std::unique_ptr<assets::TextEntryPopup> mods_entry_;
     std::unique_ptr<assets::TextEntryPopup> cas_hex_entry_; // ==== hex colours ==== Edit Skater's typed colour code
     assets::GameSettings settings_;

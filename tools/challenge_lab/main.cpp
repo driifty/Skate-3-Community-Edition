@@ -51,7 +51,7 @@ int main(int argc, char** argv) {
     std::string strings;
     bool online = false; int game_mode = 2; // ==== online ==== --online: the Online natives answer as in a network game; --game-mode N
     std::string fields, script, spatial;
-    std::string skate2_db; bool skate2_games = false, skate2_all = false; // ==== online ====
+    std::string skate2_db; bool skate2_games = false, skate2_all = false, skate2_own = false; // ==== online ====
     int party = 0, party_all = 0, rematches = 0, frames = 60 * 60 * 20; // 20 min: 4-player Spot Battles with TU3's fades run ~16
     for (int i = 3; i < argc; ++i) {
         const std::string a = argv[i];
@@ -74,8 +74,49 @@ int main(int argc, char** argv) {
         else if (a == "--skate2" && i + 1 < argc) skate2_db = argv[++i]; // ==== online ==== Skate 2 db.big: the grafted template challenge
         else if (a == "--skate2-games") skate2_games = true;           // ==== online ==== the Skate 3 games the Rust port offers
         else if (a == "--skate2-all") skate2_all = true;               // ==== online ==== build + load every offered game
+        else if (a == "--skate2-own") skate2_own = true;               // ==== skate 2 party play ==== argv[2]: one of Skate 2's own games
     }
     try {
+        // ==== skate 2 party play ==== --skate2 <Skate 2 db.big> --skate2-own: Skate 2's own online games (argv[2] "list": every one
+        // with its type and net type; else that game's fields, its records' values as build_skate2_own_challenge reads them).
+        if (skate2_own && !skate2_db.empty()) {
+            const auto skate2 = std::make_shared<const Skate2Database>(skate2_db);
+            if (std::string_view(argv[2]) == "list") {
+                std::vector<std::string> warnings;
+                for (const auto& g : skate2_own_online_games(*skate2, &warnings))
+                    std::cout << "SKATE2_OWN " << g.name << " type=" << g.game_type << " net=" << g.net_type << " location=" << g.location << " title=" << g.title_id << '\n';
+                for (const auto& w : warnings) std::cout << "WARNING " << w << '\n';
+                return 0;
+            }
+            std::string error;
+            const auto c = build_skate2_own_challenge(skate2, argv[2], &error);
+            if (!c) { std::cout << "SKATE2_OWN " << argv[2] << ": ERROR " << error << '\n'; return 1; }
+            std::cout << "SKATE2_OWN " << argv[2] << " type=" << c->skate3.type << " net=" << c->net_type << " template=" << c->template_name << " graph=" << c->graph.name
+                      << " start=" << c->skate3.start_locator << " title=" << c->skate3.title_id << '\n';
+            for (const auto& f : c->fields)
+                if (list || !f.source.starts_with("parent"))
+                    std::cout << "  FIELD " << f.provider << '.' << f.name << " [" << f.type << "] <- " << f.source << " = " << show(f.value) << '\n';
+            for (const auto& h : c->hulls) std::cout << "  HULL " << h << '\n';
+            if (!strings.empty()) // --strings <text>: the handlers whose chunk holds that text (a native's name ...)
+                for (const auto& s : c->graph.states)
+                    for (const auto& h : s.handlers)
+                        if (std::search(h.bytecode.begin(), h.bytecode.end(), strings.begin(), strings.end()) != h.bytecode.end())
+                            std::cout << "  HAS " << strings << " in " << s.name << ':' << h.message << '\n';
+            if (!fields.empty()) // --fields a,b,c: those names as `self` answers them
+                for (std::size_t p = 0; p <= fields.size();) {
+                    const auto q = std::min(fields.find(',', p), fields.size());
+                    const auto name = fields.substr(p, q - p);
+                    const auto v = c->data->field(name);
+                    std::cout << "  SELF " << name << " = " << (v ? show(*v) : std::string("(none)")) << '\n';
+                    if (v) { // the struct bytes each value carries (VisualIndicators' items: TU3 decodes type / spline / style from them)
+                        std::cout << "    raw " << v->raw.size() << " bytes, kind " << static_cast<int>(v->kind);
+                        for (const auto& i : v->items) std::cout << "; item kind " << static_cast<int>(i.kind) << " raw " << i.raw.size();
+                        std::cout << '\n';
+                    }
+                    p = q + 1;
+                }
+            return 0;
+        }
         ChallengeDatabase db(argv[1], dlc);
         for (const auto& w : db.warnings()) std::cout << "WARNING " << w << '\n';
         // ==== online ==== --skate2 <Skate 2 db.big>: the challenge the Rust port runs for a Skate 3 game of type 4 / 53 / 31

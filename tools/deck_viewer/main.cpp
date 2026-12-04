@@ -4456,9 +4456,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // the party's game data (party_play::Host::prepare: the challenge database and the mission groups, about two seconds), read on a
         // worker from here so the party's start does not stall a frame (TU3 loads it behind PartyPlayLoadingState's loading screen)
         std::future<party_play::Host::Prepared> party_prepared;
-        if(!party_play_arg.empty()&&options.game_big_dir)party_prepared=std::async(std::launch::async,[big=*options.game_big_dir]{
+        if(!party_play_arg.empty()&&options.game_big_dir)party_prepared=std::async(std::launch::async,[big=*options.game_big_dir,party_challenge=party_play_arg.substr(0,party_play_arg.find(':'))]{
             std::vector<std::filesystem::path> packs;try{packs=assets::find_dlc_bigs();}catch(const std::exception&){}
-            return party_play::Host::prepare(big/"db.big",packs,big.parent_path()/"content");});
+            return party_play::Host::prepare(big/"db.big",packs,big.parent_path()/"content",party_challenge);});  // ==== Skate 2 Party Play ==== (a skate2_ game: Skate 2's places)
         if(!party_play_arg.empty()&&options.game_big_dir&&options.skinned_character_model){
             const auto colon=party_play_arg.find(':');
             if(colon!=std::string::npos){std::istringstream in(party_play_arg.substr(colon+1));int player=0;
@@ -4833,7 +4833,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(menu)menu->set_called_skaters(lw_skate_with); // ==== Call Skater ==== spawned rows
 #if defined(SKATE3_HAS_MISSIONS)
             if(menu&&!menu->party_play_locations&&options.game_big_dir) // ==== Party Play ==== the setup's locations from the game data
-                menu->party_play_locations=[big=*options.game_big_dir,blender=blender_path]{auto lists=party_play::locations(big);
+                menu->party_play_locations=[big=*options.game_big_dir,blender=blender_path,party_menu=menu.get()]{auto lists=party_play::locations(big);
+                    // ==== Skate 2 Party Play ==== Skate 2's own online games at San Vanelona's spots, each in its kind's list (skate2_party_play.hpp),
+                    // titled from Skate 2's string tables (the localizer's last fallback; else the place's words)
+                    try{party_play::skate2::append_locations(lists,[party_menu](const std::string& id){return party_menu->localize_utf8(id);});}
+                    catch(const std::exception& e){std::cout<<"PARTY_PLAY no Skate 2 games: "<<e.what()<<'\n';}
                     // ==== custom maps ==== the boxes of every custom map that has been loaded once, each in its type's list: as saved (a .blend
                     // saved after its last export is exported again first, custom_map_last_markers)
                     for(const auto& blend:viewer::find_custom_maps(viewer::custom_maps_folder()))if(const auto file=viewer::custom_map_last_markers(blend,custom_map_list_settings(blender)))
@@ -11553,6 +11557,47 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 online_idle_tick=pt;online_idle_tick.events=nullptr;online_idle_tick.sequence_completed=false;online_idle_tick.went_off_board=false;online_ticked=true;
                 for(const auto& l:std::exchange(online_host->log,{}))std::cout<<'['<<viewer.presented_frames()<<"] "<<l<<'\n';
             }
+#if defined(SKATE3_HAS_CHALLENGE)
+            { // ==== skate 2 world ==== an online round's (==== Skate 2 Party Play ==== or a Skate 2 party game's) set objects (skate2_set_objects: its RequiredChallengeHull groups' tDMOData)
+              // while the round runs: Skate 2 spawns them with the game's start and takes them away with it (user, Can You Spell GIRL:
+              // "theres a table and shit it spawns with the game start its not there before when like not being in game")
+                static std::string online_set_round;
+                // ==== Skate 2 Party Play ==== a Skate 2 party game's set objects too (its hulls' tDMOData, while it runs)
+                const bool party_set=!(online_host&&online_host->running())&&party&&party->running()&&party->is_skate2();
+                const std::vector<std::string> online_set_hulls=party_set?party->skate2_hulls():online_host&&online_host->running()?online_host->required_hulls():std::vector<std::string>{};
+                const std::string online_set_want=skate2_set_objects.empty()?std::string{}:party_set?party->challenge().name:online_host&&online_host->running()?online_host->loaded_challenge():std::string{};
+                if(online_set_want!=online_set_round&&!dropper_live::objects.empty()){
+                    const auto stem=options.map.stem().string();auto& live=dropper_live::drops[stem];
+                    const std::string online_set_tag="skate2-set:";
+                    const auto before=live.size();
+                    std::erase_if(live,[&](const dropper_live::Drop& d){return d.mission.starts_with(online_set_tag);});
+                    const bool removed=live.size()!=before;std::size_t added=0;
+                    if(!online_set_want.empty())for(const auto& group:online_set_hulls)
+                        if(const auto set=skate2_set_objects.find(group);set!=skate2_set_objects.end())
+                            for(const auto& [name,prop]:set->second){
+                                const auto obj=dropper_live::objects.find(name);if(obj==dropper_live::objects.end())continue;
+                                const auto& o=*obj->second;const float cx=.5f*(o.bounds_min[0]+o.bounds_max[0]),cz=.5f*(o.bounds_min[2]+o.bounds_max[2]);
+                                const auto& origin=prop.origin;const auto& rows=prop.axes;
+                                dropper_live::Drop d{name,{origin[0]+cx*rows[0][0]+cz*rows[2][0],origin[1]+cx*rows[0][1]+cz*rows[2][1],origin[2]+cx*rows[0][2]+cz*rows[2][2]},
+                                                     std::atan2(rows[2][0],rows[2][2]),rows,0,0,online_set_tag+online_set_want}; // `at` = footprint centre, as the mission props
+                                d.script_guid=prop.script_guid;
+                                live.push_back(std::move(d));++added;}
+                    if(added||removed)dropper_live::rebuild(viewer,stem,nullptr,true);
+                    if(online_set_want.empty())std::cout<<"SKATE2_SET "<<online_set_round<<": its set objects taken away (the round is over)"<<std::endl;
+                    else std::cout<<"SKATE2_SET "<<online_set_want<<": "<<added<<" set objects placed for the round"<<std::endl;
+                    online_set_round=online_set_want;}
+            }
+            if(!mission_host){ // ==== Skate 2 Party Play ==== a party scene has no mission host (no career challenges): a Skate 2 party game's own
+              // set geometry (its RequiredChallengeHull groups, loaded with San Vanelona) is shown while it runs, as an online round's below
+                std::vector<std::string> hulls;
+                if(party&&party->running()&&party->is_skate2())for(const auto& group:party->skate2_hulls())
+                    if(viewer.mission_hull(group)&&std::find(hulls.begin(),hulls.end(),group)==hulls.end())hulls.push_back(group);
+                if(hulls!=dropper_live::active_hulls){
+                    std::cout<<"MISSION_HULLS party game set:";for(const auto& group:hulls)std::cout<<' '<<group;std::cout<<(hulls.empty()?" none":"")<<std::endl;
+                    dropper_live::active_hulls=std::move(hulls);
+                    dropper_live::rebuild(viewer,options.map.stem().string(),nullptr,true);}
+            }
+#endif
             if(mission_host){const auto& b=lab.body();
                 // ==== career story ==== where the PLAYER is for the challenge code (the leader's distance and rubber band, the trigger
                 // volumes, the world view): the skater himself while he is off the board - the board can lie far behind him (seen in
@@ -11709,32 +11754,6 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             std::cout<<"MISSION_HULLS active:";for(const auto& group:hulls)std::cout<<' '<<group;std::cout<<(hulls.empty()?" none":"")<<std::endl;
                             dropper_live::active_hulls=std::move(hulls);
                             dropper_live::rebuild(viewer,options.map.stem().string(),nullptr,true);}
-                    }
-                    { // ==== skate 2 world ==== an online round's set objects (skate2_set_objects: its RequiredChallengeHull groups' tDMOData)
-                      // while the round runs: Skate 2 spawns them with the game's start and takes them away with it (user, Can You Spell GIRL:
-                      // "theres a table and shit it spawns with the game start its not there before when like not being in game")
-                        static std::string online_set_round;
-                        const std::string online_set_want=online_host&&online_host->running()&&!skate2_set_objects.empty()?online_host->loaded_challenge():std::string{};
-                        if(online_set_want!=online_set_round&&!dropper_live::objects.empty()){
-                            const auto stem=options.map.stem().string();auto& live=dropper_live::drops[stem];
-                            const std::string online_set_tag="skate2-set:";
-                            const auto before=live.size();
-                            std::erase_if(live,[&](const dropper_live::Drop& d){return d.mission.starts_with(online_set_tag);});
-                            const bool removed=live.size()!=before;std::size_t added=0;
-                            if(!online_set_want.empty())for(const auto& group:online_host->required_hulls())
-                                if(const auto set=skate2_set_objects.find(group);set!=skate2_set_objects.end())
-                                    for(const auto& [name,prop]:set->second){
-                                        const auto obj=dropper_live::objects.find(name);if(obj==dropper_live::objects.end())continue;
-                                        const auto& o=*obj->second;const float cx=.5f*(o.bounds_min[0]+o.bounds_max[0]),cz=.5f*(o.bounds_min[2]+o.bounds_max[2]);
-                                        const auto& origin=prop.origin;const auto& rows=prop.axes;
-                                        dropper_live::Drop d{name,{origin[0]+cx*rows[0][0]+cz*rows[2][0],origin[1]+cx*rows[0][1]+cz*rows[2][1],origin[2]+cx*rows[0][2]+cz*rows[2][2]},
-                                                             std::atan2(rows[2][0],rows[2][2]),rows,0,0,online_set_tag+online_set_want}; // `at` = footprint centre, as the mission props
-                                        d.script_guid=prop.script_guid;
-                                        live.push_back(std::move(d));++added;}
-                            if(added||removed)dropper_live::rebuild(viewer,stem,nullptr,true);
-                            if(online_set_want.empty())std::cout<<"SKATE2_SET "<<online_set_round<<": its set objects taken away (the round is over)"<<std::endl;
-                            else std::cout<<"SKATE2_SET "<<online_set_want<<": "<<added<<" set objects placed for the round"<<std::endl;
-                            online_set_round=online_set_want;}
                     }
 #endif
                     if(want!=mission_dmo_id&&!dropper_live::objects.empty()){
@@ -20302,6 +20321,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(party_at.world.starts_with("custom:")){ // under the map's own title (as the Locations list names it), not its file name
                             party_out.title="#"+(party_at.world_title.empty()?viewer::custom_map_name(party_at.world.substr(7)):party_at.world_title)+" (custom map)";party_out.order=3000;return party_out;}
                         if(party_at.world==assets::kSkate1WorldStem){party_out.title="#San Van";party_out.order=2000;return party_out;}
+                        if(party_at.world==assets::kSkate2WorldStem){ // ==== Skate 2 Party Play ==== a header for each of New San Van's areas
+                            const auto party_area=party_at.world_title.empty()?std::string("New San Van"):party_at.world_title;
+                            party_out.group=party_at.world+"|"+party_area;party_out.title="#"+party_area+" (Skate 2)";party_out.order=1500;
+                            party_out.description="Skate 2's own spot in "+party_area+".";return party_out;}
                         if(!mission_host)return viewer::host::PauseMenuHost::default_party_place(party_at);
                         const auto party_p=mission_host->party_place(party_at.challenge,party_at.world,party_at.start);
                         party_out.group=party_p.group;party_out.title=party_p.title;party_out.order=party_p.order;party_out.description=party_p.description;party_out.map_offset=party_p.map_offset;

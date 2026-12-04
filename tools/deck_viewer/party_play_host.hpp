@@ -26,6 +26,7 @@
 #include "indicator_spline.hpp"
 #include "party_play_tweaks.hpp" // ==== Better Party Play ====
 #include "skate1_party_play.hpp" // ==== Skate 1 Spot Battles ====
+#include "skate2_party_play.hpp" // ==== Skate 2 Party Play ==== Skate 2's own online games at San Vanelona's spots
 #include <cstring>
 #include "skate3/io/long_path.hpp"
 #include "skate3/missions/challenge_data.hpp"
@@ -346,25 +347,30 @@ public:
     // The game data a party reads before it starts: the challenge database (db.big + packs) and the mission groups' locations /
     // volumes, about two seconds of loading. HOST: main.cpp reads it on a worker from the scene's load (TU3 loads a party behind
     // PartyPlayLoadingState's loading screen), so the first frames do not stall on it.
+    // ==== Skate 2 Party Play ==== a "skate2_<challenge>" party: Skate 2's game (its records, Skate 2's missions.big volumes and
+    // San Vanelona's locators, skate2::prepare) is read here as well, and the Skate 3 mission groups are not (none of its places).
     struct Prepared {
         std::unique_ptr<sm::ChallengeDatabase> db;
         sa::MissionSpatialIndex index;
         std::filesystem::path big_dir;
         std::string error;
+        std::shared_ptr<skate2::Game> skate2;
     };
-    static Prepared prepare(const std::filesystem::path& db_big, const std::vector<std::filesystem::path>& dlc_bigs, const std::filesystem::path& content_dir) {
+    static Prepared prepare(const std::filesystem::path& db_big, const std::vector<std::filesystem::path>& dlc_bigs, const std::filesystem::path& content_dir,
+                            const std::string& challenge = {}) {
         Prepared out;
         try {
             out.db = std::make_unique<sm::ChallengeDatabase>(db_big, dlc_bigs);
             out.big_dir = db_big.parent_path();
-            out.index = sa::load_mission_spatial_index(content_dir, dlc_bigs);
+            if (std::string_view(challenge).starts_with(skate2::prefix)) out.skate2 = skate2::prepare(std::string_view(challenge).substr(skate2::prefix.size()));
+            else out.index = sa::load_mission_spatial_index(content_dir, dlc_bigs);
         } catch (const std::exception& e) { out.error = e.what(); out.db.reset(); }
         return out;
     }
     // Loads the challenge from db.big (+ packs) and the mission groups' locations / volumes; false (and `error`) when it cannot run.
     bool start(const std::filesystem::path& db_big, const std::vector<std::filesystem::path>& dlc_bigs, const std::filesystem::path& content_dir,
                const std::string& challenge, const std::vector<std::string>& recipes) {
-        return start(prepare(db_big, dlc_bigs, content_dir), challenge, recipes);
+        return start(prepare(db_big, dlc_bigs, content_dir, challenge), challenge, recipes);
     }
     bool start(Prepared prepared, const std::string& challenge, const std::vector<std::string>& recipes) {
         try {
@@ -388,6 +394,22 @@ public:
                 ch = custom_template(*db_, *custom_, &why, &retail);
                 if (!ch) { error = why; return false; }
                 log.push_back("PARTY_PLAY " + challenge + " runs on the retail game " + retail + custom_fields_text(*custom_));
+            }
+            // ==== Skate 2 Party Play ==== a "skate2_<challenge>" party game: Skate 2's own online game at its San Vanelona spot on the
+            // first placed retail game of its TU3 type (custom_template's pick, the custom maps' too), Skate 2's record over it below
+            std::shared_ptr<skate2::Game> skate2_game;
+            if (std::string_view(challenge).starts_with(skate2::prefix)) {
+                skate2_game = prepared.skate2 ? prepared.skate2 : skate2::prepare(std::string_view(challenge).substr(skate2::prefix.size()));
+                if (!skate2_game->built) { error = "Skate 2 game " + challenge + ": " + skate2_game->error; return false; }
+                const int type = skate2::skate3_type_of(skate2_game->built->skate3.type);
+                if (type < 0) { error = "Skate 2 game " + challenge + " is of type " + std::to_string(skate2_game->built->skate3.type) + ", not a Party Play kind"; return false; }
+                Custom as;
+                as.id = challenge;
+                as.type = type;
+                std::string why, retail;
+                ch = custom_template(*db_, as, &why, &retail);
+                if (!ch) { error = why; return false; }
+                log.push_back("PARTY_PLAY " + challenge + " (Skate 2, New San Van) runs on the retail game " + retail + " (graph " + ch->graph + ")");
             }
             if (!ch) { error = "no challenge " + challenge + " in db.big"; return false; }
             challenge_ = *ch;
@@ -419,6 +441,24 @@ public:
                 log.push_back("PARTY_PLAY Skate 1 " + imported->id + ": " + std::to_string(*imported->rounds) +
                               " rounds, " + std::to_string(*imported->time_limit) + " seconds per turn");
             }
+            skate2_ = skate2_game;
+            if (skate2_game) { // ==== Skate 2 Party Play ==== Skate 2's record over the TU3 game's (skate2::SpotData), its volumes and locators
+                std::string text = localize && !skate2_game->title_id.empty() ? localize(skate2_game->title_id) : std::string();
+                if (text.empty() || text == skate2_game->title_id) text = skate2::words_of(skate2_game->location.empty() ? skate2_game->name : skate2_game->location);
+                auto data = std::make_shared<skate2::SpotData>(self_, skate2_game->built->data, challenge, "#" + text);
+                const auto rules = data->rules_text();
+                self_ = std::move(data);
+                index_ = std::move(skate2_game->spatial.index);
+                for (const auto& note : skate2_game->spatial.notes) log.push_back("PARTY_PLAY " + note);
+                challenge_.name = challenge;
+                challenge_.title_id = "#" + text;
+                challenge_.start_locator = skate2_game->location;
+                challenge_.world = std::string(sa::kSkate2WorldStem);
+                log.push_back("PARTY_PLAY Skate 2 " + skate2_game->name + " \"" + text + "\" (Skate 2 type " + std::to_string(skate2_game->built->skate3.type) + "): " + rules +
+                              "; Skate 2 missions.big " + std::to_string(index_.groups) + " groups, " + std::to_string(index_.volumes.size()) + " volumes, " +
+                              std::to_string(index_.locations.size()) + " locators (" + std::to_string(skate2_game->spatial.global_locators) + " global, " +
+                              std::to_string(skate2_game->spatial.world_locators) + " BAM_Sim.loc)");
+            }
             // ==== Better Party Play ==== 1-Up's chosen round (its spot only), and the rounds to play (solo / a chosen round)
             if (better) {
                 self_ = tweaks::with_round(self_, challenge_.type, round_choice);
@@ -439,7 +479,9 @@ public:
             // ==== manuals connect ==== the challenge's own rule for manuals (sm::ChallengeDatabase::manuals_are_connectors, TU3
             // 8256C840): a plain Spot Battle (Library Exit ...) banks a landed trick after its landing even into a manual; the
             // Session Spots and the DLC spots (Maloof Edge ...) do not set it, and a manual keeps the combo going
-            manuals_rule_ = imported ? std::nullopt : custom_ ? custom_manuals_rule(*custom_) : db_->manuals_are_connectors(challenge_);
+            // (a Skate 2 game: Skate 2's own Own the Spot and Hall of Meat scripts never set it, its S.K.A.T.E. sets it in its states as
+            // TU3's does; the retail game it runs on is not its own place, so that record's rule is not taken)
+            manuals_rule_ = imported || skate2_game ? std::nullopt : custom_ ? custom_manuals_rule(*custom_) : db_->manuals_are_connectors(challenge_);
             if (manuals_rule_) log.push_back(std::string("PARTY_PLAY manuals ") + (*manuals_rule_ ? "keep" : "do not keep") + " a combo going (the challenge's rule)");
             if (custom_) place_custom();
             restart();
@@ -566,8 +608,24 @@ public:
     // stream of the group (its <group>_<stream>.xst tables; a spline-only arena is valid): the EB0021 record with that id, world-space
     // flag, as Spline::InitFromSplineHeader 0x827B0490 builds it (find_indicator_spline_tu3). nullopt when no arena has it.
     std::optional<skate3::viewer::IndicatorSplineTu3> arena_spline(std::uint64_t guid) const {
+        if (skate2_) // ==== Skate 2 Party Play ==== Skate 2's missions.big, under Skate 2's challenge name (its group)
+            return arena_spline_in(skate2_->data / "content" / "missions.big", skate2_->name, volumes_, index_, guid);
         return arena_spline_in(big_dir_.parent_path() / "content" / "missions.big", challenge_.name, volumes_, index_, guid);
     }
+    // ==== Skate 2 Party Play ==== a Skate 2 game's RequiredChallengeHull groups (lower case, cut to 30 characters as the missions.big
+    // group folders are): main.cpp shows their geometry and set objects while the game runs, as an online round's (online_challenge.hpp
+    // required_hulls). Empty for every other game.
+    std::vector<std::string> skate2_hulls() const {
+        std::vector<std::string> out;
+        if (skate2_ && skate2_->built)
+            for (std::string h : skate2_->built->hulls) {
+                h = h.substr(0, 30);
+                for (auto& c : h) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                if (!h.empty()) out.push_back(std::move(h));
+            }
+        return out;
+    }
+    bool is_skate2() const { return skate2_ != nullptr; }
     // ==== online ==== the same search for an online round (online_challenge.hpp): `missions` the missions.big the round's
     // places come from, `volumes` the challenge's trigger volume ids (hex), `index` its spatial index (volume -> group).
     static std::optional<skate3::viewer::IndicatorSplineTu3> arena_spline_in(const std::filesystem::path& missions, const std::string& challenge,
@@ -897,10 +955,13 @@ private:
     };
     static constexpr int kNisFadeFrames = 30;
     struct SceneInfo { bool found = false; int type = 0; float length = 0.f; int entities = 0; };
+    // ==== Skate 2 Party Play ==== where a game's scenes are read: Skate 2's data/big for a Skate 2 game (its miscboot.big scene
+    // directory and scene.big ICE takes, BIG4: the online round's nis_show reads them the same way), else this game's.
+    std::filesystem::path scene_dir() const { return skate2_ ? skate2_->data / "big" : big_dir_; }
     SceneInfo scene_info(const std::string& name) const {
         SceneInfo info;
         try {
-            const sa::BigArchive boot(big_dir_ / "miscboot.big");
+            const sa::BigArchive boot(scene_dir() / "miscboot.big");
             const auto* e = boot.find("data/scene/scene_000.bin");
             if (!e) return info;
             const auto d = boot.read(*e);
@@ -933,7 +994,7 @@ private:
         const auto info = skate1_scene_big_.empty() ? scene_info(scene) : SceneInfo{};
         if (info.found && info.entities > 0) return complete("a scene with characters (type " + std::to_string(info.type) + "), not played");
         const auto hash = sa::trick_guide::scene_hash(scene);
-        auto tracks = skate1_scene_big_.empty() ? sa::trick_guide::load_camera_tracks(big_dir_ / "scene.big", hash)
+        auto tracks = skate1_scene_big_.empty() ? sa::trick_guide::load_camera_tracks(scene_dir() / "scene.big", hash)
                                                : sa::trick_guide::load_skate1_camera_tracks(skate1_scene_big_, hash);
         if (tracks.empty()) return complete("no ICE take in scene.big, not played");
         nis_ = {};
@@ -1168,6 +1229,7 @@ private:
     sm::ChallengeFades fades_;
     std::filesystem::path big_dir_;
     std::filesystem::path skate1_scene_big_;
+    std::shared_ptr<skate2::Game> skate2_; // ==== Skate 2 Party Play ==== the Skate 2 game this party plays (null: any other)
     Nis nis_;
     std::function<void()> pending_done_; // an NIS that completed at once: its completion runs on the next update
     std::map<int, std::vector<V>> presentation_events_; // ChallengePresentation groups' events
