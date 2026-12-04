@@ -295,6 +295,7 @@ public:
     // run ends (it holds the run's objects)
     std::function<void(std::vector<render::UiVertex>&,std::vector<render::UiBatch>&)> host_overlay;
     std::function<bool()> host_overlay_mouse; // a host_overlay screen is up that takes the mouse: the cursor shown, a Mouse Lock let go (main.cpp)
+    std::function<bool()> host_overlay_only;  // ==== TAS scrubbing ==== the picture is an earlier tick's: no live HUD, menus or menu blur over it
     const assets::AptFontBinding* fe_font(std::string_view name) const { const auto it=pause_fonts.find(std::string(name)); return it==pause_fonts.end()?nullptr:&it->second; }
     std::optional<std::u16string> localize(std::string_view key) const { return pause_localization?pause_localization->find(key):std::nullopt; }
     // A texture for world passes that share the APT table (visual-indicator ribbons); by name, added once. If this
@@ -1744,6 +1745,10 @@ public:
                 map_tutorial_->hide();map_tutorial_on_=false;if(!pause_fe->active())pause_fe->release_pause_blur();}}
         pause_fe->render(pause_vertices,pause_batches);
         if(replay_editor_.studio_active()&&!render_over_editor_)replay_editor_.studio->render(pause_vertices,pause_batches); // ==== replay studio ==== over the (hidden) normal editor
+        // ==== TAS scrubbing ==== the game shown as it was (a kept picture of an earlier tick): none of the live game's HUD or menus over it
+        // (a Party Play run's results card at its end covered the playback), only the host's own screens
+        const bool host_only=host_overlay_only&&host_overlay_only()&&!loading_outro;
+        if(host_only){pause_vertices.clear();pause_batches.clear();}
         if(host_overlay&&!loading_outro)host_overlay(pause_vertices,pause_batches); // ==== TAS ==== the TAS tools' status bar and graph editor (tas/tas_screen.hpp)
         if(pause_fe->active()&&!loading_outro)render_options_grid(); // ==== Game Settings > Mods > Other ==== a two-column host screen
         { // test aid (HOST): SKATE3_DUMP_UI_TEXTURES=<folder> writes the UI textures on screen while the Mods screen is open (PNG, named by slot and fe image key), once
@@ -1819,7 +1824,7 @@ public:
         screen_blur.radius[0]=fe_blur.radius[0]; screen_blur.radius[1]=fe_blur.radius[1];
         for(int c=0;c<3;++c) screen_blur.tint[c]=static_cast<float>(fe_blur.tint[c])/255.f;
         screen_blur.tint[3]=0.f;
-        if(replay_active()||object_dropper_open()||cas_open())screen_blur.enabled=false; // replay editor / park editor / Create-A-Skater: the world shows unblurred
+        if(replay_active()||object_dropper_open()||cas_open()||host_only)screen_blur.enabled=false; // replay editor / park editor / Create-A-Skater / a TAS picture: the world shows unblurred
         for(auto& [slot,texture]:cas_thumb_uploads_)viewer.update_ui_texture(slot,texture);
         cas_thumb_uploads_.clear();
         if(!pause_fe->active()&&teleport_progress>0.f){ // the teleport static (see set_teleport_progress)

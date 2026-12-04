@@ -112,6 +112,30 @@ inline const ViewFrame* view_frame(std::uint64_t playhead) {
     }
     return nullptr;
 }
+// How many playheads in [from, to) have their own picture of the inputs as they are (the core's checksum): the log's check that a load /
+// re-run kept every tick.
+inline std::uint64_t pictures(std::uint64_t from, std::uint64_t to) {
+    auto& s = state();
+    if (!s.session || to <= from || from == 0) return 0;
+    const auto sums = s.session->checks(from - 1, to - from);
+    std::uint64_t n = 0;
+    for (std::uint64_t p = from; p < to && p - from < sums.size(); ++p)
+        if (const auto sum = sums[static_cast<std::size_t>(p - from)]; sum && p < s.views.size() && s.views[p] && s.views[p]->sum == sum) ++n;
+    return n;
+}
+// The frame's extra actors (the population, Party Play's ghosts: posed as the frame draws them) into the kept picture of this playhead,
+// while it has none.
+inline bool wants_actors(std::uint64_t playhead, std::uint64_t sum) {
+    const auto& s = state();
+    return playhead < s.views.size() && s.views[playhead] && s.views[playhead]->sum == sum && !s.views[playhead]->sample.actors.recorded;
+}
+inline void add_actors(std::uint64_t playhead, std::uint64_t sum, skate3::replay::Actors actors) {
+    auto& s = state();
+    if (!actors.recorded || !wants_actors(playhead, sum)) return;
+    auto copy = std::make_shared<ViewFrame>(*s.views[playhead]);
+    copy->sample.actors = std::move(actors);
+    s.views[playhead] = std::move(copy);
+}
 
 inline std::filesystem::path runs_dir() { return state().base / "tas-runs"; }
 
