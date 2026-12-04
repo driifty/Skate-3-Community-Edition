@@ -15114,6 +15114,177 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             previous=std::chrono::steady_clock::now(); // no catch-up for the time it waited
             return cancel_sent;};
         viewer.set_gpu_limit(gpu_limit); // ==== gpu load ==== config.ini gpu_limit (100 = none)
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+        // HOST skinning: the skater's skin pose at `pose_alpha` between the last two ticks (M = P_live x inverse(physics frame) x
+        // inverse(RIG bind)); needs lab.skater() and character_part. Scene level (not in the frame's drawing) so a TAS run can take each
+        // tick's picture inside its tick loop (==== TAS ==== every tick kept: tas_keep_tick below).
+        const auto build_character_pose=[&](float pose_alpha,bool live_pose){
+            std::vector<Mat4> joints(character_part.size());std::array<Mat4,24> live{},part_world{};
+            for(unsigned i=0;i<24;++i){const auto pose=viewer::host::interpolate_body(previous_actor[i],lab.skater()->state.parts[i].body,pose_alpha,100+i);
+                const auto basis=quaternion_to_basis(pose.rotation,QuaternionOrder::xyzw);Mat4 m{};
+                for(unsigned c=0;c<3;++c){m[c*4]=basis[c].x;m[c*4+1]=basis[c].y;m[c*4+2]=basis[c].z;}m[12]=pose.position[0];m[13]=pose.position[1];m[14]=pose.position[2];m[15]=1.f;
+                if(!host_skinning)for(unsigned k=0;k<3;++k)m[12+k]+=std::lerp(previous_part_offset[i][k],part_offset[i][k],pose_alpha); // 82BEC2C0
+                part_world[i]=m;live[i]=multiply(m,character_bind_inverse[i]);}
+            if(scene_picker&&!cas_locals.empty()){
+                if(cas_joint_bone.size()!=joints.size()){ // match the bundle's joint names (RX2 bone names) to the CAC bones once
+                    const auto joint_names=viewer.character_joint_names();cas_joint_bone.assign(joints.size(),-1);
+                    for(std::size_t j=0;j<joints.size()&&j<joint_names.size();++j){std::string n=joint_names[j];for(auto& c:n)c=static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+                        for(std::size_t k=0;k<cas_names.size();++k)if(cas_names[k]==n){cas_joint_bone[j]=static_cast<int>(k);break;}}
+                    // S3SKTR06 bundles also carry the RX2 face rig and twist / helper joints, which have no CAC bone: they
+                    // ride rigidly on their nearest skin ancestor that has one (the face on Head), as in the render pose; the
+                    // ancestry is the presentation skeleton's (==== skin ancestry ====: most pros store their face joints as roots).
+                    const auto joint_parents=character_skin_parents.size()==joints.size()?character_skin_parents:viewer.character_joint_parents();
+                    cas_rigid_ancestor.assign(joints.size(),-1);
+                    for(std::size_t j=0;j<joints.size()&&joint_parents.size()==joints.size();++j)if(cas_joint_bone[j]<0){
+                        std::int32_t p=joint_parents[j];
+                        for(std::size_t hop=0;p>=0&&hop<joints.size()&&cas_joint_bone[static_cast<std::size_t>(p)]<0;++hop)p=joint_parents[static_cast<std::size_t>(p)];
+                        if(p>=0&&cas_joint_bone[static_cast<std::size_t>(p)]>=0)cas_rigid_ancestor[j]=p;}
+                    std::size_t matched=0,rigid=0;for(const int k:cas_joint_bone)matched+=k>=0?1:0;for(const int a:cas_rigid_ancestor)rigid+=a>=0?1:0;
+                    std::cout<<"SCENE_POSE joints on CAC bones: "<<matched<<'/'<<joints.size()<<", "<<rigid<<" rigid on their nearest posed ancestor";
+                    for(std::size_t j=0;j<joints.size()&&j<joint_names.size();++j)if(cas_joint_bone[j]<0&&(cas_rigid_ancestor.size()!=joints.size()||cas_rigid_ancestor[j]<0))
+                        std::cout<<(j?" ":"; on the physical skater:")<<' '<<joint_names[j]<<'('<<(joint_parents.size()==joints.size()?joint_parents[j]:-2)<<')';
+                    std::cout<<'\n';
+                }
+                std::vector<Mat4> globals=cas_locals;
+                for(std::size_t b=0;b<globals.size();++b){const auto par=cas_parents[b];if(par<0)continue;globals[b]=multiply(globals[static_cast<std::size_t>(par)],globals[b]);}
+                Mat4 a2w=scene_root_frozen?*scene_root_frozen:mat_of(roots.animation_to_world);if(!scene_root_frozen)a2w[13]-=0.09f;if(cas_scene)a2w=cas_turned(a2w);
+                for(std::size_t j=0;j<joints.size();++j){const int k=cas_joint_bone[j];
+                    joints[j]=k<0?live[character_part[j]]:multiply(a2w,multiply(globals[static_cast<std::size_t>(k)],cas_bind_inverse[static_cast<std::size_t>(k)]));}
+                for(std::size_t j=0;j<joints.size()&&cas_rigid_ancestor.size()==joints.size();++j)
+                    if(cas_rigid_ancestor[j]>=0)joints[j]=joints[static_cast<std::size_t>(cas_rigid_ancestor[j])];
+                // ==== helpers ==== the twist / helper joints in the set too (82474A80, as the gameplay pose below): the drivers'
+                // local rotations from the CAS globals; each driven joint takes its local delta from the presentation bind on
+                // its parent's CAS skinning (no delta = the rigid copy above)
+                if(helper_rig){
+                    const auto cas_bone=[&](std::string_view n)->int{for(std::size_t k=0;k<cas_names.size();++k)if(cas_names[k]==n)return static_cast<int>(k);return -1;};
+                    auto pose=helper_rig->bind;using S=helpers::Slot;bool drivers=true;
+                    for(const auto d:{S::LeftArm,S::LeftShoulder,S::LeftForeArm,S::LeftUpLeg,S::RightArm,S::RightShoulder,S::RightForeArm,S::RightUpLeg}){
+                        const int b=cas_bone(helpers::kSlotNames[d]);const int p=b<0?-1:cas_parents[static_cast<std::size_t>(b)];
+                        if(p<0){drivers=false;break;}
+                        const auto q=helpers::rotation_of(multiply(inverse_affine(globals[static_cast<std::size_t>(p)]),globals[static_cast<std::size_t>(b)]));
+                        pose[helper_rig->slots[d]].rotation={q[0],q[1],q[2],q[3]};}
+                    if(drivers){
+                        helpers::update(helper_rig->bind,pose,helper_rig->slots,helper_rig->ratios);
+                        for(const auto d:{S::LeftArmTwist,S::LeftShoulderHlp,S::LeftForeArmTwist,S::LeftForeArmTwist1,S::LeftUpLegTwist,S::LeftUpLegHlp,
+                                          S::RightArmTwist,S::RightShoulderHlp,S::RightForeArmTwist,S::RightForeArmTwist1,S::RightUpLegTwist,S::RightUpLegHlp}){
+                            const int j=helper_rig->skin_joint[d];const int p=cas_bone(helper_rig->parent_name[d]);
+                            if(j<0||p<0||static_cast<std::size_t>(j)>=joints.size())continue;
+                            const auto delta=multiply(mat_of(anim::sqt_to_matrix(pose[helper_rig->slots[d]])),inverse_affine(mat_of(anim::sqt_to_matrix(helper_rig->bind[helper_rig->slots[d]]))));
+                            joints[static_cast<std::size_t>(j)]=multiply(a2w,multiply(multiply(globals[static_cast<std::size_t>(p)],delta),cas_bind_inverse[static_cast<std::size_t>(p)]));}
+                    }
+                }
+            } else
+            if(render_pose_ready&&render_locals.size()==render_bind_inverse.size()){
+                // Game render pose (render_pose.rs / 82DB95E8): animation globals, mapped bones
+                // from the physical volumes in animation space, mapped locals against the
+                // nearest physical ancestor (rigid transpose inverse), then the hierarchy
+                // recomposed with the evaluator's detached root (compose_hierarchy_in_place).
+                const auto compose=[&](std::vector<Mat4>& m){for(std::size_t b=0;b<m.size();++b){const auto p=render_parents[b];if(p<=0)continue;m[b]=multiply(m[static_cast<std::size_t>(p)],m[b]);}};
+                const auto rigid_inverse=[](const Mat4& m){Mat4 r{};for(unsigned a=0;a<3;++a)for(unsigned k=0;k<3;++k)r[a*4+k]=m[k*4+a];
+                    for(unsigned k=0;k<3;++k)r[12+k]=-(m[12]*r[k]+m[13]*r[4+k]+m[14]*r[8+k]);r[15]=1.f;return r;};
+                std::vector<Mat4> locals=render_locals,globals=render_locals;compose(globals);
+                const Mat4 w2a=mat_of(roots.world_to_animation),a2w=mat_of(roots.animation_to_world);
+                for(unsigned i=0;i<24;++i)globals[render_part_bone[i]]=multiply(w2a,multiply(part_world[i],render_inverse_physics[i]));
+                for(int i=23;i>=0;--i){const auto bone=render_part_bone[static_cast<std::size_t>(i)];const int parent=render_parent_part[static_cast<std::size_t>(i)];
+                    locals[bone]=parent<0?globals[bone]:multiply(rigid_inverse(globals[render_part_bone[static_cast<std::size_t>(parent)]]),globals[bone]);}
+                // ==== cheat codes ==== mini skaters (0x8278E270 on the presentation pose before it is composed): each bone's local
+                // scale x the factor (children inherit it), the hips' local translation x 0.55 .. 1 (the wipeout ramp)
+                if(session.cheats.miniskaters){
+                    for(const auto& [b,factor]:cheat_mini_bones){auto& m=locals[b];for(unsigned c=0;c<3;++c)for(unsigned r=0;r<3;++r)m[c*4+r]*=factor;}
+                    const auto t=cheat_wipeout_since?static_cast<unsigned>(std::min<std::uint64_t>(lab.ticks()-*cheat_wipeout_since,0xFFFFu)):0u;
+                    const float lift=assets::cheats::miniskater_hips_translation(t);
+                    if(cheat_hips_bone>=0)for(unsigned r=0;r<3;++r)locals[static_cast<std::size_t>(cheat_hips_bone)][12+r]*=lift;
+                    if(!cheat_mini_logged){cheat_mini_logged=true;std::cout<<"CHEAT miniskaters pose pass: "<<cheat_mini_bones.size()<<" of "<<assets::cheats::kMiniSkaterScales.size()
+                        <<" bones scaled, hips translation x "<<lift<<(cheat_mini_missing.empty()?"":"; not in this rig:");for(const auto& n:cheat_mini_missing)std::cout<<' '<<n;std::cout<<'\n';}
+                }else if(cheat_mini_logged){cheat_mini_logged=false;std::cout<<"CHEAT miniskaters pose pass off\n";}
+                compose(locals);
+                // ==== cheat codes ==== shxsta (HOST, CE; assets/cheat_codes.hpp): the body's globals scaled about the feet to 6'8"
+                // (the board's left alone), and each torso / limb bone's own skin squeezed toward its axis (shx_squeeze, this
+                // bone's local; its children have composed already, so they do not inherit it)
+                std::vector<Mat4> shx_squeeze;
+                if(session.cheats.shxsta&&shx_height&&!shx_feet.empty()&&shx_body.size()==locals.size()){
+                    const float s=assets::cheats::shxsta_height_scale(*shx_height);
+                    std::array<float,3> pivot{};for(const auto b:shx_feet)for(unsigned r=0;r<3;++r)pivot[r]+=locals[b][12+r]/static_cast<float>(shx_feet.size());
+                    shx_squeeze.assign(locals.size(),Mat4{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1});
+                    for(std::size_t b=0;b<locals.size();++b){if(!shx_body[b]||shx_child[b]<0||shx_lean[b]>=1.f)continue;
+                        const auto rel=multiply(rigid_inverse(locals[b]),locals[static_cast<std::size_t>(shx_child[b])]); // the child in this bone's frame
+                        shx_squeeze[b]=assets::cheats::shxsta_lean_matrix({rel[12],rel[13],rel[14]},shx_lean[b]);}
+                    const auto about=assets::cheats::shxsta_scale_about(pivot,s);
+                    for(std::size_t b=0;b<locals.size();++b)if(shx_body[b])locals[b]=multiply(about,locals[b]);
+                    if(!shx_logged){shx_logged=true;std::cout<<"CHEAT shxsta pose pass: own height "<<*shx_height<<" m -> "<<assets::cheats::kShxstaHeight<<" m (x"<<s
+                        <<") about the feet ("<<shx_feet.size()<<" bones), lean on "<<std::count_if(shx_lean.begin(),shx_lean.end(),[](float k){return k<1.f;})<<" bones\n";}
+                }else if(shx_logged&&!session.cheats.shxsta){shx_logged=false;std::cout<<"CHEAT shxsta pose pass off\n";}
+                for(std::size_t j=0;j<joints.size();++j){const int b=render_joint_bone[j];
+                    if(b<0)joints[j]=live[character_part[j]];
+                    else {const Mat4& bind=character_inverse_bind.size()==joints.size()?character_inverse_bind[j]:render_bind_inverse[static_cast<std::size_t>(b)];
+                        const auto bi=static_cast<std::size_t>(b);
+                        joints[j]=shx_squeeze.empty()?multiply(a2w,multiply(locals[bi],bind)):multiply(a2w,multiply(multiply(locals[bi],shx_squeeze[bi]),bind));}}
+                for(std::size_t j=0;j<joints.size()&&render_rigid_ancestor.size()==joints.size();++j) // the face on Head (setup above)
+                    if(render_rigid_ancestor[j]>=0)joints[j]=joints[static_cast<std::size_t>(render_rigid_ancestor[j])];
+                // ==== hands ==== finger joints: the hand bank hierarchy composed under the body hand bone's
+                // animation-space global (locals now hold the recomposed globals), into world through a2w.
+                if(retail_hands_ready)for(std::size_t side=0;side<2;++side){
+                    const auto& hand_locals=render_hand_locals[side];if(hand_locals.size()!=render_hand_joint[side].size())continue;
+                    const auto& parents=graph->hand_bone_parents(side);
+                    const auto& hand_global=locals[static_cast<std::size_t>(side==0?render_left_hand_bone:render_right_hand_bone)];
+                    std::vector<Mat4> global(hand_locals.size());
+                    for(std::size_t b=0;b<hand_locals.size();++b){const auto p=parents[b];
+                        global[b]=multiply(p<0?hand_global:global[static_cast<std::size_t>(p)],hand_locals[b]);
+                        const int j=render_hand_joint[side][b];
+                        if(j>=0)joints[static_cast<std::size_t>(j)]=multiply(a2w,multiply(global[b],character_inverse_bind[static_cast<std::size_t>(j)]));}
+                    if(hands_trace&&live_pose){const auto w=multiply(a2w,hand_global);const auto& d=lab.body(); // capture framing aid
+                        std::cout<<"HANDS_WORLD tick "<<lab.ticks()<<' '<<(side==0?"left":"right")<<" hand "<<w[12]<<' '<<w[13]<<' '<<w[14]
+                                 <<" deck "<<f(d[4])<<' '<<f(d[5])<<' '<<f(d[6])<<'\n';}
+                }
+                // ==== helpers ==== 82474A80 on this frame's driver locals (taken from the rendered globals; HOST
+                // matrix -> quaternion), the rest of the presentation pose at its bind; the twist / helper joints
+                // then hang off their presentation parents like every other joint.
+                if(helper_rig){
+                    auto pose=helper_rig->bind;using S=helpers::Slot;
+                    for(const auto d:{S::LeftArm,S::LeftShoulder,S::LeftForeArm,S::LeftUpLeg,S::RightArm,S::RightShoulder,S::RightForeArm,S::RightUpLeg}){
+                        const auto b=static_cast<std::size_t>(helper_rig->render_bone[d]);const auto p=static_cast<std::size_t>(render_parents[b]);
+                        const auto q=helpers::rotation_of(multiply(inverse_affine(locals[p]),locals[b]));pose[helper_rig->slots[d]].rotation={q[0],q[1],q[2],q[3]};}
+                    helpers::update(helper_rig->bind,pose,helper_rig->slots,helper_rig->ratios);
+                    for(const auto d:{S::LeftArmTwist,S::LeftShoulderHlp,S::LeftForeArmTwist,S::LeftForeArmTwist1,S::LeftUpLegTwist,S::LeftUpLegHlp,
+                                      S::RightArmTwist,S::RightShoulderHlp,S::RightForeArmTwist,S::RightForeArmTwist1,S::RightUpLegTwist,S::RightUpLegHlp}){
+                        const int j=helper_rig->skin_joint[d];if(j<0)continue;
+                        const auto parent=static_cast<std::size_t>(helper_rig->parent_bone[d]);
+                        // ==== cheat codes ==== shxsta: a twist / helper joint's skin squeezed about its parent bone's axis, as that bone's
+                        const auto global=multiply(shx_squeeze.empty()?locals[parent]:multiply(locals[parent],shx_squeeze[parent]),mat_of(anim::sqt_to_matrix(pose[helper_rig->slots[d]])));
+                        joints[static_cast<std::size_t>(j)]=multiply(a2w,multiply(global,character_inverse_bind[static_cast<std::size_t>(j)]));}
+                    if(hands_trace&&live_pose){const auto& d=lab.body(); // capture framing aid: hips and both up-legs in world
+                        const auto at=[&](int b){const auto w=multiply(a2w,locals[static_cast<std::size_t>(b)]);std::ostringstream o;o<<w[12]<<' '<<w[13]<<' '<<w[14];return o.str();};
+                        std::cout<<"HELPERS_WORLD tick "<<lab.ticks()<<" hips "<<at(helper_rig->parent_bone[S::LeftUpLegHlp])<<" left_upleg "<<at(helper_rig->render_bone[S::LeftUpLeg])
+                                 <<" right_upleg "<<at(helper_rig->render_bone[S::RightUpLeg])<<" deck "<<f(d[4])<<' '<<f(d[5])<<' '<<f(d[6])<<'\n';}
+                }
+            } else for(std::size_t j=0;j<joints.size();++j)joints[j]=live[character_part[j]];
+            return std::pair{std::move(joints),Vec3{part_world[23][12],part_world[23][13],part_world[23][14]}};
+        };
+#endif
+        // ==== TAS scrubbing ==== (tas_host.hpp) the picture after tick `at`, built right after the tick: the board's bodies, the skater's
+        // pose and the game camera as the tick left them. Every tick a TAS run runs keeps one, the ones a load or a re-run goes through
+        // unseen too (they were one a frame: 24 ticks apart, so playing them back was choppy; user, 2026-12-04: "playing this back its still
+        // framy asf ... when its loading/rerunning run make sure your getting every tick"). The frame's drawing adds the extra actors.
+        std::optional<FreeFlyCamera> tas_camera_template; // the last frame's game camera (its lens; a tick's picture takes the tick's own placement)
+        const auto tas_keep_tick=[&](std::uint64_t at,std::uint64_t sum){
+            if(!tas_host::want_view(at+1,sum))return;
+            auto kept=std::make_unique<tas_host::ViewFrame>();kept->sum=sum;
+            auto& s=kept->sample;s.tick=at+1;
+            s.snapshot.sim_tick=lab.ticks();
+            const auto tick_bodies=lab.bodies();
+            for(std::size_t n=0;n<tick_bodies.size()&&n<previous_board.size();++n)
+                s.snapshot.bodies.push_back(viewer::host::interpolate_body(previous_board[n],tick_bodies[n],1.f,static_cast<std::uint32_t>(n+1),false));
+            if(camera_rig&&camera_started){ // the game camera as the tick left it (the frame's only adds its near plane)
+                FreeFlyCamera c=tas_camera_template.value_or(FreeFlyCamera{});
+                c.position={camera_current.position[0],camera_current.position[1],camera_current.position[2]};
+                c.yaw=camera_current.yaw;c.pitch=camera_current.pitch;c.roll=camera_current.roll;c.fov_y=camera_current.fov_y;
+                s.camera=c;
+            }else s.camera=tas_camera_template;
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+            if(lab.skater()&&!character_part.empty()){auto [tick_joints,tick_hips]=build_character_pose(1.f,false);s.joints=std::move(tick_joints);s.hips=tick_hips;}
+#endif
+            tas_host::keep_view(at+1,std::move(kept));
+        };
         while ([&]{const skate3::viewer::frame_profile::Scope profile(skate3::viewer::frame_profile::render);return viewer.frame();}()) {
             { // ==== gpu load ==== HOST: while another program has the focus (alt-tabbed), frames are held background_fps apart so the
               // game stops loading the GPU / desktop at its full rate. The game clock is unchanged (physics keeps its fixed tick).
@@ -15520,6 +15691,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(menu)menu->host_overlay=[&tas_screen,&realistic_screen,&tas_layout_now](std::vector<render::UiVertex>& v,std::vector<render::UiBatch>& b){
                         if(tas_layout_now==skate3::tas::TasScreen::Layout::over_game)tas_screen.render(v,b);realistic_screen.render(v,b);}; // (==== Realistic Mod ==== its window over both)
                     if(menu)menu->host_overlay_mouse=[&tas_screen,&realistic_screen]{return tas_screen.wants_mouse()||realistic_screen.is_open();};
+                    if(menu)menu->host_overlay_only=[&tas_screen,tas_run]{ // ==== TAS scrubbing ==== an earlier tick's picture, or the one held while a seek runs
+                        return tas_run&&(tas_screen.view_tick().has_value()||tas_host::state().freeze!=nullptr);};
                 }
                 { // ==== Realistic Mod ==== the mod's settings window (realistic_screen.hpp; user, 2026-12-03: "a custom UI popup would be better
                   // like the advanced replay editor or tas tool"). F12 opens / shuts it; the mod page's Open Settings Window closes the pause
@@ -18922,7 +19095,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 tas_speed=ctl.speed>0.0?ctl.speed:1.0;
                 if((ctl.restart||ctl.seek_to!=S3TAS_NONE)&&!ts.seek_began)ts.seek_began=std::chrono::steady_clock::now();
                 if(!ctl.restart&&ctl.seek_to==S3TAS_NONE&&ts.seek_began){ // a seek is done: how long it took (a load + the ticks run unseen)
-                    std::cout<<"TAS at tick "<<demo_tick<<" after "<<std::chrono::duration<double>(std::chrono::steady_clock::now()-*ts.seek_began).count()<<" s\n";
+                    std::cout<<"TAS at tick "<<demo_tick<<" after "<<std::chrono::duration<double>(std::chrono::steady_clock::now()-*ts.seek_began).count()<<" s ("
+                             <<tas_host::pictures(1,demo_tick+1)<<" of its "<<demo_tick<<" ticks with their picture for these inputs)\n";
                     ts.seek_began.reset();}
                 { // a seek under way: the bar shows its progress, and the picture the player was on is held until it is done (the run
                   // going again is no choppy fast-forward; user, 2026-12-03: "it seems to get hung up frame rate wise after changing anything and rerunning")
@@ -18943,9 +19117,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #if defined(SKATE3_HAS_MISSIONS)
                         if(!party_play_arg.empty()&&!party&&demo_tick>=tas_host::kPartyStartTick)break; // the party starts here (next frame, before its ticks)
 #endif
-                        // (==== TAS scrubbing ==== 24 ticks a frame, not 240: each frame's picture is kept, so a tick run on the way has one
-                        // within 24 to show later; the ticks cost the time, not the frames: about as fast)
-                        if(seeking){if(demo_tick>=ctl.seek_to||ran>=24)break;}
+                        // (==== TAS scrubbing ==== 60 ticks a frame: every tick keeps its picture as it runs (tas_keep_tick), the frames only
+                        // show the progress; the ticks cost the time, not the frames)
+                        if(seeking){if(demo_tick>=ctl.seek_to||ran>=60)break;}
                         else if(ctl.paused){if(ran>=ctl.step)break;}
                         else if(accumulator<step||ran>=8)break;
                         if(record_script){ // test hook: --script-input (with --script-live) is the player's pad while recording (hidden runs have none)
@@ -18959,6 +19133,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         const auto sum=tas_tick(pad_now);
                         api.tick_done(h,at,sum);
                         ts.done_tick=at;ts.done_sum=sum?sum:1; // ==== TAS scrubbing ==== (the core keeps 0 as 1)
+                        tas_keep_tick(at,ts.done_sum); // (its picture, every tick: a seek's unseen ones too)
 #if defined(SKATE3_HAS_MISSIONS)
                         if(party&&party->running()){ // ==== TAS in Party Play ==== what the frame's party code does, on this tick
                             auto& pctx=party->context();
@@ -19939,148 +20114,6 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(air==Air::wipeout){if(!cheat_wipeout_since)cheat_wipeout_since=lab.ticks();}else cheat_wipeout_since.reset();
 #if defined(SKATE3_HAS_SKATER_DRIVES)
             if(lab.skater()&&!character_part.empty()){ // HOST skinning: M = P_live x inverse(physics frame) x inverse(RIG bind)
-                const auto build_character_pose=[&](float pose_alpha,bool live_pose){
-                    std::vector<Mat4> joints(character_part.size());std::array<Mat4,24> live{},part_world{};
-                    for(unsigned i=0;i<24;++i){const auto pose=viewer::host::interpolate_body(previous_actor[i],lab.skater()->state.parts[i].body,pose_alpha,100+i);
-                        const auto basis=quaternion_to_basis(pose.rotation,QuaternionOrder::xyzw);Mat4 m{};
-                        for(unsigned c=0;c<3;++c){m[c*4]=basis[c].x;m[c*4+1]=basis[c].y;m[c*4+2]=basis[c].z;}m[12]=pose.position[0];m[13]=pose.position[1];m[14]=pose.position[2];m[15]=1.f;
-                        if(!host_skinning)for(unsigned k=0;k<3;++k)m[12+k]+=std::lerp(previous_part_offset[i][k],part_offset[i][k],pose_alpha); // 82BEC2C0
-                        part_world[i]=m;live[i]=multiply(m,character_bind_inverse[i]);}
-                    if(scene_picker&&!cas_locals.empty()){
-                        if(cas_joint_bone.size()!=joints.size()){ // match the bundle's joint names (RX2 bone names) to the CAC bones once
-                            const auto joint_names=viewer.character_joint_names();cas_joint_bone.assign(joints.size(),-1);
-                            for(std::size_t j=0;j<joints.size()&&j<joint_names.size();++j){std::string n=joint_names[j];for(auto& c:n)c=static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-                                for(std::size_t k=0;k<cas_names.size();++k)if(cas_names[k]==n){cas_joint_bone[j]=static_cast<int>(k);break;}}
-                            // S3SKTR06 bundles also carry the RX2 face rig and twist / helper joints, which have no CAC bone: they
-                            // ride rigidly on their nearest skin ancestor that has one (the face on Head), as in the render pose; the
-                            // ancestry is the presentation skeleton's (==== skin ancestry ====: most pros store their face joints as roots).
-                            const auto joint_parents=character_skin_parents.size()==joints.size()?character_skin_parents:viewer.character_joint_parents();
-                            cas_rigid_ancestor.assign(joints.size(),-1);
-                            for(std::size_t j=0;j<joints.size()&&joint_parents.size()==joints.size();++j)if(cas_joint_bone[j]<0){
-                                std::int32_t p=joint_parents[j];
-                                for(std::size_t hop=0;p>=0&&hop<joints.size()&&cas_joint_bone[static_cast<std::size_t>(p)]<0;++hop)p=joint_parents[static_cast<std::size_t>(p)];
-                                if(p>=0&&cas_joint_bone[static_cast<std::size_t>(p)]>=0)cas_rigid_ancestor[j]=p;}
-                            std::size_t matched=0,rigid=0;for(const int k:cas_joint_bone)matched+=k>=0?1:0;for(const int a:cas_rigid_ancestor)rigid+=a>=0?1:0;
-                            std::cout<<"SCENE_POSE joints on CAC bones: "<<matched<<'/'<<joints.size()<<", "<<rigid<<" rigid on their nearest posed ancestor";
-                            for(std::size_t j=0;j<joints.size()&&j<joint_names.size();++j)if(cas_joint_bone[j]<0&&(cas_rigid_ancestor.size()!=joints.size()||cas_rigid_ancestor[j]<0))
-                                std::cout<<(j?" ":"; on the physical skater:")<<' '<<joint_names[j]<<'('<<(joint_parents.size()==joints.size()?joint_parents[j]:-2)<<')';
-                            std::cout<<'\n';
-                        }
-                        std::vector<Mat4> globals=cas_locals;
-                        for(std::size_t b=0;b<globals.size();++b){const auto par=cas_parents[b];if(par<0)continue;globals[b]=multiply(globals[static_cast<std::size_t>(par)],globals[b]);}
-                        Mat4 a2w=scene_root_frozen?*scene_root_frozen:mat_of(roots.animation_to_world);if(!scene_root_frozen)a2w[13]-=0.09f;if(cas_scene)a2w=cas_turned(a2w);
-                        for(std::size_t j=0;j<joints.size();++j){const int k=cas_joint_bone[j];
-                            joints[j]=k<0?live[character_part[j]]:multiply(a2w,multiply(globals[static_cast<std::size_t>(k)],cas_bind_inverse[static_cast<std::size_t>(k)]));}
-                        for(std::size_t j=0;j<joints.size()&&cas_rigid_ancestor.size()==joints.size();++j)
-                            if(cas_rigid_ancestor[j]>=0)joints[j]=joints[static_cast<std::size_t>(cas_rigid_ancestor[j])];
-                        // ==== helpers ==== the twist / helper joints in the set too (82474A80, as the gameplay pose below): the drivers'
-                        // local rotations from the CAS globals; each driven joint takes its local delta from the presentation bind on
-                        // its parent's CAS skinning (no delta = the rigid copy above)
-                        if(helper_rig){
-                            const auto cas_bone=[&](std::string_view n)->int{for(std::size_t k=0;k<cas_names.size();++k)if(cas_names[k]==n)return static_cast<int>(k);return -1;};
-                            auto pose=helper_rig->bind;using S=helpers::Slot;bool drivers=true;
-                            for(const auto d:{S::LeftArm,S::LeftShoulder,S::LeftForeArm,S::LeftUpLeg,S::RightArm,S::RightShoulder,S::RightForeArm,S::RightUpLeg}){
-                                const int b=cas_bone(helpers::kSlotNames[d]);const int p=b<0?-1:cas_parents[static_cast<std::size_t>(b)];
-                                if(p<0){drivers=false;break;}
-                                const auto q=helpers::rotation_of(multiply(inverse_affine(globals[static_cast<std::size_t>(p)]),globals[static_cast<std::size_t>(b)]));
-                                pose[helper_rig->slots[d]].rotation={q[0],q[1],q[2],q[3]};}
-                            if(drivers){
-                                helpers::update(helper_rig->bind,pose,helper_rig->slots,helper_rig->ratios);
-                                for(const auto d:{S::LeftArmTwist,S::LeftShoulderHlp,S::LeftForeArmTwist,S::LeftForeArmTwist1,S::LeftUpLegTwist,S::LeftUpLegHlp,
-                                                  S::RightArmTwist,S::RightShoulderHlp,S::RightForeArmTwist,S::RightForeArmTwist1,S::RightUpLegTwist,S::RightUpLegHlp}){
-                                    const int j=helper_rig->skin_joint[d];const int p=cas_bone(helper_rig->parent_name[d]);
-                                    if(j<0||p<0||static_cast<std::size_t>(j)>=joints.size())continue;
-                                    const auto delta=multiply(mat_of(anim::sqt_to_matrix(pose[helper_rig->slots[d]])),inverse_affine(mat_of(anim::sqt_to_matrix(helper_rig->bind[helper_rig->slots[d]]))));
-                                    joints[static_cast<std::size_t>(j)]=multiply(a2w,multiply(multiply(globals[static_cast<std::size_t>(p)],delta),cas_bind_inverse[static_cast<std::size_t>(p)]));}
-                            }
-                        }
-                    } else
-                    if(render_pose_ready&&render_locals.size()==render_bind_inverse.size()){
-                        // Game render pose (render_pose.rs / 82DB95E8): animation globals, mapped bones
-                        // from the physical volumes in animation space, mapped locals against the
-                        // nearest physical ancestor (rigid transpose inverse), then the hierarchy
-                        // recomposed with the evaluator's detached root (compose_hierarchy_in_place).
-                        const auto compose=[&](std::vector<Mat4>& m){for(std::size_t b=0;b<m.size();++b){const auto p=render_parents[b];if(p<=0)continue;m[b]=multiply(m[static_cast<std::size_t>(p)],m[b]);}};
-                        const auto rigid_inverse=[](const Mat4& m){Mat4 r{};for(unsigned a=0;a<3;++a)for(unsigned k=0;k<3;++k)r[a*4+k]=m[k*4+a];
-                            for(unsigned k=0;k<3;++k)r[12+k]=-(m[12]*r[k]+m[13]*r[4+k]+m[14]*r[8+k]);r[15]=1.f;return r;};
-                        std::vector<Mat4> locals=render_locals,globals=render_locals;compose(globals);
-                        const Mat4 w2a=mat_of(roots.world_to_animation),a2w=mat_of(roots.animation_to_world);
-                        for(unsigned i=0;i<24;++i)globals[render_part_bone[i]]=multiply(w2a,multiply(part_world[i],render_inverse_physics[i]));
-                        for(int i=23;i>=0;--i){const auto bone=render_part_bone[static_cast<std::size_t>(i)];const int parent=render_parent_part[static_cast<std::size_t>(i)];
-                            locals[bone]=parent<0?globals[bone]:multiply(rigid_inverse(globals[render_part_bone[static_cast<std::size_t>(parent)]]),globals[bone]);}
-                        // ==== cheat codes ==== mini skaters (0x8278E270 on the presentation pose before it is composed): each bone's local
-                        // scale x the factor (children inherit it), the hips' local translation x 0.55 .. 1 (the wipeout ramp)
-                        if(session.cheats.miniskaters){
-                            for(const auto& [b,factor]:cheat_mini_bones){auto& m=locals[b];for(unsigned c=0;c<3;++c)for(unsigned r=0;r<3;++r)m[c*4+r]*=factor;}
-                            const auto t=cheat_wipeout_since?static_cast<unsigned>(std::min<std::uint64_t>(lab.ticks()-*cheat_wipeout_since,0xFFFFu)):0u;
-                            const float lift=assets::cheats::miniskater_hips_translation(t);
-                            if(cheat_hips_bone>=0)for(unsigned r=0;r<3;++r)locals[static_cast<std::size_t>(cheat_hips_bone)][12+r]*=lift;
-                            if(!cheat_mini_logged){cheat_mini_logged=true;std::cout<<"CHEAT miniskaters pose pass: "<<cheat_mini_bones.size()<<" of "<<assets::cheats::kMiniSkaterScales.size()
-                                <<" bones scaled, hips translation x "<<lift<<(cheat_mini_missing.empty()?"":"; not in this rig:");for(const auto& n:cheat_mini_missing)std::cout<<' '<<n;std::cout<<'\n';}
-                        }else if(cheat_mini_logged){cheat_mini_logged=false;std::cout<<"CHEAT miniskaters pose pass off\n";}
-                        compose(locals);
-                        // ==== cheat codes ==== shxsta (HOST, CE; assets/cheat_codes.hpp): the body's globals scaled about the feet to 6'8"
-                        // (the board's left alone), and each torso / limb bone's own skin squeezed toward its axis (shx_squeeze, this
-                        // bone's local; its children have composed already, so they do not inherit it)
-                        std::vector<Mat4> shx_squeeze;
-                        if(session.cheats.shxsta&&shx_height&&!shx_feet.empty()&&shx_body.size()==locals.size()){
-                            const float s=assets::cheats::shxsta_height_scale(*shx_height);
-                            std::array<float,3> pivot{};for(const auto b:shx_feet)for(unsigned r=0;r<3;++r)pivot[r]+=locals[b][12+r]/static_cast<float>(shx_feet.size());
-                            shx_squeeze.assign(locals.size(),Mat4{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1});
-                            for(std::size_t b=0;b<locals.size();++b){if(!shx_body[b]||shx_child[b]<0||shx_lean[b]>=1.f)continue;
-                                const auto rel=multiply(rigid_inverse(locals[b]),locals[static_cast<std::size_t>(shx_child[b])]); // the child in this bone's frame
-                                shx_squeeze[b]=assets::cheats::shxsta_lean_matrix({rel[12],rel[13],rel[14]},shx_lean[b]);}
-                            const auto about=assets::cheats::shxsta_scale_about(pivot,s);
-                            for(std::size_t b=0;b<locals.size();++b)if(shx_body[b])locals[b]=multiply(about,locals[b]);
-                            if(!shx_logged){shx_logged=true;std::cout<<"CHEAT shxsta pose pass: own height "<<*shx_height<<" m -> "<<assets::cheats::kShxstaHeight<<" m (x"<<s
-                                <<") about the feet ("<<shx_feet.size()<<" bones), lean on "<<std::count_if(shx_lean.begin(),shx_lean.end(),[](float k){return k<1.f;})<<" bones\n";}
-                        }else if(shx_logged&&!session.cheats.shxsta){shx_logged=false;std::cout<<"CHEAT shxsta pose pass off\n";}
-                        for(std::size_t j=0;j<joints.size();++j){const int b=render_joint_bone[j];
-                            if(b<0)joints[j]=live[character_part[j]];
-                            else {const Mat4& bind=character_inverse_bind.size()==joints.size()?character_inverse_bind[j]:render_bind_inverse[static_cast<std::size_t>(b)];
-                                const auto bi=static_cast<std::size_t>(b);
-                                joints[j]=shx_squeeze.empty()?multiply(a2w,multiply(locals[bi],bind)):multiply(a2w,multiply(multiply(locals[bi],shx_squeeze[bi]),bind));}}
-                        for(std::size_t j=0;j<joints.size()&&render_rigid_ancestor.size()==joints.size();++j) // the face on Head (setup above)
-                            if(render_rigid_ancestor[j]>=0)joints[j]=joints[static_cast<std::size_t>(render_rigid_ancestor[j])];
-                        // ==== hands ==== finger joints: the hand bank hierarchy composed under the body hand bone's
-                        // animation-space global (locals now hold the recomposed globals), into world through a2w.
-                        if(retail_hands_ready)for(std::size_t side=0;side<2;++side){
-                            const auto& hand_locals=render_hand_locals[side];if(hand_locals.size()!=render_hand_joint[side].size())continue;
-                            const auto& parents=graph->hand_bone_parents(side);
-                            const auto& hand_global=locals[static_cast<std::size_t>(side==0?render_left_hand_bone:render_right_hand_bone)];
-                            std::vector<Mat4> global(hand_locals.size());
-                            for(std::size_t b=0;b<hand_locals.size();++b){const auto p=parents[b];
-                                global[b]=multiply(p<0?hand_global:global[static_cast<std::size_t>(p)],hand_locals[b]);
-                                const int j=render_hand_joint[side][b];
-                                if(j>=0)joints[static_cast<std::size_t>(j)]=multiply(a2w,multiply(global[b],character_inverse_bind[static_cast<std::size_t>(j)]));}
-                            if(hands_trace&&live_pose){const auto w=multiply(a2w,hand_global);const auto& d=lab.body(); // capture framing aid
-                                std::cout<<"HANDS_WORLD tick "<<lab.ticks()<<' '<<(side==0?"left":"right")<<" hand "<<w[12]<<' '<<w[13]<<' '<<w[14]
-                                         <<" deck "<<f(d[4])<<' '<<f(d[5])<<' '<<f(d[6])<<'\n';}
-                        }
-                        // ==== helpers ==== 82474A80 on this frame's driver locals (taken from the rendered globals; HOST
-                        // matrix -> quaternion), the rest of the presentation pose at its bind; the twist / helper joints
-                        // then hang off their presentation parents like every other joint.
-                        if(helper_rig){
-                            auto pose=helper_rig->bind;using S=helpers::Slot;
-                            for(const auto d:{S::LeftArm,S::LeftShoulder,S::LeftForeArm,S::LeftUpLeg,S::RightArm,S::RightShoulder,S::RightForeArm,S::RightUpLeg}){
-                                const auto b=static_cast<std::size_t>(helper_rig->render_bone[d]);const auto p=static_cast<std::size_t>(render_parents[b]);
-                                const auto q=helpers::rotation_of(multiply(inverse_affine(locals[p]),locals[b]));pose[helper_rig->slots[d]].rotation={q[0],q[1],q[2],q[3]};}
-                            helpers::update(helper_rig->bind,pose,helper_rig->slots,helper_rig->ratios);
-                            for(const auto d:{S::LeftArmTwist,S::LeftShoulderHlp,S::LeftForeArmTwist,S::LeftForeArmTwist1,S::LeftUpLegTwist,S::LeftUpLegHlp,
-                                              S::RightArmTwist,S::RightShoulderHlp,S::RightForeArmTwist,S::RightForeArmTwist1,S::RightUpLegTwist,S::RightUpLegHlp}){
-                                const int j=helper_rig->skin_joint[d];if(j<0)continue;
-                                const auto parent=static_cast<std::size_t>(helper_rig->parent_bone[d]);
-                                // ==== cheat codes ==== shxsta: a twist / helper joint's skin squeezed about its parent bone's axis, as that bone's
-                                const auto global=multiply(shx_squeeze.empty()?locals[parent]:multiply(locals[parent],shx_squeeze[parent]),mat_of(anim::sqt_to_matrix(pose[helper_rig->slots[d]])));
-                                joints[static_cast<std::size_t>(j)]=multiply(a2w,multiply(global,character_inverse_bind[static_cast<std::size_t>(j)]));}
-                            if(hands_trace&&live_pose){const auto& d=lab.body(); // capture framing aid: hips and both up-legs in world
-                                const auto at=[&](int b){const auto w=multiply(a2w,locals[static_cast<std::size_t>(b)]);std::ostringstream o;o<<w[12]<<' '<<w[13]<<' '<<w[14];return o.str();};
-                                std::cout<<"HELPERS_WORLD tick "<<lab.ticks()<<" hips "<<at(helper_rig->parent_bone[S::LeftUpLegHlp])<<" left_upleg "<<at(helper_rig->render_bone[S::LeftUpLeg])
-                                         <<" right_upleg "<<at(helper_rig->render_bone[S::RightUpLeg])<<" deck "<<f(d[4])<<' '<<f(d[5])<<' '<<f(d[6])<<'\n';}
-                        }
-                    } else for(std::size_t j=0;j<joints.size();++j)joints[j]=live[character_part[j]];
-                    return std::pair{std::move(joints),Vec3{part_world[23][12],part_world[23][13],part_world[23][14]}};
-                };
                 auto [joints,hips]=build_character_pose(alpha,true);
                 if(scene_picker&&options.screenshot&&viewer.presented_frames()+1>=options.frames){
                     const auto shoe=viewer.character_pose_min_y(joints),board=viewer.board_pose_min_y(snapshot);
@@ -21519,22 +21552,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         else{const auto [tick_joints,tick_hips]=build_character_pose(1.f,false);record_pose(tick_joints,tick_hips);}
                     }
                 }
-                if(tas_run&&!scene_picker&&!reel_playing){ // ==== TAS scrubbing ==== (tas_host.hpp) the picture after the tick just run, kept to go back to
+                if(tas_run&&!scene_picker&&!reel_playing){ // ==== TAS scrubbing ==== (tas_host.hpp; each tick's picture is tas_keep_tick's) this
+                    // frame's game camera (the next pictures take its near plane) and its extra actors (the population, Party Play's ghosts)
+                    // into the picture of the tick just run, as the frame draws them
                     auto& ts=tas_host::state();
-                    if(ts.session&&ts.done_tick&&tas_host::want_view(*ts.done_tick+1,ts.done_sum)){
-                        auto kept=std::make_unique<tas_host::ViewFrame>();kept->sum=ts.done_sum;
-                        auto& s=kept->sample;s.snapshot=snapshot;s.camera=frame_camera;s.tick=*ts.done_tick+1;
-                        if(alpha!=1.f){ // (the frame drew partway to the next tick: the tick's own, as the Replay Editor's capture above)
-                            for(std::size_t n=0;n<bodies.size()&&n<s.snapshot.bodies.size();++n)
-                                s.snapshot.bodies[n]=viewer::host::interpolate_body(previous_board[n],bodies[n],1.f,static_cast<std::uint32_t>(n+1),replay_cut);
-                            if(s.camera&&camera_rig&&camera_started){
-                                s.camera->position={camera_current.position[0],camera_current.position[1],camera_current.position[2]};
-                                s.camera->yaw=camera_current.yaw;s.camera->pitch=camera_current.pitch;s.camera->roll=camera_current.roll;s.camera->fov_y=camera_current.fov_y;}
-                            const auto [tick_joints,tick_hips]=build_character_pose(1.f,false);s.joints=tick_joints;s.hips=tick_hips;
-                        }else{s.joints=joints;s.hips=hips;}
-                        s.actors=replay::Recorder::record_actors(viewer);
-                        tas_host::keep_view(*ts.done_tick+1,std::move(kept));
-                    }
+                    if(frame_camera)tas_camera_template=frame_camera;
+                    if(ts.session&&ts.done_tick&&viewer.extra_actor_count()>0&&tas_host::wants_actors(*ts.done_tick+1,ts.done_sum))
+                        tas_host::add_actors(*ts.done_tick+1,ts.done_sum,replay::Recorder::record_actors(viewer));
                 }
                 if(demo_render&&g_render_edit&&demo_file&&frame_camera){ // ==== replay studio ==== the Advanced Editor's edit over the clip
                     if(!edit_render){

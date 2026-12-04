@@ -91,10 +91,12 @@ Typing goes through the game's one text-entry framework (assets::TextEdit and th
 
 ## Going back: scrubbing without a load
 
-There are no save states, but the game keeps the **picture** of every tick it has shown (the skater, the board, the props and the game
-camera: the Replay Editor's recording), with that tick's checksum. Going back to a tick it has shown (the ruler, Start / Home, a tick
-number in the table, Ctrl+click) shows that picture at once and the game holds where it is: drag along the ruler and the pictures follow
-the mouse. The bar says `VIEW` and the game's own tick; a thin line on the ruler marks it.
+There are no save states, but the game keeps the **picture** of every tick it runs (the skater's pose, the board and the game camera
+as the tick left them, plus the people around as the frame drew them), with that tick's checksum: the ticks a load or a re-run goes
+through unseen get theirs too, so a run opened from a file plays back smoothly at once. Going back to a tick (the ruler, Start / Home,
+a tick number in the table, Ctrl+click) shows that picture at once and the game holds where it is: drag along the ruler and the
+pictures follow the mouse. The bar says `VIEW` and the game's own tick; a thin line on the ruler marks it. While a picture of an
+earlier tick is shown, the live game's HUD and menus (a Party Play results card at the run's end) are left off it.
 
 - From a viewed tick, **Play** runs the pictures on to the game's tick and the game goes on from there (no load), **Step** / F11 goes a
   picture at a time, **Rec** goes back for real (a load) and records from that tick.
@@ -102,7 +104,8 @@ the mouse. The bar says `VIEW` and the game's own tick; a thin line on the ruler
   another take) it is not shown, and going there loads.
 
 Going back for real (a tick never shown, inputs changed, Rec from a viewed tick) loads the run's start again (2 to 3 s) and runs every
-tick up to T (about 500 ticks a second here, 24 a frame, so the ticks on the way get pictures too), then holds. Going forward over
+tick up to T (about 500 ticks a second here, 60 a frame; the log line `TAS at tick T after n s (k of its T ticks with their picture)`
+says every tick got its picture), then holds. Going forward over
 inputs that did not change runs on from where the game is. After an edit before the playhead, Play first re-runs the inputs to there,
 then goes on. The pictures take memory (up to ten minutes of ticks are kept).
 

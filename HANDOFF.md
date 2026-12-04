@@ -1,3 +1,19 @@
+TAS PLAYBACK: A PICTURE FOR EVERY TICK (2026-12-04, branch `tas-playback` from main 3ed8ef54, worktree ..\.CLAUDE WORKSPACES\skate3-ce-tas;
+  user, with their Industrial 1-Up run: "playing this back its still framy asf ... when its loading/rerunning run make sure your getting
+  every tick cause something is off").
+- Cause: a TAS run kept a tick's picture once a FRAME (the draw section), so a load / re-run (24 ticks a frame, unseen) left one picture
+  every 24 ticks and playing back through them stepped; a run opened from a file had no picture at tick 0, so Home loaded again.
+  Every tick was RUN (no desync over the user's 3589 ticks; Party Play is driven per tick, party->tick in fixed_tick).
+- Now each tick's picture is built right after the tick (tas_keep_tick: the board bodies, build_character_pose(1, false) and the game
+  camera from camera_current); build_character_pose moved from the draw section to the scene level (it reads only per-tick state).
+  The draw section only adds the frame's extra actors (tas_host::add_actors) and the camera's near plane. Seeks run 60 ticks a frame.
+  "TAS at tick T after n s (k of its T ticks with their picture ...)" checks it.
+- While a picture of an earlier tick is shown (or held during a seek), PauseMenuHost::host_overlay_only leaves out the live HUD, menus
+  and menu blur (the run's Party Play results card covered the playback).
+- Checked: the user's file (copy) opened: 3589 of 3589 ticks with their picture, load 6.0-6.5 s (as before); Home -> tick 0 from its
+  picture, Play: 1751 filmed frames all distinct (mpdecimate), no results card; ctest 240/240 (fresh build tree: online_play_pose
+  needs a second configure).
+
 VARI FIX: THE FLIP BEFORE A QUICK DARK CATCH NOW SCORES (2026-12-04, branch `vari-fix`, worktree ..\skate3-ce-vari-fix; tester: goofy
   "Nollie 360 Hardflip Dark Catch 360 ... 809 points instead of the expected 1,182", "Nollie Laserflip Dark Catch 360 ... 735 instead of
   1,148"; the user's clips CONSOLE POINTS.mp4 / recomp points.mp4).
