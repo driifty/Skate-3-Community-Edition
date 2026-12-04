@@ -85,6 +85,9 @@ struct CrossbarFacts {
     bool online_leave = false;
     // ==== online 0.3.6 ==== the host's Challenge Options (lobby) and End Challenge (an Infinite Rounds battle in play) rows
     bool online_options = false, online_end = false;
+    // ==== Better Party Play ==== an Infinite Rounds Spot Battle in play: "#Party Play"'s End Challenge row (user 2026-12-04: "add
+    // infinite rounds ... in party play")
+    bool party_end = false;
     // ==== EA Nation sign-out ==== signed in to the online server: the Options tab's SignIn row reads "Sign out of EA Nation"
     bool online_signed_in = false;
 };
@@ -145,6 +148,7 @@ private:
     CrossbarItem leave_challenge_item_; // ==== online ==== Leave Challenge (the Skate 2 Rust port's row; TU3 has none)
     CrossbarItem mods_item_{"Mods", "##Mods", {}, "##Manage Community Edition mods"};
     CrossbarItem challenge_options_item_, end_challenge_item_; // ==== online 0.3.6 ==== the Skate 2 Rust port's host rows
+    CrossbarItem party_end_item_; // ==== Better Party Play ==== End Challenge of an Infinite Rounds battle ("PartyEndChallenge")
     int menu_ = 0, level_ = 1, sub_option_ = 0;
     std::vector<int> option_;
 };

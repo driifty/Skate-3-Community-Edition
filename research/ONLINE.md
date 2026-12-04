@@ -1298,6 +1298,24 @@ spot-battle-infinite-rounds / spot-battle-joining / one-up-round-lock):
   after it, each taken on both games at the same tick and state; B's 74 state changes are A's last 74, tick for tick.
   Not checked: the Rust game as a peer (its Skate 2 script is the same one; the carry and the end are its own sources), a
   carry with scores (the test pads score nothing), Round Lock in a 1-Up, the host's rows by hand.
+- **Every Spot Battle since 2026-12-04** (user: "custom maps need the infinite rounds thing too", then "add infinite rounds to
+  skate 3 maps too and in party play"): the Spot Battles that run TU3's OWN graph (a custom map's box, Skate 1's San Van, a
+  Skate 3 spot without the Skate 2 script) get the same three: Challenge Options > Infinite Rounds (`challenge_option_kind`:
+  every OWN_THE_SPOT game), End Challenge, the join in play. `sm::spot_battle_online_graph` grafts the same JOIN / END sources
+  onto TU3's `spot_battle` graph: it has Skate 2's handler keys for countdown / setup / reset stateenter and the same vars
+  (its handlers' constants: LockOut, NumPlayers, CurrentRound, CurrentPlayerIndex, RoundNumberChanged, PlayerOrderMap,
+  PlayerRankMap, PlayerData[..].Score / Rank / IsBonusObjectiveComplete / IsDisconnected, HighestVote, ActivePlayerID,
+  MainTimerID, CountdownTimerID). One difference: TU3's countdown keeps the round count in `vars.NumRounds`, a copy of
+  `self.NumRounds` taken at the start (logic bytecode 5595a9d0: `LastRound = vars.CurrentRound == vars.NumRounds`, "All rounds
+  completed" when `vars.NumRounds < vars.CurrentRound`), so its end (`kTu3SpotBattleEndSource`, after the shared source) sets
+  the copy to 0 too; with `self` alone a battle went on (seen in Party Play). Endless, the copy reads infinity like `self`.
+  The Skate 2 script's games are unchanged (same sources, no TU3 end), so play with the Rust port's players is as before.
+- RUN (two hidden clients, local skate2-server, notes `ce-online-map	wo_clients_ir.ps1`): ExamplePlaza's Spot Battle
+  (`cm_exampleplaza_ownthespot_ledge`, clients started on the .blend so it is exported) and `ots_univ_01_ol` with
+  `--online-skate2 none`: server "host turned infinite rounds on"; B waits, A "holds at round 2 for a player joining it (24
+  bytes)", both "go on from round 2, 1 of 2 turns played" (same seed); the host's end taken on both at one tick in
+  challenge_running, then countdown -> challenge_finished and the leaderboard at the same ticks; 53 / 47 state changes after
+  the join equal tick for tick. A first run ended before B joined: an ended battle does not hold for a joiner (as there).
 
 ## Spawn points and Skate 2 intros (2026-11-27, branch online-fixes)
 

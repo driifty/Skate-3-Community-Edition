@@ -30,6 +30,7 @@
 #include "skate3/io/long_path.hpp"
 #include "skate3/missions/challenge_data.hpp"
 #include "skate3/missions/challenge_natives.hpp"
+#include "skate3/missions/skate2_challenge.hpp" // spot_battle_online_graph (Infinite Rounds)
 #include "skate3/scoring.hpp"
 
 #include <algorithm>
@@ -423,6 +424,10 @@ public:
                 self_ = tweaks::with_round(self_, challenge_.type, round_choice);
                 if (round_choice > 0 && challenge_.type == 32) log.push_back("PARTY_PLAY 1-Up round " + std::to_string(round_choice) + " only (Better Party Play)");
             }
+            // ==== Better Party Play ==== a Spot Battle's Infinite Rounds (round_choice -1): no last round; the pause menu's End
+            // Challenge ends it through the battle's own last-round end (tweaks::EndlessRoundsData, sm::spot_battle_online_graph)
+            endless_ = better && tweaks::endless(challenge_.type, round_choice);
+            if (endless_) log.push_back("PARTY_PLAY Infinite Rounds: the Spot Battle has no last round (Better Party Play); End Challenge ends it");
             volumes_.clear();
             for (const char* f : {"SpotVolumes", "TurnBasedStartVolume", "ScoringBoundary", "ChallengeBoundary"})
                 if (const auto v = self_->field(f)) {
@@ -451,10 +456,30 @@ public:
         // ChallengeHOMManager's activity start (0x82568EE0, I: the name) calls EnableHOMVisuals(type == 31 || type == 33): Hall of Meat
         // has the bail presentation on without a Lua call (research/PARTY_PLAY.md section 15)
         context_->hom_visuals = challenge_.type == 31 || challenge_.type == 33;
-        runtime_ = std::make_unique<sm::ChallengeRuntime>(db_->graph(challenge_), self_, challenge_.key);
+        {
+            auto graph = db_->graph(challenge_);
+            std::shared_ptr<const sm::ChallengeDataProvider> runtime_self = self_;
+            end_pending_ = end_taken_ = false;
+            if (endless_) {
+                if (auto endless_graph = sm::spot_battle_online_graph(graph)) {
+                    graph = std::move(*endless_graph);
+                    runtime_self = std::make_shared<tweaks::EndlessRoundsData>(self_);
+                } else {
+                    log.push_back("PARTY_PLAY Infinite Rounds: no countdown / setup / reset handlers in " + challenge_.graph + ": the battle keeps its rounds");
+                    endless_ = false;
+                }
+            }
+            runtime_ = std::make_unique<sm::ChallengeRuntime>(std::move(graph), runtime_self, challenge_.key);
+        }
         round_plan_ = tweaks::round_plan(*self_, static_cast<int>(players_.size()), round_choice); // ==== Better Party Play ====
         skip_serial_ = 0; countdown_skips_ = 0; // a new context counts its countdowns from 0
         sm::register_challenge_natives(*runtime_, *this, *context_);
+        if (endless_) { // the join sources' natives (spot_battle_online_graph): Party Play has no join in play, no carried state
+            runtime_->add_native("Online", "SpotBattleHold", [](sm::ChallengeRuntime&, std::span<const V>) -> std::vector<V> { return {V::number(0)}; });
+            runtime_->add_native("Online", "SpotBattleCarry", [](sm::ChallengeRuntime&, std::span<const V>) -> std::vector<V> { return {}; });
+            runtime_->add_native("Online", "HasCarry", [](sm::ChallengeRuntime&, std::span<const V>) -> std::vector<V> { return {V::boolean(false)}; });
+            runtime_->add_native("Online", "TakeCarry", [](sm::ChallengeRuntime&, std::span<const V>) -> std::vector<V> { return {}; });
+        }
         for (auto& l : runtime_->take_log()) log.push_back("PARTY_PLAY " + l);
         delayed_.clear();
         fades_ = {};
@@ -511,6 +536,9 @@ public:
     }
     void reset_round_plan() { if (self_) round_plan_ = tweaks::round_plan(*self_, static_cast<int>(players_.size()), round_choice); } // a restart
     bool running() const { return runtime_ != nullptr; }
+    // ==== Better Party Play ==== an Infinite Rounds Spot Battle in play, not yet ended: the pause menu offers End Challenge
+    bool endless_in_play() const { return runtime_ && endless_ && !end_pending_ && !end_taken_ && !finished(); }
+    void end_challenge() { if (endless_in_play()) { end_pending_ = true; log.push_back("PARTY_PLAY Infinite Rounds: End Challenge asked"); } }
     const sm::ChallengeContext& context() const { return *context_; }
     sm::ChallengeContext& context() { return *context_; }
     sm::ChallengeRuntime& runtime() { return *runtime_; }
@@ -662,6 +690,16 @@ public:
         if (better && tweaks::skip_countdown(*runtime_, *context_, skip_serial_, tweaks::countdown_hold_seconds(spawn_hold_pending_))) {
             if (spawn_hold_pending_) log.push_back("PARTY_PLAY round reset: GO! held " + std::to_string(tweaks::kResetSpawnHoldSeconds) + " s for the spawn");
             spawn_hold_pending_ = false; ++countdown_skips_; log.push_back("PARTY_PLAY 3-2-1 removed (Better Party Play)"); }
+        // ==== Better Party Play ==== Infinite Rounds: End Challenge, taken at the first update the battle is in a turn (or its
+        // countdown); before its first turn it waits (pc_end_spot_battle_now: false)
+        if (end_pending_ && !end_taken_ && !finished()) {
+            const auto taken = runtime_->call_with_tables("pc_end_spot_battle_now", runtime_->state());
+            if (!taken || taken->truthy()) {
+                end_pending_ = false;
+                end_taken_ = true;
+                log.push_back("PARTY_PLAY Infinite Rounds: End Challenge taken (state " + runtime_->state() + "): the battle ends after this turn");
+            }
+        }
         if (better && tweaks::follow_rounds(*runtime_, *context_, round_plan_)) // ==== Better Party Play ==== solo 1-Up / a chosen round
             log.push_back("PARTY_PLAY rounds: " + std::string(tweaks::challenge_over(*runtime_) ? "the game ends after round " : "carried on after round ") +
                           std::to_string(round_plan_.rounds_done) + " (Better Party Play)");
@@ -1050,6 +1088,7 @@ private:
     sm::ChallengeDatabase::Challenge challenge_;
     std::shared_ptr<const sm::ChallengeDataProvider> self_;
     tweaks::RoundPlan round_plan_; // ==== Better Party Play ==== solo 1-Up / a chosen round (tweaks::follow_rounds)
+    bool endless_ = false, end_pending_ = false, end_taken_ = false; // ==== Better Party Play ==== Infinite Rounds (a Spot Battle)
     int skip_serial_ = 0, countdown_skips_ = 0; // the 3-2-1 removed in tick (StartCountdown serial), GO! still to show
     // ==== Better Party Play ==== one spawn per turn setup. RECOVERED (the graphs, headless lab): a turn's setup moves the players in
     // steps: every player to the waiting spot, then the active one to the start (AI.RepositionAI), and Spot Battle / Hall of Meat's

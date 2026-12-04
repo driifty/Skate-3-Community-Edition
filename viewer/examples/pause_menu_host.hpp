@@ -1492,6 +1492,13 @@ public:
         crossbar_model->facts.online_options=options;crossbar_model->facts.online_end=end;
         if(!crossbar_model->mode().variants.empty()){const std::string mode=crossbar_model->mode().key;crossbar_model->set_mode(mode);} // the rows changed
     }
+    // ==== Better Party Play ==== an Infinite Rounds Spot Battle in play: "#Party Play"'s End Challenge row (set while the menu is down)
+    void set_party_end_row(bool end){
+        if(pause_fe->active()&&!pause_fe->closed())return;
+        if(crossbar_model->facts.party_end==end)return;
+        crossbar_model->facts.party_end=end;
+        if(crossbar_model->mode().key=="#Party Play"){const std::string mode=crossbar_model->mode().key;crossbar_model->set_mode(mode);} // the rows changed
+    }
     // ==== EA Nation sign-out ==== signed in or not: the Options tab's SignIn row reads Sign in to / Sign out of EA Nation
     // (CrossbarMenuModel::option_name). Only the label changes, so it is set while the menu is up too: the open column's row
     // names are drawn again in place.
@@ -1516,7 +1523,7 @@ public:
         party_edit_skater_=on;}
     // ==== Better Party Play ==== the setup's choices for the travel request (-1 / 0 = none), and each 1-Up's number of rounds.
     int party_play_physics()const{return party_play_physics_;}   // 0 Easy, 1 Normal, 2 Hardcore
-    int party_play_round()const{return party_play_round_;}       // 1-based; 0 All Rounds
+    int party_play_round()const{return party_play_round_;}       // 1-based; 0 All Rounds; -1 a Spot Battle's Infinite Rounds
     int party_play_cutscenes()const{return party_play_cutscenes_;} // 1 on, 0 off
     std::function<int(const std::string&)> party_round_count;
     // The saved choices: the built-in mod's own storage (local/mod-data/party-play-plus/storage.txt, its "key<TAB>n:value" lines), so
@@ -2738,7 +2745,7 @@ private:
             party_setup_->save_text=[](const std::string& key,const std::string& text){party_store(key,text.empty()?std::string():"s:"+text);};
             party_setup_->round_count=[this](const std::string& challenge){return party_round_count?party_round_count(challenge):0;};
             party_setup_->start=[this](const assets::PartyPlaySetupScreen::Start& at){
-                party_play_physics_=at.difficulty>=0?std::clamp(at.difficulty,0,2):-1;party_play_round_=std::max(0,at.round);party_play_cutscenes_=at.cutscenes;
+                party_play_physics_=at.difficulty>=0?std::clamp(at.difficulty,0,2):-1;party_play_round_=std::max(-1,at.round);party_play_cutscenes_=at.cutscenes;
                 party_play_request_=at.location;party_play_recipes_=at.recipes;
                 std::cout<<"PARTY_PLAY start "<<at.location.challenge<<" ("<<at.location.world<<" at "<<at.location.start<<", "<<at.players<<" players)"
                          <<(party_play_physics_>=0?", difficulty "+std::to_string(party_play_physics_):std::string())

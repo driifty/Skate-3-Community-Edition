@@ -16646,6 +16646,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // global/restartchallenge (turn_based_uniform: DisablePauseMenuAndBackpack, then restarted -> setup) runs the whole
                     // challenge again with the same players (R mechanism, I: the message is that handler's).
                     if(party_pause_row=="restart"){party_pause_row.clear();std::cout<<"PARTY_PLAY restart challenge (pause row)"<<std::endl;party->reset_round_plan();party->post("restartchallenge");}
+                    // ==== Better Party Play ==== End Challenge's Yes: the Infinite Rounds battle ends after the turn in play (PartyPlayHost::end_challenge)
+                    if(party_pause_row=="end"){party_pause_row.clear();std::cout<<"PARTY_PLAY end challenge (pause row)"<<std::endl;party->end_challenge();}
+                    menu->set_party_end_row(party->endless_in_play());
                     // Exit Party Play's Yes (pause row) leaves at once, the graph unfinished: TU3's Flow message 30 unloads the challenge
                     // (cChallengeAssetManager::UnloadAll), sets GM_SinglePlayer, ResetGame and re-applies the career skater, with no world
                     // reload and no teleport (StateLoading 0x82708308 / 0x82708390): the career skater where the player stands. HOST: the
@@ -18479,6 +18482,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // player and sends Flow message 30, Yes on Restart Challenge (RetrySelectedCallback 0x8261D600) RestartMainChallenge(0).
                     if(challenge_action=="ExitPartyPlay")menu->confirm_crossbar_row("ID_QUIT_GAME_MESSAGE_NO_DATA_LOSS",[&party_pause_row]{party_pause_row="exit";});
                     else if(challenge_action=="RestartChallenge")menu->confirm_crossbar_row("ID_OPTIONS_MENU_RETRY_CHALLENGE",[&party_pause_row]{party_pause_row="restart";});
+                    else if(challenge_action=="PartyEndChallenge") // ==== Better Party Play ==== Infinite Rounds' End Challenge (as online's, No / Yes)
+                        menu->confirm_crossbar_row("#Are you sure you want to end the challenge?",[&party_pause_row]{party_pause_row="end";});
                     std::cout<<"PARTY_PLAY pause row "<<challenge_action<<" (asks first)"<<std::endl;
                 }else if(!challenge_action.empty()&&mission_host){ // ==== career chain ==== Career Challenge rows
                     if(challenge_action=="RestartChallenge"){ // global/restartchallenge -> restarted -> setup: the challenge again from its start
@@ -23345,7 +23350,7 @@ static int deck_viewer_main(int argc,char** argv){
             if(!arrival->party_play_arg.empty())arguments.insert(arguments.end(),{"--party-play",arrival->party_play_arg}); // ==== Party Play ==== the rounds run there
             for(std::size_t i=3;i+1<arguments.size();){if(arguments[i]=="--party-physics"||arguments[i]=="--party-round"||arguments[i]=="--party-cutscenes")arguments.erase(arguments.begin()+i,arguments.begin()+i+2);else ++i;}
             if(arrival->party_physics>=0)arguments.insert(arguments.end(),{"--party-physics",std::to_string(arrival->party_physics)}); // ==== Better Party Play ====
-            if(arrival->party_round>0)arguments.insert(arguments.end(),{"--party-round",std::to_string(arrival->party_round)});
+            if(arrival->party_round!=0)arguments.insert(arguments.end(),{"--party-round",std::to_string(arrival->party_round)}); // -1: a Spot Battle's Infinite Rounds
             if(arrival->party_cutscenes>=0)arguments.insert(arguments.end(),{"--party-cutscenes",std::to_string(arrival->party_cutscenes)});
             if(!party_play_next_inputs.empty())arguments.insert(arguments.end(),{"--menu-input",party_play_next_inputs}); // a --menu-input script runs one "|" part per scene
             arrival.reset();continue;
