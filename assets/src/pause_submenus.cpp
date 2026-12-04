@@ -1750,8 +1750,19 @@ bool PartyPlayStartScreen::on_input(FeInput in) {
 std::optional<AptValue> PartyPlayStartScreen::native(std::string_view object, std::string_view method, std::span<const AptValue>) {
     if (object != "FEPartyPlay") return std::nullopt;
     if (method == "GetRoundText") return AptValue::of("#" + (format ? format("ID_PARTY_PLAY_ROUND", round_) : "Round " + std::to_string(round_)));
-    if (method == "GetPlayerReadyText") return AptValue::of("#" + (format ? format("ID_PARTY_PLAY_PLAYER_READY", player_) : "Player " + std::to_string(player_)));
+    if (method == "GetPlayerReadyText") return AptValue::of("#" + ready_text());
     return std::nullopt;
+}
+std::string PartyPlayStartScreen::ready_text() const {
+    std::string text = format ? format("ID_PARTY_PLAY_PLAYER_READY", player_) : "Player " + std::to_string(player_);
+    if (name_.empty()) return text;
+    // ==== Better Party Play ==== the set name where the text has the player's "Player N" (ID_PARTY_PLAYER_PLAYER, the name the
+    // game gives him: "Player {0:d} ready! Press <B:A> to begin." -> "<name> ready! ..."); a text without it starts with the name.
+    const std::string player = format ? format("ID_PARTY_PLAYER_PLAYER", player_) : std::string();
+    const std::string plain = "Player " + std::to_string(player_);
+    for (const auto& said : {player, plain})
+        if (const auto at = said.empty() ? std::string::npos : text.find(said); at != std::string::npos) return text.replace(at, said.size(), name_);
+    return name_ + ": " + text;
 }
 
 // ================================================================ CommonBrowser: My Parks, skate.Reel My Replays / My Photos

@@ -1,3 +1,14 @@
+BETTER PARTY PLAY: PLAYER NAMES (2026-12-03, branch `better-party-names` from CE main 4fb1112d, worktree ..\skate3-ce-edit-skater;
+  user: "in the mod setting theres a section called name that lets you set the 4 names you can have thats show up instead of being
+  player X").
+- Game Settings > Mods > Better Party Play > Names: Player 1..4 typed rows (modding/src/builtin_mods.cpp PartyPlayPlus), saved as
+  name1..name4 in the mod's storage. A set name replaces "Player N" in the party (party_play_host.hpp Player::name: the graphs'
+  messages, leaderboard, results), the ready screen (PartyPlayStartScreen::ready_text) and the setup's player rows
+  (PauseMenuHost::sync_party_player_titles). research/PARTY_PLAY.md section 21.
+- Checked in hidden runs: typing names on the page, a 2-player party's ready screen and leaderboard show them. NOT seen: a central
+  turn message with a name.
+- State: committed on `better-party-names` and merged into CE local main (not pushed); build-dist playtest not rebuilt.
+
 TAS EDITOR BESIDE THE GAME / POPPED OUT (2026-12-03, branch `tas-ui-mouse`; user: "could we make it so you can pop out the UI into a
   different window so you can see your full screen while tassing" + "for people with 1 moniter/ wanting to keep it in window allow a
   smaller render thing so you can see the fullscreen and the tas ui at the same time").
