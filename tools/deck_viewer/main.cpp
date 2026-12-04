@@ -15544,7 +15544,17 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if (!mod_manager.file_drop(*file)) std::cout << "MOD no mod took the dropped file " << file->filename().string() << '\n';
             for (auto file = logo_drop.next(); file; file = logo_drop.next())
                 if (!mod_manager.file_drop(*file)) std::cout << "MOD no mod took the dropped file " << file->filename().string() << '\n';
-            for (const auto& message : assets::host_graphics_tick()) std::cout << "HOST_SKY " << message << '\n';
+            for (const auto& message : assets::host_graphics_tick()) {
+                std::cout << "HOST_SKY " << message << '\n';
+                // ==== Graphics Overhaul ==== a custom sky that can't be read says why on screen, in the game's own popup (user,
+                // 2026-12-04: a DWAA .exr "dont load on the hdri thing", and nothing said so)
+                constexpr std::string_view sky_failed=" could not be read: ",sky_fallback=" (showing the retail sky)";
+                if(const auto why=message.find(sky_failed);menu&&message.starts_with("sky ")&&why!=std::string::npos){
+                    std::string reason=message.substr(why+sky_failed.size());
+                    if(reason.ends_with(sky_fallback))reason.erase(reason.size()-sky_fallback.size());
+                    menu->show_park_popup("#The sky \""+message.substr(4,why-4)+"\" can't be loaded: "+reason+". The original sky is shown instead.",{"ID_COMMON_OK"},0,{});
+                }
+            }
             for (const auto& line : mod_manager.take_log()) std::cout << line << '\n';
             { // ==== Media Controls mod ==== (modding/windows_media.hpp) the connection to Windows' media session while the mod runs. A
               // --hidden run connects read only: it never pauses or skips the music of whoever is at the PC (--media-send

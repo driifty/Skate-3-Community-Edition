@@ -229,6 +229,8 @@ void wavelet(std::uint16_t* in, std::ptrdiff_t nx, std::ptrdiff_t ox, std::ptrdi
 
 } // namespace
 
+void exr_huffman_decode(std::span<const std::uint8_t> in, std::span<std::uint16_t> out) { huffman(in, out); }
+
 std::vector<std::uint8_t> exr_piz_decompress(std::span<const std::uint8_t> chunk, std::span<const int> words, std::uint32_t width,
                                              std::uint32_t lines) {
     std::size_t total = 0;

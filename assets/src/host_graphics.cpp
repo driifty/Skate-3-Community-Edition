@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // HOST mod (local drop-in build, not retail): Video Settings' Dynamic Shadows and custom HDRI sky (host_graphics.hpp).
 #include "skate3/assets/host_graphics.hpp"
+#include "skate3/assets/exr_dwa.hpp"
 #include "skate3/assets/exr_piz.hpp"
 #include "skate3/io/long_path.hpp"
 #include "skate3/assets/zlib_inflate.hpp"
@@ -192,7 +193,8 @@ float half_to_float(std::uint16_t h) {
     return sign ? -v : v;
 }
 
-// OpenEXR, single-part scanline files: NONE / RLE / ZIPS / ZIP / PIZ, HALF / FLOAT / UINT channels R G B (or Y), no subsampling.
+// OpenEXR, single-part scanline files: NONE / RLE / ZIPS / ZIP / PIZ / DWAA / DWAB, HALF / FLOAT / UINT channels R G B (or Y), no
+// subsampling.
 // An image over 8192 x 4096 (a 12k or 16k panorama) is averaged down by 2, 4, ... while it is read, as the Radiance reader does.
 HdrImage decode_exr(std::span<const std::uint8_t> data) {
     std::size_t at = 0;
@@ -241,10 +243,12 @@ HdrImage decode_exr(std::span<const std::uint8_t> data) {
         at = end;
     }
     if (channels.empty() || !have_box || compression < 0) throw std::runtime_error("the EXR header has no channels, data window or compression");
-    if (compression > 4)
+    if (compression > 4 && compression != 8 && compression != 9)
         throw std::runtime_error("unsupported EXR compression (" +
-                                 std::string(compression == 5 ? "PXR24" : compression == 6 || compression == 7 ? "B44" : "DWA") +
-                                 "); save it uncompressed, RLE, ZIP, ZIPS or PIZ");
+                                 (compression == 5 ? std::string("PXR24") : compression == 6 || compression == 7 ? std::string("B44")
+                                                                          : compression == 10 ? std::string("HTJ2K")
+                                                                                              : "type " + std::to_string(compression)) +
+                                 "); save it uncompressed, RLE, ZIP, ZIPS, PIZ, DWAA or DWAB");
     const std::int64_t w64 = std::int64_t{box[2]} - box[0] + 1, h64 = std::int64_t{box[3]} - box[1] + 1;
     if (w64 <= 0 || h64 <= 0 || w64 > 65536 || h64 > 65536)
         check_size(static_cast<std::uint64_t>(std::max<std::int64_t>(0, w64)), static_cast<std::uint64_t>(std::max<std::int64_t>(0, h64)));
@@ -270,9 +274,10 @@ HdrImage decode_exr(std::span<const std::uint8_t> data) {
     std::size_t pixel_bytes = 0;
     for (std::size_t k = 0; k < channels.size(); ++k) { offset[k] = pixel_bytes; pixel_bytes += channels[k].type == 1 ? 2u : 4u; }
     const std::size_t line_bytes = pixel_bytes * width; // channel-planar within a line: offset[k] * width
-    const std::uint32_t lines_per_chunk = compression == 3 ? 16u : compression == 4 ? 32u : 1u;
+    const std::uint32_t lines_per_chunk = compression == 3 ? 16u : compression == 4 || compression == 8 ? 32u : compression == 9 ? 256u : 1u;
     std::vector<int> words; // PIZ: 16-bit words per sample of each channel
-    for (const auto& c : channels) words.push_back(c.type == 1 ? 1 : 2);
+    std::vector<ExrDwaChannel> dwa_channels; // DWAA / DWAB: each channel's name and type
+    for (const auto& c : channels) { words.push_back(c.type == 1 ? 1 : 2); dwa_channels.push_back({c.name, c.type}); }
     const std::uint32_t chunks = (height + lines_per_chunk - 1) / lines_per_chunk;
     need(std::size_t{chunks} * 8);
     std::vector<std::uint64_t> table(chunks);
@@ -297,6 +302,7 @@ HdrImage decode_exr(std::span<const std::uint8_t> data) {
         const std::span<const std::uint8_t> in(&data[at], static_cast<std::size_t>(packed));
         if (compression == 0 || in.size() == expected) raw.assign(in.begin(), in.end()); // stored as is (also when packing did not help)
         else if (compression == 4) raw = exr_piz_decompress(in, words, width, lines);
+        else if (compression == 8 || compression == 9) raw = exr_dwa_decompress(in, dwa_channels, width, lines);
         else {
             if (compression == 1) { // RLE: signed counts, then the shared predictor / interleave below
                 tmp.clear();

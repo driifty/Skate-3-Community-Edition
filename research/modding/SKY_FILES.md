@@ -1,14 +1,17 @@
 # Sky files the Graphics Overhaul reads (HOST mod)
 
-2026-11-24. The reader is `assets::load_hdr_image` (assets/src/host_graphics.cpp); PIZ is assets/src/exr_piz.cpp.
+2026-11-24. The reader is `assets::load_hdr_image` (assets/src/host_graphics.cpp); PIZ is assets/src/exr_piz.cpp, DWAA / DWAB
+(2026-12-04) assets/src/exr_dwa.cpp.
 
 | File | What is read |
 | --- | --- |
 | `.hdr` (Radiance RGBE) | flat, old and new run-length scanlines, `-Y` or `+Y` |
-| `.exr` (OpenEXR) | single-part scanline files; compression NONE, RLE, ZIPS, ZIP and **PIZ**; HALF, FLOAT or UINT channels named R, G, B (or one Y); no subsampling |
+| `.exr` (OpenEXR) | single-part scanline files; compression NONE, RLE, ZIPS, ZIP, **PIZ**, **DWAA** and **DWAB**; HALF, FLOAT or UINT channels named R, G, B (or one Y); no subsampling |
 
-Not read: tiled, multi-part or deep `.exr` files, and the PXR24, B44 and DWA compressions (the log names the one found:
-`HOST_SKY sky ... could not be read: unsupported EXR compression (...)`, and the retail sky is shown).
+Not read: tiled, multi-part or deep `.exr` files, and the PXR24, B44 and HTJ2K compressions (the log names the one found:
+`HOST_SKY sky ... could not be read: unsupported EXR compression (...)`, and the retail sky is shown). Since 2026-12-04 the
+game also says so on screen, in its own popup ("The sky "..." can't be loaded: ... The original sky is shown instead.",
+tools/deck_viewer/main.cpp after host_graphics_tick); before, a dropped file that could not be read was only in the log.
 
 An image over 8192 x 4096 is averaged down by 2, 4, ... while it is read (each texel the mean of its block), so a 12k or
 16k panorama loads. Both readers do this now; before 2026-11-24 only the `.hdr` reader did and a large `.exr` was refused.
@@ -43,6 +46,27 @@ The format is OpenEXR's and the reader follows its reference implementation's al
   OpenEXR's encoder through Blender (tests/rendering/piz_samples.hpp: 19 x 35 HALF in two chunks, 9 x 5 FLOAT) decode
   exactly; a file cut short is refused; 27 copies with one damaged byte each either decode or are refused, none crashes;
   a 16384 x 4 image comes out 8192 x 2 with exact block means; PXR24 is refused by name.
+
+## DWAA / DWAB (2026-12-04)
+
+The user's `red sunset sky.exr` (4500 x 2250 HALF RGB, DWAA) showed the retail sky with nothing said ("why dont this load on
+the hdri thing"): DWA was refused. DWAA (32 lines a chunk) and DWAB (256) are one lossy codec (OpenEXR's DwaCompressor,
+DreamWorks); exr_dwa.cpp reads version 2 chunks:
+- 11 little-endian u64 sizes, the channel rules (suffix, CSC index, scheme LOSSY_DCT / RLE / UNKNOWN, type), then the UNKNOWN
+  (zlib), AC (PIZ's Huffman, `exr_huffman_decode`, or zlib), DC (zlib + the ZIP codec's delta and byte split) and RLE (zlib + EXR
+  run lengths) parts.
+- LOSSY_DCT: 8 x 8 blocks, DC per block and component, AC zig-zag with 0xff nn zero runs and 0xff00 block ends, OpenEXR's
+  inverse DCT, Rec. 709 YCbCr -> RGB for an R G B set, round to half, then the curve back to linear (x^2.2 to 1, e^(2.2 (x-1))
+  above).
+- Found on the way: assets/src/zlib_inflate.cpp refused a dynamic block with an empty distance code (zlib's own output for
+  data with no repeats: the DWAA sample's RLE part). zlib allows it; so does the reader now (inflate_tests has that stream).
+
+Checked against OpenEXR's own decode (Blender 5.2 reading the files):
+- the user's sunset: 30 373 352 of 30 375 000 values identical, the rest within 0.27 % (float rounding in the DCT / colour
+  transform near a half's rounding edge); a ZIP copy re-saved by Blender (`red sunset sky (zip).exr`) also loads.
+- ctest `host_graphics_sky_files`: tests/rendering/dwa_samples.hpp, two files written by OpenEXR's encoder through Blender
+  (21 x 40 HALF RGBA DWAA: lossy DCT + alpha as RLE + a chunk stored as is; 24 x 20 FLOAT RGB DWAB) decode to exactly
+  OpenEXR's values; 64 copies with one damaged byte decode or are refused, none crashes.
 
 ## Not checked
 

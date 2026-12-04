@@ -38,6 +38,21 @@ SCORING: THE HUD SHOWS THE MULTIPLIED COMBO; ONE CLEAN GRADE (2026-12-04, branch
   NOT tried by hand on a pad, not compared against a retail clip at x2 / x3.
 - State: committed (6e54d32b on `clean-grade`) and merged into CE main 95db545b on the user's word ("Commit and rebuild",
   2026-12-04); build-dist\playtest rebuilt from it as build 923761 (smoke run clean). Not pushed.
+
+CUSTOM SKIES READ DWAA / DWAB .EXR FILES, AND SAY ON SCREEN WHEN A SKY CAN'T LOAD (2026-12-04, branch `exr-dwa` from CE main
+  fb8688dd, worktree ..\.CLAUDE WORKSPACES\skate3-ce-exr-dwa, by the CE main session; user: "why dont this load on the hdri thing
+  broski" about a DWAA `red sunset sky.exr`, then "Yes, add it" to the game reading DWA itself).
+- assets/src/exr_dwa.cpp (new): OpenEXR's DWAA / DWAB (version 2) chunks -> the uncompressed chunk bytes; host_graphics.cpp's
+  decode_exr takes compressions 8 (32 lines) and 9 (256). exr_piz exposes its Huffman stage (exr_huffman_decode) for the AC part.
+- assets/src/zlib_inflate.cpp: a dynamic block with an empty distance code (zlib's output for data with no repeats) is read, as
+  zlib reads it; it was refused ("invalid distance code"). Only streams refused before change.
+- tools/deck_viewer/main.cpp: a sky that can't be read (HOST_SKY "... could not be read: ...") opens the game's popup with the
+  reason; before, a bad drop only went to the log and the retail sky stayed.
+- Checked: the user's file decodes to OpenEXR's values (Blender's decode: 99.995 % identical, the rest within 0.27 %); ctest
+  host_graphics_sky_files with two OpenEXR-written samples (tests/rendering/dwa_samples.hpp) exact and damaged copies refused, and
+  inflate_tests with the empty-distance stream. research/modding/SKY_FILES.md "DWAA / DWAB". Not seen by hand in the game: the
+  popup, and the sunset as the sky (the user has a ZIP copy, `red sunset sky (zip).exr` in Downloads, that loads either way).
+
 INFINITE ROUNDS FOR EVERY SPOT BATTLE ONLINE (CUSTOM MAPS, SKATE 3, SKATE 1) AND IN PARTY PLAY (2026-12-04, branch `party-play-ui`
   from CE main 13561b8c, worktree ..\.CLAUDE WORKSPACES\skate3-ce-party-play-ui; user via the CE main session: "before you rebuild the
   playtest custom maps need the infinite rounds thing too bro", then in this session: "add infinite rounds to skate 3 maps too and in

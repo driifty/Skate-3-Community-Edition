@@ -14,4 +14,8 @@ namespace skate3::assets {
 std::vector<std::uint8_t> exr_piz_decompress(std::span<const std::uint8_t> chunk, std::span<const int> words, std::uint32_t width,
                                              std::uint32_t lines);
 
+// OpenEXR's Huffman stage on its own (hufUncompress: the 20-byte header, the code table, the bits): exactly out.size() 16-bit
+// words. DWAA / DWAB's AC values use it too (exr_dwa.hpp). Throws std::runtime_error on damaged data.
+void exr_huffman_decode(std::span<const std::uint8_t> in, std::span<std::uint16_t> out);
+
 } // namespace skate3::assets
