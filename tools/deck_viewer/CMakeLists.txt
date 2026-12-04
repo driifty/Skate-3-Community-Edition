@@ -746,6 +746,13 @@ endif()
 if(EXISTS "${SKATE3_SCORING_DB}" AND (_scoring_image_built OR EXISTS "${SKATE3_SCORING_TU3_IMAGE}"))
   add_test(NAME scoring_retail_vault COMMAND skate3_scoring_retail_tests "${SKATE3_SCORING_DB}" "${SKATE3_SCORING_TU3_IMAGE}")
 endif()
+# ==== vari fix ==== the PhysOut -> scoring adapter (score_feed.hpp): the scorer reads the previous animation tick's packet, as
+# TU3's physics tick does; goofy fakie-out-of-a-manual dark catches against the console numbers (1,182 / 1,148).
+add_executable(skate3_score_feed_tests score_feed_tests.cpp)
+target_link_libraries(skate3_score_feed_tests PRIVATE skate3_core skate3_assets skate3_anim_host)
+if(EXISTS "${SKATE3_SCORING_DB}" AND (_scoring_image_built OR EXISTS "${SKATE3_SCORING_TU3_IMAGE}"))
+  add_test(NAME score_feed_goofy_dark_catch COMMAND skate3_score_feed_tests "${SKATE3_SCORING_DB}" "${SKATE3_SCORING_TU3_IMAGE}")
+endif()
 # ==== Party Play ==== Hall of Meat's bail bonus (hom_bail.hpp) on the retail scoring_wipeouts curves
 add_executable(skate3_hom_bail_tests hom_bail_tests.cpp)
 target_link_libraries(skate3_hom_bail_tests PRIVATE skate3_core skate3_assets)
