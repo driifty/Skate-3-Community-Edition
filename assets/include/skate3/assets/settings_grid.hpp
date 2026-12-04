@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+
+// HOST (Community Edition): a settings page the host draws as a grid on the user's own card art (assets/art/other_panel, the
+// widened Mods card: PauseMenuHost::render_settings_grid). Game Settings > Mods > Other (OptionsScreen::grid) and the Party Play
+// setup (party_play_setup.hpp) hand it what to draw; the screens run their own cursors.
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace skate3::assets {
+
+// plain: an entry or label with no value; arrows: a setting that steps through values with left / right (the game's chevrons
+// round the highlighted value); disabled: drawn dim, the cursor passes it. column / line: the cell's place (-1: the cells run down
+// the first column, then down the next, as many to a column as the longest needs).
+struct SettingsGridCell {
+    std::string title, value;
+    bool selected = false, plain = false, arrows = false, disabled = false;
+    int column = -1, line = -1;
+};
+struct SettingsGrid {
+    std::string title;
+    int columns = 2;
+    std::vector<SettingsGridCell> cells;
+    // The buttons at the bottom right (the game's own button pictures): letter ("A", "B", "X", "Y") and label. Empty: A Change, B Back.
+    std::vector<std::pair<std::string, std::string>> hints;
+};
+
+} // namespace skate3::assets

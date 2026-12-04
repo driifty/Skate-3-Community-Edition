@@ -20241,12 +20241,23 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // servers have, and the server's sessions); the Challenge Map row opens it with the career's.
                 if(!online_map_hooked){
                     online_map_hooked=true;
+                    // ==== Party Play setup ==== where each Party Play challenge goes on the Party Play map: San Van's districts by the
+                    // mission host (their titles, the cursor), Skate 1's San Van and the custom maps after the game's worlds
+                    menu->party_map_place=[&](const assets::PartyPlaySetupScreen::Location& party_at){
+                        viewer::host::PauseMenuHost::PartyMapPlace party_out;party_out.group=party_at.world;
+                        if(party_at.world.starts_with("custom:")){party_out.title="#"+viewer::custom_map_name(party_at.world.substr(7))+" (custom map)";party_out.order=3000;return party_out;}
+                        if(party_at.world==assets::kSkate1WorldStem){party_out.title="#San Van";party_out.order=2000;return party_out;}
+                        if(!mission_host)return viewer::host::PauseMenuHost::default_party_place(party_at);
+                        const auto party_p=mission_host->party_place(party_at.challenge,party_at.world,party_at.start);
+                        party_out.group=party_p.group;party_out.title=party_p.title;party_out.order=party_p.order;party_out.description=party_p.description;party_out.map_offset=party_p.map_offset;
+                        return party_out;};
                     // ==== EA Nation sign-in ==== the Online Challenge Map row opens its screen signed in only; signed out it signs
                     // in first ("OnlineChallengeMapSignIn" below). A game without online (a hidden run without --online) opens it.
                     menu->set_online_map_ready([]{const auto& online_r=online_play::Session::instance();return !online_r.enabled()||online_r.connected();});
                     menu->set_map_opening([&,online_ms=online_menu_state](bool online_row){
                         if(!mission_host||!menu)return;
-                        if(!online_row){if(std::exchange(online_ms->map_listed,false))mission_host->populate_map(menu->mission_map_model());return;}
+                        if(!online_row){const bool party_listed=menu->take_party_listed(); // ==== Party Play setup ==== its map used the model too
+                            if(std::exchange(online_ms->map_listed,false)||party_listed)mission_host->populate_map(menu->mission_map_model());return;}
                         auto& online_s=online_play::Session::instance();
                         // ==== EA Nation sign-in ==== the row signs in before it opens the map (set_online_map_ready); opened signed out
                         // any other way (the test aid online_map, a lost connection) it signs in here and fills again once signed in.

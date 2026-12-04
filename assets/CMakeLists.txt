@@ -33,6 +33,7 @@ add_library(skate3_assets STATIC
   src/phone_list.cpp
   src/retail_screen.cpp
   src/pause_submenus.cpp
+  src/party_play_setup.cpp
   src/trick_analyzer.cpp
   src/cheat_codes.cpp
   src/create_skater.cpp

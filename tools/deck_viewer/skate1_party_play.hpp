@@ -3,6 +3,7 @@
 
 #include "skate3/assets/skate1_challenges.hpp"
 #include "skate3/assets/skate1_world.hpp"
+#include "skate3/assets/party_play_setup.hpp"
 #include "skate3/assets/pause_submenus.hpp"
 #include "skate3/missions/challenge_data.hpp"
 
@@ -38,7 +39,7 @@ inline const std::vector<skate3::assets::Skate1SpotBattle>& battles() {
     return entries;
 }
 
-inline void append_locations(std::vector<skate3::assets::PartyPlayScreen::Location>& out) {
+inline void append_locations(std::vector<skate3::assets::PartyPlaySetupScreen::Location>& out) {
     namespace sa = skate3::assets;
     for (const auto& battle : battles()) {
         if (!available(battle)) continue;

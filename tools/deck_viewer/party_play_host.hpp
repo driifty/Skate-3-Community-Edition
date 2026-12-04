@@ -19,6 +19,7 @@
 #include "skate3/assets/game_data.hpp"
 #include "skate3/assets/fe_format.hpp"
 #include "skate3/assets/park_world_data.hpp"
+#include "skate3/assets/party_play_setup.hpp"
 #include "skate3/assets/pause_submenus.hpp"
 #include "skate3/assets/trick_guide.hpp"
 #include "skate3/assets/rx2_world.hpp"
@@ -65,8 +66,8 @@ using Matrix = std::array<float, 16>; // rows: x axis, y axis, z axis, translati
 // locations() for the setup's Select round page. Main thread.
 inline std::map<std::string, int>& one_up_round_counts() { static std::map<std::string, int> counts; return counts; }
 
-inline std::array<std::vector<sa::PartyPlayScreen::Location>, 4> locations(const std::filesystem::path& big_dir) {
-    std::array<std::vector<sa::PartyPlayScreen::Location>, 4> out;
+inline std::array<std::vector<sa::PartyPlaySetupScreen::Location>, 4> locations(const std::filesystem::path& big_dir) {
+    std::array<std::vector<sa::PartyPlaySetupScreen::Location>, 4> out;
     try {
         const auto lower = [](std::string s) { for (auto& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch))); return s; };
         std::vector<std::filesystem::path> packs;

@@ -621,17 +621,44 @@ bool PauseFrontEnd::open_challenge_map(bool online) {
     events.push_back("FE push challenge map");
     return true;
 }
-bool PauseFrontEnd::open_screen(std::string_view row) {
+bool PauseFrontEnd::open_screen(std::string_view row, bool back_to_party_map) {
     const auto found = screens_.find(row);
     if (found == screens_.end() || !found->second) return false;
     if (crossbar_.is_open()) crossbar_.leave(sound_hash(sound_crossbar_leave));
+    if (map_ && map_->is_open() && !map_->closing()) map_->close(); // ==== Party Play setup ==== (a script's screen= over the map)
     current_ = found->second;
     current_->open();
     screen_over_set_ = false;
     under_.clear();
     pop_to_world_ = false;
+    party_map_ = map_reopen_ = false;
+    back_to_party_map_ = back_to_party_map;
     state_ = State::screen;
     events.push_back("FE push " + std::string(row));
+    return true;
+}
+// ==== Party Play setup ==== the Challenge Map with Party Play's listings, as the Party Play row opens it
+bool PauseFrontEnd::open_party_map() {
+    if (!map_ || !party_map_opening || (map_->is_open() && !map_->closing())) return false;
+    if (!party_map_opening()) return false;
+    if (crossbar_.is_open()) crossbar_.leave(sound_hash(sound_crossbar_leave));
+    if (current_ && current_->is_open() && state_ == State::screen) current_->close();
+    under_.clear();
+    back_to_party_map_ = false;
+    party_map_ = true;
+    map_reopen_ = map_->is_open(); // still playing its outro: opens once it has gone (update)
+    if (!map_reopen_) map_->open();
+    state_ = State::challenge_map;
+    events.push_back("FE push party map");
+    return true;
+}
+bool PauseFrontEnd::reopen_party_map() { // the setup page's B: the map again, filled again (the host keeps its tab and row)
+    if (!map_ || !party_map_opening || !party_map_opening()) return false;
+    party_map_ = true;
+    map_reopen_ = map_->is_open();
+    if (!map_reopen_) map_->open();
+    state_ = State::challenge_map;
+    events.push_back("FE pop screen to the party map");
     return true;
 }
 
@@ -643,6 +670,7 @@ bool PauseFrontEnd::open_screen_alone(std::string_view row) {
     screen_over_set_ = false;
     under_.clear();
     pop_to_world_ = false;
+    party_map_ = back_to_party_map_ = map_reopen_ = false;
     state_ = State::screen;
     events.push_back("FE push " + std::string(row) + " (no crossbar)");
     return true;
@@ -675,6 +703,7 @@ bool PauseFrontEnd::open_screen_over_set(std::string_view row) {
 }
 
 void PauseFrontEnd::toggle() {
+    if (state_ != State::closed) party_map_ = back_to_party_map_ = map_reopen_ = false; // ==== Party Play setup ==== the whole stack leaves
     switch (state_) {
     case State::screen:
         if (current_) current_->close();
@@ -807,6 +836,7 @@ void PauseFrontEnd::input(FeInput input) {
                 // Player List alone in the session, whose popup is the host's).
                 online_action_=item->name;crossbar_.close();state_=State::closed;
                 events.push_back("FE online action "+item->name);
+            } else if (item->name == "PartyPlay" && open_party_map()) { // ==== Party Play setup ==== the map, then the one settings page
             } else if (item->sub_option_kind >= 0 && crossbar_.model().num_sub_options() > 0) { // row select 0x8261BC30 -> 0x8261DA58
                 crossbar_.open_sub_options();
                 events.push_back("crossbar sub-options " + item->name);
@@ -886,6 +916,7 @@ void PauseFrontEnd::input(FeInput input) {
                 events.push_back("FE pop screen (to the world)");
                 return;
             }
+            if (std::exchange(back_to_party_map_, false) && reopen_party_map()) return; // ==== Party Play setup ==== B on the setup page
             if (screen_over_set_) { // ==== Call Skater ==== the host leaves the set for the world, where the crossbar re-enters
                 screen_over_set_ = false;
                 state_ = State::closed;
@@ -904,13 +935,30 @@ void PauseFrontEnd::input(FeInput input) {
         map_->close();             // OnExit sub_82629AF0
         crossbar_.open(false);     // crossbar OnEnter sub_825FF570; the pause blur stays up
         state_ = State::crossbar;
+        party_map_ = map_reopen_ = false;
         events.push_back("FE pop challenge map");
+        return;
+    }
+    // ==== Party Play setup ==== a row picked on the Party Play map: the setup page in its place
+    if (state_ == State::challenge_map && party_map_ && party_pick && party_pick()) {
+        const auto found = screens_.find(kPartySetupRow);
+        if (found == screens_.end() || !found->second) { events.push_back("FE party pick: no setup page"); return; }
+        if (map_) map_->close();
+        current_ = found->second;
+        current_->open();
+        screen_over_set_ = pop_to_world_ = false;
+        under_.clear();
+        party_map_ = map_reopen_ = false;
+        back_to_party_map_ = true;
+        state_ = State::screen;
+        events.push_back("FE party map -> " + std::string(kPartySetupRow));
     }
 }
 
 void PauseFrontEnd::update(double seconds) {
     crossbar_.update(seconds);
     if (map_) map_->update(seconds);
+    if (map_reopen_ && map_ && !map_->is_open() && state_ == State::challenge_map) { map_reopen_ = false; map_->open(); } // ==== Party Play setup ====
     if (options_ && options_->is_open()) options_->update(seconds);
     if (picker_ && picker_->is_open()) picker_->update(seconds);
     for (auto& [row, screen] : screens_) if (screen && screen->is_open()) screen->update(seconds);

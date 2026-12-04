@@ -820,8 +820,47 @@ Where a set name stands instead of "Player N" (only while the mod is on; TU3 has
 - The ready screen (PartyPlayStartScreen::ready_text): ID_PARTY_PLAY_PLAYER_READY ("Player {0:d} ready! Press <B:A> to begin.") with
   the player's "Player N" replaced by the name ("Alex ready! Press A to begin.").
 - The setup's player rows (mPartyplay.player0..3.mTitle, the movie writes "Player N" once): rewritten every frame the setup shows
-  (PauseMenuHost::sync_party_player_titles, as sync_party_page_title does for the extra pages' label).
+  (PauseMenuHost::sync_party_player_titles, as sync_party_page_title does for the extra pages' label). Since section 22: the
+  setup page's player rows (PartyPlaySetupScreen::player_title).
 
 Checked (hidden runs, test folder "Skate 3 Community Edition - bug fixes"): the Names page typed "Alex" / "Sam K" (storage written,
 the page shows them); a 2-player ots_univ_01_ol party: "PARTY_PLAY player 1 is "Alex"", the ready screen "Alex ready! Press A to
 begin.", the leaderboard "1 Alex / 2 Sam K". Not seen in a run: a central message with a name (none came up in the frames run).
+
+## 22. The start UI: the Challenge Map pick and one settings page (HOST, 2026-12-04, branch `party-play-ui`)
+
+User: "i want you to be able to use the online challenge map menu to select the challenge and then i want all the settings all in 1
+page instead of a bunch of little ones, use the larger ui bg we made for the other mods thing". TU3's own setup (section 1: FE state
+31, partyplay/partyplay: players, skaters, event, location, then Better Party Play's difficulty / round pages on the location's
+picker) is no longer opened. All of this is **P** (the port's own UI); the lists, rules and start are TU3's as before.
+
+1. **The Challenge Map.** The Party Play row (and `--menu-screen PartyPlay` before any pick) opens the Challenge Map screen
+   (map/challengemap, the one the career and the Online Challenge Map use) with Party Play's listings
+   (`PauseMenuHost::fill_party_map`, `PauseFrontEnd::party_map_opening`): a tab an event with the Online Challenge Map's Versus
+   labels (ID_MAP_FILTER_CHALLENGETYPES_SPOTBATTLE / _SKATE / _HOMBATTLE / _1UP), each the event's challenges (the same lists:
+   `party_play::locations`, the Skate 1 Spot Battles, the custom maps' boxes) under a header a world, by title:
+   - San Van's districts with the Locations tab's titles and order, the cursor on the challenge's start (`MissionHost::party_place`,
+     map_offset as the online rows);
+   - the DLC worlds by the world list's title, Skate 1's world as "San Van", each custom map as "<map> (custom map)", after them.
+     These have no cursor: their spots are not on San Van's map.
+   A row's details panel (the challenge's description) has one choice, Set Up Party; picking it (`party:<event>:<index>`,
+   `PauseFrontEnd::party_pick`) opens the settings page in the map's place. B on the map: the crossbar.
+   Skate 2: Party Play has no Skate 2 challenges (only the Online Challenge Map's Skate 2 tab), so there is no Skate 2 tab.
+2. **One settings page** (`assets::PartyPlaySetupScreen`, party_play_setup.hpp), drawn on the user's widened Mods card
+   (`assets/art/other_panel/other_panel.png`) by `PauseMenuHost::render_settings_grid` (the Mods > Other renderer, generalized):
+   - left: Challenge (the event and spot; A goes back to the map), Players (2..4; Better Party Play 1..4), Better Party Play's
+     Difficulty (saved `difficulty`), Round (a 1-Up's: All Rounds or one, kept per 1-Up for the session), Cutscenes (saved
+     `cutscenes`), Start Party Play;
+   - right: Player 1..4, each player's skater (left / right; The Legend first with the mod); a player past the count is dim and the
+     cursor passes it. With Better Party Play, A on a player types the name (TextEntryPopup, saved `name1`..`name4`) and the row
+     shows it.
+   - Up / down walk the rows (the left column, then the right), left / right (X: back) change the value, A the next value, B goes
+     back to the map on the same tab and row. The buttons at the bottom say what A does on the highlighted row.
+   - The picks (challenge, players, skaters, row, rounds) stay for the process: Change Settings at a party's end
+     (`--menu-screen PartyPlay`) reopens this page with them, its B the map.
+3. Better Party Play's own page (Game Settings > Mods > Better Party Play) is one page too: Cutscenes, Difficulty, Player 1..4
+   Name (no Names page). Every key is the one the mod always used (`local/mod-data/party-play-plus/storage.txt`).
+
+The party itself is unchanged: Start hands the same request (challenge, world, start, recipes, difficulty / round / cutscenes) to
+main.cpp's travel as A on TU3's location did.
+

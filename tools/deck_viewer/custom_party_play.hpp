@@ -105,10 +105,10 @@ inline std::vector<Host::Custom> custom_games(const skate3::assets::custom_map::
 
 // The same boxes as rows of the setup screen's lists (custom_party_list): the game's id, its title as it is ("#" = not a text id),
 // the map to travel to ("custom:" + the .blend) and the start marker's place.
-inline std::vector<std::pair<int, sa::PartyPlayScreen::Location>> custom_locations(const skate3::assets::custom_map::File& file, const std::string& map,
+inline std::vector<std::pair<int, sa::PartyPlaySetupScreen::Location>> custom_locations(const skate3::assets::custom_map::File& file, const std::string& map,
                                                                                   const std::filesystem::path& blend) {
     namespace cc = skate3::viewer::host::custom_challenges;
-    std::vector<std::pair<int, sa::PartyPlayScreen::Location>> out;
+    std::vector<std::pair<int, sa::PartyPlaySetupScreen::Location>> out;
     for (const auto& object : file.objects) {
         if (object.role != "challenge") continue;
         const int list = custom_party_list(custom_party_type(object.prop("s3_challenge")));
