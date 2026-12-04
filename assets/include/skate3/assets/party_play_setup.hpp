@@ -37,8 +37,9 @@ class TextEntryPopup; // pause_submenus.hpp
 class PartyPlaySetupScreen final : public FeScreen {
 public:
     // A challenge Party Play can start: its collection, title (a text id, or "#" + the text), world (stream, the Skate 1 world's
-    // stem, or "custom:" + a .blend) and start ("x,y,z"); arrival_heading (radians, Skate 1 Spot Battles) unset = the world's own.
-    struct Location { std::string challenge, title, world, start; std::optional<float> arrival_heading; };
+    // stem, or "custom:" + a .blend) and start ("x,y,z"); arrival_heading (radians, Skate 1 Spot Battles) unset = the world's own;
+    // world_title a custom map's title (its own, as the Locations list names it; empty for the game's worlds).
+    struct Location { std::string challenge, title, world, start; std::optional<float> arrival_heading; std::string world_title; };
     // A marquee skater: recipe ("mike_carroll"; "player" = The Legend, the player's own skater) and its name (a text id or "#...").
     struct Skater { std::string recipe, name_id; };
     std::function<std::vector<Skater>()> load_skaters;

@@ -92,7 +92,8 @@ around the rail. The game does nothing new for the found lines: they are rails i
 **Locations.** Every `.blend` under `maps\` is a district of the Challenge Map's Locations tab, after the retail and DLC
 worlds: its title is the map's, its rows are the spawn points ("Start" for the default one). A row's id is
 `fe:cm_<map>_<spawn>`; picking one travels to the map and puts the skater on that spawn, and inside the map it
-teleports. The rows of a map that is not loaded come from its last export in the cache; a map that has never been
+teleports. The rows of a map that is not loaded come from its export in the cache (exported again first when the .blend
+was saved after it: "The lists read the map as saved" below); a map that has never been
 exported has the one row "Start".
 
 **Challenge boxes.** A box runs a retail challenge of its type as its template: the retail state graph and records are
@@ -380,7 +381,7 @@ has a Session Spot on the bank ("Bank Session", 65 s).
   (all the box); Hall of Meat and 1-Up name none of these (a Hall of Meat turn is one bail from the start, anywhere).
 - `Host::custom_data(self, custom)`: the numbers over the record's fields. The retail place's scene is never played.
 
-**Party Play:** every loaded-once map's boxes in their type's setup list (`custom_locations`, the map's last export); choosing
+**Party Play:** every loaded-once map's boxes in their type's setup list (`custom_locations`, the map's export as saved); choosing
 one travels to the `.blend` (`custom:` world) and `party->customs = custom_games(...)`. Run (hidden, `--party-play
 <id>:player,mike_carroll`, ExamplePlaza): all four start; 1-Up teleports both players.
 
@@ -394,6 +395,33 @@ start marker (+1.2 m a slot). Runs (hidden, local Rust 0.3.6 server): one client
 its rematch; two clients on the map (B joining after 45 s): both 73 state changes, the same sync points, "Round 1..3",
 "Challenge Complete!"; B starting in University with `--online-pick`: "travelling to custom map exampleplaza", joins in slot 1,
 the same rounds. Not run: S.K.A.T.E. / Hall of Meat / 1-Up custom games online (same path), with real pads.
+
+**The lists read the map as saved (2026-12-04).** User: a Session Spot titled "Snow Sesh" in the add-on "doesnt show up properly
+ingame". Their cache held one export, made from the save before the rename (the newer .blend was 3 bytes shorter: "Session
+Spot" -> "Snow Sesh"), and every list that names a map's boxes without loading it read that export: Party Play's rows (the
+Challenge Map), the online Custom Maps rows and the online key's gameplay hash, the Locations rows. The map's reload watcher
+only runs with no menu open, and a map that is not loaded is never exported for a list. Now `custom_map_last_markers(blend,
+settings)` runs `refresh_custom_map_export` first: a .blend that has an older export of its own but not a current one is
+exported again with Blender before it is read (the player's Blender: `custom_map_list_settings(blender_path)` in main.cpp).
+A map never loaded is still not exported for a list, and nothing is done for packs or Skater XL maps. Once per save of the
+.blend in a run: a failed export (in the lists or in `load_custom_map`) is logged, not run again until the next save, and its
+last export is kept meanwhile (the export now removes the map's older exports only after it has written the new one).
+- An export is a map's own when its INFO names that .blend, or a .blend that is gone (moved / renamed): `export_belongs`.
+  Exports are named `<stem>-<key>.s3cm`, so `maps\a\MAP.blend` and `maps\b\MAP.blend` share a stem; before, each one's load
+  deleted the other's export and each was listed with the other's boxes, and with the refresh they would export each other
+  in turn at every list.
+- The headers name the map by its title (the scene's `s3_title`, else the .blend's name), as the Locations list always did:
+  Party Play's "<title> (custom map)" (`Location::world_title`), the Custom Maps tab's (`ChallengeInfo::map_title`). They
+  showed the stem ("MAP", "map").
+- Check (hidden, the bug-fix test folder, a copy of ExamplePlaza as `maps\titletest\MAP.blend`): exported once, then its
+  Session Spot renamed in Blender (`SessionSpot_Bank` "Bank Session" -> "Snow Sesh Test", scene title "Title Test Map");
+  the old build lists `cm_map_sessionspot_bank "#Bank Session"` (`SKATE3_PARTY_TRACE`); the fixed one logs "MAP was saved after
+  its last export ... exporting it again for the lists", exports once (3.2 s, the old export removed), lists `"#Snow Sesh
+  Test"`, and the next start exports nothing. Shots: Party Play's map "Title Test Map (custom map)" > "Snow Sesh Test"; online
+  (local skate2-server) Custom Maps > Session Spots "Title Test Map" > "Snow Sesh Test". A never-loaded second
+  `maps\titletest2\MAP.blend` exports nothing and is not listed with the first one's boxes.
+- Still open: two maps of one stem share their challenge ids (`cm_<stem>_<object>`), results file and online map name. The
+  export runs on the thread that builds the list, so the first list after a save waits for Blender (seconds for a big map).
 ## The exported file (`.s3cm`)
 
 Little endian. `"S3CM"`, `u32 version` (1), `u32 chunk count`, then chunks: 4-character tag, `u32 size`, payload.

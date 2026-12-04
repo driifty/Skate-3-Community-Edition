@@ -119,10 +119,18 @@ assets::SkateTexture custom_map_grade_lut(const assets::custom_map::ColourGrade&
 std::vector<std::optional<assets::custom_map::Texture>> custom_map_pictures(const std::vector<std::filesystem::path>& maps,
                                                                             const std::filesystem::path& cache_dir = "local/cache/maps");
 
-// The title and markers (spawns, challenge boxes) of a map as it was last exported (its current export, else another one
-// still in the cache); nullopt for a map that was never loaded. For lists that name a map's places without loading it (the
-// Challenge Map's locations, Party Play's).
-std::optional<assets::custom_map::File> custom_map_last_markers(const std::filesystem::path& blend, const std::filesystem::path& cache_dir = "local/cache/maps");
+// A .blend saved after its last export (an older export of it is in the cache, the current one is not) exported again now with
+// Blender (settings: its path, the cache, the log), so what reads a map without loading it (custom_map_last_markers,
+// custom_map_gameplay_hash, custom_map_picture) sees the map as saved: a challenge box given a new title in Blender is listed by
+// it. Nothing is done for a current export, a map never loaded (it is exported when it is), a map pack or a Skater XL map. One
+// try per save of the .blend in a run: a failed export (or a failed load_custom_map) is logged and not run again until the
+// .blend is saved again, and its last export is used meanwhile. True when it exported.
+bool refresh_custom_map_export(const std::filesystem::path& blend, const CustomMapSettings& settings = {});
+// The title and markers (spawns, challenge boxes) of a map as it is saved: a .blend's current export, made first when the
+// .blend was saved after its last one (refresh_custom_map_export; another export still in the cache when that fails); nullopt
+// for a map that was never loaded. For lists that name a map's places without loading it (the Challenge Map's locations,
+// Party Play's, the online Custom Maps tab).
+std::optional<assets::custom_map::File> custom_map_last_markers(const std::filesystem::path& blend, const CustomMapSettings& settings = {});
 
 // The exporter script built into the exe (tools/blender/skate3_map_tools/export_map.py), as text.
 std::string custom_map_exporter_script();

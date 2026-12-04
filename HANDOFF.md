@@ -1,3 +1,26 @@
+CUSTOM MAP TITLES: THE LISTS READ THE MAP AS SAVED (2026-12-04, branch `custom-map-titles` from CE main 095cbddc, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "blender plugin bug name Session name is set to Snow Sesh but ingame it doesnt
+  show up properly ingame").
+- Cause: the lists that name a map's boxes without loading it (Party Play's rows on the Challenge Map, the online Custom Maps rows and
+  the online key's gameplay hash, the Locations rows) read the map's last export in the cache, made before the rename (the user's
+  cache: one export from the save before; the newer .blend 3 bytes shorter). The reload watcher only runs with no menu open.
+- Fix (viewer/src/custom_map_world.cpp): custom_map_last_markers(blend, settings) runs refresh_custom_map_export first: a .blend with
+  an older export of its own but no current one is exported again (once per save in a run; a failed export keeps the last one and is
+  not retried until the next save). Exports are a map's own by their INFO's .blend (export_belongs): two maps\x\MAP.blend no longer
+  delete or list each other's. The export (export_blend, shared with load_custom_map) removes older exports only after writing.
+- The custom-map headers say the map's title (scene s3_title, else the file name), not "MAP" / "map": Party Play
+  (Location::world_title), the online Custom Maps tab (ChallengeInfo::map_title). research/CUSTOM_MAPS.md "The lists read the map as
+  saved".
+- Checked: build clean, ctest 241/241; hidden runs of the bug-fix test folder with a copy of ExamplePlaza as maps\titletest\MAP.blend,
+  exported once, then renamed in Blender (Session Spot "Bank Session" -> "Snow Sesh Test", scene "Title Test Map"): the old build
+  lists "#Bank Session"; the fixed one exports it again once at load (3.2 s, old export removed) and lists "#Snow Sesh Test", the next
+  start exports nothing; Party Play's map shows "Title Test Map (custom map)" > "Snow Sesh Test", the online Custom Maps > Session
+  Spots (local skate2-server, name TitleProbe) "Title Test Map" > "Snow Sesh Test"; a never-loaded second maps\titletest2\MAP.blend
+  exports nothing and takes no export. Test maps removed from the folder afterwards. NOT tried: the user's own map in their build.
+- Open (not changed): two maps of one stem still share challenge ids (cm_map_...), results file and online map name; Blender's export
+  runs on the main thread, so the first list after a save waits for it (a few seconds for a big map).
+- State: committed on `custom-map-titles` and merged into CE main on the user's word ("commit to main and rebuild playtest",
+  2026-12-04); build-dist\playtest rebuilt from that main as build 668396. Not pushed.
 ONLINE CHALLENGE MAP: RETAIL'S LOOK, NEW SAN VAN AND SAN VAN PARTS, SKATE 1 SPOT BATTLES ONLINE (2026-12-04, branch `party-play-ui`
   from CE main 2cd8dd4e, worktree ..\.CLAUDE WORKSPACES\skate3-ce-party-play-ui; user: "its time the our games online challenge map
   looked a little more like retail plus some tabs including skate 2 /1 challenges moved to there respective san van and new san van
