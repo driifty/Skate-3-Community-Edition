@@ -54,9 +54,13 @@ struct State {
     bool editor_open = false;                         // the graph editor was open when the run started again (it stays open)
     std::optional<std::pair<double, double>> view;    // and its view (first tick, ticks shown)
     std::optional<std::chrono::steady_clock::time_point> seek_began; // a restart or seek under way: when it was asked (the log's timing)
-    std::vector<std::unique_ptr<ViewFrame>> views;    // by playhead (views[p]: the picture after tick p - 1)
+    std::vector<std::shared_ptr<const ViewFrame>> views; // by playhead (views[p]: the picture after tick p - 1)
     std::size_t view_count = 0;
-    std::optional<std::uint64_t> record_at;           // Record from a viewed tick: recording starts once the new run is there
+    std::optional<skate3::tas::TasScreen::Pending> pending; // Record / Play from a viewed tick: done once the new run is there
+    std::optional<std::uint64_t> seek_target;         // a seek under way (the core's control): the tick it runs to
+    // the picture held while a seek runs (where the player was; user, 2026-12-03: "it seems to get hung up frame rate wise after
+    // changing anything and rerunning": the run going again showed as a choppy fast-forward)
+    std::shared_ptr<const ViewFrame> freeze;
     skate3::tas::TasScreen::Layout layout = skate3::tas::TasScreen::Layout::over_game; // the editor's layout (kept across runs)
     std::optional<std::array<int, 4>> tool_rect;      // the popped-out window's place on screen (it comes back there)
     std::optional<std::uint64_t> done_tick;           // the last tick this run ran, and its checksum (this frame's picture is after it)
@@ -69,6 +73,15 @@ inline void clear_views() {
     s.views.clear();
     s.view_count = 0;
     s.done_tick.reset();
+    s.freeze.reset();
+}
+// The picture shown now (a viewed tick's, else the last one the run showed), for holding while a seek runs.
+inline std::shared_ptr<const ViewFrame> shown_picture(std::optional<std::uint64_t> viewed) {
+    auto& s = state();
+    const std::uint64_t p = viewed ? *viewed : (s.done_tick ? *s.done_tick + 1 : 0);
+    for (std::uint64_t k = std::min<std::uint64_t>(p, s.views.empty() ? 0 : s.views.size() - 1) + 1; k-- > 0 && p - k <= 30;)
+        if (k < s.views.size() && s.views[k]) return s.views[k];
+    return nullptr;
 }
 // Whether this frame's picture (after tick done_tick) is still to be kept.
 inline bool want_view(std::uint64_t playhead, std::uint64_t sum) {
@@ -77,12 +90,12 @@ inline bool want_view(std::uint64_t playhead, std::uint64_t sum) {
     if (have) return s.views[playhead]->sum != sum;
     return s.view_count < kMaxViews;
 }
-inline void keep_view(std::uint64_t playhead, std::unique_ptr<ViewFrame> frame) {
+inline void keep_view(std::uint64_t playhead, std::shared_ptr<const ViewFrame> frame) {
     auto& s = state();
     if (playhead >= s.views.size()) s.views.resize(static_cast<std::size_t>(playhead) + 1);
-    if (!s.views[playhead]) ++s.view_count;
+    const bool fresh = !s.views[playhead];
     s.views[playhead] = std::move(frame);
-    if (s.view_count % 1200 == 0) std::cout << "TAS pictures kept: " << s.view_count << " ticks\n";
+    if (fresh && ++s.view_count % 1200 == 0) std::cout << "TAS pictures kept: " << s.view_count << " ticks\n";
 }
 // The picture for a playhead: its own, or the nearest of the 30 before it the run showed (a frame can skip ticks), while the core knows
 // the playhead's checksum and that picture's is the one it knows now. Playhead 0 (no tick run yet) shows the first tick's. nullptr: none.

@@ -133,7 +133,7 @@ void TasScreen::set_session(Session* session, std::filesystem::path file) {
     drag_ = Drag::none;
     view_.reset();
     view_playing_ = false;
-    record_at_.reset();
+    pending_.reset();
     if (session_) info_ = session_->info();
     fit_view();
 }
@@ -170,12 +170,13 @@ bool TasScreen::can_view(std::uint64_t tick) const { return session_ && tick < i
 // here (ahead), or the run again from its start and unseen to the tick (behind, never shown or with inputs changed since).
 bool TasScreen::go_to(std::uint64_t tick) {
     view_playing_ = false;
-    record_at_.reset();
+    pending_.reset();
     if (can_view(tick)) {
         if (!info_.paused) act(S3TAS_ACT_PAUSE);
         view_ = tick;
         return true;
     }
+    seek_from_view_ = view_; // (its picture is held while the seek runs)
     view_.reset();
     act(S3TAS_ACT_SEEK, static_cast<std::int64_t>(tick));
     if (tick < info_.tick) message("Going back to tick " + std::to_string(tick) + " (inputs changed since it was shown: the run starts again)");
@@ -188,10 +189,13 @@ void TasScreen::play_pause() {
     if (!view_) { act(S3TAS_ACT_TOGGLE_PAUSE); return; }
     if (view_playing_) { view_playing_ = false; return; }
     if (info_.stale_from == S3TAS_NONE) { view_playing_ = true; view_clock_ = 0.0; return; }
+    // (not SEEK + RESUME at once: the core's RESUME with changed inputs runs them again to the GAME's tick, not to the viewed one; the
+    // user, 2026-12-03: "it seems to get hung up ... after changing anything and rerunning i think its not getting the steps properly")
     const auto t = *view_;
+    seek_from_view_ = view_;
     view_.reset();
     act(S3TAS_ACT_SEEK, static_cast<std::int64_t>(t));
-    act(S3TAS_ACT_RESUME);
+    pending_ = Pending{t, S3TAS_ACT_RESUME};
 }
 
 // One tick on: through the kept pictures while viewing (the game's tick ends the viewing), else the game's frame advance.
@@ -201,6 +205,7 @@ void TasScreen::step() {
     const auto next = *view_ + 1;
     if (next >= info_.tick) { view_.reset(); return; }
     if (links.has_view && links.has_view(next)) { view_ = next; return; }
+    seek_from_view_ = view_;
     view_.reset();
     act(S3TAS_ACT_SEEK, static_cast<std::int64_t>(next));
 }
@@ -209,11 +214,35 @@ void TasScreen::step() {
 void TasScreen::record() {
     if (!view_) { act(S3TAS_ACT_TOGGLE_RECORD); return; }
     const auto t = *view_;
+    seek_from_view_ = view_;
     view_.reset();
     view_playing_ = false;
     act(S3TAS_ACT_SEEK, static_cast<std::int64_t>(t));
-    record_at_ = t;
+    pending_ = Pending{t, S3TAS_ACT_RECORD};
     message("Going to tick " + std::to_string(t) + " to record from it");
+}
+
+// Export: the take as a demo; with ticks selected, trimmed to them (the demo shows only those: the ticks before run unseen when it
+// plays, the ones after are left out).
+void TasScreen::export_take() {
+    if (!links.export_demo) return;
+    std::optional<std::pair<std::uint64_t, std::uint64_t>> clip;
+    if (sel_from_ && sel_to_ && *sel_to_ > *sel_from_) clip = std::make_pair(*sel_from_, std::min<std::uint64_t>(*sel_to_, info_.length));
+    const auto why = links.export_demo(links.demos_dir, clip);
+    if (!why.empty()) message(why);
+    else if (clip) message("Exported ticks " + std::to_string(clip->first) + " to " + std::to_string(clip->second) + " as a demo (in the demos folder)");
+    else message("Exported the take as a demo (in the demos folder)");
+}
+
+// Trim: the take ends at the playhead (the ticks after it are dropped; Ctrl+Z brings them back).
+void TasScreen::trim() {
+    if (!session_) return;
+    const auto at = here();
+    if (at >= info_.length) { message("Nothing after tick " + std::to_string(at) + " to trim"); return; }
+    S3TasEdit e{};
+    e.op = S3TAS_EDIT_TRUNCATE;
+    e.from = at;
+    if (edit(e)) message("Trimmed: the take ends at tick " + std::to_string(at) + " (Ctrl+Z brings it back)");
 }
 
 void TasScreen::run_view(double seconds) {
@@ -224,10 +253,11 @@ void TasScreen::run_view(double seconds) {
         const auto next = *view_ + 1;
         if (next >= info_.tick) { view_.reset(); view_playing_ = false; act(S3TAS_ACT_RESUME); return; } // the game's tick: it goes on
         if (links.has_view && !links.has_view(next)) { // inputs changed ahead (an edit meanwhile): the game goes there for real
+            seek_from_view_ = view_;
             view_.reset();
             view_playing_ = false;
             act(S3TAS_ACT_SEEK, static_cast<std::int64_t>(next));
-            act(S3TAS_ACT_RESUME);
+            pending_ = Pending{next, S3TAS_ACT_RESUME};
             return;
         }
         view_ = next;
@@ -376,7 +406,8 @@ std::string TasScreen::trace_line() const {
       << " mode=" << info_.mode << " paused=" << info_.paused << " speed=" << info_.speed << " greenzone=" << info_.greenzone
       << " view=" << view_start_ << "+" << view_len_;
     if (view_) o << " viewing=" << *view_ << (view_playing_ ? " playing" : "");
-    if (record_at_) o << " record_at=" << *record_at_;
+    if (pending_) o << " pending=" << pending_->tick << "/" << pending_->action;
+    if (seek_target_) o << " seeking=" << *seek_target_;
     if (sel_from_) o << " sel=" << *sel_from_ << ".." << *sel_to_ << " lanes=" << sel_lane_a_ << ".." << sel_lane_b_;
     if (table_) o << " table cell=" << cur_tick_ << "/" << cur_col_ << (editing_ ? " typing=" + cell_.text() : std::string());
     return o.str();
@@ -481,9 +512,9 @@ void TasScreen::frame(const ui::Input& in, double seconds) {
         info_ = session_->info();
         take_name_ = session_->take_name(info_.active);
         message(session_->take_message());
-        if (record_at_) { // Record from a viewed tick: once the game is there (the core takes it once its seek is over)
-            if (info_.tick == *record_at_ && info_.paused) { if (act(S3TAS_ACT_RECORD)) record_at_.reset(); }
-            else if (!info_.paused) record_at_.reset(); // the game went on instead: nothing asked for any more
+        if (pending_) { // Record / Play from a viewed tick: once the game is there (the core takes it once its seek is over)
+            if (info_.tick == pending_->tick && info_.paused && !seek_target_) { if (act(pending_->action)) pending_.reset(); }
+            else if (!info_.paused) pending_.reset(); // the game went on instead: nothing asked for any more
         }
         if (view_ && *view_ >= info_.tick) { view_.reset(); view_playing_ = false; }
     }
@@ -536,7 +567,11 @@ void TasScreen::render_shown(std::vector<render::UiVertex>& v, std::vector<rende
 void TasScreen::draw_bar() {
     const bool rec = info_.mode == S3TAS_MODE_RECORD;
     std::ostringstream o;
-    if (view_) o << "TAS  VIEW" << (view_playing_ ? "" : "  PAUSED") << "   tick " << *view_ << " / " << info_.length << " (game at " << info_.tick << ")   ";
+    // a seek under way (the run going again to a tick, the picture held meanwhile): its progress, so it does not look stuck
+    const bool seeking = seek_target_ && *seek_target_ > 0;
+    const double progress = seeking ? std::clamp(static_cast<double>(info_.tick) / static_cast<double>(*seek_target_), 0.0, 1.0) : 0.0;
+    if (seeking) o << "TAS  RUNNING THE INPUTS TO TICK " << *seek_target_ << "   " << static_cast<int>(progress * 100.0) << " %   ";
+    else if (view_) o << "TAS  VIEW" << (view_playing_ ? "" : "  PAUSED") << "   tick " << *view_ << " / " << info_.length << " (game at " << info_.tick << ")   ";
     else o << "TAS  " << (rec ? "REC" : "PLAY") << (info_.paused ? "  PAUSED" : "") << "   tick " << info_.tick << " / " << info_.length << "   ";
     o
       << static_cast<int>(std::lround(info_.speed * 100.0)) << " %   take " << (info_.active + 1) << "/" << info_.takes;
@@ -550,6 +585,7 @@ void TasScreen::draw_bar() {
     const bool docked = open_ && layout_ != Layout::over_game;
     const ui::Rect r{docked ? 8.f : 12.f, docked ? panel_.y - 26.f : 10.f, w, open_ ? 22.f : 38.f};
     canvas_.rect(r, kPanelDark);
+    if (seeking) canvas_.rect({r.x, r.bottom() - 3.f, r.w * static_cast<float>(progress), 3.f}, kAccent); // the progress strip
     canvas_.rect({r.x, r.y, 3.f, r.h}, rec ? kRecord : kAccent);
     canvas_.text(line, r.x + 10.f, r.y + 5.f, kSmall, rec ? kRecord : kText);
     if (open_) { // the layouts: the game smaller beside the editor (one window), or the editor in its own window
@@ -650,7 +686,7 @@ void TasScreen::draw_toolbar(ui::Rect r) {
     if (button("tb.prevtake", next(22.f), "<", false, info_.active > 0) && session_)
         session_->api().take_op(session_->handle(), S3TAS_TAKE_SELECT, info_.active - 1, 0, 0, 0);
     {
-        const ui::Rect s = next(150.f);
+        const ui::Rect s = next(104.f);
         canvas_.rect(s, kPanelDark);
         canvas_.text_fit(std::to_string(info_.active + 1) + ". " + take_name_, s.x + 6.f, s.y + 6.f, kSmall, s.w - 12.f, kText);
     }
@@ -671,14 +707,12 @@ void TasScreen::draw_toolbar(ui::Rect r) {
     }
     if (button("tb.deltake", next(56.f), "Delete", false, info_.takes >= 2) && session_)
         session_->api().take_op(session_->handle(), S3TAS_TAKE_DELETE, info_.active, 0, 0, 0);
+    if (button("tb.trim", next(42.f), "Trim", false, here() < info_.length)) trim(); // (user, 2026-12-03: "allow me a trim a run")
     x += 8.f;
     if (button("tb.save", next(46.f), "Save")) { const auto why = save(false); if (!why.empty()) message(why); }
     if (button("tb.saveas", next(60.f), "Save new")) { const auto why = save(true); if (!why.empty()) message(why); }
     if (button("tb.open", next(46.f), "Open")) open_list();
-    if (button("tb.export", next(56.f), "Export") && links.export_demo) {
-        const auto why = links.export_demo(links.demos_dir);
-        message(why.empty() ? "Exported the take as a demo (in the demos folder)" : why);
-    }
+    if (button("tb.export", next(56.f), "Export")) export_take();
     if (button("tb.new", next(40.f), "New") && links.new_run) { const auto why = links.new_run(); if (!why.empty()) message(why); }
     if (button("tb.leave", next(46.f), "Leave") && links.close_tas) links.close_tas();
     if (button("tb.view", {r.right() - 128.f, r.y, 64.f, r.h}, table_ ? "Graph" : "Table", table_)) toggle_table();
@@ -1132,7 +1166,8 @@ void TasScreen::handle_keys(double seconds) {
     if (ctrl && in_.hit('O')) { open_list(); return; }
     if (ctrl && in_.hit('B')) { layout_ = layout_ == Layout::beside ? Layout::over_game : Layout::beside; return; } // the layouts
     if (ctrl && in_.hit('P')) { layout_ = layout_ == Layout::window ? Layout::over_game : Layout::window; return; }
-    if (ctrl && in_.hit('E') && links.export_demo) { const auto why = links.export_demo(links.demos_dir); message(why.empty() ? "Exported the take as a demo" : why); return; }
+    if (ctrl && in_.hit('E')) { export_take(); return; }
+    if (ctrl && in_.hit('T')) { trim(); return; }
     if (ctrl && in_.hit('C')) { copy_selection(false); return; }
     if (ctrl && in_.hit('X')) { copy_selection(true); return; }
     if (ctrl && in_.hit('V')) { paste(); return; }

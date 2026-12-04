@@ -1,3 +1,31 @@
+DEMOS VERIFY FROM THEIR REAL START SPOT (2026-12-03, branch `demo-verify-tick0`, worktree ..\skate3-ce-demo-verify, from CE main 4fb1112d;
+  found by the Realistic Mod side session: a scripted `--script-realtime` recording "DEMO differs from tick 0", the stock exe too).
+- Cause: f523bdcf's University start (TU3 plaza spot, plain starts only) and last-position start are chosen in run_viewer and were not in
+  the demo header (only the command line's --spawn / --spawn-yaw). A scripted recording kept the map's spawn, its playback (no script)
+  took the University start 15 m away; a live recording from a last position (any F9 clip of a player who skated that district) failed
+  the same way.
+- Fix (main.cpp): history_begin writes `set start_spot x,y,z,yaw` (float bits, yaw `-` = none), the spot the start rules chose; a
+  playback starts there; the University start is never applied to a playback, so a demo without start_spot starts at the map's spawn
+  (all demos before f523bdcf). TAS free-skate runs drop start_spot (their spawn / yaw are the skater's spot).
+- Checked: hidden capped record + verify, new process, empty profile: scripted kickflip 452 ticks, main's old pinless demo 451, plain
+  University start 1227, last position 1236, clip_long 2522: all VERIFIED (main: tick 0 for all but the plain start). ctest 238/238
+  (fresh tree: online_play_pose not registered until a re-configure). research/DEMO_FILES.md "The start spot".
+- Not covered: demos recorded by f523bdcf builds before this fix that took the University start / a last position (playtest 132252).
+- State: committed on `demo-verify-tick0` and merged into CE local main on the user's "merge it ye" (not pushed).
+
+TAS TRIM + RE-RUNS THAT DO NOT LOOK STUCK (2026-12-03, branch `tas-ui-mouse`; user: "allow me a trim a run and also it seems to get
+  hung up frame rate wise after changing anything and rerunning i think its not getting the steps properly").
+- Play from a viewed tick after an edit sent SEEK + RESUME at once; the core's RESUME with changed inputs re-seeks to ITS tick (the
+  game's), so the run went again all the way to where the game had been (a long choppy fast-forward, not from the viewed tick). Now
+  the screen asks the SEEK and keeps a pending RESUME (TasScreen::Pending, carried across the restart like Record's) for that tick.
+- While a seek runs the picture the player was on is held (tas_host State::freeze, shown_picture) and the bar says "RUNNING THE INPUTS
+  TO TICK n  p %" with a strip (the host passes the core's seek target: set_seek). A viewed tick made stale by an edit still shows its
+  old picture (not the game far ahead). keep_view's "pictures kept" line printed every frame once the count hit a multiple of 1200.
+- Trim (toolbar, Ctrl+T): S3TAS_EDIT_TRUNCATE at the playhead. Export with ticks selected: the demo ends with the selection and its
+  clip is the selection (export_demo's new clip argument).
+- Checked (hidden, --online-speed): view tick 100, edit from 70, Play -> back to 100 (3.1 s, bar at 55 % mid-way) and played on from
+  100; Ctrl+T at 496; Ctrl+E with 123..280 selected -> demo of 280 ticks, clip 123..280, DEMO VERIFIED; ctest 241/241.
+
 TAS EDITOR BESIDE THE GAME / POPPED OUT (2026-12-03, branch `tas-ui-mouse`; user: "could we make it so you can pop out the UI into a
   different window so you can see your full screen while tassing" + "for people with 1 moniter/ wanting to keep it in window allow a
   smaller render thing so you can see the fullscreen and the tas ui at the same time").
