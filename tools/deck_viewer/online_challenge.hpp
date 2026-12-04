@@ -243,6 +243,7 @@ public:
             missions_big_ = content_dir / "missions.big";
             self_ = db_->data(challenge_);
             graph_ = db_->graph(challenge_);
+            manuals_rule_ = db_->manuals_are_connectors(challenge_); // ==== manuals connect ==== (Library Exit: false)
             loaded_ = true;
             return true;
         } catch (const std::exception& e) {
@@ -268,6 +269,7 @@ public:
             index_ = sa::load_mission_spatial_index(content_dir, dlc_bigs);
             self_ = party_play::Host::custom_data(db_->data(challenge_), custom);
             graph_ = db_->graph(challenge_);
+            manuals_rule_ = party_play::Host::custom_manuals_rule(custom); // ==== manuals connect ==== a plain Spot Battle box: false
             log.push_back("ONLINE_CHALLENGE " + custom.id + " (custom map) runs on the retail game " + retail + party_play::Host::custom_fields_text(custom) + "; " +
                           party_play::Host::place_custom(custom, *self_, challenge_.start_locator, index_).second);
             loaded_ = true;
@@ -298,6 +300,7 @@ public:
             index_ = party_play::skate1::spatial(battle);
             self_ = std::make_shared<party_play::skate1::SpotData>(db_->data(challenge_), battle);
             graph_ = db_->graph(challenge_);
+            manuals_rule_.reset(); // ==== manuals connect ==== Skate 1's battles: the Session Spot record it runs on sets none
             challenge_.name = challenge;
             challenge_.title_id = party_play::skate1::title(battle);
             challenge_.start_locator = battle.attempt_locator;
@@ -443,7 +446,7 @@ public:
                 trick_pattern_.reset();
                 manuals_connect_ = hom_visuals_ = true;
                 pending_votes_.clear();
-            }
+            } else manuals_connect_ = manuals_rule_.value_or(true); // ==== manuals connect ==== the challenge's rule (TU3 8256C840)
             for (auto& s : seats_) s.coder = net::FactsCoder(scope_); // ==== online facts ==== the round's scope
             local_coder_ = net::FactsCoder(scope_);
             local_ = local;
@@ -1629,6 +1632,7 @@ private:
     bool marker_spawn_request_ = false, marker_set_request_ = false, marker_clear_request_ = false; // ==== session marker ====
     // ==== online ==== a Skate 2 graph round (set_skate2_graph) and what its natives asked of the local skater
     bool skate2_graph_ = false, manuals_connect_ = true, hom_visuals_ = true;
+    std::optional<bool> manuals_rule_; // ==== manuals connect ==== the loaded challenge's rule (sm::ChallengeDatabase::manuals_are_connectors)
     // ==== online 0.3.6 ==== the extended rounds (the Rust port's Round / OnlineChallenge fields of the same names)
     bool option_infinite_rounds_ = false;
     std::uint32_t option_round_lock_ = 0, round_lock_ = 0;

@@ -355,6 +355,27 @@ int main(int argc, char** argv) {
         FrameInput wo = ground(); wo.filtered = FilteredState::wipeout; w.ticks(1, wo);
         CHECK(w.m.state().display_sequence_points == w.m.state().hud_points && w.m.state().display_line_points == w.m.state().line_points_int);
     }
+    { // ==== HUD multiplier (research/SCORE_PARITY_CLIPS.md Round 10) ==== the active number is Scoring2 +0x24 = (int)(multiplier
+      // x combo) (FillPhysOut 82DA42D0..4324; PhysOutModule_Hud::Update 82775750 copies it to TricksBackEnd +0x90, GetGeneralInfo
+      // 825C2D90's [0]): with the multiplier up, a 100-point heelflip shows 100 x multiplier, the bank tick holds the clean
+      // combo at the multiplier it banks at, and the line grows by that same number.
+        Run r(rs); r.ticks(5, ground()); r.ticks(40, air("kickflip")); r.ticks(1, landing(0)); r.ticks(30, ground());
+        const float mult = r.m.state().multiplier, line0 = r.m.state().line_score;
+        r.ticks(5, ground()); r.ticks(40, air("heelflip"));
+        const int hud = r.m.state().hud_points, shown = r.m.state().display_sequence_points;
+        r.ticks(1, landing(0));
+        int held = -1;
+        for (int i = 0; i < 30; ++i) {
+            r.ticks(1, ground());
+            for (const auto& e : r.m.events()) if (e.type == EventType::sequence_finished && held < 0) held = r.m.state().display_sequence_points;
+        }
+        const float grown = r.m.state().line_score - line0;
+        std::printf("HUD multiplier: x%.2f, heelflip %d shows %d, bank tick holds %d, line +%.2f\n", mult, hud, shown, held, grown);
+        CHECK(mult > 1.f && hud == 100);
+        CHECK(shown == static_cast<int>(mult * 100.f));
+        CHECK(held == static_cast<int>(mult * 110.f));
+        CHECK(std::fabs(grown - mult * 110.f) < 0.01f);
+    }
     { // PROBE: challenge rounds with the multiplier off (1-Up / Spot Battle): repeats across separate sequences
         Run r(rs);
         auto off = [](FrameInput f) { f.multiplier_active = false; return f; };

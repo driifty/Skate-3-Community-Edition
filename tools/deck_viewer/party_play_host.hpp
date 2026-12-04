@@ -436,6 +436,11 @@ public:
                 }
             const auto off = self_->field("SpawnOffboard");
             spawn_on_board_ = !(off && off->truthy());
+            // ==== manuals connect ==== the challenge's own rule for manuals (sm::ChallengeDatabase::manuals_are_connectors, TU3
+            // 8256C840): a plain Spot Battle (Library Exit ...) banks a landed trick after its landing even into a manual; the
+            // Session Spots and the DLC spots (Maloof Edge ...) do not set it, and a manual keeps the combo going
+            manuals_rule_ = imported ? std::nullopt : custom_ ? custom_manuals_rule(*custom_) : db_->manuals_are_connectors(challenge_);
+            if (manuals_rule_) log.push_back(std::string("PARTY_PLAY manuals ") + (*manuals_rule_ ? "keep" : "do not keep") + " a combo going (the challenge's rule)");
             if (custom_) place_custom();
             restart();
             log.push_back("PARTY_PLAY started " + challenge + " (graph " + challenge_.graph + ", type " + std::to_string(challenge_.type) + ") with " +
@@ -473,6 +478,7 @@ public:
         }
         round_plan_ = tweaks::round_plan(*self_, static_cast<int>(players_.size()), round_choice); // ==== Better Party Play ====
         skip_serial_ = 0; countdown_skips_ = 0; // a new context counts its countdowns from 0
+        manuals_.fill(manuals_rule_.value_or(true)); // ==== manuals connect ==== the activity starts: every player's row takes the rule
         sm::register_challenge_natives(*runtime_, *this, *context_);
         if (endless_) { // the join sources' natives (spot_battle_online_graph): Party Play has no join in play, no carried state
             runtime_->add_native("Online", "SpotBattleHold", [](sm::ChallengeRuntime&, std::span<const V>) -> std::vector<V> { return {V::number(0)}; });
@@ -707,7 +713,20 @@ public:
         if (finished() && !finished_reported_) { finished_reported_ = true; log.push_back("PARTY_PLAY challenge complete (winner " + std::to_string(context_->winner) + ")"); }
     }
 
+    // ==== manuals connect ==== whether the skater on show keeps a combo going through a manual (the scoring's
+    // manuals_are_connectors): the challenge's rule from its start (manuals_rule_), changed by ChallengeManager.SetManualsAreConnectors
+    bool manuals_connect() const { return shown_ >= 0 && shown_ < 4 ? manuals_[static_cast<std::size_t>(shown_)] : manuals_[0]; }
+    // A custom map's box (Custom): a plain Spot Battle box as the base game's plain Spot Battles (manuals do not keep the combo),
+    // a Session Spot box (CumulativeScoring) as the retail Session Spots (not set); the other types are not set either.
+    static std::optional<bool> custom_manuals_rule(const Custom& c) {
+        if (c.type != 53) return std::nullopt;
+        for (const auto& [name, v] : c.fields) if (name == "CumulativeScoring" && v.truthy()) return std::nullopt;
+        return false;
+    }
+
     // ---- sm::ChallengeGame
+    // ChallengeManager.SetManualsAreConnectors 0x828443F8: the player's row byte +0x74 (RECOVERED: stb of the bool argument)
+    void manuals_are_connectors(int player, bool on) override { if (player >= 0 && player < 4) manuals_[static_cast<std::size_t>(player)] = on; }
     int player_count() const override { return static_cast<int>(players_.size()); }
     std::string player_name(int id) const override { return id >= 0 && id < player_count() ? players_[static_cast<std::size_t>(id)].name : std::string(); }
     int input_player() const override { return input_; }
@@ -1158,6 +1177,8 @@ private:
     int shown_ = -1, input_ = 0;
     std::array<float, 3> position_{};
     bool position_valid_ = false, spawn_on_board_ = true, finished_reported_ = false;
+    std::optional<bool> manuals_rule_;              // ==== manuals connect ==== the challenge's rule (nullopt: it sets none)
+    std::array<bool, 4> manuals_{true, true, true, true}; // each player's row byte +0x74 while the challenge runs
     bool in_air_ = false, wiping_ = false, wipeout_over_ = false;
     int air_first_ = -1, bones_ = -1;
     std::uint64_t frame_ = 0;

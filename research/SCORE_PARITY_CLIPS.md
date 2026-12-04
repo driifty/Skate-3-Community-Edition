@@ -209,3 +209,32 @@ No scoring code change was needed for the clip values. Diagnostic only: score_fe
   with the old timing the same test gives the flip -1 (never begun) and +770. Hidden replay (scratch pad fmb330_n360hard, goofy,
   B from the pop out of a fakie nose manual): before "360 Hardflip Dark Catch" only (41.25 at a stationary x0.2), after
   "360 Hardflip" 82.5 then the Dark Catch 41.25.
+
+## Round 10 (2026-12-04): the HUD shows the multiplied combo; one clean grade
+
+User: "fakie points are still too low ... skate 2 skate 3 points are correct, but it seems to only be broken in carreer", then
+"your calculating sketch and cleans completly wrong i think you might be stacking clean and sketchy points?" and "cleans are
+like too ez to get".
+
+- HUD number (FIXED): TU3's trick HUD shows Scoring2 +0x24, not the plain combo. RECOVERED (IDA on tu3-mapped.bin, scratch
+  copy): FillPhysOut 82DA42D0..4324 stores fctiwz(m x (((+0x30 + +0x2C) + +0x28) + +0x20)) at Scoring2 +0x24, m = the
+  multiplier meter's value while the multiplier is active (module +0x82), else 1.0; PhysOutModule_Hud::Update 82775750..58
+  copies +0x24 to TricksBackEnd +0x90; GetGeneralInfo 825C2D90 hands +0x90 to the movie as [0] and its formatted text as [1]
+  ([2] / [3] are the sketchy / clean bytes +0x98 / +0x99, [5] / [6] the line +0xC0). Round 8 had noted the value and left the
+  HUD on hud_points. So at x1.5 / x2 / x3 the port's active number was 1/1.5 .. 1/3 of retail's, and the bank then added the
+  multiplied number to the line. Only free skate / career keep the multiplier on: Party Play, online and 1-Ups (multiplier
+  off) showed the same number as retail, which is why "only career" looked broken; the user's fakie-out-of-a-manual lines
+  run at x3. src/scoring.cpp fill_state: display_sequence_points = that value; the bank-tick hold (Round 8) is the clean
+  combo at the multiplier it banks at. tests/scoring_retail_tests.cpp "HUD multiplier" pins it.
+- Fakie itself: no stance bug found. Scripted career-mode runs (University, --score-trace) give fk=1 after a landed 180 for a
+  regular and a goofy natural stance, and the regular fakie heelflip scores 100 x AirFromFakie 1.25 = 125 (x clean 1.1 =
+  137.5). The user's career log names fakie airs as retail does ("Heelflip BS Half-Cab", "Laser Flip FS Cab 360").
+- Clean grade (FIXED): the second-tick regrade of Rounds 5-7 is gone (graph_skater.cpp score_landing_wait = 1): one grade,
+  on the first ground tick after touchdown (Round 3). With the regrade, a landing that missed CLEAN got a second try a tick
+  later, with no TU3 evidence; in the user's career log (build 118173) 7 of 71 moving landings were CLEAN only through it
+  (21 on the first tick, 42 on neither). And the HUD label took the first grade (score_feed's rising edge) while the points
+  took the second: SKETCHY or no label on screen, the clean x1.1 paid. The scorer itself never stacks the two (clean and
+  sketchy come from one landing result, check_air_reward). CalcLandingQuality (TU3 82DE61D0, landing_quality.cpp) stays:
+  CLEAN = the board within ~3 deg of its travel (|orientation| < 0.05) and not still twisting.
+- Replay research/demo/clip_ride.txt (hidden, University, the same inputs): every landing scores the same except the one
+  near miss (kind 3, o 0.0546 = 3.1 deg): 220 CLEAN before, 200 now.

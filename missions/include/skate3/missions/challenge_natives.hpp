@@ -268,7 +268,8 @@ public:
     // The physics' trick pattern 0 (scoring.patterns): armed with one EXACT_TRICK item by AddTrickToAlreadyBeenDoneList,
     // off with Skate.ChallengeCompleted. Every simulated skater (here: the local one) matches its lines against it.
     virtual void trick_pattern(bool /*active*/, int /*trick_index*/) {}
-    // ChallengeManager.SetManualsAreConnectors(on, player): the local row only (its scoring's manual connector rule).
+    // ChallengeManager.SetManualsAreConnectors(on, player): that player's row (its scoring's manual connector rule; the game
+    // applies the local skater's).
     virtual void manuals_are_connectors(int /*player*/, bool /*on*/) {}
     // HOM.EnableHOMVisuals(on): the local skater's Hall of Meat bail effect.
     virtual void hom_visuals(bool /*on*/) {}

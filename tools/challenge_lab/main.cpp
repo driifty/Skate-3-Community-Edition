@@ -47,7 +47,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     std::vector<std::filesystem::path> dlc;
-    bool list = false, trace = false, auto_play = false;
+    bool list = false, trace = false, auto_play = false, all_fields = false, manuals = false;
     std::string strings;
     bool online = false; int game_mode = 2; // ==== online ==== --online: the Online natives answer as in a network game; --game-mode N
     std::string fields, script, spatial;
@@ -58,6 +58,8 @@ int main(int argc, char** argv) {
         if (a == "--dlc" && i + 1 < argc) dlc.emplace_back(argv[++i]);
         else if (a == "--list") list = true;
         else if (a == "--trace") trace = true;
+        else if (a == "--all-fields") all_fields = true;
+        else if (a == "--manuals") manuals = true;
         else if (a == "--auto") auto_play = true;
         else if (a == "--online") online = true;
         else if (a == "--strings" && i + 1 < argc) strings = argv[++i]; // "state:message": the handler chunk's text constants
@@ -296,6 +298,35 @@ int main(int argc, char** argv) {
                 const auto v = self->field(f);
                 std::cout << "  self." << f << " [" << db.field_type(*ch, f) << "] = " << (v ? show(*v) : "nil") << '\n';
             }
+        }
+        if (manuals) { // --manuals: the challenge's rule for manuals (ChallengeDatabase::manuals_are_connectors, TU3 8256C840)
+            const auto rule = db.manuals_are_connectors(*ch);
+            std::cout << "MANUALS " << (rule ? (*rule ? "on: a manual keeps a combo going" : "off: a landed trick banks after its landing")
+                                             : "not set: a manual keeps a combo going") << '\n';
+        }
+        if (all_fields) { // --all-fields: every field the record's collections set (and their parents), to compare two challenges
+            const auto& at = db.attrib();
+            constexpr std::uint64_t kChallengesClass = 0x8876E0B556740E36ull, kGlobalClass = 0xA4F35B159D7432B5ull,
+                                    kLocalClass = 0x46A56ADDF284C381ull, kLocalRef = 0xD7BB2B160CAF8ED6ull;
+            const auto be64 = [](std::span<const std::uint8_t> b, std::size_t o) {
+                std::uint64_t v = 0;
+                for (std::size_t i = 0; i < 8; ++i) v = (v << 8) | b[o + i];
+                return v;
+            };
+            std::vector<std::pair<std::string, const skate3::assets::AttribCollection*>> chain;
+            if (const auto* c = at.find_collection(kChallengesClass, ch->key)) {
+                if (const auto r = at.resolve_field(*c, kLocalRef); r && r->value && r->value->raw.size() >= 16)
+                    if (const auto* l = at.find_collection(kLocalClass, be64(r->value->raw, 8))) chain.emplace_back("local", l);
+                if (const auto* g = at.find_collection(kGlobalClass, ch->key)) chain.emplace_back("global", g);
+                chain.emplace_back("challenge", c);
+            }
+            for (auto [where, c] : chain)
+                for (int depth = 0; c && depth < 8; ++depth) {
+                    for (const auto& v : c->values)
+                        std::cout << "  ALL " << where << (depth ? "+parent" + std::to_string(depth) : std::string()) << ' ' << at.name(v.field) << " ["
+                                  << at.name(v.type) << "] = " << show(challenge_value_from_attrib(at, v)) << '\n';
+                    c = c->parent ? at.find_collection(c->class_key, c->parent) : nullptr;
+                }
         }
         if (party <= 0) {
             ChallengeRuntime rt(graph, self, ch->key);

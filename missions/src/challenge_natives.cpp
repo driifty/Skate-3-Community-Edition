@@ -113,8 +113,9 @@ void register_challenge_natives(ChallengeRuntime& rt, ChallengeGame& g, Challeng
     });
     add("ChallengeManager", "SwitchCamera", [&g](ChallengeRuntime&, Args a) -> Out { g.set_input_player(geti(a, 0)); return {}; }); // 0x82844960
     add("ChallengeManager", "SetManualsAreConnectors", [&g](ChallengeRuntime&, Args a) -> Out { // 0x828443F8: players[+116] (scoring connector rule)
-        // ==== online ==== Skate 2 graph: the Rust port's players.rs (on, player): the local row's scoring only
-        if (g.skate2_graph()) g.manuals_are_connectors(geti(a, 1, g.local_player()), getb(a, 0, true));
+        // RECOVERED (TU3 828443F8): the bool argument stored at the player's row byte +0x74, for any graph (TU3's own too: the
+        // career's street contests call it with true when a round starts). Skate 2 graph: the Rust port's players.rs (on, player).
+        g.manuals_are_connectors(geti(a, 1, g.local_player()), getb(a, 0, true));
         return {};
     });
 
@@ -1137,14 +1138,27 @@ void HeadlessPartyGame::frame(ChallengeRuntime& rt, int frame) {
             if (v == "$active") m.set(k, V::number(active_));
             else if (v == "$input") m.set(k, V::number(input_));
             else if (v == "true" || v == "false") m.set(k, V::boolean(v == "true"));
-            else {
-                try { m.set(k, V::number(std::stod(v))); } catch (...) { m.set(k, V::string(v)); }
+            else { // a number only when all of it is one (a volume id such as 2c70170600220350 stays a string)
+                std::size_t used = 0;
+                double n = 0.0;
+                try { n = std::stod(v, &used); } catch (...) { used = 0; }
+                if (used == v.size() && used > 0) m.set(k, V::number(n)); else m.set(k, V::string(v));
             }
             if (k == "PlayerID") player = static_cast<int>(m.fields.back().second.n);
         }
         if (e.message == "hom") { hom_[player] = static_cast<int>(m.get("Score") ? m.get("Score")->n : 0); continue; }
         if (e.message == "trick") { // set the player's last trick (scorable, flip-in flag) before an aircompleted
             last_trick_[player] = {static_cast<int>(m.get("Scorable") ? m.get("Scorable")->n : -1), true};
+            continue;
+        }
+        // a scripted sequence goes out as the game's does (challenge_sequence_complete: the message and the player's objective
+        // groups' objectivecomplete), with what Trick.GetCompletedSequenceScore answers
+        if (e.message == "sequencecomplete" && context) {
+            const double score = m.get("SequenceScore") ? m.get("SequenceScore")->n : 0.0;
+            const bool wiped = m.get("Wipedout") && m.get("Wipedout")->kind == V::Kind::Bool && m.get("Wipedout")->b;
+            seq_[player] = score;
+            log_.push_back("post sequencecomplete " + std::to_string(static_cast<int>(score)) + " (player " + std::to_string(player) + ")");
+            challenge_sequence_complete(rt, *context, player, score, wiped);
             continue;
         }
         log_.push_back("post " + e.message);
