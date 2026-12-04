@@ -1166,12 +1166,10 @@ struct VulkanRenderer::Impl {
     std::vector<BlendTriangle> visible_blend_scratch;
     std::uint32_t map_blend_drawn = 0;  // indices in this frame's sorted_blend buffer
     // ==== glow cards ==== the sorted list's tail [map_blend_additive_first, map_blend_drawn): Skate 2's glare / godray cards, drawn
-    // ONE / ONE (map_blend_add_pipeline, made on first use for the map layout it was made with) as Skate 2 does, so a light shaft
-    // brightens what is behind it and never dims it.
+    // ONE / ONE (map_blend_add_pipeline: the map pipeline set's mp_world_blend_add) as Skate 2 does, so a light shaft brightens what
+    // is behind it and never dims it.
     std::uint32_t map_blend_additive_first = 0;
     VkPipeline map_blend_add_pipeline = VK_NULL_HANDLE;
-    VkPipelineLayout map_blend_add_layout = VK_NULL_HANDLE;
-    std::pair<std::uint32_t, std::uint32_t> map_blend_add_capacity{}; // (a reused layout handle of another size is another layout)
     bool multi_draw_indirect = false;   // VkPhysicalDeviceFeatures::multiDrawIndirect enabled
     VkPhysicalDeviceFeatures physical_features{}; // what the device supports (queried at creation)
     bool map_islands = false;           // the clusters are TU3 islands (island sidecar), else HOST blocks
@@ -1291,7 +1289,7 @@ struct VulkanRenderer::Impl {
     std::size_t map_fixed_slots=0,map_fixed_cubes=0; // 0: no fixed layout (the device limits are too small)
     enum MapPipeline : std::size_t {mp_char_opaque,mp_char_blend,mp_hair_back,mp_hair_front,mp_world_opaque,mp_world_blend,mp_foreground,
                                     mp_ghost_depth,mp_ghost_blend,mp_park_mask,mp_park_char_mark,mp_char_blend_depth,
-                                    mp_reflect,mp_depth_prepass,mp_count}; // HOST mod Live Reflections: mp_reflect; ==== optimize ==== / Performance Mode: mp_depth_prepass
+                                    mp_reflect,mp_depth_prepass,mp_world_blend_add,mp_count}; // HOST mod Live Reflections: mp_reflect; ==== optimize ==== / Performance Mode: mp_depth_prepass; ==== glow cards ==== mp_world_blend_add
     struct PreparedMapPipelines {
         VkDescriptorSetLayout set_layout = VK_NULL_HANDLE;
         VkPipelineLayout layout = VK_NULL_HANDLE;
@@ -5853,8 +5851,8 @@ struct VulkanRenderer::Impl {
         retire_map_variants(); // ==== frame feature variants ==== (the members are the base set again)
         if (map_opaque_pipeline) vkDestroyPipeline(device, map_opaque_pipeline, nullptr);
         if (map_blend_pipeline) vkDestroyPipeline(device, map_blend_pipeline, nullptr);
-        if (map_blend_add_pipeline) vkDestroyPipeline(device, map_blend_add_pipeline, nullptr); // ==== glow cards ====
-        map_blend_add_pipeline = VK_NULL_HANDLE; map_blend_add_layout = VK_NULL_HANDLE;
+        if (map_blend_add_pipeline) vkDestroyPipeline(device, map_blend_add_pipeline, nullptr); // ==== glow cards ==== (the base set's)
+        map_blend_add_pipeline = VK_NULL_HANDLE;
         if (char_opaque_pipeline) vkDestroyPipeline(device, char_opaque_pipeline, nullptr);
         if (char_blend_pipeline) vkDestroyPipeline(device, char_blend_pipeline, nullptr);
         if (char_blend_depth_pipeline) vkDestroyPipeline(device, char_blend_depth_pipeline, nullptr);
@@ -6967,6 +6965,8 @@ struct VulkanRenderer::Impl {
         dmo_ghost_depth_pipeline=ready[mp_ghost_depth];dmo_ghost_blend_pipeline=ready[mp_ghost_blend]; // ==== DMO ghost ====
         reflect_pipeline=ready[mp_reflect]; // HOST mod Live Reflections
         depth_prepass_pipeline=ready[mp_depth_prepass]; // ==== optimize ==== / ==== performance mode ====
+        // ==== glow cards ==== a variant has none of its own (compile_map_pipelines): the base set's draws them
+        map_blend_add_pipeline=ready[mp_world_blend_add]?ready[mp_world_blend_add]:map_base[mp_world_blend_add];
     }
 
     // ==== frame feature variants ==== (research/PERFORMANCE.md) map.frag s3_frame_off for this frame: each bit is set by the same
@@ -7194,7 +7194,15 @@ struct VulkanRenderer::Impl {
                 // it only the never-discarded clusters
                 [&]{return make_pipeline(wv,performance_set?std::span<const std::uint32_t>(depth_only_frag_spv):std::span<const std::uint32_t>(map_depth_frag_spv),
                                          mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,true,false,pipeline_layout,false,true,VK_CULL_MODE_NONE,false,map_pipeline_cache,true,
-                                         false,VK_COMPARE_OP_GREATER_OR_EQUAL,0);}};
+                                         false,VK_COMPARE_OP_GREATER_OR_EQUAL,0);},
+                // ==== glow cards ==== the sorted blend list's ONE / ONE tail (no depth write, unculled). draw_scene used to make it on
+                // the first glow card it drew: the frame waited for the driver's compile of the whole world shader, ~45 s with an empty
+                // cache, and the game stopped responding (user 2026-12-04, Skate 2's Funpark online Spot Battle: "crash everytime at
+                // this point"; the freeze harness's stacks: DebugViewer::frame -> join_render, the render thread in draw_scene ->
+                // make_pipeline -> nvgpucomp64). Compiled with the set now, on its workers, into the saved cache. A variant makes none:
+                // its frames draw the glow cards with the base set's (use_map_set), as before.
+                [&]{return variant_off?VkPipeline{VK_NULL_HANDLE}:make_pipeline(map_world_vert_spv,wf,mb,ma,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,false,false,
+                                         pipeline_layout,false,true,VK_CULL_MODE_NONE,false,map_pipeline_cache,false,true);}};
             std::array<VkPipeline,mp_count> result{};
             std::array<double,mp_count> took{};
             std::exception_ptr failure;
@@ -7228,7 +7236,8 @@ struct VulkanRenderer::Impl {
             if(variant_off)std::cout<<" off=0x"<<std::hex<<variant_off<<std::dec;
             std::cout<<" workers="<<workers<<" ms: character opaque/blend/hair "<<took[mp_char_opaque]<<'/'<<took[mp_char_blend]<<'/'
                      <<took[mp_hair_back]<<'/'<<took[mp_hair_front]<<", world opaque/blend/foreground/ghost "<<took[mp_world_opaque]<<'/'<<took[mp_world_blend]
-                     <<'/'<<took[mp_foreground]<<'/'<<took[mp_ghost_depth]<<'/'<<took[mp_ghost_blend]<<", marks "<<took[mp_park_mask]<<'/'<<took[mp_park_char_mark]<<'\n';
+                     <<'/'<<took[mp_foreground]<<'/'<<took[mp_ghost_depth]<<'/'<<took[mp_ghost_blend]<<", marks "<<took[mp_park_mask]<<'/'<<took[mp_park_char_mark]
+                     <<", glow cards "<<took[mp_world_blend_add]<<'\n';
             save_map_pipeline_cache();
             return result;
         }
@@ -8622,20 +8631,9 @@ struct VulkanRenderer::Impl {
                     const std::uint32_t plain = std::min(map_blend_additive_first, map_blend_drawn);
                     if (plain) vkCmdDrawIndexed(cb, plain, 1, 0, 0, 0);
                     if (map_blend_drawn > plain) { // ==== glow cards ==== ONE / ONE, no depth write, unculled
-                        const std::pair<std::uint32_t, std::uint32_t> capacity{static_cast<std::uint32_t>(map_texture_capacity), static_cast<std::uint32_t>(map_cube_capacity)};
-                        if (map_blend_add_pipeline && (map_blend_add_layout != map_layout || map_blend_add_capacity != capacity)) {
-                            vkDeviceWaitIdle(device); // (a new map's layout: the old pipeline may be in flight)
-                            vkDestroyPipeline(device, map_blend_add_pipeline, nullptr);
-                            map_blend_add_pipeline = VK_NULL_HANDLE;
-                        }
-                        if (!map_blend_add_pipeline) {
-                            map_blend_add_pipeline = make_pipeline(map_world_vert_spv, map_world_frag(), map_vertex_binding, map_vertex_attributes,
-                                                                   VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, false, false, map_layout, false, true,
-                                                                   VK_CULL_MODE_NONE, false, map_pipeline_cache, false, true);
-                            map_blend_add_layout = map_layout;
-                            map_blend_add_capacity = capacity;
-                        }
-                        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, map_blend_add_pipeline);
+                        // the map pipeline set's (compile_map_pipelines): never compiled here, in a frame. Without one the cards draw
+                        // with the plain blend (still bound) rather than not at all.
+                        if (map_blend_add_pipeline) vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, map_blend_add_pipeline);
                         vkCmdDrawIndexed(cb, map_blend_drawn - plain, 1, plain, 0, 0);
                     }
                     vkCmdBindIndexBuffer(cb, map_indices.buffer, 0, VK_INDEX_TYPE_UINT32);

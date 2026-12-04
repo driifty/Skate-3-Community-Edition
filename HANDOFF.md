@@ -28,6 +28,19 @@ CE PROPS: HEADPHONES, EARBUDS, A WALLET CHAIN, GLOVES AND PIERCINGS FOR BOTH GEN
   merge": CE main merges it into main. Open: props have no colour rows (the game's Equipment list has none) and black gloves don't
   tint; the dev exe's --cosmetic-preview shows no skater (the playtest exe's does): not chased.
 
+GLOW CARDS FROZE THE GAME (2026-12-04, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater, from CE main 8681f9dc; user: "crash
+  everytime at this point?" in Skate 2's Funpark online Spot Battle, "its a recent change").
+- Not a crash: the game stopped responding (AppHangB1). The render thread compiled the glow cards' ONE / ONE pipeline (the whole world
+  shader, 24-50 s with an empty cache) inside the frame the first glow card was drawn; killed, the game never saved the cache, so it
+  froze every run. Fix (renderer/src/vk_renderer.cpp): the pipeline is the map set's mp_world_blend_add, compiled with the set on its
+  workers. research/PERFORMANCE.md section 10.
+- Found with a test-only freeze watchdog (every thread's stack in gamedata\freeze_report.txt when the frame loop stops for 3 s), not in
+  main: freeze-harness.patch in the CE main session's notes folder (CMake SKATE3_FREEZE_HARNESS=ON).
+- Checked: hidden private online game run (University; the test option does not travel): the old build froze with that stack, the
+  fixed one ran 15 min with no freeze and built the glow-card pipeline while loading (63 s on a worker, once). ctest 239/239. NOT run at
+  the Funpark itself.
+- State: committed on `glow-card-freeze` from CE main c2ff52d8 for the main session to merge.
+
 BETTER PARTY PLAY: PLAYER NAMES (2026-12-03, branch `better-party-names` from CE main 4fb1112d, worktree ..\skate3-ce-edit-skater;
   user: "in the mod setting theres a section called name that lets you set the 4 names you can have thats show up instead of being
   player X").
