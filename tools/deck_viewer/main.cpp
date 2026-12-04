@@ -2591,6 +2591,12 @@ static bool party_play_plus_on(const std::map<std::string,bool>& launcher){
 // ==== custom maps ==== Why the last custom map could not be shown (Blender missing, the export failed): the game went to
 // University instead and says this in its popup once a menu exists.
 std::string g_custom_map_error;
+// ==== custom maps ==== what the lists that read a map without loading it pass (custom_map_last_markers): the player's Blender
+// (--blender, config.ini), so a .blend saved after its last export is exported again before it is listed, and the game log.
+static viewer::CustomMapSettings custom_map_list_settings(const std::filesystem::path& blender){
+    viewer::CustomMapSettings out;out.blender=blender;
+    out.log=[](const std::string& line){std::cout<<line<<std::endl;};
+    return out;}
 // ==== exposure ==== True when a Keyboard-handler player of the active RPCS3 input config binds the Up or Down arrow (RPCS3's keyboard
 // default puts the D-pad there): the arrows are that player's pad, so the exposure keys stay off.
 bool keyboard_pad_uses_arrows(const skate3::input::pad::Manager& pads) {
@@ -3700,8 +3706,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // (custom_party_play.hpp, research/CUSTOM_MAPS.md "Party Play and online"). The key holds the map's gameplay hash
             // (custom_map_gameplay_hash: its walls, rails, surfaces and markers as skated), so a map changed to cheat, packed or
             // not, only ever meets copies changed the same way (research/CUSTOM_MAPS.md "Map packs").
+            // A map saved in Blender after its last export is exported again first (custom_map_last_markers): its boxes are listed
+            // with their titles as saved, and its key with the map as it will load.
             {std::size_t online_custom=0;
-                for(const auto& online_blend:viewer::find_custom_maps(viewer::custom_maps_folder()))if(const auto online_file=viewer::custom_map_last_markers(online_blend)){
+                for(const auto& online_blend:viewer::find_custom_maps(viewer::custom_maps_folder()))if(const auto online_file=viewer::custom_map_last_markers(online_blend,custom_map_list_settings(blender_path))){
                     std::string online_stem=online_blend.stem().string();for(char& online_ch:online_stem)online_ch=static_cast<char>(std::tolower(static_cast<unsigned char>(online_ch)));
                     // a box's own rules (its turn time, a Session Spot's scoring) are part of its key: only the same rules meet
                     const auto online_boxes=party_play::custom_online(*online_file,viewer::custom_map_name(online_blend));
@@ -3714,6 +3722,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         const std::string online_rules=(online_box!=online_boxes.end()?online_box->second.rules:std::string())+online_map;
                         online_play::ChallengeInfo online_c{online_row.challenge,online_play::challenge_wire_key(online_row.challenge+online_rules,*online_net,&assets::attrib_hash64,false),*online_net,online_stem,online_row.title};
                         online_c.custom=true;online_c.game_type=online_type;online_c.session_spot=online_box!=online_boxes.end()&&online_box->second.session_spot;
+                        online_c.map_title=online_file->title.empty()?viewer::custom_map_name(online_blend):online_file->title;
                         online_list.push_back(std::move(online_c));++online_custom;}}
                 if(online_custom)std::cout<<"ONLINE "<<online_custom<<" custom map challenges (Community Edition players with the same map)\n";}
             // ==== Skate 1 Spot Battles ==== San Van (user 2026-12-04: "skate 2 /1 challenges moved to there respective san van and new
@@ -4535,7 +4544,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 for(const auto& blend:blends){
                     std::error_code ec;
                     const bool here=custom_map&&skate3::io::equivalent(blend,custom_map->blend,ec);
-                    const auto last=here?std::nullopt:viewer::custom_map_last_markers(blend);
+                    const auto last=here?std::nullopt:viewer::custom_map_last_markers(blend,custom_map_list_settings(blender_path));
                     const auto district=worlds.district_of(blend);
                     auto listed=viewer::host::custom_challenges::map_district(viewer::custom_map_name(blend),district,here?&custom_map->file:last?&*last:nullptr);
                     // ==== Skater XL maps ==== listed together under one category of their own (the user: "show them in a sub catagory
@@ -4824,9 +4833,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(menu)menu->set_called_skaters(lw_skate_with); // ==== Call Skater ==== spawned rows
 #if defined(SKATE3_HAS_MISSIONS)
             if(menu&&!menu->party_play_locations&&options.game_big_dir) // ==== Party Play ==== the setup's locations from the game data
-                menu->party_play_locations=[big=*options.game_big_dir]{auto lists=party_play::locations(big);
-                    // ==== custom maps ==== the boxes of every custom map that has been loaded once (its last export), each in its type's list
-                    for(const auto& blend:viewer::find_custom_maps(viewer::custom_maps_folder()))if(const auto file=viewer::custom_map_last_markers(blend))
+                menu->party_play_locations=[big=*options.game_big_dir,blender=blender_path]{auto lists=party_play::locations(big);
+                    // ==== custom maps ==== the boxes of every custom map that has been loaded once, each in its type's list: as saved (a .blend
+                    // saved after its last export is exported again first, custom_map_last_markers)
+                    for(const auto& blend:viewer::find_custom_maps(viewer::custom_maps_folder()))if(const auto file=viewer::custom_map_last_markers(blend,custom_map_list_settings(blender)))
                         for(auto& [list,row]:party_play::custom_locations(*file,viewer::custom_map_name(blend),blend))lists[static_cast<std::size_t>(list)].push_back(std::move(row));
                     return lists;};
 #endif
@@ -20272,7 +20282,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // mission host (their titles, the cursor), Skate 1's San Van and the custom maps after the game's worlds
                     menu->party_map_place=[&](const assets::PartyPlaySetupScreen::Location& party_at){
                         viewer::host::PauseMenuHost::PartyMapPlace party_out;party_out.group=party_at.world;
-                        if(party_at.world.starts_with("custom:")){party_out.title="#"+viewer::custom_map_name(party_at.world.substr(7))+" (custom map)";party_out.order=3000;return party_out;}
+                        if(party_at.world.starts_with("custom:")){ // under the map's own title (as the Locations list names it), not its file name
+                            party_out.title="#"+(party_at.world_title.empty()?viewer::custom_map_name(party_at.world.substr(7)):party_at.world_title)+" (custom map)";party_out.order=3000;return party_out;}
                         if(party_at.world==assets::kSkate1WorldStem){party_out.title="#San Van";party_out.order=2000;return party_out;}
                         if(!mission_host)return viewer::host::PauseMenuHost::default_party_place(party_at);
                         const auto party_p=mission_host->party_place(party_at.challenge,party_at.world,party_at.start);
@@ -20304,7 +20315,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             return -1;};
                         for(const auto& online_c:online_s.challenges()){
                             if(online_c.custom){ // ==== custom maps ==== their own tab (mission_host.hpp populate_online_map), not the districts'
-                                online_data.custom.push_back({online_c.name,online_c.title_id.starts_with('#')?online_c.title_id.substr(1):online_c.title_id,online_c.map,online_c.net_type,online_c.session_spot});continue;}
+                                online_data.custom.push_back({online_c.name,online_c.title_id.starts_with('#')?online_c.title_id.substr(1):online_c.title_id,online_c.map,online_c.net_type,online_c.session_spot,online_c.map_title});continue;}
                             if(online_c.skate1){ // ==== Skate 1 Spot Battles ==== the Spot Battle listing's San Van part
                                 online_data.skate1.push_back({online_c.name,online_c.title_id.starts_with('#')?online_c.title_id.substr(1):online_c.title_id});continue;}
                             if(online_c.skate2_own)continue; // ==== skate 2 world ==== New San Van's rows come from its place list (below)

@@ -104,11 +104,13 @@ inline std::vector<Host::Custom> custom_games(const skate3::assets::custom_map::
 }
 
 // The same boxes as rows of the setup screen's lists (custom_party_list): the game's id, its title as it is ("#" = not a text id),
-// the map to travel to ("custom:" + the .blend) and the start marker's place.
+// the map to travel to ("custom:" + the .blend), the start marker's place and the map's title (the scene's s3_title, else the
+// .blend's name: the header the rows are listed under).
 inline std::vector<std::pair<int, sa::PartyPlaySetupScreen::Location>> custom_locations(const skate3::assets::custom_map::File& file, const std::string& map,
                                                                                   const std::filesystem::path& blend) {
     namespace cc = skate3::viewer::host::custom_challenges;
     std::vector<std::pair<int, sa::PartyPlaySetupScreen::Location>> out;
+    const std::string map_title = file.title.empty() ? map : file.title;
     for (const auto& object : file.objects) {
         if (object.role != "challenge") continue;
         const int list = custom_party_list(custom_party_type(object.prop("s3_challenge")));
@@ -116,7 +118,7 @@ inline std::vector<std::pair<int, sa::PartyPlaySetupScreen::Location>> custom_lo
         const auto start = cc::detail::start_of(object, file.children(object));
         char at[96];
         std::snprintf(at, sizeof at, "%.3f,%.3f,%.3f", start[12], start[13], start[14]);
-        out.push_back({list, {cc::challenge_id(map, object.name), "#" + object.prop("s3_title", object.name), "custom:" + blend.string(), at}});
+        out.push_back({list, {cc::challenge_id(map, object.name), "#" + object.prop("s3_title", object.name), "custom:" + blend.string(), at, std::nullopt, map_title}});
     }
     return out;
 }

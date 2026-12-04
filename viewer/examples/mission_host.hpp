@@ -791,8 +791,9 @@ public:
         struct Skate1Place{std::string name,title;};
         std::vector<Skate1Place> skate1;
         // ==== custom maps ==== the Custom Maps tab: every custom map's Party Play / online boxes (online_play.hpp ChallengeInfo::custom),
-        // a category a type, rows by map; rows "online:<id>" as the other tabs'. `session`: a Spot Battle box that is a Session Spot.
-        struct CustomPlace{std::string name,title,map;int net_type=-1;bool session=false;};
+        // a category a type, rows by map; rows "online:<id>" as the other tabs'. `session`: a Spot Battle box that is a Session Spot;
+        // `map_title` the map's own title (its header; empty: the map's stem).
+        struct CustomPlace{std::string name,title,map;int net_type=-1;bool session=false;std::string map_title;};
         std::vector<CustomPlace> custom;
     };
     void populate_online_map(assets::ChallengeMapModel& model,const OnlineMap& online)const{
@@ -987,11 +988,11 @@ public:
                     if(places.empty())continue;
                     std::stable_sort(places.begin(),places.end(),[](const auto* a,const auto* b){return a->map!=b->map?a->map<b->map:a->title<b->title;});
                     Item category;category.text=text(std::string(label));category.helper=text("Challenges on your custom maps: players need the same map to join");category.listed=0;
-                    std::string map;
+                    std::string map,map_title;
                     for(const auto* p:places){
-                        if(p->map!=map){map=p->map;category.children.push_back(header(map));}
+                        if(p->map!=map){map=p->map;map_title=p->map_title.empty()?p->map:p->map_title;category.children.push_back(header(map_title));} // its own title, not its file name
                         Item row;row.mission_id="online:"+p->name;row.text=text(p->title.empty()?p->name:p->title);
-                        row.description=text("On your custom map "+map+". Only Community Edition players who have this map (the same file and challenge names) can join.");
+                        row.description=text("On your custom map "+map_title+". Only Community Edition players who have this map (the same file and challenge names) can join.");
                         place(row);
                         category.children.push_back(std::move(row));++category.listed;
                     }

@@ -1128,7 +1128,7 @@ public:
     // A world's header without the mission host: Skate 1's San Van, a custom map by name, a district by its name.
     static PartyMapPlace default_party_place(const assets::PartyPlaySetupScreen::Location& at){
         PartyMapPlace out;out.group=at.world;
-        if(at.world.starts_with("custom:")){out.title="#"+std::filesystem::path(at.world.substr(7)).stem().string()+" (custom map)";out.order=3000;}
+        if(at.world.starts_with("custom:")){out.title="#"+(at.world_title.empty()?std::filesystem::path(at.world.substr(7)).stem().string():at.world_title)+" (custom map)";out.order=3000;}
         else if(at.world=="SanVanelonaSkate1"){out.title="#San Van";out.order=2000;}
         else out.title="#"+(at.world.starts_with("DIST_")?at.world.substr(5):at.world);
         return out;}
