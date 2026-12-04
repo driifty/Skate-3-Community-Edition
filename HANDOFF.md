@@ -1,3 +1,30 @@
+PARTY PLAY: RETAIL OPTION ARROWS; SKATE 2'S ONLINE GAMES PLAYABLE IN PARTY PLAY (2026-12-04, branch `pp-arrows-skate2` from CE main
+  3bf6ceef, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "why are you not using the retail arrows these look horrid
+  also can you add all the skate 2 challenges basically if you can play it online as a challenge let you play it on PP", "change the
+  arrows in the other mods screen too").
+- Arrows: the Party Play settings page and Mods > Other draw the game's own option arrows (source/controls/highlight_selector
+  mArrowleft / mArrowright: chevron texture 444, the left one mirrored, glow 443) found in the loaded movies (`PauseMenuHost` init,
+  log RETAIL_ARROWS); the drawn chevrons stay only as the fallback. research/PARTY_PLAY.md section 22.
+- Skate 2: every Skate 2 own online game of a Party Play kind (33 Own the Spot, 10 S.K.A.T.E., 20 Hall of Meat at San Vanelona's
+  spots) is a Party Play row `skate2_<challenge>` under "New San Van: <area> (Skate 2)" headers. HOST: it runs on Party Play's own
+  TU3 graph of its kind (the first placed retail game of the type) with Skate 2's record laid over it (tools/deck_viewer/
+  skate2_party_play.hpp SpotData: volumes, spawn / wait locators, indicators, fly-through, turn time, rounds, sequences), Skate 2's
+  missions.big / globallocators / BAM_Sim.loc places (`skate2::spatial`, now shared with the online host's load_skate2_own), its
+  scenes from Skate 2's scene.big, its set objects / hulls while it runs. Skate 2's 1-Ups (not played online here) and Death Race
+  (no Party Play list) are not listed. research/PARTY_PLAY.md section 24.
+- Also: main.cpp's SKATE2_SET step moved out of the mission host's block (a party scene has none) plus a party-only hull step.
+  challenge_lab `--skate2 <db.big> --skate2-own` lists / dumps Skate 2's own games (`--fields`, `--strings`, raw sizes).
+- Checked: build clean, ctest 244/244; hidden runs on the bug-fix test folder (s2pp_run.ps1, --party-play skate2_<name>:player):
+  Books (Own the Spot: fly-through ownspot_f_1a_01_ots_books_intro, 2 set objects, indicator, 3 rounds of 20 s to the results),
+  Plaza Stairs (S.K.A.T.E.: Old Town intro, "Old Town S.K.A.T.E.", leader's turn), Fence (Hall of Meat: intro, 3 set objects, 3
+  indicators); the map lists 63 Skate 2 rows (75 / 21 / 36 / 17 in the tabs). NOT tried: a scored line inside a Skate 2 spot, a
+  bail scored in a Skate 2 Hall of Meat, 2+ players on a pad, picking a Skate 2 row from the map by hand (travel), a real pad.
+- Follow-ups: Skate 1's battles build their indicators as plain tables with `raw` (skate1_party_play.hpp SpotData), which lose their
+  bytes in the script, so they likely never show; Skate 2's 1-Ups could go in the same way on TU3's 1-Up graph; the Party Play map's
+  helper box shows "Custom map" once the list scrolls (every row, pre-existing; a row helper did not change it).
+- State: committed on `pp-arrows-skate2` and merged into CE main on the user's word ("commit it to main", 2026-12-04); not pushed,
+  build-dist\playtest not rebuilt (the bug-fix test folder has it).
+
 SPOT BATTLES: A ONE-TRICK SPOT BANKS THE TRICK AT ITS LANDING (2026-12-04, branch `clean-grade`, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "in maps like library exit its a 1 trick thing so even holding a nose manual
   drops the score", asked: the turn should end at the land; "find what makes this different from maloof edge as there you can hold

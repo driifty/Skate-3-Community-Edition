@@ -357,25 +357,11 @@ public:
             }
             skate2_challenge_ = std::make_shared<sm::Skate2OnlineChallenge>(std::move(*built));
             challenge_ = skate2_challenge_->skate3;
-            index_ = sa::load_mission_spatial_index(skate2_data / "content", {});
+            auto spatial = party_play::skate2::spatial(skate2_data); // (shared with Party Play's Skate 2 games)
+            index_ = std::move(spatial.index);
             missions_big_ = skate2_data / "content" / "missions.big";
-            std::size_t global_locators = 0, world_locators = 0;
-            try {
-                const sa::BigArchive globals(skate2_data / "big" / "globallocators.big");
-                for (const auto& e : globals.entries()) {
-                    std::string l = e.path;
-                    for (auto& c : l) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                    if (!l.starts_with("data/content/global_locators/") || !l.ends_with(".rx2")) continue;
-                    try { for (auto& loc : sa::parse_arena_locations(globals.read(e))) global_locators += index_.locations.try_emplace(loc.name, std::move(loc)).second; }
-                    catch (const std::exception& x) { log.push_back("ONLINE_CHALLENGE Skate 2 locator " + e.path + ": " + x.what()); }
-                }
-            } catch (const std::exception& x) { log.push_back(std::string("ONLINE_CHALLENGE Skate 2 global locators: ") + x.what()); }
-            try {
-                sa::WorldArchive world(sa::skate2_world_location(skate2_data));
-                const auto xml = world.read_stream_file(world.district() + "_Sim.loc");
-                for (auto& loc : sa::parse_location_table_xml(std::string_view(reinterpret_cast<const char*>(xml.data()), xml.size())))
-                    world_locators += index_.locations.try_emplace(loc.name, std::move(loc)).second;
-            } catch (const std::exception& x) { log.push_back(std::string("ONLINE_CHALLENGE Skate 2 world locations: ") + x.what()); }
+            const std::size_t global_locators = spatial.global_locators, world_locators = spatial.world_locators;
+            for (const auto& note : spatial.notes) log.push_back("ONLINE_CHALLENGE " + note);
             use_skate2_challenge(sm::skate2_port_graph(*skate2_challenge_, false), skate2_challenge_->data);
             loaded_ = true;
             for (const auto& w : skate2_challenge_->warnings) log.push_back("ONLINE_CHALLENGE Skate 2 challenge: " + w);
