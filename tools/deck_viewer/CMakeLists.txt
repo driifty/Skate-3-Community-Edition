@@ -247,6 +247,12 @@ add_executable(skate3_other_settings_tests other_settings_tests.cpp)
 target_compile_features(skate3_other_settings_tests PRIVATE cxx_std_20)
 target_link_libraries(skate3_other_settings_tests PRIVATE skate3_assets)
 add_test(NAME other_settings COMMAND skate3_other_settings_tests)
+# ==== Party Play setup ==== the one settings page after the Challenge Map pick (assets party_play_setup.hpp): rows, cursor, limits,
+# Start, Better Party Play's saved keys, the picks kept for Change Settings.
+add_executable(skate3_party_play_setup_tests party_play_setup_tests.cpp)
+target_compile_features(skate3_party_play_setup_tests PRIVATE cxx_std_20)
+target_link_libraries(skate3_party_play_setup_tests PRIVATE skate3_assets)
+add_test(NAME party_play_setup_units COMMAND skate3_party_play_setup_tests)
 # ==== debug leftovers ==== TU3's Manual Cam step (manual_cam.hpp, CameraPresentation::UpdateManualCam 827A0490).
 add_executable(skate3_manual_cam_tests manual_cam_tests.cpp)
 target_compile_features(skate3_manual_cam_tests PRIVATE cxx_std_20)

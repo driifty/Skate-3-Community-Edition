@@ -1,3 +1,25 @@
+PARTY PLAY START UI: THE CHALLENGE MAP PICK AND ONE SETTINGS PAGE (2026-12-04, branch `party-play-ui` from CE main c742c2a4, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-party-play-ui; user: "i want you to be able to use the online challenge map menu to select the challenge
+  and then i want all the settings all in 1 page instead of a bunch of little ones, use the larger ui bg we made for the other mods thing").
+- The Party Play row opens the Challenge Map (the screen the career and the Online Challenge Map use) with Party Play's listings: a tab an
+  event (the Online Challenge Map's Versus labels), the spots under San Van's districts (cursor on the start), the DLC worlds, Skate 1's
+  San Van and each custom map; the details panel's one choice, Set Up Party, opens the settings page in its place
+  (PauseMenuHost::fill_party_map / take_party_pick, PauseFrontEnd::party_map_opening / party_pick, MissionHost::party_place).
+- One page (assets::PartyPlaySetupScreen, party_play_setup.hpp) on the user's other_panel card (render_options_grid generalized to
+  render_settings_grid: placed cells, dim rows, "...", the grid's own buttons): Challenge, Players, Better Party Play's Difficulty /
+  Round (1-Up) / Cutscenes, Start Party Play; Player 1..4 skaters on the right, A renames a player with the mod (TextEntryPopup).
+  B goes back to the map on the same row; the picks stay for the process (Change Settings reopens the page). TU3's four pages
+  (PartyPlayScreen) are deleted. The mod page is one page too (Cutscenes, Difficulty, Player 1..4 Name). Storage keys unchanged.
+- The career map fills its own listings again after the party map used the shared model (take_party_listed in main.cpp's map_opening).
+- research/PARTY_PLAY.md section 22; docs/MODDING.md, docs/CUSTOM_MAPS.md.
+- Checked: ctest party_play_setup_units (45 checks); hidden runs 1080p / 1440p (tools in the CE main notes folder,
+  ce-party-play-ui-tools\party_run.ps1): map tabs / headers / cursor, details, pick -> page, B -> same row, tab change, the 1-Up Round
+  row, a typed name saved as name2, old storage (difficulty n:2, cutscenes b:0, name1 / name2) shown, mod off (2..4 players, no mod
+  rows), the reopen path, the career map after the party map, Skate 1 Spot Battles (SKATE1_DATA) and a custom map on the map, Start ->
+  "PARTY_PLAY start ots_dwtn_05_ol (... 2 players), difficulty 2, cutscenes off", travel and the party with the names. NOT tried by hand
+  on a pad; sounds not heard (hidden runs are muted).
+- Left as retail: skate_dwtn_01's title has no string (ID_CHALLENGE_SKATE_DWTN_01_TITLE shows, as in the old setup and online).
+
 CE PROPS: HEADPHONES, EARBUDS, A WALLET CHAIN, GLOVES AND PIERCINGS FOR BOTH GENDERS (2026-12-04, branch `cosmetic-builder`, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-custom-cosmetics, from CE main c2ff52d8; user: "got alot of props added, make these work, all of them
   are gender nuetral ... for the chain and the headphone wires add stiff physics shi thats on the hair but like stiffer"; asked: headphones
