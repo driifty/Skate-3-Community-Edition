@@ -260,7 +260,8 @@ Before: San Vanelona had no grade (load_retail_colour_lut asks University's `cc_
   the trick" / "Did not Trick over Stairs" x18 each with scripted flat-ground kickflips); Skate 2's own Own the Spot
   f_1a_02_ots_wf01_artstructure_ol with the second client starting in University and joining from the session list (travel to San
   Vanelona, arrival at the spot, "Round 1" .. "Round 3", "Spot Owned!", the score bar, the Session Spot board).
-- The Online Challenge Map's Skate 2 tab (menu inputs pause > right > select > tab x3): Freeskate (17), Spot Battle (33), Hall Of Meat
+- The Online Challenge Map's Skate 2 tab (2026-12-04: moved into the New San Van parts of Freeskate Locations and each Versus type,
+  research/ONLINE.md "Online Challenge Map: retail's look") (menu inputs pause > right > select > tab x3): Freeskate (17), Spot Battle (33), Hall Of Meat
   Battle (20), S.K.A.T.E. (10).
 
 ## 6. Not done / not verified

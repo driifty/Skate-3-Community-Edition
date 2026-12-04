@@ -264,7 +264,8 @@ model as it opens (`MissionHost::populate_online_map`, the career's listings aga
     Of Meat Battle, S.K.A.T.E., 1-Up (`online_competitive_*` orders 5, 6, 11, 12; labels
     `ID_MAP_FILTER_CHALLENGETYPES_*`, helpers `ID_MAP_HELPER_OL_COMP_*`) with the number of spots. A type's listing
     opens with Versus Options > Quick Match (`online_versus_unranked_challengetypequickmatch`), then the spots under a
-    header a district. INFERRED: retail groups a type's spots by its own categories ("Spot Battles", "Session Spots");
+    header a district. SINCE 2026-12-04 retail's headings ("Spot Battles", "Session Spots" ...) and the New San Van / San Van
+    parts: section "Online Challenge Map: retail's look" below. Before that, INFERRED: retail groups a type's spots by its own categories ("Spot Battles", "Session Spots");
     the district headers are this port's.
   - **Sessions** (out of a session only): the server's games (`list_lobbies`, asked for while the pause menu is up, at
     most every 3 s), one row a game: type, spot, players, with the spot's map cursor. HOST: TU3 has no such list; it
@@ -1417,6 +1418,52 @@ the other game's own. What each kind of receiver gets (RECOVERED from the code; 
   ("recipe's Rostral 533133043b707c2c, drawn 9461df2eb3d482dc": the Skate 3 head_mesh, the skin tint 0.8,0.68,0.64 on it); B without
   Skate 1 "drawn as its player's game draws it without them", puppet built; the real Skate 2 game "character building (33631 bytes)",
   "built in 130.4 ms", "shows" (its spectate view: A in the tank top and jeans).
+
+## Online Challenge Map: retail's look, New San Van and San Van parts (2026-12-04, branch party-play-ui)
+
+User: "its time the our games online challenge map looked a little more like retail plus some tabs including skate 2 /1
+challenges moved to there respective san van and new san van parts". Retail seen in the user's RPCS3 video of every menu
+(`M:\videos\Videos\2026-12-04 15-01-58.mp4`); TU3's list read from db.big (both kept in the CE main session's notes folder,
+`ce-online-map\`: online_list.txt = every challenge with AvailableOnline by type with its English title, spot_fields.txt,
+ml_online.txt = the `online` map listing).
+
+- **Retail (TU3) tabs**: Team (map_listing order 0) | Career (online_coop, 1) | Freeskate (2) | Versus (online_competitive, 3).
+  Versus: header Versus: Ranked (Quick Match, Custom Match), header Versus: Unranked (Quick Match, then Spot Battle 5, Hall Of
+  Meat Battle 6, Street Contests 7, Tranny Contests 8, Deathrace 9, Domination 10, S.K.A.T.E. 11, 1-Up 12, each "(count)").
+  A type's listing: the title, header Versus Options > Quick Match, then the challenges under their map_category headings
+  (Spot Battles / Session Spots, Hall of Meat, Races, Street Contests, Tranny Contests, Domination, S.K.A.T.E., 1-Up; a DLC park's
+  own heading, e.g. "Danny Way's Hawaiian Dream"), each sorted by title. Session Spots = the Spot Battles with CumulativeScoring
+  (all 17 base-game ones match the video). The type filters (map_filter spotbattle / 1up_online ...) test only
+  GlobalData.ChallengeType; which challenges are online is the challenge's AvailableOnline.
+- **TU3's online challenges** (db.big + the user's 9 DLC packs): Spot Battle 43 (32 base: 15 Spot Battles + 17 Session Spots;
+  11 DLC), Hall of Meat battle 17 (16 + Danny Way), S.K.A.T.E. 11 (9 + 2), 1-Up 16 (11 + 5), Deathrace 11, Domination 18, Street
+  12, Tranny 13. The RPCS3 copy's DLC set differs a little from the user's packs (it has no Mega Compound 1-Up; extra Session
+  Spots such as Snow Sesh / 10.12.02).
+- **This build** (HOST): the tabs this port's servers can play, Freeskate | Versus, then this port's own Sessions and Custom Maps.
+  Versus is retail's Unranked block: Quick Match, Spot Battle, Hall Of Meat Battle, [Deathrace: only Skate 2's own races when
+  they are offered], S.K.A.T.E., 1-Up. A type: Versus Options > Quick Match, TU3's headings (Spot Battles, Session Spots, Hall of
+  Meat, Races, S.K.A.T.E., 1-Up; retail's sort, a title starting with a digit last), then **New San Van** (Skate 2's own
+  challenges of that type, from the old Skate 2 tab) and, for Spot Battle, **San Van** (Skate 1's Spot Battles). Freeskate
+  Locations ends with **New San Van (17)** (San Vanelona's free skates). The Skate 2 tab is gone. A spot shared with the Skate 2
+  port (its game replaced by the Skate 2-script one) keeps its TU3 heading (`ChallengeInfo::session_spot` carried over).
+- **Left out, as before** (the servers have no teams, co-op, ranked play or those game types): Team and Career tabs, Versus:
+  Ranked, Street / Tranny Contests, Domination, TU3's Deathraces; and every DLC world's challenges (online travels only to the three
+  districts, San Vanelona, Skate 1's San Van and custom maps). With Skate 2 games shared (`--online-skate2 all`, the default) the
+  Hall of Meat list is the shared spots (type 31, Balcony Bailing ...), not TU3's battles (Bone Tower Bash ...), as since 2026-11-15.
+- **Skate 1 online** (`ChallengeInfo::skate1`): Skate 1's Spot Battles that Party Play runs (26 with the user's Skate_1.iso), titles
+  in Title Case ("Are You Nuts?"), map Skate 1's world stem in lower case, key `challenge_wire_key("skate1_<id>")` (this port's
+  own: only Community Edition players with Skate 1). Travel: the world `SanVanelonaSkate1` (main.cpp's online travel); arrival: the
+  battle's waiting locator (its Location), the slot by `spawn_location`; round host: `Host::load_skate1` = Party Play's set-up
+  (the retail Spot Battle ots_dwtn_10_ol, `skate1::SpotData` over its data, `skate1::spatial`), no flythrough wait.
+- RUN (hidden, a local skate2-server, notes `ce-online-map\online_map_run.ps1`; screenshots `ce-online-map\shots\`): the tabs,
+  New San Van free skates, Spot Battle (91 = 32 + 33 New San Van + 26 San Van) with every heading, Hall Of Meat Battle (37), S.K.A.T.E.
+  (19), 1-Up (10). `SKATE3_TEST_TELEPORT=600:online:skate1_mp_fp_u1_ownspot_18@0`: travel to SanVanelonaSkate1, a new game as
+  host, arrival at fp_u1_ownspot18_ObserverLocator1, "runs on the retail Spot Battle: 3 rounds, 14 seconds a turn", initial ->
+  wait_for_players -> nis_flythrough -> countdown -> challenge_running -> end_turn -> countdown. Not tried: two players in a
+  San Van game, a real pad.
+- Test gotcha: the online block of the frame loop runs inside the skinning block (`lab.skater()` with a character), so a hidden
+  run without a skater ("ONLINE 0 puppet slots ... no skinned character") never acts on a picked row or `--online-challenge`:
+  pass `--physical-skater --character <a .s3skater>` (e.g. skate 3 cpp's private\cas\marquee\ai_skater_03.s3skater).
 
 ## Not done / open
 

@@ -3649,6 +3649,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // the bank says which challenges are played online (global data AvailableOnline): 10 of the 13 1-Ups, 9 of 10 S.K.A.T.E.s ...
                 {const auto online_self=online_db.data(c);const auto online_flag=online_self?online_self->field("AvailableOnline"):std::nullopt;if(!online_flag||!online_flag->truthy())continue;}
                 online_list.push_back({c.name,online_play::challenge_wire_key(c.name,*net_type,&assets::attrib_hash64,online_shared_one_up),*net_type,stem,c.title_id});
+                // a Session Spot (the map's own heading): a Spot Battle scored cumulatively (CumulativeScoring), as the retail list splits them
+                if(*net_type==online_play::net::challenge::OWN_THE_SPOT)if(const auto online_self=online_db.data(c))if(const auto online_cum=online_self->field("CumulativeScoring"))
+                    online_list.back().session_spot=online_cum->truthy();
                 if(*net_type==online_play::net::challenge::ONE_UP)if(const auto online_self=online_db.data(c))if(const auto online_rot=online_self->field("StartLocationRotation")) // ==== online 0.3.6 ==== Round Lock's choices
                     online_list.back().rounds=static_cast<int>(online_rot->items.size());}
             // ==== online ==== the games the Skate 2 port offers over SKATE 2's scripts (missions/skate2_challenge.hpp, the Rust port's
@@ -3670,9 +3673,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(online_stem.starts_with("dist_"))online_stem=online_stem.substr(5);
                         if(online_stem!="university"&&online_stem!="downtown"&&online_stem!="industrial")continue;
                         const auto online_net=static_cast<std::uint8_t>(g.net_type);
+                        bool online_was_session=false; // the spot stays under its TU3 heading on the map (Session Spots) when its game is shared
+                        for(const auto& online_c:online_list)if(online_c.name==g.name&&online_c.net_type==online_net)online_was_session=online_c.session_spot;
                         std::erase_if(online_list,[&](const online_play::ChallengeInfo& online_c){return online_c.name==g.name&&online_c.net_type==online_net;}); // this port's own game of the spot
                         if(g.game_type==31)std::erase_if(online_list,[&](const online_play::ChallengeInfo& online_c){return online_c.net_type==online_net&&!online_c.skate2;}); // Hall of Meat: the shared games are other spots (type 31), this port's own (type 33) leave the list
-                        online_play::ChallengeInfo online_shared{g.name,g.key,online_net,online_stem,g.title_id};online_shared.skate2=true;online_shared.game_type=g.game_type;
+                        online_play::ChallengeInfo online_shared{g.name,g.key,online_net,online_stem,g.title_id};online_shared.skate2=true;online_shared.game_type=g.game_type;online_shared.session_spot=online_was_session;
                         online_list.push_back(std::move(online_shared));++online_s2_count;}
                     for(const auto& online_w:online_s2_warnings)std::cout<<"ONLINE Skate 2 games: "<<online_w<<'\n';
                     std::cout<<"ONLINE "<<online_s2_count<<" games shared with the Skate 2 port over its scripts ("<<online_skate2_types<<"; Skate 2 data "<<online_s2_big->string()<<")\n";
@@ -3711,6 +3716,28 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         online_c.custom=true;online_c.game_type=online_type;online_c.session_spot=online_box!=online_boxes.end()&&online_box->second.session_spot;
                         online_list.push_back(std::move(online_c));++online_custom;}}
                 if(online_custom)std::cout<<"ONLINE "<<online_custom<<" custom map challenges (Community Edition players with the same map)\n";}
+            // ==== Skate 1 Spot Battles ==== San Van (user 2026-12-04: "skate 2 /1 challenges moved to there respective san van and new
+            // san van parts"): Skate 1's own Spot Battles, the ones Party Play runs (skate1_party_play.hpp: its spot, volumes, rounds and
+            // turn time on the retail Spot Battle graph), as games of this port's own key (challenge_wire_key's "skate3-native/" +
+            // "skate1_<id>"): only Community Edition players with Skate 1 meet in them. Map: Skate 1's world (its stem, lower case).
+            {std::size_t online_s1=0;std::string online_s1_stem(assets::kSkate1WorldStem);
+                for(char& online_ch:online_s1_stem)online_ch=static_cast<char>(std::tolower(static_cast<unsigned char>(online_ch)));
+                // HOST: Skate 1's spot names are capitals ("ARE YOU NUTS?"); the map's rows are in Title Case ("Are You Nuts?")
+                const auto online_s1_title=[](std::string online_v){
+                    if(std::any_of(online_v.begin(),online_v.end(),[](char online_c){return std::islower(static_cast<unsigned char>(online_c))!=0;}))return online_v;
+                    bool online_word=true;
+                    for(char& online_c:online_v){
+                        if(std::isalpha(static_cast<unsigned char>(online_c))){if(!online_word)online_c=static_cast<char>(std::tolower(static_cast<unsigned char>(online_c)));online_word=false;}
+                        else if(online_c==' '||online_c=='-'||online_c=='/')online_word=true;}
+                    return online_v;};
+                for(const auto& online_b:party_play::skate1::battles()){
+                    if(!party_play::skate1::available(online_b))continue;
+                    const std::string online_name=std::string(party_play::skate1::prefix)+online_b.id;
+                    online_play::ChallengeInfo online_c{online_name,online_play::challenge_wire_key(online_name,online_play::net::challenge::OWN_THE_SPOT,&assets::attrib_hash64,false),
+                        online_play::net::challenge::OWN_THE_SPOT,online_s1_stem,"#"+online_s1_title(online_b.location_name.empty()?online_b.location_key:online_b.location_name)};
+                    online_c.skate1=true;online_c.game_type=53;
+                    online_list.push_back(std::move(online_c));++online_s1;}
+                if(online_s1)std::cout<<"ONLINE "<<online_s1<<" Skate 1 Spot Battles in San Van (Community Edition players with Skate 1)\n";}
             std::cout<<"ONLINE "<<online_list.size()<<" challenges playable online (from the game's challenge bank)\n";
             online_play::Session::instance().set_challenges(std::move(online_list));
         }catch(const std::exception& e){std::cout<<"ONLINE no online challenges: "<<e.what()<<'\n';}
@@ -20265,17 +20292,27 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         viewer::host::MissionHost::OnlineMap online_data;
                         online_data.connected=online_s.enabled()&&online_s.connected();
                         online_data.in_session=online_s.in_game();online_data.host=online_s.is_host();
-                        // Versus: Unranked in TU3's order (online_competitive_spotbattle 5, _hombattle 6, _skate 11, _1up 12)
-                        online_data.types={{"spot","ID_MAP_FILTER_CHALLENGETYPES_SPOTBATTLE","ID_MAP_HELPER_OL_COMP_SPOTBATTLE",{}},{"hom","ID_MAP_FILTER_CHALLENGETYPES_HOMBATTLE","ID_MAP_HELPER_OL_COMP_HOMBATTLE",{}},
-                            {"skate","ID_MAP_FILTER_CHALLENGETYPES_SKATE","ID_MAP_HELPER_OL_COMP_SKATE",{}},{"1up","ID_MAP_FILTER_CHALLENGETYPES_1UP","ID_MAP_HELPER_OL_COMP_1UP",{}}};
-                        const auto online_type_of=[](std::uint8_t online_net)->int{return online_net==online_play::net::challenge::OWN_THE_SPOT?0:online_net==online_play::net::challenge::HALL_OF_MEAT?1:online_net==online_play::net::challenge::SKATE?2:online_net==online_play::net::challenge::ONE_UP?3:-1;};
+                        // Versus: Unranked in TU3's order (online_competitive_spotbattle 5, _hombattle 6, _deathrace 9, _skate 11, _1up 12).
+                        // Death Race lists only Skate 2's own races (New San Van): this port runs no TU3 race online.
+                        namespace online_nc=online_play::net::challenge;
+                        online_data.types={{"spot","ID_MAP_FILTER_CHALLENGETYPES_SPOTBATTLE","ID_MAP_HELPER_OL_COMP_SPOTBATTLE",{},online_nc::OWN_THE_SPOT},
+                            {"hom","ID_MAP_FILTER_CHALLENGETYPES_HOMBATTLE","ID_MAP_HELPER_OL_COMP_HOMBATTLE",{},online_nc::HALL_OF_MEAT},
+                            {"race","ID_MAP_FILTER_CHALLENGETYPES_DEATHRACE","ID_MAP_HELPER_CHALLENGE_DEATHRACE",{},online_nc::DEATH_RACE},
+                            {"skate","ID_MAP_FILTER_CHALLENGETYPES_SKATE","ID_MAP_HELPER_OL_COMP_SKATE",{},online_nc::SKATE},{"1up","ID_MAP_FILTER_CHALLENGETYPES_1UP","ID_MAP_HELPER_OL_COMP_1UP",{},online_nc::ONE_UP}};
+                        const auto online_type_of=[&online_data](std::uint8_t online_net)->int{
+                            for(std::size_t online_i=0;online_i<online_data.types.size();++online_i)if(online_data.types[online_i].net_type==online_net)return static_cast<int>(online_i);
+                            return -1;};
                         for(const auto& online_c:online_s.challenges()){
                             if(online_c.custom){ // ==== custom maps ==== their own tab (mission_host.hpp populate_online_map), not the districts'
                                 online_data.custom.push_back({online_c.name,online_c.title_id.starts_with('#')?online_c.title_id.substr(1):online_c.title_id,online_c.map,online_c.net_type,online_c.session_spot});continue;}
-                            if(const int online_t=online_type_of(online_c.net_type);online_t>=0)online_data.types[static_cast<std::size_t>(online_t)].challenges.push_back(online_c.name);}
+                            if(online_c.skate1){ // ==== Skate 1 Spot Battles ==== the Spot Battle listing's San Van part
+                                online_data.skate1.push_back({online_c.name,online_c.title_id.starts_with('#')?online_c.title_id.substr(1):online_c.title_id});continue;}
+                            if(online_c.skate2_own)continue; // ==== skate 2 world ==== New San Van's rows come from its place list (below)
+                            if(const int online_t=online_type_of(online_c.net_type);online_t>=0)online_data.types[static_cast<std::size_t>(online_t)].challenges.push_back(online_c.name);
+                            if(online_c.session_spot)online_data.session_spots.push_back(online_c.name);}
                         const auto online_world_of=[](std::string_view online_stem){return online_stem=="university"?std::string("DIST_University"):online_stem=="downtown"?std::string("DIST_DownTown"):online_stem=="sanvanelona"?std::string(assets::kSkate2WorldStem):std::string("DIST_Industrial");};
                         for(const auto& online_d:online_play::districts)if(online_play::district_available(online_d))for(const auto online_l:online_d.locations)if(!online_l.empty())online_data.free_skate.push_back({std::string(online_l),online_world_of(online_d.map_stem)});
-                        // ==== skate 2 world ==== the Skate 2 tab: San Vanelona's free skate locations and Skate 2's own challenges this build
+                        // ==== skate 2 world ==== New San Van: San Vanelona's free skate locations and Skate 2's own challenges this build
                         // plays online (skate2_online_places.hpp; titles from Skate 2's own string tables, the localizer's last fallback)
                         if(skate3::assets::skate2_world_available()){
                             online_data.skate2_available=true;
@@ -20293,8 +20330,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 online_place=online_g.name;if(const auto online_cut=online_place.rfind('_');online_cut!=std::string::npos&&online_place.starts_with("freeskate_"))online_place=online_place.substr(online_cut+1);
                                 if(!online_place.empty())online_place[0]=static_cast<char>(std::toupper(static_cast<unsigned char>(online_place[0])));}
                             const std::string online_kind=online_t>=0?menu->localize_utf8(online_data.types[static_cast<std::size_t>(online_t)].label):menu->localize_utf8("ID_FREESKATEOPTION_START");
-                            const bool online_custom_map=online_g.map!="sanvanelona"&&online_g.map!="university"&&online_g.map!="downtown"&&online_g.map!="industrial";
-                            const std::string online_district=online_custom_map?online_g.map+" (custom map)":online_g.map=="sanvanelona"?std::string("New San Van (Skate 2)"):menu->localize_utf8(online_g.map=="university"?"ID_DISTRICT_UNIVERSITY":online_g.map=="downtown"?"ID_DISTRICT_DOWNTOWN":"ID_DISTRICT_INDUSTRY");
+                            const bool online_skate1_map=online_g.map=="sanvanelonaskate1"; // ==== Skate 1 Spot Battles ==== SanVanelonaSkate1 in lower case
+                            const bool online_custom_map=!online_skate1_map&&online_g.map!="sanvanelona"&&online_g.map!="university"&&online_g.map!="downtown"&&online_g.map!="industrial";
+                            const std::string online_district=online_custom_map?online_g.map+" (custom map)":online_skate1_map?std::string("San Van (Skate 1)"):online_g.map=="sanvanelona"?std::string("New San Van (Skate 2)"):menu->localize_utf8(online_g.map=="university"?"ID_DISTRICT_UNIVERSITY":online_g.map=="downtown"?"ID_DISTRICT_DOWNTOWN":"ID_DISTRICT_INDUSTRY");
                             online_data.sessions.push_back({"join:"+std::to_string(online_g.game),online_kind+": "+online_place+" ("+std::to_string(online_g.players)+"/"+std::to_string(online_g.max_players)+")",
                                 online_district+". "+std::to_string(online_g.players)+" / "+std::to_string(online_g.max_players)+(online_g.in_progress?". A round is under way: you watch until the next one.":"."),online_g.name});
                         }
@@ -20530,6 +20568,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(!online_place&&custom_map)for(const auto& online_g:party_play::custom_games(custom_map->file,custom_map->name))if(online_g.id==online_arrival->first){
                             std::array<float,16> online_m{};for(std::size_t online_r=0;online_r<4;++online_r)for(std::size_t online_k=0;online_k<3;++online_k)online_m[4*online_r+online_k]=online_g.start[online_r][online_k];
                             online_m[15]=1.f;for(std::size_t axis=0;axis<3;++axis)online_m[12+axis]+=online_m[axis]*side;online_place=online_m;break;}
+                        // ==== Skate 1 Spot Battles ==== a San Van game: the battle's waiting location (its Location, the observer
+                        // locator, where Party Play arrives too), the player's slot as TU3's GetSpawnLocation lays them out
+                        if(!online_place&&std::string_view(online_arrival->first).starts_with(party_play::skate1::prefix))try{
+                            const auto online_b=party_play::skate1::load(std::string_view(online_arrival->first).substr(party_play::skate1::prefix.size()));
+                            for(const auto& online_l:online_b.world_locations)if(online_l.name==online_b.observer_locator){
+                                const auto online_rows=assets::spawn_location(online_l,static_cast<int>(online_arrival->second));
+                                std::array<float,16> online_m{};for(std::size_t online_r=0;online_r<4;++online_r)for(std::size_t online_k=0;online_k<3;++online_k)online_m[4*online_r+online_k]=online_rows[online_r][online_k];
+                                online_m[15]=1.f;online_place=online_m;break;}
+                        }catch(const std::exception& online_e){std::cout<<"ONLINE arrival "<<online_arrival->first<<": "<<online_e.what()<<'\n';}
                         if(!online_place&&assets::is_skate2_world(options.map.stem().string())){
                             const auto& online_places=skate2_places::catalog(online_skate2_db);
                             if(const auto* online_s2p=online_places.find(online_arrival->first)){
@@ -21208,11 +21255,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(!online_travel_stem.empty()&&online_travel_stem!=online.map()){ // another district: its map next to this one (as Party Play's travel), else the worlds' / the Challenge Map's
                             // ==== custom maps ==== a custom map's game: the .blend of that name in the custom maps folder (its stem is the map)
                             std::filesystem::path online_custom_blend;
-                            if(online_travel_stem!="university"&&online_travel_stem!="downtown"&&online_travel_stem!="industrial"&&online_travel_stem!="sanvanelona")
+                            // ==== Skate 1 Spot Battles ==== a San Van game: Skate 1's world (its stem in lower case is the game's map)
+                            std::string online_skate1_stem(assets::kSkate1WorldStem);
+                            for(char& online_ch:online_skate1_stem)online_ch=static_cast<char>(std::tolower(static_cast<unsigned char>(online_ch)));
+                            const bool online_to_skate1=online_travel_stem==online_skate1_stem;
+                            if(online_travel_stem!="university"&&online_travel_stem!="downtown"&&online_travel_stem!="industrial"&&online_travel_stem!="sanvanelona"&&!online_to_skate1)
                                 for(const auto& online_b:viewer::find_custom_maps(viewer::custom_maps_folder())){
                                     std::string online_s=online_b.stem().string();for(char& online_ch:online_s)online_ch=static_cast<char>(std::tolower(static_cast<unsigned char>(online_ch)));
                                     if(online_s==online_travel_stem){online_custom_blend=online_b;break;}}
-                            const std::string online_world=!online_custom_blend.empty()?"custom map "+online_travel_stem:online_travel_stem=="university"?"DIST_University":online_travel_stem=="downtown"?"DIST_DownTown":online_travel_stem=="sanvanelona"?std::string(assets::kSkate2WorldStem):"DIST_Industrial";
+                            const std::string online_world=!online_custom_blend.empty()?"custom map "+online_travel_stem:online_travel_stem=="university"?"DIST_University":online_travel_stem=="downtown"?"DIST_DownTown":online_travel_stem=="sanvanelona"?std::string(assets::kSkate2WorldStem):online_to_skate1?std::string(assets::kSkate1WorldStem):"DIST_Industrial";
                             std::filesystem::path online_map=!online_custom_blend.empty()?online_custom_blend:worlds.map(online_world);
                             if(online_map.empty())online_map=options.map.parent_path()/((online_world.starts_with("DIST_")?online_world.substr(5):online_world)+".skate"); // ==== skate 2 world ==== SanVanelona.skate
 #if defined(SKATE3_HAS_MISSIONS)
@@ -21356,6 +21407,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             if(online_scene_table_ref&&online_scene_table_ref->own_count())
                                 online_host->scene_length=[online_table=online_scene_table_ref](const std::string& online_scene){return online_table->own_length(online_scene);};
                             else std::cout<<"ONLINE scenes: Skate 2's own scene directory is not loaded: its scenes end at once here (the Skate 2 port waits them out)\n";
+                            for(const auto& online_line:std::exchange(online_host->log,{}))std::cout<<online_line<<'\n';
+                        }else if(const auto* online_s1info=online.challenge_info(*online_load);online_s1info&&online_s1info->skate1){
+                            // ==== Skate 1 Spot Battles ==== a San Van game: Skate 1's battle on the retail Spot Battle graph, as Party Play
+                            // runs it (online_challenge.hpp load_skate1)
+                            if(!options.game_big_dir)online_host->error="no game data";
+                            else online_loaded=online_host->load_skate1(*options.game_big_dir/"db.big",online_packs,*online_load);
                             for(const auto& online_line:std::exchange(online_host->log,{}))std::cout<<online_line<<'\n';
                         }else if(const auto* online_cinfo=online.challenge_info(*online_load);online_cinfo&&online_cinfo->custom){
                             // ==== custom maps ==== a box of the custom map loaded now: the retail game of its type with the box in place, as

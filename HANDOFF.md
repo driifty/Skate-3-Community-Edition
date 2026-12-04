@@ -1,3 +1,21 @@
+ONLINE CHALLENGE MAP: RETAIL'S LOOK, NEW SAN VAN AND SAN VAN PARTS, SKATE 1 SPOT BATTLES ONLINE (2026-12-04, branch `party-play-ui`
+  from CE main 2cd8dd4e, worktree ..\.CLAUDE WORKSPACES\skate3-ce-party-play-ui; user: "its time the our games online challenge map
+  looked a little more like retail plus some tabs including skate 2 /1 challenges moved to there respective san van and new san van
+  parts"; retail from the user's RPCS3 video of every menu, TU3's list from db.big).
+- Versus types open as retail's do: Versus Options > Quick Match, then TU3's headings (Spot Battles, Session Spots = CumulativeScoring,
+  Hall of Meat, S.K.A.T.E., 1-Up; sorted by title), then New San Van (Skate 2's own challenges of the type) and, for Spot Battle,
+  San Van (Skate 1's Spot Battles). Freeskate Locations ends with New San Van (17). The Skate 2 tab is gone; Sessions and Custom
+  Maps stay (viewer/examples/mission_host.hpp populate_online_map, main.cpp set_map_opening).
+- Skate 1 online: the 26 Spot Battles Party Play runs, as games of this port's own key (CE players with Skate 1): online_play.hpp
+  ChallengeInfo::skate1, the list in main.cpp, travel to SanVanelonaSkate1, arrival at the battle's waiting locator,
+  online_challenge.hpp Host::load_skate1 (Party Play's set-up on ots_dwtn_10_ol).
+- research/ONLINE.md "Online Challenge Map: retail's look" (TU3's list against the video, what is left out and why: Team / Career /
+  Ranked / Street / Tranny / Domination / TU3 Deathrace / DLC worlds; the test gotcha: hidden online runs need a skater).
+- Checked: build clean, ctest 241/241 (worktree); hidden 1440p runs on a local skate2-server (screenshots sent, notes
+  ce-online-map\shots\); a Skate 1 game from the map row (SKATE3_TEST_TELEPORT): travel, host, arrival, rounds running. NOT
+  tried: two players in a San Van game, a real pad, sound.
+- State: merged into CE main on the user's word ("Merge it", 2026-12-04; no playtest rebuild asked). Not pushed.
+
 PARTY PLAY START UI: THE CHALLENGE MAP PICK AND ONE SETTINGS PAGE (2026-12-04, branch `party-play-ui` from CE main c742c2a4, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-party-play-ui; user: "i want you to be able to use the online challenge map menu to select the challenge
   and then i want all the settings all in 1 page instead of a bunch of little ones, use the larger ui bg we made for the other mods thing").

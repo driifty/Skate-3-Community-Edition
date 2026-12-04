@@ -751,30 +751,45 @@ public:
         model.items=model.listings[0].items;model.selected=0;model.sub_listing=false;model.teleport_request.clear();model.signup_request=false;model.stuff_title.clear();
     }
 
-    // ==== online ==== The Online Challenge Map: TU3's `online` map listing on the Challenge Map screen. Retail's tabs are Team |
+    // ==== online ==== The Online Challenge Map: TU3's `online` map listing on the Challenge Map screen (research/ONLINE.md
+    // "Online Challenge Map"). Retail's tabs are Team |
     // Career | Freeskate | Versus; the Skate 2 port's servers have free skate and versus games only, so the Freeskate and Versus
     // tabs are built, in TU3's map_listing order with its strings (db.big map_listing online_freeskate_options /
     // online_freeskate_here_solo / online_freeskate_locations_category / online_freeskate_<district>, online_versus_unrankedoptions /
     // online_versus_unranked_quickmatch / online_competitive_<type>; a type's listing opens with the Versus Options quick match).
     // The rows that need what those servers lack are left out: the team lobbies, Versus: Ranked, and the game types the port
     // does not share. A Sessions tab lists the server's games (that port's lobby browser; TU3 has no such list).
+    // HOST (user 2026-12-04: "its time the our games online challenge map looked a little more like retail plus some tabs including
+    // skate 2 /1 challenges moved to there respective san van and new san van parts"; retail seen in the user's RPCS3 video): a type's
+    // listing is retail's (Versus Options > Quick Match, then its map_category headings: Spot Battles / Session Spots, Hall of Meat,
+    // Races, S.K.A.T.E., 1-Up, each sorted by title), then the other games' worlds as parts of their own: New San Van (Skate 2's own
+    // challenges of the type) and San Van (Skate 1's Spot Battles). Freeskate Locations ends with New San Van's free skates. The
+    // Skate 2 tab is gone (its rows are in those parts); Sessions and Custom Maps stay this port's own tabs.
     // Row ids (ChallengeMapModel::teleport_request): "online:solo", "online:free:<location collection>", "online:quick",
     // "online:quick:<type>", "online:<challenge>", "online:join:<game>"; ChallengeMapModel::option_request is the details
     // panel's choice (Join Public Game 0 / Create Private Game 1 out of a session; Move to Challenge for the session's host).
     struct OnlineMap{
         bool connected=false,in_session=false,host=false;
-        struct Type{std::string id,label,helper;std::vector<std::string> challenges;}; // Versus: Unranked rows, in TU3's order
+        // Versus: Unranked rows, in TU3's order; net_type: Sk8::Net::ChallengeType (Spot Battle 0, 1-Up 4, S.K.A.T.E. 5, Death Race 6,
+        // Hall of Meat 7), how the other worlds' places find their type
+        struct Type{std::string id,label,helper;std::vector<std::string> challenges;int net_type=-1;};
         std::vector<Type> types;
+        std::vector<std::string> session_spots; // the retail Spot Battles that are Session Spots (CumulativeScoring): their own heading
         struct Location{std::string name,world;}; // a district's freeskate_* collection
         std::vector<Location> free_skate;
         struct Session{std::string id,text,description,place;}; // id "join:<game>"; place: the collection its map icon comes from
         std::vector<Session> sessions;
-        // ==== skate 2 world ==== the Skate 2 tab (research/SKATE2_WORLD.md "Online"): San Vanelona's free skate locations (net type 8)
-        // and Skate 2's own challenges this build plays online, each with its English title (Skate 2's string tables) and its area
-        // (the BAM_Sim.loc location's Category: Waterfront, Downtown ...). Rows "online:free:<name>" / "online:<name>" as the other tabs'.
+        // ==== skate 2 world ==== New San Van (research/SKATE2_WORLD.md "Online"): San Vanelona's free skate locations (net type 8, a
+        // Freeskate Locations row of their own) and Skate 2's own challenges this build plays online (the New San Van part of their
+        // type), each with its English title (Skate 2's string tables) and its area (the BAM_Sim.loc location's Category: Waterfront,
+        // Downtown ...). Rows "online:free:<name>" / "online:<name>" as the other rows.
         bool skate2_available=false;
         struct Skate2Place{std::string name,title,area;int net_type=-1;};
         std::vector<Skate2Place> skate2;
+        // ==== Skate 1 Spot Battles ==== San Van: Skate 1's own Spot Battles (skate1_party_play.hpp) as online games between Community
+        // Edition players, the San Van part of the Spot Battle listing. Rows "online:<name>" ("skate1_<id>").
+        struct Skate1Place{std::string name,title;};
+        std::vector<Skate1Place> skate1;
         // ==== custom maps ==== the Custom Maps tab: every custom map's Party Play / online boxes (online_play.hpp ChallengeInfo::custom),
         // a category a type, rows by map; rows "online:<id>" as the other tabs'. `session`: a Spot Battle box that is a Session Spot.
         struct CustomPlace{std::string name,title,map;int net_type=-1;bool session=false;};
@@ -824,6 +839,15 @@ public:
             if(!name.empty())name[0]=static_cast<char>(std::toupper(static_cast<unsigned char>(name[0])));
             return name;
         };
+        // retail sorts a heading's rows by title, case aside, a title that starts with a digit after the lettered ones (the
+        // video: "10.12.02" ends the Session Spots)
+        const auto by_title=[](const std::u16string& a,const std::u16string& b){
+            const auto key=[](std::u16string v){for(auto& c:v)if(c<128)c=static_cast<char16_t>(std::tolower(static_cast<int>(c)));return v;};
+            const auto ka=key(a),kb=key(b);
+            const bool da=!ka.empty()&&ka[0]>=u'0'&&ka[0]<=u'9',db=!kb.empty()&&kb[0]>=u'0'&&kb[0]<=u'9';
+            if(da!=db)return db;
+            return ka<kb;};
+        static constexpr std::string_view kNewSanVan="New San Van",kSanVan="San Van"; // the worlds' names (user 2026-11-29: "skate 2 is gonna say new san van")
         model.items.clear();model.super_categories.clear();model.listings.clear();model.super_category=0;
         if(!online.connected){ // TU3 asks for a sign-in here; the port's connection comes up by itself
             assets::ChallengeMapModel::Listing listing;
@@ -855,6 +879,19 @@ public:
                     }
                     if(!district.children.empty())listing.items.push_back(std::move(district));
                 }
+                if(online.skate2_available){ // ==== skate 2 world ==== New San Van's free skates: a Freeskate Locations row of their own
+                    std::vector<const OnlineMap::Skate2Place*> places;
+                    for(const auto& p:online.skate2)if(p.net_type==8)places.push_back(&p);
+                    std::stable_sort(places.begin(),places.end(),[&](const auto* a,const auto* b){return by_title(text(a->title),text(b->title));});
+                    Item district;district.text=text(std::string(kNewSanVan));district.helper=text("Skate 2's San Vanelona: free skate with Skate 2 PC port players");
+                    for(const auto* p:places){
+                        Item row;row.mission_id="online:free:"+p->name;row.text=text(p->title);
+                        row.description=text(p->area+", New San Van (Skate 2). An online free skate with Skate 2 PC port players.");
+                        row.map_icon="teleport";place(row);
+                        district.children.push_back(std::move(row));
+                    }
+                    if(!district.children.empty())listing.items.push_back(std::move(district));
+                }
                 first_row(listing);
                 model.super_categories.push_back(u"ID_FREESKATEOPTION_START");model.listings.push_back(std::move(listing));
             }
@@ -862,25 +899,54 @@ public:
                 assets::ChallengeMapModel::Listing listing;
                 listing.items.push_back(header("ID_MAP_COMMAND_UNRANKED_VERSUS"));
                 if(!online.in_session)listing.items.push_back(command("quick","ID_MAP_COMMAND_QUICKMATCH","ID_MAPCOMMAND_HELPER_VERSUS_ALL_QUICK"));
+                // a type's own headings: TU3's map_category of its challenges (db.big; Session Spots = the Spot Battles scored
+                // cumulatively, as the retail list and the career map split them)
+                const auto heading=[](std::string_view id)->std::string{
+                    return id=="spot"?"ID_PATH_NAME_SPOT_BATTLE":id=="hom"?"ID_PATH_NAME_HOM":id=="race"?"ID_PATH_NAME_RACE":
+                           id=="skate"?"ID_MAP_FILTER_CHALLENGETYPES_SKATE":id=="1up"?"ID_MAP_FILTER_CHALLENGETYPES_1UP":std::string();};
+                const auto part=[&](Item& category,const std::string& title,std::vector<Item> rows){ // a heading and its rows, sorted by title
+                    if(rows.empty())return;
+                    std::stable_sort(rows.begin(),rows.end(),[&](const Item& a,const Item& b){return by_title(a.text,b.text);});
+                    category.children.push_back(header(title));
+                    category.listed+=static_cast<int>(rows.size());
+                    for(auto& row:rows)category.children.push_back(std::move(row));
+                };
                 for(const auto& type:online.types){
                     Item category;category.text=text(type.label);category.helper=text(type.helper);category.listed=0;
                     if(!online.in_session){
                         category.children.push_back(header("ID_MAP_HEADER_VERSUS_OPTIONS"));
                         category.children.push_back(command("quick:"+type.id,"ID_MAP_COMMAND_QUICKMATCH","ID_MAPCOMMAND_HELPER_VERSUS_TYPE_QUICK"));
                     }
-                    for(const auto& d:catalog_.map_districts){
-                        std::vector<Item> rows;
-                        for(const auto& name:type.challenges){
-                            const auto* m=catalog_.find(name);
-                            if(!m||!iequals(m->district,d.world))continue;
-                            Item row;row.mission_id="online:"+name;row.text=text(m->title.empty()?name:m->title);row.description=text(m->description);
-                            if(m->start)row.map_offset=map_offset(m->district,(*m->start)[12],(*m->start)[14]);
-                            place(row);rows.push_back(std::move(row));
+                    std::vector<Item> rows,session_rows;
+                    for(const auto& name:type.challenges){
+                        const auto* m=catalog_.find(name);
+                        if(!m)continue;
+                        Item row;row.mission_id="online:"+name;row.text=text(m->title.empty()?name:m->title);row.description=text(m->description);
+                        if(m->start)row.map_offset=map_offset(m->district,(*m->start)[12],(*m->start)[14]);
+                        place(row);
+                        const bool session=std::find(online.session_spots.begin(),online.session_spots.end(),name)!=online.session_spots.end();
+                        (session?session_rows:rows).push_back(std::move(row));
+                    }
+                    part(category,heading(type.id),std::move(rows));
+                    part(category,"ID_PATH_NAME_SESSION_SPOT_BATTLE",std::move(session_rows));
+                    { // ==== skate 2 world ==== New San Van: Skate 2's own challenges of this type
+                        std::vector<Item> skate2_rows;
+                        if(online.skate2_available)for(const auto& p:online.skate2){
+                            if(p.net_type!=type.net_type||p.net_type==8)continue;
+                            Item row;row.mission_id="online:"+p.name;row.text=text(p.title);
+                            row.description=text(p.area+", New San Van (Skate 2). Skate 2's own challenge at this spot, shared with Skate 2 PC port players.");
+                            place(row);skate2_rows.push_back(std::move(row));
                         }
-                        if(rows.empty())continue;
-                        category.children.push_back(header(d.title));
-                        category.listed+=static_cast<int>(rows.size());
-                        for(auto& row:rows)category.children.push_back(std::move(row));
+                        part(category,std::string(kNewSanVan),std::move(skate2_rows));
+                    }
+                    if(type.id=="spot"){ // ==== Skate 1 Spot Battles ==== San Van: Skate 1's own Spot Battles
+                        std::vector<Item> skate1_rows;
+                        for(const auto& p:online.skate1){
+                            Item row;row.mission_id="online:"+p.name;row.text=text(p.title);
+                            row.description=text("San Van (Skate 1). Skate 1's own Spot Battle at this spot: only Community Edition players with Skate 1 can join.");
+                            place(row);skate1_rows.push_back(std::move(row));
+                        }
+                        part(category,std::string(kSanVan),std::move(skate1_rows));
                     }
                     if(category.listed>0)listing.items.push_back(std::move(category));
                 }
@@ -906,33 +972,6 @@ public:
                     for(auto& line:wrap_row_text(u"No sessions right now. Start one from the Freeskate or Versus tab."))listing.items.push_back(continuation(std::move(line)));
                 first_row(listing);
                 model.super_categories.push_back(u"Sessions");model.listings.push_back(std::move(listing));
-            }
-            if(online.skate2_available&&!online.skate2.empty()){ // ---- Skate 2: San Vanelona's own online games (shared with Skate 2 PC port players) ----
-                assets::ChallengeMapModel::Listing listing;
-                listing.items.push_back(header("New San Van (Skate 2)")); // the world's name (user 2026-11-29: "skate 2 is gonna say new san van")
-                // HOST layout: the Skate 2 port's own menus split free skate and versus (FreeskateMatch / CustomMatch); here one tab, free
-                // skate first, then a category a type in the Versus tab's order, rows grouped by area (sorted), each a place to open a game at.
-                static constexpr std::array<std::pair<int,std::string_view>,5> types{{{8,"ID_FREESKATEOPTION_START"},{0,"ID_MAP_FILTER_CHALLENGETYPES_SPOTBATTLE"},
-                    {7,"ID_MAP_FILTER_CHALLENGETYPES_HOMBATTLE"},{5,"ID_MAP_FILTER_CHALLENGETYPES_SKATE"},{6,"ID_MAP_FILTER_CHALLENGETYPES_DEATHRACE"}}};
-                for(const auto& [net_type,label]:types){
-                    std::vector<const OnlineMap::Skate2Place*> places;
-                    for(const auto& p:online.skate2)if(p.net_type==net_type)places.push_back(&p);
-                    if(places.empty())continue;
-                    std::stable_sort(places.begin(),places.end(),[](const auto* a,const auto* b){return a->area!=b->area?a->area<b->area:a->title<b->title;});
-                    Item category;category.text=text(std::string(label));category.helper=text("Skate 2's own online games in New San Van");category.listed=0;
-                    std::string area;
-                    for(const auto* p:places){
-                        if(p->area!=area){area=p->area;category.children.push_back(header(area));}
-                        Item row;row.mission_id=net_type==8?"online:free:"+p->name:"online:"+p->name;row.text=text(p->title);
-                        row.description=text(area+", New San Van (Skate 2). "+(net_type==8?std::string("An online free skate with Skate 2 PC port players."):
-                            std::string("Skate 2's own challenge at this spot, shared with Skate 2 PC port players.")));
-                        row.map_icon=net_type==8?"teleport":"";place(row);
-                        category.children.push_back(std::move(row));++category.listed;
-                    }
-                    listing.items.push_back(std::move(category));
-                }
-                first_row(listing);
-                model.super_categories.push_back(u"Skate 2");model.listings.push_back(std::move(listing));
             }
             if(!online.custom.empty()){ // ---- Custom Maps: the challenge boxes of the player's custom maps (Community Edition players with the same map) ----
                 assets::ChallengeMapModel::Listing listing;

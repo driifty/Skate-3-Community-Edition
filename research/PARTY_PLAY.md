@@ -845,7 +845,7 @@ picker) is no longer opened. All of this is **P** (the port's own UI); the lists
      These have no cursor: their spots are not on San Van's map.
    A row's details panel (the challenge's description) has one choice, Set Up Party; picking it (`party:<event>:<index>`,
    `PauseFrontEnd::party_pick`) opens the settings page in the map's place. B on the map: the crossbar.
-   Skate 2: Party Play has no Skate 2 challenges (only the Online Challenge Map's Skate 2 tab), so there is no Skate 2 tab.
+   Skate 2: Party Play has no Skate 2 challenges (only the Online Challenge Map's New San Van parts, research/ONLINE.md), so there is no Skate 2 tab.
 2. **One settings page** (`assets::PartyPlaySetupScreen`, party_play_setup.hpp), drawn on the user's widened Mods card
    (`assets/art/other_panel/other_panel.png`) by `PauseMenuHost::render_settings_grid` (the Mods > Other renderer, generalized):
    - left: Challenge (the event and spot; A goes back to the map), Players (2..4; Better Party Play 1..4), Better Party Play's
