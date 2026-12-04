@@ -184,4 +184,11 @@ struct Skate1LightmapRamp {
 std::vector<std::pair<std::string, Skate1MaterialRule>> read_skate1_material_rules(const std::filesystem::path& data_dir, std::span<const std::string> shaders,
                                                                                    std::optional<Skate1LightmapRamp>* ramp = nullptr);
 
+// ==== skate 1 lighting ==== Skate 1's sun, the unit vector toward it (RECOVERED: RenderMan's render-params update, Skate 1 source
+// sk8/code/render/renderman.cpp, normalizes the `rendering` collection's LightPosition (generated Attrib::Gen::rendering: float[3]) into
+// vLightDir, which the world, character and sky programs light with). The disc's `default` collection: (0.798, 0.444, 0.408), 26 degrees
+// up; it agrees with the baked shadows (the Cathedral plaza's fall away from +x +z). The port's world axes are Skate 1's (as Skate 2's
+// sun vector, research/SKATE2_WORLD.md 3e). nullopt when the database or the field is missing or zero.
+std::optional<std::array<float, 3>> read_skate1_sun(const std::filesystem::path& data_dir);
+
 } // namespace skate3::assets

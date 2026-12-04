@@ -150,7 +150,7 @@ LIVE AREAS (as of 2026-11-30; the latest entry for each is in full below; GitHub
   its Graphics tab (the Graphics Overhaul per edit, Render Video's supersampling / MSAA / 16x textures / motion blur).
   research/REPLAY_STUDIO.md.
 - Mods: DEBUG CAMERA TOGGLE, DRIFTY'S feature/ce-mods-nov26 MERGED (pushed); then WATER SHADER OFF + DEBUG CAMERA WITHOUT THE MOD
-  (committed on branch `optimization`, not merged into main). Media Controls, Neon Indicators, custom cosmetics are footnotes.
+  (59f76ae7, merged into main with EVERYTHING MERGED + PLAYTEST). Media Controls, Neon Indicators, custom cosmetics are footnotes.
 - Camera / clock: NO BIG-AIR SLOW MOTION (pushed).
 - Bug fixes 2026-11-30 (Quit Session confirm, Challenge Options icon, spectating, Mods > Other + MSAA, F10 last run, HUD Colours gaps): BUG FIXES OF
   2026-11-30, merged into main ee07d35e, pushed; in playtest 689175.
@@ -165,6 +165,27 @@ LIVE AREAS (as of 2026-11-30; the latest entry for each is in full below; GitHub
 - Entries below that say "not pushed" / "not merged" (online, cosmetics, launcher, Drifty merge, Skate 1, Skate 2, cosmetics meshes, rings multi-select, Skater XL grinds, Performance Mode, the ocean, frame feature variants, bug fixes 2026-11-30, Skate 1 / 2 / marquee items, the backpack and item codes, the replay editor rework, no story / max board sales, Drifty's DLC link and Glow Painter paint) are out of date: everything up to the 2026-12-02 merge of Drifty's 4a4a49ba is pushed.
 
 ENTRIES, NEWEST FIRST
+
+LIGHTING FIXES: SKATE 1 / 2 DYNAMIC LIGHTING + ONE SAN VAN LIST (2026-12-04, branch `lighting-fixes` from main 4fb1112d, worktree
+skate3-ce-blender-challenges, ce-mods-a; user: "dynamic lighting on skate 1 and 2 map have weird lighting issues, also small bug why is san
+val listed twice get rid of san vanelona (skate.)"). Details: research/SKATE1_WORLD.md 4b, research/SKATE2_WORLD.md 3g.
+- San Van twice: Drifty's Skate 1 Spot Battles merge (97f827a4) added a second Skate 1 Locations entry, "San Vanelona (Skate.)" (its 16
+  free-skate starts); main.cpp no longer adds it. "San Van" (34 places) stays (assets::skate1_free_skate_starts is now unused).
+- Cause: map.frag host_dynamic took the baked sun shadow and sky occlusion from the RAW rgb of the lightmap texture; Skate 1 / 2 pack four
+  surfaces' grey lightmaps in its channels (the material's channel selects its own), so other surfaces' shadows showed (streaks, smudges).
+  And these worlds draw at world exposure 1 with lightmaps 1.5..3 x Skate 3's, so the Skate 3-scale live light made Skate 1 half as bright.
+- Fix: a FLAG_SKATE2_LIGHTMAP material gives Dynamic Lighting its decoded `lightmap` x host_foreign_baked_scale k (Skate 1 0.7, Skate 2
+  0.33 = 0.45 / the game's sunlit ground, measured in the lit path), and the live light comes back / k (baked_scale_live). Skate 3 and
+  custom-map pixels: k = 1, unchanged. Skate 1 also gets its own sun (it had University's): assets::read_skate1_sun (rendering `default`
+  LightPosition 0.798, 0.444, 0.408) -> debug_viewer skate1_sun -> world_sun() / FrameParams::world_sun (log SKATE1_SUN, A/B
+  SKATE3_SKATE1_SUN=0). district_check: --skate1-attrib prints array fields; --skate1-near / --skate2-near ... `normals`.
+- Checked (hidden, Easy, scratch profile; scratchpad light_shots.ps1): Skate 1 Cathedral plaza and Skate 2 Old Town, two views each, DL off /
+  on: on now matches off (the tower's baked shadow back, no blotches or smudges, same brightness); University DL on = main's exe, 0 px
+  (paused); logs: no "San Vanelona (Skate.)" list, SKATE1_WORLD 34 teleports. host_graphics_check: new Skate 2 shadow / brightness model
+  (reads the shader's constants). ctest 239/239. Committed on `lighting-fixes` (user: "Commit it"); not merged into main, not pushed.
+- NOT checked: the user's exact spots (a Skate 1 indoor pool, an Old Town street); night / custom-sky Dynamic Lighting on these maps.
+  Skate 2's sunlit streets are near-white with Dynamic Lighting OFF too (its PostFX auto exposure / eExposure layer is not ported,
+  SKATE2_WORLD.md 3b); Dynamic Lighting now keeps that brightness instead of its own darker level.
 
 EVERYTHING MERGED + PLAYTEST (2026-12-03 evening, CE main session; user: "pull anything uncommitted/unmerged from any branch or
 upstream on GitHub into here drifty should have some Shi about the skate 2 dlc maps so, merge it all build playtest")
@@ -299,7 +320,8 @@ used retail while in graphics overhaul, also can you make it so you don't need t
   --mod graphics-overhaul=off --debug-camera-test: DEBUG_CAMERA on, spawn on board.
 - NOT checked: the rows by hand in the game, the pad chord on a real controller (only its unit test), pools / fountains with
   Water Shader off (same switch as the sea's, not shot).
-- Committed on `optimization` on the user's word ("Commit it"); not merged into main, not pushed.
+- Committed 59f76ae7 on `optimization` on the user's word ("Commit it"); merged into main by the CE main session (EVERYTHING
+  MERGED + PLAYTEST).
 
 PAINTED LIGHTS PACKED IN SKATE 3.EXE + NO SESSION MARKER IN CHALLENGES (2026-12-02 night, CE main session; user: "erm driftys street
 lights still dont work", "the set marker when spawn in online is great but it sets it at the start of every challenge too, remove it

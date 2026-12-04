@@ -405,6 +405,16 @@ int main(int argc, char** argv) try {
             if (argc < 5) continue;
             const auto f = db.resolve_field(c, std::string_view(argv[4]));
             if (!f || !f->value) continue;
+            if (f->value->array) { // an array field (e.g. rendering LightPosition, Skate 1's sun): its items as floats
+                std::printf("  %-44s %s = [", db.name(c.key).c_str(), argv[4]);
+                for (const auto& item : f->value->array->items)
+                    for (std::size_t k = 0; k + 4 <= item.size() && k < 16; k += 4)
+                        std::printf(" %g", std::bit_cast<float>(std::uint32_t(item[k]) << 24 | std::uint32_t(item[k + 1]) << 16 |
+                                                                std::uint32_t(item[k + 2]) << 8 | item[k + 3]));
+                std::printf(" ] (%u items, owner %s)\n", f->value->array->count, f->owner ? db.name(f->owner->key).c_str() : "-");
+                ++shown;
+                continue;
+            }
             const auto raw = f->value->raw;
             float v[4]{};
             for (std::size_t k = 0; k < 4 && (k + 1) * 4 <= raw.size(); ++k) {
@@ -460,6 +470,34 @@ int main(int argc, char** argv) try {
                     boxes[m].lo[c] = std::min(boxes[m].lo[c], v);
                     boxes[m].hi[c] = std::max(boxes[m].hi[c], v);
                 }
+        }
+        if (argc >= 8 && std::string_view(argv[7]) == "normals") {
+            // the vertex normals of the level triangles near the point (|geometric normal y| > 0.9): how many store an upward and how
+            // many a downward normal, by shader. A ground seen from above wants upward normals (Dynamic Lighting lights by them).
+            struct Count { std::size_t up = 0, down = 0, agree = 0; };
+            std::map<std::string, Count> by_shader;
+            for (std::size_t i = 0; i + 3 <= g.indices.size(); i += 3) {
+                const auto& a = g.vertices[g.indices[i]];
+                const auto& b = g.vertices[g.indices[i + 1]];
+                const auto& d = g.vertices[g.indices[i + 2]];
+                const float cx = (a.position[0] + b.position[0] + d.position[0]) / 3.f, cy = (a.position[1] + b.position[1] + d.position[1]) / 3.f,
+                            cz = (a.position[2] + b.position[2] + d.position[2]) / 3.f;
+                if (std::abs(cx - px) > reach || std::abs(cy - py) > reach || std::abs(cz - pz) > reach) continue;
+                const double e1[3]{b.position[0] - a.position[0], b.position[1] - a.position[1], b.position[2] - a.position[2]};
+                const double e2[3]{d.position[0] - a.position[0], d.position[1] - a.position[1], d.position[2] - a.position[2]};
+                const double x[3]{e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]};
+                const double xl = std::sqrt(x[0] * x[0] + x[1] * x[1] + x[2] * x[2]);
+                if (xl < 1e-9 || std::abs(x[1] / xl) < 0.9) continue;
+                const float ny = a.normal[1] + b.normal[1] + d.normal[1];
+                const std::string shader = a.material >= 1 && a.material <= district.map.materials.size() && district.map.materials[a.material - 1].retail
+                                               ? district.map.materials[a.material - 1].retail->shader : std::string("-");
+                auto& c = by_shader[shader];
+                (ny > 0.f ? c.up : c.down) += 1;
+                if ((ny > 0.f) == (x[1] > 0.0)) ++c.agree; // the stored normal on the cross(p1 - p0, p2 - p0) side
+            }
+            for (const auto& [shader, c] : by_shader)
+                std::printf("  %-40s level triangles: normal up %zu, down %zu (on the cross product's side: %zu)\n", shader.c_str(), c.up, c.down, c.agree);
+            return 0;
         }
         if (argc >= 8 && std::string_view(argv[7]) == "decals") {
             // the decal patches near the point: per mesh with a decal texture, the triangles whose decal coordinate lies in 0..1 (where

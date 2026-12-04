@@ -4818,26 +4818,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         if(mission_entries_enabled)mission_host=std::make_unique<viewer::host::MissionHost>(viewer::host::resolve_demo_asset(mission_bundle),mission_inspect,worlds.district_of(options.map),false,session.active||!kCareerStory);
         if(mission_host)mission_host->set_worlds(&worlds); // ==== worlds ====
         if(mission_host)mission_host->set_custom_maps(custom_districts); // ==== custom maps ==== their Locations rows travel to the .blend
-        if(mission_host){
-            static const auto skate1_locations=[]{
-                missions::MapDistrict district;
-                district.title="San Vanelona (Skate.)";
-                district.world=std::string(assets::kSkate1WorldStem);
-                if(const auto data=assets::find_skate1_data())try{
-                    for(const auto& stop:assets::skate1_free_skate_starts(*data)){
-                        const auto& location=stop.location;
-                        missions::MapLocation row{"fe:skate1_"+location.name,stop.title,
-                                                  "Travel to "+stop.title+" in San Vanelona.",location.name};
-                        for(std::size_t i=0;i<4;++i)std::copy(location.rows[i].begin(),location.rows[i].end(),row.transform.begin()+i*4);
-                        row.transform[15]=1.f;
-                        district.locations.push_back(std::move(row));
-                    }
-                }catch(const std::exception& e){std::cout<<"SKATE1_WORLD teleports unavailable: "<<e.what()<<'\n';}
-                std::cout<<"MISSION_MAP San Vanelona (Skate.) locations "<<district.locations.size()<<'\n';
-                return district;
-            }();
-            if(!skate1_locations.locations.empty())mission_host->add_map_district(skate1_locations);
-        }
+        // ==== skate 1 world ==== Drifty's Skate 1 Spot Battles merge (97f827a4) also listed Skate 1's free-skate starts as a second
+        // entry, "San Vanelona (Skate.)"; removed (user 2026-12-03: "why is san val listed twice get rid of san vanelona (skate.)"):
+        // Skate 1's one list is "San Van" below.
         // ==== skate 2 world ==== San Vanelona's teleports in the Locations tab: Skate 2's own pause Map groups (Landmarks, Plazas, Skate
         // Parks, Spawn Points: missions/skate2_challenge.hpp skate2_teleport_groups), each place at its start locator in BAM_Sim.loc. A row
         // teleports in San Vanelona and travels there from a Skate 3 district (MissionHost::add_map_district). One entry, "New San Van"
