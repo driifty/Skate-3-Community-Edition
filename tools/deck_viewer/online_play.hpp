@@ -92,7 +92,11 @@ struct ChallengeInfo {
     // with the same map (file and box names) are offered its games. The round host runs the retail game of its type with the
     // box in place (online_challenge.hpp load_custom).
     bool custom = false;
-    bool session_spot = false; // a custom Spot Battle box that is a Session Spot (CumulativeScoring): its own heading in the list
+    bool session_spot = false; // a Spot Battle (retail or a custom box) that is a Session Spot (CumulativeScoring): its own heading in the list
+    // ==== Skate 1 Spot Battles ==== one of Skate 1's own Spot Battles in San Van (skate1_party_play.hpp; `name` "skate1_<id>", map
+    // Skate 1's world stem in lower case, key this port's own): the round host runs the retail Spot Battle graph with the battle's own
+    // data and volumes (online_challenge.hpp load_skate1), as Party Play does.
+    bool skate1 = false;
 };
 
 // The challenge types the port runs (TU3's own graphs, as Party Play runs them) and their type on the wire; nullopt for
