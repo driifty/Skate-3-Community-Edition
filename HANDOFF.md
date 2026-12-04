@@ -1,3 +1,41 @@
+SPOT BATTLES: A ONE-TRICK SPOT BANKS THE TRICK AT ITS LANDING (2026-12-04, branch `clean-grade`, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "in maps like library exit its a 1 trick thing so even holding a nose manual
+  drops the score", asked: the turn should end at the land; "find what makes this different from maloof edge as there you can hold
+  a manual and it will not drop the points").
+- RECOVERED (IDA, research/SCORING_1TO1.md "manuals_are_connectors"): at a challenge's start TU3 (8256C840) puts the global data's
+  Bool Hash_0661A17AA0E5C774 (no name string) in every player's manuals_are_connectors; not set = unchanged (true); the end
+  (8256CAB0) sets true. Library Exit and the other base-game plain Spot Battles set it false (a landed trick banks 8 frames after
+  its landing even into a manual, NumSequencesToEndTurn 1 ends the turn); Maloof Edge and every DLC spot, the Session Spots,
+  S.K.A.T.E., Hall of Meat do not set it; the 1-Ups and Aletown Alley set true; the career's Own the Spot sets false.
+- Port: missions ChallengeDatabase::set_field / manuals_are_connectors (a "Hash_<16 hex>" name is a key); Party Play host and the
+  online round host take the rule at the start (custom map plain Spot Battle boxes: off, Session Spot boxes: not set), the career
+  ChallengeBridge at start / stop; main.cpp's score feed ANDs the three; ChallengeManager.SetManualsAreConnectors now applies for
+  TU3's graphs too. Challenge lab: --all-fields, --manuals; its scripts take volume ids as strings and post sequencecomplete as
+  the game does. ctests manuals_rule_ots_univ_04_ol / _ots_univ_10_ol / _1up_univ_02.
+- Checked: build clean, ctest 244/244 (the party_play_* and online_challenges_lab runs too); challenge lab (Library Exit's graph:
+  one sequence ends the turn with its full score, also when it ends outside the spot); hidden Party Play at Library Exit (bug-fix
+  test folder, --party-play ots_univ_04_ol:player, a kickflip then a held nose manual): "manuals do not keep a combo going", the
+  kickflip banks 123 two ticks after its landing, the Nose Manual comes after as its own trick, the turn ends with 123. NOT tried:
+  Maloof Edge in game (DLC world), online, career Own the Spot in game, a real pad.
+- State: uncommitted on `clean-grade` with the HUD multiplier / clean grade work (commit only on the user's word).
+SCORING: THE HUD SHOWS THE MULTIPLIED COMBO; ONE CLEAN GRADE (2026-12-04, branch `clean-grade` from CE main 13561b8c, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "fakie points are still too low ... only broken in carreer", "your
+  calculating sketch and cleans completly wrong i think you might be stacking clean and sketchy points?", "cleans are like too
+  ez to get").
+- HUD number: TU3's trick HUD shows Scoring2 +0x24 = int(multiplier x combo) (RECOVERED with IDA: FillPhysOut 82DA42D0..4324,
+  PhysOutModule_Hud::Update 82775750 -> TricksBackEnd +0x90 -> GetGeneralInfo 825C2D90 [0]); the port showed the plain combo,
+  so at x1.5 / x2 / x3 (free skate, career) its numbers were 1/1.5 .. 1/3 of retail's while the line took the multiplied bank.
+  Party Play / online / 1-Ups run with the multiplier off, hence "only career". src/scoring.cpp fill_state + the bank-tick hold.
+- Clean grade: one grade on the first ground tick after touchdown (graph_skater.cpp score_landing_wait 1); the second-tick
+  regrade (Rounds 5-7, no TU3 evidence) is gone: it made 7 of the user's 71 moving landings CLEAN and let the HUD label (first
+  grade) disagree with the points (second grade). The scorer never stacks clean and sketchy.
+- Fakie itself: no bug found (career-mode scripted runs: fk=1 after a 180 for regular and goofy, fakie heelflip 100 x 1.25).
+- research/SCORE_PARITY_CLIPS.md "Round 10"; tests/scoring_retail_tests.cpp "HUD multiplier".
+- Checked: build clean, ctest 241/241 (HUD multiplier: x1.50, heelflip 100 shows 150, bank holds 165, line +165); hidden replays
+  (bug-fix test folder): research/demo/clip_ride.txt identical but the one 3.1-deg near miss (220 CLEAN -> 200); fakie script
+  in real time with HUD shots: "FAKIE x1.5 10" for the fakie ollie (6.875 x 1.5), "206 / LINE: 387" for the fakie heelflip.
+  NOT tried by hand on a pad, not compared against a retail clip at x2 / x3.
+- State: uncommitted on `clean-grade` (commit only on the user's word).
 CUSTOM MAP TITLES: THE LISTS READ THE MAP AS SAVED (2026-12-04, branch `custom-map-titles` from CE main 095cbddc, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "blender plugin bug name Session name is set to Snow Sesh but ingame it doesnt
   show up properly ingame").

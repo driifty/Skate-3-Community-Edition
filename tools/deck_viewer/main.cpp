@@ -10933,7 +10933,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     score_feed.set_units(menu->game_settings().units); // ProfileBackEnd +0xA8 for "{0:distance.N}" (ProcessDistance 824FE848)
                     assets::TrickDisplayEvents events{};
 #if defined(SKATE3_HAS_MISSIONS)
-                    score_feed.manuals_are_connectors=!(online_host&&online_host->running())||online_host->manuals_connect(); // ==== online ==== the running round's rule for the local skater
+                    score_feed.manuals_are_connectors=(!(online_host&&online_host->running())||online_host->manuals_connect()) // ==== online ==== the running round's rule for the local skater
+                        &&(!(party&&party->running())||party->manuals_connect()) // ==== manuals connect ==== Party Play: the challenge's rule (Library Exit: off)
+                        &&(!challenge_bridge||challenge_bridge->manuals_connect()); // ==== manuals connect ==== a career challenge's rule (Own the Spot: off)
                     // ==== online ==== Spot Battle and 1-Up score without the multiplier. ==== Party Play ==== a local party's game
                     // too (user, 2026-11-26: "in party play points shouldnt have multipliers"; the trick display shows none)
                     score_feed.reward_delay_extra=0; /* the reward must land before the combo banks or the HUD never shows CLEAN */score_feed.multiplier_active=score_multiplier&&!(party&&party->running())&&(!(online_host&&online_host->running())||online_host->multiplier_active()); // ==== score parity ==== score_multiplier = off

@@ -1412,13 +1412,16 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
             I.score_landing = landing;
             I.score_landing_pending = false;
         } else {
-            // Graded on the first ground tick after touchdown and, when that is not clean, again on the second: the port's
-            // deck velocity needs about one tick more than TU3's to turn onto the board (near misses 3.3-4 deg off on the
-            // first tick, 1.1-1.7 on the second, the range of the retail recording's first ground tick; held grabs and
-            // dark-catch flick-outs land CLEAN as in the user's RPCS3 clips). The scorer's air reward fires two ticks after
-            // the touchdown and keeps the last grade it saw, so both are in time. Each grade uses that tick's deck motion
-            // and contact normal and the touchdown's air spin. INFERRED, not traced in TU3. Like `landing` (reset every
-            // tick), the grade is published only on the tick it is taken.
+            // Graded once, on the first ground tick after touchdown (Round 3: the port's deck velocity needs about one tick
+            // more than TU3's to turn onto the board; the retail recording's first-ground-tick values sit in the port's
+            // next-tick range; held grabs and dark-catch flick-outs land CLEAN as in the user's RPCS3 clips), with that
+            // tick's deck motion and contact normal and the touchdown's air spin. INFERRED, not traced in TU3. The scorer's
+            // air reward fires two ticks after the touchdown, so the grade is in time. Like `landing` (reset every tick),
+            // the grade is published only on the tick it is taken.
+            // 2026-12-04 (user: "cleans are like too ez to get", "your calculating sketch and cleans completly wrong"): the
+            // second-tick regrade of Rounds 5-7 is gone. It gave a landing that missed CLEAN a second try a tick later (7
+            // of the user's 71 moving landings), with no TU3 evidence, and the HUD label kept the first grade while the
+            // points took the second: SKETCHY or no label on screen with the clean x1.1 paid.
             I.score_landing.landing_data_167 = false;
             if (I.score_landing_pending) {
                 if (category != 1u) { // bounced straight back off the ground: the touchdown tick's grade
@@ -1446,8 +1449,8 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
             }
             if (entry) {
                 I.score_landing_pending = true;
-                I.score_landing_wait = 2; // Round 7: the first clean of the first two ground ticks; both are graded before
-                                          // the air reward (TU3's two ticks), so CLEAN reaches the HUD before the combo banks
+                I.score_landing_wait = 1; // one grade, before the air reward (TU3's two ticks), so CLEAN reaches the HUD
+                                          // before the combo banks and the label is the grade the points take
                 I.score_landing_spin = I.air_state.spin_speed;
                 I.score_touchdown = landing;
             }

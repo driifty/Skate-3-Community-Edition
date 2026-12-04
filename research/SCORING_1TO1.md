@@ -199,6 +199,22 @@ whether a manual keeps a combo alive: false ends the combo 8 ground frames after
 82DAB2A8) and gives the manual no points while that combo is open (UpdateManual 82DAA8E0). Until 2026-11-05 the port
 defaulted it to false, which is the "scoring drops when I manual" report.
 
+RECOVERED 2026-12-04 (IDA on tu3-mapped.bin; user: "in maps like library exit its a 1 trick thing", "find what makes this
+different from maloof edge as there you can hold a manual"). The writers of the row byte +0x74 (a byte-store scan near the
+player table 0x83067060): the Lua native 828443F8 (stb of its bool argument); the player-row resets 82621DD0 / 82621F60 /
+82622500 / 826226B0 and 82519538 (1); a save / restore at 825FAFF0; the challenge activity's start 8256C840 and end
+8256CAB0; the street contests' connector volumes AdjustManualConnector 8256CB60 (a per-player count: the first volume entered
+sets 1, the last one left sets 0). 8256C840 looks up the Bool Hash_0661A17AA0E5C774 (no name string in the data) in the
+activity's data; when the record sets it, every player's row takes it, else nothing changes; 8256CAB0 sets every row back
+to 1. The records (challenge_lab --all-fields / --manuals): set false in the global data of the base game's plain Spot
+Battles (univ_01..05, dwtn_01..04 and 06, indu_01..05, Library Exit = ots_univ_04_ol) and of the career's Own the Spot
+(ots_univ_04, ots_dwtn_02 ...); set true for every 1-Up and Aletown Alley (ots_dwtn_05_ol, ten sequences); not set for the
+Session Spots, every DLC spot (Maloof Edge ots_mmcn_01_ol ...), S.K.A.T.E. and Hall of Meat. So at Library Exit a landed
+trick banks 8 frames after its landing even into a nose manual and the turn ends with it; at Maloof Edge the manual keeps
+the combo. The port: missions ChallengeDatabase::manuals_are_connectors, applied by the Party Play host, the online round
+host and the career's ChallengeBridge at the challenge's start (back to true at its end); SetManualsAreConnectors is
+honoured for TU3's graphs too (it was Skate 2 graphs only). ctests manuals_rule_*.
+
 ### HUD clean / sketchy (TricksBackEnd, RECOVERED)
 
 GetGeneralInfo 825C2D90 returns [2] = TricksBackEnd +152 (sketchy) and [3] = +153 (clean). sub_82773C00 copies the finished

@@ -375,8 +375,8 @@ public:
 
         assets::TrickDisplayInput next = input;
         next.available = true; // the movie hides its root until RefreshTrickName and fades its own score
-        // ==== score parity ==== the landing grade reaches the HUD label as soon as it is taken (1-2 ground ticks after the
-        // touchdown, research/SCORE_PARITY_CLIPS.md Round 7), while the combo's score is still up: the movie draws CLEAN /
+        // ==== score parity ==== the landing grade reaches the HUD label as soon as it is taken (the first ground tick after
+        // the touchdown, research/SCORE_PARITY_CLIPS.md Round 7 / Round 10), while the combo's score is still up: the movie draws CLEAN /
         // SKETCHY only for a score above 0 and the scorer's reward can come on the tick the combo banks. The points still
         // take the grade at the reward (same rule as check_air_reward).
         if (out.landing_analyzed && !landing_seen_ && s.hud_points > 0) {
