@@ -172,8 +172,8 @@ raw = ((pending + air) + seq) -> scale < 1 ? raw x scale : raw -> meters -> EndS
 |---|---|---|---|
 | filtered state | PhysOut_Filtered | graph skater FilteredState (82DE5BA0 port) | REF |
 | physics state / category | State +0x10 / +0x0C | the state selector | REF |
-| anim name + bits | AnimOutTrickData | motion score packet (ScoringTrick name + Score bits); grab name with bit 25 (Skate 2 port's adapter rule); handplant name with bit 24 | REF / INFERRED / HOST |
-| switch / fakie | animation +0x9D / +0x9B | packet riding_switch / riding_fakie | REF |
+| anim name + bits | AnimOutTrickData (PhysOut_Trick mCurrentAnimData, copied by Update5_ProcessOutput 82DB7974..7980 from the AnimOut packet of the PREVIOUS animation tick) | the PREVIOUS tick's motion score packet (ScoringTrick name + Score bits; score_feed.hpp AnimOutScoring, vari fix 2026-12-04); grab name with bit 25 (Skate 2 port's adapter rule); handplant name with bit 24 | REF / INFERRED / HOST |
+| switch / fakie | animation +0x9D / +0x9B (82DB7A64..7AA4 copy AnimOut +0x2883 / +0x2884 of the previous animation tick) | the previous tick's packet riding_switch / riding_fakie | REF |
 | grind scorable | Filtered +0x30 | publication Grinds 152 | REF |
 | reverting | State +0x46 | physics state 102 RevertGround | INFERRED |
 | runout request, retrieving board | State +0x4E, OffBoard +0x143 | publication State 78, OffBoard 323 | REF |

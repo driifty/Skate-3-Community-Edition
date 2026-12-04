@@ -1,3 +1,17 @@
+VARI FIX: THE FLIP BEFORE A QUICK DARK CATCH NOW SCORES (2026-12-04, branch `vari-fix`, worktree ..\skate3-ce-vari-fix; tester: goofy
+  "Nollie 360 Hardflip Dark Catch 360 ... 809 points instead of the expected 1,182", "Nollie Laserflip Dark Catch 360 ... 735 instead of
+  1,148"; the user's clips CONSOLE POINTS.mp4 / recomp points.mp4).
+- Cause: TU3's scorer runs inside the physics tick (Update5_ProcessOutput 82DB6EC0) and copies the trick data and stance bytes from the
+  AnimOut packet of the PREVIOUS animation tick (82DB7974..7980, 82DB7A64..7AA4). score_feed.hpp fed this tick's graph output, so a flip
+  whose dark catch starts on the first air tick (B held through the pop) never reached the Air collector: the port showed "<Flip> Dark
+  Catch" with no flip line and lost 300 / 275 x 1.375. Not goofy-specific.
+- Fix: score_feed.hpp AnimOutScoring keeps the tick's AnimOut fields (trick / grab / handplant names, Score bits, switch, fakie, regular)
+  for the next tick; the module, the trick display and the online HUD record read those. Physics inputs unchanged.
+- Checks: new ctest `score_feed_goofy_dark_catch` (tools/deck_viewer/score_feed_tests.cpp): goofy fakie-nose-manual airs score the flip
+  and add 1,183 / 1,148 HUD points (console 1,182 / 1,148); the old timing gives +770 (the tester's 809 with the manual). Hidden A/B
+  (main exe vs fix, goofy + regular, 12 pads): banked combos identical except the B-from-the-pop dark catch (flip now scored).
+  NOT checked by hand in the game. research/SCORE_PARITY_CLIPS.md Round 9.
+
 DEMOS VERIFY FROM THEIR REAL START SPOT (2026-12-03, branch `demo-verify-tick0`, worktree ..\skate3-ce-demo-verify, from CE main 4fb1112d;
   found by the Realistic Mod side session: a scripted `--script-realtime` recording "DEMO differs from tick 0", the stock exe too).
 - Cause: f523bdcf's University start (TU3 plaza spot, plain starts only) and last-position start are chosen in run_viewer and were not in

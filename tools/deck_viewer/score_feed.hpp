@@ -49,6 +49,26 @@ struct ScoreFrame {
     std::uint8_t entities_under = 0;               // living world: bit 0 pedestrians, 1 vehicles, 2 AI skaters
 };
 
+// ==== vari fix ==== The animation side of the scorer's input: the trick data and stance bytes of one AnimOut packet.
+// TU3's ScoreModule runs inside the physics tick (PhysicalPlayerHiLOD::Update5_ProcessOutput 82DB6EC0), which copies them from
+// the AnimOut packet the PREVIOUS animation update published (RECOVERED): the trick data at 82DB7974..7980 (AnimOutPhysIn +0x2898
+// -> PhysOut_Trick mCurrentAnimData, read by ProcessAnimData 82DAC498) and the stance bytes at 82DB7A64..7AA4 (+0x2883 ->
+// PhysOut_Animation +0x9D switch, +0x2884 -> +0x9B fakie, +0x2886 -> +0x9E regular; read by AirCollector::Enter 82DA8078,
+// RewardAirSequence 82DA31F8 and the HUD's TricksBackEnd). A physics tick reads the packet of the animation tick before it
+// (graph_skater.cpp: "AnimOut stance byte of this tick (Processed2468 bit20 next tick)"). The viewer's TickOutput carries THIS
+// tick's packet, so the feed keeps it one tick and scores with the previous one. Without the delay a flip whose dark catch
+// starts on the first air tick (B held through the pop) was never seen in the air and only the catch scored.
+struct AnimOutScoring {
+    std::optional<anim::AttributeName> trick, grab, handplant;
+    std::string trick_name, grab_name, handplant_name;
+    std::uint32_t flags = 0;
+    bool riding_switch = false, riding_fakie = false, regular_stance = false;
+    static AnimOutScoring of(const TickOutput& out) {
+        return {out.score_trick, out.score_grab, out.score_handplant, out.score_trick_name, out.score_grab_name,
+                out.score_handplant_name, out.score_flags, out.riding_switch, out.riding_fakie, out.regular_stance};
+    }
+};
+
 // Per-tick facts the mission objectives read (ObjectiveLocomotion / Wipeout / Tricks natives; S2 objective_natives.rs
 // semantics, INFERRED for Skate 3). Produced from the scoring module, never from controller input.
 struct MissionTelemetry {
@@ -159,13 +179,15 @@ public:
         in.wheels_in_contact = f.wheels_in_contact;
         // PhysOut_Trick current animation (AnimOutTrickData): the ScoringTrick name and the Score bits (REF motion.score_packet);
         // a ScoringGrabs descriptor enters through bit 25 (Skate 2 port's adapter, INFERRED); a ScoringHandplant name
-        // through bit 24 (HOST).
-        in.anim_bits = out.score_flags;
-        if (out.score_trick) in.anim_name = out.score_trick_name;
-        else if (out.score_grab) { in.anim_name = out.score_grab_name; in.anim_bits |= 0x02000000u; }
-        else if (out.score_handplant) { in.anim_name = out.score_handplant_name; in.anim_bits |= 0x01000000u; }
-        in.switched = out.riding_switch; // animation +0x9D (REF packet riding_switch)
-        in.fakie = out.riding_fakie;     // animation +0x9B (REF packet byte 10372)
+        // through bit 24 (HOST). ==== vari fix ==== the previous animation tick's packet, as TU3's physics tick copies it
+        // (AnimOutScoring above); this tick's goes to the next tick.
+        const AnimOutScoring& a = anim_out_;
+        in.anim_bits = a.flags;
+        if (a.trick) in.anim_name = a.trick_name;
+        else if (a.grab) { in.anim_name = a.grab_name; in.anim_bits |= 0x02000000u; }
+        else if (a.handplant) { in.anim_name = a.handplant_name; in.anim_bits |= 0x01000000u; }
+        in.switched = a.riding_switch; // animation +0x9D <- AnimOut +0x2883 (REF packet riding_switch)
+        in.fakie = a.riding_fakie;     // animation +0x9B <- AnimOut +0x2884 (REF packet byte 10372)
         in.grind_id = static_cast<scoring::ScorableId>(f.grind_scorable);
         in.reverting = f.physical_state == 102u; // State +0x46 is set by RevertGround (INFERRED)
         const auto v3 = [](const std::array<float, 3>& a) { return scoring::Vec3{a[0], a[1], a[2]}; };
@@ -285,7 +307,8 @@ public:
         // The trick name: PhysOutModule_Hud::Update 82775328 feeds the trick index, spins and body flips into the
         // TricksBackEnd, TrickDisplayManager::Update 825E4F40 composes the name and calls RefreshTrickName (a new entry)
         // or RefreshTrickNameOnly (= CurrentTrickModified, the newest entry renamed) (research/BODY_TRICKS.md).
-        const auto named = display_->tick({&s, &module_->events(), out.riding_switch, out.riding_fakie, out.regular_stance});
+        // ==== vari fix ==== the stance bytes the HUD's TricksBackEnd reads are PhysOut's: the previous animation tick's packet.
+        const auto named = display_->tick({&s, &module_->events(), anim_out_.riding_switch, anim_out_.riding_fakie, anim_out_.regular_stance});
         if (named.new_trick || named.modified_trick) {
             events.new_trick = named.new_trick; events.modified_trick = named.modified_trick;
             name_ = display_->name();
@@ -340,7 +363,7 @@ public:
                 r.landed_drop = online_hud::held(-s.finished.air_total_height_gain, online_hud::max_distance);
             }
             r.aerial = s.hud.air_filled || s.hud.hippy_jumping;
-            r.switched = out.riding_switch; r.fakie = out.riding_fakie;
+            r.switched = anim_out_.riding_switch; r.fakie = anim_out_.riding_fakie; // ==== vari fix ==== as the trick display
             r.spins = std::clamp(s.hud.hippy_jumping ? s.hud.hippy_spin_180 : s.hud.air_spin_180, -online_hud::max_spins, online_hud::max_spins);
             r.flips = std::clamp(s.hud.hippy_jumping ? 0 : s.hud.air_body_flips, -online_hud::max_flips, online_hud::max_flips);
             r.multiplier = std::max(0.f, online_hud::held(shown_multiplier(s.multiplier), online_hud::max_multiplier));
@@ -377,7 +400,7 @@ public:
         // for (0,1,_,0), and nothing for (1,1) or (0,0) (research/TRICKDISPLAY2_HUD.md; tests/rendering/hud_colour_dump walks all
         // eight). The flag meanings are UNKNOWN; these inputs produce the matching label (PROVISIONAL). (Until 2026-11-30 this was
         // {sw, sw || fk}: fakie showed, switch never did, because (1,1) is the empty state.)
-        bool sw = out.riding_switch, fk = out.riding_fakie;
+        bool sw = anim_out_.riding_switch, fk = anim_out_.riding_fakie; // ==== vari fix ==== PhysOut's (previous animation tick)
         if (sw && fk) sw = fk = false;
         next.stance = {sw, fk, false, false};
         next.localized_trick_name = name_;
@@ -416,12 +439,13 @@ public:
                     << ',' << f.deck_position[2] << '\t' << out.wheel_normal[0] << ',' << out.wheel_normal[1] << ',' << out.wheel_normal[2]
                     << '\t' << f.deck_velocity[1] << '\t' << f.deck_forward[1] << '\t' << landing_diag(out, f)
                     // Diagnostic (score parity): the stance the module reads (anim +0x9D switch, +0x9B fakie) and the stance byte.
-                    << "\tsw=" << (in.switched ? 1 : 0) << " fk=" << (in.fakie ? 1 : 0) << " reg=" << (out.regular_stance ? 1 : 0)
+                    << "\tsw=" << (in.switched ? 1 : 0) << " fk=" << (in.fakie ? 1 : 0) << " reg=" << (anim_out_.regular_stance ? 1 : 0)
                     // Diagnostic (score parity): deck heading and deck travel direction (deg, atan2(x, z)) and planar speed.
                     << "\tdy=" << std::atan2(f.deck_forward[0], f.deck_forward[2]) * 57.29578f
                     << " vy=" << std::atan2(f.deck_velocity[0], f.deck_velocity[2]) * 57.29578f << '\n';
         }
         input = std::move(next);
+        anim_out_ = AnimOutScoring::of(out); // ==== vari fix ==== this tick's packet: what the next physics tick reads
         return changed;
     }
 
@@ -675,6 +699,7 @@ private:
     bool clean_ = false, sketchy_ = false, was_teleporting_ = false;
     bool landing_seen_ = false; // ==== score parity ==== the landing grade's rising edge (out.landing_analyzed)
     scoring::FrameInput last_input_{};
+    AnimOutScoring anim_out_{}; // ==== vari fix ==== the last tick's AnimOut (empty = AnimOutPhysIn reset 82590028: no trick, stance 0)
     std::unique_ptr<skate3::io::ofstream> trace_;
     // Diagnostic (clean-landing parity, trace only): CalcLandingQuality 82DE61D0's orientation with the wheel normal standing in
     // for Collision+32, the in-plane speed, and the in-plane angles (deg) of the velocity and of the board from the fall line.
