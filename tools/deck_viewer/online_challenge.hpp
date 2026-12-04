@@ -499,13 +499,24 @@ public:
             // 1-Up's that runs Skate 3's own graph; a Spot Battle takes joiners in, and one loaded again for a joiner starts from
             // the carried state.
             spot_battle_join_ = skate2_graph_ && skate2_challenge_ && skate2_challenge_->net_type == net::challenge::OWN_THE_SPOT;
+            sm::ChallengeGraphCode runtime_graph = graph_;
+            // A Spot Battle on TU3's OWN graph (a Skate 3 spot without the Skate 2 script, a custom map's box, Skate 1's San Van;
+            // user 2026-12-04: "custom maps need the infinite rounds thing too", "add infinite rounds to skate 3 maps too"): the
+            // same end and join, the Rust port's sources over TU3's handlers of the same keys (sm::spot_battle_online_graph).
+            if (!skate2_graph_ && challenge_.type == 53) {
+                if (auto joined = sm::spot_battle_online_graph(graph_)) {
+                    runtime_graph = std::move(*joined);
+                    spot_battle_join_ = true;
+                } else {
+                    log.push_back("ONLINE_CHALLENGE no countdown / setup / reset handlers in " + challenge_.graph + ": no Infinite Rounds or join in play");
+                }
+            }
             infinite_rounds_ = spot_battle_join_ && option_infinite_rounds_;
             ended_ = end_pending_ = end_due_ = end_taken_ = parked_ = false;
             carry_wanted_ = spot_battle_join_ && join_wanted_;
             carry_out_.reset();
             restore_.reset();
             round_lock_ = 0;
-            sm::ChallengeGraphCode runtime_graph = graph_;
             if (!skate2_graph_ && challenge_.type == 32 && option_round_lock_ >= 1 && option_round_lock_ <= net::option::MAX_ROUND_LOCK) {
                 if (auto locked = sm::one_up_round_lock_graph(graph_)) {
                     runtime_graph = std::move(*locked);

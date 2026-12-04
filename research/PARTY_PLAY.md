@@ -827,6 +827,21 @@ Checked (hidden runs, test folder "Skate 3 Community Edition - bug fixes"): the 
 the page shows them); a 2-player ots_univ_01_ol party: "PARTY_PLAY player 1 is "Alex"", the ready screen "Alex ready! Press A to
 begin.", the leaderboard "1 Alex / 2 Sam K". Not seen in a run: a central message with a name (none came up in the frames run).
 
+## 23. Better Party Play: Infinite Rounds for a Spot Battle (HOST, 2026-12-04, branch `party-play-ui`)
+
+User: "add infinite rounds to skate 3 maps too and in party play" (after "custom maps need the infinite rounds thing too", the
+online option). The settings page has **Infinite Rounds** (On / Off, per process like the 1-Up's Round) on a Spot Battle with
+Better Party Play; Start hands it over as round -1 (the round choice's channel: `--party-round -1`, kept across the travel
+and the restart). `PartyPlayHost` then runs the battle as online's Infinite Rounds does: `tweaks::EndlessRoundsData`
+(`NumRounds` infinity) over the data and `sm::spot_battle_online_graph` (with stub natives for its join: no join in Party
+Play). The pause menu's "#Party Play" column gets **End Challenge** first while the battle plays ("PartyEndChallenge",
+crossbar facts `party_end`, No / Yes as online's): Yes runs `pc_end_spot_battle_now` at the next update the battle is in a
+turn or its countdown (the turn in play ends; `vars.NumRounds` / `self.NumRounds` 0) and the battle ends through its own last
+round: challenge_finished, highlight reel, leaderboard, the end screen (Rematch keeps Infinite Rounds).
+- RUN (hidden, `ce-online-map\party_ir.ps1`, Skate 1's `skate1_mp_fp_u1_ownspot_18`, 3 rounds of 14 s, solo): round 4 starts
+  (frame 2481), End Challenge from the pause menu in it (frame 2841: "taken (state challenge_running)"), countdown ->
+  challenge_finished -> highlight_reel -> leaderboard, the Congrats screen.
+
 ## 22. The start UI: the Challenge Map pick and one settings page (HOST, 2026-12-04, branch `party-play-ui`)
 
 User: "i want you to be able to use the online challenge map menu to select the challenge and then i want all the settings all in 1

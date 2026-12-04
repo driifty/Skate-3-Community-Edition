@@ -36,6 +36,30 @@ SCORING: THE HUD SHOWS THE MULTIPLIED COMBO; ONE CLEAN GRADE (2026-12-04, branch
   in real time with HUD shots: "FAKIE x1.5 10" for the fakie ollie (6.875 x 1.5), "206 / LINE: 387" for the fakie heelflip.
   NOT tried by hand on a pad, not compared against a retail clip at x2 / x3.
 - State: uncommitted on `clean-grade` (commit only on the user's word).
+INFINITE ROUNDS FOR EVERY SPOT BATTLE ONLINE (CUSTOM MAPS, SKATE 3, SKATE 1) AND IN PARTY PLAY (2026-12-04, branch `party-play-ui`
+  from CE main 13561b8c, worktree ..\.CLAUDE WORKSPACES\skate3-ce-party-play-ui; user via the CE main session: "before you rebuild the
+  playtest custom maps need the infinite rounds thing too bro", then in this session: "add infinite rounds to skate 3 maps too and in
+  party play").
+- Online: Challenge Options > Infinite Rounds for every Spot Battle (online_play.hpp challenge_option_kind); one on TU3's own graph
+  (a custom map's box, Skate 1's San Van, a Skate 3 spot without the Skate 2 script) runs sm::spot_battle_online_graph
+  (missions/src/skate2_challenge.cpp): the Rust port's JOIN / END sources over TU3's countdown / setup / reset handlers (same
+  keys and vars), plus kTu3SpotBattleEndSource (TU3 keeps the round count in vars.NumRounds: the end sets it to 0 too).
+  online_challenge.hpp begin: spot_battle_join_ for those. The Skate 2 script's games are unchanged.
+- Party Play (Better Party Play): the settings page's Infinite Rounds row on a Spot Battle (Start round -1, carried as
+  --party-round -1), PartyPlayHost endless_ (tweaks::EndlessRoundsData + the same graph, stub join natives), "#Party Play"'s
+  End Challenge row first while it plays (crossbar facts party_end, "PartyEndChallenge", No / Yes).
+- research/ONLINE.md "Extended rounds" (Every Spot Battle since 2026-12-04), research/PARTY_PLAY.md section 23, docs/MODDING.md.
+- Checked: build clean, ctest 241/241 (party_play_setup_units with the row). Two hidden clients on a local skate2-server
+  (notes ce-online-map\two_clients_ir.ps1) on ExamplePlaza's Spot Battle (cm_exampleplaza_ownthespot_ledge): Infinite Rounds on,
+  B joins in play (A holds at round 2, 24 bytes, both "go on from round 2, 1 of 2 turns played", same seed), the host's End
+  Challenge taken on both at tick 7340746, challenge_finished / leaderboard on both at the same ticks; 53 of 53 state changes
+  equal after the join. The same on a Skate 3 spot on TU3's graph (ots_univ_01_ol, --online-skate2 none): 47 of 47, the end at
+  tick 6292548 on both. Party Play (party_ir.ps1, Skate 1 battle of 3 rounds, solo): round 4 plays, End Challenge from the pause
+  menu ends it (Congrats screen). Not tried: a pad by hand, sound, the Rust game as a peer of a TU3-graph battle (it never
+  meets one: those keys are this port's own).
+- State: merged into CE main by the CE main session on the user's word ("before you rebuild the playtest custom maps need the
+  infinite rounds thing too bro", 2026-12-04), then the playtest rebuilt. Not pushed.
+
 CUSTOM MAP TITLES: THE LISTS READ THE MAP AS SAVED (2026-12-04, branch `custom-map-titles` from CE main 095cbddc, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "blender plugin bug name Session name is set to Snow Sesh but ingame it doesnt
   show up properly ingame").

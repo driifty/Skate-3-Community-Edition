@@ -576,6 +576,9 @@ CrossbarMenuModel::CrossbarMenuModel(const CrossbarTables& tables, const AptLoca
     end_challenge_item_.name = "EndChallenge";
     end_challenge_item_.label = "##End Challenge";
     end_challenge_item_.help = "##End the challenge for everyone (host)";
+    party_end_item_ = end_challenge_item_;
+    party_end_item_.name = "PartyEndChallenge";
+    party_end_item_.help = "##End the battle: the results come after this turn";
 }
 
 bool CrossbarMenuModel::set_mode(std::string_view key) {
@@ -619,6 +622,10 @@ std::vector<const CrossbarItem*> CrossbarMenuModel::rows(int menu) const {
         out.push_back(&quit_challenge_item_);
         return out;
     }
+    // ==== Better Party Play ==== End Challenge first in "#Party Play"'s challenge column while an Infinite Rounds battle plays
+    const bool party_end_tab = facts.party_end && mode_->key == "#Party Play" &&
+                               std::any_of(tab.items.begin(), tab.items.end(), [](const std::string& n) { return n == "RestartChallenge" || n == "ExitPartyPlay"; });
+    if (party_end_tab) out.push_back(&party_end_item_);
     const bool online_tab = !mode_->variants.empty() && tab.category == "Multiplayer";
     bool leave_listed = !(online_tab && facts.online_leave);
     for (const auto& name : online_tab ? online_rows(tab) : tab.items) {

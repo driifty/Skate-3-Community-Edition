@@ -16,6 +16,7 @@ struct Remembered {
     std::string challenge;
     std::array<std::string, 4> recipes;
     std::map<std::string, int> rounds;
+    bool endless = false; // ==== Better Party Play ==== a Spot Battle's Infinite Rounds
 };
 Remembered& remembered() { static Remembered r; return r; }
 // The FE cues the game's lists play (OptionsScreen's grid: next / previous value; the crossbar: A / B; menu_picker: up / down).
@@ -62,6 +63,7 @@ void PartyPlaySetupScreen::prepare() {
     if (r.set) {
         if (r.picks) { players_ = r.players; selection_ = r.selection; }
         round_picks_ = r.rounds;
+        endless_ = r.endless;
         if (r.event >= 0 && r.event < 4) {
             const auto& list = locations_[static_cast<std::size_t>(r.event)];
             const auto it = std::find_if(list.begin(), list.end(), [&](const Location& l) { return l.challenge == r.challenge; });
@@ -121,6 +123,7 @@ void PartyPlaySetupScreen::remember() const {
     r.event = event_;
     r.challenge = location() ? location()->challenge : std::string();
     r.rounds = round_picks_;
+    r.endless = endless_;
     if (!restored_) return; // the page has not been open yet: its picks are not the player's
     r.picks = true;
     r.players = players_;
@@ -137,6 +140,7 @@ std::vector<PartyPlaySetupScreen::Line> PartyPlaySetupScreen::lines() const {
     if (party_plus) {
         out.push_back({Row::difficulty, 0, 0, line++});
         if (rounds() >= 1) out.push_back({Row::round, 0, 0, line++});
+        if (event_ == 0) out.push_back({Row::endless, 0, 0, line++}); // a Spot Battle: Infinite Rounds
         out.push_back({Row::cutscenes, 0, 0, line++});
     }
     out.push_back({Row::start, 0, 0, line++});
@@ -178,6 +182,7 @@ std::string PartyPlaySetupScreen::selected_row() const {
     case Row::players: return "players";
     case Row::difficulty: return "difficulty";
     case Row::round: return "round";
+    case Row::endless: return "endless";
     case Row::cutscenes: return "cutscenes";
     case Row::start: return "start";
     case Row::player: return "player" + std::to_string(l.player + 1);
@@ -228,6 +233,7 @@ SettingsGrid PartyPlaySetupScreen::grid() const {
             cell.arrows = true;
             break;
         }
+        case Row::endless: cell.title = "Infinite Rounds"; cell.value = endless_ ? "On" : "Off"; cell.arrows = true; break;
         case Row::cutscenes: cell.title = "Cutscenes"; cell.value = saved_.cutscenes ? "On" : "Off"; cell.arrows = true; break;
         case Row::start: cell.title = "Start Party Play"; cell.plain = true; break;
         case Row::player:
@@ -285,6 +291,7 @@ void PartyPlaySetupScreen::step(const Line& l, int direction) {
         pick = wrap(pick + direction, rounds() + 1); // All Rounds, Round 1 .. n
         break;
     }
+    case Row::endless: endless_ = !endless_; break;
     case Row::cutscenes:
         saved_.cutscenes = !saved_.cutscenes;
         if (save_flag) save_flag("cutscenes", saved_.cutscenes);
@@ -339,6 +346,7 @@ bool PartyPlaySetupScreen::input(FeInput in) {
                 s.difficulty = saved_.difficulty;
                 const auto it = round_picks_.find(at->challenge);
                 s.round = rounds() >= 1 && it != round_picks_.end() ? std::clamp(it->second, 0, rounds()) : 0;
+                if (event_ == 0 && endless_) s.round = -1; // a Spot Battle's Infinite Rounds (the round choice's channel: -1)
                 s.cutscenes = saved_.cutscenes ? 1 : 0;
             }
             remember();

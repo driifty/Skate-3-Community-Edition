@@ -27,7 +27,8 @@ class TextEntryPopup; // pause_submenus.hpp
 //   1. the challenge is picked on the Challenge Map, the Online Challenge Map's screen with Party Play's listings (a tab an event,
 //      the spots under their worlds; PauseMenuHost::fill_party_map);
 //   2. this one page holds every setting, drawn by the host as a grid on the Mods > Other card (render_settings_grid):
-//      left:  Challenge (A: back to the map), Players, [Better Party Play: Difficulty, Round (a 1-Up's), Cutscenes], Start Party Play;
+//      left:  Challenge (A: back to the map), Players, [Better Party Play: Difficulty, Round (a 1-Up's), Infinite Rounds (a Spot
+//             Battle's), Cutscenes], Start Party Play;
 //      right: Player 1..4, each player's skater (left / right; the players past the count dim); with Better Party Play A types that
 //             player's name (the mod's Names, kept in its storage as name1..name4).
 //   B goes back to the map, on the same tab and row. A on Start starts the party (`start`), as A on TU3's location did.
@@ -66,7 +67,9 @@ public:
         Location location;
         int event = 0, players = 2;
         std::vector<std::string> recipes;               // each player's skater, in player order
-        int difficulty = -1, round = 0, cutscenes = -1; // Better Party Play: -1 / 0 = none (the game's own)
+        // Better Party Play: -1 / 0 = none (the game's own). round: a 1-Up's round (1..n), or -1 for a Spot Battle with Infinite
+        // Rounds (user 2026-12-04: "add infinite rounds ... in party play": no last round; the pause menu's End Challenge ends it)
+        int difficulty = -1, round = 0, cutscenes = -1;
     };
     std::function<void(const Start&)> start;
 
@@ -92,7 +95,7 @@ public:
     bool is_open() const override { return open_; }
 
 private:
-    enum class Row { challenge, players, difficulty, round, cutscenes, start, player };
+    enum class Row { challenge, players, difficulty, round, endless, cutscenes, start, player };
     struct Line { Row row; int player = 0; int column = 0, line = 0; };
     std::vector<Line> lines() const;  // the page's rows in cursor order
     bool enabled(const Line&) const;  // a player past the count is dim and passed over
@@ -115,6 +118,7 @@ private:
     int selection_ = 1;            // into lines()
     Saved saved_;
     std::map<std::string, int> round_picks_; // a 1-Up's round (0 All Rounds), by challenge
+    bool endless_ = false;                   // a Spot Battle's Infinite Rounds (Better Party Play)
     std::optional<std::pair<int, std::string>> typed_; // a name typed in the popup (player, text), taken once the popup is gone
 };
 
