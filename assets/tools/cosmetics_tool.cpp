@@ -8,6 +8,10 @@
 //                                                       a shirt). MODEL as in info.json: an alias, a model name or 0x<id>
 //   skate3_cosmetics_tool rig OUT.json MODEL...          the models composed on one skeleton (bones, bind matrices, skin weights,
 //                                                       UVs) for modelling new garments in Blender (tools/blender/cosmetic_garments.py)
+//   skate3_cosmetics_tool skater IN.s3skater OUT_DIR    a skater the game built (your own: gamedata/cache/files/private/cas/
+//                                                       custom.s3skater, written when you finish Edit Skater) as OUT_DIR/skater.json
+//                                                       in the rig's format, on its body shape, with each part's colour texture in
+//                                                       OUT_DIR/textures (cosmetic_garments.py workspace)
 //   skate3_cosmetics_tool check FOLDER                  a pack folder (info.json + mod/) or a folder of packs: what the game makes of it
 //                                                       (each item's part, texture and shading: the game's, or PBR with its maps)
 // Options before the command: --game-data DIR (the data folder holding content/createacharacter.big; default: your Skate 3 files
@@ -17,6 +21,7 @@
 #include "skate3/assets/create_skater.hpp"
 #include "skate3/assets/custom_cosmetics.hpp"
 #include "skate3/assets/foreign_cosmetics.hpp"
+#include "skate3/assets/skater_model.hpp"
 #include "skate3/io/long_path.hpp"
 
 #include <algorithm>
@@ -68,6 +73,60 @@ void variants(const CasDb& db, const CasDbModel& m) {
             }
     }
 }
+// The rig as tools/blender/cosmetic_garments.py imports it: the skin's joints (names, parents, inverse binds), then one mesh
+// per material, named by `names`: positions, normals (N = T x B of the native frame), UVs, joints, weights and triangles;
+// `textures` (one per material, "" none): the image beside the JSON the mesh shows; a cut-out material its alpha cutoff.
+std::string rig_json(const SkaterModel& skater, const std::vector<std::string>& names, const std::vector<std::string>& textures = {}) {
+    const auto& skin = *skater.skin;
+    std::string out = "{\"joints\":[";
+    const auto num = [&](double v) { char b[32]; std::snprintf(b, sizeof b, "%.7g", v); out += b; };
+    for (std::size_t j = 0; j < skin.joint_names.size(); ++j) {
+        out += j ? ",{" : "{";
+        out += "\"name\":\"" + skin.joint_names[j] + "\",\"parent\":" + std::to_string(skin.joint_parents[j]) + ",\"inverse_bind\":[";
+        for (int k = 0; k < 16; ++k) { if (k) out += ','; num(skin.inverse_bind[j][static_cast<std::size_t>(k)]); }
+        out += "]}";
+    }
+    out += "],\"meshes\":[";
+    for (std::uint32_t mat = 1; mat <= skater.materials.size(); ++mat) { // one mesh per part (its material)
+        std::vector<std::uint32_t> map(skater.vertices.size(), UINT32_MAX), used;
+        for (std::size_t t = 0; t + 2 < skater.indices.size(); t += 3)
+            if (skater.vertices[skater.indices[t]].material == mat)
+                for (int c = 0; c < 3; ++c) {
+                    const auto v = skater.indices[t + static_cast<std::size_t>(c)];
+                    if (map[v] == UINT32_MAX) { map[v] = static_cast<std::uint32_t>(used.size()); used.push_back(v); }
+                }
+        out += mat > 1 ? ",{" : "{";
+        out += "\"name\":\"" + names[mat - 1] + "\",";
+        if (mat <= textures.size() && !textures[mat - 1].empty()) out += "\"texture\":\"" + textures[mat - 1] + "\",";
+        if (skater.materials[mat - 1].alpha_mode) out += "\"alpha_cutoff\":" + std::to_string(skater.materials[mat - 1].alpha_cutoff) + ",";
+        out += "\"positions\":[";
+        for (std::size_t i = 0; i < used.size(); ++i) for (int k = 0; k < 3; ++k) { if (i || k) out += ','; num(skater.vertices[used[i]].position[k]); }
+        out += "],\"normals\":["; // N = cross(T, B) of the native frame (normal = T, decal_uv + tangent_frame = B)
+        for (std::size_t i = 0; i < used.size(); ++i) {
+            const auto& v = skater.vertices[used[i]];
+            if (!skater.native_frames) { for (int k = 0; k < 3; ++k) { if (i || k) out += ','; num(v.normal[k]); } continue; }
+            float bz; std::memcpy(&bz, v.tangent_frame, sizeof bz);
+            const float t[3] = {v.normal[0], v.normal[1], v.normal[2]}, b[3] = {v.decal_uv[0], v.decal_uv[1], bz};
+            float n[3] = {t[1] * b[2] - t[2] * b[1], t[2] * b[0] - t[0] * b[2], t[0] * b[1] - t[1] * b[0]};
+            const float l = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+            for (int k = 0; k < 3; ++k) { if (i || k) out += ','; num(l > 1e-8f ? n[k] / l : 0.0); }
+        }
+        out += "],\"uvs\":[";
+        for (std::size_t i = 0; i < used.size(); ++i) for (int k = 0; k < 2; ++k) { if (i || k) out += ','; num(skater.vertices[used[i]].uv[k]); }
+        out += "],\"joints\":[";
+        for (std::size_t i = 0; i < used.size(); ++i) for (int k = 0; k < 4; ++k) { if (i || k) out += ','; out += std::to_string(skin.joints[used[i]][static_cast<std::size_t>(k)]); }
+        out += "],\"weights\":[";
+        for (std::size_t i = 0; i < used.size(); ++i) for (int k = 0; k < 4; ++k) { if (i || k) out += ','; num(skin.weights[used[i]][static_cast<std::size_t>(k)]); }
+        out += "],\"indices\":[";
+        bool first = true;
+        for (std::size_t t = 0; t + 2 < skater.indices.size(); t += 3)
+            if (skater.vertices[skater.indices[t]].material == mat)
+                for (int c = 0; c < 3; ++c) { if (!first) out += ','; first = false; out += std::to_string(map[skater.indices[t + static_cast<std::size_t>(c)]]); }
+        out += "]}";
+    }
+    out += "]}";
+    return out;
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -81,8 +140,41 @@ int main(int argc, char** argv) {
         else args.push_back(a);
     }
     if (args.empty()) {
-        std::printf("usage: skate3_cosmetics_tool [--game-data DIR] [--dlc-dir DIR] aliases | list [TEXT] | template MODEL OUT.png [0xMATERIAL] | check FOLDER | rig OUT.json MODEL...\n");
+        std::printf("usage: skate3_cosmetics_tool [--game-data DIR] [--dlc-dir DIR] aliases | list [TEXT] | template MODEL OUT.png [0xMATERIAL] | check FOLDER | rig OUT.json MODEL... | skater IN.s3skater OUT_DIR\n");
         return 2;
+    }
+    // ==== custom meshes ==== (user 2026-11-29: "make a blender file that has my current skater ... with a collection called items")
+    // a skater the game built, as the rig: its parts on its body shape, each part's colour texture (the tinted base colour the
+    // game's approximate path draws) beside it. Needs no game data: the bundle has it all.
+    if (args[0] == "skater") {
+        if (args.size() < 3) { std::printf("skater IN.s3skater OUT_DIR\n"); return 2; }
+        try {
+            const auto skater = load_skater_model(fs::path(args[1]));
+            if (!skater.skin) { std::printf("%s is not a skinned skater\n", args[1].c_str()); return 1; }
+            const fs::path out = args[2];
+            std::error_code made;
+            skate3::io::create_directories(out / "textures", made);
+            std::vector<std::string> names, textures;
+            std::size_t images = 0;
+            for (const auto& m : skater.materials) {
+                auto slot = m.name.starts_with("Retail_") ? m.name.substr(7) : m.name; // the part's slot (CasLiveSkater names)
+                textures.emplace_back();
+                if (m.albedo && m.albedo <= skater.textures.size() && skater.textures[m.albedo - 1].width) {
+                    const auto file = "textures/" + slot + ".png";
+                    if (!write_png_file(out / file, skater.textures[m.albedo - 1])) { std::printf("could not write %s\n", (out / file).string().c_str()); return 1; }
+                    textures.back() = file;
+                    ++images;
+                }
+                names.push_back(std::move(slot));
+            }
+            const auto text = rig_json(skater, names, textures);
+            skate3::io::ofstream file(out / "skater.json", std::ios::binary | std::ios::trunc);
+            if (!file.write(text.data(), static_cast<std::streamsize>(text.size()))) { std::printf("could not write %s\n", (out / "skater.json").string().c_str()); return 1; }
+            std::printf("%zu joints, %zu parts (%zu textured), %zu vertices -> %s\n", skater.skin->joint_names.size(), names.size(), images,
+                        skater.vertices.size(), (out / "skater.json").string().c_str());
+            for (const auto& n : names) std::printf("  %s\n", n.c_str());
+            return 0;
+        } catch (const std::exception& e) { std::printf("%s: %s\n", args[1].c_str(), e.what()); return 1; }
     }
     const auto cac = data.empty() ? find_createacharacter_big() : data / "content" / "createacharacter.big";
     std::error_code ec;
@@ -180,53 +272,10 @@ int main(int argc, char** argv) {
             std::vector<const CasPartGeometry*> parts;
             for (const auto& g : geometry) parts.push_back(&g);
             const auto skater = compose_cas_skater(parts, {});
-            const auto& skin = *skater.skin;
-            std::string out = "{\"joints\":[";
-            const auto num = [&](double v) { char b[32]; std::snprintf(b, sizeof b, "%.7g", v); out += b; };
-            for (std::size_t j = 0; j < skin.joint_names.size(); ++j) {
-                out += j ? ",{" : "{";
-                out += "\"name\":\"" + skin.joint_names[j] + "\",\"parent\":" + std::to_string(skin.joint_parents[j]) + ",\"inverse_bind\":[";
-                for (int k = 0; k < 16; ++k) { if (k) out += ','; num(skin.inverse_bind[j][static_cast<std::size_t>(k)]); }
-                out += "]}";
-            }
-            out += "],\"meshes\":[";
-            for (std::uint32_t mat = 1; mat <= skater.materials.size(); ++mat) { // one mesh per part (its material)
-                std::vector<std::uint32_t> map(skater.vertices.size(), UINT32_MAX), used;
-                for (std::size_t t = 0; t + 2 < skater.indices.size(); t += 3)
-                    if (skater.vertices[skater.indices[t]].material == mat)
-                        for (int c = 0; c < 3; ++c) {
-                            const auto v = skater.indices[t + static_cast<std::size_t>(c)];
-                            if (map[v] == UINT32_MAX) { map[v] = static_cast<std::uint32_t>(used.size()); used.push_back(v); }
-                        }
-                out += mat > 1 ? ",{" : "{";
-                out += "\"name\":\"" + names[mat - 1] + "\",\"positions\":[";
-                for (std::size_t i = 0; i < used.size(); ++i) for (int k = 0; k < 3; ++k) { if (i || k) out += ','; num(skater.vertices[used[i]].position[k]); }
-                out += "],\"normals\":["; // N = cross(T, B) of the native frame (normal = T, decal_uv + tangent_frame = B)
-                for (std::size_t i = 0; i < used.size(); ++i) {
-                    const auto& v = skater.vertices[used[i]];
-                    float bz; std::memcpy(&bz, v.tangent_frame, sizeof bz);
-                    const float t[3] = {v.normal[0], v.normal[1], v.normal[2]}, b[3] = {v.decal_uv[0], v.decal_uv[1], bz};
-                    float n[3] = {t[1] * b[2] - t[2] * b[1], t[2] * b[0] - t[0] * b[2], t[0] * b[1] - t[1] * b[0]};
-                    const float l = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-                    for (int k = 0; k < 3; ++k) { if (i || k) out += ','; num(l > 1e-8f ? n[k] / l : 0.0); }
-                }
-                out += "],\"uvs\":[";
-                for (std::size_t i = 0; i < used.size(); ++i) for (int k = 0; k < 2; ++k) { if (i || k) out += ','; num(skater.vertices[used[i]].uv[k]); }
-                out += "],\"joints\":[";
-                for (std::size_t i = 0; i < used.size(); ++i) for (int k = 0; k < 4; ++k) { if (i || k) out += ','; out += std::to_string(skin.joints[used[i]][static_cast<std::size_t>(k)]); }
-                out += "],\"weights\":[";
-                for (std::size_t i = 0; i < used.size(); ++i) for (int k = 0; k < 4; ++k) { if (i || k) out += ','; num(skin.weights[used[i]][static_cast<std::size_t>(k)]); }
-                out += "],\"indices\":[";
-                bool first = true;
-                for (std::size_t t = 0; t + 2 < skater.indices.size(); t += 3)
-                    if (skater.vertices[skater.indices[t]].material == mat)
-                        for (int c = 0; c < 3; ++c) { if (!first) out += ','; first = false; out += std::to_string(map[skater.indices[t + static_cast<std::size_t>(c)]]); }
-                out += "]}";
-            }
-            out += "]}";
+            const auto out = rig_json(skater, names);
             skate3::io::ofstream file(fs::path(args[1]), std::ios::binary | std::ios::trunc);
             if (!file.write(out.data(), static_cast<std::streamsize>(out.size()))) { std::printf("could not write %s\n", args[1].c_str()); return 1; }
-            std::printf("%zu joints, %zu models, %zu vertices -> %s\n", skin.joint_names.size(), names.size(), skater.vertices.size(), args[1].c_str());
+            std::printf("%zu joints, %zu models, %zu vertices -> %s\n", skater.skin->joint_names.size(), names.size(), skater.vertices.size(), args[1].c_str());
             return 0;
         }
         if (args[0] == "parts") { // Edit Skater's parts of a model: their wear-style group and the fields that decide it

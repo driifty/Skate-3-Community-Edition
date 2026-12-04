@@ -436,6 +436,21 @@ item's variants for it. `"cloth": true` makes an item's own mesh sway like the g
 system: the top 3.5 cm stays put, the hem may swing up to 4 cm from where the skeleton puts it, never into the body behind it);
 a number instead of `true` is that sway in metres (`"cloth": 0.06`).
 
+**Props.** An item with its own mesh can go in another Edit Skater list than its model's: `"slot"` is `props` (Accessories >
+Props), `belt` (Accessories > Belts), `piercing` (Back Alley Pete's > Piercings), `wrist`, `ring`, `necklace` or `glasses`. Its
+`model` then only lends the skeleton binds, the body-shape sliders and the gender: a head for what the head wears (piercings
+follow the face sliders), jeans for something on the hips. A piercing names its place with `"location"`: `ear_left`,
+`ear_right`, `brow_left`, `brow_right`, `nose_left`, `nose_middle`, `nose_right` or `lip` (its row under Piercings; left is the
+skater's left). Piercings, props, rings, necklaces and wrist items can be worn several at once. `"style_of"` makes an entry a
+wear style of another entry of the pack (its `id`): the grid shows that item once and Edit Clothing's wear style row (X in a
+multi-select list) switches between them, e.g. headphones on the head or round the neck. `"rope": true` makes the cloth a chain's
+or a wire's: every point keeps its place in its link or the wire's round, the pieces hold each other, and it is stiff (2.5 cm
+unless `"cloth"` says). `"over_clothes": true` lays the item over whatever top and trousers are worn: the parts of it a top
+or trousers would cover are moved out through them (an earbud wire over a T-shirt or a hoodie, a wallet chain over baggy jeans),
+and stay on the skin when nothing covers them. Gloves (a wrist item with its own mesh) hide the hand under them. The game's skeleton is the same for men
+and women, so one mesh per gender is enough: `tools/blender/cosmetic_props.py` exports a workspace's items for both, fitting the
+other gender's copy to that body (see its header), with `info.json` for the pack.
+
 A shape made from a game item that keeps its UV layout (a crop cut from the female tee) can be a new wear style of that item
 instead: `{"model": "shortsleeve_tshirt_female", "wear_style": true, "mesh_file": "crop.glb", "name": "Crop"}` (no `image_file`).
 Every print of the tee, and every pack item made on it, then has the crop in Edit Clothing's wear style row beside the game's
@@ -444,7 +459,8 @@ weights needed: the game gives each vertex the tee's own). A skater saved in a w
 print in the game's shape.
 
 A pack with shapes installs like any other (Import SCE, or `sce_tool.py pack` below): the launcher checks each `mesh_file` and
-`skin_mesh_file` is a `.glb` in the package, and the `wear_style`, `base_under` and `cloth` fields, by the game's own rules.
+`skin_mesh_file` is a `.glb` in the package, and the `wear_style`, `base_under`, `cloth`, `slot`, `location`, `style_of`, `rope`, `over_clothes`
+fields, by the game's own rules.
 
 A pack folder you put in `cosmetics` yourself (without the launcher) is read too, and the launcher leaves it alone. A skater saved
 wearing an item whose pack is gone wears that slot's default part instead.

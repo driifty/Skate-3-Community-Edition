@@ -34,11 +34,13 @@ enum Slot : int {
 const char* slot_name(int slot);
 // ==== multi-select ==== (HOST, user 2026-11-29: "make so things like rings and necklaces can be multiselected and clicking a selected one
 // just turns it off") The slots whose list toggles: the rings (Accessory) and the necklaces (Jewellery) can be worn several at once
-// (the game's piercing slot has no part and no menu: Edit Skater does not reach it). The record's installed[slot] is the first one (what SKATER.P holds); Record::extras the others, the readable record
+// (the game's piercing slot has no part and no menu: Edit Skater did not reach it). The record's installed[slot] is the first one (what SKATER.P holds); Record::extras the others, the readable record
 // keeps them. In the profile text / the built skater the k-th extra is a part of its own named extra_slot_name(slot, k): "Accessory_1".
 // ==== marquee items ==== (HOST) and the props (Equipment: a cigarette, a backpack and a camera at once), and (user 2026-12-02: "make
 // wrist items available for multiselect") the wrist items (a wristband on each wrist, a watch with them)
-constexpr bool multi_slot(int slot) { return slot == accessory || slot == jewellery || slot == equipment || slot == wrist_item; }
+// ==== props ==== (HOST, user 2026-12-04) and the piercings (a pack's: ear studs, a brow bar, a septum ring and a lip ring at once;
+// each place's row lists its own)
+constexpr bool multi_slot(int slot) { return slot == accessory || slot == jewellery || slot == equipment || slot == wrist_item || slot == piercings; }
 std::string extra_slot_name(int slot, std::size_t k);
 // ==== hex colours ==== (HOST, user 2026-11-28: "have proper hex selector instead of just preset colours") A record colour may be
 // "#RRGGBB" instead of a cac_colour name: picked with Edit Skater's Colour sliders or typed.

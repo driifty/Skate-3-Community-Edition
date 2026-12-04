@@ -1,3 +1,33 @@
+CE PROPS: HEADPHONES, EARBUDS, A WALLET CHAIN, GLOVES AND PIERCINGS FOR BOTH GENDERS (2026-12-04, branch `cosmetic-builder`, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-custom-cosmetics, from CE main c2ff52d8; user: "got alot of props added, make these work, all of them
+  are gender nuetral ... for the chain and the headphone wires add stiff physics shi thats on the hair but like stiffer"; asked: headphones
+  and earbuds in Props, the chains in Belts, the variants as wear styles of one item). Details: research/modding/CUSTOM_COSMETICS.md 2c.
+- Pack fields (game assets/src/custom_cosmetics.cpp + launcher backend/cosmetics.py, both checked): "slot" (props / belt / piercing /
+  wrist / ring / necklace / glasses: an item with its own mesh in another list; Skate 3 has no belt or piercing model), "location"
+  (a piercing's place), "style_of" (a wear style of another entry: one grid entry, Edit Clothing switches), "rope" (cloth of a chain
+  or wire: no 2 mm weld, the pieces held together, 2.5 cm), "over_clothes" (moved out over the worn top / trousers at the build:
+  drape_custom_cosmetic_over, its cloth rebuilt per outfit). Aliases head_female / head_male (a head is never an item itself).
+- Edit Skater: Piercings multi-select, reached from Body Modification (Back Alley Pete's; row 33 after the tattoos when a pack has
+  piercings: set_screen_state m_body_mods), Lip row lists "lip"; a pack item's style groups fold in every list; multi-select toggle /
+  tick / Remove / style row aware of styles; the style row names a pack item's styles ("Headphones (around the neck)"); gloves
+  (custom-mesh wrist item) trim the arm under them. Previews / pictures: piercing, belt, wrist cameras; prop / belt / piercing pictures
+  framed by the mesh's band.
+- Blender: tools/blender/cosmetic_props.py + the user's spec (Custom textures\items\props_spec.json) -> 42 entries (13 items, styles,
+  both genders; the male copies fitted by surface offset; the chain's alpha cards made real rings: a thin cut-out vanished in game).
+  Pack: Custom textures\items\ce_props.sce (+ ce_props_pack\, the game's own Edit Skater pictures). Launcher check: 0 warnings.
+- Checked: hidden previews / pictures of all 42 with the playtest exe (headphones, AirPods, wires over a tee, chain, gloves, piercings,
+  both genders); a hidden ride (push, carves, ollie) with ROPA_TRACE: chain 1.4-1.7 cm off rest (3 cm max), earbud wire 1.1-1.2 cm
+  (2 cm max). ctest custom_cosmetics / ropa_tests pass; launcher pytest 197/198 (test_mods_ui grid test flaky under load, passes alone).
+  Menus (hidden, My Career > Team > Edit Skater, scratch profile, male): Body Modification > Piercings (Left Ear ... Lip, the game's
+  own strings), the Lip list (the lip ring, A toggles, X colour); Props (3 pack tiles, then the marquee props), wear AirPods, Edit
+  Clothing's row switches AirPods -> AirPod (left), Headphones -> Headphones (around the neck); Belts (the chain, colour rows + style
+  row); Wrist (Gloves first, worn: hand hidden under it). Test folder "Custom Cosmetics" refreshed (build 914919, launcher from this
+  branch) with ce_props installed + enabled through its launcher backend (43 items + ce_women's 3 styles load).
+- MISTAKE logged: the dev exe run as "retail --hidden ..." showed a window (argv[2] is the map): always "retail University.skate".
+- State: committed on `cosmetic-builder` with the earlier skater / workspace commands, main merged in; user 2026-12-04 "Commit and
+  merge": merged into CE main by the CE main session (2026-12-04). Not pushed. Open: props have no colour rows (the game's Equipment list has none) and black gloves don't
+  tint; the dev exe's --cosmetic-preview shows no skater (the playtest exe's does): not chased.
+
 GLOW CARDS FROZE THE GAME (2026-12-04, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater, from CE main 8681f9dc; user: "crash
   everytime at this point?" in Skate 2's Funpark online Spot Battle, "its a recent change").
 - Not a crash: the game stopped responding (AppHangB1). The render thread compiled the glow cards' ONE / ONE pipeline (the whole world

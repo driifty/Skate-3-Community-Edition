@@ -19,6 +19,14 @@ OUT_DIR/<name>_preview.png on the body, and OUT_DIR/garments.blend with everythi
     blender -b --python tools/blender/cosmetic_garments.py -- setup RIG.json OUT_DIR [NAME...]
     blender -b --python tools/blender/cosmetic_garments.py -- finish YOUR.blend OUT_DIR [--style-of MODEL]
 
+    skate3_cosmetics_tool skater gamedata/cache/files/private/cas/custom.s3skater SKATER_DIR
+    blender -b --python tools/blender/cosmetic_garments.py -- workspace SKATER_DIR/skater.json OUT.blend
+
+`workspace`: your own skater as the game built it (its parts on its body shape, textured, skinned to Skate3Rig) in "Skater" and an
+empty "items" collection, the active one, for new things to be added around it (user, 2026-11-29: "make a blender file that has my
+current skater ... with a collection called items im gonna add a bunch of stuff to this"). The textures stay beside the JSON and the
+.blend names them relative to itself: keep the .blend in the same folder as the textures.
+
 `setup` writes one .blend per garment for modelling by hand (user: "set me up with a blender file for each ill make em and then you
 reweight and make em work in the game"); `finish` weights and exports what was made there. --style-of MODEL: the garment is a wear
 style of that game item, modelled from it with its UVs kept (a crop of the female tee: "have it has a option on the normal shirt
@@ -730,6 +738,74 @@ def setup(rig, out, names):
         text.write(README.format(name=name, kind=kind, base=base, rules=RULES[kind].format(legs=LEGS_START)))
         bpy.ops.wm.save_as_mainfile(filepath=os.path.join(out, name + ".blend"), relative_remap=True)
         print("GARMENTS set up", name, "->", os.path.join(out, name + ".blend"))
+
+
+WORKSPACE_README = """Your skater, as the game built them from your save (Edit Skater's Finish), at the bind pose.
+
+Collections:
+  Skater  your skater's parts (one object per part slot: Hair, OuterTorso, Pants ...) and the armature Skate3Rig. Locked (not
+          selectable) so a click never picks them. To unlock one: Outliner > Filter > Restriction Toggles, turn on the
+          arrow (Selectable), then click the arrow beside it.
+  items   new things go here: one object per item, named after it. Model them around the skater as they should sit when worn.
+
+Units are metres, the skater stands on the origin facing -Y (Blender's front view). When the items are in, Claude asks which
+Edit Skater category each one goes in and anything else the game needs (colours, which retail item it builds on, cloth).
+"""
+
+
+def workspace(rig_path, out_blend):
+    """The skater `skate3_cosmetics_tool skater` exported, textured and locked in "Skater", and an empty, active "items" collection."""
+    clear_scene()
+    rig = json.load(open(rig_path))
+    arm, meshes = import_rig(rig_path)
+    out_dir = os.path.dirname(os.path.abspath(out_blend))
+    os.makedirs(out_dir, exist_ok=True)
+    skater = collection("Skater")
+    for m in rig["meshes"]:
+        obj = meshes[m["name"]]
+        if m.get("texture"):
+            mat = bpy.data.materials.new(m["name"])
+            if mat.node_tree is None: # (Blender 5 always has one; use_nodes goes in 6.0)
+                mat.use_nodes = True
+            nodes, links = mat.node_tree.nodes, mat.node_tree.links
+            tex = nodes.new("ShaderNodeTexImage")
+            tex.location = (-500, 250)
+            tex.image = bpy.data.images.load(os.path.join(os.path.dirname(os.path.abspath(rig_path)), m["texture"]), check_existing=True)
+            bsdf = nodes["Principled BSDF"]
+            links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+            bsdf.inputs["Roughness"].default_value = 0.8
+            if "alpha_cutoff" in m: # a cut-out part (hair): the game cuts below the cutoff
+                cut = nodes.new("ShaderNodeMath")
+                cut.operation = "GREATER_THAN"
+                cut.inputs[1].default_value = m["alpha_cutoff"]
+                cut.location = (-200, -100)
+                links.new(tex.outputs["Alpha"], cut.inputs[0])
+                links.new(cut.outputs["Value"], bsdf.inputs["Alpha"])
+                if hasattr(mat, "surface_render_method"):
+                    mat.surface_render_method = "DITHERED"
+                else:
+                    mat.blend_method = "CLIP"
+            else: # the game keeps gloss in the colour texture's alpha: not a cut-out
+                tex.image.alpha_mode = "CHANNEL_PACKED"
+            obj.data.materials.clear()
+            obj.data.materials.append(mat)
+        move_to(obj, skater)
+        obj.hide_select = True
+    move_to(arm, skater)
+    arm.hide_select = True
+    items = collection("items")
+    layer = bpy.context.view_layer.layer_collection.children[items.name]
+    bpy.context.view_layer.active_layer_collection = layer
+    for screen in bpy.data.screens: # the textures in the viewport
+        for area in screen.areas:
+            if area.type == "VIEW_3D":
+                for space in area.spaces:
+                    if space.type == "VIEW_3D":
+                        space.shading.type = "MATERIAL"
+    text = bpy.data.texts.new("README")
+    text.write(WORKSPACE_README)
+    bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(out_blend), relative_remap=True)
+    print("GARMENTS workspace", len(meshes), "parts ->", out_blend)
 
 
 # ------------------------------------------------------------------ a garment from elsewhere (a download)
@@ -1458,6 +1534,9 @@ def run(argv):
     if cmd == "style": # style RIG.json OUT.blend NAME MODEL [--start FILE.blend:OBJECT] [--torso FILE.blend]
         opt = lambda flag: argv[argv.index(flag) + 1] if flag in argv else None
         style(argv[1], argv[2], argv[3], argv[4], opt("--start"), opt("--torso"))
+        return
+    if cmd == "workspace": # workspace SKATER.json OUT.blend
+        workspace(argv[1], argv[2])
         return
     if cmd == "import":
         clear_scene()

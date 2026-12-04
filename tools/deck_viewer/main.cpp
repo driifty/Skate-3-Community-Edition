@@ -827,6 +827,7 @@ struct CosmeticPreview {
     bool export_scene = false;               // HOST diagnostic (--cosmetic-thumbnail-export): item<i>_scene/ model.obj + camera.json
     std::array<float,7> shot{};              // the set camera this frame: eye x y z, look-at x y z, vertical fov degrees
     std::array<float,4> crop{};              // the last picture's crop in the capture: centre x y, side, turn (radians)
+    std::optional<std::array<float,2>> item_band; // ==== props ==== a prop's / belt's / piercing's picture: its mesh's band of the skater
     // the picture cameras set up in Blender (tools/blender/cosmetic_picture_cameras.py read, --cosmetic-thumbnail-cameras FILE):
     // slot -> eye x y z, look-at x y z, up x y z, vertical fov degrees, the game's world space as the scene was exported (the
     // Edit Skater set, the skater unturned in the picture pose). HOST, user 2026-11-27: "give me a blender file with the models
@@ -856,6 +857,10 @@ static std::uint64_t cosmetic_preview_camera(std::string_view slot){ // the cac_
     if(slot=="Feet"||slot=="Sock")return 0xBFA91A11EC028D11ull;                         // Shoes, Socks
     if(slot=="SkateBoard"||slot=="SkateTruck"||slot=="SkateWheel")return 0xA9A4A1C434A3E055ull; // Boards
     if(slot=="Hair"||slot=="Rostral")return 0x379CADECE541E342ull; // Body Mods' Hair / Facial Hair: the head (==== hair depth ==== checks, HOST)
+    // ==== props ==== (HOST) a pack's piercing or glasses: the head; a belt (the wallet chain): the legs; a wrist item (gloves): its own grid's
+    if(slot.starts_with("Piercings")||slot=="Glasses")return 0x379CADECE541E342ull;
+    if(slot=="Belt")return 0xDB2F5ED81CBD0EEBull;
+    if(slot.starts_with("WristItem"))return 0x1B0120761B9612CBull;
     return 0xAD454A0ECD0E2EDFull;                                                         // standing
 }
 static bool cosmetic_board_slot(std::string_view slot){return slot=="SkateBoard"||slot=="SkateTruck"||slot=="SkateWheel";}
@@ -951,7 +956,7 @@ static std::vector<std::uint8_t> cosmetic_thumbnail_image(const render::Capture&
     for(int y=0;y<h;++y)for(int x=0;x<w;++x)if(alpha(x,y)>16){x0=std::min(x0,x);x1=std::max(x1,x);y0=std::min(y0,y);y1=std::max(y1,y);}
     if(x1<0)return {};
     const auto& tune=cosmetic_preview().frame; // HOST diagnostic overrides
-    const auto band=tune?std::array<float,2>{(*tune)[0],(*tune)[1]}:cosmetic_thumbnail_band(slot);
+    const auto band=tune?std::array<float,2>{(*tune)[0],(*tune)[1]}:cosmetic_preview().item_band?*cosmetic_preview().item_band:cosmetic_thumbnail_band(slot);
     const float scale=tune?(*tune)[2]:1.f;
     const float height=float(y1-y0+1);
     const int by0=y0+int(band[0]*height),by1=std::min(y1,y0+int(band[1]*height));
@@ -1048,6 +1053,17 @@ static void cosmetic_preview_frame(viewer::DebugViewer& viewer){
         }
         cas.camera_key=p.thumbnail&&!cosmetic_board_slot(slot)&&!p.slot_camera.value_or(false)?0xAD454A0ECD0E2EDFull:cosmetic_preview_camera(slot);
         cas.rotation=p.thumbnail&&!cosmetic_user_camera(slot)?p.turn.value_or(cosmetic_thumbnail_turn(slot))*3.14159265f/180.f:0.f;
+        // ==== props ==== (HOST, user 2026-12-04) a pack mesh in a list without a picture band of its own (props, belts, piercings): the
+        // band of the skater its mesh spans (the skater stands about 1.76 m), a little more around it, at least 10 % of the height
+        p.item_band.reset();
+        if(p.retail.empty()&&p.item<items.size()&&!items[p.item].mesh.empty()&&
+           (slot=="Equipment"||slot=="Belt"||slot=="Piercings"))
+            if(const auto h=assets::custom_cosmetic_mesh_heights(items[p.item].mesh)){
+                constexpr float tall=1.76f;
+                float a=(tall-(*h)[1])/tall,b=(tall-(*h)[0])/tall;
+                const float grow=std::max(.03f,(.1f-(b-a))*.5f+.02f);
+                p.item_band=std::array<float,2>{std::clamp(a-grow,0.f,1.f),std::clamp(b+grow,0.f,1.f)};
+            }
         p.slot=slot;
         p.revision=cas.revision;p.dressed=true;p.angle=0;p.wait=0;
         cosmetic_preview_log("item "+std::to_string(p.item)+" \""+name+"\": "+slot+" "+what);
