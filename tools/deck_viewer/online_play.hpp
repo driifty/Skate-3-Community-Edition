@@ -1049,13 +1049,15 @@ public:
         std::cout << "ONLINE sent the battle's state for a joining player (session " << round_session_ << ", " << data.size() << " bytes)\n";
     }
     // ==== the host's Challenge Options and End Challenge (0.3.6 ui/online_hub.rs) ==== the option this game's challenge has:
-    // Infinite Rounds for a Spot Battle shared over Skate 2's script, Round Lock for a 1-Up with round starts; offered to the
-    // host in the lobby only (the server takes it there), not while the game moves.
+    // Infinite Rounds for every Spot Battle (one shared over Skate 2's script, Skate 2's own, and since 2026-12-04 the ones on
+    // TU3's own graph: a Skate 3 spot without the Skate 2 script, a custom map's box, Skate 1's San Van; user: "custom maps need
+    // the infinite rounds thing too", "add infinite rounds to skate 3 maps too"; online_challenge.hpp begin), Round Lock for a
+    // 1-Up with round starts; offered to the host in the lobby only (the server takes it there), not while the game moves.
     std::uint8_t challenge_option_kind() const {
         if (!is_host() || !challenge_game() || round_busy() || moving_) return 0;
         const ChallengeInfo* c = challenge_of(game_type_, location_);
         if (!c) return 0;
-        if (game_type_ == net::challenge::OWN_THE_SPOT && (c->skate2 || c->skate2_own)) return net::option::INFINITE_ROUNDS;
+        if (game_type_ == net::challenge::OWN_THE_SPOT) return net::option::INFINITE_ROUNDS;
         if (game_type_ == net::challenge::ONE_UP && c->rounds > 0) return net::option::ROUND_LOCK;
         return 0;
     }

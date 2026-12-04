@@ -165,12 +165,28 @@ int main() {
             require(started && started->players == 1 && started->recipes == std::vector<std::string>({"player"}) && started->difficulty == 0 &&
                     started->round == 3 && started->cutscenes == 1, "Start hands over the mod's choices");
             s.close();
+            // a Spot Battle with the mod: Infinite Rounds (no Round row), Start hands over round -1 when it is on
+            require(s.choose(0, 0), "a Spot Battle");
+            s.open();
+            g = s.grid();
+            require(has(g, "Infinite Rounds") && !has(g, "Round") && cell(g, "Infinite Rounds").value == "Off", "a Spot Battle's Infinite Rounds row, off at first");
+            for (int k = 0; k < 8; ++k) s.input(In::up);
+            for (int k = 0; k < 8 && s.selected_row() != "endless"; ++k) s.input(In::down);
+            require(s.selected_row() == "endless", "Infinite Rounds after Difficulty");
+            s.input(In::select);
+            require(cell(s.grid(), "Infinite Rounds").value == "On", "A switches Infinite Rounds");
+            s.input(In::down); s.input(In::down);
+            require(s.selected_row() == "start", "Start after Cutscenes");
+            started.reset();
+            s.input(In::select);
+            require(started && started->event == 0 && started->round == -1, "Start hands over Infinite Rounds as round -1");
+            s.close();
             // a Spot Battle has no Round row, and the mod switched off drops The Legend and the mod rows
             require(s.choose(0, 0), "another pick");
             s.party_plus = false;
             s.open();
             g = s.grid();
-            require(!has(g, "Round") && !has(g, "Difficulty") && s.players() == 2 && cell(g, "Player 1").value == "John Rattray", "the mod off again");
+            require(!has(g, "Round") && !has(g, "Difficulty") && !has(g, "Infinite Rounds") && s.players() == 2 && cell(g, "Player 1").value == "John Rattray", "the mod off again");
         }
         std::cout << "party_play_setup: " << checks << " checks passed\n";
         return 0;
