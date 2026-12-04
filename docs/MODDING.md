@@ -241,7 +241,7 @@ window's. It is `performance_mode` in `config.ini` and the launcher's game setti
   - Street Lamps can be Auto, On or Off. Auto turns them on under a dark custom sky. Lamp Brightness sets their output and Lamp Temperature sets their colour, including the glow. Light Bloom controls the halos around lamps and neon markers.
   - Both temperatures go from 2000 K to 12000 K in 500 K steps and offer the original colour as Default. [Colour temperature approximation](https://tannerhelland.com/2012/09/18/convert-temperature-rgb-algorithm-code.html)
 - **Sky & Fog** holds Sky, Sky Lighting, Sky Rotation, Sky Brightness and Fog.
-  - Sky lists Retail and the panoramas you imported. It accepts `.hdr` and scanline `.exr` with no compression or RLE, ZIP, ZIPS or PIZ. The game shrinks panoramas over 8192 x 4096 while loading. A file it cannot read falls back to the retail sky and logs `HOST_SKY ... could not be read`.
+  - Sky lists Retail and the panoramas you imported. It accepts `.hdr` and scanline `.exr` with no compression or RLE, ZIP, ZIPS, PIZ, DWAA or DWAB. The game shrinks panoramas over 8192 x 4096 while loading. A file it cannot read falls back to the retail sky, says why in a popup and logs `HOST_SKY ... could not be read`.
 - **Water** sets how the sea looks (the harbour at Industrial, the reservoir at University, the sea on the horizon). It needs
   **Live Reflections** on, which this page repeats.
   - **Water Shader** Off gives every water its retail look while the rest of the overhaul (Live Reflections included) stays on:

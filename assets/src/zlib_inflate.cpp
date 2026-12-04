@@ -17,7 +17,8 @@ struct Huffman {
     std::array<std::uint16_t, 288> symbol{};
     std::array<std::uint32_t, 1u << kFastBits> fast{}; // (symbol << 4) | length, 0 = use slow path
 
-    // Returns false for oversubscribed or incomplete codes (a lone 1-bit code is allowed if requested).
+    // Returns false for oversubscribed or incomplete codes. If requested, a lone 1-bit code and an empty code are allowed (zlib's
+    // inflate_table): a dynamic block of literals only has no distance codes at all; decoding a symbol of an empty code fails.
     bool build(const std::uint8_t* lengths, unsigned n, bool allow_single) {
         count.fill(0);
         fast.fill(0);
@@ -31,7 +32,7 @@ struct Huffman {
         if (left > 0) {
             unsigned used = 0;
             for (unsigned len = 1; len <= kMaxBits; ++len) used += count[len];
-            if (!(allow_single && used == 1 && count[1] == 1)) return false;
+            if (!(allow_single && (used == 0 || (used == 1 && count[1] == 1)))) return false;
         }
         std::array<std::uint16_t, kMaxBits + 2> offs{};
         std::array<std::uint32_t, kMaxBits + 2> next{};

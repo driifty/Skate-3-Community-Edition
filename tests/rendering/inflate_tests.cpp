@@ -237,6 +237,15 @@ unsigned run_inflate_tests() {
         const Bytes aa = zlib_decompress(k_single_dist, 2);
         check(aa == Bytes{'a', 'a'}, "single-code distance tree");
     }
+    { // zlib's own output for 24 bytes of literals: a dynamic block with no distance codes at all (an OpenEXR DWAA file's RLE part)
+        const Bytes literals_only = {0x78, 0xda, 0x05, 0xc0, 0x01, 0x0d, 0x00, 0x00, 0x08, 0xc3, 0xb0, 0x3b, 0xc1, 0xc8,
+                                     0xbc, 0xd5, 0x3a, 0x31, 0x33, 0xb3, 0x9b, 0x24, 0xe9, 0x7a, 0x4f, 0xec, 0x06, 0x9d};
+        const Bytes want = {0x7f, 0x00, 0x7f, 0x00, 0x7f, 0x00, 0x7f, 0x00, 0x7f, 0x00, 0x1f, 0x00,
+                            0x7f, 0x3c, 0x7f, 0x3c, 0x7f, 0x3c, 0x7f, 0x3c, 0x7f, 0x3c, 0x1f, 0x3c};
+        bool ok = false;
+        try { ok = zlib_decompress(literals_only, want.size()) == want; } catch (const std::exception&) {}
+        check(ok, "a dynamic block with an empty distance code (literals only)");
+    }
 
     // Optional throughput check: SKATE3_INFLATE_BENCH=<file: u64 LE size + zlib stream>.
     if (const std::string path = env_value("SKATE3_INFLATE_BENCH"); !path.empty()) {
