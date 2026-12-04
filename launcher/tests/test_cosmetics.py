@@ -168,6 +168,57 @@ def test_bad_mesh_items_are_refused(tmp_path: Path, item: dict, files: dict | No
         inspect_package(package)
 
 
+def test_props_in_other_lists_with_wear_styles_and_ropes(tmp_path: Path) -> None:
+    """==== props ==== (user 2026-12-04, the ce_props layout) headphones on a head in the Props list with a wear style round the neck,
+    a wallet chain in the Belts list moving as a rope, a lip ring at its piercing place."""
+    from backend.cosmetics import check_cosmetics, items_of
+    items = [{"id": "hp_on_f", "name": "Headphones", "model": "female_thin_head", "slot": "props", "mesh_file": "on.glb", "image_file": "hp.png"},
+             {"id": "hp_neck_f", "name": "Headphones (neck)", "model": "female_thin_head", "slot": "props", "mesh_file": "neck.glb",
+              "image_file": "hp.png", "style_of": "hp_on_f"},
+             {"id": "chain_f", "name": "Wallet Chain", "model": "jeans_female", "slot": "belt", "mesh_file": "chain.glb", "image_file": "chain.png",
+              "rope": True, "over_clothes": True},
+             {"id": "lip_f", "name": "Lip Ring", "model": "female_thin_head", "slot": "piercing", "location": "lip", "mesh_file": "lip.glb",
+              "image_file": "lip.png", "rope": True, "cloth": 0.01}]
+    files = {f"mod/{n}": GLB for n in ("on.glb", "neck.glb", "chain.glb", "lip.glb")} | {f"mod/{n}": PNG for n in ("hp.png", "chain.png", "lip.png")}
+    info = cosmetics_info("ce_props", items)
+    package = make_cosmetics_sce(tmp_path / "ce_props.sce", info, files)
+    inspect_package(package)
+    with zipfile.ZipFile(package) as archive:
+        on, neck, chain, lip = check_cosmetics(info, archive.namelist(), archive.read).items
+    assert on.slot == neck.slot == "Equipment" and neck.style_of == "hp_on_f" and not on.style_of
+    assert chain.slot == "Belt" and chain.rope and chain.cloth == 0.025 and "rope (sways up to 2.5 cm)" in chain.shading_label
+    assert chain.over_clothes and "over the clothes" in chain.shading_label and not on.over_clothes
+    assert lip.slot == "Piercings" and lip.location == "lip" and lip.cloth == 0.01 and "(lip)" in lip.shading_label
+    shown = items_of(info)
+    assert [i.slot for i in shown] == ["Equipment", "Equipment", "Belt", "Piercings"] and shown[2].rope and shown[1].style_of == "hp_on_f"
+
+
+@pytest.mark.parametrize("item, message", [
+    ({"slot": "pants"}, "is not a list"),
+    ({"slot": "props", "mesh_file": ""}, "its own mesh"),
+    ({"slot": "piercing", "location": "toe"}, "piercing's place"),
+    ({"slot": "props", "location": "lip"}, "needs \"slot\": \"piercing\""),
+    ({"slot": "props", "rope": "yes"}, "rope"),
+    ({"slot": "props", "style_of": "nobody"}, "is not the \"id\""),
+    ({"slot": "props", "over_clothes": "yes"}, "over_clothes"),
+    ({"over_clothes": True, "mesh_file": ""}, "needs a \"mesh_file\""),
+])
+def test_bad_props_are_refused(tmp_path: Path, item: dict, message: str) -> None:
+    base = {"id": "p", "model": "female_thin_head", "mesh_file": "s.glb", "image_file": "deck.png"}
+    package = make_cosmetics_sce(tmp_path / "bad_props.sce", cosmetics_info(items=[dict(base, **item)]), {"mod/s.glb": GLB, "mod/deck.png": PNG})
+    with pytest.raises(ValidationError, match=re.escape(message)):
+        inspect_package(package)
+
+
+def test_a_style_of_a_style_is_refused(tmp_path: Path) -> None:
+    items = [{"id": "a", "model": "female_thin_head", "slot": "props", "mesh_file": "s.glb", "image_file": "deck.png"},
+             {"id": "b", "model": "female_thin_head", "slot": "props", "mesh_file": "s.glb", "image_file": "deck.png", "style_of": "a"},
+             {"id": "c", "model": "female_thin_head", "slot": "props", "mesh_file": "s.glb", "image_file": "deck.png", "style_of": "b"}]
+    package = make_cosmetics_sce(tmp_path / "styles.sce", cosmetics_info(items=items), {"mod/s.glb": GLB, "mod/deck.png": PNG})
+    with pytest.raises(ValidationError, match="itself a wear style"):
+        inspect_package(package)
+
+
 def test_no_items_is_refused(tmp_path: Path) -> None:
     with pytest.raises(ValidationError, match="cosmetic_data"):
         inspect_package(make_cosmetics_sce(tmp_path / "empty.sce", cosmetics_info(items=[])))
