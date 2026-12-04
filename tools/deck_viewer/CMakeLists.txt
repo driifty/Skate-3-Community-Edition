@@ -359,6 +359,9 @@ endif()
 # two-bone solves, interpolation / inverse; skips with exit 0 when absent).
 # ==== retail object moving ==== TU3 PhysState_OffBoard_Pushing units (offboard_pushing.hpp: ComputeTargetHandIK 82D45D30, the hand
 # blend 82D46218 / 82D463D8, CalculateSkeletonPosition 82D46610); --stock checks the TU3 keys in db.big (skips without it).
+add_executable(skate3_dmo_marker_tests dmo_marker_tests.cpp) # ==== object dropper ==== the session marker's objects (dmo_marker.hpp)
+target_link_libraries(skate3_dmo_marker_tests PRIVATE skate3_assets skate3_core)
+add_test(NAME dmo_marker_units COMMAND skate3_dmo_marker_tests)
 add_executable(skate3_offboard_pushing_tests offboard_pushing_tests.cpp)
 target_link_libraries(skate3_offboard_pushing_tests PRIVATE skate3_anim_host skate3_core)
 add_test(NAME offboard_pushing_units COMMAND skate3_offboard_pushing_tests)

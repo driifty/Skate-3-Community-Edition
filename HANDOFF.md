@@ -1,3 +1,33 @@
+OBJECT DROPPER / PARK EDITOR: THE WORLD TICKS, NO PLACE HITCH, SET OBJECT TO MARKER, RESET PROPS (2026-12-04, branch `object-dropper`,
+  worktree ..\skate3-ce-object-dropper, from CE main 3ed8ef54; user: "placing objects stutters the game, cant set object to marker, object
+  dropper stops the game ticking so props dont move make sure the game ticks, and park editor has the same issues as object dropper but
+  also resets props doesnt work"). Evidence and measurements: research/OBJECT_DROPPER.md "Update (2026-12-04, branch object-dropper)".
+- Ticking. Cause: `PauseMenuHost::holds_game()` counted the dropper's screen, so the frame loop held every tick. TU3 pushes no PauseMan
+  state for FE 53 / 54 / 55 (table byte_83026088 byte 0 = 0; 1 for the pause menu 56), so SimUpdate1 runs under them. Now 55 ticks the
+  whole game (the skater pinned, ForceBrake); 53 (no skater in TU3) steps the DMO pool alone each frame. Not in TAS runs / demo
+  playback; demo recordings were already marked unverifiable while the dropper is open. No Replay Editor capture while it is open (55's
+  DataSysMan submissions off).
+- Place hitch. Causes: the open-world copy's snapshot copied the whole 1.13 M triangle asset when a body was awake (11.2 ms here, a just
+  placed prop is awake), the swap freed the old BoardWorld on the main thread (5.7-7 ms, twice per place), and the park editor rebuilt
+  the fused park's 57k-triangle tree on the frame the fuser job landed (8.1-10 ms, Starter Full). Now: dynamic tail only (0.2 ms), the
+  old copy freed on a worker, `CollisionWorld::set_dynamic` keeps an unchanged tree and takes the fuser job's prebuilt one (1.0-1.4 ms).
+- Set object to marker. Cause: the port had no object HUD. TU3: off the board grabbing an object, `hud2/actionoverlay2` state 4
+  (DMO_GetParams 8265D2E0): D-pad up Upright, down Reset, right Add to marker, left Remove; Go To Marker puts marked objects back
+  (8289C1B8). An Object Dropper spawn has the null asset id, so TU3 does not add it (82899ED8 / 82899F64): only world objects (bins,
+  benches...) go on the marker. Port: tools/deck_viewer/dmo_marker.hpp (ctest `dmo_marker_units`), the HUD as
+  `MissionEntryModel::View::dmo`, Upright drive in dmo_physics.hpp.
+- Reset Props. Cause: the quick menu's Y row was bound to LB + Back (HOST) and erased dropped props. TU3: LB + Y in a skate.Park ->
+  ResetAllLocators 82C51140, every park object back at its load / last-commit transform. Now LB + Y -> `dropper_live::reset_park_props`
+  (`ParkObject::placed`).
+- Checked (hidden, Easy, scratch profiles, this worktree's build/game Release): see the research section (barriers fall and sleep in
+  55, the park rail in 53; snapshot 11.2 -> 0.2 ms; park landing 8-10 -> 1.0-1.4 ms; marker add / push / Go To Marker restores the bin;
+  Reset and Upright on the bin; LB + Y resets a moved park rail). ctest 241/241 (new `dmo_marker_units`; `collision_contract` 181
+  checks with the kept / prebuilt tree). NOT tried by hand in the game.
+- PROVISIONAL / open: the volumes (render-bounds boxes, the skater capsule radius 0.3), Upright's P (*(Part+0x48)), the HUD's
+  interactable-object half, ResetDynamicObject's board hide, a held dropper spawn's reset cull (kept until the grab ends: HOST), park
+  objects on the marker / HUD (not grabbable in the port), 55's replay-buffer reset on leave.
+- State: committed on `object-dropper`, NOT merged (the CE main session merges on the user's word). Never pushed.
+
 VARI FIX: THE FLIP BEFORE A QUICK DARK CATCH NOW SCORES (2026-12-04, branch `vari-fix`, worktree ..\skate3-ce-vari-fix; tester: goofy
   "Nollie 360 Hardflip Dark Catch 360 ... 809 points instead of the expected 1,182", "Nollie Laserflip Dark Catch 360 ... 735 instead of
   1,148"; the user's clips CONSOLE POINTS.mp4 / recomp points.mp4).
