@@ -17,7 +17,8 @@ SPOT BATTLES: A ONE-TRICK SPOT BANKS THE TRICK AT ITS LANDING (2026-12-04, branc
   test folder, --party-play ots_univ_04_ol:player, a kickflip then a held nose manual): "manuals do not keep a combo going", the
   kickflip banks 123 two ticks after its landing, the Nose Manual comes after as its own trick, the turn ends with 123. NOT tried:
   Maloof Edge in game (DLC world), online, career Own the Spot in game, a real pad.
-- State: uncommitted on `clean-grade` with the HUD multiplier / clean grade work (commit only on the user's word).
+- State: committed (6e54d32b on `clean-grade`) and merged into CE main 95db545b on the user's word ("Commit and rebuild",
+  2026-12-04); build-dist\playtest rebuilt from it as build 923761 (smoke run clean). Not pushed.
 SCORING: THE HUD SHOWS THE MULTIPLIED COMBO; ONE CLEAN GRADE (2026-12-04, branch `clean-grade` from CE main 13561b8c, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "fakie points are still too low ... only broken in carreer", "your
   calculating sketch and cleans completly wrong i think you might be stacking clean and sketchy points?", "cleans are like too
@@ -35,7 +36,8 @@ SCORING: THE HUD SHOWS THE MULTIPLIED COMBO; ONE CLEAN GRADE (2026-12-04, branch
   (bug-fix test folder): research/demo/clip_ride.txt identical but the one 3.1-deg near miss (220 CLEAN -> 200); fakie script
   in real time with HUD shots: "FAKIE x1.5 10" for the fakie ollie (6.875 x 1.5), "206 / LINE: 387" for the fakie heelflip.
   NOT tried by hand on a pad, not compared against a retail clip at x2 / x3.
-- State: uncommitted on `clean-grade` (commit only on the user's word).
+- State: committed (6e54d32b on `clean-grade`) and merged into CE main 95db545b on the user's word ("Commit and rebuild",
+  2026-12-04); build-dist\playtest rebuilt from it as build 923761 (smoke run clean). Not pushed.
 INFINITE ROUNDS FOR EVERY SPOT BATTLE ONLINE (CUSTOM MAPS, SKATE 3, SKATE 1) AND IN PARTY PLAY (2026-12-04, branch `party-play-ui`
   from CE main 13561b8c, worktree ..\.CLAUDE WORKSPACES\skate3-ce-party-play-ui; user via the CE main session: "before you rebuild the
   playtest custom maps need the infinite rounds thing too bro", then in this session: "add infinite rounds to skate 3 maps too and in
