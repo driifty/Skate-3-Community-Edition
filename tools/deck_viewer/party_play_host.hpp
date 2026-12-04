@@ -399,6 +399,9 @@ public:
                 // PlayersBackEnd::UpdatePlayerName 0x824FF158: ID_PARTY_PLAYER_PLAYER with the player's number.
                 const auto pattern = localize ? localize("ID_PARTY_PLAYER_PLAYER") : std::string();
                 p.name = pattern.empty() || pattern == "ID_PARTY_PLAYER_PLAYER" ? "Player " + std::to_string(i + 1) : sa::fe_format(pattern, {std::to_string(i + 1)});
+                // ==== Better Party Play ==== a name set on the mod's Names page: the turn messages (Challenge.GetPlayerName), the
+                // leaderboard, the results and the ready screen say it instead of "Player N"
+                if (better && !names[i].empty()) { p.name = names[i]; log.push_back("PARTY_PLAY player " + std::to_string(i + 1) + " is \"" + p.name + "\" (Better Party Play)"); }
                 players_.push_back(std::move(p));
             }
             if (players_.size() < static_cast<std::size_t>(min_players)) { error = "Party Play needs " + std::to_string(min_players) + "-4 players"; return false; }
@@ -474,6 +477,8 @@ public:
     bool better = false;
     int round_choice = 0;
     bool cutscenes = true;
+    // ==== Better Party Play ==== (set before start()) the mod page's Names: player i's name where it is not "" (else "Player N")
+    std::array<std::string, 4> names;
     // GO! for main.cpp's countdown HUD: once per removed 3-2-1.
     bool take_countdown_skip() { const bool any = countdown_skips_ > 0; countdown_skips_ = 0; return any; }
     // The skater stays put while a turn is set up and counted in (TU3 pins him with AI.PinAI / the countdown; 1-Up pins only at the

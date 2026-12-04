@@ -804,3 +804,24 @@ side and sim_rate.hpp are unchanged (the `sim_rate` test still runs). The notes 
   top edge falls 19 px over 400 px in retail (325 -> 344 at x 200..600 of the 800-wide panel); the port's was flat (346 -> 347) and
   now falls 19 px (338 -> 357). Hidden run dutch1: 0 validation messages.
 - Still not done: the take's audio (99_9133_ots_carve).
+
+## 21. Better Party Play: the players' names (HOST, 2026-12-03)
+
+User: "in the mod setting theres a section called name that lets you set the 4 names you can have thats show up instead of being
+player X". Game Settings > Mods > Better Party Play > Names: Player 1..4, each a typed row (the text entry popup, 16 characters of
+letters, digits, space and `-_.!`; "Not set" until typed; an empty entry clears it). Saved in the mod's storage
+(local/mod-data/party-play-plus/storage.txt, `name1`..`name4` = `s:<name>`, beside `cutscenes` / `difficulty`).
+
+Where a set name stands instead of "Player N" (only while the mod is on; TU3 has no names, PlayersBackEnd::UpdatePlayerName
+0x824FF158 gives every player ID_PARTY_PLAYER_PLAYER "Player {0:d}"):
+- party_play_host.hpp `Player::name` (Host::names, read at the party's start: PauseMenuHost::party_names), so everything reading
+  `player_name`: Challenge.GetPlayerName / Online.GetSkaterName (the graphs' central messages), the leaderboard HUD's rows, the
+  versus results and end screen, the stats line.
+- The ready screen (PartyPlayStartScreen::ready_text): ID_PARTY_PLAY_PLAYER_READY ("Player {0:d} ready! Press <B:A> to begin.") with
+  the player's "Player N" replaced by the name ("Alex ready! Press A to begin.").
+- The setup's player rows (mPartyplay.player0..3.mTitle, the movie writes "Player N" once): rewritten every frame the setup shows
+  (PauseMenuHost::sync_party_player_titles, as sync_party_page_title does for the extra pages' label).
+
+Checked (hidden runs, test folder "Skate 3 Community Edition - bug fixes"): the Names page typed "Alex" / "Sam K" (storage written,
+the page shows them); a 2-player ots_univ_01_ol party: "PARTY_PLAY player 1 is "Alex"", the ready screen "Alex ready! Press A to
+begin.", the leaderboard "1 Alex / 2 Sam K". Not seen in a run: a central message with a name (none came up in the frames run).

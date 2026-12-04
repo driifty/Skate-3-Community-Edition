@@ -1080,7 +1080,8 @@ public:
         }
         return std::nullopt;}
     // ==== Party Play ==== the ready screen between turns (partyplay/partyplay_start, FE state 32): FrontEnd.OpenPressADialog.
-    bool open_party_start(int player,int round){if(!party_start_)return false;party_start_->setup(player,round);if(party_start_->is_open())party_start_->close();party_start_->open();return true;}
+    // name: ==== Better Party Play ==== the player's name from the mod's Names ("" = the game's "Player N").
+    bool open_party_start(int player,int round,std::string name={}){if(!party_start_)return false;party_start_->setup(player,round,std::move(name));if(party_start_->is_open())party_start_->close();party_start_->open();return true;}
     // ==== Party Play ==== this frame's fades (party_play_host.hpp, sm::ChallengeFades), set every frame a party runs: `world` = the
     // challenge effect fade, under the HUD (the retail capture keeps the event banner up over a black world); `screen` = the FE
     // loading fader, over the HUD and (INFERRED) under the ready / end screens.
@@ -1447,6 +1448,11 @@ public:
         const auto all=read_party_storage();const auto it=all.find("cutscenes");
         if(it==all.end()||it->second.size()<3)return true;
         return it->second[2]!='0';}
+    // ==== Better Party Play ==== the mod page's Names (its "name1".."name4" text values, "s:<name>"): "" where none is set.
+    static std::array<std::string,4> party_names(){
+        const auto all=read_party_storage();std::array<std::string,4> out;
+        for(std::size_t i=0;i<out.size();++i)if(const auto it=all.find("name"+std::to_string(i+1));it!=all.end()&&it->second.starts_with("s:"))out[i]=it->second.substr(2);
+        return out;}
     static void party_save(const std::string& key,int value){
         auto all=read_party_storage();all[key]="n:"+std::to_string(value);
         std::error_code ec;skate3::io::create_directories(party_storage_path().parent_path(),ec);
@@ -1462,6 +1468,24 @@ public:
             if(node.is_text()){const auto& t=node.text();
                 const bool label=(node.field_string()&&*node.field_string()=="ID_PARTY_PLAY_SELECT_LOCATION")||t==location||t==u"Select difficulty"||t==u"Select round"||t==u"Cutscenes";
                 if(label&&t!=want)node.set_text(want);}
+            node.for_each_child([&](const assets::AptInstance& c){self(self,const_cast<assets::AptInstance&>(c));});};
+        visit(visit,player->root());}
+    // ==== Better Party Play ==== the setup's player rows (mPartyplay.player0..3.mTitle, "Player N" = ID_PARTY_PLAYER_PLAYER, set once
+    // by the movie) show the mod's Names: a text that reads "Player N" becomes player N's set name, every frame the screen shows. The
+    // names are read when the screen opens (party_names_shown_).
+    void sync_party_player_titles(){
+        auto* player=party_play_->player();if(!player)return;
+        std::array<std::u16string,4> said,want;bool any=false;
+        for(std::size_t i=0;i<4;++i){
+            if(party_names_shown_[i].empty())continue;
+            auto pattern=assets::fe_format(localize_utf8("ID_PARTY_PLAYER_PLAYER"),{std::to_string(i+1)});
+            if(pattern.empty()||pattern.starts_with("ID_"))pattern="Player "+std::to_string(i+1);
+            said[i]=std::u16string(pattern.begin(),pattern.end()); // (ASCII: "Player N")
+            want[i]=std::u16string(party_names_shown_[i].begin(),party_names_shown_[i].end()); // the mod's names are ASCII
+            any=true;}
+        if(!any)return;
+        const auto visit=[&](auto&& self,assets::AptInstance& node)->void{
+            if(node.is_text())for(std::size_t i=0;i<4;++i)if(!said[i].empty()&&node.text()==said[i]){node.set_text(want[i]);break;}
             node.for_each_child([&](const assets::AptInstance& c){self(self,const_cast<assets::AptInstance&>(c));});};
         visit(visit,player->root());}
     bool in_spawn_skater()const{return pause_fe->in_spawn_skater();}
@@ -1495,7 +1519,11 @@ public:
     void frame(DebugViewer& viewer, WORD buttons, double dt) {
         using assets::FeInput;
         if(!deferred_.empty()){auto run=std::move(deferred_);deferred_.clear();for(auto& f:run)f();}
-        if(party_play_&&party_play_->is_open()&&party_better_)sync_party_page_title(); // ==== Better Party Play ==== the extra pages' titles
+        if(party_play_&&party_play_->is_open()&&party_better_){
+            sync_party_page_title(); // ==== Better Party Play ==== the extra pages' titles
+            if(!party_names_read_){party_names_shown_=party_names();party_names_read_=true;} // the Names, once per opening
+            sync_party_player_titles();}
+        else party_names_read_=false;
         if(park_popup_elapsed_&&park_popup_&&pause_fe->current_screen()==park_popup_.get()){ // PopupWait::elapsed (the owner closes it)
             park_popup_wait_ms_-=dt*1000.0;
             if(park_popup_wait_ms_<=0.0){auto f=std::move(park_popup_elapsed_);park_popup_elapsed_=nullptr;f();}
@@ -4008,6 +4036,7 @@ private:
     std::optional<assets::PartyPlayScreen::Location> party_play_request_;
     std::vector<std::string> party_play_recipes_;
     bool party_better_=false;                                            // ==== Better Party Play ==== the built-in mod is on
+    std::array<std::string,4> party_names_shown_{};bool party_names_read_=false; // ==== Better Party Play ==== the Names the setup shows
     int party_play_physics_=-1,party_play_round_=0,party_play_cutscenes_=-1; // the request's choices
     std::map<std::string,int> party_round_picks_;std::string party_round_challenge_; // Select round's pick per 1-Up (this session)
     std::unique_ptr<assets::PartyPlayStartScreen> party_start_; // ==== Party Play ==== ready screen

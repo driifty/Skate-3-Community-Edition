@@ -1999,13 +1999,44 @@ public:
 // Its page (Game Settings > Mods > Better Party Play): Cutscenes On / Off, the Party Play intro scenes (saved here as "cutscenes";
 // the game reads the saved value when a party starts, pause_menu_host.hpp party_cutscenes_on). The storage is read again before a
 // save: the Party Play setup writes the difficulty into the same file.
+// Names (user 2026-12-03: "in the mod setting theres a section called name that lets you set the 4 names you can have thats show up
+// instead of being player X"): a Names page with Player 1..4, each a typed row (the text entry popup); saved as "name1".."name4". The
+// game reads them when a party starts (pause_menu_host.hpp party_names): a set name stands where the game says "Player N" (the turn
+// messages, the leaderboard and results, the ready screen). An empty entry clears it (back to "Player N").
 class PartyPlayPlus final : public Mod {
 public:
+    static constexpr std::size_t kNameLength = 16;
     void start() override {
         screens.push_back(screen("party", "Better Party Play", {
             toggle_row("Cutscenes", [this] { storage.load(); return storage.flag("cutscenes", true); },
                        [this](bool on) { storage.load(); storage.set("cutscenes", on); storage.save(); }),
+            submenu_row("Names", "names"),
         }));
+        std::vector<assets::HostSettingRow> names;
+        for (int player = 1; player <= 4; ++player) {
+            const std::string key = "name" + std::to_string(player);
+            assets::HostSettingRow row;
+            row.title = "Player " + std::to_string(player);
+            row.text = [this, key] { storage.load(); const auto name = storage.text(key, {}); return name.empty() ? std::string("Not set") : name; };
+            row.typed_initial = [this, key] { storage.load(); return storage.text(key, {}); };
+            row.typed = [this, key](const std::string& typed) {
+                auto name = typed;
+                while (!name.empty() && name.front() == ' ') name.erase(name.begin());
+                while (!name.empty() && name.back() == ' ') name.pop_back();
+                storage.load();
+                if (name.empty()) storage.values.erase(key);
+                else storage.set(key, name);
+                storage.save();
+                say(key + (name.empty() ? std::string(" cleared") : " = " + name));
+            };
+            row.max_length = kNameLength;
+            for (char c = 'a'; c <= 'z'; ++c) row.valid_characters += c;
+            for (char c = 'A'; c <= 'Z'; ++c) row.valid_characters += c;
+            for (char c = '0'; c <= '9'; ++c) row.valid_characters += c;
+            row.valid_characters += " -_.!";
+            names.push_back(std::move(row));
+        }
+        screens.push_back(screen("names", "Names", std::move(names))); // its own page: the Names row opens it
     }
     void stop() override {}
 };
@@ -2348,7 +2379,7 @@ const std::vector<Entry>& entries() {
             "Settings > Mods > Media Controls). Starts off.",
             make_mod<MediaControls>, false);
         add("party-play-plus", "party_play_plus", "Better Party Play", "2.0.0", // id / config key kept: saved choices and configs stay valid
-            "Party Play for 1 to 4 players (1 to start with), with The Legend (your own skater: your look, gestures, stance and style) as every player's first skater. After the location the Party Play setup asks the difficulty (Easy, Normal or Hardcore physics), for a 1-Up the round (All Rounds or one round) and whether to play the cutscenes. 1-Up works with one player, there is no 3-2-1 before a run, LB + D-pad Up resets the round, and alone there is no ready screen between turns.", make_mod<PartyPlayPlus>);
+            "Party Play for 1 to 4 players (1 to start with), with The Legend (your own skater: your look, gestures, stance and style) as every player's first skater. After the location the Party Play setup asks the difficulty (Easy, Normal or Hardcore physics), for a 1-Up the round (All Rounds or one round) and whether to play the cutscenes. 1-Up works with one player, there is no 3-2-1 before a run, LB + D-pad Up resets the round, and alone there is no ready screen between turns. Name the four players under Names (Game Settings > Mods > Better Party Play): the game says the names instead of Player 1 to 4.", make_mod<PartyPlayPlus>);
         add("realistic-mod", "realistic_mod", "Realistic Mod", "1.0.0",
             "Skater XL-style physics for your skater, with the Flick-It controls kept (one stick does the tricks): gravity, pop, push and "
             "top speed, rolling friction, carve, air spin, board weight, landing tolerance, powerslide and manual wobble sliders; trick speed, or the "

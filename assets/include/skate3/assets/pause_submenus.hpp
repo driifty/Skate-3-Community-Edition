@@ -497,14 +497,17 @@ private:
 class PartyPlayStartScreen final : public RetailScreen {
 public:
     explicit PartyPlayStartScreen(std::shared_ptr<const AptMovieContext>);
-    void setup(int player, int round) { player_ = player; round_ = round; accepted_ = false; }
+    // name: ==== Better Party Play ==== the player's own name (the mod's Names), shown where the text says "Player N"; "" = retail.
+    void setup(int player, int round, std::string name = {}) { player_ = player; round_ = round; name_ = std::move(name); accepted_ = false; }
     bool take_accepted() { return std::exchange(accepted_, false); }
     std::function<std::string(std::string_view key, int value)> format; // the host's localizer (FormatString with one value)
+    std::string ready_text() const; // GetPlayerReadyText's text (without the leading '#')
 protected:
     bool on_input(FeInput) override;
     std::optional<AptValue> native(std::string_view object, std::string_view method, std::span<const AptValue> args) override;
 private:
     int player_ = 1, round_ = 1;
+    std::string name_;
     bool accepted_ = false;
 };
 
