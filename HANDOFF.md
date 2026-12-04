@@ -210,7 +210,7 @@ val listed twice get rid of san vanelona (skate.)"). Details: research/SKATE1_WO
 - Checked (hidden, Easy, scratch profile; scratchpad light_shots.ps1): Skate 1 Cathedral plaza and Skate 2 Old Town, two views each, DL off /
   on: on now matches off (the tower's baked shadow back, no blotches or smudges, same brightness); University DL on = main's exe, 0 px
   (paused); logs: no "San Vanelona (Skate.)" list, SKATE1_WORLD 34 teleports. host_graphics_check: new Skate 2 shadow / brightness model
-  (reads the shader's constants). ctest 239/239. Committed on `lighting-fixes` (user: "Commit it"); not merged into main, not pushed.
+  (reads the shader's constants). ctest 239/239. Committed 91a5af40 on `lighting-fixes`; main 979fc62e merged in as 70cf10f5 (user: "Merge it"), ctest 239/239; CE main fast-forwards main.
 - NOT checked: the user's exact spots (a Skate 1 indoor pool, an Old Town street); night / custom-sky Dynamic Lighting on these maps.
   Skate 2's sunlit streets are near-white with Dynamic Lighting OFF too (its PostFX auto exposure / eExposure layer is not ported,
   SKATE2_WORLD.md 3b); Dynamic Lighting now keeps that brightness instead of its own darker level.
