@@ -156,6 +156,16 @@ int main() {
             s.input(In::down);
             s.input(In::select);
             require(store.values["cutscenes"] == "b:1" && cell(s.grid(), "Cutscenes").value == "On", "A switches the cutscenes, saved as the mod's flag");
+            // ==== Better Party Play ==== the 3-2-1 (off by default) and the ready screen (on by default), saved as the mod's flags
+            require(cell(s.grid(), "3-2-1 Countdown").value == "Off" && cell(s.grid(), "Press A to Start").value == "On", "the 3-2-1 off, Press A on by default");
+            s.input(In::down);
+            require(s.selected_row() == "countdown", "3-2-1 Countdown after Cutscenes");
+            s.input(In::select);
+            require(store.values["countdown"] == "b:1" && cell(s.grid(), "3-2-1 Countdown").value == "On", "A keeps the 3-2-1, saved as the mod's flag");
+            s.input(In::down);
+            require(s.selected_row() == "press_a", "Press A to Start after the 3-2-1");
+            s.input(In::right);
+            require(store.values["press_a"] == "b:0" && cell(s.grid(), "Press A to Start").value == "Off", "right switches the ready screen off, saved");
             s.input(In::down); s.input(In::down);
             require(s.selected_row() == "player1" && s.grid().hints[0].second == "Rename", "A renames a player with the mod");
             s.input(In::select); // no popup movie in a unit test: nothing opens
@@ -175,8 +185,8 @@ int main() {
             require(s.selected_row() == "endless", "Infinite Rounds after Difficulty");
             s.input(In::select);
             require(cell(s.grid(), "Infinite Rounds").value == "On", "A switches Infinite Rounds");
-            s.input(In::down); s.input(In::down);
-            require(s.selected_row() == "start", "Start after Cutscenes");
+            s.input(In::down); s.input(In::down); s.input(In::down); s.input(In::down); // Cutscenes, 3-2-1 Countdown, Press A to Start
+            require(s.selected_row() == "start", "Start after Press A to Start");
             started.reset();
             s.input(In::select);
             require(started && started->event == 0 && started->round == -1, "Start hands over Infinite Rounds as round -1");
