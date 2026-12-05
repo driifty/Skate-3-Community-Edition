@@ -91,17 +91,22 @@ struct HostLighting {
         int reflection_detail = 2;
         bool fine_waves = true, shore_foam = true, caustics = true, glitter = true, whitecaps = true, crest_light = true;
     } water;
-    // ==== weather ==== (Graphics Overhaul > Sky & Fog: Weather, Weather Intensity; research/modding/WEATHER.md). Presentation only:
-    // nothing the simulation reads. kind: 0 clear, 1 snow, 2 rain, 3 thunderstorm; intensity 0.1..1 (the slider's 1..10).
-    // What the renderer draws each frame (how much has built up, the lightning) is HostWeatherFrame below, from WeatherSystem.
+    // ==== weather ==== (the Weather mod, Game Settings > Mods > Weather; research/modding/WEATHER.md). Presentation only: nothing the
+    // simulation reads. kind: 0 clear, 1 snow, 2 rain, 3 thunderstorm, 4 cloudy, 5 sunny (weather_kind_*); intensity 0.1..1 (the
+    // slider's 1..10). What the renderer draws each frame (how much has built up, the lightning) is HostWeatherFrame below, from
+    // WeatherSystem.
     struct Weather {
         int kind = 0;
         float intensity = 0.5f;
-        bool off = false; // the Graphics Overhaul is off: no weather, at once (WeatherSystem drops everything built up)
+        bool off = false; // the Weather mod or the Graphics Overhaul is off: no weather, at once (WeatherSystem drops everything built up)
     } weather;
 };
+// ==== weather ==== the setting's kinds (HostLighting::weather.kind): what falls (snow, rain, a thunderstorm) or only the sky (cloudy,
+// sunny). HostWeatherFrame::kind is what falls: 0 for clear, cloudy and sunny.
+inline constexpr int weather_kind_clear = 0, weather_kind_snow = 1, weather_kind_rain = 2, weather_kind_storm = 3, weather_kind_cloudy = 4,
+                     weather_kind_sunny = 5, weather_kinds = 6;
 // ==== weather ==== the weather this frame (render/weather.hpp WeatherSystem::update, main thread, once a frame; the renderer reads it).
-// kind: what falls (kept while it fades out after a change); amount 0..1: how much falls (and the overcast); snow / wet 0..1: snow lying
+// kind: what falls (kept while it fades out after a change); amount 0..1: how much falls; snow / wet 0..1: snow lying
 // and the wet ground (build up slower than the fall, also go slower); time: the weather's own clock (seconds); flash: the lightning's
 // light on the scene and the clouds now (0 none, about 1 a near strike); flash_dir: toward it (unit, world); bolt: a bolt is visible:
 // its foot (world, on the ground far away), the cloud base height above it, its seed (shape) and how bright (0..1).
@@ -141,6 +146,13 @@ struct HostWeatherFrame {
     std::array<float, 3> bolt_foot{};
     float bolt_top = 0.f, bolt_light = 0.f;
     std::uint32_t bolt_seed = 0;
+    // the sky: overcast 0..1 how much cloud covers it (snow, rain, a storm, cloudy), sunshine 0..1 how much of a sunny day's light
+    // (sunny); both ramp. The clouds' look, moving to the weather's own as it changes (never a jump): their colour (display, before the
+    // scene's light level), the share of the sun they take away and how much the sky's light rises under a full cover, their cover 0..1
+    // and how broken the deck is (0 one deck, 1 scattered clouds with blue between).
+    float overcast = 0.f, sunshine = 0.f;
+    std::array<float, 3> cloud{0.58f, 0.60f, 0.64f};
+    float sun_loss = 0.f, sky_lift = 0.f, cover = 0.f, broken = 0.f;
     HostWeatherWheels wheels;
     std::vector<HostWeatherSplash> splashes;
     HostWeatherFeet feet;

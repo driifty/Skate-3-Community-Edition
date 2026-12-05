@@ -50,7 +50,7 @@ int main() {
         check(w.frame().kind == 2, "then rain");
     }
     { // only a thunderstorm makes lightning
-        for (const int kind : {0, 1, 2}) {
+        for (const int kind : {0, 1, 2, 4, 5}) {
             WeatherSystem w(11);
             int thunder = 0, bolts = 0;
             for (int i = 0; i < 10 * 60 * 60; ++i) {
@@ -153,6 +153,56 @@ int main() {
         for (int i = 0; i < 120; ++i) c.update(step, weather(2, 0.8f), camera);
         for (int i = 0; i < 60; ++i) c.update(step, weather(0, 0.8f), camera);
         check(c.frame().wet > 0.4f, "Clear (the overhaul on): the ground still drying a second later");
+        HostLighting::Weather cloudy_off = weather(4, 0.8f);
+        cloudy_off.off = true;
+        WeatherSystem s(11);
+        s.update(step, weather(4, 0.8f), camera);
+        check(s.frame().overcast == 1.f, "off: cloudy before");
+        s.update(step, cloudy_off, camera);
+        check(s.frame().overcast == 0.f && s.frame().sunshine == 0.f, "off: the clouds gone at once too");
+    }
+    { // Cloudy (4) and Sunny (5): only the sky; nothing falls, lies or gets wet
+        WeatherSystem w(3);
+        w.update(step, weather(4, 1.f), camera);
+        auto f = w.frame();
+        check(f.kind == 0 && f.amount == 0.f && f.snow == 0.f && f.wet == 0.f && f.overcast == 1.f && f.sunshine == 0.f,
+              "cloudy: a full cover at a scene's start, nothing falling");
+        check(f.broken < 0.05f && f.sun_loss > 0.8f, "heavy cloudy: one deck, the sun mostly gone");
+        WeatherSystem light(3);
+        light.update(step, weather(4, 0.1f), camera);
+        check(light.frame().broken > 0.9f && light.frame().sun_loss < 0.25f, "light cloudy: scattered clouds, the sun mostly out");
+        WeatherSystem sunny(3);
+        sunny.update(step, weather(5, 0.5f), camera);
+        f = sunny.frame();
+        check(f.kind == 0 && f.amount == 0.f && f.overcast == 0.f && f.sunshine == 1.f, "sunny: a sunny day's light, no cloud");
+        for (int i = 0; i < 4 * 60; ++i) sunny.update(step, weather(4, 1.f), camera);
+        check(sunny.frame().sunshine > 0.45f && sunny.frame().sunshine < 0.55f && sunny.frame().overcast > 0.45f && sunny.frame().overcast < 0.55f,
+              "sunny -> cloudy: the sun gives way as the clouds come over 8 s");
+        WeatherSystem none(3);
+        for (int i = 0; i < 600; ++i) none.update(step, weather(0), camera);
+        check(none.frame().overcast == 0.f && none.frame().sunshine == 0.f, "clear: neither");
+        for (int i = 0; i < 600; ++i) none.update(step, weather(5), camera);
+        none.update(step, weather(4), camera);
+        check(none.frame().overcast > 0.f && std::abs(none.frame().cover - (0.75f + 0.25f * 0.5f)) < 1e-4f,
+              "clouds coming into a clear sky take their own look at once (no blend from an old one)");
+    }
+    { // rain -> cloudy: the cover stays (no clear sky between), the rain stops, the clouds' look moves over to cloudy's without a jump
+        WeatherSystem w(3);
+        w.update(step, weather(2, 1.f), camera);
+        const auto rain = w.frame();
+        float least = 1.f, jump = 0.f;
+        auto before = rain;
+        for (int i = 0; i < 30 * 60; ++i) {
+            w.update(step, weather(4, 1.f), camera);
+            const auto f = w.frame();
+            least = std::min(least, f.overcast);
+            for (std::size_t c = 0; c < 3; ++c) jump = std::max(jump, std::abs(f.cloud[c] - before.cloud[c]));
+            jump = std::max(jump, std::abs(f.sun_loss - before.sun_loss));
+            before = f;
+        }
+        const auto f = w.frame();
+        check(least == 1.f && f.amount == 0.f && f.kind == 0, "rain -> cloudy: the rain stops under a cover that stays");
+        check(f.cloud[0] > rain.cloud[0] + 0.05f && jump < 0.01f, "rain -> cloudy: the clouds lighten smoothly");
     }
     { // footprints: a planted foot leaves one, a lifted (swinging) foot none, a step a new one; the print lies along the foot
         skate3::render::WeatherSystem w(5);

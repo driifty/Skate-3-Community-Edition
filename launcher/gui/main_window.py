@@ -367,7 +367,8 @@ class MainWindow(QMainWindow):
         entries = []
         for mod in self._builtin_mods():  # the Community Edition's mods: part of the game, switched in its config.ini [mods]
             name = self._builtin_name(mod)
-            entries.append(dict(id="builtin:" + mod.key, name=name, subtitle="Part of the game", badge="BUILT IN", summary=self._builtin_summary(mod),
+            subtitle = "Needs Graphics Overhaul" if self._builtin_blocked(mod) else "Part of the game"
+            entries.append(dict(id="builtin:" + mod.key, name=name, subtitle=subtitle, badge="BUILT IN", summary=self._builtin_summary(mod),
                                 picture=self._mod_picture(name, None, True), on=mod.value.lower() == "on", builtin=True,
                                 search=f"{name} {mod.key} built in {mod.description}"))
         for mod in self.services.mods.list().values():
@@ -440,13 +441,14 @@ class MainWindow(QMainWindow):
             mod = self._builtin_mod(self.selected_mod)
             if mod is None:
                 self.clear_mod_details(); return
-            on = mod.value.lower() == "on"
-            self.ui.detailTitle.setText(self._builtin_name(mod)); self.ui.detailMeta.setText("Built into the game")
+            on = mod.value.lower() == "on"; blocked = self._builtin_blocked(mod)
+            self.ui.detailTitle.setText(self._builtin_name(mod))
+            self.ui.detailMeta.setText("Needs the Graphics Overhaul on (greyed out in the game too)" if blocked else "Built into the game")
             self.ui.detailBody.setText(self._builtin_summary(mod))
             self.ui.detailInfo.setText(self._info_table([("Saved in", f"config.ini [mods] <span style='color:#ff8a32'>{html.escape(mod.key)}</span>"),
                                                          ("In game", "Pause > Game Settings > Mods switches it too")]))
             self.ui.toggleModButton.setText("Disable" if on else "Enable"); self._set_primary(self.ui.toggleModButton, not on)
-            self.ui.toggleModButton.setEnabled(True); self.ui.removeModButton.setEnabled(False); self.ui.removeModButton.setVisible(False)
+            self.ui.toggleModButton.setEnabled(not blocked); self.ui.removeModButton.setEnabled(False); self.ui.removeModButton.setVisible(False)
             self._open_mod_details(); return
         mod = self.services.mods.get(self.selected_mod)
         author = mod.author if mod.author and mod.author != "Unknown" else ""
@@ -457,7 +459,7 @@ class MainWindow(QMainWindow):
                    "Edit Skater items in the Community Edition game" if mod.type == COSMETICS_TYPE else
                    "Presets and cameras in the Community Edition Replay Editor" if mod.type == REPLAY_FX_TYPE else
                    "The TAS tools in the Community Edition game (F7 in Free Skate or Party Play)" if mod.type == TAS_TYPE else
-                   "Rain, snow, lightning and thunder in the Community Edition game (Graphics Overhaul > Sky & Fog > Weather)"
+                   "Rain, snow, lightning and thunder in the Community Edition game (its Weather mod: Game Settings > Mods > Weather)"
                    if mod.type == WEATHER_TYPE else "Not supported by this launcher yet")
         rows = [("Runs as", html.escape(runtime))]
         if mod.tags: rows.append(("Tags", html.escape(", ".join(mod.tags))))
@@ -581,6 +583,8 @@ class MainWindow(QMainWindow):
 
     def _set_mod_enabled(self, mod_id: str, enable: bool) -> None:
         if mod_id.startswith("builtin:"):
+            mod = self._builtin_mod(mod_id)
+            if mod is not None and self._builtin_blocked(mod): return  # greyed out: the Graphics Overhaul is off
             path = config_for(self.services.settings.get("game.executable"))
             try:
                 settings = GameSettings(path).load()
@@ -616,6 +620,13 @@ class MainWindow(QMainWindow):
         except OSError:
             return []
         return [m for section in settings.sections if section.name.lower() == "mods" for m in section.settings if m.kind == "switch"]
+
+    def _builtin_blocked(self, mod) -> bool:
+        """The Weather mod draws only with the Graphics Overhaul on: while [mods] graphics_overhaul is off it is greyed out here as in the
+        game (Game Settings > Mods: "Weather (Needs Graphics Overhaul)"), its switch left alone."""
+        if mod.key != "weather": return False
+        overhaul = next((m for m in self._builtin_mods() if m.key == "graphics_overhaul"), None)
+        return overhaul is not None and overhaul.value.lower() != "on"
 
     def _builtin_mod(self, mod_id: str):
         key = mod_id.partition(":")[2]

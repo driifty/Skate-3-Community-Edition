@@ -1,4 +1,4 @@
-# Weather (HOST mod, Graphics Overhaul)
+# Weather (HOST mod `weather`)
 
 2026-12-04, branch `weather`. Not retail behaviour: Skate 3 has no weather, so every value here is a HOST display choice, judged from
 screenshots. User request (via the CE main session): "it should add weather effects, we want snow (have actual snow on the floor),
@@ -7,12 +7,30 @@ noises (get em from a royalty free sound pack thing))".
 
 ## Settings
 
-Game Settings > Mods > Graphics Overhaul > Sky & Fog: **Weather** (Clear, Snow, Rain, Thunderstorm) and **Weather Intensity** (1..10, 5
-by default). Storage keys `weather` (`clear` / `snow` / `rain` / `storm`) and `weather_intensity`; both are saved in presets but optional
-there, so a preset saved before them still loads (as Clear). Off with the mod off, in Performance Mode, and in every picture drawn with
-the game's own renderer (`GameRendererScope`: the Edit Skater photo, the Cosmetic Builder's previews).
+Its own built-in mod since 2026-12-05 (user: "make the weather mod a separate mod not the graphics overhaul section, so you can toggle it
+on or off in a separate menu if someone doesnt have the graphics overhaul on tho just make the mod greyed out, and you can have graphics
+overhaul but no weather"): id `weather`, config.ini `[mods] weather` (on by default), modding/src/builtin_mods.cpp `Weather`. It was
+Graphics Overhaul > Sky & Fog before; the overhaul's presets no longer carry it.
 
-Test aids: `--weather KIND[,LEVEL]` (clear / snow / rain / storm, 1..10) sets it for a run whatever the mods say
+Game Settings > Mods > Weather: **Weather** (Clear, Sunny, Cloudy, Rain, Thunderstorm, Snow), **Weather Intensity** (1..10, 5 by
+default), **Random Weather** (Off) and **Random Every** (2 / 5 / 10 / 20 minutes, 5). Storage (local/mod-data/weather/storage.txt):
+`weather` (`clear` / `snow` / `rain` / `storm` / `cloudy` / `sunny`), `weather_intensity`, `random`, `random_minutes`.
+
+- **Needs the Graphics Overhaul.** With the overhaul off (or paused by Performance Mode) the Mods list shows the entry greyed out, as
+  "Weather (Needs Graphics Overhaul)" (a label row: it cannot be highlighted or opened), and nothing is drawn: the overhaul's stop sets
+  HostGraphics::weather_off. The Weather mod's own stop sets HostGraphics::weather_mod_off; either one is HostLighting::weather.off.
+- Kinds: render::weather_kind_* (render/host_sky.hpp) 0 clear, 1 snow, 2 rain, 3 storm, 4 cloudy, 5 sunny. HostWeatherFrame::kind is
+  only what falls (cloudy and sunny drop nothing).
+- **Random Weather** (2026-12-05, user: "have a toggle that just every so often selects a random weather like clear and add
+  cloudy/sunny" / "only do snow rarely"): picks another kind than now by the odds clear 24, cloudy 24, sunny 22, rain 16, storm 9,
+  snow 5 (of 100), at an intensity within 3 of the slider, for 0.6..1.4 x Random Every. Its state is the process's (Weather::roll()), so
+  it carries on over a map load (a new scene's ModManager); its random numbers are its own (std::mt19937). Turning it on picks one at
+  once; with it on, the Weather row shows the weather now and a pick there stays until the next change; turning it off keeps the weather
+  it was on. The renderer's ramps make each change gradual.
+- Off in Performance Mode (at once, as the overhaul off: main.cpp sets `off`), and in every picture drawn with the game's own renderer
+  (`GameRendererScope`: the Edit Skater photo, the Cosmetic Builder's previews).
+
+Test aids: `--weather KIND[,LEVEL]` (clear / snow / rain / storm / cloudy / sunny, 1..10) sets it for a run whatever the mods say
 (`assets::set_weather_override`); `--weather-strike SECONDS[,METRES[,DEGREES]]` makes a lightning strike that many seconds into the
 scene, at that distance and bearing from the camera's view; `SKATE3_WEATHER_AB=1` (with `SKATE3_GPU_TIMING=1`) draws every other
 120-frame RENDER_STATS window without the weather (`mode weather` / `mode clear`: its GPU cost in one run);
@@ -31,16 +49,27 @@ numbers (`std::mt19937`, seeded from `std::random_device`), never the game's. It
   setting's full amount with nothing to wait for.
 - Snow lying covers in about a minute at the heaviest (longer when light) and melts in about 40 s; the wet ground soaks in 20 s and dries
   in 90 s. Intensity sets how much: snow 0.6..1, wet 0.7..1.
-- Graphics Overhaul switched off (its stop, or the Replay Editor's overhaul Off: HostGraphics::weather_off -> HostLighting::weather.off):
-  everything goes at once, the snow lying and the wet ground too, so the frame cost goes with the mod (2026-12-05, user: "when the
+- Graphics Overhaul or the Weather mod switched off (their stops, or the Replay Editor's overhaul Off: HostGraphics::weather_off /
+  weather_mod_off -> HostLighting::weather.off): everything goes at once, the snow lying and the wet ground too, so the frame cost goes with the mod (2026-12-05, user: "when the
   graphics overhaul is off the game still renders all the puddles so people dont get the frame benifit of turning it off"); switched on
-  again, the setting's full amount at once. Clear inside the overhaul still lets the ground dry and the snow melt slowly.
+  again, the setting's full amount at once. Clear (the mods on) still lets the ground dry and the snow melt slowly.
+- The sky (HostWeatherFrame::overcast / sunshine, each 0..1, 8 s ramps): overcast under snow, rain, a storm and cloudy, sunshine under
+  sunny; a change from one cover to another keeps the cover (rain -> cloudy: the rain stops under clouds that stay) and moves the
+  clouds' look (colour, the sun they take, the sky light's lift, cover, how broken the deck is) to the new weather's over a few seconds
+  (exponential, 4 s); clouds coming into a clear sky take their own look at once.
 - Lightning (Thunderstorm only): a strike every 7 (heaviest) .. 21 s on average, the first 4..10 s after the storm comes. Mostly far
   (0.8..6 km), one in ten near (250..800 m); a third of the far ones stay in the cloud (sheet lightning: the clouds light up, no bolt).
   Each strike is 1..4 return strokes 50..180 ms apart (sharp rise, 70..120 ms fall). Its thunder is due distance / 343 m/s after the
   flash (about 2.9 s a kilometre), louder and less muffled the nearer.
 
 ## The renderer (renderer/src/vk_renderer.cpp, renderer/shaders)
+
+- **Cloudy and Sunny** (2026-12-05). Only the sky: fit_weather_frame skips the drops, the tracks and the occlusion map when nothing
+  falls, lies or is wet. map.frag's host_weather.y is the sky's weight, max(overcast, sunshine); host_weather_light carries both (the
+  overcast takes `sun_loss` of the sun and lifts the sky's light, sunshine adds 10..30 % to the sun and deepens the sky's blue (saturation up to +35 %), none at night, and thins the sky's
+  fill by 8 %: deeper shadows); host_weather_extra.x is how much falls (the puddles' rain rings), .y how broken the deck is. Cloudy:
+  intensity 1 one grey deck taking 85 % of the sun, intensity 1..3 scattered white clouds (only the deck's thicker patches, blue
+  between) taking 10..30 %; the fog takes less of the clouds' grey the more broken they are.
 
 - **Overcast.** The sun is dimmed (to 5..45 %), the sky's light greyed and a little raised (snow: more, the white ground throws it back).
   On a baked world pixel map.frag's weather block relights the pixel's own light: from its lightmap it takes the parts as
@@ -208,7 +237,11 @@ Run script and logs: the session notes folder `ce-weather-tools\wx_run.ps1`.
   scene's start, the thunder rising 2.33 s after the flash (800 / 343) about 10 dB over the ambience, no clipped sample.
 - **Thunder delay:** a strike forced 500 m away fired its thunder 1.458 s after the flash (500 / 343); ctest `weather_system` checks
   300 m / 1715 m / 4000 m to a frame, the ramps, that only a thunderstorm makes lightning, one seed = one storm, and the bolt's shape.
-- **Settings:** ctest `mods_builtin` (tests/rendering/mods_check.cpp): Weather and Weather Intensity on Sky & Fog within the viewport,
+- **Settings:** ctest `mods_builtin` (tests/rendering/mods_check.cpp): ten built-in mods, the Weather entry greyed out with the
+  overhaul off and opening its page with it on, Sky & Fog without weather rows; the Weather page's rows within the viewport, each kind in
+  menu order published and saved, Random Weather over 120000 s of frames (a change every 1.2..2.8 minutes, never the same twice, every
+  kind seen, snow under a tenth and under half as often as rain), Random off keeping the weather, Weather off with the overhaul on.
+  Earlier (in the overhaul): Weather and Weather Intensity on Sky & Fog within the viewport,
   Clear by default, Right steps Snow / Rain / Thunderstorm (published and saved as `weather s:rain`), the intensity slider, wrap to Clear.
 - **Worlds** (screenshots): University and DownTown (Skate 3), San Vanelona (Skate 1, `SanVanelonaSkate1.skate`, config `skate1_data`),
   New San Van (Skate 2, `SanVanelona.skate`, config `skate2_data`): snow lying, rain and wet ground, clouds over each world's own sky.

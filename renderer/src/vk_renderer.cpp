@@ -345,7 +345,7 @@ struct ShadowUniform {
     // 16 whitecaps, 32 fine waves, 64 crest light
     std::uint32_t host_water[4];
     // ==== weather ==== (render/host_sky.hpp HostWeatherFrame, map.frag host_weather_*; research/modding/WEATHER.md)
-    float host_weather[4];        // x kind (0 clear, 1 snow, 2 rain, 3 thunderstorm), y amount 0..1, z its clock (s), w the lightning's flash
+    float host_weather[4];        // x what falls (0 nothing, 1 snow, 2 rain, 3 thunderstorm), y the sky's weight 0..1, z its clock (s), w the lightning's flash
     float host_weather_ground[4]; // x snow lying, y wet ground, z 1 = the previous frame's picture and depth are valid (SSR), w intensity
     float host_weather_sky[4];    // the clouds' colour (display space), w their cover
     float host_weather_light[4];  // x the sun's scale, y the sky light's, z the characters' light, w greying of the sky light
@@ -358,6 +358,7 @@ struct ShadowUniform {
     float host_weather_tracks[4]; // the wheels' tracks (map binding 23, wrapped): the square's origin X / Z, 1 / its size (m), 1 = live
     float host_weather_print[4];  // the shoe print (binding 24): x the width, y the length its texture covers (m), z its depth, w 1 = loaded
     float host_weather_prints[256][4]; // the footprints (the track map's G): centre X / Z, heading (rad about +y from +z), 1 left / -1 right
+    float host_weather_extra[4];  // x how much falls (host_weather.y is the sky's weight), y how broken the cloud deck is (0 one deck, 1 scattered), z a sunny sky's saturation
 };
 static_assert(sizeof(ShadowUniform) <= shadow_uniform_stride);
 // ==== weather ==== weather_fall.vert / weather_bolt.vert's block (renderer/shaders/weather.glsl, std140)
@@ -2994,7 +2995,14 @@ struct VulkanRenderer::Impl {
     void fit_weather_frame(const FrameParams& p, bool offscreen) {
         weather_occl_draw = false;
         weather_now = offscreen || !map_set || !p.show_map || p.map_view != MapView::lit || !weather_ubo_mapped || (weather_ab && ab_off) ? HostWeatherFrame{} : host_weather();
-        if (!(weather_now.amount > 0.f || weather_now.snow > 0.f || weather_now.wet > 0.f)) { weather_now = {}; return; }
+        const bool ground = weather_now.amount > 0.f || weather_now.snow > 0.f || weather_now.wet > 0.f;
+        if (!(ground || weather_now.overcast > 0.f || weather_now.sunshine > 0.f)) weather_now = {};
+        if (weather_now.snow <= 0.f && weather_tracks.placed()) { // melted: its tracks and prints with it
+            weather_tracks.clear();
+            weather_print_table = {};
+            weather_next_print = 1;
+        }
+        if (!ground) return; // only the sky (cloudy, sunny, the clouds still clearing): no drops, tracks or occlusion map to keep
         ensure_weather_pipelines();
         if (weather_now.snow > 0.f) ensure_weather_print();
         // the wheels' tracks and the footprints while snow lies (the image at its full size the first time: none while there is no snow,
@@ -3026,10 +3034,6 @@ struct VulkanRenderer::Impl {
                 entry = {f.centre[0], f.centre[1], std::atan2(f.heading[0], f.heading[1]), f.left ? 1.f : -1.f};
                 weather_tracks.footprint(f.centre, f.heading, static_cast<std::uint8_t>(id));
             }
-        } else if (weather_now.snow <= 0.f && weather_tracks.placed()) { // melted: its tracks and prints with it
-            weather_tracks.clear();
-            weather_print_table = {};
-            weather_next_print = 1;
         }
         if (weather_now.wet > 0.f && (weather_prev_size.width != render_size.width || weather_prev_size.height != render_size.height) &&
             render_size.width && render_size.height) {
@@ -3169,7 +3173,7 @@ struct VulkanRenderer::Impl {
         weather_splash_count[frame] = 0;
         weather_track_copies[frame].clear();
         const HostWeatherFrame& w = weather_now;
-        if (!(w.amount > 0.f || w.snow > 0.f || w.wet > 0.f)) return;
+        if (!(w.amount > 0.f || w.snow > 0.f || w.wet > 0.f || w.overcast > 0.f || w.sunshine > 0.f)) return;
         // the wheels' tracks: the rectangles changed since the last upload, packed into this slot's staging buffer (copied in before the
         // scene pass: record_weather_tracks)
         if (weather_tracks_full && weather_tracks.placed() && weather_track_mapped[frame]) {
@@ -3210,15 +3214,19 @@ struct VulkanRenderer::Impl {
         const float level = u.host_sky[0] != 0.f ? std::clamp(l.sky_median * l.sky_scale / 0.35f, 0.02f, 1.f) : 1.f;
         const float dusk = std::clamp((level - 0.25f) / 0.25f, 0.f, 1.f);
         const float night = 1.f - dusk * dusk * (3.f - 2.f * dusk);
-        std::array<float, 3> cloud = kind == 1 ? std::array<float, 3>{0.80f, 0.82f, 0.86f}
-                                   : kind == 3 ? std::array<float, 3>{0.38f, 0.40f, 0.45f} : std::array<float, 3>{0.58f, 0.60f, 0.64f};
-        const float heavier = kind == 1 ? 1.f - 0.12f * i : 1.f - 0.25f * i;
+        // the clouds' look (WeatherSystem: each weather's own, moving to the next on a change) at the scene's light level
+        std::array<float, 3> cloud = w.cloud;
         const std::array<float, 3> glow{0.075f, 0.055f, 0.04f};
         // (the colours above are as seen: the scene's picture takes the post pass's 1.41 gain, bloom.frag, so they go in divided by it)
         constexpr float post_gain = 1.41f;
-        for (std::size_t c = 0; c < 3; ++c) cloud[c] = (cloud[c] * heavier * std::sqrt(level) + glow[c] * night) / post_gain;
+        for (std::size_t c = 0; c < 3; ++c) cloud[c] = (cloud[c] * std::sqrt(level) + glow[c] * night) / post_gain;
+        // The sky's weight (map.frag host_weather.y: the relight's, the clouds' and the characters' share) is the overcast's or a sunny
+        // day's, whichever is more; the light's scales carry both (cloud takes the sun away and lifts the sky's light, sunshine adds sun
+        // and thins the sky's fill a little: deeper shadows). Only one of them is wanted at a time: both show only while one gives way.
+        const float o = std::clamp(w.overcast, 0.f, 1.f), shine = std::clamp(w.sunshine, 0.f, 1.f);
+        const float weight = std::max(o, shine);
         u.host_weather[0] = static_cast<float>(kind);
-        u.host_weather[1] = a;
+        u.host_weather[1] = weight;
         u.host_weather[2] = w.time;
         u.host_weather[3] = w.flash;
         u.host_weather_ground[0] = w.snow;
@@ -3226,13 +3234,16 @@ struct VulkanRenderer::Impl {
         u.host_weather_ground[2] = weather_history_valid && !(weather_parts_off() & 1u) ? 1.f : 0.f;
         u.host_weather_ground[3] = i;
         for (std::size_t c = 0; c < 3; ++c) u.host_weather_sky[c] = cloud[c];
-        u.host_weather_sky[3] = 0.8f + 0.2f * i;
-        const float sun = kind == 1 ? 1.f - a * (0.55f + 0.3f * i) : kind == 2 ? 1.f - a * (0.75f + 0.2f * i) : 1.f - a * 0.95f;
-        const float sky = 1.f + a * (kind == 1 ? 0.45f : 0.25f); // snow: the white ground throws the light back up
+        u.host_weather_sky[3] = weight > 0.f ? std::clamp(w.cover, 0.f, 1.f) * o / weight : 0.f;
+        const float sun = 1.f - o * std::clamp(w.sun_loss, 0.f, 1.f) + shine * (0.10f + 0.20f * i) * (1.f - night); // (no sunny night)
+        const float sky = 1.f + o * w.sky_lift - shine * 0.08f; // snow: the white ground throws the light back up
         u.host_weather_light[0] = sun;
         u.host_weather_light[1] = sky;
-        u.host_weather_light[2] = std::clamp((0.45f * sun + 0.16f * sky) / 0.61f, 0.3f, 1.f);
-        u.host_weather_light[3] = 0.85f * a;
+        u.host_weather_light[2] = std::clamp((0.45f * sun + 0.16f * sky) / 0.61f, 0.3f, 1.25f);
+        u.host_weather_light[3] = 0.85f * o;
+        u.host_weather_extra[0] = a;
+        u.host_weather_extra[1] = std::clamp(w.broken, 0.f, 1.f);
+        u.host_weather_extra[2] = shine * (1.f - night) * (0.6f + 0.4f * i); // a sunny day's deeper blue sky
         for (std::size_t c = 0; c < 3; ++c) u.host_weather_flash[c] = w.flash_dir[c];
         if (weather_occl.valid) {
             u.host_weather_occl[0] = weather_occl.x - weather_occlusion_half;
@@ -3243,7 +3254,7 @@ struct VulkanRenderer::Impl {
             u.host_weather_occl_depth[1] = weather_occlusion_range;
         }
         for (std::size_t c = 0; c < 3; ++c) u.host_weather_fog[c] = std::min(1.f, cloud[c] * 1.04f);
-        u.host_weather_fog[3] = 0.9f * a;
+        u.host_weather_fog[3] = 0.9f * o * (1.f - 0.6f * std::clamp(w.broken, 0.f, 1.f)); // (scattered clouds: the air stays clear)
         // the falling rain / snow's own haze: rain thins the far view, a storm more, snow most
         u.host_weather_haze[0] = kind == 1 ? 420.f - 330.f * i : kind == 3 ? 520.f - 360.f * i : 700.f - 480.f * i;
         u.host_weather_haze[1] = kind == 0 ? 0.f : a * (kind == 1 ? 0.6f + 0.35f * i : kind == 3 ? 0.62f + 0.28f * i : 0.5f + 0.32f * i);

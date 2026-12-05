@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-// ==== weather ==== (Graphics Overhaul > Sky & Fog: Weather, Weather Intensity; research/modding/WEATHER.md). HOST presentation only, not
-// retail: nothing here is read by the simulation, scoring, replays or online play, and its randomness is its own (std::mt19937), never
-// the game's.
+// ==== weather ==== (the Weather mod, Game Settings > Mods > Weather; research/modding/WEATHER.md). HOST presentation only, not retail:
+// nothing here is read by the simulation, scoring, replays or online play, and its randomness is its own (std::mt19937), never the
+// game's.
 //  - WeatherSystem::update (main thread, once a frame): how much falls (ramps on a change), the snow lying and the wet ground (build up
-//    slower, go slower), the overcast; the lightning (a thunderstorm only): strikes at random, each a few return strokes, its flash on
+//    slower, go slower), the overcast and a sunny day's light, and the clouds' look moving to the new weather's; the lightning (a
+//    thunderstorm only): strikes at random, each a few return strokes, its flash on
 //    the scene and the clouds, the bolt drawn while it is lit; and the thunder each strike makes, due distance / 343 m/s later.
 //    It publishes render::HostWeatherFrame for the renderer and returns the thunder due this frame for the sound.
 //  - weather_bolt: the bolt's shape (a jagged channel with branches, the same for one seed) as line segments.
@@ -55,7 +56,7 @@ public:
     // Returns the thunder due this frame.
     std::vector<WeatherThunder> update(double dt, const HostLighting::Weather& weather, const std::array<float, 3>& camera) {
         std::vector<WeatherThunder> due;
-        if (weather.off) { // the Graphics Overhaul is off: nothing falls, lies, is wet or flashes, from this frame on (no frame cost)
+        if (weather.off) { // the Weather mod or the Graphics Overhaul is off: nothing falls, lies, is wet or flashes, from this frame on (no frame cost)
             const float time = frame_.time;
             frame_ = HostWeatherFrame{};
             frame_.time = time;
@@ -70,7 +71,9 @@ public:
             return due;
         }
         const float step = static_cast<float>(std::clamp(dt, 0.0, 0.25));
-        const int wanted = std::clamp(weather.kind, 0, 3);
+        const int setting = std::clamp(weather.kind, 0, weather_kinds - 1);
+        // what falls: snow, rain or a storm's rain; clear, cloudy and sunny skies drop nothing
+        const int wanted = setting >= weather_kind_snow && setting <= weather_kind_storm ? setting : weather_kind_clear;
         const float intensity = std::clamp(weather.intensity, 0.1f, 1.f);
         frame_.intensity = intensity;
         // What falls: a change of kind fades the old one out first (8 s), then the new one in (8 s).
@@ -88,12 +91,21 @@ public:
         const float wet_target = raining ? frame_.amount * (0.7f + 0.3f * intensity) : 0.f;
         frame_.snow = approach(frame_.snow, snow_target, frame_.snow < snow_target ? step * (0.4f + 0.6f * intensity) / 60.f : step / 40.f);
         wet_ = approach(wet_, wet_target, wet_ < wet_target ? step / 20.f : step / 90.f);
+        // The sky: the overcast comes and goes in 8 s (as the fall does), a sunny day's light too; the clouds' look moves to the new
+        // weather's (a few seconds), taken at once while no cloud shows.
+        const bool covered = setting != weather_kind_clear && setting != weather_kind_sunny;
+        if (covered) blend_look(sky_look(setting, intensity), frame_.overcast <= 0.f ? 1.f : 1.f - std::exp(-step / 4.f));
+        frame_.overcast = approach(frame_.overcast, covered ? 1.f : 0.f, step / 8.f);
+        frame_.sunshine = approach(frame_.sunshine, setting == weather_kind_sunny ? 1.f : 0.f, step / 8.f);
         if (settle_) { // a new scene: everything at its target at once
             settle_ = false;
             frame_.kind = wanted;
             frame_.amount = wanted ? 1.f : 0.f;
             frame_.snow = wanted == 1 ? 0.6f + 0.4f * intensity : 0.f;
             wet_ = wanted >= 2 ? 0.7f + 0.3f * intensity : 0.f;
+            frame_.overcast = covered ? 1.f : 0.f;
+            frame_.sunshine = setting == weather_kind_sunny ? 1.f : 0.f;
+            if (covered) blend_look(sky_look(setting, intensity), 1.f);
         }
         frame_.time = std::fmod(frame_.time + step, 1200.f); // the drops' clock (kept small for the shader's precision)
         splash(step, intensity);
@@ -171,6 +183,31 @@ private:
     };
     static float approach(float value, float target, float rate) {
         return value < target ? std::min(target, value + rate) : std::max(target, value - rate);
+    }
+    // The clouds of each covered sky (HOST display choices): snow's pale and bright, rain's grey, a storm's dark; cloudy's whiter the
+    // lighter it is, scattered clouds with blue between at its lightest and one grey deck at its heaviest, the sun mostly out when light.
+    struct Look {
+        std::array<float, 3> cloud;
+        float sun_loss, sky_lift, cover, broken;
+    };
+    static Look sky_look(int setting, float i) {
+        const auto tint = [](std::array<float, 3> c, float scale) { for (auto& v : c) v *= scale; return c; };
+        switch (setting) {
+        case weather_kind_snow: return {tint({0.80f, 0.82f, 0.86f}, 1.f - 0.12f * i), 0.55f + 0.3f * i, 0.45f, 0.8f + 0.2f * i, 0.f};
+        case weather_kind_storm: return {tint({0.38f, 0.40f, 0.45f}, 1.f - 0.25f * i), 0.95f, 0.25f, 0.8f + 0.2f * i, 0.f};
+        case weather_kind_cloudy:
+            return {tint({0.84f, 0.86f, 0.90f}, 1.f - 0.32f * i), 0.1f + 0.75f * i, 0.1f + 0.1f * i, 0.75f + 0.25f * i,
+                    std::clamp(1.1f - 1.1f * i, 0.f, 1.f)};
+        default: return {tint({0.58f, 0.60f, 0.64f}, 1.f - 0.25f * i), 0.75f + 0.2f * i, 0.25f, 0.8f + 0.2f * i, 0.f}; // rain
+        }
+    }
+    void blend_look(const Look& to, float k) {
+        const auto mix = [k](float& v, float t) { v += (t - v) * k; };
+        for (std::size_t c = 0; c < 3; ++c) mix(frame_.cloud[c], to.cloud[c]);
+        mix(frame_.sun_loss, to.sun_loss);
+        mix(frame_.sky_lift, to.sky_lift);
+        mix(frame_.cover, to.cover);
+        mix(frame_.broken, to.broken);
     }
     float uniform() { return std::uniform_real_distribution<float>(0.f, 1.f)(rng_); }
 

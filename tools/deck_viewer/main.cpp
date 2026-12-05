@@ -2720,8 +2720,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(!(in>>v.x>>c1>>v.y>>c2>>v.z)||c1!=','||c2!=','||!std::isfinite(v.x)||!std::isfinite(v.y)||!std::isfinite(v.z))throw std::invalid_argument("expected X,Y,Z: "+text);return v;};
         float steer_degrees=profile.board?profile.board->truck_twist_angle_degrees:0.f;
         bool start_paused=false;
-        // ==== weather ==== test aids (research/modding/WEATHER.md): --weather KIND[,LEVEL] (clear / snow / rain / storm, 1..10) over the
-        // Graphics Overhaul's setting, mods on or off; --weather-strike SECONDS[,METRES[,DEGREES]]: a lightning strike that many seconds
+        // ==== weather ==== test aids (research/modding/WEATHER.md): --weather KIND[,LEVEL] (clear / snow / rain / storm / cloudy / sunny, 1..10) over the
+        // Weather mod's setting, mods on or off; --weather-strike SECONDS[,METRES[,DEGREES]]: a lightning strike that many seconds
         // into the scene (the weather's clock), at that distance and bearing (from +z, about +y)
         std::optional<std::pair<int,float>> weather_arg;
         std::vector<std::filesystem::path> weather_dirs; // --weather-dir DIR: where the Weather pack is (weather_pack.hpp; the playtest layout passes gamedata\weather)
@@ -3401,8 +3401,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if (arg == "--start-paused") { start_paused = true; continue; }
             if(arg=="--weather"&&i+1<argc){ // ==== weather ==== KIND[,LEVEL]
                 const std::string v=argv[++i];const auto comma=v.find(',');const std::string kind=v.substr(0,comma);
-                const int k=kind=="clear"?0:kind=="snow"?1:kind=="rain"?2:kind=="storm"||kind=="thunderstorm"?3:-1;
-                if(k<0)throw std::invalid_argument("--weather expects clear, snow, rain or storm[,1..10]: "+v);
+                const int k=kind=="clear"?0:kind=="snow"?1:kind=="rain"?2:kind=="storm"||kind=="thunderstorm"?3:kind=="cloudy"?4:kind=="sunny"?5:-1;
+                if(k<0)throw std::invalid_argument("--weather expects clear, snow, rain, storm, cloudy or sunny[,1..10]: "+v);
                 const float level=comma==std::string::npos?5.f:std::stof(v.substr(comma+1));
                 weather_arg=std::pair{k,std::clamp(level,1.f,10.f)/10.f};continue;}
             if(arg=="--weather-dir"&&i+1<argc){weather_dirs.emplace_back(argv[++i]);continue;} // ==== weather ==== the Weather pack's folder
@@ -15628,7 +15628,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             { // ==== weather ==== (render/weather.hpp; research/modding/WEATHER.md) its clock, how much has built up and the lightning, for the
               // renderer (render::set_host_weather_frame); the thunder due now and the rain's level to the sound. Presentation only.
                 auto setting=skate3::render::published_host_lighting().weather;
-                if(skate3::render::host_performance_mode())setting.kind=0; // Performance Mode draws no weather: none heard either
+                if(skate3::render::host_performance_mode())setting.off=true; // Performance Mode draws no weather (at once, as the overhaul off): none heard either
                 const double weather_step=options.screenshot?1.0/60.0:frame_seconds;
                 weather_clock+=weather_step;
                 const auto weather_cam=viewer.camera();

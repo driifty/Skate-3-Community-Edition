@@ -127,10 +127,10 @@ layout(set = 1, binding = 0, std140) uniform ShadowFrame { // set 1: the frame b
                            // yz the planar reflection's size (Reflection Detail: the corner of each atlas tile it fills);
                            // w 1: Performance Mode's world shading (the translated world programs left out: OFF_PROGRAMS)
     // ==== weather ==== (render/host_sky.hpp HostWeatherFrame, vk_renderer.cpp write_shadow_uniform; research/modding/WEATHER.md)
-    vec4 host_weather;        // x kind (0 clear, 1 snow, 2 rain, 3 thunderstorm), y amount 0..1 (the fall and the overcast), z its clock (s), w lightning flash
+    vec4 host_weather;        // x what falls (0 nothing, 1 snow, 2 rain, 3 thunderstorm), y the sky's weight 0..1 (the overcast or a sunny day's), z its clock (s), w lightning flash
     vec4 host_weather_ground; // x snow lying 0..1, y wet ground 0..1, z 1 = the previous frame's picture and depth are valid (SSR), w intensity 0..1
     vec4 host_weather_sky;    // rgb the clouds' colour (display space), w their cover 0..1
-    vec4 host_weather_light;  // x the sun's scale, y the sky light's, z the characters' light (linear), w greying of the sky light 0..1
+    vec4 host_weather_light;  // x the sun's scale (above 1 on a sunny day), y the sky light's, z the characters' light (linear), w greying of the sky light 0..1 (the overcast's)
     vec4 host_weather_flash;  // xyz toward the lightning, w its colour's blue
     vec4 host_weather_occl;   // the top-down weather occlusion map (binding 20): xy its origin X / Z, z 1 / its size (m), w 1 when drawn
     vec4 host_weather_occl_depth; // x its top (y, m), y its depth range (m)
@@ -140,6 +140,7 @@ layout(set = 1, binding = 0, std140) uniform ShadowFrame { // set 1: the frame b
     vec4 host_weather_tracks; // the wheels' tracks in snow (binding 23, wrapped): xy its square's origin X / Z, z 1 / its size (m), w 1 = live
     vec4 host_weather_print;  // the shoe print (binding 24): x the width, y the length its texture covers (m), z its depth 0..1, w 1 = loaded
     vec4 host_weather_prints[256]; // the footprints (binding 23's G): xy the centre X / Z, z the heading (rad about +y from +z), w 1 left / -1 right
+    vec4 host_weather_extra;  // x how much falls 0..1 (host_weather.y is the sky's weight), y how broken the cloud deck is (0 one deck, 1 scattered clouds), z a sunny sky's saturation 0..1
 } s3_frame;
 
 // ==== skate 2 world ==== Skate 2's per-vertex fog (the Rust port's compute_fog_factor, environment_shading.rs): f = clamp(distance x
@@ -1089,19 +1090,25 @@ vec3 host_weather_ssr(vec3 p, vec3 r, float spread, int steps, float growth, out
     }
     return c;
 }
-// The cloud deck over the sky dome (view: along the pixel; display space): grey, thicker and darker in patches, drifting, lit from inside
+// The cloud deck over the sky dome (view: along the pixel; display space): grey, thicker and darker in patches (or broken into clouds), drifting, lit from inside
 // by the lightning (brightest toward the strike). colour: what the sky shows without it.
 vec3 host_weather_clouds(vec3 colour, vec3 view) {
+    if (s3_frame.host_weather_extra.z > 0.0) // a sunny day: the sky's blue deeper
+        colour = max(mix(vec3(dot(colour, vec3(0.2126, 0.7152, 0.0722))), colour, 1.0 + 0.35 * s3_frame.host_weather_extra.z), 0.0);
     const float cover = s3_frame.host_weather_sky.w * s3_frame.host_weather.y;
     if (cover <= 0.0) return colour;
     const vec3 d = normalize(view);
     const float h = max(d.y, 0.0) + 0.04;
     const vec2 deck = d.xz / h * 1.4 + vec2(0.011, 0.006) * s3_frame.host_weather.z; // km on a deck about 1.4 km up
-    const float thick = smoothstep(0.3, 0.8, wx_fbm(deck * 1.1) * 0.75 + wx_noise(deck * 4.3) * 0.25);
-    vec3 cloud = s3_frame.host_weather_sky.rgb * mix(1.1, 0.72, thick);
+    const float n = wx_fbm(deck * 1.1) * 0.75 + wx_noise(deck * 4.3) * 0.25;
+    const float thick = smoothstep(0.3, 0.8, n);
+    // a broken deck (a light Cloudy): only its thicker patches, the sky's blue between them; their middles whiter than a deck's
+    const float broken = s3_frame.host_weather_extra.y;
+    const float patches = mix(1.0, smoothstep(0.42, 0.62, n), broken);
+    vec3 cloud = s3_frame.host_weather_sky.rgb * mix(1.1, mix(0.72, 1.0, broken), thick);
     const float toward = max(dot(d, s3_frame.host_weather_flash.xyz), 0.0);
     cloud += vec3(0.78, 0.84, 1.0) * (s3_frame.host_weather.w * (0.4 + 1.4 * pow(toward, 4.0)) * mix(0.75, 1.0, thick));
-    return mix(colour, cloud, clamp(cover * mix(0.82, 1.0, thick), 0.0, 1.0));
+    return mix(colour, cloud, clamp(cover * patches * mix(0.82, 1.0, thick), 0.0, 1.0));
 }
 // Street lamp bloom follows the viewing ray. Its radius grows slowly with distance.
 // The sky provides a ray direction but never occludes the halo.
@@ -2730,7 +2737,11 @@ void main() {
                 const float sunny = 0.45 * ndl * shadow + 0.16 * occlusion;
                 const float cloudy = 0.45 * ndl * shadow * s3_frame.host_weather_light.x + 0.16 * occlusion * s3_frame.host_weather_light.y;
                 const bool readable = !foreign || baked > 0.04;
-                const float ratio = readable ? cloudy / max(sunny, 0.02) : 0.25 * s3_frame.host_weather_light.x + 0.75 * s3_frame.host_weather_light.y * 0.62;
+                // (an unreadable one: the flat overcast for the overcast's share of the sky's weight, half the sun's scale for a sunny day's)
+                const float overcast_share = clamp(s3_frame.host_weather_light.w / 0.85 / max(s3_frame.host_weather.y, 1e-3), 0.0, 1.0);
+                const float ratio = readable ? cloudy / max(sunny, 0.02)
+                                             : mix(0.5 + 0.5 * s3_frame.host_weather_light.x,
+                                                   0.25 * s3_frame.host_weather_light.x + 0.75 * s3_frame.host_weather_light.y * 0.62, overcast_share);
                 vec3 lin = host_tone_in(colour) * mix(1.0, ratio, s3_frame.host_weather.y);
                 lin = mix(lin, vec3(dot(lin, vec3(0.2126, 0.7152, 0.0722))), 0.3 * s3_frame.host_weather_light.w);
                 colour = tone_out(lin);
@@ -2765,7 +2776,7 @@ void main() {
                 // the reflecting surface: rain rings in the water, a little unevenness on the rest
                 vec3 rn = wn;
                 if (puddle > 0.0 && s3_frame.host_weather.x >= 2.0) {
-                    const vec2 slope = host_rain_ripples(world_position.xz, s3_frame.host_weather.z, 0.6 + 0.8 * s3_frame.host_weather_ground.w) * s3_frame.host_weather.y;
+                    const vec2 slope = host_rain_ripples(world_position.xz, s3_frame.host_weather.z, 0.6 + 0.8 * s3_frame.host_weather_ground.w) * s3_frame.host_weather_extra.x;
                     rn = normalize(rn - vec3(slope.x, 0.0, slope.y) * puddle);
                 }
                 const vec2 bump = vec2(wx_noise(world_position.xz * 3.1), wx_noise(world_position.xz * 3.1 + 7.7)) - 0.5;
@@ -2870,7 +2881,7 @@ void main() {
                     if (depth > 0.004) { // the layer's own relief: a groove's walls lit by their facing, its floor in their shade
                         vec3 sun = s3_frame.host_sun.xyz;
                         if (sun.y < 0.0) sun = -sun;
-                        const vec3 toward = normalize(mix(normalize(sun + vec3(0.0, 0.05, 0.0)), vec3(0.0, 1.0, 0.0), 0.35 + 0.5 * s3_frame.host_weather.y));
+                        const vec3 toward = normalize(mix(normalize(sun + vec3(0.0, 0.05, 0.0)), vec3(0.0, 1.0, 0.0), 0.35 + 0.5 * clamp(s3_frame.host_weather_light.w / 0.85, 0.0, 1.0)));
                         light *= (0.45 + 0.55 * max(dot(snow_n, toward), 0.0)) / (0.45 + 0.55 * max(toward.y, 0.0));
                         light *= 1.0 - 0.3 * track * smoothstep(0.004, 0.03, depth);
                     }

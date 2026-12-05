@@ -2,10 +2,16 @@ WEATHER: SNOW, RAIN AND THUNDERSTORMS (2026-12-04, branch `weather` from CE main
   user via the CE main session: "it should add weather effects, we want snow(have actual snow on the floor) rain(make the floor shiny
   screenspace reflection), thunderstorm (basically raining with lighting bolts in the sky with delayed thunder noises(get em from a
   royalty free sound pack thing))").
-- Graphics Overhaul 1.13.0 > Sky & Fog: Weather (Clear / Snow / Rain / Thunderstorm) + Weather Intensity 1..10 (keys weather,
-  weather_intensity; optional in presets). HOST presentation only: render::WeatherSystem (render/weather.hpp, main thread, its own
-  std::mt19937) publishes render::HostWeatherFrame; nothing the simulation reads. Off with the mod off, in Performance Mode and in
-  GameRendererScope pictures.
+- Its own built-in mod `weather` since 2026-12-05 (modding/src/builtin_mods.cpp Weather; config.ini [mods] weather = on; user: "make
+  the weather mod a separate mod not the graphics overhaul section ... if someone doesnt have the graphics overhaul on tho just make the
+  mod greyed out"): Game Settings > Mods > Weather: Weather (Clear / Sunny / Cloudy / Rain / Thunderstorm / Snow), Weather Intensity
+  1..10, Random Weather (odds clear 24 cloudy 24 sunny 22 rain 16 storm 9 snow 5, every 0.6..1.4 x Random Every 2 / 5 / 10 / 20 min;
+  process-wide state Weather::roll()), keys weather / weather_intensity / random / random_minutes in local/mod-data/weather. Greyed
+  out ("Weather (Needs Graphics Overhaul)", a label row) while the overhaul is not On; the launcher greys its card the same way.
+  HostGraphics::weather_off (overhaul off) / weather_mod_off (Weather off) -> HostLighting::weather.off. Kinds render::weather_kind_*
+  (4 cloudy, 5 sunny: HostWeatherFrame::overcast / sunshine and the clouds' look, no fall). HOST presentation only: render::WeatherSystem
+  (render/weather.hpp, main thread, its own std::mt19937) publishes render::HostWeatherFrame; nothing the simulation reads. Off with
+  either mod off, in Performance Mode (at once) and in GameRendererScope pictures. Was Graphics Overhaul > Sky & Fog until then.
 - Renderer (research/modding/WEATHER.md): overcast relight of baked pixels in map.frag's weather block (host_weather_overcast in
   host_dynamic_light with Dynamic Lighting on), procedural clouds over every sky (Skate 1 / 2 domes too), the weather's own haze, a
   top-down occlusion map (1024^2 over 160 m, map binding 20; casters without any sky) so nothing falls, lies or is wet under roofs, snow
