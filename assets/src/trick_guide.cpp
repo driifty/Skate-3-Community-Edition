@@ -42,11 +42,34 @@ constexpr Element kElements[148] = {
     {18,1,1,1},{19,1,1,1},{20,1,1,1},{20,1,1,1},{20,1,1,1},{21,1,1,1},{22,1,1,4},{24,1,1,1},{26,1,1,1},{27,1,1,1},{27,1,1,1},{28,1,1,1},
     {28,1,1,1},{29,1,1,1},{30,1,1,2},{30,1,1,32},{31,1,1,2},{31,1,1,32},{32,1,1,2},{32,1,1,32},{32,1,1,8},{33,1,1,2},{33,1,1,32},{34,1,1,4},
     {34,1,1,16},{35,1,3,16},{35,1,1,6},{35,1,1,1}};
+// Skate (2007) ICE::RegisterElements 0x839535F0. Packed blocks follow registration ID order.
+constexpr Element kSkate1Elements[132] = {
+    {0,0,3,10},{0,0,4,32},{0,0,4,32},{0,0,4,32},{0,0,3,9},{0,0,4,32},{0,0,4,32},{0,0,4,32},{0,0,3,6},{0,0,3,6},
+    {1,0,3,12},{1,0,3,12},{1,0,3,9},{1,0,3,6},{2,0,1,6},{2,0,3,16},{2,0,3,6},{3,0,3,7},{3,0,3,7},{3,0,3,16},
+    {3,0,3,16},{3,0,3,6},{4,0,3,7},{4,0,3,7},{5,0,1,7},{8,0,1,7},{9,0,1,7},{10,0,3,8},{10,0,3,8},{10,0,3,8},
+    {10,0,3,8},{10,0,3,8},{10,0,3,8},{11,0,3,16},{12,0,3,8},{13,0,3,8},{13,0,3,8},{14,0,3,8},{14,0,3,8},{14,0,3,8},
+    {14,0,3,8},{14,0,3,8},{14,0,3,8},{15,0,3,8},{15,0,3,8},{15,0,3,8},{16,0,3,8},{16,0,3,8},{16,0,3,8},{16,0,4,32},
+    {16,0,3,8},{16,0,4,32},{17,0,4,32},{17,0,4,32},{18,0,3,8},{18,0,3,8},{19,0,3,8},{19,0,3,8},{19,0,3,8},{19,0,3,8},
+    {20,0,3,8},{20,0,3,8},{21,0,3,8},{21,0,3,8},{22,0,3,8},{22,0,3,8},{22,0,3,8},{22,0,3,8},{22,0,3,8},{22,0,3,8},
+    {23,0,3,8},{23,0,3,8},{24,0,3,8},{24,0,3,8},{25,0,3,8},{25,0,3,8},{26,0,3,8},{33,0,3,16},{33,0,3,16},{33,0,3,16},
+    {33,0,3,16},{33,0,3,16},{33,0,3,16},{0,1,1,5},{0,1,1,5},{0,1,1,1},{0,1,1,1},{0,1,1,1},{0,1,1,1},{0,1,1,1},
+    {0,1,1,1},{0,1,1,1},{0,1,1,3},{0,1,1,3},{1,1,1,1},{1,1,1,1},{2,1,1,1},{3,1,1,1},{3,1,1,1},{4,1,1,5},
+    {6,1,2,32},{7,1,1,16},{9,1,1,3},{11,1,1,1},{12,1,1,1},{12,1,1,1},{13,1,1,1},{15,1,1,1},{16,1,1,1},{17,1,1,1},
+    {18,1,1,1},{19,1,1,1},{20,1,1,1},{21,1,1,1},{22,1,1,1},{22,1,1,1},{22,1,1,1},{26,1,1,1},{27,1,1,2},{27,1,1,32},
+    {28,1,1,2},{28,1,1,32},{29,1,1,2},{29,1,1,32},{29,1,1,8},{30,1,1,2},{30,1,1,32},{31,1,1,4},{31,1,1,16},{32,1,1,1},
+    {32,1,1,6},{32,1,3,16},
+};
+enum Skate1Element : int {
+    s1_dutch = 0, s1_eye = 1, s1_lens = 4, s1_look = 5, s1_tangent_eye = 8, s1_tangent_look = 9,
+    s1_time = 24, s1_eye_avatar = 83, s1_look_avatar = 84, s1_avoid_static = 89, s1_cubic_eye = 90,
+    s1_cubic_look = 91, s1_eye_space = 92, s1_look_space = 93,
+};
+constexpr int kSkate1Channels = 34, kSkate1Assembly = 32;
 // The elements read here (RegisterElements: tag, default, min, max).
 enum : int { EYE_X = 0, LOOK_X = 3, DUTCH = 6, TANGENT_EYE = 7, TANGENT_LOOK = 8, LENS_LENGTH = 9, TIME_SCALE = 25, CUBIC_EYE = 87,
              CUBIC_LOOK = 88, SPACE_EYE = 89, SPACE_LOOK = 90, AVATAR_EYE = 91, AVATAR_LOOK = 92, AVATAR_ORBIT = 93, AVOID_STATIC = 95,
              OVERLAY_ID = 109, SPEECH_CMD = 138, SPEECH_ID = 139, SPEECH_CHARACTER = 140, POST_CMD = 141, POST_ID = 142, FREEZE_CMD = 143 };
-constexpr int kChannels = 37, kHeader = 20 + 4 * kChannels; // ICETakeData: Next, Prev, Group, f32 Length, Allocated, 37 x {u16, u16}
+constexpr int kChannels = 37; // ICETakeData: Next, Prev, Group, f32 Length, Allocated, then one {u16, u16} per channel
 constexpr int kTimeChannel = 5, kOverlayChannel = 7, kSpeechChannel = 32, kPostChannel = 33, kFreezeChannel = 34;
 constexpr unsigned kTrickGuideLoop = 9; // FREEZE_CMD token 9 (0x83025C20 + 36 -> "TrickGuideLoop")
 
@@ -72,6 +95,7 @@ struct Quantised {
 
 struct TakeReader {
     std::span<const std::uint8_t> d;
+    std::span<const Element> elements;
     std::size_t off = 0;
     std::array<unsigned, kChannels> ni{}, nk{};
     std::array<std::vector<unsigned>, kChannels> key_index, params;
@@ -86,22 +110,24 @@ struct TakeReader {
         if (o + 2 > d.size()) throw std::runtime_error("ICE take: truncated");
         return d[o] | d[o + 1] << 8;
     }
-    TakeReader(std::span<const std::uint8_t> data, std::size_t at) : d(data), off(at) {
-        for (int c = 0; c < kChannels; ++c) {
-            ni[static_cast<std::size_t>(c)] = u16(off + 20 + 4 * static_cast<std::size_t>(c));
-            nk[static_cast<std::size_t>(c)] = u16(off + 22 + 4 * static_cast<std::size_t>(c));
+    TakeReader(std::span<const std::uint8_t> data, std::size_t at,
+               std::span<const Element> layout = kElements, std::size_t channels = kChannels)
+        : d(data), elements(layout), off(at) {
+        for (std::size_t c = 0; c < channels; ++c) {
+            ni[c] = u16(off + 20 + 4 * c);
+            nk[c] = u16(off + 22 + 4 * c);
         }
         // ICETake::SetDataPointers 0x828EECC8: u16 key indices (max(nI - 2, 0) per channel), u16 parameters (max(nI - 1, 0)) 2-aligned,
         // then each element's block 4-aligned, in element order, ((bits * count + 31) >> 3) & ~3 bytes
-        std::size_t p = off + kHeader;
-        for (std::size_t c = 0; c < kChannels; ++c)
+        std::size_t p = off + 20 + 4 * channels;
+        for (std::size_t c = 0; c < channels; ++c)
             for (unsigned k = 0; k + 2 < ni[c]; ++k) { key_index[c].push_back(u16(p)); p += 2; }
         p = (p + 1) & ~std::size_t{1};
-        for (std::size_t c = 0; c < kChannels; ++c)
+        for (std::size_t c = 0; c < channels; ++c)
             for (unsigned k = 0; k + 1 < ni[c]; ++k) { params[c].push_back(u16(p)); p += 2; }
         p = (p + 3) & ~std::size_t{3};
-        for (std::size_t e = 0; e < 148; ++e) {
-            const auto& el = kElements[e];
+        for (std::size_t e = 0; e < elements.size(); ++e) {
+            const auto& el = elements[e];
             count[e] = el.interval ? ni[el.channel] : nk[el.channel];
             block[e] = p;
             p += ((static_cast<std::size_t>(el.bits) * count[e] + 31) >> 3) & ~std::size_t{3};
@@ -111,7 +137,7 @@ struct TakeReader {
     }
     double length() const { const auto w = u32(off + 12); float f; std::memcpy(&f, &w, 4); return f; }
     std::uint32_t raw(int e, std::size_t i) const { // ICELITEElementDesc::GetRawInt 0x82C8E950: MSB first
-        const auto bits = kElements[e].bits;
+        const auto bits = elements[e].bits;
         std::uint32_t v = 0;
         for (std::size_t b = bits * i; b < bits * (i + 1); ++b) v = v << 1 | ((d[block[static_cast<std::size_t>(e)] + (b >> 3)] >> (7 - (b & 7))) & 1u);
         return v;
@@ -372,6 +398,87 @@ std::vector<CameraTrack> load_camera_tracks(const std::filesystem::path& scene_b
         tracks.clear();
     }
     return tracks;
+}
+
+std::vector<CameraTrack> load_skate1_camera_tracks(const std::filesystem::path& scene_big, std::uint32_t scene,
+                                                  std::vector<std::string>* notes) {
+    try {
+        const auto valid_intervals = [](const auto& channel) {
+            return std::ranges::all_of(channel.intervals, [&](const auto& interval) {
+                return interval.key0 >= 0 && static_cast<std::size_t>(interval.key1) < channel.keys.size();
+            });
+        };
+        const BigArchive archive(scene_big);
+        const auto bytes = read(archive, "data/scene/ice.bin");
+        const auto u32 = [&](std::size_t at) {
+            if (at > bytes.size() || bytes.size() - at < 4) throw std::runtime_error("truncated ICE chunk");
+            return std::uint32_t(bytes[at]) | std::uint32_t(bytes[at + 1]) << 8 |
+                   std::uint32_t(bytes[at + 2]) << 16 | std::uint32_t(bytes[at + 3]) << 24;
+        };
+        if (u32(0) != 0x80000000 || u32(4) != bytes.size() - 8)
+            throw std::runtime_error("invalid ICE root chunk");
+        const Quantised dutch(0.f, -.25f, .25f, 10), tangent(1.f, 0.f, 8.f, 6), lens(24.f, 10.f, 500.f, 9);
+        for (std::size_t context = 8; context < bytes.size();) {
+            const std::size_t end = context + 8 + u32(context + 4);
+            if (end > bytes.size()) throw std::runtime_error("ICE context exceeds file");
+            for (std::size_t group = context + 8; group < end;) {
+                const std::size_t next = group + 8 + u32(group + 4);
+                if (next > end || next < group + 16) throw std::runtime_error("invalid ICE take group");
+                if (u32(group + 8) == scene) {
+                    std::vector<CameraTrack> tracks;
+                    std::size_t at = group + 16;
+                    const auto count = u32(group + 12);
+                    for (std::uint32_t i = 0; i < count; ++i) {
+                        const TakeReader take(std::span(bytes).first(next), at, kSkate1Elements, kSkate1Channels);
+                        at += take.size;
+                        if (take.ni[kSkate1Assembly] != 0 || take.ni[0] == 0 || take.nk[0] < 2) continue;
+                        CameraTrack track;
+                        track.length = take.length();
+                        if (!std::isfinite(track.length) || track.length <= 0)
+                            throw std::runtime_error("invalid camera take length");
+                        track.camera.keys.resize(take.nk[0]);
+                        for (std::size_t k = 0; k < track.camera.keys.size(); ++k) {
+                            auto& key = track.camera.keys[k];
+                            key.eye = {take.f32(s1_eye, k), take.f32(s1_eye + 1, k), take.f32(s1_eye + 2, k)};
+                            key.look = {take.f32(s1_look, k), take.f32(s1_look + 1, k), take.f32(s1_look + 2, k)};
+                            key.dutch = dutch(take.raw(s1_dutch, k));
+                            key.lens = lens(take.raw(s1_lens, k));
+                            if (tangent(take.raw(s1_tangent_eye, k)) != 1.f || tangent(take.raw(s1_tangent_look, k)) != 1.f)
+                                track.cubic = false;
+                        }
+                        take.intervals(0, track.camera);
+                        if (!valid_intervals(track.camera)) throw std::runtime_error("camera interval refers to a missing key");
+                        for (std::size_t k = 0; k < track.camera.intervals.size(); ++k) {
+                            auto& s = track.camera.intervals[k].selectors;
+                            s.eye_avatar = static_cast<int>(take.raw(s1_eye_avatar, k));
+                            s.look_avatar = static_cast<int>(take.raw(s1_look_avatar, k));
+                            s.avoid_static = static_cast<int>(take.raw(s1_avoid_static, k));
+                            s.eye_space = static_cast<int>(take.raw(s1_eye_space, k));
+                            s.look_space = static_cast<int>(take.raw(s1_look_space, k));
+                            if (take.raw(s1_cubic_eye, k) != 1 || take.raw(s1_cubic_look, k) != 1) track.cubic = false;
+                        }
+                        if (take.ni[kTimeChannel] > 0 && take.nk[kTimeChannel] >= 2) {
+                            auto& time = track.time.emplace();
+                            time.keys.resize(take.nk[kTimeChannel]);
+                            for (std::size_t k = 0; k < time.keys.size(); ++k)
+                                time.keys[k].scale = static_cast<float>(take.raw(s1_time, k));
+                            take.intervals(kTimeChannel, time);
+                            if (!valid_intervals(time)) throw std::runtime_error("time interval refers to a missing key");
+                        }
+                        tracks.push_back(std::move(track));
+                    }
+                    if (at != next) throw std::runtime_error("ICE camera data did not fill its group");
+                    return tracks;
+                }
+                group = next;
+            }
+            context = end;
+        }
+        if (notes) notes->push_back("scene " + std::to_string(scene) + " not in ice.bin");
+    } catch (const std::exception& ex) {
+        if (notes) notes->push_back(std::string("ice.bin: ") + ex.what());
+    }
+    return {};
 }
 
 float CameraPose::fov_y_radians() const { return 2.f * std::atan(15.960001f / std::clamp(lens, 10.f, 500.f)); }

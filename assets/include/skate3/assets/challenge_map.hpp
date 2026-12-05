@@ -184,8 +184,9 @@ class PauseFrontEnd {
 public:
     // A screen pushed over the crossbar when the row `row` (CrossbarItem::name) is selected; back pops it.
     void add_screen(std::string row, FeScreen* screen) { screens_[std::move(row)] = screen; }
-    // The row's screen shown directly (diagnostics / captures: --menu-screen ROW).
-    bool open_screen(std::string_view row);
+    // The row's screen shown directly (diagnostics / captures: --menu-screen ROW). back_to_party_map: its B opens the Party Play map
+    // (==== Party Play setup ==== the setup page opened by Change Settings), not the crossbar.
+    bool open_screen(std::string_view row, bool back_to_party_map = false);
     // The row's screen as its own FE state, with no crossbar under it (Edit Skater: FrontEndState_CaC, not a pause screen).
     bool open_screen_alone(std::string_view row);
     // The Challenge Map as its crossbar row opens it (test scripts: --menu-input "F:challenge_map"); false without one.
@@ -253,6 +254,17 @@ public:
     // ==== online ==== Called as the Challenge Map screen is about to open, with whether the Online Challenge Map row
     // opened it: the host fills the model with that map's listings (the career's, or the online ones).
     std::function<void(bool online)> map_opening;
+    // ==== Party Play setup ==== (HOST, party_play_setup.hpp; user 2026-12-04: "use the online challenge map menu to select the
+    // challenge") The Party Play row (StartHub 0x8261C57C pushed FE state 31, the four-page setup) opens the Challenge Map with Party
+    // Play's listings: party_map_opening fills the model (false: it has none, and the row's own screen opens as before).
+    // party_pick is asked after each input on that map: true when the host took a row's pick (the model's "party:" teleport
+    // request); the map then gives way to the setup page (the screen added as kPartySetupRow), whose B (its input true) comes back
+    // to the map, filled again, on the same tab and row. B on the map goes back to the crossbar, as from any map.
+    static constexpr std::string_view kPartySetupRow = "PartyPlaySetup";
+    std::function<bool()> party_map_opening;
+    std::function<bool()> party_pick;
+    bool open_party_map(); // as the Party Play row (test scripts; Change Settings before any pick); false without a party map
+    bool party_map_open() const { return state_ == State::challenge_map && party_map_; }
     // ==== EA Nation sign-in ==== The Online Challenge Map row opens its screen when this says the game is signed in (or has
     // no online at all); otherwise the crossbar stays up and the host signs in first (take_online_action
     // "OnlineChallengeMapSignIn": the EA Nation popup over the crossbar, then open_challenge_map(true) once signed in, or the
@@ -284,6 +296,10 @@ private:
     std::vector<FeScreen*> under_; // push_overlay: the screens under current_, bottom first (they stay open)
     FeScreen* crossbar_popup_ = nullptr; // push_crossbar_popup: the popup over the crossbar state
     bool pop_to_world_ = false;    // pop_to_world: current_'s close ends in State::closed
+    // ==== Party Play setup ==== the map shows Party Play's listings / the current screen's B goes back to them / the map is to open
+    // again once its outro ends (B on the setup page right after the pick)
+    bool party_map_ = false, back_to_party_map_ = false, map_reopen_ = false;
+    bool reopen_party_map();
     State state_ = State::closed;
 };
 

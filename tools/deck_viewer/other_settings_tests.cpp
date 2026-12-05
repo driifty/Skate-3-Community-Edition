@@ -77,7 +77,7 @@ int main() {
         const auto fresh = dir / "fresh.ini";
         auto config = pc::load(fresh);
         require(config.msaa && *config.msaa == 4, "the default file has msaa = 4");
-        for (const auto& [text, expected] : std::vector<std::pair<std::string, int>>{{"off", 1}, {"OFF", 1}, {"none", 1}, {"1", 1}, {"2", 2}, {"4", 4}, {"8", 8}, {"16", 16}}) {
+        for (const auto& [text, expected] : std::vector<std::pair<std::string, int>>{{"off", 1}, {"OFF", 1}, {"none", 1}, {"0", 1}, {"1", 1}, {"2", 2}, {"4", 4}, {"8", 8}, {"16", 16}}) {
             const auto file = dir / "value.ini";
             write_bytes(file, "msaa = " + text + "\n");
             config = pc::load(file);

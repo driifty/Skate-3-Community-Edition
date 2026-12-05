@@ -117,6 +117,31 @@ Labels: RECOVERED = read in the disc / code or run; INFERRED; PROVISIONAL = a st
 - Checked (hidden runs, fixed cameras, the user's Skate 1 ISO): the Community Centre mural mound and its plaza no longer wash out
   (before / after sheet in the shared notes folder), the Library spawn unchanged in look.
 
+## 4b. Sun and the Graphics Overhaul's Dynamic Lighting (2026-12-03, branch lighting-fixes; user: "dynamic lighting on skate 1 and 2 map
+have weird lighting issues", a dark, flat shot at a Skate 1 pool)
+
+- Skate 1's sun (RECOVERED): RenderMan's render-params update (Skate 1 source sk8/code/render/renderman.cpp, the block that writes
+  m_RenderParams.vLightDir) takes the three floats of the `rendering` collection's `LightPosition` (generated Attrib::Gen::rendering:
+  CreateACharacterBlends[4], then LightPosition[3]: layout index 3 / 4 as the decompile reads them) and normalizes them; the world,
+  character and sky programs light with vLightDir (environment_defines.h flips x and z for its tangent-space light). On the disc only the
+  `default` collection sets it: (0.79771, 0.443888, 0.408195), already unit, 26 degrees up (`skate3_district_check --skate1-attrib <iso>
+  rendering LightPosition` now prints array fields). Taken as the direction toward the sun in the port's world axes, as Skate 2's sun vector
+  is (SKATE2_WORLD.md 3e): the Cathedral plaza's baked shadows fall away from +x +z.
+- The port lit Skate 1 with University's sun (render_locations sun_position): the skater's cascade shadow and the Dynamic Lighting light
+  came from 48 degrees up and another side than the baked shadows. Now `assets::read_skate1_sun` -> DebugViewer `skate1_sun` ->
+  `world_sun()` (cascade fit, world-shadow map, park set) and `FrameParams::world_sun` (map.frag host_sun, w = 1: the characters' native
+  programs light with it, as on Skate 2). Logs `SKATE1_SUN toward ...`; `SKATE3_SKATE1_SUN=0` (HOST A/B) keeps University's sun.
+- Dynamic Lighting (map.frag host_dynamic): it takes a pixel's baked sun shadow and sky occlusion from its lightmap (host_dynamic_light:
+  open shade 0.12, sunlit ground 0.45 in Skate 3's lightmap^2). It read the raw rgb of the lightmap texture, which for Skate 1 (and Skate 2)
+  is four grey lightmaps of different surfaces, one per channel, the material's channel selecting its own (section 4): the luminance mixed
+  in other surfaces' lightmaps (mostly G's), so shadows lay where nothing casts them and lit ground went dark. Now a Skate 1 / Skate 2
+  material (FLAG_SKATE2_LIGHTMAP) gives Dynamic Lighting its decoded light (the stand-in block's `lightmap`: the ramp's colour here) x
+  `host_foreign_baked_scale` k, and the live light comes back / k (SKATE2_WORLD.md 3g). Skate 1's k = 0.7: the Cathedral plaza in the sun
+  0.65, the tower's shadow on it 0.13 (debug build, lit path). Before, Dynamic Lighting drew Skate 1 at about half its lightmaps'
+  brightness (world exposure 1 against University's 2.5).
+- Diagnostics added: `skate3_district_check --skate1-near <iso> x y z reach normals` (and --skate2-near) counts the level triangles'
+  up / down vertex normals by shader (the plaza's ground: model_decalground 90 up, 0 down; Dynamic Lighting lights by them).
+
 ## 5. Detail levels (RECOVERED from the disc; the user's "why is it flicking", 2026-11-29)
 
 - First test build: walls, columns and ground flickered every frame. Frame-by-frame (the user's clip, then hidden runs with

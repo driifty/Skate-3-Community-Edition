@@ -31,7 +31,7 @@ struct HostGraphics {
     bool sky_lighting = true;
     int sky_rotation = 0;   // degrees
     int sky_brightness = 0; // stops, -10..4; 0 = automatic
-    bool debug_camera = false; // the F2 free camera tool is available (main.cpp)
+    bool debug_camera = false; // a mod's editor (the Lamp Editor, the Glow Painter) flies the debug camera: F2 works for it (main.cpp)
     bool mouse_lock = false;   // click-to-lock mouse (main.cpp)
     int street_lamps = 0;      // Street Lamps: 0 off, 1 auto (lit below dusk with a custom sky), 2 always on (render/host_sky.hpp)
     float lamp_brightness = 1.f; // their light, x (0..4)
@@ -45,7 +45,9 @@ struct HostGraphics {
     bool neon_indicators = false;  // location ribbons as glowing tubes (render/host_sky.hpp HostLighting::neon_indicators)
     bool scene_refinements = false;
     int foliage_season = 0; // original, spring, summer, autumn, winter
-    // Water (render/host_sky.hpp HostLighting::water): the sea's own shader, the planar reflection's size (0 low .. 3 ultra), its parts
+    // Water (render/host_sky.hpp HostLighting::water): the overhaul's water at all (off: the game's own water), the sea's own shader,
+    // the planar reflection's size (0 low .. 3 ultra), its parts
+    bool water_shader = true;
     bool water_ocean = true;
     int water_reflection_detail = 2;
     bool water_fine_waves = true, water_shore_foam = true, water_caustics = true, water_glitter = true, water_whitecaps = true, water_crest_light = true;
@@ -91,10 +93,14 @@ const LampEditorPanel& lamp_editor_panel();
 void set_lamp_editor_panel(LampEditorPanel);
 void request_debug_camera_state(bool open);
 std::optional<bool> take_debug_camera_state();
-void request_debug_camera_toggle(); // a mod's toggle (D-pad Left + right stick click): main.cpp toggles the debug camera on the next frame
+void request_debug_camera_toggle(); // a mod's toggle: main.cpp toggles the debug camera on the next frame (as F2)
 void set_debug_camera_active(bool);  // main.cpp, every frame: the debug camera is flying (the Lamp Editor works only then)
 bool debug_camera_active();
 bool take_debug_camera_toggle();
+// Control Settings > Debug Camera was the Graphics Overhaul's until 2026-12-03 and is the game's own now (main.cpp, config.ini [dev]
+// debug_camera): the mod, finding an On it saved, hands it over once; main.cpp takes it and switches the game's own on.
+void carry_debug_camera_setting();
+bool take_carried_debug_camera_setting();
 std::string host_sky_status();      // "retail", "loading", "ready" or "error: ..."
 bool is_custom_sky_file(const std::filesystem::path&); // .hdr / .exr
 

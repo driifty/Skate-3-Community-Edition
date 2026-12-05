@@ -13,10 +13,12 @@
 #include "skate3/replay/studio/ui.hpp"
 #include "skate3/tas/core_loader.hpp"
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <utility>
 #include <string>
 #include <vector>
 
@@ -30,12 +32,17 @@ namespace ui = replay::studio::ui;
 struct TasLinks {
     std::function<std::string()> new_run;                                 // a new TAS run from the skater's spot ("" = it starts)
     std::function<std::string(const std::filesystem::path&)> open_file;   // a .s3tas: its run starts ("" = it opens)
-    std::function<std::string(const std::filesystem::path&)> export_demo; // the active take as an .s3demo ("" = written)
+    // the active take as an .s3demo ("" = written); `clip`: only these ticks shown [from, to) (a selection: the demo trimmed to it; the
+    // ticks before it run unseen when it plays, the ones after it are left out)
+    std::function<std::string(const std::filesystem::path&, std::optional<std::pair<std::uint64_t, std::uint64_t>> clip)> export_demo;
     std::function<void()> close_tas;                                      // back to the player's own game
     std::filesystem::path runs_dir;                                       // where .s3tas files are saved and opened from
     std::filesystem::path demos_dir;                                      // where exported demos go
     std::string unavailable;                                              // why the TAS cannot be used ("": it can)
     std::function<std::string()> status;                                  // a line from the game for the bar (the party's standings)
+    // ==== TAS scrubbing ==== the game kept a picture of this playhead from a run of the inputs as they are now: going back there needs
+    // no load (the picture is shown, the game holds where it is)
+    std::function<bool(std::uint64_t)> has_view;
 };
 
 class TasScreen {
@@ -57,14 +64,51 @@ public:
     void set_view(double start, double length) { view_start_ = start; view_len_ = length; follow_ = false; }
     // the editor has the keyboard (the game's own keys are not read meanwhile)
     bool captures_keys() const { return open_; }
+    // the start page or the editor is up: the mouse is the screen's (the host shows the cursor and lets a Mouse Lock go)
+    bool wants_mouse() const { return open_; }
+    // a frame the host does not run the screen in (its frame() not called): nothing of the last frame stays on screen
+    void idle() { canvas_.begin(w_, font); }
     // a table cell is being typed into: the host turns the window's text queue on and hands its keys over (text_keys) before frame()
     bool typing() const { return editing_; }
     void text_keys(std::vector<assets::TextKey> keys, assets::TextClipboard clipboard) { keys_ = std::move(keys); clip_ = std::move(clipboard); }
     bool table() const { return table_; }
+    // ==== TAS scrubbing ==== (user, 2026-12-03: "scrubbing the timeline makes it so it sometimes loads which is really anoyying") the
+    // playhead behind the game: the host shows the kept picture of this tick instead of the game's own, and the game holds. Play runs the
+    // pictures on to the game's tick and the game goes on from there; only inputs changed behind the game (or a tick never shown) make
+    // the game go back for real (a load).
+    std::optional<std::uint64_t> view_tick() const { return view_; }
+    // An action asked for at a viewed tick (Record, or Play after inputs changed): the game goes there first (the run starts again: the
+    // host carries this into the new run's screen), then the action (S3TAS_ACT_RECORD / S3TAS_ACT_RESUME) at that tick.
+    struct Pending { std::uint64_t tick = 0; std::uint32_t action = 0; };
+    std::optional<Pending> pending() const { return pending_; }
+    void set_pending(std::optional<Pending> p) { pending_ = p; }
+    // A seek under way (the host, from the core's control: the tick it runs to; nullopt: none): the bar shows its progress.
+    void set_seek(std::optional<std::uint64_t> target) { seek_target_ = target; }
+    // The viewed tick a seek just left (the host holds its picture while the seek runs), once.
+    std::optional<std::uint64_t> take_seek_from_view() { return std::exchange(seek_from_view_, std::nullopt); }
+
+    // ==== TAS tools: layouts ==== (user, 2026-12-03: "could we make it so you can pop out the UI into a different window so you can see
+    // your full screen while tassing" / "for people with 1 moniter/ wanting to keep it in window allow a smaller render thing so you can
+    // see the fullscreen and the tas ui at the same time"): the editor over the game (as it was), BESIDE it (one window: the game's
+    // picture made smaller above the editor, the editor at the window's resolution) or in its own WINDOW (popped out). The host draws
+    // and feeds the screen accordingly; the bar's Beside / Pop out buttons (Ctrl+B / Ctrl+P) ask for a layout.
+    enum class Layout : std::uint8_t { over_game, beside, window };
+    Layout layout() const { return layout_; }
+    void set_layout(Layout l) { layout_ = l; }
+    // The surface the screen is drawn on, width / height (beside: the game's window; window: the popped-out window). Unused over the game.
+    void set_surface_aspect(float aspect) { surface_aspect_ = aspect; }
+    static constexpr float kWindowBand = 392.f + 30.f; // the popped-out window: the editor and the bar above it (UI units)
+    // The part of the canvas (UI units) that fills the surface: all of it, or (window) the bar and the editor.
+    ui::Rect shown() const;
+    // Beside: where the game picture goes in the window (0..1: x0, y0, x1, y1): above the bar and the editor.
+    std::array<float, 4> game_area() const;
+    std::array<float, 4> background() const; // the surface's colour around the picture / behind the editor
 
     // One displayed frame: the mouse and keyboard; draws the status bar (a TAS run) and the editor (open).
     void frame(const ui::Input&, double seconds);
     void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const;
+    // The frame's triangles with shown() filling the surface (clip space of the surface).
+    void render_shown(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const;
     void message(std::string text, double seconds = 3.0);
 
     // Saves the project (as_new: to a new file). "" = saved, else why not.
@@ -79,7 +123,7 @@ private:
     enum class Drag { none, draw, paint, select, pan, scrub };
     enum class Popup { none, open_list, start };
 
-    void layout();
+    void place_panels(); // the panel, toolbar, ruler and lanes on the canvas
     void draw_bar();
     void draw_start_page();
     void draw_editor();
@@ -105,7 +149,17 @@ private:
     void handle_mouse();
     void apply_script(ui::Input&);
     // the model through the core
-    void act(std::uint32_t action, std::int64_t arg = 0);
+    bool act(std::uint32_t action, std::int64_t arg = 0); // false: the core refused it (or no session)
+    // the playhead: the viewed tick (scrubbed back) or the game's
+    std::uint64_t here() const { return view_ ? *view_ : info_.tick; }
+    bool can_view(std::uint64_t tick) const;
+    bool go_to(std::uint64_t tick); // true: shown from a kept picture (no load)
+    void play_pause();
+    void step();
+    void record();
+    void trim(); // the take ends at the playhead
+    void export_take(); // the take (or the selected ticks) as a demo
+    void run_view(double seconds); // the pictures playing on to the game's tick
     bool edit(S3TasEdit e);
     void undo(bool redo);
     void copy_selection(bool cut);
@@ -144,6 +198,14 @@ private:
     bool paint_on_ = false;
     std::vector<std::pair<std::uint64_t, std::int32_t>> drawn_; // the values a draw stroke put down
     std::uint32_t active_ = 0;
+    // scrubbing: the viewed tick, the pictures playing on, a recording asked for from a viewed tick (once the game is there)
+    std::optional<std::uint64_t> view_;
+    bool view_playing_ = false;
+    double view_clock_ = 0.0;
+    std::optional<Pending> pending_;
+    std::optional<std::uint64_t> seek_target_, seek_from_view_;
+    Layout layout_ = Layout::over_game;
+    float surface_aspect_ = 0.f;
     Popup popup_ = Popup::none;
     std::vector<std::filesystem::path> list_;
     std::string message_;

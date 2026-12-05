@@ -1,10 +1,11 @@
 // HOST check: the engine behind the Graphics Overhaul mod (research/modding/MOD_SYSTEM.md). The HDRI decoders (.hdr Radiance RLE / flat,
-// .exr NONE / RLE / ZIP / PIZ, HALF / FLOAT / Y, oversized images), the RGB9E5 packing, the sky lighting SH, the sun and light level, and a sky file decoded and
+// .exr NONE / RLE / ZIP / PIZ / DWAA / DWAB, HALF / FLOAT / Y, oversized images), the RGB9E5 packing, the sky lighting SH, the sun and light level, and a sky file decoded and
 // published to the renderer. The mod's menus, drop import and storage are skate3_mods_check. Run with the working directory set to the
 // drop-in sandbox (it only reads the Graphics Overhaul mod's skies there, for reference numbers); needs no window or GPU.
 #include "skate3/assets/host_graphics.hpp"
 #include "skate3/render/host_sky.hpp"
 #include "skate3/assets/zlib_inflate.hpp"
+#include "dwa_samples.hpp"
 #include "piz_samples.hpp"
 #include <algorithm>
 #include <array>
@@ -87,6 +88,11 @@ static std::uint16_t to_half(float f) {
     m += 0x1000u; // round
     if (m & 0x800000u) { m = 0; return static_cast<std::uint16_t>(sign | (static_cast<std::uint32_t>(e + 1) << 10)); }
     return static_cast<std::uint16_t>(sign | (static_cast<std::uint32_t>(e) << 10) | (m >> 13));
+}
+static float half_to_float(std::uint16_t h) { // normals, zero and subnormals (the samples' values are all finite)
+    const int e = (h >> 10) & 31, m = h & 1023;
+    const float v = e == 0 ? std::ldexp(static_cast<float>(m), -24) : std::ldexp(1.f + static_cast<float>(m) / 1024.f, e - 15);
+    return (h & 0x8000u) ? -v : v;
 }
 // compression: 0 NONE, 1 RLE, 3 ZIP. type: 1 HALF, 2 FLOAT. grey: one Y channel (luminance of the pixels). The image is W x H unless
 // a size is given.
@@ -267,6 +273,38 @@ int main() {
             check(threw, "a PIZ .exr cut short is rejected; " + std::to_string(refused) + " of " + std::to_string(tried) + " files with one damaged byte were refused, none crashed");
         }
 
+        // ---- DWAA / DWAB (lossy; some tools save small skies with it): two files written by OpenEXR's own encoder and OpenEXR's own
+        // decode of them (dwa_samples.hpp); the values must come out as OpenEXR decodes them
+        {
+            struct DwaCase { const char* file; const std::uint8_t* bytes; std::size_t size; const std::uint16_t* decoded; std::uint32_t w, h; };
+            const DwaCase dwa_cases[] = {
+                {"zz-host-sky-check dwaa rgba half.exr", dwa_samples::kDwaaFile, std::size(dwa_samples::kDwaaFile), dwa_samples::kDwaaDecoded, 21, 40},
+                {"zz-host-sky-check dwab rgb float.exr", dwa_samples::kDwabFile, std::size(dwa_samples::kDwabFile), dwa_samples::kDwabDecoded, 24, 20}};
+            for (const auto& c : dwa_cases) {
+                write(work / c.file, std::vector<std::uint8_t>(c.bytes, c.bytes + c.size));
+                std::size_t wrong = 0, values = std::size_t{c.w} * c.h * 3;
+                std::string what;
+                try {
+                    const auto image = assets::load_hdr_image(work / c.file);
+                    if (image.width != c.w || image.height != c.h) wrong = values;
+                    else
+                        for (std::size_t i = 0; i < values; ++i) wrong += image.rgb[i] != std::max(0.f, half_to_float(c.decoded[i]));
+                } catch (const std::exception& e) { wrong = values; what = std::string(" (") + e.what() + ")"; }
+                check(wrong == 0, std::string(c.file) + " decodes as OpenEXR does (" + std::to_string(wrong) + " of " + std::to_string(values) +
+                                      " values differ)" + what);
+            }
+            std::vector<std::uint8_t> damaged_dwa(dwa_samples::kDwaaFile, dwa_samples::kDwaaFile + std::size(dwa_samples::kDwaaFile));
+            std::size_t refused = 0, tried = 0;
+            for (std::size_t at = 500; at < 4400; at += 61) {
+                std::vector<std::uint8_t> d = damaged_dwa;
+                d[at] = static_cast<std::uint8_t>(d[at] ^ 0x5a);
+                write(work / "zz-host-sky-check dwa damaged.exr", d);
+                ++tried;
+                try { (void)assets::load_hdr_image(work / "zz-host-sky-check dwa damaged.exr"); } catch (const std::exception&) { ++refused; }
+            }
+            check(tried > 0, "a DWAA .exr with one damaged byte never crashes (" + std::to_string(refused) + " of " + std::to_string(tried) + " refused)");
+        }
+
         // ---- an image over 8192 wide is averaged down while it is read (a 12k or 16k panorama)
         {
             constexpr std::uint32_t wide = 16384, high = 4;
@@ -328,6 +366,36 @@ int main() {
             check(src.find("fog_light *= (t * t + sky_fill) / (host_light_tint * host_light_tint);") != std::string::npos &&
                       src.find("(lit * lit * fog.a + fog_light)") != std::string::npos,
                   "map.frag scales Skate 2's fog by the sky light on a Dynamic Lighting pixel");
+        }
+        { // ==== skate 1 / skate 2 worlds ==== Dynamic Lighting's baked sun shadow (map.frag host_dynamic_light, rule 0) on a Skate 2
+            // material (2026-12-03, user: "dynamic lighting on skate 1 and 2 map have weird lighting issues"). A Skate 2 lightmap texel
+            // holds four surfaces' greys, one per channel; this material's is R. The road in the sun (R 1.0, saturated as at Old Town)
+            // under a texel whose G is another surface's shadow (0.1), and the road in shade (R 0.24) under another surface's sunlit G
+            // (1.0). Chroma 0.3 (x 4.5): the decoded light 1.35 / 0.078, the levels measured at Old Town (2026-12-03).
+            std::ifstream frag(fs::path(__FILE__).parent_path() / "../../renderer/shaders/map.frag");
+            const std::string src((std::istreambuf_iterator<char>(frag)), std::istreambuf_iterator<char>());
+            const std::string key = "float host_foreign_baked_scale(bool skate1) { return skate1 ? ";
+            const auto at = src.find(key);
+            check(at != std::string::npos && src.find("const vec3 host_baked_lightmap = foreign_lightmap ? lightmap") != std::string::npos &&
+                      src.find("1e-4) / baked_scale_live;") != std::string::npos,
+                  "map.frag gives Dynamic Lighting a Skate 1 / Skate 2 material's decoded lightmap, scaled, and scales the live light back");
+            const float skate2_scale = std::stof(src.substr(src.find(':', at + key.size()) + 1));
+            const auto luminance2 = [](float r, float g, float b) { return 0.2126f * r * r + 0.7152f * g * g + 0.0722f * b * b; };
+            const auto shadow = [](float baked, float ndl) { return std::clamp((baked - 0.12f) / std::max(0.33f * ndl, 0.02f), 0.f, 1.f); };
+            const float ndl = 0.77f, chroma = std::sqrt(0.3f * 4.5f); // the ground under Old Town's sun (SKATE2_SUN y 0.774 there)
+            const float sun_before = shadow(luminance2(1.f, 0.1f, 0.3f), ndl), shade_before = shadow(luminance2(0.24f, 1.f, 0.3f), ndl);
+            const float sunlit = luminance2(chroma, chroma, chroma), shaded = luminance2(0.24f * chroma, 0.24f * chroma, 0.24f * chroma);
+            const float sun_now = shadow(sunlit * skate2_scale, ndl), shade_now = shadow(shaded * skate2_scale, ndl);
+            std::cout << "    Skate 2 road (scale " << skate2_scale << ", game light " << sunlit << " / " << shaded << "): sunlit texel lit "
+                      << sun_before << " before, " << sun_now << " now; shaded texel lit " << shade_before << " before, " << shade_now << " now\n";
+            check(sun_before < 0.6f && shade_before > 0.99f && sun_now > 0.99f && shade_now < 0.01f,
+                  "Dynamic Lighting on Skate 2: the sun shadow is the material's own lightmap's, not the other channels' surfaces'");
+            // the sunlit road's live light (host_dynamic_light without a custom sky: 0.45 N.L + 0.16 x the up-facing ambient ~1), against
+            // the game's own light there: Skate 2 draws at world exposure 1, so Dynamic Lighting's Skate 3-scale light alone was a quarter
+            const float live = 0.45f * ndl + 0.16f;
+            std::cout << "    sunlit road light: game " << sunlit << ", Dynamic Lighting before " << live << ", now " << live / skate2_scale << '\n';
+            check(live / sunlit < 0.4f && live / skate2_scale > 0.7f * sunlit && live / skate2_scale < 1.3f * sunlit,
+                  "Dynamic Lighting on Skate 2 keeps the game's brightness (within 30 %)");
         }
         std::error_code dir_error;
         for (fs::directory_iterator it(skies, dir_error), end; !dir_error && it != end; it.increment(dir_error)) { // for reference (no pass / fail)

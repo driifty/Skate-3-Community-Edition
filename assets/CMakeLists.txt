@@ -33,6 +33,7 @@ add_library(skate3_assets STATIC
   src/phone_list.cpp
   src/retail_screen.cpp
   src/pause_submenus.cpp
+  src/party_play_setup.cpp
   src/trick_analyzer.cpp
   src/cheat_codes.cpp
   src/create_skater.cpp
@@ -49,6 +50,7 @@ add_library(skate3_assets STATIC
   src/foreign_cosmetics.cpp
   src/local_cas_video.cpp
   src/host_graphics.cpp
+  src/exr_dwa.cpp
   src/exr_piz.cpp
   src/ropa.cpp
   src/cas_originals.cpp
@@ -94,6 +96,7 @@ add_library(skate3_assets STATIC
   src/skate2_world.cpp
   src/skate2_grade.cpp
   src/skate1_world.cpp
+  src/skate1_challenges.cpp
   src/attrib_vlt.cpp
   src/xenos_shader.cpp
   src/game_data.cpp

@@ -2,6 +2,7 @@
 #pragma once
 // The pause crossbar's offline submenus, each the retail movie run by RetailScreen with the native side TU3's FE state
 // gives it (research/PAUSE_SUBMENUS.md has the evidence: FE states, natives, return shapes).
+#include "skate3/assets/settings_grid.hpp"
 #include "skate3/assets/retail_screen.hpp"
 #include "skate3/assets/text_edit.hpp"
 #include "skate3/assets/trick_analyzer.hpp"
@@ -288,8 +289,8 @@ public:
     // ==== Game Settings > Mods > Other ==== A host screen with `columns` > 1 (host_settings.hpp) is a grid the HOST draws (the retail
     // list is one column and cannot lay rows out two to a line): this holds what it draws while that screen is current, else nothing.
     // plain: an entry or label with no value; arrows: a setting that steps through values with left / right (the game's chevrons)
-    struct GridCell { std::string title, value; bool selected = false, plain = false, arrows = false; };
-    struct Grid { std::string title; int columns = 2; std::vector<GridCell> cells; };
+    using GridCell = SettingsGridCell; // settings_grid.hpp (the Party Play setup page draws the same way)
+    using Grid = SettingsGrid;
     std::optional<Grid> grid() const;
 protected:
     void on_open() override;
@@ -442,51 +443,8 @@ private:
     int bar_ = 0, lot_ = 0, template_ = 0; // +92 selected bar, +84 lot, +88 template
 };
 
-// SinglePlayer > Party Play: partyplay/partyplay (DLC movie; FE state 31, vtable 0x82303710, FEPartyPlay natives 825BA9A8). Four
-// pages: player count (2..4), each player's skater (the marquee pros), the event (Spot Battle / S.K.A.T.E. / Hall of Meat / 1-Up)
-// and its location (ChallengeAIManager's challenges of that type). Data: private/menu/partyplay.txt.
-class PartyPlayScreen final : public RetailScreen {
-public:
-    explicit PartyPlayScreen(std::shared_ptr<const AptMovieContext>);
-    struct Location { std::string challenge, title, world, start; }; // start: "x,y,z" of its start locator
-    // A on a location: TU3 0x8260F838 sets GM_PartyPlay and starts that challenge in its world (the rounds are challenges).
-    std::function<void(const Location&, int players)> start;
-    // ==== Better Party Play ==== (the built-in mod; set by the host): 1 to 4 players (1 to start with), and The Legend (recipe
-    // "player": the player's own skater) as every player's first skater.
-    bool party_plus = false;
-    // The lists, read from the game data at run time by the host (db.big characters_marquee, the challenges and missions.big
-    // locators). Unset or empty: the old converted private/menu/partyplay.txt (only when the game data is missing).
-    struct Skater { std::string recipe, name_id; };
-    std::function<std::vector<Skater>()> load_skaters;
-    std::function<std::array<std::vector<Location>, 4>()> load_locations;
-    // The players' skaters (marquee recipe names, e.g. "mike_carroll"), in player order: what vt[4] 0x8260ED48 loads.
-    std::vector<std::string> player_recipes() const;
-    // ==== Better Party Play ==== (HOST) more pages after the location (Select difficulty, Select round, Cutscenes), drawn on the
-    // location page's own picker with its title and value replaced: left / right pick, A the next page (the last starts the
-    // challenge), B the page before (the location page after the first). Asked when A is pressed on a location; none = TU3's start
-    // at once. Going back keeps every page's pick (asked again with the host's remembered values). extra_picks() for `start`.
-    struct ExtraPage { std::string id, title; std::vector<std::string> values; int index = 0; }; // title / values: UTF-8 text
-    std::function<std::vector<ExtraPage>(const Location&)> extra_pages;
-    std::function<void(const std::string& id, int index)> extra_changed; // a page's pick changed (the host remembers it)
-    std::vector<std::pair<std::string, int>> extra_picks() const;
-    std::string extra_title() const; // the shown extra page's title ("" on TU3's pages)
-protected:
-    void on_prepare() override;
-    void on_open() override;
-    bool on_input(FeInput) override;
-    std::optional<AptValue> native(std::string_view object, std::string_view method, std::span<const AptValue> args) override;
-private:
-    std::vector<ExtraPage> extra_;              // HOST: the extra pages (page_ 4 + extra_page_)
-    int extra_page_ = 0;
-    const std::vector<Location>& locations() const { return locations_[static_cast<std::size_t>(event_)]; }
-    std::vector<std::string> skaters_;          // name ids, the marquee list 0x830C1220 (usable entries)
-    std::vector<std::string> recipes_;          // the same rows' recipe names
-    std::array<std::vector<Location>, 4> locations_;
-    int page_ = 0, players_ = 2, player_ = 0;  // +96 page, +100 player count, +120 player being edited
-    std::array<int, 4> skater_{};               // +64.. each player's marquee index
-    int event_ = 0, location_ = 0;              // PartyPlayBackEnd +12 event, +20 location
-    bool started_ = false;                      // +124: input ignored once the challenge is starting
-};
+// SinglePlayer > Party Play: TU3's four-page setup (partyplay/partyplay, FE state 31) is replaced by the Challenge Map pick and one
+// settings page: party_play_setup.hpp (==== Party Play setup ====, user 2026-12-04).
 
 // ==== Party Play ==== the "ready" screen between turns: partyplay/partyplay_start (DLC movie; FE state 32, screen 68 PartyPlayPress_Start).
 // RECOVERED: FrontEnd.OpenPressADialog 0x828545D0 stores (player, round) at state 32 +60 / +64 and pushes it unless it is up; the
@@ -496,14 +454,17 @@ private:
 class PartyPlayStartScreen final : public RetailScreen {
 public:
     explicit PartyPlayStartScreen(std::shared_ptr<const AptMovieContext>);
-    void setup(int player, int round) { player_ = player; round_ = round; accepted_ = false; }
+    // name: ==== Better Party Play ==== the player's own name (the mod's Names), shown where the text says "Player N"; "" = retail.
+    void setup(int player, int round, std::string name = {}) { player_ = player; round_ = round; name_ = std::move(name); accepted_ = false; }
     bool take_accepted() { return std::exchange(accepted_, false); }
     std::function<std::string(std::string_view key, int value)> format; // the host's localizer (FormatString with one value)
+    std::string ready_text() const; // GetPlayerReadyText's text (without the leading '#')
 protected:
     bool on_input(FeInput) override;
     std::optional<AptValue> native(std::string_view object, std::string_view method, std::span<const AptValue> args) override;
 private:
     int player_ = 1, round_ = 1;
+    std::string name_;
     bool accepted_ = false;
 };
 

@@ -19,15 +19,19 @@
 #include "skate3/assets/game_data.hpp"
 #include "skate3/assets/fe_format.hpp"
 #include "skate3/assets/park_world_data.hpp"
+#include "skate3/assets/party_play_setup.hpp"
 #include "skate3/assets/pause_submenus.hpp"
 #include "skate3/assets/trick_guide.hpp"
 #include "skate3/assets/rx2_world.hpp"
 #include "indicator_spline.hpp"
 #include "party_play_tweaks.hpp" // ==== Better Party Play ====
+#include "skate1_party_play.hpp" // ==== Skate 1 Spot Battles ====
+#include "skate2_party_play.hpp" // ==== Skate 2 Party Play ==== Skate 2's own online games at San Vanelona's spots
 #include <cstring>
 #include "skate3/io/long_path.hpp"
 #include "skate3/missions/challenge_data.hpp"
 #include "skate3/missions/challenge_natives.hpp"
+#include "skate3/missions/skate2_challenge.hpp" // spot_battle_online_graph (Infinite Rounds)
 #include "skate3/scoring.hpp"
 
 #include <algorithm>
@@ -64,8 +68,8 @@ using Matrix = std::array<float, 16>; // rows: x axis, y axis, z axis, translati
 // locations() for the setup's Select round page. Main thread.
 inline std::map<std::string, int>& one_up_round_counts() { static std::map<std::string, int> counts; return counts; }
 
-inline std::array<std::vector<sa::PartyPlayScreen::Location>, 4> locations(const std::filesystem::path& big_dir) {
-    std::array<std::vector<sa::PartyPlayScreen::Location>, 4> out;
+inline std::array<std::vector<sa::PartyPlaySetupScreen::Location>, 4> locations(const std::filesystem::path& big_dir) {
+    std::array<std::vector<sa::PartyPlaySetupScreen::Location>, 4> out;
     try {
         const auto lower = [](std::string s) { for (auto& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch))); return s; };
         std::vector<std::filesystem::path> packs;
@@ -141,6 +145,7 @@ inline std::array<std::vector<sa::PartyPlayScreen::Location>, 4> locations(const
     } catch (const std::exception& e) {
         std::printf("PARTY_PLAY no locations from the game data: %s\n", e.what());
     }
+    skate1::append_locations(out[0]);
     return out;
 }
 
@@ -342,25 +347,30 @@ public:
     // The game data a party reads before it starts: the challenge database (db.big + packs) and the mission groups' locations /
     // volumes, about two seconds of loading. HOST: main.cpp reads it on a worker from the scene's load (TU3 loads a party behind
     // PartyPlayLoadingState's loading screen), so the first frames do not stall on it.
+    // ==== Skate 2 Party Play ==== a "skate2_<challenge>" party: Skate 2's game (its records, Skate 2's missions.big volumes and
+    // San Vanelona's locators, skate2::prepare) is read here as well, and the Skate 3 mission groups are not (none of its places).
     struct Prepared {
         std::unique_ptr<sm::ChallengeDatabase> db;
         sa::MissionSpatialIndex index;
         std::filesystem::path big_dir;
         std::string error;
+        std::shared_ptr<skate2::Game> skate2;
     };
-    static Prepared prepare(const std::filesystem::path& db_big, const std::vector<std::filesystem::path>& dlc_bigs, const std::filesystem::path& content_dir) {
+    static Prepared prepare(const std::filesystem::path& db_big, const std::vector<std::filesystem::path>& dlc_bigs, const std::filesystem::path& content_dir,
+                            const std::string& challenge = {}) {
         Prepared out;
         try {
             out.db = std::make_unique<sm::ChallengeDatabase>(db_big, dlc_bigs);
             out.big_dir = db_big.parent_path();
-            out.index = sa::load_mission_spatial_index(content_dir, dlc_bigs);
+            if (std::string_view(challenge).starts_with(skate2::prefix)) out.skate2 = skate2::prepare(std::string_view(challenge).substr(skate2::prefix.size()));
+            else out.index = sa::load_mission_spatial_index(content_dir, dlc_bigs);
         } catch (const std::exception& e) { out.error = e.what(); out.db.reset(); }
         return out;
     }
     // Loads the challenge from db.big (+ packs) and the mission groups' locations / volumes; false (and `error`) when it cannot run.
     bool start(const std::filesystem::path& db_big, const std::vector<std::filesystem::path>& dlc_bigs, const std::filesystem::path& content_dir,
                const std::string& challenge, const std::vector<std::string>& recipes) {
-        return start(prepare(db_big, dlc_bigs, content_dir), challenge, recipes);
+        return start(prepare(db_big, dlc_bigs, content_dir, challenge), challenge, recipes);
     }
     bool start(Prepared prepared, const std::string& challenge, const std::vector<std::string>& recipes) {
         try {
@@ -369,15 +379,42 @@ public:
             big_dir_ = prepared.big_dir;
             custom_.reset();
             for (const auto& c : customs) if (c.id == challenge) custom_ = c;
+            std::optional<sa::Skate1SpotBattle> imported;
             auto ch = db_->challenge(challenge);
+            // ==== Skate 1 Spot Battles ==== (Drifty, fix/ce-spot-battle-picker-layer 97f827a4) a "skate1_<id>" party game: Skate 1's
+            // own battle (its spot, volumes, rounds and turn time, skate1_party_play.hpp) run on the retail Spot Battle graph
+            if (std::string_view(challenge).starts_with(skate1::prefix)) {
+                imported = skate1::load(std::string_view(challenge).substr(skate1::prefix.size()));
+                ch = db_->challenge("ots_dwtn_10_ol");
+                if (!ch || ch->type != 53 || ch->graph != "spot_battle")
+                    throw std::runtime_error("Imported Spot Battle needs CE's retail Spot Battle graph");
+            }
             if (custom_) { // the retail game it runs on (custom_template)
                 std::string why, retail;
                 ch = custom_template(*db_, *custom_, &why, &retail);
                 if (!ch) { error = why; return false; }
                 log.push_back("PARTY_PLAY " + challenge + " runs on the retail game " + retail + custom_fields_text(*custom_));
             }
+            // ==== Skate 2 Party Play ==== a "skate2_<challenge>" party game: Skate 2's own online game at its San Vanelona spot on the
+            // first placed retail game of its TU3 type (custom_template's pick, the custom maps' too), Skate 2's record over it below
+            std::shared_ptr<skate2::Game> skate2_game;
+            if (std::string_view(challenge).starts_with(skate2::prefix)) {
+                skate2_game = prepared.skate2 ? prepared.skate2 : skate2::prepare(std::string_view(challenge).substr(skate2::prefix.size()));
+                if (!skate2_game->built) { error = "Skate 2 game " + challenge + ": " + skate2_game->error; return false; }
+                const int type = skate2::skate3_type_of(skate2_game->built->skate3.type);
+                if (type < 0) { error = "Skate 2 game " + challenge + " is of type " + std::to_string(skate2_game->built->skate3.type) + ", not a Party Play kind"; return false; }
+                Custom as;
+                as.id = challenge;
+                as.type = type;
+                std::string why, retail;
+                ch = custom_template(*db_, as, &why, &retail);
+                if (!ch) { error = why; return false; }
+                log.push_back("PARTY_PLAY " + challenge + " (Skate 2, New San Van) runs on the retail game " + retail + " (graph " + ch->graph + ")");
+            }
             if (!ch) { error = "no challenge " + challenge + " in db.big"; return false; }
             challenge_ = *ch;
+            skate1_observer_ = imported ? imported->observer_locator : std::string();
+            skate1_scene_big_.clear();
             index_ = std::move(prepared.index);
             players_.clear();
             for (std::size_t i = 0; i < recipes.size() && i < 4; ++i) {
@@ -386,15 +423,52 @@ public:
                 // PlayersBackEnd::UpdatePlayerName 0x824FF158: ID_PARTY_PLAYER_PLAYER with the player's number.
                 const auto pattern = localize ? localize("ID_PARTY_PLAYER_PLAYER") : std::string();
                 p.name = pattern.empty() || pattern == "ID_PARTY_PLAYER_PLAYER" ? "Player " + std::to_string(i + 1) : sa::fe_format(pattern, {std::to_string(i + 1)});
+                // ==== Better Party Play ==== a name set on the mod's Names page: the turn messages (Challenge.GetPlayerName), the
+                // leaderboard, the results and the ready screen say it instead of "Player N"
+                if (better && !names[i].empty()) { p.name = names[i]; log.push_back("PARTY_PLAY player " + std::to_string(i + 1) + " is \"" + p.name + "\" (Better Party Play)"); }
                 players_.push_back(std::move(p));
             }
             if (players_.size() < static_cast<std::size_t>(min_players)) { error = "Party Play needs " + std::to_string(min_players) + "-4 players"; return false; }
             self_ = custom_ ? custom_data(db_->data(challenge_), *custom_) : db_->data(challenge_);
+            if (imported) { // ==== Skate 1 Spot Battles ==== the battle's own data over the retail Spot Battle's
+                if (const auto data = sa::find_skate1_data()) skate1_scene_big_ = *data / "big" / "scene.big";
+                index_ = skate1::spatial(*imported);
+                self_ = std::make_shared<skate1::SpotData>(self_, *imported);
+                challenge_.name = challenge;
+                challenge_.title_id = skate1::title(*imported);
+                challenge_.start_locator = imported->attempt_locator;
+                challenge_.world = std::string(sa::kSkate1WorldStem);
+                log.push_back("PARTY_PLAY Skate 1 " + imported->id + ": " + std::to_string(*imported->rounds) +
+                              " rounds, " + std::to_string(*imported->time_limit) + " seconds per turn");
+            }
+            skate2_ = skate2_game;
+            if (skate2_game) { // ==== Skate 2 Party Play ==== Skate 2's record over the TU3 game's (skate2::SpotData), its volumes and locators
+                std::string text = localize && !skate2_game->title_id.empty() ? localize(skate2_game->title_id) : std::string();
+                if (text.empty() || text == skate2_game->title_id) text = skate2::words_of(skate2_game->location.empty() ? skate2_game->name : skate2_game->location);
+                auto data = std::make_shared<skate2::SpotData>(self_, skate2_game->built->data, challenge, "#" + text);
+                const auto rules = data->rules_text();
+                self_ = std::move(data);
+                index_ = std::move(skate2_game->spatial.index);
+                for (const auto& note : skate2_game->spatial.notes) log.push_back("PARTY_PLAY " + note);
+                challenge_.name = challenge;
+                challenge_.title_id = "#" + text;
+                challenge_.start_locator = skate2_game->location;
+                challenge_.world = std::string(sa::kSkate2WorldStem);
+                log.push_back("PARTY_PLAY Skate 2 " + skate2_game->name + " \"" + text + "\" (Skate 2 type " + std::to_string(skate2_game->built->skate3.type) + "): " + rules +
+                              "; Skate 2 missions.big " + std::to_string(index_.groups) + " groups, " + std::to_string(index_.volumes.size()) + " volumes, " +
+                              std::to_string(index_.locations.size()) + " locators (" + std::to_string(skate2_game->spatial.global_locators) + " global, " +
+                              std::to_string(skate2_game->spatial.world_locators) + " BAM_Sim.loc)");
+            }
             // ==== Better Party Play ==== 1-Up's chosen round (its spot only), and the rounds to play (solo / a chosen round)
             if (better) {
                 self_ = tweaks::with_round(self_, challenge_.type, round_choice);
                 if (round_choice > 0 && challenge_.type == 32) log.push_back("PARTY_PLAY 1-Up round " + std::to_string(round_choice) + " only (Better Party Play)");
             }
+            // ==== Better Party Play ==== a Spot Battle's Infinite Rounds (round_choice -1): no last round; the pause menu's End
+            // Challenge ends it through the battle's own last-round end (tweaks::EndlessRoundsData, sm::spot_battle_online_graph)
+            endless_ = better && tweaks::endless(challenge_.type, round_choice);
+            if (endless_) log.push_back("PARTY_PLAY Infinite Rounds: the Spot Battle has no last round (Better Party Play); End Challenge ends it");
+            volumes_.clear();
             for (const char* f : {"SpotVolumes", "TurnBasedStartVolume", "ScoringBoundary", "ChallengeBoundary"})
                 if (const auto v = self_->field(f)) {
                     if (v->kind == V::Kind::String && v->s != "0000000000000000") volumes_.insert(v->s);
@@ -402,6 +476,13 @@ public:
                 }
             const auto off = self_->field("SpawnOffboard");
             spawn_on_board_ = !(off && off->truthy());
+            // ==== manuals connect ==== the challenge's own rule for manuals (sm::ChallengeDatabase::manuals_are_connectors, TU3
+            // 8256C840): a plain Spot Battle (Library Exit ...) banks a landed trick after its landing even into a manual; the
+            // Session Spots and the DLC spots (Maloof Edge ...) do not set it, and a manual keeps the combo going
+            // (a Skate 2 game: Skate 2's own Own the Spot and Hall of Meat scripts never set it, its S.K.A.T.E. sets it in its states as
+            // TU3's does; the retail game it runs on is not its own place, so that record's rule is not taken)
+            manuals_rule_ = imported || skate2_game ? std::nullopt : custom_ ? custom_manuals_rule(*custom_) : db_->manuals_are_connectors(challenge_);
+            if (manuals_rule_) log.push_back(std::string("PARTY_PLAY manuals ") + (*manuals_rule_ ? "keep" : "do not keep") + " a combo going (the challenge's rule)");
             if (custom_) place_custom();
             restart();
             log.push_back("PARTY_PLAY started " + challenge + " (graph " + challenge_.graph + ", type " + std::to_string(challenge_.type) + ") with " +
@@ -422,10 +503,31 @@ public:
         // ChallengeHOMManager's activity start (0x82568EE0, I: the name) calls EnableHOMVisuals(type == 31 || type == 33): Hall of Meat
         // has the bail presentation on without a Lua call (research/PARTY_PLAY.md section 15)
         context_->hom_visuals = challenge_.type == 31 || challenge_.type == 33;
-        runtime_ = std::make_unique<sm::ChallengeRuntime>(db_->graph(challenge_), self_, challenge_.key);
+        {
+            auto graph = db_->graph(challenge_);
+            std::shared_ptr<const sm::ChallengeDataProvider> runtime_self = self_;
+            end_pending_ = end_taken_ = false;
+            if (endless_) {
+                if (auto endless_graph = sm::spot_battle_online_graph(graph)) {
+                    graph = std::move(*endless_graph);
+                    runtime_self = std::make_shared<tweaks::EndlessRoundsData>(self_);
+                } else {
+                    log.push_back("PARTY_PLAY Infinite Rounds: no countdown / setup / reset handlers in " + challenge_.graph + ": the battle keeps its rounds");
+                    endless_ = false;
+                }
+            }
+            runtime_ = std::make_unique<sm::ChallengeRuntime>(std::move(graph), runtime_self, challenge_.key);
+        }
         round_plan_ = tweaks::round_plan(*self_, static_cast<int>(players_.size()), round_choice); // ==== Better Party Play ====
         skip_serial_ = 0; countdown_skips_ = 0; // a new context counts its countdowns from 0
+        manuals_.fill(manuals_rule_.value_or(true)); // ==== manuals connect ==== the activity starts: every player's row takes the rule
         sm::register_challenge_natives(*runtime_, *this, *context_);
+        if (endless_) { // the join sources' natives (spot_battle_online_graph): Party Play has no join in play, no carried state
+            runtime_->add_native("Online", "SpotBattleHold", [](sm::ChallengeRuntime&, std::span<const V>) -> std::vector<V> { return {V::number(0)}; });
+            runtime_->add_native("Online", "SpotBattleCarry", [](sm::ChallengeRuntime&, std::span<const V>) -> std::vector<V> { return {}; });
+            runtime_->add_native("Online", "HasCarry", [](sm::ChallengeRuntime&, std::span<const V>) -> std::vector<V> { return {V::boolean(false)}; });
+            runtime_->add_native("Online", "TakeCarry", [](sm::ChallengeRuntime&, std::span<const V>) -> std::vector<V> { return {}; });
+        }
         for (auto& l : runtime_->take_log()) log.push_back("PARTY_PLAY " + l);
         delayed_.clear();
         fades_ = {};
@@ -449,6 +551,8 @@ public:
     bool better = false;
     int round_choice = 0;
     bool cutscenes = true;
+    // ==== Better Party Play ==== (set before start()) the mod page's Names: player i's name where it is not "" (else "Player N")
+    std::array<std::string, 4> names;
     // GO! for main.cpp's countdown HUD: once per removed 3-2-1.
     bool take_countdown_skip() { const bool any = countdown_skips_ > 0; countdown_skips_ = 0; return any; }
     // The skater stays put while a turn is set up and counted in (TU3 pins him with AI.PinAI / the countdown; 1-Up pins only at the
@@ -480,6 +584,9 @@ public:
     }
     void reset_round_plan() { if (self_) round_plan_ = tweaks::round_plan(*self_, static_cast<int>(players_.size()), round_choice); } // a restart
     bool running() const { return runtime_ != nullptr; }
+    // ==== Better Party Play ==== an Infinite Rounds Spot Battle in play, not yet ended: the pause menu offers End Challenge
+    bool endless_in_play() const { return runtime_ && endless_ && !end_pending_ && !end_taken_ && !finished(); }
+    void end_challenge() { if (endless_in_play()) { end_pending_ = true; log.push_back("PARTY_PLAY Infinite Rounds: End Challenge asked"); } }
     const sm::ChallengeContext& context() const { return *context_; }
     sm::ChallengeContext& context() { return *context_; }
     sm::ChallengeRuntime& runtime() { return *runtime_; }
@@ -501,8 +608,24 @@ public:
     // stream of the group (its <group>_<stream>.xst tables; a spline-only arena is valid): the EB0021 record with that id, world-space
     // flag, as Spline::InitFromSplineHeader 0x827B0490 builds it (find_indicator_spline_tu3). nullopt when no arena has it.
     std::optional<skate3::viewer::IndicatorSplineTu3> arena_spline(std::uint64_t guid) const {
+        if (skate2_) // ==== Skate 2 Party Play ==== Skate 2's missions.big, under Skate 2's challenge name (its group)
+            return arena_spline_in(skate2_->data / "content" / "missions.big", skate2_->name, volumes_, index_, guid);
         return arena_spline_in(big_dir_.parent_path() / "content" / "missions.big", challenge_.name, volumes_, index_, guid);
     }
+    // ==== Skate 2 Party Play ==== a Skate 2 game's RequiredChallengeHull groups (lower case, cut to 30 characters as the missions.big
+    // group folders are): main.cpp shows their geometry and set objects while the game runs, as an online round's (online_challenge.hpp
+    // required_hulls). Empty for every other game.
+    std::vector<std::string> skate2_hulls() const {
+        std::vector<std::string> out;
+        if (skate2_ && skate2_->built)
+            for (std::string h : skate2_->built->hulls) {
+                h = h.substr(0, 30);
+                for (auto& c : h) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                if (!h.empty()) out.push_back(std::move(h));
+            }
+        return out;
+    }
+    bool is_skate2() const { return skate2_ != nullptr; }
     // ==== online ==== the same search for an online round (online_challenge.hpp): `missions` the missions.big the round's
     // places come from, `volumes` the challenge's trigger volume ids (hex), `index` its spatial index (volume -> group).
     static std::optional<skate3::viewer::IndicatorSplineTu3> arena_spline_in(const std::filesystem::path& missions, const std::string& challenge,
@@ -631,6 +754,16 @@ public:
         if (better && tweaks::skip_countdown(*runtime_, *context_, skip_serial_, tweaks::countdown_hold_seconds(spawn_hold_pending_))) {
             if (spawn_hold_pending_) log.push_back("PARTY_PLAY round reset: GO! held " + std::to_string(tweaks::kResetSpawnHoldSeconds) + " s for the spawn");
             spawn_hold_pending_ = false; ++countdown_skips_; log.push_back("PARTY_PLAY 3-2-1 removed (Better Party Play)"); }
+        // ==== Better Party Play ==== Infinite Rounds: End Challenge, taken at the first update the battle is in a turn (or its
+        // countdown); before its first turn it waits (pc_end_spot_battle_now: false)
+        if (end_pending_ && !end_taken_ && !finished()) {
+            const auto taken = runtime_->call_with_tables("pc_end_spot_battle_now", runtime_->state());
+            if (!taken || taken->truthy()) {
+                end_pending_ = false;
+                end_taken_ = true;
+                log.push_back("PARTY_PLAY Infinite Rounds: End Challenge taken (state " + runtime_->state() + "): the battle ends after this turn");
+            }
+        }
         if (better && tweaks::follow_rounds(*runtime_, *context_, round_plan_)) // ==== Better Party Play ==== solo 1-Up / a chosen round
             log.push_back("PARTY_PLAY rounds: " + std::string(tweaks::challenge_over(*runtime_) ? "the game ends after round " : "carried on after round ") +
                           std::to_string(round_plan_.rounds_done) + " (Better Party Play)");
@@ -638,7 +771,20 @@ public:
         if (finished() && !finished_reported_) { finished_reported_ = true; log.push_back("PARTY_PLAY challenge complete (winner " + std::to_string(context_->winner) + ")"); }
     }
 
+    // ==== manuals connect ==== whether the skater on show keeps a combo going through a manual (the scoring's
+    // manuals_are_connectors): the challenge's rule from its start (manuals_rule_), changed by ChallengeManager.SetManualsAreConnectors
+    bool manuals_connect() const { return shown_ >= 0 && shown_ < 4 ? manuals_[static_cast<std::size_t>(shown_)] : manuals_[0]; }
+    // A custom map's box (Custom): a plain Spot Battle box as the base game's plain Spot Battles (manuals do not keep the combo),
+    // a Session Spot box (CumulativeScoring) as the retail Session Spots (not set); the other types are not set either.
+    static std::optional<bool> custom_manuals_rule(const Custom& c) {
+        if (c.type != 53) return std::nullopt;
+        for (const auto& [name, v] : c.fields) if (name == "CumulativeScoring" && v.truthy()) return std::nullopt;
+        return false;
+    }
+
     // ---- sm::ChallengeGame
+    // ChallengeManager.SetManualsAreConnectors 0x828443F8: the player's row byte +0x74 (RECOVERED: stb of the bool argument)
+    void manuals_are_connectors(int player, bool on) override { if (player >= 0 && player < 4) manuals_[static_cast<std::size_t>(player)] = on; }
     int player_count() const override { return static_cast<int>(players_.size()); }
     std::string player_name(int id) const override { return id >= 0 && id < player_count() ? players_[static_cast<std::size_t>(id)].name : std::string(); }
     int input_player() const override { return input_; }
@@ -648,15 +794,21 @@ public:
     void set_input_player(int id) override { input_ = id; set_active_player(id); }
     void set_active_player(int id) override {
         if (id < 0 || id >= player_count() || id == shown_) return;
+        auto& p = players_[static_cast<std::size_t>(id)];
+        // The Skate 3 graph briefly makes a waiting player local before selecting
+        // the rider. Keep that waiting pose for the ghost without moving the camera.
+        if (is_skate1_observer(p.locator)) return;
         // The player who was on show stays where he is (TU3: his own skater keeps standing there).
         if (shown_ >= 0 && position_valid_) {
             auto& was = players_[static_cast<std::size_t>(shown_)];
             const auto& at = was.at;
             const float dx = at[12] - position_[0], dy = at[13] - position_[1], dz = at[14] - position_[2];
-            if (!was.placed || dx * dx + dy * dy + dz * dz > 1.f) { was.at[12] = position_[0]; was.at[13] = position_[1]; was.at[14] = position_[2]; was.locator.clear(); was.placed = true; }
+            if (!is_skate1_observer(was.locator) && (!was.placed || dx * dx + dy * dy + dz * dz > 1.f)) {
+                was.at[12] = position_[0]; was.at[13] = position_[1]; was.at[14] = position_[2];
+                was.locator.clear(); was.placed = true;
+            }
         }
         shown_ = id;
-        auto& p = players_[static_cast<std::size_t>(id)];
         if (show_player) show_player(id, p.recipe);
         if (p.placed && teleport) place_shown(p.at); // the skater is there now (a later swap in this tick must not keep the old spot)
         log.push_back("PARTY_PLAY active player " + std::to_string(id + 1) + " (" + p.recipe + ")");
@@ -681,7 +833,8 @@ public:
         if (trace_events) log.push_back("PARTY_PLAY teleport player " + std::to_string(id + 1) + " to " + locator + " pos " + std::to_string(pos) + " (" +
                                         std::to_string(it->second.spawn_slots.size()) + " spawn slots) at " + std::to_string(m[12]) + "," + std::to_string(m[13]) + "," + std::to_string(m[14]));
         const auto entry = rt.state_entries();
-        const auto move = [this, id, locator, m, entry, set_local, pos]() {
+        const bool skate1_countdown = !skate1_observer_.empty() && rt.state() == "countdown";
+        const auto move = [this, id, locator, m, entry, set_local, pos, skate1_countdown]() {
             auto& p = players_[static_cast<std::size_t>(id)];
             // PhysOutModule_MissionSystem::Update 0x82DF18B0: skaterteleportcomplete the next sim frame for a skater that was
             // teleported. INFERRED (HeadlessPartyGame::teleport_player, research/PARTY_PLAY.md): not for a player teleported again
@@ -689,6 +842,9 @@ public:
             // position test: TU3 pins the active skater there (AI.PinAI), the port's skater settles / rolls a little, and a
             // distance test re-reported every repeat (the countdown never ended).
             const bool moved = p.teleport_entry != entry || p.teleport_locator != locator;
+            // The completion of each rider's first placement can make the graph
+            // issue the same attempt placement again during this countdown.
+            const bool repeat_attempt = skate1_countdown && locator == challenge_.start_locator && !moved && p.pos == pos;
             p.teleport_entry = entry;
             p.teleport_locator = locator;
             p.at = m;
@@ -696,7 +852,7 @@ public:
             p.pos = pos; // TU3 GetSpawnLocation(location, posID): the spot's slot (HOST: the ghosts stand 1.5 m apart by it)
             p.locator = locator;
             p.inside.clear();
-            if (id == shown_ && teleport) place_shown(m); // the skater is there now (set_active_player keeps the old player's spot)
+            if (id == shown_ && teleport && !is_skate1_observer(locator) && !repeat_attempt) place_shown(m); // the skater is there now (set_active_player keeps the old player's spot)
             // TeleportPlayer's last argument: this player becomes the local one (SetLocalIndex + SetPlayer), swapped in here
             if (set_local) { input_ = id; set_active_player(id); }
             if (moved) { V f = V::table(); f.set("PlayerID", V::number(id)); later("skaterteleportcomplete", f, 1); }
@@ -775,6 +931,9 @@ public:
     void reset_dmos() override {}
 
 private:
+    bool is_skate1_observer(std::string_view locator) const {
+        return !skate1_observer_.empty() && locator == skate1_observer_;
+    }
     struct Delayed { int frames; std::string message; V fields; };
     // ---- NIS (research/PARTY_PLAY.md 8). RECOVERED: NISManager::RunBasicNIS 0x8285E968 starts a black NIS load screen
     // (TRANSITION_TYPE_NISLOADSCREEN), SceneManagerImpl::UpdateNIS 0x8281FB00 runs the scene's ICE take (scene.big
@@ -796,10 +955,13 @@ private:
     };
     static constexpr int kNisFadeFrames = 30;
     struct SceneInfo { bool found = false; int type = 0; float length = 0.f; int entities = 0; };
+    // ==== Skate 2 Party Play ==== where a game's scenes are read: Skate 2's data/big for a Skate 2 game (its miscboot.big scene
+    // directory and scene.big ICE takes, BIG4: the online round's nis_show reads them the same way), else this game's.
+    std::filesystem::path scene_dir() const { return skate2_ ? skate2_->data / "big" : big_dir_; }
     SceneInfo scene_info(const std::string& name) const {
         SceneInfo info;
         try {
-            const sa::BigArchive boot(big_dir_ / "miscboot.big");
+            const sa::BigArchive boot(scene_dir() / "miscboot.big");
             const auto* e = boot.find("data/scene/scene_000.bin");
             if (!e) return info;
             const auto d = boot.read(*e);
@@ -829,9 +991,11 @@ private:
         if (scene.empty()) return complete("no scene, done at once");
         if (better && !cutscenes) return complete("cutscenes off (Better Party Play), done at once");
         if (custom_) return complete("a custom map's game: the retail place's scene is not played");
-        const auto info = scene_info(scene);
+        const auto info = skate1_scene_big_.empty() ? scene_info(scene) : SceneInfo{};
         if (info.found && info.entities > 0) return complete("a scene with characters (type " + std::to_string(info.type) + "), not played");
-        auto tracks = sa::trick_guide::load_camera_tracks(big_dir_ / "scene.big", sa::trick_guide::scene_hash(scene));
+        const auto hash = sa::trick_guide::scene_hash(scene);
+        auto tracks = skate1_scene_big_.empty() ? sa::trick_guide::load_camera_tracks(scene_dir() / "scene.big", hash)
+                                               : sa::trick_guide::load_skate1_camera_tracks(skate1_scene_big_, hash);
         if (tracks.empty()) return complete("no ICE take in scene.big, not played");
         nis_ = {};
         nis_.scene = scene;
@@ -1004,6 +1168,7 @@ private:
     sm::ChallengeDatabase::Challenge challenge_;
     std::shared_ptr<const sm::ChallengeDataProvider> self_;
     tweaks::RoundPlan round_plan_; // ==== Better Party Play ==== solo 1-Up / a chosen round (tweaks::follow_rounds)
+    bool endless_ = false, end_pending_ = false, end_taken_ = false; // ==== Better Party Play ==== Infinite Rounds (a Spot Battle)
     int skip_serial_ = 0, countdown_skips_ = 0; // the 3-2-1 removed in tick (StartCountdown serial), GO! still to show
     // ==== Better Party Play ==== one spawn per turn setup. RECOVERED (the graphs, headless lab): a turn's setup moves the players in
     // steps: every player to the waiting spot, then the active one to the start (AI.RepositionAI), and Spot Battle / Hall of Meat's
@@ -1059,9 +1224,12 @@ private:
     std::vector<Player> players_;
     std::set<std::string> volumes_;
     std::string volume_state_;
+    std::string skate1_observer_;
     std::vector<Delayed> delayed_;
     sm::ChallengeFades fades_;
     std::filesystem::path big_dir_;
+    std::filesystem::path skate1_scene_big_;
+    std::shared_ptr<skate2::Game> skate2_; // ==== Skate 2 Party Play ==== the Skate 2 game this party plays (null: any other)
     Nis nis_;
     std::function<void()> pending_done_; // an NIS that completed at once: its completion runs on the next update
     std::map<int, std::vector<V>> presentation_events_; // ChallengePresentation groups' events
@@ -1071,6 +1239,8 @@ private:
     int shown_ = -1, input_ = 0;
     std::array<float, 3> position_{};
     bool position_valid_ = false, spawn_on_board_ = true, finished_reported_ = false;
+    std::optional<bool> manuals_rule_;              // ==== manuals connect ==== the challenge's rule (nullopt: it sets none)
+    std::array<bool, 4> manuals_{true, true, true, true}; // each player's row byte +0x74 while the challenge runs
     bool in_air_ = false, wiping_ = false, wipeout_over_ = false;
     int air_first_ = -1, bones_ = -1;
     std::uint64_t frame_ = 0;

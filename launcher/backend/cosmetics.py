@@ -26,6 +26,7 @@ MANAGED_MARKER = ".sce-launcher.json"   # in each pack folder the launcher put t
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg")
 MESH_SUFFIXES = (".glb",)               # ==== meshes ==== an item's own shape: a glTF binary (custom_cosmetics.hpp mesh_file)
 CLOTH_SWAY = 0.04                       # "cloth": true -> the hem may swing 4 cm (the game's default); a number is metres, 0 .. 0.3
+ROPE_SWAY = 0.025                       # ==== props ==== "rope": true without "cloth" -> 2.5 cm (a chain, a wire: stiff)
 MAX_ITEMS = 256
 
 # The model aliases the game knows: assets/src/custom_cosmetics.cpp kAliases (tests/test_cosmetics.py keeps the two lists equal).
@@ -106,6 +107,8 @@ MODEL_ALIASES: dict[str, str] = {
     "sunglasses_female": "aviator sunglasses (female)",
     "undershirt_male": "the tee under an open top (male)",
     "undershirt_female": "the tee under an open top (female)",
+    "head_female": "the female head: lends a prop worn on the head its skeleton and face shape (with a mesh and a slot)",
+    "head_male": "the male head: lends a prop worn on the head its skeleton and face shape (with a mesh and a slot)",
 }
 # cosmetic_category values (custom_cosmetic_category_slots): only a check that the model is that kind of item.
 CATEGORIES = frozenset({
@@ -115,6 +118,17 @@ CATEGORIES = frozenset({
     "equipment", "sunglasses", "eyewear", "watch", "watches", "wristband", "bracelet", "bracelets", "ring", "rings", "necklace",
     "necklaces", "chain", "pendant", "jewellery", "jewelry", "undershirt", "belt", "belts",
 })
+# ==== props ==== (custom_cosmetic_target_slot) the lists an item with its own mesh may go in ("slot": a list word or the slot's name)
+TARGET_SLOTS: dict[str, str] = {
+    "piercing": "Piercings", "piercings": "Piercings", "equipment": "Equipment", "belt": "Belt", "belts": "Belt", "wristitem": "WristItem",
+    "accessory": "Accessory", "accessories": "Accessory", "jewellery": "Jewellery", "jewelry": "Jewellery", "glasses": "Glasses",
+    "prop": "Equipment", "props": "Equipment", "wrist": "WristItem", "gloves": "WristItem", "watch": "WristItem", "watches": "WristItem",
+    "wristband": "WristItem", "bracelet": "WristItem", "bracelets": "WristItem", "ring": "Accessory", "rings": "Accessory",
+    "necklace": "Jewellery", "necklaces": "Jewellery", "chain": "Jewellery", "pendant": "Jewellery", "sunglasses": "Glasses",
+    "eyewear": "Glasses",
+}
+# ==== props ==== (custom_cosmetic_piercing_location) a piercing's place: its row under Edit Skater's Piercings
+PIERCING_LOCATIONS = ("ear_left", "ear_right", "brow_left", "brow_right", "nose_left", "nose_middle", "nose_right", "lip")
 MODEL_ID_RE = re.compile(r"^(0x[0-9a-fA-F]{1,16}|[0-9a-fA-F]{16})$")
 MODEL_NAME_RE = re.compile(r"^[a-z0-9_]{2,96}$")
 # ==== PBR maps ==== (custom_cosmetics.hpp CustomCosmeticMaps) an item's own surface maps: named in info.json, else found beside
@@ -164,6 +178,12 @@ class CosmeticItem:
     wear_style: bool = False
     base_under: bool = False
     cloth: float = 0.0
+    # ==== props ==== the list it goes in when not its model's ("slot"), a piercing's place, the entry it is a wear style of, a rope
+    slot: str = ""
+    location: str = ""
+    style_of: str = ""
+    rope: bool = False
+    over_clothes: bool = False # ==== props ==== moved out over the worn top and trousers
 
     @property
     def shading_label(self) -> str:
@@ -176,7 +196,13 @@ class CosmeticItem:
         if self.base_under:
             label += ", the game's item under it"
         if self.cloth > 0:
-            label += f", cloth (sways up to {self.cloth * 100:g} cm)"
+            label += f", {'rope' if self.rope else 'cloth'} (sways up to {self.cloth * 100:g} cm)"
+        if self.slot:
+            label += f", in the {self.slot} list" + (f" ({self.location.replace('_', ' ')})" if self.location else "")
+        if self.style_of:
+            label += f", a wear style of {self.style_of!r}"
+        if self.over_clothes:
+            label += ", worn over the clothes"
         return label
 
     @property
@@ -252,6 +278,7 @@ def check_cosmetics(raw: dict[str, Any], names: Iterable[str], read: Callable[[s
     files = set(names)
     result = CosmeticsCheck()
     seen: set[str] = set()
+    ids: list[str] = [] # ==== props ==== each item's "id" (else its image), beside result.items' own (not wear_style) entries
     for index, entry in enumerate(data, 1):
         where = f"cosmetic_data item {index}"
         if not isinstance(entry, dict):
@@ -351,11 +378,47 @@ def check_cosmetics(raw: dict[str, Any], names: Iterable[str], read: Callable[[s
             base_under = True
         if base_under and not mesh:
             raise ValidationError(f"{where}: \"base_under\" draws the game item under an item's own mesh: it needs a \"mesh_file\".")
+        rope = entry.get("rope", False) # ==== props ==== a chain's or a wire's cloth (2.5 cm unless "cloth" says)
+        if not isinstance(rope, bool):
+            raise ValidationError(f"{where}: \"rope\" must be true or false.")
+        if rope and cloth <= 0:
+            cloth = ROPE_SWAY
         if cloth > 0 and not mesh:
             raise ValidationError(f"{where}: \"cloth\" moves an item's own mesh: it needs a \"mesh_file\".")
+        slot = ""
+        slot_word = _text(entry, "slot", where)
+        if slot_word:
+            slot = TARGET_SLOTS.get(slot_word.casefold(), "")
+            if not slot:
+                raise ValidationError(f"{where}: \"slot\" {slot_word!r} is not a list an item can go in (props, belt, piercing, wrist, "
+                                      "ring, necklace, glasses).")
+            if not mesh:
+                raise ValidationError(f"{where}: \"slot\" moves an item with its own mesh (\"mesh_file\").")
+        location = _text(entry, "location", where).casefold()
+        if location:
+            if location not in PIERCING_LOCATIONS:
+                raise ValidationError(f"{where}: \"location\" {location!r} is not a piercing's place ({', '.join(PIERCING_LOCATIONS)}).")
+            if slot != "Piercings":
+                raise ValidationError(f"{where}: \"location\" is a piercing's place: it needs \"slot\": \"piercing\".")
+        style_of = _text(entry, "style_of", where)
+        over_clothes = entry.get("over_clothes", False)
+        if not isinstance(over_clothes, bool):
+            raise ValidationError(f"{where}: \"over_clothes\" must be true or false.")
+        if over_clothes and not mesh:
+            raise ValidationError(f"{where}: \"over_clothes\" moves an item's own mesh: it needs a \"mesh_file\".")
         name = _text(entry, "name", where) or PurePosixPath(image).stem
         result.items.append(CosmeticItem(name, model, image, category, thumbnail, tuple(k for k in MAP_FIELDS if k in maps), pbr,
-                                         mesh, False, base_under, cloth))
+                                         mesh, False, base_under, cloth, slot, location, style_of, rope, over_clothes))
+        ids.append(_text(entry, "id", where) or image)
+    # ==== props ==== a "style_of" names the "id" of another entry that is an item of its own
+    for item, own in zip([i for i in result.items if not i.wear_style], ids):
+        if not item.style_of:
+            continue
+        parents = [i for i, k in zip([i for i in result.items if not i.wear_style], ids) if k == item.style_of and k != own]
+        if not parents:
+            raise ValidationError(f"{item.name!r}: \"style_of\" {item.style_of!r} is not the \"id\" of another entry of the pack.")
+        if parents[0].style_of:
+            raise ValidationError(f"{item.name!r}: \"style_of\" {item.style_of!r} is itself a wear style (name the item they are styles of).")
     return result
 
 
@@ -383,10 +446,15 @@ def items_of(metadata_extra: dict[str, Any], installed: Path | None = None) -> l
         except ValidationError:
             cloth = 0.0
         pbr = False if wear_style else bool(mesh) or (bool(maps) if not shading else shading == "pbr")
+        rope = entry.get("rope") is True # ==== props ====
+        if rope and cloth <= 0:
+            cloth = ROPE_SWAY
         out.append(CosmeticItem(str(entry.get("name") or PurePosixPath(image or mesh).stem), str(entry.get("model", "")).casefold(), image,
                                 str(entry.get("cosmetic_category") or entry.get("comsetic_category") or "").casefold(),
                                 str(entry.get("thumbnail", "")), tuple(maps), pbr, mesh, wear_style,
-                                entry.get("base_under") is True or bool(entry.get("base_under_material")), cloth))
+                                entry.get("base_under") is True or bool(entry.get("base_under_material")), cloth,
+                                TARGET_SLOTS.get(str(entry.get("slot") or "").casefold(), ""), str(entry.get("location") or "").casefold(),
+                                str(entry.get("style_of") or ""), rope, entry.get("over_clothes") is True))
     return out
 
 

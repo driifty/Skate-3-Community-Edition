@@ -390,3 +390,26 @@ programs on this PC (OBS, a testing build of the game) move these by 10-50%: com
   Not measured cleanly: the last change (the water programs kept, keep_far), taken while a testing build of the game was running.
 - Open: University is short of 1,500 (its trees' overdraw: an alpha-tested pre-pass would take the albedo's alpha); the sky's
   program holds the world variant at ~110 registers; night and the custom maps / Skater XL maps not looked at in Performance Mode.
+
+## 10. No pipeline compile inside a frame: the glow cards' freeze (2026-12-04)
+
+User: "crash everytime at this point?" with a last_run.log that stops in Skate 2's Funpark online Spot Battle (f_1a_28_ots_svm05_funpark_ol,
+San Vanelona); Windows logged AppHangB1 twice, so the game stopped responding (no crash), and "its a recent change, it never used to happen".
+
+- How it was found: a test build with a freeze watchdog (not in main: freeze-harness.patch in the CE main session's notes folder, CMake SKATE3_FREEZE_HARNESS=ON + tools/deck_viewer/freeze_watchdog.hpp: the frame
+  loop beats a heartbeat; after 3 / 10 / 30 / 60 s without one every thread's stack goes to gamedata\freeze_report.txt, named from the
+  exe's PDB; last_run.log is written line by line). A hidden private online game of that challenge (`--online --online-name freezetest
+  --online-challenge f_1a_28_ots_svm05_funpark_ol --online-start-alone --online-start 1 --online-speed`) froze the same way: main thread
+  DebugViewer::frame -> join_render (waiting for the render thread), render thread draw_scene -> make_pipeline -> nvoglv64 ->
+  nvgpucomp64 (NVIDIA's shader compiler).
+- Cause: the glow cards' ONE / ONE pipeline (map_blend_add_pipeline, a66a54ac 2026-12-01: Skate 2's glare / godray cards) was made by
+  draw_scene on the first frame that drew a glow card. It compiles the whole world shader (map_world.frag: 1,194,943 SPIR-V words), which
+  the log shows taking 24 to 50 s per pipeline with an empty cache (`LOADING pipeline_create ms=45073 ... fs_words=1194943`), while the
+  frame waited. The pipeline cache is saved only after a set's compile, and a player who kills the frozen game saves nothing, so every
+  run froze again at the first glow card in view.
+- Fix: the glow-card pipeline is the map pipeline set's mp_world_blend_add, compiled with the others on their workers (start-up compile
+  / map load) into the saved cache; draw_scene binds it and never compiles. A frame feature variant makes none of its own (its frames use
+  the base set's, as before). Without one the cards draw with the plain blend. The `LOADING map pipelines ... ms:` line adds "glow cards".
+- Other in-frame compiles: paint glow (ensure_paint_emission, paint_emission.frag: 1.7 KB of source) stays; it is small.
+- Also seen (not changed): starting the online game reads Skate 2's spatial index on the main thread (online_challenge::Host::
+  load_skate2_own -> load_mission_spatial_index, 3.5 s without a frame).

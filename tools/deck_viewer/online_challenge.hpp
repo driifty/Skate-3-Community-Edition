@@ -243,6 +243,7 @@ public:
             missions_big_ = content_dir / "missions.big";
             self_ = db_->data(challenge_);
             graph_ = db_->graph(challenge_);
+            manuals_rule_ = db_->manuals_are_connectors(challenge_); // ==== manuals connect ==== (Library Exit: false)
             loaded_ = true;
             return true;
         } catch (const std::exception& e) {
@@ -268,8 +269,44 @@ public:
             index_ = sa::load_mission_spatial_index(content_dir, dlc_bigs);
             self_ = party_play::Host::custom_data(db_->data(challenge_), custom);
             graph_ = db_->graph(challenge_);
+            manuals_rule_ = party_play::Host::custom_manuals_rule(custom); // ==== manuals connect ==== a plain Spot Battle box: false
             log.push_back("ONLINE_CHALLENGE " + custom.id + " (custom map) runs on the retail game " + retail + party_play::Host::custom_fields_text(custom) + "; " +
                           party_play::Host::place_custom(custom, *self_, challenge_.start_locator, index_).second);
+            loaded_ = true;
+            return true;
+        } catch (const std::exception& e) {
+            error = e.what();
+            return false;
+        }
+    }
+    // ==== Skate 1 Spot Battles ==== In place of load(), one of Skate 1's own Spot Battles in San Van (online_play ChallengeInfo::skate1,
+    // "skate1_<id>"): as Party Play runs it (party_play_host.hpp), the retail Spot Battle (ots_dwtn_10_ol: TU3's graph) with the
+    // battle's own data over it (skate1::SpotData: its rounds, turn time, attempt / waiting locators, score boxes, indicators) and its
+    // volumes and locators (skate1::spatial). scene_length stays unset: the flythrough is not waited out.
+    bool load_skate1(const std::filesystem::path& db_big, const std::vector<std::filesystem::path>& dlc_bigs, const std::string& challenge) {
+        try {
+            if (!challenge.starts_with(party_play::skate1::prefix)) {
+                error = challenge + " is not a Skate 1 Spot Battle";
+                return false;
+            }
+            const auto battle = party_play::skate1::load(std::string_view(challenge).substr(party_play::skate1::prefix.size()));
+            db_ = std::make_unique<sm::ChallengeDatabase>(db_big, dlc_bigs);
+            const auto found = db_->challenge("ots_dwtn_10_ol");
+            if (!found || found->type != 53 || found->graph != "spot_battle") {
+                error = "a Skate 1 Spot Battle runs on the retail Spot Battle graph (ots_dwtn_10_ol), not found in db.big";
+                return false;
+            }
+            challenge_ = *found;
+            index_ = party_play::skate1::spatial(battle);
+            self_ = std::make_shared<party_play::skate1::SpotData>(db_->data(challenge_), battle);
+            graph_ = db_->graph(challenge_);
+            manuals_rule_.reset(); // ==== manuals connect ==== Skate 1's battles: the Session Spot record it runs on sets none
+            challenge_.name = challenge;
+            challenge_.title_id = party_play::skate1::title(battle);
+            challenge_.start_locator = battle.attempt_locator;
+            challenge_.world = std::string(sa::kSkate1WorldStem);
+            log.push_back("ONLINE_CHALLENGE " + challenge + " (Skate 1, San Van) runs on the retail Spot Battle: " + std::to_string(*battle.rounds) +
+                          " rounds, " + std::to_string(*battle.time_limit) + " seconds a turn");
             loaded_ = true;
             return true;
         } catch (const std::exception& e) {
@@ -320,25 +357,11 @@ public:
             }
             skate2_challenge_ = std::make_shared<sm::Skate2OnlineChallenge>(std::move(*built));
             challenge_ = skate2_challenge_->skate3;
-            index_ = sa::load_mission_spatial_index(skate2_data / "content", {});
+            auto spatial = party_play::skate2::spatial(skate2_data); // (shared with Party Play's Skate 2 games)
+            index_ = std::move(spatial.index);
             missions_big_ = skate2_data / "content" / "missions.big";
-            std::size_t global_locators = 0, world_locators = 0;
-            try {
-                const sa::BigArchive globals(skate2_data / "big" / "globallocators.big");
-                for (const auto& e : globals.entries()) {
-                    std::string l = e.path;
-                    for (auto& c : l) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                    if (!l.starts_with("data/content/global_locators/") || !l.ends_with(".rx2")) continue;
-                    try { for (auto& loc : sa::parse_arena_locations(globals.read(e))) global_locators += index_.locations.try_emplace(loc.name, std::move(loc)).second; }
-                    catch (const std::exception& x) { log.push_back("ONLINE_CHALLENGE Skate 2 locator " + e.path + ": " + x.what()); }
-                }
-            } catch (const std::exception& x) { log.push_back(std::string("ONLINE_CHALLENGE Skate 2 global locators: ") + x.what()); }
-            try {
-                sa::WorldArchive world(sa::skate2_world_location(skate2_data));
-                const auto xml = world.read_stream_file(world.district() + "_Sim.loc");
-                for (auto& loc : sa::parse_location_table_xml(std::string_view(reinterpret_cast<const char*>(xml.data()), xml.size())))
-                    world_locators += index_.locations.try_emplace(loc.name, std::move(loc)).second;
-            } catch (const std::exception& x) { log.push_back(std::string("ONLINE_CHALLENGE Skate 2 world locations: ") + x.what()); }
+            const std::size_t global_locators = spatial.global_locators, world_locators = spatial.world_locators;
+            for (const auto& note : spatial.notes) log.push_back("ONLINE_CHALLENGE " + note);
             use_skate2_challenge(sm::skate2_port_graph(*skate2_challenge_, false), skate2_challenge_->data);
             loaded_ = true;
             for (const auto& w : skate2_challenge_->warnings) log.push_back("ONLINE_CHALLENGE Skate 2 challenge: " + w);
@@ -409,7 +432,7 @@ public:
                 trick_pattern_.reset();
                 manuals_connect_ = hom_visuals_ = true;
                 pending_votes_.clear();
-            }
+            } else manuals_connect_ = manuals_rule_.value_or(true); // ==== manuals connect ==== the challenge's rule (TU3 8256C840)
             for (auto& s : seats_) s.coder = net::FactsCoder(scope_); // ==== online facts ==== the round's scope
             local_coder_ = net::FactsCoder(scope_);
             local_ = local;
@@ -462,13 +485,24 @@ public:
             // 1-Up's that runs Skate 3's own graph; a Spot Battle takes joiners in, and one loaded again for a joiner starts from
             // the carried state.
             spot_battle_join_ = skate2_graph_ && skate2_challenge_ && skate2_challenge_->net_type == net::challenge::OWN_THE_SPOT;
+            sm::ChallengeGraphCode runtime_graph = graph_;
+            // A Spot Battle on TU3's OWN graph (a Skate 3 spot without the Skate 2 script, a custom map's box, Skate 1's San Van;
+            // user 2026-12-04: "custom maps need the infinite rounds thing too", "add infinite rounds to skate 3 maps too"): the
+            // same end and join, the Rust port's sources over TU3's handlers of the same keys (sm::spot_battle_online_graph).
+            if (!skate2_graph_ && challenge_.type == 53) {
+                if (auto joined = sm::spot_battle_online_graph(graph_)) {
+                    runtime_graph = std::move(*joined);
+                    spot_battle_join_ = true;
+                } else {
+                    log.push_back("ONLINE_CHALLENGE no countdown / setup / reset handlers in " + challenge_.graph + ": no Infinite Rounds or join in play");
+                }
+            }
             infinite_rounds_ = spot_battle_join_ && option_infinite_rounds_;
             ended_ = end_pending_ = end_due_ = end_taken_ = parked_ = false;
             carry_wanted_ = spot_battle_join_ && join_wanted_;
             carry_out_.reset();
             restore_.reset();
             round_lock_ = 0;
-            sm::ChallengeGraphCode runtime_graph = graph_;
             if (!skate2_graph_ && challenge_.type == 32 && option_round_lock_ >= 1 && option_round_lock_ <= net::option::MAX_ROUND_LOCK) {
                 if (auto locked = sm::one_up_round_lock_graph(graph_)) {
                     runtime_graph = std::move(*locked);
@@ -1584,6 +1618,7 @@ private:
     bool marker_spawn_request_ = false, marker_set_request_ = false, marker_clear_request_ = false; // ==== session marker ====
     // ==== online ==== a Skate 2 graph round (set_skate2_graph) and what its natives asked of the local skater
     bool skate2_graph_ = false, manuals_connect_ = true, hom_visuals_ = true;
+    std::optional<bool> manuals_rule_; // ==== manuals connect ==== the loaded challenge's rule (sm::ChallengeDatabase::manuals_are_connectors)
     // ==== online 0.3.6 ==== the extended rounds (the Rust port's Round / OnlineChallenge fields of the same names)
     bool option_infinite_rounds_ = false;
     std::uint32_t option_round_lock_ = 0, round_lock_ = 0;

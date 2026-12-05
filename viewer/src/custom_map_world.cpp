@@ -230,10 +230,26 @@ fs::path cache_file(const fs::path& dir, const std::string& name, const std::str
 bool export_of(const std::string& file, const std::string& name) { // "<name>-<16 hex digits>.s3cm"
     return file.size() == name.size() + 1 + 16 + 5 && file.rfind(name + "-", 0) == 0 && file.ends_with(".s3cm");
 }
+// A path as one string that two spellings of it share: no \\?\ prefix, '/' separators, lower case (an export names its .blend as
+// Blender was given it).
+std::string path_key(const fs::path& p) { return lower(io::plain_path(p).lexically_normal().generic_string()); }
+// Whether `file`, an export named for the stem of `blend`, is an export of that .blend: its INFO names that .blend, or a .blend
+// that is no longer there (the map was moved or renamed). Maps of one name in different folders (maps\a\MAP.blend,
+// maps\b\MAP.blend) share the stem of their exports' names; each keeps its own exports. An export that cannot be read: true
+// (anyone's to replace).
+bool export_belongs(const fs::path& file, const fs::path& blend) {
+    std::string named;
+    try { named = assets::custom_map::load(file, true).blend; } catch (const std::exception&) { return true; }
+    if (named.empty()) return true;
+    const fs::path source(std::u8string(named.begin(), named.end())); // (the exporter writes UTF-8)
+    if (path_key(source) == path_key(blend)) return true;
+    std::error_code ec;
+    return !io::is_regular_file(source, ec);
+}
 } // namespace
 
 namespace {
-// The exports of a .blend in the cache: the current one first, then any other.
+// The exports of a .blend in the cache: the current one first, then any other of its own (export_belongs).
 std::vector<fs::path> exports_of(const fs::path& blend_in, const fs::path& cache_dir) {
     std::error_code ec;
     const fs::path blend = fs::absolute(blend_in, ec).lexically_normal();
@@ -241,13 +257,101 @@ std::vector<fs::path> exports_of(const fs::path& blend_in, const fs::path& cache
     const std::string name = blend.stem().string();
     std::vector<fs::path> out;
     if (is_map_pack(blend)) return out; // (a pack is no export: map_pack.hpp reads it)
+    std::string current_key;
     if (const auto identity = custom_map_identity(blend); !identity.empty())
-        if (const auto current = cache_file(dir, name, identity); io::is_regular_file(current, ec)) out.push_back(current);
+        if (const auto current = cache_file(dir, name, identity); io::is_regular_file(current, ec)) { out.push_back(current); current_key = path_key(current); }
     for (io::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
-        if (export_of(it->path().filename().string(), name) && std::find(out.begin(), out.end(), it->path()) == out.end()) out.push_back(it->path());
+        if (export_of(it->path().filename().string(), name) && path_key(it->path()) != current_key && export_belongs(it->path(), blend)) out.push_back(it->path());
     return out;
 }
+
+// The .blend identities (custom_map_identity) whose export failed this run, or that refresh_custom_map_export tried: not run again
+// until the .blend is saved again.
+std::mutex& tried_lock() { static std::mutex lock; return lock; }
+std::set<std::string>& tried_exports() { static std::set<std::string> tried; return tried; }
+
+// Blender run on `blend` in the background with the exporter built into the exe, writing `cache` (cache_file of its name and
+// identity); this map's other exports in `dir` (another save, an older exporter) are removed once it has, never before (a failed
+// export leaves the last one for the lists). The seconds it took. Throws CustomMapError: the exporter's own words when it ran.
+double export_blend(const fs::path& blend, const std::string& name, const fs::path& dir, const fs::path& cache, const CustomMapSettings& settings) {
+    const auto say = [&](const std::string& line) { if (settings.log) settings.log(line); };
+    std::error_code ec;
+    const auto blender = find_blender(settings.blender);
+    if (!blender)
+        throw CustomMapError("Blender was not found. Custom maps are read from their .blend files with Blender: install it from blender.org, or put "
+                             "the path to blender.exe in config.ini (blender = ...).");
+    const std::string script = custom_map_exporter_script();
+    const fs::path script_file = dir / "export_map.py";
+    if (read_text(script_file) != script) {
+        io::ofstream out(script_file, std::ios::binary | std::ios::trunc);
+        out.write(script.data(), static_cast<std::streamsize>(script.size()));
+        if (!out) throw CustomMapError("The map exporter could not be written to " + script_file.string() + ".");
+    }
+    const fs::path log = dir / (name + "-export.log");
+    say("CUSTOM_MAP exporting " + blend.string() + " with " + io::plain_path(*blender).string());
+    const auto began = std::chrono::steady_clock::now();
+    std::string error;
+    const std::wstring command = quoted(*blender) + L" -b " + quoted(blend) + L" --python " + quoted(script_file) + L" -- " + quoted(cache);
+    const auto code = run_hidden(command, log, settings.timeout_seconds, error);
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+    // The exporter's own lines (S3MAP ...) say what went wrong in words meant for the player.
+    std::string reason, last;
+    bool exporter_ran = false;
+    {
+        std::istringstream lines(read_text(log));
+        for (std::string line; std::getline(lines, line);) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (line.rfind("S3MAP", 0) != 0) continue;
+            exporter_ran = true;
+            say("CUSTOM_MAP " + line);
+            if (line.rfind("S3MAP ERROR: ", 0) == 0) reason += (reason.empty() ? "" : " ") + line.substr(13);
+            if (line.rfind("S3MAP FAILED: ", 0) == 0) last = line.substr(14);
+        }
+    }
+    if (!code) throw CustomMapError(error, log);
+    if (*code != 0 || !io::is_regular_file(cache, ec)) {
+        // Blender gives up before the exporter runs when it cannot read the file at all.
+        if (reason.empty() && !exporter_ran) reason = "Blender could not open the file. It is damaged, or it was saved with a newer Blender than the one installed.";
+        if (reason.empty()) reason = !last.empty() && last != "fix the errors above" ? last : "Blender stopped with code " + std::to_string(*code) + ".";
+        throw CustomMapError("The map " + name + " could not be read from its .blend: " + reason + " (details: " + log.string() + ")", log);
+    }
+    // older exports of this map (another save of the .blend, an older exporter) are of no use any more
+    const std::string kept = path_key(cache);
+    for (io::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
+        if (export_of(it->path().filename().string(), name) && path_key(it->path()) != kept && export_belongs(it->path(), blend)) {
+            std::error_code removed;
+            io::remove(it->path(), removed);
+        }
+    say("CUSTOM_MAP exported in " + std::to_string(static_cast<int>(seconds * 1000.0)) + " ms -> " + cache.string());
+    return seconds;
+}
 } // namespace
+
+bool refresh_custom_map_export(const fs::path& blend_in, const CustomMapSettings& settings) {
+    const auto say = [&](const std::string& line) { if (settings.log) settings.log(line); };
+    std::error_code ec;
+    if (is_map_pack(blend_in) || is_skaterxl_map(blend_in)) return false;
+    const fs::path blend = fs::absolute(blend_in, ec).lexically_normal();
+    const std::string identity = custom_map_identity(blend);
+    if (identity.empty()) return false;
+    const fs::path dir = fs::absolute(settings.cache_dir, ec);
+    const std::string name = blend.stem().string();
+    const fs::path current = cache_file(dir, name, identity);
+    if (io::is_regular_file(current, ec)) return false;      // its export is current
+    if (exports_of(blend, settings.cache_dir).empty()) return false; // never loaded: it is exported when it is
+    {
+        std::lock_guard guard(tried_lock());
+        if (!tried_exports().insert(identity).second) return false; // tried this run: the .blend has not been saved since
+    }
+    say("CUSTOM_MAP " + name + " was saved after its last export (" + blend.string() + "): exporting it again for the lists");
+    try {
+        export_blend(blend, name, dir, current, settings);
+        return true;
+    } catch (const CustomMapError& e) {
+        say(std::string("CUSTOM_MAP ") + e.what() + " The lists keep its last export.");
+    }
+    return false;
+}
 
 namespace {
 // A Skater XL map's picture file: the image beside it with its name (+ .png / .jpg), else the only image in its folder (mod.io
@@ -449,12 +553,13 @@ assets::SkateTexture custom_map_grade_lut(const assets::custom_map::ColourGrade&
     return out;
 }
 
-std::optional<assets::custom_map::File> custom_map_last_markers(const fs::path& blend, const fs::path& cache_dir) {
+std::optional<assets::custom_map::File> custom_map_last_markers(const fs::path& blend, const CustomMapSettings& settings) {
     if (is_skaterxl_map(blend)) return std::nullopt; // (read only when loaded: listing ~200 bundles would read them all)
     if (is_map_pack(blend)) {
         try { return read_map_pack(blend, true, map_pack_key()); } catch (const std::exception&) { return std::nullopt; } // (a changed pack: not listed)
     }
-    for (const auto& file : exports_of(blend, cache_dir))
+    refresh_custom_map_export(blend, settings); // saved since its last export: the lists show it as saved
+    for (const auto& file : exports_of(blend, settings.cache_dir))
         try { return assets::custom_map::load(file, true); } catch (const std::exception&) {}
     return std::nullopt;
 }
@@ -495,56 +600,18 @@ std::shared_ptr<const CustomMapWorld> load_custom_map(const fs::path& blend_in, 
         }
         return world;
     }
-    const std::string script = custom_map_exporter_script();
     const fs::path dir = fs::absolute(settings.cache_dir, ec);
     io::create_directories(dir, ec);
     world->cache = cache_file(dir, world->name, world->identity);
-    const fs::path log = dir / (world->name + "-export.log");
     if (!io::is_regular_file(world->cache, ec)) {
-        const auto blender = find_blender(settings.blender);
-        if (!blender)
-            throw CustomMapError("Blender was not found. Custom maps are read from their .blend files with Blender: install it from blender.org, or put "
-                                 "the path to blender.exe in config.ini (blender = ...).");
-        const fs::path script_file = dir / "export_map.py";
-        if (read_text(script_file) != script) {
-            io::ofstream out(script_file, std::ios::binary | std::ios::trunc);
-            out.write(script.data(), static_cast<std::streamsize>(script.size()));
-            if (!out) throw CustomMapError("The map exporter could not be written to " + script_file.string() + ".");
-        }
-        // older exports of this map (another save of the .blend, an older exporter) are of no use any more
-        for (io::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
-            const auto name = it->path().filename().string();
-            if (export_of(name, world->name)) io::remove(it->path(), ec);
-        }
-        say("CUSTOM_MAP exporting " + blend.string() + " with " + io::plain_path(*blender).string());
-        const auto began = std::chrono::steady_clock::now();
-        std::string error;
-        const std::wstring command = quoted(*blender) + L" -b " + quoted(blend) + L" --python " + quoted(script_file) + L" -- " + quoted(world->cache);
-        const auto code = run_hidden(command, log, settings.timeout_seconds, error);
-        world->export_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
         world->exported = true;
-        // The exporter's own lines (S3MAP ...) say what went wrong in words meant for the player.
-        std::string reason, last;
-        bool exporter_ran = false;
-        {
-            std::istringstream lines(read_text(log));
-            for (std::string line; std::getline(lines, line);) {
-                if (!line.empty() && line.back() == '\r') line.pop_back();
-                if (line.rfind("S3MAP", 0) != 0) continue;
-                exporter_ran = true;
-                say("CUSTOM_MAP " + line);
-                if (line.rfind("S3MAP ERROR: ", 0) == 0) reason += (reason.empty() ? "" : " ") + line.substr(13);
-                if (line.rfind("S3MAP FAILED: ", 0) == 0) last = line.substr(14);
-            }
+        try {
+            world->export_seconds = export_blend(blend, world->name, dir, world->cache, settings);
+        } catch (const CustomMapError&) {
+            std::lock_guard guard(tried_lock()); // (the lists do not run it again until the .blend is saved again)
+            tried_exports().insert(world->identity);
+            throw;
         }
-        if (!code) throw CustomMapError(error, log);
-        if (*code != 0 || !io::is_regular_file(world->cache, ec)) {
-            // Blender gives up before the exporter runs when it cannot read the file at all.
-            if (reason.empty() && !exporter_ran) reason = "Blender could not open the file. It is damaged, or it was saved with a newer Blender than the one installed.";
-            if (reason.empty()) reason = !last.empty() && last != "fix the errors above" ? last : "Blender stopped with code " + std::to_string(*code) + ".";
-            throw CustomMapError("The map " + world->name + " could not be read from its .blend: " + reason + " (details: " + log.string() + ")", log);
-        }
-        say("CUSTOM_MAP exported in " + std::to_string(static_cast<int>(world->export_seconds * 1000.0)) + " ms -> " + world->cache.string());
     } else say("CUSTOM_MAP " + world->name + ": the cached export is current (" + world->cache.filename().string() + ")");
     try {
         world->file = assets::custom_map::load(world->cache);

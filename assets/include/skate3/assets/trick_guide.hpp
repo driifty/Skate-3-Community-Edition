@@ -80,6 +80,9 @@ struct CameraTrack {
 // The camera tracks of `scene` in data/scene/ice_000.bin (index = trickbook_camera_tracks number). Empty when unreadable.
 std::vector<CameraTrack> load_camera_tracks(const std::filesystem::path& scene_big, std::uint32_t scene = kViewScene,
                                             std::vector<std::string>* notes = nullptr);
+// Skate (2007) uses a different table and header in scene.big/ice.bin.
+std::vector<CameraTrack> load_skate1_camera_tracks(const std::filesystem::path& scene_big, std::uint32_t scene,
+                                                  std::vector<std::string>* notes = nullptr);
 
 // The scene avatars the tracks use (User_ICESceneManager::GetAvatarPosition 0x82673560), skate world space: `player` is scene
 // entity 0's position (the skater: INFERRED the clip's trajectory root). Avatar 4 TrickbookPlayerAtZeroY = player with y = 0.

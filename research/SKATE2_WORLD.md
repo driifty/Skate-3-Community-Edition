@@ -201,6 +201,24 @@ Before: San Vanelona had no grade (load_retail_colour_lut asks University's `cc_
   yellow-white haze as in the retail shot; the Waterfront start: fog_waterfront's teal haze on the far palms, sky_waterfront's wider
   glow; A/B with SKATE3_SKATE2_ENV=0; University unchanged (no SKATE2_ lines, picture as before).
 
+## 3g. The Graphics Overhaul's Dynamic Lighting on San Vanelona (2026-12-03, branch lighting-fixes; user: "dynamic lighting on skate 1 and
+2 map have weird lighting issues", an Old Town street with long dark streaks across the road)
+
+- Cause: Dynamic Lighting (map.frag host_dynamic, rule 0 = the baked shadow) derives each pixel's sun shadow and sky occlusion from its
+  baked lightmap, read as raw rgb (Skate 3's lightmap is a colour). Skate 2's lightmap texture is four grey lightmaps (section 3), so the
+  rgb luminance (0.21 R + 0.72 G + 0.07 B) was mostly the G channel's surface whatever the material's own channel: other surfaces'
+  shadows on the road, smudges on sunlit walls. The same for Skate 1 (SKATE1_WORLD.md 4b).
+- Fix: a FLAG_SKATE2_LIGHTMAP material gives Dynamic Lighting the light the stand-in decoded for it (selected^2 x chroma x 4.5; Skate 1:
+  the ramp), times `host_foreign_baked_scale` k = 0.45 / the game's sunlit ground, so host_dynamic_light's split (open shade 0.12,
+  sunlit 0.12 + 0.33 N.L) reads it as Skate 3's; the live light is divided by k again (`shadowed / baked_scale_live`), so Dynamic
+  Lighting keeps the game's brightness: San Vanelona draws at world exposure 1, where University's world multiplies Dynamic Lighting's
+  light by 2.5, and its lightmaps are brighter than Skate 3's (Skate 2's sunlit road 1.35 vs Skate 3's 0.45).
+- Calibration (HOST, PROVISIONAL; 2026-12-03, the baked value read in the lit path of a debug build, hidden runs): Skate 2 Old Town road
+  in the sun 1.35 (p20..p80 1.31..1.37: the selected grey saturates), a tree's shadow on the pavement 0.08 -> k = 0.33. Skate 1: 0.7
+  (SKATE1_WORLD.md 4b). Note: `--map-view lightmap` shows the lightmap without the composite's 1.41 gain, so it reads half these values.
+  Both games' bakes shade far deeper than Skate 3's (shade / sun 0.06 Skate 2, 0.2 Skate 1, against 0.27): a single k keeps the sun /
+  shade split and the game's sunlit brightness; the shade comes out a little lighter than the game's.
+
 ## 4. Online (RECOVERED rules; see notes s2world-challenges.md)
 
 - Skate 2's online list = its challenge bank (Skate 2 db.big ChallengeCore): every LEAF `challenges` collection whose GlobalData
@@ -242,7 +260,8 @@ Before: San Vanelona had no grade (load_retail_colour_lut asks University's `cc_
   the trick" / "Did not Trick over Stairs" x18 each with scripted flat-ground kickflips); Skate 2's own Own the Spot
   f_1a_02_ots_wf01_artstructure_ol with the second client starting in University and joining from the session list (travel to San
   Vanelona, arrival at the spot, "Round 1" .. "Round 3", "Spot Owned!", the score bar, the Session Spot board).
-- The Online Challenge Map's Skate 2 tab (menu inputs pause > right > select > tab x3): Freeskate (17), Spot Battle (33), Hall Of Meat
+- The Online Challenge Map's Skate 2 tab (2026-12-04: moved into the New San Van parts of Freeskate Locations and each Versus type,
+  research/ONLINE.md "Online Challenge Map: retail's look") (menu inputs pause > right > select > tab x3): Freeskate (17), Spot Battle (33), Hall Of Meat
   Battle (20), S.K.A.T.E. (10).
 
 ## 6. Not done / not verified

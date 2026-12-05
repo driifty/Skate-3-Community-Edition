@@ -1598,144 +1598,6 @@ std::optional<AptValue> ParkSetupScreen::native(std::string_view object, std::st
     return std::nullopt;
 }
 
-// ================================================================ Party Play
-PartyPlayScreen::PartyPlayScreen(std::shared_ptr<const AptMovieContext> movie) : RetailScreen(std::move(movie), "PartyPlay", {"FEPartyPlay"}) {}
-void PartyPlayScreen::on_prepare() {
-    if (!skaters_.empty()) return;
-    if (load_skaters) for (auto& s : load_skaters()) { skaters_.push_back(std::move(s.name_id)); recipes_.push_back(std::move(s.recipe)); }
-    bool have_locations = false;
-    if (load_locations) {
-        locations_ = load_locations();
-        for (const auto& l : locations_) have_locations = have_locations || !l.empty();
-    }
-    if (!skaters_.empty() && have_locations) return;
-    events.push_back("PartyPlay: the game data gave no " + std::string(skaters_.empty() ? "skaters" : "locations") +
-                     ": the converted menu data (partyplay.txt)");
-    const bool want_skaters = skaters_.empty();
-    for (const auto& r : read_records(data_dir / "partyplay.txt")) {
-        if (r[0] == "skater" && r.size() >= 3 && want_skaters) { skaters_.push_back(r[2]); recipes_.push_back(r[1]); }
-        else if (r[0] == "location" && r.size() >= 5 && !have_locations) {
-            const int event = std::atoi(r[1].c_str());
-            if (event >= 0 && event < 4) locations_[static_cast<std::size_t>(event)].push_back({r[2], r[3], r[4], r.size() > 5 ? r[5] : std::string()});
-        }
-    }
-    if (skaters_.empty()) events.push_back("PartyPlay: no skaters (no db.big and no converted partyplay.txt)");
-}
-void PartyPlayScreen::on_open() { // OnEnter 0x8260EAB8: 2 players, editing player 0, every skater index 0, event 0, location 0
-    page_ = player_ = event_ = location_ = 0;
-    // ==== Better Party Play ==== one player to start with, and The Legend (the player's own skater, Free Play's label for it) first
-    const bool own_listed = !recipes_.empty() && recipes_.front() == "player";
-    if (party_plus && !own_listed) {
-        skaters_.insert(skaters_.begin(), "#The Legend");
-        recipes_.insert(recipes_.begin(), "player");
-    } else if (!party_plus && own_listed) {
-        skaters_.erase(skaters_.begin());
-        recipes_.erase(recipes_.begin());
-    }
-    players_ = party_plus ? 1 : 2;
-    skater_ = {};
-    started_ = false;
-    extra_.clear();
-    extra_page_ = 0;
-    queue_state(1); // page 0's setup (0x8260EB78): SelectPlayers
-}
-bool PartyPlayScreen::on_input(FeInput in) { // ReceiveInput 0x8260F0B8 (the movie's UpdateInput is empty)
-    if (started_) return false;
-    const auto wrap = [](int value, int count) { return count > 0 ? (value % count + count) % count : 0; };
-    const int step = in == FeInput::right || in == FeInput::down ? 1 : -1;
-    switch (page_) {
-    case 0: // the player count, 2..4 (no wrap)
-        if (in == FeInput::select) { page_ = 1; queue_state(3); }
-        else if (in == FeInput::back) return true; // restores the saved game mode and pops
-        else if ((in == FeInput::left && players_ > (party_plus ? 1 : 2)) || (in == FeInput::right && players_ < 4)) { players_ += step; queue_state(2); } // Party Play+: from 1
-        break;
-    case 1: // each player's skater: up / down the player, left / right the skater (0x8260FBC8 / 0x8260FAB0 skip unusable ones)
-        if (in == FeInput::select) { page_ = 2; queue_state(6); }
-        else if (in == FeInput::back) { page_ = 0; queue_state(1); }
-        else if (in == FeInput::up || in == FeInput::down) { player_ = wrap(player_ + step, players_); queue_state(5); }
-        else if (in == FeInput::left || in == FeInput::right) {
-            auto& skater = skater_[static_cast<std::size_t>(player_)];
-            skater = wrap(skater + step, static_cast<int>(skaters_.size()));
-            queue_state(4);
-        }
-        break;
-    case 2: // the event, wrapping over Spot Battle / S.K.A.T.E. / Hall of Meat / 1-Up
-        if (in == FeInput::select) { page_ = 3; location_ = 0; queue_state(8); } // 0x82518E50 takes that event's list
-        else if (in == FeInput::back) { queue_state(3); page_ = 1; queue_state(3); }
-        else if (in == FeInput::left || in == FeInput::right) { event_ = wrap(event_ + step, 4); queue_state(7); }
-        break;
-    case 3: // the location
-        if (in == FeInput::select) {
-            // 0x8260EB78 page 4: input stops (+124), the screen fades and 0x8260F838 starts the challenge as GM_PartyPlay.
-            if (location_ < static_cast<int>(locations().size())) {
-                // ==== Better Party Play ==== (HOST) the host's extra pages first, on this page's picker (page 4 + n)
-                extra_ = extra_pages ? extra_pages(locations()[static_cast<std::size_t>(location_)]) : std::vector<ExtraPage>{};
-                if (!extra_.empty()) { page_ = 4; extra_page_ = 0; queue_state(8); queue_state(9); break; }
-                started_ = true;
-                if (start) start(locations()[static_cast<std::size_t>(location_)], players_);
-            }
-        }
-        else if (in == FeInput::back) { page_ = 2; queue_state(6); }
-        else if (in == FeInput::left || in == FeInput::right) { location_ = wrap(location_ + step, static_cast<int>(locations().size())); queue_state(9); }
-        break;
-    default: { // ==== Better Party Play ==== (HOST) an extra page, drawn as the location page
-        if (extra_page_ < 0 || extra_page_ >= static_cast<int>(extra_.size())) break;
-        auto& page = extra_[static_cast<std::size_t>(extra_page_)];
-        if (in == FeInput::select) {
-            if (extra_page_ + 1 < static_cast<int>(extra_.size())) { ++extra_page_; queue_state(8); queue_state(9); }
-            else { started_ = true; if (start) start(locations()[static_cast<std::size_t>(location_)], players_); }
-        }
-        else if (in == FeInput::back) {
-            if (extra_page_ > 0) { --extra_page_; queue_state(8); queue_state(9); }
-            else { page_ = 3; extra_.clear(); queue_state(8); queue_state(9); } // back on the location page, its pick kept
-        }
-        else if ((in == FeInput::left || in == FeInput::right) && !page.values.empty()) {
-            page.index = wrap(page.index + step, static_cast<int>(page.values.size()));
-            if (extra_changed) extra_changed(page.id, page.index);
-            queue_state(9);
-        }
-        break;
-    }
-    }
-    return false;
-}
-std::vector<std::pair<std::string, int>> PartyPlayScreen::extra_picks() const {
-    std::vector<std::pair<std::string, int>> out;
-    for (const auto& page : extra_) out.emplace_back(page.id, page.index);
-    return out;
-}
-std::string PartyPlayScreen::extra_title() const {
-    return page_ >= 4 && extra_page_ >= 0 && extra_page_ < static_cast<int>(extra_.size()) ? extra_[static_cast<std::size_t>(extra_page_)].title : std::string();
-}
-std::vector<std::string> PartyPlayScreen::player_recipes() const {
-    std::vector<std::string> out;
-    for (int p = 0; p < players_; ++p) {
-        const int index = skater_[static_cast<std::size_t>(p)];
-        out.push_back(recipes_.empty() ? std::string() : recipes_[static_cast<std::size_t>(std::clamp(index, 0, static_cast<int>(recipes_.size()) - 1))]);
-    }
-    return out;
-}
-std::optional<AptValue> PartyPlayScreen::native(std::string_view object, std::string_view method, std::span<const AptValue> args) {
-    if (object != "FEPartyPlay") return std::nullopt;
-    const auto name = [&](int player) -> std::string { // 0x8260FCE0: the marquee's name id, "#" when there are none; -1 = the edited player
-        if (skaters_.empty()) return "#";
-        const int index = skater_[static_cast<std::size_t>(std::clamp(player < 0 ? player_ : player, 0, 3))];
-        return skaters_[static_cast<std::size_t>(std::clamp(index, 0, static_cast<int>(skaters_.size()) - 1))];
-    };
-    if (method == "GetPlayerCount") return AptValue::of(players_);
-    if (method == "GetPlayerIndex") return AptValue::of(player_);
-    if (method == "GetPlayerName") return AptValue::of(name(static_cast<int>(arg_number(args, 0))));
-    if (method == "GetActivePlayerName") return AptValue::of(name(-1));
-    if (method == "GetPartyPlayChallenge") return AptValue::of(event_);
-    if (method == "GetPartyPlayLocation" && page_ >= 4 && extra_page_ < static_cast<int>(extra_.size())) { // Better Party Play's page
-        const auto& page = extra_[static_cast<std::size_t>(extra_page_)];
-        return AptValue::of(page.values.empty() ? std::string("#") : "#" + page.values[static_cast<std::size_t>(std::clamp(page.index, 0, static_cast<int>(page.values.size()) - 1))]);
-    }
-    if (method == "GetPartyPlayLocation") // PartyPlayBackEnd::GetPartyPlayName 0x825BAB78: the challenge's Title
-        return AptValue::of(location_ < static_cast<int>(locations().size()) ? locations()[static_cast<std::size_t>(location_)].title : std::string("#Invalid Title"));
-    return std::nullopt; // GetPartyPlayLargeImage (SetState 10) is not registered by TU3 and TU3 never sends 10
-}
-
 // ================================================================ Party Play ready screen (FE state 32)
 PartyPlayStartScreen::PartyPlayStartScreen(std::shared_ptr<const AptMovieContext> movie) : RetailScreen(std::move(movie), "PartyPlayPress_Start", {"FEPartyPlay"}) {
     // FE state 32's OnEnter 0x8260FD88 sets the screen (SetScreen 68) on every entry, so the movie starts fresh and reads
@@ -1750,8 +1612,19 @@ bool PartyPlayStartScreen::on_input(FeInput in) {
 std::optional<AptValue> PartyPlayStartScreen::native(std::string_view object, std::string_view method, std::span<const AptValue>) {
     if (object != "FEPartyPlay") return std::nullopt;
     if (method == "GetRoundText") return AptValue::of("#" + (format ? format("ID_PARTY_PLAY_ROUND", round_) : "Round " + std::to_string(round_)));
-    if (method == "GetPlayerReadyText") return AptValue::of("#" + (format ? format("ID_PARTY_PLAY_PLAYER_READY", player_) : "Player " + std::to_string(player_)));
+    if (method == "GetPlayerReadyText") return AptValue::of("#" + ready_text());
     return std::nullopt;
+}
+std::string PartyPlayStartScreen::ready_text() const {
+    std::string text = format ? format("ID_PARTY_PLAY_PLAYER_READY", player_) : "Player " + std::to_string(player_);
+    if (name_.empty()) return text;
+    // ==== Better Party Play ==== the set name where the text has the player's "Player N" (ID_PARTY_PLAYER_PLAYER, the name the
+    // game gives him: "Player {0:d} ready! Press <B:A> to begin." -> "<name> ready! ..."); a text without it starts with the name.
+    const std::string player = format ? format("ID_PARTY_PLAYER_PLAYER", player_) : std::string();
+    const std::string plain = "Player " + std::to_string(player_);
+    for (const auto& said : {player, plain})
+        if (const auto at = said.empty() ? std::string::npos : text.find(said); at != std::string::npos) return text.replace(at, said.size(), name_);
+    return name_ + ": " + text;
 }
 
 // ================================================================ CommonBrowser: My Parks, skate.Reel My Replays / My Photos

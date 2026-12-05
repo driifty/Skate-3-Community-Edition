@@ -42,6 +42,7 @@
 // The ids are stable (FNV-1a of pack id + item) and marked (top 16 bits 0xCE5C material, 0xCE5D texture), so a saved skater
 // wearing one finds it again; without the pack the slot takes its default part (CasSession::ensure_loaded).
 #include "skate3/assets/skate_map.hpp"
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -79,7 +80,22 @@ struct CustomCosmeticItem {
     CustomCosmeticMaps maps;
     bool pbr = false;                                 // drawn with the host PBR shading (maps present, or "shading": "pbr")
     bool wear_style = false;                          // ==== mesh wear styles ==== "wear_style": the mesh is a style of `model`
+    // ==== props ==== (HOST, user 2026-12-04: "got alot of props added, make these work" - headphones, earbuds, a wallet chain,
+    // gloves, piercings) an item with its own mesh may go in another Edit Skater list than its model's: "slot" (a list word or slot
+    // name: props / Equipment, belt / Belt, piercing / Piercings, wrist / WristItem, ring / Accessory, necklace / Jewellery, glasses /
+    // Glasses), the model then only its skeleton, body shape and gender (the list has no model of the game to stand on: Skate 3 has
+    // no belts or piercings, the props are marquee characters'); "location" a piercing's place (ear_left ... lip: its row under
+    // Piercings); "style_of" the "id" of another entry of the pack this one is a wear style of (user: variants as "One item, wear
+    // styles": one grid entry, Edit Clothing's wear style row switches); "rope": its cloth moves as a chain or a wire (each point its own
+    // particle, the pieces held together; see attach_custom_cosmetic_cloth)
+    std::string slot, location, style_of;
+    bool rope = false;
+    bool over_clothes = false; // ==== props ==== "over_clothes": drawn over the worn top and trousers (drape_custom_cosmetic_over)
 };
+// ==== props ==== the cas_db slot a "slot" word names among the lists an item may move to ("" when it names none of them)
+std::string custom_cosmetic_target_slot(std::string_view word);
+// ==== props ==== a piercing's "location" is one of these (Edit Skater's rows under Piercings)
+bool custom_cosmetic_piercing_location(std::string_view location);
 // The maps found beside `image` by name (the rules above), for a pack whose info.json names none.
 CustomCosmeticMaps find_custom_cosmetic_maps(const std::filesystem::path& image);
 struct CustomCosmeticPack {
@@ -121,6 +137,11 @@ struct CustomCosmetic {
     // worn backwards): each the same image on that model's variant of the group, Edit Clothing's styles of this item
     struct Style { std::uint64_t model = 0, base_material = 0, material = 0; std::string model_name; };
     std::vector<Style> styles;
+    // ==== props ==== (HOST) `slot` is the list's ("slot", else the model's); a piercing's place; the item a "style_of" entry is a wear
+    // style of (its material id; 0: an item of its own); the entry's id; its cloth moves as a rope
+    std::string location, key;
+    std::uint64_t style_parent = 0;
+    bool rope = false, over_clothes = false;
 };
 // ==== mesh wear styles ==== a pack's "wear_style" entry resolved: the new model (a copy of the base model in the cas_db, the same
 // variants listed) whose parts are the base model's parts in their own wear-style groups, drawn with the pack's mesh.
@@ -166,6 +187,8 @@ struct CustomCosmeticShape {
     std::string name;
     float cloth = 0.f;          // ==== cloth ==== the sway at the hem (metres), 0: rigid
     std::uint64_t cloth_key = 0; // its effect's key (ropa::host_cloth_key_tag | the item's / style model's low 48 bits)
+    bool rope = false;           // ==== props ==== its cloth is a chain or a wire (attach_custom_cosmetic_cloth's rope)
+    bool over_clothes = false;   // ==== props ==== moved out over the worn top and trousers (drape_custom_cosmetic_over)
 };
 std::optional<CustomCosmeticShape> custom_cosmetic_shape(std::uint64_t model, std::uint64_t material);
 // The item's image as the part's diffuse texture (RGBA8, top-down; scaled to powers of two, at most 2048 a side). nullopt when
@@ -220,7 +243,21 @@ CasPartGeometry build_custom_cosmetic_geometry(const std::filesystem::path& mesh
 // the skeleton puts it within `sway` metres at the hem, less up the garment, and the top 3.5 cm fixed (a waistband, a neckline);
 // registered in ropa::Store::process() under `key` and named on the geometry (model_key, coord_index, authored_normal) so
 // compose_cas_skater gives it a cloth part when its material counts as cloth. False (nothing attached) past 32767 particles.
-bool attach_custom_cosmetic_cloth(CasPartGeometry& geometry, std::uint64_t key, float sway);
+// ==== props ==== (HOST, user 2026-12-04: "for the chain and the headphone wires add stiff physics shi thats on the hair but like
+// stiffer as its a chain and the wire") `rope`: a chain of links or a thin wire. Only points at the same place are one particle (a 1 mm
+// wire's ring would be welded into one point, the wire gone), so every point keeps its place in its link or its wire's round, each
+// edge at its length; and each piece (a link, a wire, a pod) is held to the pieces it touches by links between their nearest points
+// within 4 mm, so the chain never comes apart. Its sway is small (2-3 cm: stiff), the top 3.5 cm fixed (the chain's belt loops, the
+// pods in the ears).
+bool attach_custom_cosmetic_cloth(CasPartGeometry& geometry, std::uint64_t key, float sway, bool rope = false);
+// ==== props ==== (HOST, 2026-12-04: the earbud wire modelled on a bare chest went in under a T-shirt) an item's points that the worn
+// `clothes` (the top, the trousers) cover moved out through them by `clearance`, along a ray out from the body's axis, the moves
+// spread along the item (a wire bends over the collar) up to 6 cm above the highest covered point (what hangs from higher up, the
+// pods in the ears, stays put) and a loose piece under 3 cm moved whole. Bind-pose geometry; returns how many
+// points moved (its skin, morphs and frames stay: a cloth effect is attached after).
+std::size_t drape_custom_cosmetic_over(CasPartGeometry& item, std::span<const CasPartGeometry* const> clothes, float clearance = 0.004f);
+// ==== props ==== the lowest and highest y of a pack mesh's points (the game's space; nullopt: not readable)
+std::optional<std::array<float, 2>> custom_cosmetic_mesh_heights(const std::filesystem::path& mesh_file);
 // ==== meshes ==== the body's skin a top with its own shape leaves bare (an off-shoulder neckline, a cropped hem): the triangles of
 // `bare` (the bare torso in the skater's skin tone) that `garment` or another part does not cover (a ray out along the skin's
 // normal meets it within 1.5 cm, or the skin is out through one running along it by up to 1 cm; a garment's inside faces do not

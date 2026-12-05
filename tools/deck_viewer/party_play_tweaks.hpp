@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -185,6 +186,22 @@ inline bool follow_rounds(sm::ChallengeRuntime& rt, sm::ChallengeContext& ctx, R
     return false;
 }
 // The plan for a 1-Up: All Rounds (round_choice 0) solo = every spot once; a chosen round = one round.
+// ---- Infinite Rounds (Spot Battle; user 2026-12-04: "add infinite rounds ... in party play"): the online 0.3.6 option's rule
+// (online_challenge.hpp EndlessRounds, the Skate 2 Rust port's AttribHost::field_override): NumRounds reads infinity, so no
+// round is the last. The pause menu's End Challenge sets it to 0 in the script's own table (pc_end_spot_battle_now of
+// sm::spot_battle_online_graph) and the battle ends through its own last-round end. round_choice -1 asks for it.
+class EndlessRoundsData final : public sm::ChallengeDataProvider {
+public:
+    explicit EndlessRoundsData(std::shared_ptr<const sm::ChallengeDataProvider> base) : base_(std::move(base)) {}
+    std::optional<sm::ChallengeValue> field(std::string_view name) const override {
+        if (name == "NumRounds") return sm::ChallengeValue::number(std::numeric_limits<double>::infinity());
+        return base_->field(name);
+    }
+private:
+    std::shared_ptr<const sm::ChallengeDataProvider> base_;
+};
+inline bool endless(int challenge_type, int round_choice) { return challenge_type == 53 && round_choice < 0; }
+
 inline RoundPlan round_plan(const sm::ChallengeDataProvider& self, int players, int round_choice) {
     RoundPlan plan;
     plan.players = players;

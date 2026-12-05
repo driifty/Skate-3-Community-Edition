@@ -45,6 +45,9 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
+// The original offline Party Play Spot Battle roster, with all locations unlocked.
+std::vector<std::string> skate2_party_spot_battles(const Skate2Database&);
+
 // The Skate 3 game types the Rust port grafts onto a Skate 2 template (this file: the three that run a Skate 2 graph).
 struct Skate2OnlineTemplate {
     int game_type;          // Skate 3 eChallengeTypes: 4, 53, 31
@@ -155,6 +158,10 @@ ChallengeGraphCode skate2_port_graph(const Skate2OnlineChallenge&, bool skate2_h
 // ==== online 0.3.6 ==== Skate 3's own 1-Up graph with the host's Round Lock (the Skate 2 Rust port's h_fix_C00A2C1293F4FB42 over
 // its setup_round stateenter, reading the native Online.RoundLock()); nullopt when the graph has no such handler.
 std::optional<ChallengeGraphCode> one_up_round_lock_graph(const ChallengeGraphCode& graph);
+// ==== online 0.3.6 ==== Skate 3's own Spot Battle graph with Infinite Rounds' end and the join in play (the Skate 2 Rust port's
+// END_SOURCE / JOIN_SOURCE over its countdown / setup / reset stateenter, the natives Online.SpotBattleHold / SpotBattleCarry /
+// HasCarry / TakeCarry, pc_end_spot_battle_now); nullopt when one of those handlers is missing. Party Play uses the end alone.
+std::optional<ChallengeGraphCode> spot_battle_online_graph(const ChallengeGraphCode& graph);
 std::vector<std::uint64_t> skate2_unbound_wrappers(const ChallengeRuntime&, const Skate2OnlineChallenge&);
 
 // A host Lua 5.1 chunk (lua_dump of this build) as TU3 / Skate 2 store chunks (little endian, 4-byte int / size_t, float

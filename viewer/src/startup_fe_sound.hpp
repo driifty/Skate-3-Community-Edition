@@ -256,7 +256,7 @@ public:
             playback.render_block(block.data(),kBlock);
             mix.insert(mix.end(),block.begin(),block.end());
         }
-        pcm_.resize(mix.size());for(std::size_t i=0;i<mix.size();++i)pcm_[i]=static_cast<std::int16_t>(std::lround(std::clamp(mix[i],-1.f,32767.f/32768.f)*32768.f));
+        pcm_.resize(mix.size());for(std::size_t i=0;i<mix.size();++i)pcm_[i]=static_cast<std::int16_t>(std::lround(std::clamp(mix[i]*skate3::viewer::audio::output_level(),-1.f,32767.f/32768.f)*32768.f)); // ==== output level ====
         float_pcm_=std::move(mix); return double(float_pcm_.size())/6./48000.;
     }
     // Plays the last render; finished outputs are released here.
@@ -277,7 +277,7 @@ public:
     const std::vector<float>& float_pcm()const{return float_pcm_;}
     // Applies a bus effect to the last render before play().
     template<class F>void filter_last(F&& f){f(float_pcm_);pcm_.resize(float_pcm_.size());
-        for(std::size_t i=0;i<float_pcm_.size();++i)pcm_[i]=static_cast<std::int16_t>(std::lround(std::clamp(float_pcm_[i],-1.f,32767.f/32768.f)*32768.f));}
+        for(std::size_t i=0;i<float_pcm_.size();++i)pcm_[i]=static_cast<std::int16_t>(std::lround(std::clamp(float_pcm_[i]*skate3::viewer::audio::output_level(),-1.f,32767.f/32768.f)*32768.f));} // ==== output level ====
 };
 
 // The press-start ambience bed. RECOVERED: backend -> audio-mode table 83026088 (29 x 24 bytes,
@@ -308,7 +308,7 @@ public:
             else if(tag=="data"){data=b.data()+at+8;bytes=std::min<std::size_t>(size,b.size()-at-8);}
             at+=8+size+(size&1);}
         if(channels!=5||rate!=48000||bits!=16||!data)throw std::runtime_error("Press-start bed is not 5-channel 48 kHz PCM16");
-        frames_=bytes/10;const float gain=volume*std::pow(10.f,-11.f/20.f);
+        frames_=bytes/10;const float gain=volume*std::pow(10.f,-11.f/20.f)*skate3::viewer::audio::output_level(); // ==== output level ====
         const std::array<int,5> to{0,2,1,4,5}; // L C R Ls Rs -> FL FR FC LFE BL BR slots
         loop_.assign(frames_*6,0);
         for(std::size_t i=0;i<frames_;++i)for(int c=0;c<5;++c){std::int16_t s;std::memcpy(&s,data+(i*5+c)*2,2);loop_[i*6+to[c]]=static_cast<std::int16_t>(std::lround(s*gain));}

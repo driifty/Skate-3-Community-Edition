@@ -24,6 +24,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -236,6 +237,53 @@ int main(int argc, char** argv) {
                     "refused: cloth without a mesh of its own");
             refused(R"({"id":"x","type":"cosmetics_texture","cosmetic_data":[{"image_file":"deck.png","model":"retro_shorts_female","mesh_file":"crop.glb","cloth":"yes"}]})",
                     "refused: cloth that is not true / false or metres");
+            // ==== props ==== another list ("slot"), a piercing's place, a wear style of another entry, a rope
+            const auto props = parse_custom_cosmetic_pack(R"({"id":"p","type":"cosmetics_texture","cosmetic_data":[
+                {"image_file":"deck.png","model":"female_thin_head","mesh_file":"crop.glb","id":"on","slot":"props"},
+                {"image_file":"deck.png","model":"female_thin_head","mesh_file":"crop.glb","id":"neck","slot":"Equipment","style_of":"on"},
+                {"image_file":"deck.png","model":"jeans_female","mesh_file":"crop.glb","id":"chain","slot":"belt","rope":true},
+                {"image_file":"deck.png","model":"female_thin_head","mesh_file":"crop.glb","id":"lip","slot":"piercing","location":"lip","rope":true,"cloth":0.01}]})", pack);
+            check(props.items[0].slot == "Equipment" && props.items[1].slot == "Equipment" && props.items[1].style_of == "on" &&
+                      props.items[0].style_of.empty(),
+                  "props: a list word and a slot name, a wear style of another entry");
+            check(props.items[2].slot == "Belt" && props.items[2].rope && props.items[2].cloth == 0.025f && props.items[3].slot == "Piercings" &&
+                      props.items[3].location == "lip" && props.items[3].cloth == 0.01f,
+                  "props: a rope sways 2.5 cm unless cloth says; a piercing's place");
+            check(custom_cosmetic_target_slot("wrist") == "WristItem" && custom_cosmetic_target_slot("pants").empty() &&
+                      custom_cosmetic_target_slot("Piercings") == "Piercings",
+                  "props: the lists an item may go in (not the garments')");
+            refused(R"({"id":"x","type":"cosmetics_texture","cosmetic_data":[{"image_file":"deck.png","model":"female_thin_head","mesh_file":"crop.glb","slot":"pants"}]})",
+                    "refused: a slot that is no list an item can go in");
+            refused(R"({"id":"x","type":"cosmetics_texture","cosmetic_data":[{"image_file":"deck.png","model":"female_thin_head","slot":"props"}]})",
+                    "refused: a slot without a mesh of its own");
+            refused(R"({"id":"x","type":"cosmetics_texture","cosmetic_data":[{"image_file":"deck.png","model":"female_thin_head","mesh_file":"crop.glb","slot":"props","location":"lip"}]})",
+                    "refused: a location off the Piercings list");
+            refused(R"({"id":"x","type":"cosmetics_texture","cosmetic_data":[{"image_file":"deck.png","model":"female_thin_head","mesh_file":"crop.glb","slot":"piercing","location":"toe"}]})",
+                    "refused: a location that is no piercing's place");
+            refused(R"({"id":"x","type":"cosmetics_texture","cosmetic_data":[{"image_file":"deck.png","model":"female_thin_head","mesh_file":"crop.glb","style_of":"gone"}]})",
+                    "refused: a style_of naming no entry");
+            refused(R"({"id":"x","type":"cosmetics_texture","cosmetic_data":[{"image_file":"deck.png","model":"female_thin_head","mesh_file":"crop.glb","id":"a"},
+                {"image_file":"deck.png","model":"female_thin_head","mesh_file":"crop.glb","id":"b","style_of":"a"},
+                {"image_file":"deck.png","model":"female_thin_head","mesh_file":"crop.glb","id":"c","style_of":"b"}]})",
+                    "refused: a style of a style");
+        }
+        { // ==== props ==== a rope's cloth: each point its own particle (a 1 mm wire's round kept), the pieces held together
+            CasPartGeometry g;
+            auto& vs = g.model.vertices;
+            const auto add = [&](float x, float y, float z) { SkateVertex v{}; v.position[0] = x; v.position[1] = y; v.position[2] = z; vs.push_back(v); };
+            // two links (triangles) of a chain 1 mm apart, a 0.5 mm wire round (a triangle) below them, all hanging off y = 1
+            add(0.f, 1.f, 0.f); add(0.01f, 1.f, 0.f); add(0.005f, 0.99f, 0.f);
+            add(0.0105f, 1.f, 0.f); add(0.02f, 0.97f, 0.f); add(0.015f, 0.96f, 0.f);
+            add(0.f, 0.9f, 0.f); add(0.0005f, 0.9f, 0.f); add(0.f, 0.9005f, 0.f);
+            g.model.indices = {0, 1, 2, 3, 4, 5, 6, 7, 8};
+            check(attach_custom_cosmetic_cloth(g, 0xCE5F000000000101ull, 0.03f, true), "a rope's cloth attaches");
+            std::set<std::int16_t> particles(g.coord_index.begin(), g.coord_index.end());
+            check(particles.size() == 9, "a rope: every point its own particle (nothing within 2 mm welded)");
+            CasPartGeometry cloth_g = g;
+            cloth_g.coord_index.clear();
+            check(attach_custom_cosmetic_cloth(cloth_g, 0xCE5F000000000102ull, 0.03f, false), "the same as cloth attaches");
+            std::set<std::int16_t> welded(cloth_g.coord_index.begin(), cloth_g.coord_index.end());
+            check(welded.size() < 9, "cloth welds the points within 2 mm (a thin wire's round would be one point)");
         }
         write_text(pack / "info.json", R"({"id":"test_pack","name":"Test","version":"1.0.0","type":"cosmetics_texture","cosmetic_data":[
             {"image_file":"deck.png","model":"skateboard","name":"Test Deck","cosmetic_category":"skateboard"},
@@ -248,11 +296,14 @@ int main(int argc, char** argv) {
             std::string all = R"({"id":"all_aliases","name":"All","version":"1.0.0","type":"cosmetics_texture","cosmetic_data":[)";
             bool first = true;
             for (const auto& a : custom_cosmetic_aliases()) {
+                // ==== props ==== a head stands only under a prop with its own mesh in another list
+                const std::string prop = a.slot == "Rostral" ? R"(,"mesh_file":"prop.glb","slot":"props")" : "";
                 all += std::string(first ? "" : ",") + R"({"image_file":"deck.png","model":")" + std::string(a.alias) + R"(","id":")" +
-                       std::string(a.alias) + R"(","name":"Alias )" + std::string(a.alias) + R"("})";
+                       std::string(a.alias) + R"(","name":"Alias )" + std::string(a.alias) + R"(")" + prop + "}";
                 first = false;
             }
             write_text(tmp / "packs" / "all_aliases" / "info.json", all + "]}");
+            write_text(tmp / "packs" / "all_aliases" / "mod" / "prop.glb", "glTF"); // (read only when drawn)
             check(write_png_file(tmp / "packs" / "all_aliases" / "mod" / "deck.png", gradient(64, 128)), "the all-aliases pack's image");
         }
         { // ==== mesh wear styles ==== a crop of the female tee (its mesh is read only when drawn) and a pack tee on the same model

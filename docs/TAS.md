@@ -30,6 +30,22 @@ Install it in the launcher (Mods > Install), switch it on, and play. Without it,
 
 Every tick is still 1/60 s of game time, whatever the speed: a run made at 10 % plays back the same at 100 %.
 
+## Where the editor goes: over the game, beside it, or its own window
+
+The bar's **Beside** and **Pop out** buttons (Ctrl+B / Ctrl+P; the same again goes back) move the editor:
+
+- **Over the game** (neither on): the editor covers the lower half of the picture, as it always did.
+- **Beside** (one window; for one monitor or a windowed game): the game's whole picture is made smaller above the editor, nothing of
+  it covered, and the editor is drawn at the window's own resolution.
+- **Pop out**: the editor in a window of its own (move it to another monitor, size it as you like); the game shows full size and
+  uncovered. Its keys work there as in the game's window (F4, F11, PgUp / PgDn, Insert, typing in the table). Closing it puts the
+  editor back over the game; it comes back where it was after a reload (going back for real).
+
+The choice is kept for the next TAS run. Hiding the editor (F7) shows the game full size; F7 again brings the layout back.
+
+While the TAS page or the editor is up, the mouse cursor is shown and free (Custom Logos' Mouse Lock lets go of it, as for a menu); when
+the editor is hidden again, a lock that was on comes back with the game.
+
 Recording overwrites the take from the tick it starts at and keeps the ticks after the last one recorded. To try something else from
 a point, **Branch** first (a copy of the take) or just record over it (Ctrl+Z takes a whole recording back).
 
@@ -50,8 +66,13 @@ the values, B toggles the selected buttons, Ctrl+C / Ctrl+X / Ctrl+V copy, cut a
 Ctrl+Z / Ctrl+Y undo and redo, F fits the take, Home / End go to its ends, Esc clears the selection (again: hides the editor).
 
 Buttons: Play / Pause, Step, Rec, speed - / +, Start (tick 0), Re-run (the inputs as they are now, back to here), the take (< >),
-Branch, Stitch (this take before the playhead + the next take from the playhead on, as a new take), Delete (the take), Save, Save new,
-Open, Export (a demo), New (a new TAS run here), Leave (back to your own game), Table / Graph, Hide.
+Branch, Stitch (this take before the playhead + the next take from the playhead on, as a new take), Delete (the take), **Trim** (the
+take ends at the playhead: the ticks after it go; Ctrl+T; Ctrl+Z brings them back), Save, Save new, Open, Export (a demo; with ticks
+selected, only those: the demo shows the selection, the ticks before it run unseen when it plays and the ones after it are left out),
+New (a new TAS run here), Leave (back to your own game), Table / Graph, Hide.
+
+While the game runs its inputs again (going back for real, or Play after an edit), the picture you were on is held and the bar shows
+`RUNNING THE INPUTS TO TICK n` with how far it is; the game goes on from there.
 
 ## The table
 
@@ -68,11 +89,25 @@ playhead's row is orange, green tick numbers are the ticks whose result is known
 
 Typing goes through the game's one text-entry framework (assets::TextEdit and the window's key queue), as every typed entry does.
 
-## Going back: why it takes a moment
+## Going back: scrubbing without a load
 
-There are no save states. Going back to tick T means the game loads the run's start again (2 to 3 s) and runs every tick up to T unseen
-(about 500 ticks a second here, 240 a frame), then holds. Going forward over inputs that did not change runs on from where the game
-is. After an edit before the playhead, Play first re-runs the inputs to here, then goes on.
+There are no save states, but the game keeps the **picture** of every tick it runs (the skater's pose, the board and the game camera
+as the tick left them, plus the people around as the frame drew them), with that tick's checksum: the ticks a load or a re-run goes
+through unseen get theirs too, so a run opened from a file plays back smoothly at once. Going back to a tick (the ruler, Start / Home,
+a tick number in the table, Ctrl+click) shows that picture at once and the game holds where it is: drag along the ruler and the
+pictures follow the mouse. The bar says `VIEW` and the game's own tick; a thin line on the ruler marks it. While a picture of an
+earlier tick is shown, the live game's HUD and menus (a Party Play results card at the run's end) are left off it.
+
+- From a viewed tick, **Play** runs the pictures on to the game's tick and the game goes on from there (no load), **Step** / F11 goes a
+  picture at a time, **Rec** goes back for real (a load) and records from that tick.
+- A picture counts only while the core still knows that tick's checksum for the inputs as they are: after an edit before it (or on
+  another take) it is not shown, and going there loads.
+
+Going back for real (a tick never shown, inputs changed, Rec from a viewed tick) loads the run's start again (2 to 3 s) and runs every
+tick up to T (about 500 ticks a second here, 60 a frame; the log line `TAS at tick T after n s (k of its T ticks with their picture)`
+says every tick got its picture), then holds. Going forward over
+inputs that did not change runs on from where the game is. After an edit before the playhead, Play first re-runs the inputs to there,
+then goes on. The pictures take memory (up to ten minutes of ticks are kept).
 
 Each run of a tick compares its checksum (the board's and skater's bodies, in Party Play the standings too) with the last run of the
 same inputs: if one ever differs, the bar says DESYNC and the tick.
@@ -125,5 +160,6 @@ The limits, plainly:
 - `python tools/make_tas_mod.py KEY OUT.sce` packs the mod (never commit its output: it holds the key).
 - Test hooks (hidden runs): `--tas-key FILE`, `--tas-new-at FRAME` (the TAS page, and 45 frames later a new run), `--tas-script
   "run 1|run 2|..."` (the TAS screen's keys and mouse per run: `F:key=K`, `hold=K/N`, `click=x,y`, `drag=x0,y0,x1,y1,N`,
-  `rdrag=...`, `wheel=N`), `--tas-trace` (a `TAS_SCREEN` line a frame), and with `--script-input FILE --script-realtime` the script is
+  `rdrag=...`, `wheel=N`), `--tas-trace` (a `TAS_SCREEN` line a frame, and a `TAS mouse` line when the cursor is freed or given
+  back to the game), and with `--script-input FILE --script-realtime` the script is
   the player's pad while recording. `SKATE3_CAPTURE_VIDEO=<file.mp4>` films a captured TAS run at game speed.

@@ -298,7 +298,7 @@ private:
                                                                      : assets::build_custom_cosmetic_geometry(*own, *base, bones));
             // ==== cloth ==== (HOST) a pack mesh with "cloth": the game's ROPA cloth, its effect built from the mesh
             if (const auto shape = assets::custom_cosmetic_shape(p.asset, p.material); shape && shape->cloth > 0)
-                assets::attach_custom_cosmetic_cloth(*g, shape->cloth_key, shape->cloth);
+                assets::attach_custom_cosmetic_cloth(*g, shape->cloth_key, shape->cloth, shape->rope); // ==== props ==== a chain, a wire
             const auto& name = style ? style->name : own->name;
             const auto& mesh = style ? style->mesh : own->mesh;
             std::cout << "CUSTOM_COSMETICS \"" << name << "\": " << (style ? "its wear style's mesh " : "its own mesh ") << mesh.filename().string() << ", "
@@ -895,6 +895,78 @@ private:
                     raw[i] = trimmed.get();
                     parts[i] = trimmed;
                 }
+            }
+        }
+        // ==== props ==== (HOST, user 2026-12-04: gloves) the arms worn with a pack wrist item that has its own mesh (gloves, a glove
+        // without fingers), without what it covers: the hand under a glove would come through it as the fingers bend (and a man's hand
+        // is a little bigger than the one it was made on); a fingerless glove leaves the fingers it does not cover
+        {
+            std::vector<const Request::Part*> wrists;
+            for (const auto& q : order)
+                if (q.slot.starts_with("WristItem") && assets::custom_cosmetic_shape(q.asset, q.material)) wrists.push_back(&q);
+            for (std::size_t i = 0; !wrists.empty() && i < raw.size(); ++i) {
+                if (raw[i]->slot != "Arm") continue;
+                std::string key = "gloves " + std::to_string(reinterpret_cast<std::uintptr_t>(raw[i]));
+                for (const auto* w : wrists) key += ' ' + std::to_string(w->material) + (w->female ? "f" : "m");
+                Geometry trimmed;
+                {
+                    std::lock_guard lock(cache_mutex_);
+                    if (const auto it = arms_trimmed_.find(key); it != arms_trimmed_.end()) trimmed = it->second;
+                }
+                if (!trimmed) {
+                    auto cut = std::make_shared<assets::CasPartGeometry>(*raw[i]);
+                    for (const auto* w : wrists) {
+                        const auto glove = std::find_if(raw_part.begin(), raw_part.end(), [&](const auto* q) { return q == w; });
+                        if (glove == raw_part.end()) continue;
+                        const auto& g = *raw[static_cast<std::size_t>(glove - raw_part.begin())];
+                        cut = std::make_shared<assets::CasPartGeometry>(assets::trim_custom_cosmetic_covered(*cut, g, 0.015f));
+                    }
+                    std::cout << "CUSTOM_COSMETICS Arm: " << cut->model.indices.size() / 3 << " of " << raw[i]->model.indices.size() / 3
+                              << " triangles not under the gloves\n";
+                    trimmed = cut;
+                    std::lock_guard lock(cache_mutex_);
+                    arms_trimmed_.emplace(key, trimmed);
+                }
+                raw[i] = trimmed.get();
+                parts[i] = trimmed;
+            }
+        }
+        // ==== props ==== (HOST, 2026-12-04: the earbud wire, modelled on a bare chest, went in under a T-shirt) a pack item "over_clothes"
+        // moved out over the worn top and trousers (assets::drape_custom_cosmetic_over), its rope / cloth then built on the draped shape
+        // (an effect of its own per outfit); cached by the item, the clothes and the gender
+        {
+            std::vector<const assets::CasPartGeometry*> clothes;
+            std::string worn;
+            for (std::size_t j = 0; j < raw.size() && j < raw_part.size(); ++j)
+                if (raw[j]->slot == "OuterTorso" || raw[j]->slot == "InnerTorso" || raw[j]->slot == "Pants") {
+                    clothes.push_back(raw[j]);
+                    worn += ' ' + std::to_string(raw_part[j]->asset) + ':' + std::to_string(raw_part[j]->material);
+                }
+            for (std::size_t i = 0; !clothes.empty() && i < raw.size() && i < raw_part.size(); ++i) {
+                const auto shape = assets::custom_cosmetic_shape(raw_part[i]->asset, raw_part[i]->material);
+                if (!shape || !shape->over_clothes) continue;
+                const auto key = "over " + std::to_string(raw_part[i]->material) + ' ' + raw_part[i]->slot + worn + (raw_part[i]->female ? " f" : " m");
+                Geometry draped;
+                {
+                    std::lock_guard lock(cache_mutex_);
+                    if (const auto it = arms_trimmed_.find(key); it != arms_trimmed_.end()) draped = it->second;
+                }
+                if (!draped) {
+                    auto g = std::make_shared<assets::CasPartGeometry>(*raw[i]);
+                    const auto moved = assets::drape_custom_cosmetic_over(*g, clothes);
+                    if (moved && shape->cloth > 0) {
+                        constexpr std::uint64_t low48 = 0x0000FFFFFFFFFFFFull;
+                        const auto cloth_key = (shape->cloth_key & ~low48) | ((shape->cloth_key ^ std::hash<std::string>{}(key)) & low48);
+                        assets::attach_custom_cosmetic_cloth(*g, cloth_key, shape->cloth, shape->rope);
+                    }
+                    std::cout << "CUSTOM_COSMETICS \"" << shape->name << "\": " << moved << " of " << g->model.vertices.size()
+                              << " points moved out over the clothes\n";
+                    draped = g;
+                    std::lock_guard lock(cache_mutex_);
+                    arms_trimmed_.emplace(key, draped);
+                }
+                raw[i] = draped.get();
+                parts[i] = draped;
             }
         }
         // ==== marquee items ==== (user 2026-12-02: "clipping top of the chest", "small clipping of undershirt") the head's neck flap

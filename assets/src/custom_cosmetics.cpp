@@ -26,6 +26,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <unordered_map>
+#include <tuple>
 #include <variant>
 
 #ifdef _WIN32
@@ -299,6 +300,9 @@ CE_MODELS(m_glasses_male, "glasses_0_fullframe_male");
 CE_MODELS(m_glasses_female, "glasses_0_fullframe_female");
 CE_MODELS(m_sunglasses_male, "aviator_sunglasses_male");
 CE_MODELS(m_sunglasses_female, "aviator_sunglasses_female");
+// ==== props ==== (HOST) the heads: what a piercing, earbuds or headphones stand on (their skeleton binds and face shapes)
+CE_MODELS(m_head_female, "female_thin_head");
+CE_MODELS(m_head_male, "head_mesh");
 CE_MODELS(m_undershirt_male, "shortsleeve_tshirt_medium_hem_inner_male");
 CE_MODELS(m_undershirt_female, "shortsleeve_tshirt_medium_inner_female");
 #undef CE_MODELS
@@ -380,6 +384,8 @@ constexpr CustomCosmeticAlias kAliases[] = {
     {"sunglasses_female", "Glasses", "aviator sunglasses (female)", m_sunglasses_female},
     {"undershirt_male", "InnerTorso", "the tee under an open top (male)", m_undershirt_male},
     {"undershirt_female", "InnerTorso", "the tee under an open top (female)", m_undershirt_female},
+    {"head_female", "Rostral", "the female head: lends a prop worn on the head its skeleton and face shape (with a mesh and a slot)", m_head_female},
+    {"head_male", "Rostral", "the male head: lends a prop worn on the head its skeleton and face shape (with a mesh and a slot)", m_head_male},
 };
 
 // ------------------------------------------------------------------ the registry
@@ -553,12 +559,49 @@ CustomCosmeticPack parse_custom_cosmetic_pack(std::string_view info_json, const 
             if (!item.base_under_material.empty()) item.base_under = true;
             if (item.base_under && item.mesh.empty())
                 throw std::runtime_error("\"base_under\" draws the base model under an item's own mesh: it needs a \"mesh_file\"");
+            if (const auto* rope = e.at("rope")) { // ==== props ==== the cloth of a chain or a wire
+                const auto* b = std::get_if<bool>(&rope->v);
+                if (!b) throw std::runtime_error("\"rope\" must be true or false");
+                item.rope = *b;
+                if (item.rope && item.cloth <= 0) item.cloth = 0.025f; // (a rope moves: 2.5 cm at its lowest unless "cloth" says)
+            }
             if (item.cloth > 0 && item.mesh.empty())
                 throw std::runtime_error("\"cloth\" moves an item's own mesh: it needs a \"mesh_file\" (the game's own clothes have theirs)");
+            if (const auto slot = text_field(e, "slot"); !slot.empty()) { // ==== props ==== another list than the model's
+                item.slot = custom_cosmetic_target_slot(slot);
+                if (item.slot.empty())
+                    throw std::runtime_error("\"slot\" \"" + slot + "\" is not a list an item can go in (props, belt, piercing, wrist, ring, necklace, glasses)");
+                if (item.mesh.empty())
+                    throw std::runtime_error("\"slot\" moves an item with its own mesh (\"mesh_file\"): the model's own shape stays in its list");
+            }
+            item.location = lower(text_field(e, "location"));
+            if (!item.location.empty()) {
+                if (!custom_cosmetic_piercing_location(item.location))
+                    throw std::runtime_error("\"location\" \"" + item.location + "\" is not a piercing's place (ear_left, ear_right, brow_left, "
+                                             "brow_right, nose_left, nose_middle, nose_right, lip)");
+                if (item.slot != "Piercings") throw std::runtime_error("\"location\" is a piercing's place: it needs \"slot\": \"piercing\"");
+            }
+            item.style_of = text_field(e, "style_of");
+            if (const auto* over = e.at("over_clothes")) { // ==== props ==== over the worn top and trousers
+                const auto* b = std::get_if<bool>(&over->v);
+                if (!b) throw std::runtime_error("\"over_clothes\" must be true or false");
+                item.over_clothes = *b;
+                if (item.over_clothes && item.mesh.empty())
+                    throw std::runtime_error("\"over_clothes\" moves an item's own mesh: it needs a \"mesh_file\"");
+            }
             pack.items.push_back(std::move(item));
         } catch (const std::exception& ex) {
             throw std::runtime_error("cosmetic_data item " + std::to_string(n) + ": " + ex.what());
         }
+    }
+    // ==== props ==== a "style_of" names another entry of the pack (by its "id") that is an item of its own
+    for (const auto& item : pack.items) {
+        if (item.style_of.empty()) continue;
+        const auto parent = std::find_if(pack.items.begin(), pack.items.end(), [&](const auto& o) { return &o != &item && o.key == item.style_of; });
+        if (parent == pack.items.end())
+            throw std::runtime_error("\"" + item.name + "\": \"style_of\" \"" + item.style_of + "\" is not the \"id\" of another entry of the pack");
+        if (!parent->style_of.empty() || parent->wear_style)
+            throw std::runtime_error("\"" + item.name + "\": \"style_of\" \"" + item.style_of + "\" is itself a wear style (name the item they are styles of)");
     }
     // the pack's thumb.png (the launcher's picture of it) is the Edit Skater picture of a one-item pack that names none; a pack of
     // several items keeps each item's own image (all the same picture would not tell them apart) unless an item names thumb.png
@@ -594,6 +637,22 @@ std::vector<CustomCosmeticPack> read_custom_cosmetic_packs(const std::filesystem
 }
 
 std::span<const CustomCosmeticAlias> custom_cosmetic_aliases() { return kAliases; }
+
+std::string custom_cosmetic_target_slot(std::string_view word) {
+    const auto w = lower(word);
+    if (w == "piercing" || w == "piercings") return "Piercings";
+    for (const auto s : {"Equipment", "Belt", "Piercings", "WristItem", "Accessory", "Jewellery", "Glasses"})
+        if (w == lower(s)) return s;
+    const auto slots = custom_cosmetic_category_slots(w);
+    if (slots.size() != 1) return {};
+    const auto s = std::string(slots.front());
+    return s == "Equipment" || s == "Belt" || s == "WristItem" || s == "Accessory" || s == "Jewellery" || s == "Glasses" ? s : std::string();
+}
+bool custom_cosmetic_piercing_location(std::string_view location) {
+    for (const auto l : {"ear_left", "ear_right", "brow_left", "brow_right", "nose_left", "nose_middle", "nose_right", "lip"})
+        if (location == l) return true;
+    return false;
+}
 
 std::vector<std::string_view> custom_cosmetic_category_slots(std::string_view category) {
     const auto c = lower(category);
@@ -690,10 +749,15 @@ std::size_t apply_custom_cosmetics(CasDb& db, std::span<const CustomCosmeticPack
             std::uint64_t model_id = 0;
             const CasDbModel* model = resolve(item, where, model_id);
             if (!model) continue;
+            const std::string list_slot = item.slot.empty() ? model->slot : item.slot; // ==== props ==== the list it goes in
+            if (model->slot == "Rostral" && item.slot.empty()) { // ==== props ==== a head lends its shape; it is never an item itself
+                say(where + "a head (" + model->name + ") stands under an item with its own mesh in another list (\"slot\"), not as a head of its own");
+                continue;
+            }
             if (!item.category.empty()) {
                 const auto slots = custom_cosmetic_category_slots(item.category);
-                if (std::find(slots.begin(), slots.end(), model->slot) == slots.end())
-                    say(where + "\"" + item.category + "\" does not match the model's slot " + model->slot + " (the model's slot is used)");
+                if (std::find(slots.begin(), slots.end(), list_slot) == slots.end())
+                    say(where + "\"" + item.category + "\" does not match the slot " + list_slot + " (that slot is used)");
             }
             const auto* l0 = lod0(*model);
             if (!l0 || l0->instances.empty()) { say(where + "the model " + model->name + " has no LOD 0 materials"); continue; }
@@ -790,7 +854,11 @@ std::size_t apply_custom_cosmetics(CasDb& db, std::span<const CustomCosmeticPack
             c.pack = pack.id;
             c.pack_name = pack.name;
             c.name = item.name;
-            c.slot = model->slot;
+            c.slot = list_slot;
+            c.location = item.location; // ==== props ====
+            c.key = item.key;
+            c.rope = item.rope;
+            c.over_clothes = item.over_clothes;
             c.image = item.image;
             c.thumbnail = item.thumbnail;
             c.model = model_id;
@@ -819,8 +887,21 @@ std::size_t apply_custom_cosmetics(CasDb& db, std::span<const CustomCosmeticPack
             say("loaded " + where + model->slot + " " + model->name + " (0x" + hex16(model_id) + "), from variant 0x" + hex16(base) +
                 ", item 0x" + hex16(material) + (c.styles.empty() ? std::string() : "; wear styles: " + style_names) +
                 (c.mesh.empty() ? std::string() : "; its own mesh " + c.mesh.filename().string()) +
-                (c.under_material ? " over " + model->name + " variant 0x" + hex16(c.under_material) : std::string()));
+                (c.under_material ? " over " + model->name + " variant 0x" + hex16(c.under_material) : std::string()) +
+                (c.slot != model->slot ? "; in the " + c.slot + " list" + (c.location.empty() ? std::string() : " (" + c.location + ")") : std::string()) +
+                (c.rope ? "; rope cloth" : "") + (c.over_clothes ? "; over the clothes" : ""));
             items.push_back(std::move(c));
+        }
+    // ==== props ==== a "style_of" entry joins the item it names (same pack): one grid entry, its wear styles in Edit Clothing
+    for (const auto& pack : packs)
+        for (const auto& item : pack.items) {
+            if (item.style_of.empty() || item.wear_style) continue;
+            auto self = std::find_if(items.begin(), items.end(), [&](const auto& c) { return c.pack == pack.id && c.key == item.key; });
+            if (self == items.end()) continue;
+            const auto parent = std::find_if(items.begin(), items.end(), [&](const auto& c) { return c.pack == pack.id && c.key == item.style_of; });
+            if (parent == items.end()) { say(pack.id + " \"" + item.name + "\": its item \"" + item.style_of + "\" did not load: listed as an item of its own"); continue; }
+            if (parent->slot != self->slot) { say(pack.id + " \"" + item.name + "\": not in the list of \"" + item.style_of + "\" (" + parent->slot + "): an item of its own"); continue; }
+            self->style_parent = parent->material;
         }
     // ==== mesh wear styles ==== (HOST, user 2026-11-29: "crop top is done have it has a option on the normal shirt as, it uses the
     // same uv as") a new model: the base model's copy (slot, attributes and every LOD's variants, the pack items made on it
@@ -890,10 +971,18 @@ std::size_t add_custom_cosmetic_parts(cac::PartDb& parts) {
     std::size_t added = 0;
     // the item's part (its wear-style group's default) and its wear styles' (the same group, listed under it in Edit Clothing)
     const auto add_part = [&](const cac::Part& base, const std::string& material, const std::string& group, bool primary,
-                              const std::string& thumbnail) {
+                              const std::string& thumbnail, const CustomCosmetic* item = nullptr) {
         cac::Part p = base;
         p.index = -1;
         p.material = material;
+        if (item) { // ==== props ==== another list than its model's: that slot, a piercing's place
+            for (int s = 0; s < cac::slot_count; ++s)
+                if (item->slot == cac::slot_name(s) && s != p.slot) {
+                    p.slot = s;
+                    p.flags[cac::is_skinned] = 0; // (a head or arms lending their skeleton and shape: the item is no skin of the body)
+                }
+            if (!item->location.empty()) p.fields[cac::location] = parts.add_string(item->location);
+        }
         p.cost = 0;
         p.flags[cac::is_colourizable] = 1; // ==== hex colours ==== (HOST) the colour row tints the whole image (cas_live_skater)
         p.flags[cac::is_default] = 0;
@@ -921,8 +1010,10 @@ std::size_t add_custom_cosmetic_parts(cac::PartDb& parts) {
                       << " is not in Edit Skater's part table (the game never lists it): not added\n";
             continue;
         }
-        const auto group = "ce_cosmetic_" + material, thumbnail = std::string(custom_cosmetic_thumbnail_prefix) + material;
-        add_part(*base, material, group, true, thumbnail);
+        // ==== props ==== a "style_of" entry: in its item's group, not its default (the grid shows the item, Edit Clothing the style)
+        const auto group = "ce_cosmetic_" + (c.style_parent ? hex16(c.style_parent) : material),
+                   thumbnail = std::string(custom_cosmetic_thumbnail_prefix) + material;
+        add_part(*base, material, group, c.style_parent == 0, thumbnail, &c);
         ++added;
         for (const auto& s : c.styles) // a style whose retail part is not in the table (a pack not installed) is left out
             if (const auto* style_base = parts.find(hex16(s.model), hex16(s.base_material));
@@ -980,7 +1071,7 @@ std::optional<CustomCosmeticShape> custom_cosmetic_shape(std::uint64_t model, st
     if (const auto* m = custom_cosmetic_model(model))
         return CustomCosmeticShape{m->mesh, m->skin_mesh, m->name, m->cloth, cloth_tag | (m->model & low48)};
     if (const auto* c = custom_cosmetic_by_material(material); c && !c->mesh.empty())
-        return CustomCosmeticShape{c->mesh, c->skin_mesh, c->name, c->cloth, cloth_tag | (c->material & low48)};
+        return CustomCosmeticShape{c->mesh, c->skin_mesh, c->name, c->cloth, cloth_tag | (c->material & low48), c->rope, c->over_clothes};
     return std::nullopt;
 }
 
@@ -1850,13 +1941,36 @@ CasPartGeometry build_custom_cosmetic_geometry(const std::filesystem::path& mesh
 }
 } // namespace skate3::assets
 
+// ==== props ==== (HOST) the height a pack mesh spans (its points' lowest and highest y, the game's space): an Edit Skater picture
+// of a prop, a belt or a piercing frames that band of the skater (cosmetic_preview's thumbnail; the lists' own bands are the slot's)
+namespace skate3::assets {
+std::optional<std::array<float, 2>> custom_cosmetic_mesh_heights(const std::filesystem::path& mesh_file) {
+    try {
+        const auto g = read_glb(mesh_file);
+        float lo = 1e9f, hi = -1e9f;
+        const auto* meshes = g.json.at("meshes");
+        if (!meshes || !meshes->arr()) return std::nullopt;
+        for (const auto& m : *meshes->arr())
+            if (const auto* prims = m.at("primitives"); prims && prims->arr())
+                for (const auto& prim : *prims->arr())
+                    if (const auto* attr = prim.at("attributes"); attr && attr->at("POSITION")) {
+                        const auto P = accessor(g, number(attr->at("POSITION")), 3);
+                        for (std::size_t i = 1; i < P.size(); i += 3) lo = std::min(lo, float(P[i])), hi = std::max(hi, float(P[i]));
+                    }
+        if (hi < lo) return std::nullopt;
+        return std::array<float, 2>{lo, hi};
+    } catch (const std::exception&) { return std::nullopt; }
+}
+} // namespace skate3::assets
+
 // ==== cloth ==== (HOST) a pack mesh as a ROPA effect (attach_custom_cosmetic_cloth).
 namespace skate3::assets {
-bool attach_custom_cosmetic_cloth(CasPartGeometry& g, std::uint64_t key, float sway) {
+bool attach_custom_cosmetic_cloth(CasPartGeometry& g, std::uint64_t key, float sway, bool rope) {
     auto& vs = g.model.vertices;
     if (vs.empty() || g.model.indices.size() < 3 || sway <= 0) return false;
-    // particles: the points within 2 mm of each other (union-find over a 2 mm grid)
-    constexpr float kWeld = 0.002f;
+    // particles: the points within 2 mm of each other (union-find over a 2 mm grid); ==== props ==== a rope's: only the points at
+    // the same place (its UV seams), 0.2 mm
+    const float kWeld = rope ? 0.0002f : 0.002f;
     std::vector<std::uint32_t> parent(vs.size());
     for (std::uint32_t i = 0; i < parent.size(); ++i) parent[i] = i;
     const auto root = [&](std::uint32_t i) { while (parent[i] != i) i = parent[i] = parent[parent[i]]; return i; };
@@ -1922,6 +2036,40 @@ bool attach_custom_cosmetic_cloth(CasPartGeometry& g, std::uint64_t key, float s
             if (a > b) std::swap(a, b);
             pairs.insert({a, b});
         }
+    std::size_t joins = 0;
+    if (rope) { // ==== props ==== each piece (a link, a wire, a pod) held to every piece it touches: their nearest points within 4 mm
+        std::vector<std::int32_t> piece(rest.size());
+        for (std::size_t p = 0; p < rest.size(); ++p) piece[p] = static_cast<std::int32_t>(p);
+        const auto piece_of = [&](std::int32_t p) { while (piece[static_cast<std::size_t>(p)] != p) p = piece[static_cast<std::size_t>(p)] = piece[static_cast<std::size_t>(piece[static_cast<std::size_t>(p)])]; return p; };
+        for (const auto& [a, b] : pairs) piece[static_cast<std::size_t>(piece_of(a))] = piece_of(b);
+        constexpr float kJoin = 0.004f;
+        const auto jcell = [&](float v) { return static_cast<std::int64_t>(std::floor(v / kJoin)); };
+        std::unordered_map<std::int64_t, std::vector<std::int32_t>> in_cell;
+        for (std::size_t p = 0; p < rest.size(); ++p)
+            in_cell[key3(jcell(rest[p][0]), jcell(rest[p][1]), jcell(rest[p][2]))].push_back(static_cast<std::int32_t>(p));
+        std::map<std::pair<std::int32_t, std::int32_t>, std::tuple<float, std::int32_t, std::int32_t>> best; // pieces -> nearest pair
+        for (std::size_t p = 0; p < rest.size(); ++p) {
+            const auto cx = jcell(rest[p][0]), cy = jcell(rest[p][1]), cz = jcell(rest[p][2]);
+            for (int dx = -1; dx <= 1; ++dx) for (int dy = -1; dy <= 1; ++dy) for (int dz = -1; dz <= 1; ++dz) {
+                const auto it = in_cell.find(key3(cx + dx, cy + dy, cz + dz));
+                if (it == in_cell.end()) continue;
+                for (const auto q : it->second) {
+                    const auto a = piece_of(static_cast<std::int32_t>(p)), b = piece_of(q);
+                    if (a >= b) continue; // (each pair of pieces once, from its lower piece)
+                    float d2 = 0;
+                    for (std::size_t k = 0; k < 3; ++k) { const float d = rest[p][k] - rest[static_cast<std::size_t>(q)][k]; d2 += d * d; }
+                    if (d2 > kJoin * kJoin) continue;
+                    auto& slot = best.try_emplace({a, b}, 1e9f, -1, -1).first->second;
+                    if (d2 < std::get<0>(slot)) slot = {d2, static_cast<std::int32_t>(p), q};
+                }
+            }
+        }
+        for (const auto& [k, v] : best) {
+            auto a = std::get<1>(v), b = std::get<2>(v);
+            if (a > b) std::swap(a, b);
+            if (pairs.insert({a, b}).second) ++joins;
+        }
+    }
     for (const auto& [a, b] : pairs) {
         float d2 = 0;
         for (std::size_t k = 0; k < 3; ++k) { const float d = rest[static_cast<std::size_t>(a)][k] - rest[static_cast<std::size_t>(b)][k]; d2 += d * d; }
@@ -1964,7 +2112,8 @@ bool attach_custom_cosmetic_cloth(CasPartGeometry& g, std::uint64_t key, float s
         g.authored_normal[i] = n;
     }
     std::cout << "CUSTOM_COSMETICS cloth 0x" << hex16(key) << ": " << rest.size() << " particles from " << vs.size() << " points, "
-              << pairs.size() << " links in " << e->distance.size() << " octets, sway " << sway * 100 << " cm at the hem\n";
+              << pairs.size() << " links in " << e->distance.size() << " octets, sway " << sway * 100 << " cm at the hem"
+              << (rope ? ", a rope (" + std::to_string(joins) + " pieces held together)" : std::string()) << '\n';
     ropa::Store::process().put(std::move(e));
     return true;
 }
@@ -2480,6 +2629,121 @@ CasPartGeometry trim_custom_cosmetic_under(const CasPartGeometry& under, const C
     }
     out.model.indices = std::move(kept); // (its vertices stay: their morphs and cloth particles keep their places)
     return out;
+}
+
+// ==== props ==== (HOST, 2026-12-04: the user's wired earbuds were modelled on a bare chest; with a T-shirt on, the wire's lower half
+// and its hanging pod were inside the shirt) a pack item worn over the clothes: every point the worn top or trousers cover is moved
+// out through them. "Covered": a ray from the body's axis out through the point (horizontal, from x 0, z -0.02: the spine) meets one
+// of `clothes`' faces within 10 cm beyond it; the point goes to the farthest such face along the ray (a garment's inside and outside
+// layers both passed) plus `clearance`. The moves are spread along the item (its points welded where they meet, 30 passes of
+// neighbour averages, never below a point's own need), so a wire bends over the collar instead of stepping, within 6 cm above the
+// highest covered point; a loose piece under 3 cm (a hanging pod) moves whole. Returns how many points moved.
+std::size_t drape_custom_cosmetic_over(CasPartGeometry& item, std::span<const CasPartGeometry* const> clothes, float clearance) {
+    auto& vs = item.model.vertices;
+    if (vs.empty() || clothes.empty()) return 0;
+    TriGrid grid(0.03f);
+    std::size_t faces = 0;
+    for (const auto* c : clothes) {
+        if (!c) continue;
+        const auto& m = c->model;
+        for (std::size_t t = 0; t + 2 < m.indices.size(); t += 3, ++faces)
+            grid.add({s_pos(m.vertices[m.indices[t]]), s_pos(m.vertices[m.indices[t + 1]]), s_pos(m.vertices[m.indices[t + 2]])});
+    }
+    if (!faces) return 0;
+    constexpr float kReach = 0.10f, kAxisZ = -0.02f;
+    // the welded points (a wire's UV seams) and their neighbours along the item's edges
+    std::vector<std::uint32_t> weld(vs.size());
+    {
+        std::map<std::array<std::int64_t, 3>, std::uint32_t> at;
+        for (std::uint32_t i = 0; i < vs.size(); ++i) {
+            const std::array<std::int64_t, 3> k{std::llround(vs[i].position[0] / 0.0002f), std::llround(vs[i].position[1] / 0.0002f),
+                                                std::llround(vs[i].position[2] / 0.0002f)};
+            weld[i] = at.try_emplace(k, i).first->second;
+        }
+    }
+    std::vector<std::vector<std::uint32_t>> next(vs.size());
+    const auto& idx = item.model.indices;
+    for (std::size_t t = 0; t + 2 < idx.size(); t += 3)
+        for (int k = 0; k < 3; ++k) {
+            const auto a = weld[idx[t + std::size_t(k)]], b = weld[idx[t + std::size_t((k + 1) % 3)]];
+            if (a != b) { next[a].push_back(b); next[b].push_back(a); }
+        }
+    // each welded point's need: out along its ray to past the farthest covering face
+    std::vector<V3s> need(vs.size(), V3s{}), move(vs.size(), V3s{});
+    std::vector<V3s> ray(vs.size(), V3s{});
+    std::size_t covered = 0;
+    for (std::uint32_t i = 0; i < vs.size(); ++i) {
+        if (weld[i] != i) continue;
+        const auto p = s_pos(vs[i]);
+        V3s dir{p[0], 0.f, p[2] - kAxisZ};
+        const float len = std::sqrt(s_dot(dir, dir));
+        if (len < 1e-4f) continue;
+        dir = s_mul(dir, 1.f / len);
+        ray[i] = dir;
+        float farthest = -1.f;
+        grid.around(s_add(p, s_mul(dir, kReach * 0.5f)), kReach, [&](const Tri& g) {
+            const float d = ray_triangle(p, dir, g);
+            if (d >= 0.f && d <= kReach) farthest = std::max(farthest, d);
+        });
+        if (farthest >= 0.f) { need[i] = s_mul(dir, farthest + clearance); move[i] = need[i]; ++covered; }
+    }
+    if (!covered) return 0;
+    for (int pass = 0; pass < 30; ++pass) {
+        std::vector<V3s> blended = move;
+        for (std::uint32_t i = 0; i < vs.size(); ++i) {
+            if (weld[i] != i || next[i].empty()) continue;
+            V3s sum = move[i];
+            for (const auto j : next[i]) sum = s_add(sum, move[j]);
+            blended[i] = s_mul(sum, 1.f / float(next[i].size() + 1));
+            const float own = std::sqrt(s_dot(need[i], need[i]));
+            if (own > 0) { // never less than its own need along its ray
+                const float along = s_dot(blended[i], ray[i]);
+                if (along < own) blended[i] = s_add(blended[i], s_mul(ray[i], own - along));
+            }
+        }
+        move = std::move(blended);
+    }
+    // the bend stays within 6 cm above the highest covered point: what hangs from higher up (the pods in the ears, a chain's belt
+    // loops) keeps its place
+    float top_covered = -1e9f;
+    for (std::uint32_t i = 0; i < vs.size(); ++i)
+        if (weld[i] == i && s_dot(need[i], need[i]) > 0) top_covered = std::max(top_covered, vs[i].position[1]);
+    for (std::uint32_t i = 0; i < vs.size(); ++i) {
+        if (weld[i] != i) continue;
+        const float above = vs[i].position[1] - top_covered;
+        if (above > 0) move[i] = s_mul(move[i], std::clamp(1.f - above / 0.06f, 0.f, 1.f));
+    }
+    // loose small pieces whole (their points' mean move)
+    {
+        std::vector<std::uint32_t> piece(vs.size());
+        for (std::uint32_t i = 0; i < vs.size(); ++i) piece[i] = weld[i];
+        const auto root = [&](std::uint32_t i) { while (piece[i] != i) i = piece[i] = piece[piece[i]]; return i; };
+        for (std::uint32_t i = 0; i < vs.size(); ++i) for (const auto j : next[i]) piece[root(i)] = root(j);
+        std::map<std::uint32_t, std::pair<V3s, V3s>> box; // lo, hi
+        std::map<std::uint32_t, std::pair<V3s, float>> mean;
+        for (std::uint32_t i = 0; i < vs.size(); ++i) {
+            const auto r = root(weld[i]);
+            const auto p = s_pos(vs[i]);
+            auto [it, fresh] = box.try_emplace(r, p, p);
+            for (std::size_t k = 0; k < 3; ++k) it->second.first[k] = std::min(it->second.first[k], p[k]), it->second.second[k] = std::max(it->second.second[k], p[k]);
+            auto& m = mean[r];
+            m.first = s_add(m.first, move[weld[i]]);
+            m.second += 1.f;
+        }
+        for (std::uint32_t i = 0; i < vs.size(); ++i) {
+            const auto r = root(weld[i]);
+            const auto span = s_sub(box[r].second, box[r].first);
+            if (std::sqrt(s_dot(span, span)) < 0.03f) move[weld[i]] = s_mul(mean[r].first, 1.f / mean[r].second);
+        }
+    }
+    std::size_t moved = 0;
+    for (std::uint32_t i = 0; i < vs.size(); ++i) {
+        const auto& m = move[weld[i]];
+        if (s_dot(m, m) < 1e-10f) continue;
+        for (std::size_t k = 0; k < 3; ++k) vs[i].position[k] += m[k];
+        ++moved;
+    }
+    return moved;
 }
 
 void clean_custom_cosmetic_skin(std::vector<std::pair<std::string, SkateTexture>>& textures) {

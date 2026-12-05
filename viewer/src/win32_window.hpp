@@ -24,6 +24,10 @@ public:
 
     // Processes pending messages; returns false once the window was closed.
     bool pump();
+    bool is_open() const { return open_; }
+    // ==== TAS tools ==== (HOST) a tool window (the TAS editor popped out): its close button only closes it (hidden, is_open() false),
+    // it does not end the game as the game window's does.
+    void set_ends_game(bool ends) { ends_game_ = ends; }
     render::NativeWindow native() const;
     std::uint32_t width() const { return width_; }
     std::uint32_t height() const { return height_; }
@@ -77,6 +81,7 @@ private:
     std::uint32_t width_{}, height_{};
     bool open_ = true, resized_ = false, minimized_ = false, right_button_ = false, borderless_ = false;
     bool closed_by_program_ = false; // ==== closing ==== close() posted the WM_CLOSE (not the player)
+    bool ends_game_ = true;          // ==== TAS tools ==== false: a tool window (set_ends_game)
     std::array<std::uint8_t, 64> saved_placement_{}; // WINDOWPLACEMENT before going borderless
     std::array<bool, 256> down_{}, pressed_{}, latched_{};
     std::wstring text_input_;

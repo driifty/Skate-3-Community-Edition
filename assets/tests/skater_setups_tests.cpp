@@ -61,6 +61,18 @@ void file_tests() {
     CHECK(with_photo.portrait && with_photo.portrait->width == 128 && with_photo.portrait->format == 0x18280086u &&
           with_photo.portrait->bytes == photo.bytes);
 
+    // ==== multi-select ==== / ==== tattoos ==== the host text (stacked rings / necklaces / tattoos, shop-item colours) rides after the
+    // portrait; files from before it (no trailer) read with an empty one, with or without a portrait
+    CHECK(with_photo.host.empty() && back.host.empty());
+    const auto legacy_with_photo = encode_skater_setup(setup); // portrait, no host: the older layout
+    setup.host = "part\tAccessory\t1\t2\nextra\tAccessory\t3\t4\ncolour\t13\t#112233\nstamp\t3\tt\t5\ntattoo\t1\t2\t0\t1\t-1\t-1\t6\tu\n";
+    const auto with_host = decode_skater_setup(encode_skater_setup(setup));
+    CHECK(with_host.host == setup.host && with_host.portrait && with_host.portrait->bytes == photo.bytes);
+    CHECK(encode_skater_setup(setup).size() == legacy_with_photo.size() + 4 + setup.host.size());
+    setup.portrait.reset();
+    const auto host_no_photo = decode_skater_setup(encode_skater_setup(setup));
+    CHECK(host_no_photo.host == setup.host && !host_no_photo.portrait);
+
     const auto throws = [](std::vector<std::uint8_t> bytes, std::string_view needle) {
         try {
             (void)decode_skater_setup(bytes);
@@ -98,6 +110,11 @@ void folder_tests() {
     const auto loaded = setups.load(a);
     CHECK(loaded && !loaded->record.male && loaded->record.style == 0);
     CHECK(setups.find_record(record(false, 0, 0.2f)) == a && !setups.find_record(record(true, 2, 0.9f)));
+    // ==== multi-select ==== the same record with other stacked items is another setup (swapping out must not lose them)
+    CHECK(!setups.find_record(record(false, 0, 0.2f), "extra\tAccessory\t3\t4\n"));
+    const auto stacked = setups.add({"Stacked", record(false, 0, 0.2f), std::nullopt, "extra\tAccessory\t3\t4\n"});
+    CHECK(setups.find_record(record(false, 0, 0.2f), "extra\tAccessory\t3\t4\n") == stacked && setups.find_record(record(false, 0, 0.2f)) == a);
+    CHECK(setups.load(stacked) && setups.load(stacked)->host == "extra\tAccessory\t3\t4\n" && setups.remove(stacked));
 
     // removing one leaves the others; a new one takes the next number, never a removed one's
     CHECK(setups.remove(a) && !setups.load(a));

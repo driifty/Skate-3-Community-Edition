@@ -84,7 +84,7 @@ class StartupMovie {
             // Native decoder truncates to i32 then stores low 16 bits. Host gain
             // is applied afterwards, matching the asset's recovered .8 volume.
             const auto sample=static_cast<std::int16_t>(static_cast<std::int32_t>(decoded[c][i]));
-            pcm.push_back(static_cast<std::int16_t>(static_cast<float>(sample)*volume));
+            pcm.push_back(static_cast<std::int16_t>(static_cast<float>(sample)*volume*skate3::viewer::audio::output_level())); // ==== output level ====
         }
     }
 public:

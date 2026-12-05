@@ -263,7 +263,8 @@ struct ScoreState {
     float pre_multiplied_hud_score = 0;
     int session_points = 0, line_points_int = 0, sequence_points = 0, trick_points = 0, hud_points = 0, finished_sequence_points = 0;
     // ==== clean bonus HUD (port only, research/SCORE_PARITY_CLIPS.md Round 8) ==== the trick HUD's active number and line
-    // score for this tick. Normally hud_points / line_points_int. On a tick where the landed air's reward (clean x1.1,
+    // score for this tick. Normally pre_multiplied_hud_score (TU3's Scoring2 +0x24: the combo times the multiplier in play,
+    // what the HUD shows; Round 10) / line_points_int. On a tick where the landed air's reward (clean x1.1,
     // sketchy x0.9, manual, grind...) and the combo's bank both happen (the reward's two-tick delay ends on the third ground
     // tick, the same tick a four-wheel landing stops being sequence worthy), they are the rewarded combo and the line
     // before the bank, so the HUD shows the bonus in the active number first (retail: "1,767 -> 1,922 CLEAN") and the bank

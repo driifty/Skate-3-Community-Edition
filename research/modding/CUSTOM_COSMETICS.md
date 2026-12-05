@@ -409,6 +409,8 @@ Every alias resolving to a part with a loadable texture is checked by ctest `cus
 | `sunglasses_female` | Glasses | aviator sunglasses (female) | `aviator_sunglasses_female` | `0xe30984fc8ff1eef4` |
 | `undershirt_male` | InnerTorso | the tee under an open top (male) | `shortsleeve_tshirt_medium_hem_inner_male` | `0xae9ed937cdae2b01` |
 | `undershirt_female` | InnerTorso | the tee under an open top (female) | `shortsleeve_tshirt_medium_inner_female` | `0x99682ac8c94c94ac` |
+| `head_female` | Rostral | the female head: a prop worn on the head stands on it (needs `slot` and a mesh) | `female_thin_head` | `0xf2fdb9aa8ec6271c` |
+| `head_male` | Rostral | the male head: a prop worn on the head stands on it (needs `slot` and a mesh) | `head_mesh` | `0x9461df2eb3d482dc` |
 
 **Marquee props and item codes (HOST, user 2026-12-02: "expose the cigerette and blackpack by name in the custom cosmetics then allow
 any of the skate 1-2 or marquee available with the right code").** open_cas_sources merges the Skate 2 / Skate 1 cas_dbs and
@@ -493,6 +495,59 @@ image), `shortsleeve_male` 0x2c7f381700171971 (512 x 512), `jeans_male` 0x2c7f38
   index -> RetailScreen::image_assets_) is a `cosmetic-` thumbnail. The DLC filter is unchanged (it reads DlcID).
 - Checked 2026-11-26: the user's 4096 PBR shirt (8 views, torso camera), the example deck (Boards camera: graphic, then grip),
   showcase jeans (legs) and cap (head); the launcher page drives the same run through QProcess (offscreen capture).
+
+## 2c. Props: other lists, gender copies, wear styles of a pack item, ropes (P: HOST, user 2026-12-04: "right got alot of props
+## added, make these work, all of them are gender nuetral but some might need slightly changing to work with men and women, for the
+## chain and the headphone wires add stiff physics shi thats on the hair but like stiffer as its a chain and the wire")
+
+The user modelled headphones (on the head, round the neck), AirPods (both, left, right), wired earbuds (both in, one out: its pod
+hangs on its wire), a wallet chain (1-3 strands: link cards instanced along curves by geometry nodes), gloves (full, fingerless)
+and piercings (septum ring, nose stud, ear studs, brow bar, lip ring) around their own skater in a workspace .blend
+(`cosmetic_garments.py workspace`). Asked (AskUserQuestion): headphones and earbuds in Props, the chains in Belts, the variants as
+"One item, wear styles".
+
+- R (cosmetics tool `list`, 2026-12-04): Skate 3's cas_db has no Belt and no Piercings model at all (the Belts list holds Skate 1's
+  belts, which only a machine with Skate 1's data has); Equipment holds only the marquee characters' props. Skate 3's part table
+  has the Piercings slot and Edit Skater's menu table has the Piercings menu (rows per place, cameras), but no menu of the game
+  opens it (no option lists 33) and no part carries a place for the Lip row.
+- R (rig JSON of the two genders' bodies): every joint of the female and the male skeleton binds at the same place (Hips 0.921,
+  Head 1.585, LeftHandIndex3 ...): only the surfaces differ. The user's own skater's body sliders moved her head under 2 mm and
+  her hips under 6 mm off the neutral body, so her workspace is used as the neutral female.
+- P: `"slot"` puts an item with its own mesh in another list (custom_cosmetic_target_slot: Equipment, Belt, Piercings, WristItem,
+  Accessory, Jewellery, Glasses: never a garment's slot); its part is a copy of the model's part moved to that slot (not skinned),
+  `"location"` its piercing place. The model lends skeleton binds, body-shape targets (nearest base vertex) and gender: the head
+  of the gender for what the head wears (piercings follow the face sliders), the jeans for the chain, a watch for the gloves.
+  One pack entry per gender, each with its own mesh (the gender's base model shows it only to that gender).
+- P: `"style_of"`: the entry's part joins the named entry's wear-style group, not its default; PruneWearStyles folds a pack
+  item's groups in every list (the game's own parts there keep every entry); in the multi-select lists (now with the piercings)
+  the toggle, the worn tick and Edit Clothing's style row act on the item worn in any of its styles, and a list of one piercing
+  place removes only its own.
+- P: Back Alley Pete's lists row 33 (Piercings) after the tattoos; f_lip takes `location == "lip"`.
+- P: `"rope"`: attach_custom_cosmetic_cloth without the 2 mm weld (a 1 mm wire's round would be one point: every vertex takes its
+  particle's place) and with each loose piece held to every piece it touches (their nearest points within 4 mm); 2.5 cm sway
+  unless `"cloth"` says (the pack: earbuds 2 cm, chain 3 cm); the top 3.5 cm fixed as for cloth (the pods in the ears, the chain's
+  two ends at the belt).
+- P: `"over_clothes"` (drape_custom_cosmetic_over, at the skater's build, cached per item, clothes and gender): a ray from the
+  body's axis (x 0, z -0.02) out through each point; a point the worn top / trousers cover (any face within 10 cm beyond it) goes
+  past the farthest face + 4 mm; the moves are averaged along the item (30 passes, never under a point's own need), only up to 6 cm
+  above the highest covered point, pieces under 3 cm whole; the rope / cloth effect is then built on the draped shape (its own key
+  per outfit). Measured: a female tee sits 2.5 cm (median) off the chest, a hoodie 5 cm, so no fixed lift suits both bare skin and
+  clothes (the user's skater wears an off-shoulder top). Test build: the left-out earbud wire 1112 of 1628 points moved over a tee.
+- P: the wallet chain was link cards (one quad per link, a black ring cut out of chainlink.png by its alpha; the user's material is
+  silver, metallic, the image only its alpha): in the game it did not show at all, with the cloth on or off. The cut-out keeps alpha
+  over a half; the texture's smaller levels average a thin ring under that, so every link was cut. cosmetic_props.py `links` makes
+  each card a real oval tube in its plane (32 points, 8 x 4 faces; the alternating flat / on-edge links are the user's own
+  instancing), silver, metallic 1, roughness 0.22: 80 links a strand, 5,120 triangles.
+- P: Edit Skater pictures of props, belts and piercings: the band of the skater the item's mesh spans (custom_cosmetic_mesh_heights,
+  the skater about 1.76 m, 3 cm or more around it, at least 10 % of the height); previews: piercings and glasses on the head
+  camera, belts on the legs', wrist items on the wrist list's.
+- P: a custom-mesh wrist item trims the arm under it (trim_custom_cosmetic_covered, 1.5 cm): a hand would come through a glove
+  as it bends, and a man's hand is a little bigger than the one the glove was made on.
+- P: `tools/blender/cosmetic_props.py` + a spec beside the .blend (`Custom textures\items\props_spec.json`): each style's objects
+  realised (instances, curves, modifiers), weighted (rigid / pieces / skin from the gender's body), the other gender's copy fitted
+  (each point's signed distance to the first body kept to the second, the change smoothed over the item, small pieces whole;
+  measured: the chain sank 1.2 cm into the man's jeans, the ear studs floated 4 mm off his ears), flat PBR swatches from the
+  objects' Principled values, info.json. 42 entries (13 items, their styles, both genders).
 
 ## 3. Checks
 

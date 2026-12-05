@@ -810,7 +810,7 @@ const std::array<MenuDef, CasSession::FeState::menu_count> kMenus{{
     {"TeamGraphicThumbnails", "ID_CAC_THUMBNAILS_TITLE", 6, 1, 1, 2, {}},
     {"EditSkaterMain", "ID_CAC_EDITSKATER_TITLE", 3, 0, 1, 1, {0, 1, 46, 47, 48}},
     {"EditSkaterStyle", "ID_CAC_SKATE_STYLE_TITLE", 2, 0, 2, 0, {49, 50, 51, 52, 55, 54, 53}},
-    {"BackAlleyPete", "ID_CAC_BODY_MODIFICATION_TITLE", 0, 2, 1, 2, {56, 57, 59, 58, 75, 61, 60, 19, 20}},
+    {"BackAlleyPete", "ID_CAC_BODY_MODIFICATION_TITLE", 0, 2, 1, 2, {56, 57, 59, 58, 75, 61, 60, 19, 20}}, // (rows: set_screen_state m_body_mods)
     {"Skin", "ID_CAC_SKIN_TITLE", 3, 2, 2, 0, {62, 116, 117, 118, 119, 96}},
     {"BodyShape", "ID_CAC_BODY_SHAPE_TITLE", 3, 2, 2, 0, {122, 64, 97}}, // ==== body base ==== (HOST) 122 Body first
     {"Hair", "ID_CAC_HAIR_TITLE", 3, 2, 2, 0, {65, 66, 116, 117, 118, 119, 96}},
@@ -1686,6 +1686,85 @@ bool CasSession::set_source(CosmeticSource source, bool on) {
     return true;
 }
 
+namespace {
+std::string read_text(const std::filesystem::path& file) {
+    skate3::io::ifstream in(file);
+    std::string text;
+    for (std::string line; std::getline(in, line);) text += line + '\n';
+    return text;
+}
+// ==== skater setups ==== (HOST) the lines of a readable record (record.txt) that the profile save cannot hold, which apply_host_overlay
+// reads: ==== multi-select ==== each multi-select slot's first part (its extras are worn only with it) and the extras ("part" / "extra");
+// ==== hex colours ==== every "colour" line; ==== tattoos ==== the zones' own tattoo stamps (keys 3 / 4: the other tattoos are worn only
+// with them) and the other tattoos ("tattoo").
+std::string host_overlay_text(const PartDb& parts, const std::string& record_txt) {
+    std::istringstream in(record_txt);
+    std::string out;
+    for (std::string line; std::getline(in, line);) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const auto c = split(line, '\t');
+        bool keep = (c.size() >= 3 && c[0] == "colour") || (c.size() >= 9 && c[0] == "tattoo") ||
+                    (c.size() == 4 && c[0] == "stamp" && (c[1] == "3" || c[1] == "4"));
+        if (c.size() >= 4 && (c[0] == "part" || c[0] == "extra")) {
+            const auto* p = parts.find(c[2], c[3]);
+            keep = p && multi_slot(p->slot);
+        }
+        if (keep) out += line + '\n';
+    }
+    return out;
+}
+// ==== hex colours ==== (HOST) the colours 13..20 (shoes and the other shop items): the profile save has no slot for them, the readable
+// record keeps them. A hex colour of 0..12 it keeps too where the save holds that colour's nearest preset (a preset picked for an item
+// tinted whole is stored as hex, and a hex within 1.5 / 255 of a preset reads back as the preset). ==== multi-select ==== (HOST) the same
+// for the rings and necklaces worn beside a slot's first, ==== tattoos ==== (HOST) and for the tattoos worn beside a zone's own one.
+// `text` is a readable record or its host_overlay_text; it goes over a record read from the save (the profile's skater, or a saved
+// setup's: research/SKATER_SETUPS.md).
+void apply_host_overlay(Record& record, const PartDb& parts, const AttribDb& attrib, const std::string& text) {
+    std::istringstream txt(text);
+    std::array<bool, slot_count> first_matches{}; // ==== multi-select ==== the readable record's first part of a slot is the save's
+    std::map<int, std::string> txt_stamps;        // ==== tattoos ==== the readable record's own stamps (key -> path)
+    std::vector<Record::Tattoo> txt_tattoos;
+    for (std::string line; std::getline(txt, line);) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const auto c = split(line, '\t');
+        if (c.size() == 4 && c[0] == "stamp") { txt_stamps[std::atoi(c[1].c_str())] = c[2]; continue; }
+        if (c.size() >= 9 && c[0] == "tattoo" && (c[1] == "1" || c[1] == "2")) {
+            try {
+                txt_tattoos.push_back({std::atoi(c[1].c_str()), std::atoi(c[2].c_str()),
+                                       {std::stof(c[3]), std::stof(c[4]), std::stof(c[5]), std::stof(c[6])}, c[8], c[7]});
+            } catch (const std::exception&) {} // a placement that is not a number: that tattoo is left off
+            continue;
+        }
+        if (c.size() >= 4 && (c[0] == "part" || c[0] == "extra")) {
+            // the save holds only a slot's first ring / necklace: the others of the readable record are worn with it as
+            // long as it is still the save's (another save's record.txt adds nothing)
+            if (const auto* p = parts.find(c[2], c[3]); p && multi_slot(p->slot)) {
+                auto& ok = first_matches[static_cast<std::size_t>(p->slot)];
+                auto& extra = record.extras[static_cast<std::size_t>(p->slot)];
+                if (c[0] == "part") ok = record.installed[static_cast<std::size_t>(p->slot)] == p->index;
+                else if (ok && record.installed[static_cast<std::size_t>(p->slot)] != p->index && std::find(extra.begin(), extra.end(), p->index) == extra.end())
+                    extra.push_back(p->index);
+            }
+            continue;
+        }
+        if (c.size() < 3 || c[0] != "colour") continue;
+        const int z = std::atoi(c[1].c_str());
+        if (z < 0 || z >= colour_slot_count) continue;
+        auto& now = record.colours[static_cast<std::size_t>(z)];
+        if (z >= shoes_colour_slot) now = c[2];
+        else if (hex_colour(c[2]) && z != 7 && z != 8)
+            if (const auto* near = colour_preset(attrib, z, c[2]); now == c[2] || (near && near->name == now)) now = c[2];
+    }
+    // ==== tattoos ==== the save holds a zone's own tattoo only: the readable record's other tattoos of that zone are worn with it as long
+    // as it is still the save's (another save's record.txt adds none)
+    for (const auto& t : txt_tattoos) {
+        const int key = t.zone == 1 ? 3 : 4;
+        const auto* own = record.stamp(key);
+        if (const auto at = txt_stamps.find(key); own && at != txt_stamps.end() && at->second == own->path) record.tattoos.push_back(t);
+    }
+}
+} // namespace
+
 bool CasSession::unlocked(std::uint32_t category, std::string_view name) const {
     if (category == unlock_clothing_sponsor && cac::port_code_gated_unlock(name)) return true; // PORT POLICY (cas_unlock_policy.hpp)
     const auto hash = native_unlock_name_hash(name);
@@ -1783,50 +1862,7 @@ bool CasSession::ensure_loaded() {
     } catch (const std::exception& e) {
         std::cout << "CAS_SAVE the profile's skater is not used: " << e.what() << '\n';
     }
-    if (have) { // ==== hex colours ==== (HOST) the colours 13..20 (shoes and the other shop items): the profile save has no slot for
-        // them, the readable record keeps them. A hex colour of 0..12 it keeps too where the save holds that colour's nearest preset
-        // (a preset picked for an item tinted whole is stored as hex, and a hex within 1.5 / 255 of a preset reads back as the preset)
-        skate3::io::ifstream txt(record_path);
-        std::array<bool, slot_count> first_matches{}; // ==== multi-select ==== (HOST) the readable record's first part of a slot is the save's
-        std::map<int, std::string> txt_stamps;        // ==== tattoos ==== (HOST) the readable record's own stamps (key -> path)
-        std::vector<cac::Record::Tattoo> txt_tattoos;
-        for (std::string line; std::getline(txt, line);) {
-            if (!line.empty() && line.back() == '\r') line.pop_back();
-            const auto c = split(line, '\t');
-            if (c.size() == 4 && c[0] == "stamp") { txt_stamps[std::atoi(c[1].c_str())] = c[2]; continue; }
-            if (c.size() >= 9 && c[0] == "tattoo" && (c[1] == "1" || c[1] == "2")) {
-                txt_tattoos.push_back({std::atoi(c[1].c_str()), std::atoi(c[2].c_str()),
-                                       {std::stof(c[3]), std::stof(c[4]), std::stof(c[5]), std::stof(c[6])}, c[8], c[7]});
-                continue;
-            }
-            if (c.size() >= 4 && (c[0] == "part" || c[0] == "extra")) {
-                // the save holds only a slot's first ring / necklace: the others of the readable record are worn with it as
-                // long as it is still the save's (another save's record.txt adds nothing)
-                if (const auto* p = parts.find(c[2], c[3]); p && multi_slot(p->slot)) {
-                    auto& ok = first_matches[static_cast<std::size_t>(p->slot)];
-                    auto& extra = record.extras[static_cast<std::size_t>(p->slot)];
-                    if (c[0] == "part") ok = record.installed[static_cast<std::size_t>(p->slot)] == p->index;
-                    else if (ok && record.installed[static_cast<std::size_t>(p->slot)] != p->index && std::find(extra.begin(), extra.end(), p->index) == extra.end())
-                        extra.push_back(p->index);
-                }
-                continue;
-            }
-            if (c.size() < 3 || c[0] != "colour") continue;
-            const int z = std::atoi(c[1].c_str());
-            if (z < 0 || z >= colour_slot_count) continue;
-            auto& now = record.colours[static_cast<std::size_t>(z)];
-            if (z >= shoes_colour_slot) now = c[2];
-            else if (hex_colour(c[2]) && z != 7 && z != 8)
-                if (const auto* near = colour_preset(attrib, z, c[2]); now == c[2] || (near && near->name == now)) now = c[2];
-        }
-        // ==== tattoos ==== (HOST) the save holds a zone's own tattoo only: the readable record's other tattoos of that zone are worn with
-        // it as long as it is still the save's (another save's record.txt adds none)
-        for (const auto& t : txt_tattoos) {
-            const int key = t.zone == 1 ? 3 : 4;
-            const auto* own = record.stamp(key);
-            if (const auto at = txt_stamps.find(key); own && at != txt_stamps.end() && at->second == own->path) record.tattoos.push_back(t);
-        }
-    }
+    if (have) apply_host_overlay(record, parts, attrib, read_text(record_path)); // ==== hex colours ==== / ==== multi-select ==== / ==== tattoos ==== (HOST)
     if (!have && record.load(record_path, parts)) {
         skate3::io::ifstream txt(record_path);
         for (std::string line; std::getline(txt, line);) {
@@ -2199,12 +2235,14 @@ std::optional<CacRecordData> CasSession::slot_record(int slot) const {
     if (!data || !data->unparsed.empty() || !cac_record_valid(*data)) return std::nullopt;
     return data;
 }
-std::optional<std::string> CasSession::record_text(const CacRecordData& data) const {
+std::optional<std::string> CasSession::record_text(const CacRecordData& data, const std::string& host) const {
     if (!loaded || !data.unparsed.empty() || !cac_record_valid(data)) return std::nullopt;
     auto r = record_from_save(data, parts, attrib, morph_defaults(attrib));
     default_unloaded_foreign(parts, data, r); // ==== foreign cosmetics ====
+    apply_host_overlay(r, parts, attrib, host); // ==== skater setups ==== (HOST) the stacked items and shop-item colours the save cannot hold
     return record_profile_text(parts, attrib, corrected_record(parts, attrib, std::move(r), true));
 }
+std::string CasSession::saved_host_text() const { return loaded ? host_overlay_text(parts, read_text(record_path)) : std::string(); }
 std::string CasSession::profile_text_without(unsigned missing) const {
     if (!loaded || !missing) return {};
     auto r = built(true);
@@ -2223,7 +2261,7 @@ std::optional<std::string> CasSession::slot_profile_text(int slot) const {
     const auto data = slot_record(slot);
     return data ? record_text(*data) : std::nullopt;
 }
-bool CasSession::swap_in(const CacRecordData& data) {
+bool CasSession::swap_in(const CacRecordData& data, const std::string& host) {
     if (!loaded || !profile || !data.unparsed.empty() || !cac_record_valid(data)) return false;
     try {
         auto cac = profile->skaters().value_or(CacBackEndData{});
@@ -2236,6 +2274,8 @@ bool CasSession::swap_in(const CacRecordData& data) {
     }
     record = record_from_save(data, parts, attrib, morph_defaults(attrib));
     default_unloaded_foreign(parts, data, record); // ==== foreign cosmetics ==== a setup's item of a game not set up here
+    apply_host_overlay(record, parts, attrib, host); // ==== skater setups ==== its stacked rings / necklaces / tattoos and shop-item colours
+    record.save(record_path, parts); // the readable mirror is the swapped-in skater's now (else the last one's extras and colours would apply)
     undo = record;
     closet = {};
     preview = -1;
@@ -2710,7 +2750,7 @@ bool CreateSkaterScreen::accept(int f, const Part& p) const {
     case f_nose_left: return field(location) == "nose_left";
     case f_nose_middle: return field(location) == "nose_middle";
     case f_nose_right: return field(location) == "nose_right";
-    case f_lip: return false; // Lip Piercings: no part carries a lip location (I)
+    case f_lip: return field(location) == "lip"; // Lip Piercings: no part of the game carries a lip location (I); ==== props ==== a pack's do
     case f_hair_style: return field(hair_model_type) == "full";
     case f_eyebrow_style: case f_facial_hair_style: { // 0x825F3DA8 / 0x825F3F38: heads like the current one but this style
         if (!cur || p.source != cur->source) return false; // ==== body base ==== (HOST) the heads of the body's game
@@ -2759,14 +2799,21 @@ void CreateSkaterScreen::update_parts_list(bool by_source) { // UpdatePartsList 
     std::vector<int> pruned;
     if (!parts_.empty()) {
         const int slot = db.parts[static_cast<std::size_t>(parts_.front())].slot;
-        if (slot != skate_board && slot != pants && slot != hat && slot != outer_torso) pruned = parts_;
+        // ==== props ==== (HOST) in the other lists a pack item's wear styles ("style_of": headphones on the head / round the neck)
+        // fold the same way; the game's own parts there keep every entry (their groups were never folded)
+        const bool retail_folded = slot == skate_board || slot == pants || slot == hat || slot == outer_torso;
+        const bool any_pack_styles = !retail_folded && std::any_of(parts_.begin(), parts_.end(), [&](int i) {
+            const auto& p = db.parts[static_cast<std::size_t>(i)];
+            return custom_part(p) && !p.flag(is_default_wear_style);
+        });
+        if (!retail_folded && !any_pack_styles) pruned = parts_;
         else {
             std::vector<std::uint16_t> seen;
             std::vector<int> kept;
             for (const int i : parts_) {
                 const auto& p = db.parts[static_cast<std::size_t>(i)];
                 const auto k = db.wear_style_group(p);
-                if (k == missing16) { pruned.push_back(i); continue; }
+                if (k == missing16 || (!retail_folded && !custom_part(p))) { pruned.push_back(i); continue; }
                 if (std::find(seen.begin(), seen.end(), k) == seen.end()) {
                     seen.push_back(k);
                     if (!p.flag(is_default_wear_style)) { kept.push_back(i); continue; }
@@ -2879,7 +2926,9 @@ void CreateSkaterScreen::toggle_worn(int part) {
     auto& rec = s_.record;
     const auto& p = s_.parts.parts[static_cast<std::size_t>(part)];
     auto worn = rec.worn(p.slot);
-    if (const auto at = std::find(worn.begin(), worn.end(), part); at != worn.end()) worn.erase(at); // a selected one turns off
+    // a selected one turns off; ==== props ==== (HOST) so does the item worn in another of its wear styles (its grid entry is its default)
+    if (const auto at = std::find_if(worn.begin(), worn.end(), [&](int w) { return same_item(s_.parts, w, part); }); at != worn.end())
+        worn.erase(at);
     else {
         // the first one worn starts in its own colours, as a newly worn item does (wear); the next ones take the slot's colour
         if (worn.empty() && whole_tint_part(p))
@@ -2899,7 +2948,8 @@ void CreateSkaterScreen::remove_listed() {
         if (filter_slot(part_filter_, sl)) slot = sl;
     if (slot < 0) return;
     auto worn = rec.worn(slot);
-    worn.clear(); // the lot: every ring / necklace worn
+    // the lot: every ring / necklace worn; ==== props ==== (HOST) a list of one place (Left Ear ...) only its own
+    std::erase_if(worn, [&](int w) { return accept(part_filter_, s_.parts.parts[static_cast<std::size_t>(w)]); });
     rec.set_worn(slot, worn);
     s_.preview = -1;
     changed();
@@ -2934,9 +2984,9 @@ std::string CreateSkaterScreen::part_status(int part) const { // GetPartStatus 0
     if (part < 0) return "none";
     const auto& db = s_.parts;
     const auto& p = db.parts[static_cast<std::size_t>(part)];
-    if (multi_slot(p.slot)) // ==== multi-select ==== (HOST) any of the ones worn
+    if (multi_slot(p.slot)) // ==== multi-select ==== (HOST) any of the ones worn (==== props ==== in any of its wear styles)
         for (const int w : s_.record.worn(p.slot))
-            if (w == part) return "owned";
+            if (same_item(db, w, part)) return "owned";
     // ==== undershirt ==== (HOST) in the undershirt list the T-shirt shown under the top is the worn one
     const int worn = picking_undershirt() ? worn_undershirt_tee() : s_.record.installed[static_cast<std::size_t>(p.slot)];
     if (worn == part) return "owned";
@@ -3154,6 +3204,9 @@ void CreateSkaterScreen::set_screen_state(int menu) { // SetScreenState 0x82600A
         options = {56, 57, 59, 58, 75, 61};
         if (s_.record.male) options.push_back(60); // facial hair: males only
         options.insert(options.end(), {19, 20});
+        // ==== props ==== (HOST, user 2026-12-04) the game's Piercings menu after the tattoos, when a pack brings piercings (Skate 3
+        // ships none and no menu of the game opens it)
+        if (!db.by_slot[piercings].empty()) options.push_back(33);
         s_.camera_key = s_.body_key = kStanding;
         break;
     case m_main:
@@ -3176,7 +3229,10 @@ void CreateSkaterScreen::set_screen_state(int menu) { // SetScreenState 0x82600A
         }
         if (cur && cur->slot != skate_board && wear_alternates(current_part_).size() > 1) {
             const auto alts = wear_alternates(current_part_);
-            wear_index_ = static_cast<int>(std::find(alts.begin(), alts.end(), installed(cur->slot)) - alts.begin());
+            int on = installed(cur->slot);
+            if (multi_slot(cur->slot)) // ==== props ==== (HOST) the style of this item that is worn
+                for (const int w : s_.record.worn(cur->slot)) if (same_item(db, w, current_part_)) on = w;
+            wear_index_ = static_cast<int>(std::find(alts.begin(), alts.end(), on) - alts.begin());
             if (wear_index_ >= static_cast<int>(alts.size())) wear_index_ = 0;
             options.push_back(99);
         }
@@ -3926,7 +3982,16 @@ std::string CreateSkaterScreen::string_value(int index) const { // GetStringValu
         for (const auto* p : presets())
             if ((preset_male(*p) == s_.record.male || preset_number(*p) == 0) && preset_number(*p) == preset_) return s_.attrib.field(*p, "Hash_D0D7CE67D4A27FD6");
         return "ID_CAC_PRESET_CUSTOM";
-    case 99: return "ID_CAC_WEAR_STYLE_OPTION_" + std::to_string(wear_index_ + 1);
+    case 99: { // ==== props ==== (HOST) the styles of a pack item made of entries of its own ("style_of": "AirPod (left)",
+        // "Headphones (around the neck)") by their names; the game's styles (and a print's on the game's other models) by number
+        const auto alts = wear_alternates(current_part_);
+        std::vector<const CustomCosmetic*> own;
+        for (const int a : alts) own.push_back(custom_cosmetic_by_material(db.parts[static_cast<std::size_t>(a)].material));
+        const bool named = !own.empty() && std::all_of(own.begin(), own.end(), [](const auto* c) { return c && !c->name.empty(); }) &&
+                           std::set<const CustomCosmetic*>(own.begin(), own.end()).size() == own.size();
+        if (named && wear_index_ >= 0 && static_cast<std::size_t>(wear_index_) < own.size()) return "#" + own[static_cast<std::size_t>(wear_index_)]->name;
+        return "ID_CAC_WEAR_STYLE_OPTION_" + std::to_string(wear_index_ + 1);
+    }
     case 119: { // ==== hex colours ==== the colour as #RRGGBB (the sliders' while they move)
         const int slot = menu_colour_slot(top());
         if (slot < 0) return "#";
@@ -4082,7 +4147,19 @@ void CreateSkaterScreen::step_value(int o, int dir) { // ReceiveInput 0x825FC7E8
         if (alts.empty()) break;
         const int n = static_cast<int>(alts.size());
         wear_index_ = ((wear_index_ + dir) % n + n) % n;
-        wear(alts[static_cast<std::size_t>(wear_index_)]);
+        const int pick = alts[static_cast<std::size_t>(wear_index_)];
+        if (const int sl = s_.parts.parts[static_cast<std::size_t>(pick)].slot; multi_slot(sl)) {
+            // ==== props ==== (HOST) a multi-select list's item (headphones among the props): its style in its place, the others stay
+            auto worn = s_.record.worn(sl);
+            const auto at = std::find_if(worn.begin(), worn.end(), [&](int w) { return same_item(s_.parts, w, pick); });
+            if (at != worn.end()) *at = pick;
+            else worn.push_back(pick);
+            s_.record.set_worn(sl, worn);
+            s_.preview = -1;
+            changed();
+            break;
+        }
+        wear(pick);
         // ==== undershirt ==== (HOST) a style that opens the top adds the Undershirt row, one that closes it takes it away
         if (wants_undershirt(s_.parts.parts[static_cast<std::size_t>(alts[static_cast<std::size_t>(wear_index_)])]) !=
             (std::find(menus_[m_wear_styles].options.begin(), menus_[m_wear_styles].options.end(), 120) != menus_[m_wear_styles].options.end()))

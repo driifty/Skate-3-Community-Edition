@@ -301,9 +301,9 @@ public:
     }
 };
 
-// ==== Graphics Overhaul ==== dynamic lighting, dynamic shadows, custom HDRI skies, street lamps and a debug camera.
-//  * Game Settings > Mods > Graphics Overhaul groups lighting, sky, enhancements, editing tools and saved presets.
-//  * Control Settings > Debug Camera: when On, D-pad Left + right stick click together (or F2) flies the free camera (TU3's Manual Cam).
+// ==== Graphics Overhaul ==== dynamic lighting, dynamic shadows, custom HDRI skies, street lamps and water.
+//  * Game Settings > Mods > Graphics Overhaul groups lighting, sky, water, enhancements, editing tools and saved presets.
+//  * Control Settings > Debug Camera is the game's own since 1.12.0 (main.cpp); the editors below still fly that camera.
 //  * An .hdr or .exr panorama dropped on the game window is copied into local/mod-data/graphics-overhaul/skies and shown at once.
 //  * Street lamp lists per district: the game finds street lamps by shape when a map loads; a list replaces them. The player's own
 //    (local/mod-data/graphics-overhaul/lamps/<District>.txt, written by the Lamp Editor) wins over the one built into the game
@@ -347,7 +347,7 @@ class GraphicsOverhaul final : public Mod {
     using Lights = std::vector<Light>;
 
     struct Settings {
-        bool lighting = false, shadows = true, sky_lighting = true, debug_camera = false, reflections = true;
+        bool lighting = false, shadows = true, sky_lighting = true, reflections = true;
         bool skin = true;            // Subsurface Skin: the skater's skin scatters light (map.frag host_skin_scatter)
         bool detail = true;          // Surface Detail: custom maps' normal, mask and height maps (parallax occlusion; map.frag host_detail)
         bool occlusion = true;       // Ambient Occlusion: the Skater XL maps' own (their post-processing profile; ambient_occlusion.frag)
@@ -363,21 +363,25 @@ class GraphicsOverhaul final : public Mod {
         bool lamp_editor = false;    // not saved: off at every start
         std::string fog = "light";   // "off", "light", "medium" or "heavy"
         double bloom = 5;            // the halo around lit lamps at night: 0 (off) .. 10, 5 = the default
-        // Water (render/host_sky.hpp HostLighting::water): the sea's own shader, the planar reflection's size (0 low .. 3 ultra)
-        // and the sea's parts; Water Quality sets them all (kWaterPresets), each can be changed after (the quality reads Custom).
+        // Water (render/host_sky.hpp HostLighting::water): the overhaul's water at all (Water Shader; off: the game's own water),
+        // the sea's own shader, the planar reflection's size (0 low .. 3 ultra) and the sea's parts; Water Quality sets them all
+        // (kWaterPresets; its Off is Water Shader off, the parts kept), each can be changed after (the quality reads Custom).
+        bool water_shader = true;
         bool water_ocean = true;
         int water_reflections = 2;
         bool water_fine = true, water_foam = true, water_caustics = true, water_glitter = true, water_whitecaps = true, water_crest = true;
     } cfg_;
     struct WaterPreset { const char* name; bool ocean; int reflections; bool fine, foam, caustics, glitter, whitecaps, crest; };
     static constexpr WaterPreset kWaterPresets[] = {
+        {"Off", true, 2, true, true, true, true, true, true}, // Water Shader off: the game's own water (the parts are left as they are)
         {"Low", true, 0, false, false, false, false, false, false},
         {"Medium", true, 1, false, true, false, true, false, true},
         {"High", true, 2, true, true, true, true, true, true}, // the default
         {"Ultra", true, 3, true, true, true, true, true, true},
     };
     int water_preset() const { // the preset the water settings match, -1 = Custom
-        for (int i = 0; i < static_cast<int>(std::size(kWaterPresets)); ++i) {
+        if (!cfg_.water_shader) return 0;
+        for (int i = 1; i < static_cast<int>(std::size(kWaterPresets)); ++i) {
             const auto& w = kWaterPresets[i];
             if (cfg_.water_ocean == w.ocean && cfg_.water_reflections == w.reflections && cfg_.water_fine == w.fine && cfg_.water_foam == w.foam &&
                 cfg_.water_caustics == w.caustics && cfg_.water_glitter == w.glitter && cfg_.water_whitecaps == w.whitecaps && cfg_.water_crest == w.crest)
@@ -386,7 +390,10 @@ class GraphicsOverhaul final : public Mod {
         return -1;
     }
     void set_water_preset(int i) {
-        const auto& w = kWaterPresets[std::clamp(i, 0, static_cast<int>(std::size(kWaterPresets)) - 1)];
+        i = std::clamp(i, 0, static_cast<int>(std::size(kWaterPresets)) - 1);
+        cfg_.water_shader = i != 0;
+        if (i == 0) return;
+        const auto& w = kWaterPresets[i];
         cfg_.water_ocean = w.ocean; cfg_.water_reflections = w.reflections; cfg_.water_fine = w.fine; cfg_.water_foam = w.foam;
         cfg_.water_caustics = w.caustics; cfg_.water_glitter = w.glitter; cfg_.water_whitecaps = w.whitecaps; cfg_.water_crest = w.crest;
     }
@@ -397,7 +404,7 @@ class GraphicsOverhaul final : public Mod {
         row.number = [] { return 0; };
         row.change = [this](int direction) {
             const int n = static_cast<int>(std::size(kWaterPresets)), p = water_preset();
-            set_water_preset(p < 0 ? (direction > 0 ? 0 : n - 1) : ((p + direction) % n + n) % n);
+            set_water_preset(p < 0 ? (direction > 0 ? 1 : n - 1) : ((p + direction) % n + n) % n); // Custom: Low or Ultra next
             save();
             apply();
         };
@@ -486,6 +493,7 @@ class GraphicsOverhaul final : public Mod {
         file.set("neon_indicators", cfg_.neon);
         file.set("scene_refinements", cfg_.scene_refinements);
         file.set("foliage_season", cfg_.foliage_season);
+        file.set("water_shader", cfg_.water_shader); // (optional in a preset: one saved before it had it loads with the water on)
         file.set("water_ocean", cfg_.water_ocean); file.set("water_reflection_detail", static_cast<double>(cfg_.water_reflections));
         file.set("water_fine_waves", cfg_.water_fine); file.set("water_shore_foam", cfg_.water_foam); file.set("water_caustics", cfg_.water_caustics);
         file.set("water_glitter", cfg_.water_glitter); file.set("water_whitecaps", cfg_.water_whitecaps); file.set("water_crest_light", cfg_.water_crest);
@@ -512,6 +520,7 @@ class GraphicsOverhaul final : public Mod {
         cfg_.neon = file.flag("neon_indicators", true);
         cfg_.scene_refinements = file.flag("scene_refinements", true);
         cfg_.foliage_season = file.text("foliage_season", "original");
+        cfg_.water_shader = file.flag("water_shader", true);
         cfg_.water_ocean = file.flag("water_ocean", true);
         cfg_.water_reflections = std::clamp(static_cast<int>(std::lround(number("water_reflection_detail", 2))), 0, 3);
         cfg_.water_fine = file.flag("water_fine_waves", true);
@@ -523,7 +532,6 @@ class GraphicsOverhaul final : public Mod {
     }
     void save() {
         write_appearance(storage);
-        storage.set("debug_camera", cfg_.debug_camera);
         storage.set("surface_detail", cfg_.detail); storage.set("ambient_occlusion", cfg_.occlusion); // not in presets
         storage.save();
     }
@@ -638,7 +646,7 @@ class GraphicsOverhaul final : public Mod {
         write_appearance(expected);
         if (preset.number("format", 0.0) != 1.0 ||
             !std::all_of(expected.values.begin(), expected.values.end(), [&](const auto& entry) {
-                return preset.find(entry.first, entry.second.front()) != nullptr;
+                return entry.first == "water_shader" || preset.find(entry.first, entry.second.front()) != nullptr;
             })) {
             preset_status_ = "Invalid preset";
             return;
@@ -683,6 +691,7 @@ class GraphicsOverhaul final : public Mod {
         g.neon_indicators = cfg_.neon;
         g.scene_refinements = cfg_.scene_refinements;
         g.foliage_season = index_of(kSeasons, cfg_.foliage_season, 0);
+        g.water_shader = cfg_.water_shader;
         g.water_ocean = cfg_.water_ocean;
         g.water_reflection_detail = cfg_.water_reflections;
         g.water_fine_waves = cfg_.water_fine;
@@ -703,7 +712,7 @@ class GraphicsOverhaul final : public Mod {
         else g.sky.clear();
         g.sky_rotation = static_cast<int>(std::lround(cfg_.rotation));
         g.sky_brightness = std::clamp(static_cast<int>(std::lround(cfg_.brightness)), -10, 4);
-        g.debug_camera = cfg_.debug_camera || cfg_.lamp_editor;
+        g.debug_camera = cfg_.lamp_editor; // the Lamp Editor / Glow Painter fly the debug camera (Debug Camera itself is the game's: main.cpp)
         assets::set_host_graphics(g);
     }
 
@@ -1725,7 +1734,12 @@ public:
     void start() override {
         cfg_ = {};
         read_appearance(storage);
-        cfg_.debug_camera = storage.flag("debug_camera", false);
+        // Control Settings > Debug Camera was this mod's until 2026-12-03 (user: "make it so you don't need the graphics mod on when
+        // you want to debug cam"); it is the game's own now (main.cpp, config.ini [dev] debug_camera). An On saved here goes over once.
+        if (const bool was_on = storage.flag("debug_camera", false); storage.values.erase("debug_camera")) {
+            if (was_on) assets::carry_debug_camera_setting();
+            storage.save();
+        }
         cfg_.detail = storage.flag("surface_detail", true);
         cfg_.occlusion = storage.flag("ambient_occlusion", true);
         read_presets();
@@ -1765,7 +1779,9 @@ public:
             mode_row("Fog", &Settings::fog, kFogModes, {"Off", "Light", "Medium", "Heavy"}),
         }));
         // Water (the sea's shader, research/WATER.md 7c): it draws with Live Reflections on (the same switch as in Enhancements).
+        // Water Shader off (Water Quality Off): the game's own water, whatever the rest of the page and Live Reflections say.
         screens.push_back(screen("water", "Water", {
+            toggle("Water Shader", &Settings::water_shader),
             water_quality_row(),
             toggle("Live Reflections", &Settings::reflections),
             toggle("Ocean", &Settings::water_ocean),
@@ -1794,7 +1810,6 @@ public:
             toggle_row("Glow Painter", [this] { return painting_glow_; }, [this](bool enabled) { set_editor(enabled,true); }),
         }));
         screens.push_back(preset_screen());
-        control_rows.push_back(toggle("Debug Camera", &Settings::debug_camera));
     }
     void stop() override {
         set_editor(false);
@@ -1830,11 +1845,6 @@ public:
         return true;
     }
     void frame(double dt) override {
-        // D-pad Left + right stick click (pressed together) toggle the debug camera while it is enabled (user, 2026-11-28: "debug
-        // cam bind is left on the dpad and rs in"; both stick clicks were also the bail chord LT+RT+LS+RS).
-        if (cfg_.debug_camera && !cfg_.lamp_editor && game->down(kLeft) && game->down(kRightStick) &&
-            (game->pressed(kLeft) || game->pressed(kRightStick)))
-            assets::request_debug_camera_toggle();
         // ---- Edit Skater light: a spotlight over the skater while Edit Skater is open (render/host_sky.hpp host_studio_light)
         render::set_host_studio_light(game->host.cas_open && game->host.cas_open());
         // ---- street lamp lists and the Lamp Editor
@@ -1985,17 +1995,61 @@ public:
 
 // ==== Better Party Play ==== (formerly Party Play+; user 2026-11-24: Drifty's party mod, PP.CT / the launcher's "extended pp" patch for the recomp exe,
 // brought into the game: "Yes, build it"). The game reads the switch itself (main.cpp party_play_plus_on,
-// PartyPlayScreen::party_plus, party_play::Host::min_players): nothing to start or stop here.
-// Its page (Game Settings > Mods > Better Party Play): Cutscenes On / Off, the Party Play intro scenes (saved here as "cutscenes";
-// the game reads the saved value when a party starts, pause_menu_host.hpp party_cutscenes_on). The storage is read again before a
-// save: the Party Play setup writes the difficulty into the same file.
+// PartyPlaySetupScreen::party_plus, party_play::Host::min_players): nothing to start or stop here.
+// Every setting is on the Party Play setup page itself (==== Party Play setup ====, user 2026-12-04: "all the settings all in 1 page
+// instead of a bunch of little ones"); this page (Game Settings > Mods > Better Party Play) holds the saved ones too, all on one page:
+// Cutscenes On / Off (the Party Play intro scenes, "cutscenes"), Difficulty (the party's physics, "difficulty": 0 Easy, 1 Normal, 2
+// Hardcore) and the players' Names (user 2026-12-03: "in the mod setting theres a section called name that lets you set the 4 names
+// you can have thats show up instead of being player X"; once a page of its own): Player 1..4, typed rows (the text entry popup)
+// saved as "name1".."name4". An empty entry clears a name (back to "Player N"). The game reads them when a party starts
+// (pause_menu_host.hpp party_cutscenes_on / party_saved / party_names); the setup page writes the same keys, so the storage is
+// read again before every save.
 class PartyPlayPlus final : public Mod {
 public:
+    static constexpr std::size_t kNameLength = 16;
     void start() override {
-        screens.push_back(screen("party", "Better Party Play", {
-            toggle_row("Cutscenes", [this] { storage.load(); return storage.flag("cutscenes", true); },
-                       [this](bool on) { storage.load(); storage.set("cutscenes", on); storage.save(); }),
-        }));
+        std::vector<assets::HostSettingRow> rows;
+        rows.push_back(toggle_row("Cutscenes", [this] { storage.load(); return storage.flag("cutscenes", true); },
+                                  [this](bool on) { storage.load(); storage.set("cutscenes", on); storage.save(); }));
+        { // the same three values as the setup page's Difficulty row (Play Mode's Easy / Normal / Hardcore)
+            assets::HostSettingRow row;
+            row.title = "Difficulty";
+            static constexpr std::array<const char*, 3> names{"Easy", "Normal", "Hardcore"};
+            const auto value = [this] { storage.load(); return std::clamp(static_cast<int>(storage.number("difficulty", 0)), 0, 2); };
+            row.text = [value] { return std::string(names[static_cast<std::size_t>(value())]); };
+            row.change = [this, value](int direction) {
+                const int next = ((value() + direction) % 3 + 3) % 3;
+                storage.load();
+                storage.set("difficulty", static_cast<double>(next));
+                storage.save();
+            };
+            row.select_toggles = true;
+            rows.push_back(std::move(row));
+        }
+        for (int player = 1; player <= 4; ++player) {
+            const std::string key = "name" + std::to_string(player);
+            assets::HostSettingRow row;
+            row.title = "Player " + std::to_string(player) + " Name";
+            row.text = [this, key] { storage.load(); const auto name = storage.text(key, {}); return name.empty() ? std::string("Not set") : name; };
+            row.typed_initial = [this, key] { storage.load(); return storage.text(key, {}); };
+            row.typed = [this, key](const std::string& typed) {
+                auto name = typed;
+                while (!name.empty() && name.front() == ' ') name.erase(name.begin());
+                while (!name.empty() && name.back() == ' ') name.pop_back();
+                storage.load();
+                if (name.empty()) storage.values.erase(key);
+                else storage.set(key, name);
+                storage.save();
+                say(key + (name.empty() ? std::string(" cleared") : " = " + name));
+            };
+            row.max_length = kNameLength;
+            for (char c = 'a'; c <= 'z'; ++c) row.valid_characters += c;
+            for (char c = 'A'; c <= 'Z'; ++c) row.valid_characters += c;
+            for (char c = '0'; c <= '9'; ++c) row.valid_characters += c;
+            row.valid_characters += " -_.!";
+            rows.push_back(std::move(row));
+        }
+        screens.push_back(screen("party", "Better Party Play", std::move(rows)));
     }
     void stop() override {}
 };
@@ -2393,11 +2447,10 @@ const std::vector<Entry>& entries() {
             "Your own PNG, JPEG and MP4 graphics on shirts, decks and hats: drop them on the game while Edit Skater is open, then pick them "
             "under Custom Logos. The pictures are tattoos too (Custom Tattoos). Also adds Control Settings > Mouse Lock.",
             make_mod<CustomLogos>);
-        add("graphics-overhaul", "graphics_overhaul", "Graphics Overhaul", "1.11.1",
+        add("graphics-overhaul", "graphics_overhaul", "Graphics Overhaul", "1.12.0",
             "Dynamic lighting and shadows, custom HDRI skies (drop an .hdr or .exr on the game), street lamps that light up at night, live "
-            "reflections, skin that scatters light, challenge arrows as glowing neon tubes, a street lamp and spotlight editor, fog and light "
-            "bloom and a free debug camera. Game "
-            "Settings > Mods > Graphics Overhaul and Control Settings > Debug Camera.",
+            "reflections, a sea shader for the harbours, skin that scatters light, challenge arrows as glowing neon tubes, a street lamp "
+            "and spotlight editor, fog and light bloom. Game Settings > Mods > Graphics Overhaul.",
             make_mod<GraphicsOverhaul>);
         add("hud-colours", "hud_colours", "HUD Colours", "1.0.0",
             "Recolour the HUD and every menu: text colour, glow colour and glow strength (Game Settings > Mods > HUD Colours).", make_mod<HudColours>);
@@ -2408,7 +2461,7 @@ const std::vector<Entry>& entries() {
             "Settings > Mods > Media Controls). Starts off.",
             make_mod<MediaControls>, false);
         add("party-play-plus", "party_play_plus", "Better Party Play", "2.0.0", // id / config key kept: saved choices and configs stay valid
-            "Party Play for 1 to 4 players (1 to start with), with The Legend (your own skater: your look, gestures, stance and style) as every player's first skater. After the location the Party Play setup asks the difficulty (Easy, Normal or Hardcore physics), for a 1-Up the round (All Rounds or one round) and whether to play the cutscenes. 1-Up works with one player, there is no 3-2-1 before a run, LB + D-pad Up resets the round, and alone there is no ready screen between turns.", make_mod<PartyPlayPlus>);
+            "Party Play for 1 to 4 players (1 to start with), with The Legend (your own skater: your look, gestures, stance and style) as every player's first skater. The Party Play setup page also sets the difficulty (Easy, Normal or Hardcore physics), for a 1-Up the round (All Rounds or one round), whether to play the cutscenes, and each player's name (A on a player): the game says the names instead of Player 1 to 4. 1-Up works with one player, there is no 3-2-1 before a run, LB + D-pad Up resets the round, and alone there is no ready screen between turns. The cutscenes, difficulty and names are kept, and are on Game Settings > Mods > Better Party Play too.", make_mod<PartyPlayPlus>);
         add("realistic-mod", "realistic_mod", "Realistic Mod", "1.0.0",
             "Skater XL-style physics for your skater, with the Flick-It controls kept (one stick does the tricks): gravity, pop, push and "
             "top speed, rolling friction, carve, air spin, board weight, landing tolerance, powerslide and manual wobble sliders; trick speed, or the "
@@ -2453,6 +2506,7 @@ struct ModManager::Impl {
     std::function<void(const ModInfo&)> on_choice;
     std::vector<std::pair<std::string, bool>> pending; // switches made in the menu, applied at the next frame
     std::vector<assets::HostSettingRow> other_rows;    // ==== Game Settings > Mods > Other ==== the game's own settings (set_other_rows)
+    std::vector<assets::HostSettingRow> control_rows;  // the game's own Control Settings rows, before the mods' (set_control_rows)
 
     ModInfo* info(const std::string& id) {
         for (auto& m : mods) if (m.id == id) return &m;
@@ -2531,6 +2585,7 @@ struct ModManager::Impl {
         auto& reg = assets::host_settings();
         reg.screens.clear();
         reg.control_rows.clear();
+        for (const auto& row : control_rows) reg.control_rows.push_back({"core:controls", row}); // the game's own, mods or not
         assets::HostSettingsScreen list;
         list.owner = "core:mods";
         list.id = "mods";
@@ -2653,6 +2708,7 @@ ModManager::~ModManager() {
 void ModManager::set_host(ModHost host) { impl_->game.host = std::move(host); }
 void ModManager::set_launcher_choice(const std::string& id, bool enabled) { impl_->launcher[id] = enabled; }
 void ModManager::set_other_rows(std::vector<assets::HostSettingRow> rows) { impl_->other_rows = std::move(rows); }
+void ModManager::set_control_rows(std::vector<assets::HostSettingRow> rows) { impl_->control_rows = std::move(rows); }
 void ModManager::on_choice(std::function<void(const ModInfo&)> saved) { impl_->on_choice = std::move(saved); }
 const std::vector<ModInfo>& ModManager::mods() const { return impl_->mods; }
 bool ModManager::is_running(const std::string& id) const {

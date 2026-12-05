@@ -234,6 +234,16 @@ HOST display work (Graphics Overhaul water, on while its Live Reflections settin
   storage and its presets (water_* keys); HostGraphics water_* -> HostLighting::water -> frame block host_water.x bits; each part
   is a frame feature variant bit too (OFF_OCEAN .. OFF_CREST), so a part switched off costs no registers once its set is built.
   docs/MODDING.md has the presets' table. mods_check tests the page, the presets, Custom and the saving.
+- Water Shader (2026-12-03, branch `optimization`; user: "make it so the water shader can be completely turned off and it used
+  retail while in graphics overhaul"): the Water page's first row, and Water Quality's Off (before Low; its parts are left as they
+  are). Before it, the overhaul's Live Reflections always changed every water: the planar block (host_water_colour: four sine
+  ripples, the planar reflection, the blue tint) on pools, channels and fountains even with Ocean off, the water programs' cube
+  reads (s3_world_cube_grad) on the live cube, the distant water sets kept drawn (WATER_LOD), and ocean.reflection discarded with
+  the Ocean on. Off (HostGraphics::water_shader -> HostLighting::Water::shader): host_reflect.w 0 (no planar block, no caustics,
+  ocean.reflection drawn), host_water.x 128 alone (no ocean or part; map.frag keeps s3_host_live_reflect off on water_surface
+  pixels so the water programs read their own cube maps), no ocean lift, no planar reflection passes, no distant water sets. The
+  rest of Live Reflections (glass, shiny props) stays. Saved as water_shader in the mod's storage and presets (optional in a preset:
+  one without it loads with the water on). On (the default) nothing changes: bit 128 is never set.
 
 ## 8. Open
 

@@ -1377,6 +1377,33 @@ std::optional<Skate2OnlineChallenge> build_skate2_own_challenge(std::shared_ptr<
     return out;
 }
 
+std::vector<std::string> skate2_party_spot_battles(const Skate2Database& skate2) {
+    constexpr std::uint64_t global_class = 0xA4F35B159D7432B5ull;
+    constexpr std::uint64_t spot_battle = 0xE107B17103FF61C1ull;
+    const Db& db = skate2.impl();
+    std::unordered_set<std::uint64_t> parents;
+    for (const auto& [key, entry] : db.collections)
+        if (key.first == global_class && entry.parent) parents.insert(entry.parent);
+
+    std::vector<std::string> names;
+    for (const auto& [key, entry] : db.collections) {
+        if (key.first != global_class || parents.contains(key.second) || !db.collection(kChallenges, key.second)) continue;
+        for (auto parent = entry.parent; parent;) {
+            if (parent == spot_battle) {
+                const auto name = resolve(db, plain_record(db, kChallenges, key.second), kName);
+                if (name && name->value.kind == ChallengeValue::Kind::String && !name->value.s.empty())
+                    names.push_back(name->value.s);
+                break;
+            }
+            const auto* ancestor = db.collection(global_class, parent);
+            if (!ancestor || ancestor->parent == parent) break;
+            parent = ancestor->parent;
+        }
+    }
+    std::sort(names.begin(), names.end());
+    return names;
+}
+
 std::vector<Skate2TeleportGroup> skate2_teleport_groups(const Skate2Database& skate2) {
     const Db& db = skate2.impl();
     constexpr std::uint64_t kGroupClass = 0xD897E7DB651E58DCull, kFeLocations = 0xDDCD6BC23255E508ull;
@@ -1666,6 +1693,43 @@ std::optional<ChallengeGraphCode> one_up_round_lock_graph(const ChallengeGraphCo
     Skate2OnlineChallenge shell;
     shell.graph = graph;
     shell.wrappers.push_back({kRoundLockSource, "round_lock", "h_lock_", {kSkate3OneUpSetupRound}});
+    return skate2_port_graph(shell, false);
+}
+
+// ==== online 0.3.6 ==== Infinite Rounds, the host's End Challenge and the join in play for a Spot Battle on TU3's OWN graph
+// (user 2026-12-04: "custom maps need the infinite rounds thing too", "add infinite rounds to skate 3 maps too and in party
+// play"): the Skate 2 Rust port's END_SOURCE / JOIN_SOURCE (kSpotBattleJoinSource) over the same three handlers. TU3's
+// spot_battle graph has Skate 2's handler keys for them (countdown / setup / reset stateenter: the key is the state and
+// message) and the same vars the sources read and write (LockOut, NumPlayers, CurrentRound, CurrentPlayerIndex,
+// RoundNumberChanged, PlayerOrderMap, PlayerRankMap, PlayerData[..].Score / Rank / IsBonusObjectiveComplete / IsDisconnected,
+// HighestVote, ActivePlayerID, MainTimerID, CountdownTimerID: its handlers' constants), and its countdown ends the battle
+// when CurrentRound passes its round count. One difference: TU3's countdown reads the count from vars, a copy of self.NumRounds
+// made when the battle starts (countdown stateenter, logic bytecode 5595a9d0: LastRound = vars.CurrentRound == vars.NumRounds;
+// "All rounds completed" when vars.NumRounds < vars.CurrentRound), where Skate 2's reads self. Endless, the copy is infinity too;
+// the end (kTu3SpotBattleEndSource) sets the copy to 0 as well as self's (CHECKED: with self's alone a Party Play battle went on).
+// nullopt when one of the three handlers is missing.
+const char* const kTu3SpotBattleEndSource = R"lua(
+local pc_end_spot_battle_skate2 = pc_end_spot_battle_now
+function pc_end_spot_battle_now(self, state, vars)
+    local taken = pc_end_spot_battle_skate2(self, state, vars)
+    if taken ~= false then
+        vars.NumRounds = 0
+    end
+    return taken
+end
+)lua";
+std::optional<ChallengeGraphCode> spot_battle_online_graph(const ChallengeGraphCode& graph) {
+    for (const auto key : {kSpotBattleCountdownEnter, kSpotBattleSetupEnter, kSpotBattleResetEnter}) {
+        bool found = false;
+        for (const auto& s : graph.states)
+            for (const auto& h : s.handlers)
+                if (h.key == key) found = true;
+        if (!found) return std::nullopt;
+    }
+    Skate2OnlineChallenge shell;
+    shell.graph = graph;
+    shell.wrappers.push_back({kSpotBattleJoinSource, "spot_battle_join", "h_join_", {kSpotBattleCountdownEnter, kSpotBattleSetupEnter, kSpotBattleResetEnter}});
+    shell.wrappers.push_back({kTu3SpotBattleEndSource, "spot_battle_end_tu3", "h_end_", {}});
     return skate2_port_graph(shell, false);
 }
 

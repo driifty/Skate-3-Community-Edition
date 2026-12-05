@@ -594,6 +594,32 @@ std::vector<std::pair<std::string, Skate1MaterialRule>> read_skate1_material_rul
     return out;
 }
 
+std::optional<std::array<float, 3>> read_skate1_sun(const std::filesystem::path& data_dir) {
+    const auto slurp = [&](const char* name) {
+        std::error_code ec;
+        const auto path = data_dir / "db" / name;
+        if (!skate3::io::is_regular_file(path, ec)) return std::vector<std::uint8_t>{};
+        skate3::io::ifstream in(path, std::ios::binary);
+        return std::vector<std::uint8_t>((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    const auto vlt = slurp("skater.vlt"), bin = slurp("skater.bin");
+    if (vlt.empty() || bin.empty()) return std::nullopt;
+    const auto db = AttribDatabase::load(vlt, bin, vlt, bin);
+    const auto* c = db.find_collection(attrib_hash64("rendering"), attrib_hash64("default"));
+    if (!c) return std::nullopt;
+    const auto f = db.resolve_field(*c, std::string_view("LightPosition"));
+    if (!f || !f->value || !f->value->array || f->value->array->items.size() < 3) return std::nullopt;
+    std::array<float, 3> v{};
+    for (std::size_t k = 0; k < 3; ++k) {
+        const auto& item = f->value->array->items[k];
+        if (item.size() < 4) return std::nullopt;
+        v[k] = std::bit_cast<float>(be32(item.data()));
+    }
+    const float length = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    if (!std::isfinite(length) || length < 1e-6f) return std::nullopt;
+    return std::array<float, 3>{v[0] / length, v[1] / length, v[2] / length};
+}
+
 std::uint64_t skate1_rw_hash64(std::string_view text) {
     std::uint64_t h = 0xCBF29CE484222325ull;
     for (const char c : text) h = (h * 0x100000001B3ull) ^ static_cast<std::uint8_t>(c);

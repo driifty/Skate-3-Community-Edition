@@ -1,3 +1,385 @@
+PARTY PLAY: RETAIL OPTION ARROWS; SKATE 2'S ONLINE GAMES PLAYABLE IN PARTY PLAY (2026-12-04, branch `pp-arrows-skate2` from CE main
+  3bf6ceef, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "why are you not using the retail arrows these look horrid
+  also can you add all the skate 2 challenges basically if you can play it online as a challenge let you play it on PP", "change the
+  arrows in the other mods screen too").
+- Arrows: the Party Play settings page and Mods > Other draw the game's own option arrows (source/controls/highlight_selector
+  mArrowleft / mArrowright: chevron texture 444, the left one mirrored, glow 443) found in the loaded movies (`PauseMenuHost` init,
+  log RETAIL_ARROWS); the drawn chevrons stay only as the fallback. research/PARTY_PLAY.md section 22.
+- Skate 2: every Skate 2 own online game of a Party Play kind (33 Own the Spot, 10 S.K.A.T.E., 20 Hall of Meat at San Vanelona's
+  spots) is a Party Play row `skate2_<challenge>` under "New San Van: <area> (Skate 2)" headers. HOST: it runs on Party Play's own
+  TU3 graph of its kind (the first placed retail game of the type) with Skate 2's record laid over it (tools/deck_viewer/
+  skate2_party_play.hpp SpotData: volumes, spawn / wait locators, indicators, fly-through, turn time, rounds, sequences), Skate 2's
+  missions.big / globallocators / BAM_Sim.loc places (`skate2::spatial`, now shared with the online host's load_skate2_own), its
+  scenes from Skate 2's scene.big, its set objects / hulls while it runs. Skate 2's 1-Ups (not played online here) and Death Race
+  (no Party Play list) are not listed. research/PARTY_PLAY.md section 24.
+- Also: main.cpp's SKATE2_SET step moved out of the mission host's block (a party scene has none) plus a party-only hull step.
+  challenge_lab `--skate2 <db.big> --skate2-own` lists / dumps Skate 2's own games (`--fields`, `--strings`, raw sizes).
+- Checked: build clean, ctest 244/244; hidden runs on the bug-fix test folder (s2pp_run.ps1, --party-play skate2_<name>:player):
+  Books (Own the Spot: fly-through ownspot_f_1a_01_ots_books_intro, 2 set objects, indicator, 3 rounds of 20 s to the results),
+  Plaza Stairs (S.K.A.T.E.: Old Town intro, "Old Town S.K.A.T.E.", leader's turn), Fence (Hall of Meat: intro, 3 set objects, 3
+  indicators); the map lists 63 Skate 2 rows (75 / 21 / 36 / 17 in the tabs). NOT tried: a scored line inside a Skate 2 spot, a
+  bail scored in a Skate 2 Hall of Meat, 2+ players on a pad, picking a Skate 2 row from the map by hand (travel), a real pad.
+- Follow-ups: Skate 1's battles build their indicators as plain tables with `raw` (skate1_party_play.hpp SpotData), which lose their
+  bytes in the script, so they likely never show; Skate 2's 1-Ups could go in the same way on TU3's 1-Up graph; the Party Play map's
+  helper box shows "Custom map" once the list scrolls (every row, pre-existing; a row helper did not change it).
+- State: committed on `pp-arrows-skate2` and merged into CE main on the user's word ("commit it to main", 2026-12-04); not pushed,
+  build-dist\playtest not rebuilt (the bug-fix test folder has it).
+
+SPOT BATTLES: A ONE-TRICK SPOT BANKS THE TRICK AT ITS LANDING (2026-12-04, branch `clean-grade`, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "in maps like library exit its a 1 trick thing so even holding a nose manual
+  drops the score", asked: the turn should end at the land; "find what makes this different from maloof edge as there you can hold
+  a manual and it will not drop the points").
+- RECOVERED (IDA, research/SCORING_1TO1.md "manuals_are_connectors"): at a challenge's start TU3 (8256C840) puts the global data's
+  Bool Hash_0661A17AA0E5C774 (no name string) in every player's manuals_are_connectors; not set = unchanged (true); the end
+  (8256CAB0) sets true. Library Exit and the other base-game plain Spot Battles set it false (a landed trick banks 8 frames after
+  its landing even into a manual, NumSequencesToEndTurn 1 ends the turn); Maloof Edge and every DLC spot, the Session Spots,
+  S.K.A.T.E., Hall of Meat do not set it; the 1-Ups and Aletown Alley set true; the career's Own the Spot sets false.
+- Port: missions ChallengeDatabase::set_field / manuals_are_connectors (a "Hash_<16 hex>" name is a key); Party Play host and the
+  online round host take the rule at the start (custom map plain Spot Battle boxes: off, Session Spot boxes: not set), the career
+  ChallengeBridge at start / stop; main.cpp's score feed ANDs the three; ChallengeManager.SetManualsAreConnectors now applies for
+  TU3's graphs too. Challenge lab: --all-fields, --manuals; its scripts take volume ids as strings and post sequencecomplete as
+  the game does. ctests manuals_rule_ots_univ_04_ol / _ots_univ_10_ol / _1up_univ_02.
+- Checked: build clean, ctest 244/244 (the party_play_* and online_challenges_lab runs too); challenge lab (Library Exit's graph:
+  one sequence ends the turn with its full score, also when it ends outside the spot); hidden Party Play at Library Exit (bug-fix
+  test folder, --party-play ots_univ_04_ol:player, a kickflip then a held nose manual): "manuals do not keep a combo going", the
+  kickflip banks 123 two ticks after its landing, the Nose Manual comes after as its own trick, the turn ends with 123. NOT tried:
+  Maloof Edge in game (DLC world), online, career Own the Spot in game, a real pad.
+- State: committed (6e54d32b on `clean-grade`) and merged into CE main 95db545b on the user's word ("Commit and rebuild",
+  2026-12-04); build-dist\playtest rebuilt from it as build 923761 (smoke run clean). Not pushed.
+SCORING: THE HUD SHOWS THE MULTIPLIED COMBO; ONE CLEAN GRADE (2026-12-04, branch `clean-grade` from CE main 13561b8c, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "fakie points are still too low ... only broken in carreer", "your
+  calculating sketch and cleans completly wrong i think you might be stacking clean and sketchy points?", "cleans are like too
+  ez to get").
+- HUD number: TU3's trick HUD shows Scoring2 +0x24 = int(multiplier x combo) (RECOVERED with IDA: FillPhysOut 82DA42D0..4324,
+  PhysOutModule_Hud::Update 82775750 -> TricksBackEnd +0x90 -> GetGeneralInfo 825C2D90 [0]); the port showed the plain combo,
+  so at x1.5 / x2 / x3 (free skate, career) its numbers were 1/1.5 .. 1/3 of retail's while the line took the multiplied bank.
+  Party Play / online / 1-Ups run with the multiplier off, hence "only career". src/scoring.cpp fill_state + the bank-tick hold.
+- Clean grade: one grade on the first ground tick after touchdown (graph_skater.cpp score_landing_wait 1); the second-tick
+  regrade (Rounds 5-7, no TU3 evidence) is gone: it made 7 of the user's 71 moving landings CLEAN and let the HUD label (first
+  grade) disagree with the points (second grade). The scorer never stacks clean and sketchy.
+- Fakie itself: no bug found (career-mode scripted runs: fk=1 after a 180 for regular and goofy, fakie heelflip 100 x 1.25).
+- research/SCORE_PARITY_CLIPS.md "Round 10"; tests/scoring_retail_tests.cpp "HUD multiplier".
+- Checked: build clean, ctest 241/241 (HUD multiplier: x1.50, heelflip 100 shows 150, bank holds 165, line +165); hidden replays
+  (bug-fix test folder): research/demo/clip_ride.txt identical but the one 3.1-deg near miss (220 CLEAN -> 200); fakie script
+  in real time with HUD shots: "FAKIE x1.5 10" for the fakie ollie (6.875 x 1.5), "206 / LINE: 387" for the fakie heelflip.
+  NOT tried by hand on a pad, not compared against a retail clip at x2 / x3.
+- State: committed (6e54d32b on `clean-grade`) and merged into CE main 95db545b on the user's word ("Commit and rebuild",
+  2026-12-04); build-dist\playtest rebuilt from it as build 923761 (smoke run clean). Not pushed.
+
+CUSTOM SKIES READ DWAA / DWAB .EXR FILES, AND SAY ON SCREEN WHEN A SKY CAN'T LOAD (2026-12-04, branch `exr-dwa` from CE main
+  fb8688dd, worktree ..\.CLAUDE WORKSPACES\skate3-ce-exr-dwa, by the CE main session; user: "why dont this load on the hdri thing
+  broski" about a DWAA `red sunset sky.exr`, then "Yes, add it" to the game reading DWA itself).
+- assets/src/exr_dwa.cpp (new): OpenEXR's DWAA / DWAB (version 2) chunks -> the uncompressed chunk bytes; host_graphics.cpp's
+  decode_exr takes compressions 8 (32 lines) and 9 (256). exr_piz exposes its Huffman stage (exr_huffman_decode) for the AC part.
+- assets/src/zlib_inflate.cpp: a dynamic block with an empty distance code (zlib's output for data with no repeats) is read, as
+  zlib reads it; it was refused ("invalid distance code"). Only streams refused before change.
+- tools/deck_viewer/main.cpp: a sky that can't be read (HOST_SKY "... could not be read: ...") opens the game's popup with the
+  reason; before, a bad drop only went to the log and the retail sky stayed.
+- Checked: the user's file decodes to OpenEXR's values (Blender's decode: 99.995 % identical, the rest within 0.27 %); ctest
+  host_graphics_sky_files with two OpenEXR-written samples (tests/rendering/dwa_samples.hpp) exact and damaged copies refused, and
+  inflate_tests with the empty-distance stream. research/modding/SKY_FILES.md "DWAA / DWAB". Not seen by hand in the game: the
+  popup, and the sunset as the sky (the user has a ZIP copy, `red sunset sky (zip).exr` in Downloads, that loads either way).
+
+INFINITE ROUNDS FOR EVERY SPOT BATTLE ONLINE (CUSTOM MAPS, SKATE 3, SKATE 1) AND IN PARTY PLAY (2026-12-04, branch `party-play-ui`
+  from CE main 13561b8c, worktree ..\.CLAUDE WORKSPACES\skate3-ce-party-play-ui; user via the CE main session: "before you rebuild the
+  playtest custom maps need the infinite rounds thing too bro", then in this session: "add infinite rounds to skate 3 maps too and in
+  party play").
+- Online: Challenge Options > Infinite Rounds for every Spot Battle (online_play.hpp challenge_option_kind); one on TU3's own graph
+  (a custom map's box, Skate 1's San Van, a Skate 3 spot without the Skate 2 script) runs sm::spot_battle_online_graph
+  (missions/src/skate2_challenge.cpp): the Rust port's JOIN / END sources over TU3's countdown / setup / reset handlers (same
+  keys and vars), plus kTu3SpotBattleEndSource (TU3 keeps the round count in vars.NumRounds: the end sets it to 0 too).
+  online_challenge.hpp begin: spot_battle_join_ for those. The Skate 2 script's games are unchanged.
+- Party Play (Better Party Play): the settings page's Infinite Rounds row on a Spot Battle (Start round -1, carried as
+  --party-round -1), PartyPlayHost endless_ (tweaks::EndlessRoundsData + the same graph, stub join natives), "#Party Play"'s
+  End Challenge row first while it plays (crossbar facts party_end, "PartyEndChallenge", No / Yes).
+- research/ONLINE.md "Extended rounds" (Every Spot Battle since 2026-12-04), research/PARTY_PLAY.md section 23, docs/MODDING.md.
+- Checked: build clean, ctest 241/241 (party_play_setup_units with the row). Two hidden clients on a local skate2-server
+  (notes ce-online-map\two_clients_ir.ps1) on ExamplePlaza's Spot Battle (cm_exampleplaza_ownthespot_ledge): Infinite Rounds on,
+  B joins in play (A holds at round 2, 24 bytes, both "go on from round 2, 1 of 2 turns played", same seed), the host's End
+  Challenge taken on both at tick 7340746, challenge_finished / leaderboard on both at the same ticks; 53 of 53 state changes
+  equal after the join. The same on a Skate 3 spot on TU3's graph (ots_univ_01_ol, --online-skate2 none): 47 of 47, the end at
+  tick 6292548 on both. Party Play (party_ir.ps1, Skate 1 battle of 3 rounds, solo): round 4 plays, End Challenge from the pause
+  menu ends it (Congrats screen). Not tried: a pad by hand, sound, the Rust game as a peer of a TU3-graph battle (it never
+  meets one: those keys are this port's own).
+- State: merged into CE main by the CE main session on the user's word ("before you rebuild the playtest custom maps need the
+  infinite rounds thing too bro", 2026-12-04), then the playtest rebuilt. Not pushed.
+
+CUSTOM MAP TITLES: THE LISTS READ THE MAP AS SAVED (2026-12-04, branch `custom-map-titles` from CE main 095cbddc, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "blender plugin bug name Session name is set to Snow Sesh but ingame it doesnt
+  show up properly ingame").
+- Cause: the lists that name a map's boxes without loading it (Party Play's rows on the Challenge Map, the online Custom Maps rows and
+  the online key's gameplay hash, the Locations rows) read the map's last export in the cache, made before the rename (the user's
+  cache: one export from the save before; the newer .blend 3 bytes shorter). The reload watcher only runs with no menu open.
+- Fix (viewer/src/custom_map_world.cpp): custom_map_last_markers(blend, settings) runs refresh_custom_map_export first: a .blend with
+  an older export of its own but no current one is exported again (once per save in a run; a failed export keeps the last one and is
+  not retried until the next save). Exports are a map's own by their INFO's .blend (export_belongs): two maps\x\MAP.blend no longer
+  delete or list each other's. The export (export_blend, shared with load_custom_map) removes older exports only after writing.
+- The custom-map headers say the map's title (scene s3_title, else the file name), not "MAP" / "map": Party Play
+  (Location::world_title), the online Custom Maps tab (ChallengeInfo::map_title). research/CUSTOM_MAPS.md "The lists read the map as
+  saved".
+- Checked: build clean, ctest 241/241; hidden runs of the bug-fix test folder with a copy of ExamplePlaza as maps\titletest\MAP.blend,
+  exported once, then renamed in Blender (Session Spot "Bank Session" -> "Snow Sesh Test", scene "Title Test Map"): the old build
+  lists "#Bank Session"; the fixed one exports it again once at load (3.2 s, old export removed) and lists "#Snow Sesh Test", the next
+  start exports nothing; Party Play's map shows "Title Test Map (custom map)" > "Snow Sesh Test", the online Custom Maps > Session
+  Spots (local skate2-server, name TitleProbe) "Title Test Map" > "Snow Sesh Test"; a never-loaded second maps\titletest2\MAP.blend
+  exports nothing and takes no export. Test maps removed from the folder afterwards. NOT tried: the user's own map in their build.
+- Open (not changed): two maps of one stem still share challenge ids (cm_map_...), results file and online map name; Blender's export
+  runs on the main thread, so the first list after a save waits for it (a few seconds for a big map).
+- State: committed on `custom-map-titles` and merged into CE main on the user's word ("commit to main and rebuild playtest",
+  2026-12-04); build-dist\playtest rebuilt from that main as build 668396. Not pushed.
+ONLINE CHALLENGE MAP: RETAIL'S LOOK, NEW SAN VAN AND SAN VAN PARTS, SKATE 1 SPOT BATTLES ONLINE (2026-12-04, branch `party-play-ui`
+  from CE main 2cd8dd4e, worktree ..\.CLAUDE WORKSPACES\skate3-ce-party-play-ui; user: "its time the our games online challenge map
+  looked a little more like retail plus some tabs including skate 2 /1 challenges moved to there respective san van and new san van
+  parts"; retail from the user's RPCS3 video of every menu, TU3's list from db.big).
+- Versus types open as retail's do: Versus Options > Quick Match, then TU3's headings (Spot Battles, Session Spots = CumulativeScoring,
+  Hall of Meat, S.K.A.T.E., 1-Up; sorted by title), then New San Van (Skate 2's own challenges of the type) and, for Spot Battle,
+  San Van (Skate 1's Spot Battles). Freeskate Locations ends with New San Van (17). The Skate 2 tab is gone; Sessions and Custom
+  Maps stay (viewer/examples/mission_host.hpp populate_online_map, main.cpp set_map_opening).
+- Skate 1 online: the 26 Spot Battles Party Play runs, as games of this port's own key (CE players with Skate 1): online_play.hpp
+  ChallengeInfo::skate1, the list in main.cpp, travel to SanVanelonaSkate1, arrival at the battle's waiting locator,
+  online_challenge.hpp Host::load_skate1 (Party Play's set-up on ots_dwtn_10_ol).
+- research/ONLINE.md "Online Challenge Map: retail's look" (TU3's list against the video, what is left out and why: Team / Career /
+  Ranked / Street / Tranny / Domination / TU3 Deathrace / DLC worlds; the test gotcha: hidden online runs need a skater).
+- Checked: build clean, ctest 241/241 (worktree); hidden 1440p runs on a local skate2-server (screenshots sent, notes
+  ce-online-map\shots\); a Skate 1 game from the map row (SKATE3_TEST_TELEPORT): travel, host, arrival, rounds running. NOT
+  tried: two players in a San Van game, a real pad, sound.
+- State: merged into CE main on the user's word ("Merge it", 2026-12-04; no playtest rebuild asked). Not pushed.
+
+PARTY PLAY START UI: THE CHALLENGE MAP PICK AND ONE SETTINGS PAGE (2026-12-04, branch `party-play-ui` from CE main c742c2a4, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-party-play-ui; user: "i want you to be able to use the online challenge map menu to select the challenge
+  and then i want all the settings all in 1 page instead of a bunch of little ones, use the larger ui bg we made for the other mods thing").
+- The Party Play row opens the Challenge Map (the screen the career and the Online Challenge Map use) with Party Play's listings: a tab an
+  event (the Online Challenge Map's Versus labels), the spots under San Van's districts (cursor on the start), the DLC worlds, Skate 1's
+  San Van and each custom map; the details panel's one choice, Set Up Party, opens the settings page in its place
+  (PauseMenuHost::fill_party_map / take_party_pick, PauseFrontEnd::party_map_opening / party_pick, MissionHost::party_place).
+- One page (assets::PartyPlaySetupScreen, party_play_setup.hpp) on the user's other_panel card (render_options_grid generalized to
+  render_settings_grid: placed cells, dim rows, "...", the grid's own buttons): Challenge, Players, Better Party Play's Difficulty /
+  Round (1-Up) / Cutscenes, Start Party Play; Player 1..4 skaters on the right, A renames a player with the mod (TextEntryPopup).
+  B goes back to the map on the same row; the picks stay for the process (Change Settings reopens the page). TU3's four pages
+  (PartyPlayScreen) are deleted. The mod page is one page too (Cutscenes, Difficulty, Player 1..4 Name). Storage keys unchanged.
+- The career map fills its own listings again after the party map used the shared model (take_party_listed in main.cpp's map_opening).
+- research/PARTY_PLAY.md section 22; docs/MODDING.md, docs/CUSTOM_MAPS.md.
+- Checked: ctest party_play_setup_units (45 checks); hidden runs 1080p / 1440p (tools in the CE main notes folder,
+  ce-party-play-ui-tools\party_run.ps1): map tabs / headers / cursor, details, pick -> page, B -> same row, tab change, the 1-Up Round
+  row, a typed name saved as name2, old storage (difficulty n:2, cutscenes b:0, name1 / name2) shown, mod off (2..4 players, no mod
+  rows), the reopen path, the career map after the party map, Skate 1 Spot Battles (SKATE1_DATA) and a custom map on the map, Start ->
+  "PARTY_PLAY start ots_dwtn_05_ol (... 2 players), difficulty 2, cutscenes off", travel and the party with the names. NOT tried by hand
+  on a pad; sounds not heard (hidden runs are muted).
+- Left as retail: skate_dwtn_01's title has no string (ID_CHALLENGE_SKATE_DWTN_01_TITLE shows, as in the old setup and online).
+- State: merged into CE main by the CE main session on the user's word ("Merge only", 2026-12-04: no playtest rebuild). Not pushed.
+
+CE PROPS: HEADPHONES, EARBUDS, A WALLET CHAIN, GLOVES AND PIERCINGS FOR BOTH GENDERS (2026-12-04, branch `cosmetic-builder`, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-custom-cosmetics, from CE main c2ff52d8; user: "got alot of props added, make these work, all of them
+  are gender nuetral ... for the chain and the headphone wires add stiff physics shi thats on the hair but like stiffer"; asked: headphones
+  and earbuds in Props, the chains in Belts, the variants as wear styles of one item). Details: research/modding/CUSTOM_COSMETICS.md 2c.
+- Pack fields (game assets/src/custom_cosmetics.cpp + launcher backend/cosmetics.py, both checked): "slot" (props / belt / piercing /
+  wrist / ring / necklace / glasses: an item with its own mesh in another list; Skate 3 has no belt or piercing model), "location"
+  (a piercing's place), "style_of" (a wear style of another entry: one grid entry, Edit Clothing switches), "rope" (cloth of a chain
+  or wire: no 2 mm weld, the pieces held together, 2.5 cm), "over_clothes" (moved out over the worn top / trousers at the build:
+  drape_custom_cosmetic_over, its cloth rebuilt per outfit). Aliases head_female / head_male (a head is never an item itself).
+- Edit Skater: Piercings multi-select, reached from Body Modification (Back Alley Pete's; row 33 after the tattoos when a pack has
+  piercings: set_screen_state m_body_mods), Lip row lists "lip"; a pack item's style groups fold in every list; multi-select toggle /
+  tick / Remove / style row aware of styles; the style row names a pack item's styles ("Headphones (around the neck)"); gloves
+  (custom-mesh wrist item) trim the arm under them. Previews / pictures: piercing, belt, wrist cameras; prop / belt / piercing pictures
+  framed by the mesh's band.
+- Blender: tools/blender/cosmetic_props.py + the user's spec (Custom textures\items\props_spec.json) -> 42 entries (13 items, styles,
+  both genders; the male copies fitted by surface offset; the chain's alpha cards made real rings: a thin cut-out vanished in game).
+  Pack: Custom textures\items\ce_props.sce (+ ce_props_pack\, the game's own Edit Skater pictures). Launcher check: 0 warnings.
+- Checked: hidden previews / pictures of all 42 with the playtest exe (headphones, AirPods, wires over a tee, chain, gloves, piercings,
+  both genders); a hidden ride (push, carves, ollie) with ROPA_TRACE: chain 1.4-1.7 cm off rest (3 cm max), earbud wire 1.1-1.2 cm
+  (2 cm max). ctest custom_cosmetics / ropa_tests pass; launcher pytest 197/198 (test_mods_ui grid test flaky under load, passes alone).
+  Menus (hidden, My Career > Team > Edit Skater, scratch profile, male): Body Modification > Piercings (Left Ear ... Lip, the game's
+  own strings), the Lip list (the lip ring, A toggles, X colour); Props (3 pack tiles, then the marquee props), wear AirPods, Edit
+  Clothing's row switches AirPods -> AirPod (left), Headphones -> Headphones (around the neck); Belts (the chain, colour rows + style
+  row); Wrist (Gloves first, worn: hand hidden under it). Test folder "Custom Cosmetics" refreshed (build 914919, launcher from this
+  branch) with ce_props installed + enabled through its launcher backend (43 items + ce_women's 3 styles load).
+- MISTAKE logged: the dev exe run as "retail --hidden ..." showed a window (argv[2] is the map): always "retail University.skate".
+- State: committed on `cosmetic-builder` with the earlier skater / workspace commands, main merged in; user 2026-12-04 "Commit and
+  merge": merged into CE main by the CE main session (2026-12-04). Not pushed. Open: props have no colour rows (the game's Equipment list has none) and black gloves don't
+  tint; the dev exe's --cosmetic-preview shows no skater (the playtest exe's does): not chased.
+
+GLOW CARDS FROZE THE GAME (2026-12-04, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater, from CE main 8681f9dc; user: "crash
+  everytime at this point?" in Skate 2's Funpark online Spot Battle, "its a recent change").
+- Not a crash: the game stopped responding (AppHangB1). The render thread compiled the glow cards' ONE / ONE pipeline (the whole world
+  shader, 24-50 s with an empty cache) inside the frame the first glow card was drawn; killed, the game never saved the cache, so it
+  froze every run. Fix (renderer/src/vk_renderer.cpp): the pipeline is the map set's mp_world_blend_add, compiled with the set on its
+  workers. research/PERFORMANCE.md section 10.
+- Found with a test-only freeze watchdog (every thread's stack in gamedata\freeze_report.txt when the frame loop stops for 3 s), not in
+  main: freeze-harness.patch in the CE main session's notes folder (CMake SKATE3_FREEZE_HARNESS=ON).
+- Checked: hidden private online game run (University; the test option does not travel): the old build froze with that stack, the
+  fixed one ran 15 min with no freeze and built the glow-card pipeline while loading (63 s on a worker, once). ctest 239/239. NOT run at
+  the Funpark itself.
+- State: committed on `glow-card-freeze` from CE main c2ff52d8 for the main session to merge.
+
+BETTER PARTY PLAY: PLAYER NAMES (2026-12-03, branch `better-party-names` from CE main 4fb1112d, worktree ..\skate3-ce-edit-skater;
+  user: "in the mod setting theres a section called name that lets you set the 4 names you can have thats show up instead of being
+  player X").
+- Game Settings > Mods > Better Party Play > Names: Player 1..4 typed rows (modding/src/builtin_mods.cpp PartyPlayPlus), saved as
+  name1..name4 in the mod's storage. A set name replaces "Player N" in the party (party_play_host.hpp Player::name: the graphs'
+  messages, leaderboard, results), the ready screen (PartyPlayStartScreen::ready_text) and the setup's player rows
+  (PauseMenuHost::sync_party_player_titles). research/PARTY_PLAY.md section 21.
+- Checked in hidden runs: typing names on the page, a 2-player party's ready screen and leaderboard show them. NOT seen: a central
+  turn message with a name.
+- State: committed on `better-party-names` and merged into CE local main (not pushed); build-dist playtest not rebuilt.
+
+TAS PLAYBACK: A PICTURE FOR EVERY TICK (2026-12-04, branch `tas-playback` from main 3ed8ef54, worktree ..\.CLAUDE WORKSPACES\skate3-ce-tas;
+  user, with their Industrial 1-Up run: "playing this back its still framy asf ... when its loading/rerunning run make sure your getting
+  every tick cause something is off").
+- Cause: a TAS run kept a tick's picture once a FRAME (the draw section), so a load / re-run (24 ticks a frame, unseen) left one picture
+  every 24 ticks and playing back through them stepped; a run opened from a file had no picture at tick 0, so Home loaded again.
+  Every tick was RUN (no desync over the user's 3589 ticks; Party Play is driven per tick, party->tick in fixed_tick).
+- Now each tick's picture is built right after the tick (tas_keep_tick: the board bodies, build_character_pose(1, false) and the game
+  camera from camera_current); build_character_pose moved from the draw section to the scene level (it reads only per-tick state).
+  The draw section only adds the frame's extra actors (tas_host::add_actors) and the camera's near plane. Seeks run 60 ticks a frame.
+  "TAS at tick T after n s (k of its T ticks with their picture ...)" checks it.
+- While a picture of an earlier tick is shown (or held during a seek), PauseMenuHost::host_overlay_only leaves out the live HUD, menus
+  and menu blur (the run's Party Play results card covered the playback).
+- Checked: the user's file (copy) opened: 3589 of 3589 ticks with their picture, load 6.0-6.5 s (as before); Home -> tick 0 from its
+  picture, Play: 1751 filmed frames all distinct (mpdecimate), no results card; ctest 240/240 (fresh build tree: online_play_pose
+  needs a second configure).
+
+OBJECT DROPPER / PARK EDITOR: THE WORLD TICKS, NO PLACE HITCH, SET OBJECT TO MARKER, RESET PROPS (2026-12-04, branch `object-dropper`,
+  worktree ..\skate3-ce-object-dropper, from CE main 3ed8ef54; user: "placing objects stutters the game, cant set object to marker, object
+  dropper stops the game ticking so props dont move make sure the game ticks, and park editor has the same issues as object dropper but
+  also resets props doesnt work"). Evidence and measurements: research/OBJECT_DROPPER.md "Update (2026-12-04, branch object-dropper)".
+- Ticking. Cause: `PauseMenuHost::holds_game()` counted the dropper's screen, so the frame loop held every tick. TU3 pushes no PauseMan
+  state for FE 53 / 54 / 55 (table byte_83026088 byte 0 = 0; 1 for the pause menu 56), so SimUpdate1 runs under them. Now 55 ticks the
+  whole game (the skater pinned, ForceBrake); 53 (no skater in TU3) steps the DMO pool alone each frame. Not in TAS runs / demo
+  playback; demo recordings were already marked unverifiable while the dropper is open. No Replay Editor capture while it is open (55's
+  DataSysMan submissions off).
+- Place hitch. Causes: the open-world copy's snapshot copied the whole 1.13 M triangle asset when a body was awake (11.2 ms here, a just
+  placed prop is awake), the swap freed the old BoardWorld on the main thread (5.7-7 ms, twice per place), and the park editor rebuilt
+  the fused park's 57k-triangle tree on the frame the fuser job landed (8.1-10 ms, Starter Full). Now: dynamic tail only (0.2 ms), the
+  old copy freed on a worker, `CollisionWorld::set_dynamic` keeps an unchanged tree and takes the fuser job's prebuilt one (1.0-1.4 ms).
+- Set object to marker. Cause: the port had no object HUD. TU3: off the board grabbing an object, `hud2/actionoverlay2` state 4
+  (DMO_GetParams 8265D2E0): D-pad up Upright, down Reset, right Add to marker, left Remove; Go To Marker puts marked objects back
+  (8289C1B8). An Object Dropper spawn has the null asset id, so TU3 does not add it (82899ED8 / 82899F64): only world objects (bins,
+  benches...) go on the marker. Port: tools/deck_viewer/dmo_marker.hpp (ctest `dmo_marker_units`), the HUD as
+  `MissionEntryModel::View::dmo`, Upright drive in dmo_physics.hpp.
+- Reset Props. Cause: the quick menu's Y row was bound to LB + Back (HOST) and erased dropped props. TU3: LB + Y in a skate.Park ->
+  ResetAllLocators 82C51140, every park object back at its load / last-commit transform. Now LB + Y -> `dropper_live::reset_park_props`
+  (`ParkObject::placed`).
+- Checked (hidden, Easy, scratch profiles, this worktree's build/game Release): see the research section (barriers fall and sleep in
+  55, the park rail in 53; snapshot 11.2 -> 0.2 ms; park landing 8-10 -> 1.0-1.4 ms; marker add / push / Go To Marker restores the bin;
+  Reset and Upright on the bin; LB + Y resets a moved park rail). ctest 241/241 (new `dmo_marker_units`; `collision_contract` 181
+  checks with the kept / prebuilt tree). NOT tried by hand in the game.
+- PROVISIONAL / open: the volumes (render-bounds boxes, the skater capsule radius 0.3), Upright's P (*(Part+0x48)), the HUD's
+  interactable-object half, ResetDynamicObject's board hide, a held dropper spawn's reset cull (kept until the grab ends: HOST), park
+  objects on the marker / HUD (not grabbable in the port), 55's replay-buffer reset on leave.
+- State: committed on `object-dropper`, merged into CE main by the CE main session on the user's word ("Yes, add it too", 2026-12-04). Not pushed.
+
+VARI FIX: THE FLIP BEFORE A QUICK DARK CATCH NOW SCORES (2026-12-04, branch `vari-fix`, worktree ..\skate3-ce-vari-fix; tester: goofy
+  "Nollie 360 Hardflip Dark Catch 360 ... 809 points instead of the expected 1,182", "Nollie Laserflip Dark Catch 360 ... 735 instead of
+  1,148"; the user's clips CONSOLE POINTS.mp4 / recomp points.mp4).
+- Cause: TU3's scorer runs inside the physics tick (Update5_ProcessOutput 82DB6EC0) and copies the trick data and stance bytes from the
+  AnimOut packet of the PREVIOUS animation tick (82DB7974..7980, 82DB7A64..7AA4). score_feed.hpp fed this tick's graph output, so a flip
+  whose dark catch starts on the first air tick (B held through the pop) never reached the Air collector: the port showed "<Flip> Dark
+  Catch" with no flip line and lost 300 / 275 x 1.375. Not goofy-specific.
+- Fix: score_feed.hpp AnimOutScoring keeps the tick's AnimOut fields (trick / grab / handplant names, Score bits, switch, fakie, regular)
+  for the next tick; the module, the trick display and the online HUD record read those. Physics inputs unchanged.
+- Checks: new ctest `score_feed_goofy_dark_catch` (tools/deck_viewer/score_feed_tests.cpp): goofy fakie-nose-manual airs score the flip
+  and add 1,183 / 1,148 HUD points (console 1,182 / 1,148); the old timing gives +770 (the tester's 809 with the manual). Hidden A/B
+  (main exe vs fix, goofy + regular, 12 pads): banked combos identical except the B-from-the-pop dark catch (flip now scored).
+  NOT checked by hand in the game. research/SCORE_PARITY_CLIPS.md Round 9.
+
+DEMOS VERIFY FROM THEIR REAL START SPOT (2026-12-03, branch `demo-verify-tick0`, worktree ..\skate3-ce-demo-verify, from CE main 4fb1112d;
+  found by the Realistic Mod side session: a scripted `--script-realtime` recording "DEMO differs from tick 0", the stock exe too).
+- Cause: f523bdcf's University start (TU3 plaza spot, plain starts only) and last-position start are chosen in run_viewer and were not in
+  the demo header (only the command line's --spawn / --spawn-yaw). A scripted recording kept the map's spawn, its playback (no script)
+  took the University start 15 m away; a live recording from a last position (any F9 clip of a player who skated that district) failed
+  the same way.
+- Fix (main.cpp): history_begin writes `set start_spot x,y,z,yaw` (float bits, yaw `-` = none), the spot the start rules chose; a
+  playback starts there; the University start is never applied to a playback, so a demo without start_spot starts at the map's spawn
+  (all demos before f523bdcf). TAS free-skate runs drop start_spot (their spawn / yaw are the skater's spot).
+- Checked: hidden capped record + verify, new process, empty profile: scripted kickflip 452 ticks, main's old pinless demo 451, plain
+  University start 1227, last position 1236, clip_long 2522: all VERIFIED (main: tick 0 for all but the plain start). ctest 238/238
+  (fresh tree: online_play_pose not registered until a re-configure). research/DEMO_FILES.md "The start spot".
+- Not covered: demos recorded by f523bdcf builds before this fix that took the University start / a last position (playtest 132252).
+- State: committed on `demo-verify-tick0` and merged into CE local main on the user's "merge it ye" (not pushed).
+
+TAS TRIM + RE-RUNS THAT DO NOT LOOK STUCK (2026-12-03, branch `tas-ui-mouse`; user: "allow me a trim a run and also it seems to get
+  hung up frame rate wise after changing anything and rerunning i think its not getting the steps properly").
+- Play from a viewed tick after an edit sent SEEK + RESUME at once; the core's RESUME with changed inputs re-seeks to ITS tick (the
+  game's), so the run went again all the way to where the game had been (a long choppy fast-forward, not from the viewed tick). Now
+  the screen asks the SEEK and keeps a pending RESUME (TasScreen::Pending, carried across the restart like Record's) for that tick.
+- While a seek runs the picture the player was on is held (tas_host State::freeze, shown_picture) and the bar says "RUNNING THE INPUTS
+  TO TICK n  p %" with a strip (the host passes the core's seek target: set_seek). A viewed tick made stale by an edit still shows its
+  old picture (not the game far ahead). keep_view's "pictures kept" line printed every frame once the count hit a multiple of 1200.
+- Trim (toolbar, Ctrl+T): S3TAS_EDIT_TRUNCATE at the playhead. Export with ticks selected: the demo ends with the selection and its
+  clip is the selection (export_demo's new clip argument).
+- Checked (hidden, --online-speed): view tick 100, edit from 70, Play -> back to 100 (3.1 s, bar at 55 % mid-way) and played on from
+  100; Ctrl+T at 496; Ctrl+E with 123..280 selected -> demo of 280 ticks, clip 123..280, DEMO VERIFIED; ctest 241/241.
+
+TAS EDITOR BESIDE THE GAME / POPPED OUT (2026-12-03, branch `tas-ui-mouse`; user: "could we make it so you can pop out the UI into a
+  different window so you can see your full screen while tassing" + "for people with 1 moniter/ wanting to keep it in window allow a
+  smaller render thing so you can see the fullscreen and the tas ui at the same time").
+- TasScreen::Layout over_game / beside / window (bar buttons Beside / Pop out, Ctrl+B / Ctrl+P), kept across runs (tas_host State).
+- Renderer: FrameParams::window (the picture inside `game` of the window, the rest cleared, `ui` drawn at the window's resolution
+  straight into the swapchain image) and FrameParams::aux + VulkanRenderer::set_aux_window / clear_aux_window (a second surface and
+  swapchain, mailbox / immediate, acquired with timeout 0 so the game never waits for it; its own semaphores in the frame's submit).
+  The UI pipeline is made per swapchain format when needed (make_pipeline's new colour_attachment). set_present_area keeps the
+  mouse over the smaller picture right.
+- Viewer: DebugViewer set_window_layout / open_tool_window (a Win32Window whose close button only closes it: set_ends_game(false)),
+  tool_window_input / keys / text keys / clipboard / rect; MouseInput::window_pointer / window_size. The tool window closes with the
+  viewer (a carried renderer never presents to a dead window) and reopens at its last place.
+- Test aid: SKATE3_CAPTURE_WINDOW=1 films the presented window (SKATE3_CAPTURE_VIDEO).
+- Checked: hidden run with --validation (the SDK layer is installed): over game -> Beside -> Pop out -> back, 0 validation messages;
+  the filmed window shows each layout. NOT checked: the popped-out window on screen (hidden runs), real mouse / keys in it.
+
+TAS SCRUBBING WITHOUT A LOAD (2026-12-03, branch `tas-ui-mouse`, worktree ..\skate3-ce-tas; user: "scrubbing the timeline makes it so it
+  sometimes loads which is really anoyying and needs fixing pronto").
+- No savestates are possible here (the sim state is spread over a 9,000-line scene function: research/TAS.md). Instead a TAS run keeps
+  the PICTURE of every tick it shows (tas_host.hpp ViewFrame: the Replay Editor's Sample, with the tick's checksum), across restarts.
+  The TAS screen shows a tick behind the game from it (`view_tick`, the game holds): ruler drags follow the mouse, Start / Home / the
+  table's tick column / Ctrl+click go there, Play runs the pictures on to the game's tick and the game goes on, Step goes a picture at
+  a time, Rec goes back for real and records from there. A picture counts only while the core still knows that checksum.
+- Real seeks run 24 ticks a frame (was 240): each seek frame's picture is kept too; about the same speed (the ticks cost the time).
+- Checked (hidden): Home went to tick 0 with no load, F11 stepped 1-2-3, F4 ran the pictures on (video frames match the ticks), Rec
+  from a viewed tick 142 went back once (3.5 s) and recorded from 142; ctest 241/241.
+
+GRAPHICS CARDS WITH SMALL TEXTURE LIMITS (2026-12-03, branch `gpu-texture-limits` from CE main f9004311, worktree ..\skate3-ce-edit-skater,
+  CE bug-fix side session; a tester's last_run.log (Intel UHD 620, playtest 219781) ended before the first frame with no reason; user:
+  "make it dynamically work where it knows how much it can handles so a higher end machine doesnt miss out").
+- The renderer reads the device's plain and update-after-bind sampled-image limits (log line TEXTURE_LIMITS). Plain limit >= the map's
+  fixed layout (16,458; every NVIDIA / AMD card): plain sets, unchanged. Below it, with more update-after-bind room: the map's texture
+  set and the UI's image table come from update-after-bind pools. The map's frame block (dynamic UBO) moved to map_layout's set 1 for
+  that (map.frag / map.vert `set = 1, binding = 0`). Too small either way: a readable reason instead of a silent close.
+- The playtest log now has std::cerr lines (the windowed exe's stderr had no descriptor) and the message box gives run_viewer's reason;
+  config.ini `msaa = 0` reads as off.
+- Checked: build + ctest 239/239; hidden `--validation` runs (plain / forced 200 with update-after-bind / forced 8300 per-map / forced 200
+  without) on test folder build 114505: 0 validation messages, same picture, the error case logs its reason. NOT checked: a real
+  low-limit card; the UHD 620's real update-after-bind limits (unknown; the next tester log's TEXTURE_LIMITS line says). research/TEXTURE_LIMITS.md.
+- State: committed on `gpu-texture-limits` and merged into CE local main (not pushed); build-dist playtest not rebuilt.
+
+TAS PAGE CLOSE + THE MOUSE OVER HOST SCREENS (2026-12-03, branch `tas-ui-mouse` from CE main 1d6b114a, worktree ..\skate3-ce-tas; the
+  user's hand test: "clicking close after pressing f7 the menu just gets stuck also anytime its rendering and custom ui element the mouse
+  needs to be enabled"; then "do it quickly ... simple fixes so dont worry about testing too much").
+- Close / Esc / F7 on the F7 page left it drawn: ui::Canvas keeps its last drawing and the host only runs TasScreen::frame while the
+  screen is open or a TAS run is on. The screen now clears when it closes with no run, and main.cpp calls `tas_screen.idle()` on frames
+  it does not run it (the bar no longer stays frozen over a menu either).
+- The cursor: Custom Logos' Mouse Lock (on by default) locked and hid it on a click unless a menu was up, and the TAS screen did not
+  count. `PauseMenuHost::host_overlay_mouse` (beside `host_overlay`; main.cpp sets it to the TAS page / editor or the Realistic Mod's
+  window being up) now counts as a menu in main.cpp's mouse block; the Advanced Editor was already counted (replay_active).
+  `--tas-trace` logs "TAS mouse at frame N: free / gameplay".
+- Checked: build\game Release builds, ctest. NOT checked in a window with a real mouse (hidden runs cannot lock a cursor).
+- State: committed on `tas-ui-mouse`, NOT merged (the CE main session merges and rebuilds the playtest).
+
+SWAP SKATER KEEPS STACKED RINGS / NECKLACES / TATTOOS (2026-12-03, branch `swap-skater-stacks` from CE main ed071251, worktree
+  ..\skate3-ce-edit-skater, CE bug-fix side session for the CE main session; user to the main session: "pull anything uncommitted/
+  unmerged from any branch ... merge it all build playtest").
+- The Swap Skater half of `edit-skater-no-import` 005bda5a (the Import Skater row removal went into main with 43886919), ported onto
+  today's create_skater.cpp: a setup file carries a host text after the portrait (older files read with none):
+  `CasSession::saved_host_text`, `record_text(record, host)`, `swap_in(record, host)` (rewrites record.txt), `find_record(record,
+  host)`. `apply_host_overlay` / `host_overlay_text` are the code ensure_loaded used, now shared, and they carry the stacked tattoos
+  of 2e2070b9 too (the zones' own tattoo stamps + "tattoo" lines; the extra tattoos only while the zone's own tattoo is the
+  record's). research/SKATER_SETUPS.md.
+- Checked: skater_setups_tests (host round trip, older layout, find_record by host) and cas_dlc_tests (setup text with 3 rings /
+  2 necklaces, older setup with one, shop colour, swap_in restores and rewrites record.txt, reload keeps them, an older setup clears
+  them; a setup with its own upper tattoo + 2 stacked: swapped in, host text, reload, not worn under another own tattoo). NOT done:
+  saving / swapping setups in the game by hand.
+- State: committed on `swap-skater-stacks`, NOT merged or pushed (the CE main session merges). `edit-skater-no-import` is then fully
+  superseded.
+
 COMMUNITY EDITION: SKATE 3 CPP SPAWN FIXES PULLED IN (2026-12-03, CE bug-fix side session; branch `bugfix-nov30`; user: "Leaving
   edit skater sometimes spawns U in the sky, Also skating around the game doesn't save your position, also the university spawn is
   wrong it should be back a bit facing the stairs ... Do all this on skate cpp then repull the changes into the S3CE fork").
@@ -79,7 +461,8 @@ LIVE AREAS (as of 2026-11-30; the latest entry for each is in full below; GitHub
   Editor from its menu (replay_editor = advanced opens it first), projects (.s3replay) and Render Video through the demo renderer;
   its Graphics tab (the Graphics Overhaul per edit, Render Video's supersampling / MSAA / 16x textures / motion blur).
   research/REPLAY_STUDIO.md.
-- Mods: DEBUG CAMERA TOGGLE, DRIFTY'S feature/ce-mods-nov26 MERGED (pushed). Media Controls, Neon Indicators, custom cosmetics are footnotes.
+- Mods: DEBUG CAMERA TOGGLE, DRIFTY'S feature/ce-mods-nov26 MERGED (pushed); then WATER SHADER OFF + DEBUG CAMERA WITHOUT THE MOD
+  (59f76ae7, merged into main with EVERYTHING MERGED + PLAYTEST). Media Controls, Neon Indicators, custom cosmetics are footnotes.
 - Camera / clock: NO BIG-AIR SLOW MOTION (pushed).
 - Bug fixes 2026-11-30 (Quit Session confirm, Challenge Options icon, spectating, Mods > Other + MSAA, F10 last run, HUD Colours gaps): BUG FIXES OF
   2026-11-30, merged into main ee07d35e, pushed; in playtest 689175.
@@ -88,12 +471,56 @@ LIVE AREAS (as of 2026-11-30; the latest entry for each is in full below; GitHub
   WORK entry. research/PERFORMANCE.md 8-9.
 - Neon / lamps (Drifty, eaa97ba0): NEON SIGNS KEEP THEIR BRIGHTNESS AT NIGHT, UNIVERSITY LAMPS REMOVED + GLOW PAINTER LAMP BULBS.
 - Video Settings rows: FPS Counter, Colour Grade (Drifty's COLOUR GRADE TOGGLE, end of this file), Performance Mode.
-- Water: THE OCEAN (pushed with the above). research/WATER.md 7c.
+- Water: THE OCEAN (pushed with the above), then WATER SHADER OFF + DEBUG CAMERA WITHOUT THE MOD. research/WATER.md 7c.
 - Cheat codes: ONION (pushed); TU3's codes are in research/CHEAT_CODES.md.
 - Playtest builds: made by the CE main session (tools/make_playtest.py, docs/TEST_FOLDER.md; layout in SKATE 3 CPP SYNC); older build entries are footnotes.
 - Entries below that say "not pushed" / "not merged" (online, cosmetics, launcher, Drifty merge, Skate 1, Skate 2, cosmetics meshes, rings multi-select, Skater XL grinds, Performance Mode, the ocean, frame feature variants, bug fixes 2026-11-30, Skate 1 / 2 / marquee items, the backpack and item codes, the replay editor rework, no story / max board sales, Drifty's DLC link and Glow Painter paint) are out of date: everything up to the 2026-12-02 merge of Drifty's 4a4a49ba is pushed.
 
 ENTRIES, NEWEST FIRST
+
+LIGHTING FIXES: SKATE 1 / 2 DYNAMIC LIGHTING + ONE SAN VAN LIST (2026-12-04, branch `lighting-fixes` from main 4fb1112d, worktree
+skate3-ce-blender-challenges, ce-mods-a; user: "dynamic lighting on skate 1 and 2 map have weird lighting issues, also small bug why is san
+val listed twice get rid of san vanelona (skate.)"). Details: research/SKATE1_WORLD.md 4b, research/SKATE2_WORLD.md 3g.
+- San Van twice: Drifty's Skate 1 Spot Battles merge (97f827a4) added a second Skate 1 Locations entry, "San Vanelona (Skate.)" (its 16
+  free-skate starts); main.cpp no longer adds it. "San Van" (34 places) stays (assets::skate1_free_skate_starts is now unused).
+- Cause: map.frag host_dynamic took the baked sun shadow and sky occlusion from the RAW rgb of the lightmap texture; Skate 1 / 2 pack four
+  surfaces' grey lightmaps in its channels (the material's channel selects its own), so other surfaces' shadows showed (streaks, smudges).
+  And these worlds draw at world exposure 1 with lightmaps 1.5..3 x Skate 3's, so the Skate 3-scale live light made Skate 1 half as bright.
+- Fix: a FLAG_SKATE2_LIGHTMAP material gives Dynamic Lighting its decoded `lightmap` x host_foreign_baked_scale k (Skate 1 0.7, Skate 2
+  0.33 = 0.45 / the game's sunlit ground, measured in the lit path), and the live light comes back / k (baked_scale_live). Skate 3 and
+  custom-map pixels: k = 1, unchanged. Skate 1 also gets its own sun (it had University's): assets::read_skate1_sun (rendering `default`
+  LightPosition 0.798, 0.444, 0.408) -> debug_viewer skate1_sun -> world_sun() / FrameParams::world_sun (log SKATE1_SUN, A/B
+  SKATE3_SKATE1_SUN=0). district_check: --skate1-attrib prints array fields; --skate1-near / --skate2-near ... `normals`.
+- Checked (hidden, Easy, scratch profile; scratchpad light_shots.ps1): Skate 1 Cathedral plaza and Skate 2 Old Town, two views each, DL off /
+  on: on now matches off (the tower's baked shadow back, no blotches or smudges, same brightness); University DL on = main's exe, 0 px
+  (paused); logs: no "San Vanelona (Skate.)" list, SKATE1_WORLD 34 teleports. host_graphics_check: new Skate 2 shadow / brightness model
+  (reads the shader's constants). ctest 239/239. Committed 91a5af40 on `lighting-fixes`; main 979fc62e merged in as 70cf10f5 (user: "Merge it"), ctest 239/239; CE main fast-forwards main.
+- NOT checked: the user's exact spots (a Skate 1 indoor pool, an Old Town street); night / custom-sky Dynamic Lighting on these maps.
+  Skate 2's sunlit streets are near-white with Dynamic Lighting OFF too (its PostFX auto exposure / eExposure layer is not ported,
+  SKATE2_WORLD.md 3b); Dynamic Lighting now keeps that brightness instead of its own darker level.
+
+EVERYTHING MERGED + PLAYTEST (2026-12-03 evening, CE main session; user: "pull anything uncommitted/unmerged from any branch or
+upstream on GitHub into here drifty should have some Shi about the skate 2 dlc maps so, merge it all build playtest")
+- GitHub fetched (both remotes): CE origin/main = c7aeaa44 (nothing new); skate3-cpp GitHub main 87fde5f4 (Drifty's 1 Dec score parity /
+  manual camera / clean bonus HUD) is already in CE in content (re-applied by his fork's 28a6a5e0, merged 2026-12-02). NO Skate 2 DLC map
+  work is on GitHub in either repo: Drifty's branch below includes `skate2_party_play.hpp` (Skate 2 Spot Battles), which was never
+  committed. It is still only on his PC.
+- Merged into main (worktree ..\skate3-ce-merge-dec03, branch merge-spot-battle, then main fast-forwarded to 5bcc3f4b):
+  - c9f64c9f Drifty's origin/fix/ce-spot-battle-picker-layer (27 Nov): Skate 1 local Spot Battles in Party Play (skate1_challenges.*,
+    skate1_party_play.hpp; district_check --skate1-spot-battles on the user's Skate_1.iso: 26 local battles, none unresolved) and
+    A skips a Party Play cutscene. Kept from main: the Skate 1 world code (the loader adapted to main's visit_skate1_world) and Better
+    Party Play's cutscenes / 3-2-1 / LB + D-pad Up (his toggles, hud_changed and restart combo dropped). Added
+    PartyPlayScreen::Location::arrival_heading, which his code uses but never declared.
+  - febaf05d realistic-mod (Realistic Mod), 59f76ae7 optimization (Water Shader off, Debug Camera without the mod), a5adb10b
+    swap-skater-stacks (Swap Skater setups keep stacked rings / necklaces / tattoos; the port of edit-skater-no-import, recorded as
+    merged with -s ours in 5bcc3f4b).
+- Checked on the merge: build\game Release clean, ctest 239/239, launcher pytest 188.
+- Not merged: cosmetic-builder's two uncommitted tool changes (assets/tools/cosmetics_tool.cpp `skater` export,
+  tools/blender/cosmetic_garments.py `workspace`): the CE mods C session (local_5a3b49cb) commits them only on the user's word in that
+  session. Left out on purpose: skate 3 cpp pop-hunt (research only) and render-pass-dump (dev only, not for main).
+- Playtest: build-dist\playtest = build 840503 (SHA-256 D1266C4C...46E5) from main 5bcc3f4b; hidden smoke run of its exe clean
+  (exit 0, glow paint University 7 lights, Realistic Mod listed and off, spawn on board).
+- NOT pushed (27 commits ahead of GitHub c7aeaa44). For a push: push_check against both private\online and private\tas.
 
 REALISTIC MOD: SKATER XL-STYLE PHYSICS SLIDERS, MANUAL CATCH, FLICK-SPEED TRICKS (2026-12-03, branch `realistic-mod`, worktree
 ..\skate3-ce-realistic, side session of the CE main session; NOT COMMITTED; user: "make a full skatexl mod style physics sliders including
@@ -189,7 +616,8 @@ loaded", "these tas tools also need to work in like party play too as this is go
   be nice to actually be able to type like in a table the inputs per tick"): cells typed through assets::TextEdit + the window's key queue
   (the editor turns the queue on while it is open, which also keeps the dev viewer's own Esc / keys off).
 - Launcher: backend/tas.py (type `tas`: key check, key id, sync into gamedata\tas), tests/test_tas.py. tools/make_tas_mod.py packs the mod
-  (its output holds the key: never commit it). Built mod: ..\skate3-ce-tas\build-dist\Distributable mods\TAS Tools.sce (key id ae511c1a89689b7c).
+  (its output holds the key: never commit it). Built mod: (CE clone) build-dist\Distributable mods\TAS Tools.sce (key id ae511c1a89689b7c;
+  moved there from the TAS worktree on the user's word, git-ignored).
 - Checked (build\game Release in the worktree): ctest 240/240 (tas_lock_tests, tas_sealed_core_opens, tas_core_private new); launcher pytest 188.
   Hidden runs: free skate record / save / replay 1359 ticks, reopened in a new process, edits / undo / branch / stitch / export (the exported demo
   verifies), off-board walking 2886 ticks, Party Play Spot Battle ots_univ_01_ol solo 2828 ticks: all replay with no desync. A demo video:
@@ -204,6 +632,29 @@ loaded", "these tas tools also need to work in like party play too as this is go
 - Party Play "on megapark" (user): the stadium MegaPark has no Party Play event in the game data; shown at Danny Way's Mega Compound
   (ots_dwmc_01_ol, score 762, replayed exactly). Wispp's code: full access, no licence question (user, 2026-12-03).
 - For a push: run push_check (no key, no private source); TAS Tools.sce stays out of every repo (it holds the key).
+
+WATER SHADER OFF + DEBUG CAMERA WITHOUT THE MOD (2026-12-03, branch `optimization` (fast-forwarded to main 28dd8ce9 first),
+worktree skate3-ce-blender-challenges, ce-mods-a; user: "Can you make it so the water shader can be completely turned off and it
+used retail while in graphics overhaul, also can you make it so you don't need the graphics mod on when you want to debug cam")
+- Water Shader (Graphics Overhaul 1.12.0, Water page's first row; Water Quality's Off before Low): off, every water is the game's
+  own with the rest of the overhaul on (Live Reflections too): no planar block / ripples / ocean / caustics, ocean.reflection back,
+  the water programs on their own cube maps (map.frag: host_water.x bit 128 keeps s3_host_live_reflect off on water_surface),
+  no planar reflection passes, no distant water sets. HostGraphics::water_shader -> HostLighting::Water::shader; `water_shader`
+  in the mod's storage and presets (optional in a preset). research/WATER.md 7c "Water Shader", docs/MODDING.md.
+- Debug Camera is the game's own: Control Settings > Debug Camera (main.cpp, ModManager::set_control_rows, listed with every mod
+  off), config.ini `debug_camera` (save_setting; the existing [dev] key), F2 and D-pad Left + RS (manual_cam.hpp toggle_chord, read
+  in main.cpp; the mod's frame() no longer reads it). The mod keeps HostGraphics::debug_camera only for its editors (Lamp Editor /
+  Glow Painter). An On saved in the mod's storage is handed over once (assets::carry_debug_camera_setting) and its key removed.
+  research/modding/MOD_SYSTEM.md, docs/MODDING.md "Debug Camera".
+- Checked (build\game Release): ctest 237/237 (mods_builtin: Water Shader row and save, Water Quality Off past Ultra, the game's
+  Debug Camera row with the overhaul off, the old setting handed over once; manual_cam_step: the chord). Industrial pier shots
+  (scratchpad water_off_shots.ps1): Water Shader off draws the retail sea (with only Live Reflections on besides, the frame equals
+  the overhaul-off frame: 0.001% of pixels, one 20 px spot); water on, paused, = main's exe 0 px. Hidden run with
+  --mod graphics-overhaul=off --debug-camera-test: DEBUG_CAMERA on, spawn on board.
+- NOT checked: the rows by hand in the game, the pad chord on a real controller (only its unit test), pools / fountains with
+  Water Shader off (same switch as the sea's, not shot).
+- Committed 59f76ae7 on `optimization` on the user's word ("Commit it"); merged into main by the CE main session (EVERYTHING
+  MERGED + PLAYTEST).
 
 PAINTED LIGHTS PACKED IN SKATE 3.EXE + NO SESSION MARKER IN CHALLENGES (2026-12-02 night, CE main session; user: "erm driftys street
 lights still dont work", "the set marker when spawn in online is great but it sets it at the start of every challenge too, remove it
