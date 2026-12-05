@@ -67,6 +67,9 @@ struct ChallengeMapModel {
     int selected = 0;                             // manager +58856
     std::u16string stuff_title;                   // GetStuffTitleText
     bool sub_listing = false;                     // a listing is pushed (ShowStuffTitle / back pops it)
+    // HOST: the screen's next open() starts inside the top row `open_child`'s list (pushed as A on it does; B pops back to that
+    // row), on its row `open_child_selected` (-1: the first). Consumed by open(). The Party Play map: back on the last pick.
+    int open_child = -1, open_child_selected = -1;
     std::string map_texture;                      // state +236; empty = IsUsingDefaultMap
     bool map_is_rx2 = true, map_is_skatepark = false; // GetMapTexture()[1], [2] (state +240, +241)
     bool cursor_visible = false;                  // state +242

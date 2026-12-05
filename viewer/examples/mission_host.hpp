@@ -1005,20 +1005,14 @@ public:
         model.items=model.listings[0].items;model.selected=model.listings[0].selected;model.sub_listing=false;model.teleport_request.clear();model.signup_request=false;model.option_request=0;model.stuff_title.clear();
     }
 
-    // ==== Party Play setup ==== where a Party Play challenge goes on the Challenge Map (PauseMenuHost::fill_party_map): its world's
-    // header (the Locations tab's district title, in that tab's order; another world by its world list title, after them), the
+    // ==== Party Play setup ==== a Party Play row's details on its map (PauseMenuHost::fill_party_map, the Versus layout): the
     // challenge's description, and the cursor's offset on San Van's map for the three districts (map_offset, as the online rows):
     // another world's spot is not on that map, so its row has no cursor. `start` ("x,y,z") when the catalog has no start for it.
-    struct PartyPlace{std::string group,title;int order=1000;std::string description;std::optional<std::array<float,2>> map_offset;};
+    struct PartyPlace{std::string description;std::optional<std::array<float,2>> map_offset;};
     PartyPlace party_place(const std::string& challenge,const std::string& world,const std::string& start)const{
         PartyPlace out;
         const auto* m=catalog_.find(challenge);
         const std::string district=m&&!m->district.empty()?m->district:world;
-        out.group=lower_ascii(district);
-        for(std::size_t i=0;i<catalog_.map_districts.size();++i)
-            if(iequals(catalog_.map_districts[i].world,district)&&!catalog_.map_districts[i].title.empty()){out.title=catalog_.map_districts[i].title;out.order=static_cast<int>(i);break;}
-        if(out.title.empty()&&worlds_)if(const auto* w=worlds_->find(district);w&&!w->title.empty())out.title=w->title.starts_with("ID_")||w->title.starts_with('#')?w->title:"#"+w->title;
-        if(out.title.empty())out.title="#"+(district.size()>5&&iequals(district.substr(0,5),"DIST_")?district.substr(5):district);
         if(m)out.description=m->description;
         static constexpr std::array<std::string_view,3> san_van{"DIST_DownTown","DIST_Industrial","DIST_University"};
         if(std::any_of(san_van.begin(),san_van.end(),[&](std::string_view d){return iequals(d,district);})){

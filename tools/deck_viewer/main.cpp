@@ -3954,19 +3954,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // "skate1_<id>"): only Community Edition players with Skate 1 meet in them. Map: Skate 1's world (its stem, lower case).
             {std::size_t online_s1=0;std::string online_s1_stem(assets::kSkate1WorldStem);
                 for(char& online_ch:online_s1_stem)online_ch=static_cast<char>(std::tolower(static_cast<unsigned char>(online_ch)));
-                // HOST: Skate 1's spot names are capitals ("ARE YOU NUTS?"); the map's rows are in Title Case ("Are You Nuts?")
-                const auto online_s1_title=[](std::string online_v){
-                    if(std::any_of(online_v.begin(),online_v.end(),[](char online_c){return std::islower(static_cast<unsigned char>(online_c))!=0;}))return online_v;
-                    bool online_word=true;
-                    for(char& online_c:online_v){
-                        if(std::isalpha(static_cast<unsigned char>(online_c))){if(!online_word)online_c=static_cast<char>(std::tolower(static_cast<unsigned char>(online_c)));online_word=false;}
-                        else if(online_c==' '||online_c=='-'||online_c=='/')online_word=true;}
-                    return online_v;};
+                // the map's row: Skate 1's capitals in Title Case ("Are You Nuts?"), as Party Play's map (skate1_party_play.hpp map_title)
                 for(const auto& online_b:party_play::skate1::battles()){
                     if(!party_play::skate1::available(online_b))continue;
                     const std::string online_name=std::string(party_play::skate1::prefix)+online_b.id;
                     online_play::ChallengeInfo online_c{online_name,online_play::challenge_wire_key(online_name,online_play::net::challenge::OWN_THE_SPOT,&assets::attrib_hash64,false),
-                        online_play::net::challenge::OWN_THE_SPOT,online_s1_stem,"#"+online_s1_title(online_b.location_name.empty()?online_b.location_key:online_b.location_name)};
+                        online_play::net::challenge::OWN_THE_SPOT,online_s1_stem,party_play::skate1::map_title(online_b)};
                     online_c.skate1=true;online_c.game_type=53;
                     online_list.push_back(std::move(online_c));++online_s1;}
                 if(online_s1)std::cout<<"ONLINE "<<online_s1<<" Skate 1 Spot Battles in San Van (Community Edition players with Skate 1)\n";}
@@ -20755,21 +20748,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // servers have, and the server's sessions); the Challenge Map row opens it with the career's.
                 if(!online_map_hooked){
                     online_map_hooked=true;
-                    // ==== Party Play setup ==== where each Party Play challenge goes on the Party Play map: San Van's districts by the
-                    // mission host (their titles, the cursor), Skate 1's San Van and the custom maps after the game's worlds
+                    // ==== Party Play setup ==== a Party Play row's details on its map (the Versus layout, pause_menu_host.hpp
+                    // fill_party_map): the game's challenges' descriptions and map cursor by the mission host; Skate 2's area
                     menu->party_map_place=[&](const assets::PartyPlaySetupScreen::Location& party_at){
-                        viewer::host::PauseMenuHost::PartyMapPlace party_out;party_out.group=party_at.world;
-                        if(party_at.world.starts_with("custom:")){ // under the map's own title (as the Locations list names it), not its file name
-                            party_out.title="#"+(party_at.world_title.empty()?viewer::custom_map_name(party_at.world.substr(7)):party_at.world_title)+" (custom map)";party_out.order=3000;return party_out;}
-                        if(party_at.world==assets::kSkate1WorldStem){party_out.title="#San Van";party_out.order=2000;return party_out;}
-                        if(party_at.world==assets::kSkate2WorldStem){ // ==== Skate 2 Party Play ==== a header for each of New San Van's areas
-                            const auto party_area=party_at.world_title.empty()?std::string("New San Van"):party_at.world_title;
-                            party_out.group=party_at.world+"|"+party_area;party_out.title="#"+party_area+" (Skate 2)";party_out.order=1500;
-                            party_out.description="Skate 2's own spot in "+party_area+".";return party_out;}
-                        if(!mission_host)return viewer::host::PauseMenuHost::default_party_place(party_at);
+                        if(party_at.world.starts_with("custom:")||party_at.world==assets::kSkate1WorldStem)return viewer::host::PauseMenuHost::PartyMapPlace{};
+                        if(party_at.world==assets::kSkate2WorldStem||!mission_host)return viewer::host::PauseMenuHost::default_party_place(party_at);
                         const auto party_p=mission_host->party_place(party_at.challenge,party_at.world,party_at.start);
-                        party_out.group=party_p.group;party_out.title=party_p.title;party_out.order=party_p.order;party_out.description=party_p.description;party_out.map_offset=party_p.map_offset;
-                        return party_out;};
+                        return viewer::host::PauseMenuHost::PartyMapPlace{party_p.description,party_p.map_offset};};
                     // ==== EA Nation sign-in ==== the Online Challenge Map row opens its screen signed in only; signed out it signs
                     // in first ("OnlineChallengeMapSignIn" below). A game without online (a hidden run without --online) opens it.
                     menu->set_online_map_ready([]{const auto& online_r=online_play::Session::instance();return !online_r.enabled()||online_r.connected();});

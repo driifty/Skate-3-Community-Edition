@@ -1,3 +1,14 @@
+PARTY PLAY MAP = THE ONLINE CHALLENGE MAP'S VERSUS TAB (2026-12-05, branch `pp-versus-tab` from CE main 079d98a2, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "just have it as a versus tab and its organised like retail skate 3 online challenge
+  map exactly ... people have muscle memory for these things"). Details: research/PARTY_PLAY.md section 25.
+- PauseMenuHost::fill_party_map: one Versus tab (Versus: Unranked > Spot Battle / Hall Of Meat Battle / S.K.A.T.E. / 1-Up "(n)", no
+  Quick Match rows), each type's list under retail's headings by title (Spot Battles / Session Spots by CumulativeScoring, Hall of
+  Meat, S.K.A.T.E., 1-Up), then New San Van (Skate 2) and San Van (Skate 1); custom-map boxes in a Custom Maps tab as online.
+  No more tab per event / header per district. Reopens in the last pick's list (ChallengeMapModel::open_child).
+  San Van rows titled as the online map's (skate1_party_play.hpp map_title, Title Case; was "Skate 1 - ARE YOU NUTS?").
+- RUN: hidden, bug-fix test folder: the lists and the pick / B / B path checked on screenshots. ctest -E world_query_candidate 244/244.
+- State: merged into CE main on the user's "Commit to main" (2026-12-05). Not pushed. Playtest not rebuilt.
+
 OLD CONFIG.INI'S ONLINE SPEED REWRITTEN AS 2.5 (2026-12-05, branch `online-speed-config` from CE main 89bf6b16, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-input-delay; user: "does this add the new 2.5% online speed to the config cause ovs alot of people are
   just gonna switch the exe", then "Yes, do it").

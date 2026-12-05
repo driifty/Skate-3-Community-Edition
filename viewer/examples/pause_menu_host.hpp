@@ -1066,17 +1066,23 @@ public:
     const std::vector<std::string>& party_play_recipes()const{return party_play_recipes_;} // each player's pro (the request's)
     // The party's locations per event, from the game data (the deck viewer's challenge database and missions.big locators).
     std::function<std::array<std::vector<assets::PartyPlaySetupScreen::Location>,4>()> party_play_locations;
-    // ==== Party Play setup ==== where a challenge goes on the Party Play map (main.cpp, from MissionHost::party_place): its world's
-    // header (group key, title: a text id or "#" + the text, order among the worlds), its description, and the map cursor's offset
-    // (San Van's districts only). Unset: one header a world, no description, no cursor.
-    struct PartyMapPlace{std::string group,title;int order=1000;std::string description;std::optional<std::array<float,2>> map_offset;};
+    // ==== Party Play setup ==== a Party Play row's details on the map (main.cpp, from MissionHost::party_place): the challenge's
+    // description and the map cursor's offset (San Van's districts only: another world's spot is not on that map). Unset: none.
+    struct PartyMapPlace{std::string description;std::optional<std::array<float,2>> map_offset;};
     std::function<PartyMapPlace(const assets::PartyPlaySetupScreen::Location&)> party_map_place;
-    // The Challenge Map's model with Party Play's listings (PauseFrontEnd::party_map_opening): a tab an event (Spot Battle,
-    // S.K.A.T.E., Hall of Meat, 1-Up: the Online Challenge Map's Versus labels, ID_MAP_FILTER_CHALLENGETYPES_*), each tab its
-    // challenges under a header a world (San Van's districts in the map's order, then the DLC worlds, Skate 1's San Van and the
-    // custom maps), by title. A row is "party:<event>:<index>" (the setup page's lists); its details panel has one choice, Set Up
-    // Party. The career map fills its listings again after it (take_party_listed, main.cpp's map_opening); the online one always
-    // does. The tab and row of the last pick are where it opens. HOST: TU3's Party Play has no map.
+    // The Challenge Map's model with Party Play's listings (PauseFrontEnd::party_map_opening), laid out as the Online Challenge
+    // Map's Versus tab (MissionHost::populate_online_map; user 2026-12-05: "just have it as a versus tab and its organised like retail
+    // skate 3 online challenge map exactly ... people have muscle memory for these things"):
+    //   Versus: header Versus: Unranked, then a row a type in retail's order, each "(count)": Spot Battle, Hall Of Meat Battle,
+    //   S.K.A.T.E., 1-Up (online_competitive_spotbattle 5, _hombattle 6, _skate 11, _1up 12; labels ID_MAP_FILTER_CHALLENGETYPES_*,
+    //   helpers ID_MAP_HELPER_OL_COMP_*). A type's list: retail's headings, each sorted by title (a title starting with a digit
+    //   last): Spot Battles / Session Spots (CumulativeScoring), Hall of Meat, S.K.A.T.E., 1-Up (the DLC worlds' challenges with the
+    //   rest, as retail lists them), then New San Van (Skate 2's own games) and San Van (Skate 1's Spot Battles).
+    //   Custom Maps (only with custom-map boxes): the online map's Custom Maps tab, a row a type, the boxes under their map's title.
+    // Party Play has no matchmaking: the Quick Match rows (and Versus: Ranked) are not listed. A row is "party:<event>:<index>"
+    // (the setup page's lists); its details panel has one choice, Set Up Party. The career map fills its listings again after it
+    // (take_party_listed, main.cpp's map_opening); the online one always does. It opens in the last pick's list on its row
+    // (ChallengeMapModel::open_child; B there goes up to the type rows). HOST: TU3's Party Play has no map.
     bool fill_party_map(){
         if(!party_setup_)return false;
         const auto& lists=party_setup_->locations();
@@ -1084,54 +1090,112 @@ public:
         auto& model=challenge_map_model;
         party_listed_=true;
         using Item=assets::ChallengeMapModel::Item;
+        using Listing=assets::ChallengeMapModel::Listing;
         const auto u16=[](const std::string& value){ // UTF-8 -> the model's UTF-16
             const int n=MultiByteToWideChar(CP_UTF8,0,value.data(),static_cast<int>(value.size()),nullptr,0);
             std::wstring out(static_cast<std::size_t>(std::max(n,0)),L'\0');
             if(n>0)MultiByteToWideChar(CP_UTF8,0,value.data(),static_cast<int>(value.size()),out.data(),n);
             return std::u16string(out.begin(),out.end());};
-        const auto folded=[](std::string v){for(auto& c:v)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));return v;};
+        const auto header=[&](const std::string& label){Item row;row.text=u16(label);row.header=true;row.selectable=false;row.can_travel=false;return row;};
+        // retail sorts a heading's rows by title, case aside, a title that starts with a digit after the lettered ones (as
+        // populate_online_map); the key is the shown text
+        struct Row{std::string key;Item item;};
+        const auto sort_key=[&](const std::string& title){
+            std::string v=title.starts_with('#')?title.substr(1):localize_utf8(title);
+            for(auto& c:v)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return (!v.empty()&&v[0]>='0'&&v[0]<='9'?"\x7f":"")+v;};
+        const auto row_of=[&](int e,std::size_t i){
+            const auto& at=lists[static_cast<std::size_t>(e)][i];
+            const auto place=party_map_place?party_map_place(at):default_party_place(at);
+            const std::string title=at.title.empty()?"#"+at.challenge:at.title;
+            Item row;row.mission_id="party:"+std::to_string(e)+":"+std::to_string(i);row.text=u16(title);row.description=u16(place.description);
+            row.map_offset=place.map_offset;row.can_sign_up=false;row.options={"#Set Up Party"};
+            return Row{sort_key(title),std::move(row)};};
+        const auto part=[&](Item& category,const std::string& title,std::vector<Row> rows){ // a heading and its rows, by title
+            if(rows.empty())return;
+            std::stable_sort(rows.begin(),rows.end(),[](const Row& a,const Row& b){return a.key<b.key;});
+            category.children.push_back(header(title));
+            category.listed+=static_cast<int>(rows.size());
+            for(auto& r:rows)category.children.push_back(std::move(r.item));};
+        enum class Kind{game,skate2,skate1,custom};
+        const auto kind_of=[](const assets::PartyPlaySetupScreen::Location& at){
+            return at.world.starts_with("custom:")?Kind::custom:at.world=="SanVanelona"?Kind::skate2:at.world=="SanVanelonaSkate1"?Kind::skate1:Kind::game;};
+        // Versus: Unranked's types in retail's order: the setup's event, the row's label and helper, the type's own heading
+        struct Type{int event;std::string_view label,helper,heading;};
+        static constexpr std::array<Type,4> types{{
+            {0,"ID_MAP_FILTER_CHALLENGETYPES_SPOTBATTLE","ID_MAP_HELPER_OL_COMP_SPOTBATTLE","ID_PATH_NAME_SPOT_BATTLE"},
+            {2,"ID_MAP_FILTER_CHALLENGETYPES_HOMBATTLE","ID_MAP_HELPER_OL_COMP_HOMBATTLE","ID_PATH_NAME_HOM"},
+            {1,"ID_MAP_FILTER_CHALLENGETYPES_SKATE","ID_MAP_HELPER_OL_COMP_SKATE","ID_MAP_FILTER_CHALLENGETYPES_SKATE"},
+            {3,"ID_MAP_FILTER_CHALLENGETYPES_1UP","ID_MAP_HELPER_OL_COMP_1UP","ID_MAP_FILTER_CHALLENGETYPES_1UP"}}};
         model.items.clear();model.super_categories.clear();model.listings.clear();
-        std::size_t total=0;
-        for(int e=0;e<4;++e){
-            struct Group{std::string key,title;int order=0;std::vector<std::pair<std::string,Item>> rows;}; // rows by their sort text
-            std::vector<Group> groups;
-            const auto& list=lists[static_cast<std::size_t>(e)];
-            for(std::size_t i=0;i<list.size();++i){
-                const auto& at=list[i];
-                const auto place=party_map_place?party_map_place(at):default_party_place(at);
-                auto g=std::find_if(groups.begin(),groups.end(),[&](const Group& x){return x.key==place.group;});
-                if(g==groups.end()){groups.push_back({place.group,place.title,place.order,{}});g=std::prev(groups.end());}
-                const std::string title=at.title.empty()?"#"+at.challenge:at.title;
-                Item row;row.mission_id="party:"+std::to_string(e)+":"+std::to_string(i);row.text=u16(title);row.description=u16(place.description);                row.map_offset=place.map_offset;row.can_sign_up=false;row.options={"#Set Up Party"};
-                g->rows.push_back({folded(title.starts_with('#')?title.substr(1):localize_utf8(title)),std::move(row)});
+        std::size_t total=0,customs=0;
+        { // ---- Versus ----
+            Listing listing;
+            listing.items.push_back(header("ID_MAP_COMMAND_UNRANKED_VERSUS"));
+            for(const auto& type:types){
+                Item category;category.text=u16(std::string(type.label));category.helper=u16(std::string(type.helper));category.listed=0;
+                std::vector<Row> rows,session_rows,skate2_rows,skate1_rows;
+                const auto& list=lists[static_cast<std::size_t>(type.event)];
+                for(std::size_t i=0;i<list.size();++i){
+                    switch(kind_of(list[i])){
+                    case Kind::custom:++customs;continue; // the Custom Maps tab
+                    case Kind::skate2:skate2_rows.push_back(row_of(type.event,i));break;
+                    case Kind::skate1:skate1_rows.push_back(row_of(type.event,i));break;
+                    case Kind::game:(list[i].session_spot?session_rows:rows).push_back(row_of(type.event,i));break;}
+                    ++total;
+                }
+                part(category,std::string(type.heading),std::move(rows));
+                part(category,"ID_PATH_NAME_SESSION_SPOT_BATTLE",std::move(session_rows));
+                part(category,"New San Van",std::move(skate2_rows)); // the online map's parts: the worlds' names (user 2026-11-29)
+                part(category,"San Van",std::move(skate1_rows));
+                if(category.listed>0)listing.items.push_back(std::move(category));
             }
-            std::stable_sort(groups.begin(),groups.end(),[](const Group& a,const Group& b){return a.order<b.order;});
-            assets::ChallengeMapModel::Listing listing;listing.selected=-1;
-            for(auto& g:groups){
-                std::stable_sort(g.rows.begin(),g.rows.end(),[](const auto& a,const auto& b){return a.first<b.first;});
-                Item head;head.text=u16(g.title);head.header=true;head.selectable=false;head.can_travel=false;listing.items.push_back(std::move(head));
-                for(auto& r:g.rows){if(r.second.mission_id==party_map_row_)listing.selected=static_cast<int>(listing.items.size());listing.items.push_back(std::move(r.second));}
-            }
-            if(listing.items.empty()){Item none;none.text=u"#No challenges of this kind";none.selectable=false;none.can_travel=false;listing.items.push_back(std::move(none));}
-            if(listing.selected<0){listing.selected=0;for(std::size_t i=0;i<listing.items.size();++i)if(!listing.items[i].header){listing.selected=static_cast<int>(i);break;}}
-            model.super_categories.push_back(u16(std::string(assets::PartyPlaySetupScreen::event_id(e))));
-            model.listings.push_back(std::move(listing));
-            total+=list.size();
+            model.super_categories.push_back(u"ID_MAP_FILTER_VERSUS");model.listings.push_back(std::move(listing));
         }
-        const auto tab=static_cast<std::size_t>(std::clamp(party_map_tab_,0,3));
-        model.super_category=static_cast<int>(tab);model.items=model.listings[tab].items;model.selected=model.listings[tab].selected;
+        if(customs>0){ // ---- Custom Maps: the online map's tab (populate_online_map), the boxes under their map's title ----
+            Listing listing;
+            listing.items.push_back(header("Custom Maps"));
+            struct CustomType{int event;bool session;std::string_view label;};
+            static constexpr std::array<CustomType,5> custom_types{{{0,false,"ID_MAP_FILTER_CHALLENGETYPES_SPOTBATTLE"},{0,true,"Session Spots"},
+                {2,false,"ID_MAP_FILTER_CHALLENGETYPES_HOMBATTLE"},{1,false,"ID_MAP_FILTER_CHALLENGETYPES_SKATE"},{3,false,"ID_MAP_FILTER_CHALLENGETYPES_1UP"}}};
+            for(const auto& type:custom_types){
+                const auto& list=lists[static_cast<std::size_t>(type.event)];
+                std::vector<std::pair<std::string,std::size_t>> boxes; // (the map's title, index)
+                for(std::size_t i=0;i<list.size();++i)
+                    if(kind_of(list[i])==Kind::custom&&list[i].session_spot==type.session)
+                        boxes.push_back({list[i].world_title.empty()?std::filesystem::path(list[i].world.substr(7)).stem().string():list[i].world_title,i});
+                if(boxes.empty())continue;
+                Item category;category.text=u16(std::string(type.label));category.helper=u"Challenges on your custom maps";category.listed=0;
+                std::stable_sort(boxes.begin(),boxes.end(),[](const auto& a,const auto& b){return a.first<b.first;});
+                for(std::size_t b=0;b<boxes.size();){
+                    std::vector<Row> rows;const auto& map=boxes[b].first;
+                    for(;b<boxes.size()&&boxes[b].first==map;++b)rows.push_back(row_of(type.event,boxes[b].second));
+                    part(category,"#"+map,std::move(rows));
+                }
+                total+=static_cast<std::size_t>(category.listed);
+                listing.items.push_back(std::move(category));
+            }
+            model.super_categories.push_back(u"Custom Maps");model.listings.push_back(std::move(listing));
+        }
+        // where it opens: the last pick's list, on its row (else the Versus tab's first type)
+        int tab=0,category_row=-1,child_row=-1;
+        for(std::size_t t=0;t<model.listings.size()&&category_row<0&&!party_map_row_.empty();++t)
+            for(std::size_t c=0;c<model.listings[t].items.size()&&category_row<0;++c)
+                for(std::size_t r=0;r<model.listings[t].items[c].children.size();++r)
+                    if(model.listings[t].items[c].children[r].mission_id==party_map_row_){tab=static_cast<int>(t);category_row=static_cast<int>(c);child_row=static_cast<int>(r);break;}
+        for(auto& listing:model.listings){listing.selected=0;for(std::size_t i=0;i<listing.items.size();++i)if(!listing.items[i].header){listing.selected=static_cast<int>(i);break;}}
+        if(category_row>=0)model.listings[static_cast<std::size_t>(tab)].selected=category_row;
+        model.super_category=tab;model.items=model.listings[static_cast<std::size_t>(tab)].items;model.selected=model.listings[static_cast<std::size_t>(tab)].selected;
+        model.open_child=category_row;model.open_child_selected=child_row;
         model.sub_listing=false;model.teleport_request.clear();model.signup_request=false;model.option_request=0;model.stuff_title.clear();
-        std::cout<<"PARTY_PLAY the Challenge Map lists "<<total<<" challenges ("<<lists[0].size()<<" Spot Battle, "<<lists[1].size()<<" S.K.A.T.E., "
-                 <<lists[2].size()<<" Hall of Meat, "<<lists[3].size()<<" 1-Up)\n";
+        std::cout<<"PARTY_PLAY the Challenge Map lists "<<total<<" challenges (Versus: "<<lists[0].size()<<" Spot Battle, "<<lists[2].size()<<" Hall of Meat, "
+                 <<lists[1].size()<<" S.K.A.T.E., "<<lists[3].size()<<" 1-Up, with "<<customs<<" custom-map boxes in their own tab)"
+                 <<(category_row>=0?", opening in the last pick's list":"")<<"\n";
         return true;}
-    // A world's header without the mission host: Skate 1's San Van, a custom map by name, a district by its name.
+    // A row's details without the mission host: Skate 2's area in the description.
     static PartyMapPlace default_party_place(const assets::PartyPlaySetupScreen::Location& at){
-        PartyMapPlace out;out.group=at.world;
-        if(at.world.starts_with("custom:")){out.title="#"+(at.world_title.empty()?std::filesystem::path(at.world.substr(7)).stem().string():at.world_title)+" (custom map)";out.order=3000;}
-        else if(at.world=="SanVanelonaSkate1"){out.title="#San Van";out.order=2000;}
-        else if(at.world=="SanVanelona"){const auto area=at.world_title.empty()?std::string("New San Van"):at.world_title; // ==== Skate 2 Party Play ==== its areas
-            out.group=at.world+"|"+area;out.title="#"+area+" (Skate 2)";out.order=1500;out.description="Skate 2's own spot in "+area+".";}
-        else out.title="#"+(at.world.starts_with("DIST_")?at.world.substr(5):at.world);
+        PartyMapPlace out;
+        if(at.world=="SanVanelona")out.description="Skate 2's own spot in "+(at.world_title.empty()?std::string("New San Van"):at.world_title)+"."; // ==== Skate 2 Party Play ====
         return out;}
     // A row picked on the Party Play map (PauseFrontEnd::party_pick): the setup page takes its challenge.
     bool take_party_pick(){
@@ -1140,7 +1204,7 @@ public:
         const auto id=std::exchange(request,{});challenge_map_model.signup_request=false;challenge_map_model.option_request=0;
         int e=-1,i=-1;
         if(sscanf_s(id.c_str(),"party:%d:%d",&e,&i)!=2||!party_setup_||!party_setup_->choose(e,i)){std::cout<<"PARTY_PLAY map pick "<<id<<" is no challenge\n";return false;}
-        party_map_tab_=e;party_map_row_=id;
+        party_map_row_=id;
         std::cout<<"PARTY_PLAY map pick "<<party_setup_->location()->challenge<<" ("<<id<<")\n";
         return true;}
     // The Challenge Map's model holds the Party Play listings: the career map fills its own again (once per filling).
@@ -3860,7 +3924,7 @@ private:
     std::unique_ptr<assets::PartyPlaySetupScreen> party_setup_; // ==== Party Play setup ==== the page after the map pick
     std::unique_ptr<assets::TextEntryPopup> party_entry_;        // ==== Party Play setup ==== a player's name (Better Party Play)
     bool party_listed_=false;                                    // ==== Party Play setup ==== the map's model holds the Party Play listings
-    int party_map_tab_=0;std::string party_map_row_;           // ==== Party Play setup ==== the last pick's tab and row
+    std::string party_map_row_;                                 // ==== Party Play setup ==== the last pick's row
     std::unique_ptr<assets::CommonBrowserScreen> my_parks_;
     std::array<assets::AptTextureBinding,8> park_thumb_bindings_{}; // My Parks thumbnails (memcard_texture)
     std::array<std::uint32_t,8> park_thumb_ids_{};

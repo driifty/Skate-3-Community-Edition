@@ -849,7 +849,7 @@ page instead of a bunch of little ones, use the larger ui bg we made for the oth
 31, partyplay/partyplay: players, skaters, event, location, then Better Party Play's difficulty / round pages on the location's
 picker) is no longer opened. All of this is **P** (the port's own UI); the lists, rules and start are TU3's as before.
 
-1. **The Challenge Map.** The Party Play row (and `--menu-screen PartyPlay` before any pick) opens the Challenge Map screen
+1. **The Challenge Map.** (Its layout since 2026-12-05: section 25.) The Party Play row (and `--menu-screen PartyPlay` before any pick) opens the Challenge Map screen
    (map/challengemap, the one the career and the Online Challenge Map use) with Party Play's listings
    (`PauseMenuHost::fill_party_map`, `PauseFrontEnd::party_map_opening`): a tab an event with the Online Challenge Map's Versus
    labels (ID_MAP_FILTER_CHALLENGETYPES_SPOTBATTLE / _SKATE / _HOMBATTLE / _1UP), each the event's challenges (the same lists:
@@ -935,3 +935,34 @@ Needs the user's Skate 2 data and the San Vanelona world (`skate2_world_availabl
   wait_for_leader, "Set the trick", 1 indicator. ol_hom_01_pj05_fence "Fence" on hom_univ_03 (hall_of_meat): intro 5 s, 3 set objects,
   3 indicators. The map: 63 Skate 2 rows (Spot Battle 42 -> 75, S.K.A.T.E. 11 -> 21, Hall of Meat 16 -> 36).
 
+## 25. The Party Play map is the Online Challenge Map's Versus tab (HOST, 2026-12-05, branch `pp-versus-tab`)
+
+User: "the menu thing for party play why tf are you doing it by district or sorting by challenge just have it as a versus tab and its
+organised like retail skate 3 online challenge map exactly ... people have muscle memory for these things and you keep changing shi
+that fucks with that". The map no longer has a tab per event with a header per world (section 22 item 1). It is laid out as the Online
+Challenge Map's Versus tab (`MissionHost::populate_online_map`; retail's list: research/ONLINE.md "Online Challenge Map: retail's
+look"), by `PauseMenuHost::fill_party_map`:
+- **Versus**: header Versus: Unranked (`ID_MAP_COMMAND_UNRANKED_VERSUS`), then a row a type in retail's order, each "(count)": Spot
+  Battle, Hall Of Meat Battle, S.K.A.T.E., 1-Up (online_competitive 5, 6, 11, 12; labels `ID_MAP_FILTER_CHALLENGETYPES_*`, helpers
+  `ID_MAP_HELPER_OL_COMP_*`). Party Play has no matchmaking, so retail's Quick Match rows (and Versus: Ranked, Versus Options) are
+  not listed: the type rows are where they are in retail's Unranked block, without the Quick Match row above them.
+- **A type's list**: retail's headings, each sorted by title (case aside, a title starting with a digit last): Spot Battles /
+  Session Spots (a Spot Battle with CumulativeScoring: `Location::session_spot`, read in `party_play::locations`), Hall of Meat,
+  S.K.A.T.E., 1-Up; the DLC worlds' challenges with the rest, as retail lists them; then **New San Van** (Skate 2's own games) and
+  **San Van** (Skate 1's Spot Battles), as the online map's parts.
+  The San Van rows have the online map's titles (`party_play::skate1::map_title`, shared with it: Skate 1's capitals in Title Case, "Are
+  You Nuts?"; was "Skate 1 - ARE YOU NUTS?"); the challenge's own Title (the in-game banner) is unchanged.
+- **Custom Maps** (only when a custom map has boxes): the online map's Custom Maps tab, a row a type (Spot Battle, Session Spots, Hall
+  Of Meat Battle, S.K.A.T.E., 1-Up), the boxes under their map's title.
+- Where it opens: the last pick's list on its row (`ChallengeMapModel::open_child` / `open_child_selected`, consumed by
+  `ChallengeMapScreen::open`: the list is pushed as A on its type row does, so B goes up to the type rows); with no pick yet, the
+  Versus tab on Spot Battle. The rows, their details panel (Set Up Party) and the settings page are as before.
+- The same rule as the online map, so the same difference from the user's RPCS3 video (research/ONLINE.md): the two Mega Compound
+  spots (Garden Rail ots_dwmc_01_ol, ots_dwmc_02_ol) have CumulativeScoring true in the user's DLC pack and list under Session
+  Spots; the video's copy (a different Mega Compound pack: no Mega Compound 1-Up) shows Garden Rail under Spot Battles. Retail's
+  map_category records (spot_battle / spot_battle_session) filter with `return true`, so the data does not say more.
+- RUN (hidden, bug-fix test folder, `--menu-input screen=PartyPlay ...`): Versus: Unranked > Spot Battle (75), Hall Of Meat Battle
+  (36), S.K.A.T.E. (21), 1-Up (18); Spot Battle: [Spot Battles] Arbor Ledge, Bump Riser, Concrete Playground ... The Ninth Dimension,
+  [Session Spots] D.I.Y., Danny's Pool ... Twin Pools, [New San Van] Alphabet ... Winged Bench (no Skate 1 data in that folder's
+  config: no San Van part); Hall Of Meat Battle: [Hall of Meat] Bone Tower Bash, Brute Chute ... (the video's order). Picking
+  Concrete Playground, Set Up Party, then B: the map back in Spot Battle on Concrete Playground; B again: the type rows on Spot Battle.

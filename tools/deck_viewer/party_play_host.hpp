@@ -139,6 +139,8 @@ inline std::array<std::vector<sa::PartyPlaySetupScreen::Location>, 4> locations(
                 continue;
             }
             out[static_cast<std::size_t>(event - types.begin())].push_back({c.name, c.title_id, stream, start});
+            // a Session Spot (the Party Play map's heading, as retail's Versus list splits the Spot Battles): CumulativeScoring
+            if (c.type == 53) try { if (const auto self = db.data(c)) if (const auto f = self->field("CumulativeScoring")) out[0].back().session_spot = f->truthy(); } catch (const std::exception&) {}
             if (c.type == 32) try { one_up_round_counts()[c.name] = tweaks::round_count(*db.data(c)); } catch (const std::exception&) {} // Better Party Play
             if (trace) std::printf("PARTY_PLAY location key %016llX source %d %s %s at %s\n", static_cast<unsigned long long>(c.key), c.source, c.name.c_str(), stream.c_str(), start.c_str());
         }

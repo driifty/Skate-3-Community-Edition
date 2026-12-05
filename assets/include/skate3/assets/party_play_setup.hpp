@@ -24,14 +24,15 @@ class TextEntryPopup; // pause_submenus.hpp
 // other mods thing")
 // TU3's SinglePlayer > Party Play (FE state 31, partyplay/partyplay: a page for the players, one for the skaters, one for the event,
 // one for the location; Better Party Play added a difficulty and a 1-Up round page after it) becomes two steps:
-//   1. the challenge is picked on the Challenge Map, the Online Challenge Map's screen with Party Play's listings (a tab an event,
-//      the spots under their worlds; PauseMenuHost::fill_party_map);
+//   1. the challenge is picked on the Challenge Map, the Online Challenge Map's screen with Party Play's listings laid out as that
+//      map's Versus tab (a row a type, each type's spots under retail's headings; PauseMenuHost::fill_party_map);
 //   2. this one page holds every setting, drawn by the host as a grid on the Mods > Other card (render_settings_grid):
 //      left:  Challenge (A: back to the map), Players, [Better Party Play: Difficulty, Round (a 1-Up's), Infinite Rounds (a Spot
 //             Battle's), Cutscenes], Start Party Play;
 //      right: Player 1..4, each player's skater (left / right; the players past the count dim); with Better Party Play A types that
 //             player's name (the mod's Names, kept in its storage as name1..name4).
-//   B goes back to the map, on the same tab and row. A on Start starts the party (`start`), as A on TU3's location did.
+//   B goes back to the map, in the same type's list on the same row. A on Start starts the party (`start`), as A on TU3's
+//   location did.
 // The lists are TU3's (load_skaters / load_locations: the host reads them from the game data). The picks (the players, their
 // skaters, the challenge, a 1-Up's round) stay for the process: Change Settings at a party's end reopens this page with them.
 // Deterministic: nothing here reaches the simulation but the Start it hands over.
@@ -39,8 +40,9 @@ class PartyPlaySetupScreen final : public FeScreen {
 public:
     // A challenge Party Play can start: its collection, title (a text id, or "#" + the text), world (stream, the Skate 1 world's
     // stem, or "custom:" + a .blend) and start ("x,y,z"); arrival_heading (radians, Skate 1 Spot Battles) unset = the world's own;
-    // world_title a custom map's title (its own, as the Locations list names it; empty for the game's worlds).
-    struct Location { std::string challenge, title, world, start; std::optional<float> arrival_heading; std::string world_title; };
+    // world_title a custom map's title (its own, as the Locations list names it; empty for the game's worlds). session_spot: a Spot
+    // Battle scored cumulatively (CumulativeScoring; a custom box of that kind), listed under Session Spots as retail's Versus does.
+    struct Location { std::string challenge, title, world, start; std::optional<float> arrival_heading; std::string world_title; bool session_spot = false; };
     // A marquee skater: recipe ("mike_carroll"; "player" = The Legend, the player's own skater) and its name (a text id or "#...").
     struct Skater { std::string recipe, name_id; };
     std::function<std::vector<Skater>()> load_skaters;
@@ -78,7 +80,7 @@ public:
     bool choose(int event, int index);                                  // the map's pick: true when it is a location
     std::optional<std::pair<int, int>> chosen() const;                  // (event, index) of the picked challenge
     const Location* location() const;
-    // The event's name (its Challenge Map tab, ID_MAP_FILTER_CHALLENGETYPES_*).
+    // The event's name (its row on the Party Play map's Versus tab, ID_MAP_FILTER_CHALLENGETYPES_*).
     static std::string_view event_id(int event);
     SettingsGrid grid() const;                                          // what the host draws
     int players() const { return players_; }
