@@ -199,6 +199,7 @@ void SpinState::update(MotionAnimation& animation, std::uint32_t category, std::
     const bool active = air || doing_trick;
     const bool busy = busy_hands[0] != 0 || busy_hands[1] != 0;
     float spin = animation.motion_intent("BodySpin").value_or(0.f);
+    if (settings.host_direction != 1.f) spin *= settings.host_direction; // ==== Realistic Mod ==== (SpinSettings)
     if (mirrored) spin = -spin;
     const float mapped = evaluate(settings.map, std::fabs(spin));
     const float influence = spin >= 0.f ? mapped : -mapped;

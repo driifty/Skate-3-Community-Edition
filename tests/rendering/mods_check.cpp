@@ -23,6 +23,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -163,10 +164,32 @@ int main() {
             const auto newer = skate3::RealisticTuning::from_text("on,gravity=3fa00000,wind=3f800000", &unknown);
             check(newer.on && newer.gravity == 1.25f && unknown.size() == 1 && unknown[0] == "wind", "a newer build's field is reported, the rest read");
             const auto& built_in = modding::realistic_presets();
-            check(built_in.size() == 2 && std::string(built_in[0].name) == "Realistic" && built_in[0].tuning.on && built_in[0].tuning.manual_catch &&
+            check(built_in.size() == 3 && std::string(built_in[0].name) == "Realistic" && built_in[0].tuning.on && built_in[0].tuning.manual_catch &&
                       built_in[0].tuning.changes_physics() && std::string(built_in[1].name) == "Skate 3 Default" && built_in[1].tuning.on &&
                       !built_in[1].tuning.changes_physics(),
                   "the built-in presets: Realistic (the base: Manual Catch) and Skate 3 Default (stock physics)");
+            {
+                // Krinsher Realistic: his Ctrl+R values, every one inside its slider (the mod's saved settings and preset files clamp)
+                const auto& kr = built_in[2].tuning;
+                const auto& tinfo = skate3::tune_info();
+                std::size_t changed = 0;
+                bool in_range = true, sliders_stock = true;
+                for (std::size_t i = 0; i < skate3::kTuneCount; ++i) {
+                    if (kr.tunes[i] != tinfo[i].stock) ++changed;
+                    in_range = in_range && (tinfo[i].toggle ? (kr.tunes[i] == 0.f || kr.tunes[i] == 1.f)
+                                                             : (kr.tunes[i] >= tinfo[i].min && kr.tunes[i] <= tinfo[i].max));
+                }
+                skate3::RealisticTuning sliders = kr;
+                sliders.tunes = skate3::stock_tunes();
+                sliders_stock = sliders == built_in[1].tuning;
+                const auto back = modding::realistic_preset_parse(modding::realistic_preset_text("Krinsher Realistic", kr));
+                check(std::string(built_in[2].name) == "Krinsher Realistic" && kr.on && kr.changes_physics() && in_range && sliders_stock &&
+                          changed >= 80 && kr.tune(skate3::Tune::gravity) == -12.5f && kr.tune(skate3::Tune::general_pop) == -1.25f &&
+                          kr.tune(skate3::Tune::pinch) == 64.f && kr.tune(skate3::Tune::center_5050) == 600.f && kr.tune_on(skate3::Tune::no_forces) &&
+                          back && back->tuning == kr,
+                      "Krinsher Realistic: his values (" + std::to_string(changed) + " changed), each in its slider's range, the percentage "
+                      "sliders the game's own; its preset file reads back the same");
+            }
             // the preset file text: percentages and on / off, read back exactly; a hand-written one with = and a newer build's key
             const auto back = modding::realistic_preset_parse(modding::realistic_preset_text("My Setup", built_in[0].tuning));
             check(back && back->name == "My Setup" && back->tuning == built_in[0].tuning &&
@@ -177,6 +200,36 @@ int main() {
             check(hand && hand->name == "Hand" && hand->tuning.gravity == 1.5f && hand->tuning.manual_catch && hand->tuning.pop == 1.f &&
                       unknown_keys.size() == 1 && unknown_keys[0] == "wind" && !modding::realistic_preset_parse("gravity 150\n"),
                   "a hand-written preset: = or spaces, left-out values the game's own, an unknown key reported; no format line = not a preset");
+            // Krinsher's tunables: the table (keys unique, the stock in range, a step), the demo text and the preset file carry them
+            {
+                const auto& tinfo = skate3::tune_info();
+                bool table_ok = skate3::kTuneCount > 0;
+                std::set<std::string> keys;
+                for (const auto& t : tinfo)
+                    table_ok = table_ok && keys.insert(t.key).second && t.name[0] && t.tab[0] && t.hint[0] &&
+                               (t.toggle ? (t.stock == 0.f || t.stock == 1.f) : (t.step > 0.f && t.min < t.max && t.stock >= t.min && t.stock <= t.max));
+                check(table_ok, "Krinsher's tunables table: " + std::to_string(skate3::kTuneCount) + " entries, keys unique, each stock in its range");
+                std::size_t value_at = 0, toggle_at = skate3::kTuneCount;
+                for (std::size_t i = 0; i < tinfo.size(); ++i) {
+                    if (!tinfo[i].toggle && value_at == 0 && i > 0 && tinfo[0].toggle) value_at = i;
+                    if (tinfo[i].toggle && toggle_at == skate3::kTuneCount) toggle_at = i;
+                }
+                skate3::RealisticTuning k = built_in[1].tuning;
+                k.tunes[value_at] = tinfo[value_at].max;
+                if (toggle_at < skate3::kTuneCount) k.tunes[toggle_at] = tinfo[toggle_at].stock != 0.f ? 0.f : 1.f;
+                const auto ktext = k.to_text();
+                check(skate3::RealisticTuning::from_text(ktext) == k && ktext.find(std::string(",k.") + tinfo[value_at].key + "=") != std::string::npos &&
+                          k.tuned(static_cast<skate3::Tune>(value_at)) && !built_in[1].tuning.tuned(static_cast<skate3::Tune>(value_at)) &&
+                          k.changes_physics() == (tinfo[value_at].physics || (toggle_at < skate3::kTuneCount && tinfo[toggle_at].physics)),
+                      "a changed tunable goes into the demo text as k.<key> and reads back");
+                const auto kfile = modding::realistic_preset_text("Tuned", k);
+                const auto kback = modding::realistic_preset_parse(kfile);
+                check(kback && kback->tuning == k && kfile.find(std::string("k.") + tinfo[value_at].key + "\t") != std::string::npos &&
+                          kfile.find("Krinsher") != std::string::npos,
+                      "a preset file writes the changed tunables in the game's numbers (his names as comments) and reads them back");
+                const auto khand = modding::realistic_preset_parse(std::string("format 1\nk.") + tinfo[value_at].key + " = 1e9\n");
+                check(khand && khand->tuning.tunes[value_at] == tinfo[value_at].max, "a hand-written tunable past its range is held to it");
+            }
         }
         mm.set_enabled("realistic-mod", false);
         check(!mm.is_running("realistic-mod") && !modding::realistic_request().on, "switched off, the game is asked for stock physics again");
@@ -397,8 +450,9 @@ int main() {
         press(assets::FeInput::select);
         tick(90);
         print_shown("in Realistic Mod > Pad Settings");
-        check(has(u"Physics") && has(u"Tricks & Catch") && has(u"Grinds") && has(u"Assists") && has(u"Camera") && has(u"Presets"),
-              "Pad Settings lists the six sections");
+        check(has(u"Physics") && has(u"Tricks & Catch") && has(u"Grinds") && has(u"Assists") && has(u"Camera") && has(u"Krinsher's Tunables") &&
+                  has(u"Presets"),
+              "Pad Settings lists the seven sections (Krinsher's Tunables among them)");
         open_pad_section(0); // Physics
         print_shown("in Realistic Mod > Physics");
         check(has(u"Gravity") && has(u"Pop Height") && has(u"Rolling Friction") && has(u"125 %") && has(u"75 %"),
@@ -407,17 +461,33 @@ int main() {
         check(modding::realistic_request().gravity == 1.3f && has(u"130 %") &&
                   read(priv / "mod-data" / "realistic-mod" / "storage.txt").find("gravity\tn:1.3") != std::string::npos,
               "Right on Gravity: 130 %, asked of the game at once and saved");
-        open_pad_section(5); // Presets
+        open_pad_section(5); // Krinsher's Tunables: a page a group, credited
+        print_shown("in Realistic Mod > Krinsher's Tunables");
+        check(has(u"By Krinsher") && has(u"Pop & Plants") && has(u"Grind") && has(u"Ragdoll") && has(u"Hall of Meat"),
+              "Krinsher's Tunables lists his groups and credits him");
+        // the cursor starts on Pop & Plants (the credit line is not selectable)
+        press(assets::FeInput::select);
+        tick(90);
+        print_shown("in Realistic Mod > Krinsher's Tunables > Pop & Plants");
+        check(has(u"Pop height") && has(u"High pop height") && has(u"1.71"), "Pop & Plants shows his names and the game's numbers (High pop height 1.71)");
+        open_pad_section(6); // Presets
         print_shown("in Realistic Mod > Presets");
-        check(has(u"Realistic") && has(u"Skate 3 Default") && has(u"Save New Preset") && has(u"Saved Preset") && has(u"Steep") &&
-                  has(u"Load Preset"),
-              "Presets lists Realistic, Skate 3 Default, Save New Preset and the preset file put in the folder (Steep)");
+        check(has(u"Realistic") && has(u"Skate 3 Default") && has(u"Krinsher Realistic") && has(u"Save New Preset") && has(u"Saved Preset") &&
+                  has(u"Steep") && has(u"Load Preset"),
+              "Presets lists Realistic, Skate 3 Default, Krinsher Realistic, Save New Preset and the preset file put in the folder (Steep)");
         press(assets::FeInput::down); // Skate 3 Default
+        press(assets::FeInput::down); // Krinsher Realistic
+        press(assets::FeInput::select);
+        tick(30);
+        check(modding::realistic_request() == modding::realistic_presets()[2].tuning &&
+                  modding::realistic_request().tune(skate3::Tune::gravity) == -12.5f,
+              "A on Krinsher Realistic asks for his values (Gravity -12.5)");
+        press(assets::FeInput::up); // Skate 3 Default
         press(assets::FeInput::select);
         tick(30);
         check(modding::realistic_request() == modding::realistic_presets()[1].tuning && !modding::realistic_request().changes_physics(),
               "A on Skate 3 Default asks for the game's own physics (the mod on)");
-        for (int k = 0; k < 3; ++k) press(assets::FeInput::down); // Load Preset (Save New Preset, Saved Preset: Steep, Load Preset)
+        for (int k = 0; k < 4; ++k) press(assets::FeInput::down); // Load Preset (Krinsher Realistic, Save New Preset, Saved Preset: Steep, Load Preset)
         press(assets::FeInput::select);
         tick(30);
         check(modding::realistic_request().gravity == 1.5f && modding::realistic_request().pop == 1.f && has(u"Loaded"),

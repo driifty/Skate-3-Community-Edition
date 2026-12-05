@@ -88,6 +88,7 @@ struct Emitter {
     V3 position{};
     float time{}, next_emission{};
     const sa::ParticleDescriptor* descriptor{};
+    float host_scale = 1.f; // ==== Realistic Mod ==== x each new particle's size (Krinsher's "Landing Particle Size" on the player's land effects)
 
     // cParticleEmitter::Update 82D9A510: returns the particle count after the frame (the new particle included).
     std::uint32_t update(float dt, bool emit, Random& rng) {
@@ -106,6 +107,7 @@ struct Emitter {
         const float r_life = rng.next(), r_scale = rng.next();
         p.life = r_life * d.life_variance + d.life;
         p.scale = r_scale * d.scale_variance + d.scale;
+        if (host_scale != 1.f) p.scale *= host_scale; // (==== Realistic Mod ====)
         p.rotation_velocity = rng.build(v3(d.rotation_velocity), v3(d.rotation_velocity_variance));
         const V3 v = rng.build(v3(d.velocity), v3(d.velocity_variance));
         p.velocity = axes.z * v.z + axes.y * v.y + axes.x * v.x;
@@ -323,6 +325,7 @@ struct SkaterController {
     std::array<Effect*, 4> land{};          // this+0x1C (landeffect)
     std::array<Effect*, 4> slide{};         // this+0x2C (slideeffect)
     std::array<bool, 4> in_air{};           // this+0x3C (constructor 0)
+    float host_land_scale = 1.f;            // ==== Realistic Mod ==== the land effects' particle size (Emitter::host_scale)
 
     void update(Manager& m, const SkaterFrame& s) {
         if (!s.valid) return;
@@ -352,6 +355,7 @@ struct SkaterController {
                     if (Effect* e = m.create(s.wheel_position[w], type_of(row->land))) {
                         land[w] = e;
                         e->emitter.axes = axes_from(z);
+                        e->emitter.host_scale = host_land_scale; // (==== Realistic Mod ====)
                     }
                 }
                 if (s.board_speed > 1.0f) { // 8279A774: the throw / slide effects only above 1.0

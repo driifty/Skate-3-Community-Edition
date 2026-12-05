@@ -164,6 +164,10 @@ private:
         std::string name;
         bool flip, late;
     };
+public:
+    // ==== Realistic Mod ==== Krinsher's "Bone Breaking Multiplier" (none = TU3's 0.75)
+    void set_host_damage_scale(std::optional<float> scale) { if (bail_damage_) bail_damage_->set_host_damage_scale(scale); }
+private:
     assets::StatsBackend& stats_;
     std::optional<assets::BailDamage> bail_damage_;
     unsigned bail_frames_{};

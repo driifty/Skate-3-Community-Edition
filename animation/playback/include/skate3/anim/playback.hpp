@@ -75,6 +75,9 @@ struct PlaybackContext {
     std::optional<bool> is_switch, is_mirrored, board_available;
     AttributeName pro_skater{};
     std::optional<TransitionSettings> transition_override;
+    // ==== Realistic Mod ==== HOST (the player's context only): x a PlayAnimation's playBackSpeed by the animation's name (Krinsher's
+    // clip speeds). Empty = TU3.
+    std::function<float(const std::string& animation, const PlaybackContext&)> host_play_rate;
 };
 
 // Persistent channel timing: NewChannel 82D1CC20, AddTime 82D266A8,

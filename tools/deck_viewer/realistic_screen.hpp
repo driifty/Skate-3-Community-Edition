@@ -6,7 +6,9 @@
 // once. Drawn with the Advanced Editor's kit (replay/studio ui.hpp) in the front end's font, the TAS tools' colours.
 //   header   the mod On / Off, the close box
 //   tabs     Physics, Tricks, Grinds, Assists, Camera: a slider a value (drag it, the wheel over it; right click or a double click puts
-//            back Skate 3's own value, the mark on the track), a switch a setting
+//            back Skate 3's own value, the mark on the track), a switch a setting. Tunables: Krinsher's tunables (user, 2026-12-03: his
+//            Reflipped table's Tunables group, "credit him"), a chip a group, the values in the game's own numbers; the lists scroll
+//            (the wheel away from a track, the bar on the right)
 //   Presets  the built-in two and the saved files (the one the settings match is marked), a name box, Load / Save / Delete / Folder:
 //            Save writes the name typed (or, with the box empty, the saved preset picked; a second click replaces one that is there)
 //   footer   what the row under the mouse does, messages
@@ -20,6 +22,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -60,12 +63,14 @@ public:
     void message(std::string text, double seconds = 3.0);
 
     // Test hook (hidden runs have no mouse): "F:command;..." at the window's frames F (counted from its first frame, open or not):
-    // open, close, tab=N, click=x,y, rclick=x,y, dclick=x,y, drag=x0,y0,x1,y1,N, move=x,y, wheel=N, type=TEXT (into the name box),
-    // key=ESC|RETURN|CTRL+S. tap=WHAT clicks a named place (test_rect).
+    // open, close, tab=N, group=N (Tunables' group N), click=x,y, rclick=x,y, dclick=x,y, drag=x0,y0,x1,y1,N, move=x,y, wheel=N,
+    // scroll=N (rows down the list at the pointer), type=TEXT (into the name box), key=ESC|RETURN|CTRL+S. tap=WHAT clicks a named place
+    // (test_rect).
     void set_script(std::string script);
     std::string trace_line() const;
-    // Where things are this frame (UI units, after a frame): "close", "power", "tab:N", "row:N", "track:N", "preset:N", "name", "load",
-    // "save", "delete", "folder", "switch_on". Empty when not drawn.
+    // Where things are this frame (UI units, after a frame): "close", "power", "tab:N", "group:N", "row:N", "track:N" (N = the row's
+    // index in the list shown, section titles counted), "preset:N", "name", "load", "save", "delete", "folder", "switch_on". Empty when
+    // not drawn (or scrolled out of sight).
     rui::Rect test_rect(std::string_view what) const;
 
 private:
@@ -88,10 +93,12 @@ private:
 
     bool open_ = false;
     int tab_ = 0;
+    int group_ = 0;              // Tunables: Krinsher's group shown
+    std::map<std::string, float> scroll_; // each list's scroll
     float w_ = 1280.f;
     rui::Input in_;
     rui::Canvas canvas_;
-    rui::Rect panel_, header_, tabs_, body_, presets_, footer_;
+    rui::Rect panel_, header_, tabs_, groups_, body_, presets_, footer_;
     std::uint32_t active_ = 0;   // the button pressed (released over it = a click)
     int drag_row_ = -1;          // the slider being dragged
     bool drag_changed_ = false;

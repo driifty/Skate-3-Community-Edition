@@ -211,6 +211,7 @@ inline void hold_foot(PlantEffects& fx, bool right, const V& position, std::uint
 // ============================================================ boneless.rs
 struct BonelessSettings {
     std::array<Graph<8>, 4> curves{};
+    float host_forward_floor = 1.92f; // ==== Realistic Mod ==== the launch's least forward speed (82D4CC18's 1.92: Krinsher's "Footplant/No Comply Speed")
     static BonelessSettings load(const anim::StockCollections& d) {
         BonelessSettings s;
         const char* names[4] = {"Hash_6D781EFAF01E707D", "Hash_C9112CCD0BCB1850", "Hash_88D0CDEFA38A36D6", "Hash_9228B7F18C223F9C"};
@@ -255,7 +256,7 @@ inline BonelessLaunch boneless_launch(const BonelessSettings& s, const V& anchor
     V velocity = madd(b, blend, scale(a, 1.f - blend));
     if (std::fabs(length(velocity) - length(current)) > 10.f) velocity = current;
     const float component = std::fmax(dot(velocity, forward), 0.f);
-    if (component < 1.92f) velocity = madd(forward, 1.92f - component, velocity);
+    if (component < s.host_forward_floor) velocity = madd(forward, s.host_forward_floor - component, velocity); // (1.92: TU3)
     const V position = madd(up, dot(sub(anchor, com), up) + 0.25f, com);
     return {velocity, position};
 }

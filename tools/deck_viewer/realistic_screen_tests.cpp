@@ -156,7 +156,12 @@ int main() {
     d.click("row:0");
     check(mod.t.auto_revert == !revert, "a click on Auto Revert switches it");
 
-    // presets: Skate 3 Default loaded
+    // presets: Krinsher Realistic loaded (his values), then Skate 3 Default
+    d.click("preset:2");
+    d.click("load");
+    check(mod.t == modding::realistic_presets()[2].tuning && mod.t.tune(skate3::Tune::gravity) == -12.5f,
+          "Krinsher Realistic picked and loaded: his values (Gravity -12.5)");
+    const std::string first_saved = "preset:" + std::to_string(modding::realistic_presets().size()); // after the built-in ones
     d.click("preset:1");
     d.click("load");
     check(mod.t == modding::realistic_presets()[1].tuning, "Skate 3 Default picked and loaded: every value stock");
@@ -174,14 +179,14 @@ int main() {
     d.click("save");
     check(mod.saved.size() == 1 && mod.saved[0].tuning.gravity == 1.5f && mod.last_replace, "Save again: replaced");
     // Save with the box empty and a saved preset picked: over it (asked first)
-    d.click("preset:2");
+    d.click(first_saved);
     mod.t.gravity = 1.75f;
     d.click("save");
     d.click("save");
     check(mod.saved.size() == 1 && mod.saved[0].tuning.gravity == 1.75f, "the saved preset picked, Save twice: written over it");
     // Load the saved one after a change
     mod.t = modding::realistic_presets()[1].tuning;
-    d.click("preset:2");
+    d.click(first_saved);
     d.click("load");
     check(mod.t.gravity == 1.75f, "Load: the saved preset's settings");
     // Delete: asked, then deleted

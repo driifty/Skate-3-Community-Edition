@@ -78,6 +78,7 @@ struct SpinSettings { // anim_motion/body_spin, inair_disttocog, body_tilt; anim
     float blend_out{}, blend_in{}, maximum_acceleration{}, maximum_delta{}, final_height{}, height_velocity{},
         on_deck_height{}, override_x{}, override_velocity_y{};
     PointGraph<8> landing_distance;
+    float host_direction = 1.f; // ==== Realistic Mod ==== x the BodySpin intent the shoulder channels follow (Krinsher's "Spin Shoulder Direction")
 };
 // Publication fields used only by the native airborne prelanding query.
 struct PrelandingPhysical {

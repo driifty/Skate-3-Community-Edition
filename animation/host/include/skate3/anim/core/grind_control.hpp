@@ -17,6 +17,9 @@ struct FadeSettings {
     float input_scale{};
     float acceleration{};
     float maximum_step{};
+    // ==== Realistic Mod ==== HOST (Krinsher's "FS / BS Grind Spin speed", the player's settings only): x maximum_step for a step of
+    // the twist's positive (frontside) / negative (backside) sign. 1 / 1 = TU3.
+    float host_positive_step = 1.f, host_negative_step = 1.f;
 };
 
 struct Fade {

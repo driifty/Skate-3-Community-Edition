@@ -34,7 +34,10 @@ std::optional<float> Fade::update(float dt, float intent, const FadeSettings& se
     target = bound(std::fma(settings.input_scale, intent, target), minimum, maximum);
     const float desired = std::fma(1.0f - settings.response, value, target * settings.response);
     const float next = bound(desired - value, step - settings.acceleration, step + settings.acceleration);
-    step = bound(next, -settings.maximum_step, settings.maximum_step);
+    if (settings.host_positive_step != 1.f || settings.host_negative_step != 1.f) // ==== Realistic Mod ==== (FadeSettings)
+        step = bound(next, -settings.maximum_step * settings.host_negative_step, settings.maximum_step * settings.host_positive_step);
+    else
+        step = bound(next, -settings.maximum_step, settings.maximum_step);
     value = bound(value + step, minimum, maximum);
     return value;
 }

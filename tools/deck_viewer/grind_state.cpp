@@ -169,7 +169,7 @@ RuntimeSettings RuntimeSettings::load(const anim::StockCollections& data) {
 }
 float RuntimeSettings::vertical_jump(Family family, std::uint32_t mode, float strength) const {
     if (mode >= vertical.size()) fail("Invalid grind jump physics mode " + std::to_string(mode));
-    const std::size_t group = family == Family::Boardslide ? 1 : family == Family::Tipslide ? 2 : 0;
+    const std::size_t group = jump_group(family);
     const auto [low, high] = vertical[mode][group];
     return std::fma(1.f - strength, low, high * strength);
 }
@@ -432,7 +432,8 @@ GrindTickResult GrindRuntime::advance(const GrindTickInput& in, const ManagerObs
         nonspecific_jumped_ = false;
         if (p.flags_2468 & 0x00400000u) {
             forces::LaunchInput li{p.velocity_400, frame[3], p.grind.point_1120, in.stability_nudge_2800, fb(0x3f333333u),
-                                   settings_.vertical_jump(Family::FiftyFifty, in.state_variant_2528, in.jump_strength)};
+                                   settings_.vertical_jump(Family::FiftyFifty, in.state_variant_2528, in.jump_strength) *
+                                       settings_.host.pop_out[0]}; // (==== Realistic Mod ==== x 1: TU3)
             const auto output = forces::launch(jumper, li);
             board.set_velocity_all(output.velocity);
             jumper = output.jumper;
@@ -502,7 +503,8 @@ void GrindRuntime::substate_execute(const GrindTickInput& in, const ManagerObser
     if (const auto collision = board.collision_response ? board.collision_response() : std::optional<V>{}) {
         prediction_velocity = *collision;
     } else if (p.flags_2468 & 0x00400000u) {
-        const float vertical = settings_.vertical_jump(family, in.state_variant_2528, in.jump_strength);
+        float vertical = settings_.vertical_jump(family, in.state_variant_2528, in.jump_strength);
+        if (const float k = settings_.host.pop_out[RuntimeSettings::jump_group(family)]; k != 1.f) vertical *= k; // ==== Realistic Mod ==== his pop outs
         const float side = side_jump(family, p.grind.geometry_kind_1464);
         const forces::LaunchInput li{p.velocity_400, in.deck[3], p.grind.point_1120, in.stability_nudge_2800, side, vertical};
         const auto output = forces::launch(jumper, li);
@@ -568,6 +570,13 @@ void GrindRuntime::contact_advance(const GrindTickInput& in, const ManagerObserv
     }
     const auto& g = manager.geometry;
     const auto& surface = manager.surface;
+    const auto& host = settings_.host; // ==== Realistic Mod ==== Krinsher's grind tunables (1 = TU3: the stock arithmetic)
+    if (!(host == RuntimeSettings::HostTuning{}))
+        for (Step& step : operations) {
+            if (step.op == Op::Friction && host.friction != 1.f)
+                for (float& a : step.args) a *= host.friction;
+            if (step.op == Op::Align && host.centre != 1.f) step.args[0] *= host.centre;
+        }
     for (const Step& step : operations) {
         switch (step.op) {
         case Op::Orient: {
@@ -581,12 +590,17 @@ void GrindRuntime::contact_advance(const GrindTickInput& in, const ManagerObserv
             state.frame = target_frame;
             board.set_hook_transform(state.frame);
             board.enable_angular_only();
-            if (family == Family::FiveO || family == Family::FiftyFifty)
-                board.apply_world_force(forces::truck_compensation(normal, p.grind.pitch_1508), position);
+            if (family == Family::FiveO || family == Family::FiftyFifty) {
+                V press = forces::truck_compensation(normal, p.grind.pitch_1508);
+                if (host.foot_pressure != 1.f) press = scale(press, host.foot_pressure); // ==== Realistic Mod ==== "Foot pressure force"
+                board.apply_world_force(press, position);
+            }
             break;
         }
         case Op::Friction: {
-            const V force = forces::friction(velocity, normal, g.upmost_normal_1408, surface.friction_vs_time_1496,
+            const float time_multiplier = host.friction_time != 1.f ? surface.friction_vs_time_1496 * host.friction_time
+                                                                     : surface.friction_vs_time_1496; // ==== Realistic Mod ==== "Grind friction 1"
+            const V force = forces::friction(velocity, normal, g.upmost_normal_1408, time_multiplier,
                                              (g.flags_1476 & 0x40000000u) != 0, forces::material_multiplier(surface.material_1472),
                                              g.kind_1464, step.args);
             // Native skips AddForce for planar speed <= .001.
@@ -619,7 +633,8 @@ void GrindRuntime::contact_advance(const GrindTickInput& in, const ManagerObserv
             break;
         }
         case Op::Pin:
-            if (const auto force = forces::pin(normal, surface.gravity_relief_1512)) board.apply_world_force(*force, position);
+            if (const auto force = forces::pin(normal, surface.gravity_relief_1512))
+                board.apply_world_force(host.pin != 1.f ? scale(*force, host.pin) : *force, position); // ==== Realistic Mod ==== "Pinch amount"
             break;
         case Op::Coping:
             if (const auto force = forces::coping(g.upmost_normal_1408, velocity, surface.gravity_relief_1512))
@@ -636,7 +651,7 @@ void GrindRuntime::contact_advance(const GrindTickInput& in, const ManagerObserv
         case Op::Translate: {
             state.preparing_jump = state.preparing_jump || (p.flags_2468 & 0x00200000u) != 0;
             forces::SlideInput si{position, g.point_1120, direction, across, velocity, manager.control.translation_2796,
-                                  in.total_mass_2660, in.update_frequency, state.preparing_jump, g.kind_1464};
+                                  in.total_mass_2660, in.update_frequency, state.preparing_jump, g.kind_1464, host.lock_in};
             for (const V& force : forces::slide_control(family == Family::Darkslide ? forces::Slide::Darkslide : forces::Slide::Boardslide, si))
                 board.apply_world_force(force, position);
             break;
@@ -683,7 +698,7 @@ void GrindRuntime::involuntary_advance(const GrindTickInput& in, const ManagerOb
     input.enable_lift = true;
     input.strength = 100.f;
     input.speed_limit = 1.f;
-    input.lift = 125.f;
+    input.lift = settings_.host.release_lift != 1.f ? 125.f * settings_.host.release_lift : 125.f; // (==== Realistic Mod ==== x 1: TU3)
     const auto release = [&](const forces::ReleaseInput& r) {
         if (const auto force = forces::release_force(r)) board.apply_world_force(*force, r.position);
     };

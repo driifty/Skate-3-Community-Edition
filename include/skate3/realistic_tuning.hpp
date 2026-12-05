@@ -23,6 +23,50 @@
 
 namespace skate3 {
 
+// ---- Krinsher's tunables (user, 2026-12-03: "this was a realistic mod a dude names krinsher make sure you credit him ... add all his
+// sliders and toggles in tunables"): every slider and switch of the Tunables group of his Cheat Engine table "Reflipped" (made by
+// Krinsher & matt for the PS3 game under RPCS3). Only his NAMES (and the stock numbers in them) come from the table: what each one is
+// in this port, and where it acts, is research/modding/REALISTIC_MOD.md "Krinsher's tunables". The values are in the game's own units
+// (his table edits the game's numbers), the stock value the TU3 data's; a toggle is 0 / 1 (1 = his script switched on).
+// X(id, tab, section, his name, toggle, stock, min, max, step, physics, hint). `physics` = it changes the simulation (a demo / online
+// compare looks at it); false = a look (camera, picture, HUD).
+#include "skate3/realistic_tunables.inc" // defines SKATE3_REALISTIC_TUNABLES(X)
+
+enum class Tune : std::uint16_t {
+#define SKATE3_TUNE_ENUM(id, ...) id,
+    SKATE3_REALISTIC_TUNABLES(SKATE3_TUNE_ENUM)
+#undef SKATE3_TUNE_ENUM
+    count
+};
+inline constexpr std::size_t kTuneCount = static_cast<std::size_t>(Tune::count);
+
+struct TuneInfo {
+    const char* key;     // the text form's / preset file's key
+    const char* tab;     // the window's group (a chip under Tunables)
+    const char* section; // his sub-group's name ("" = none)
+    const char* name;    // his name for it
+    bool toggle;         // a switch (0 / 1)
+    float stock, min, max, step;
+    bool physics;
+    const char* hint;
+};
+inline const std::array<TuneInfo, kTuneCount>& tune_info() {
+    static constexpr std::array<TuneInfo, kTuneCount> info{{
+#define SKATE3_TUNE_INFO(id, tab, section, name, toggle, stock, min, max, step, physics, hint) \
+    {#id, tab, section, name, toggle, stock, min, max, step, physics, hint},
+        SKATE3_REALISTIC_TUNABLES(SKATE3_TUNE_INFO)
+#undef SKATE3_TUNE_INFO
+    }};
+    return info;
+}
+inline constexpr std::array<float, kTuneCount> stock_tunes() {
+    return {{
+#define SKATE3_TUNE_STOCK(id, tab, section, name, toggle, stock, ...) stock,
+        SKATE3_REALISTIC_TUNABLES(SKATE3_TUNE_STOCK)
+#undef SKATE3_TUNE_STOCK
+    }};
+}
+
 struct RealisticTuning {
     bool on = false; // the mod runs (false: stock, whatever the fields say)
 
@@ -59,8 +103,23 @@ struct RealisticTuning {
     float camera_distance = 1.f;    // x the follow camera's distance behind
     float camera_fov = 1.f;         // x the follow camera's field of view
 
+    // ---- Krinsher's tunables (above: SKATE3_REALISTIC_TUNABLES), the game's own numbers
+    std::array<float, kTuneCount> tunes = stock_tunes();
+
     bool active() const { return on; }
-    // The fields that change the simulation (not the camera): a playback / online check compares these.
+    // One of Krinsher's tunables: its value now (the stock value while the mod is off), whether it differs from stock, and (a value whose
+    // stock is not 0) its ratio to stock, for a hook that scales the port's own number.
+    float tune(Tune id) const { return on ? tunes[static_cast<std::size_t>(id)] : stock_tunes()[static_cast<std::size_t>(id)]; }
+    bool tuned(Tune id) const {
+        const auto i = static_cast<std::size_t>(id);
+        return on && std::bit_cast<std::uint32_t>(tunes[i]) != std::bit_cast<std::uint32_t>(stock_tunes()[i]);
+    }
+    bool tune_on(Tune id) const { return tune(id) != 0.f; }
+    float tune_ratio(Tune id) const {
+        const float s = stock_tunes()[static_cast<std::size_t>(id)];
+        return tuned(id) && s != 0.f ? tunes[static_cast<std::size_t>(id)] / s : 1.f;
+    }
+    // The fields that change the simulation (not the camera / picture): a playback / online check compares these.
     bool changes_physics() const {
         if (!on) return false;
         RealisticTuning stock;
@@ -68,6 +127,8 @@ struct RealisticTuning {
         stock.camera_height = camera_height;
         stock.camera_distance = camera_distance;
         stock.camera_fov = camera_fov;
+        for (std::size_t i = 0; i < kTuneCount; ++i)
+            if (!tune_info()[i].physics) stock.tunes[i] = tunes[i];
         return !(*this == stock);
     }
     bool operator==(const RealisticTuning&) const = default;
@@ -116,6 +177,12 @@ struct RealisticTuning {
         }
         for (const auto& f : flag_fields())
             if (this->*f.field != stock.*f.field) out += std::string(",") + f.key + "=" + (this->*f.field ? "1" : "0");
+        for (std::size_t i = 0; i < kTuneCount; ++i) {
+            if (std::bit_cast<std::uint32_t>(tunes[i]) == std::bit_cast<std::uint32_t>(stock.tunes[i])) continue;
+            char hex[16];
+            std::snprintf(hex, sizeof hex, "%08x", std::bit_cast<std::uint32_t>(tunes[i]));
+            out += std::string(",k.") + tune_info()[i].key + "=" + hex;
+        }
         return out;
     }
     // Reads to_text's form. `unknown` (optional) gets the keys this build does not know (a newer build's fields).
@@ -148,6 +215,12 @@ struct RealisticTuning {
                     t.*f.field = value == "1";
                     known = true;
                 }
+            if (key.starts_with("k."))
+                for (std::size_t i = 0; i < kTuneCount; ++i)
+                    if (key.compare(2, std::string::npos, tune_info()[i].key) == 0) {
+                        t.tunes[i] = std::bit_cast<float>(static_cast<std::uint32_t>(std::strtoul(value.c_str(), nullptr, 16)));
+                        known = true;
+                    }
             if (!known && unknown) unknown->push_back(key);
         }
         return t;

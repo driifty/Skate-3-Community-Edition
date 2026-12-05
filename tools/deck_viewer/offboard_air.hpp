@@ -2049,6 +2049,7 @@ struct Input {
     Vector centre_of_mass_position{};
     Vector reference_up{};
     Vector current_velocity{};
+    float two_g = 19.6f; // ==== Realistic Mod ==== the launch's 2 g (Krinsher's "Hippy Jump Height"; 19.6: TU3)
 };
 namespace detail {
 inline float dot3(const Vector& a, const Vector& b) { return std::fma(a[0], b[0], std::fma(a[1], b[1], a[2] * b[2])); }
@@ -2063,7 +2064,7 @@ inline Vector calculate(const Input& input) {
     const float current_height = dot3(up, displacement);
     const float vertical_velocity = dot3(up, input.current_velocity);
     const Vector planar_velocity = sub(input.current_velocity, scale(up, vertical_velocity));
-    const float launch_speed = std::sqrt((input.desired_height - current_height) * 19.6f);
+    const float launch_speed = std::sqrt((input.desired_height - current_height) * input.two_g);
     return add(planar_velocity, scale(up, launch_speed));
 }
 } // namespace hippy_jump
@@ -2466,6 +2467,7 @@ struct Settings {
 struct Entry {
     std::uint32_t previous_category{};
     bool hippy{};
+    // (the trailing host fields below: ==== Realistic Mod ====)
     float strength{};
     Vector board_position{};
     Vector com_position{};
@@ -2475,6 +2477,8 @@ struct Entry {
     Vector hips_up{};
     Vector animation_right{};
     bool reversed{};
+    float host_two_g = 19.6f;      // ==== Realistic Mod ==== Krinsher's "Hippy Jump Height" (the launch's 2 g)
+    float host_gravity_k = 1.f;    // ==== Realistic Mod ==== Krinsher's "Hippy Jump Gravity" (x the hippy trajectory's gravity)
 };
 struct State {
     std::optional<landing_deck::UpdateOutput> output;
@@ -2504,8 +2508,11 @@ struct State {
             Vector velocity = input.com_velocity;
             if (input.hippy)
                 velocity = hippy_jump::calculate(hippy_jump::Input{(1.f - input.strength) * 1.35f + input.strength * 1.65f, input.board_position,
-                                                                   input.com_position, input.up, input.board_velocity});
-            manager.trajectory_32 = landing_deck::Trajectory{input.com_position, velocity, landing_deck::GRAVITY, -1.f};
+                                                                   input.com_position, input.up, input.board_velocity, input.host_two_g});
+            const Vector gravity = input.hippy && input.host_gravity_k != 1.f
+                                       ? Vector{landing_deck::GRAVITY[0], landing_deck::GRAVITY[1] * input.host_gravity_k, landing_deck::GRAVITY[2], landing_deck::GRAVITY[3]}
+                                       : landing_deck::GRAVITY; // (==== Realistic Mod ==== host_gravity_k)
+            manager.trajectory_32 = landing_deck::Trajectory{input.com_position, velocity, gravity, -1.f};
             manager.elapsed_160 = 0.f;
             manager.trajectory_valid_164 = true;
             manager.force_257 = input.hippy;
@@ -3236,6 +3243,7 @@ struct Runtime {
     landing_state::State state{};
     landing_state::Settings settings{};
     skeleton_landing_on_board::Settings root_settings{};
+    float host_hippy_two_g = 19.6f, host_hippy_gravity_k = 1.f; // ==== Realistic Mod ==== (the player's runtime: landing_state::Entry)
     static Runtime load(const anim::StockCollections& data) {
         const auto get = [&](const char* name) { return data.real("physics_landingondeck", "default", name); };
         Runtime r;
@@ -3282,9 +3290,12 @@ struct EnterSources {
 // clear IK; [coordinator: board possession effects disable_animation + standard_board, then
 // board_possession_live.publish_volumes]; a hippy entry returns the wobble to trigger.
 inline std::optional<Wobble> enter(Runtime& runtime, landing_deck::Manager& manager, foot_ik::FootIkState& ik, const EnterSources& p) {
-    runtime.state.enter(manager, landing_state::Entry{p.category_2516, (p.flags_2480 & 0x1000u) != 0, p.jump_strength, p.board_deck[3], p.position_592,
-                                                      p.velocity_608, p.board_velocity_400, p.up_544, p.hips[1], p.animation_right_192,
-                                                      (p.flags_2476 & 4u) != 0});
+    landing_state::Entry entry{p.category_2516, (p.flags_2480 & 0x1000u) != 0, p.jump_strength, p.board_deck[3], p.position_592,
+                               p.velocity_608, p.board_velocity_400, p.up_544, p.hips[1], p.animation_right_192,
+                               (p.flags_2476 & 4u) != 0};
+    entry.host_two_g = runtime.host_hippy_two_g; // ==== Realistic Mod ====
+    entry.host_gravity_k = runtime.host_hippy_gravity_k;
+    runtime.state.enter(manager, entry);
     clear_ik(ik);
     if (runtime.state.hippy) return Wobble{false, (((p.flags_2468 >> 20) ^ (p.flags_2476 >> 2)) & 1u) != 0};
     return std::nullopt;

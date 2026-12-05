@@ -270,6 +270,14 @@ struct GraphSkater::Impl {
     RealisticTuning realistic;
     bool realistic_stock_taken{};
     float realistic_stock_general_scalar{}, realistic_stock_steering_general{};
+    // Krinsher's tunables on this skater (set_realistic / the per-tick block): the stock values they scale
+    std::optional<float> realistic_stock_flip_max;
+    float realistic_stock_pump_acceleration{};
+    bool realistic_motion_stock_taken{};
+    float realistic_stock_twist_input{}, realistic_stock_gesture_y{}, realistic_stock_gesture_x{};
+    bool realistic_after_grind{}; // in the air that follows a grind (Krinsher's "BS Spin speed after grind")
+    bool realistic_offboard_now{};  // off the board this tick (Krinsher's OffBoard Idle Speed)
+    std::optional<skate3::anim::motion::PointGraph<4>> realistic_stock_arms;
     float realistic_flick_strength{1.f}, realistic_trick_rate{1.f};
     float previous_board_at_y{};
     float heading_adjust_factor{}; // Processed2740 (82DB5E10)
@@ -566,13 +574,21 @@ void GraphSkater::set_realistic(const RealisticTuning& tuning) { // ==== Realist
     if (!I.realistic_stock_taken) {
         I.realistic_stock_general_scalar = I.ground_settings.steering.general_scalar;
         I.realistic_stock_steering_general = I.steering_settings.general_scalar;
+        I.realistic_stock_flip_max = I.air_settings.body_flip.maximum_speed;
+        I.realistic_stock_pump_acceleration = I.pumping_mode.acceleration_factor;
         I.realistic_stock_taken = true;
     }
     I.realistic = tuning;
     const auto scaled = [&](float stock, float k) { return tuning.on && k != 1.f ? stock * k : stock; };
     I.ground_settings.steering.general_scalar = scaled(I.realistic_stock_general_scalar, tuning.carve);
     I.steering_settings.general_scalar = scaled(I.realistic_stock_steering_general, tuning.carve);
-    I.air_settings.host_spin_scale = tuning.on ? tuning.air_spin : 1.f; // the air states' body spin speed
+    I.air_settings.host_spin_scale = tuning.on ? tuning.air_spin * tuning.tune_ratio(Tune::spin_speed) : 1.f; // the air states' body spin speed
+    // Krinsher's "Back/Frontflips speed" (FlipMaxSpeed 5) and "Auto/Manual Pumping force" (the manual pump's PumpEffectFactor 18; the
+    // automatic one is the ground settings' UnintentionalPumpScalar, main.cpp realistic_ground)
+    I.air_settings.body_flip.maximum_speed = I.realistic_stock_flip_max;
+    if (I.realistic_stock_flip_max && tuning.tuned(Tune::flip_speed))
+        I.air_settings.body_flip.maximum_speed = *I.realistic_stock_flip_max * tuning.tune_ratio(Tune::flip_speed);
+    I.pumping_mode.acceleration_factor = scaled(I.realistic_stock_pump_acceleration, tuning.tune_ratio(Tune::pump_force));
     if (I.skater) I.skater->motion.host_manual_catch = tuning.on && tuning.manual_catch;
 }
 float GraphSkater::realistic_trick_rate() const { return impl_->realistic_trick_rate; }
@@ -789,7 +805,13 @@ void GraphSkater::run_known_air_reckoning(Impl& I, const KnownAirReckoning& call
     in.reverse_stance = flipped;
     in.easy_body_spins = I.air_settings.modes[I.physics_mode].easy_body_spins; // the selected physics_mode
     in.perfect_body_flips = I.air_settings.modes[I.physics_mode].perfect_body_flips;
+    // ==== Realistic Mod ==== Krinsher's "BS Spin speed after grind": the backside spin (the BodySpin channel's rule: the stick's spin,
+    // turned for the stance, below 0) in the air after a grind, x the tunable
+    const float spin_scale_now = I.air_settings.host_spin_scale;
+    if (I.realistic_after_grind && I.realistic.tuned(Tune::bs_spin_after_grind) && (flipped ? -physical_body_spin_2812 : physical_body_spin_2812) < 0.f)
+        I.air_settings.host_spin_scale = spin_scale_now * I.realistic.tune_ratio(Tune::bs_spin_after_grind);
     ref::air_reckoning_update(reckoning, I.frames, I.body_spin, I.air_state, I.air_settings, in);
+    I.air_settings.host_spin_scale = spin_scale_now;
     I.air_time += dt;
 }
 
@@ -1286,6 +1308,8 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
         twist = (fraction - (fraction > 0.5f ? 1.f : 0.f)) * std::bit_cast<float>(0x40C90FDBu);
     }
 #endif
+    if (phase == PhysicalPhase::grind || phase == PhysicalPhase::grind_trick) I.realistic_after_grind = true; // ==== Realistic Mod ====
+    else if (phase != PhysicalPhase::air) I.realistic_after_grind = false;
     I.previous_phase = phase;
     I.plant_reckoning.reset(); // ==== plants: one call per completed tick ====
     I.grind_trick_rotation.reset(); // ==== grind trick: one call per completed tick ====
@@ -1646,6 +1670,53 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
         I.realistic_trick_rate = rate;
         skater.host_trick_rate = rate;
         skater.motion.host_manual_catch = R.on && R.manual_catch;
+        // Krinsher's tunables in the motion settings (this skater's own copy): the grind twist (FS / BS Grind Spin speed: its step by
+        // sign; Grind Shoulder Direction: the stick's share, -1 turns it the other way) and the bail's right-stick tweak blends
+        auto& ms = skater.motion.settings;
+        if (!I.realistic_motion_stock_taken && ms.grind && ms.wipeout) {
+            I.realistic_stock_twist_input = ms.grind->fade.input_scale;
+            I.realistic_stock_gesture_y = ms.wipeout->gesture_y_blend;
+            I.realistic_stock_gesture_x = ms.wipeout->gesture_x_blend;
+            I.realistic_motion_stock_taken = true;
+        }
+        if (I.realistic_motion_stock_taken && ms.grind && ms.wipeout) {
+            ms.grind->fade.host_positive_step = R.tune_ratio(Tune::fs_grind_spin);
+            ms.grind->fade.host_negative_step = R.tune_ratio(Tune::bs_grind_spin);
+            ms.grind->fade.input_scale = R.tuned(Tune::grind_shoulder) ? I.realistic_stock_twist_input * R.tune(Tune::grind_shoulder) : I.realistic_stock_twist_input;
+            ms.wipeout->gesture_y_blend = R.tuned(Tune::tweak_ud) ? R.tune(Tune::tweak_ud) : I.realistic_stock_gesture_y;
+            ms.wipeout->gesture_x_blend = R.tuned(Tune::tweak_lr) ? R.tune(Tune::tweak_lr) : I.realistic_stock_gesture_x;
+        }
+        // Spin Shoulder Direction (the BodySpin channels' intent) and Arms Windmill (the low-air arm reach)
+        if (ms.spin) ms.spin->host_direction = R.tuned(Tune::spin_shoulder) ? R.tune(Tune::spin_shoulder) : 1.f;
+        if (ms.air_leg) {
+            if (!I.realistic_stock_arms) I.realistic_stock_arms = ms.air_leg->arm_extension;
+            ms.air_leg->arm_extension = *I.realistic_stock_arms;
+            if (R.tuned(Tune::arms_windmill))
+                for (auto& y : ms.air_leg->arm_extension.y) y *= R.tune_ratio(Tune::arms_windmill);
+        }
+        // Krinsher's clip speeds: x a PlayAnimation's speed by the clip's name (the player's playback context only)
+        I.realistic_offboard_now = phase == PhysicalPhase::biped;
+        if (!skater.motion.playback_context.host_play_rate)
+            skater.motion.playback_context.host_play_rate = [impl = &I](const std::string& name, const auto& context) -> float {
+                const auto& T = impl->realistic;
+                if (!T.on) return 1.f;
+                const auto starts = [&](std::string_view p) { return name.compare(0, p.size(), p) == 0; };
+                const bool air_clip = name.size() > 2 && name.compare(name.size() - 2, 2, "_A") == 0;
+                if (starts("B_OLLIE_G")) return T.tune_ratio(Tune::ollie_n_start);
+                if (starts("B_OLLIE_A")) return T.tune_ratio(Tune::ollie_n_end);
+                if (starts("B_NOLLIE_G")) return T.tune_ratio(Tune::ollie_s_start);
+                if (starts("B_NOLLIE_A")) return T.tune_ratio(Tune::ollie_s_end);
+                if (name.find("NOCOMPLY") != std::string::npos || name.find("BONELESS") != std::string::npos) // (B_NOCOMPLY_*, B_FS_BONELESS_*)
+                    return T.tune_ratio(air_clip ? Tune::nocomply_end : Tune::nocomply_start);
+                if (starts("BLEND_LAND") || starts("B_LAND")) return T.tune_ratio(Tune::landing_speed);
+                if (impl->realistic_offboard_now) {
+                    std::string lower(name);
+                    for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                    if (lower.find("idle") != std::string::npos)
+                        return T.tune_ratio(context.board_available == false ? Tune::idle_boardless : Tune::idle_speed);
+                }
+                return 1.f;
+            };
     }
 
     // ------------------------------------------------ advance

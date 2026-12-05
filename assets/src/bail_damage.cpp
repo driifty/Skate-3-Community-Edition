@@ -68,7 +68,7 @@ void BailDamage::tick(const std::array<BailContactForce, 24>& contacts) {
     // and FACE/GROIN to the specific-point channels of parts 1 and 23.
     for (unsigned i = 0; i < kBailBoneCount; ++i) {
         const float force = i < 23 ? contacts[i + 1].normal : contacts[i == 23 ? 1 : 23].specific;
-        const float amount = (force * constants_.force_multiplier) * vault_damage_scale_;
+        const float amount = (force * constants_.force_multiplier) * (host_damage_scale_ ? *host_damage_scale_ : vault_damage_scale_); // (==== Realistic Mod ====)
         if (std::isfinite(amount) && amount > constants_.minimum) damage(i, i, amount);
     }
     for (float& value : running_) value *= constants_.decay; // 82DAF324

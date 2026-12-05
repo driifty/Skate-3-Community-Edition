@@ -165,7 +165,8 @@ struct Compass {
 // 82DF3500 = wrap; the 30 deg limit (dot 0.866 at 822F9174, half angle -0.5236 * 0.5 at 822F916C); 2 m (82060C50).
 // TU3 rotates with XMVectorSinCos 82473A08; sin / cos below (824531C8 / 82473930) give the same bits for every
 // angle this function passes (|angle| <= 0.2 rad, 405 checked in exact binary32 fma arithmetic).
-inline void update_orbit(Compass& c, float dt, const V4& position, const V4& camera_position, float look_x, std::uint32_t selected) {
+inline void update_orbit(Compass& c, float dt, const V4& position, const V4& camera_position, float look_x, std::uint32_t selected,
+                         float host_rate = 1.f) { // (==== Realistic Mod ==== host_rate: x the turn rate, Krinsher's "OffBoard Horizontal Speed")
     if (selected != 6u || dt == 0.f) {
         c.orbit_position = camera_position;
         c.headings[6] = heading(horizontal(sub(position, c.orbit_position)));
@@ -177,6 +178,7 @@ inline void update_orbit(Compass& c, float dt, const V4& position, const V4& cam
     if (std::fabs(stick) > 0.3f) {
         retained = 0.9f;
         step = ((stick - (stick >= 0.f ? 0.3f : -0.3f)) * dt) * bits(0x408f9d9cu);
+        if (host_rate != 1.f) step *= host_rate;
     }
     c.orbit_delta = wrap(std::fma(1.f - retained, step, c.orbit_delta * retained));
     const float half = c.orbit_delta * 0.5f;

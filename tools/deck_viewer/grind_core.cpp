@@ -1492,7 +1492,7 @@ std::vector<V> slide_control(Slide slide, const SlideInput& input) {
     const float offset = dot3(sub(input.position, input.point), input.across);
     const V inward = scale(input.across, offset > 0.f ? -1.f : 1.f);
     if (input.preparing_jump) {
-        if (std::fabs(offset) > 0.12f) return {scale(inward, 201.f)};
+        if (std::fabs(offset) > 0.12f) return {scale(inward, input.inward_scale != 1.f ? 201.f * input.inward_scale : 201.f)};
         return {};
     }
     const float translation_strength = slide == Slide::Boardslide ? 25.f : (1.f - std::fabs(offset) * 6.25f) * 40.f;
@@ -1500,7 +1500,7 @@ std::vector<V> slide_control(Slide slide, const SlideInput& input) {
     if (input.geometry_kind == 2) return {translate};
     const V perpendicular = sub(input.velocity, scale(input.direction, dot3(input.velocity, input.direction)));
     if (std::fabs(offset) > 0.16f) {
-        std::vector<V> out{scale(inward, 10.f)};
+        std::vector<V> out{scale(inward, input.inward_scale != 1.f ? 10.f * input.inward_scale : 10.f)};
         if (dot3(inward, perpendicular) < 0.f) {
             V stop = scale(perpendicular, -(input.total_mass_2660 * input.update_frequency));
             stop[1] = 0.f;

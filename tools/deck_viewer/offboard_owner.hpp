@@ -450,6 +450,14 @@ struct Owner {
     ob::landing_deck_game::Owner landing;                 // LandingOnDeckManager 68 (shared by 501 and 503)
     ob::landing_on_deck::Runtime landing_runtime;         // State 503
     ob::Vector3 gravity{};                                // simulation gravity acceleration
+    // ==== Realistic Mod ==== Krinsher's "Jumping Gravity": x the gravity of the air a jump on foot starts (set by main.cpp; 1 = TU3), and
+    // whether the air now is one (a launch from the ground sets it, the next ground tick clears it)
+    float host_jump_gravity_k = 1.f;
+    bool host_jump_air = false;
+    ob::Vector3 air_gravity() const {
+        if (!host_jump_air || host_jump_gravity_k == 1.f) return gravity;
+        return {gravity.x * host_jump_gravity_k, gravity.y * host_jump_gravity_k, gravity.z * host_jump_gravity_k};
+    }
     rf::wipeout::Requests host_requests;                  // HOST (--host-wipeout): the requests nobody reads
     bool host_ground_record_board{};                      // HOST (--host-ground-record-board): BipedGround's held-board target from the record board
     std::uint64_t ground_launches{}, air_enters{}, air_updates{}, landing_enters{}, landing_updates{};
@@ -869,10 +877,12 @@ GroundUpdate update_ground(Owner& o, Context& c, std::uint32_t& flags_2468, Appl
         li.processed = launch_processed(p, std::nullopt);
         li.elapsed_2664 = p.state_timer_2664;
         li.skeleton_point_10960 = p.animation_com_10960;
+        o.host_jump_air = false; // ==== Realistic Mod ==== (air_gravity)
         out.launch = ob::ground_air::prepare_air(o.ground, o.result, o.contact, o.controller.state,
                                                  o.settings.controller.movement_velocity.turn_vs_speed, o.settings.air_launch, li);
         if (out.launch) {
-            ob::ground_air::submit_air(o.selector, *o.world, *out.launch, o.gravity, air_context(p));
+            o.host_jump_air = true;
+            ob::ground_air::submit_air(o.selector, *o.world, *out.launch, o.air_gravity(), air_context(p));
             ++o.ground_launches;
         }
     }
@@ -981,7 +991,7 @@ inline void enter_air(Owner& o, Context& c) {
     src.state_2504 = p.state_2504;
     src.state_2508 = p.state_2508;
     src.launch = launch_processed(p, p.grind_1120);
-    src.gravity = o.gravity;
+    src.gravity = o.air_gravity(); // (==== Realistic Mod ==== o.gravity unless a jump's air is tuned)
     src.context = air_context(p);
     src.velocity_608 = p.velocity_608;
     src.previous_frame_192 = p.effective_192;
@@ -1035,7 +1045,7 @@ AirUpdate update_air(Owner& o, Context& c, std::uint32_t& flags_2468, ApplyBoard
     src.launch = launch_processed(p, p.grind_1120);
     src.height = height_input(o, c);
     src.effective_frame = ob::biped_air_game::effective_frame(c.roots->animation_to_world, p.flags_2476);
-    src.gravity = o.gravity;
+    src.gravity = o.air_gravity(); // (==== Realistic Mod ==== o.gravity unless a jump's air is tuned)
     src.board_deck = p.toolkit_deck_64;
     src.feet = feet_sources(c);
     const auto skeleton = ob::biped_air_game::update_begin(o.biped_air, o.selector, o.feet, c.foot_ik->state, *o.world, o.controller.state,
