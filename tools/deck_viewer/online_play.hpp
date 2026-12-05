@@ -19,6 +19,7 @@
 #include "skate3/io/long_path.hpp"
 #include "skate3/assets/skate2_world.hpp" // ==== skate 2 world ==== district_available
 #include "online_hud_record.hpp"
+#include "online_items.hpp" // ==== online ==== custom items between players
 #include "skate3/render/camera.hpp"
 #include "presentation_helpers.hpp"
 
@@ -1310,6 +1311,19 @@ public:
             handle(event);
         }
         if (!client_) return;
+        // ==== online ==== custom items: what this game asks for, and its own manifest once its look is out (again when what it wears
+        // changes, never within two seconds of the last: the server drops one that comes sooner)
+        if (items_granted_) {
+            items_.tick(now);
+            for (auto& request : items_.take_requests()) client_->send(std::move(request));
+            if (in_game_ && recipe_once_ && now - items_manifest_at_ >= 2.1)
+                if (auto manifest = items_.manifest_due()) {
+                    client_->send(std::move(*manifest));
+                    items_.manifest_sent();
+                    items_manifest_at_ = now;
+                    std::cout << "ONLINE custom items: sent this game's manifest (" << items_.local_refs().size() << " items)\n";
+                }
+        }
         test_extended_rounds();
         // No wish: signed in and offline (the player picks a game in the Online Challenge Map).
         if (signed_in_ && !in_game_ && (wish_.kind != Wish::Kind::None || pending_join_)) matchmake();
@@ -1449,6 +1463,19 @@ public:
         alive_sent_ = now_;
     }
 
+    // ==== online ==== custom items between players (online_items.hpp): the game sets its own items and what it has, and takes what came.
+    online_items::Exchange& items() { return items_; }
+    bool items_granted() const { return items_granted_; }
+    // SKATE3_ONLINE_NO_ITEMS=1 does not ask the server for them (a connection as every build's before them).
+    static bool ask_items() {
+        static const bool no = [] { char* e = nullptr; std::size_t n = 0; const bool v = _dupenv_s(&e, &n, "SKATE3_ONLINE_NO_ITEMS") == 0 && e && *e == '1'; std::free(e); return v; }();
+        return !no;
+    }
+    // Rebuild a player's skater: an item it wears has come (online_items.hpp). Its look's serial moves on.
+    void refresh_look(std::uint64_t user_id) {
+        if (const auto look = looks_.find(user_id); look != looks_.end()) look->second.serial = ++look_serial_;
+    }
+
     // This game's own look, as the Recipe message carries it (net::encode_skate3_look). A changed one goes out again.
     void set_local_look(net::Bytes bytes) {
         if (bytes == local_look_) return;
@@ -1522,13 +1549,16 @@ private:
         server_ = settings_.server.empty() ? std::string(net::default_server()) : settings_.server;
         const net::Build build = net::release_build();
         std::cout << "ONLINE connecting to " << server_ << " as " << nickname_ << " (build " << build.id() << (build.is_development() ? ", no release key: a release server will refuse it" : "") << ")\n";
-        client_ = std::make_unique<net::Client>(server_, nickname_, std::string(net::game_version()), build);
+        client_ = std::make_unique<net::Client>(server_, nickname_, std::string(net::game_version()), build, ask_items());
+        items_granted_ = false;
         signed_in_ = in_game_ = false;
         list_requested_ = joined_requested_ = false;
     }
 
     void stop() {
         client_.reset(); // tells the server and joins the thread
+        items_granted_ = false;
+        items_.new_game();
         signed_in_ = in_game_ = false;
         remotes_.clear();
         looks_.clear();
@@ -1549,6 +1579,8 @@ private:
 
     void leave_game() {
         if (client_) client_->send(net::client_message::leave_game());
+        if (client_) client_->cancel_uploads(); // ==== online ==== custom items: the server ends them with the game
+        items_.new_game();
         in_game_ = false;
         remotes_.clear();
         looks_.clear();
@@ -1844,6 +1876,8 @@ private:
         case Kind::SignedIn:
             signed_in_ = true;
             user_id_ = event.user_id;
+            items_granted_ = event.grant && event.grant->items(); // ==== online ==== custom items
+            std::cout << "ONLINE custom items: " << (!ask_items() ? "not asked for (SKATE3_ONLINE_NO_ITEMS)" : items_granted_ ? "this server carries them" : "this server does not carry them") << '\n';
             std::cout << "ONLINE signed in as " << nickname_ << '\n'; // no line on the screen: the EA Nation popup closes
             sign_in_seen_ = false;
             // What this game reports of its physics. The protocol has no field for a player's physics (the Rust port's
@@ -1952,6 +1986,29 @@ private:
             }
             break;
         case Kind::Message: message(event.message); break;
+        case Kind::Item: item_message(event.item); break;
+        }
+    }
+
+    // ==== online ==== custom items (online_items.hpp): another player's manifest, the server asking for one of this game's items, the
+    // chunks of an item this game asked for, or the end of such a request without it.
+    void item_message(const net::items::ServerItemMessage& m) {
+        using K = net::items::ServerItemMessage::Kind;
+        switch (m.kind) {
+        case K::Manifest:
+            if (m.user_id != user_id_) {
+                std::cout << "ONLINE custom items of " << name_of(m.user_id) << ": " << m.items.size() << '\n';
+                items_.manifest(m.user_id, m.items);
+            }
+            break;
+        case K::Upload:
+            if (const auto bytes = items_.upload(m.hash)) {
+                client_->upload_item(m.hash, bytes);
+                std::cout << "ONLINE custom item " << online_items::hash_text(m.hash).substr(0, 8) << ": the server asked for it (" << bytes->size() << " bytes)\n";
+            }
+            break;
+        case K::Chunk: items_.chunk(m); break;
+        case K::Unavailable: items_.unavailable(m.hash); break;
         }
     }
 
@@ -2007,6 +2064,8 @@ private:
             break;
         case Kind::GameJoined: {
             in_game_ = true;
+            items_.new_game(); // ==== online ==== custom items: the new game's manifests come after it
+            items_manifest_at_ = -10.0;
             infinite_rounds_ = false; // ==== online 0.3.6 ==== the server says the game's options after GameJoined
             round_lock_ = 0;
             chat_enabled_ = false; // the server says ChatEnabled once this player's skater is in the new game's world
@@ -2064,6 +2123,7 @@ private:
                 remotes_.erase(m.user_id);
                 looks_.erase(m.user_id);
             }
+            items_.leave(m.user_id);
             break;
         }
         case Kind::Kicked:
@@ -2541,6 +2601,9 @@ private:
     std::map<std::uint64_t, Look> looks_; // the Recipe each other player of the game sent last
     std::uint64_t look_serial_ = 0;
     net::Bytes local_look_;       // this game's own Recipe (empty until the game sets it)
+    online_items::Exchange items_; // ==== online ==== custom items between players
+    bool items_granted_ = false;   // the server carries them (its grant at sign-in)
+    double items_manifest_at_ = -10.0;
     double recipe_sent_at_ = -10.0;
     bool recipe_once_ = false;    // this game has had a recipe from here (a changed one may go without a frame)
     bool in_scene_ = false;       // the last configure() was for the character-creator set

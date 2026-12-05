@@ -1,3 +1,29 @@
+CUSTOM ITEMS BETWEEN PLAYERS ONLINE (2026-12-05, branch `item-streaming` from CE main 4d9f6a66, worktree ..\.CLAUDE WORKSPACES\skate3-ce-custom-cosmetics;
+  Rust port worktree ..\.CLAUDE WORKSPACES\skate2-ce-item-streaming, branch `ce-item-streaming` from upstream 0.3.6; user: "can we modify the
+  server so that it allows the custom cosmetics to load between clients including streaming meshes and textures if the client doesnt have
+  it ... works perfectly normal for skate 2 ... make sure the streaming of custom items are safe"). Details: research/ONLINE.md "Custom items
+  between players"; server spec: the Rust worktree's docs/online/ce-items.md.
+- Server (Rust, crates/skate2-net ce_items.rs + server/items.rs, written by a Sonnet subagent, reviewed): extension asked after the connect's
+  proof, granted after the accept's; item messages 0xC0.. only on granted connections (a Skate 2 connection unchanged, tested); SHA-256 +
+  structure check of every upload, LRU cache 256 MiB (--item-cache-mb, 0 off), sent only within the game. cargo test -p skate2-net 155 pass;
+  clippy's 55 errors and rustfmt diffs are the untouched tree's (newer toolchain), none in the new files.
+- Game: online/ce_items (S3CI container, strict reader, messages, grant), ClientCore asks + paced uploads, online_items.hpp (make / write back
+  as a one-item pack / exchange with retries), assets apply_streamed_custom_cosmetics (own registry, never Edit Skater), CasLiveSkater
+  build_for_puppet(.., db) thread-local db, main.cpp online_items_frame; a missing pack item no longer stands as an untextured base model
+  (a head prop drew a white second head).
+- RUN (local server from the branch with the release key in %TEMP%\s2items, hidden clients; scratchpad e2e\items_e2e.ps1): A wears 5
+  ce_props items, B without packs receives and checks all 5 (one after a retry: the server takes 4 uploads per owner at once) and rebuilds
+  A's skater with them (gloves, wire, chain seen in B's shot); C not asking (SKATE3_ONLINE_NO_ITEMS) stays connected, sees A as before;
+  bytes not matching their hash and a broken container are refused by the server, B never gets them. ctest 244/244.
+- Skate 2 (user: "make sure you test a skate 2 client"): the real Rust 0.3.6 game in the same game as two of these clients (items_s2.ps1):
+  connected throughout, no item message; a pack-wearing player of this port now shows to it as its own skater (pack items as retail
+  variants or left off: skate2_without_pack_items), before as Skate 2's default skater (its look did not build).
+- A puppet no longer shows a missing pack item as an untextured base model (a white second head).
+- State: committed on `item-streaming` (this repo) and on `ce-item-streaming` 571081d, pushed to the user's fork l-S4M-l/skate2-rust-port; the
+  user opens the pull request to skate6743/skate2-rust-port. DO NOT MERGE item-streaming into main until the user says it is in Wispp's
+  server (user 2026-12-05: "dont merge until i give the word that its in skate 2 server"). Checked: against the unchanged 0.3.6 server
+  this branch's clients connect and play as before (no grant, no items), so the merge would not break online either way.
+
 PARTY PLAY: RETAIL OPTION ARROWS; SKATE 2'S ONLINE GAMES PLAYABLE IN PARTY PLAY (2026-12-04, branch `pp-arrows-skate2` from CE main
   3bf6ceef, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "why are you not using the retail arrows these look horrid
   also can you add all the skate 2 challenges basically if you can play it online as a challenge let you play it on PP", "change the
