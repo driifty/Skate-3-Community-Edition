@@ -69,7 +69,9 @@
 //                        impulse is not scaled), 0 = none, 1 = TU3; 0..5
 //   input_delay_ms = 0   ==== input delay ==== HOST test setting: the game reads each controller poll this many ms late
 //                        (main.cpp's delay line after the pad manager's poll; every slot, menus included), 0 = none; 0..500.
-//                        User, 2026-11-18: "add a dev option it add ms of input delay"
+//                        User, 2026-11-18: "add a dev option it add ms of input delay". Game Settings > Mods > Other > Input
+//                        Delay sets it in play and writes this line (user, 2026-12-05; other_settings.hpp input_delays). The
+//                        game takes the pad once a tick, so it plays as the nearest whole number of reads (17 ms = 1 tick).
 //   pad_poll_hz = 60     ==== pad poll rate ==== how often the game reads the controllers (main.cpp, before the input delay
 //                        line): 60 = once per game tick, as TU3 (60 a second; 62 with online_speed, fewer in slow motion) and
 //                        60 a second while the game is held (menus, pause, the picker); 0 = every presented frame (before

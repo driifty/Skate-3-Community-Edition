@@ -53,6 +53,29 @@ int main() {
         require(os::number_text(.5f) == "0.5" && os::number_text(2.f) == "2" && os::number_text(1.5f) == "1.5", "number_text");
         require(os::prompt_labels().size() == 3 && std::string(os::prompt_key(0)) == "auto" && std::string(os::prompt_key(2)) == "playstation", "prompt keys");
 
+        // ---- input delay: off, then whole game ticks in ms (17 = 1 tick ... 500 = 30, config.ini's maximum); a hand-edited value
+        // joins the list
+        auto delays = os::input_delays(0.f);
+        require(delays.size() == 17 && delays.front() == 0.f && delays[1] == 17.f && delays[3] == 50.f && delays.back() == pc::input_delay_ms_max,
+                "the delays start at off and end at the config maximum");
+        require(std::is_sorted(delays.begin(), delays.end()) && std::adjacent_find(delays.begin(), delays.end()) == delays.end(), "the delays rise");
+        for (std::size_t i = 1; i < delays.size(); ++i) {
+            const double ticks = delays[i] * 60.0 / 1000.0;
+            require(std::round(ticks) >= 1.0 && std::fabs(ticks - std::round(ticks)) < .05, "every step is a whole tick: " + os::input_delay_label(delays[i]));
+        }
+        delays = os::input_delays(40.f);
+        require(delays.size() == 18 && delays[os::index_of(delays, 40.f)] == 40.f && delays[os::index_of(delays, 40.f) - 1] == 33.f, "40 ms joins after 33");
+        require(os::input_delays(100.f).size() == 17 && os::index_of(os::input_delays(100.f), 100.f) == 6, "a listed delay adds nothing");
+        require(os::input_delay_label(0.f) == "Off" && os::input_delay_label(17.f) == "17 ms" && os::input_delay_label(12.5f) == "12.5 ms" &&
+                os::input_delay_label(500.f) == "500 ms", "input delay labels");
+        float delay = 0.f;
+        auto delay_row = os::choice_row("Input Delay",
+            [&] { std::vector<std::string> out; for (const float ms : os::input_delays(delay)) out.push_back(os::input_delay_label(ms)); return out; },
+            [&] { return os::index_of(os::input_delays(delay), delay); },
+            [&](int i) { delay = os::input_delays(delay)[static_cast<std::size_t>(i)]; });
+        delay_row.change(1); require(delay == 17.f && delay_row.text() == "17 ms", "right from off is one tick, 17 ms");
+        delay_row.change(-1); delay_row.change(-1); require(delay == 500.f && delay_row.text() == "500 ms", "left from off wraps to the maximum");
+
         // ---- the widgets
         bool on = false;
         std::string note;
@@ -98,6 +121,18 @@ int main() {
         require(read_bytes(old) == "max_fps = 300\n# Anti-aliasing (MSAA).\nmsaa = 8\n\n[dev]\ndebug_camera = off\n", "only that line changed");
         config = pc::load(old);
         require(config.msaa && *config.msaa == 8 && config.max_fps && *config.max_fps == 300.f, "read back as the next map reads it");
+
+        // ---- the Input Delay row's write-back: the [dev] line the default file has changes in place and reads back
+        require(pc::load(fresh).input_delay_ms && *pc::load(fresh).input_delay_ms == 0.f, "the default file has input_delay_ms = 0");
+        const std::string fresh_text = read_bytes(fresh);
+        require(pc::save_setting(fresh, "input_delay_ms", os::number_text(40.f), "Input delay."), "save the delay");
+        const std::string saved_text = read_bytes(fresh);
+        require(saved_text.size() == fresh_text.size() + 1 && saved_text.find("input_delay_ms = 40") != std::string::npos &&
+                saved_text.find("input_delay_ms = 0") == std::string::npos, "only the [dev] line changed");
+        config = pc::load(fresh);
+        require(config.input_delay_ms && *config.input_delay_ms == 40.f, "the next map reads 40 ms");
+        require(pc::save_setting(fresh, "input_delay_ms", os::number_text(12.5f), "Input delay.") && pc::load(fresh).input_delay_ms == 12.5f,
+                "a fractional delay reads back");
 
         std::filesystem::remove_all(dir);
         std::cout << "other_settings_tests: " << checks << " checks passed\n";
