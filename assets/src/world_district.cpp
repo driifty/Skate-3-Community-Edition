@@ -173,7 +173,7 @@ std::string last_symbolic(std::span<const std::uint8_t> bytes, std::string_view 
 }
 
 constexpr const char* kChannels[] = {"diffuse", "transparent", "normal", "normal2", "specular", "lightmap", "chromaticity",
-                                     "detail", "macrooverlay", "decal", "environment", "noise"};
+                                     "detail", "macrooverlay", "decal", "decal2", "environment", "noise"};
 // HOST (the converter's choice, prepare_university.EXCLUDED_NORMAL_TEXTURE_IDS, kept for parity): normal maps it leaves unbound
 constexpr const char* kExcludedNormals[] = {"0x0000043d03e3870a", "0x0000475d03e3870a", "0x2c70170a00171210", "0x2c70170a00171211",
                                             "0x0000676403e3870a", "0x0000676703e3870a", "0x0000677003e3870a"};
@@ -275,7 +275,50 @@ std::string first_value(const std::vector<RetailParameter>& params, std::string_
 }
 
 // retail_frames false: every mesh takes the face-averaged normals and a zero frame (the converter path without frame decoding).
-ModelOut process_model(std::span<const std::uint8_t> data, std::uint64_t asset_id, bool retail_frames = true, Rx2Layout layout = Rx2Layout::retail) {
+// ==== skate 1 unlocks ==== the arena objects of a Skate 1 model asset that belong to hidden env instances (DistrictLoadOptions::
+// skate1_hidden_instances). RECOVERED from the disc (skate3_district_check --skate1-records): pegasus::tInstanceData (0x00EB000D: count +4,
+// m_Instances +12 relative to the object) holds 160-byte tInstances (Matrix44Affine, tAABB, m_pRModel +96 and m_pCModel +100 as dictionary
+// indices, m_uiGuid +104, m_uiGuidLocal +112, ...); tRModelData (0x00EB0001) m_pMeshTable +36 (relative), u16 m_iNumMeshes +50, entries
+// {mesh descriptor dict index, material}; tCModelData (0x00EB000A) m_iNumMeshes +4, m_pMeshTable +8 (relative), entries {Volume dict index,
+// bone name}; the Volume (0x00080001, 96 bytes) names its clustered mesh (0x00080006) in word 17 (+68). E.g. the Mega Park's gate_1001:
+// meshes 11 and 20, collision 22.
+struct Skate1Hidden { std::set<std::uint32_t> meshes, collision; std::size_t instances = 0; };
+static Skate1Hidden skate1_hidden_objects(std::span<const std::uint8_t> data, const std::unordered_set<std::uint64_t>& hidden) {
+    Skate1Hidden out;
+    if (hidden.empty() || data.size() < 0x34 || std::memcmp(data.data() + 1, "RW4", 3) != 0) return out;
+    const auto dict = dictionary(data);
+    const auto in = [&](std::size_t at, std::size_t n) { return at <= data.size() && n <= data.size() - at; };
+    for (const auto& d : dict) {
+        if (d.type != 0x00EB000Du || !in(d.ptr, 20)) continue;
+        const std::uint32_t count = be32(data, d.ptr + 4), first = be32(data, d.ptr + 12);
+        for (std::uint32_t k = 0; k < count; ++k) {
+            const std::size_t at = std::size_t(d.ptr) + first + std::size_t(k) * 160;
+            if (!in(at, 152)) break;
+            const std::uint64_t local = std::uint64_t(be32(data, at + 112)) << 32 | be32(data, at + 116);
+            if (!hidden.contains(local)) continue;
+            ++out.instances;
+            if (const auto rm = be32(data, at + 96); rm < dict.size() && dict[rm].type == 0x00EB0001u && in(dict[rm].ptr, 52)) {
+                const auto& r = dict[rm];
+                const std::uint32_t table = be32(data, r.ptr + 36), meshes = be16(data, r.ptr + 50);
+                for (std::uint32_t m = 0; m < meshes && in(std::size_t(r.ptr) + table + 8 * m, 8); ++m) out.meshes.insert(be32(data, r.ptr + table + 8 * m));
+            }
+            if (const auto cm = be32(data, at + 100); cm < dict.size() && dict[cm].type == 0x00EB000Au && in(dict[cm].ptr, 12)) {
+                const auto& c = dict[cm];
+                const std::uint32_t meshes = be32(data, c.ptr + 4), table = be32(data, c.ptr + 8);
+                for (std::uint32_t m = 0; m < meshes && in(std::size_t(c.ptr) + table + 8 * m, 8); ++m) {
+                    const auto volume = be32(data, c.ptr + table + 8 * m);
+                    if (volume >= dict.size() || dict[volume].type != 0x00080001u || !in(dict[volume].ptr, 72)) continue;
+                    const auto geometry = be32(data, dict[volume].ptr + 68);
+                    if (geometry < dict.size() && dict[geometry].type == 0x00080006u) out.collision.insert(geometry);
+                }
+            }
+        }
+    }
+    return out;
+}
+
+ModelOut process_model(std::span<const std::uint8_t> data, std::uint64_t asset_id, bool retail_frames = true, Rx2Layout layout = Rx2Layout::retail,
+                       const std::set<std::uint32_t>* skip_meshes = nullptr) {
     ModelOut out;
     const Rx2Arena arena = parse_rx2(data, {}, layout);
     const std::string asset = hex_upper(asset_id);
@@ -330,6 +373,7 @@ ModelOut process_model(std::span<const std::uint8_t> data, std::uint64_t asset_i
     }
     for (std::size_t mi = 0; mi < arena.meshes.size(); ++mi) {
         const auto& mesh = arena.meshes[mi];
+        if (skip_meshes && skip_meshes->contains(mesh.descriptor_dict_index)) continue; // ==== skate 1 unlocks ==== a hidden env instance's
         const auto& decl = arena.declarations.at(mesh.declaration_index);
         const std::size_t stride = decl.stride();
         if (!stride) continue;
@@ -393,6 +437,15 @@ ModelOut process_model(std::span<const std::uint8_t> data, std::uint64_t asset_i
         // An animated.* mesh whose TEXCOORD1 is a signed normalized short4 (16_16_16_16, University's animated.tree): its z / w are the
         // treeanimate sway weights (research/TREE_ANIMATION.md).
         const bool animation_weights = shader.starts_with("animated.") && lm && lm->gpu_format() == 26 && lm->is_signed() && !lm->is_integer();
+        // An environment.decal2 mesh's second decal coordinate (research/WORLD_MATERIALS_DECAL2.md, RECOVERED): its own TEXCOORD3
+        // (FLOAT16_2; Industrial's / Downtown's decl: TEXCOORD0 FLOAT16_4 at 12, TEXCOORD1 16_16_16_16 at 20, TEXCOORD3 at 28, TANGENT at
+        // 32, stride 36), which decal2environment_defaultVS fetches into o5.zw (o5.z = v, o5.w = u; the PS samples i_decal2 at r5.wz).
+        // Both decal coordinates are halves in the data, so the vertex keeps them bit-exact in decal_uv (SkateMaterial::host_decal2_uv).
+        const XenosVertexElement* decal2_element = nullptr;
+        if (layout != Rx2Layout::skate1 && decal && decal->gpu_format() == 32 && shader.starts_with("environment.decal2"))
+            for (const auto& [k, e] : texcoords)
+                if (e->usage_index == 3 && (e->gpu_format() == 31 || e->gpu_format() == 32)) { decal2_element = e; break; }
+        const bool decal2_packed = decal2_element != nullptr;
         { // HOST diagnostic: SKATE3_DECL_DUMP=<material prefix> prints each distinct vertex declaration of those meshes once, with the
           // first vertex's texcoord words (research/TREE_ANIMATION.md).
             static const std::string dump = [] { char* e = nullptr; std::size_t n = 0; std::string s; if (_dupenv_s(&e, &n, "SKATE3_DECL_DUMP") == 0 && e) s = e; std::free(e); return s; }();
@@ -468,6 +521,10 @@ ModelOut process_model(std::span<const std::uint8_t> data, std::uint64_t asset_i
                     dv = finite(half ? half_to_float(be16(data, p + 2)) : bef(data, p + 4));
                 }
                 o.decal_uv[0] = du; o.decal_uv[1] = 1.f - dv;
+            } else if (decal2_packed) { // both decal coordinates as their stored halves (u low, v high; map.vert unpacks and flips v)
+                const std::size_t p = at + decal->offset, q = at + decal2_element->offset;
+                o.decal_uv[0] = std::bit_cast<float>(std::uint32_t(be16(data, p + 4)) | std::uint32_t(be16(data, p + 6)) << 16);
+                o.decal_uv[1] = std::bit_cast<float>(std::uint32_t(be16(data, q)) | std::uint32_t(be16(data, q + 2)) << 16);
             } else if (decal) {
                 const std::size_t p = at + decal->offset;
                 const float du = decal->gpu_format() == 32 ? half_to_float(be16(data, p + 4)) : bef(data, p + 8);
@@ -591,6 +648,7 @@ ModelOut process_model(std::span<const std::uint8_t> data, std::uint64_t asset_i
         m.audio = 3; m.physics = 1; m.pattern = 0;
         m.depth_layer = alpha == 2 ? 3u : alpha == 1 ? 1u : 0u;
         m.host_animation_weights = animation_weights;
+        m.host_decal2_uv = decal2_packed;
         if (!shader.empty()) {
             RetailMaterial r;
             r.guid = group ? groups[*group].guid : 0;
@@ -602,7 +660,7 @@ ModelOut process_model(std::span<const std::uint8_t> data, std::uint64_t asset_i
             for (const auto& [role, name] : roles) {
                 RetailTextureBinding b;
                 b.role = role;
-                b.uv_set = (role == "lightmap" || role == "chromaticity" || role == "alpha") ? 1u : role == "decal" ? 2u : 0u;
+                b.uv_set = (role == "lightmap" || role == "chromaticity" || role == "alpha") ? 1u : role == "decal" ? 2u : role == "decal2" ? 3u : 0u;
                 b.clamp_u = b.clamp_v = role == "lightmap" || role == "chromaticity" || (role == "decal" && !shader.starts_with("environment.decal_tileable"));
                 r.bindings.push_back(std::move(b));
                 md.binding_names.push_back(name);
@@ -663,7 +721,8 @@ std::vector<std::uint8_t> skate1_clustered_mesh(std::span<const std::uint8_t> by
     return mesh;
 }
 
-SimOut process_sim(std::span<const std::uint8_t> data, std::uint64_t asset_id, std::vector<std::string>& notes, bool skate1 = false) {
+SimOut process_sim(std::span<const std::uint8_t> data, std::uint64_t asset_id, std::vector<std::string>& notes, bool skate1 = false,
+                   const std::set<std::uint32_t>* skip_collision = nullptr) {
     SimOut out;
     if (data.size() < 0x34 || std::memcmp(data.data() + 1, "RW4", 3) != 0) return out;
     const auto dict = dictionary(data);
@@ -672,6 +731,7 @@ SimOut process_sim(std::span<const std::uint8_t> data, std::uint64_t asset_id, s
         const auto& d = dict[di];
         if (d.ptr > data.size() || d.size > data.size() - d.ptr) continue;
         if (d.type == 0x00080006u) {
+            if (skip_collision && skip_collision->contains(static_cast<std::uint32_t>(di))) continue; // ==== skate 1 unlocks ====
             const auto bytes = data.subspan(d.ptr, d.size);
             if (skate1) out.collision.push_back(skate1_clustered_mesh(bytes, d.ptr));
             else out.collision.emplace_back(bytes.begin(), bytes.end());
@@ -806,15 +866,23 @@ static District load_district_impl(WorldArchive* world, const std::filesystem::p
     const auto process = [&](std::span<const std::uint8_t> data, const AtocRecord& rec, bool sim, bool model, bool texture) {
         const auto layout = world ? Rx2Layout::retail : Rx2Layout::skate1;
         if (options.on_asset) options.on_asset(sim && !model ? "Sim" : "Pres", rec, data);
+        // ==== skate 1 unlocks ==== this asset's objects of hidden env instances (a locked area's gates and doors)
+        const auto hidden = layout == Rx2Layout::skate1 && options.skate1_hidden_instances && (sim || model)
+                                ? skate1_hidden_objects(data, *options.skate1_hidden_instances) : Skate1Hidden{};
+        if (hidden.instances) {
+            std::lock_guard l(mutex);
+            district.notes.push_back("skate 1 unlocks: asset " + hex_upper(rec.asset_id) + ": " + std::to_string(hidden.instances) + " locked-state instances left out (" +
+                                     std::to_string(hidden.meshes.size()) + " meshes, " + std::to_string(hidden.collision.size()) + " collision meshes)");
+        }
         if (sim) {
             std::vector<std::string> notes;
-            auto r = process_sim(data, rec.asset_id, notes, layout == Rx2Layout::skate1);
+            auto r = process_sim(data, rec.asset_id, notes, layout == Rx2Layout::skate1, hidden.collision.empty() ? nullptr : &hidden.collision);
             std::lock_guard l(mutex);
             sims.emplace(rec.asset_id, std::move(r));
             district.notes.insert(district.notes.end(), notes.begin(), notes.end());
         }
         if (model) {
-            auto r = process_model(data, rec.asset_id, true, layout);
+            auto r = process_model(data, rec.asset_id, true, layout, hidden.meshes.empty() ? nullptr : &hidden.meshes);
             std::lock_guard l(mutex);
             models.emplace(rec.asset_id, std::move(r));
         }
@@ -1077,7 +1145,24 @@ District load_district(WorldArchive& world, const DistrictLoadOptions& options) 
 }
 
 District load_skate1_district(const std::filesystem::path& data_dir, const DistrictLoadOptions& options) {
-    District district = load_district_impl(nullptr, data_dir, options);
+    // ==== skate 1 unlocks ==== every area open (user 2026-12-05: "skate 1 ... have all the areas unlocked on the map"): the locked-state
+    // env instances of every unlockable location (the Mega Park's gates, the doors of Regs's skatepark ...) are left out
+    DistrictLoadOptions opened = options;
+    std::vector<std::string> unlock_names;
+    std::size_t locked = 0;
+    if (!opened.skate1_hidden_instances)
+        try {
+            const auto ids = read_skate1_locked_instances(data_dir, &unlock_names);
+            locked = ids.size();
+            opened.skate1_hidden_instances = std::make_shared<const std::unordered_set<std::uint64_t>>(ids.begin(), ids.end());
+        } catch (const std::exception&) {}
+    District district = load_district_impl(nullptr, data_dir, opened);
+    if (!unlock_names.empty()) {
+        std::string list;
+        for (const auto& n : unlock_names) list += (list.empty() ? "" : ", ") + n;
+        district.notes.push_back("skate 1 unlocks: " + std::to_string(unlock_names.size()) + " unlockable locations open (" + list + "), " + std::to_string(locked) +
+                                 " locked-state instances");
+    }
     // ==== skate 1 world ==== what Skate 1's attribute database says about the materials (skate1_world.hpp Skate1MaterialRule): the
     // scrolling signs get their speed as `__skate1_uv_scroll` (u, v per second: viewer/src/retail_world.cpp puts it in the world bank
     // for map.vert's UV scroll), the overlay decals `__skate1_decal` and the blended pass (renderer/src/visual_map.cpp: Skate 2's

@@ -359,8 +359,28 @@ int main(int argc, char** argv) try {
         const auto vlt = slurp("skater.vlt"), bin = slurp("skater.bin");
         const auto db = AttribDatabase::load(vlt, bin, vlt, bin);
         std::printf("skater.vlt %zu bytes, skater.bin %zu bytes: %zu classes, %zu collections\n", vlt.size(), bin.size(), db.classes().size(), db.collections().size());
-        const auto class_key = attrib_hash64(argv[3]);
+        // argv[3] a class name, or its key as hex ("0x56740E36AE65F212": a class whose name is not in the vault)
+        const auto class_key = std::string_view(argv[3]).starts_with("0x") ? std::strtoull(argv[3] + 2, nullptr, 16) : attrib_hash64(argv[3]);
         const auto* cls = db.find_class(class_key);
+        if (cls && argc >= 5 && std::string_view(argv[4]) == "@raw") {
+            // every collection of the class with its own values: field key (name), type, and the bytes (an array's items in hex)
+            std::size_t collections = 0;
+            for (const auto& c : db.collections()) {
+                if (c.class_key != class_key) continue;
+                ++collections;
+                std::printf("collection %016llX %s (parent %016llX)\n", static_cast<unsigned long long>(c.key), db.name(c.key).c_str(), static_cast<unsigned long long>(c.parent));
+                for (const auto& v : c.values) {
+                    std::printf("  field %016llX %-28s type %-24s", static_cast<unsigned long long>(v.field), db.name(v.field).c_str(), db.name(v.type).c_str());
+                    const auto hex = [](std::span<const std::uint8_t> s) { std::string out; char b[4]; for (const auto x : s) { std::snprintf(b, sizeof b, "%02X", x); out += b; } return out; };
+                    if (v.array) {
+                        std::printf(" array %u items (stride %u)\n", v.array->count, v.array->stride);
+                        for (const auto& item : v.array->items) std::printf("      %s\n", hex(item).c_str());
+                    } else std::printf(" %s\n", hex(v.raw.first(std::min<std::size_t>(v.raw.size(), 48))).c_str());
+                }
+            }
+            std::printf("%zu collections of class %016llX\n", collections, static_cast<unsigned long long>(class_key));
+            return 0;
+        }
         if (!cls) {
             std::printf("no class %s; the classes:", argv[3]);
             for (const auto& c : db.classes()) std::printf(" %s", db.name(c.key).c_str());
@@ -429,7 +449,8 @@ int main(int argc, char** argv) try {
         std::printf("%zu collections of %s, %zu shown\n", total, argv[3], shown);
         return 0;
     }
-    if (argc >= 3 && (std::string_view(argv[1]) == "--skate1-near" || std::string_view(argv[1]) == "--skate2-near")) {
+    if (argc >= 3 && (std::string_view(argv[1]) == "--skate1-near" || std::string_view(argv[1]) == "--skate2-near" || std::string_view(argv[1]) == "--skate3-near")) {
+        // --skate3-near "<data dir>#<District>": a Skate 3 district (content/worldDIST_<District>.big under the data folder).
         // Diagnostic: the meshes (materials) whose box holds a point, argv[3..5] = x y z (default: the Cathedral locator), with their
         // asset, shader, triangle count and box: shows surfaces that exist twice (coplanar copies). --skate2-near: Skate 2's San
         // Vanelona (argv[2] = its .iso or data folder, as config.ini skate2_data) with the free-roam dynamic hulls, as the game reads it.
@@ -439,8 +460,21 @@ int main(int argc, char** argv) try {
         const float reach = argc >= 7 ? static_cast<float>(std::atof(argv[6])) : 6.f;
         DistrictLoadOptions options;
         options.collision = false;
-        options.textures = false;
+        // "notes <filter>": the district's load notes holding the filter (a texture a material names that the district lacks ...),
+        // so the textures are read for it
+        const bool notes_mode = argc >= 9 && std::string_view(argv[7]) == "notes";
+        // "texture <name part>": the district's textures whose name holds it: format, size, levels and the RGBA of a few level-0 texels
+        const bool texture_mode = argc >= 9 && std::string_view(argv[7]) == "texture";
+        options.textures = notes_mode || texture_mode;
+        const bool skate3 = std::string_view(argv[1]) == "--skate3-near";
         const auto district = [&] {
+            if (skate3) {
+                const std::string spec = argv[2];
+                const auto hash = spec.rfind('#');
+                if (hash == std::string::npos) throw std::runtime_error("--skate3-near wants \"<data dir>#<District>\"");
+                WorldArchive archive(spec.substr(0, hash), spec.substr(hash + 1));
+                return load_district(archive, options);
+            }
             if (!skate2) {
                 const auto data = resolve_skate1_data(argv[2]);
                 if (!data) throw std::runtime_error(std::string("no Skate 1 world stream in ") + argv[2]);
@@ -457,6 +491,41 @@ int main(int argc, char** argv) try {
             }
             return load_district(archive, options);
         }();
+        if (texture_mode) {
+            const std::string wanted = lower_ascii(argv[8]);
+            std::size_t shown = 0;
+            for (const auto& st : district.map.textures) {
+                const auto& name = st.name;
+                const auto& t = st.original;
+                if (lower_ascii(name).find(wanted) == std::string::npos) continue;
+                if (!t) { std::printf("%s: %ux%u, no original (RGBA %zu bytes)\n", name.c_str(), st.width, st.height, st.rgba.size()); if (++shown >= 20) break; continue; }
+                std::printf("%s: %s %ux%u faces %u levels %zu\n", name.c_str(), gpu_format_name(t->format), t->width, t->height, t->faces, t->levels.size());
+                try {
+                    const auto rgba = decode_texture_level(*t, 0);
+                    const std::uint32_t w = t->levels.empty() ? 0 : t->levels[0].width, h = t->levels.empty() ? 0 : t->levels[0].height;
+                    std::uint64_t sum[4]{};
+                    std::uint8_t lo[4]{255, 255, 255, 255}, hi[4]{};
+                    for (std::size_t p = 0; p + 4 <= rgba.size(); p += 4)
+                        for (int c = 0; c < 4; ++c) { sum[c] += rgba[p + c]; lo[c] = std::min(lo[c], rgba[p + c]); hi[c] = std::max(hi[c], rgba[p + c]); }
+                    const double n = rgba.size() / 4.0;
+                    std::printf("    level 0 %ux%u mean RGBA %.1f %.1f %.1f %.1f, min %u %u %u %u, max %u %u %u %u\n", w, h, sum[0] / n, sum[1] / n, sum[2] / n, sum[3] / n,
+                                lo[0], lo[1], lo[2], lo[3], hi[0], hi[1], hi[2], hi[3]);
+                } catch (const std::exception& e) { std::printf("    not decoded: %s\n", e.what()); }
+                if (++shown >= 20) break;
+            }
+            std::printf("%zu textures hold \"%s\" (of %zu", shown, argv[8], district.map.textures.size());
+            for (std::size_t k = 0; k < district.map.textures.size() && k < 3; ++k) std::printf("; %s", district.map.textures[k].name.c_str());
+            std::printf(")\n");
+            return 0;
+        }
+        if (notes_mode) {
+            const std::string wanted = lower_ascii(argv[8]);
+            std::map<std::string, std::size_t> seen;
+            for (const auto& n : district.notes) if (lower_ascii(n).find(wanted) != std::string::npos) ++seen[n];
+            for (const auto& [n, c] : seen) std::printf("x%zu %s\n", c, n.c_str());
+            std::printf("%zu notes hold \"%s\" (of %zu); %zu textures in the district\n", seen.size(), argv[8], district.notes.size(), district.map.textures.size());
+            return 0;
+        }
         const auto& g = district.map.geometry;
         struct Box { float lo[3]{1e30f, 1e30f, 1e30f}, hi[3]{-1e30f, -1e30f, -1e30f}; std::size_t triangles = 0; };
         std::vector<Box> boxes(district.map.materials.size() + 1);
@@ -800,6 +869,96 @@ int main(int argc, char** argv) try {
         for (const auto& [type, t] : types) std::printf("  type %08X: %zu records, %llu bytes\n", type, t.first, static_cast<unsigned long long>(t.second));
         return 0;
     }
+    if (argc >= 3 && std::string_view(argv[1]) == "--skate1-records") {
+        // the world stream's records by asset type (count, bytes), and the records whose asset id is one of argv[3..] (hex)
+        const auto data = resolve_skate1_data(argv[2]);
+        if (!data) { std::fprintf(stderr, "no Skate 1 world stream in %s\n", argv[2]); return 2; }
+        std::set<std::uint64_t> wanted;
+        for (int k = 3; k < argc; ++k) wanted.insert(std::strtoull(argv[k] + (std::string_view(argv[k]).starts_with("0x") ? 2 : 0), nullptr, 16));
+        std::map<std::uint32_t, std::pair<std::size_t, std::size_t>> types;
+        std::size_t instance_objects = 0, instances = 0;
+        const auto be32v = [](std::span<const std::uint8_t> s, std::size_t at) { return std::uint32_t(s[at]) << 24 | std::uint32_t(s[at + 1]) << 16 | std::uint32_t(s[at + 2]) << 8 | s[at + 3]; };
+        visit_skate1_world(*data, [&](const AtocRecord& rec, std::span<const std::uint8_t> bytes) {
+            auto& t = types[rec.asset_type];
+            ++t.first; t.second += bytes.size();
+            if (wanted.contains(rec.asset_id))
+                std::printf("asset %016llX type %08X %zu bytes\n", static_cast<unsigned long long>(rec.asset_id), rec.asset_type, bytes.size());
+            // pegasus::tInstanceData (type 0x00EB000D: m_TypeID, m_uiNumInstances, m_uiNumStrings, m_Instances, m_StringList) and its
+            // tInstances (Matrix44Affine, tAABB, m_pRModel, m_pCModel, m_uiGuid, m_uiGuidLocal, tAttribPair, 4 strings; INFERRED 160 bytes)
+            try {
+                const Rx2Arena arena = parse_rx2(bytes, {}, Rx2Layout::skate1);
+                for (const auto& d : arena.dictionary) {
+                    if (d.type_id != 0x00EB000Du || std::size_t(d.ptr) + 20 > bytes.size()) continue;
+                    ++instance_objects;
+                    const auto count = be32v(bytes, d.ptr + 4), first = be32v(bytes, d.ptr + 12);
+                    const std::size_t stride = count > 1 ? (d.size - 20 > 0 ? 160 : 160) : 160;
+                    for (std::uint32_t k = 0; k < count; ++k) {
+                        const std::size_t at = std::size_t(d.ptr) + first + k * stride; // m_Instances: relative to the object
+                        if (at + 152 > bytes.size()) break;
+                        ++instances;
+                        if (wanted.contains(0) && instances <= 3) { // "0" asks for the first instances' raw bytes
+                            std::printf("instance object at %08X size %u count %u first %08X:", d.ptr, d.size, count, first);
+                            for (std::size_t b = 0; b < 176 && at + b < bytes.size(); ++b) std::printf("%s%02X", b % 16 ? "" : "\n   ", bytes[at + b]);
+                            std::printf("\n");
+                        }
+                        const std::uint64_t local = std::uint64_t(be32v(bytes, at + 112)) << 32 | be32v(bytes, at + 116);
+                        const std::uint64_t global = std::uint64_t(be32v(bytes, at + 104)) << 32 | be32v(bytes, at + 108);
+                        if (!wanted.contains(local) && !wanted.contains(global) && !wanted.contains(~0ull)) continue;
+                        const auto f = [&](std::size_t o) { return std::bit_cast<float>(be32v(bytes, at + o)); };
+                        const auto rmodel = be32v(bytes, at + 96), cmodel = be32v(bytes, at + 100);
+                        const auto kind_of = [&](std::uint32_t p) { for (const auto& e : arena.dictionary) if (e.ptr == p) return e.type_id; return 0u; };
+                        std::string name;
+                        if (const auto np = std::size_t(d.ptr) + be32v(bytes, at + 136); np < bytes.size()) for (std::size_t c = np; c < bytes.size() && bytes[c] && name.size() < 80; ++c) name += char(bytes[c]);
+                        std::printf("instance %016llX in asset %016llX (type %08X): at (%.1f %.1f %.1f) box (%.1f %.1f %.1f)..(%.1f %.1f %.1f) rmodel %08X (%08X) cmodel %08X (%08X) guid %08X%08X \"%s\"\n",
+                                    static_cast<unsigned long long>(local), static_cast<unsigned long long>(rec.asset_id), rec.asset_type, f(48), f(52), f(56),
+                                    f(64), f(68), f(72), f(80), f(84), f(88),
+                                    rmodel, kind_of(rmodel), cmodel, kind_of(cmodel), be32v(bytes, at + 104), be32v(bytes, at + 108), name.c_str());
+                        // the models as dictionary indices: tRModelData (0x00EB0001: tAABB, m_pIBPMatrices, m_pMeshTable +36, ..., u16 m_iNumMeshes
+                        // +50; table {tRMeshData*, tRMaterial*}) and tCModelData (0x00EB000A: volume, m_iNumMeshes +4, m_pMeshTable +8; {mesh, bone})
+                        if (rmodel < arena.dictionary.size()) {
+                            const auto& e = arena.dictionary[rmodel];
+                            std::printf("    rmodel dict %u type %08X size %u:", rmodel, e.type_id, e.size);
+                            if (e.type_id == 0x00EB0001u && e.ptr + 52 <= bytes.size()) {
+                                const auto table = be32v(bytes, e.ptr + 36), meshes = std::uint32_t(bytes[e.ptr + 50]) << 8 | bytes[e.ptr + 51];
+                                std::printf(" %u meshes, table %08X:", meshes, table);
+                                for (std::uint32_t m = 0; m < meshes && m < 16; ++m) {
+                                    const std::size_t te = std::size_t(table) + 8 * m, abs = std::size_t(e.ptr) + te;
+                                    if (te + 8 <= bytes.size()) std::printf(" [%08X %08X]", be32v(bytes, te), be32v(bytes, te + 4));
+                                    if (abs + 8 <= bytes.size()) std::printf(" (rel %08X %08X)", be32v(bytes, abs), be32v(bytes, abs + 4));
+                                }
+                            }
+                            std::printf("\n");
+                        }
+                        if (cmodel < arena.dictionary.size()) {
+                            const auto& e = arena.dictionary[cmodel];
+                            std::printf("    cmodel dict %u type %08X size %u: words", cmodel, e.type_id, e.size);
+                            for (std::uint32_t w = 0; w < 6 && e.ptr + 4 * w + 4 <= bytes.size(); ++w) std::printf(" %08X", be32v(bytes, e.ptr + 4 * w));
+                            if (e.ptr + 16 <= bytes.size()) {
+                                const auto target = be32v(bytes, e.ptr + 12);
+                                if (target < arena.dictionary.size()) {
+                                    const auto& v = arena.dictionary[target];
+                                    std::printf("; table[0] dict %u type %08X size %u:", target, v.type_id, v.size);
+                                    for (std::uint32_t w = 0; w < 24 && v.ptr + 4 * w + 4 <= bytes.size() && 4 * w < v.size; ++w) std::printf(" %08X", be32v(bytes, v.ptr + 4 * w));
+                                    for (std::uint32_t w = 0; w < 24 && v.ptr + 4 * w + 4 <= bytes.size() && 4 * w < v.size; ++w) {
+                                        const auto x = be32v(bytes, v.ptr + 4 * w);
+                                        if (x && x < arena.dictionary.size()) std::printf(" [w%u -> dict %u type %08X]", w, x, arena.dictionary[x].type_id);
+                                    }
+                                }
+                            }
+                            std::printf("\n");
+                        }
+                        for (const auto& mesh : arena.meshes) (void)mesh;
+                        std::printf("    arena meshes (descriptor dict index):");
+                        for (const auto& mesh : arena.meshes) std::printf(" %u", mesh.descriptor_dict_index);
+                        std::printf("\n");
+                    }
+                }
+            } catch (const std::exception&) {}
+        }, true);
+        std::printf("%zu instance objects, %zu instances\n", instance_objects, instances);
+        for (const auto& [type, t] : types) std::printf("type %08X: %zu records, %zu bytes\n", type, t.first, t.second);
+        return 0;
+    }
     if (argc == 3 && std::string_view(argv[1]) == "--skate1-district") {
         // argv[2]: the Skate 1 disc image (read in place) or a data folder (resolve_skate1_data)
         const auto data = resolve_skate1_data(argv[2]);
@@ -811,6 +970,7 @@ int main(int argc, char** argv) try {
         std::printf("  %zu vertices, %zu triangles, %zu notes, %.0f ms\n", district.map.geometry.vertices.size(),
                     district.map.geometry.indices.size() / 3, district.notes.size(), st.total_ms);
         for (std::size_t i = 0; i < district.notes.size() && i < 5; ++i) std::printf("  %s\n", district.notes[i].c_str());
+        for (const auto& n : district.notes) if (n.starts_with("skate 1 unlocks")) std::printf("  %s\n", n.c_str()); // ==== skate 1 unlocks ====
         { // the materials' shaders, texture roles and parameter names (what the renderer has to understand)
             std::map<std::string, std::size_t> shaders, roles, params;
             for (const auto& m : district.map.materials) {

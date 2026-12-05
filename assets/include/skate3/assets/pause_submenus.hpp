@@ -321,6 +321,7 @@ private:
     bool direct_ = false; // HOST: opened on a host screen (open_on): B there closes the screen
     std::optional<std::pair<int, std::string>> typed_; // HOST: a typed row's accepted text (row, text), applied once the popup is gone
     std::uint64_t host_revision_ = 0; // HOST: host_settings().revision last drawn
+    std::uint64_t host_values_revision_ = 0; // HOST: host_settings().values_revision last drawn
 };
 
 // Game Settings > Video Calibration: options/videocal.swf (FE state 51, template 91): three static pages stepped by A / B.

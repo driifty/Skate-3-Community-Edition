@@ -442,7 +442,7 @@ def main() -> int:
         say("  gamedata\\config.ini: the defaults")
     else:
         added = add_missing_keys(config, "dev", ["startup_sequence"])
-        added += add_missing_keys(config, "mods", ["clean_replays", "skater_trail", "media_controls"])
+        added += add_missing_keys(config, "mods", ["clean_replays", "skater_trail", "media_controls", "weather"])
         added += add_missing_keys(config, "maps", ["skaterxl_maps"])
         say("  config.ini: kept" + (f", added {', '.join(added)}" if added else ""))
 

@@ -21,6 +21,7 @@ carry over.
 | Realistic Mod | `realistic-mod` | `realistic_mod` | Off by default. Skater XL-style physics for your own skater with the Flick-It controls kept (one stick does the tricks, never two): gravity, pop height, push strength, top speed, rolling friction, carve, air spin, board weight, landing tolerance, powerslide friction and manual wobble sliders; trick speed, or the speed of your flick setting the trick's speed; Manual Catch; grind magnetism; the auto revert, air auto-align, grind air assist and auto push assists; the follow camera's height, distance and field of view; built-in presets (Realistic, where the mod starts, Skate 3 Default and Krinsher Realistic) and your own saved as preset files; Krinsher's Tunables (the sliders and switches of his realistic mod, the Reflipped table, credited). Demos and TAS runs keep their own settings; online play is always stock. See [Realistic Mod](#realistic-mod). |
 | Regular Board Catch | `regular-board-catch` | `regular_board_catch` | Off by default. In your natural regular stance, the automatic board catch out of an off-board jump only takes a jump already headed for the deck, so a board that is merely near does not pull you off your jump. Goofy, held-board mounts and hippy jumps keep the stock catch. From Drifty's `mount-assist` branch (a Lua drop-in there). |
 | Skater Trail | `skater-trail` | `skater_trail` | A glowing neon trail behind your board, like the trail behind a leader you follow. Starts off. Its colour (your HUD colour by default, or one of 16), length (2 to 20 m), thickness and whether it lights the ground are its rows. |
+| Weather | `weather` | `weather` | Snow, rain and thunderstorms, cloudy and sunny days, or Random Weather (another weather every few minutes, snow only now and then). Needs the Graphics Overhaul on: without it its entry in Game Settings > Mods is greyed out (Weather (Needs Graphics Overhaul)) and nothing is drawn. The overhaul can be on with the weather off. See [Weather](#weather). |
 
 With a mod off, the part of the game it touches is as the original.
 
@@ -45,6 +46,7 @@ regular_board_catch = off
 skater_trail = off
 media_controls = off
 realistic_mod = off
+weather = on
 ```
 
 `off` stops that mod for the next start. A key that is not in the file leaves the choice that is saved in the game. The
@@ -274,7 +276,7 @@ window's. It is `performance_mode` in `config.ini` and the launcher's game setti
   - Dynamic Lighting lights the scene from the active sun and sky. Turn it on to see Sun Temperature on terrain with baked lightmaps.
   - Street Lamps can be Auto, On or Off. Auto turns them on under a dark custom sky. Lamp Brightness sets their output and Lamp Temperature sets their colour, including the glow. Light Bloom controls the halos around lamps and neon markers.
   - Both temperatures go from 2000 K to 12000 K in 500 K steps and offer the original colour as Default. [Colour temperature approximation](https://tannerhelland.com/2012/09/18/convert-temperature-rgb-algorithm-code.html)
-- **Sky & Fog** holds Sky, Sky Lighting, Sky Rotation, Sky Brightness and Fog.
+- **Sky & Fog** holds Sky, Sky Lighting, Sky Rotation, Sky Brightness and Fog (the weather is its own mod since 2026-12-05: [Weather](#weather)).
   - Sky lists Retail and the panoramas you imported. It accepts `.hdr` and scanline `.exr` with no compression or RLE, ZIP, ZIPS, PIZ, DWAA or DWAB. The game shrinks panoramas over 8192 x 4096 while loading. A file it cannot read falls back to the retail sky, says why in a popup and logs `HOST_SKY ... could not be read`.
 - **Water** sets how the sea looks (the harbour at Industrial, the reservoir at University, the sea on the horizon). It needs
   **Live Reflections** on, which this page repeats.
@@ -573,6 +575,46 @@ mods into `gamedata\tas` at each launch (a folder placed there by hand is left a
 `--tas-key FILE`. The one TAS mod is made with `python tools/make_tas_mod.py KEY OUT.sce` from the private key; its output holds the
 key, so it is never committed.
 
+## Weather
+
+Game Settings > Mods > Weather (`weather`, on by default). It draws only while the Graphics Overhaul is on: with the overhaul off
+(or paused by Performance Mode) its entry in the Mods list is greyed out, reads Weather (Needs Graphics Overhaul), and nothing is
+drawn, heard or left drying. With the Weather mod off the overhaul stays as it is, with no weather.
+
+- **Weather** is Clear, Sunny, Cloudy, Rain, Thunderstorm or Snow, and **Weather Intensity** goes from 1 to 10.
+  - Sunny is a bright clear day: a stronger sun with deeper shadows and a deeper blue sky (none at night).
+  - Cloudy is clouds without anything falling: scattered white clouds with the sun mostly out when light, one grey deck that takes
+    the sun away when heavy.
+  - Rain, Thunderstorm and Snow cloud the sky over and dim the sun.
+  - Snow falls and lies on the ground, ledges and roofs, and gets under thin things such as rails. The board's wheels leave tracks in it and your feet leave shoe prints when you walk. Heavy snow lies a few centimetres deep: the wheels and feet cut grooves into it. It never lies on the skater or the board.
+  - Rain falls and leaves the ground wet, darker and shiny, with reflections of the world and the skater, and puddles with rain rings in them. Slopes are wet in patches, more so the steeper they are, and the wheels throw spray off wet ground, more the faster you go.
+  - Thunderstorm is rain with lightning, and each strike's thunder comes later the further away it was.
+  - Nothing falls, lies or gets wet under roofs and bridges.
+  - A change made in the game builds up and clears over a few seconds. It is the same in every world, it is only looks, and it never changes how the board rides. See research/modding/WEATHER.md.
+  - The falling rain and snow, the lightning bolt and the thunder and rain sounds come from the Weather pack (`Weather.sce`, see "Weather pack" below). Without it the sky, the snow cover, the wet ground and the flashes still show, but nothing falls, no bolt is drawn and it is silent.
+- **Random Weather** (Off by default) picks another weather every few minutes, at a random intensity within 3 of Weather
+  Intensity: Clear 24 %, Cloudy 24 %, Sunny 22 %, Rain 16 %, Thunderstorm 9 %, Snow 5 %. **Random Every** (2, 5, 10 or 20
+  minutes) sets how often; each change comes after 0.6 to 1.4 times it. While it is on, Weather shows the weather now, and picking
+  another one there keeps it until the next change. It carries on across map loads. Turning it off keeps the weather it is on.
+
+## Weather pack (`weather`)
+
+The weather's falling rain and snow, lightning bolt and recordings are not in the exe: they are `Weather.sce`, a plain `weather` mod (no
+encryption). Install it in the launcher and keep it enabled; at each launch the launcher copies it into `gamedata\weather` (a folder
+placed there by hand is left alone). The game uses the first folder there whose info.json says `"type": "weather"`. A checkout's game
+reads `weather` beside the exe (the build puts the pack there) and `local\weather`, or `--weather-dir DIR`.
+
+    info.json, thumb.png
+    mod/shaders/weather_fall.vert.spv, weather_fall.frag.spv, weather_bolt.vert.spv, weather_bolt.frag.spv   (SPIR-V)
+                weather_splash.vert.spv, weather_splash.frag.spv   (1.1.0 on, optional: the spray off the wheels)
+    mod/textures/footprint.png   (1.2.0 on, optional: the shoe print left in snow; R = how deep it presses, the left sole seen from above,
+                                  heel at the top, its inside on the right, covering 11 x 29 cm; tools/weather/make_footprint.py)
+    mod/sounds/thunder_near_1..16.ogg, thunder_far_1..16.ogg, rain_loop.ogg, LICENSE.txt
+
+The build makes it (`<build>/Weather.sce`, target `skate3_weather_pack`) from `assets/mods/weather`, the shaders in `renderer/shaders`
+and the CC0 recordings in `assets/audio/weather`. The launcher refuses a pack with neither shaders nor sounds, or a shader that is not
+SPIR-V, and warns when either half is missing.
+
 ## Skate 2 and Skate 1 items, and the Y filter in Edit Skater
 
 If you set up your own Skate 2 (`skate2_data`) and / or Skate 1 (`skate1_data`) in the launcher's settings (or `config.ini`), Edit Skater also
@@ -620,6 +662,8 @@ Skate 2 player sees the slot's default item in place of a marquee one.
   (LUTs / overlays), `launcher/backend/replay_fx.py` (the launcher), ctest `replay_studio_tests`, launcher `tests/test_replay_fx.py`,
   `research/REPLAY_STUDIO.md`. A new look value goes in `kLookFields`, `replay_fx.frag`, `FrameParams::ReplayFx` and the launcher's
   `LOOK_FIELDS`.
+- Weather pack: `tools/deck_viewer/weather_pack.hpp` (the game), `launcher/backend/weather.py` (the launcher), launcher
+  `tests/test_weather.py`, `research/modding/WEATHER.md` "The Weather pack".
 - Custom cosmetics: `assets/include/skate3/assets/custom_cosmetics.hpp` (the game), `launcher/backend/cosmetics.py` (the
   launcher), ctest `custom_cosmetics`, launcher `tests/test_cosmetics.py`, `research/modding/CUSTOM_COSMETICS.md`. A new alias
   goes in both alias lists (a launcher test keeps them equal) and the table in the research note.

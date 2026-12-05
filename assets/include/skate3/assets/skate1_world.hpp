@@ -184,6 +184,15 @@ struct Skate1LightmapRamp {
 std::vector<std::pair<std::string, Skate1MaterialRule>> read_skate1_material_rules(const std::filesystem::path& data_dir, std::span<const std::string> shaders,
                                                                                    std::optional<Skate1LightmapRamp>* ramp = nullptr);
 
+// ==== skate 1 unlocks ==== (research/SKATE1_WORLD.md "Locked areas") The env instances Skate 1 shows only while an area is locked: every
+// collection under the challenges class's `unlock` template (0xBC5F68B2AE65F212: he_u5_regspark01 (Regs's skatepark), fp_pe_megacompound01
+// (the Mega Park), he_p5_artgallery01, ah_u4_diypark01, he_p3_mansionpool01 ...) lists them in field 0xB01EFFDE4F11CFDB (tUnlockableInstanceID,
+// 16 bytes: the pegasus::tInstance::m_uiGuidLocal at +8), the open state's in 0x3AC9E4662B467541. RECOVERED (Skate 1 source,
+// UnlockableLocationMan.cpp / SimUnlockableLocationMan.cpp): an instance of the first list is in the world only while its location is locked,
+// one of the second only once it is open. The port shows every area open: the first lists' GUIDs, to leave out. `names` (optional) gets
+// the locations' collection names. Empty when the database is missing.
+std::vector<std::uint64_t> read_skate1_locked_instances(const std::filesystem::path& data_dir, std::vector<std::string>* names = nullptr);
+
 // ==== skate 1 lighting ==== Skate 1's sun, the unit vector toward it (RECOVERED: RenderMan's render-params update, Skate 1 source
 // sk8/code/render/renderman.cpp, normalizes the `rendering` collection's LightPosition (generated Attrib::Gen::rendering: float[3]) into
 // vLightDir, which the world, character and sky programs light with). The disc's `default` collection: (0.798, 0.444, 0.408), 26 degrees

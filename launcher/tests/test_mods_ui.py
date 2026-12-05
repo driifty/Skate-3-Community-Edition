@@ -111,6 +111,22 @@ def test_the_card_switch_turns_a_mod_on_without_opening_it(qtbot, services, tmp_
     assert window.ui.modsPageCount.text() == "3 of 3 on"
 
 
+def test_weather_is_greyed_out_without_the_graphics_overhaul(qtbot, services, tmp_path, monkeypatch) -> None:
+    from gui.mod_cards import ROLE_SUBTITLE
+    monkeypatch.setitem(globals(), "CONFIG", "[mods]\n# Graphics Overhaul: lighting.\ngraphics_overhaul = off\n# Weather: snow and rain.\nweather = on\n")
+    window = _game_window(qtbot, services, tmp_path, monkeypatch)
+    view = window.ui.modList
+    assert _ids(window)[:2] == ["builtin:graphics_overhaul", "builtin:weather"]
+    assert view.item(1).data(ROLE_SUBTITLE) == "Needs Graphics Overhaul"
+    qtbot.mouseClick(view.viewport(), Qt.LeftButton, pos=view.visualRect(view.model().index(1, 0)).center())
+    assert window.selected_mod == "builtin:weather" and not window.ui.toggleModButton.isEnabled()
+    assert window.ui.detailMeta.text().startswith("Needs the Graphics Overhaul on")
+    window._set_mod_enabled("builtin:weather", False)
+    assert "weather = on" in (tmp_path / "game" / "gamedata" / "config.ini").read_text(encoding="utf-8")
+    window._set_mod_enabled("builtin:graphics_overhaul", True)
+    assert view.item(1).data(ROLE_SUBTITLE) == "Part of the game"
+
+
 def test_details_show_the_mod_and_close(qtbot, services, tmp_path, monkeypatch) -> None:
     window = _game_window(qtbot, services, tmp_path, monkeypatch)
     view = window.ui.modList

@@ -75,19 +75,19 @@ int main() {
         fs::create_directories(root);
         {
             const auto all = modding::builtin_mods();
-            check(all.size() == 9 && all[0].id == "clean-replays" && all[1].id == "custom-logos" &&
+            check(all.size() == 10 && all[0].id == "clean-replays" && all[1].id == "custom-logos" &&
                       all[2].id == "graphics-overhaul" && all[3].id == "hud-colours" && all[4].id == "media-controls" &&
                       all[5].id == "party-play-plus" && all[6].id == "realistic-mod" && all[7].id == "regular-board-catch" &&
-                      all[8].id == "skater-trail",
-                  "the game has nine built-in mods");
+                      all[8].id == "skater-trail" && all[9].id == "weather",
+                  "the game has ten built-in mods");
             check(all[0].config_key == "clean_replays" && all[1].config_key == "custom_logos" &&
                       all[2].config_key == "graphics_overhaul" && all[3].config_key == "hud_colours" &&
                       all[4].config_key == "media_controls" && all[5].config_key == "party_play_plus" &&
                       all[6].config_key == "realistic_mod" && all[7].config_key == "regular_board_catch" &&
-                      all[8].config_key == "skater_trail",
+                      all[8].config_key == "skater_trail" && all[9].config_key == "weather",
                   "each has its on / off key for the launcher's config.ini");
             check(all[0].default_on && all[1].default_on && all[2].default_on && all[3].default_on && !all[4].default_on &&
-                      all[5].default_on && !all[6].default_on && !all[7].default_on && !all[8].default_on,
+                      all[5].default_on && !all[6].default_on && !all[7].default_on && !all[8].default_on && all[9].default_on,
                   "every mod starts on but Media Controls, the Realistic Mod, Regular Board Catch and the Skater Trail");
             check(modding::mod_id("Graphics_Overhaul") == std::optional<std::string>("graphics-overhaul") && !modding::mod_id("nope"),
                   "--mod takes a mod's id or its config key, any case");
@@ -315,9 +315,25 @@ int main() {
             check(!render::host_lamps_overridden() && !render::host_lamp_cursor() && assets::host_graphics().fog == 0 && !assets::host_graphics().live_reflections &&
                       !assets::host_graphics().subsurface_skin && !assets::host_graphics().neon_indicators,
                   "switching Graphics Overhaul off drops its lamp list and puts the retail renderer settings back");
+            check(assets::host_graphics().weather_off && render::host_lighting().weather.off,
+                  "switching it off turns the weather off at once (nothing left drying: no frame cost)");
+            // ==== weather ==== the Weather mod's entry in the Mods list: greyed out (a label, opening nothing) without the overhaul
+            const auto weather_entry = [] {
+                const auto& reg = assets::host_settings();
+                const int list = reg.find("core:mods/mods");
+                if (list < 0) return assets::HostSettingRow{};
+                for (const auto& row : reg.screens[static_cast<std::size_t>(list)].rows)
+                    if (row.title.rfind("Weather", 0) == 0) return row;
+                return assets::HostSettingRow{};
+            };
+            check(weather_entry().title == "Weather (Needs Graphics Overhaul)" && weather_entry().label && weather_entry().opens.empty(),
+                  "without the overhaul the Weather mod's entry is greyed out: Weather (Needs Graphics Overhaul)");
             mm.set_enabled("graphics-overhaul", true);
             pump();
-            check(render::host_lamps_overridden() && assets::host_graphics().fog == 1, "switching it on brings them back");
+            check(render::host_lamps_overridden() && assets::host_graphics().fog == 1 && !render::host_lighting().weather.off,
+                  "switching it on brings them back (the weather too)");
+            check(weather_entry().title == "Weather" && !weather_entry().label && weather_entry().opens == "core:mods/weather",
+                  "with the overhaul on again the Weather entry opens its page");
             check(choices.size() == 2 && choices[0] == std::pair<std::string, bool>("graphics-overhaul", false) && choices[1].second,
                   "each switch is reported for the launcher's config");
             render::set_host_lamps(nullptr);
@@ -588,6 +604,94 @@ int main() {
         press(assets::FeInput::right);
         check(assets::host_graphics().fog == 2 && has(u"Medium"), "Right on Fog picks Medium");
         press(assets::FeInput::left);
+        check(!has(u"Weather") && !has(u"Weather Intensity"), "Sky & Fog has no weather rows (the weather is its own mod)");
+
+        // ==== weather ==== (research/modding/WEATHER.md) the Weather mod's page: Weather (Clear by default), Weather Intensity, Random
+        // Weather (Off) and Random Every (5 Minutes)
+        open_mod(9);
+        print_shown("in Weather");
+        const auto weather_storage = [&] { return read(priv / "mod-data" / "weather" / "storage.txt"); };
+        check(has(u"Enabled") && has(u"Weather") && has(u"Clear") && has(u"Weather Intensity") && has(u"Random Weather") &&
+                  has(u"Random Every") && has(u"5 Minutes") && render::host_lighting().weather.kind == 0 && !render::host_lighting().weather.off &&
+                  graphics_panel_fits(),
+              "Weather's page: Weather (Clear), Weather Intensity, Random Weather, Random Every (5 Minutes) within the viewport");
+        press(assets::FeInput::down); // Weather
+        const std::pair<int, std::u16string_view> order[] = {{5, u"Sunny"}, {4, u"Cloudy"}, {2, u"Rain"}, {3, u"Thunderstorm"}, {1, u"Snow"}, {0, u"Clear"}};
+        bool in_order = true;
+        for (const auto& [kind, name] : order) {
+            press(assets::FeInput::right);
+            in_order = in_order && render::host_lighting().weather.kind == kind && has(name);
+            if (kind == 2) check(weather_storage().find("weather\ts:rain") != std::string::npos, "Rain is saved in the Weather mod's storage");
+        }
+        check(in_order, "Right on Weather steps Sunny, Cloudy, Rain, Thunderstorm, Snow and round to Clear, each published");
+        press(assets::FeInput::right); // Sunny
+        press(assets::FeInput::right); // Cloudy
+        press(assets::FeInput::down); // Weather Intensity
+        press(assets::FeInput::right);
+        check(std::abs(render::host_lighting().weather.intensity - 0.6f) < 1e-4f && render::host_lighting().weather.kind == 4,
+              "Right on Weather Intensity: 6 of 10 (Cloudy)");
+        press(assets::FeInput::left);
+        press(assets::FeInput::down); // Random Weather
+        press(assets::FeInput::right); // On: a weather picked now
+        pump();
+        check(has(u"On") && weather_storage().find("random\tb:1") != std::string::npos, "Random Weather On is saved");
+        press(assets::FeInput::down); // Random Every
+        press(assets::FeInput::left); // 2 Minutes
+        check(has(u"2 Minutes") && weather_storage().find("random_minutes\tn:2") != std::string::npos, "Random Every 2 Minutes is saved");
+        { // a long run of it: a change every 1.2 to 2.8 minutes, never the same twice running, snow rarely
+            std::array<int, 6> picks{};
+            int changes = 0, last = render::host_lighting().weather.kind;
+            bool repeat = false;
+            double longest = 0, since = 0;
+            for (int f = 0; f < 120000; ++f) {
+                mm.frame(1.0, {});
+                since += 1.0;
+                for (const auto& line : mm.take_log())
+                    if (line.find("random weather:") != std::string::npos) {
+                        const int now = render::host_lighting().weather.kind;
+                        repeat = repeat || now == last;
+                        ++picks[static_cast<std::size_t>(std::clamp(now, 0, 5))];
+                        ++changes;
+                        longest = std::max(longest, since);
+                        since = 0;
+                        last = now;
+                    }
+            }
+            std::cout << "    random weather over 120000 s: " << changes << " changes; clear " << picks[0] << ", snow " << picks[1] << ", rain "
+                      << picks[2] << ", storm " << picks[3] << ", cloudy " << picks[4] << ", sunny " << picks[5] << '\n';
+            check(changes > 700 && changes < 1700 && longest <= 2.8 * 60 + 1 && !repeat, "Random Weather changes every 1.2 to 2.8 minutes, never to the same");
+            check(std::all_of(picks.begin(), picks.end(), [](int n) { return n > 0; }) && picks[1] * 100 < changes * 10 &&
+                      picks[1] * 2 < picks[2],
+                  "every weather comes up, snow rarely (under a tenth of the changes, under half as often as rain)");
+        }
+        pump();
+        tick(30);
+        const int rolled = render::host_lighting().weather.kind;
+        static constexpr std::u16string_view kind_names[] = {u"Clear", u"Snow", u"Rain", u"Thunderstorm", u"Cloudy", u"Sunny"};
+        check(has(kind_names[static_cast<std::size_t>(std::clamp(rolled, 0, 5))]) && has(u"2 Minutes"),
+              "the open page shows the weather Random Weather changed to");
+        press(assets::FeInput::up); // Random Weather
+        press(assets::FeInput::left); // Off: the weather now stays
+        pump();
+        check(render::host_lighting().weather.kind == rolled && weather_storage().find("random\tb:0") != std::string::npos,
+              "Random Weather Off keeps the weather it was on");
+        for (int f = 0; f < 400; ++f) mm.frame(1.0, {});
+        check(render::host_lighting().weather.kind == rolled, "and it changes no more");
+        // Weather off: none at once, with the overhaul still on
+        for (int k = 0; k < 3; ++k) press(assets::FeInput::up); // Enabled
+        press(assets::FeInput::right);
+        pump();
+        check(render::host_lighting().weather.off && !assets::host_graphics().weather_off && assets::host_graphics().weather_mod_off &&
+                  mm.is_running("graphics-overhaul") && read(priv / "mods.txt").find("off weather") != std::string::npos,
+              "switching Weather off turns the weather off at once and leaves the overhaul on");
+        press(assets::FeInput::right);
+        pump();
+        check(!render::host_lighting().weather.off && render::host_lighting().weather.kind == rolled, "switched on again: its weather back");
+        open_mod(9);
+        press(assets::FeInput::down); // Weather
+        for (int k = 0; k < 6 && render::host_lighting().weather.kind != 0; ++k) press(assets::FeInput::right); // back to Clear for the rest
+        check(render::host_lighting().weather.kind == 0, "and back to Clear");
+        pump();
 
         // ==== the ocean ==== the Water section: quality presets over the sea's parts, each still switchable (research/WATER.md 7c)
         open_graphics_section(GraphicsSection::water);

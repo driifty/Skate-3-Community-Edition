@@ -1,0 +1,9 @@
+{
+  "id": "weather",
+  "name": "Weather Pack",
+  "version": "1.2.2",
+  "type": "weather",
+  "author": "Skate 3 Community Edition",
+  "description": "What the game's Weather mod needs that the game does not carry: the falling rain and snow, the lightning bolt, the spray off the wheels on wet ground, the shoe print left in snow and the thunder and rain sounds. Pick the weather in Game Settings > Mods > Weather (Clear, Sunny, Cloudy, Rain, Thunderstorm, Snow, or Random Weather); it needs the Graphics Overhaul on. Thunder and rain recordings: Joseph SARDIN - BigSoundBank.com (CC0).",
+  "tags": ["weather", "graphics", "sound"]
+}
