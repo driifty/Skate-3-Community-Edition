@@ -3794,6 +3794,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(s.speed_camera_shake)speed_camera_shake=*s.speed_camera_shake;
             if(s.button_prompts)if(const auto style=skate3::input::pad::button_style_setting(*s.button_prompts))button_prompts=*style;
             if(s.debug_camera)debug_camera_enabled=*s.debug_camera; // ==== debug camera ==== Control Settings > Debug Camera
+            if(s.input_delay_ms)input_delay_ms=*s.input_delay_ms; // ==== input delay ==== Mods > Other > Input Delay
         }
         // ==== anti-aliasing ==== a renderer carried from the last map has the level that map ran; another level is a new renderer (the
         // window stays), built with this map's request: Other > Anti-Aliasing takes effect here.
@@ -5968,6 +5969,18 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 g_session_config.vsync=on;if(!options.hidden){options.vsync=on;viewer.set_vsync(on);}
                 std::cout<<"OTHER vsync "<<other_on_off(on)<<(options.hidden?" (hidden run: not applied)":"")<<'\n';
                 other_keep("vsync",other_on_off(on),playtest_config::vsync_description);}));
+            // ==== input delay ==== (user, 2026-12-05: "in the other section in the game allow the user to increase the MS of input
+            // delay") config.ini [dev] input_delay_ms, at once: the delay line below g_pads->poll reads it every frame (a switch-on
+            // starts from the pad as it is then; a longer delay holds the pad that long, a shorter one catches up to the newer reads).
+            other_rows.push_back(os::choice_row("Input Delay",
+                [&]{std::vector<std::string> out;for(const float ms:os::input_delays(input_delay_ms))out.push_back(os::input_delay_label(ms));return out;},
+                [&]{return os::index_of(os::input_delays(input_delay_ms),input_delay_ms);},
+                [&](int i){
+                    const auto delays=os::input_delays(input_delay_ms);
+                    const float ms=delays[static_cast<std::size_t>(std::clamp(i,0,static_cast<int>(delays.size())-1))];
+                    input_delay_ms=ms;g_session_config.input_delay_ms=ms;
+                    std::cout<<"OTHER input delay "<<os::input_delay_label(ms)<<'\n';
+                    other_keep("input_delay_ms",os::number_text(ms),"Input delay: the game reads every controller this many milliseconds late, 0 = none (0..500).");}));
             other_rows.push_back(os::toggle_row("Online Speed",[&]{return online_speed;},[&](bool on){
                 online_speed=on;g_session_config.online_speed=on;std::cout<<"OTHER online speed "<<other_on_off(on)<<'\n';
                 other_keep("online_speed",other_on_off(on),"Online speed (on / off): the game runs 2.5% faster, like an online game (the Skate 2 port's Online Speed).");}));
@@ -16071,8 +16084,17 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
                 auto slots=pad_read;
                 if(input_delay_ms>0.f){ // ==== input delay ==== the reads (pad_poll_hz), each with its time
-                    const auto due=now-std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double,std::milli>(input_delay_ms));
-                    if(read)delayed_polls.push_back({now,pad_read});
+                    // A read is due half a read period early: the game takes the pad once a read (a game tick at pad_poll_hz 60, the
+                    // timer's rate as above), so the delay is the nearest whole number of reads (17 ms = 1 tick, 50 ms = 3), and the
+                    // frames' jitter around the tick cannot add a tick (before 2026-12-05 a delay of exactly n ticks was n or n + 1 by the
+                    // frames' timing, and 5 ms was a whole tick).
+                    const double read_period=pad_poll_hz<=0?raw_frame_seconds
+                        :pad_reads_per_tick?1./std::max(60.*(online_speed?1.+online_speed_percent/100.:sim_rate.speed()),1.):1./pad_poll_hz;
+                    const double wait_ms=std::max(0.,static_cast<double>(input_delay_ms)-read_period*500.);
+                    const auto due=now-std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double,std::milli>(wait_ms));
+                    // a frame without a read right after the delay was switched on in play (Mods > Other > Input Delay): the pad as
+                    // the last read left it, from now (an empty line has no front)
+                    if(read||delayed_polls.empty())delayed_polls.push_back({now,pad_read});
                     while(delayed_polls.size()>1&&delayed_polls[1].at<=due)delayed_polls.pop_front();
                     slots=delayed_polls.front().slots;
                     if(pad_trace){ // the PAD_STATE lines are the polls; this is when the game gets them
@@ -16081,6 +16103,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             std::cout<<"INPUT_DELAY buttons 0x"<<std::hex<<word<<std::dec<<" reach the game "
                                      <<std::chrono::duration<double,std::milli>(now-delayed_polls.front().at).count()<<" ms after their poll\n";}
                     }
+                }else if(!delayed_polls.empty()){ // switched off in play: switching it on again starts from the pad as it is then,
+                    delayed_polls.clear();delayed_trace_word.reset(); // not from the reads before
                 }
                 for(DWORD slot=0;slot<XUSER_MAX_COUNT;++slot){
                     if(!slots[slot])continue;

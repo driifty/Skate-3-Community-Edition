@@ -1,3 +1,18 @@
+INPUT DELAY IN GAME SETTINGS > MODS > OTHER (2026-12-05, branch `input-delay` from CE main 7000b82b, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-input-delay; user: "in the other section in the game allow the user to increase the MS of input delay").
+- Row "Input Delay" (third in the left column, after VSync): Off, 17, 33, 50, 67, 83, 100, 117, 133, 150, 167, 183, 200, 250, 300, 400,
+  500 ms (other_settings.hpp input_delays; a hand-edited value joins the list). It sets the running game's input_delay_ms at once,
+  writes config.ini's [dev] input_delay_ms (the same key the launcher's developer tab shows) and g_session_config for later maps.
+- The steps are whole game ticks: the game takes the pad once a tick (pad_poll_hz 60), so the delay line now waits half a read period
+  less than the delay (the nearest whole number of reads; before, a delay of exactly n ticks was n or n + 1 by the frames' timing and
+  5 ms was a whole tick). Fixed with it: switching the delay on in play on a frame without a read took front() of an empty line, and
+  switching it off then on again started from the old reads (the line is cleared when the delay is off).
+- RUN: other_settings_tests (steps are whole ticks, labels, the row wraps, the [dev] line written in place and read back); ctest 244/244
+  in the worktree. Hidden University runs, --pad-trace + --virtual-pad ds4, SKATE3_HIDDEN_UNCAPPED=1 (60 fps): --input-delay-ms 17 ->
+  the press reaches the game 16.7 ms after its poll, 100 -> 100.0 ms; the row set to 50 from the menu (screen=Mods, up, select, down x2,
+  right x3) -> 49.9 ms, config.ini input_delay_ms = 50; 17 then back to Off -> no delay. Screenshot: the page fits its 14 rows.
+- State: committed on `input-delay`, not merged.
+
 ONLINE SPEED = THE SKATE 2 PORT'S 2.5% (2026-12-05, branch `online-speed-wispp` from CE main 5f1a3f6c, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "look how wispp does the online speed", "Port it", then "just change our 3% to wispp
   2.5% why you doing the other shi bro"). Details: research/ONLINE_SPEED.md "CE".
