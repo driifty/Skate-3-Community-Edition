@@ -41,6 +41,7 @@ inline assets::HostGraphics host_graphics_for(const studio::Graphics& g, assets:
         h.surface_detail = retail.surface_detail; h.ambient_occlusion = retail.ambient_occlusion;
         h.fog = retail.fog; h.light_bloom = retail.light_bloom;
         h.scene_refinements = retail.scene_refinements; h.foliage_season = retail.foliage_season;
+        h.weather = retail.weather; h.weather_intensity = retail.weather_intensity; // ==== weather ==== (research/modding/WEATHER.md)
         return h;
     }
     const auto& s = g.settings;

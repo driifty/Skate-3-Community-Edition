@@ -15,7 +15,8 @@ endif()
 # manager / trajectory grind evaluator and the grind physical states (Grinds).
 add_executable(skate3_deck_viewer main.cpp graph_skater.cpp air_trajectory.cpp grind_world.cpp grind_core.cpp grind_game.cpp
                grind_state.cpp living_world_data.cpp # living_world_data.cpp: ==== retail direct ==== the living world's district files from the world streams
-               realistic_screen.cpp) # ==== Realistic Mod ==== the mod's settings window (realistic_screen.hpp)
+               realistic_screen.cpp # ==== Realistic Mod ==== the mod's settings window (realistic_screen.hpp)
+               weather_sounds.cpp) # ==== weather ==== the thunder / rain recordings (weather_sounds.hpp)
 if(MSVC)
   target_sources(skate3_deck_viewer PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../long_paths/long_path_aware.manifest") # research/LONG_PATHS.md
 endif()
@@ -70,6 +71,21 @@ endif()
 set(SKATE3_DECK_VIEWER_OUTPUT_NAME "" CACHE STRING "Optional alternate output filename for the deck viewer")
 if(SKATE3_DECK_VIEWER_OUTPUT_NAME)
   set_target_properties(skate3_deck_viewer PROPERTIES OUTPUT_NAME "${SKATE3_DECK_VIEWER_OUTPUT_NAME}")
+endif()
+# ==== weather ==== the thunder and rain recordings (research/modding/WEATHER.md "Sound pack"): assets/audio/weather/*.ogg built into the
+# game (cmake/embed_files.cmake), decoded with third_party/stb_vorbis. Without them the build has none (weather_sounds.cpp).
+file(GLOB SKATE3_WEATHER_SOUND_FILES "${CMAKE_CURRENT_SOURCE_DIR}/../../assets/audio/weather/*.ogg")
+if(SKATE3_WEATHER_SOUND_FILES AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/stb_vorbis/stb_vorbis.c")
+  set(SKATE3_WEATHER_SOUND_SOURCE "${CMAKE_CURRENT_BINARY_DIR}/generated/weather_sound_files.cpp")
+  add_custom_command(
+    OUTPUT "${SKATE3_WEATHER_SOUND_SOURCE}"
+    COMMAND "${CMAKE_COMMAND}" "-DDIR=${CMAKE_CURRENT_SOURCE_DIR}/../../assets/audio/weather" "-DGLOB=*.ogg" "-DOUTPUT=${SKATE3_WEATHER_SOUND_SOURCE}"
+            -DNAMESPACE=skate3::weather_sounds -DFUNCTION=embedded_file -P "${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/embed_files.cmake"
+    DEPENDS ${SKATE3_WEATHER_SOUND_FILES} "${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/embed_files.cmake"
+    COMMENT "weather sounds -> weather_sound_files.cpp"
+    VERBATIM)
+  target_sources(skate3_deck_viewer PRIVATE "${SKATE3_WEATHER_SOUND_SOURCE}")
+  target_compile_definitions(skate3_deck_viewer PRIVATE SKATE3_WEATHER_SOUNDS=1)
 endif()
 target_link_libraries(skate3_deck_viewer PRIVATE skate3_debug_viewer skate3_core skate3_anim_host skate3_pad_input skate3_modding Xinput9_1_0 winmm comctl32 shell32)
 target_link_libraries(skate3_deck_viewer PRIVATE skate3_online_release) # ==== online ==== (online/, online_play.hpp)

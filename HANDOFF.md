@@ -1,3 +1,29 @@
+WEATHER: SNOW, RAIN AND THUNDERSTORMS (2026-12-04, branch `weather` from CE main 3bf6ceef, worktree ..\.CLAUDE WORKSPACES\skate3-ce-weather;
+  user via the CE main session: "it should add weather effects, we want snow(have actual snow on the floor) rain(make the floor shiny
+  screenspace reflection), thunderstorm (basically raining with lighting bolts in the sky with delayed thunder noises(get em from a
+  royalty free sound pack thing))").
+- Graphics Overhaul 1.13.0 > Sky & Fog: Weather (Clear / Snow / Rain / Thunderstorm) + Weather Intensity 1..10 (keys weather,
+  weather_intensity; optional in presets). HOST presentation only: render::WeatherSystem (render/weather.hpp, main thread, its own
+  std::mt19937) publishes render::HostWeatherFrame; nothing the simulation reads. Off with the mod off, in Performance Mode and in
+  GameRendererScope pictures.
+- Renderer (research/modding/WEATHER.md): overcast relight of baked pixels in map.frag's weather block (host_weather_overcast in
+  host_dynamic_light with Dynamic Lighting on), procedural clouds over every sky (Skate 1 / 2 domes too), the weather's own haze, a
+  top-down occlusion map (1024^2 over 160 m, map binding 20; casters without any sky) so nothing falls, lies or is wet under roofs, snow
+  lying on open upward world faces, wet ground + puddles + rain rings with SCREEN-SPACE reflections from the previous frame's picture /
+  depth (bindings 21 / 22, copied after the scene pass), falling rain / snow (weather_fall.vert/.frag, no vertex buffer), the bolt
+  (weather_bolt.vert/.frag) and its flash. map_extra_sampled_images 13; frame variant bit OFF_WEATHER 524288.
+- Sound (tools/deck_viewer/weather_sound.hpp, weather_sounds.cpp): one audio-engine HOST source 'WTHR': thunder distance / 343 m/s after
+  the flash, panned, low-passed with distance; a rain loop; SFX volume. Recordings (user, 2026-12-05: "Yes, download them"): BigSoundBank
+  CC0 thunder / rain cut to assets/audio/weather/*.ogg (892 KB, built into the exe), decoded by third_party/stb_vorbis v1.25; licences in
+  docs/licenses (BigSoundBank-weather-sounds-CC0.txt, stb_vorbis-MIT-or-public-domain.txt).
+- Test aids: --weather KIND[,LEVEL], --weather-strike SECONDS[,METRES[,DEGREES from the view]], SKATE3_WEATHER_AB=1 (+ SKATE3_GPU_TIMING=1:
+  RENDER_STATS mode weather / clear), SKATE3_WEATHER_PARTS (1 no SSR, 2 no drops, 8 no copy), SKATE3_WEATHER_DEBUG=1 / 2.
+- Checked: per-tick state hashes of research/demo/clip_ride.txt identical clear / storm (forced strike) / snow; ctest weather_system and
+  mods_builtin (weather rows); screenshots at University, DownTown, Skate 1 San Vanelona, Skate 2 New San Van and with a custom HDRI;
+  validation 0; a WAV capture with the thunder 2.33 s after an 800 m strike; ctest 245/245. Cost (in-process A/B, DownTown 1440p MSAA 4,
+  shared GPU so +-0.5 ms): rain +1.0, snow +1.2, thunderstorm +2.0 ms. NOT tried: a real pad, the sound heard through speakers, the look
+  in motion by hand, custom Blender maps.
+
 SPOT BATTLES: A ONE-TRICK SPOT BANKS THE TRICK AT ITS LANDING (2026-12-04, branch `clean-grade`, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "in maps like library exit its a 1 trick thing so even holding a nose manual
   drops the score", asked: the turn should end at the land; "find what makes this different from maloof edge as there you can hold

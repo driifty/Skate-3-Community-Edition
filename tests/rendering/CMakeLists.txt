@@ -6,6 +6,11 @@ target_compile_definitions(skate3_rendering_tests PRIVATE SKATE3_FREEPLAY_PRIVAT
   SKATE3_PRIVATE_UNIVERSITY="${SKATE3_REPO_ROOT}/private/University.s3collision")
 add_test(NAME rendering_scene COMMAND skate3_rendering_tests)
 
+# ==== weather ==== render/weather.hpp (research/modding/WEATHER.md): the ramps, the lightning and the thunder's delay; header only.
+add_executable(skate3_weather_tests weather_tests.cpp)
+target_include_directories(skate3_weather_tests PRIVATE "${SKATE3_REPO_ROOT}/renderer/include")
+add_test(NAME weather_system COMMAND skate3_weather_tests)
+
 add_executable(skate3_asset_tests native_unlock_save_tests.cpp native_profile_data_save_tests.cpp native_profile_settings_save_tests.cpp inflate_tests.cpp skate_map_tests.cpp big_tests.cpp vlt_tests.cpp
   xenos_shader_tests.cpp rx2_tests.cpp crossbar_tests.cpp world_frame_tests.cpp skate1_world_tests.cpp asset_tests_main.cpp)
 # Optional: path to the user's own extracted disc data folder (the one containing big/ and content/).

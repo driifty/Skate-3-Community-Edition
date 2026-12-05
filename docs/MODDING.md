@@ -240,8 +240,14 @@ window's. It is `performance_mode` in `config.ini` and the launcher's game setti
   - Dynamic Lighting lights the scene from the active sun and sky. Turn it on to see Sun Temperature on terrain with baked lightmaps.
   - Street Lamps can be Auto, On or Off. Auto turns them on under a dark custom sky. Lamp Brightness sets their output and Lamp Temperature sets their colour, including the glow. Light Bloom controls the halos around lamps and neon markers.
   - Both temperatures go from 2000 K to 12000 K in 500 K steps and offer the original colour as Default. [Colour temperature approximation](https://tannerhelland.com/2012/09/18/convert-temperature-rgb-algorithm-code.html)
-- **Sky & Fog** holds Sky, Sky Lighting, Sky Rotation, Sky Brightness and Fog.
+- **Sky & Fog** holds Sky, Sky Lighting, Sky Rotation, Sky Brightness, Fog, Weather and Weather Intensity.
   - Sky lists Retail and the panoramas you imported. It accepts `.hdr` and scanline `.exr` with no compression or RLE, ZIP, ZIPS, PIZ, DWAA or DWAB. The game shrinks panoramas over 8192 x 4096 while loading. A file it cannot read falls back to the retail sky, says why in a popup and logs `HOST_SKY ... could not be read`.
+  - Weather is Clear, Snow, Rain or Thunderstorm, and Weather Intensity goes from 1 to 10. Any of them clouds the sky over and dims the sun.
+    - Snow falls and lies on the ground, ledges and roofs. It never lies on the skater or the board.
+    - Rain falls and leaves the ground wet, darker and shiny, with reflections of the world and the skater, and puddles with rain rings in them.
+    - Thunderstorm is rain with lightning, and each strike's thunder comes later the further away it was.
+    - Nothing falls, lies or gets wet under roofs and bridges.
+    - A change made in the game builds up and clears over a few seconds. It is the same in every world, it is only looks, and it never changes how the board rides. See research/modding/WEATHER.md.
 - **Water** sets how the sea looks (the harbour at Industrial, the reservoir at University, the sea on the horizon). It needs
   **Live Reflections** on, which this page repeats.
   - **Water Shader** Off gives every water its retail look while the rest of the overhaul (Live Reflections included) stays on:

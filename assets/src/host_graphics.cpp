@@ -73,9 +73,12 @@ HostGraphics clamp_graphics(HostGraphics g) {
         g.sun_temperature_kelvin = std::clamp(g.sun_temperature_kelvin, kMinLightTemperature, kMaxLightTemperature);
     if (g.lamp_temperature_kelvin != 0)
         g.lamp_temperature_kelvin = std::clamp(g.lamp_temperature_kelvin, kMinLightTemperature, kMaxLightTemperature);
+    g.weather = std::clamp(g.weather, 0, 3);
+    g.weather_intensity = std::isfinite(g.weather_intensity) ? std::clamp(g.weather_intensity, 0.1f, 1.f) : 0.5f;
     return g;
 }
 HostGraphics& graphics_state() { static HostGraphics g; return g; } // retail until a mod changes it
+std::optional<std::pair<int, float>>& weather_override() { static std::optional<std::pair<int, float>> w; return w; } // --weather (main.cpp)
 bool& debug_toggle_requested() { static bool b = false; return b; }
 
 // ------------------------------------------------------------------ decode helpers
@@ -420,6 +423,9 @@ void publish() {
     l.water.glitter = g.water_glitter;
     l.water.whitecaps = g.water_whitecaps;
     l.water.crest_light = g.water_crest_light;
+    l.weather.kind = g.weather;
+    l.weather.intensity = g.weather_intensity;
+    if (const auto& forced = weather_override()) { l.weather.kind = forced->first; l.weather.intensity = forced->second; }
     const auto& cache = jobs().cache;
     const auto found = g.sky.empty() ? cache.end() : cache.find(g.sky);
     if (found != cache.end()) {
@@ -461,6 +467,11 @@ void set_host_skater_trail(const HostSkaterTrail& trail) {
 HostGraphics host_graphics() { return graphics_state(); }
 void set_host_graphics(const HostGraphics& graphics) {
     graphics_state() = clamp_graphics(graphics);
+    publish();
+}
+void set_weather_override(std::optional<std::pair<int, float>> weather) {
+    if (weather) weather = std::pair{std::clamp(weather->first, 0, 3), std::clamp(weather->second, 0.1f, 1.f)};
+    weather_override() = weather;
     publish();
 }
 namespace {

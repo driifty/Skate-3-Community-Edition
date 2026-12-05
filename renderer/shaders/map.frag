@@ -126,6 +126,17 @@ layout(set = 1, binding = 0, std140) uniform ShadowFrame { // set 1: the frame b
                            // 128 Water Shader off (the game's own water: alone, the other bits 0);
                            // yz the planar reflection's size (Reflection Detail: the corner of each atlas tile it fills);
                            // w 1: Performance Mode's world shading (the translated world programs left out: OFF_PROGRAMS)
+    // ==== weather ==== (render/host_sky.hpp HostWeatherFrame, vk_renderer.cpp write_shadow_uniform; research/modding/WEATHER.md)
+    vec4 host_weather;        // x kind (0 clear, 1 snow, 2 rain, 3 thunderstorm), y amount 0..1 (the fall and the overcast), z its clock (s), w lightning flash
+    vec4 host_weather_ground; // x snow lying 0..1, y wet ground 0..1, z 1 = the previous frame's picture and depth are valid (SSR), w intensity 0..1
+    vec4 host_weather_sky;    // rgb the clouds' colour (display space), w their cover 0..1
+    vec4 host_weather_light;  // x the sun's scale, y the sky light's, z the characters' light (linear), w greying of the sky light 0..1
+    vec4 host_weather_flash;  // xyz toward the lightning, w its colour's blue
+    vec4 host_weather_occl;   // the top-down weather occlusion map (binding 20): xy its origin X / Z, z 1 / its size (m), w 1 when drawn
+    vec4 host_weather_occl_depth; // x its top (y, m), y its depth range (m)
+    vec4 host_weather_fog;    // rgb the fog's colour under the weather (display space), w how much it replaces the fog's own colour
+    vec4 host_weather_haze;   // the weather's own haze: x its reach (m), y its most 0..1 (0 = none), z where it starts (m)
+    mat4 host_prev_view_projection; // the previous frame's view-projection (SSR: bindings 21 / 22 hold its picture and depth)
 } s3_frame;
 
 // ==== skate 2 world ==== Skate 2's per-vertex fog (the Rust port's compute_fog_factor, environment_shading.rs): f = clamp(distance x
@@ -193,6 +204,11 @@ layout(set = 0, binding = 15) uniform textureCube host_reflect_map;
 const uint FLAG_WATER_SURFACE = 1u << 27;
 const uint FLAG_WATER_HORIZON = 1u << 28; // visual_material_flags::water_horizon: with FLAG_WATER_SURFACE only (else bit 28 is a board part)
 const uint FLAG_WATER_OCEAN = 1u << 29;   // visual_material_flags::water_ocean: the sea, with FLAG_WATER_SURFACE only (host_ocean_colour)
+// ==== weather ==== the top-down occlusion map (depth: 0 its top, 1 its top - range; vk_renderer.cpp record_weather_occlusion) and the
+// previous frame's scene picture and depth (copied after its scene pass; the wet ground's screen-space reflections)
+layout(set = 0, binding = 20) uniform texture2D host_weather_occlusion;
+layout(set = 0, binding = 21) uniform texture2D host_prev_colour;
+layout(set = 0, binding = 22) uniform texture2D host_prev_depth;
 #ifdef SKATE3_NATIVE_WORLD
 layout(set = 0, binding = 18) uniform texture2D host_water_reflection;
 layout(set = 0, binding = 19) uniform texture2D host_ocean_shore; // ==== the ocean ==== R: the distance to the shore (m / 16)
@@ -226,7 +242,8 @@ const uint OFF_DETAIL = 1u, OFF_REFINEMENTS = 2u, OFF_SKIN = 4u, OFF_LAMPS = 8u,
            OFF_ATMOSPHERE = 128u, OFF_DYNAMIC = 256u, OFF_WATER_PLANES = 512u, OFF_LIVE_REFLECT = 1024u,
            OFF_OCEAN = 2048u, OFF_OCEAN_FOAM = 4096u, OFF_CAUSTICS = 8192u, OFF_GLITTER = 16384u, OFF_WHITECAPS = 32768u,
            OFF_FINE_WAVES = 65536u, OFF_CREST = 131072u, // the Water section's parts (host_water.x)
-           OFF_PROGRAMS = 262144u; // ==== performance mode ==== the translated world programs but the sky's (host_water.w & 1)
+           OFF_PROGRAMS = 262144u, // ==== performance mode ==== the translated world programs but the sky's (host_water.w & 1)
+           OFF_WEATHER = 524288u; // ==== weather ==== every weather block (host_weather.y == 0)
 // TU3's sky effect program (sky_defaultPS): Performance Mode keeps it, and the water's (s3_performance_keeps)
 const uint S3_SKY_PROGRAM = 1084421269u;
 // the plain path's light L (lit^2 x the exposures) brought to the programs': LIGHT x L^CONTRAST (fitted, see its use)
@@ -851,7 +868,7 @@ vec3 host_tone_in(vec3 c) {
 // HOST mod Atmosphere (render/host_sky.hpp). HOST display choices throughout, not retail data.
 // Fog: a haze with the distance from the camera (from 60 m; Light / Medium / Heavy reach 63 % of their most at 400 / 200 / 100 m
 // more, at most 60 / 75 / 88 %). Use the sky's broad directional tint so the world fades into the horizon smoothly.
-vec3 host_fog_colour(vec3 view) {
+vec3 host_fog_colour_own(vec3 view) {
     if (s3_frame.host_sky.x == 0.0) return vec3(0.62, 0.66, 0.72);
     // A sharp sample at a fixed panorama latitude stretches cloud and horizon details into vertical bands.
     // Use the already filtered sky irradiance. Tilt toward the sky to reduce ground bounce in the haze.
@@ -859,8 +876,26 @@ vec3 host_fog_colour(vec3 view) {
     const vec3 average_radiance = host_sky_diffuse(d) * (1.0 / 3.14159265358979);
     return tone_out(average_radiance * s3_frame.host_sky.z);
 }
+// ==== weather ==== under rain, snow or a storm the haze takes the clouds' grey (host_weather_fog, vk_renderer.cpp)
+vec3 host_fog_colour(vec3 view) {
+    const vec3 own = host_fog_colour_own(view);
+    return s3_on(OFF_WEATHER) ? mix(own, s3_frame.host_weather_fog.rgb, s3_frame.host_weather_fog.w) : own;
+}
 bool host_scene_refinements() { return s3_frame.host_atmos.w > 0.0; }
+// ==== weather ==== the weather's own haze (falling rain / snow): at most host_weather_haze.y, 63 % of it host_weather_haze.x metres past
+// host_weather_haze.z; combined with the Fog setting's as two veils one behind the other.
+float host_weather_haze_amount(float distance) {
+    if (!s3_on(OFF_WEATHER) || s3_frame.host_weather_haze.y <= 0.0) return 0.0;
+    return s3_frame.host_weather_haze.y * (1.0 - exp(-max(distance - s3_frame.host_weather_haze.z, 0.0) / s3_frame.host_weather_haze.x));
+}
+bool host_weather_hazy() { return s3_on(OFF_WEATHER) && s3_frame.host_weather_haze.y > 0.0; }
+float host_fog_amount_own(vec3 view);
 float host_fog_amount(vec3 view) {
+    const float own = host_fog_amount_own(view);
+    const float weather = host_weather_haze_amount(length(view));
+    return 1.0 - (1.0 - own) * (1.0 - weather);
+}
+float host_fog_amount_own(vec3 view) {
     const float distance = length(view);
     const int mode = int(s3_frame.host_atmos.x);
     if (mode <= 0) return 0.0;
@@ -874,6 +909,138 @@ float host_fog_amount(vec3 view) {
         optical_depth += max(distance - 28.0, 0.0) / 420.0 * low_angle * (0.30 + 0.65 * dusk);
     }
     return most * (1.0 - exp(-optical_depth));
+}
+// ==== weather ==== (render/host_sky.hpp HostWeatherFrame; research/modding/WEATHER.md). HOST display choices throughout, not retail data.
+// Hashes without sine (D. Hoskins), value noise and a four-octave fbm, in world metres.
+float wx_hash(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+vec2 wx_hash2(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.xx + p3.yz) * p3.zy);
+}
+float wx_noise(vec2 p) {
+    const vec2 i = floor(p), f = fract(p);
+    const vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(wx_hash(i), wx_hash(i + vec2(1.0, 0.0)), u.x), mix(wx_hash(i + vec2(0.0, 1.0)), wx_hash(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+float wx_fbm(vec2 p) {
+    float sum = 0.0, amplitude = 0.5;
+    for (int i = 0; i < 4; ++i) {
+        sum += amplitude * wx_noise(p);
+        p = mat2(1.6, 1.2, -1.2, 1.6) * p + vec2(17.3, -9.1);
+        amplitude *= 0.5;
+    }
+    return sum / 0.9375;
+}
+// How open to the sky p is (1 open, 0 under a roof, a bridge, a tree): the top-down occlusion map holds the highest surface over every
+// 16 cm cell of the 160 m around the camera; p is open where nothing is more than 30 cm above it (16 taps: soft edges). Outside the map,
+// or before it is drawn: open.
+float host_weather_open(vec3 p) {
+    const vec4 o = s3_frame.host_weather_occl;
+    if (o.w == 0.0) return 1.0;
+    const vec2 uv = (p.xz - o.xy) * o.z;
+    if (uv.x <= 0.0 || uv.y <= 0.0 || uv.x >= 1.0 || uv.y >= 1.0) return 1.0;
+    const float texel = 1.0 / float(textureSize(sampler2D(host_weather_occlusion, shadow_point_sampler), 0).x);
+    float open = 0.0;
+    for (int k = 0; k < 4; ++k) {
+        const vec2 at = uv + texel * vec2((k & 1) != 0 ? 0.75 : -0.75, (k & 2) != 0 ? 0.75 : -0.75);
+        const vec4 depth = textureGather(sampler2D(host_weather_occlusion, shadow_point_sampler), at);
+        const vec4 top = s3_frame.host_weather_occl_depth.x - depth * s3_frame.host_weather_occl_depth.y;
+        open += dot(step(top, vec4(p.y + 0.3)), vec4(1.0));
+    }
+    return open / 16.0;
+}
+// Raindrops landing in standing water: rings spreading from random points in 0.5 m cells, each cell its own beat. Returns the slope (xz)
+// the rings give the water's surface.
+vec2 host_rain_ripples(vec2 xz, float t, float rate) {
+    vec2 slope = vec2(0.0);
+    const vec2 cell = floor(xz * 2.0);
+    for (int j = -1; j <= 1; ++j)
+        for (int i = -1; i <= 1; ++i) {
+            const vec2 c = cell + vec2(float(i), float(j));
+            const vec2 h = wx_hash2(c);
+            const float phase = fract(t * (0.8 + 0.6 * h.y) * rate + h.x * 7.13);
+            const vec2 d = xz - (c + h) * 0.5;
+            const float r = length(d);
+            const float x = (r - phase * 0.42) * 38.0;
+            const float fade = (1.0 - phase) * (1.0 - phase) * step(r, 0.5);
+            slope += d / max(r, 1e-4) * (sin(x) * exp(-0.05 * x * x) * fade);
+        }
+    return slope * 0.12;
+}
+// The previous frame's picture along the reflected ray r from p (world): marched through its own depth with its own view-projection
+// (vk_renderer.cpp copies both after each scene pass), refined by bisection. found 0..1: fades at the screen's edges and with the
+// distance. spread > 0: a rough surface, the reflection blurred more the further it travelled. steps (at most 16) of growing length
+// (x growth each): standing water 16, the rest of the wet ground 10 (blurred anyway; ==== weather ==== cost, research/modding/WEATHER.md).
+vec3 host_weather_ssr(vec3 p, vec3 r, float spread, int steps, float growth, out float found) {
+    found = 0.0;
+    if (s3_frame.host_weather_ground.z == 0.0) return vec3(0.0);
+    const mat4 pv = s3_frame.host_prev_view_projection;
+    const vec4 c0 = pv * vec4(p, 1.0);
+    if (c0.w <= 0.1 || c0.w > 130.0) return vec3(0.0); // far ground: the live cube / the clouds
+    float t = 0.03 + 0.004 * c0.w, dt = 0.1 + 0.014 * c0.w, last = 0.0;
+    vec2 hit = vec2(-1.0);
+    for (int i = 0; i < 16 && i < steps; ++i) {
+        const vec4 c = pv * vec4(p + r * t, 1.0);
+        if (c.w <= 0.1) break;
+        const vec2 uv = c.xy / c.w * 0.5 + 0.5;
+        if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) break;
+        // perspective_reverse_z: the depth is near / w and clip.z is near, so the surface's distance is clip.z / depth
+        const float scene = textureLod(sampler2D(host_prev_depth, shadow_point_sampler), uv, 0.0).r;
+        const float behind = c.w - c.z / max(scene, 1e-7);
+        if (behind > 0.0) {
+            if (behind < max(0.3, dt * 2.5)) { // through a surface (not behind a thin one far in front)
+                float a = last, b = t;
+                for (int k = 0; k < 4; ++k) {
+                    const float m = 0.5 * (a + b);
+                    const vec4 cm = pv * vec4(p + r * m, 1.0);
+                    const float sm = textureLod(sampler2D(host_prev_depth, shadow_point_sampler), cm.xy / cm.w * 0.5 + 0.5, 0.0).r;
+                    if (cm.w - cm.z / max(sm, 1e-7) > 0.0) b = m; else a = m;
+                }
+                const vec4 cb = pv * vec4(p + r * b, 1.0);
+                hit = cb.xy / cb.w * 0.5 + 0.5;
+                t = b;
+            }
+            break;
+        }
+        last = t;
+        t += dt;
+        dt *= growth;
+    }
+    if (hit.x < 0.0) return vec3(0.0);
+    const vec2 edge = min(hit, 1.0 - hit);
+    found = smoothstep(0.0, 0.07, min(edge.x, edge.y)) * (1.0 - smoothstep(25.0, 45.0, t)) * (1.0 - smoothstep(100.0, 130.0, c0.w));
+    vec3 c = textureLod(sampler2D(host_prev_colour, samplers[1]), hit, 0.0).rgb;
+    if (spread > 0.0) {
+        const vec2 size = vec2(textureSize(sampler2D(host_prev_colour, samplers[1]), 0));
+        const float pixels = clamp(spread * t * size.y / max(c0.w, 1.0), 0.0, 24.0);
+        if (pixels > 0.75) {
+            const vec2 o = vec2(pixels) / size;
+            c = c * 0.36 + 0.16 * (textureLod(sampler2D(host_prev_colour, samplers[1]), hit + vec2(o.x, 0.0), 0.0).rgb +
+                                   textureLod(sampler2D(host_prev_colour, samplers[1]), hit - vec2(o.x, 0.0), 0.0).rgb +
+                                   textureLod(sampler2D(host_prev_colour, samplers[1]), hit + vec2(0.0, o.y), 0.0).rgb +
+                                   textureLod(sampler2D(host_prev_colour, samplers[1]), hit - vec2(0.0, o.y), 0.0).rgb);
+        }
+    }
+    return c;
+}
+// The cloud deck over the sky dome (view: along the pixel; display space): grey, thicker and darker in patches, drifting, lit from inside
+// by the lightning (brightest toward the strike). colour: what the sky shows without it.
+vec3 host_weather_clouds(vec3 colour, vec3 view) {
+    const float cover = s3_frame.host_weather_sky.w * s3_frame.host_weather.y;
+    if (cover <= 0.0) return colour;
+    const vec3 d = normalize(view);
+    const float h = max(d.y, 0.0) + 0.04;
+    const vec2 deck = d.xz / h * 1.4 + vec2(0.011, 0.006) * s3_frame.host_weather.z; // km on a deck about 1.4 km up
+    const float thick = smoothstep(0.3, 0.8, wx_fbm(deck * 1.1) * 0.75 + wx_noise(deck * 4.3) * 0.25);
+    vec3 cloud = s3_frame.host_weather_sky.rgb * mix(1.1, 0.72, thick);
+    const float toward = max(dot(d, s3_frame.host_weather_flash.xyz), 0.0);
+    cloud += vec3(0.78, 0.84, 1.0) * (s3_frame.host_weather.w * (0.4 + 1.4 * pow(toward, 4.0)) * mix(0.75, 1.0, thick));
+    return mix(colour, cloud, clamp(cover * mix(0.82, 1.0, thick), 0.0, 1.0));
 }
 // Street lamp bloom follows the viewing ray. Its radius grows slowly with distance.
 // The sky provides a ray direction but never occludes the halo.
@@ -998,6 +1165,13 @@ bool host_sun_lit_material = false; // main(): this pixel's material is FLAG_HOS
 // in hidden runs): Skate 1 Cathedral plaza sunlit 0.65, the tower's shadow 0.13; Skate 2 Old Town sunlit road 1.35 (its lightmaps
 // saturate there), a tree's shadow 0.08. Both shade much deeper under their sun than Skate 3's lightmaps do.
 float host_foreign_baked_scale(bool skate1) { return skate1 ? 0.7 : 0.33; }
+// ==== weather ==== the cloud cover on the live light: the sun dimmed (host_weather_light.x), the sky's light greyer and scaled
+// (.w, .y): an overcast day's light comes from the whole sky, softly, so the sun's shadows all but go.
+void host_weather_overcast(inout vec3 direct, inout vec3 indirect) {
+    if (!s3_on(OFF_WEATHER) || s3_frame.host_weather.y <= 0.0) return;
+    direct *= s3_frame.host_weather_light.x;
+    indirect = mix(indirect, vec3(dot(indirect, vec3(0.2126, 0.7152, 0.0722))), s3_frame.host_weather_light.w) * s3_frame.host_weather_light.y;
+}
 vec3 host_dynamic_light(vec3 n, vec3 p, float baked) {
     vec3 l = s3_frame.host_sun.xyz;
     if (l.y < 0.0) l = -l; // the sun is above the horizon in every district
@@ -1020,15 +1194,17 @@ vec3 host_dynamic_light(vec3 n, vec3 p, float baked) {
         // No sun in the HDRI (a clipped or hidden one, a night sky): the game's sun, as strong as the sky is bright (moonlight at night).
         const vec3 sun = dot(s3_frame.host_sky_sun.rgb, vec3(1.0)) > 0.0 ? min(s3_frame.host_sky_sun.rgb * s * (0.45 / (4.0 * 3.14159265 * 0.35)), vec3(0.9))
                                                                        : vec3(1.0, 0.95, 0.86) * (0.45 * host_sky_level());
-        const vec3 direct = host_source_colour(sun, s3_frame.host_sun_temperature) * (ndl * shadow * crease);
+        vec3 direct = host_source_colour(sun, s3_frame.host_sun_temperature) * (ndl * shadow * crease);
         const vec3 sky_fill = host_scene_refinements() ? vec3(0.005, 0.007, 0.010) * host_night() : vec3(0.0);
-        const vec3 indirect = (sky + sky_fill) * occlusion;
+        vec3 indirect = (sky + sky_fill) * occlusion;
+        host_weather_overcast(direct, indirect);
         host_sun_share = dot(direct, vec3(0.2126, 0.7152, 0.0722)) / max(dot(direct + indirect, vec3(0.2126, 0.7152, 0.0722)), 1e-5);
         return direct + indirect;
     }
     const vec3 ambient = mix(vec3(0.62, 0.56, 0.48), vec3(0.95, 1.0, 1.1), n.y * 0.5 + 0.5);
-    const vec3 direct = host_source_colour(vec3(1.0, 0.95, 0.86), s3_frame.host_sun_temperature) * (0.45 * ndl * shadow * crease);
-    const vec3 indirect = ambient * (0.16 * occlusion);
+    vec3 direct = host_source_colour(vec3(1.0, 0.95, 0.86), s3_frame.host_sun_temperature) * (0.45 * ndl * shadow * crease);
+    vec3 indirect = ambient * (0.16 * occlusion);
+    host_weather_overcast(direct, indirect);
     host_sun_share = dot(direct, vec3(0.2126, 0.7152, 0.0722)) / max(dot(direct + indirect, vec3(0.2126, 0.7152, 0.0722)), 1e-5);
     return direct + indirect;
 }
@@ -1678,6 +1854,7 @@ void main() {
     // lights always); each lamp's own level is in host_lamp_reach (host_lamp_level), so the lamp loops below take 1 as their strength.
     const float host_lamps_lit = s3_on(OFF_LAMPS) && pc.mode.x == VIEW_LIT && s3_frame.host_lamp_params.x > 0.0 ? 1.0 : 0.0;
     const bool host_neon_on = s3_on(OFF_LAMPS) && pc.mode.x == VIEW_LIT && s3_frame.host_neon_params.x > 0.0; // Neon Indicators' light
+    float weather_light = -1.0; // ==== weather ==== the live light level (snow's light), set by the block below
     if (host_dynamic) {
         vec3 hn = dot(world_normal, world_normal) > 1e-8 ? normalize(world_normal) : vec3(0.0, 1.0, 0.0);
         if (!gl_FrontFacing) hn = -hn;
@@ -1746,6 +1923,7 @@ void main() {
         // the brightness of its lightmaps.
         const float shadowed = max(level - sun_level * (1.0 - s) - dot(blocked_lamps, luma), 1e-4) / baked_scale_live;
         lightmap = vec3(sqrt(shadowed));
+        weather_light = shadowed * baked_scale_live; // (Skate 3's scale: a sunlit floor 0.45, whatever the world)
 #ifdef SKATE3_NATIVE_WORLD
         s3_host_pc.extra.z = floatBitsToUint(uintBitsToFloat(pc.extra.z) * shadowed);
 #endif
@@ -2453,22 +2631,156 @@ void main() {
         }
     }
 #endif
+    // ==== weather ==== (research/modding/WEATHER.md) the clouds over the sky; on the world (not the skater, the board, the people, the
+    // props, water, glass or glow cards): the wet ground with its reflections (the previous frame's picture: host_weather_ssr) and
+    // snow lying where the sky is open above it; on everything the lightning's light, and the characters take the overcast's share
+    // (their own programs light them by the sun). Before the fog, which veils it all.
+    if (s3_on(OFF_WEATHER) && (s3_frame.host_weather.y > 0.0 || s3_frame.host_weather_ground.x > 0.0 || s3_frame.host_weather_ground.y > 0.0) &&
+        pc.mode.x == VIEW_LIT) {
+        // (Skate 1's and Skate 2's sky domes are drawn by their own formulas, not flagged as the sky: map.vert centres them on the eye)
+        const bool foreign_sky = (m2.w & FLAG_SKATE2_SKY) != 0u;
+        if (sky_pixel || foreign_sky) colour = host_weather_clouds(colour, sky_pixel ? sky_view : world_position - pc.camera_position.xyz);
+        else {
+            vec3 wn = dot(world_normal, world_normal) > 1e-8 ? normalize(world_normal) : vec3(0.0, 1.0, 0.0);
+            if (!gl_FrontFacing) wn = -wn;
+            bool ground = world_receiver && !glass && !host_emissive_material && m3.x != 41u && m3.x != 42u;
+#ifdef SKATE3_NATIVE_WORLD
+            ground = ground && !water_surface;
+#endif
+            const float up = smoothstep(0.35, 0.8, wn.y);
+            // (16 taps of the occlusion map: only where something can lie or be wet)
+            const float open = ground && (up > 0.0 || s3_frame.host_weather_ground.y > 0.0) ? host_weather_open(world_position) : 0.0;
+            // the overcast on a baked pixel: its own light with the sun's share dimmed and the sky's greyed (Dynamic Lighting's live path
+            // does this in host_dynamic_light instead). The lightmap gives the parts as host_dynamic_light reads them (open shade 0.12,
+            // a sunlit floor 0.45); the pixel is scaled by cloudy / sunny. The snow's light (level, Skate 3's scale whatever the world):
+            // the sky's share and half the dimmed sun's, so shaded snow under an overcast stays white. A Skate 1 / 2 lightmap that reads
+            // near zero here (Skate 2's light is in its terrain colour) gets a flat overcast instead.
+            float level = weather_light;
+            if (world_receiver && !host_dynamic && m.y != 0u && !host_emissive_material && s3_frame.host_weather.y > 0.0) {
+                const bool foreign = (m2.w & FLAG_SKATE2_LIGHTMAP) != 0u;
+                const vec3 lm = foreign ? lightmap : textureLod(sampler2D(textures[nonuniformEXT(m.y)], samplers[1]), lightmap_uv, 0.0).rgb;
+                const float foreign_scale = foreign ? host_foreign_baked_scale((m3.z & SKATE1_RAMP_BIT) != 0u) : 1.0;
+                const float baked = dot(lm * lm, vec3(0.2126, 0.7152, 0.0722)) * foreign_scale;
+                vec3 sun = s3_frame.host_sun.xyz;
+                if (sun.y < 0.0) sun = -sun;
+                const float ndl = max(dot(wn, sun), 0.0);
+                const float occlusion = clamp(baked / 0.12, 0.15, 1.0);
+                const float shadow = clamp((baked - 0.12) / max(0.33 * ndl, 0.02), 0.0, 1.0);
+                const float sunny = 0.45 * ndl * shadow + 0.16 * occlusion;
+                const float cloudy = 0.45 * ndl * shadow * s3_frame.host_weather_light.x + 0.16 * occlusion * s3_frame.host_weather_light.y;
+                const bool readable = !foreign || baked > 0.04;
+                const float ratio = readable ? cloudy / max(sunny, 0.02) : 0.25 * s3_frame.host_weather_light.x + 0.75 * s3_frame.host_weather_light.y * 0.62;
+                vec3 lin = host_tone_in(colour) * mix(1.0, ratio, s3_frame.host_weather.y);
+                lin = mix(lin, vec3(dot(lin, vec3(0.2126, 0.7152, 0.0722))), 0.3 * s3_frame.host_weather_light.w);
+                colour = tone_out(lin);
+                // (snow lies where the sky is open above it: the sky's light reaches it nearly whole whatever the lightmap's occlusion,
+                // which in Skate 1's lightmaps also carries the surface's own darkness)
+                level = readable ? mix(sunny, 0.225 * ndl * shadow * s3_frame.host_weather_light.x + 0.16 * max(occlusion, 0.8) * s3_frame.host_weather_light.y,
+                                       s3_frame.host_weather.y)
+                                 : 0.28;
+            }
+            const float wet = ground ? s3_frame.host_weather_ground.y * open : 0.0;
+            if (wet > 0.0) {
+                // standing water on flat ground in the low patches of a noise (more of it the wetter it is), the rest soaked darker
+                const float flat_up = smoothstep(0.9, 0.985, wn.y);
+                const float field = wx_fbm(world_position.xz * 0.16) + 0.25 * wx_noise(world_position.xz * 1.3);
+                const float puddle = flat_up * smoothstep(0.64, 0.71, field + 0.22 * (s3_frame.host_weather_ground.y - 1.0) + 0.1 * s3_frame.host_weather_ground.w) * wet;
+                vec3 lin = host_tone_in(colour);
+                lin *= mix(1.0, 0.45, wet * mix(0.4, 1.0, up)) * mix(1.0, 0.45, puddle); // water over the surface: darker, the reflection shows
+                // the reflecting surface: rain rings in the water, a little unevenness on the rest
+                vec3 rn = wn;
+                if (puddle > 0.0 && s3_frame.host_weather.x >= 2.0) {
+                    const vec2 slope = host_rain_ripples(world_position.xz, s3_frame.host_weather.z, 0.6 + 0.8 * s3_frame.host_weather_ground.w) * s3_frame.host_weather.y;
+                    rn = normalize(rn - vec3(slope.x, 0.0, slope.y) * puddle);
+                }
+                const vec2 bump = vec2(wx_noise(world_position.xz * 3.1), wx_noise(world_position.xz * 3.1 + 7.7)) - 0.5;
+                rn = normalize(rn + vec3(bump.x, 0.0, bump.y) * (0.035 * (1.0 - puddle)));
+                vec3 r = reflect(-to_camera, rn);
+                r.y = max(r.y, 0.02);
+                r = normalize(r);
+                const float fresnel = 0.02 + 0.98 * pow(1.0 - clamp(dot(rn, to_camera), 0.0, 1.0), 5.0);
+                // (shinier than water's own Fresnel alone at a skater's viewing angles: the user's wet floor is to read as shiny)
+                const float strength = wet * up * mix(0.18 + 0.6 * fresnel, mix(0.4, 1.0, fresnel), puddle);
+                if (strength > 0.03) {
+                    float found = 0.0;
+                    vec3 seen = vec3(0.0);
+                    if (pc.camera_position.w == 0.0) {
+                        const bool water = puddle > 0.5;
+                        seen = host_weather_ssr(world_position + wn * 0.02, r, water ? 0.0 : mix(0.03, 0.0, puddle), water ? 16 : 10, water ? 1.28 : 1.45, found);
+                    }
+                    // where the ray leaves the picture: the live cube (Live Reflections), else the clouds
+                    const vec3 away = s3_host_live_reflect ? textureLod(samplerCube(host_reflect_map, samplers[2]), r, 1.0 + 3.0 * (1.0 - puddle)).rgb
+                                                           : host_weather_clouds(s3_frame.host_weather_fog.rgb, r);
+                    lin = mix(lin, host_tone_in(mix(away, seen, found)), clamp(strength, 0.0, 1.0));
+                }
+                colour = tone_out(lin);
+            }
+            const float lying = ground ? s3_frame.host_weather_ground.x : 0.0;
+            if (lying > 0.0 && up * open > 0.0) {
+                // snow: where the sky is open above an upward face, broken up by a noise as it builds (a dusting first), with a fine grain
+                const float field = up * open * (0.62 + 0.38 * wx_fbm(world_position.xz * 0.45)) + 0.12 * (wx_noise(world_position.xz * 5.0) - 0.5);
+                const float threshold = 1.02 - lying;
+                const float snow = smoothstep(threshold, threshold + 0.1, field);
+                if (snow > 0.0) {
+                    // Lit by this pixel's own light (the overcast relight above, or Dynamic Lighting's live light) in Skate 3's scale (a
+                    // sunlit floor 0.45) whatever the world's own exposure (Skate 1 / 2 draw at 1, Skate 3 at 2.5): 0.8 x it keeps the
+                    // snow below the tone curve's white (the post pass's 1.41 gain on top) so its shading
+                    // still shows; the frame and user exposures as the world takes them. A baked pixel also takes the custom sky's tint
+                    // and the street lamps as the world receivers do above (colour *= sqrt(t^2 + lamps)); a live one its light's tint.
+                    const float light = level >= 0.0 ? level : 0.3;
+                    const float grain = 0.92 + 0.16 * wx_noise(world_position.xz * 2.3);
+                    vec3 snow_lin = vec3(0.9, 0.93, 0.98) * (0.8 * grain * light * exposure * exposure * s3_frame.host_exposure.x);
+                    if (!host_dynamic) {
+                        if (s3_on(OFF_SKY) && s3_frame.host_sky.x != 0.0 && s3_frame.host_sky.w > 0.0) {
+                            const vec3 t = host_sky_tint(wn);
+                            snow_lin *= t * t + (host_scene_refinements() ? vec3(0.006, 0.009, 0.014) * host_night() : vec3(0.0)) + host_lamp_share;
+                        } else snow_lin *= 1.0 + host_lamp_share;
+                    }
+                    vec3 snow_colour = tone_out(snow_lin);
+                    // the surface's darker lines (seams, cracks, edges) show faintly through
+                    snow_colour *= 0.86 + 0.14 * smoothstep(0.04, 0.45, dot(colour, vec3(0.2126, 0.7152, 0.0722)));
+                    if (host_dynamic) snow_colour *= host_light_tint;
+                    // glints of the ice crystals, twinkling with the view
+                    const float glint = step(0.997, wx_hash(floor(world_position.xz * 45.0) + floor(to_camera.xz * 9.0)));
+                    snow_colour = min(snow_colour + glint * 0.25 * clamp(light * 2.0, 0.0, 1.0), vec3(1.0));
+                    colour = mix(colour, snow_colour, snow);
+                }
+            }
+            // (diagnostic SKATE3_WEATHER_DEBUG: 1 open (green) / under cover (red), upward faces blue; 2 the light level x 2 (grey), red where
+            // the baked relight did not run)
+            if (s3_frame.host_weather_haze.w > 0.5)
+                colour = s3_frame.host_weather_haze.w < 1.5 ? (ground ? vec3(1.0 - open, open, up) : vec3(0.0, 0.0, 0.3))
+                                                           : (level < 0.0 ? vec3(1.0, 0.0, 0.0) : vec3(clamp(level * 2.0, 0.0, 1.0)));
+            const float flash = s3_frame.host_weather.w;
+            // the characters, props and the world's unlightmapped pieces (trees' own programs) take the overcast as a whole
+            const bool own_light = !world_receiver || (m.y == 0u && !host_dynamic && !host_emissive_material);
+            const float character_light = own_light ? mix(1.0, s3_frame.host_weather_light.z, s3_frame.host_weather.y) : 1.0;
+            if (flash > 0.0 || character_light != 1.0) {
+                const float facing = 0.3 + 0.7 * max(dot(wn, s3_frame.host_weather_flash.xyz), 0.0);
+                const float lit = flash * 3.2 * facing * (ground ? mix(0.4, 1.0, open) : 1.0);
+                colour = tone_out(host_tone_in(colour) * (character_light + lit) + vec3(0.8, 0.85, 1.0) * (0.012 * lit));
+            }
+        }
+    }
     if (s3_on(OFF_ATMOSPHERE) && pc.mode.x == VIEW_LIT) { // HOST mod Atmosphere: light bloom, then fog (the fog veils it)
         const vec3 view = sky_pixel ? sky_view : world_position - pc.camera_position.xyz;
         if (s3_frame.host_atmos.z > 0.0 && host_lamps_on > 0.0)
             colour += host_light_halo(view, host_lamps_on * s3_frame.host_atmos.z, sky_pixel);
         if (!sky_pixel) {
-            if (s3_frame.host_atmos.x != 0.0) {
+            if (s3_frame.host_atmos.x != 0.0 || host_weather_hazy()) {
                 const float fog = host_fog_amount(view);
                 if (fog > 0.0) colour = mix(colour, host_fog_colour(view), fog);
             }
-        } else if (s3_frame.host_atmos.x != 0.0) {
+        } else if (s3_frame.host_atmos.x != 0.0 || host_weather_hazy()) {
             // The sky dome: drawn around (camera x, skyAnchor, camera z); near the horizon it takes the same haze, so the fogged world
             // and the sky meet without a line.
             const float elevation = view.y / max(length(view), 1e-3);
             const int mode = int(s3_frame.host_atmos.x);
-            const float most = mode == 1 ? 0.6 : mode == 2 ? 0.75 : 0.88;
-            colour = mix(colour, host_fog_colour(view), most * (1.0 - smoothstep(-0.02, 0.1, elevation)));
+            float most = mode <= 0 ? 0.0 : mode == 1 ? 0.6 : mode == 2 ? 0.75 : 0.88;
+            // ==== weather ==== its haze is thicker, and reaches higher up the sky
+            const float weather_most = host_weather_hazy() ? s3_frame.host_weather_haze.y : 0.0;
+            const float band = 1.0 - smoothstep(-0.02, 0.1 + 0.15 * weather_most, elevation);
+            colour = mix(colour, host_fog_colour(view), (1.0 - (1.0 - most) * (1.0 - weather_most)) * band);
         }
     }
     // ==== glow cards ==== glare.default / godray.spotlight (HOST families 41 / 42, blended: renderer/src/visual_map.cpp). REFERENCE: the

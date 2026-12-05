@@ -31,7 +31,8 @@ set(SKATE3_SHADER_SOURCES
   shaders/blur.vert shaders/blur.frag shaders/bloom.frag shaders/paint_emission.frag shaders/present.frag
   shaders/park_mask.frag shaders/park_edge.frag shaders/blur_masked.frag shaders/fisheye.frag shaders/replay_fx.frag
   shaders/park_postfx.frag shaders/park_char_mark.frag shaders/ambient_occlusion.frag shaders/map_depth.frag
-  shaders/shadow_caster_alpha.vert shaders/shadow_caster_alpha.frag)
+  shaders/shadow_caster_alpha.vert shaders/shadow_caster_alpha.frag
+  shaders/weather_fall.vert shaders/weather_fall.frag shaders/weather_bolt.vert shaders/weather_bolt.frag)
 set(SKATE3_SHADER_OUT "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 set(SKATE3_PAINT_GLSL "${CMAKE_CURRENT_SOURCE_DIR}/shaders/paint_glow.glsl")
 set(SKATE3_SHADER_HEADERS)
@@ -110,6 +111,9 @@ foreach(shader IN LISTS SKATE3_SHADER_SOURCES)
   set(_shader_dependencies ${SKATE3_NATIVE_CHARACTER_DEPENDENCY})
   if(name STREQUAL "paint_emission.frag")
     list(APPEND _shader_dependencies "${SKATE3_PAINT_GLSL}")
+  endif()
+  if(name MATCHES "^weather_")
+    list(APPEND _shader_dependencies "${CMAKE_CURRENT_SOURCE_DIR}/shaders/weather.glsl")
   endif()
   add_custom_command(
     OUTPUT "${out}"

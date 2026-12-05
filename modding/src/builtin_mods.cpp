@@ -370,6 +370,10 @@ class GraphicsOverhaul final : public Mod {
         bool water_ocean = true;
         int water_reflections = 2;
         bool water_fine = true, water_foam = true, water_caustics = true, water_glitter = true, water_whitecaps = true, water_crest = true;
+        // Weather (render/host_sky.hpp HostLighting::weather, research/modding/WEATHER.md): "clear", "snow", "rain" or "storm"; its
+        // intensity 1..10 (5 = the default)
+        std::string weather = "clear";
+        double weather_level = 5;
     } cfg_;
     struct WaterPreset { const char* name; bool ocean; int reflections; bool fine, foam, caustics, glitter, whitecaps, crest; };
     static constexpr WaterPreset kWaterPresets[] = {
@@ -414,6 +418,7 @@ class GraphicsOverhaul final : public Mod {
     static constexpr const char* kLampModes[] = {"auto", "on", "off"};
     static constexpr const char* kSeasons[] = {"original", "spring", "summer", "autumn", "winter"};
     static constexpr const char* kFogModes[] = {"off", "light", "medium", "heavy"};
+    static constexpr const char* kWeathers[] = {"clear", "snow", "rain", "storm"};
     struct SavedPreset { std::string name; fs::path file; };
     static constexpr std::size_t kPresetNameLength = 24;
     std::vector<SavedPreset> presets_;
@@ -497,6 +502,7 @@ class GraphicsOverhaul final : public Mod {
         file.set("water_ocean", cfg_.water_ocean); file.set("water_reflection_detail", static_cast<double>(cfg_.water_reflections));
         file.set("water_fine_waves", cfg_.water_fine); file.set("water_shore_foam", cfg_.water_foam); file.set("water_caustics", cfg_.water_caustics);
         file.set("water_glitter", cfg_.water_glitter); file.set("water_whitecaps", cfg_.water_whitecaps); file.set("water_crest_light", cfg_.water_crest);
+        file.set("weather", cfg_.weather); file.set("weather_intensity", cfg_.weather_level); // (optional in a preset: one saved before them is Clear)
     }
     void read_appearance(const Storage& file) {
         const auto number = [&](const char* key, double fallback) {
@@ -529,6 +535,8 @@ class GraphicsOverhaul final : public Mod {
         cfg_.water_glitter = file.flag("water_glitter", true);
         cfg_.water_whitecaps = file.flag("water_whitecaps", true);
         cfg_.water_crest = file.flag("water_crest_light", true);
+        cfg_.weather = file.text("weather", "clear");
+        cfg_.weather_level = std::clamp(number("weather_intensity", 5), 1.0, 10.0);
     }
     void save() {
         write_appearance(storage);
@@ -646,7 +654,8 @@ class GraphicsOverhaul final : public Mod {
         write_appearance(expected);
         if (preset.number("format", 0.0) != 1.0 ||
             !std::all_of(expected.values.begin(), expected.values.end(), [&](const auto& entry) {
-                return entry.first == "water_shader" || preset.find(entry.first, entry.second.front()) != nullptr;
+                return entry.first == "water_shader" || entry.first == "weather" || entry.first == "weather_intensity" ||
+                       preset.find(entry.first, entry.second.front()) != nullptr;
             })) {
             preset_status_ = "Invalid preset";
             return;
@@ -702,6 +711,8 @@ class GraphicsOverhaul final : public Mod {
         g.water_crest_light = cfg_.water_crest;
         g.light_bloom = static_cast<float>(std::clamp(cfg_.bloom / 5.0, 0.0, 2.0));
         g.fog = index_of(kFogModes, cfg_.fog, g.fog);
+        g.weather = index_of(kWeathers, cfg_.weather, 0);
+        g.weather_intensity = static_cast<float>(std::clamp(cfg_.weather_level, 1.0, 10.0) / 10.0);
         const int mode = cfg_.lamp_editor ? 1 : index_of(kLampModes, cfg_.lamps, 0); // both editors light the lamps (painted bulbs too) // kLampModes order -> street_lamps 1 auto, 2 on, 0 off
         g.street_lamps = mode == 0 ? 1 : mode == 1 ? 2 : 0;
         g.lamp_brightness = static_cast<float>(std::clamp(cfg_.lamp_level / 5.0, 0.0, 4.0));
@@ -1777,6 +1788,11 @@ public:
             slider_row("Sky Brightness", -8, 2, 1, [this] { return cfg_.brightness; }, // 0 (automatic) at 80 %: above it was blinding
                        [this](double n) { cfg_.brightness = n; save(); apply(); }),
             mode_row("Fog", &Settings::fog, kFogModes, {"Off", "Light", "Medium", "Heavy"}),
+            // ==== weather ==== (research/modding/WEATHER.md) presentation only: falling snow / rain, snow lying, a wet shiny ground,
+            // lightning and thunder; the sky clouds over and the sun dims
+            mode_row("Weather", &Settings::weather, kWeathers, {"Clear", "Snow", "Rain", "Thunderstorm"}),
+            slider_row("Weather Intensity", 1, 10, 1, [this] { return cfg_.weather_level; },
+                       [this](double n) { cfg_.weather_level = n; save(); apply(); }),
         }));
         // Water (the sea's shader, research/WATER.md 7c): it draws with Live Reflections on (the same switch as in Enhancements).
         // Water Shader off (Water Quality Off): the game's own water, whatever the rest of the page and Live Reflections say.
@@ -1828,6 +1844,7 @@ public:
         g.live_reflections = retail.live_reflections; g.subsurface_skin = retail.subsurface_skin; g.neon_indicators = retail.neon_indicators;
         g.surface_detail = retail.surface_detail; g.ambient_occlusion = retail.ambient_occlusion;
         g.fog = retail.fog; g.light_bloom = retail.light_bloom;
+        g.weather = retail.weather; g.weather_intensity = retail.weather_intensity;
         g.scene_refinements = retail.scene_refinements; g.foliage_season = retail.foliage_season;
         g.debug_camera = false;
         assets::set_host_graphics(g);
@@ -2378,10 +2395,10 @@ const std::vector<Entry>& entries() {
             "Your own PNG, JPEG and MP4 graphics on shirts, decks and hats: drop them on the game while Edit Skater is open, then pick them "
             "under Custom Logos. The pictures are tattoos too (Custom Tattoos). Also adds Control Settings > Mouse Lock.",
             make_mod<CustomLogos>);
-        add("graphics-overhaul", "graphics_overhaul", "Graphics Overhaul", "1.12.0",
+        add("graphics-overhaul", "graphics_overhaul", "Graphics Overhaul", "1.13.0",
             "Dynamic lighting and shadows, custom HDRI skies (drop an .hdr or .exr on the game), street lamps that light up at night, live "
             "reflections, a sea shader for the harbours, skin that scatters light, challenge arrows as glowing neon tubes, a street lamp "
-            "and spotlight editor, fog and light bloom. Game Settings > Mods > Graphics Overhaul.",
+            "and spotlight editor, fog and light bloom, and weather: snow, rain and thunderstorms. Game Settings > Mods > Graphics Overhaul.",
             make_mod<GraphicsOverhaul>);
         add("hud-colours", "hud_colours", "HUD Colours", "1.0.0",
             "Recolour the HUD and every menu: text colour, glow colour and glow strength (Game Settings > Mods > HUD Colours).", make_mod<HudColours>);

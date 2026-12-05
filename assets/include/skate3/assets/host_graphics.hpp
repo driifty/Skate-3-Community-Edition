@@ -51,10 +51,16 @@ struct HostGraphics {
     bool water_ocean = true;
     int water_reflection_detail = 2;
     bool water_fine_waves = true, water_shore_foam = true, water_caustics = true, water_glitter = true, water_whitecaps = true, water_crest_light = true;
+    // Weather (render/host_sky.hpp HostLighting::weather): 0 clear, 1 snow, 2 rain, 3 thunderstorm; intensity 0.1..1
+    int weather = 0;
+    float weather_intensity = 0.5f;
     bool operator==(const HostGraphics&) const = default;
 };
 HostGraphics host_graphics();
 void set_host_graphics(const HostGraphics&);
+// ==== weather ==== a test run's weather (main.cpp --weather KIND[,LEVEL]): {kind 0..3, intensity 0.1..1} over the mod's setting, mods
+// on or off; nullopt = the mod's.
+void set_weather_override(std::optional<std::pair<int, float>> weather);
 // HOST (the Skater Trail mod, modding/src/builtin_mods.cpp): a neon light trail behind the player's board; main.cpp records the board's
 // path and draws it as a neon path (render/ui.hpp NeonPath) with its bloom and light. Off until the mod turns it on.
 struct HostSkaterTrail {

@@ -91,7 +91,34 @@ struct HostLighting {
         int reflection_detail = 2;
         bool fine_waves = true, shore_foam = true, caustics = true, glitter = true, whitecaps = true, crest_light = true;
     } water;
+    // ==== weather ==== (Graphics Overhaul > Sky & Fog: Weather, Weather Intensity; research/modding/WEATHER.md). Presentation only:
+    // nothing the simulation reads. kind: 0 clear, 1 snow, 2 rain, 3 thunderstorm; intensity 0.1..1 (the slider's 1..10).
+    // What the renderer draws each frame (how much has built up, the lightning) is HostWeatherFrame below, from WeatherSystem.
+    struct Weather {
+        int kind = 0;
+        float intensity = 0.5f;
+    } weather;
 };
+// ==== weather ==== the weather this frame (render/weather.hpp WeatherSystem::update, main thread, once a frame; the renderer reads it).
+// kind: what falls (kept while it fades out after a change); amount 0..1: how much falls (and the overcast); snow / wet 0..1: snow lying
+// and the wet ground (build up slower than the fall, also go slower); time: the weather's own clock (seconds); flash: the lightning's
+// light on the scene and the clouds now (0 none, about 1 a near strike); flash_dir: toward it (unit, world); bolt: a bolt is visible:
+// its foot (world, on the ground far away), the cloud base height above it, its seed (shape) and how bright (0..1).
+struct HostWeatherFrame {
+    int kind = 0;
+    float intensity = 0.5f;
+    float amount = 0.f, snow = 0.f, wet = 0.f, time = 0.f;
+    float flash = 0.f;
+    std::array<float, 3> flash_dir{0.f, 1.f, 0.f};
+    bool bolt = false;
+    std::array<float, 3> bolt_foot{};
+    float bolt_top = 0.f, bolt_light = 0.f;
+    std::uint32_t bolt_seed = 0;
+};
+inline std::mutex& host_weather_mutex() { static std::mutex m; return m; }
+inline HostWeatherFrame& host_weather_storage() { static HostWeatherFrame w; return w; }
+inline HostWeatherFrame host_weather_frame() { std::scoped_lock lock(host_weather_mutex()); return host_weather_storage(); }
+inline void set_host_weather_frame(const HostWeatherFrame& w) { std::scoped_lock lock(host_weather_mutex()); host_weather_storage() = w; }
 inline std::mutex& host_sky_mutex() { static std::mutex m; return m; }
 inline HostLighting& host_lighting_storage() { static HostLighting l; return l; }
 inline std::shared_ptr<const HostSkyImage>& host_sky_image_storage() { static std::shared_ptr<const HostSkyImage> i; return i; }
@@ -204,6 +231,11 @@ inline HostLighting host_lighting() {
     return host_performance_mode() ? performance_host_lighting() : published_host_lighting();
 }
 inline void set_host_lighting(const HostLighting& l) { std::scoped_lock lock(host_sky_mutex()); host_lighting_storage() = l; }
+// ==== weather ==== what the renderer draws: none for a picture (GameRendererScope) or in Performance Mode, else the weather system's.
+inline HostWeatherFrame host_weather() {
+    if (host_game_renderer() || host_performance_mode()) return {};
+    return host_weather_frame();
+}
 // The lamps in use: a mod's list for this district when it set one, else the detected ones.
 inline std::shared_ptr<const HostLamps> host_lamps() {
     if (host_game_renderer()) return nullptr; // ==== skater photo ==== GameRendererScope

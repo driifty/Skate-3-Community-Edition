@@ -518,6 +518,24 @@ int main() {
         press(assets::FeInput::right);
         check(assets::host_graphics().fog == 2 && has(u"Medium"), "Right on Fog picks Medium");
         press(assets::FeInput::left);
+        // ==== weather ==== (research/modding/WEATHER.md) Weather and Weather Intensity under Fog, Clear by default
+        check(has(u"Weather") && has(u"Weather Intensity") && has(u"Clear") && render::host_lighting().weather.kind == 0 &&
+                  graphics_panel_fits(), "Sky & Fog has Weather (Clear by default) and Weather Intensity within the viewport");
+        press(assets::FeInput::down); // Weather
+        press(assets::FeInput::right); // Snow
+        press(assets::FeInput::right); // Rain
+        check(render::host_lighting().weather.kind == 2 && has(u"Rain") &&
+                  read(priv / "mod-data" / "graphics-overhaul" / "storage.txt").find("weather\ts:rain") != std::string::npos,
+              "Right twice on Weather picks Rain, published and saved");
+        press(assets::FeInput::right); // Thunderstorm
+        check(render::host_lighting().weather.kind == 3 && has(u"Thunderstorm"), "then Thunderstorm");
+        press(assets::FeInput::down); // Weather Intensity
+        press(assets::FeInput::right);
+        check(std::abs(render::host_lighting().weather.intensity - 0.6f) < 1e-4f, "Right on Weather Intensity: 6 of 10");
+        press(assets::FeInput::left);
+        press(assets::FeInput::up);
+        press(assets::FeInput::right); // back round to Clear
+        check(render::host_lighting().weather.kind == 0, "Weather wraps round to Clear");
 
         // ==== the ocean ==== the Water section: quality presets over the sea's parts, each still switchable (research/WATER.md 7c)
         open_graphics_section(GraphicsSection::water);

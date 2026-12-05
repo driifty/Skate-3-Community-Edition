@@ -110,6 +110,8 @@ namespace party_ghost = skate3::viewer::party_ghost;
 #include "cas_live_skater.hpp" // ==== Create-A-Skater ====
 #include "custom_logo_drop.hpp"
 #include "skate3/assets/host_graphics.hpp" // HOST: lighting, custom skies, debug camera and mouse lock (driven by mods)
+#include "skate3/render/weather.hpp" // ==== weather ==== (research/modding/WEATHER.md)
+#include "weather_sound.hpp" // ==== weather ==== the thunder and the rain (through the audio engine)
 #include "skate3/modding/mod_manager.hpp"   // HOST: the Community Edition mods (docs/MODDING.md)
 #include "skate3/modding/windows_media.hpp" // HOST: the Media Controls mod's connection to Windows' media session
 #include "skate3/modding/realistic_mod.hpp" // HOST: the Realistic Mod's request (Skater XL-style physics, docs/MODDING.md)
@@ -2717,6 +2719,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(!(in>>v.x>>c1>>v.y>>c2>>v.z)||c1!=','||c2!=','||!std::isfinite(v.x)||!std::isfinite(v.y)||!std::isfinite(v.z))throw std::invalid_argument("expected X,Y,Z: "+text);return v;};
         float steer_degrees=profile.board?profile.board->truck_twist_angle_degrees:0.f;
         bool start_paused=false;
+        // ==== weather ==== test aids (research/modding/WEATHER.md): --weather KIND[,LEVEL] (clear / snow / rain / storm, 1..10) over the
+        // Graphics Overhaul's setting, mods on or off; --weather-strike SECONDS[,METRES[,DEGREES]]: a lightning strike that many seconds
+        // into the scene (the weather's clock), at that distance and bearing (from +z, about +y)
+        std::optional<std::pair<int,float>> weather_arg;
+        struct WeatherStrikeArg{float at=0.f,distance=1500.f,degrees=0.f;};std::optional<WeatherStrikeArg> weather_strike_arg;
         bool online_speed=false; // ==== playtest ==== config.ini online_speed (on when the file has no such key) / --online-speed (playtest_config.hpp)
         double online_speed_percent=playtest_config::default_online_speed_percent; // [dev] online_speed_percent / --online-speed-percent
         bool debug_camera_enabled=false; // ==== playtest ==== [dev] debug_camera / --debug-camera: F2 flies a controller camera
@@ -3390,6 +3397,17 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if (arg == "--no-board-shadow") { options.board_shadow = false; continue; }
             if (arg == "--no-dynamic-shadows") { options.dynamic_shadows = false; continue; }
             if (arg == "--start-paused") { start_paused = true; continue; }
+            if(arg=="--weather"&&i+1<argc){ // ==== weather ==== KIND[,LEVEL]
+                const std::string v=argv[++i];const auto comma=v.find(',');const std::string kind=v.substr(0,comma);
+                const int k=kind=="clear"?0:kind=="snow"?1:kind=="rain"?2:kind=="storm"||kind=="thunderstorm"?3:-1;
+                if(k<0)throw std::invalid_argument("--weather expects clear, snow, rain or storm[,1..10]: "+v);
+                const float level=comma==std::string::npos?5.f:std::stof(v.substr(comma+1));
+                weather_arg=std::pair{k,std::clamp(level,1.f,10.f)/10.f};continue;}
+            if(arg=="--weather-strike"&&i+1<argc){ // ==== weather ==== SECONDS[,METRES[,DEGREES]]
+                const std::string v=argv[++i];WeatherStrikeArg w;char c1=0,c2=0;std::istringstream in(v);in>>w.at;
+                if(in>>c1)in>>w.distance;if(in>>c2)in>>w.degrees;
+                if(!std::isfinite(w.at)||!std::isfinite(w.distance)||w.distance<=0.f)throw std::invalid_argument("--weather-strike expects SECONDS[,METRES[,DEGREES]]: "+v);
+                weather_strike_arg=w;continue;}
             if (arg == "--pick-test") { options.pick_test = true; continue; }
             if (arg == "--no-controller") { controller_enabled = false; continue; }
             // ==== controllers ==== --input-configs DIR (RPCS3's input_configs layout; default: input_configs next to the exe),
@@ -5657,6 +5675,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // ==== mods ==== the Community Edition mods (docs/MODDING.md), built into the game; the player's mod files are in local/ under the
         // working directory. One manager per scene (it starts the mods again; their settings live in their own storage).
         skate3::modding::ModManager mod_manager;
+        // ==== weather ==== one weather system a scene (render/weather.hpp): it starts at the setting's full amount (no build-up to
+        // wait for after a load), its own random numbers (never the game's); its thunder and rain through the audio engine
+        skate3::render::WeatherSystem weather_system;
+        std::optional<WeatherStrikeArg> weather_strike=weather_strike_arg;
+        double weather_clock=0.0;
+        assets::set_weather_override(weather_arg);
+        viewer::weather_sound::Player weather_sound(!menu_options.mute_audio);
         for(const auto& [id,on]:mod_launcher)mod_manager.set_launcher_choice(id,on);   // config.ini [mods] / --mod
         for(const auto& [id,on]:g_session_mods)mod_manager.set_launcher_choice(id,on); // switched in the game this launch
         mod_manager.on_choice([&](const skate3::modding::ModInfo& mod){ // Game Settings > Mods > Enabled: kept for the launch, written to config.ini
@@ -15595,6 +15620,29 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(transition_frames==60)std::cout<<"LOADING arrival max_gap_ms="<<transition_max_ms<<'\n';
             }
             const double frame_seconds = std::min(raw_frame_seconds, 0.25);
+            { // ==== weather ==== (render/weather.hpp; research/modding/WEATHER.md) its clock, how much has built up and the lightning, for the
+              // renderer (render::set_host_weather_frame); the thunder due now and the rain's level to the sound. Presentation only.
+                auto setting=skate3::render::published_host_lighting().weather;
+                if(skate3::render::host_performance_mode())setting.kind=0; // Performance Mode draws no weather: none heard either
+                const double weather_step=options.screenshot?1.0/60.0:frame_seconds;
+                weather_clock+=weather_step;
+                const auto weather_cam=viewer.camera();
+                if(weather_strike&&weather_clock>=weather_strike->at){ // its bearing from the camera's view (0 = straight ahead)
+                    const auto ahead=weather_cam.forward();
+                    weather_system.force_strike(weather_strike->distance,std::atan2(ahead.x,ahead.z)+weather_strike->degrees*3.14159265f/180.f);
+                    std::cout<<"WEATHER forced strike at "<<weather_clock<<" s: "<<weather_strike->distance<<" m, "<<weather_strike->degrees<<" degrees from the view\n";
+                    weather_strike.reset();}
+                const auto thunder=weather_system.update(weather_step,setting,{weather_cam.position.x,weather_cam.position.y,weather_cam.position.z});
+                const auto weather_frame=weather_system.frame();
+                skate3::render::set_host_weather_frame(weather_frame);
+                const float sfx=menu?std::clamp(menu->game_settings().sfx_volume,0.f,1.f):1.f;
+                const auto right=weather_cam.right();
+                for(const auto& t:thunder){
+                    std::cout<<"WEATHER thunder at "<<weather_clock<<" s: strike "<<t.distance<<" m away ("<<t.distance/skate3::render::weather_speed_of_sound
+                             <<" s after its flash), loudness "<<t.loudness<<(t.nearby?" near":" far")<<'\n';
+                    weather_sound.thunder(t,{right.x,right.y,right.z},sfx);}
+                weather_sound.update(weather_frame,sfx);
+            }
             // ==== HUD timers ==== display times in seconds, not presented frames (the game runs far above 60 fps: the OWNED stamp's
             // 186 frames were 0.5 s at ~350 fps, user's clip 2026-11-21); --screenshot runs step 1/60 s a frame as their scripts expect.
             hud_clock += options.screenshot ? 1.0 / 60.0 : frame_seconds;
