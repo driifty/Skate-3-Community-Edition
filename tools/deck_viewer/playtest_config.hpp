@@ -146,6 +146,7 @@ struct Config {
     std::optional<bool> online_speed;
     std::optional<bool> world_dmos;            // unset = on (world_dmos::enabled's default)
     std::optional<float> online_speed_percent; // [dev]
+    bool online_speed_percent_legacy = false;  // [dev] the file names the old default 3.33 (read as 2.5): upgrade_legacy_online_speed
     std::optional<bool> debug_camera;          // [dev]
     std::optional<std::string> controller_profile; // [controls]
     std::optional<bool> pad_trace;                 // [controls]
@@ -489,6 +490,7 @@ inline Config load(const std::filesystem::path& path) {
                 // every config.ini written before 2026-12-05 names the old default (TU3's 62 Hz): it reads as today's (61.5 Hz)
                 if (std::abs(percent - static_cast<float>(legacy_online_speed_percent)) < 0.001f) {
                     config.online_speed_percent = static_cast<float>(default_online_speed_percent);
+                    config.online_speed_percent_legacy = true;
                     std::cout << "CONFIG line " << number << ": online_speed_percent 3.33 is the old default: "
                               << default_online_speed_percent << " (61.5 Hz, the Skate 2 port's Online Speed)\n";
                 }
@@ -752,6 +754,132 @@ inline bool save_setting(const std::filesystem::path& path, std::string_view key
         return false;
     }
     std::cout << "CONFIG " << path.string() << ": " << assignment << " saved\n";
+    return true;
+}
+
+// ==== online speed ==== the template's own lines for a key: its assignment ("online_speed_percent = 2.5") and the comment lines
+// right above it (no line ends), as default_text has them.
+struct TemplateKey { std::string assignment; std::vector<std::string> comment; };
+inline TemplateKey template_key(std::string_view key) {
+    std::vector<std::string> lines;
+    for (std::size_t at = 0; at < std::string_view(default_text).size();) {
+        const std::string_view text(default_text);
+        const auto end = text.find('\n', at);
+        lines.emplace_back(text.substr(at, end == std::string_view::npos ? std::string_view::npos : end - at));
+        at = end == std::string_view::npos ? text.size() : end + 1;
+    }
+    TemplateKey found;
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        const auto equals = lines[i].find('=');
+        if (lines[i].empty() || lines[i].front() == '#' || equals == std::string::npos || trim(lines[i].substr(0, equals)) != key) continue;
+        found.assignment = lines[i];
+        std::size_t first = i;
+        while (first > 0 && !lines[first - 1].empty() && lines[first - 1].front() == '#') --first;
+        found.comment.assign(lines.begin() + static_cast<std::ptrdiff_t>(first), lines.begin() + static_cast<std::ptrdiff_t>(i));
+        break;
+    }
+    return found;
+}
+
+// ==== online speed ==== (user, 2026-12-05: "does this add the new 2.5% online speed to the config cause ovs alot of people are just
+// gonna switch the exe", then "Yes, do it") Every config.ini written before 2026-12-05 has online_speed_percent = 3.33, the old
+// default, under a comment calling it the real game online, and "the game runs 3.3% faster" over online_speed. load() reads the
+// 3.33 as 2.5 already; this rewrites the file as today's template has those lines, so the launcher (which shows the file and its
+// comments) says what the game plays: the value becomes the template's 2.5 (an inline comment stays), and the comment over each of
+// the two keys becomes the template's when it is the old template's own (one the player wrote is kept). Only a file whose
+// online_speed_percent is 3.33 is touched; every other line is kept, CRLF or LF as the file has it. True when the file changed.
+inline bool upgrade_legacy_online_speed(const std::filesystem::path& path) {
+    std::vector<std::string> lines;
+    {
+        skate3::io::ifstream in(path, std::ios::binary);
+        if (!in) return false;
+        std::string line;
+        while (std::getline(in, line)) lines.push_back(line);
+        if (!in.eof()) return false;
+    }
+    const bool crlf = !lines.empty() && !lines.front().empty() && lines.front().back() == '\r';
+    const std::string eol = crlf ? "\r" : "";
+    const auto key_of = [](const std::string& line) {
+        const std::string active = trim(line.substr(0, line.find_first_of("#;")));
+        const auto equals = active.find('=');
+        return equals == std::string::npos ? std::string() : trim(active.substr(0, equals));
+    };
+    // the comment lines right above line i (a run of '#' lines)
+    const auto comment_above = [&](std::size_t i) {
+        std::size_t first = i;
+        while (first > 0) {
+            const std::string above = trim(lines[first - 1]);
+            if (above.empty() || above.front() != '#') break;
+            --first;
+        }
+        return first;
+    };
+    const auto comment_text = [&](std::size_t first, std::size_t end) {
+        std::string text;
+        for (std::size_t j = first; j < end; ++j) text += lines[j] + '\n';
+        return text;
+    };
+    struct Edit { std::size_t first, end; std::vector<std::string> with; };
+    std::vector<Edit> edits;
+    bool legacy = false;
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        const std::string key = key_of(lines[i]);
+        if (key == "online_speed_percent") {
+            const std::string active = trim(lines[i].substr(0, lines[i].find_first_of("#;")));
+            const std::string value = trim(active.substr(active.find('=') + 1));
+            try {
+                std::size_t used = 0;
+                const float percent = std::stof(value, &used);
+                if (used != value.size() || std::abs(percent - static_cast<float>(legacy_online_speed_percent)) >= 0.001f) continue;
+            } catch (const std::exception&) { continue; }
+            legacy = true;
+            const auto t = template_key(key);
+            std::string rebuilt = t.assignment;
+            if (const auto comment = lines[i].find_first_of("#;"); comment != std::string::npos) {
+                std::string tail = lines[i].substr(comment);
+                if (!tail.empty() && tail.back() == '\r') tail.pop_back();
+                rebuilt += "  " + tail;
+            }
+            const std::size_t first = comment_above(i);
+            const bool old_comment = comment_text(first, i).find("3.33 = the real game online (its timer runs at 62 Hz") != std::string::npos;
+            std::vector<std::string> with = old_comment ? t.comment : std::vector<std::string>(lines.begin() + static_cast<std::ptrdiff_t>(first), lines.begin() + static_cast<std::ptrdiff_t>(i));
+            if (old_comment) for (auto& l : with) l += eol;
+            with.push_back(rebuilt + eol);
+            edits.push_back({first, i + 1, std::move(with)});
+        } else if (key == "online_speed") {
+            const std::size_t first = comment_above(i);
+            if (comment_text(first, i).find("the game runs 3.3% faster") == std::string::npos) continue;
+            std::vector<std::string> with = template_key(key).comment;
+            for (auto& l : with) l += eol;
+            edits.push_back({first, i, std::move(with)});
+        }
+    }
+    if (!legacy) return false;
+    std::sort(edits.begin(), edits.end(), [](const Edit& a, const Edit& b) { return a.first > b.first; });
+    for (const auto& e : edits) {
+        lines.erase(lines.begin() + static_cast<std::ptrdiff_t>(e.first), lines.begin() + static_cast<std::ptrdiff_t>(e.end));
+        lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(e.first), e.with.begin(), e.with.end());
+    }
+    std::filesystem::path temp = path;
+    temp += ".tmp";
+    {
+        skate3::io::ofstream out(temp, std::ios::binary | std::ios::trunc);
+        for (const auto& line : lines) out << line << '\n';
+        if (!out) {
+            std::cout << "CONFIG " << temp.string() << ": not writable, online_speed_percent not upgraded\n";
+            return false;
+        }
+    }
+    std::error_code error;
+    skate3::io::rename(temp, path, error);
+    if (error) {
+        skate3::io::remove(temp, error);
+        std::cout << "CONFIG " << path.string() << ": could not replace the file, online_speed_percent not upgraded\n";
+        return false;
+    }
+    std::cout << "CONFIG " << path.string() << ": online_speed_percent 3.33 (the old default) rewritten as "
+              << trim(template_key("online_speed_percent").assignment.substr(template_key("online_speed_percent").assignment.find('=') + 1))
+              << ", with today's online speed comments\n";
     return true;
 }
 
