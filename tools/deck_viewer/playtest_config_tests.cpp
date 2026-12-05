@@ -276,6 +276,50 @@ int main() {
         config = pc::load(mods);
         require(config.mods.empty(), "a bad mod value is ignored");
 
+        // ==== online speed ==== a config.ini of before 2026-12-05 (the old template's lines, CRLF as the launcher writes them):
+        // load reads 3.33 as 2.5 and flags it; upgrade_legacy_online_speed rewrites the value and both old comments as today's
+        // template, keeps every other line, and is a no-op afterwards and on any other value.
+        {
+            const std::string old_text =
+                "max_fps = 300\r\n"
+                "\r\n"
+                "# Online speed (on / off): the game runs 3.3% faster, like the real game online (and the comp community's mod).\r\n"
+                "online_speed = on\r\n"
+                "\r\n"
+                "[dev]\r\n"
+                "# How much faster online_speed runs the game, in percent. 3.33 = the real game online (its timer runs at 62 Hz\r\n"
+                "# instead of 60), 3.17 = the S3Native comp menu (16154 us frame period), 1.56 = the RPCS3 trainer byte (16410 us).\r\n"
+                "online_speed_percent = 3.33\r\n"
+                "debug_camera = off\r\n";
+            const auto old_file = dir / "old_online_speed.ini";
+            write_bytes(old_file, old_text);
+            auto old_config = pc::load(old_file);
+            require(old_config.online_speed_percent_legacy && old_config.online_speed_percent &&
+                    std::fabs(*old_config.online_speed_percent - 2.5f) < 1e-4f, "3.33 reads as 2.5 and is flagged");
+            require(pc::upgrade_legacy_online_speed(old_file), "the old file is upgraded");
+            const std::string upgraded = read_bytes(old_file);
+            const auto t_speed = pc::template_key("online_speed"), t_percent = pc::template_key("online_speed_percent");
+            require(t_speed.comment.size() == 1 && t_percent.comment.size() == 2 && t_percent.assignment == "online_speed_percent = 2.5",
+                    "the template's lines are found");
+            const std::string expected = "max_fps = 300\r\n\r\n" + t_speed.comment[0] + "\r\nonline_speed = on\r\n\r\n[dev]\r\n" +
+                                         t_percent.comment[0] + "\r\n" + t_percent.comment[1] + "\r\nonline_speed_percent = 2.5\r\ndebug_camera = off\r\n";
+            require(upgraded == expected, "the value and both comments are today's, every other line and CRLF kept");
+            require(upgraded.find("3.3% faster") == std::string::npos && upgraded.find("2.5% faster") != std::string::npos, "the launcher shows 2.5%");
+            old_config = pc::load(old_file);
+            require(!old_config.online_speed_percent_legacy && old_config.online_speed_percent && *old_config.online_speed_percent == 2.5f &&
+                    old_config.max_fps && *old_config.max_fps == 300.f && old_config.debug_camera && !*old_config.debug_camera, "read back as 2.5");
+            require(!pc::upgrade_legacy_online_speed(old_file) && read_bytes(old_file) == expected, "a second run changes nothing");
+            // a player's own comment and an inline comment stay; another value is the player's and is never touched
+            write_bytes(old_file, "# my comp setting\nonline_speed_percent = 3.33  # keep\n");
+            require(pc::upgrade_legacy_online_speed(old_file) && read_bytes(old_file) == "# my comp setting\nonline_speed_percent = 2.5  # keep\n",
+                    "own comments stay, LF kept");
+            write_bytes(old_file, old_text);
+            const std::string custom = std::string(old_text).replace(old_text.find("= 3.33"), 6, "= 3.17");
+            write_bytes(old_file, custom);
+            require(!pc::load(old_file).online_speed_percent_legacy && !pc::upgrade_legacy_online_speed(old_file) && read_bytes(old_file) == custom,
+                    "3.17 is the player's: untouched");
+        }
+
         std::filesystem::remove_all(dir);
         std::cout << "playtest_config_tests: " << checks << " checks passed\n";
         return 0;

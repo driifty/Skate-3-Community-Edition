@@ -3497,6 +3497,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if (arg == "--gpu-limit" && i + 1 < argc) { gpu_limit = std::clamp(std::stof(argv[++i]), 0.f, 100.f); continue; } // ==== gpu load ====
             if(arg=="--config"&&i+1<argc){ // ==== playtest ==== the testers' config.ini next to run.bat (playtest_config.hpp)
                 const auto config=playtest_config::load(argv[++i]);
+                // ==== online speed ==== a file of before 2026-12-05 (online_speed_percent = 3.33, read as 2.5) is rewritten as today's
+                // template once, so the launcher shows the 2.5 the game plays (user: "alot of people are just gonna switch the exe")
+                if(config.online_speed_percent_legacy)playtest_config::upgrade_legacy_online_speed(argv[i]);
                 if(config.max_fps)options.max_frame_rate=*config.max_fps;
                 if(config.vsync)vsync_config=*config.vsync;                       // ==== gpu load ====
                 else playtest_config::save_setting(argv[i],"vsync","on",playtest_config::vsync_description); // ==== vsync switch ==== once, so the launcher lists it

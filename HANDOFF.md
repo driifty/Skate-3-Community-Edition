@@ -1,3 +1,18 @@
+OLD CONFIG.INI'S ONLINE SPEED REWRITTEN AS 2.5 (2026-12-05, branch `online-speed-config` from CE main 89bf6b16, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-input-delay; user: "does this add the new 2.5% online speed to the config cause ovs alot of people are
+  just gonna switch the exe", then "Yes, do it").
+- The game already played an old file's online_speed_percent = 3.33 as 2.5, but the file kept 3.33 and the "3.3% faster" comments, which
+  the launcher shows. load() now flags that value (Config::online_speed_percent_legacy) and the --config start-up calls
+  playtest_config::upgrade_legacy_online_speed once: the value becomes the template's "online_speed_percent = 2.5" (an inline comment
+  stays) and the comments over online_speed and online_speed_percent become the template's (template_key reads them from default_text)
+  when they are the old template's own wording; a comment the player wrote stays; CRLF / LF as the file has it; any other value (3.17 ...)
+  is the player's and is never touched. Every template since 3.33 became the default has the same wording (checked through git history).
+- RUN: playtest_config_tests (old CRLF file -> exactly today's lines, every other line kept, read back as 2.5, a second run changes
+  nothing, own comment + inline comment kept with LF, 3.17 untouched); ctest 244/244 in the worktree. Hidden run with a copy of
+  build-dist\playtest's own config.ini (3.33): exactly the 4 lines changed (2 comments + value -> today's), 137 CRLF lines kept; a
+  second start changed nothing.
+- State: merged into CE main on the user's "merge it and rebuild the playtest" (2026-12-05); the playtest is rebuilt from it.
+
 INPUT DELAY IN GAME SETTINGS > MODS > OTHER (2026-12-05, branch `input-delay` from CE main 7000b82b, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-input-delay; user: "in the other section in the game allow the user to increase the MS of input delay").
 - Row "Input Delay" (third in the left column, after VSync): Off, 17, 33, 50, 67, 83, 100, 117, 133, 150, 167, 183, 200, 250, 300, 400,
@@ -22,7 +37,7 @@ ONLINE SPEED = THE SKATE 2 PORT'S 2.5% (2026-12-05, branch `online-speed-wispp` 
   Wispp's other rules (offline only, 60 Hz under the pause menu, no slow motion) NOT taken: tried, reverted on the user's word.
 - RUN: bug-fix test folder (its config.ini has 3.33), hidden free skate with --pad-trace --virtual-pad ds4: 61.503 game ticks/s
   (45 samples); test folder "Skate 3 Community Edition - Online Speed" (bug fixes' config.ini, online speed lines as the new
-  template): 61.495. ctest -E world_query_candidate 244/244. Left: an old config.ini keeps its "3.3% faster" comment, which the
+  template): 61.495. ctest -E world_query_candidate 244/244. Left (done 2026-12-05, `online-speed-config`: the game rewrites it): an old config.ini keeps its "3.3% faster" comment, which the
   launcher's Game Settings shows (the game reads the value as 2.5).
 - State: merged into CE main on the user's "Commit to main" (2026-12-05). Not pushed. Playtest not rebuilt.
 
