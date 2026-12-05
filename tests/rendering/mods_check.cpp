@@ -75,22 +75,50 @@ int main() {
         fs::create_directories(root);
         {
             const auto all = modding::builtin_mods();
-            check(all.size() == 10 && all[0].id == "clean-replays" && all[1].id == "custom-logos" &&
-                      all[2].id == "graphics-overhaul" && all[3].id == "hud-colours" && all[4].id == "media-controls" &&
-                      all[5].id == "party-play-plus" && all[6].id == "realistic-mod" && all[7].id == "regular-board-catch" &&
-                      all[8].id == "skater-trail" && all[9].id == "weather",
-                  "the game has ten built-in mods");
-            check(all[0].config_key == "clean_replays" && all[1].config_key == "custom_logos" &&
-                      all[2].config_key == "graphics_overhaul" && all[3].config_key == "hud_colours" &&
-                      all[4].config_key == "media_controls" && all[5].config_key == "party_play_plus" &&
-                      all[6].config_key == "realistic_mod" && all[7].config_key == "regular_board_catch" &&
-                      all[8].config_key == "skater_trail" && all[9].config_key == "weather",
+            check(all.size() == 11 && all[0].id == "christmas" && all[1].id == "clean-replays" && all[2].id == "custom-logos" &&
+                      all[3].id == "graphics-overhaul" && all[4].id == "hud-colours" && all[5].id == "media-controls" &&
+                      all[6].id == "party-play-plus" && all[7].id == "realistic-mod" && all[8].id == "regular-board-catch" &&
+                      all[9].id == "skater-trail" && all[10].id == "weather",
+                  "the game has eleven built-in mods");
+            check(all[0].config_key == "christmas" && all[1].config_key == "clean_replays" && all[2].config_key == "custom_logos" &&
+                      all[3].config_key == "graphics_overhaul" && all[4].config_key == "hud_colours" &&
+                      all[5].config_key == "media_controls" && all[6].config_key == "party_play_plus" &&
+                      all[7].config_key == "realistic_mod" && all[8].config_key == "regular_board_catch" &&
+                      all[9].config_key == "skater_trail" && all[10].config_key == "weather",
                   "each has its on / off key for the launcher's config.ini");
-            check(all[0].default_on && all[1].default_on && all[2].default_on && all[3].default_on && !all[4].default_on &&
-                      all[5].default_on && !all[6].default_on && !all[7].default_on && !all[8].default_on && all[9].default_on,
+            check(all[0].default_on && all[1].default_on && all[2].default_on && all[3].default_on && all[4].default_on && !all[5].default_on &&
+                      all[6].default_on && !all[7].default_on && !all[8].default_on && !all[9].default_on && all[10].default_on,
                   "every mod starts on but Media Controls, the Realistic Mod, Regular Board Catch and the Skater Trail");
             check(modding::mod_id("Graphics_Overhaul") == std::optional<std::string>("graphics-overhaul") && !modding::mod_id("nope"),
                   "--mod takes a mod's id or its config key, any case");
+        }
+        { // ==== christmas ==== the placements file and the hanging wire (skate3/modding/christmas.hpp)
+            namespace xm = modding::christmas;
+            std::vector<std::string> problems;
+            const auto read = xm::parse("format 1\nworld University\ntree 1 2 3 45 1.5\nlights warm\npin 0 5 0\npin 10 5 0 1.02 # a wire\n"
+                                        "pin 12 5 0\nlights nonsense\npin 0 0 0\nbogus line\nworld DownTown\ntree 4 5 6\n", &problems);
+            check(read && read->worlds.size() == 2 && read->find("University") && read->find("University")->trees.size() == 1 &&
+                      read->find("University")->trees[0].yaw == 45.f && read->find("University")->trees[0].scale == 1.5f &&
+                      read->find("University")->strings.size() == 2 && read->find("University")->strings[0].colours == xm::Colours::warm &&
+                      read->find("University")->strings[0].pins.size() == 3 && read->find("University")->strings[0].pins[1].slack == 1.02f &&
+                      read->find("University")->strings[0].pins[2].slack == xm::kDefaultSlack && read->find("DownTown")->trees[0].scale == 1.f,
+                  "a placements file gives each world its trees and strings of lights, pin by pin");
+            check(problems.size() == 2, "an unknown colour and an unknown line are reported, the rest is read");
+            check(!xm::parse("format 2\nworld X\n"), "a file of another format is not read as placements");
+            const auto again = xm::parse(xm::write(*read));
+            check(again && xm::write(*again) == xm::write(*read), "written placements read back the same");
+            const auto wire = xm::catenary({0.f, 5.f, 0.f}, {10.f, 5.f, 0.f}, 1.02f, 400);
+            float length = 0.f, lowest = 5.f;
+            for (std::size_t i = 1; i < wire.size(); ++i) {
+                const float dx = wire[i][0] - wire[i - 1][0], dy = wire[i][1] - wire[i - 1][1];
+                length += std::sqrt(dx * dx + dy * dy);
+                lowest = std::min(lowest, wire[i][1]);
+            }
+            check(wire.front()[1] == 5.f && wire.back()[1] == 5.f && std::abs(length - 10.2f) < .01f && std::abs(lowest - 4.128f) < .01f,
+                  "a wire 2 % longer than its 10 m span hangs from both pins with its length, 0.87 m deep in the middle");
+            const auto uneven = xm::catenary({0.f, 5.f, 0.f}, {10.f, 8.f, 0.f}, 1.02f, 64);
+            check(std::abs(uneven.back()[1] - 8.f) < 1e-4f && uneven[32][1] < 6.5f, "a wire between pins of different heights still meets both");
+            check(xm::along(wire, .3f).size() == 34, "bulbs hang every 30 cm along the wire");
         }
 
         std::vector<fs::path> imported_logos;
@@ -374,13 +402,15 @@ int main() {
             tick(90);
         };
 
-        // The Mods list: Clean Replays, Custom Logos, Graphics Overhaul, HUD Colours.
+        // The Mods list: Christmas, then (index 0 ...) Clean Replays, Custom Logos, Graphics Overhaul, HUD Colours ... (the indices
+        // below were written before Christmas came first: open_mod steps over its row).
+        constexpr int kChristmasRow = 1;
         auto open_mod = [&](int index) {
             for (int k = 0; k < 4 && (options->is_open() || mods->is_open()); ++k) press(assets::FeInput::back);
             tick(60);
             host->open_screen("Mods");
             tick(120);
-            for (int k = 0; k < index; ++k) press(assets::FeInput::down);
+            for (int k = 0; k < index + kChristmasRow; ++k) press(assets::FeInput::down);
             press(assets::FeInput::select);
             tick(90);
         };

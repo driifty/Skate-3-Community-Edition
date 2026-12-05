@@ -8,6 +8,7 @@
 #include "skate3/modding/realistic_mod.hpp"
 #include "lamp_lists.hpp"
 #include "glow_painter.hpp"
+#include "christmas_editor.hpp"
 #include "skate3/assets/apt_renderer.hpp"
 #include "skate3/assets/host_graphics.hpp"
 #include "skate3/assets/memcard_save.hpp"
@@ -2563,6 +2564,138 @@ private:
     }
 };
 
+// ==== christmas ==== Christmas trees and strings of hanging lights in the world (docs/MODDING.md "Christmas",
+// research/modding/CHRISTMAS.md). Where they stand is a placements file (skate3/modding/christmas.hpp): the player's own,
+// local/mod-data/christmas/placements.txt (written by the Decoration Editor), wins over the Christmas pack's mod/placements.txt. The
+// models are the pack's (tools/deck_viewer/christmas_pack.hpp); without the pack nothing is drawn. The Decoration Editor is offered
+// with the launcher's Developer mode (--developer-mode): players of the pack only see the decorations.
+class Christmas final : public Mod {
+    christmas::Placements placements_;
+    bool own_ = false;                       // the placements are the player's own file (else the pack's)
+    std::string district_ = "\x01";          // the world shown (a name no world has: published on the first frame)
+    DecorationEditor editor_;
+    std::optional<std::string> pending_;     // text the file did not take yet: retried about once a second
+    double retry_ = 0.0;
+    std::string saving_;
+
+    fs::path file() const { return data_dir / "placements.txt"; }
+    fs::path recovery_file() const { return data_dir / "placements.txt.recovery"; }
+    bool developer() const { return game->host.developer_mode && game->host.developer_mode(); }
+
+    void load() {
+        std::vector<std::string> problems;
+        std::error_code ec;
+        // the newer of the file and the recovery copy a locked save left (as the Lamp Editor's lists)
+        fs::path source = file();
+        if (io::is_regular_file(recovery_file(), ec) &&
+            (!io::is_regular_file(source, ec) || io::last_write_time(recovery_file(), ec) > io::last_write_time(source, ec)))
+            source = recovery_file();
+        std::optional<christmas::Placements> read;
+        if (io::is_regular_file(source, ec) && io::file_size(source, ec) < (16u << 20)) {
+            read = christmas::parse(read_text(source), &problems);
+            own_ = read.has_value();
+            if (!read) say("placements file " + to_utf8(source) + " is not a placements file (format 1): the pack's are used");
+        }
+        if (!read) {
+            const auto pack = game->host.pack_placements ? game->host.pack_placements() : std::string();
+            read = christmas::parse(pack, &problems);
+            own_ = false;
+        }
+        placements_ = read.value_or(christmas::Placements{});
+        for (const auto& p : problems) say("placements " + p);
+        std::size_t trees = 0, strings = 0;
+        for (const auto& [name, world] : placements_.worlds) { trees += world.trees.size(); strings += world.strings.size(); }
+        say(std::string(own_ ? "your placements (" + to_utf8(fs::absolute(file(), ec)) + ")" : "the Christmas pack's placements") + ": " +
+            std::to_string(trees) + " trees, " + std::to_string(strings) + " strings of lights in " + std::to_string(placements_.worlds.size()) + " worlds");
+    }
+    void publish() {
+        if (!game->host.show_decorations) return;
+        const auto* world = placements_.find(district_);
+        game->host.show_decorations(world && !world->empty() ? std::make_shared<const christmas::World>(*world) : nullptr);
+    }
+    void flush() {
+        if (!pending_) return;
+        const auto& text = *pending_;
+        std::error_code ec;
+        try {
+            io::create_directories(data_dir, ec);
+            assets::write_file_atomic(file(), {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()});
+            io::remove(recovery_file(), ec);
+            pending_.reset();
+            own_ = true;
+            saving_ = "Saved";
+        } catch (const std::exception& e) {
+            try { assets::write_file_atomic(recovery_file(), {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()}); } catch (const std::exception&) {}
+            if (saving_.rfind("Retrying", 0) != 0) say(std::string("placements not saved (") + e.what() + "): kept in " + to_utf8(recovery_file()) + ", retrying");
+            saving_ = "Retrying save";
+        }
+    }
+    void open_editor(bool on) {
+        if (!on) { editor_.close(); return; }
+        if (!assets::lamp_editor_panel().title.empty() && !editor_.is_open()) { say("close the Lamp Editor / Glow Painter first"); return; }
+        if (game->host.decorations_ready && !game->host.decorations_ready()) say("the Christmas pack is not installed: pins and guides only, no models");
+        editor_.open();
+        std::error_code ec;
+        say("Decoration Editor open; placements save to " + to_utf8(fs::absolute(file(), ec)));
+    }
+
+    // HOST test aid: SKATE3_CHRISTMAS_EDITOR=1 (with --developer-mode) opens the editor on the first frame in a world (hidden runs)
+    static bool editor_test_requested() {
+#ifdef _WIN32
+        char* v = nullptr;
+        std::size_t n = 0;
+        const bool on = _dupenv_s(&v, &n, "SKATE3_CHRISTMAS_EDITOR") == 0 && v && *v && *v != '0';
+        std::free(v);
+        return on;
+#else
+        const char* v = std::getenv("SKATE3_CHRISTMAS_EDITOR");
+        return v && *v && *v != '0';
+#endif
+    }
+    bool editor_test_done_ = false;
+
+public:
+    ~Christmas() override { editor_.close(); } // a scene ending with the editor open (the manager destroys its mods without stop())
+    void start() override {
+        load();
+        std::vector<assets::HostSettingRow> rows;
+        rows.push_back(selector_row("Placements", [this] {
+            return std::vector<std::string>{own_ ? "Your Own (Decoration Editor)" : placements_.worlds.empty() ? "None" : "Christmas Pack"}; },
+            [] { return 1; }, [](int) {}));
+        if (developer()) rows.push_back(toggle_row("Decoration Editor", [this] { return editor_.is_open(); }, [this](bool on) { open_editor(on); }));
+        screens.push_back(screen("christmas", "Christmas", std::move(rows)));
+    }
+    void stop() override {
+        editor_.close();
+        flush();
+        if (game->host.show_decorations) game->host.show_decorations(nullptr);
+        district_ = "\x01";
+    }
+    void frame(double dt) override {
+        const auto detected = render::host_detected_lamps();
+        const std::string district = detected ? detected->district : std::string();
+        if (district != district_) {
+            if (editor_.is_open()) editor_.close(); // a new world: the editor starts again from the menu
+            district_ = district;
+            publish();
+        }
+        if (pending_ && (retry_ += dt) >= 1.0) { retry_ = 0.0; flush(); }
+        if (!editor_test_done_ && !district_.empty()) {
+            editor_test_done_ = true;
+            if (developer() && editor_test_requested()) open_editor(true);
+        }
+        if (editor_.is_open() && !district_.empty()) {
+            auto& world = placements_.worlds[district_];
+            if (editor_.tick(game->pad, game->previous_pad, game->host, world, district_, saving_)) {
+                pending_ = christmas::write(placements_);
+                saving_.clear();
+                flush();
+                publish();
+            }
+        }
+    }
+};
+
 struct Entry {
     ModInfo info;
     std::unique_ptr<Mod> (*make)();
@@ -2584,6 +2717,11 @@ const std::vector<Entry>& entries() {
             info.description = description;
             out.push_back({std::move(info), make});
         };
+        add("christmas", "christmas", "Christmas", "1.0.0",
+            "Christmas trees and strings of hanging lights around the world, from the Christmas pack (Christmas.sce): its trees and bulbs, "
+            "and where each one stands. With the launcher's Developer mode, Game Settings > Mods > Christmas has the Decoration Editor: "
+            "stand trees and hang lights between pins yourself (they save to local/mod-data/christmas/placements.txt).",
+            make_mod<Christmas>);
         add("clean-replays", "clean_replays", "Clean Replays", "1.0.0",
             "Hides the Show LS prompt when the replay interface is hidden. Click the left stick to bring the controls back.",
             make_mod<CleanReplays>);

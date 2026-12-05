@@ -12,6 +12,7 @@ carry over.
 
 | Mod | Id | config.ini key | What it does |
 | --- | --- | --- | --- |
+| Christmas | `christmas` | `christmas` | Christmas trees and strings of hanging lights around the world, from the Christmas pack (`Christmas.sce`): its models and where each decoration stands. With the launcher's Developer mode its page has the Decoration Editor, to place them yourself. See [Christmas](#christmas). |
 | Clean Replays | `clean-replays` | `clean_replays` | Hides the Show LS prompt and the optional FPS counter while the replay controls are hidden. Click the left stick again to show the controls. |
 | Custom Logos | `custom-logos` | `custom_logos` | Your own PNG, JPEG and MP4 graphics in Edit Skater (Merchandise > Add Team Logo > Custom Logos): drop them on the game window while Edit Skater is open. The pictures are also tattoos (Body Modification > Upper / Lower Body Tattoo > Custom Tattoos; a picture dropped there opens that list). Adds Control Settings > Mouse Lock. |
 | Graphics Overhaul | `graphics-overhaul` | `graphics_overhaul` | Dynamic lighting and shadows, live reflections (with a real sea at the harbours: waves, sun glitter, foam along the walls and round the pilings, light rippling on the pier's underside), skin that scatters light, challenge arrows as glowing neon tubes, custom HDRI skies (drop an `.hdr` or `.exr` on the window), street lamps that light up at night with a lamp and spotlight editor, fog and light bloom. Its Water page can turn its water off entirely (Water Shader) for the game's own. |
@@ -47,6 +48,7 @@ skater_trail = off
 media_controls = off
 realistic_mod = off
 weather = on
+christmas = on
 ```
 
 `off` stops that mod for the next start. A key that is not in the file leaves the choice that is saved in the game. The
@@ -100,6 +102,7 @@ All under `local/` (the player's own folder, next to the profile and the caches;
 | `local/mod-data/graphics-overhaul/skies/` | the skies you dropped on the game |
 | `local/mod-data/graphics-overhaul/lamps/<District>.txt` | your own street lamp list for a district (the Lamp Editor writes it) |
 | `local/mod-data/realistic-mod/presets/<name>.txt` | the Realistic Mod's saved presets (plain text, to share or edit) |
+| `local/mod-data/christmas/placements.txt` | your own Christmas decorations (the Decoration Editor writes it; it wins over the pack's) |
 
 ## Media Controls
 
@@ -622,6 +625,63 @@ The build makes it (`<build>/Weather.sce`, target `skate3_weather_pack`) from `a
 and the CC0 recordings in `assets/audio/weather`. The launcher refuses a pack with neither shaders nor sounds, or a shader that is not
 SPIR-V, and warns when either half is missing.
 
+## Christmas
+
+Game Settings > Mods > Christmas (`christmas`, on by default) draws Christmas trees and strings of hanging lights around the world. The
+models and where they stand come from the Christmas pack (`Christmas.sce`, below): without it nothing is drawn. The trees are lit by the
+sun and cast shadows; the bulbs glow in their own colours day and night.
+
+- **Placements** says whose decorations you see: the Christmas pack's, or Your Own (Decoration Editor) once you have placed some. Your own
+  file, `local/mod-data/christmas/placements.txt`, wins over the pack's (in a game folder: `gamedata\cache\files\local\mod-data\christmas`).
+- **Decoration Editor** (only with the launcher's Settings > Developer > Developer mode on): the free camera, like the Lamp Editor's, with a
+  crosshair and a toolbar. Fly with the sticks (WASD and IJKL), D-pad Up / Down (Space / Ctrl) to rise and sink, RT (Shift) to go faster.
+  It edits the world you are in, and starts from the pack's decorations when you have none of your own.
+
+| Controller | Keyboard or mouse | Christmas Trees | Hanging Lights |
+| --- | --- | --- | --- |
+| A | Enter, or click the world | Stand a tree where the crosshair (the mouse) points | Put a pin there: from a string's second pin on, a wire of lights hangs from the pin before |
+| LB | F | Tree size: Small, Medium, Large, Huge, Giant | How far the next wire dips: Tight, Slight, Natural, Loose, Deep |
+| X | G | | End the string: the next pin starts a new one |
+| Back | C | | The string's colours: Multicolour, Warm White, Cool White, Red, Green, Blue, Gold |
+| Y | Y | Undo | Undo |
+| Right stick click | Delete | Remove the tree or pin the crosshair points at | the same (the wires either side join up) |
+| RB | Tab | Switch to Hanging Lights | Switch to Christmas Trees |
+| B | Esc | Leave the editor | Leave the editor |
+
+A wire hangs as a real one would, a catenary between its two pins with a little more length than the straight line, worked out when you
+place the pin and then fixed: it never swings. Bulbs hang from it every 30 cm. Each change is saved at once (a locked file is kept in
+`placements.txt.recovery` and retried). To share what you placed, send `placements.txt`: packed into a Christmas pack as
+`mod/placements.txt`, everyone with the pack sees it, with no editor.
+
+The file is plain text, one decoration per line:
+
+```
+format 1
+world University                 the district the lines below are in
+tree X Y Z YAW SCALE             a tree standing at X Y Z (metres), turned YAW degrees, SCALE x its size (1 = 2.9 m)
+lights multi                     a string of lights: multi, warm, cool, red, green, blue or gold
+pin X Y Z                        its first pin
+pin X Y Z 1.02                   the next pin; the wire to it is 1.02 x the straight line long (1.02 = Natural)
+```
+
+## Christmas pack (`christmas`)
+
+The decorations' models and where they stand are `Christmas.sce`, a plain `christmas` mod (no encryption). Install it in the launcher
+and keep it enabled; at each launch the launcher copies it into `gamedata\christmas` (a folder placed there by hand is left alone). The
+game uses the first folder there whose info.json says `"type": "christmas"`. A checkout's game reads `christmas` beside the exe (the
+build puts the pack there) and `local\christmas`, or `--christmas-dir DIR`.
+
+    info.json, thumb.png
+    mod/models/christmas_tree.glb   the tree (a static glTF binary: y up, metres, standing on its origin)
+    mod/models/bulb.glb             one bulb, hanging from its origin down -Y; its emissive material takes each bulb's colour
+    mod/placements.txt              where every tree and string of lights stands (the format above)
+
+The game reads a model's triangles, normals, first UV set, each material's base colour (factor and embedded PNG / JPEG), alpha mode (a
+BLEND material is drawn as a cut-out) and emission (an emissive material glows, as a custom map's emission does). The build makes the
+pack (`<build>/Christmas.sce`, target `skate3_christmas_pack`) from `assets/mods/christmas`; `tools/christmas/convert_tree_glb.py` made the
+tree from a downloaded model (it keeps only what the game reads), `tools/christmas/make_bulb_glb.py` makes the bulb. The launcher refuses a
+pack without both models or with a model that is not a glTF binary, and warns when its placements place nothing.
+
 ## Skate 2 and Skate 1 items, and the Y filter in Edit Skater
 
 If you set up your own Skate 2 (`skate2_data`) and / or Skate 1 (`skate1_data`) in the launcher's settings (or `config.ini`), Edit Skater also
@@ -671,6 +731,10 @@ Skate 2 player sees the slot's default item in place of a marquee one.
   `LOOK_FIELDS`.
 - Weather pack: `tools/deck_viewer/weather_pack.hpp` (the game), `launcher/backend/weather.py` (the launcher), launcher
   `tests/test_weather.py`, `research/modding/WEATHER.md` "The Weather pack".
+- Christmas: `modding/include/skate3/modding/christmas.hpp` (the placements file, the hanging wire), `modding/src/christmas_editor.hpp`
+  (the Decoration Editor), `tools/deck_viewer/christmas_pack.hpp` (the pack, its glTF reader, the decorations' geometry),
+  `render::VulkanRenderer::upload_decorations` (their own buffer), `launcher/backend/christmas.py` (the launcher), ctest `mods_builtin`,
+  launcher `tests/test_christmas.py`, `research/modding/CHRISTMAS.md`.
 - Custom cosmetics: `assets/include/skate3/assets/custom_cosmetics.hpp` (the game), `launcher/backend/cosmetics.py` (the
   launcher), ctest `custom_cosmetics`, launcher `tests/test_cosmetics.py`, `research/modding/CUSTOM_COSMETICS.md`. A new alias
   goes in both alias lists (a launcher test keeps them equal) and the table in the research note.

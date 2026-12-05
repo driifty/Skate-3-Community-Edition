@@ -905,6 +905,7 @@ struct DebugViewer::Impl {
     std::map<std::string, std::uint32_t> dropper_material_bases; // object dropper palette: name -> material count before it
     std::map<std::uint64_t, std::uint32_t> park_material_bases;   // skate.Park palette: model -> material count before it
     std::map<std::string, DebugViewer::MissionHull, std::less<>> mission_hulls; // ==== career story ==== challenge hulls by group (stable addresses)
+    std::optional<std::uint32_t> decoration_material_base; // ==== christmas ==== the decoration shell's place in the materials
     std::map<std::uint64_t, assets::SkateMap> park_models;        // skate.Park palette geometry (textures moved into the map)
     std::vector<assets::SkateRail> map_rails;               // .skate rails (grind splines)
     std::vector<assets::SkateExtension> map_grind_extensions; // WMET source identities
@@ -2723,6 +2724,12 @@ struct DebugViewer::Impl {
                       << triangles << " collision triangles, " << rails << " rails, in "
                       << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - hulls_start).count() << " ms\n";
         }
+        if (skate && options.decoration_shell && !decoration_material_base) { // ==== christmas ==== the decorations' materials (no geometry)
+            decoration_material_base = static_cast<std::uint32_t>(skate->materials.size());
+            assets::merge_skate_object(*skate, *options.decoration_shell, {0.f, 0.f, 0.f}, 0.f, "christmas");
+            std::cout << "CHRISTMAS decorations: " << options.decoration_shell->materials.size() << " materials, " << options.decoration_shell->textures.size()
+                      << " textures joined the visual map at " << *decoration_material_base << '\n';
+        }
         #if SKATE3_HAS_NATIVE_WORLD
         if(skate && options.game_big_dir && options.native_world){
             try{world_lighting=offload([&]{return load_retail_world_materials(*skate,*options.game_big_dir,options.shadow_location,native_sky?&*native_sky:nullptr,options.retail_water);});}
@@ -4537,6 +4544,11 @@ std::optional<std::uint32_t> DebugViewer::park_material_base(std::uint64_t arena
 std::array<float, 2> DebugViewer::park_tint_uv(std::array<float, 3> tint) {
     const auto byte = [](float v) { return std::round(std::clamp(v, 0.f, 1.f) * 255.f); };
     return {byte(tint[0]) + 256.f * byte(tint[1]), byte(tint[2])};
+}
+std::optional<std::uint32_t> DebugViewer::decoration_material_base() const { return impl_->decoration_material_base; }
+void DebugViewer::set_decorations(std::span<const assets::SkateVertex> v, std::span<const std::uint32_t> i, std::size_t casters) {
+    impl_->join_render();
+    impl_->renderer->upload_decorations(v, i, casters);
 }
 const DebugViewer::MissionHull* DebugViewer::mission_hull(std::string_view group) const {
     const auto it = impl_->mission_hulls.find(group);

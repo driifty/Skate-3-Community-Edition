@@ -141,6 +141,12 @@ class GameLauncher:
             if prepared.weather_blocked:
                 log.warning("Weather mods not copied (a folder of the same name is already in the game's weather folder): %s",
                             ", ".join(prepared.weather_blocked))
+            if prepared.christmas_mods or prepared.christmas_copied:
+                log.info("Christmas packs in the game's christmas folder: %s (copied now: %s)", ", ".join(prepared.christmas_mods) or "none",
+                         ", ".join(prepared.christmas_copied) or "none")
+            if prepared.christmas_blocked:
+                log.warning("Christmas mods not copied (a folder of the same name is already in the game's christmas folder): %s",
+                            ", ".join(prepared.christmas_blocked))
             if prepared.cosmetics_not_applied:
                 log.warning("Cosmetics mods are for the Community Edition game: not applied to the recomp: %s", ", ".join(prepared.cosmetics_not_applied))
             raw_args = arguments if arguments is not None else str(self.settings.get("game.launch_arguments"))

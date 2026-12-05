@@ -1,3 +1,18 @@
+CHRISTMAS DECORATIONS: TREES, HANGING LIGHTS, THE DECORATION EDITOR AND CHRISTMAS.SCE (2026-12-05, branch `christmas-mod` from CE main
+  8b389d06, worktree ..\.CLAUDE WORKSPACES\skate3-ce-christmas; asked through the CE main session: "a Christmas mod ... two placement
+  modes like Drifty's light editor ... save out to a file ... pack those placements into the mod file"). Details: research/modding/CHRISTMAS.md.
+- New built-in mod `christmas` (config.ini `christmas = on`, default on) + a plain `.sce` pack type `christmas` (Christmas.sce, CMake target
+  skate3_christmas_pack: mod/models/christmas_tree.glb + bulb.glb + mod/placements.txt). Placements format + catenary:
+  modding/include/skate3/modding/christmas.hpp. Editor: modding/src/christmas_editor.hpp (Lamp Editor pattern; only with
+  --developer-mode). Game side: tools/deck_viewer/christmas_pack.hpp (static .glb reader, materials shell merged at world load,
+  geometry), VulkanRenderer::upload_decorations (own buffer after the dynamic props + near shadow casters), bulb glows as neon paths.
+- Launcher: backend/christmas.py + mod_validator / runtime / launcher / main_window; tests/test_christmas.py. Playtest layout passes
+  --christmas-dir gamedata\christmas.
+- The tree is the user's download (no licence file; mesh names say a port by "mark2580"): check before publishing the pack.
+- RUN: hidden University runs (pack placements drawn, the editor placing trees / pins by scripted mouse, saved file), see the CE main
+  notes ce-christmas.md. ctest and the test folder: see the notes.
+- State: committed on `christmas-mod` only. Not merged, not pushed.
+
 DJ MUSIC FOLLOWS THE SCORE MULTIPLIER (2026-12-05, branch `music-x3-remix` from CE main 7b3e6254, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; a pasted report: "Freeroam music is missing the 3x remix and keeps playing in the
   menu"). Details: research/SOUND_PROGRESS.md 2026-12-05.

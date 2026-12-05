@@ -113,6 +113,7 @@ namespace party_ghost = skate3::viewer::party_ghost;
 #include "skate3/render/weather.hpp" // ==== weather ==== (research/modding/WEATHER.md)
 #include "weather_sound.hpp" // ==== weather ==== the thunder and the rain (through the audio engine)
 #include "weather_pack.hpp" // ==== weather ==== the Weather pack (.sce mod): the drops' / bolt's shaders and the recordings
+#include "christmas_pack.hpp" // ==== christmas ==== the Christmas pack (.sce mod): the trees' and bulbs' models, where they stand
 #include "skate3/modding/mod_manager.hpp"   // HOST: the Community Edition mods (docs/MODDING.md)
 #include "skate3/modding/windows_media.hpp" // HOST: the Media Controls mod's connection to Windows' media session
 #include "skate3/modding/realistic_mod.hpp" // HOST: the Realistic Mod's request (Skater XL-style physics, docs/MODDING.md)
@@ -2902,6 +2903,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // into the scene (the weather's clock), at that distance and bearing (from +z, about +y)
         std::optional<std::pair<int,float>> weather_arg;
         std::vector<std::filesystem::path> weather_dirs; // --weather-dir DIR: where the Weather pack is (weather_pack.hpp; the playtest layout passes gamedata\weather)
+        std::vector<std::filesystem::path> christmas_dirs; // --christmas-dir DIR: where the Christmas pack is (christmas_pack.hpp; the playtest layout passes gamedata\christmas)
         struct WeatherStrikeArg{float at=0.f,distance=1500.f,degrees=0.f;};std::optional<WeatherStrikeArg> weather_strike_arg;
         bool online_speed=false; // ==== playtest ==== config.ini online_speed (on when the file has no such key) / --online-speed (playtest_config.hpp)
         double online_speed_percent=playtest_config::default_online_speed_percent; // [dev] online_speed_percent / --online-speed-percent
@@ -3399,7 +3401,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--mod"&&i+1<argc){ // ==== mods ==== --mod graphics-overhaul=off (the id or its config key; on / off)
                 const std::string v=argv[++i];const auto eq=v.find('=');
                 const auto id=skate3::modding::mod_id(v.substr(0,eq));const auto on=eq==std::string::npos?std::optional<bool>(true):playtest_config::parse_bool(v.substr(eq+1));
-                if(!id||!on)throw std::invalid_argument("--mod expects <mod>=on|off (clean-replays, custom-logos, graphics-overhaul, hud-colours, media-controls, party-play-plus, realistic-mod, regular-board-catch, skater-trail): "+v);
+                if(!id||!on)throw std::invalid_argument("--mod expects <mod>=on|off (christmas, clean-replays, custom-logos, graphics-overhaul, hud-colours, media-controls, party-play-plus, realistic-mod, regular-board-catch, skater-trail, weather): "+v);
                 mod_launcher[*id]=*on;continue;}
             if(arg=="--performance-mode"&&i+1<argc){ // ==== performance mode ==== on / off (overrides config.ini performance_mode)
                 const auto on=playtest_config::parse_bool(argv[++i]);if(!on)throw std::invalid_argument(std::string("--performance-mode expects on or off: ")+argv[i]);
@@ -3607,6 +3609,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const float level=comma==std::string::npos?5.f:std::stof(v.substr(comma+1));
                 weather_arg=std::pair{k,std::clamp(level,1.f,10.f)/10.f};continue;}
             if(arg=="--weather-dir"&&i+1<argc){weather_dirs.emplace_back(argv[++i]);continue;} // ==== weather ==== the Weather pack's folder
+            if(arg=="--christmas-dir"&&i+1<argc){christmas_dirs.emplace_back(argv[++i]);continue;} // ==== christmas ==== the Christmas pack's folder
             if(arg=="--weather-strike"&&i+1<argc){ // ==== weather ==== SECONDS[,METRES[,DEGREES]]
                 const std::string v=argv[++i];WeatherStrikeArg w;char c1=0,c2=0;std::istringstream in(v);in>>w.at;
                 if(in>>c1)in>>w.distance;if(in>>c2)in>>w.degrees;
@@ -5823,6 +5826,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             std::cout<<"MISSION_HULLS San Vanelona: "<<s2_groups.size()<<" Skate 2 challenge sets named by its online challenges"<<std::endl;
         }
 #endif
+        // ==== christmas ==== the Christmas pack's models (christmas_pack.hpp), read once a process; their materials and textures join
+        // every world as it loads (the decorations themselves: ModHost::show_decorations, below)
+        static const std::shared_ptr<const viewer::christmas_pack::Decor> christmas_decor=[&]()->std::shared_ptr<const viewer::christmas_pack::Decor>{
+            const auto& pack=viewer::christmas_pack::load(viewer::christmas_pack::roots(christmas_dirs,playtest_layout::executable_path().parent_path()));
+            if(!pack)return nullptr;
+            try{return viewer::christmas_pack::build(*pack);}
+            catch(const std::exception& e){std::cout<<"CHRISTMAS models not read: "<<e.what()<<'\n';return nullptr;}
+        }();
+        if(christmas_decor)options.decoration_shell=std::shared_ptr<const assets::SkateMap>(christmas_decor,&christmas_decor->shell);
         const double viewer_began=load_timing_now();
         viewer::DebugViewer viewer(options);
         if(s2_sets_named){
@@ -5880,6 +5892,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(!exposure_config.empty())playtest_config::save_setting(exposure_config,"debug_camera",on?"on":"off",playtest_config::debug_camera_description);};
         // ==== mods ==== the Community Edition mods (docs/MODDING.md), built into the game; the player's mod files are in local/ under the
         // working directory. One manager per scene (it starts the mods again; their settings live in their own storage).
+        // ==== christmas ==== (declared before the mod manager: its mods' callbacks reach them while it is destroyed)
+        std::shared_ptr<const skate3::modding::christmas::World> christmas_shown;        // the decorations drawn
+        std::vector<skate3::modding::ModGlowLine> christmas_glow;                         // the Decoration Editor's guides
+        std::vector<std::pair<std::array<float, 3>, std::array<float, 3>>> christmas_bulbs; // the bulbs' glass and colour (their glow)
         skate3::modding::ModManager mod_manager;
         // ==== weather ==== one weather system a scene (render/weather.hpp): it starts at the setting's full amount (no build-up to
         // wait for after a load), its own random numbers (never the game's); its thunder and rain through the audio engine
@@ -5896,7 +5912,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             g_session_mods[mod.id]=mod.enabled;
             if(!exposure_config.empty()){try{playtest_config::save_mod(exposure_config,mod.config_key,mod.enabled);}catch(const std::exception& e){std::cout<<"CONFIG "<<mod.config_key<<" not saved: "<<e.what()<<'\n';}}
         });
-        mod_manager.set_host({[&] { return menu && menu->cas_open(); },
+        skate3::modding::ModHost mod_host{[&] { return menu && menu->cas_open(); },
                               [&](const std::filesystem::path& file) {
                                   if (!(menu && menu->cas_open())) return false;
                                   const auto reference = assets::import_local_cas_graphic(file);
@@ -5935,7 +5951,30 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                   const auto hit = viewer.pick_paint_texture({camera.position,dir});
                                   if (!hit) return {};
                                   return skate3::modding::ModPaintPick{std::string(hit->texture),hit->uv,hit->clamp_uv};
-                              }});
+                              }};
+        // ==== christmas ==== (docs/MODDING.md "Christmas")
+        mod_host.developer_mode = [] { return viewer::host::PauseMenuHost::developer_mode(); };
+        mod_host.decorations_ready = [] { return christmas_decor != nullptr; };
+        mod_host.pack_placements = [] { const auto& pack = viewer::christmas_pack::load({}); return pack ? pack->placements : std::string(); };
+        mod_host.pack_placements_path = [] {
+            const auto& pack = viewer::christmas_pack::load({});
+            return pack ? (pack->folder / "mod" / "placements.txt").string() : std::string(); };
+        mod_host.show_decorations = [&](std::shared_ptr<const skate3::modding::christmas::World> world) {
+            if (world == christmas_shown) return;
+            christmas_shown = world;
+            const auto base = viewer.decoration_material_base();
+            christmas_bulbs.clear();
+            if (!christmas_decor || !base) return;
+            if (!world) { viewer.set_decorations({}, {}, 0); std::cout << "CHRISTMAS decorations: none in this world\n"; return; }
+            const auto began = std::chrono::steady_clock::now();
+            auto g = viewer::christmas_pack::geometry(*christmas_decor, *world, *base);
+            viewer.set_decorations(g.vertices, g.indices, g.casters);
+            christmas_bulbs = std::move(g.glows);
+            std::cout << "CHRISTMAS decorations: " << g.trees << " trees, " << g.wires << " wires, " << g.bulbs << " bulbs (" << g.vertices.size()
+                      << " vertices) in " << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count() << " ms\n";
+        };
+        mod_host.glow_lines = [&](std::vector<skate3::modding::ModGlowLine> lines) { christmas_glow = std::move(lines); };
+        mod_manager.set_host(std::move(mod_host));
         // ==== Game Settings > Mods > Other ==== config.ini's game settings, changed in play (other_settings.hpp). A row changes the
           // running game where it can (frame-rate cap, online speed, the 1.0 bounce pop, the barrier break, brightness, button prompts),
           // writes its key back to config.ini and keeps the choice in g_session_config for the maps that follow (every map parses the
@@ -16408,6 +16447,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if (viewer.key_down(VK_DOWN)) mod_pad.buttons |= XINPUT_GAMEPAD_DPAD_DOWN;
                     if (viewer.key_down(VK_LEFT)) mod_pad.buttons |= XINPUT_GAMEPAD_DPAD_LEFT;
                     if (viewer.key_down(VK_RIGHT)) mod_pad.buttons |= XINPUT_GAMEPAD_DPAD_RIGHT;
+                    // ==== christmas ==== the Decoration Editor's colours (Back) on C
+                    if (light_panel.title.rfind("Decoration Editor", 0) == 0 && viewer.key_down('C')) mod_pad.buttons |= XINPUT_GAMEPAD_BACK;
                     if (menu_test_pad.frames > 0) mod_pad.buttons |= menu_test_pad.buttons;
                     if (options.hidden && !menu_inputs.empty()) {
                         mod_pad.move_x = menu_test_sticks[0][0]; mod_pad.move_y = menu_test_sticks[0][1];
@@ -23051,6 +23092,37 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     path.light=trail.light?0.5f:0.f;
                     neon_paths.push_back(std::move(path));
                 }
+            }
+            if(!christmas_bulbs.empty()){ // ==== christmas ==== a glow round the nearest bulbs (the neon tubes' bloom shell; Light Bloom sets it)
+                constexpr float kGlowReach=45.f;constexpr std::size_t kMostGlows=400;
+                const auto& eye=(debug_cam?debug_cam->camera:viewer.camera()).position;
+                std::vector<std::pair<float,std::size_t>> close_bulbs;
+                for(std::size_t k=0;k<christmas_bulbs.size();++k){
+                    const auto& p=christmas_bulbs[k].first;
+                    const float d2=(p[0]-eye.x)*(p[0]-eye.x)+(p[1]-eye.y)*(p[1]-eye.y)+(p[2]-eye.z)*(p[2]-eye.z);
+                    if(d2<kGlowReach*kGlowReach)close_bulbs.push_back({d2,k});
+                }
+                if(close_bulbs.size()>kMostGlows){std::nth_element(close_bulbs.begin(),close_bulbs.begin()+kMostGlows,close_bulbs.end());close_bulbs.resize(kMostGlows);}
+                for(const auto& [d2,k]:close_bulbs){
+                    const auto& [p,rgb]=christmas_bulbs[k];
+                    render::NeonPath path;
+                    path.points.push_back({{p[0],p[1]+.012f,p[2]},1.f});
+                    path.points.push_back({{p[0],p[1]-.012f,p[2]},1.f});
+                    path.colour[0]=rgb[0];path.colour[1]=rgb[1];path.colour[2]=rgb[2];path.colour[3]=1.f;
+                    path.radius=.016f;
+                    path.light=0.f;
+                    neon_paths.push_back(std::move(path));
+                }
+            }
+            for(const auto& line:christmas_glow){ // ==== christmas ==== the Decoration Editor's guides: thin neon tubes, no light of their own
+                if(line.points.size()<2)continue;
+                render::NeonPath path;
+                for(const auto& p:line.points)path.points.push_back({{p[0],p[1],p[2]},1.f});
+                for(int c=0;c<4;++c)path.colour[c]=line.colour[static_cast<std::size_t>(c)];
+                path.colour[3]=1.f;
+                path.radius=line.radius;
+                path.light=0.f;
+                neon_paths.push_back(std::move(path));
             }
             viewer.set_neon_paths(std::exchange(neon_paths,{})); // ==== neon paths ==== this frame's (the follow trails' and the Skater Trail's)
             viewer.set_replay_stream_focus(std::nullopt);

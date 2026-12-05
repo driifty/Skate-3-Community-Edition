@@ -1,0 +1,3 @@
+# Skate 3 Community Edition - Christmas decorations (written by the Decoration Editor)
+# tree X Y Z YAW SCALE / lights COLOURS / pin X Y Z SLACK (docs/MODDING.md "Christmas")
+format 1

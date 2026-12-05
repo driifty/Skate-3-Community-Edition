@@ -181,9 +181,9 @@ struct Config {
 };
 
 // ==== mods ==== the [mods] keys: one per mod built into the game (skate3::modding::builtin_mods' config_key).
-inline constexpr std::array<std::string_view, 10> mod_keys{"graphics_overhaul", "hud_colours", "custom_logos", "clean_replays",
+inline constexpr std::array<std::string_view, 11> mod_keys{"graphics_overhaul", "hud_colours", "custom_logos", "clean_replays",
                                                            "party_play_plus", "regular_board_catch", "skater_trail", "media_controls",
-                                                           "realistic_mod", "weather"};
+                                                           "realistic_mod", "weather", "christmas"};
 
 // ==== speed wobble ==== the [dev] tuning ranges (HOST; 1 / 0 / 1 = TU3).
 inline constexpr float speed_wobble_strength_max = 5.f, speed_wobble_start_min = -20.f, speed_wobble_start_max = 50.f, speed_camera_shake_max = 5.f;
@@ -315,6 +315,8 @@ inline const char* default_text =
     "# Weather: snow, rain and thunderstorms, cloudy and sunny days, or Random Weather (another every few minutes; Game Settings\n"
     "# > Mods > Weather). Needs the Graphics Overhaul on and the Weather pack.\n"
     "weather = on\n"
+    "# Christmas: Christmas trees and strings of hanging lights around the world, from the Christmas pack (Christmas.sce).\n"
+    "christmas = on\n"
     "\n"
     "# Custom maps: every .blend file in the maps folder is a map. The game reads them with Blender (blender.org). Leave\n"
     "# this empty to let the game find Blender, or give the path to blender.exe.\n"

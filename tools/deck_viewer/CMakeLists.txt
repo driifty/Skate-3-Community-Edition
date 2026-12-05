@@ -106,6 +106,31 @@ add_custom_command(
 add_custom_target(skate3_weather_pack DEPENDS "${CMAKE_BINARY_DIR}/Weather.sce")
 add_dependencies(skate3_weather_pack skate3_weather_shaders)
 add_dependencies(skate3_deck_viewer skate3_weather_pack) # (the playtest preset builds only the exe)
+# ==== christmas ==== The Christmas pack (research/modding/CHRISTMAS.md, docs/MODDING.md "Christmas"): a plain .sce mod (type "christmas")
+# with the decorations' models (assets/mods/christmas/mod/models: the tree, tools/christmas/convert_tree_glb.py; the bulb,
+# tools/christmas/make_bulb_glb.py) and where they stand (mod/placements.txt, the Decoration Editor's file). Assembled in
+# ${CMAKE_BINARY_DIR}/christmas_pack, zipped to ${CMAKE_BINARY_DIR}/Christmas.sce and copied beside the exe (christmas\christmas, which a
+# run without --christmas-dir reads), as the Weather pack.
+file(GLOB _christmas_models CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/assets/mods/christmas/mod/models/*.glb")
+set(_christmas_pack "${CMAKE_BINARY_DIR}/christmas_pack")
+set(_christmas_info "${CMAKE_SOURCE_DIR}/assets/mods/christmas/info.json" "${CMAKE_SOURCE_DIR}/assets/mods/christmas/thumb.png")
+set(_christmas_placements "${CMAKE_SOURCE_DIR}/assets/mods/christmas/mod/placements.txt")
+file(MAKE_DIRECTORY "${_christmas_pack}") # (the command's working folder: it must exist before the command runs)
+add_custom_command(
+  OUTPUT "${CMAKE_BINARY_DIR}/Christmas.sce"
+  COMMAND "${CMAKE_COMMAND}" -E make_directory "${_christmas_pack}/mod/models"
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${_christmas_info} "${_christmas_pack}"
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${_christmas_models} "${_christmas_pack}/mod/models"
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_christmas_placements}" "${_christmas_pack}/mod/placements.txt"
+  COMMAND "${CMAKE_COMMAND}" -E rm -f "${CMAKE_BINARY_DIR}/Christmas.sce"
+  COMMAND "${CMAKE_COMMAND}" -E tar cf "${CMAKE_BINARY_DIR}/Christmas.sce" --format=zip info.json thumb.png mod
+  COMMAND "${CMAKE_COMMAND}" -E copy_directory "${_christmas_pack}" "${_weather_exe_dir}/christmas/christmas"
+  WORKING_DIRECTORY "${_christmas_pack}"
+  DEPENDS ${_christmas_info} ${_christmas_models} "${_christmas_placements}"
+  COMMENT "The Christmas pack -> Christmas.sce"
+  VERBATIM)
+add_custom_target(skate3_christmas_pack DEPENDS "${CMAKE_BINARY_DIR}/Christmas.sce")
+add_dependencies(skate3_deck_viewer skate3_christmas_pack)
 target_link_libraries(skate3_deck_viewer PRIVATE skate3_debug_viewer skate3_core skate3_anim_host skate3_pad_input skate3_modding Xinput9_1_0 winmm comctl32 shell32)
 target_link_libraries(skate3_deck_viewer PRIVATE skate3_online_release) # ==== online ==== (online/, online_play.hpp)
 # ==== dev setup ==== the stock tree and profiles the game builds from the retail db.big / miscload.big (research/DEV_SETUP.md)

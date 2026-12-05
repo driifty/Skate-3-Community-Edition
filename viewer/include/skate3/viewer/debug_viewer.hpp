@@ -93,6 +93,10 @@ struct DebugViewerOptions {
     // geometry, is skipped. Session notes challenge-props-design.md.
     std::vector<std::string> mission_hulls;
     std::vector<std::filesystem::path> mission_hull_archives; // content/missions.big, then the DLC packs
+    // ==== christmas ==== the Christmas pack's models (tools/deck_viewer/christmas_pack.hpp Decor::shell): their textures and materials
+    // join the visual map before the native world step (no geometry); the decorations are drawn with set_decorations, their material
+    // ids based at decoration_material_base().
+    std::shared_ptr<const assets::SkateMap> decoration_shell;
     std::optional<std::filesystem::path> skater_model;
     // Board-only S3SKTR03 rig (v2 legacy direct bindings also readable).
     // Cannot be combined with the legacy static CAS model.
@@ -412,6 +416,10 @@ public:
         std::uint32_t material_base = 0;
     };
     const MissionHull* mission_hull(std::string_view group) const;
+    // ==== christmas ==== the world's material id of the decoration shell's material 0 (its material k is base + k); nullopt when the
+    // shell was not merged (no pack, or no world). set_decorations replaces the decorations drawn (render::VulkanRenderer::upload_decorations).
+    std::optional<std::uint32_t> decoration_material_base() const;
+    void set_decorations(std::span<const assets::SkateVertex> vertices, std::span<const std::uint32_t> indices, std::size_t caster_indices);
     // skate.Park palette (DebugViewerOptions::park_palette): a model's geometry (model space, its own material ids) and the visual
     // map material id its first material got (a vertex's material = base + its own material id). nullptr / nullopt when absent.
     const assets::SkateMap* park_model(std::uint64_t arena) const;
