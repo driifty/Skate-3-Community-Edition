@@ -24,6 +24,15 @@ void main() {
     const float pixel = weather.camera.w * distance;
     float width = 0.5 * a_age_size.y;
     float alpha = 0.7 * (1.0 - a_age_size.x * a_age_size.x) * smoothstep(0.3, 1.0, distance);
+    // none under cover (a roof, a bridge, a tree: the top-down occlusion map, as the falling rain): the ground there is dry (user,
+    // 2026-12-05: "why do i have water effects on my wheels when yk im under cover")
+    if (weather.occl.w != 0.0) {
+        const vec2 uv = (a_position.xz - weather.occl.xy) * weather.occl.z;
+        if (uv.x > 0.0 && uv.y > 0.0 && uv.x < 1.0 && uv.y < 1.0) {
+            const float top = weather.occl_depth.x - textureLod(weather_occlusion, uv, 0.0).r * weather.occl_depth.y;
+            alpha *= 1.0 - smoothstep(a_position.y + 0.3, a_position.y + 0.5, top);
+        }
+    }
     if (width < 0.9 * pixel) { alpha *= width / (0.9 * pixel); width = 0.9 * pixel; }
     const vec3 position = a_position - axis * (q.y * len) + side * (q.x * width);
     gl_Position = alpha > 0.002 ? weather.view_projection * vec4(position, 1.0) : vec4(0.0, 0.0, -1.0, 1.0);

@@ -116,7 +116,8 @@ numbers (`std::mt19937`, seeded from `std::random_device`), never the game's. It
 - **Spray off the wheels** (weather_splash.vert / .frag, in the Weather pack from 1.1.0; WeatherSystem, its own random numbers): on wet
   ground (not snow) each wheel on the ground throws 30 drops a second per m/s of the board's speed (none below 0.8 m/s, at most 2400
   alive), up and out to the sides and lagging behind the board, falling under gravity until they reach the ground they left or their
-  0.3..0.65 s life ends; drawn as soft streaks along their motion in the drops' light, fading over their life.
+  0.3..0.65 s life ends; drawn as soft streaks along their motion in the drops' light, fading over their life. None is drawn under cover
+  (the occlusion map at the drop, as the falling rain; 1.2.1, user: "why do i have water effects on my wheels when yk im under cover").
 - Snowflakes melt into the ground over their last 0.7 m (the occlusion map's top under them) and are drawn a little dimmer (x0.85,
   alpha 0.75) so they do not sit as bright dots on the snow (2026-12-05).
 - **The bolt** (weather_bolt.vert / .frag): weather_bolt(seed, foot, top) builds a jagged channel (midpoint displacement, 128 segments)
