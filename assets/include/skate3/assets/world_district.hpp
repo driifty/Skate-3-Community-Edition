@@ -22,6 +22,7 @@
 #include <string_view>
 #include <memory>
 #include <optional>
+#include <unordered_set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -48,6 +49,10 @@ struct DistrictLoadOptions {
     // skate1_world.hpp Skate1StreamLods) and list every cell of each asset in District::asset_cells, so the draw shows one copy per cell
     // by Skate 1's own rule. false: the near copies only (both drawn together would fight for every pixel).
     bool skate1_far_cells = false;
+    // ==== skate 1 unlocks ==== Skate 1 only: env instances (pegasus::tInstance::m_uiGuidLocal) left out of the drawn geometry and the
+    // collision: the locked state of every unlockable location (skate1_world.hpp read_skate1_locked_instances), so every area is open.
+    // Null: load_skate1_district reads them from the disc's database itself; an empty set keeps every instance.
+    std::shared_ptr<const std::unordered_set<std::uint64_t>> skate1_hidden_instances;
 };
 
 struct DistrictReadStats {

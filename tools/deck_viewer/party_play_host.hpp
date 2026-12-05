@@ -117,7 +117,9 @@ inline std::array<std::vector<sa::PartyPlaySetupScreen::Location>, 4> locations(
         const bool trace = [] { char* e = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&e, &n, "SKATE3_PARTY_TRACE") == 0 && e; std::free(e); return on; }();
         std::stable_sort(challenges.begin(), challenges.end(), [](const auto& a, const auto& b) { return a.source != b.source ? a.source < b.source : a.key < b.key; });
         for (const auto& c : challenges) {
-            if (c.key == 0xBCD6C7518FC76F57ull || c.key == 0xC9AC65847AD93360ull || c.key == 0xEB6B03C256ACDD4Bull) continue;
+            // (1up_bbpk_01, the Black Box 1-Up EB6B03C256ACDD4B, is listed: CE has every story reward, the Black Box unlocked with them
+            // (user 2026-12-05: "in PP there is still no black box 1 up"); TU3 adds it once the Black Box is unlocked)
+            if (c.key == 0xBCD6C7518FC76F57ull || c.key == 0xC9AC65847AD93360ull) continue;
             const auto event = std::find(types.begin(), types.end(), c.type);
             if (event == types.end()) continue;
             std::string stream;

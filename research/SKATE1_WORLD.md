@@ -255,6 +255,30 @@ have weird lighting issues", a dark, flat shot at a Skate 1 pool)
 - NOT done: the other fields (ambient / lightmap colours, `sky_bloom_power_multiplier_base`, fog) that the lighting stand-in and
   the sky would need; `diffusevideo` (the video screens); transparent-pass meshes that lie on a wall, if any z-fight (none reported).
 
+## 8b. Locked areas: every one open (2026-12-05; user: "skate 2 (which i think already has this) and skate 1 have all the areas
+unlocked on the map cause skate 1 and 2 have unlock that unlock areas like megapark and skate regs near art gallery")
+
+- RECOVERED (Skate 1 source, sk8/code/unlockable/UnlockableLocationMan.cpp, SimUnlockableLocationMan.cpp,
+  presentation/unlockable/presunlockablelocationman.cpp, challenge/progressionmanager.cpp): an unlockable location is a collection of
+  the challenges class (0x8876E0B556740E36) under the `unlock` template (0xBC5F68B2AE65F212; the decompiled GetLeafCollections shows
+  its key with the class's low word). Field 0xB01EFFDE4F11CFDB lists the env instances present while it is LOCKED, 0x3AC9E4662B467541
+  those present once OPEN (Sk8::Challenge::tUnlockableInstanceID, 16 bytes: a name pointer, 0, the instance's m_uiGuidLocal at +8).
+  UpdateEnviroInstanceLocks puts an instance in the world (physics volume and render instance) iff its list matches the location's
+  state; cProgressionManager::ShouldBeOpen opens one by the career unlock (eUNLOCK_LOCATIONS), the easter eggs
+  EASTER_FREESKATE_LOCATIONSUNLOCK / _ALLUNLOCK, or a network game.
+- The disc's skater.vlt (`skate3_district_check --skate1-attrib <iso> 0x8876E0B556740E36 '@raw'`): 7 locations, he_u5_regspark01
+  (Regs's skatepark, by the Art Gallery: `SkateparkDoor_1000/1001`), fp_pe_megacompound01 (the Mega Park: 4 gates, `gate_1000`, `gate_1001`, `gate_1002` ...),
+  fp_pe_stadiumfences01, he_p5_artgallery01, ah_u4_diypark01, ah_p3_spillwaypark01, he_p3_mansionpool01 (`Mansion_Gate` ...); 22
+  locked-state instances. (progressionmanager.cpp also names he_a4_planbwarehouse01 and ah_p5_matrixelevator01: no record on this disc.)
+- The instances (`skate3_district_check --skate1-records <iso> <guid> ...`): pegasus::tInstanceData objects (0x00EB000D) in the MODEL
+  assets, 160-byte tInstances (identity transforms: the models are in world space) with m_pRModel +96 / m_pCModel +100 as dictionary
+  indices, m_uiGuidLocal +112 (all FF for the fused world pieces). tRModelData (0x00EB0001) lists its mesh descriptors (table +36, count
+  u16 +50); tCModelData (0x00EB000A) its Volumes (count +4, table +8), whose word 17 is the clustered mesh (0x00080006) the port reads
+  as collision.
+- The port (world_district.cpp skate1_hidden_objects, load_skate1_district; skate1_world.cpp read_skate1_locked_instances): every
+  location open, as the easter egg: the locked lists' instances are left out of the drawn meshes and the collision (their open-state
+  instances were drawn already: the port draws every instance). The district's notes say what was left out ("skate 1 unlocks: ...").
+
 ## 9. Checks
 
 Reference (user 2026-12-01): github.com/cookingwithsimon/Skate1Recompiled, a ReXGlue static recompilation of Skate 1's default.xex

@@ -52,6 +52,10 @@ inline constexpr std::uint32_t host_emissive = 1u << 26; // HOST (custom maps): 
 // texels show at their own colour whatever the night does. Bit 23 is in the look-slot byte (16..23), which only colorize materials
 // (actors) use, so it is set only on world materials without colorize.
 inline constexpr std::uint32_t host_neon_page = 1u << 23;
+// An environment.decal2 world material (SkateMaterial::host_decal2_uv, research/WORLD_MATERIALS_DECAL2.md): its vertices carry both
+// decal coordinates as packed halves in decal_uv's bits; map.vert unpacks them (decal_uv = i_decal's, decal2_uv = i_decal2's).
+// Bit 22 is in the look-slot byte too, which only colorize materials (actors) use: set only on world materials, as host_neon_page.
+inline constexpr std::uint32_t decal2_uv = 1u << 22;
 inline constexpr std::uint32_t host_sun_lit = 1u << 25; // HOST (custom maps): a world receiver lit live by the sun and sky (SkateMaterial::host_sun_lit); bit 25 since the online merge (14 is skate2_sky)
 inline constexpr std::uint32_t hair_passes = 1u << 4;   // strand alpha blend, never a fixed alpha cutoff
 inline constexpr std::uint32_t native_world = 1u << 6; // original world PS input bank

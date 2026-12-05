@@ -192,6 +192,7 @@ VisualMapData build_visual_map(const assets::SkateMap& map, const assets::Skater
                     v.flags &= ~visual_material_flags::native_world;
                 }
         if(m.tree_animation&&m.native_world_params)v.flags|=visual_material_flags::tree_animate; // the bank is the material's native one
+        if(m.host_decal2_uv&&!(v.flags&visual_material_flags::colorize))v.flags|=visual_material_flags::decal2_uv; // map.vert unpacks the halves
         if (v.family == 0 && m.retail->shader == "environment.transparent") v.family = 16;
         // ==== glow cards ==== glare.default (effect glare) and godray.spotlight (godrayspotlight), the flares around street lamps and
         // the light shafts (Skate 2: 177 / 46 materials; Old Town's wall lanterns). REFERENCE (Skate 2 port's docs/GRAPHICS.md and

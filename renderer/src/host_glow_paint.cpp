@@ -266,7 +266,8 @@ void GlowPaintPicker::reset(const VisualMapData& data, std::span<const assets::S
             const auto& m = data.materials[material];
             using namespace visual_material_flags;
             if (m.family == 40 || (m.flags & (128u|skate2_sky))) continue;
-            const bool decal = (m.flags & decal_shader) && m.decal;
+            // (a decal2 material's decal_uv holds packed halves, read on the GPU only: its faces paint on the base texture)
+            const bool decal = (m.flags & decal_shader) && m.decal && !(m.flags & visual_material_flags::decal2_uv);
             const auto slot = decal ? m.decal : m.albedo;
             faces_.push_back({ids, slot <= names_.size() ? slot : 0u, decal, (m.flags & culls_back) != 0,
                               decal && (m.flags & decal_clamp)});

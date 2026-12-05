@@ -219,7 +219,10 @@ constexpr VkVertexInputAttributeDescription map_vertex_attributes[] = {
     {4,0,VK_FORMAT_R32G32_SFLOAT,offsetof(assets::SkateVertex,decal_uv)},
     {5,0,VK_FORMAT_R32G32B32_SFLOAT,offsetof(assets::SkateVertex,normal)},
     {6,0,VK_FORMAT_R8G8B8A8_SNORM,offsetof(assets::SkateVertex,tangent_frame)},
-    {12,0,VK_FORMAT_R32_SFLOAT,offsetof(assets::SkateVertex,tangent_frame)}};
+    {12,0,VK_FORMAT_R32_SFLOAT,offsetof(assets::SkateVertex,tangent_frame)},
+    // decal_uv's raw bits (an environment.decal2 vertex's packed halves, visual_material_flags::decal2_uv): read as integers so no float
+    // path can flush or canonicalize them (a half pair whose v is 0 is a denormal float)
+    {13,0,VK_FORMAT_R32G32_UINT,offsetof(assets::SkateVertex,decal_uv)}};
 
 constexpr std::uint32_t frames_in_flight = 2;
 constexpr VkFormat depth_format = VK_FORMAT_D32_SFLOAT;
