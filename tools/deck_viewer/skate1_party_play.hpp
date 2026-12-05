@@ -8,6 +8,7 @@
 #include "skate3/missions/challenge_data.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <map>
 #include <stdexcept>
@@ -24,8 +25,23 @@ inline bool available(const skate3::assets::Skate1SpotBattle& battle) {
            resolved(battle.trigger_boundaries) && resolved(battle.spot_volumes);
 }
 
+// The challenge's Title field (the in-game banner): "#Skate 1 - ARE YOU NUTS?".
 inline std::string title(const skate3::assets::Skate1SpotBattle& battle) {
     return "#Skate 1 - " + (battle.location_name.empty() ? battle.location_key : battle.location_name);
+}
+
+// The Challenge Maps' row (the online map's San Van part and Party Play's; their San Van heading says the game): HOST, Skate 1's
+// spot names are capitals ("ARE YOU NUTS?"), the rows are in Title Case ("#Are You Nuts?"). A name with a lower-case letter is kept.
+inline std::string map_title(const skate3::assets::Skate1SpotBattle& battle) {
+    std::string name = battle.location_name.empty() ? battle.location_key : battle.location_name;
+    if (std::none_of(name.begin(), name.end(), [](char c) { return std::islower(static_cast<unsigned char>(c)) != 0; })) {
+        bool word = true;
+        for (char& c : name) {
+            if (std::isalpha(static_cast<unsigned char>(c))) { if (!word) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c))); word = false; }
+            else if (c == ' ' || c == '-' || c == '/') word = true;
+        }
+    }
+    return "#" + name;
 }
 
 inline const std::vector<skate3::assets::Skate1SpotBattle>& battles() {
@@ -49,7 +65,7 @@ inline void append_locations(std::vector<skate3::assets::PartyPlaySetupScreen::L
         const auto& at = arrival.position;
         char start[96];
         std::snprintf(start, sizeof start, "%.6f,%.6f,%.6f", static_cast<double>(at[0]), static_cast<double>(at[1]), static_cast<double>(at[2]));
-        out.push_back({std::string(prefix) + battle.id, title(battle), std::string(sa::kSkate1WorldStem), start, arrival.heading});
+        out.push_back({std::string(prefix) + battle.id, map_title(battle), std::string(sa::kSkate1WorldStem), start, arrival.heading});
     }
 }
 

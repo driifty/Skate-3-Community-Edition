@@ -71,6 +71,15 @@ void ChallengeMapScreen::open() {
     closing_ = destroy_pending_ = intro_complete_ = legend_ = details_ = false;
     provider_ready_=false;parent_listings_.clear();
     search_.clear();unsearched_.reset(); // ==== menu search ==== every opening starts unfiltered (the host has just filled the model)
+    if(const int child=std::exchange(model_.open_child,-1);child>=0&&static_cast<std::size_t>(child)<model_.items.size()&&!model_.items[static_cast<std::size_t>(child)].children.empty()){
+        const auto row=model_.items[static_cast<std::size_t>(child)];parent_listings_.push_back({model_.items,child}); // as A on the row (input select)
+        model_.items=row.children;model_.sub_listing=true;model_.stuff_title=row.text;
+        const int at=model_.open_child_selected;
+        model_.selected=0;
+        if(at>=0&&static_cast<std::size_t>(at)<model_.items.size()&&!model_.items[static_cast<std::size_t>(at)].header)model_.selected=at;
+        else for(std::size_t i=0;i<model_.items.size();++i)if(!model_.items[i].header){model_.selected=static_cast<int>(i);break;}
+    }
+    model_.open_child_selected=-1;
     model_.teleport_request.clear();model_.signup_request=false;
     clock_ = 0.0;
     images_.clear();

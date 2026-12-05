@@ -118,7 +118,8 @@ inline std::vector<std::pair<int, sa::PartyPlaySetupScreen::Location>> custom_lo
         const auto start = cc::detail::start_of(object, file.children(object));
         char at[96];
         std::snprintf(at, sizeof at, "%.3f,%.3f,%.3f", start[12], start[13], start[14]);
-        out.push_back({list, {cc::challenge_id(map, object.name), "#" + object.prop("s3_title", object.name), "custom:" + blend.string(), at, std::nullopt, map_title}});
+        out.push_back({list, {cc::challenge_id(map, object.name), "#" + object.prop("s3_title", object.name), "custom:" + blend.string(), at, std::nullopt, map_title,
+                              custom_session_spot(object.prop("s3_challenge"))}});
     }
     return out;
 }
