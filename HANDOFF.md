@@ -1,3 +1,14 @@
+PARTY PLAY SESSION SPOTS FOR SKATE 2, TU3'S END-OF-TURN 2 S, BETTER PARTY PLAY SWITCHES (2026-12-05, branch `pp-session-spots` from CE
+  main 8b389d06, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater). Details: research/PARTY_PLAY.md section 26.
+- Skate 2's spots take their Session Spot rule (ContestCumulativeScoring: Fun Track and 16 more) as CumulativeScoring in Party Play
+  (was false for all). Skate 1 was already a Session Spot (Rosalita Park's record), unchanged.
+- The "blackscreen drop": TU3's spot_battle script, a 2.0 s timer after the turn's time (then a 0.5 s fade, end_turn); the port
+  already runs it. 1-Up has none (end_run pins and scores at once). No code change for it.
+- Better Party Play: "3-2-1 Countdown" (off = removed, as before) and "Press A to Start" (on, every player count) on the setup page
+  and the mod page; storage "countdown" / "press_a".
+- RUN: hidden Fun Track and Skate 1 parties (both switch settings). ctest -E world_query_candidate 244/244.
+- State: merged into CE main on the user's "Commit to main" (2026-12-05). Not pushed. Playtest not rebuilt.
+
 DJ MUSIC FOLLOWS THE SCORE MULTIPLIER (2026-12-05, branch `music-x3-remix` from CE main 7b3e6254, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; a pasted report: "Freeroam music is missing the 3x remix and keeps playing in the
   menu"). Details: research/SOUND_PROGRESS.md 2026-12-05.

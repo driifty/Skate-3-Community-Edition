@@ -210,7 +210,13 @@ public:
         // the rules: Skate 2's turn time, rounds and sequences a turn (Own the Spot: 20 s, 3 rounds, 2 sequences)
         for (const char* f : {"TimeLimit", "NumRounds", "NumSequencesToEndTurn"})
             if (const auto v = from(f); v && v->kind == V::Kind::Number) fields_[f] = *v;
-        fields_["CumulativeScoring"] = V::boolean(false); // Skate 2's own spots are plain Own the Spot games (no Session Spot)
+        // the scoring: a Skate 2 Session Spot stays one (user 2026-12-05: "maps like fun track in party play are not set as session spots
+        // they are in online tho"). Skate 2's records say it in ContestCumulativeScoring (17 of the 33 Own the Spots: Fun Track,
+        // Alphabet ...), what the online graft hands its game as CumulativeScoring (skate2_challenge.cpp grafts); TU3's Spot Battle
+        // graph reads CumulativeScoring (UseCumulativePoints). Before: false for every Skate 2 spot (a plain spot, as Library Exit).
+        bool session = false;
+        for (const char* f : {"ContestCumulativeScoring", "CumulativeScoring"}) if (const auto v = from(f)) session = session || v->truthy();
+        fields_["CumulativeScoring"] = V::boolean(session);
         if (const auto v = from("VisualIndicators"); structured(v)) {
             const auto type_of = [](const V& i) {
                 return i.raw.size() >= 0x48 ? (std::uint32_t{i.raw[0]} << 24 | std::uint32_t{i.raw[1]} << 16 | std::uint32_t{i.raw[2]} << 8 | i.raw[3]) : ~0u;

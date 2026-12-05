@@ -16693,6 +16693,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(colon!=std::string::npos){std::istringstream in(party_play_arg.substr(colon+1));for(std::string r;std::getline(in,r,',');)pros.push_back(r);}
                     bool started=false;
                     party->better=party_play_plus_on(mod_launcher);party->round_choice=party_round_arg;party->cutscenes=viewer::host::PauseMenuHost::party_cutscenes_on()&&party_cutscenes_arg!=0; // ==== Better Party Play ==== (cutscenes: the mod page's switch)
+                    party->countdown=viewer::host::PauseMenuHost::party_flag("countdown",false); // ==== Better Party Play ==== "3-2-1 Countdown": the 3-2-1 kept
                     if(party->better)party->names=viewer::host::PauseMenuHost::party_names(); // ==== Better Party Play ==== the mod page's Names
                     if(custom_map)party->customs=party_play::custom_games(custom_map->file,custom_map->name); // ==== custom maps ==== its challenge boxes
                     if(party_prepared.valid())started=party->start(party_prepared.get(),challenge,pros);
@@ -17011,8 +17012,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         static std::set<std::string> banner_missing;for(const auto& m:banner->missing())if(banner_missing.insert(m).second)std::cout<<"PARTY_PLAY banner native not answered: "<<m<<"\n";
                     }
                     // FrontEnd.OpenPressADialog: the ready screen; A answers hudcomplete
-                    if(ctx.results.dialog=="press_a"&&party->players().size()==1&&party_play_plus_on(mod_launcher)){ // ==== Better Party Play ==== alone: no hand-over
-                        ctx.results.dialog.clear();party->post("hudcomplete");std::cout<<"PARTY_PLAY ready screen skipped: one player (Better Party Play)\n";}
+                    // ==== Better Party Play ==== "Press A to Start" (on by default, every player count; user 2026-12-05): switched off, no
+                    // ready screen between turns (before: skipped only for one player)
+                    if(ctx.results.dialog=="press_a"&&party_play_plus_on(mod_launcher)&&!viewer::host::PauseMenuHost::party_flag("press_a",true)){
+                        ctx.results.dialog.clear();party->post("hudcomplete");std::cout<<"PARTY_PLAY ready screen skipped: Press A to Start is off (Better Party Play)\n";}
                     if(ctx.results.dialog=="press_a"){ctx.results.dialog="press_a_open";
                         const int ready_player=ctx.results.press_a_player-1; // ==== Better Party Play ==== a name from the mod's Names
                         const std::string ready_name=party->better&&ready_player>=0&&ready_player<4?party->names[static_cast<std::size_t>(ready_player)]:std::string();

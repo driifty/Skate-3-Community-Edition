@@ -966,3 +966,43 @@ look"), by `PauseMenuHost::fill_party_map`:
   [Session Spots] D.I.Y., Danny's Pool ... Twin Pools, [New San Van] Alphabet ... Winged Bench (no Skate 1 data in that folder's
   config: no San Van part); Hall Of Meat Battle: [Hall of Meat] Bone Tower Bash, Brute Chute ... (the video's order). Picking
   Concrete Playground, Set Up Party, then B: the map back in Spot Battle on Concrete Playground; B again: the type rows on Spot Battle.
+
+## 26. Session Spots for Skate 2's spots, the end of a turn (TU3's 2 s), Better Party Play's 3-2-1 and ready-screen switches (2026-12-05, branch `pp-session-spots`)
+
+User: "maps like fun track in party play are not set as session spots they are in online tho they are set as maps like library exit
+we in the comp community call a revert map, find what makes fun track a session map and apply it to each map same with skate 1",
+"the end a session spot/1up has a what we call a blackscreen drop where after the timer runs out you have about 2 seconds to finish
+your line find the value in TU3 so its not a guess", and "better party play mod, have a toggle for turning off the 3 2 1, and also
+add a toggle thats default on for having the thing of pressing A to start in party play".
+
+- **What makes a Session Spot (RECOVERED).** TU3's Spot Battle graph scores cumulatively when the challenge's CumulativeScoring is
+  true (sequencecomplete: `UseCumulativePoints`); with it false a turn is a plain one (Library Exit, the "revert maps"), and the
+  manuals rule differs too (section 22 / party_play_host manuals). Session Spots: Rosalita Park (NumSequencesToEndTurn 1), Aletown
+  Alley (10); plain: Library Exit, The Kink. Skate 2's records carry the same rule as **ContestCumulativeScoring** (17 of the 33
+  Own the Spots: f_1a_28_ots_svm05_funpark_ol "Fun Track", alphabet, sewer, boatpool, tech, megapark, stadium, snakebowl, communal,
+  permission, pinkmotel, plazafountain, navarette, artstructure ...; read with `skate3_challenge_lab <db.big> <name> --skate2 <Skate 2
+  db.big> --skate2-own --fields ContestCumulativeScoring`); the online graft hands it to its game as CumulativeScoring.
+- **Fixed:** Party Play's Skate 2 spots (skate2_party_play.hpp SpotData) set CumulativeScoring = Skate 2's ContestCumulativeScoring
+  (or CumulativeScoring); before, false for all of them. Log: `PARTY_PLAY scoring: Session Spot (CumulativeScoring)` / `plain Spot
+  Battle (not cumulative, as Library Exit)` for every Spot Battle.
+- **Skate 1** was already a Session Spot in Party Play and online alike: both run a Skate 1 battle on Rosalita Park's record
+  (ots_dwtn_10_ol, CumulativeScoring true) with no manuals rule; Skate 1's own data has no such flag. Checked in a hidden run.
+- **The end of a turn (RECOVERED, TU3's own script; the port runs it unchanged).** spot_battle `challenge_running` timerexpired
+  (chunk h_6C94E9C37482DE81): when the turn's MainTimer runs out it hides the timer HUD and, unless it is the last run, starts
+  `ChallengeTimer.AddCountdownTimer(2.0)` (a constant in the bytecode, LOADK 2.0) as EndRunTimerID; the turn goes on (a line landed
+  then still scores: sequencecomplete is still handled in challenge_running); when that timer expires:
+  `Effects.StartEffect(FadeOut, 0.5)` and `end_turn` (2 s, 1.5 s on the last run, section 7). So the "blackscreen drop" is 2.0 s
+  plus the 0.5 s fade. Headless trace (Rosalita Park): run timer 20 s at tick 489, the 2.0 s timer at 1690, the fade and end_turn at
+  1811. The same 2.0 s after the turn's last sequence (sequencecomplete, line 174). Skate 2's online graft (skate2_challenge.cpp
+  EndRun) uses the same 2.0. **1-Up (RECOVERED):** no such window. perform_run's timerexpired on ChallengeTimerID (an
+  AddHUDCountdownTimer of TimeLimit) goes straight to end_run, whose stateenter pins the skater (AI.PinAI) and takes RunBestScore at
+  once; end_run handles no sequencecomplete / objectivecomplete, so a line landed after the timer does not count.
+- **Better Party Play switches** (setup page and Game Settings > Mods > Better Party Play; the mod's storage "countdown" / "press_a",
+  b:0|1): **3-2-1 Countdown**, Off by default (the 3-2-1 removed, as the mod always did), On keeps the game's countdown
+  (`party_play::Host::countdown`); **Press A to Start**, On by default: the ready screen between turns for every player count
+  (before: skipped with one player), Off skips it every time (main.cpp, `PauseMenuHost::party_flag`).
+- RUN (hidden, bug-fix test folder): Fun Track (`--map SanVanelona.skate --party-play skate2_f_1a_28_ots_svm05_funpark_ol:player`):
+  Session Spot, the ready screen up with one player. Skate 1 mp_fp_u1_ownspot_18 with countdown b:1 / press_a b:0: Session Spot,
+  three turns with "ready screen skipped: Press A to Start is off", no 3-2-1 removed. The same with the defaults and A on the ready
+  screen: the ready screen each round, "3-2-1 removed" after each. ctest -E world_query_candidate 244/244 (party_play_setup_units
+  checks the two rows).

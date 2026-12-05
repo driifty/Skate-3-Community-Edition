@@ -463,6 +463,10 @@ public:
                               std::to_string(index_.locations.size()) + " locators (" + std::to_string(skate2_game->spatial.global_locators) + " global, " +
                               std::to_string(skate2_game->spatial.world_locators) + " BAM_Sim.loc)");
             }
+            if (challenge_.type == 53) { // the Spot Battle's scoring (UseCumulativePoints): a Session Spot or a plain one (Library Exit)
+                const auto cumulative = self_->field("CumulativeScoring");
+                log.push_back(std::string("PARTY_PLAY scoring: ") + (cumulative && cumulative->truthy() ? "Session Spot (CumulativeScoring)" : "plain Spot Battle (not cumulative, as Library Exit)"));
+            }
             // ==== Better Party Play ==== 1-Up's chosen round (its spot only), and the rounds to play (solo / a chosen round)
             if (better) {
                 self_ = tweaks::with_round(self_, challenge_.type, round_choice);
@@ -551,10 +555,12 @@ public:
     std::string error;
     int min_players = 2; // ==== Better Party Play ==== 1 with the built-in mod (TU3: 2..4)
     // ==== Better Party Play ==== (set before start()): the mod is on; 1-Up's round to play (1-based, 0 = All Rounds); the Party Play
-    // cutscenes (the intro fly-through, the presentations' scenes) played or not.
+    // cutscenes (the intro fly-through, the presentations' scenes) played or not; countdown: the 3-2-1 kept (the mod page's
+    // "3-2-1 Countdown", off by default: the mod removes it).
     bool better = false;
     int round_choice = 0;
     bool cutscenes = true;
+    bool countdown = false;
     // ==== Better Party Play ==== (set before start()) the mod page's Names: player i's name where it is not "" (else "Player N")
     std::array<std::string, 4> names;
     // GO! for main.cpp's countdown HUD: once per removed 3-2-1.
@@ -753,9 +759,10 @@ public:
         update_nis();
         gameplay(t);
         runtime_->tick();
-        // ==== Better Party Play ==== no 3-2-1: the countdown's timer expires in the same update HUD2.StartCountdown named it, so the
-        // HUD never shows a number (main.cpp shows GO! on take_countdown_skip) and the graph starts the run on the next update
-        if (better && tweaks::skip_countdown(*runtime_, *context_, skip_serial_, tweaks::countdown_hold_seconds(spawn_hold_pending_))) {
+        // ==== Better Party Play ==== no 3-2-1 (unless its "3-2-1 Countdown" switch keeps it): the countdown's timer expires in the
+        // same update HUD2.StartCountdown named it, so the HUD never shows a number (main.cpp shows GO! on take_countdown_skip) and the
+        // graph starts the run on the next update
+        if (better && !countdown && tweaks::skip_countdown(*runtime_, *context_, skip_serial_, tweaks::countdown_hold_seconds(spawn_hold_pending_))) {
             if (spawn_hold_pending_) log.push_back("PARTY_PLAY round reset: GO! held " + std::to_string(tweaks::kResetSpawnHoldSeconds) + " s for the spawn");
             spawn_hold_pending_ = false; ++countdown_skips_; log.push_back("PARTY_PLAY 3-2-1 removed (Better Party Play)"); }
         // ==== Better Party Play ==== Infinite Rounds: End Challenge, taken at the first update the battle is in a turn (or its
