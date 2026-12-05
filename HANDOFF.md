@@ -1,3 +1,26 @@
+GIVER FEST'S SLAB (environment.decal2), SKATE 1'S LOCKED AREAS OPEN, THE BLACK BOX 1-UP IN PARTY PLAY (2026-12-05, branch
+  `giver-unlocks` from CE main a07fdfc3, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "givers fest shows up as white, it
+  should be blue like the surrounding area", "skate 2 (which i think already has this) and skate 1 have all the areas unlocked on the
+  map cause skate 1 and 2 have unlock that unlock areas like megapark and skate regs near art gallery", "in PP there is still no black
+  box 1 up").
+- GiVeR Fest: its raised slab is `environment.decal2` (effect decal2environment), which the native world shader set lacked (drawn by
+  the diagnostic path: white). Ported TU3's decal2environment_defaultPS / _skateparkPS (tools/generate_world_shader.py, i_decal2 =
+  bank word 43), the second decal coordinate TEXCOORD3 kept bit-exact in decal_uv (world_district.cpp, map.vert / map.frag, vertex
+  attribute 13 as uint, visual_material_flags::decal2_uv bit 22). research/WORLD_MATERIALS_DECAL2.md.
+- Skate 1: the 7 unlockable locations of its database (Regs's skatepark, the Mega Park, stadium fences, Art Gallery, DIY park,
+  spillway park, mansion pool) open: their 22 locked-state env instances (gates, doors) left out of drawing and collision
+  (skate1_world.cpp read_skate1_locked_instances, world_district.cpp skate1_hidden_objects). research/SKATE1_WORLD.md 8b. Skate 2:
+  already loads the open states (research/SKATE2_WORLD.md 3b dynamic hulls; unchanged).
+- Party Play lists 1up_bbpk_01 "Black Box 1-Up" (party_play_host.hpp locations: no longer skipped; CE has every story reward).
+- Tools: skate3_district_check --skate3-near "<data>#<District>" (modes name / shader / coplanar / notes / texture), --skate1-attrib
+  <iso> <class or 0x key> '@raw', --skate1-records <iso> [guid ...] (env instances).
+- Checked: build clean, ctest 243/243 (-E world_query_candidate: Malwarebytes quarantines that test exe when it runs); hidden shots
+  (bug-fix test folder): GiVeR Fest top-down blue (was white), Downtown's decal2 road markings, Skate 1's Mega Park gateway open (needs
+  SKATE1_DATA: the test folder's config has no skate1_data), Black Box 1-Up starts ("Set Your Score!"). NOT tried: riding through the
+  opened areas, the other 6 Skate 1 locations by eye, DLC worlds' decal2 materials, a real pad.
+- State: committed on `giver-unlocks` and merged into CE main on the user's word ("Commit to main", 2026-12-05); not pushed,
+  build-dist\playtest not rebuilt (the bug-fix test folder has it).
+
 PARTY PLAY: RETAIL OPTION ARROWS; SKATE 2'S ONLINE GAMES PLAYABLE IN PARTY PLAY (2026-12-04, branch `pp-arrows-skate2` from CE main
   3bf6ceef, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "why are you not using the retail arrows these look horrid
   also can you add all the skate 2 challenges basically if you can play it online as a challenge let you play it on PP", "change the

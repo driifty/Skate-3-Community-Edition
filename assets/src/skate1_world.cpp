@@ -478,6 +478,42 @@ std::array<std::uint32_t, 32> Skate1LightmapRamp::texels() const {
     return out;
 }
 
+std::vector<std::uint64_t> read_skate1_locked_instances(const std::filesystem::path& data_dir, std::vector<std::string>* names) {
+    const auto slurp = [&](const char* name) {
+        std::error_code ec;
+        const auto path = data_dir / "db" / name;
+        if (!skate3::io::is_regular_file(path, ec)) return std::vector<std::uint8_t>{};
+        skate3::io::ifstream in(path, std::ios::binary);
+        return std::vector<std::uint8_t>((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    const auto vlt = slurp("skater.vlt"), bin = slurp("skater.bin");
+    if (vlt.empty() || bin.empty()) return {};
+    const auto db = AttribDatabase::load(vlt, bin, vlt, bin);
+    constexpr std::uint64_t kUnlockTemplate = 0xBC5F68B2AE65F212ull, kLockedInstances = 0xB01EFFDE4F11CFDBull;
+    std::vector<std::uint64_t> out;
+    for (const auto& c : db.collections()) {
+        // a location: a collection whose parent chain reaches the `unlock` template (UnlockableLocationMan's GetLeafCollections)
+        bool under = false;
+        for (std::uint64_t p = c.parent; p && !under; ) {
+            if (p == kUnlockTemplate) { under = true; break; }
+            const auto* parent = db.find_collection(c.class_key, p);
+            if (!parent || parent->parent == p) break;
+            p = parent->parent;
+        }
+        if (!under) continue;
+        const auto* v = c.own(kLockedInstances);
+        if (!v || !v->array) continue;
+        for (const auto& item : v->array->items) {
+            if (item.size() < 16) continue;
+            std::uint64_t guid = 0;
+            for (std::size_t k = 8; k < 16; ++k) guid = guid << 8 | item[k];
+            if (guid) out.push_back(guid);
+        }
+        if (names) names->push_back(db.name(c.key));
+    }
+    return out;
+}
+
 std::vector<std::pair<std::string, Skate1MaterialRule>> read_skate1_material_rules(const std::filesystem::path& data_dir, std::span<const std::string> shaders,
                                                                                    std::optional<Skate1LightmapRamp>* ramp) {
     std::vector<std::pair<std::string, Skate1MaterialRule>> out;
