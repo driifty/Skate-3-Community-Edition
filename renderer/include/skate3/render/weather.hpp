@@ -55,6 +55,20 @@ public:
     // Returns the thunder due this frame.
     std::vector<WeatherThunder> update(double dt, const HostLighting::Weather& weather, const std::array<float, 3>& camera) {
         std::vector<WeatherThunder> due;
+        if (weather.off) { // the Graphics Overhaul is off: nothing falls, lies, is wet or flashes, from this frame on (no frame cost)
+            const float time = frame_.time;
+            frame_ = HostWeatherFrame{};
+            frame_.time = time;
+            wet_ = 0.f;
+            strikes_.clear();
+            drops_.clear();
+            spray_.fill(0.f);
+            foot_ = {};
+            ground_.reset();
+            forced_.reset();
+            settle_ = true; // (switched on again: the setting's full amount at once)
+            return due;
+        }
         const float step = static_cast<float>(std::clamp(dt, 0.0, 0.25));
         const int wanted = std::clamp(weather.kind, 0, 3);
         const float intensity = std::clamp(weather.intensity, 0.1f, 1.f);

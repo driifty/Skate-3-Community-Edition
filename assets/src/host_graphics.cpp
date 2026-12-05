@@ -425,7 +425,8 @@ void publish() {
     l.water.crest_light = g.water_crest_light;
     l.weather.kind = g.weather;
     l.weather.intensity = g.weather_intensity;
-    if (const auto& forced = weather_override()) { l.weather.kind = forced->first; l.weather.intensity = forced->second; }
+    l.weather.off = g.weather_off;
+    if (const auto& forced = weather_override()) { l.weather.kind = forced->first; l.weather.intensity = forced->second; l.weather.off = false; }
     const auto& cache = jobs().cache;
     const auto found = g.sky.empty() ? cache.end() : cache.find(g.sky);
     if (found != cache.end()) {

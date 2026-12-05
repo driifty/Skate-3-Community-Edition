@@ -31,6 +31,10 @@ numbers (`std::mt19937`, seeded from `std::random_device`), never the game's. It
   setting's full amount with nothing to wait for.
 - Snow lying covers in about a minute at the heaviest (longer when light) and melts in about 40 s; the wet ground soaks in 20 s and dries
   in 90 s. Intensity sets how much: snow 0.6..1, wet 0.7..1.
+- Graphics Overhaul switched off (its stop, or the Replay Editor's overhaul Off: HostGraphics::weather_off -> HostLighting::weather.off):
+  everything goes at once, the snow lying and the wet ground too, so the frame cost goes with the mod (2026-12-05, user: "when the
+  graphics overhaul is off the game still renders all the puddles so people dont get the frame benifit of turning it off"); switched on
+  again, the setting's full amount at once. Clear inside the overhaul still lets the ground dry and the snow melt slowly.
 - Lightning (Thunderstorm only): a strike every 7 (heaviest) .. 21 s on average, the first 4..10 s after the storm comes. Mostly far
   (0.8..6 km), one in ten near (250..800 m); a third of the far ones stay in the cloud (sheet lightning: the clouds light up, no bolt).
   Each strike is 1..4 return strokes 50..180 ms apart (sharp rise, 70..120 ms fall). Its thunder is due distance / 343 m/s after the

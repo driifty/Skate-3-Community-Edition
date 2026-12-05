@@ -713,6 +713,7 @@ class GraphicsOverhaul final : public Mod {
         g.fog = index_of(kFogModes, cfg_.fog, g.fog);
         g.weather = index_of(kWeathers, cfg_.weather, 0);
         g.weather_intensity = static_cast<float>(std::clamp(cfg_.weather_level, 1.0, 10.0) / 10.0);
+        g.weather_off = false;
         const int mode = cfg_.lamp_editor ? 1 : index_of(kLampModes, cfg_.lamps, 0); // both editors light the lamps (painted bulbs too) // kLampModes order -> street_lamps 1 auto, 2 on, 0 off
         g.street_lamps = mode == 0 ? 1 : mode == 1 ? 2 : 0;
         g.lamp_brightness = static_cast<float>(std::clamp(cfg_.lamp_level / 5.0, 0.0, 4.0));
@@ -1845,6 +1846,7 @@ public:
         g.surface_detail = retail.surface_detail; g.ambient_occlusion = retail.ambient_occlusion;
         g.fog = retail.fog; g.light_bloom = retail.light_bloom;
         g.weather = retail.weather; g.weather_intensity = retail.weather_intensity;
+        g.weather_off = true; // (no weather left drying or melting: the frame cost goes with the mod)
         g.scene_refinements = retail.scene_refinements; g.foliage_season = retail.foliage_season;
         g.debug_camera = false;
         assets::set_host_graphics(g);

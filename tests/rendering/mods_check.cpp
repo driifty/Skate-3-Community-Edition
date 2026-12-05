@@ -262,9 +262,12 @@ int main() {
             check(!render::host_lamps_overridden() && !render::host_lamp_cursor() && assets::host_graphics().fog == 0 && !assets::host_graphics().live_reflections &&
                       !assets::host_graphics().subsurface_skin && !assets::host_graphics().neon_indicators,
                   "switching Graphics Overhaul off drops its lamp list and puts the retail renderer settings back");
+            check(assets::host_graphics().weather == 0 && assets::host_graphics().weather_off && render::host_lighting().weather.off,
+                  "switching it off turns the weather off at once (nothing left drying: no frame cost)");
             mm.set_enabled("graphics-overhaul", true);
             pump();
-            check(render::host_lamps_overridden() && assets::host_graphics().fog == 1, "switching it on brings them back");
+            check(render::host_lamps_overridden() && assets::host_graphics().fog == 1 && !render::host_lighting().weather.off,
+                  "switching it on brings them back (the weather too)");
             check(choices.size() == 2 && choices[0] == std::pair<std::string, bool>("graphics-overhaul", false) && choices[1].second,
                   "each switch is reported for the launcher's config");
             render::set_host_lamps(nullptr);

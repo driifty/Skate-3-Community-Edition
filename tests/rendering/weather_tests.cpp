@@ -138,6 +138,22 @@ int main() {
         t.clear();
         check(!t.placed() && t.at(160.5f, -50.f) == 0, "tracks: cleared when the snow melts");
     }
+    { // the Graphics Overhaul switched off: everything gone at once (Clear inside it dries slowly), back at full when switched on
+        WeatherSystem w(11);
+        for (int i = 0; i < 120; ++i) w.update(step, weather(2, 0.8f), camera);
+        check(w.frame().wet > 0.5f && w.frame().amount == 1.f, "off: raining and wet before");
+        HostLighting::Weather off = weather(0, 0.5f);
+        off.off = true;
+        w.update(step, off, camera);
+        const auto f = w.frame();
+        check(f.amount == 0.f && f.wet == 0.f && f.snow == 0.f && f.flash == 0.f && !f.bolt && f.splashes.empty(), "off: no weather at once");
+        w.update(step, weather(2, 0.8f), camera);
+        check(w.frame().amount == 1.f && w.frame().wet > 0.5f, "off: switched on again, the rain at full at once");
+        WeatherSystem c(11);
+        for (int i = 0; i < 120; ++i) c.update(step, weather(2, 0.8f), camera);
+        for (int i = 0; i < 60; ++i) c.update(step, weather(0, 0.8f), camera);
+        check(c.frame().wet > 0.4f, "Clear (the overhaul on): the ground still drying a second later");
+    }
     { // footprints: a planted foot leaves one, a lifted (swinging) foot none, a step a new one; the print lies along the foot
         skate3::render::WeatherSystem w(5);
         w.scene_start();

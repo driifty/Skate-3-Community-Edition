@@ -97,6 +97,7 @@ struct HostLighting {
     struct Weather {
         int kind = 0;
         float intensity = 0.5f;
+        bool off = false; // the Graphics Overhaul is off: no weather, at once (WeatherSystem drops everything built up)
     } weather;
 };
 // ==== weather ==== the weather this frame (render/weather.hpp WeatherSystem::update, main thread, once a frame; the renderer reads it).

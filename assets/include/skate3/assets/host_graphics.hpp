@@ -54,6 +54,10 @@ struct HostGraphics {
     // Weather (render/host_sky.hpp HostLighting::weather): 0 clear, 1 snow, 2 rain, 3 thunderstorm; intensity 0.1..1
     int weather = 0;
     float weather_intensity = 0.5f;
+    // true: the Graphics Overhaul is off (its stop, the replay studio without it): no weather at all, gone at once, nothing left drying or
+    // melting (Clear inside the overhaul lets it go slowly). User, 2026-12-05: "when the graphics overhaul is off the game still renders
+    // all the puddles so people dont get the frame benifit of turning it off".
+    bool weather_off = false;
     bool operator==(const HostGraphics&) const = default;
 };
 HostGraphics host_graphics();
