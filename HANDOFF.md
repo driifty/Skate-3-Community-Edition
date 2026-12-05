@@ -23,7 +23,8 @@ WEATHER: SNOW, RAIN AND THUNDERSTORMS (2026-12-04, branch `weather` from CE main
   passes --weather-dir gamedata\weather; the game: tools/deck_viewer/weather_pack.hpp -> render::set_host_weather_shaders (vk_renderer
   ensure_weather_pipelines) and weather_sounds::load(dir). Without the pack: overcast / snow cover / wet ground / flash only.
 - Test aids: --weather KIND[,LEVEL], --weather-strike SECONDS[,METRES[,DEGREES from the view]], SKATE3_WEATHER_AB=1 (+ SKATE3_GPU_TIMING=1:
-  RENDER_STATS mode weather / clear), SKATE3_WEATHER_PARTS (1 no SSR, 2 no drops, 8 no copy), SKATE3_WEATHER_DEBUG=1 / 2.
+  RENDER_STATS mode weather / clear), SKATE3_WEATHER_PARTS (1 no SSR, 2 no drops / spray, 8 no copy), SKATE3_WEATHER_DEBUG=1 / 2 / 3 (3: the
+  wheels' track map).
 - Checked: per-tick state hashes of research/demo/clip_ride.txt identical clear / storm (forced strike) / snow; ctest weather_system and
   mods_builtin (weather rows); screenshots at University, DownTown, Skate 1 San Vanelona, Skate 2 New San Van and with a custom HDRI;
   validation 0; a WAV capture with the thunder 2.33 s after an 800 m strike; ctest 245/245. Cost (in-process A/B, DownTown 1440p MSAA 4,

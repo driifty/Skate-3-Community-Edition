@@ -127,7 +127,7 @@ endforeach()
 # tools/deck_viewer packs with the sounds into Weather.sce; the renderer makes their pipelines from the pack the game loads.
 set(SKATE3_WEATHER_SHADER_DIR "${CMAKE_BINARY_DIR}/weather_pack/mod/shaders")
 set(SKATE3_WEATHER_SHADERS)
-foreach(name IN ITEMS weather_fall.vert weather_fall.frag weather_bolt.vert weather_bolt.frag)
+foreach(name IN ITEMS weather_fall.vert weather_fall.frag weather_bolt.vert weather_bolt.frag weather_splash.vert weather_splash.frag)
   set(out "${SKATE3_WEATHER_SHADER_DIR}/${name}.spv")
   add_custom_command(
     OUTPUT "${out}"

@@ -3,6 +3,7 @@
 // with no window, GPU or game files. ctest weather_system.
 #include "skate3/render/weather.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -106,6 +107,72 @@ int main() {
         }
         check(reaches, "bolt: the main channel ends at its foot");
         check(top > foot[1] + 600.f, "bolt: it starts up at the cloud base");
+    }
+    { // the wheels' tracks in snow: a wheel on the ground draws its line, one in the air draws none, and the square follows the board
+        using skate3::render::WeatherTracks;
+        WeatherTracks t;
+        t.follow(100.f, -50.f);
+        check(t.placed() && !t.take_dirty().empty(), "tracks: placed round the board, everything to upload");
+        for (int i = 0; i <= 30; ++i) t.wheel(0, {100.f + 0.1f * static_cast<float>(i), 0.f, -50.f}, true); // 3 m in 10 cm frames
+        check(t.at(101.5f, -50.f) > 150 && t.at(101.5f, -49.8f) == 0, "tracks: a line along the wheel's path, about as wide as the wheel");
+        const auto dirty = t.take_dirty();
+        check(!dirty.empty() && dirty.size() <= 31 && std::all_of(dirty.begin(), dirty.end(), [](const auto& r) { return r.w < 10 && r.h < 10; }),
+              "tracks: only the line's rectangles to upload (one small one a stamp)");
+        t.wheel(1, {100.f, 0.f, -48.f}, false);
+        t.wheel(1, {103.f, 0.f, -48.f}, false);
+        check(t.at(101.5f, -48.f) == 0, "tracks: none from a wheel off the ground");
+        t.wheel(2, {100.f, 0.f, -46.f}, true);
+        t.wheel(2, {104.f, 0.f, -46.f}, true); // jumped 4 m: a new line, not one across the gap
+        check(t.at(102.f, -46.f) == 0 && t.at(104.f, -46.f) > 100, "tracks: a jump starts a new line");
+        // ride 15 m on: the square stays (a quarter of it is 20.5 m); 60 m: it re-centres and the old track has left it
+        t.follow(115.f, -50.f);
+        check(t.at(101.5f, -50.f) > 150, "tracks: kept while the board is within a quarter of the square");
+        t.follow(160.f, -50.f);
+        check(t.origin_x() > 100.f && t.at(101.5f, -50.f) == 0, "tracks: the square moved on, the old track left it");
+        for (int i = 0; i <= 10; ++i) t.wheel(3, {160.f + 0.1f * static_cast<float>(i), 0.f, -50.f}, true);
+        check(t.at(160.5f, -50.f) > 150, "tracks: the new square takes new tracks");
+        // the cells that came in where the old track was (wrapped texels) are clear
+        const float span = WeatherTracks::size * WeatherTracks::cell;
+        check(101.5f + span > t.origin_x() && 101.5f + span < t.origin_x() + span && t.at(101.5f + span, -50.f) == 0,
+              "tracks: wrapped cells cleared (the old track's texels, now a cell of the new square)");
+        t.clear();
+        check(!t.placed() && t.at(160.5f, -50.f) == 0, "tracks: cleared when the snow melts");
+    }
+    { // the spray off the wheels: only on wet ground, only moving, more the faster
+        const auto count = [](int kind, float speed, bool down) {
+            skate3::render::WeatherSystem w(3);
+            w.scene_start();
+            skate3::render::HostWeatherWheels wheels;
+            wheels.valid = true;
+            for (std::size_t i = 0; i < 4; ++i) { wheels.position[i] = {static_cast<float>(i) * 0.2f, 0.05f, 0.f}; wheels.down[i] = down; }
+            wheels.velocity = {speed, 0.f, 0.f};
+            std::size_t most = 0;
+            for (int i = 0; i < 60; ++i) {
+                w.board(wheels);
+                w.update(1.0 / 60.0, {kind, 0.6f}, {0.f, 2.f, 5.f});
+                most = std::max(most, w.splash_count());
+            }
+            return most;
+        };
+        check(count(2, 6.f, true) > 50, "spray: rolling on wet ground throws drops");
+        check(count(2, 10.f, true) > count(2, 3.f, true), "spray: more the faster");
+        check(count(2, 0.3f, true) == 0, "spray: none standing still");
+        check(count(2, 6.f, false) == 0, "spray: none with the wheels off the ground");
+        check(count(1, 6.f, true) == 0, "spray: none on snow");
+        check(count(0, 6.f, true) == 0, "spray: none on dry ground");
+        skate3::render::WeatherSystem w(3);
+        w.scene_start();
+        skate3::render::HostWeatherWheels wheels;
+        wheels.valid = true;
+        wheels.down = {true, true, true, true};
+        wheels.velocity = {8.f, 0.f, 0.f};
+        bool above = true;
+        for (int i = 0; i < 30; ++i) {
+            w.board(wheels);
+            w.update(1.0 / 60.0, {2, 1.f}, {0.f, 2.f, 5.f});
+            for (const auto& s : w.frame().splashes) above = above && s.position[1] >= -0.07f && s.age >= 0.f && s.age <= 1.f;
+        }
+        check(above, "spray: drops stay over the ground they left, their age 0..1");
     }
     std::printf(failures ? "weather tests: %d failed\n" : "weather tests: all passed\n", failures);
     return failures ? 1 : 0;

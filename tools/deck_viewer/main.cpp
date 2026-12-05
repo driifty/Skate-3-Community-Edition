@@ -15637,6 +15637,20 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     weather_system.force_strike(weather_strike->distance,std::atan2(ahead.x,ahead.z)+weather_strike->degrees*3.14159265f/180.f);
                     std::cout<<"WEATHER forced strike at "<<weather_clock<<" s: "<<weather_strike->distance<<" m, "<<weather_strike->degrees<<" degrees from the view\n";
                     weather_strike.reset();}
+                { // the player's board for the wheels' tracks in snow and their spray on wet ground: the lab's four wheel bodies (centres:
+                  // words 4..6), the riding outputs' solved wheel contacts and the deck's velocity (words 8..10). Read only.
+                    skate3::render::HostWeatherWheels wheels;
+                    const auto bodies=lab.bodies();
+                    if(riding&&bodies.size()>=4&&!scene_picker){
+                        const auto word=[](std::uint32_t w){return std::bit_cast<float>(w);};
+                        for(std::size_t w=0;w<4;++w){
+                            wheels.position[w]={word(bodies[w][4]),word(bodies[w][5]),word(bodies[w][6])};
+                            wheels.down[w]=riding->ground.parts[w].in_contact;}
+                        const auto& deck=lab.body();
+                        wheels.velocity={word(deck[8]),word(deck[9]),word(deck[10])};
+                        wheels.valid=std::all_of(wheels.position.begin(),wheels.position.end(),[](const auto& p){return std::isfinite(p[0])&&std::isfinite(p[1])&&std::isfinite(p[2]);});}
+                    weather_system.board(wheels);
+                }
                 const auto thunder=weather_system.update(weather_step,setting,{weather_cam.position.x,weather_cam.position.y,weather_cam.position.z});
                 const auto weather_frame=weather_system.frame();
                 skate3::render::set_host_weather_frame(weather_frame);

@@ -44,6 +44,10 @@ public:
     // The next strike now (a test: --weather-strike), at `distance` metres in direction `azimuth` (radians about +y from +z).
     void force_strike(float distance, float azimuth) { forced_ = {distance, azimuth}; }
 
+    // The player's board this frame (main.cpp: the physics lab's wheels, read only; valid false: none), before update: the renderer marks
+    // their tracks in lying snow, and update throws spray off them on wet ground.
+    void board(const HostWeatherWheels& wheels) { frame_.wheels = wheels; }
+
     // dt: the frame's presentation seconds; weather: the setting (HostLighting::weather); camera: the listener / viewer (world).
     // Returns the thunder due this frame.
     std::vector<WeatherThunder> update(double dt, const HostLighting::Weather& weather, const std::array<float, 3>& camera) {
@@ -75,6 +79,7 @@ public:
             wet_ = wanted >= 2 ? 0.7f + 0.3f * intensity : 0.f;
         }
         frame_.time = std::fmod(frame_.time + step, 1200.f); // the drops' clock (kept small for the shader's precision)
+        splash(step, intensity);
         // ---- lightning
         const bool storm = frame_.kind == 3 && frame_.amount > 0.5f;
         if (storm || forced_) {
@@ -121,8 +126,16 @@ public:
     HostWeatherFrame frame() const {
         HostWeatherFrame f = frame_;
         f.wet = wet_;
+        f.splashes.reserve(drops_.size());
+        for (const auto& d : drops_) f.splashes.push_back({d.position, d.velocity, d.age / d.life, d.size});
         return f;
     }
+    std::size_t splash_count() const { return drops_.size(); }
+
+    // The spray's numbers (WEATHER.md "Splashes"): drops a second off each wheel on the ground per m/s of the board's speed on fully wet
+    // ground, at most this many alive.
+    static constexpr float splash_rate = 30.f;
+    static constexpr std::size_t splash_most = 2400;
 
 private:
     struct Stroke { float at, strength, decay; };
@@ -142,6 +155,49 @@ private:
         return value < target ? std::min(target, value + rate) : std::max(target, value - rate);
     }
     float uniform() { return std::uniform_real_distribution<float>(0.f, 1.f)(rng_); }
+
+    // The spray off the wheels on wet ground (not on snow): drops leave each wheel that is down, more and faster the faster the board
+    // goes (none below 0.8 m/s), thrown up and out to the sides and lagging behind the board, falling under gravity until they reach
+    // the ground they left (or their life, 0.3..0.65 s, ends).
+    struct Drop {
+        std::array<float, 3> position{}, velocity{};
+        float age = 0.f, life = 0.5f, size = 0.01f, floor = 0.f;
+    };
+    void splash(float step, float intensity) {
+        for (auto& d : drops_) {
+            d.age += step;
+            d.velocity[1] -= 9.81f * step;
+            for (std::size_t c = 0; c < 3; ++c) d.position[c] += d.velocity[c] * step;
+        }
+        std::erase_if(drops_, [](const Drop& d) { return d.age >= d.life || d.position[1] < d.floor; });
+        const auto& w = frame_.wheels;
+        const float wet = frame_.kind == 1 ? 0.f : wet_;
+        if (!w.valid || wet <= 0.05f || step <= 0.f) { spray_.fill(0.f); return; }
+        const float vx = w.velocity[0], vz = w.velocity[2];
+        const float speed = std::sqrt(vx * vx + vz * vz);
+        if (speed < 0.8f) { spray_.fill(0.f); return; }
+        const float ax = vx / speed, az = vz / speed; // along the board's travel; (az, -ax) across it
+        const float rate = splash_rate * std::min(speed, 14.f) * wet * (0.7f + 0.3f * intensity);
+        for (std::size_t i = 0; i < 4; ++i) {
+            if (!w.down[i]) { spray_[i] = 0.f; continue; }
+            spray_[i] += rate * step;
+            while (spray_[i] >= 1.f) {
+                spray_[i] -= 1.f;
+                if (drops_.size() >= splash_most) continue;
+                Drop d;
+                const float side = uniform() * 2.f - 1.f;
+                d.position = {w.position[i][0] + side * 0.02f * az, w.position[i][1] - 0.02f, w.position[i][2] - side * 0.02f * ax};
+                d.floor = w.position[i][1] - 0.06f;
+                const float carry = 0.25f + 0.35f * uniform(); // of the board's speed: the drops lag behind it
+                const float lift = (0.45f + 0.12f * speed) * (0.4f + 0.8f * uniform());
+                const float out = (0.2f + 0.08f * speed) * (uniform() * 2.f - 1.f);
+                d.velocity = {vx * carry + out * az, lift, vz * carry - out * ax};
+                d.life = 0.3f + 0.35f * uniform();
+                d.size = 0.006f + 0.009f * uniform();
+                drops_.push_back(d);
+            }
+        }
+    }
 
     void strike(const std::array<float, 3>& camera, float intensity) {
         Strike s;
@@ -189,6 +245,156 @@ private:
     bool settle_ = true;
     std::optional<std::pair<float, float>> forced_;
     std::vector<Strike> strikes_;
+    std::vector<Drop> drops_;
+    std::array<float, 4> spray_{}; // each wheel's drops owed (fractions carried from frame to frame)
+};
+
+// ---- the wheels' tracks in lying snow (the renderer: map binding 23, map.frag's snow). A square of `size` x `size` cells of `cell`
+// metres (82 m) round the board, world-anchored and wrapped (cell (x, z) is texel (x mod size, z mod size)), so following the board
+// moves no data: when it is more than a quarter of the square from the middle the square re-centres on it and the cells that leave are
+// cleared (they are the ones that come in). Each wheel on the ground marks the line from where it was to where it is, 6 cm wide (the
+// snow it pushes aside: wider than the wheel); a wheel off the ground, or one that jumped more than 1.5 m, starts a new line. 0 no track, 255 a full one. The
+// renderer uploads the changed rectangles (take_dirty).
+class WeatherTracks {
+public:
+    static constexpr int size = 2048;
+    static constexpr float cell = 0.04f;
+    struct Rect { int x = 0, z = 0, w = 0, h = 0; }; // texels, inside the image
+
+    WeatherTracks() : texels_(static_cast<std::size_t>(size) * size, 0) {}
+
+    bool placed() const { return placed_; }
+    // The square's lower corner (world x / z, m); 1 / its size (m).
+    float origin_x() const { return static_cast<float>(ox_) * cell; }
+    float origin_z() const { return static_cast<float>(oz_) * cell; }
+    static constexpr float inverse_span() { return 1.f / (static_cast<float>(size) * cell); }
+    const std::uint8_t* data() const { return texels_.data(); }
+    // The track at world (x, z): 0..255, 0 outside the square.
+    std::uint8_t at(float x, float z) const {
+        const int cx = cell_of(x), cz = cell_of(z);
+        if (!inside(cx, cz)) return 0;
+        return texels_[index(cx, cz)];
+    }
+
+    // No tracks (the snow melted, a new scene).
+    void clear() {
+        std::fill(texels_.begin(), texels_.end(), std::uint8_t{0});
+        placed_ = false;
+        last_ = {};
+        all_dirty_ = true;
+    }
+
+    // Keep the square round (x, z).
+    void follow(float x, float z) {
+        const int cx = cell_of(x), cz = cell_of(z);
+        if (!placed_) {
+            std::fill(texels_.begin(), texels_.end(), std::uint8_t{0});
+            ox_ = cx - size / 2;
+            oz_ = cz - size / 2;
+            placed_ = true;
+            all_dirty_ = true;
+            return;
+        }
+        const int nx = std::abs(cx - (ox_ + size / 2)) > size / 4 ? cx - size / 2 : ox_;
+        const int nz = std::abs(cz - (oz_ + size / 2)) > size / 4 ? cz - size / 2 : oz_;
+        if (nx == ox_ && nz == oz_) return;
+        if (std::abs(nx - ox_) >= size || std::abs(nz - oz_) >= size) {
+            std::fill(texels_.begin(), texels_.end(), std::uint8_t{0});
+            all_dirty_ = true;
+        } else {
+            // the cells that leave along x: their texel columns (all rows); then along z: texel rows (all columns)
+            const auto columns = [&](int from, int to) { // cells [from, to)
+                for (int c = from; c < to; ++c) {
+                    const int t = wrap(c);
+                    for (int r = 0; r < size; ++r) texels_[static_cast<std::size_t>(r) * size + t] = 0;
+                }
+                mark(from, oz_, to - from, size);
+            };
+            const auto rows = [&](int from, int to) {
+                for (int c = from; c < to; ++c)
+                    std::fill_n(texels_.begin() + static_cast<std::ptrdiff_t>(wrap(c)) * size, size, std::uint8_t{0});
+                mark(ox_, from, size, to - from);
+            };
+            if (nx > ox_) columns(ox_, nx);
+            else if (nx < ox_) columns(nx + size, ox_ + size);
+            if (nz > oz_) rows(oz_, nz);
+            else if (nz < oz_) rows(nz + size, oz_ + size);
+        }
+        ox_ = nx;
+        oz_ = nz;
+    }
+
+    // Wheel `wheel` (0..3) is at `p` (world); down: on the ground (marks the line from its last place), else the line breaks.
+    void wheel(std::size_t wheel, const std::array<float, 3>& p, bool down, float width = 0.06f) {
+        if (wheel >= last_.size()) return;
+        auto& last = last_[wheel];
+        if (!down || !placed_) { last.reset(); return; }
+        std::array<float, 2> from{p[0], p[2]};
+        if (last) {
+            const float dx = p[0] - (*last)[0], dz = p[2] - (*last)[1];
+            if (dx * dx + dz * dz <= 1.5f * 1.5f) from = *last;
+        }
+        stamp(from, {p[0], p[2]}, 0.5f * width);
+        last = std::array<float, 2>{p[0], p[2]};
+    }
+
+    // The rectangles changed since the last call (texels, inside the image); everything when a whole-square change happened.
+    std::vector<Rect> take_dirty() {
+        std::vector<Rect> out;
+        if (all_dirty_) out.push_back({0, 0, size, size});
+        else out = std::move(dirty_);
+        dirty_.clear();
+        all_dirty_ = false;
+        return out;
+    }
+
+private:
+    static int cell_of(float v) { return static_cast<int>(std::floor(v / cell)); }
+    static int wrap(int c) { const int m = c % size; return m < 0 ? m + size : m; }
+    bool inside(int cx, int cz) const { return placed_ && cx >= ox_ && cx < ox_ + size && cz >= oz_ && cz < oz_ + size; }
+    std::size_t index(int cx, int cz) const { return static_cast<std::size_t>(wrap(cz)) * size + static_cast<std::size_t>(wrap(cx)); }
+    // cells [x, x + w) x [z, z + h) changed: their texel rectangles (split where they wrap)
+    void mark(int x, int z, int w, int h) {
+        if (all_dirty_ || w <= 0 || h <= 0) return;
+        for (int xs = x; xs < x + w;) {
+            const int tx = wrap(xs), wx = std::min(x + w - xs, size - tx);
+            for (int zs = z; zs < z + h;) {
+                const int tz = wrap(zs), wz = std::min(z + h - zs, size - tz);
+                dirty_.push_back({tx, tz, wx, wz});
+                zs += wz;
+            }
+            xs += wx;
+        }
+        if (dirty_.size() > 256) { dirty_.clear(); all_dirty_ = true; }
+    }
+    // A capsule of `radius` round the segment a..b (world xz), soft over one cell at its edge; kept at the larger value.
+    void stamp(std::array<float, 2> a, std::array<float, 2> b, float radius) {
+        const float reach = radius + cell;
+        const int x0 = std::max(cell_of(std::min(a[0], b[0]) - reach), ox_), x1 = std::min(cell_of(std::max(a[0], b[0]) + reach), ox_ + size - 1);
+        const int z0 = std::max(cell_of(std::min(a[1], b[1]) - reach), oz_), z1 = std::min(cell_of(std::max(a[1], b[1]) + reach), oz_ + size - 1);
+        if (x0 > x1 || z0 > z1) return;
+        const float ex = b[0] - a[0], ez = b[1] - a[1], len2 = ex * ex + ez * ez;
+        bool changed = false;
+        for (int cz = z0; cz <= z1; ++cz)
+            for (int cx = x0; cx <= x1; ++cx) {
+                const float px = (static_cast<float>(cx) + 0.5f) * cell - a[0], pz = (static_cast<float>(cz) + 0.5f) * cell - a[1];
+                const float t = len2 > 0.f ? std::clamp((px * ex + pz * ez) / len2, 0.f, 1.f) : 0.f;
+                const float dx = px - ex * t, dz = pz - ez * t;
+                const float d = std::sqrt(dx * dx + dz * dz);
+                const float v = std::clamp((radius + 0.5f * cell - d) / cell, 0.f, 1.f);
+                if (v <= 0.f) continue;
+                auto& texel = texels_[index(cx, cz)];
+                const auto value = static_cast<std::uint8_t>(std::lround(v * 255.f));
+                if (value > texel) { texel = value; changed = true; }
+            }
+        if (changed) mark(x0, z0, x1 - x0 + 1, z1 - z0 + 1);
+    }
+
+    std::vector<std::uint8_t> texels_;
+    int ox_ = 0, oz_ = 0;
+    bool placed_ = false, all_dirty_ = true;
+    std::array<std::optional<std::array<float, 2>>, 4> last_{};
+    std::vector<Rect> dirty_;
 };
 
 // ---- the bolt's shape: segments (a, b) with a width scale and a brightness, from the cloud base (top) down to the foot. One seed is one

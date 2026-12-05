@@ -13,14 +13,14 @@ from backend.cosmetics import MANAGED_MARKER
 from backend.errors import ValidationError
 from backend.mod_validator import inspect_package
 from backend.services import Services
-from backend.weather import SHADERS, WEATHER_TYPE, check_weather, sync_weather, weather_folder
+from backend.weather import SHADERS, SPLASH_SHADERS, WEATHER_TYPE, check_weather, sync_weather, weather_folder
 
 from conftest import PNG
 
 SPIRV = b"\x03\x02\x23\x07" + b"\x00" * 28  # the magic number and four more words
 
 
-def make_weather_sce(path: Path, shaders: tuple[str, ...] = SHADERS, sounds: tuple[str, ...] = ("rain_loop.ogg", "thunder_near_1.ogg"),
+def make_weather_sce(path: Path, shaders: tuple[str, ...] = SHADERS + SPLASH_SHADERS, sounds: tuple[str, ...] = ("rain_loop.ogg", "thunder_near_1.ogg"),
                      extra: dict[str, bytes] | None = None) -> Path:
     info = {"id": "weather", "name": "Weather", "version": "1.0.0", "type": WEATHER_TYPE, "author": "test", "description": "the weather"}
     with zipfile.ZipFile(path, "w") as archive:
@@ -49,6 +49,8 @@ def test_a_pack_without_shaders_or_sounds_installs_with_a_warning(tmp_path: Path
     assert any("no falling rain" in w for w in no_shaders.warnings)
     no_sounds = inspect_package(make_weather_sce(tmp_path / "b.sce", sounds=()))
     assert any("silent" in w for w in no_sounds.warnings)
+    no_spray = inspect_package(make_weather_sce(tmp_path / "c.sce", shaders=SHADERS))  # a 1.0.0 pack: everything but the spray
+    assert [w for w in no_spray.warnings if "splashes" in w] and not any("no falling rain" in w for w in no_spray.warnings)
 
 
 @pytest.mark.parametrize("shaders, sounds, extra, message", [
@@ -61,9 +63,9 @@ def test_a_package_the_game_cannot_use_is_refused(tmp_path: Path, shaders, sound
 
 
 def test_check_weather_lists_shaders_and_sounds() -> None:
-    files = {f"mod/shaders/{s}": SPIRV for s in SHADERS} | {"mod/sounds/b.ogg": b"x", "mod/sounds/a.ogg": b"x", "mod/sounds/LICENSE.txt": b"cc0"}
+    files = {f"mod/shaders/{s}": SPIRV for s in SHADERS + SPLASH_SHADERS} | {"mod/sounds/b.ogg": b"x", "mod/sounds/a.ogg": b"x", "mod/sounds/LICENSE.txt": b"cc0"}
     result = check_weather({}, list(files), files.__getitem__)
-    assert len(result.shaders) == 4 and result.sounds == ("mod/sounds/a.ogg", "mod/sounds/b.ogg") and result.warnings == ()
+    assert len(result.shaders) == 6 and result.sounds == ("mod/sounds/a.ogg", "mod/sounds/b.ogg") and result.warnings == ()
 
 
 def test_a_launch_puts_the_enabled_pack_in_the_games_weather_folder(tmp_path: Path) -> None:

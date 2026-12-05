@@ -21,6 +21,7 @@ from .game_folder import gamedata_of
 WEATHER_TYPE = "weather"
 WEATHER_FOLDER = "weather"  # in gamedata\ (weather_folder), beside skate 3.exe in an older folder
 SHADERS = ("weather_fall.vert.spv", "weather_fall.frag.spv", "weather_bolt.vert.spv", "weather_bolt.frag.spv")
+SPLASH_SHADERS = ("weather_splash.vert.spv", "weather_splash.frag.spv")  # the spray off the wheels (packs 1.1.0 on; optional)
 SPIRV_MAGIC = b"\x03\x02\x23\x07"  # 0x07230203, little-endian
 MAX_SHADER = 4 << 20
 SOUND_SUFFIX = ".ogg"
@@ -44,7 +45,7 @@ def check_weather(raw: dict[str, Any], names: Iterable[str], read: Callable[[str
     del raw  # (nothing in info.json is specific to the type)
     files = {n.casefold(): n for n in names if _inside(n)}
     shaders, warnings = [], []
-    for shader in SHADERS:
+    for shader in SHADERS + SPLASH_SHADERS:
         name = files.get(f"mod/shaders/{shader}")
         if name is None:
             continue
@@ -55,9 +56,11 @@ def check_weather(raw: dict[str, Any], names: Iterable[str], read: Callable[[str
     sounds = sorted(n for k, n in files.items() if k.startswith("mod/sounds/") and k.endswith(SOUND_SUFFIX))
     if not shaders and not sounds:
         raise ValidationError(f"A weather pack needs its shaders (mod/shaders/{', '.join(SHADERS)}) or its sounds (mod/sounds/*.ogg).")
-    if len(shaders) != len(SHADERS):
-        missing = [s for s in SHADERS if f"mod/shaders/{s}" not in files]
+    missing = [s for s in SHADERS if f"mod/shaders/{s}" not in files]
+    if missing:
         warnings.append(f"Missing shaders ({', '.join(missing)}): no falling rain / snow or lightning bolt in the game.")
+    elif any(f"mod/shaders/{s}" not in files for s in SPLASH_SHADERS):
+        warnings.append("No spray shaders (weather_splash.*): no splashes off the wheels on wet ground.")
     if not sounds:
         warnings.append("No recordings under mod/sounds: the weather is silent.")
     return WeatherCheck(tuple(shaders), tuple(sounds), tuple(warnings))

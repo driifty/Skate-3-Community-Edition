@@ -7,7 +7,8 @@
 //
 //   info.json            "type": "weather"
 //   mod/shaders/         weather_fall.vert.spv, weather_fall.frag.spv, weather_bolt.vert.spv, weather_bolt.frag.spv (SPIR-V): the
-//                        falling rain / snow and the lightning bolt (renderer/shaders/weather_*.vert/.frag)
+//                        falling rain / snow and the lightning bolt (renderer/shaders/weather_*.vert/.frag); weather_splash.vert.spv,
+//                        weather_splash.frag.spv (1.1.0 on): the spray off the wheels on wet ground (optional: none without them)
 //   mod/sounds/          thunder_near_N.ogg, thunder_far_N.ogg, rain_loop.ogg (weather_sounds.hpp)
 //
 // The launcher copies the enabled pack into gamedata\weather\<id> (launcher/backend/weather.py); the playtest layout passes that folder
@@ -83,6 +84,8 @@ inline std::optional<Pack> read(const std::filesystem::path& folder, std::string
     const auto bv = spirv(dir / "weather_bolt.vert.spv"), bf = spirv(dir / "weather_bolt.frag.spv");
     if (fv && ff && bv && bf) {
         shaders->fall_vert = *fv; shaders->fall_frag = *ff; shaders->bolt_vert = *bv; shaders->bolt_frag = *bf;
+        const auto sv = spirv(dir / "weather_splash.vert.spv"), sf = spirv(dir / "weather_splash.frag.spv");
+        if (sv && sf) { shaders->splash_vert = *sv; shaders->splash_frag = *sf; }
         render::set_host_weather_shaders(std::move(shaders));
         p.shaders = true;
     } else {

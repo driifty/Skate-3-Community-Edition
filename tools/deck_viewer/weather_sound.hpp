@@ -90,8 +90,9 @@ public:
 private:
     static constexpr std::uint32_t kSource = 0x57544852u; // 'WTHR' (not 'AMBI' 0x414D4249 or the NIS 0x4E495300 + k)
     // (set from --audio-out captures, research/modding/WEATHER.md "Sound": heavy rain about as loud as the game's own ambience, a near strike's
-    // thunder well over it and peaking a few dB under full scale even panned to one side: the gain is capped at 1.4)
-    static constexpr float kThunderLevel = 2.2f, kRainLevel = 0.1f;
+    // thunder well over it and peaking a few dB under full scale even panned to one side: the gain is capped at 1.4). The rain 3 dB up
+    // since 2026-12-05 (user: "rain should be a little louder"): 0.1 -> 0.14.
+    static constexpr float kThunderLevel = 2.2f, kRainLevel = 0.14f;
     struct Voice {
         std::shared_ptr<const skate3::weather_sounds::Clip> clip;
         std::size_t at = 0;

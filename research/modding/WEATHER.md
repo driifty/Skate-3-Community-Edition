@@ -53,10 +53,26 @@ numbers (`std::mt19937`, seeded from `std::random_device`), never the game's. It
   to 16 m, its top 300 m above the camera, 700 m deep; the world-shadow pass's caster blocks, both faces, D24S8): map binding 20 and
   the drops' set. Drawn again only when its snapped square, its top or its casters change. A surface is "open to the sky" where nothing
   is more than 30 cm above it (16 taps: soft edges). Rain and snow do not fall under roofs, bridges or trees; no snow or wetness under them.
+  Only a WIDE cover counts (2026-12-05, user: "if the object is thin enough like a rail ... the snow would get under"): a point is under
+  cover only when the map is covered 24 cm to each side of it along x and along z too (4 more gathers where anything covers it), so
+  rails, wires, lamp arms and bench slats let snow and rain under them (they made a bare stripe on the ground before).
 - **Snow lying** (map.frag): on world surfaces only (not the skater, the board, people, props, water, glass or glow cards): upward faces
   (normal y 0.35 .. 0.8) open to the sky, broken up by a noise while it builds (a dusting first), lit by the pixel's own (overcast)
   light with snow's colour, kept below the tone curve's white (with the post pass's x1.41 gain on top) so its shading shows; the
-  surface's darker lines show faintly through; a few ice glints that twinkle with the view.
+  surface's darker lines show faintly through; a few faint, round ice glints (a share of the snow's own light, so not bright dots on
+  night snow; up close only) that twinkle with the view. Its edges while it builds or melts: noises on turned axes (fbm, no square
+  cells) with a wide edge, and up close a part-cover is fine specks of snow, not a see-through veil (2026-12-05: "very blocky" before).
+- **Wheel tracks in snow** (render/weather.hpp WeatherTracks, map binding 23): main.cpp reads the player's board each frame (the physics
+  lab's four wheel bodies, the riding outputs' solved wheel contacts, the deck's velocity; read only) into HostWeatherFrame::wheels.
+  While snow lies, the renderer marks each wheel on the ground: the line from where it was to where it is, 5 cm wide, in a 2048 x 2048
+  R8 map of 4 cm cells (82 m) round the board, world-anchored and wrapped (it re-centres when the board is a quarter of it from the
+  middle; the cells that leave are cleared). Only the changed rectangles are copied in (a staging buffer a frame slot, before the scene
+  pass). map.frag: the snow in a track is pressed (greyer) and thinner (the ground shows where the snow is thin). The map is 2D: a track
+  shows on every up-facing surface at that x / z. Cleared when the snow has melted; the image is 4 x 4 until snow first lies.
+- **Slopes** (2026-12-05, user: "slopes should get spotty rain scale it based on the slop like angle"): water runs off, so the steeper
+  a face (0 flat .. 1 at about 40 degrees) the more it is wet only in patches: runnels stretched 4:1 down the slope, 15 % damp between
+  them at the steepest; standing water only on near-flat ground (normal y over 0.975). The reflections are a little weaker everywhere
+  ("a little less shiny": wet 0.12 + 0.45 F, standing water 0.32 .. 0.85).
 - **Wet ground** (map.frag): darker (x0.45 where soaked, walls a little), standing water in the low patches of a noise on flat open
   ground (more of it the wetter), rain rings in the water (0.5 m cells, each its own beat), a little unevenness elsewhere. The
   reflection is **screen-space**: host_weather_ssr marches the reflected ray through the PREVIOUS frame's depth with that frame's
@@ -72,6 +88,12 @@ numbers (`std::mt19937`, seeded from `std::random_device`), never the game's. It
   5 mm wide); snow: a soft disc 1.1..2.6 cm. At least 0.9 px wide: thinner ones fade instead of flickering. Drops under a roof (the
   occlusion map) are not drawn; they fade at the box's sides, top and bottom and near the camera. Blended over the world and the
   characters with the scene's depth test, no depth write.
+- **Spray off the wheels** (weather_splash.vert / .frag, in the Weather pack from 1.1.0; WeatherSystem, its own random numbers): on wet
+  ground (not snow) each wheel on the ground throws 30 drops a second per m/s of the board's speed (none below 0.8 m/s, at most 2400
+  alive), up and out to the sides and lagging behind the board, falling under gravity until they reach the ground they left or their
+  0.3..0.65 s life ends; drawn as soft streaks along their motion in the drops' light, fading over their life.
+- Snowflakes melt into the ground over their last 0.7 m (the occlusion map's top under them) and are drawn a little dimmer (x0.85,
+  alpha 0.75) so they do not sit as bright dots on the snow (2026-12-05).
 - **The bolt** (weather_bolt.vert / .frag): weather_bolt(seed, foot, top) builds a jagged channel (midpoint displacement, 128 segments)
   from the cloud base 600..1100 m up to its foot, with 3..6 dimmer branches and forks; vk_renderer turns each segment into a quad facing
   the camera (about 6 px wide at any distance) each frame it shows, added ONE / ONE with a white core and a blue-white glow, depth
@@ -86,7 +108,7 @@ Through the game's audio engine (viewer/src/rwac, the port of Wispp's engine): o
 speech and the ambience bed, so `--audio-out wav:` records it. Thunder: the strike's recording (near: a crack; far: a rumble), panned
 to its side of the camera, gain x loudness, a one-pole low-pass from 9 kHz near to 700 Hz at 6 km; up to 6 at once. Rain: a loop at the
 rain's amount and intensity, faded over 1.5 s. Both at the SFX volume (linear, as the other HOST sources take the dialogue volume).
-Levels (kThunderLevel 2.2, gain capped at 1.4; kRainLevel 0.1), set from `--audio-out wav:` captures at University: the game's own
+Levels (kThunderLevel 2.2, gain capped at 1.4; kRainLevel 0.14 since 2026-12-05, "rain should be a little louder", 0.1 before), set from `--audio-out wav:` captures at University: the game's own
 ambience about -30.5 dB RMS (6-channel mean), heavy rain about as loud as it, a near strike's thunder about 10 dB over it and peaking at
 -2.2 dBFS (no clipped sample; the cap keeps a strike panned fully to one side under full scale).
 
@@ -128,7 +150,8 @@ need to be encrypted like tas just dont wanna share the files with the exe". The
 the bolt's shaders: they are `Weather.sce`, a plain launcher mod of type `weather` (docs/MODDING.md "Weather pack"):
 
     info.json, thumb.png           assets/mods/weather
-    mod/shaders/*.spv              weather_fall.vert / .frag, weather_bolt.vert / .frag compiled to SPIR-V (renderer/CMakeLists.txt)
+    mod/shaders/*.spv              weather_fall.vert / .frag, weather_bolt.vert / .frag, weather_splash.vert / .frag (1.1.0 on, optional:
+                                   the wheels' spray) compiled to SPIR-V (renderer/CMakeLists.txt)
     mod/sounds/*.ogg, LICENSE.txt  assets/audio/weather, docs/licenses/BigSoundBank-weather-sounds-CC0.txt
 
 The build (tools/deck_viewer/CMakeLists.txt, target skate3_weather_pack, built with the exe) assembles it in `<build>/weather_pack`, zips
@@ -166,7 +189,14 @@ Run script and logs: the session notes folder `ce-weather-tools\wx_run.ps1`.
   ordinary world receivers.
 - **Validation:** every run `validation_messages=0` (the layer counts its messages in hidden runs too).
 - Diagnostic `SKATE3_WEATHER_DEBUG=1`: open to the sky green / under cover red, upward blue (the occlusion map at work); `=2`: the light
-  level the snow takes (red where the baked relight did not run).
+  level the snow takes (red where the baked relight did not run); `=3`: the wheels' track map (red; green where it is live, stripes
+  4 m apart across its square).
+- **2026-12-05 round** (the user's playtest notes): University, the clip_ride script (`--script-input research/demo/clip_ride.txt
+  --script-live`): Snow 7 with `--fixed-camera 296.5,76.2,-430 294.4,74,-422` at frame 330 shows the two wheel lines along the ride
+  (`=3` confirms the map); Rain 7 at frame 165 (4.9 m/s): about 100 spray drops alive, flicking up round the wheels; Rain 7 with
+  `--fixed-camera 293,77.5,-425 280,76,-404`: the ramp down to the stairs wet in patches, puddles only on the flat; Snow 7 `=1` from
+  `--fixed-camera 300,92,-445 286,74,-412`: no covered stripes under the rails, benches or lamp arms (only the tree's canopy and the
+  building's overhang cover); the canopy's edge ragged, no 16 cm steps. ctest weather_system (the track map, the spray).
 
 ## Not done / limits
 

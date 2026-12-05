@@ -243,8 +243,8 @@ window's. It is `performance_mode` in `config.ini` and the launcher's game setti
 - **Sky & Fog** holds Sky, Sky Lighting, Sky Rotation, Sky Brightness, Fog, Weather and Weather Intensity.
   - Sky lists Retail and the panoramas you imported. It accepts `.hdr` and scanline `.exr` with no compression or RLE, ZIP, ZIPS, PIZ, DWAA or DWAB. The game shrinks panoramas over 8192 x 4096 while loading. A file it cannot read falls back to the retail sky, says why in a popup and logs `HOST_SKY ... could not be read`.
   - Weather is Clear, Snow, Rain or Thunderstorm, and Weather Intensity goes from 1 to 10. Any of them clouds the sky over and dims the sun.
-    - Snow falls and lies on the ground, ledges and roofs. It never lies on the skater or the board.
-    - Rain falls and leaves the ground wet, darker and shiny, with reflections of the world and the skater, and puddles with rain rings in them.
+    - Snow falls and lies on the ground, ledges and roofs, and gets under thin things such as rails. The board's wheels leave tracks in it. It never lies on the skater or the board.
+    - Rain falls and leaves the ground wet, darker and shiny, with reflections of the world and the skater, and puddles with rain rings in them. Slopes are wet in patches, more so the steeper they are, and the wheels throw spray off wet ground, more the faster you go.
     - Thunderstorm is rain with lightning, and each strike's thunder comes later the further away it was.
     - Nothing falls, lies or gets wet under roofs and bridges.
     - A change made in the game builds up and clears over a few seconds. It is the same in every world, it is only looks, and it never changes how the board rides. See research/modding/WEATHER.md.
@@ -555,6 +555,7 @@ reads `weather` beside the exe (the build puts the pack there) and `local\weathe
 
     info.json, thumb.png
     mod/shaders/weather_fall.vert.spv, weather_fall.frag.spv, weather_bolt.vert.spv, weather_bolt.frag.spv   (SPIR-V)
+                weather_splash.vert.spv, weather_splash.frag.spv   (1.1.0 on, optional: the spray off the wheels)
     mod/sounds/thunder_near_1..16.ogg, thunder_far_1..16.ogg, rain_loop.ogg, LICENSE.txt
 
 The build makes it (`<build>/Weather.sce`, target `skate3_weather_pack`) from `assets/mods/weather`, the shaders in `renderer/shaders`

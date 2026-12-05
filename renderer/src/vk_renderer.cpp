@@ -253,7 +253,7 @@ constexpr std::size_t host_max_neon = 6, host_neon_points_per = 5; // map.frag h
 constexpr float neon_light_range = 8.f, neon_light_soft = 0.6f, neon_light_strength = 7.5f; // x 2.5 after the user's first look
 // The neon paths' tubes (append_neon_path): quads round a tube, rings in each end cap.
 constexpr int neon_path_sides = 10, neon_path_cap_rings = 3;
-constexpr std::size_t map_extra_sampled_images = 13; // bindings 4..22, excluding samplers and buffers
+constexpr std::size_t map_extra_sampled_images = 14; // bindings 4..23, excluding samplers and buffers
 
 struct LampShadowFrame {
     std::array<Mat4, host_lamp_shadow_tiles> transforms{};
@@ -355,6 +355,7 @@ struct ShadowUniform {
     float host_weather_fog[4];    // the fog's colour under the weather (display space), w how much of the fog's colour it replaces
     float host_weather_haze[4];   // the weather's own haze: x reach (m), y most 0..1, z start (m)
     float host_prev_view_projection[16]; // the previous frame's view-projection (map bindings 21 / 22: its picture and depth)
+    float host_weather_tracks[4]; // the wheels' tracks (map binding 23, wrapped): the square's origin X / Z, 1 / its size (m), 1 = live
 };
 static_assert(sizeof(ShadowUniform) <= shadow_uniform_stride);
 // ==== weather ==== weather_fall.vert / weather_bolt.vert's block (renderer/shaders/weather.glsl, std140)
@@ -1031,6 +1032,20 @@ struct VulkanRenderer::Impl {
     std::array<Buffer, frames_in_flight> weather_bolt_vertices{};
     std::array<std::uint32_t, frames_in_flight> weather_bolt_count{};
     std::array<std::uint32_t, frames_in_flight> weather_fall_count{};
+    // the wheels' spray (weather_splash.vert / .frag: one instance a drop, 8 floats) and the tracks in snow (map binding 23: an R8 image,
+    // 4 x 4 until the snow first lies and the board is known, then WeatherTracks::size square; the changed rectangles copied in from a
+    // staging buffer of this frame slot before the scene pass)
+    VkPipeline weather_splash_pipeline = VK_NULL_HANDLE;
+    std::array<Buffer, frames_in_flight> weather_splash_vertices{};
+    std::array<std::uint32_t, frames_in_flight> weather_splash_count{};
+    render::WeatherTracks weather_tracks;
+    VkImage weather_track_image = VK_NULL_HANDLE;
+    VkDeviceMemory weather_track_memory = VK_NULL_HANDLE;
+    VkImageView weather_track_view = VK_NULL_HANDLE;
+    bool weather_tracks_full = false; // the image is WeatherTracks::size square
+    std::array<Buffer, frames_in_flight> weather_track_staging{};
+    std::array<void*, frames_in_flight> weather_track_mapped{};
+    std::array<std::vector<VkBufferImageCopy>, frames_in_flight> weather_track_copies{};
     std::uint64_t world_shadow_reused = 0, world_shadow_recorded = 0;
     // Diagnostic (HOST): SKATE3_WORLD_SHADOW_DUMP=<png> writes the map once, at the SKATE3_WORLD_SHADOW_DUMP_FRAME-th drawn pass
     // (default 300), as grey = 1 - depth (white = highest caster, black = cleared).
@@ -2794,6 +2809,7 @@ struct VulkanRenderer::Impl {
         weather_occl_depth_view = make_view(weather_occl_image, shadow_ds_format, VK_IMAGE_ASPECT_DEPTH_BIT);
         weather_occl = {};
         create_weather_history(Extent{16, 16});
+        create_weather_track_image(4);
         one_time_submit([&](VkCommandBuffer cb) {
             image_barrier(cb, weather_occl_image, VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
                           VK_IMAGE_LAYOUT_UNDEFINED, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT,
@@ -2855,12 +2871,48 @@ struct VulkanRenderer::Impl {
                                                                         {1, 0, VK_FORMAT_R32G32_SFLOAT, 3 * sizeof(float)}};
             weather_bolt_pipeline = make_pipeline(shaders->bolt_vert, shaders->bolt_frag, bolt, bolt_attributes, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
                                                   false, false, weather_layout, false, true, VK_CULL_MODE_NONE, false, VK_NULL_HANDLE, false, true);
+            if (shaders->splash()) { // the wheels' spray: one instance a drop (position, velocity, age / size), blended as the drops are
+                const VkVertexInputBindingDescription drop{0, 8 * sizeof(float), VK_VERTEX_INPUT_RATE_INSTANCE};
+                const VkVertexInputAttributeDescription drop_attributes[] = {{0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0},
+                                                                            {1, 0, VK_FORMAT_R32G32B32_SFLOAT, 3 * sizeof(float)},
+                                                                            {2, 0, VK_FORMAT_R32G32_SFLOAT, 6 * sizeof(float)}};
+                weather_splash_pipeline = make_pipeline(shaders->splash_vert, shaders->splash_frag, drop, drop_attributes,
+                                                        VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, false, false, weather_layout, true, true);
+            }
             std::cout << "WEATHER drops and bolt pipelines made from the Weather pack's shaders\n";
         } catch (const std::exception& e) {
             std::cout << "WEATHER the Weather pack's shaders could not be used: " << e.what() << " (no drops or bolt)\n";
-            for (VkPipeline* pipeline : {&weather_fall_pipeline, &weather_bolt_pipeline})
+            for (VkPipeline* pipeline : {&weather_fall_pipeline, &weather_bolt_pipeline, &weather_splash_pipeline})
                 if (*pipeline) { vkDestroyPipeline(device, *pipeline, nullptr); *pipeline = VK_NULL_HANDLE; }
         }
+    }
+    // The wheels' track image, `side` texels square, all zero, in the layout map binding 23 names; at the full size also this frame slot's
+    // staging buffers (mapped) the changed rectangles are copied through.
+    void create_weather_track_image(std::uint32_t side) {
+        destroy_image(weather_track_image, weather_track_memory, weather_track_view);
+        make_image(Extent{side, side}, VK_FORMAT_R8_UNORM, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
+                   weather_track_image, weather_track_memory, weather_track_view);
+        one_time_submit([&](VkCommandBuffer cb) {
+            image_barrier(cb, weather_track_image, VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0, VK_IMAGE_LAYOUT_UNDEFINED,
+                          VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            const VkClearColorValue zero{};
+            const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+            vkCmdClearColorImage(cb, weather_track_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero, 1, &range);
+            image_barrier(cb, weather_track_image, VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                          VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        });
+        weather_tracks_full = side == static_cast<std::uint32_t>(render::WeatherTracks::size);
+        for (std::size_t f = 0; f < frames_in_flight; ++f) {
+            if (weather_track_mapped[f]) { vkUnmapMemory(device, weather_track_staging[f].memory); weather_track_mapped[f] = nullptr; }
+            destroy(weather_track_staging[f]);
+            weather_track_copies[f].clear();
+            if (!weather_tracks_full) continue;
+            const VkDeviceSize bytes = VkDeviceSize{render::WeatherTracks::size} * render::WeatherTracks::size;
+            weather_track_staging[f] = make_buffer(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+            check(vkMapMemory(device, weather_track_staging[f].memory, 0, VK_WHOLE_SIZE, 0, &weather_track_mapped[f]), "vkMapMemory(weather tracks)");
+        }
+        weather_tracks.clear(); // (everything uploaded again)
     }
     void create_weather_history(Extent size) {
         destroy_image(weather_prev_colour, weather_prev_colour_memory, weather_prev_colour_view);
@@ -2879,8 +2931,16 @@ struct VulkanRenderer::Impl {
         weather_history_valid = false;
     }
     void destroy_weather_resources() {
-        for (VkPipeline* pipeline : {&weather_fall_pipeline, &weather_bolt_pipeline})
+        for (VkPipeline* pipeline : {&weather_fall_pipeline, &weather_bolt_pipeline, &weather_splash_pipeline})
             if (*pipeline) { vkDestroyPipeline(device, *pipeline, nullptr); *pipeline = VK_NULL_HANDLE; }
+        for (auto& b : weather_splash_vertices) destroy(b);
+        for (std::size_t f = 0; f < frames_in_flight; ++f) {
+            if (weather_track_mapped[f]) { vkUnmapMemory(device, weather_track_staging[f].memory); weather_track_mapped[f] = nullptr; }
+            destroy(weather_track_staging[f]);
+            weather_track_copies[f].clear();
+        }
+        destroy_image(weather_track_image, weather_track_memory, weather_track_view);
+        weather_tracks_full = false;
         if (weather_layout) { vkDestroyPipelineLayout(device, weather_layout, nullptr); weather_layout = VK_NULL_HANDLE; }
         if (weather_pool) { vkDestroyDescriptorPool(device, weather_pool, nullptr); weather_pool = VK_NULL_HANDLE; weather_set = VK_NULL_HANDLE; }
         if (weather_set_layout) { vkDestroyDescriptorSetLayout(device, weather_set_layout, nullptr); weather_set_layout = VK_NULL_HANDLE; }
@@ -2903,6 +2963,19 @@ struct VulkanRenderer::Impl {
         weather_now = offscreen || !map_set || !p.show_map || p.map_view != MapView::lit || !weather_ubo_mapped || (weather_ab && ab_off) ? HostWeatherFrame{} : host_weather();
         if (!(weather_now.amount > 0.f || weather_now.snow > 0.f || weather_now.wet > 0.f)) { weather_now = {}; return; }
         ensure_weather_pipelines();
+        // the wheels' tracks while snow lies (the image at its full size the first time: none while there is no snow or no board)
+        const auto& wheels = weather_now.wheels;
+        if (weather_now.snow > 0.f && wheels.valid) {
+            if (!weather_tracks_full) {
+                vkDeviceWaitIdle(device);
+                create_weather_track_image(static_cast<std::uint32_t>(render::WeatherTracks::size));
+                write_map_shadow_descriptors();
+            }
+            float x = 0.f, z = 0.f;
+            for (const auto& w : wheels.position) { x += 0.25f * w[0]; z += 0.25f * w[2]; }
+            weather_tracks.follow(x, z);
+            for (std::size_t i = 0; i < 4; ++i) weather_tracks.wheel(i, wheels.position[i], wheels.down[i]);
+        } else if (weather_now.snow <= 0.f && weather_tracks.placed()) weather_tracks.clear(); // melted: its tracks with it
         if (weather_now.wet > 0.f && (weather_prev_size.width != render_size.width || weather_prev_size.height != render_size.height) &&
             render_size.width && render_size.height) {
             // the wet ground's reflections need the previous picture at the internal size: made when the ground first gets wet (16 x 16
@@ -3038,8 +3111,39 @@ struct VulkanRenderer::Impl {
     void write_weather(const FrameParams& p, ShadowUniform& u) {
         weather_fall_count[frame] = 0;
         weather_bolt_count[frame] = 0;
+        weather_splash_count[frame] = 0;
+        weather_track_copies[frame].clear();
         const HostWeatherFrame& w = weather_now;
         if (!(w.amount > 0.f || w.snow > 0.f || w.wet > 0.f)) return;
+        // the wheels' tracks: the rectangles changed since the last upload, packed into this slot's staging buffer (copied in before the
+        // scene pass: record_weather_tracks)
+        if (weather_tracks_full && weather_tracks.placed() && weather_track_mapped[frame]) {
+            auto* out = static_cast<std::uint8_t*>(weather_track_mapped[frame]);
+            VkDeviceSize at = 0;
+            const std::uint8_t* texels = weather_tracks.data();
+            auto rects = weather_tracks.take_dirty();
+            VkDeviceSize total = 0;
+            for (const auto& r : rects) total += static_cast<VkDeviceSize>(r.w) * r.h;
+            if (total > VkDeviceSize{render::WeatherTracks::size} * render::WeatherTracks::size) // (overlapping rectangles: the whole square)
+                rects = {render::WeatherTracks::Rect{0, 0, render::WeatherTracks::size, render::WeatherTracks::size}};
+            for (const auto& r : rects) {
+                for (int row = 0; row < r.h; ++row)
+                    std::memcpy(out + at + static_cast<VkDeviceSize>(row) * r.w,
+                                texels + static_cast<std::size_t>(r.z + row) * render::WeatherTracks::size + r.x, static_cast<std::size_t>(r.w));
+                VkBufferImageCopy c{};
+                c.bufferOffset = at;
+                c.bufferRowLength = static_cast<std::uint32_t>(r.w);
+                c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                c.imageOffset = {r.x, r.z, 0};
+                c.imageExtent = {static_cast<std::uint32_t>(r.w), static_cast<std::uint32_t>(r.h), 1};
+                weather_track_copies[frame].push_back(c);
+                at += static_cast<VkDeviceSize>(r.w) * r.h;
+            }
+            u.host_weather_tracks[0] = weather_tracks.origin_x();
+            u.host_weather_tracks[1] = weather_tracks.origin_z();
+            u.host_weather_tracks[2] = render::WeatherTracks::inverse_span();
+            u.host_weather_tracks[3] = w.snow > 0.f ? 1.f : 0.f;
+        }
         const HostLighting l = host_lighting();
         const int kind = std::clamp(w.kind, 0, 3);
         const float i = std::clamp(w.intensity, 0.1f, 1.f);
@@ -3085,7 +3189,7 @@ struct VulkanRenderer::Impl {
         u.host_weather_haze[0] = kind == 1 ? 420.f - 330.f * i : kind == 3 ? 520.f - 360.f * i : 700.f - 480.f * i;
         u.host_weather_haze[1] = kind == 0 ? 0.f : a * (kind == 1 ? 0.6f + 0.35f * i : kind == 3 ? 0.62f + 0.28f * i : 0.5f + 0.32f * i);
         u.host_weather_haze[2] = 6.f;
-        { // diagnostic SKATE3_WEATHER_DEBUG=1 / 2 (map.frag's weather block: open / under cover, the light level)
+        { // diagnostic SKATE3_WEATHER_DEBUG=1 / 2 / 3 (map.frag's weather block: open / under cover, the light level, the wheels' track map)
             static const float debug = [] { char* v = nullptr; std::size_t n = 0; float d = 0.f; if (_dupenv_s(&v, &n, "SKATE3_WEATHER_DEBUG") == 0 && v) d = static_cast<float>(std::atoi(v)); std::free(v); return d; }();
             u.host_weather_haze[3] = debug;
         }
@@ -3113,7 +3217,8 @@ struct VulkanRenderer::Impl {
         for (std::size_t c = 0; c < 3; ++c)
             d.light[c] = std::min(1.f, (snow ? ((c == 2 ? 0.97f : 0.93f) * std::sqrt(0.85f * level + 0.15f) + glow[c] * night) / post_gain
                                               : cloud[c] * 1.4f + 0.03f) + flash * 0.4f);
-        d.light[3] = snow ? 0.85f : 0.3f + 0.25f * i;
+        if (snow) for (std::size_t c = 0; c < 3; ++c) d.light[c] *= 0.85f; // (flakes a little under the snow's white: user, 2026-12-05)
+        d.light[3] = snow ? 0.75f : 0.3f + 0.25f * i;
         d.wind[0] = snow ? 0.5f : kind == 3 ? 2.6f : 1.0f;
         d.wind[1] = snow ? 1.1f : kind == 3 ? 10.5f : 9.0f;
         d.wind[2] = snow ? 0.3f : kind == 3 ? 1.3f : 0.5f;
@@ -3124,6 +3229,25 @@ struct VulkanRenderer::Impl {
             weather_fall_count[frame] = static_cast<std::uint32_t>(snow ? 5000.f + 17000.f * i : 6000.f + 18000.f * i);
         d.params[2] = static_cast<float>(weather_fall_count[frame]);
         std::memcpy(static_cast<std::uint8_t*>(weather_ubo_mapped) + frame * weather_ubo_stride, &d, sizeof d);
+        if (!w.splashes.empty() && weather_splash_pipeline && !(weather_parts_off() & 2u)) { // the wheels' spray: 8 floats a drop
+            Buffer& b = weather_splash_vertices[frame];
+            const VkDeviceSize need = w.splashes.size() * 8 * sizeof(float);
+            if (b.size < need) {
+                destroy(b);
+                b = make_buffer(std::max<VkDeviceSize>(need, 64 * 1024), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+            }
+            void* mapped = nullptr;
+            check(vkMapMemory(device, b.memory, 0, need, 0, &mapped), "vkMapMemory(weather spray)");
+            auto* f = static_cast<float*>(mapped);
+            for (const auto& drop : w.splashes) {
+                *f++ = drop.position[0]; *f++ = drop.position[1]; *f++ = drop.position[2];
+                *f++ = drop.velocity[0]; *f++ = drop.velocity[1]; *f++ = drop.velocity[2];
+                *f++ = drop.age; *f++ = drop.size;
+            }
+            vkUnmapMemory(device, b.memory);
+            weather_splash_count[frame] = static_cast<std::uint32_t>(w.splashes.size());
+        }
         if (w.bolt && w.bolt_light > 0.f) { // the bolt: six vertices (position, across, brightness) round each segment, facing the camera
             const auto segments = weather_bolt(w.bolt_seed, w.bolt_foot, w.bolt_top);
             std::vector<float> v;
@@ -3158,9 +3282,23 @@ struct VulkanRenderer::Impl {
             }
         }
     }
-    // The drops and the bolt, in the scene pass after the world and the characters (blended over them, depth tested).
+    // The wheels' changed track rectangles into their image (before the scene pass that samples it).
+    void record_weather_tracks(VkCommandBuffer cb) {
+        auto& copies = weather_track_copies[frame];
+        if (copies.empty() || !weather_tracks_full || !weather_track_staging[frame].buffer) return;
+        image_barrier(cb, weather_track_image, VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        vkCmdCopyBufferToImage(cb, weather_track_staging[frame].buffer, weather_track_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                               static_cast<std::uint32_t>(copies.size()), copies.data());
+        image_barrier(cb, weather_track_image, VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        copies.clear();
+    }
+    // The drops, the wheels' spray and the bolt, in the scene pass after the world and the characters (blended over them, depth tested).
     void record_weather_draws(VkCommandBuffer cb) {
-        if (!weather_fall_pipeline || !weather_set || (!weather_fall_count[frame] && !weather_bolt_count[frame])) return;
+        if (!weather_fall_pipeline || !weather_set || (!weather_fall_count[frame] && !weather_bolt_count[frame] && !weather_splash_count[frame])) return;
         const std::uint32_t offset = static_cast<std::uint32_t>(frame * weather_ubo_stride);
         vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, weather_layout, 0, 1, &weather_set, 1, &offset);
         if (weather_bolt_count[frame] && weather_bolt_pipeline) {
@@ -3172,6 +3310,12 @@ struct VulkanRenderer::Impl {
         if (weather_fall_count[frame]) {
             vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, weather_fall_pipeline);
             vkCmdDraw(cb, 6, weather_fall_count[frame], 0, 0);
+        }
+        if (weather_splash_count[frame] && weather_splash_pipeline) {
+            vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, weather_splash_pipeline);
+            const VkDeviceSize origin = 0;
+            vkCmdBindVertexBuffers(cb, 0, 1, &weather_splash_vertices[frame].buffer, &origin);
+            vkCmdDraw(cb, 6, weather_splash_count[frame], 0, 0);
         }
     }
     void create_shadow_resources() {
@@ -3951,6 +4095,7 @@ struct VulkanRenderer::Impl {
         const VkDescriptorImageInfo weather_occlusion{VK_NULL_HANDLE, weather_occl_depth_view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
         const VkDescriptorImageInfo weather_colour{VK_NULL_HANDLE, weather_prev_colour_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         const VkDescriptorImageInfo weather_depth{VK_NULL_HANDLE, weather_prev_depth_view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+        const VkDescriptorImageInfo weather_tracks_info{VK_NULL_HANDLE, weather_track_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         ensure_map_frame_set(); // ==== texture limits ==== the frame block is map_layout's set 1
         const VkWriteDescriptorSet frame_write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, map_frame_set, 0, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,
                                                nullptr, &frame_block, nullptr};
@@ -3969,7 +4114,7 @@ struct VulkanRenderer::Impl {
             image(15, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &host_reflect), image(16, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &lamp_depth),
             image(18, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &water), image(19, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &shore),
             image(20, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &weather_occlusion), image(21, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &weather_colour),
-            image(22, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &weather_depth)};
+            image(22, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &weather_depth), image(23, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &weather_tracks_info)};
         vkUpdateDescriptorSets(device, static_cast<std::uint32_t>(std::size(writes)), writes, 0, nullptr);
         }
     }
@@ -7390,7 +7535,8 @@ struct VulkanRenderer::Impl {
             {19, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},  // HOST the ocean's shore field
             {20, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},  // ==== weather ==== the occlusion map
             {21, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},  // ==== weather ==== the previous picture
-            {22, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}}; // ==== weather ==== the previous depth
+            {22, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},  // ==== weather ==== the previous depth
+            {23, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}}; // ==== weather ==== the wheels' tracks
         VkDescriptorSetLayoutCreateInfo sl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
         sl.bindingCount = static_cast<std::uint32_t>(std::size(bindings));
         sl.pBindings = bindings;
@@ -8684,6 +8830,7 @@ struct VulkanRenderer::Impl {
         record_world_shadow_pass(cb); // after the cascades and their blur, as in 827F82F8
         record_lamp_shadow_pass(cb, lamp_shadows, board_base);
         record_weather_occlusion(cb); // ==== weather ==== (only when its square or casters changed)
+        record_weather_tracks(cb); // ==== weather ==== the wheels' tracks in snow (the rectangles that changed)
         checkpoint(3);
 
         // ---- skate.Park location ribbons: vertices, and the stencil-128 mark their `*_maskstencil` techniques test ----

@@ -37,7 +37,8 @@ void main() {
         const vec2 uv = (p.xz - weather.occl.xy) * weather.occl.z;
         if (uv.x > 0.0 && uv.y > 0.0 && uv.x < 1.0 && uv.y < 1.0) {
             const float top = weather.occl_depth.x - textureLod(weather_occlusion, uv, 0.0).r * weather.occl_depth.y;
-            visible = smoothstep(top - 0.35, top + 0.05, p.y);
+            // (snowflakes melt into the ground over their last 0.7 m, so they never sit as bright dots on the snow)
+            visible = snow ? smoothstep(top + 0.02, top + 0.7, p.y) : smoothstep(top - 0.35, top + 0.05, p.y);
         }
     }
     const vec3 rel = p - weather.camera.xyz;

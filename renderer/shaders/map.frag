@@ -137,6 +137,7 @@ layout(set = 1, binding = 0, std140) uniform ShadowFrame { // set 1: the frame b
     vec4 host_weather_fog;    // rgb the fog's colour under the weather (display space), w how much it replaces the fog's own colour
     vec4 host_weather_haze;   // the weather's own haze: x its reach (m), y its most 0..1 (0 = none), z where it starts (m)
     mat4 host_prev_view_projection; // the previous frame's view-projection (SSR: bindings 21 / 22 hold its picture and depth)
+    vec4 host_weather_tracks; // the wheels' tracks in snow (binding 23, wrapped): xy its square's origin X / Z, z 1 / its size (m), w 1 = live
 } s3_frame;
 
 // ==== skate 2 world ==== Skate 2's per-vertex fog (the Rust port's compute_fog_factor, environment_shading.rs): f = clamp(distance x
@@ -209,6 +210,8 @@ const uint FLAG_WATER_OCEAN = 1u << 29;   // visual_material_flags::water_ocean:
 layout(set = 0, binding = 20) uniform texture2D host_weather_occlusion;
 layout(set = 0, binding = 21) uniform texture2D host_prev_colour;
 layout(set = 0, binding = 22) uniform texture2D host_prev_depth;
+// the board's wheel tracks in lying snow (render/weather.hpp WeatherTracks: R 0..1, world-anchored and wrapped: sampled at world xz / its size)
+layout(set = 0, binding = 23) uniform texture2D host_weather_tracks_map;
 #ifdef SKATE3_NATIVE_WORLD
 layout(set = 0, binding = 18) uniform texture2D host_water_reflection;
 layout(set = 0, binding = 19) uniform texture2D host_ocean_shore; // ==== the ocean ==== R: the distance to the shore (m / 16)
@@ -936,23 +939,34 @@ float wx_fbm(vec2 p) {
     }
     return sum / 0.9375;
 }
+// How much of the occlusion map's four cells round uv (one gather) cover height y: something more than 30 cm above it. 0..1.
+float host_weather_covered(vec2 uv, float y) {
+    const vec4 depth = textureGather(sampler2D(host_weather_occlusion, shadow_point_sampler), uv);
+    const vec4 top = s3_frame.host_weather_occl_depth.x - depth * s3_frame.host_weather_occl_depth.y;
+    return dot(step(vec4(y + 0.3), top), vec4(0.25));
+}
 // How open to the sky p is (1 open, 0 under a roof, a bridge, a tree): the top-down occlusion map holds the highest surface over every
-// 16 cm cell of the 160 m around the camera; p is open where nothing is more than 30 cm above it (16 taps: soft edges). Outside the map,
-// or before it is drawn: open.
+// 16 cm cell of the 160 m around the camera; p is under cover where something is more than 30 cm above it (16 taps: soft edges). Only a
+// WIDE cover counts: p stays open unless the map is covered 24 cm to each side of it along x and along z as well, so thin things (a rail,
+// a wire, a lamp's arm, a bench's slats) let the rain and snow under them as they would (user, 2026-12-05: "if the object is thin enough
+// like a rail ... the snow would get under"). Outside the map, or before it is drawn: open.
 float host_weather_open(vec3 p) {
     const vec4 o = s3_frame.host_weather_occl;
     if (o.w == 0.0) return 1.0;
-    const vec2 uv = (p.xz - o.xy) * o.z;
+    vec2 uv = (p.xz - o.xy) * o.z;
     if (uv.x <= 0.0 || uv.y <= 0.0 || uv.x >= 1.0 || uv.y >= 1.0) return 1.0;
     const float texel = 1.0 / float(textureSize(sampler2D(host_weather_occlusion, shadow_point_sampler), 0).x);
-    float open = 0.0;
-    for (int k = 0; k < 4; ++k) {
-        const vec2 at = uv + texel * vec2((k & 1) != 0 ? 0.75 : -0.75, (k & 2) != 0 ? 0.75 : -0.75);
-        const vec4 depth = textureGather(sampler2D(host_weather_occlusion, shadow_point_sampler), at);
-        const vec4 top = s3_frame.host_weather_occl_depth.x - depth * s3_frame.host_weather_occl_depth.y;
-        open += dot(step(top, vec4(p.y + 0.3)), vec4(1.0));
-    }
-    return open / 16.0;
+    // looked up a little off p, by a noise (up to 1.25 cells): a cover's edge (a canopy's, a roof's) comes out ragged as it would,
+    // not in the map's 16 cm steps
+    uv += (vec2(wx_noise(p.xz * 2.7), wx_noise(p.xz * 2.7 + 17.0)) - 0.5) * (2.5 * texel);
+    float covered = 0.0;
+    for (int k = 0; k < 4; ++k)
+        covered += 0.25 * host_weather_covered(uv + texel * vec2((k & 1) != 0 ? 0.75 : -0.75, (k & 2) != 0 ? 0.75 : -0.75), p.y);
+    if (covered <= 0.0) return 1.0;
+    const float r = 1.5 * texel;
+    const float wide = min(min(host_weather_covered(uv + vec2(r, 0.0), p.y), host_weather_covered(uv - vec2(r, 0.0), p.y)),
+                           min(host_weather_covered(uv + vec2(0.0, r), p.y), host_weather_covered(uv - vec2(0.0, r), p.y)));
+    return 1.0 - covered * wide;
 }
 // Raindrops landing in standing water: rings spreading from random points in 0.5 m cells, each cell its own beat. Returns the slope (xz)
 // the rings give the water's surface.
@@ -2681,12 +2695,25 @@ void main() {
             }
             const float wet = ground ? s3_frame.host_weather_ground.y * open : 0.0;
             if (wet > 0.0) {
-                // standing water on flat ground in the low patches of a noise (more of it the wetter it is), the rest soaked darker
-                const float flat_up = smoothstep(0.9, 0.985, wn.y);
+                // Water runs off a slope: the steeper it is (tilt 0 flat .. 1 at about 40 degrees) the more it is wet only in patches,
+                // runnels stretched down the slope, with no standing water (user, 2026-12-05: "slopes should get spotty rain scale it
+                // based on the slop like angle"). Flat ground: soaked evenly, standing water in the low patches of a noise (more of it
+                // the wetter it is).
+                const float tilt = smoothstep(0.015, 0.25, 1.0 - wn.y);
+                float soak = wet;
+                if (tilt > 0.0) {
+                    vec2 down = wn.xz; // the normal's level part points down the slope
+                    down = dot(down, down) > 1e-6 ? normalize(down) : vec2(0.0, 1.0);
+                    const vec2 q = vec2(dot(world_position.xz, vec2(-down.y, down.x)) * 2.2, dot(world_position.xz, down) * 0.5);
+                    const float runs = 0.75 * wx_fbm(q) + 0.25 * wx_noise(mat2(0.8, 0.6, -0.6, 0.8) * world_position.xz * 6.0);
+                    const float spots = smoothstep(0.6 - 0.2 * wet, 0.72 - 0.2 * wet, runs);
+                    soak = wet * mix(1.0, 0.15 + 0.85 * spots, tilt);
+                }
+                const float flat_up = smoothstep(0.975, 0.995, wn.y);
                 const float field = wx_fbm(world_position.xz * 0.16) + 0.25 * wx_noise(world_position.xz * 1.3);
                 const float puddle = flat_up * smoothstep(0.64, 0.71, field + 0.22 * (s3_frame.host_weather_ground.y - 1.0) + 0.1 * s3_frame.host_weather_ground.w) * wet;
                 vec3 lin = host_tone_in(colour);
-                lin *= mix(1.0, 0.45, wet * mix(0.4, 1.0, up)) * mix(1.0, 0.45, puddle); // water over the surface: darker, the reflection shows
+                lin *= mix(1.0, 0.45, soak * mix(0.4, 1.0, up)) * mix(1.0, 0.45, puddle); // water over the surface: darker, the reflection shows
                 // the reflecting surface: rain rings in the water, a little unevenness on the rest
                 vec3 rn = wn;
                 if (puddle > 0.0 && s3_frame.host_weather.x >= 2.0) {
@@ -2699,8 +2726,9 @@ void main() {
                 r.y = max(r.y, 0.02);
                 r = normalize(r);
                 const float fresnel = 0.02 + 0.98 * pow(1.0 - clamp(dot(rn, to_camera), 0.0, 1.0), 5.0);
-                // (shinier than water's own Fresnel alone at a skater's viewing angles: the user's wet floor is to read as shiny)
-                const float strength = wet * up * mix(0.18 + 0.6 * fresnel, mix(0.4, 1.0, fresnel), puddle);
+                // (shinier than water's own Fresnel alone at a skater's viewing angles: the user's wet floor is to read as shiny, a
+                // little less so since 2026-12-05: "make the rain a little less shiny")
+                const float strength = soak * up * mix(0.12 + 0.45 * fresnel, mix(0.32, 0.85, fresnel), puddle);
                 if (strength > 0.03) {
                     float found = 0.0;
                     vec3 seen = vec3(0.0);
@@ -2717,10 +2745,31 @@ void main() {
             }
             const float lying = ground ? s3_frame.host_weather_ground.x : 0.0;
             if (lying > 0.0 && up * open > 0.0) {
-                // snow: where the sky is open above an upward face, broken up by a noise as it builds (a dusting first), with a fine grain
-                const float field = up * open * (0.62 + 0.38 * wx_fbm(world_position.xz * 0.45)) + 0.12 * (wx_noise(world_position.xz * 5.0) - 0.5);
+                // snow: where the sky is open above an upward face, broken up by a noise as it builds (a dusting first) and as it melts.
+                // The noises run on turned axes (no square cells), the edges are wide, and up close a part-cover is fine specks of snow
+                // rather than a see-through veil (user, 2026-12-05: snow building up or melting looked "very blocky").
+                const vec2 turned = mat2(0.8, 0.6, -0.6, 0.8) * world_position.xz;
+                const float field = up * open * (0.62 + 0.38 * wx_fbm(turned * 0.45)) + 0.1 * (wx_fbm(turned * 4.3 + 3.1) - 0.5);
                 const float threshold = 1.02 - lying;
-                const float snow = smoothstep(threshold, threshold + 0.1, field);
+                float snow = smoothstep(threshold - 0.04, threshold + 0.16, field);
+                if (snow > 0.0 && snow < 1.0) {
+                    const float fine = wx_noise(turned * 38.0 + 11.0);
+                    const float near = 1.0 - clamp(length(fwidth(world_position.xz)) * 20.0, 0.0, 1.0); // specks a few pixels wide only
+                    snow = mix(snow, smoothstep(0.92 - snow, 1.08 - snow, fine), 0.6 * near);
+                }
+                // the wheels' tracks (vk_renderer: WeatherTracks): pressed, greyer snow, the ground showing through where it is thin
+                float track = 0.0;
+                if (s3_frame.host_weather_tracks.w > 0.0) {
+                    const vec2 inside = (world_position.xz - s3_frame.host_weather_tracks.xy) * s3_frame.host_weather_tracks.z;
+                    if (inside.x > 0.0 && inside.y > 0.0 && inside.x < 1.0 && inside.y < 1.0)
+                        track = textureLod(sampler2D(host_weather_tracks_map, samplers[0]), world_position.xz * s3_frame.host_weather_tracks.z, 0.0).r;
+                }
+                snow *= 1.0 - track * (0.2 + 0.6 * (1.0 - lying));
+                if (s3_frame.host_weather_haze.w > 2.5) { // (diagnostic SKATE3_WEATHER_DEBUG=3: the track map red, live green, stripes 4 m apart in x)
+                    const vec2 inside = (world_position.xz - s3_frame.host_weather_tracks.xy) * s3_frame.host_weather_tracks.z;
+                    colour = vec3(track, s3_frame.host_weather_tracks.w, fract(inside.x * 20.0));
+                    snow = 0.0;
+                }
                 if (snow > 0.0) {
                     // Lit by this pixel's own light (the overcast relight above, or Dynamic Lighting's live light) in Skate 3's scale (a
                     // sunlit floor 0.45) whatever the world's own exposure (Skate 1 / 2 draw at 1, Skate 3 at 2.5): 0.8 x it keeps the
@@ -2740,15 +2789,20 @@ void main() {
                     // the surface's darker lines (seams, cracks, edges) show faintly through
                     snow_colour *= 0.86 + 0.14 * smoothstep(0.04, 0.45, dot(colour, vec3(0.2126, 0.7152, 0.0722)));
                     if (host_dynamic) snow_colour *= host_light_tint;
-                    // glints of the ice crystals, twinkling with the view
-                    const float glint = step(0.997, wx_hash(floor(world_position.xz * 45.0) + floor(to_camera.xz * 9.0)));
-                    snow_colour = min(snow_colour + glint * 0.25 * clamp(light * 2.0, 0.0, 1.0), vec3(1.0));
+                    snow_colour *= 1.0 - 0.3 * track; // pressed snow in the tracks
+                    // glints of the ice crystals, twinkling with the view: faint round points, a share of the snow's own light (so not
+                    // bright dots on night snow), only up close (user, 2026-12-05: they looked like too-bright flakes)
+                    const vec2 g = turned * 45.0;
+                    const float pick = step(0.9975, wx_hash(floor(g) + floor(to_camera.xz * 9.0)));
+                    const float point = 1.0 - smoothstep(0.12, 0.42, length(fract(g) - 0.5));
+                    const float close = 1.0 - clamp(length(fwidth(world_position.xz)) * 25.0, 0.0, 1.0);
+                    snow_colour = min(snow_colour * (1.0 + 0.3 * pick * point * close), vec3(1.0));
                     colour = mix(colour, snow_colour, snow);
                 }
             }
             // (diagnostic SKATE3_WEATHER_DEBUG: 1 open (green) / under cover (red), upward faces blue; 2 the light level x 2 (grey), red where
             // the baked relight did not run)
-            if (s3_frame.host_weather_haze.w > 0.5)
+            if (s3_frame.host_weather_haze.w > 0.5 && s3_frame.host_weather_haze.w < 2.5)
                 colour = s3_frame.host_weather_haze.w < 1.5 ? (ground ? vec3(1.0 - open, open, up) : vec3(0.0, 0.0, 0.3))
                                                            : (level < 0.0 ? vec3(1.0, 0.0, 0.0) : vec3(clamp(level * 2.0, 0.0, 1.0)));
             const float flash = s3_frame.host_weather.w;

@@ -104,6 +104,20 @@ struct HostLighting {
 // and the wet ground (build up slower than the fall, also go slower); time: the weather's own clock (seconds); flash: the lightning's
 // light on the scene and the clouds now (0 none, about 1 a near strike); flash_dir: toward it (unit, world); bolt: a bolt is visible:
 // its foot (world, on the ground far away), the cloud base height above it, its seed (shape) and how bright (0..1).
+// wheels: the player's board this frame (main.cpp reads the physics lab, never writes it): its four wheels' centres (world), which are on
+// the ground, the deck's velocity (world, m/s); valid false: no board to follow. The renderer marks their tracks in lying snow
+// (render/weather.hpp WeatherTracks). splashes: the spray thrown off the wheels on wet ground (WeatherSystem, its own random numbers):
+// where each drop is, how it moves, how far through its life (0..1) and its size (m).
+struct HostWeatherWheels {
+    std::array<std::array<float, 3>, 4> position{};
+    std::array<bool, 4> down{};
+    std::array<float, 3> velocity{};
+    bool valid = false;
+};
+struct HostWeatherSplash {
+    std::array<float, 3> position{}, velocity{};
+    float age = 0.f, size = 0.01f;
+};
 struct HostWeatherFrame {
     int kind = 0;
     float intensity = 0.5f;
@@ -114,13 +128,17 @@ struct HostWeatherFrame {
     std::array<float, 3> bolt_foot{};
     float bolt_top = 0.f, bolt_light = 0.f;
     std::uint32_t bolt_seed = 0;
+    HostWeatherWheels wheels;
+    std::vector<HostWeatherSplash> splashes;
 };
 // ==== weather ==== the falling drops' and the bolt's shaders (SPIR-V), from the Weather pack (a `weather` .sce mod: the game reads it
 // from gamedata\weather, tools/deck_viewer/weather_pack.hpp), not built into the exe. Without them the renderer draws no drops or bolt
 // (the clouds, snow lying, the wet ground and the flash are map.frag's and stay).
 struct HostWeatherShaders {
     std::vector<std::uint32_t> fall_vert, fall_frag, bolt_vert, bolt_frag;
+    std::vector<std::uint32_t> splash_vert, splash_frag; // the spray off the wheels (a pack before 1.1.0 has none: no spray)
     bool complete() const { return !fall_vert.empty() && !fall_frag.empty() && !bolt_vert.empty() && !bolt_frag.empty(); }
+    bool splash() const { return !splash_vert.empty() && !splash_frag.empty(); }
 };
 inline std::shared_ptr<const HostWeatherShaders>& host_weather_shaders_storage() { static std::shared_ptr<const HostWeatherShaders> s; return s; }
 inline std::mutex& host_weather_mutex() { static std::mutex m; return m; }
