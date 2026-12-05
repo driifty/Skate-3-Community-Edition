@@ -1,3 +1,18 @@
+ONLINE: OTHER PLAYERS MOVE ON THIS GAME'S FRAME CLOCK, THE FRAMES CARRY THE TICK'S CAMERA (2026-12-05, branch `online-sync` from CE main
+  7b3e6254, worktree ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "fix online audio client to client and the player character still
+  looks unsmooth"). Details: research/ONLINE.md "Other players' motion: one clock, the tick's camera".
+- Motion, three faults, none visible at the 30 fps of hidden runs: (1) the playout read steady_clock inside Session::update(), after the
+  frame's ticks, while this game's skater and camera are drawn on the frame clock: Session::frame_time(frame_seconds) + playout_ticks();
+  (2) the frames carried the DRAWN camera (alpha) labelled as the tick's: now camera_current; (3) the spectate camera was the frame
+  before's: set again where the watched skater is posed. A/B switches: SKATE3_ONLINE_WALL_CLOCK / _DRAWN_CAMERA / _LATE_CAMERA = 1.
+- RUN (two hidden clients, local skate2-server, watcher uncapped at 144 / 300 fps, SKATE3_ONLINE_FRAME_LOG=1 with the new ONLINE_SENT /
+  ONLINE_DRAW lines): a frame's step of the moment shown against the frame's length: 144 fps RMS 1.85 ms (26.7% of a frame) -> 0.019 ms;
+  300 fps 1.06 ms (31.9%) -> 0.010 ms. Spectating (test aid SKATE3_ONLINE_TEST_SPECTATE=1): camera-to-skater distance change a frame RMS
+  19.3 mm, flipping direction in 69.7% of frames -> 3.95 mm, 1.1% (the rider's own game: 4.0 mm). ctest -E world_query_candidate 244/244.
+- Build note: a worktree needs -DSKATE3_ONLINE_KEY_DIR=<skate 3 cpp>/private/online at configure (as the clone's cache has), or a local
+  release server refuses it ("does not match the server's version").
+- State: on branch online-sync, not merged, not pushed. Sound (the other half of the request) follows on the same branch.
+
 PARTY PLAY MAP = THE ONLINE CHALLENGE MAP'S VERSUS TAB (2026-12-05, branch `pp-versus-tab` from CE main 079d98a2, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "just have it as a versus tab and its organised like retail skate 3 online challenge
   map exactly ... people have muscle memory for these things"). Details: research/PARTY_PLAY.md section 25.

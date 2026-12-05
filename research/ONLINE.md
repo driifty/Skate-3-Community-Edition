@@ -1545,6 +1545,49 @@ this game plays as before.
   when granted, an upload in order and paced); the Rust port's `cargo test -p skate2-net` (155: the extension, every limit, a
   plain connection never sent an item message, a bad upload refused and its owner ignored, the cache).
 
+## Other players' motion: one clock, the tick's camera (2026-12-05, branch online-sync)
+
+User: "the player character still looks unsmooth". Earlier rounds ported the Rust port's playout (2026-11-24) and sent the tick's
+pose (2026-11-27); every check ran hidden at 30 frames a second, where the faults below do not show.
+
+**Measured** (two hidden clients on a local server; the watcher uncapped with `SKATE3_HIDDEN_UNCAPPED=1 --max-frame-rate 144 / 300`;
+`SKATE3_ONLINE_FRAME_LOG=1`, whose new lines are `ONLINE_SENT` = every tick the rider sends with its root, hips, board and camera in
+the world, and `ONLINE_DRAW` = every frame the watcher draws: frame clock, wall clock, ticks + alpha, the moment shown, the root /
+hips / board and the camera on show).
+
+1. **Two clocks (the main fault).** The playout's local time was `steady_clock::now()` read inside `Session::update()`, after the
+   frame's own ticks, sound and pose; this game's skater and camera are drawn on the frame clock (`frame_seconds`, read at the top of
+   the frame, fed to the accumulator). A frame that ran a tick reached `update()` a few milliseconds later than one that ran none,
+   so above the tick rate, where only some frames run a tick, the other players' moment ran ahead and fell back against this game's
+   every few frames. The wall clock's steps at 144 fps alternated about 0.26 / 0.57 ticks against 0.42. The Rust port has one clock
+   (it steps its remotes once a local tick). Fix: `Session::frame_time(frame_seconds)` (main.cpp, beside the accumulator) sums the
+   frame clock, and `playout_ticks()` gives it to `Playout::arrived / next`. `SKATE3_ONLINE_WALL_CLOCK=1` is the old clock (A/B).
+   How far a frame's step of the moment shown is from the frame's own length, while the rider moves:
+   | watcher | old clock | frame clock |
+   |---|---|---|
+   | 144 fps | RMS 1.85 ms = 26.7% of a frame, 95th 2.8 ms, worst 13.9 ms | RMS 0.019 ms = 0.3%, worst 0.07 ms |
+   | 300 fps | RMS 1.06 ms = 31.9% of a frame, worst 6.6 ms | RMS 0.010 ms = 0.3%, worst 0.12 ms |
+2. **The camera in the frames was the drawn one.** `online_own_camera` was the camera as drawn (alpha between two ticks) and went
+   out labelled as the tick's, the fault the pose had before 2026-11-27. A game watching this player (a round's turn, Spectate) saw
+   the skater slide against its camera by up to a tick of travel (13 cm at 8 m/s), at the beat of the sender's frame rate against
+   its tick rate. Fix: the frames carry `camera_current` (the tick's), as the replay records it. `SKATE3_ONLINE_DRAWN_CAMERA=1`: as
+   before (A/B).
+3. **The watched player's camera came a frame late.** The camera chain set the spectate camera computed in the frame before, while
+   the puppet was posed for this frame. Fix: when the spectate camera is the one on show, the frame that poses the skater also sets
+   that moment's camera (main.cpp, where `online_spectate_camera` is made). `SKATE3_ONLINE_LATE_CAMERA=1`: as before (A/B).
+   Watching a rider (test aid `SKATE3_ONLINE_TEST_SPECTATE=1`: spectate the first player that can be watched), 144 fps, rider at
+   60 fps, 6 m/s: the camera-to-skater distance changed by RMS 19.3 mm a frame (95th 34.8, worst 80.6) and flipped direction in
+   69.7% of frames; with the three fixes RMS 3.95 mm (95th 9.2, worst 20.0), 1.1% of frames, which is the rider's own game (9.4 mm a
+   tick = 4.0 mm a watcher frame).
+
+**Not faults of the link** (measured, left alone): the root as drawn is within 0.4 mm RMS of the rider's own root at that moment
+(the wire's millimetre grid). The hips and board as drawn are 6.5 / 3.6 mm RMS off the rider's own, because the rider's own body
+moves unevenly tick to tick (its physical skater: 3 to 5 mm a tick on a smooth root and board), which the 20 Hz pose samples leave
+out; the puppet is the smoother of the two.
+
+Test: `online_play_pose` (`playout_tests`: a rider at 61.5 ticks a second in runs of three, watched at 144 fps with frame times
+35% uneven: every frame's step is the frame's length at the sender's pace within 3%, none stopped or back).
+
 ## Not done / open
 
 - How a Skate 2 Rust game DRAWS this port's skater was not seen (its capture mode cannot be used online): it takes

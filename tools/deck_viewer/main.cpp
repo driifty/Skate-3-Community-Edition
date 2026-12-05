@@ -16039,6 +16039,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // TAS speed was left out there, so a playtest's slow motion did nothing; user, 2026-12-03: "recording and playing while having
             // the speed set slower doesnt slow down the game")
             accumulator += (online_speed ? frame_seconds*(1.+online_speed_percent/100.) : frame_seconds*sim_rate.speed()*edit_rate)*(tas_run?tas_speed:1.0);
+            online_play::Session::instance().frame_time(frame_seconds); // ==== online motion ==== the other players are shown on this frame clock (online_play.hpp frame_time)
             previous = now;
             XINPUT_STATE pad_state{};
             int found_slot=-1;
@@ -20339,6 +20340,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const float dyaw=std::remainder(camera_current.yaw-camera_previous.yaw,6.28318531f);
                 cam.yaw=camera_previous.yaw+dyaw*alpha;cam.pitch=lerp3(camera_previous.pitch,camera_current.pitch);cam.fov_y=lerp3(camera_previous.fov_y,camera_current.fov_y);cam.roll=lerp3(camera_previous.roll,camera_current.roll);
                 viewer.set_gameplay_camera(cam);frame_camera=cam;online_own_camera=cam; // ==== online ==== the camera this game's frames carry
+                // ==== online motion ==== (user, 2026-12-05: "the player character still looks unsmooth") the frames carry the TICK's
+                // camera (camera_current), as they carry the tick's pose and root (the 2026-11-27 fix below) and as the replay records
+                // it: the camera drawn is partway between two ticks (alpha), and that fraction of a tick went out labelled as the whole
+                // tick, so a game watching this player (a round's turn, Spectate) saw the skater slide up to a tick of travel (13 cm at
+                // 8 m/s) against its own camera and snap back, at the beat of the sender's frame rate against its tick rate.
+                // SKATE3_ONLINE_DRAWN_CAMERA=1 sends the drawn camera again (A/B).
+                {static const bool online_drawn_camera=[]{char* e=nullptr;std::size_t n=0;const bool on=_dupenv_s(&e,&n,"SKATE3_ONLINE_DRAWN_CAMERA")==0&&e&&*e=='1';std::free(e);return on;}();
+                    if(!online_drawn_camera&&alpha!=1.f){FreeFlyCamera online_tc=cam;online_tc.position={camera_current.position[0],camera_current.position[1],camera_current.position[2]};
+                        online_tc.yaw=camera_current.yaw;online_tc.pitch=camera_current.pitch;online_tc.roll=camera_current.roll;online_tc.fov_y=camera_current.fov_y;online_own_camera=online_tc;}}
                 { // the motion blur's previous camera: one camera tick earlier at the same alpha (SetParameters_MotionBlur 0x827F3418)
                     FreeFlyCamera pc;const auto lerp_p=[&](float a,float b){return std::lerp(a,b,alpha);};
                     pc.position={lerp_p(camera_previous2.position[0],camera_previous.position[0]),lerp_p(camera_previous2.position[1],camera_previous.position[1]),
@@ -21111,6 +21121,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     online_watchable.clear();
                     for(const auto& online_v:online_views)if(!online_v.pose.empty()&&online_v.camera)online_watchable.insert(online_v.user_id);
                     const online_play::RemoteView* online_free_view=nullptr;
+                    {static const bool online_test_spectate=[]{char* e=nullptr;std::size_t n=0;const bool on=_dupenv_s(&e,&n,"SKATE3_ONLINE_TEST_SPECTATE")==0&&e&&*e=='1';std::free(e);return on;}();
+                        static bool online_test_spectated=false; // test aid (HOST): SKATE3_ONLINE_TEST_SPECTATE=1 spectates the first player that can be watched, once
+                        if(online_test_spectate&&!online_test_spectated&&!online_free_watch&&!online_watchable.empty()){online_test_spectated=true;online_free_watch=*online_watchable.begin();online_free_lost=0;
+                            std::cout<<"ONLINE spectate (free skate): test aid, watching the first player\n";}}
                     if(online_free_watch){
                         static bool online_free_b_before=true;
                         const WORD online_free_buttons=(found_slot>=0?pad_state.Gamepad.wButtons:0)|(test_pad_frames>0?test_pad_buttons:0);
@@ -21326,6 +21340,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             sc.roll=std::atan2(render::dot(render::cross(up0,up_cam),at),render::dot(up0,up_cam));
                             sc.fov_y=(view.camera_fov>1.f?view.camera_fov:60.f)*0.017453292519943295f;
                             online_spectate_camera=sc;
+                            // ==== online motion ==== the watched player's camera of THIS moment for the frame that draws its skater at this
+                            // moment. The camera chain above (before the frames are read) set the one of the frame before, so the skater
+                            // led its camera by a frame's travel, which shook with every uneven frame time. Only while that camera is
+                            // the one on show (not a scene's shot or another view set after it). SKATE3_ONLINE_LATE_CAMERA=1: as before (A/B).
+                            {static const bool online_late_camera=[]{char* e=nullptr;std::size_t n=0;const bool on=_dupenv_s(&e,&n,"SKATE3_ONLINE_LATE_CAMERA")==0&&e&&*e=='1';std::free(e);return on;}();
+                                if(!online_late_camera&&frame_camera&&online_spectate_previous&&frame_camera->position.x==online_spectate_previous->position.x&&frame_camera->position.y==online_spectate_previous->position.y
+                                   &&frame_camera->position.z==online_spectate_previous->position.z&&frame_camera->yaw==online_spectate_previous->yaw&&frame_camera->pitch==online_spectate_previous->pitch){
+                                    viewer.set_gameplay_camera(sc);viewer.set_gameplay_camera_previous(*online_spectate_previous);frame_camera=sc;}}
                             online_spectate_focus=std::array<float,3>{view.root[12],view.root[13],view.root[14]}; // the stream focus follows the watched skater (the next frame's)
                             const int online_spectate_id=online_free_view?1000+static_cast<int>(view.slot):online_view_player; // 1000+: a free-skate player, else the round's index
                             if(online_spectating!=online_spectate_id){online_spectating=online_spectate_id;online_spectate_previous.reset();
@@ -21348,6 +21370,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         viewer.set_extra_actor_poses(instance,std::move(puppet.palette));
                         viewer.set_extra_actor_poses(instance+1,std::vector<Mat4>(online_board_slots,puppet.board));
                         online_drawn[static_cast<std::size_t>(view.puppet)]=true;
+                        if(online_play::Session::motion_log()) // diagnostic SKATE3_ONLINE_FRAME_LOG: what is drawn of this player this frame, and on which clocks
+                            std::cout<<std::setprecision(9)<<"ONLINE_DRAW "<<viewer.presented_frames()<<" clock "<<online.frame_clock()<<" wall "<<online.wall_clock()<<" ticks "<<lab.ticks()<<" alpha "<<alpha
+                                     <<' '<<view.name<<" moment "<<view.moment<<" root "<<view.root[12]<<' '<<view.root[13]<<' '<<view.root[14]<<" hips "<<puppet.hips[12]<<' '<<puppet.hips[13]<<' '<<puppet.hips[14]
+                                     <<" board "<<puppet.board[12]<<' '<<puppet.board[13]<<' '<<puppet.board[14]
+                                     <<" cam "<<(frame_camera?frame_camera->position.x:viewer.camera().position.x)<<' '<<(frame_camera?frame_camera->position.y:viewer.camera().position.y)<<' '<<(frame_camera?frame_camera->position.z:viewer.camera().position.z)
+                                     <<(online_watching&&online_is_watched(view)?" watched":"")<<std::setprecision(6)<<'\n';
                         if(online_trace&&viewer.presented_frames()%120==0)std::cout<<"ONLINE remote "<<view.name<<" on puppet "<<view.puppet<<": hips "<<puppet.hips[12]<<' '<<puppet.hips[13]<<' '<<puppet.hips[14]<<" board "<<puppet.board[12]<<' '<<puppet.board[13]<<' '<<puppet.board[14]<<'\n';
                         if(online_trace){ // how evenly this remote moves on screen: frames where a moving skater stood still (a playout that ran into its newest frame) and the playout's delay
                             // ... and jitter: frames whose step turned back against the one before (root, and the hips as drawn)
