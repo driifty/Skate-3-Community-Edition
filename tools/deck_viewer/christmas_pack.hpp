@@ -17,6 +17,7 @@
 #include <skate3/assets/skate_map.hpp>
 #include <skate3/io/long_path.hpp>
 #include <skate3/modding/christmas.hpp>
+#include <skate3/render/vk_renderer.hpp>
 #include <skate3/replay/studio/json.hpp>
 
 #include <algorithm>
@@ -530,7 +531,9 @@ inline constexpr float kBulbSpacing = .3f;
 struct Geometry {
     std::vector<assets::SkateVertex> vertices;
     std::vector<std::uint32_t> indices;
-    std::size_t casters = 0; // the leading indices that cast shadows (the trees)
+    // each tree and each wire (with its bulbs): its index range and world bounds, culled against the view and the shadow tiles every
+    // frame (VulkanRenderer::upload_decorations); the trees cast shadows
+    std::vector<skate3::render::DecorationPart> parts;
     std::size_t trees = 0, wires = 0, bulbs = 0;
     // each bulb's glass (its middle, world metres) and colour: the game draws a glow round the nearest ones (main.cpp, neon paths)
     std::vector<std::pair<xm::Point, std::array<float, 3>>> glows;
@@ -570,61 +573,83 @@ inline Geometry geometry(const Decor& decor, const xm::World& world, std::uint32
         }
         for (const auto i : indices) g.indices.push_back(first + i);
     };
+    // a part: the indices and vertices added since (first_index, first_vertex), bounded by those vertices
+    const auto part = [&](std::size_t first_index, std::size_t first_vertex, bool caster) {
+        if (g.indices.size() <= first_index || g.vertices.size() <= first_vertex) return;
+        skate3::render::DecorationPart p;
+        p.first = static_cast<std::uint32_t>(first_index);
+        p.count = static_cast<std::uint32_t>(g.indices.size() - first_index);
+        p.minimum = {INFINITY, INFINITY, INFINITY};
+        p.maximum = {-INFINITY, -INFINITY, -INFINITY};
+        for (std::size_t v = first_vertex; v < g.vertices.size(); ++v)
+            for (int r = 0; r < 3; ++r) {
+                p.minimum[r] = std::min(p.minimum[r], g.vertices[v].position[r]);
+                p.maximum[r] = std::max(p.maximum[r], g.vertices[v].position[r]);
+            }
+        p.caster = caster;
+        g.parts.push_back(p);
+    };
     for (const auto& t : world.trees) {
+        const auto first_index = g.indices.size(), first_vertex = g.vertices.size();
         put(decor.tree_vertices, decor.tree_indices, t.yaw * 3.14159265f / 180.f, t.scale, t.at, std::nullopt);
+        part(first_index, first_vertex, true);
         ++g.trees;
     }
-    g.casters = g.indices.size();
     std::uint32_t bulb_number = 0;
     for (const auto& s : world.strings) {
-        const auto line = string_line(s);
-        if (line.size() < 2) continue;
-        // the wire: a thin tube, 5 sides
-        constexpr int sides = 5;
-        const auto first = static_cast<std::uint32_t>(g.vertices.size());
-        for (std::size_t i = 0; i < line.size(); ++i) {
-            const auto& a = line[i == 0 ? 0 : i - 1];
-            const auto& b = line[i + 1 < line.size() ? i + 1 : i];
-            std::array<float, 3> t{b[0] - a[0], b[1] - a[1], b[2] - a[2]};
-            const float tl = std::sqrt(t[0] * t[0] + t[1] * t[1] + t[2] * t[2]);
-            if (tl > 1e-6f) for (auto& c : t) c /= tl;
-            std::array<float, 3> side{t[2], 0.f, -t[0]}; // horizontal, across the wire
-            float sl = std::sqrt(side[0] * side[0] + side[2] * side[2]);
-            if (sl < 1e-4f) { side = {1.f, 0.f, 0.f}; sl = 1.f; }
-            for (auto& c : side) c /= sl;
-            const std::array<float, 3> up{t[1] * side[2] - t[2] * side[1], t[2] * side[0] - t[0] * side[2], t[0] * side[1] - t[1] * side[0]};
-            for (int k = 0; k < sides; ++k) {
-                const float angle = 6.2831853f * static_cast<float>(k) / sides;
-                const float ca = std::cos(angle), sa = std::sin(angle);
-                assets::SkateVertex v{};
-                for (int r = 0; r < 3; ++r) {
-                    v.normal[r] = side[r] * ca + up[r] * sa;
-                    v.position[r] = line[i][r] + v.normal[r] * kWireRadius;
-                }
-                v.uv[0] = static_cast<float>(i);
-                v.material = decor.wire + base;
-                g.vertices.push_back(v);
-            }
-        }
-        for (std::uint32_t i = 0; i + 1 < line.size(); ++i)
-            for (std::uint32_t k = 0; k < sides; ++k) {
-                const std::uint32_t a = first + i * sides + k, b = first + i * sides + (k + 1) % sides;
-                const std::uint32_t c = a + sides, d = b + sides;
-                g.indices.insert(g.indices.end(), {a, c, b, b, c, d});
-            }
-        g.wires += s.pins.size() - 1;
-        // the bulbs, hanging straight down from the wire, every kBulbSpacing, in the string's colours
+        // each wire (pin to pin) on its own: a part of its own for culling; the bulbs' colours run on along the string
         const auto colours = xm::palette(s.colours);
-        std::uint32_t k = 0;
-        for (const auto& at : xm::along(line, kBulbSpacing)) {
-            const auto& colour = colours[k % colours.size()];
-            const auto glass = decor.colour_material(colour);
-            const float yaw = static_cast<float>((bulb_number * 2654435761u) % 6283u) / 1000.f; // a turn each, so the facets vary
-            put(decor.bulb_vertices, decor.bulb_indices, yaw, 1.f, {at[0], at[1] - kWireRadius * .5f, at[2]}, glass);
-            g.glows.push_back({{at[0], at[1] - decor.bulb_glow_depth, at[2]}, colour});
-            ++k;
-            ++bulb_number;
-            ++g.bulbs;
+        std::uint32_t colour_at = 0;
+        for (std::size_t w = 1; w < s.pins.size(); ++w) {
+            const auto first_index = g.indices.size(), first_vertex = g.vertices.size();
+            const auto line = string_line({s.colours, {s.pins[w - 1], s.pins[w]}});
+            if (line.size() < 2) continue;
+            // the wire: a thin tube, 5 sides
+            constexpr int sides = 5;
+            const auto first = static_cast<std::uint32_t>(g.vertices.size());
+            for (std::size_t i = 0; i < line.size(); ++i) {
+                const auto& a = line[i == 0 ? 0 : i - 1];
+                const auto& b = line[i + 1 < line.size() ? i + 1 : i];
+                std::array<float, 3> t{b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+                const float tl = std::sqrt(t[0] * t[0] + t[1] * t[1] + t[2] * t[2]);
+                if (tl > 1e-6f) for (auto& c : t) c /= tl;
+                std::array<float, 3> side{t[2], 0.f, -t[0]}; // horizontal, across the wire
+                float sl = std::sqrt(side[0] * side[0] + side[2] * side[2]);
+                if (sl < 1e-4f) { side = {1.f, 0.f, 0.f}; sl = 1.f; }
+                for (auto& c : side) c /= sl;
+                const std::array<float, 3> up{t[1] * side[2] - t[2] * side[1], t[2] * side[0] - t[0] * side[2], t[0] * side[1] - t[1] * side[0]};
+                for (int k = 0; k < sides; ++k) {
+                    const float angle = 6.2831853f * static_cast<float>(k) / sides;
+                    const float ca = std::cos(angle), sa = std::sin(angle);
+                    assets::SkateVertex v{};
+                    for (int r = 0; r < 3; ++r) {
+                        v.normal[r] = side[r] * ca + up[r] * sa;
+                        v.position[r] = line[i][r] + v.normal[r] * kWireRadius;
+                    }
+                    v.uv[0] = static_cast<float>(i);
+                    v.material = decor.wire + base;
+                    g.vertices.push_back(v);
+                }
+            }
+            for (std::uint32_t i = 0; i + 1 < line.size(); ++i)
+                for (std::uint32_t k = 0; k < sides; ++k) {
+                    const std::uint32_t a = first + i * sides + k, b = first + i * sides + (k + 1) % sides;
+                    const std::uint32_t c = a + sides, d = b + sides;
+                    g.indices.insert(g.indices.end(), {a, c, b, b, c, d});
+                }
+            ++g.wires;
+            // the bulbs, hanging straight down from the wire, every kBulbSpacing, in the string's colours
+            for (const auto& at : xm::along(line, kBulbSpacing)) {
+                const auto& colour = colours[colour_at % colours.size()];
+                const auto glass = decor.colour_material(colour);
+                const float yaw = static_cast<float>((bulb_number * 2654435761u) % 6283u) / 1000.f; // a turn each, so the facets vary
+                put(decor.bulb_vertices, decor.bulb_indices, yaw, 1.f, {at[0], at[1] - kWireRadius * .5f, at[2]}, glass);
+                g.glows.push_back({{at[0], at[1] - decor.bulb_glow_depth, at[2]}, colour});
+                ++colour_at;
+                ++bulb_number;
+                ++g.bulbs;
+            }
+            part(first_index, first_vertex, false);
         }
     }
     return g;

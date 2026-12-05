@@ -15,7 +15,7 @@ file is packed into a distributable mod that only draws the decorations. Player 
 | The pack (finding it, its static glTF reader, the materials shell, the geometry) | `tools/deck_viewer/christmas_pack.hpp` |
 | The mod's host callbacks (developer mode, pack placements, show_decorations, glow_lines) | `ModHost` in `modding/include/skate3/modding/mod_manager.hpp`; filled in `tools/deck_viewer/main.cpp` |
 | Materials joined to every world at load | `DebugViewerOptions::decoration_shell`, `DebugViewer::decoration_material_base` (viewer/src/debug_viewer.cpp, before the native world step) |
-| The decorations' own buffer | `VulkanRenderer::upload_decorations` (renderer/src/vk_renderer.cpp): drawn after the dynamic props in the opaque pass (cull none), the leading caster indices in the near shadow cascades |
+| The decorations' own buffer | `VulkanRenderer::upload_decorations` (renderer/src/vk_renderer.cpp): drawn after the dynamic props in the opaque pass (faces unculled); each part (`render::DecorationPart`: a tree, or a wire with its bulbs: its index range and world bounds) is frustum-culled every frame, and a tree casts only into the near shadow tiles its bounds touch (next to the living-world instances' cull; `SKATE3_DECOR_TRACE=1` logs what is drawn) |
 | The pack's files | `assets/mods/christmas` (info.json, thumb.png, mod/models/*.glb, mod/placements.txt); CMake target `skate3_christmas_pack` -> `<build>/Christmas.sce` + `christmas\christmas` beside the exe |
 | Launcher type `christmas` | `launcher/backend/christmas.py` (check, sync to `gamedata\christmas`), `mod_validator.py`, `runtime.py`, `launcher.py`, `gui/main_window.py`; `launcher/tests/test_christmas.py` |
 | Playtest layout | `--christmas-dir gamedata\christmas` (tools/deck_viewer/playtest_layout.hpp); config.ini `[mods] christmas = on` |
@@ -32,6 +32,10 @@ file is packed into a distributable mod that only draws the decorations. Player 
 - **Own buffer, not the dynamic props.** The object dropper's `rebuild()` re-uploads the whole prop buffer when open-world DMOs change
   their fade state (several times a minute while skating). The tree is 58.5k vertices; twenty trees in that buffer would be a ~65 MB copy
   and upload on each of those: hitches. `upload_decorations` is called only when the decorations change (a world loads, an edit).
+- **Culling.** Every tree (58.5k vertices) and every wire with its bulbs is a part with its own bounds: the scene pass draws only the
+  parts in the view (HOST 0.5 m guard), each near shadow tile only the trees in its x / y planes (as the living-world instances). Checked
+  2026-12-05: with three trees behind the spawn camera, 549 135 of 843 156 indices drawn (exactly the three trees left out), the nearest
+  tile two trees, the picture the same as without them (0.05 % pixel noise).
 - **Wires** are lit dark-green tubes (5 sides, 6 mm), sampled about every 20 cm along the catenary; not shadow casters. **Bulbs** hang
   straight down from the wire every 30 cm, each turned a little (the facets vary). Trees cast shadows.
 - **The catenary**: through both pins in their vertical plane, of length `slack` x the straight line (default 1.02, about 9 % of a level
@@ -51,7 +55,7 @@ KHR material extensions, BLEND needles -> MASK 0.45): 5.8 MB.
 
 ## Checks
 
-- ctest `mods_builtin` (tests/rendering/mods_check.cpp): eleven built-in mods; placements parse / write round trip; a 10 m wire at 2 %
+- ctest -E world_query_candidate: 244 / 244 (2026-12-05, with the culling). `mods_builtin` (tests/rendering/mods_check.cpp): eleven built-in mods; placements parse / write round trip; a 10 m wire at 2 %
   slack is 10.2 m long and 0.87 m deep; bulbs every 30 cm.
 - launcher `tests/test_christmas.py` (with test_weather: 14 passed).
 - Hidden runs: see the session notes `ce-christmas.md` (CE main's notes folder) for the commands and screenshots.

@@ -5965,10 +5965,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             const auto base = viewer.decoration_material_base();
             christmas_bulbs.clear();
             if (!christmas_decor || !base) return;
-            if (!world) { viewer.set_decorations({}, {}, 0); std::cout << "CHRISTMAS decorations: none in this world\n"; return; }
+            if (!world) { viewer.set_decorations({}, {}, {}); std::cout << "CHRISTMAS decorations: none in this world\n"; return; }
             const auto began = std::chrono::steady_clock::now();
             auto g = viewer::christmas_pack::geometry(*christmas_decor, *world, *base);
-            viewer.set_decorations(g.vertices, g.indices, g.casters);
+            viewer.set_decorations(g.vertices, g.indices, g.parts);
             christmas_bulbs = std::move(g.glows);
             std::cout << "CHRISTMAS decorations: " << g.trees << " trees, " << g.wires << " wires, " << g.bulbs << " bulbs (" << g.vertices.size()
                       << " vertices) in " << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count() << " ms\n";

@@ -5,12 +5,14 @@ CHRISTMAS DECORATIONS: TREES, HANGING LIGHTS, THE DECORATION EDITOR AND CHRISTMA
   skate3_christmas_pack: mod/models/christmas_tree.glb + bulb.glb + mod/placements.txt). Placements format + catenary:
   modding/include/skate3/modding/christmas.hpp. Editor: modding/src/christmas_editor.hpp (Lamp Editor pattern; only with
   --developer-mode). Game side: tools/deck_viewer/christmas_pack.hpp (static .glb reader, materials shell merged at world load,
-  geometry), VulkanRenderer::upload_decorations (own buffer after the dynamic props + near shadow casters), bulb glows as neon paths.
+  geometry), VulkanRenderer::upload_decorations (own buffer after the dynamic props; each tree / wire frustum-culled per frame, trees
+  cast only into the near shadow tiles they touch; SKATE3_DECOR_TRACE=1), bulb glows as neon paths.
 - Launcher: backend/christmas.py + mod_validator / runtime / launcher / main_window; tests/test_christmas.py. Playtest layout passes
   --christmas-dir gamedata\christmas.
 - The tree is the user's download (no licence file; mesh names say a port by "mark2580"): check before publishing the pack.
-- RUN: hidden University runs (pack placements drawn, the editor placing trees / pins by scripted mouse, saved file), see the CE main
-  notes ce-christmas.md. ctest and the test folder: see the notes.
+- RUN: hidden University runs (pack placements drawn, the editor placing trees / pins by scripted mouse, saved file, culling traced),
+  see the CE main notes ce-christmas.md. ctest -E world_query_candidate 244/244. Test folder `.TESTING BUILDS\Skate 3 Community Edition -
+  Christmas` = a87ead34 (before the culling; pack installed, Developer mode on).
 - State: committed on `christmas-mod` only. Not merged, not pushed.
 
 DJ MUSIC FOLLOWS THE SCORE MULTIPLIER (2026-12-05, branch `music-x3-remix` from CE main 7b3e6254, worktree

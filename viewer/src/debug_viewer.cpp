@@ -4546,9 +4546,10 @@ std::array<float, 2> DebugViewer::park_tint_uv(std::array<float, 3> tint) {
     return {byte(tint[0]) + 256.f * byte(tint[1]), byte(tint[2])};
 }
 std::optional<std::uint32_t> DebugViewer::decoration_material_base() const { return impl_->decoration_material_base; }
-void DebugViewer::set_decorations(std::span<const assets::SkateVertex> v, std::span<const std::uint32_t> i, std::size_t casters) {
+void DebugViewer::set_decorations(std::span<const assets::SkateVertex> v, std::span<const std::uint32_t> i,
+                                  std::span<const render::DecorationPart> parts) {
     impl_->join_render();
-    impl_->renderer->upload_decorations(v, i, casters);
+    impl_->renderer->upload_decorations(v, i, parts);
 }
 const DebugViewer::MissionHull* DebugViewer::mission_hull(std::string_view group) const {
     const auto it = impl_->mission_hulls.find(group);
