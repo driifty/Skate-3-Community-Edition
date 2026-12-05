@@ -248,6 +248,7 @@ window's. It is `performance_mode` in `config.ini` and the launcher's game setti
     - Thunderstorm is rain with lightning, and each strike's thunder comes later the further away it was.
     - Nothing falls, lies or gets wet under roofs and bridges.
     - A change made in the game builds up and clears over a few seconds. It is the same in every world, it is only looks, and it never changes how the board rides. See research/modding/WEATHER.md.
+    - The falling rain and snow, the lightning bolt and the thunder and rain sounds come from the Weather pack (`Weather.sce`, see "Weather pack" below). Without it the sky, the snow cover, the wet ground and the flashes still show, but nothing falls, no bolt is drawn and it is silent.
 - **Water** sets how the sea looks (the harbour at Industrial, the reservoir at University, the sea on the horizon). It needs
   **Live Reflections** on, which this page repeats.
   - **Water Shader** Off gives every water its retail look while the rest of the overhaul (Live Reflections included) stays on:
@@ -545,6 +546,21 @@ mods into `gamedata\tas` at each launch (a folder placed there by hand is left a
 `--tas-key FILE`. The one TAS mod is made with `python tools/make_tas_mod.py KEY OUT.sce` from the private key; its output holds the
 key, so it is never committed.
 
+## Weather pack (`weather`)
+
+The weather's falling rain and snow, lightning bolt and recordings are not in the exe: they are `Weather.sce`, a plain `weather` mod (no
+encryption). Install it in the launcher and keep it enabled; at each launch the launcher copies it into `gamedata\weather` (a folder
+placed there by hand is left alone). The game uses the first folder there whose info.json says `"type": "weather"`. A checkout's game
+reads `weather` beside the exe (the build puts the pack there) and `local\weather`, or `--weather-dir DIR`.
+
+    info.json, thumb.png
+    mod/shaders/weather_fall.vert.spv, weather_fall.frag.spv, weather_bolt.vert.spv, weather_bolt.frag.spv   (SPIR-V)
+    mod/sounds/thunder_near_1..16.ogg, thunder_far_1..16.ogg, rain_loop.ogg, LICENSE.txt
+
+The build makes it (`<build>/Weather.sce`, target `skate3_weather_pack`) from `assets/mods/weather`, the shaders in `renderer/shaders`
+and the CC0 recordings in `assets/audio/weather`. The launcher refuses a pack with neither shaders nor sounds, or a shader that is not
+SPIR-V, and warns when either half is missing.
+
 ## Skate 2 and Skate 1 items, and the Y filter in Edit Skater
 
 If you set up your own Skate 2 (`skate2_data`) and / or Skate 1 (`skate1_data`) in the launcher's settings (or `config.ini`), Edit Skater also
@@ -592,6 +608,8 @@ Skate 2 player sees the slot's default item in place of a marquee one.
   (LUTs / overlays), `launcher/backend/replay_fx.py` (the launcher), ctest `replay_studio_tests`, launcher `tests/test_replay_fx.py`,
   `research/REPLAY_STUDIO.md`. A new look value goes in `kLookFields`, `replay_fx.frag`, `FrameParams::ReplayFx` and the launcher's
   `LOOK_FIELDS`.
+- Weather pack: `tools/deck_viewer/weather_pack.hpp` (the game), `launcher/backend/weather.py` (the launcher), launcher
+  `tests/test_weather.py`, `research/modding/WEATHER.md` "The Weather pack".
 - Custom cosmetics: `assets/include/skate3/assets/custom_cosmetics.hpp` (the game), `launcher/backend/cosmetics.py` (the
   launcher), ctest `custom_cosmetics`, launcher `tests/test_cosmetics.py`, `research/modding/CUSTOM_COSMETICS.md`. A new alias
   goes in both alias lists (a launcher test keeps them equal) and the table in the research note.

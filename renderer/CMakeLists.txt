@@ -31,8 +31,7 @@ set(SKATE3_SHADER_SOURCES
   shaders/blur.vert shaders/blur.frag shaders/bloom.frag shaders/paint_emission.frag shaders/present.frag
   shaders/park_mask.frag shaders/park_edge.frag shaders/blur_masked.frag shaders/fisheye.frag shaders/replay_fx.frag
   shaders/park_postfx.frag shaders/park_char_mark.frag shaders/ambient_occlusion.frag shaders/map_depth.frag
-  shaders/shadow_caster_alpha.vert shaders/shadow_caster_alpha.frag
-  shaders/weather_fall.vert shaders/weather_fall.frag shaders/weather_bolt.vert shaders/weather_bolt.frag)
+  shaders/shadow_caster_alpha.vert shaders/shadow_caster_alpha.frag)
 set(SKATE3_SHADER_OUT "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 set(SKATE3_PAINT_GLSL "${CMAKE_CURRENT_SOURCE_DIR}/shaders/paint_glow.glsl")
 set(SKATE3_SHADER_HEADERS)
@@ -112,9 +111,6 @@ foreach(shader IN LISTS SKATE3_SHADER_SOURCES)
   if(name STREQUAL "paint_emission.frag")
     list(APPEND _shader_dependencies "${SKATE3_PAINT_GLSL}")
   endif()
-  if(name MATCHES "^weather_")
-    list(APPEND _shader_dependencies "${CMAKE_CURRENT_SOURCE_DIR}/shaders/weather.glsl")
-  endif()
   add_custom_command(
     OUTPUT "${out}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${SKATE3_SHADER_OUT}"
@@ -125,6 +121,25 @@ foreach(shader IN LISTS SKATE3_SHADER_SOURCES)
     VERBATIM)
   list(APPEND SKATE3_SHADER_HEADERS "${out}")
 endforeach()
+# ==== weather ==== The falling rain / snow and the lightning bolt are not in the exe: they are the Weather pack's (a plain .sce mod,
+# research/modding/WEATHER.md "The Weather pack"; user, 2026-12-05: "add this as a sce pack where it stores the resources and shaders so
+# that the exe doesnt grow too much"). Compiled to binary SPIR-V in ${CMAKE_BINARY_DIR}/weather_pack/mod/shaders, which
+# tools/deck_viewer packs with the sounds into Weather.sce; the renderer makes their pipelines from the pack the game loads.
+set(SKATE3_WEATHER_SHADER_DIR "${CMAKE_BINARY_DIR}/weather_pack/mod/shaders")
+set(SKATE3_WEATHER_SHADERS)
+foreach(name IN ITEMS weather_fall.vert weather_fall.frag weather_bolt.vert weather_bolt.frag)
+  set(out "${SKATE3_WEATHER_SHADER_DIR}/${name}.spv")
+  add_custom_command(
+    OUTPUT "${out}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${SKATE3_WEATHER_SHADER_DIR}"
+    COMMAND Vulkan::glslc --target-env=vulkan1.3 -O -Werror "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${name}" -o "${out}"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${name}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/weather.glsl"
+    COMMENT "glslc ${name} (the Weather pack)"
+    VERBATIM)
+  list(APPEND SKATE3_WEATHER_SHADERS "${out}")
+endforeach()
+add_custom_target(skate3_weather_shaders DEPENDS ${SKATE3_WEATHER_SHADERS})
+set_property(GLOBAL PROPERTY SKATE3_WEATHER_SHADERS ${SKATE3_WEATHER_SHADERS})
 # Map shader variants (docs/rendering/WORLD_MATERIALS.md "Map shader variants"): map.frag is built twice, `world` with only the
 # translated world programs (the district, merged skate.Park objects, dropper props) and `character` with only the character programs
 # (skater, board, living-world actors, hair); map_world.vert is map.vert without the character fog output for the world pipelines.

@@ -592,7 +592,10 @@ inline std::vector<std::string> arguments(const Layout& l, int argc, char** argv
                                   // ==== replay studio ==== the Replay Editor's FX packs (the launcher keeps its enabled replay_fx
                                   // mods there, launcher/backend/replay_fx.py; packs can be put there by hand too) and saved edits
                                   "--replay-fx-dir", u8(l.gamedata / "replay_fx"),
-                                  "--replay-edits-dir", u8(l.gamedata / "replay-edits")};
+                                  "--replay-edits-dir", u8(l.gamedata / "replay-edits"),
+                                  // ==== weather ==== the Weather pack (a plain .sce mod the launcher keeps there,
+                                  // launcher/backend/weather.py; weather_pack.hpp): the drops' / bolt's shaders and the recordings
+                                  "--weather-dir", u8(l.gamedata / "weather")};
     // gamedata\config.ini, unless the start names its own (a .TESTING_BUILDS launcher passes the shared one).
     bool own_config = false;
     for (int i = 1; i < argc; ++i) own_config = own_config || std::string_view(argv[i]) == "--config";

@@ -112,6 +112,7 @@ namespace party_ghost = skate3::viewer::party_ghost;
 #include "skate3/assets/host_graphics.hpp" // HOST: lighting, custom skies, debug camera and mouse lock (driven by mods)
 #include "skate3/render/weather.hpp" // ==== weather ==== (research/modding/WEATHER.md)
 #include "weather_sound.hpp" // ==== weather ==== the thunder and the rain (through the audio engine)
+#include "weather_pack.hpp" // ==== weather ==== the Weather pack (.sce mod): the drops' / bolt's shaders and the recordings
 #include "skate3/modding/mod_manager.hpp"   // HOST: the Community Edition mods (docs/MODDING.md)
 #include "skate3/modding/windows_media.hpp" // HOST: the Media Controls mod's connection to Windows' media session
 #include "skate3/modding/realistic_mod.hpp" // HOST: the Realistic Mod's request (Skater XL-style physics, docs/MODDING.md)
@@ -2723,6 +2724,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // Graphics Overhaul's setting, mods on or off; --weather-strike SECONDS[,METRES[,DEGREES]]: a lightning strike that many seconds
         // into the scene (the weather's clock), at that distance and bearing (from +z, about +y)
         std::optional<std::pair<int,float>> weather_arg;
+        std::vector<std::filesystem::path> weather_dirs; // --weather-dir DIR: where the Weather pack is (weather_pack.hpp; the playtest layout passes gamedata\weather)
         struct WeatherStrikeArg{float at=0.f,distance=1500.f,degrees=0.f;};std::optional<WeatherStrikeArg> weather_strike_arg;
         bool online_speed=false; // ==== playtest ==== config.ini online_speed (on when the file has no such key) / --online-speed (playtest_config.hpp)
         double online_speed_percent=playtest_config::default_online_speed_percent; // [dev] online_speed_percent / --online-speed-percent
@@ -3403,6 +3405,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(k<0)throw std::invalid_argument("--weather expects clear, snow, rain or storm[,1..10]: "+v);
                 const float level=comma==std::string::npos?5.f:std::stof(v.substr(comma+1));
                 weather_arg=std::pair{k,std::clamp(level,1.f,10.f)/10.f};continue;}
+            if(arg=="--weather-dir"&&i+1<argc){weather_dirs.emplace_back(argv[++i]);continue;} // ==== weather ==== the Weather pack's folder
             if(arg=="--weather-strike"&&i+1<argc){ // ==== weather ==== SECONDS[,METRES[,DEGREES]]
                 const std::string v=argv[++i];WeatherStrikeArg w;char c1=0,c2=0;std::istringstream in(v);in>>w.at;
                 if(in>>c1)in>>w.distance;if(in>>c2)in>>w.degrees;
@@ -5681,7 +5684,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::optional<WeatherStrikeArg> weather_strike=weather_strike_arg;
         double weather_clock=0.0;
         assets::set_weather_override(weather_arg);
-        viewer::weather_sound::Player weather_sound(!menu_options.mute_audio);
+        // the Weather pack (a plain .sce mod: the drops' and the bolt's shaders, the recordings), found once a process
+        const auto& weather_pack=viewer::weather_pack::load(viewer::weather_pack::roots(weather_dirs,playtest_layout::executable_path().parent_path()));
+        viewer::weather_sound::Player weather_sound(!menu_options.mute_audio,weather_pack?weather_pack->sounds:std::filesystem::path());
         for(const auto& [id,on]:mod_launcher)mod_manager.set_launcher_choice(id,on);   // config.ini [mods] / --mod
         for(const auto& [id,on]:g_session_mods)mod_manager.set_launcher_choice(id,on); // switched in the game this launch
         mod_manager.on_choice([&](const skate3::modding::ModInfo& mod){ // Game Settings > Mods > Enabled: kept for the launch, written to config.ini

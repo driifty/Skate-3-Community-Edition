@@ -3,8 +3,8 @@
 
 // ==== weather ==== (research/modding/WEATHER.md) the thunder and the rain, through the game's audio engine (viewer/src/rwac, the port of
 // Wispp's engine): one HOST source in the engine's mastering mix (AudioEngine::set_host_source, as the NIS speech and the ambience bed),
-// so --audio-out wav: records it and the output device plays it with everything else. The recordings are CC0 sounds built into the exe
-// (weather_sounds.hpp); none when the build has none. HOST presentation, not retail: Skate 3 has no weather.
+// so --audio-out wav: records it and the output device plays it with everything else. The recordings are CC0 sounds in the Weather
+// pack (weather_pack.hpp, weather_sounds.hpp); none without it. HOST presentation, not retail: Skate 3 has no weather.
 //  - thunder(t): one strike's thunder, now (render::WeatherSystem decides when: distance / 343 m/s after its flash), panned to its
 //    side of the camera, quieter and duller the further it was (a one-pole low-pass, 9 kHz near .. 700 Hz at 6 km).
 //  - update(frame): the rain's loop at the rain's amount and intensity (a thunderstorm a little heavier), faded in and out.
@@ -17,6 +17,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <iostream>
 #include <memory>
 #include <span>
@@ -29,12 +30,13 @@ namespace rwac = skate3::viewer::audio::rwac;
 
 class Player {
 public:
-    explicit Player(bool enabled) {
+    // sounds: the Weather pack's mod/sounds (weather_pack.hpp); empty: silent
+    Player(bool enabled, const std::filesystem::path& sounds) {
         if (!enabled || !rwac::AudioEngine::enabled()) return;
-        auto clips = skate3::weather_sounds::load();
+        auto clips = skate3::weather_sounds::load(sounds);
         if (clips.thunder_near.empty() && clips.thunder_far.empty() && !clips.rain) {
             static bool said = false;
-            if (!said) { said = true; std::cout << "WEATHER sound: no recordings in this build\n"; }
+            if (!said) { said = true; std::cout << "WEATHER sound: no recordings (no Weather pack, or one without its sounds)\n"; }
             return;
         }
         state_ = std::make_shared<State>();

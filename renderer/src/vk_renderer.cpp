@@ -194,19 +194,6 @@ const std::uint32_t shadow_alias_frag_spv[] =
 const std::uint32_t shadow_post_frag_spv[] =
 #include "shadow_post.frag.spv.inc"
     ;
-// ==== weather ==== the falling drops and the lightning bolt (research/modding/WEATHER.md)
-const std::uint32_t weather_fall_vert_spv[] =
-#include "weather_fall.vert.spv.inc"
-    ;
-const std::uint32_t weather_fall_frag_spv[] =
-#include "weather_fall.frag.spv.inc"
-    ;
-const std::uint32_t weather_bolt_vert_spv[] =
-#include "weather_bolt.vert.spv.inc"
-    ;
-const std::uint32_t weather_bolt_frag_spv[] =
-#include "weather_bolt.frag.spv.inc"
-    ;
 
 void check(VkResult r, const char* what) {
     if (r != VK_SUCCESS) {
@@ -1037,6 +1024,7 @@ struct VulkanRenderer::Impl {
     VkDescriptorPool weather_pool = VK_NULL_HANDLE;
     VkDescriptorSet weather_set = VK_NULL_HANDLE;
     VkPipeline weather_fall_pipeline = VK_NULL_HANDLE, weather_bolt_pipeline = VK_NULL_HANDLE;
+    bool weather_pipelines_tried = false; // (made once from the Weather pack's shaders: ensure_weather_pipelines)
     static constexpr VkDeviceSize weather_ubo_stride = 512;
     Buffer weather_ubo{};
     void* weather_ubo_mapped = nullptr;
@@ -2846,16 +2834,33 @@ struct VulkanRenderer::Impl {
             {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, weather_set, 0, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &occlusion, nullptr, nullptr},
             {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, weather_set, 1, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, nullptr, &block, nullptr}};
         vkUpdateDescriptorSets(device, 2, writes, 0, nullptr);
-        // the drops: no vertex buffer (a binding with no attributes), blended SRC_ALPHA / ONE_MINUS_SRC_ALPHA with the scene's depth test,
-        // no depth write, no culling; the bolt: its quads (position, across / brightness) added ONE / ONE
-        const VkVertexInputBindingDescription none{0, 16, VK_VERTEX_INPUT_RATE_VERTEX};
-        weather_fall_pipeline = make_pipeline(weather_fall_vert_spv, weather_fall_frag_spv, none, {}, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
-                                              false, false, weather_layout, true, true);
-        const VkVertexInputBindingDescription bolt{0, 5 * sizeof(float), VK_VERTEX_INPUT_RATE_VERTEX};
-        const VkVertexInputAttributeDescription bolt_attributes[] = {{0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0},
-                                                                    {1, 0, VK_FORMAT_R32G32_SFLOAT, 3 * sizeof(float)}};
-        weather_bolt_pipeline = make_pipeline(weather_bolt_vert_spv, weather_bolt_frag_spv, bolt, bolt_attributes, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
-                                              false, false, weather_layout, false, true, VK_CULL_MODE_NONE, false, VK_NULL_HANDLE, false, true);
+        // (the drops' and the bolt's pipelines are made when the weather first needs them, from the Weather pack's shaders:
+        // ensure_weather_pipelines)
+    }
+    // The drops' and the bolt's pipelines from the Weather pack's SPIR-V (render/host_sky.hpp host_weather_shaders: the pack the game
+    // found, tools/deck_viewer/weather_pack.hpp), made once when the weather first needs them; none without the pack. The drops: no
+    // vertex buffer (a binding with no attributes), blended SRC_ALPHA / ONE_MINUS_SRC_ALPHA with the scene's depth test, no depth write,
+    // no culling; the bolt: its quads (position, across / brightness) added ONE / ONE.
+    void ensure_weather_pipelines() {
+        if (weather_fall_pipeline || weather_pipelines_tried || !weather_layout) return;
+        const auto shaders = host_weather_shaders();
+        if (!shaders || !shaders->complete()) return;
+        weather_pipelines_tried = true;
+        try {
+            const VkVertexInputBindingDescription none{0, 16, VK_VERTEX_INPUT_RATE_VERTEX};
+            weather_fall_pipeline = make_pipeline(shaders->fall_vert, shaders->fall_frag, none, {}, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+                                                  false, false, weather_layout, true, true);
+            const VkVertexInputBindingDescription bolt{0, 5 * sizeof(float), VK_VERTEX_INPUT_RATE_VERTEX};
+            const VkVertexInputAttributeDescription bolt_attributes[] = {{0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0},
+                                                                        {1, 0, VK_FORMAT_R32G32_SFLOAT, 3 * sizeof(float)}};
+            weather_bolt_pipeline = make_pipeline(shaders->bolt_vert, shaders->bolt_frag, bolt, bolt_attributes, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+                                                  false, false, weather_layout, false, true, VK_CULL_MODE_NONE, false, VK_NULL_HANDLE, false, true);
+            std::cout << "WEATHER drops and bolt pipelines made from the Weather pack's shaders\n";
+        } catch (const std::exception& e) {
+            std::cout << "WEATHER the Weather pack's shaders could not be used: " << e.what() << " (no drops or bolt)\n";
+            for (VkPipeline* pipeline : {&weather_fall_pipeline, &weather_bolt_pipeline})
+                if (*pipeline) { vkDestroyPipeline(device, *pipeline, nullptr); *pipeline = VK_NULL_HANDLE; }
+        }
     }
     void create_weather_history(Extent size) {
         destroy_image(weather_prev_colour, weather_prev_colour_memory, weather_prev_colour_view);
@@ -2888,6 +2893,7 @@ struct VulkanRenderer::Impl {
         destroy_image(weather_prev_depth, weather_prev_depth_memory, weather_prev_depth_view);
         weather_occl = {};
         weather_history_valid = false;
+        weather_pipelines_tried = false;
     }
     // This frame's weather (render/host_sky.hpp host_weather: none for a picture or in Performance Mode), the occlusion map's square
     // (snapped to 16 m, its top to 50 m) and its casters (the world-shadow pass's blocks over the square); drawn again only when those
@@ -2896,6 +2902,7 @@ struct VulkanRenderer::Impl {
         weather_occl_draw = false;
         weather_now = offscreen || !map_set || !p.show_map || p.map_view != MapView::lit || !weather_ubo_mapped || (weather_ab && ab_off) ? HostWeatherFrame{} : host_weather();
         if (!(weather_now.amount > 0.f || weather_now.snow > 0.f || weather_now.wet > 0.f)) { weather_now = {}; return; }
+        ensure_weather_pipelines();
         if (weather_now.wet > 0.f && (weather_prev_size.width != render_size.width || weather_prev_size.height != render_size.height) &&
             render_size.width && render_size.height) {
             // the wet ground's reflections need the previous picture at the internal size: made when the ground first gets wet (16 x 16

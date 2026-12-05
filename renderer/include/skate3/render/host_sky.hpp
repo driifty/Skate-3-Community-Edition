@@ -115,7 +115,17 @@ struct HostWeatherFrame {
     float bolt_top = 0.f, bolt_light = 0.f;
     std::uint32_t bolt_seed = 0;
 };
+// ==== weather ==== the falling drops' and the bolt's shaders (SPIR-V), from the Weather pack (a `weather` .sce mod: the game reads it
+// from gamedata\weather, tools/deck_viewer/weather_pack.hpp), not built into the exe. Without them the renderer draws no drops or bolt
+// (the clouds, snow lying, the wet ground and the flash are map.frag's and stay).
+struct HostWeatherShaders {
+    std::vector<std::uint32_t> fall_vert, fall_frag, bolt_vert, bolt_frag;
+    bool complete() const { return !fall_vert.empty() && !fall_frag.empty() && !bolt_vert.empty() && !bolt_frag.empty(); }
+};
+inline std::shared_ptr<const HostWeatherShaders>& host_weather_shaders_storage() { static std::shared_ptr<const HostWeatherShaders> s; return s; }
 inline std::mutex& host_weather_mutex() { static std::mutex m; return m; }
+inline std::shared_ptr<const HostWeatherShaders> host_weather_shaders() { std::scoped_lock lock(host_weather_mutex()); return host_weather_shaders_storage(); }
+inline void set_host_weather_shaders(std::shared_ptr<const HostWeatherShaders> s) { std::scoped_lock lock(host_weather_mutex()); host_weather_shaders_storage() = std::move(s); }
 inline HostWeatherFrame& host_weather_storage() { static HostWeatherFrame w; return w; }
 inline HostWeatherFrame host_weather_frame() { std::scoped_lock lock(host_weather_mutex()); return host_weather_storage(); }
 inline void set_host_weather_frame(const HostWeatherFrame& w) { std::scoped_lock lock(host_weather_mutex()); host_weather_storage() = w; }

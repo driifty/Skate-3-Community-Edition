@@ -14,8 +14,14 @@ WEATHER: SNOW, RAIN AND THUNDERSTORMS (2026-12-04, branch `weather` from CE main
   (weather_bolt.vert/.frag) and its flash. map_extra_sampled_images 13; frame variant bit OFF_WEATHER 524288.
 - Sound (tools/deck_viewer/weather_sound.hpp, weather_sounds.cpp): one audio-engine HOST source 'WTHR': thunder distance / 343 m/s after
   the flash, panned, low-passed with distance; a rain loop; SFX volume. Recordings (user, 2026-12-05: "Yes, download them"): BigSoundBank
-  CC0 thunder / rain cut to assets/audio/weather/*.ogg (892 KB, built into the exe), decoded by third_party/stb_vorbis v1.25; licences in
-  docs/licenses (BigSoundBank-weather-sounds-CC0.txt, stb_vorbis-MIT-or-public-domain.txt).
+  CC0 thunder / rain cut to assets/audio/weather/*.ogg (892 KB), decoded by third_party/stb_vorbis v1.25; licences in docs/licenses
+  (BigSoundBank-weather-sounds-CC0.txt, stb_vorbis-MIT-or-public-domain.txt).
+- The Weather pack (user, 2026-12-05: "add this as a sce pack where it stores the resources and shaders so that the exe doesnt grow too
+  much", "doesnt need to be encrypted like tas"): the recordings and the drops' / bolt's SPIR-V are NOT in the exe but in Weather.sce, a
+  plain launcher mod of type `weather` (assets/mods/weather + build target skate3_weather_pack -> <build>/Weather.sce, also copied beside
+  the exe as weather\weather). Launcher: backend/weather.py syncs it into gamedata\weather (tests/test_weather.py); the playtest layout
+  passes --weather-dir gamedata\weather; the game: tools/deck_viewer/weather_pack.hpp -> render::set_host_weather_shaders (vk_renderer
+  ensure_weather_pipelines) and weather_sounds::load(dir). Without the pack: overcast / snow cover / wet ground / flash only.
 - Test aids: --weather KIND[,LEVEL], --weather-strike SECONDS[,METRES[,DEGREES from the view]], SKATE3_WEATHER_AB=1 (+ SKATE3_GPU_TIMING=1:
   RENDER_STATS mode weather / clear), SKATE3_WEATHER_PARTS (1 no SSR, 2 no drops, 8 no copy), SKATE3_WEATHER_DEBUG=1 / 2.
 - Checked: per-tick state hashes of research/demo/clip_ride.txt identical clear / storm (forced strike) / snow; ctest weather_system and

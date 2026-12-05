@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-// ==== weather ==== the thunder and rain recordings built into the game (research/modding/WEATHER.md "Sounds"): CC0 files under
-// assets/audio/weather (licence in docs/licenses), decoded once to 48 kHz float. thunder_near: sharp, close cracks; thunder_far: rolling
-// rumbles; rain: a loop. Empty when the build carries none.
+// ==== weather ==== the thunder and rain recordings (research/modding/WEATHER.md "Sounds"): the Weather pack's mod/sounds (CC0 files from
+// assets/audio/weather, licence in docs/licenses; the pack is a plain .sce mod, weather_pack.hpp), decoded once to 48 kHz float.
+// thunder_near: sharp, close cracks; thunder_far: rolling rumbles; rain: a loop. Empty without the pack.
 #include <cstddef>
+#include <filesystem>
 #include <memory>
 #include <vector>
 
@@ -20,6 +21,8 @@ struct Clips {
     std::vector<std::shared_ptr<const Clip>> thunder_near, thunder_far;
     std::shared_ptr<const Clip> rain;
 };
-Clips load(); // decodes them (once a scene; ~50 ms)
+// Decodes thunder_near_N.ogg, thunder_far_N.ogg (N = 1..16) and rain_loop.ogg from `folder` (the pack's mod/sounds; ~50 ms), once a
+// process for each folder; nothing when `folder` is empty.
+Clips load(const std::filesystem::path& folder);
 
 } // namespace skate3::weather_sounds

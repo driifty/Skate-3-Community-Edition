@@ -117,9 +117,30 @@ page droit.html), downloaded as OGG through the site's own download button: Thun
 ffmpeg (session notes `ce-weather-tools`): each thunder from just before its onset to its -30 dB point + 1 s, faded, peak-normalised to
 -3 dBFS; sorted by attack and brightness into near cracks (#4, #3, #6, #5, #2: assets/audio/weather/thunder_near_1..5.ogg) and far
 rumbles (#8, #9, #11, #1: thunder_far_1..4.ogg); a 20 s rain loop from 30 s into the recording with a 2 s equal-power crossfade
-(rain_loop.ogg); OGG Vorbis quality 1, 48 kHz mono, 892 KB in all. Built into the exe (cmake/embed_files.cmake) and decoded once with
-stb_vorbis v1.25 (third_party/stb_vorbis, public domain or MIT). Licences: docs/licenses/BigSoundBank-weather-sounds-CC0.txt,
+(rain_loop.ogg); OGG Vorbis quality 1, 48 kHz mono, 892 KB in all. In the Weather pack (below), decoded once with stb_vorbis v1.25
+(third_party/stb_vorbis, public domain or MIT, built into the exe). Licences: docs/licenses/BigSoundBank-weather-sounds-CC0.txt,
 docs/licenses/stb_vorbis-MIT-or-public-domain.txt. No sound from any game.
+
+## The Weather pack
+
+User, 2026-12-05: "add this as a sce pack where it stores the resources and shaders so that the exe doesnt grow too much" and "doesnt
+need to be encrypted like tas just dont wanna share the files with the exe". The exe carries neither the recordings nor the drops' and
+the bolt's shaders: they are `Weather.sce`, a plain launcher mod of type `weather` (docs/MODDING.md "Weather pack"):
+
+    info.json, thumb.png           assets/mods/weather
+    mod/shaders/*.spv              weather_fall.vert / .frag, weather_bolt.vert / .frag compiled to SPIR-V (renderer/CMakeLists.txt)
+    mod/sounds/*.ogg, LICENSE.txt  assets/audio/weather, docs/licenses/BigSoundBank-weather-sounds-CC0.txt
+
+The build (tools/deck_viewer/CMakeLists.txt, target skate3_weather_pack, built with the exe) assembles it in `<build>/weather_pack`, zips
+it to `<build>/Weather.sce` and copies it beside the exe (`weather\weather`, which a dev run reads). The launcher installs the .sce and
+at every launch copies the enabled pack into `gamedata\weather\<id>` (launcher/backend/weather.py, as cosmetics / FX packs / TAS keys);
+the playtest layout passes that folder as `--weather-dir`. The game (tools/deck_viewer/weather_pack.hpp) reads the first folder there
+whose info.json says `"type": "weather"`, once a process: the four SPIR-V go to the renderer (render::set_host_weather_shaders; the drops'
+and bolt's pipelines are made from them the first time the weather is on, vk_renderer ensure_weather_pipelines), mod/sounds to
+weather_sounds::load. The log says `WEATHER pack "Weather" 1.0.0 from ... (shaders yes, sounds yes)`.
+
+Without the pack the setting still works for what is in the world shader (the overcast, the clouds, the snow cover, the wet ground and
+its reflections, the flashes): nothing falls, no bolt is drawn and it is silent; the log says `WEATHER no Weather pack`.
 
 ## Checked
 
