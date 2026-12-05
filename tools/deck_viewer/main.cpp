@@ -15650,6 +15650,19 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         wheels.velocity={word(deck[8]),word(deck[9]),word(deck[10])};
                         wheels.valid=std::all_of(wheels.position.begin(),wheels.position.end(),[](const auto& p){return std::isfinite(p[0])&&std::isfinite(p[1])&&std::isfinite(p[2]);});}
                     weather_system.board(wheels);
+                    // the feet while off the board on them (BipedGround / OffBoardPushing): the solved pose's toe (15 left, 19 right) and
+                    // foot (16, 20) parts, world (the last tick's: footprints need no more). Read only.
+                    skate3::render::HostWeatherFeet feet;
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+                    if(lab.skater()&&offboard&&is_biped(state)&&!scene_picker){
+                        const auto rec=physical_record();
+                        for(std::size_t i=0;i<2;++i){
+                            const auto& t=rec[i?19:15][3];const auto& h=rec[i?20:16][3];
+                            feet.toe[i]={t[0],t[1],t[2]};feet.heel[i]={h[0],h[1],h[2]};}
+                        feet.walking=std::isfinite(feet.toe[0][0]+feet.toe[0][1]+feet.toe[0][2]+feet.toe[1][0]+feet.toe[1][1]+feet.toe[1][2]+
+                                                   feet.heel[0][0]+feet.heel[0][2]+feet.heel[1][0]+feet.heel[1][2]);}
+#endif
+                    weather_system.feet(feet);
                 }
                 const auto thunder=weather_system.update(weather_step,setting,{weather_cam.position.x,weather_cam.position.y,weather_cam.position.z});
                 const auto weather_frame=weather_system.frame();

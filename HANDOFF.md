@@ -22,6 +22,11 @@ WEATHER: SNOW, RAIN AND THUNDERSTORMS (2026-12-04, branch `weather` from CE main
   the exe as weather\weather). Launcher: backend/weather.py syncs it into gamedata\weather (tests/test_weather.py); the playtest layout
   passes --weather-dir gamedata\weather; the game: tools/deck_viewer/weather_pack.hpp -> render::set_host_weather_shaders (vk_renderer
   ensure_weather_pipelines) and weather_sounds::load(dir). Without the pack: overcast / snow cover / wet ground / flash only.
+- Playtest rounds (2026-12-05, research/modding/WEATHER.md): patchy slopes, matte damp ground, wheel tracks (render::WeatherTracks,
+  RG8 2048^2 map binding 23: R wheel cut, G footprint id), wheel spray (weather_splash.* in the pack), snow under thin things, deep snow
+  (map.frag parallax march, 8 cm at intensity 10: tracks and prints are grooves), footprints (WeatherSystem::steps from the solved pose's
+  toes 15 / 19 and feet 16 / 20 while BipedGround / OffBoardPushing; print table in ShadowUniform host_weather_prints[256]; the shoe
+  print texture mod/textures/footprint.png, binding 24, from tools/weather/make_footprint.py), louder rain. Weather pack 1.2.0.
 - Test aids: --weather KIND[,LEVEL], --weather-strike SECONDS[,METRES[,DEGREES from the view]], SKATE3_WEATHER_AB=1 (+ SKATE3_GPU_TIMING=1:
   RENDER_STATS mode weather / clear), SKATE3_WEATHER_PARTS (1 no SSR, 2 no drops / spray, 8 no copy), SKATE3_WEATHER_DEBUG=1 / 2 / 3 (3: the
   wheels' track map).

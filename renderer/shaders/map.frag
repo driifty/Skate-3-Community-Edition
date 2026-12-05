@@ -138,6 +138,8 @@ layout(set = 1, binding = 0, std140) uniform ShadowFrame { // set 1: the frame b
     vec4 host_weather_haze;   // the weather's own haze: x its reach (m), y its most 0..1 (0 = none), z where it starts (m)
     mat4 host_prev_view_projection; // the previous frame's view-projection (SSR: bindings 21 / 22 hold its picture and depth)
     vec4 host_weather_tracks; // the wheels' tracks in snow (binding 23, wrapped): xy its square's origin X / Z, z 1 / its size (m), w 1 = live
+    vec4 host_weather_print;  // the shoe print (binding 24): x the width, y the length its texture covers (m), z its depth 0..1, w 1 = loaded
+    vec4 host_weather_prints[256]; // the footprints (binding 23's G): xy the centre X / Z, z the heading (rad about +y from +z), w 1 left / -1 right
 } s3_frame;
 
 // ==== skate 2 world ==== Skate 2's per-vertex fog (the Rust port's compute_fog_factor, environment_shading.rs): f = clamp(distance x
@@ -212,6 +214,8 @@ layout(set = 0, binding = 21) uniform texture2D host_prev_colour;
 layout(set = 0, binding = 22) uniform texture2D host_prev_depth;
 // the board's wheel tracks in lying snow (render/weather.hpp WeatherTracks: R 0..1, world-anchored and wrapped: sampled at world xz / its size)
 layout(set = 0, binding = 23) uniform texture2D host_weather_tracks_map;
+// the shoe print (the Weather pack's footprint.png: R the left sole pressed into snow, heel at the top, its inside on the right)
+layout(set = 0, binding = 24) uniform texture2D host_weather_print_map;
 #ifdef SKATE3_NATIVE_WORLD
 layout(set = 0, binding = 18) uniform texture2D host_water_reflection;
 layout(set = 0, binding = 19) uniform texture2D host_ocean_shore; // ==== the ocean ==== R: the distance to the shore (m / 16)
@@ -967,6 +971,49 @@ float host_weather_open(vec3 p) {
     const float wide = min(min(host_weather_covered(uv + vec2(r, 0.0), p.y), host_weather_covered(uv - vec2(r, 0.0), p.y)),
                            min(host_weather_covered(uv + vec2(0.0, r), p.y), host_weather_covered(uv - vec2(0.0, r), p.y)));
     return 1.0 - covered * wide;
+}
+// The footprint at world xz (binding 23's G at the nearest cell: an entry of the print table): where it falls in the shoe print's
+// texture (its own frame, mirrored for the right foot; outside 0..1: none).
+vec2 host_snow_print_at(vec2 xz) {
+    const vec2 uv = xz * s3_frame.host_weather_tracks.z;
+    const vec2 cells = vec2(textureSize(sampler2D(host_weather_tracks_map, samplers[0]), 0));
+    const ivec2 cell = ivec2(mod(floor(uv * cells), cells));
+    const uint id = uint(texelFetch(sampler2D(host_weather_tracks_map, samplers[0]), cell, 0).g * 255.0 + 0.5);
+    if (id == 0u) return vec2(-1.0);
+    const vec4 p = s3_frame.host_weather_prints[id];
+    const vec2 heading = vec2(sin(p.z), cos(p.z));
+    const vec2 d = xz - p.xy;
+    const float along = dot(d, heading), across = dot(d, vec2(-heading.y, heading.x)) * p.w;
+    return vec2(across / s3_frame.host_weather_print.x + 0.5, along / s3_frame.host_weather_print.y + 0.5);
+}
+// How deep the wheels' tracks and the footprints cut the lying snow at world xz (vk_renderer: WeatherTracks, binding 23): 0 untouched ..
+// 1 down to the ground; 0 outside the map's square or while it is not live. R: the wheels' cut (filtered); G: the footprint there,
+// whose dent is the shoe print texture's G (the sole without its tread, soft-walled: the parallax march slices a sharp tread into
+// steps), at mip `print_lod` (the pixel's size on it). The tread is shading on the dent's floor (host_snow_tread).
+float host_snow_cut(vec2 xz, float print_lod) {
+    if (s3_frame.host_weather_tracks.w <= 0.0) return 0.0;
+    const vec2 inside = (xz - s3_frame.host_weather_tracks.xy) * s3_frame.host_weather_tracks.z;
+    if (inside.x <= 0.0 || inside.y <= 0.0 || inside.x >= 1.0 || inside.y >= 1.0) return 0.0;
+    float cut = textureLod(sampler2D(host_weather_tracks_map, samplers[0]), xz * s3_frame.host_weather_tracks.z, 0.0).r;
+    const vec2 at = host_snow_print_at(xz);
+    if (at.x > 0.0 && at.y > 0.0 && at.x < 1.0 && at.y < 1.0) {
+        float sole;
+        if (s3_frame.host_weather_print.w > 0.5) sole = textureLod(sampler2D(host_weather_print_map, samplers[3]), at, print_lod).g;
+        else { // no print texture (a Weather pack before 1.2.0): an oval sole
+            const vec2 o = (at - 0.5) * vec2(2.2, 2.07);
+            sole = clamp((1.0 - length(o)) * 6.0, 0.0, 1.0);
+        }
+        cut = max(cut, sole * s3_frame.host_weather_print.z);
+    }
+    return cut;
+}
+// The tread on a footprint's floor at world xz: 1 a lug's dent (and the rim) .. about 0.72 a groove between; 1 off a print.
+float host_snow_tread(vec2 xz, float print_lod) {
+    if (s3_frame.host_weather_tracks.w <= 0.0 || s3_frame.host_weather_print.w <= 0.5) return 1.0;
+    const vec2 at = host_snow_print_at(xz);
+    if (!(at.x > 0.0 && at.y > 0.0 && at.x < 1.0 && at.y < 1.0)) return 1.0;
+    const vec2 t = textureLod(sampler2D(host_weather_print_map, samplers[3]), at, print_lod).rg;
+    return t.g > 0.05 ? clamp(t.r / t.g, 0.0, 1.0) : 1.0;
 }
 // Raindrops landing in standing water: rings spreading from random points in 0.5 m cells, each cell its own beat. Returns the slope (xz)
 // the rings give the water's surface.
@@ -2693,7 +2740,8 @@ void main() {
                                        s3_frame.host_weather.y)
                                  : 0.28;
             }
-            const float wet = ground ? s3_frame.host_weather_ground.y * open : 0.0;
+            // (a part cover, under a tree's edge or a roof's, stays dry: the rain reaches only what is well open)
+            const float wet = ground ? s3_frame.host_weather_ground.y * smoothstep(0.35, 0.85, open) : 0.0;
             if (wet > 0.0) {
                 // Water runs off a slope: the steeper it is (tilt 0 flat .. 1 at about 40 degrees) the more it is wet only in patches,
                 // runnels stretched down the slope, with no standing water (user, 2026-12-05: "slopes should get spotty rain scale it
@@ -2728,7 +2776,9 @@ void main() {
                 const float fresnel = 0.02 + 0.98 * pow(1.0 - clamp(dot(rn, to_camera), 0.0, 1.0), 5.0);
                 // (shinier than water's own Fresnel alone at a skater's viewing angles: the user's wet floor is to read as shiny, a
                 // little less so since 2026-12-05: "make the rain a little less shiny")
-                const float strength = soak * up * mix(0.12 + 0.45 * fresnel, mix(0.32, 0.85, fresnel), puddle);
+                // Only a film of water reflects: damp ground (a dry patch's edge, the dry spots on a slope, ground still soaking in or
+                // drying) is darker but matte (user, 2026-12-05: "in dry patches the floor is still reflective").
+                const float strength = soak * up * smoothstep(0.35, 0.75, soak) * mix(0.12 + 0.45 * fresnel, mix(0.32, 0.85, fresnel), puddle);
                 if (strength > 0.03) {
                     float found = 0.0;
                     vec3 seen = vec3(0.0);
@@ -2757,12 +2807,52 @@ void main() {
                     const float near = 1.0 - clamp(length(fwidth(world_position.xz)) * 20.0, 0.0, 1.0); // specks a few pixels wide only
                     snow = mix(snow, smoothstep(0.92 - snow, 1.08 - snow, fine), 0.6 * near);
                 }
-                // the wheels' tracks (vk_renderer: WeatherTracks): pressed, greyer snow, the ground showing through where it is thin
-                float track = 0.0;
-                if (s3_frame.host_weather_tracks.w > 0.0) {
-                    const vec2 inside = (world_position.xz - s3_frame.host_weather_tracks.xy) * s3_frame.host_weather_tracks.z;
-                    if (inside.x > 0.0 && inside.y > 0.0 && inside.x < 1.0 && inside.y < 1.0)
-                        track = textureLod(sampler2D(host_weather_tracks_map, samplers[0]), world_position.xz * s3_frame.host_weather_tracks.z, 0.0).r;
+                // The wheels' tracks and the footprints (vk_renderer: WeatherTracks). Heavy snow lies as a layer (user, 2026-12-05: "with
+                // heavy snow have it like be a layer thick ... riding through it your actually cutting the snow"): up to 8 cm (0.08 x
+                // lying x intensity^2: Weather Intensity 10 fully built up; about 3.5 cm at 7, under 1 cm at 3) on near-flat open ground.
+                // Within 25 m the eye ray is marched through it (parallax: the ground itself stays where it is, for the physics and the
+                // picture's depth) against its height field, the layer's top cut by the tracks: the grooves show their walls, lit by
+                // the light's direction and darker toward their floor. Further off, or on thin snow, a track is pressed, greyer snow.
+                const float eye_distance = length(world_position - pc.camera_position.xyz);
+                const float intensity = s3_frame.host_weather_ground.w;
+                const float depth = 0.08 * lying * intensity * intensity * open * smoothstep(0.5, 1.0, snow) *
+                                    smoothstep(0.85, 0.95, wn.y) * (1.0 - smoothstep(15.0, 25.0, eye_distance));
+                // the print texture's mip: this pixel's size over its texels (0.11 m / its width)
+                const float print_lod = log2(max(length(fwidth(world_position.xz)), 1e-5) /
+                                             (s3_frame.host_weather_print.x / float(textureSize(sampler2D(host_weather_print_map, samplers[3]), 0).x)));
+                vec2 seen = world_position.xz; // where on the snow the eye ray lands
+                float track = host_snow_cut(seen, print_lod);
+                vec3 snow_n = vec3(0.0, 1.0, 0.0);
+                if (depth > 0.004 && s3_frame.host_weather_tracks.w > 0.0) {
+                    const vec3 v = (world_position - pc.camera_position.xyz) / max(eye_distance, 1e-3);
+                    const float down = max(-dot(v, wn), 0.04);
+                    const vec3 top = world_position - v * (depth / down); // where the ray enters the layer
+                    const int steps = int(clamp(length(top.xz - world_position.xz) / 0.02, 3.0, 24.0));
+                    float hit = 1.0;
+                    for (int k = 0; k <= steps; ++k) {
+                        const float f = float(k) / float(steps);
+                        const vec2 xz = mix(top.xz, world_position.xz, f);
+                        const float gap = depth * (1.0 - f) - depth * (1.0 - host_snow_cut(xz, print_lod));
+                        if (gap <= 0.0) { // under the surface: between the last step and this one, found by halving (4 times)
+                            if (k == 0) { hit = 0.0; break; }
+                            float lo = float(k - 1) / float(steps), hi = f;
+                            for (int b = 0; b < 4; ++b) {
+                                const float mid = 0.5 * (lo + hi);
+                                const float g = depth * (1.0 - mid) - depth * (1.0 - host_snow_cut(mix(top.xz, world_position.xz, mid), print_lod));
+                                if (g <= 0.0) hi = mid; else lo = mid;
+                            }
+                            hit = 0.5 * (lo + hi);
+                            break;
+                        }
+                    }
+                    seen = mix(top.xz, world_position.xz, hit);
+                    track = host_snow_cut(seen, print_lod);
+                    // the surface's normal there (the height field's slope), and its light: toward the sun under a thin overcast, from
+                    // overhead under a thick one; darker down in a groove
+                    const float e = 0.006;
+                    const float gx = host_snow_cut(seen + vec2(e, 0.0), print_lod) - host_snow_cut(seen - vec2(e, 0.0), print_lod);
+                    const float gz = host_snow_cut(seen + vec2(0.0, e), print_lod) - host_snow_cut(seen - vec2(0.0, e), print_lod);
+                    snow_n = normalize(vec3(depth * gx / (2.0 * e), 1.0, depth * gz / (2.0 * e)));
                 }
                 snow *= 1.0 - track * (0.2 + 0.6 * (1.0 - lying));
                 if (s3_frame.host_weather_haze.w > 2.5) { // (diagnostic SKATE3_WEATHER_DEBUG=3: the track map red, live green, stripes 4 m apart in x)
@@ -2776,8 +2866,19 @@ void main() {
                     // snow below the tone curve's white (the post pass's 1.41 gain on top) so its shading
                     // still shows; the frame and user exposures as the world takes them. A baked pixel also takes the custom sky's tint
                     // and the street lamps as the world receivers do above (colour *= sqrt(t^2 + lamps)); a live one its light's tint.
-                    const float light = level >= 0.0 ? level : 0.3;
-                    const float grain = 0.92 + 0.16 * wx_noise(world_position.xz * 2.3);
+                    float light = level >= 0.0 ? level : 0.3;
+                    if (depth > 0.004) { // the layer's own relief: a groove's walls lit by their facing, its floor in their shade
+                        vec3 sun = s3_frame.host_sun.xyz;
+                        if (sun.y < 0.0) sun = -sun;
+                        const vec3 toward = normalize(mix(normalize(sun + vec3(0.0, 0.05, 0.0)), vec3(0.0, 1.0, 0.0), 0.35 + 0.5 * s3_frame.host_weather.y));
+                        light *= (0.45 + 0.55 * max(dot(snow_n, toward), 0.0)) / (0.45 + 0.55 * max(toward.y, 0.0));
+                        light *= 1.0 - 0.3 * track * smoothstep(0.004, 0.03, depth);
+                    }
+                    // a footprint's floor shows the sole's tread: the lugs' dents a little lighter than the ridges between them
+                    // (on the floor only: the walls' rows of tread would read as stripes)
+                    if (track > 0.75 && snow_n.y > 0.9)
+                        light *= mix(1.0, 0.8 + 0.2 * smoothstep(0.7, 1.0, host_snow_tread(seen, print_lod)), smoothstep(0.75, 0.85, track));
+                    const float grain = 0.92 + 0.16 * wx_noise(seen * 2.3);
                     vec3 snow_lin = vec3(0.9, 0.93, 0.98) * (0.8 * grain * light * exposure * exposure * s3_frame.host_exposure.x);
                     if (!host_dynamic) {
                         if (s3_on(OFF_SKY) && s3_frame.host_sky.x != 0.0 && s3_frame.host_sky.w > 0.0) {
@@ -2792,7 +2893,7 @@ void main() {
                     snow_colour *= 1.0 - 0.3 * track; // pressed snow in the tracks
                     // glints of the ice crystals, twinkling with the view: faint round points, a share of the snow's own light (so not
                     // bright dots on night snow), only up close (user, 2026-12-05: they looked like too-bright flakes)
-                    const vec2 g = turned * 45.0;
+                    const vec2 g = (mat2(0.8, 0.6, -0.6, 0.8) * seen) * 45.0;
                     const float pick = step(0.9975, wx_hash(floor(g) + floor(to_camera.xz * 9.0)));
                     const float point = 1.0 - smoothstep(0.12, 0.42, length(fract(g) - 0.5));
                     const float close = 1.0 - clamp(length(fwidth(world_position.xz)) * 25.0, 0.0, 1.0);

@@ -138,6 +138,38 @@ int main() {
         t.clear();
         check(!t.placed() && t.at(160.5f, -50.f) == 0, "tracks: cleared when the snow melts");
     }
+    { // footprints: a planted foot leaves one, a lifted (swinging) foot none, a step a new one; the print lies along the foot
+        skate3::render::WeatherSystem w(5);
+        w.scene_start();
+        skate3::render::HostWeatherFeet feet;
+        feet.walking = true;
+        const auto put = [&](int i, float x, float y, float z) { feet.toe[i] = {x, y, z + 0.07f}; feet.heel[i] = {x, y + 0.08f, z - 0.07f}; };
+        put(0, 0.f, 0.02f, 0.f);
+        put(1, 0.25f, 0.02f, 0.f);
+        for (int i = 0; i < 10; ++i) { w.feet(feet); w.update(1.0 / 60.0, {1, 0.8f}, {0.f, 2.f, -3.f}); }
+        auto prints = w.frame().footprints;
+        check(prints.size() == 2, "footprints: standing leaves one under each foot");
+        check(prints.size() == 2 && std::abs(prints[0].heading[1] - 1.f) < 1e-3f, "footprints: the print points along the foot");
+        // the right foot swings forward (lifted 10 cm, moving), then plants 0.7 m on
+        for (int i = 1; i <= 20; ++i) { put(1, 0.25f, 0.12f, 0.035f * static_cast<float>(i)); w.feet(feet); w.update(1.0 / 60.0, {1, 0.8f}, {0.f, 2.f, -3.f}); }
+        check(w.frame().footprints.size() == 2, "footprints: none from a swinging foot");
+        for (int i = 0; i < 10; ++i) { put(1, 0.25f, 0.02f, 0.7f); w.feet(feet); w.update(1.0 / 60.0, {1, 0.8f}, {0.f, 2.f, -3.f}); }
+        prints = w.frame().footprints;
+        check(prints.size() == 3 && std::abs(prints.back().centre[1] - 0.7f) < 0.05f && prints.back().id == 3, "footprints: a step leaves a new one");
+        feet.walking = false;
+        w.feet(feet);
+        w.update(1.0 / 60.0, {1, 0.8f}, {0.f, 2.f, -3.f});
+        check(w.frame().footprints.size() == 3, "footprints: kept for the renderer after the skater steps on the board");
+        // into the track map: the print's id over the sole (29 x 11 cm along its heading) and a cell round it, nothing beyond; a reused
+        // id lets go of the old print's cells
+        skate3::render::WeatherTracks t;
+        t.follow(10.f, 10.f);
+        t.footprint({10.f, 10.f}, {0.f, 1.f}, 7);
+        check(t.print_at(10.f, 10.f) == 7 && t.print_at(10.f, 10.14f) == 7 && t.print_at(10.06f, 10.f) == 7 && t.print_at(10.2f, 10.f) == 0 &&
+              t.print_at(10.f, 10.3f) == 0 && t.at(10.f, 10.f) == 0, "footprints: the print's id over the sole, not the wheels' cut");
+        t.forget_print(7, {10.f, 10.f});
+        check(t.print_at(10.f, 10.f) == 0, "footprints: a reused id lets go of the old print");
+    }
     { // the spray off the wheels: only on wet ground, only moving, more the faster
         const auto count = [](int kind, float speed, bool down) {
             skate3::render::WeatherSystem w(3);

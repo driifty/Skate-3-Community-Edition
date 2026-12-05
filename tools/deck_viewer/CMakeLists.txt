@@ -94,11 +94,13 @@ add_custom_command(
   COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${_weather_pack_info} "${_weather_pack}"
   COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${_weather_sounds} "${_weather_pack}/mod/sounds"
   COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_weather_sounds_licence}" "${_weather_pack}/mod/sounds/LICENSE.txt"
+  COMMAND "${CMAKE_COMMAND}" -E make_directory "${_weather_pack}/mod/textures"
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_SOURCE_DIR}/assets/mods/weather/footprint.png" "${_weather_pack}/mod/textures/footprint.png"
   COMMAND "${CMAKE_COMMAND}" -E rm -f "${CMAKE_BINARY_DIR}/Weather.sce"
   COMMAND "${CMAKE_COMMAND}" -E tar cf "${CMAKE_BINARY_DIR}/Weather.sce" --format=zip info.json thumb.png mod
   COMMAND "${CMAKE_COMMAND}" -E copy_directory "${_weather_pack}" "${_weather_exe_dir}/weather/weather"
   WORKING_DIRECTORY "${_weather_pack}"
-  DEPENDS ${_weather_pack_info} ${_weather_sounds} "${_weather_sounds_licence}" ${_weather_shaders}
+  DEPENDS ${_weather_pack_info} ${_weather_sounds} "${_weather_sounds_licence}" "${CMAKE_SOURCE_DIR}/assets/mods/weather/footprint.png" ${_weather_shaders}
   COMMENT "The Weather pack -> Weather.sce"
   VERBATIM)
 add_custom_target(skate3_weather_pack DEPENDS "${CMAKE_BINARY_DIR}/Weather.sce")

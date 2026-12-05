@@ -10,12 +10,15 @@
 //                        falling rain / snow and the lightning bolt (renderer/shaders/weather_*.vert/.frag); weather_splash.vert.spv,
 //                        weather_splash.frag.spv (1.1.0 on): the spray off the wheels on wet ground (optional: none without them)
 //   mod/sounds/          thunder_near_N.ogg, thunder_far_N.ogg, rain_loop.ogg (weather_sounds.hpp)
+//   mod/textures/        footprint.png (1.2.0 on): the shoe print pressed into snow (tools/weather/make_footprint.py; optional: an oval
+//                        sole without it)
 //
 // The launcher copies the enabled pack into gamedata\weather\<id> (launcher/backend/weather.py); the playtest layout passes that folder
 // as --weather-dir. The game reads the first folder there (by name) whose info.json says "weather". Without a pack the overcast, the
 // snow cover, the wet ground and the flashes still show (they are in the world shader); nothing falls, no bolt is drawn and it is silent.
 #include "weather_sounds.hpp"
 
+#include <skate3/assets/custom_cosmetics.hpp>
 #include <skate3/io/long_path.hpp>
 #include <skate3/render/host_sky.hpp>
 #include <skate3/replay/studio/json.hpp>
@@ -86,6 +89,16 @@ inline std::optional<Pack> read(const std::filesystem::path& folder, std::string
         shaders->fall_vert = *fv; shaders->fall_frag = *ff; shaders->bolt_vert = *bv; shaders->bolt_frag = *bf;
         const auto sv = spirv(dir / "weather_splash.vert.spv"), sf = spirv(dir / "weather_splash.frag.spv");
         if (sv && sf) { shaders->splash_vert = *sv; shaders->splash_frag = *sf; }
+        const auto print_file = folder / "mod" / "textures" / "footprint.png";
+        if (skate3::io::is_regular_file(print_file, ec)) {
+            try {
+                if (auto image = skate3::assets::decode_image_file(print_file); image && image->width && image->height) {
+                    shaders->print = std::move(image->rgba);
+                    shaders->print_width = image->width;
+                    shaders->print_height = image->height;
+                } else problem = "mod/textures/footprint.png could not be read (an oval sole instead)";
+            } catch (const std::exception& e) { problem = std::string("mod/textures/footprint.png: ") + e.what(); }
+        }
         render::set_host_weather_shaders(std::move(shaders));
         p.shaders = true;
     } else {

@@ -253,7 +253,7 @@ constexpr std::size_t host_max_neon = 6, host_neon_points_per = 5; // map.frag h
 constexpr float neon_light_range = 8.f, neon_light_soft = 0.6f, neon_light_strength = 7.5f; // x 2.5 after the user's first look
 // The neon paths' tubes (append_neon_path): quads round a tube, rings in each end cap.
 constexpr int neon_path_sides = 10, neon_path_cap_rings = 3;
-constexpr std::size_t map_extra_sampled_images = 14; // bindings 4..23, excluding samplers and buffers
+constexpr std::size_t map_extra_sampled_images = 15; // bindings 4..24, excluding samplers and buffers
 
 struct LampShadowFrame {
     std::array<Mat4, host_lamp_shadow_tiles> transforms{};
@@ -356,6 +356,8 @@ struct ShadowUniform {
     float host_weather_haze[4];   // the weather's own haze: x reach (m), y most 0..1, z start (m)
     float host_prev_view_projection[16]; // the previous frame's view-projection (map bindings 21 / 22: its picture and depth)
     float host_weather_tracks[4]; // the wheels' tracks (map binding 23, wrapped): the square's origin X / Z, 1 / its size (m), 1 = live
+    float host_weather_print[4];  // the shoe print (binding 24): x the width, y the length its texture covers (m), z its depth, w 1 = loaded
+    float host_weather_prints[256][4]; // the footprints (the track map's G): centre X / Z, heading (rad about +y from +z), 1 left / -1 right
 };
 static_assert(sizeof(ShadowUniform) <= shadow_uniform_stride);
 // ==== weather ==== weather_fall.vert / weather_bolt.vert's block (renderer/shaders/weather.glsl, std140)
@@ -1039,6 +1041,10 @@ struct VulkanRenderer::Impl {
     std::array<Buffer, frames_in_flight> weather_splash_vertices{};
     std::array<std::uint32_t, frames_in_flight> weather_splash_count{};
     render::WeatherTracks weather_tracks;
+    std::uint32_t weather_footprint_id = 0; // the last footprint pressed in (HostWeatherFrame::footprints)
+    std::array<std::array<float, 4>, 256> weather_print_table{}; // the footprints the track map's G names (entry 0 unused)
+    std::uint32_t weather_next_print = 1;
+    bool weather_print_loaded = false;
     VkImage weather_track_image = VK_NULL_HANDLE;
     VkDeviceMemory weather_track_memory = VK_NULL_HANDLE;
     VkImageView weather_track_view = VK_NULL_HANDLE;
@@ -1127,6 +1133,7 @@ struct VulkanRenderer::Impl {
     // ==== the ocean ==== (map binding 19, map.frag ocean_shore_distance) the map's shore field: the distance (m, / 16 in R) from each
     // cell of the sea plane to the nearest place solid geometry crosses the sea level (seawalls, pilings, banks); white = none.
     std::vector<Texture> ocean_shore_textures;
+    std::vector<Texture> weather_print_textures; // the shoe print (the Weather pack's footprint.png; a white placeholder without it)
     float ocean_level = 0.f, ocean_cell = 0.f;
     // The sea's waterline over its plane: the top of the map's ocean.reflection meshes (the retail sea's mirrored shore, made round
     // that line; the Industrial harbour's pilings stop there, 1.2 m over the plane), 0 without them. Drawn with the overhaul's water.
@@ -2810,6 +2817,8 @@ struct VulkanRenderer::Impl {
         weather_occl = {};
         create_weather_history(Extent{16, 16});
         create_weather_track_image(4);
+        upload_textures({}, false, false, &weather_print_textures); // (white until the Weather pack's print is loaded: ensure_weather_print)
+        weather_print_loaded = false;
         one_time_submit([&](VkCommandBuffer cb) {
             image_barrier(cb, weather_occl_image, VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
                           VK_IMAGE_LAYOUT_UNDEFINED, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT,
@@ -2890,7 +2899,7 @@ struct VulkanRenderer::Impl {
     // staging buffers (mapped) the changed rectangles are copied through.
     void create_weather_track_image(std::uint32_t side) {
         destroy_image(weather_track_image, weather_track_memory, weather_track_view);
-        make_image(Extent{side, side}, VK_FORMAT_R8_UNORM, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
+        make_image(Extent{side, side}, VK_FORMAT_R8G8_UNORM, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
                    weather_track_image, weather_track_memory, weather_track_view);
         one_time_submit([&](VkCommandBuffer cb) {
             image_barrier(cb, weather_track_image, VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0, VK_IMAGE_LAYOUT_UNDEFINED,
@@ -2908,11 +2917,32 @@ struct VulkanRenderer::Impl {
             destroy(weather_track_staging[f]);
             weather_track_copies[f].clear();
             if (!weather_tracks_full) continue;
-            const VkDeviceSize bytes = VkDeviceSize{render::WeatherTracks::size} * render::WeatherTracks::size;
+            const VkDeviceSize bytes = VkDeviceSize{render::WeatherTracks::size} * render::WeatherTracks::size * render::WeatherTracks::texel_bytes;
             weather_track_staging[f] = make_buffer(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
             check(vkMapMemory(device, weather_track_staging[f].memory, 0, VK_WHOLE_SIZE, 0, &weather_track_mapped[f]), "vkMapMemory(weather tracks)");
         }
         weather_tracks.clear(); // (everything uploaded again)
+        weather_print_table = {};
+        weather_next_print = 1;
+    }
+    // The Weather pack's shoe print (render/host_sky.hpp HostWeatherShaders::print: RGBA8, R with its tread), uploaded with its mips
+    // once the pack is read; until then map.frag draws an oval sole.
+    void ensure_weather_print() {
+        if (weather_print_loaded) return;
+        const auto shaders = host_weather_shaders();
+        if (!shaders || shaders->print.empty() || !shaders->print_width || !shaders->print_height) return;
+        weather_print_loaded = true;
+        assets::SkateTexture t;
+        t.name = "weather_footprint";
+        t.width = shaders->print_width;
+        t.height = shaders->print_height;
+        t.rgba = shaders->print;
+        vkDeviceWaitIdle(device);
+        for (Texture& old : weather_print_textures) destroy_image(old.image, old.memory, old.view);
+        weather_print_textures.clear();
+        upload_textures(std::span(&t, 1), false, false, &weather_print_textures);
+        write_map_shadow_descriptors();
+        std::cout << "WEATHER shoe print " << t.width << "x" << t.height << " from the Weather pack\n";
     }
     void create_weather_history(Extent size) {
         destroy_image(weather_prev_colour, weather_prev_colour_memory, weather_prev_colour_view);
@@ -2941,6 +2971,9 @@ struct VulkanRenderer::Impl {
         }
         destroy_image(weather_track_image, weather_track_memory, weather_track_view);
         weather_tracks_full = false;
+        for (Texture& t : weather_print_textures) destroy_image(t.image, t.memory, t.view);
+        weather_print_textures.clear();
+        weather_print_loaded = false;
         if (weather_layout) { vkDestroyPipelineLayout(device, weather_layout, nullptr); weather_layout = VK_NULL_HANDLE; }
         if (weather_pool) { vkDestroyDescriptorPool(device, weather_pool, nullptr); weather_pool = VK_NULL_HANDLE; weather_set = VK_NULL_HANDLE; }
         if (weather_set_layout) { vkDestroyDescriptorSetLayout(device, weather_set_layout, nullptr); weather_set_layout = VK_NULL_HANDLE; }
@@ -2963,19 +2996,41 @@ struct VulkanRenderer::Impl {
         weather_now = offscreen || !map_set || !p.show_map || p.map_view != MapView::lit || !weather_ubo_mapped || (weather_ab && ab_off) ? HostWeatherFrame{} : host_weather();
         if (!(weather_now.amount > 0.f || weather_now.snow > 0.f || weather_now.wet > 0.f)) { weather_now = {}; return; }
         ensure_weather_pipelines();
-        // the wheels' tracks while snow lies (the image at its full size the first time: none while there is no snow or no board)
+        if (weather_now.snow > 0.f) ensure_weather_print();
+        // the wheels' tracks and the footprints while snow lies (the image at its full size the first time: none while there is no snow,
+        // no board and no one walking); the square follows the walker's feet, else the board
         const auto& wheels = weather_now.wheels;
-        if (weather_now.snow > 0.f && wheels.valid) {
+        const auto& feet = weather_now.feet;
+        if (weather_now.snow > 0.f && (wheels.valid || feet.walking)) {
             if (!weather_tracks_full) {
                 vkDeviceWaitIdle(device);
                 create_weather_track_image(static_cast<std::uint32_t>(render::WeatherTracks::size));
                 write_map_shadow_descriptors();
             }
             float x = 0.f, z = 0.f;
-            for (const auto& w : wheels.position) { x += 0.25f * w[0]; z += 0.25f * w[2]; }
+            if (feet.walking) { x = 0.5f * (feet.toe[0][0] + feet.toe[1][0]); z = 0.5f * (feet.toe[0][2] + feet.toe[1][2]); }
+            else for (const auto& w : wheels.position) { x += 0.25f * w[0]; z += 0.25f * w[2]; }
             weather_tracks.follow(x, z);
-            for (std::size_t i = 0; i < 4; ++i) weather_tracks.wheel(i, wheels.position[i], wheels.down[i]);
-        } else if (weather_now.snow <= 0.f && weather_tracks.placed()) weather_tracks.clear(); // melted: its tracks with it
+            if (wheels.valid)
+                for (std::size_t i = 0; i < 4; ++i) weather_tracks.wheel(i, wheels.position[i], wheels.down[i]);
+            const auto& prints = weather_now.footprints;
+            if (!prints.empty() && prints.back().id < weather_footprint_id) weather_footprint_id = 0; // (a new scene's weather counts again)
+            for (const auto& f : prints) {
+                if (f.id <= weather_footprint_id) continue;
+                weather_footprint_id = f.id;
+                // a print-table entry (1..255, round and round: the oldest print's cells let go of it first)
+                const std::uint32_t id = weather_next_print;
+                weather_next_print = weather_next_print % 255u + 1u;
+                auto& entry = weather_print_table[id];
+                if (entry[3] != 0.f) weather_tracks.forget_print(static_cast<std::uint8_t>(id), {entry[0], entry[1]});
+                entry = {f.centre[0], f.centre[1], std::atan2(f.heading[0], f.heading[1]), f.left ? 1.f : -1.f};
+                weather_tracks.footprint(f.centre, f.heading, static_cast<std::uint8_t>(id));
+            }
+        } else if (weather_now.snow <= 0.f && weather_tracks.placed()) { // melted: its tracks and prints with it
+            weather_tracks.clear();
+            weather_print_table = {};
+            weather_next_print = 1;
+        }
         if (weather_now.wet > 0.f && (weather_prev_size.width != render_size.width || weather_prev_size.height != render_size.height) &&
             render_size.width && render_size.height) {
             // the wet ground's reflections need the previous picture at the internal size: made when the ground first gets wet (16 x 16
@@ -3127,9 +3182,10 @@ struct VulkanRenderer::Impl {
             if (total > VkDeviceSize{render::WeatherTracks::size} * render::WeatherTracks::size) // (overlapping rectangles: the whole square)
                 rects = {render::WeatherTracks::Rect{0, 0, render::WeatherTracks::size, render::WeatherTracks::size}};
             for (const auto& r : rects) {
+                constexpr std::size_t bytes = render::WeatherTracks::texel_bytes;
                 for (int row = 0; row < r.h; ++row)
-                    std::memcpy(out + at + static_cast<VkDeviceSize>(row) * r.w,
-                                texels + static_cast<std::size_t>(r.z + row) * render::WeatherTracks::size + r.x, static_cast<std::size_t>(r.w));
+                    std::memcpy(out + at + static_cast<VkDeviceSize>(row) * r.w * bytes,
+                                texels + (static_cast<std::size_t>(r.z + row) * render::WeatherTracks::size + r.x) * bytes, static_cast<std::size_t>(r.w) * bytes);
                 VkBufferImageCopy c{};
                 c.bufferOffset = at;
                 c.bufferRowLength = static_cast<std::uint32_t>(r.w);
@@ -3137,12 +3193,15 @@ struct VulkanRenderer::Impl {
                 c.imageOffset = {r.x, r.z, 0};
                 c.imageExtent = {static_cast<std::uint32_t>(r.w), static_cast<std::uint32_t>(r.h), 1};
                 weather_track_copies[frame].push_back(c);
-                at += static_cast<VkDeviceSize>(r.w) * r.h;
+                at += static_cast<VkDeviceSize>(r.w) * r.h * render::WeatherTracks::texel_bytes;
             }
             u.host_weather_tracks[0] = weather_tracks.origin_x();
             u.host_weather_tracks[1] = weather_tracks.origin_z();
             u.host_weather_tracks[2] = render::WeatherTracks::inverse_span();
             u.host_weather_tracks[3] = w.snow > 0.f ? 1.f : 0.f;
+            u.host_weather_print[0] = 0.11f; u.host_weather_print[1] = 0.29f; u.host_weather_print[2] = 0.9f;
+            u.host_weather_print[3] = weather_print_loaded ? 1.f : 0.f;
+            std::memcpy(u.host_weather_prints, weather_print_table.data(), sizeof u.host_weather_prints);
         }
         const HostLighting l = host_lighting();
         const int kind = std::clamp(w.kind, 0, 3);
@@ -4096,6 +4155,8 @@ struct VulkanRenderer::Impl {
         const VkDescriptorImageInfo weather_colour{VK_NULL_HANDLE, weather_prev_colour_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         const VkDescriptorImageInfo weather_depth{VK_NULL_HANDLE, weather_prev_depth_view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
         const VkDescriptorImageInfo weather_tracks_info{VK_NULL_HANDLE, weather_track_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        const VkDescriptorImageInfo weather_print_info{VK_NULL_HANDLE, weather_print_textures.empty() ? VK_NULL_HANDLE : weather_print_textures.back().view,
+                                                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         ensure_map_frame_set(); // ==== texture limits ==== the frame block is map_layout's set 1
         const VkWriteDescriptorSet frame_write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, map_frame_set, 0, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,
                                                nullptr, &frame_block, nullptr};
@@ -4114,7 +4175,8 @@ struct VulkanRenderer::Impl {
             image(15, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &host_reflect), image(16, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &lamp_depth),
             image(18, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &water), image(19, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &shore),
             image(20, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &weather_occlusion), image(21, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &weather_colour),
-            image(22, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &weather_depth), image(23, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &weather_tracks_info)};
+            image(22, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &weather_depth), image(23, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &weather_tracks_info),
+            image(24, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &weather_print_info)};
         vkUpdateDescriptorSets(device, static_cast<std::uint32_t>(std::size(writes)), writes, 0, nullptr);
         }
     }
@@ -7536,7 +7598,8 @@ struct VulkanRenderer::Impl {
             {20, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},  // ==== weather ==== the occlusion map
             {21, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},  // ==== weather ==== the previous picture
             {22, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},  // ==== weather ==== the previous depth
-            {23, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}}; // ==== weather ==== the wheels' tracks
+            {23, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},  // ==== weather ==== the wheels' tracks
+            {24, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}}; // ==== weather ==== the shoe print
         VkDescriptorSetLayoutCreateInfo sl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
         sl.bindingCount = static_cast<std::uint32_t>(std::size(bindings));
         sl.pBindings = bindings;

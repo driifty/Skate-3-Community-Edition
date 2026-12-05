@@ -47,6 +47,9 @@ public:
     // The player's board this frame (main.cpp: the physics lab's wheels, read only; valid false: none), before update: the renderer marks
     // their tracks in lying snow, and update throws spray off them on wet ground.
     void board(const HostWeatherWheels& wheels) { frame_.wheels = wheels; }
+    // The player's feet this frame (main.cpp: off the board, read only), before update: update sees each foot plant and leaves a
+    // footprint (frame().footprints) for the renderer to press into lying snow.
+    void feet(const HostWeatherFeet& feet) { frame_.feet = feet; }
 
     // dt: the frame's presentation seconds; weather: the setting (HostLighting::weather); camera: the listener / viewer (world).
     // Returns the thunder due this frame.
@@ -80,6 +83,7 @@ public:
         }
         frame_.time = std::fmod(frame_.time + step, 1200.f); // the drops' clock (kept small for the shader's precision)
         splash(step, intensity);
+        steps(step);
         // ---- lightning
         const bool storm = frame_.kind == 3 && frame_.amount > 0.5f;
         if (storm || forced_) {
@@ -247,33 +251,81 @@ private:
     std::vector<Strike> strikes_;
     std::vector<Drop> drops_;
     std::array<float, 4> spray_{}; // each wheel's drops owed (fractions carried from frame to frame)
+
+    // The feet's plants (user, 2026-12-05: "footsteps for snow"): the ground under the walker is followed as the lowest toe seen (down at
+    // once, up at most 0.6 m/s: a step up); a foot is planted while its toe is within 3 cm of it. Each new plant (or a planted foot that
+    // slid 30 cm) leaves a footprint: the sole's centre between the foot part and the toe, headed from the one to the other, and which
+    // foot. The frame keeps the last 16. (Height only: the skater's walk and jog slide the stance foot a little, so its speed says nothing.)
+    struct FootState {
+        std::array<float, 3> print{};
+        bool planted = false, printed = false;
+    };
+    void steps(float step) {
+        const auto& f = frame_.feet;
+        if (!f.walking || step <= 0.f) { foot_ = {}; ground_.reset(); return; }
+        const float low = std::min(f.toe[0][1], f.toe[1][1]);
+        ground_ = ground_ ? std::min(low, *ground_ + 0.6f * step) : low;
+        for (std::size_t i = 0; i < 2; ++i) {
+            auto& s = foot_[i];
+            const auto& toe = f.toe[i];
+            const bool planted = toe[1] - *ground_ < 0.03f;
+            if (planted) {
+                const float px = toe[0] - s.print[0], pz = toe[2] - s.print[2];
+                if (!s.planted || !s.printed || px * px + pz * pz > 0.3f * 0.3f) {
+                    float hx = toe[0] - f.heel[i][0], hz = toe[2] - f.heel[i][2];
+                    const float len = std::sqrt(hx * hx + hz * hz);
+                    if (len > 1e-3f) { hx /= len; hz /= len; } else { hx = 0.f; hz = 1.f; }
+                    HostWeatherFootprint p;
+                    p.centre = {0.5f * (toe[0] + f.heel[i][0]), 0.5f * (toe[2] + f.heel[i][2])};
+                    p.heading = {hx, hz};
+                    p.id = ++footprint_id_;
+                    p.left = i == 0;
+                    frame_.footprints.push_back(p);
+                    if (frame_.footprints.size() > 16) frame_.footprints.erase(frame_.footprints.begin());
+                    s.print = toe;
+                    s.printed = true;
+                }
+            }
+            s.planted = planted;
+        }
+    }
+    std::array<FootState, 2> foot_{};
+    std::optional<float> ground_; // the ground under the walker (the lowest toe, followed)
+    std::uint32_t footprint_id_ = 0;
 };
 
-// ---- the wheels' tracks in lying snow (the renderer: map binding 23, map.frag's snow). A square of `size` x `size` cells of `cell`
-// metres (82 m) round the board, world-anchored and wrapped (cell (x, z) is texel (x mod size, z mod size)), so following the board
-// moves no data: when it is more than a quarter of the square from the middle the square re-centres on it and the cells that leave are
-// cleared (they are the ones that come in). Each wheel on the ground marks the line from where it was to where it is, 6 cm wide (the
-// snow it pushes aside: wider than the wheel); a wheel off the ground, or one that jumped more than 1.5 m, starts a new line. 0 no track, 255 a full one. The
-// renderer uploads the changed rectangles (take_dirty).
+// ---- the wheels' tracks and the footprints in lying snow (the renderer: map binding 23, map.frag's snow). A square of `size` x `size`
+// cells of `cell` metres (82 m) round the player, world-anchored and wrapped (cell (x, z) is texel (x mod size, z mod size)), so
+// following the player moves no data: when they are more than a quarter of the square from the middle it re-centres and the cells that
+// leave are cleared (they are the ones that come in). Two bytes a cell: R how deep the wheels cut the snow (0 untouched .. 255 to the
+// ground): each wheel on the ground marks the line from where it was to where it is, 6 cm wide (the snow it pushes aside: wider than
+// the wheel); a wheel off the ground, or one that jumped more than 1.5 m, starts a new line. G which footprint lies here (0 none, 1..255
+// an entry of the renderer's print table: where, which way, which foot; map.frag draws the shoe print from its texture in the print's
+// own frame), over the sole and one cell round it. The renderer uploads the changed rectangles (take_dirty).
 class WeatherTracks {
 public:
     static constexpr int size = 2048;
     static constexpr float cell = 0.04f;
+    static constexpr int texel_bytes = 2;
     struct Rect { int x = 0, z = 0, w = 0, h = 0; }; // texels, inside the image
 
-    WeatherTracks() : texels_(static_cast<std::size_t>(size) * size, 0) {}
+    WeatherTracks() : texels_(static_cast<std::size_t>(size) * size * texel_bytes, 0) {}
 
     bool placed() const { return placed_; }
     // The square's lower corner (world x / z, m); 1 / its size (m).
     float origin_x() const { return static_cast<float>(ox_) * cell; }
     float origin_z() const { return static_cast<float>(oz_) * cell; }
     static constexpr float inverse_span() { return 1.f / (static_cast<float>(size) * cell); }
-    const std::uint8_t* data() const { return texels_.data(); }
-    // The track at world (x, z): 0..255, 0 outside the square.
+    const std::uint8_t* data() const { return texels_.data(); } // RG rows of `size` texels
+    // The wheels' cut at world (x, z): 0..255, 0 outside the square.
     std::uint8_t at(float x, float z) const {
         const int cx = cell_of(x), cz = cell_of(z);
-        if (!inside(cx, cz)) return 0;
-        return texels_[index(cx, cz)];
+        return inside(cx, cz) ? texels_[index(cx, cz)] : std::uint8_t{0};
+    }
+    // The footprint at world (x, z): its print-table id, 0 none.
+    std::uint8_t print_at(float x, float z) const {
+        const int cx = cell_of(x), cz = cell_of(z);
+        return inside(cx, cz) ? texels_[index(cx, cz) + 1] : std::uint8_t{0};
     }
 
     // No tracks (the snow melted, a new scene).
@@ -305,14 +357,15 @@ public:
             // the cells that leave along x: their texel columns (all rows); then along z: texel rows (all columns)
             const auto columns = [&](int from, int to) { // cells [from, to)
                 for (int c = from; c < to; ++c) {
-                    const int t = wrap(c);
-                    for (int r = 0; r < size; ++r) texels_[static_cast<std::size_t>(r) * size + t] = 0;
+                    const std::size_t t = static_cast<std::size_t>(wrap(c)) * texel_bytes;
+                    for (int r = 0; r < size; ++r)
+                        for (int b = 0; b < texel_bytes; ++b) texels_[static_cast<std::size_t>(r) * size * texel_bytes + t + b] = 0;
                 }
                 mark(from, oz_, to - from, size);
             };
             const auto rows = [&](int from, int to) {
                 for (int c = from; c < to; ++c)
-                    std::fill_n(texels_.begin() + static_cast<std::ptrdiff_t>(wrap(c)) * size, size, std::uint8_t{0});
+                    std::fill_n(texels_.begin() + static_cast<std::ptrdiff_t>(wrap(c)) * size * texel_bytes, size * texel_bytes, std::uint8_t{0});
                 mark(ox_, from, size, to - from);
             };
             if (nx > ox_) columns(ox_, nx);
@@ -338,6 +391,40 @@ public:
         last = std::array<float, 2>{p[0], p[2]};
     }
 
+    // A footprint `id` (1..255): the cells within a sole `length` x `width` (m) round `centre` (world xz), its toe along `heading` (unit
+    // xz), and one cell round it, take the id (the print itself is drawn from its texture).
+    void footprint(std::array<float, 2> centre, std::array<float, 2> heading, std::uint8_t id, float length = 0.29f, float width = 0.11f) {
+        if (!placed_ || id == 0) return;
+        const float reach = 0.5f * length + 2.f * cell;
+        const int x0 = std::max(cell_of(centre[0] - reach), ox_), x1 = std::min(cell_of(centre[0] + reach), ox_ + size - 1);
+        const int z0 = std::max(cell_of(centre[1] - reach), oz_), z1 = std::min(cell_of(centre[1] + reach), oz_ + size - 1);
+        if (x0 > x1 || z0 > z1) return;
+        bool changed = false;
+        for (int cz = z0; cz <= z1; ++cz)
+            for (int cx = x0; cx <= x1; ++cx) {
+                const float px = (static_cast<float>(cx) + 0.5f) * cell - centre[0], pz = (static_cast<float>(cz) + 0.5f) * cell - centre[1];
+                const float along = px * heading[0] + pz * heading[1], across = -px * heading[1] + pz * heading[0];
+                // inside the sole's box grown by a cell and a half (a cell's centre can lie outside a sole that covers part of it)
+                if (std::abs(along) > 0.5f * length + 1.5f * cell || std::abs(across) > 0.5f * width + 1.5f * cell) continue;
+                auto& texel = texels_[index(cx, cz) + 1];
+                if (texel != id) { texel = id; changed = true; }
+            }
+        if (changed) mark(x0, z0, x1 - x0 + 1, z1 - z0 + 1);
+    }
+    // Footprint `id` is to be reused: its cells round `centre` let go of it.
+    void forget_print(std::uint8_t id, std::array<float, 2> centre, float reach = 0.3f) {
+        if (!placed_ || id == 0) return;
+        const int x0 = std::max(cell_of(centre[0] - reach), ox_), x1 = std::min(cell_of(centre[0] + reach), ox_ + size - 1);
+        const int z0 = std::max(cell_of(centre[1] - reach), oz_), z1 = std::min(cell_of(centre[1] + reach), oz_ + size - 1);
+        bool changed = false;
+        for (int cz = z0; cz <= z1; ++cz)
+            for (int cx = x0; cx <= x1; ++cx) {
+                auto& texel = texels_[index(cx, cz) + 1];
+                if (texel == id) { texel = 0; changed = true; }
+            }
+        if (changed) mark(x0, z0, x1 - x0 + 1, z1 - z0 + 1);
+    }
+
     // The rectangles changed since the last call (texels, inside the image); everything when a whole-square change happened.
     std::vector<Rect> take_dirty() {
         std::vector<Rect> out;
@@ -352,7 +439,9 @@ private:
     static int cell_of(float v) { return static_cast<int>(std::floor(v / cell)); }
     static int wrap(int c) { const int m = c % size; return m < 0 ? m + size : m; }
     bool inside(int cx, int cz) const { return placed_ && cx >= ox_ && cx < ox_ + size && cz >= oz_ && cz < oz_ + size; }
-    std::size_t index(int cx, int cz) const { return static_cast<std::size_t>(wrap(cz)) * size + static_cast<std::size_t>(wrap(cx)); }
+    std::size_t index(int cx, int cz) const {
+        return (static_cast<std::size_t>(wrap(cz)) * size + static_cast<std::size_t>(wrap(cx))) * texel_bytes;
+    }
     // cells [x, x + w) x [z, z + h) changed: their texel rectangles (split where they wrap)
     void mark(int x, int z, int w, int h) {
         if (all_dirty_ || w <= 0 || h <= 0) return;

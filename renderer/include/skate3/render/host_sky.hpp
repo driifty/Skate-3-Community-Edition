@@ -114,6 +114,18 @@ struct HostWeatherWheels {
     std::array<float, 3> velocity{};
     bool valid = false;
 };
+// feet: the player's feet while off the board on them (main.cpp: the solved pose's toe and foot parts, world; walking false otherwise);
+// footprints: where WeatherSystem saw a foot plant (the sole's centre, its heading, an id that only grows), the renderer presses each
+// one into the snow once.
+struct HostWeatherFeet {
+    std::array<std::array<float, 3>, 2> toe{}, heel{}; // [0] left, [1] right
+    bool walking = false;
+};
+struct HostWeatherFootprint {
+    std::array<float, 2> centre{}, heading{0.f, 1.f};
+    std::uint32_t id = 0;
+    bool left = false;
+};
 struct HostWeatherSplash {
     std::array<float, 3> position{}, velocity{};
     float age = 0.f, size = 0.01f;
@@ -130,6 +142,8 @@ struct HostWeatherFrame {
     std::uint32_t bolt_seed = 0;
     HostWeatherWheels wheels;
     std::vector<HostWeatherSplash> splashes;
+    HostWeatherFeet feet;
+    std::vector<HostWeatherFootprint> footprints; // the last few (a missed frame loses none)
 };
 // ==== weather ==== the falling drops' and the bolt's shaders (SPIR-V), from the Weather pack (a `weather` .sce mod: the game reads it
 // from gamedata\weather, tools/deck_viewer/weather_pack.hpp), not built into the exe. Without them the renderer draws no drops or bolt
@@ -137,6 +151,10 @@ struct HostWeatherFrame {
 struct HostWeatherShaders {
     std::vector<std::uint32_t> fall_vert, fall_frag, bolt_vert, bolt_frag;
     std::vector<std::uint32_t> splash_vert, splash_frag; // the spray off the wheels (a pack before 1.1.0 has none: no spray)
+    // the shoe print (mod/textures/footprint.png, 1.2.0 on): RG8, R the print with its tread, G without (far off); the left foot seen
+    // from above, heel in row 0, its inside on the right; 11 x 29 cm. Empty: an oval sole.
+    std::vector<std::uint8_t> print;
+    std::uint32_t print_width = 0, print_height = 0;
     bool complete() const { return !fall_vert.empty() && !fall_frag.empty() && !bolt_vert.empty() && !bolt_frag.empty(); }
     bool splash() const { return !splash_vert.empty() && !splash_frag.empty(); }
 };

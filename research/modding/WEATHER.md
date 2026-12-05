@@ -69,10 +69,35 @@ numbers (`std::mt19937`, seeded from `std::random_device`), never the game's. It
   middle; the cells that leave are cleared). Only the changed rectangles are copied in (a staging buffer a frame slot, before the scene
   pass). map.frag: the snow in a track is pressed (greyer) and thinner (the ground shows where the snow is thin). The map is 2D: a track
   shows on every up-facing surface at that x / z. Cleared when the snow has melted; the image is 4 x 4 until snow first lies.
+- **Deep snow** (2026-12-05, user: "with heavy snow have it like be a layer thick or summit so riding through it your actually cutting
+  the snow"): the snow lies as a layer 0.08 x lying x intensity^2 thick (8 cm at Weather Intensity 10 fully built up, about 3.5 cm at
+  7, under 1 cm at 3) on near-flat open ground. Within 25 m map.frag marches the eye ray through it (parallax occlusion: up to 24
+  steps from where the ray enters the layer's top to the drawn ground) against its height field: the top, cut by the track map. The
+  ground itself does not move (the physics, the depth buffer and the characters are unchanged): the wheels and feet stand on the real
+  ground at the bottom of the grooves they cut. The groove's walls take the height field's normal, lit toward the sun under a thin
+  overcast and from overhead under a thick one, and the groove is darker toward its floor. Further off, and on thin snow, a track is
+  pressed, greyer snow as before.
+- **Footprints** (2026-12-05, user: "footsteps for snow", "use a print texture"): while the player is off the board on their feet
+  (BipedGround / OffBoardPushing), main.cpp hands the weather the solved pose's toe (parts 15 / 19) and foot (16 / 20) positions
+  (HostWeatherFrame::feet, read only). WeatherSystem sees a foot plant (its toe within 3 cm of the ground under the walker, followed as the lowest
+  toe seen: down at once, up at most 0.6 m/s; height only, as the skater's walk and jog slide the stance foot; a planted foot that slid 30 cm
+  plants again) and
+  leaves a footprint: the sole's centre between foot and toe, headed from one to the other, which foot. The renderer gives each a
+  print-table entry (1..255, reused round and round; the oldest print lets go of its cells first) and marks the sole and a cell round
+  it with that id in the track map's G channel (the map is RG8: R the wheels' cut). map.frag reads the id at the nearest cell, the
+  entry's place and heading (ShadowUniform host_weather_prints[256]) and samples the shoe print texture in the print's own frame
+  (mirrored for the right foot) at the mip of the pixel's size, so the tread is sharp up close and averages out far off. The print
+  is the Weather pack's mod/textures/footprint.png (tools/weather/make_footprint.py draws it: a vulcanised skate shoe's sole, 11 x 29 cm,
+  waffle lugs about 7 mm apart, a 4 mm rim; replace the PNG to change it); a pack without it gets an oval sole. Prints press 0.9 of
+  the snow's depth. (Taking the shape from the shoe the skater wears would mean rendering the skinned shoe from below at each plant;
+  its sole's tread is in its normal map, not its geometry. Not done.)
 - **Slopes** (2026-12-05, user: "slopes should get spotty rain scale it based on the slop like angle"): water runs off, so the steeper
   a face (0 flat .. 1 at about 40 degrees) the more it is wet only in patches: runnels stretched 4:1 down the slope, 15 % damp between
   them at the steepest; standing water only on near-flat ground (normal y over 0.975). The reflections are a little weaker everywhere
-  ("a little less shiny": wet 0.12 + 0.45 F, standing water 0.32 .. 0.85).
+  ("a little less shiny": wet 0.12 + 0.45 F, standing water 0.32 .. 0.85). Only a film of water reflects (2026-12-05, user: "in dry
+  patches the floor is still reflective"): the reflection is scaled by smoothstep(0.35, 0.75) of how soaked the pixel is, so damp ground
+  (a slope's dry spots, ground soaking in or drying) is darker but matte; and a part cover (a canopy's or a roof's edge) stays dry: the
+  wetness takes smoothstep(0.35, 0.85) of how open the pixel is.
 - **Wet ground** (map.frag): darker (x0.45 where soaked, walls a little), standing water in the low patches of a noise on flat open
   ground (more of it the wetter), rain rings in the water (0.5 m cells, each its own beat), a little unevenness elsewhere. The
   reflection is **screen-space**: host_weather_ssr marches the reflected ray through the PREVIOUS frame's depth with that frame's
