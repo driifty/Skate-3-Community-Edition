@@ -5970,7 +5970,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 other_keep("vsync",other_on_off(on),playtest_config::vsync_description);}));
             other_rows.push_back(os::toggle_row("Online Speed",[&]{return online_speed;},[&](bool on){
                 online_speed=on;g_session_config.online_speed=on;std::cout<<"OTHER online speed "<<other_on_off(on)<<'\n';
-                other_keep("online_speed",other_on_off(on),"Online speed (on / off): the game runs 3.3% faster, like the real game online.");}));
+                other_keep("online_speed",other_on_off(on),"Online speed (on / off): the game runs 2.5% faster, like an online game (the Skate 2 port's Online Speed).");}));
             other_rows.push_back(os::toggle_row("1.0 Bounce Pop",[&]{return v10_bounce_pop;},[&](bool on){
                 if(demo_play_path)return; // a played demo's set-up is its header's (as F5)
                 v10_bounce_pop=on;g_session_config.v10_bounce_pop=on;std::cout<<"V10_BOUNCE_POP "<<(on?"on (1.0 KnownAir dismount)":"off (TU3)")<<" (Mods > Other)\n";
@@ -14763,7 +14763,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         }
         if(g_pads){ // ==== pad poll rate ====
             if(pad_poll_hz<=0)std::cout<<"PAD_POLL every presented frame (config.ini [dev] pad_poll_hz 0)\n";
-            else if(pad_reads_per_tick)std::cout<<"PAD_POLL once per game tick, as TU3 (the game timer's rate: 60 a second, 62 with online_speed, fewer in slow motion; the same clock while the game is held) (config.ini [dev] pad_poll_hz 60)\n";
+            else if(pad_reads_per_tick)std::cout<<"PAD_POLL once per game tick, as TU3 (the game timer's rate: 60 a second, 61.5 with online_speed, fewer in slow motion; the same clock while the game is held) (config.ini [dev] pad_poll_hz 60)\n";
             else std::cout<<"PAD_POLL "<<pad_poll_hz<<" reads a second on a plain clock (config.ini [dev] pad_poll_hz)\n";
         }
         double accumulator = session.active?lab.timestep():0.0; // publish a gameplay pose before revealing a newly entered Free Play session
@@ -16020,7 +16020,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             hud_clock += options.screenshot ? 1.0 / 60.0 : frame_seconds;
             // ==== playtest ==== online speed: TU3 online runs its game timer at 62 Hz (OnlineNetwork::UpdateInputRate 82746FC0 ->
             // SetTimerHz 82966910) while each tick steps 1/60 s; game time runs online_speed_percent faster than the clock
-            // (default 62 / 60, playtest_config.hpp, research/ONLINE_SPEED.md).
+            // (default 61.5 / 60 = 2.5%, the Skate 2 port's Online Speed; before 2026-12-05 TU3's 62 / 60: playtest_config.hpp,
+            // research/ONLINE_SPEED.md "CE").
             // ==== camera ==== slow motion: the timer wakes the loop at sim_rate.timer_hz() (SetTimerHz), each tick still 1/60 s of game time
             // ==== replay studio ==== a render of an Advanced Editor edit: its speed track slows / speeds the clip's clock (more / fewer frames)
             const double edit_rate=demo_render&&edit_render&&render_take&&demo_file

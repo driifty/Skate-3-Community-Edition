@@ -1,3 +1,15 @@
+ONLINE SPEED = THE SKATE 2 PORT'S 2.5% (2026-12-05, branch `online-speed-wispp` from CE main 5f1a3f6c, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "look how wispp does the online speed", "Port it", then "just change our 3% to wispp
+  2.5% why you doing the other shi bro"). Details: research/ONLINE_SPEED.md "CE".
+- online_speed_percent defaults to 2.5 (61.5 / 60 = Wispp's ONLINE_SPEED_STEP 2e9/123 ns); a config.ini's 3.33 (every file the old
+  template wrote) reads as 2.5 with a CONFIG line; any other value is kept. Texts (Mods > Other row, template, README) say 2.5%.
+  Wispp's other rules (offline only, 60 Hz under the pause menu, no slow motion) NOT taken: tried, reverted on the user's word.
+- RUN: bug-fix test folder (its config.ini has 3.33), hidden free skate with --pad-trace --virtual-pad ds4: 61.503 game ticks/s
+  (45 samples); test folder "Skate 3 Community Edition - Online Speed" (bug fixes' config.ini, online speed lines as the new
+  template): 61.495. ctest -E world_query_candidate 244/244. Left: an old config.ini keeps its "3.3% faster" comment, which the
+  launcher's Game Settings shows (the game reads the value as 2.5).
+- State: merged into CE main on the user's "Commit to main" (2026-12-05). Not pushed. Playtest not rebuilt.
+
 CUSTOM ITEMS BETWEEN PLAYERS ONLINE (2026-12-05, branch `item-streaming` from CE main 4d9f6a66, worktree ..\.CLAUDE WORKSPACES\skate3-ce-custom-cosmetics;
   Rust port worktree ..\.CLAUDE WORKSPACES\skate2-ce-item-streaming, branch `ce-item-streaming` from upstream 0.3.6; user: "can we modify the
   server so that it allows the custom cosmetics to load between clients including streaming meshes and textures if the client doesnt have

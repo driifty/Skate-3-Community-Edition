@@ -10,9 +10,10 @@
 //   background_fps = 30  ==== gpu load ==== the frame cap while another program's window has the focus; 0 = off.
 //   gpu_limit = 100      ==== gpu load ==== percent of the GPU's time the game may use (DebugViewer::set_gpu_limit: frame starts
 //                        held the last frame's GPU time x 100 / percent apart); 10..100, 100 = no limit.
-//   online_speed = on    on: the game's online speed (research/ONLINE_SPEED.md, RECOVERED): with another player in the
-//                        session OnlineNetwork::UpdateInputRate 82746FC0 sets the game timer to 62 Hz
-//                        (XBox2ExecutionMan::SetTimerHz 82966910) while every tick still steps 1/60 s: 62 / 60 = 3.33% faster.
+//   online_speed = on    on: the game's online speed: the game timer at 61.5 Hz while every tick still steps 1/60 s, 2.5% faster,
+//                        the Skate 2 port's Online Speed figure (Wispp's: the middle of the 61 - 62 Hz OnlineNetwork::
+//                        UpdateInputRate 82746FC0 keeps a connected game at; user 2026-12-05: "just change our 3% to wispp 2.5%";
+//                        research/ONLINE_SPEED.md "CE"). Before: TU3's top online rate, 62 Hz (3.33%).
 //                        On by default and when a config.ini has no such key (the user, 2026-11-27: "have online speed on by
 //                        default"); a run without a config.ini (dev / scripted runs) stays at 60 Hz unless --online-speed.
 //   online = ...         (older files) read and ignored: every game can go online, signing in when the player picks
@@ -54,8 +55,9 @@
 //                        Skater XL folders read (user, 2026-11-26: "in the launcher we need a way to link skater xl map
 //                        folder"; the launcher's Folder... picker writes it; 2026-11-29: Documents\SkaterXL no longer read by itself)
 //   [dev] (do not touch: testing settings, they can change between builds)
-//   online_speed_percent = 3.33   how much faster online_speed runs: 3.33 = TU3 online (62 Hz), 3.17 = the comp community's
-//                        S3Native menu (PS3 period 0x0194FC94 16666 -> 16154 us), 1.56 = their RPCS3 trainer byte (16410 us)
+//   online_speed_percent = 2.5   how much faster online_speed runs: 2.5 = 61.5 Hz (the Skate 2 port's Online Speed), 3.33 = TU3
+//                        online's top rate (62 Hz), 3.17 = the comp community's S3Native menu (PS3 period 0x0194FC94 16666 -> 16154
+//                        us), 1.56 = their RPCS3 trainer byte (16410 us). A file's 3.33 is the old template's default: read as 2.5.
 //   debug_camera = off   on: F2 or D-pad Left + right stick click flies TU3's Manual Cam on the controller (manual_cam.hpp); B / Esc
 //                        spawns the skater there (main.cpp). Also Control Settings > Debug Camera in the game (no mod needed).
 //   speed_wobble_strength = 1   ==== speed wobble ==== HOST tuning (research/SPEED_WOBBLE.md): x on the board's speed wobble
@@ -109,10 +111,12 @@
 
 namespace playtest_config {
 
-// Online speed as a percentage: TU3's online timer rate over the offline one, 62 Hz / 60 Hz (OnlineNetwork::UpdateInputRate's
-// rate clamps at 1.04 -> SetTimerHz((int)(1.04 * 60 + 0.5)) = 62 for normal pings; research/ONLINE_SPEED.md). The game-time
-// scale is 1 + percent / 100.
-inline constexpr double default_online_speed_percent = (62.0 / 60.0 - 1.0) * 100.0;
+// Online speed as a percentage: the Skate 2 port's Online Speed, 61.5 Hz over 60 Hz (its ONLINE_SPEED_STEP 2e9 / 123 ns; the
+// middle of the 61 - 62 Hz OnlineNetwork::UpdateInputRate keeps a connected game at; research/ONLINE_SPEED.md). Before 2026-12-05
+// TU3's top rate, 62 Hz / 60 Hz (3.33), which every config.ini of that time names: legacy_online_speed_percent reads as this.
+// The game-time scale is 1 + percent / 100.
+inline constexpr double default_online_speed_percent = (61.5 / 60.0 - 1.0) * 100.0;
+inline constexpr double legacy_online_speed_percent = 3.33;
 
 // ==== exposure ==== HOST picture brightness (not a TU3 setting): EV stops on the game's frame exposure, its range and key step.
 inline constexpr float exposure_ev_min = -3.f, exposure_ev_max = 3.f, exposure_ev_step = 0.25f;
@@ -244,7 +248,7 @@ inline const char* default_text =
     "# mouse and keyboard, FX packs, projects); advanced opens the Advanced Editor first.\n"
     "replay_editor = normal\n"
     "\n"
-    "# Online speed (on / off): the game runs 3.3% faster, like the real game online (and the comp community's mod).\n"
+    "# Online speed (on / off): the game runs 2.5% faster, like an online game (the Skate 2 port's Online Speed).\n"
     "online_speed = on\n"
     "\n"
     "# 1.0 bounce pop (on / off): getting off your board just before you land works like the game's first release\n"
@@ -364,9 +368,9 @@ inline const char* default_text =
     "# DEV - DO NOT TOUCH. Testing settings: they can change or go away between builds.\n"
     "# ------------------------------------------------------------------------------------------------\n"
     "[dev]\n"
-    "# How much faster online_speed runs the game, in percent. 3.33 = the real game online (its timer runs at 62 Hz\n"
-    "# instead of 60), 3.17 = the S3Native comp menu (16154 us frame period), 1.56 = the RPCS3 trainer byte (16410 us).\n"
-    "online_speed_percent = 3.33\n"
+    "# How much faster online_speed runs the game, in percent. 2.5 = 61.5 Hz (Skate 2's port), 3.33 = the real game online's\n"
+    "# top rate (62 Hz), 3.17 = the S3Native comp menu (16154 us frame period), 1.56 = the RPCS3 trainer byte (16410 us).\n"
+    "online_speed_percent = 2.5\n"
     "# Debug camera (on / off): F2 or D-pad Left + right stick click flies the real game's hidden Manual Cam with the\n"
     "# controller (left stick flies, hold RT to go faster, right stick looks, D-pad up / down rises and sinks, D-pad left /\n"
     "# right zooms). B or Esc puts you on your board there; F2 again goes back without moving you. Also in the game:\n"
@@ -480,6 +484,12 @@ inline Config load(const std::filesystem::path& path) {
                 const float percent = std::stof(value, &used);
                 if (used != value.size() || percent < 0.f || percent > 100.f) throw std::invalid_argument(value);
                 config.online_speed_percent = percent;
+                // every config.ini written before 2026-12-05 names the old default (TU3's 62 Hz): it reads as today's (61.5 Hz)
+                if (std::abs(percent - static_cast<float>(legacy_online_speed_percent)) < 0.001f) {
+                    config.online_speed_percent = static_cast<float>(default_online_speed_percent);
+                    std::cout << "CONFIG line " << number << ": online_speed_percent 3.33 is the old default: "
+                              << default_online_speed_percent << " (61.5 Hz, the Skate 2 port's Online Speed)\n";
+                }
             } catch (const std::exception&) {
                 std::cout << "CONFIG line " << number << ": online_speed_percent needs a number from 0 to 100, got \"" << value << "\"\n";
             }

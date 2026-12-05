@@ -81,3 +81,16 @@ Only a very laggy peer, or one far ahead of the others, drops below 62 Hz (tempo
 - The "online no desync" EBOOT differs from the others in two places only. It restores 0x00D52B38 (`stw r9,0x2C(r31)`, the air-timer write
   that the "No Air Timer" EBOOT NOPs) and changes 0x004ADF88 `cmpw cr7,r9,r0` to `cmpw cr7,r9,r9`. That function is next to the PS3
   online code. Neither change affects the timer (R).
+
+## CE: the Skate 2 port's figure, 2.5% (2026-12-05)
+
+User: "look how wispp does the online speed we need that dont add it yet just look how he does it", then "Port it", then "just
+change our 3% to wispp 2.5% why you doing the other shi bro".
+
+- **The Skate 2 port** (Wispp's Rust port, since 0.3.3; `skate 2 rust rewrite`): Gameplay Settings > Online Speed fires the game-loop
+  timer every 2e9 / 123 ns = 61.5 Hz instead of 60 Hz (apps/skate2-pc/src/live_skating_client.rs `ONLINE_SPEED_STEP`); every tick
+  still simulates 1/60 s, so 2.5% faster. Why 61.5: Skate 2's `UpdateInputRate` 0x8278e4b8 kept a connected game between 61 and 62 Hz
+  (crates/skate2-core/src/ui/gameplay_modes.rs; docs/online/lockstep.md 8). His other rules (offline only, no slow motion with it on,
+  60 Hz while the pause menu is up: simulation_sim_rate.rs `online_speed_pacing`) were NOT taken (the user: only the figure).
+- **CE:** `online_speed_percent` defaults to 2.5 (61.5 / 60), the rest of online_speed as before. Every config.ini written before has
+  `online_speed_percent = 3.33` (the old template's value): read as 2.5 (a CONFIG line says so); another value is kept.
