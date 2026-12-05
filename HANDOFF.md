@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 GIVER FEST'S SLAB (environment.decal2), SKATE 1'S LOCKED AREAS OPEN, THE BLACK BOX 1-UP IN PARTY PLAY (2026-12-05, branch
   `giver-unlocks` from CE main a07fdfc3, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "givers fest shows up as white, it
   should be blue like the surrounding area", "skate 2 (which i think already has this) and skate 1 have all the areas unlocked on the
@@ -47,6 +48,51 @@ PARTY PLAY: RETAIL OPTION ARROWS; SKATE 2'S ONLINE GAMES PLAYABLE IN PARTY PLAY 
   helper box shows "Custom map" once the list scrolls (every row, pre-existing; a row helper did not change it).
 - State: committed on `pp-arrows-skate2` and merged into CE main on the user's word ("commit it to main", 2026-12-04); not pushed,
   build-dist\playtest not rebuilt (the bug-fix test folder has it).
+=======
+WEATHER: SNOW, RAIN AND THUNDERSTORMS (2026-12-04, branch `weather` from CE main 3bf6ceef, worktree ..\.CLAUDE WORKSPACES\skate3-ce-weather;
+  user via the CE main session: "it should add weather effects, we want snow(have actual snow on the floor) rain(make the floor shiny
+  screenspace reflection), thunderstorm (basically raining with lighting bolts in the sky with delayed thunder noises(get em from a
+  royalty free sound pack thing))").
+- Its own built-in mod `weather` since 2026-12-05 (modding/src/builtin_mods.cpp Weather; config.ini [mods] weather = on; user: "make
+  the weather mod a separate mod not the graphics overhaul section ... if someone doesnt have the graphics overhaul on tho just make the
+  mod greyed out"): Game Settings > Mods > Weather: Weather (Clear / Sunny / Cloudy / Rain / Thunderstorm / Snow), Weather Intensity
+  1..10, Random Weather (odds clear 24 cloudy 24 sunny 22 rain 16 storm 9 snow 5, every 0.6..1.4 x Random Every 2 / 5 / 10 / 20 min;
+  process-wide state Weather::roll()), keys weather / weather_intensity / random / random_minutes in local/mod-data/weather. Greyed
+  out ("Weather (Needs Graphics Overhaul)", a label row) while the overhaul is not On; the launcher greys its card the same way.
+  HostGraphics::weather_off (overhaul off) / weather_mod_off (Weather off) -> HostLighting::weather.off. Kinds render::weather_kind_*
+  (4 cloudy, 5 sunny: HostWeatherFrame::overcast / sunshine and the clouds' look, no fall). HOST presentation only: render::WeatherSystem
+  (render/weather.hpp, main thread, its own std::mt19937) publishes render::HostWeatherFrame; nothing the simulation reads. Off with
+  either mod off, in Performance Mode (at once) and in GameRendererScope pictures. Was Graphics Overhaul > Sky & Fog until then.
+- Renderer (research/modding/WEATHER.md): overcast relight of baked pixels in map.frag's weather block (host_weather_overcast in
+  host_dynamic_light with Dynamic Lighting on), procedural clouds over every sky (Skate 1 / 2 domes too), the weather's own haze, a
+  top-down occlusion map (1024^2 over 160 m, map binding 20; casters without any sky) so nothing falls, lies or is wet under roofs, snow
+  lying on open upward world faces, wet ground + puddles + rain rings with SCREEN-SPACE reflections from the previous frame's picture /
+  depth (bindings 21 / 22, copied after the scene pass), falling rain / snow (weather_fall.vert/.frag, no vertex buffer), the bolt
+  (weather_bolt.vert/.frag) and its flash. map_extra_sampled_images 13; frame variant bit OFF_WEATHER 524288.
+- Sound (tools/deck_viewer/weather_sound.hpp, weather_sounds.cpp): one audio-engine HOST source 'WTHR': thunder distance / 343 m/s after
+  the flash, panned, low-passed with distance; a rain loop; SFX volume. Recordings (user, 2026-12-05: "Yes, download them"): BigSoundBank
+  CC0 thunder / rain cut to assets/audio/weather/*.ogg (892 KB), decoded by third_party/stb_vorbis v1.25; licences in docs/licenses
+  (BigSoundBank-weather-sounds-CC0.txt, stb_vorbis-MIT-or-public-domain.txt).
+- The Weather pack (user, 2026-12-05: "add this as a sce pack where it stores the resources and shaders so that the exe doesnt grow too
+  much", "doesnt need to be encrypted like tas"): the recordings and the drops' / bolt's SPIR-V are NOT in the exe but in Weather.sce, a
+  plain launcher mod of type `weather` (assets/mods/weather + build target skate3_weather_pack -> <build>/Weather.sce, also copied beside
+  the exe as weather\weather). Launcher: backend/weather.py syncs it into gamedata\weather (tests/test_weather.py); the playtest layout
+  passes --weather-dir gamedata\weather; the game: tools/deck_viewer/weather_pack.hpp -> render::set_host_weather_shaders (vk_renderer
+  ensure_weather_pipelines) and weather_sounds::load(dir). Without the pack: overcast / snow cover / wet ground / flash only.
+- Playtest rounds (2026-12-05, research/modding/WEATHER.md): patchy slopes, matte damp ground, wheel tracks (render::WeatherTracks,
+  RG8 2048^2 map binding 23: R wheel cut, G footprint id), wheel spray (weather_splash.* in the pack), snow under thin things, deep snow
+  (map.frag parallax march, 8 cm at intensity 10: tracks and prints are grooves), footprints (WeatherSystem::steps from the solved pose's
+  toes 15 / 19 and feet 16 / 20 while BipedGround / OffBoardPushing; print table in ShadowUniform host_weather_prints[256]; the shoe
+  print texture mod/textures/footprint.png, binding 24, from tools/weather/make_footprint.py), louder rain. Weather pack 1.2.0.
+- Test aids: --weather KIND[,LEVEL], --weather-strike SECONDS[,METRES[,DEGREES from the view]], SKATE3_WEATHER_AB=1 (+ SKATE3_GPU_TIMING=1:
+  RENDER_STATS mode weather / clear), SKATE3_WEATHER_PARTS (1 no SSR, 2 no drops / spray, 8 no copy), SKATE3_WEATHER_DEBUG=1 / 2 / 3 (3: the
+  wheels' track map).
+- Checked: per-tick state hashes of research/demo/clip_ride.txt identical clear / storm (forced strike) / snow; ctest weather_system and
+  mods_builtin (weather rows); screenshots at University, DownTown, Skate 1 San Vanelona, Skate 2 New San Van and with a custom HDRI;
+  validation 0; a WAV capture with the thunder 2.33 s after an 800 m strike; ctest 245/245. Cost (in-process A/B, DownTown 1440p MSAA 4,
+  shared GPU so +-0.5 ms): rain +1.0, snow +1.2, thunderstorm +2.0 ms. NOT tried: a real pad, the sound heard through speakers, the look
+  in motion by hand, custom Blender maps.
+>>>>>>> weather
 
 SPOT BATTLES: A ONE-TRICK SPOT BANKS THE TRICK AT ITS LANDING (2026-12-04, branch `clean-grade`, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "in maps like library exit its a 1 trick thing so even holding a nose manual

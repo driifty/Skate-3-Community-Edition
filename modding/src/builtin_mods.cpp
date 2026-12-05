@@ -22,6 +22,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <map>
+#include <random>
 #include <set>
 #include <sstream>
 #include <utility>
@@ -702,6 +703,7 @@ class GraphicsOverhaul final : public Mod {
         g.water_crest_light = cfg_.water_crest;
         g.light_bloom = static_cast<float>(std::clamp(cfg_.bloom / 5.0, 0.0, 2.0));
         g.fog = index_of(kFogModes, cfg_.fog, g.fog);
+        g.weather_off = false; // ==== weather ==== the Weather mod draws (its own setting) while the overhaul is on
         const int mode = cfg_.lamp_editor ? 1 : index_of(kLampModes, cfg_.lamps, 0); // both editors light the lamps (painted bulbs too) // kLampModes order -> street_lamps 1 auto, 2 on, 0 off
         g.street_lamps = mode == 0 ? 1 : mode == 1 ? 2 : 0;
         g.lamp_brightness = static_cast<float>(std::clamp(cfg_.lamp_level / 5.0, 0.0, 4.0));
@@ -1828,6 +1830,7 @@ public:
         g.live_reflections = retail.live_reflections; g.subsurface_skin = retail.subsurface_skin; g.neon_indicators = retail.neon_indicators;
         g.surface_detail = retail.surface_detail; g.ambient_occlusion = retail.ambient_occlusion;
         g.fog = retail.fog; g.light_bloom = retail.light_bloom;
+        g.weather_off = true; // ==== weather ==== the Weather mod draws nothing without the overhaul (none left drying or melting either)
         g.scene_refinements = retail.scene_refinements; g.foliage_season = retail.foliage_season;
         g.debug_camera = false;
         assets::set_host_graphics(g);
@@ -2350,6 +2353,147 @@ public:
     void stop() override { if (game->host.hide_replay_show_prompt) game->host.hide_replay_show_prompt(false); }
 };
 
+// ==== Weather ==== (research/modding/WEATHER.md) snow, rain, thunderstorms, cloudy and sunny skies, or Random Weather: another weather
+// every few minutes, snow only now and then. HOST presentation only (render/weather.hpp WeatherSystem: nothing the simulation, scoring,
+// replays or online play read), its random numbers its own. It draws while the Graphics Overhaul is on (without it its Mods entry is
+// greyed out: ModManager::Impl::register_mods_screen), from the Weather pack's shaders and recordings. User, 2026-12-05: "make the
+// weather mod a separate mod not the graphics overhaul section ... if someone doesnt have the graphics overhaul on tho just make the mod
+// greyed out, and you can have graphics overhaul but no weather" / "have a toggle that just every so often selects a random weather
+// like clear and add cloudy/sunny" / "only do snow rarely".
+class Weather final : public Mod {
+public:
+    // the saved names in render::weather_kind_* order; the menu's order and names
+    static constexpr const char* kKinds[] = {"clear", "snow", "rain", "storm", "cloudy", "sunny"};
+    static constexpr int kMenuOrder[] = {render::weather_kind_clear, render::weather_kind_sunny, render::weather_kind_cloudy,
+                                         render::weather_kind_rain, render::weather_kind_storm, render::weather_kind_snow};
+    static constexpr const char* kMenuNames[] = {"Clear", "Sunny", "Cloudy", "Rain", "Thunderstorm", "Snow"};
+    // Random Weather's odds (out of 100, render::weather_kind_* order: clear, snow, rain, storm, cloudy, sunny): snow rarely
+    static constexpr int kOdds[] = {24, 5, 16, 9, 24, 22};
+    static constexpr int kEveryMinutes[] = {2, 5, 10, 20};
+    static_assert(std::size(kKinds) == render::weather_kinds && std::size(kOdds) == render::weather_kinds &&
+                  std::size(kMenuOrder) == render::weather_kinds);
+
+    // Random Weather now: the process's (it carries on over a new scene's mods and a map load), its clock in the mods' frames.
+    struct Roll {
+        bool started = false;
+        int kind = 0;
+        double level = 5, left = 0;
+        std::mt19937 rng{std::random_device{}()};
+    };
+    static Roll& roll() { static Roll r; return r; }
+
+    void start() override {
+        kind_ = 0;
+        for (int k = 0; k < render::weather_kinds; ++k) if (storage.text("weather", "clear") == kKinds[k]) kind_ = k;
+        level_ = std::clamp(number("weather_intensity", 5), 1.0, 10.0);
+        random_ = storage.flag("random", false);
+        every_ = 5;
+        for (const int m : kEveryMinutes) if (number("random_minutes", 5) == m) every_ = m;
+        if (random_ && !roll().started) pick(); // Random Weather's first of this run
+        apply();
+        std::vector<std::string> names(std::begin(kMenuNames), std::end(kMenuNames));
+        std::vector<std::string> every;
+        for (const int m : kEveryMinutes) every.push_back(std::to_string(m) + " Minutes");
+        screens.push_back(screen("weather", "Weather", {
+            // with Random Weather on, the weather now: another one picked here stays until the next change
+            selector_row("Weather", [names] { return names; },
+                         [this] {
+                             const int now = shown_kind();
+                             for (int i = 0; i < render::weather_kinds; ++i) if (kMenuOrder[i] == now) return i + 1;
+                             return 1;
+                         },
+                         [this](int i) {
+                             const int k = kMenuOrder[std::clamp(i, 1, render::weather_kinds) - 1];
+                             if (random_) { roll().kind = k; roll().left = period(); }
+                             else kind_ = k;
+                             save(); apply();
+                         }),
+            slider_row("Weather Intensity", 1, 10, 1, [this] { return random_ && roll().started ? roll().level : level_; },
+                       [this](double n) { level_ = n; if (random_) roll().level = n; save(); apply(); }),
+            toggle_row("Random Weather", [this] { return random_; },
+                       [this](bool on) {
+                           if (!on && random_ && roll().started) { kind_ = roll().kind; level_ = roll().level; } // the weather now stays
+                           random_ = on;
+                           roll().started = false;
+                           if (on) pick();
+                           save(); apply();
+                       }),
+            selector_row("Random Every", [every] { return every; },
+                         [this] { for (std::size_t i = 0; i < std::size(kEveryMinutes); ++i) if (kEveryMinutes[i] == every_) return static_cast<int>(i) + 1; return 2; },
+                         [this](int i) {
+                             every_ = kEveryMinutes[static_cast<std::size_t>(std::clamp(i, 1, static_cast<int>(std::size(kEveryMinutes))) - 1)];
+                             roll().left = std::min(roll().left, period());
+                             save();
+                         }),
+        }));
+    }
+    void stop() override {
+        auto g = assets::host_graphics();
+        const assets::HostGraphics retail;
+        g.weather = retail.weather;
+        g.weather_intensity = retail.weather_intensity;
+        g.weather_mod_off = true; // none left drying or melting: the frame cost goes with the mod
+        assets::set_host_graphics(g);
+    }
+    void frame(double dt) override {
+        if (!random_) return;
+        auto& r = roll();
+        r.left -= std::clamp(dt, 0.0, 1.0);
+        if (r.left > 0) return;
+        pick();
+        apply();
+        ++assets::host_settings().values_revision; // an open menu shows the new weather (its cursor kept)
+    }
+
+private:
+    int kind_ = 0;         // the weather (render::weather_kind_*) with Random Weather off
+    double level_ = 5;     // its intensity 1..10; with Random Weather on, the middle of the random ones
+    bool random_ = false;
+    int every_ = 5;        // Random Weather's minutes between changes (each 0.6 to 1.4 times it)
+
+    double number(const char* key, double fallback) const {
+        const double v = storage.number(key, fallback);
+        return std::isfinite(v) ? v : fallback;
+    }
+    double period() const { return every_ * 60.0; }
+    int shown_kind() const { return random_ && roll().started ? roll().kind : kind_; }
+    // Random Weather's next: another kind than now by the odds, its intensity within 3 of the slider's, for 0.6..1.4 x Random Every
+    void pick() {
+        auto& r = roll();
+        const int now = r.started ? r.kind : -1;
+        int total = 0;
+        for (int k = 0; k < render::weather_kinds; ++k) if (k != now) total += kOdds[k];
+        int n = std::uniform_int_distribution<int>(0, total - 1)(r.rng);
+        int kind = 0;
+        for (int k = 0; k < render::weather_kinds; ++k) {
+            if (k == now) continue;
+            if (n < kOdds[k]) { kind = k; break; }
+            n -= kOdds[k];
+        }
+        r.kind = kind;
+        r.level = std::clamp(level_ + std::uniform_int_distribution<int>(-3, 3)(r.rng), 1.0, 10.0);
+        r.left = period() * std::uniform_real_distribution<double>(0.6, 1.4)(r.rng);
+        r.started = true;
+        say(std::string("random weather: ") + kKinds[kind] + " at " + std::to_string(static_cast<int>(r.level)) + " for " +
+            std::to_string(static_cast<int>(std::lround(r.left))) + " s");
+    }
+    void apply() const {
+        auto g = assets::host_graphics();
+        const bool rolled = random_ && roll().started;
+        g.weather = rolled ? roll().kind : kind_;
+        g.weather_intensity = static_cast<float>(std::clamp(rolled ? roll().level : level_, 1.0, 10.0) / 10.0);
+        g.weather_mod_off = false;
+        assets::set_host_graphics(g);
+    }
+    void save() {
+        storage.set("weather", std::string(kKinds[std::clamp(kind_, 0, render::weather_kinds - 1)]));
+        storage.set("weather_intensity", level_);
+        storage.set("random", random_);
+        storage.set("random_minutes", static_cast<double>(every_));
+        storage.save();
+    }
+};
+
 struct Entry {
     ModInfo info;
     std::unique_ptr<Mod> (*make)();
@@ -2378,10 +2522,10 @@ const std::vector<Entry>& entries() {
             "Your own PNG, JPEG and MP4 graphics on shirts, decks and hats: drop them on the game while Edit Skater is open, then pick them "
             "under Custom Logos. The pictures are tattoos too (Custom Tattoos). Also adds Control Settings > Mouse Lock.",
             make_mod<CustomLogos>);
-        add("graphics-overhaul", "graphics_overhaul", "Graphics Overhaul", "1.12.0",
+        add("graphics-overhaul", "graphics_overhaul", "Graphics Overhaul", "1.13.0",
             "Dynamic lighting and shadows, custom HDRI skies (drop an .hdr or .exr on the game), street lamps that light up at night, live "
             "reflections, a sea shader for the harbours, skin that scatters light, challenge arrows as glowing neon tubes, a street lamp "
-            "and spotlight editor, fog and light bloom. Game Settings > Mods > Graphics Overhaul.",
+            "and spotlight editor, and fog and light bloom. Game Settings > Mods > Graphics Overhaul. The Weather mod needs it on.",
             make_mod<GraphicsOverhaul>);
         add("hud-colours", "hud_colours", "HUD Colours", "1.0.0",
             "Recolour the HUD and every menu: text colour, glow colour and glow strength (Game Settings > Mods > HUD Colours).", make_mod<HudColours>);
@@ -2409,6 +2553,12 @@ const std::vector<Entry>& entries() {
             "A glowing neon trail behind your board, like the trail behind a leader you follow: its colour (your HUD colour by default), "
             "length and thickness, and whether it lights the ground (Game Settings > Mods > Skater Trail). Starts off.",
             make_mod<SkaterTrail>, false);
+        add("weather", "weather", "Weather", "1.0.0",
+            "Snow, rain and thunderstorms (lightning, and thunder that comes later the further the strike), cloudy and sunny days, or "
+            "Random Weather: another weather every few minutes, snow only now and then. Snow lies and takes your board's tracks and "
+            "your footprints, rain soaks the ground into shining puddles and sprays off your wheels. Needs the Graphics Overhaul on "
+            "(greyed out in Game Settings > Mods without it) and the Weather pack. Game Settings > Mods > Weather.",
+            make_mod<Weather>);
         return out;
     }();
     return list;
@@ -2528,6 +2678,16 @@ struct ModManager::Impl {
             assets::HostSettingRow entry;
             entry.title = state(m) == "On" ? m.name : m.name + " (Off)";
             entry.opens = "core:mods/" + id;
+            // ==== weather ==== the Weather mod draws only with the Graphics Overhaul on: without it its entry is greyed out (user,
+            // 2026-12-05: "if someone doesnt have the graphics overhaul on tho just make the mod greyed out")
+            if (id == "weather") {
+                const auto* overhaul = info("graphics-overhaul");
+                if (!overhaul || state(*overhaul) != "On") {
+                    entry.title = m.name + " (Needs Graphics Overhaul)";
+                    entry.label = true;
+                    entry.opens.clear();
+                }
+            }
             list.rows.push_back(std::move(entry));
             assets::HostSettingsScreen page;
             page.owner = "core:mods";

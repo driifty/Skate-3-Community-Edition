@@ -1,0 +1,271 @@
+# Weather (HOST mod `weather`)
+
+2026-12-04, branch `weather`. Not retail behaviour: Skate 3 has no weather, so every value here is a HOST display choice, judged from
+screenshots. User request (via the CE main session): "it should add weather effects, we want snow (have actual snow on the floor),
+rain (make the floor shiny screenspace reflection), thunderstorm (basically raining with lighting bolts in the sky with delayed thunder
+noises (get em from a royalty free sound pack thing))".
+
+## Settings
+
+Its own built-in mod since 2026-12-05 (user: "make the weather mod a separate mod not the graphics overhaul section, so you can toggle it
+on or off in a separate menu if someone doesnt have the graphics overhaul on tho just make the mod greyed out, and you can have graphics
+overhaul but no weather"): id `weather`, config.ini `[mods] weather` (on by default), modding/src/builtin_mods.cpp `Weather`. It was
+Graphics Overhaul > Sky & Fog before; the overhaul's presets no longer carry it.
+
+Game Settings > Mods > Weather: **Weather** (Clear, Sunny, Cloudy, Rain, Thunderstorm, Snow), **Weather Intensity** (1..10, 5 by
+default), **Random Weather** (Off) and **Random Every** (2 / 5 / 10 / 20 minutes, 5). Storage (local/mod-data/weather/storage.txt):
+`weather` (`clear` / `snow` / `rain` / `storm` / `cloudy` / `sunny`), `weather_intensity`, `random`, `random_minutes`.
+
+- **Needs the Graphics Overhaul.** With the overhaul off (or paused by Performance Mode) the Mods list shows the entry greyed out, as
+  "Weather (Needs Graphics Overhaul)" (a label row: it cannot be highlighted or opened), and nothing is drawn: the overhaul's stop sets
+  HostGraphics::weather_off. The Weather mod's own stop sets HostGraphics::weather_mod_off; either one is HostLighting::weather.off.
+- Kinds: render::weather_kind_* (render/host_sky.hpp) 0 clear, 1 snow, 2 rain, 3 storm, 4 cloudy, 5 sunny. HostWeatherFrame::kind is
+  only what falls (cloudy and sunny drop nothing).
+- **Random Weather** (2026-12-05, user: "have a toggle that just every so often selects a random weather like clear and add
+  cloudy/sunny" / "only do snow rarely"): picks another kind than now by the odds clear 24, cloudy 24, sunny 22, rain 16, storm 9,
+  snow 5 (of 100), at an intensity within 3 of the slider, for 0.6..1.4 x Random Every. Its state is the process's (Weather::roll()), so
+  it carries on over a map load (a new scene's ModManager); its random numbers are its own (std::mt19937). Turning it on picks one at
+  once; with it on, the Weather row shows the weather now and a pick there stays until the next change; turning it off keeps the weather
+  it was on. The renderer's ramps make each change gradual.
+- Off in Performance Mode (at once, as the overhaul off: main.cpp sets `off`), and in every picture drawn with the game's own renderer
+  (`GameRendererScope`: the Edit Skater photo, the Cosmetic Builder's previews).
+
+Test aids: `--weather KIND[,LEVEL]` (clear / snow / rain / storm / cloudy / sunny, 1..10) sets it for a run whatever the mods say
+(`assets::set_weather_override`); `--weather-strike SECONDS[,METRES[,DEGREES]]` makes a lightning strike that many seconds into the
+scene, at that distance and bearing from the camera's view; `SKATE3_WEATHER_AB=1` (with `SKATE3_GPU_TIMING=1`) draws every other
+120-frame RENDER_STATS window without the weather (`mode weather` / `mode clear`: its GPU cost in one run);
+`SKATE3_WEATHER_PARTS` = 1 no reflections, 2 no drops, 8 no picture copy (each part's cost).
+
+## Presentation only
+
+Nothing the simulation, scoring, replays or online play read changes. `render::WeatherSystem` (renderer/include/skate3/render/weather.hpp)
+runs on the main thread once a frame on the frame's presentation seconds (1/60 s a frame in `--screenshot` runs) and draws its own random
+numbers (`std::mt19937`, seeded from `std::random_device`), never the game's. It publishes `render::HostWeatherFrame`
+(render/host_sky.hpp) for the renderer and hands the thunder due this frame to the sound.
+
+## How it builds up
+
+- What falls ramps in over 8 s on a change in the game (and the old kind fades out first); a new scene (a map load, a travel) starts at the
+  setting's full amount with nothing to wait for.
+- Snow lying covers in about a minute at the heaviest (longer when light) and melts in about 40 s; the wet ground soaks in 20 s and dries
+  in 90 s. Intensity sets how much: snow 0.6..1, wet 0.7..1.
+- Graphics Overhaul or the Weather mod switched off (their stops, or the Replay Editor's overhaul Off: HostGraphics::weather_off /
+  weather_mod_off -> HostLighting::weather.off): everything goes at once, the snow lying and the wet ground too, so the frame cost goes with the mod (2026-12-05, user: "when the
+  graphics overhaul is off the game still renders all the puddles so people dont get the frame benifit of turning it off"); switched on
+  again, the setting's full amount at once. Clear (the mods on) still lets the ground dry and the snow melt slowly.
+- The sky (HostWeatherFrame::overcast / sunshine, each 0..1, 8 s ramps): overcast under snow, rain, a storm and cloudy, sunshine under
+  sunny; a change from one cover to another keeps the cover (rain -> cloudy: the rain stops under clouds that stay) and moves the
+  clouds' look (colour, the sun they take, the sky light's lift, cover, how broken the deck is) to the new weather's over a few seconds
+  (exponential, 4 s); clouds coming into a clear sky take their own look at once.
+- Lightning (Thunderstorm only): a strike every 7 (heaviest) .. 21 s on average, the first 4..10 s after the storm comes. Mostly far
+  (0.8..6 km), one in ten near (250..800 m); a third of the far ones stay in the cloud (sheet lightning: the clouds light up, no bolt).
+  Each strike is 1..4 return strokes 50..180 ms apart (sharp rise, 70..120 ms fall). Its thunder is due distance / 343 m/s after the
+  flash (about 2.9 s a kilometre), louder and less muffled the nearer.
+
+## The renderer (renderer/src/vk_renderer.cpp, renderer/shaders)
+
+- **Cloudy and Sunny** (2026-12-05). Only the sky: fit_weather_frame skips the drops, the tracks and the occlusion map when nothing
+  falls, lies or is wet. map.frag's host_weather.y is the sky's weight, max(overcast, sunshine); host_weather_light carries both (the
+  overcast takes `sun_loss` of the sun and lifts the sky's light, sunshine adds 10..30 % to the sun and deepens the sky's blue (saturation up to +35 %), none at night, and thins the sky's
+  fill by 8 %: deeper shadows); host_weather_extra.x is how much falls (the puddles' rain rings), .y how broken the deck is. Cloudy:
+  intensity 1 one grey deck taking 85 % of the sun, intensity 1..3 scattered white clouds (only the deck's thicker patches, blue
+  between) taking 10..30 %; the fog takes less of the clouds' grey the more broken they are.
+
+- **Overcast.** The sun is dimmed (to 5..45 %), the sky's light greyed and a little raised (snow: more, the white ground throws it back).
+  On a baked world pixel map.frag's weather block relights the pixel's own light: from its lightmap it takes the parts as
+  host_dynamic_light reads them (open shade 0.12, a sunlit floor 0.45: occlusion and the baked sun's shadow) and scales the pixel by
+  cloudy / sunny, so the sun's hard shadows all but go. With Dynamic Lighting on, host_dynamic_light does it on its own live light
+  (host_weather_overcast). The characters, props and the world's unlightmapped pieces (trees) take the same ratio as a whole. A custom
+  HDRI sky keeps its light level: a night sky stays night, its clouds that level's grey with a faint warm glow of the town under them.
+  (A first version switched the world onto Dynamic Lighting's live path: it cost over 1 ms at 1440p and was dropped.)
+- **Clouds.** A procedural deck (fbm noise on a plane about 1.4 km up, drifting) over the sky dome, retail or HDRI, covering 80..100 %;
+  the horizon meets the fog. The lightning lights it from inside, brightest toward the strike.
+- **Haze.** The falling rain / snow's own haze (host_weather_haze: reach 700..220 m rain, 520..160 m storm, 420..90 m snow, at most
+  50..95 %) on top of the Fog setting's, in the clouds' grey.
+- **Weather occlusion map.** A top-down depth map of the world (1024 x 1024 over 160 m round the camera, about 16 cm a texel; snapped
+  to 16 m, its top 300 m above the camera, 700 m deep; the world-shadow pass's caster blocks, both faces, D24S8): map binding 20 and
+  the drops' set. Drawn again only when its snapped square, its top or its casters change. A surface is "open to the sky" where nothing
+  is more than 30 cm above it (16 taps: soft edges). Rain and snow do not fall under roofs, bridges or trees; no snow or wetness under them.
+  Only a WIDE cover counts (2026-12-05, user: "if the object is thin enough like a rail ... the snow would get under"): a point is under
+  cover only when the map is covered 24 cm to each side of it along x and along z too (4 more gathers where anything covers it), so
+  rails, wires, lamp arms and bench slats let snow and rain under them (they made a bare stripe on the ground before).
+- **Snow lying** (map.frag): on world surfaces only (not the skater, the board, people, props, water, glass or glow cards): upward faces
+  (normal y 0.35 .. 0.8) open to the sky, broken up by a noise while it builds (a dusting first), lit by the pixel's own (overcast)
+  light with snow's colour, kept below the tone curve's white (with the post pass's x1.41 gain on top) so its shading shows; the
+  surface's darker lines show faintly through; a few faint, round ice glints (a share of the snow's own light, so not bright dots on
+  night snow; up close only) that twinkle with the view. Its edges while it builds or melts: noises on turned axes (fbm, no square
+  cells) with a wide edge, and up close a part-cover is fine specks of snow, not a see-through veil (2026-12-05: "very blocky" before).
+- **Wheel tracks in snow** (render/weather.hpp WeatherTracks, map binding 23): main.cpp reads the player's board each frame (the physics
+  lab's four wheel bodies, the riding outputs' solved wheel contacts, the deck's velocity; read only) into HostWeatherFrame::wheels.
+  While snow lies, the renderer marks each wheel on the ground: the line from where it was to where it is, 5 cm wide, in a 2048 x 2048
+  R8 map of 4 cm cells (82 m) round the board, world-anchored and wrapped (it re-centres when the board is a quarter of it from the
+  middle; the cells that leave are cleared). Only the changed rectangles are copied in (a staging buffer a frame slot, before the scene
+  pass). map.frag: the snow in a track is pressed (greyer) and thinner (the ground shows where the snow is thin). The map is 2D: a track
+  shows on every up-facing surface at that x / z. Cleared when the snow has melted; the image is 4 x 4 until snow first lies.
+- **Deep snow** (2026-12-05, user: "with heavy snow have it like be a layer thick or summit so riding through it your actually cutting
+  the snow"): the snow lies as a layer 0.08 x lying x intensity^2 thick (8 cm at Weather Intensity 10 fully built up, about 3.5 cm at
+  7, under 1 cm at 3) on near-flat open ground. Within 25 m map.frag marches the eye ray through it (parallax occlusion: up to 24
+  steps from where the ray enters the layer's top to the drawn ground) against its height field: the top, cut by the track map. The
+  ground itself does not move (the physics, the depth buffer and the characters are unchanged): the wheels and feet stand on the real
+  ground at the bottom of the grooves they cut. The groove's walls take the height field's normal, lit toward the sun under a thin
+  overcast and from overhead under a thick one, and the groove is darker toward its floor. Further off, and on thin snow, a track is
+  pressed, greyer snow as before.
+- **Footprints** (2026-12-05, user: "footsteps for snow", "use a print texture"): while the player is off the board on their feet
+  (BipedGround / OffBoardPushing), main.cpp hands the weather the solved pose's toe (parts 15 / 19) and foot (16 / 20) positions
+  (HostWeatherFrame::feet, read only). WeatherSystem sees a foot plant (its toe within 3 cm of the ground under the walker, followed as the lowest
+  toe seen: down at once, up at most 0.6 m/s; height only, as the skater's walk and jog slide the stance foot; a planted foot that slid 30 cm
+  plants again) and
+  leaves a footprint: the sole's centre between foot and toe, headed from one to the other, which foot. The renderer gives each a
+  print-table entry (1..255, reused round and round; the oldest print lets go of its cells first) and marks the sole and a cell round
+  it with that id in the track map's G channel (the map is RG8: R the wheels' cut). map.frag reads the id at the nearest cell, the
+  entry's place and heading (ShadowUniform host_weather_prints[256]) and samples the shoe print texture in the print's own frame
+  (mirrored for the right foot) at the mip of the pixel's size, so the tread is sharp up close and averages out far off. The print
+  is the Weather pack's mod/textures/footprint.png (tools/weather/make_footprint.py draws it: a vulcanised skate shoe's sole, 11 x 29 cm,
+  waffle lugs about 7 mm apart, a 4 mm rim; replace the PNG to change it); a pack without it gets an oval sole. Prints press 0.9 of
+  the snow's depth. (Taking the shape from the shoe the skater wears would mean rendering the skinned shoe from below at each plant;
+  its sole's tread is in its normal map, not its geometry. Not done.)
+- **Slopes** (2026-12-05, user: "slopes should get spotty rain scale it based on the slop like angle"): water runs off, so the steeper
+  a face (0 flat .. 1 at about 40 degrees) the more it is wet only in patches: runnels stretched 4:1 down the slope, 15 % damp between
+  them at the steepest; standing water only on near-flat ground (normal y over 0.975). The reflections are a little weaker everywhere
+  ("a little less shiny": wet 0.12 + 0.45 F, standing water 0.32 .. 0.85). Only a film of water reflects (2026-12-05, user: "in dry
+  patches the floor is still reflective"): the reflection is scaled by smoothstep(0.35, 0.75) of how soaked the pixel is, so damp ground
+  (a slope's dry spots, ground soaking in or drying) is darker but matte; and a part cover (a canopy's or a roof's edge) stays dry: the
+  wetness takes smoothstep(0.35, 0.85) of how open the pixel is.
+- **Wet ground** (map.frag): darker (x0.45 where soaked, walls a little), standing water in the low patches of a noise on flat open
+  ground (more of it the wetter), rain rings in the water (0.5 m cells, each its own beat), a little unevenness elsewhere. The
+  reflection is **screen-space**: host_weather_ssr marches the reflected ray through the PREVIOUS frame's depth with that frame's
+  view-projection (16 steps growing x1.28, then 4 bisections), and reads the previous frame's picture there (a rough surface: blurred
+  by the distance travelled). vk_renderer copies the scene pass's picture and depth (stored, or resolved into park_depth_image when
+  multisampled) into map bindings 21 / 22 after each scene pass while the ground is wet (the copies are made at the internal size the
+  first time the ground is wet: 16 x 16 placeholders until then). Where the ray leaves the picture: the Live Reflections cube, else the
+  clouds. Schlick's Fresnel (F0 0.02), raised so a skater's viewing angle reads as shiny (wet 0.18 + 0.6 F, standing water 0.4 .. 1).
+  The skater, people and everything drawn in the scene pass reflect (one frame late).
+- **Rain / snow falling** (weather_fall.vert / .frag): no vertex buffer; 6000 + 18000 x intensity raindrops (5000 + 17000 flakes),
+  each a quad at a hashed place in a box of world space wrapped round the camera (48 x 24 m rain, 44 x 20 m snow), falling (9 m/s,
+  10.5 m/s and windier in a storm; snow 1.1 m/s swaying) on the weather's clock. Rain: a streak along the fall (the path over 45 ms,
+  5 mm wide); snow: a soft disc 1.1..2.6 cm. At least 0.9 px wide: thinner ones fade instead of flickering. Drops under a roof (the
+  occlusion map) are not drawn; they fade at the box's sides, top and bottom and near the camera. Blended over the world and the
+  characters with the scene's depth test, no depth write.
+- **Spray off the wheels** (weather_splash.vert / .frag, in the Weather pack from 1.1.0; WeatherSystem, its own random numbers): on wet
+  ground (not snow) each wheel on the ground throws 30 drops a second per m/s of the board's speed (none below 0.8 m/s, at most 2400
+  alive), up and out to the sides and lagging behind the board, falling under gravity until they reach the ground they left or their
+  0.3..0.65 s life ends; drawn as soft streaks along their motion in the drops' light, fading over their life. None is drawn under cover
+  (the occlusion map at the drop, as the falling rain; 1.2.1, user: "why do i have water effects on my wheels when yk im under cover").
+- Snowflakes melt into the ground over their last 0.7 m (the occlusion map's top under them) and are drawn a little dimmer (x0.85,
+  alpha 0.75) so they do not sit as bright dots on the snow (2026-12-05).
+- **The bolt** (weather_bolt.vert / .frag): weather_bolt(seed, foot, top) builds a jagged channel (midpoint displacement, 128 segments)
+  from the cloud base 600..1100 m up to its foot, with 3..6 dimmer branches and forks; vk_renderer turns each segment into a quad facing
+  the camera (about 6 px wide at any distance) each frame it shows, added ONE / ONE with a white core and a blue-white glow, depth
+  tested (buildings hide it).
+- **The flash**: the clouds (above), and the scene: each pixel's light x (1 + 3.2 x flash x its facing toward the strike); the drops
+  catch it too. The wet ground reflects it.
+- Frame feature variants: map.frag's weather blocks are compiled out (OFF_WEATHER, 524288) when nothing falls, lies or is wet.
+
+## Sound (tools/deck_viewer/weather_sound.hpp, weather_sounds.hpp / .cpp)
+
+Through the game's audio engine (viewer/src/rwac, the port of Wispp's engine): one HOST source ('WTHR') in its mastering mix, as the NIS
+speech and the ambience bed, so `--audio-out wav:` records it. Thunder: the strike's recording (near: a crack; far: a rumble), panned
+to its side of the camera, gain x loudness, a one-pole low-pass from 9 kHz near to 700 Hz at 6 km; up to 6 at once. Rain: a loop at the
+rain's amount and intensity, faded over 1.5 s. Both at the SFX volume (linear, as the other HOST sources take the dialogue volume).
+Levels (kThunderLevel 2.2, gain capped at 1.4; kRainLevel 0.14 since 2026-12-05, "rain should be a little louder", 0.1 before), set from `--audio-out wav:` captures at University: the game's own
+ambience about -30.5 dB RMS (6-channel mean), heavy rain about as loud as it, a near strike's thunder about 10 dB over it and peaking at
+-2.2 dBFS (no clipped sample; the cap keeps a strike panned fully to one side under full scale).
+
+## Worlds
+
+Everything works on the map's own materials, so every world gets it: Skate 3's districts, Skate 1's San Van, Skate 2's New San Van and
+custom maps (checked: see "Checked").
+
+## Cost
+
+In-process A/B (`SKATE3_WEATHER_AB=1 SKATE3_GPU_TIMING=1`: every other 120-frame window without the weather, the median of the window
+pairs after the first three), DownTown spawn, 2560 x 1440, MSAA 4 (the playtest's settings), the GPU shared with other work (+-0.5 ms):
+
+| Weather (intensity 6) | Clear | With it | Cost |
+| --- | --- | --- | --- |
+| Rain | 2.8 ms | 3.8 ms | +1.0 ms |
+| Snow | 3.1 ms | 4.3 ms | +1.2 ms |
+| Thunderstorm | 3.9 ms | 5.9 ms | +2.0 ms (more drops, wind; the bolt and flash cost nothing between strikes) |
+
+Most of it is the weather blocks in map.frag (the bigger shader for every world pixel); the reflections' march about 0.3..0.6 ms; the
+drops next to nothing (`SKATE3_WEATHER_PARTS`). A first version that switched the world onto Dynamic Lighting's live path for the
+overcast cost about +2.5 ms for rain.
+
+## Sound pack
+
+On the user's word (2026-12-05, "Yes, download them"): BigSoundBank's CC0 recordings by Joseph Sardin (https://bigsoundbank.com, licence
+page droit.html), downloaded as OGG through the site's own download button: Thunder, Thunder #2..#11 and Rain on concrete. Cut with
+ffmpeg (session notes `ce-weather-tools`): each thunder from just before its onset to its -30 dB point + 1 s, faded, peak-normalised to
+-3 dBFS; sorted by attack and brightness into near cracks (#4, #3, #6, #5, #2: assets/audio/weather/thunder_near_1..5.ogg) and far
+rumbles (#8, #9, #11, #1: thunder_far_1..4.ogg); a 20 s rain loop from 30 s into the recording with a 2 s equal-power crossfade
+(rain_loop.ogg); OGG Vorbis quality 1, 48 kHz mono, 892 KB in all. In the Weather pack (below), decoded once with stb_vorbis v1.25
+(third_party/stb_vorbis, public domain or MIT, built into the exe). Licences: docs/licenses/BigSoundBank-weather-sounds-CC0.txt,
+docs/licenses/stb_vorbis-MIT-or-public-domain.txt. No sound from any game.
+
+## The Weather pack
+
+User, 2026-12-05: "add this as a sce pack where it stores the resources and shaders so that the exe doesnt grow too much" and "doesnt
+need to be encrypted like tas just dont wanna share the files with the exe". The exe carries neither the recordings nor the drops' and
+the bolt's shaders: they are `Weather.sce`, a plain launcher mod of type `weather` (docs/MODDING.md "Weather pack"):
+
+    info.json, thumb.png           assets/mods/weather
+    mod/shaders/*.spv              weather_fall.vert / .frag, weather_bolt.vert / .frag, weather_splash.vert / .frag (1.1.0 on, optional:
+                                   the wheels' spray) compiled to SPIR-V (renderer/CMakeLists.txt)
+    mod/sounds/*.ogg, LICENSE.txt  assets/audio/weather, docs/licenses/BigSoundBank-weather-sounds-CC0.txt
+
+The build (tools/deck_viewer/CMakeLists.txt, target skate3_weather_pack, built with the exe) assembles it in `<build>/weather_pack`, zips
+it to `<build>/Weather.sce` and copies it beside the exe (`weather\weather`, which a dev run reads). The launcher installs the .sce and
+at every launch copies the enabled pack into `gamedata\weather\<id>` (launcher/backend/weather.py, as cosmetics / FX packs / TAS keys);
+the playtest layout passes that folder as `--weather-dir`. The game (tools/deck_viewer/weather_pack.hpp) reads the first folder there
+whose info.json says `"type": "weather"`, once a process: the four SPIR-V go to the renderer (render::set_host_weather_shaders; the drops'
+and bolt's pipelines are made from them the first time the weather is on, vk_renderer ensure_weather_pipelines), mod/sounds to
+weather_sounds::load. The log says `WEATHER pack "Weather" 1.0.0 from ... (shaders yes, sounds yes)`.
+
+Without the pack the setting still works for what is in the world shader (the overcast, the clouds, the snow cover, the wet ground and
+its reflections, the flashes): nothing falls, no bolt is drawn and it is silent; the log says `WEATHER no Weather pack`.
+
+## Checked
+
+All hidden (`--hidden`, scratch profiles, Easy), the CE playtest's config.ini and the user's skater (a copy of the playtest profile,
+`--physical-skater --saved-skater`), the map's normal spawn and the game camera, 2560 x 1440 with MSAA 4 (the playtest's default).
+Run script and logs: the session notes folder `ce-weather-tools\wx_run.ps1`.
+
+- **Simulation unchanged:** research/demo/clip_ride.txt (`--script-live --state-hash`, University): the 1300 per-tick state hashes of
+  the board's bodies and the skater's parts are identical in Clear, Thunderstorm 10 with a forced strike (its thunder event fired) and
+  Snow 10.
+- **Thunder heard:** `--audio-out wav:` capture of a Thunderstorm 8 with a strike forced 800 m ahead at 3 s: the rain bed from the
+  scene's start, the thunder rising 2.33 s after the flash (800 / 343) about 10 dB over the ambience, no clipped sample.
+- **Thunder delay:** a strike forced 500 m away fired its thunder 1.458 s after the flash (500 / 343); ctest `weather_system` checks
+  300 m / 1715 m / 4000 m to a frame, the ramps, that only a thunderstorm makes lightning, one seed = one storm, and the bolt's shape.
+- **Settings:** ctest `mods_builtin` (tests/rendering/mods_check.cpp): ten built-in mods, the Weather entry greyed out with the
+  overhaul off and opening its page with it on, Sky & Fog without weather rows; the Weather page's rows within the viewport, each kind in
+  menu order published and saved, Random Weather over 120000 s of frames (a change every 1.2..2.8 minutes, never the same twice, every
+  kind seen, snow under a tenth and under half as often as rain), Random off keeping the weather, Weather off with the overhaul on.
+  Earlier (in the overhaul): Weather and Weather Intensity on Sky & Fog within the viewport,
+  Clear by default, Right steps Snow / Rain / Thunderstorm (published and saved as `weather s:rain`), the intensity slider, wrap to Clear.
+- **Worlds** (screenshots): University and DownTown (Skate 3), San Vanelona (Skate 1, `SanVanelonaSkate1.skate`, config `skate1_data`),
+  New San Van (Skate 2, `SanVanelona.skate`, config `skate2_data`): snow lying, rain and wet ground, clouds over each world's own sky.
+  Found on the way: Skate 2's lightmaps read near zero at this point (its light is in the terrain colour: a flat overcast is used there),
+  Skate 1's carry the surface's own darkness (the snow takes the sky's light on open ground whatever they say), and Skate 1 / 2 draw at
+  world exposure 1 (the snow's light is in Skate 3's scale). A custom HDRI (the user's `Aurora Dark Night Clouds.exr`) with rain.
+  Custom maps (Blender) were not run: they are lit live (FLAG_HOST_SUN_LIT, host_dynamic_light's overcast) and their materials are
+  ordinary world receivers.
+- **Validation:** every run `validation_messages=0` (the layer counts its messages in hidden runs too).
+- Diagnostic `SKATE3_WEATHER_DEBUG=1`: open to the sky green / under cover red, upward blue (the occlusion map at work); `=2`: the light
+  level the snow takes (red where the baked relight did not run); `=3`: the wheels' track map (red; green where it is live, stripes
+  4 m apart across its square).
+- **2026-12-05 round** (the user's playtest notes): University, the clip_ride script (`--script-input research/demo/clip_ride.txt
+  --script-live`): Snow 7 with `--fixed-camera 296.5,76.2,-430 294.4,74,-422` at frame 330 shows the two wheel lines along the ride
+  (`=3` confirms the map); Rain 7 at frame 165 (4.9 m/s): about 100 spray drops alive, flicking up round the wheels; Rain 7 with
+  `--fixed-camera 293,77.5,-425 280,76,-404`: the ramp down to the stairs wet in patches, puddles only on the flat; Snow 7 `=1` from
+  `--fixed-camera 300,92,-445 286,74,-412`: no covered stripes under the rails, benches or lamp arms (only the tree's canopy and the
+  building's overhang cover); the canopy's edge ragged, no 16 cm steps. ctest weather_system (the track map, the spray).
+
+## Not done / limits
+
+- The skater's clothes do not get wet or snowy (optional in the brief; left out).
+- Snow lies on the static world only: dropper props, DMOs and park pieces placed in the editor stay clear (they are drawn as props).
+- The reflection is one frame late and only of what is on screen; where it leaves the screen it shows the live cube / the clouds.
+- The occlusion map covers 160 m round the camera; beyond it everything counts as open (far roofs in the haze).
+- The Replay Editor's graphics (replay/studio): its overhaul Off is clear weather; Game and its own settings keep the game's weather (the
+  editor has no weather row of its own).

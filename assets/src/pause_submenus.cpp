@@ -969,6 +969,9 @@ void OptionsScreen::update(double seconds) {
             host_stack_.clear();
         }
         queue_state(1);
+    } else if (host.values_revision != host_values_revision_ && RetailScreen::is_open()) {
+        host_values_revision_ = host.values_revision;
+        if (screen_ >= kHostScreen && screen_ < kHostEntry) queue_state(50); // the values again, the cursor kept
     }
 }
 void OptionsScreen::render(std::vector<render::UiVertex>& v, std::vector<render::UiBatch>& b) const {
@@ -1054,6 +1057,7 @@ void OptionsScreen::on_open() { // OnEnter 0x8260BF58 (+68 = 0) and intro comple
     grid_selection_ = 0;
     host_stack_.clear();                       // HOST
     host_revision_ = host_settings().revision; // HOST
+    host_values_revision_ = host_settings().values_revision;
     direct_ = false;
     const auto& entry = open_on.empty() ? initial_host_screen_ : open_on;
     if (!entry.empty()) {

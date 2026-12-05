@@ -1,0 +1,23 @@
+The weather's thunder and rain recordings (assets/audio/weather/*.ogg, research/modding/WEATHER.md "Sounds")
+
+Source: BigSoundBank (https://bigsoundbank.com), recordings by Joseph Sardin, downloaded 2026-12-05 as OGG Vorbis (48 kHz, mono).
+Licence: Creative Commons Zero v1.0 Universal (CC0 1.0), public domain dedication, as stated on each sound's page and on the site's
+licence page (https://bigsoundbank.com/droit.html): free to use, share, modify and distribute, commercially or not, with no
+permission needed and credit optional. Legal code: https://creativecommons.org/publicdomain/zero/1.0/legalcode
+
+Credit (optional, given anyway): Additional sounds: Joseph SARDIN - BigSoundBank.com
+
+Files and the recordings they were cut from (each trimmed from just before its onset, faded in / out, peak-normalised, re-encoded as
+OGG Vorbis quality 1 by the Community Edition's weather work):
+- thunder_near_1.ogg  "Thunder #4"  https://bigsoundbank.com/thunder-4-s3115.html
+- thunder_near_2.ogg  "Thunder #3"  https://bigsoundbank.com/thunder-3-s3114.html
+- thunder_near_3.ogg  "Thunder #6"  https://bigsoundbank.com/thunder-6-s3179.html
+- thunder_near_4.ogg  "Thunder #5"  https://bigsoundbank.com/thunder-5-s3116.html
+- thunder_near_5.ogg  "Thunder #2"  https://bigsoundbank.com/thunder-2-s3113.html
+- thunder_far_1.ogg   "Thunder #8"  https://bigsoundbank.com/thunder-8-s3181.html
+- thunder_far_2.ogg   "Thunder #9"  https://bigsoundbank.com/thunder-9-s3182.html
+- thunder_far_3.ogg   "Thunder #11" https://bigsoundbank.com/thunder-11-s3184.html
+- thunder_far_4.ogg   "Thunder"     https://bigsoundbank.com/thunder-s2718.html
+- rain_loop.ogg       "Rain on concrete" https://bigsoundbank.com/rain-on-concrete-s1289.html (30..50 s of it, the last 2 s
+                      crossfaded into its start so it loops)
+("Thunder #7" and "Thunder #10" were downloaded too and are not used.)

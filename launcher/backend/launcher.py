@@ -135,6 +135,12 @@ class GameLauncher:
                          ", ".join(prepared.tas_copied) or "none")
             if prepared.tas_blocked:
                 log.warning("TAS mods not copied (a folder of the same name is already in the game's tas folder): %s", ", ".join(prepared.tas_blocked))
+            if prepared.weather_mods or prepared.weather_copied:
+                log.info("Weather packs in the game's weather folder: %s (copied now: %s)", ", ".join(prepared.weather_mods) or "none",
+                         ", ".join(prepared.weather_copied) or "none")
+            if prepared.weather_blocked:
+                log.warning("Weather mods not copied (a folder of the same name is already in the game's weather folder): %s",
+                            ", ".join(prepared.weather_blocked))
             if prepared.cosmetics_not_applied:
                 log.warning("Cosmetics mods are for the Community Edition game: not applied to the recomp: %s", ", ".join(prepared.cosmetics_not_applied))
             raw_args = arguments if arguments is not None else str(self.settings.get("game.launch_arguments"))

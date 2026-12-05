@@ -91,7 +91,93 @@ struct HostLighting {
         int reflection_detail = 2;
         bool fine_waves = true, shore_foam = true, caustics = true, glitter = true, whitecaps = true, crest_light = true;
     } water;
+    // ==== weather ==== (the Weather mod, Game Settings > Mods > Weather; research/modding/WEATHER.md). Presentation only: nothing the
+    // simulation reads. kind: 0 clear, 1 snow, 2 rain, 3 thunderstorm, 4 cloudy, 5 sunny (weather_kind_*); intensity 0.1..1 (the
+    // slider's 1..10). What the renderer draws each frame (how much has built up, the lightning) is HostWeatherFrame below, from
+    // WeatherSystem.
+    struct Weather {
+        int kind = 0;
+        float intensity = 0.5f;
+        bool off = false; // the Weather mod or the Graphics Overhaul is off: no weather, at once (WeatherSystem drops everything built up)
+    } weather;
 };
+// ==== weather ==== the setting's kinds (HostLighting::weather.kind): what falls (snow, rain, a thunderstorm) or only the sky (cloudy,
+// sunny). HostWeatherFrame::kind is what falls: 0 for clear, cloudy and sunny.
+inline constexpr int weather_kind_clear = 0, weather_kind_snow = 1, weather_kind_rain = 2, weather_kind_storm = 3, weather_kind_cloudy = 4,
+                     weather_kind_sunny = 5, weather_kinds = 6;
+// ==== weather ==== the weather this frame (render/weather.hpp WeatherSystem::update, main thread, once a frame; the renderer reads it).
+// kind: what falls (kept while it fades out after a change); amount 0..1: how much falls; snow / wet 0..1: snow lying
+// and the wet ground (build up slower than the fall, also go slower); time: the weather's own clock (seconds); flash: the lightning's
+// light on the scene and the clouds now (0 none, about 1 a near strike); flash_dir: toward it (unit, world); bolt: a bolt is visible:
+// its foot (world, on the ground far away), the cloud base height above it, its seed (shape) and how bright (0..1).
+// wheels: the player's board this frame (main.cpp reads the physics lab, never writes it): its four wheels' centres (world), which are on
+// the ground, the deck's velocity (world, m/s); valid false: no board to follow. The renderer marks their tracks in lying snow
+// (render/weather.hpp WeatherTracks). splashes: the spray thrown off the wheels on wet ground (WeatherSystem, its own random numbers):
+// where each drop is, how it moves, how far through its life (0..1) and its size (m).
+struct HostWeatherWheels {
+    std::array<std::array<float, 3>, 4> position{};
+    std::array<bool, 4> down{};
+    std::array<float, 3> velocity{};
+    bool valid = false;
+};
+// feet: the player's feet while off the board on them (main.cpp: the solved pose's toe and foot parts, world; walking false otherwise);
+// footprints: where WeatherSystem saw a foot plant (the sole's centre, its heading, an id that only grows), the renderer presses each
+// one into the snow once.
+struct HostWeatherFeet {
+    std::array<std::array<float, 3>, 2> toe{}, heel{}; // [0] left, [1] right
+    bool walking = false;
+};
+struct HostWeatherFootprint {
+    std::array<float, 2> centre{}, heading{0.f, 1.f};
+    std::uint32_t id = 0;
+    bool left = false;
+};
+struct HostWeatherSplash {
+    std::array<float, 3> position{}, velocity{};
+    float age = 0.f, size = 0.01f;
+};
+struct HostWeatherFrame {
+    int kind = 0;
+    float intensity = 0.5f;
+    float amount = 0.f, snow = 0.f, wet = 0.f, time = 0.f;
+    float flash = 0.f;
+    std::array<float, 3> flash_dir{0.f, 1.f, 0.f};
+    bool bolt = false;
+    std::array<float, 3> bolt_foot{};
+    float bolt_top = 0.f, bolt_light = 0.f;
+    std::uint32_t bolt_seed = 0;
+    // the sky: overcast 0..1 how much cloud covers it (snow, rain, a storm, cloudy), sunshine 0..1 how much of a sunny day's light
+    // (sunny); both ramp. The clouds' look, moving to the weather's own as it changes (never a jump): their colour (display, before the
+    // scene's light level), the share of the sun they take away and how much the sky's light rises under a full cover, their cover 0..1
+    // and how broken the deck is (0 one deck, 1 scattered clouds with blue between).
+    float overcast = 0.f, sunshine = 0.f;
+    std::array<float, 3> cloud{0.58f, 0.60f, 0.64f};
+    float sun_loss = 0.f, sky_lift = 0.f, cover = 0.f, broken = 0.f;
+    HostWeatherWheels wheels;
+    std::vector<HostWeatherSplash> splashes;
+    HostWeatherFeet feet;
+    std::vector<HostWeatherFootprint> footprints; // the last few (a missed frame loses none)
+};
+// ==== weather ==== the falling drops' and the bolt's shaders (SPIR-V), from the Weather pack (a `weather` .sce mod: the game reads it
+// from gamedata\weather, tools/deck_viewer/weather_pack.hpp), not built into the exe. Without them the renderer draws no drops or bolt
+// (the clouds, snow lying, the wet ground and the flash are map.frag's and stay).
+struct HostWeatherShaders {
+    std::vector<std::uint32_t> fall_vert, fall_frag, bolt_vert, bolt_frag;
+    std::vector<std::uint32_t> splash_vert, splash_frag; // the spray off the wheels (a pack before 1.1.0 has none: no spray)
+    // the shoe print (mod/textures/footprint.png, 1.2.0 on): RG8, R the print with its tread, G without (far off); the left foot seen
+    // from above, heel in row 0, its inside on the right; 11 x 29 cm. Empty: an oval sole.
+    std::vector<std::uint8_t> print;
+    std::uint32_t print_width = 0, print_height = 0;
+    bool complete() const { return !fall_vert.empty() && !fall_frag.empty() && !bolt_vert.empty() && !bolt_frag.empty(); }
+    bool splash() const { return !splash_vert.empty() && !splash_frag.empty(); }
+};
+inline std::shared_ptr<const HostWeatherShaders>& host_weather_shaders_storage() { static std::shared_ptr<const HostWeatherShaders> s; return s; }
+inline std::mutex& host_weather_mutex() { static std::mutex m; return m; }
+inline std::shared_ptr<const HostWeatherShaders> host_weather_shaders() { std::scoped_lock lock(host_weather_mutex()); return host_weather_shaders_storage(); }
+inline void set_host_weather_shaders(std::shared_ptr<const HostWeatherShaders> s) { std::scoped_lock lock(host_weather_mutex()); host_weather_shaders_storage() = std::move(s); }
+inline HostWeatherFrame& host_weather_storage() { static HostWeatherFrame w; return w; }
+inline HostWeatherFrame host_weather_frame() { std::scoped_lock lock(host_weather_mutex()); return host_weather_storage(); }
+inline void set_host_weather_frame(const HostWeatherFrame& w) { std::scoped_lock lock(host_weather_mutex()); host_weather_storage() = w; }
 inline std::mutex& host_sky_mutex() { static std::mutex m; return m; }
 inline HostLighting& host_lighting_storage() { static HostLighting l; return l; }
 inline std::shared_ptr<const HostSkyImage>& host_sky_image_storage() { static std::shared_ptr<const HostSkyImage> i; return i; }
@@ -204,6 +290,11 @@ inline HostLighting host_lighting() {
     return host_performance_mode() ? performance_host_lighting() : published_host_lighting();
 }
 inline void set_host_lighting(const HostLighting& l) { std::scoped_lock lock(host_sky_mutex()); host_lighting_storage() = l; }
+// ==== weather ==== what the renderer draws: none for a picture (GameRendererScope) or in Performance Mode, else the weather system's.
+inline HostWeatherFrame host_weather() {
+    if (host_game_renderer() || host_performance_mode()) return {};
+    return host_weather_frame();
+}
 // The lamps in use: a mod's list for this district when it set one, else the detected ones.
 inline std::shared_ptr<const HostLamps> host_lamps() {
     if (host_game_renderer()) return nullptr; // ==== skater photo ==== GameRendererScope

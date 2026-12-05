@@ -49,6 +49,9 @@ struct HostSettingsRegistry {
     struct ControlRow { std::string owner; HostSettingRow row; };
     std::vector<ControlRow> control_rows;
     std::uint64_t revision = 0; // bumped on every change: an open menu redraws its rows
+    // bumped when a row's shown value changed by itself (the Weather mod's Random Weather): an open menu shows the new values and
+    // keeps its cursor where it is (a `revision` bump starts the list again)
+    std::uint64_t values_revision = 0;
     void remove_owner(const std::string& owner) {
         std::erase_if(screens, [&](const HostSettingsScreen& s) { return s.owner == owner; });
         std::erase_if(control_rows, [&](const ControlRow& r) { return r.owner == owner; });

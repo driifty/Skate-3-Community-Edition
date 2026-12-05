@@ -11,6 +11,7 @@ from pathlib import Path
 from .cosmetics import COSMETICS_TYPE, sync_cosmetics
 from .replay_fx import REPLAY_FX_TYPE, sync_replay_fx
 from .tas import TAS_TYPE, sync_tas
+from .weather import WEATHER_TYPE, sync_weather
 from .errors import LauncherError
 from .mod_manager import ModManager
 from .patch_format import validate_patch_file
@@ -42,6 +43,11 @@ class RuntimePreparation:
     tas_mods: tuple[str, ...] = ()
     tas_copied: tuple[str, ...] = ()
     tas_blocked: tuple[str, ...] = ()
+    # ==== weather ==== (backend/weather.py) the enabled Weather packs now in the game's weather folder, those copied this launch, and
+    # enabled ones whose folder there is the player's own.
+    weather_mods: tuple[str, ...] = ()
+    weather_copied: tuple[str, ...] = ()
+    weather_blocked: tuple[str, ...] = ()
 
 
 def _sha256(path: Path) -> str:
@@ -86,9 +92,13 @@ class RuntimeManager:
             # its TAS tools: the enabled tas mods' keys copied into the tas folder beside the exe (the game opens its TAS core with one)
             keys = [(m, installed[m].version) for m in profile.enabled_mods if m in installed and installed[m].type == TAS_TYPE]
             tas = sync_tas(executable.resolve().parent, self.paths.mods, keys)
+            # its weather: the enabled weather mods (the drops' / bolt's shaders, the recordings) copied into the weather folder
+            weather_packs = [(m, installed[m].version) for m in profile.enabled_mods if m in installed and installed[m].type == WEATHER_TYPE]
+            weather = sync_weather(executable.resolve().parent, self.paths.mods, weather_packs)
             return RuntimePreparation(profile.id, (), 0, False, skipped, synced.staged, synced.copied, synced.blocked,
                                       replay_fx_mods=fx.staged, replay_fx_copied=fx.copied, replay_fx_blocked=fx.blocked,
-                                      tas_mods=tas.staged, tas_copied=tas.copied, tas_blocked=tas.blocked)
+                                      tas_mods=tas.staged, tas_copied=tas.copied, tas_blocked=tas.blocked,
+                                      weather_mods=weather.staged, weather_copied=weather.copied, weather_blocked=weather.blocked)
         game_dir = executable.resolve().parent
         proxy_source = self.runtime_assets / "XInput1_4.dll"
         runtime_source = self.runtime_assets / "SCEPatchRuntime.dll"
