@@ -12,7 +12,7 @@ CHRISTMAS DECORATIONS: TREES, HANGING LIGHTS, THE DECORATION EDITOR AND CHRISTMA
 - The tree is the user's download (no licence file; mesh names say a port by "mark2580"): check before publishing the pack.
 - RUN: hidden University runs (pack placements drawn, the editor placing trees / pins by scripted mouse, saved file, culling traced),
   see the CE main notes ce-christmas.md. ctest -E world_query_candidate 244/244. Test folder `.TESTING BUILDS\Skate 3 Community Edition -
-  Christmas` = a87ead34 (before the culling; pack installed, Developer mode on).
+  Christmas` = build 997359 from c1768499 (with the culling; pack installed, Developer mode on; refreshed with --skip-launcher-build).
 - State: committed on `christmas-mod` only. Not merged, not pushed.
 
 DJ MUSIC FOLLOWS THE SCORE MULTIPLIER (2026-12-05, branch `music-x3-remix` from CE main 7b3e6254, worktree
