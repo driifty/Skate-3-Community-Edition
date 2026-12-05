@@ -1206,7 +1206,7 @@ class WinMmStereoBlockOutput {
                 try { render_(block); }
                 catch (...) { failed_.store(true, std::memory_order_release); running_.store(false, std::memory_order_release); break; }
                 for (std::size_t i = 0; i < block.size(); ++i)
-                    b.pcm[i] = static_cast<std::int16_t>(std::lround(std::clamp(block[i], -1.f, 32767.f / 32768.f) * 32768.f));
+                    b.pcm[i] = static_cast<std::int16_t>(std::lround(std::clamp(block[i] * skate3::viewer::audio::output_level(), -1.f, 32767.f / 32768.f) * 32768.f)); // ==== output level ====
                 AudioCapture::get().stream(this, b.pcm.data(), block.size() / 2, 2, render_.target_type().name());
                 std::lock_guard lock(mutex_);
                 if (!running_.load(std::memory_order_acquire)) break;

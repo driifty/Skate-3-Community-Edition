@@ -325,7 +325,7 @@ private:
                 float peak = peak_.load(std::memory_order_relaxed);
                 for (std::size_t i = 0; i < block.size(); ++i) {
                     peak = std::max(peak, std::abs(block[i]));
-                    b.pcm[i] = static_cast<std::int16_t>(std::lround(std::clamp(block[i], -1.f, 32767.f / 32768.f) * 32768.f));
+                    b.pcm[i] = static_cast<std::int16_t>(std::lround(std::clamp(block[i] * skate3::viewer::audio::output_level(), -1.f, 32767.f / 32768.f) * 32768.f)); // ==== output level ====
                 }
                 peak_.store(peak, std::memory_order_relaxed);
                 frames_.fetch_add(1, std::memory_order_relaxed);

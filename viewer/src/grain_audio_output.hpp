@@ -124,7 +124,7 @@ class WinMmBlockOutput {
                     break;
                 }
                 for (std::size_t i = 0; i < mono.size(); ++i) {
-                    const auto sample = static_cast<std::int16_t>(std::lround(std::clamp(mono[i], -1.f, 1.f) * 32767.f));
+                    const auto sample = static_cast<std::int16_t>(std::lround(std::clamp(mono[i] * skate3::viewer::audio::output_level(), -1.f, 1.f) * 32767.f));
                     b.pcm[i * 2] = sample;
                     b.pcm[i * 2 + 1] = sample;
                 }

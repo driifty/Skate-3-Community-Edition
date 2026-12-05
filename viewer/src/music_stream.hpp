@@ -342,8 +342,8 @@ private:
             }
             l *= gain_; r *= gain_;
             square_l += static_cast<double>(l) * l; square_r += static_cast<double>(r) * r;
-            const auto ql = static_cast<std::int16_t>(std::lround(std::clamp(l, -1.f, 32767.f / 32768.f) * 32768.f));
-            const auto qr = static_cast<std::int16_t>(std::lround(std::clamp(r, -1.f, 32767.f / 32768.f) * 32768.f));
+            const auto ql = static_cast<std::int16_t>(std::lround(std::clamp(l * skate3::viewer::audio::output_level(), -1.f, 32767.f / 32768.f) * 32768.f));
+            const auto qr = static_cast<std::int16_t>(std::lround(std::clamp(r * skate3::viewer::audio::output_level(), -1.f, 32767.f / 32768.f) * 32768.f));
             out[i * 2] = ql; out[i * 2 + 1] = qr;
             any |= ql != 0 || qr != 0;
             stats_.peak = std::max({stats_.peak, std::abs(l), std::abs(r)});

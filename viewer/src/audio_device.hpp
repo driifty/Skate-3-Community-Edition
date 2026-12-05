@@ -54,6 +54,27 @@ namespace skate3::viewer::audio {
 
 enum class AudioOutMode { device, null, wav };
 
+// ==== output level ==== HOST (user 2026-12-05: "at 10% the game still really loud as a rule of thumb have what audio the 40%
+// is should be 100%"). Every stream the game plays is scaled by this as it becomes PCM (grain / AEMS / contacts / RWAC engine /
+// world ambience / music / front-end one-shots and press-start bed / startup movie), after the game's own mix and the Options
+// sliders, which are linear (MixMap Master inputs 1 / 2): a slider at 100 % now plays what 40 % played. SKATE3_OUTPUT_LEVEL=<0..1>
+// overrides it (1 = the level before 2026-12-05, for A/B mix measurements against retail recordings).
+inline float output_level() {
+    static const float level = [] {
+        float v = 0.4f;
+        char* e = nullptr;
+        std::size_t n = 0;
+        if (_dupenv_s(&e, &n, "SKATE3_OUTPUT_LEVEL") == 0 && e) {
+            char* end = nullptr;
+            const float f = std::strtof(e, &end);
+            if (end != e && std::isfinite(f)) v = std::clamp(f, 0.f, 1.f);
+        }
+        std::free(e);
+        return v;
+    }();
+    return level;
+}
+
 // The WinMM calls the device path makes: the real ones, or a test's stand-in (audio_out_tests).
 struct DeviceApi {
     MMRESULT (*open)(LPHWAVEOUT, UINT, LPCWAVEFORMATEX, DWORD_PTR, DWORD_PTR, DWORD) = waveOutOpen;
