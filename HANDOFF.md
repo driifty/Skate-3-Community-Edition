@@ -11,7 +11,17 @@ ONLINE: OTHER PLAYERS MOVE ON THIS GAME'S FRAME CLOCK, THE FRAMES CARRY THE TICK
   19.3 mm, flipping direction in 69.7% of frames -> 3.95 mm, 1.1% (the rider's own game: 4.0 mm). ctest -E world_query_candidate 244/244.
 - Build note: a worktree needs -DSKATE3_ONLINE_KEY_DIR=<skate 3 cpp>/private/online at configure (as the clone's cache has), or a local
   release server refuses it ("does not match the server's version").
-- State: on branch online-sync, not merged, not pushed. Sound (the other half of the request) follows on the same branch.
+- Sound (research/ONLINE.md "Other players' sound: the rest of Contacts, Class_rolling, Class_Seams"): the heard skater ran 4 of
+  Contacts' 10 routines and had no Class_rolling / Class_Seams, and this game's record left their fields empty. Now the record carries
+  the feet (toe in the deck box, toe velocity), the hands, the deck's knock and the bail impacts (3-tick maximum), and the heard skater
+  runs update_body / _hands / _deck / _foot_taps / _foot_scuffs, a second AemsRollingAudio (obj(1,0,1)) and a second AemsSeamsAudio
+  (obj(1,4,1)). update_hands read the local Contacts object (fixed).
+- RUN (rider + spectating watcher, both to WAV from a copy of the user's sound save): the watcher against the rider's own capture,
+  median -5.2 dB (from -21.8 to +6.0 a second, 7 of 28 s within 3 dB) -> -0.5 dB (-4.3 to +3.3, 31 of 35 s); foot catches 0 -> 39 of 39,
+  scrapes 0 -> 102 of 111, hand grabs 8 of 8, deck knocks 7 of 7, bail impacts 9 of 11. Nobody has listened yet.
+- Left: the distance mix of a skater not being watched is TU3's (thin past 5 m, gone near 10 m); one other skater heard at a time; the
+  foot-drag loop, rattle / squeaks / skid, Treatments are the local skater's; a real Skate 2 game as the listener not run.
+- State: on branch online-sync, not merged, not pushed. Test folder: .TESTING BUILDS\Skate 3 Community Edition - Online Sync.
 
 PARTY PLAY MAP = THE ONLINE CHALLENGE MAP'S VERSUS TAB (2026-12-05, branch `pp-versus-tab` from CE main 079d98a2, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "just have it as a versus tab and its organised like retail skate 3 online challenge

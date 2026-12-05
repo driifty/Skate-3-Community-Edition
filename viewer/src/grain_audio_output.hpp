@@ -633,6 +633,10 @@ private:
     // The second state's Rail object obj(1, 3, 1) after the tick (its grind voices read it) and its wheel occlusion (the
     // remote skater's board against the camera, PlayerPhysics +0x2A8 of the second state: its Wheels object reads it).
     RailGrindMixUpdate remote_rail_grind_{};
+    // ==== online ==== the second state's Class_rolling (another skater's board on the AEMS rolling surfaces), as class_rolling_
+    std::array<ClassRollingPatchUpdate, 2> remote_class_rolling_{};
+    std::array<std::int32_t, 3> remote_layer_surface_{3, 3, 3};
+    std::array<std::int32_t, 2> remote_surface_ids_{14, 14};
     float remote_wheel_occlusion_{};
 
     // CSTATE_Player::Detach / Attach of the second state: its SkateBoard's voices go, or a fresh InitSFX for a new skater.
@@ -953,8 +957,42 @@ public:
                                       mixmap_->level(remote_rail, 5), mixmap_->level(remote_rail, 6),
                                       mixmap_->pitch_4096(remote_rail, 2), mixmap_->filter_hz(remote_rail, 3),
                                       mixmap_->filter_hz(remote_rail, 4)};
+                // ==== online ==== the second state's Class_rolling, as the local board's below: a truck on a surface the AEMS
+                // class rolls (rolling ids 7, 8, 10..13: class_rolling_selector) plays there, from the second SkateBoard's outputs.
+                // Before 2026-12-05 only the local board had it, so another skater's board rolled silently on those surfaces
+                // (the grain player has no voice for them).
+                constexpr std::array<float, 16> remote_kmh{70.f,65.f,65.f,70.f,100.f,45.f,45.f,45.f,45.f,35.f,45.f,45.f,45.f,45.f,45.f,45.f};
+                constexpr auto remote_board = mixmap_keys::obj(1, 0, 1);
+                const auto& rb = *remote_frame_;
+                const float remote_speed = std::isfinite(rb.speed) ? std::max(0.f, rb.speed) : 0.f;
+                for (unsigned truck = 0; truck < 2; ++truck) {
+                    const std::size_t w = truck == 0 ? 0 : 3;
+                    const bool down = rb.wheel_contact[w] && !rb.on_foot;
+                    auto& update = remote_class_rolling_[truck];
+                    update = {};
+                    update.surface = rolling_id(rb.audio_surfaces[w] & 0x7fu);
+                    remote_surface_ids_[truck] = rb.grinding || rb.on_foot || (rb.manual && !down) ? 14 : update.surface;
+                    update.selector = class_rolling_selector(update.surface);
+                    update.active = down && !rb.grinding && update.selector >= 0;
+                    if (!update.active) continue;
+                    auto& words = update.words;
+                    words[0] = 32767;
+                    words[1] = std::clamp(mixmap_->raw(remote_board, 0), 0, 65536);
+                    words[2] = std::clamp(mixmap_->pitch_4096(remote_board, 3), 0, 8192);
+                    const float limit = remote_kmh[static_cast<std::size_t>(update.selector)];
+                    const float scaled = limit > 0.f ? remote_speed * 3.6f * (10000.f / limit) : 0.f;
+                    words[3] = std::isfinite(scaled) ? static_cast<std::int32_t>(std::trunc(std::clamp(scaled, 0.f, 10000.f))) : 0;
+                    words[4] = update.selector;
+                    words[6] = std::clamp(update.surface, 0, 13);
+                    words[8] = update.selector == 1 ? 0 : mixmap_->level(remote_board, 13);
+                    words[9] = mixmap_->filter_hz(remote_board, 11);
+                    words[10] = mixmap_->filter_hz(remote_board, 12);
+                    words[11] = mixmap_->level(remote_board, 1);
+                }
             } else {
                 remote_rail_grind_ = {};
+                remote_class_rolling_ = {};
+                remote_surface_ids_ = {14, 14};
             }
             if (engine_group_b) {
                 engine_process_update();
@@ -1212,6 +1250,51 @@ public:
     RailGrindMixUpdate rail_grind_update() const {
         std::lock_guard lock(mutex_);
         return rail_grind_;
+    }
+    // ==== online ==== the second state's Class_rolling trucks (as of the last update()) and layers (class_rolling_layers'
+    // rules on the second SkateBoard, obj(1, 0, 1)); nothing active without a heard skater, which lets the held layers go.
+    std::array<ClassRollingPatchUpdate, 2> remote_class_rolling_updates() const {
+        std::lock_guard lock(mutex_);
+        return remote_class_rolling_;
+    }
+    std::array<ClassRollingPatchUpdate, 3> remote_class_rolling_layers(bool spidercrack) {
+        std::lock_guard lock(mutex_);
+        constexpr std::array<float, 16> kmh{70.f,65.f,65.f,70.f,100.f,45.f,45.f,45.f,45.f,35.f,45.f,45.f,45.f,45.f,45.f,45.f};
+        constexpr auto board_key = mixmap_keys::obj(1, 0, 1);
+        constexpr std::array<std::int32_t, 3> selectors{0, 3, 5};
+        constexpr std::array<std::size_t, 3> levels{7, 9, 10};
+        std::array<ClassRollingPatchUpdate, 3> out{};
+        if (!remote_attached_ || !remote_frame_ || !mixmap_) {
+            for (std::size_t i = 0; i < 3; ++i) out[i].selector = selectors[i];
+            return out;
+        }
+        const auto& r = *remote_frame_;
+        const std::int32_t surface = remote_surface_ids_[0] != 14 ? remote_surface_ids_[0] : remote_surface_ids_[1];
+        const float speed = std::isfinite(r.speed) ? std::max(0.f, r.speed) : 0.f;
+        for (std::size_t i = 0; i < 3; ++i) {
+            auto& u = out[i];
+            u.active = i < 2 || spidercrack;
+            u.selector = selectors[i];
+            if (surface != 14) remote_layer_surface_[i] = std::clamp(surface, 0, 13);
+            else if (r.grinding) remote_layer_surface_[i] = 13;
+            u.surface = remote_layer_surface_[i];
+            if (!u.active) continue;
+            auto& w = u.words;
+            w[0] = 32767;
+            w[11] = std::clamp(mixmap_->level(board_key, levels[i]), 0, 32767);
+            w[1] = std::clamp(mixmap_->raw(board_key, 0), 0, 65536);
+            w[2] = std::clamp(mixmap_->pitch_4096(board_key, 8), 0, 8192);
+            const float scaled = speed / kmh[static_cast<std::size_t>(selectors[i])] * 3.6f;
+            w[3] = static_cast<std::int32_t>(std::clamp(std::isfinite(scaled) ? scaled : 0.f, 0.f, 1.f) * 10000.f);
+            w[4] = selectors[i];
+            w[5] = 0;
+            w[6] = remote_layer_surface_[i];
+            w[7] = r.manual ? 1 : 0;
+            w[8] = std::clamp(mixmap_->level(board_key, 19), 0, 32767);
+            w[9] = std::clamp(mixmap_->filter_hz(board_key, 17), 0, 25000);
+            w[10] = std::clamp(mixmap_->filter_hz(board_key, 18), 0, 25000);
+        }
+        return out;
     }
     // ==== online ==== the second state's (another skater's) Rail outputs and wheel occlusion, as of the last update().
     RailGrindMixUpdate remote_rail_grind_update() const {

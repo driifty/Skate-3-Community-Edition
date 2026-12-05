@@ -6448,6 +6448,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::unique_ptr<viewer::audio::BoardRollingAudio> board_audio;
         bool online_retail_wheels=false; // SKATE3_REMOTE_RETAIL_FILTER=1: the heard skater takes TU3's NPC wheel type (the opposite of this game's), not its own
         std::unique_ptr<viewer::audio::AemsRollingAudio> class_rolling_audio;
+        std::unique_ptr<viewer::audio::AemsRollingAudio> remote_class_rolling_audio; // ==== online ==== another skater's board on the AEMS rolling surfaces (the second state's Class_rolling)
         std::unique_ptr<viewer::audio::CollisionAudioOutput> collision_audio;
         // ==== online ==== TU3's second CSTATE_Player's Contacts (another skater's pops, landings, wheel hits, push plants) and
         // the skater it plays this frame (set where the remote views are taken, read by the tick's audio block).
@@ -6491,6 +6492,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         float body_com_speed_216=0.f; // the bridge's previous-frame |COM v| (824B0DA8 +216)
         std::unique_ptr<viewer::audio::AemsTreatmentAudio> treatment_audio;
         std::unique_ptr<viewer::audio::AemsSeamsAudio> seams_audio; // Class_Seams (sidewalk cracks)
+        std::unique_ptr<viewer::audio::AemsSeamsAudio> remote_seams_audio; // ==== online ==== another skater's wheels over the cracks (the second state's Cracks)
         float treatment_air_time=0.f; // the bridge's +236 (time in the air phase)
         float music_speed_kmh=0.f;bool music_bailed=false; // the player speed / bail the music zone gate reads (P+0x6C, P+0x98)
         std::unique_ptr<viewer::audio::WheelsAudio> wheels_audio;
@@ -6562,6 +6564,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 try{
                     class_rolling_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsRollingAudio>(rolling_banks,audiofiles,menu_options.audio_volume);});
                     std::cout<<"AEMS_ROLLING ready: four retail Class_rolling banks and decoded S10A samples\n";
+                    if(audio_engine&&online_settings.enabled) // ==== online ==== another skater's Class_rolling (engine mode only, as its other objects)
+                        remote_class_rolling_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsRollingAudio>(rolling_banks,audiofiles,menu_options.audio_volume);});
                 }catch(const std::exception& e){
                     std::cerr<<"AEMS_ROLLING unavailable: "<<e.what()<<'\n';
                     class_rolling_audio.reset();
@@ -6685,6 +6689,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     seams_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsSeamsAudio>(audiofiles,seams_decoded,db_path,
                         [surfaces](std::uint32_t material,std::size_t word){return surfaces?surfaces->surface_map_word(material,word):0;},menu_options.audio_volume);});
                     std::cout<<"AEMS_SEAMS ready: retail Class_Seams and decoded Seams_Bank samples\n";
+                    if(audio_engine&&online_settings.enabled) // ==== online ==== another skater's Class_Seams (engine mode only, as its other objects)
+                        remote_seams_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsSeamsAudio>(audiofiles,seams_decoded,db_path,
+                            [surfaces](std::uint32_t material,std::size_t word){return surfaces?surfaces->surface_map_word(material,word):0;},menu_options.audio_volume);});
                 }catch(const std::exception& e){std::cerr<<"AEMS_SEAMS unavailable: "<<e.what()<<'\n';}
             }else std::cout<<"AEMS_SEAMS unavailable: needs decoded private/game-audio/seams (tools/prepare_audio.py --only seams)\n";
             if(const auto treatment_decoded=viewer::host::resolve_demo_asset("private/game-audio/treatments");
@@ -12919,7 +12926,40 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 online_ar.is_wiping_out=air==Air::wipeout;
                 online_ar.is_manual=audio_manual_balance;online_ar.is_foot_braking=audio_braking;
                 online_ar.is_physically_pushing=audio_push_contact;online_ar.is_generally_pushing=graph_pushing&&!is_biped(state);
-                online_ar.is_left_foot_on_deck=online_ar.is_right_foot_on_deck=!is_biped(state);
+                // ==== online sound ==== (user, 2026-12-05: "fix online audio client to client") what the receivers' Contacts reads for
+                // the feet, the hands, the deck and the body, which went out empty or wrong, so no game played this skater's foot
+                // catches and scrapes, hand grabs, board knocks or bail impacts (the Skate 2 port's contacts.rs runs them for every
+                // skater from these fields; this port's remote Contacts does too now):
+                // - a foot on the deck is its toe in the deck box (FillPhysOut_FeetDeckInteraction; it was "riding", so no foot ever
+                //   left the board), with the toe's velocity in the deck's space (its Y the catch's speed, X / Z the scrape's);
+                // - a hand on the deck (the IK hand in the padded deck box, as the local hand grabs);
+                // - the deck's knock (the four-tick maximum the local sound reads) and its surface;
+                // - the six body regions' impacts of a bail, each the maximum of the last three ticks: the record's floats travel
+                //   every third tick, and an impact lasts one.
+                online_ar.is_left_foot_on_deck=!is_biped(state)&&feet_in_deck_box[0];online_ar.is_right_foot_on_deck=!is_biped(state)&&feet_in_deck_box[1];
+                online_ar.foot_l_vel_deck_space={audio_local_toe_velocity[0][0],audio_local_toe_velocity[0][1],audio_local_toe_velocity[0][2],0.f};
+                online_ar.foot_r_vel_deck_space={audio_local_toe_velocity[1][0],audio_local_toe_velocity[1][1],audio_local_toe_velocity[1][2],0.f};
+                if(foot_ik&&!(is_biped(state)&&!publication.offboard.flag_311)){
+                    const float online_pad=std::bit_cast<float>(0x3CF5C28Fu);
+                    const float online_bx=foot_ik->settings.deck_half_width+online_pad,online_by=online_pad,online_bz=foot_ik->settings.deck_total_half_length;
+                    const auto online_hand=[&](std::size_t h){const auto& t=foot_ik->state.frames[2+h].board[3];
+                        return online_bx>t[0]&&t[0]>-online_bx&&online_by>t[1]&&t[1]>-online_by&&online_bz>t[2]&&t[2]>-online_bz;};
+                    online_ar.is_grabbing_left=online_hand(0);online_ar.is_grabbing_right=online_hand(1);}
+                online_ar.averaged_deck_contact_force=audio_deck_impact;online_ar.deck_audio_surface_type=static_cast<std::int32_t>(audio_deck_surface&0x7Fu);
+                online_ar.is_deck_in_contact=audio_deck_impact>0.f;
+                {static std::array<std::array<float,6>,3> online_impact_ring{};static std::size_t online_impact_at=0;
+                    std::array<float,6> online_impacts{};
+                    if(const auto* online_body=lab.skater();wipeout&&online_body){const auto& online_fb=wipeout->feedback;
+                        for(std::size_t i=0;i<6;++i){const auto& online_rg=online_fb.regions[i];
+                            if(!online_rg.part||*online_rg.part>=24)continue;
+                            const auto& online_dv=online_body->record.velocity_changes[*online_rg.part];
+                            const float online_along=std::abs(f(online_dv[0])*online_rg.normal[0]+f(online_dv[1])*online_rg.normal[1]+f(online_dv[2])*online_rg.normal[2]);
+                            float online_x=online_along*f(online_body->weights.part[*online_rg.part])*10.f;
+                            if(std::bit_cast<float>(0x3A83126Fu)-online_x>=0.f)online_x=std::bit_cast<float>(0x3A83126Fu);
+                            online_impacts[i]=std::clamp(online_x,0.f,1.f);}}
+                    online_impact_ring[online_impact_at]=online_impacts;online_impact_at=(online_impact_at+1)%online_impact_ring.size();
+                    for(std::size_t i=0;i<6;++i)for(const auto& online_fr:online_impact_ring)
+                        online_ar.averaged_skeleton_collision_info.contact_force[i]=std::max(online_ar.averaged_skeleton_collision_info.contact_force[i],online_fr[i]);}
                 online_ar.turn=audio_steering_turn;online_ar.wheel_hardness=wheel_hardness_2764;
                 online_ar.is_starting_to_jump=audio_trick_active; // the take-off's trick (the receivers' pop)
                 // What the receivers' Rail / OffBoard / Clothing objects read (2026-11-24; before, only the board's values went
@@ -13391,6 +13431,66 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                                                   online_com_speed,online_offboard_air,r.com_velocity[1],false,*board_audio);
                     remote_collision_audio->update_push_foley(r.pushing&&!r.on_foot,r.push_contact&&!online_was_push_contact&&!r.on_foot,r.bail,online_dt,*board_audio);
                     online_was_push_contact=r.push_contact;
+                    // ==== online sound ==== (2026-12-05) Contacts' other routines for the heard skater, which TU3 and the Skate 2 port
+                    // run for every attached skater (contacts.rs: none of them asks for the local player) and this port ran for its own
+                    // skater only: the body regions' impacts of a bail (CheckForBodyCollisions), the hands on the deck
+                    // (CheckForHandGrabs), the deck's knocks (CheckForBoardCollisions), the feet catching the board
+                    // (CheckForFootCatches) and scraping on it (CheckForFootScrapes), each from the record's own field. A game that
+                    // sends none of them (this port before today) plays none, as before.
+                    {
+                        static float online_body_speed=0.f; // the tick before's |COM velocity| (the impacts' speed graph)
+                        const auto& online_ci=ar.averaged_skeleton_collision_info;
+                        std::array<float,6> online_impacts{};std::array<std::uint32_t,6> online_tags{};
+                        if(online_has)for(std::size_t i=0;i<6;++i){ // whenever the record has one (its bail flag comes a tick after the first hit)
+                            online_impacts[i]=std::isfinite(online_ci.contact_force[i])?std::clamp(online_ci.contact_force[i],0.f,1.f):0.f;
+                            online_tags[i]=static_cast<std::uint32_t>(online_ci.audio_surface_type[i])&0x7Fu;}
+                        remote_collision_audio->update_body(false,online_body_speed,online_impacts,online_tags,online_has&&online_ci.is_face_contact,r.com_position,rs,online_dt,*board_audio);
+                        online_body_speed=online_has?online_com_speed:0.f;
+                        const bool online_board_air=online_has&&ar.is_skateboard_airborne&&!r.on_foot&&!r.bail&&!r.grinding;
+                        remote_collision_audio->update_hands({online_has&&ar.is_grabbing_left,online_has&&ar.is_grabbing_right},online_board_air,online_dt,*board_audio);
+                        const float online_deck=online_has&&std::isfinite(ar.averaged_deck_contact_force)?std::clamp(ar.averaged_deck_contact_force,0.f,1.f):0.f;
+                        remote_collision_audio->update_deck(online_deck,static_cast<std::uint32_t>(ar.deck_audio_surface_type)&0x7Fu,r.on_foot,r.bail,r.board_position,rs,online_dt,*board_audio);
+                        const bool online_no_feet=!online_has||r.on_foot||r.bail;
+                        const std::array<bool,2> online_feet{online_has&&ar.is_left_foot_on_deck,online_has&&ar.is_right_foot_on_deck};
+                        const auto online_fin=[](float v){return std::isfinite(v)?std::abs(v):0.f;};
+                        const std::array<float,2> online_toe_y{online_fin(ar.foot_l_vel_deck_space[1]),online_fin(ar.foot_r_vel_deck_space[1])};
+                        const std::array<float,2> online_toe_xz{std::max(online_fin(ar.foot_l_vel_deck_space[0]),online_fin(ar.foot_l_vel_deck_space[2])),
+                                                                std::max(online_fin(ar.foot_r_vel_deck_space[0]),online_fin(ar.foot_r_vel_deck_space[2]))};
+                        remote_collision_audio->update_foot_taps(online_feet,online_toe_y,online_no_feet,online_dt,*board_audio);
+                        remote_collision_audio->update_foot_scuffs(online_feet,online_toe_xz,static_cast<std::uint32_t>(std::count(r.wheel_contact.begin(),r.wheel_contact.end(),true)),online_no_feet,online_dt,*board_audio);
+                    }
+                    // ==== online sound ==== the heard skater's Class_rolling (the second SkateBoard's AEMS rolling: the surfaces the
+                    // grain player has no voice for, and the held layers), as the local board's below; before 2026-12-05 another
+                    // skater's board was silent on those surfaces.
+                    if(remote_class_rolling_audio){
+                        remote_class_rolling_audio->update(board_audio->remote_class_rolling_updates());
+                        remote_class_rolling_audio->update_layers(board_audio->remote_class_rolling_layers(online_has&&r.surface_pattern==1u&&r.wheel_contact[0]));
+                    }
+                    // ==== online sound ==== the heard skater's wheels over the cracks: Class_Seams on the second state's Cracks
+                    // (obj(1, 4, 1); the Skate 2 port's cracks.rs runs for every attached skater), as the local one below: each wheel's
+                    // surface (held while it is off the ground), its seam pattern and its place in the world from the record.
+                    if(remote_seams_audio){
+                        constexpr auto online_sk=viewer::audio::mixmap_keys::obj(1,4,1);
+                        static std::array<std::uint32_t,4> online_seams_held{143u,143u,143u,143u};static std::uint64_t online_seams_id=0;
+                        const bool online_seams_off=!online_has||r.on_foot||r.bail;
+                        if(online_seams_off||online_now_id!=online_seams_id)online_seams_held.fill(143u);
+                        online_seams_id=online_now_id;
+                        viewer::audio::SeamsFrame online_sf;
+                        for(std::size_t w=0;w<4;++w){
+                            const auto online_tag=r.audio_surfaces[w]&0x7Fu;
+                            if(!online_seams_off&&r.wheel_contact[w]&&online_tag!=0)online_seams_held[w]=online_tag-1u;
+                            online_sf.material[w]=online_seams_held[w];
+                            online_sf.wheel_position[w]={ar.wheel_pos[w][0],ar.wheel_pos[w][1],ar.wheel_pos[w][2]};
+                            online_sf.pattern[w]=!online_seams_off&&r.wheel_contact[w]?static_cast<std::uint32_t>(ar.wheel_surface_pattern[w]):0u;
+                            online_sf.wheel_contact[w]=r.wheel_contact[w]&&!online_seams_off;
+                        }
+                        online_sf.airborne=online_seams_off||(ar.is_skateboard_airborne&&std::none_of(r.wheel_contact.begin(),r.wheel_contact.end(),[](bool c){return c;}));
+                        online_sf.grinding=r.grinding;online_sf.balance=r.manual;online_sf.soft_wheels=online_retail_wheels?!(wheel_hardness_2764<0.5f):r.wheel_soft;
+                        online_sf.push_planted=r.push_contact;online_sf.ground_speed=r.speed;online_sf.turn=r.turn;
+                        const auto online_in0=remote_seams_audio->update(online_sf,online_dt,{board_audio->mix_level(online_sk,1),board_audio->mix_level(online_sk,6),board_audio->mix_level(online_sk,5),
+                            board_audio->mix_level(online_sk,3),board_audio->mix_level(online_sk,4),board_audio->mix_raw(online_sk,0),board_audio->mix_pitch(online_sk,2)});
+                        board_audio->mix_input(online_sk,0,online_in0);
+                    }
                     if(remote_wheels_audio){ // Wheels of the second state (MixMap object state 1 / 2, instance 1)
                         constexpr auto wk=viewer::audio::mixmap_keys::obj(1,2,1);
                         viewer::audio::WheelsFrame wf;
@@ -18794,6 +18894,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const float object_gain=viewer::audio::rwac::AudioEngine::enabled()?1.f:sfx_gain;
                 if(board_audio)board_audio->set_user_gain(object_gain);
                 if(class_rolling_audio)class_rolling_audio->set_user_gain(object_gain);
+                if(remote_class_rolling_audio)remote_class_rolling_audio->set_user_gain(object_gain);
                 if(collision_audio)collision_audio->set_user_gain(object_gain);
                 if(trick_audio)trick_audio->set_user_gain(object_gain);
                 if(remote_trick_audio)remote_trick_audio->set_user_gain(sfx_gain); // its private MixMap does not carry the slider
@@ -18810,6 +18911,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(clothing_audio)clothing_audio->set_user_gain(object_gain);
                 if(treatment_audio)treatment_audio->set_user_gain(object_gain);
                 if(seams_audio)seams_audio->set_user_gain(object_gain);
+                if(remote_seams_audio)remote_seams_audio->set_user_gain(object_gain);
                 if(wheels_audio)wheels_audio->set_user_gain(object_gain);
                 if(wheel_skid_audio)wheel_skid_audio->set_user_gain(object_gain);
                 if(board_slide_audio)board_slide_audio->set_user_gain(object_gain);

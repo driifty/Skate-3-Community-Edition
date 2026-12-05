@@ -583,7 +583,7 @@ public:
     // (off)) / 32767, pitch(11) / 4096, azimuth raw(0) x 360 / 65535; an ended sound is freed.
     void update_hands(const std::array<bool, 2>& now, bool airborne, float dt, BoardRollingAudio& mixmap) {
         if (!banks_[0] && !engine_) return;
-        constexpr auto contacts = mixmap_keys::obj(1, 1, 0);
+        const auto contacts = contacts_obj_; // this state's Contacts (the second state's for another skater: make_remote)
         const auto level = mixmap.mix_level(contacts, 10), pitch = mixmap.mix_pitch(contacts, 11), raw = mixmap.mix_raw(contacts, 0);
         if (engine_) {
             // PlayHandGrabOnSound 824B8310 / PlayHandGrabOffSound 824B8448: the slot's splice replaced by the grab cue (in
@@ -1306,6 +1306,11 @@ public:
         }
         scuff_remaining_.fill(0.f);
         deck_cooldown_ = 0.f;
+        body_ring_ = {};      // another skater's body impacts, hands and deck are not this one's (the second state, 2026-12-05)
+        body_ring_at_ = 0;
+        body_cooldown_ = {};
+        hands_was_ = {};
+        deck_surface_tag_ = 0;
         engine_release_all();
         was_foot_down_.fill(false);
         was_on_foot_ = was_offboard_air_ = offboard_jump_active_ = was_falling_ = offboard_jump_held_ = false;

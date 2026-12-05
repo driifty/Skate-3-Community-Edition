@@ -1588,6 +1588,56 @@ out; the puppet is the smoother of the two.
 Test: `online_play_pose` (`playout_tests`: a rider at 61.5 ticks a second in runs of three, watched at 144 fps with frame times
 35% uneven: every frame's step is the frame's length at the sender's pace within 3%, none stopped or back).
 
+## Other players' sound: the rest of Contacts, Class_rolling, Class_Seams (2026-12-05, branch online-sync)
+
+User: "fix online audio client to client" (before: 2026-11-17, 11-24, 11-28, 11-30 above; BUGFIX_NOV30.md 6 listed what was left).
+
+**Measured.** A rider and a watcher on a local server, both writing their sound to a WAV (`--audio-out wav:`), both from a COPY of
+the user's sound save (SFX 10%). The watcher spectates the rider (`SKATE3_ONLINE_TEST_SPECTATE=1`), so the rider is the local player
+for the sound (SetLocalIndex) and the watcher's capture should be the rider's own. The two WAVs are lined up (file times, then their
+envelopes) and compared a second at a time; the logs' `CONTACTS_ENGINE` / `COLLISION_AUDIO` / `AEMS_*` lines count what played.
+
+**Before** (CE main 7b3e6254): the watcher played none of the rider's foot scrapes (71 on the rider), foot catches (17), board
+knocks or bail impacts, no Class_rolling and no Class_Seams. Where the rider's own sound was over -72 dBFS the watcher was 5.2 dB
+quieter (median), from -21.8 to +6.0 dB a second (sd 5.9), 7 of 28 seconds within 3 dB. On the surfaces Class_rolling plays
+(rolling ids 7, 8, 10..13) the other skater's board made no sound at all (the grain player has no voice there: volume 0).
+
+**Cause.** This game's own skater runs ten Contacts routines; the heard skater ran four (`update_landing`, `update_grind_contacts`,
+`update_offboard_foley`, `update_push_foley`). Class_rolling and Class_Seams were made for the local board only. And this game's
+record left what the missing routines read empty or wrong, so no game (a Skate 2 game's contacts.rs either) could play them.
+TU3 and the Skate 2 port run all of Contacts and Cracks for every attached skater (contacts.rs `update_params`, cracks.rs: none of
+them asks for the local player; only the score and the L4 sweeteners do).
+
+**The record** (main.cpp, the record fill; Skate 2's field meanings, presentation.rs `fill_skater_data`):
+- `is_left / right_foot_on_deck`: the foot's toe in the deck box (FillPhysOut_FeetDeckInteraction; left = part 15). It was "riding",
+  so no foot ever left the board. `foot_l / r_vel_deck_space`: the toe's velocity in the deck's space (Y = the catch's speed,
+  X / Z = the scrape's).
+- `is_grabbing_left / right`: the IK hand inside the padded deck box (the local hand grabs' test). INFERRED: limb 2 = left.
+- `averaged_deck_contact_force`, `deck_audio_surface_type`, `is_deck_in_contact`: the deck's knock (the four-tick maximum the local
+  sound reads) and its surface.
+- `averaged_skeleton_collision_info.contact_force[0..5]`: the six body regions' impacts of a bail, each the maximum of the last
+  three ticks (the record's floats travel on sample ticks, every third; an impact lasts one tick).
+
+**The heard skater** (main.cpp, the remote block):
+- `update_body`, `update_hands`, `update_deck`, `update_foot_taps`, `update_foot_scuffs` on the second Contacts, each from its
+  record field (a game that sends none plays none, as before). `update_hands` read the LOCAL Contacts object (a hard-coded
+  obj(1, 1, 0)): now the instance's own. `reset()` clears the body ring, the hands and the deck tag for the next skater.
+- Class_rolling: a second `AemsRollingAudio` on the second SkateBoard (`BoardRollingAudio::remote_class_rolling_updates` /
+  `remote_class_rolling_layers`, obj(1, 0, 1)): the trucks on surfaces 7, 8, 10..13 and the held layers 0 / 3 / 5.
+- Class_Seams: a second `AemsSeamsAudio` on the second Cracks (obj(1, 4, 1)): each wheel's surface (held off the ground), seam
+  pattern and world position from the record.
+
+**After**, the same run: foot catches 39 / 39, foot scrapes 102 (rider 111), hand grabs 8 / 8, deck knocks 7 / 7, body impacts 9
+(rider 11), seams playing. The watcher is 0.5 dB quieter (median; mean -0.3), from -4.3 to +3.3 dB a second (sd 2.1), 31 of 35
+seconds within 3 dB; per band (20-150, 150-600, 600-2500, 2500-8000, 8000+ Hz) +0.3 / -1.8 / -1.1 / -0.7 / -0.8 dB (before
++0.8 / -2.8 / -4.9 / -4.2 / -5.6).
+
+**Left** (not done): not spectating, another skater keeps TU3's distance mix (the MixMap's second state: its high-pass rises to
+1.1 kHz by 10 m and the rolling fades out near there; measured, not changed); only one other skater is heard at a time (TU3's
+second CSTATE_Player); the foot-drag loop (`foot_drag_audio`), the board rattle / squeaks / wheel skid classes, Treatments and
+the dark-landing flag stay the local skater's; against a real Skate 2 game (does it now play this port's catches and impacts)
+was not run; nobody has listened yet.
+
 ## Not done / open
 
 - How a Skate 2 Rust game DRAWS this port's skater was not seen (its capture mode cannot be used online): it takes
