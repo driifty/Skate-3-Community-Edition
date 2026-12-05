@@ -523,7 +523,8 @@ upstream on GitHub into here drifty should have some Shi about the skate 2 dlc m
 - NOT pushed (27 commits ahead of GitHub c7aeaa44). For a push: push_check against both private\online and private\tas.
 
 REALISTIC MOD: SKATER XL-STYLE PHYSICS SLIDERS, MANUAL CATCH, FLICK-SPEED TRICKS (2026-12-03, branch `realistic-mod`, worktree
-..\skate3-ce-realistic, side session of the CE main session; NOT COMMITTED; user: "make a full skatexl mod style physics sliders including
+..\skate3-ce-realistic, side session of the CE main session; MERGED INTO CE MAIN 2026-12-05 with Krinsher's tunables + values, user:
+"merge it into main", not pushed; user: "make a full skatexl mod style physics sliders including
 manual catch, grind maginitisation animation speed controller with the ability to set it so that the speed of the flick effects, have all
 this packed into a new mod called realistic mod", "add anything else as a toggle or slider you think could make the game more realistic
 towards a sxl style game but keep the flickit system no 2 analog stick bullshit")
@@ -547,8 +548,10 @@ towards a sxl style game but keep the flickit system no 2 analog stick bullshit"
   --realistic accepts preset=<built-in name>. Table: REALISTIC_MOD.md "Krinsher's values"; docs/MODDING.md, README.md credit.
   The worktree moved to .CLAUDE WORKSPACES\skate3-ce-realistic (2026-12-04): build\game and build\playtest re-configured there.
   Checked: ctest 238/238 (mods_builtin + realistic_screen load it), 24 hidden runs stock vs the preset (REALISTIC_MOD.md), the test
-  folder .TESTING BUILDS\Skate 3 Community Edition - Realistic refreshed = build 649573 (a hidden start applies the preset). Committed a7b6174b on realistic-mod (user: "Commit it"; the CE
-  main session merges).
+  folder .TESTING BUILDS\Skate 3 Community Edition - Realistic refreshed = build 649573 (a hidden start applies the preset). Committed a7b6174b on realistic-mod (user: "Commit it"),
+  main a07fdfc3 merged into the branch (2b400d0d; docs/MODDING.md mod-table row only), build clean, ctest 243/243
+  (-E world_query_candidate), then merged --no-ff into CE main on the user's "merge it into main" (2026-12-05). Not pushed;
+  build-dist\playtest not rebuilt. Worktree + branch kept.
 - New built-in mod `realistic-mod` / config `realistic_mod` (off by default): include/skate3/realistic_tuning.hpp (the tuning, stock
   defaults, its text form), modding/src/realistic_mod.cpp (request, presets), builtin_mods.cpp RealisticMod (Game Settings > Mods >
   Realistic Mod: Physics / Tricks & Catch / Grinds / Assists / Camera / Presets, values shown as "85 %").
