@@ -2698,10 +2698,12 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
   (also `--online-speed`): the PS3 game paces its frames on a 60 Hz period global, 16666 us (BLUS30464 0x0194FC94), which their
   RPCS3 trainer sets to 16410 us (byte 0x41 -> 0x40 at 0x0194FC96, 1.56%) and their S3Native comp menu to 16154 us (41 1A ->
   3F 1A, 3.17%). The real game online (research/ONLINE_SPEED.md, RECOVERED in TU3): OnlineNetwork::UpdateInputRate 82746FC0
-  sets the game timer to 62 Hz with another player in the session (each tick still 1/60 s), so 62 / 60 = 3.33% faster: game
-  time runs `online_speed_percent` (default 3.33) faster than the clock. Flags after `--config` override it. CONFIG lines in
-  the log report what was read. The `[dev]` section ("do not touch", testing settings): `online_speed_percent = 3.33` (default,
-  TU3's 62 / 60; also `--online-speed-percent P`), `debug_camera = on / off` (also `--debug-camera`) and the speed wobble
+  sets the game timer to 58 - 62 Hz with another player in the session (each tick still 1/60 s; 62 = 3.33% faster for normal
+  pings). Since 2026-12-05 the game time runs the Skate 2 port's Online Speed figure faster than the clock: 61.5 Hz
+  (`online_speed_percent`, default 2.5; research/ONLINE_SPEED.md "CE"). Flags after `--config`
+  override it. CONFIG lines in the log report what was read. The `[dev]` section ("do not touch", testing settings):
+  `online_speed_percent = 2.5` (default, 61.5 / 60; a file's 3.33, the old default, reads as 2.5; also `--online-speed-percent P`),
+  `debug_camera = on / off` (also `--debug-camera`) and the speed wobble
   tuning (HOST, 2026-11-12, research/SPEED_WOBBLE.md; defaults are TU3 and leave the run bit for bit as before):
   `speed_wobble_strength = 1` (0..5, also `--speed-wobble-strength X`: x on the mode's amplitude multiplier, so on the trucks'
   wobble, and on the SpeedWobble+36 the turn conditioner reads; 0 = no shake, though above the start speed the steering tilt is
@@ -2716,7 +2718,7 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
 - **Pad poll rate (config.ini [dev] `pad_poll_hz`, `--pad-poll-hz N`; 2026-11-18, research/PAD_POLL_RATE.md):** how often the
   scene loop reads the pad manager. `60` (default) = once per game tick, as TU3 reads the pad once per timer tick (RECOVERED:
   XamInputGetState's only caller chain ends in Sk8AppMan::TimerCallback 826D6098 on the timer thread): a frame that will run a
-  tick reads first, so each tick gets a fresh read (60 a second; 62 with online_speed; fewer in slow motion), and while the
+  tick reads first, so each tick gets a fresh read (60 a second; 61.5 with online_speed; fewer in slow motion), and while the
   game is held (menus, pause, the Free Play picker, the debug camera) a clock at the timer rate reads. `0` = every presented
   frame (the old behaviour: up to max_fps). Other values = that many reads a second on a plain clock (0..1000). Frames between
   reads keep the last read, so menus see each read once. The input delay line holds these reads; `--virtual-pad` scripts and
