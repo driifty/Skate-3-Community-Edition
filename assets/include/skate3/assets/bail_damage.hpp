@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 
 namespace skate3::assets {
 
@@ -33,6 +34,8 @@ public:
     // DamageBone 82DAE6F0 from outside the contacts (the heavy landing's feet, 82DADB48)
     void hit(unsigned index, float amount) { if (index < kBailBoneCount && amount > 0.f) damage(index, index, amount); }
     float damage_scale() const { return vault_damage_scale_; } // scoring_wipeouts layout +0xBFC
+    // ==== Realistic Mod ==== HOST: Krinsher's "Bone Breaking Multiplier" in place of +0xBFC (0.75) for the contacts' damage; none = TU3
+    void set_host_damage_scale(std::optional<float> scale) { host_damage_scale_ = scale; }
     BailDamageResult result() const;
 
 private:
@@ -46,6 +49,7 @@ private:
     std::array<float, kBailBoneCount> running_{}, peak_{};
     BailDamageConstants constants_;
     float vault_damage_scale_{};
+    std::optional<float> host_damage_scale_;
     void damage(unsigned index, unsigned source, float amount);
 };
 

@@ -18,7 +18,7 @@ carry over.
 | HUD Colours | `hud-colours` | `hud_colours` | Customizes HUD and menu text colour, glow colour, and glow strength. Pause-menu icons and trick metric strips use the glow swatch, and so do the SWITCH / FAKIE word beside the trick-score badge, the arrows either side of a setting's value and the segments of the sliders (Audio Settings, Edit Skater's Trucks and Wheels). The Mods > Other page follows both swatches too (its text, glow and arrows). The blue challenge arrows and race markers in the world take the glow colour (or the text colour when only that is picked). |
 | Media Controls | `media-controls` | `media_controls` | Off by default. The game's music controls play your own music: whatever plays in Windows (Spotify, a browser, any app your keyboard's media keys reach). In the LB quick menu, D-pad Left goes back a track and D-pad Right skips to the next, and LB + A plays or pauses. The now-playing popup shows the Windows track. Its rows: Now Playing (what Windows plays), Game Music (the game's own soundtrack: Muted, When Paused, On) and Now Playing Popup. See below. |
 | Better Party Play (was Party Play+) | `party-play-plus` | `party_play_plus` | Party Play for 1 to 4 players (1 to start with) with The Legend (your own skater) first in every player's list. The Party Play settings page (after the Challenge Map pick) also has Difficulty (Easy / Normal / Hardcore physics for the whole party, saved), for a 1-Up Round (All Rounds or one of its rounds, as many as the event has), for a Spot Battle Infinite Rounds (no last round; the pause menu's End Challenge ends the battle after the turn in play), Cutscenes (On / Off, saved) and each player's name (A on a player, saved); the mod's own page (Game Settings > Mods > Better Party Play) has the saved ones on one page too. Solo 1-Up plays 1-Up's own rules; no 3-2-1 before a run; LB + D-pad Up resets the round (1-Up: the run again; other events: the event again); one spawn per turn setup; alone, no ready screen between turns. The id and config key are unchanged. With your Skate 1 disc image set (`skate1_data`), Skate 1's local Spot Battles are on Party Play's Challenge Map too (the Spot Battle tab, under San Van), played on Skate 3's Spot Battle rules with Skate 1's spots, turn times and rounds (Drifty). A skips a Party Play cutscene. |
-| Realistic Mod | `realistic-mod` | `realistic_mod` | Off by default. Skater XL-style physics for your own skater with the Flick-It controls kept (one stick does the tricks, never two): gravity, pop height, push strength, top speed, rolling friction, carve, air spin, board weight, landing tolerance, powerslide friction and manual wobble sliders; trick speed, or the speed of your flick setting the trick's speed; Manual Catch; grind magnetism; the auto revert, air auto-align, grind air assist and auto push assists; the follow camera's height, distance and field of view; built-in presets (Realistic, where the mod starts, and Skate 3 Default) and your own saved as preset files. Demos and TAS runs keep their own settings; online play is always stock. See [Realistic Mod](#realistic-mod). |
+| Realistic Mod | `realistic-mod` | `realistic_mod` | Off by default. Skater XL-style physics for your own skater with the Flick-It controls kept (one stick does the tricks, never two): gravity, pop height, push strength, top speed, rolling friction, carve, air spin, board weight, landing tolerance, powerslide friction and manual wobble sliders; trick speed, or the speed of your flick setting the trick's speed; Manual Catch; grind magnetism; the auto revert, air auto-align, grind air assist and auto push assists; the follow camera's height, distance and field of view; built-in presets (Realistic, where the mod starts, Skate 3 Default and Krinsher Realistic) and your own saved as preset files; Krinsher's Tunables (the sliders and switches of his realistic mod, the Reflipped table, credited). Demos and TAS runs keep their own settings; online play is always stock. See [Realistic Mod](#realistic-mod). |
 | Regular Board Catch | `regular-board-catch` | `regular_board_catch` | Off by default. In your natural regular stance, the automatic board catch out of an off-board jump only takes a jump already headed for the deck, so a board that is merely near does not pull you off your jump. Goofy, held-board mounts and hippy jumps keep the stock catch. From Drifty's `mount-assist` branch (a Lua drop-in there). |
 | Skater Trail | `skater-trail` | `skater_trail` | A glowing neon trail behind your board, like the trail behind a leader you follow. Starts off. Its colour (your HUD colour by default, or one of 16), length (2 to 20 m), thickness and whether it lights the ground are its rows. |
 | Weather | `weather` | `weather` | Snow, rain and thunderstorms, cloudy and sunny days, or Random Weather (another weather every few minutes, snow only now and then). Needs the Graphics Overhaul on: without it its entry in Game Settings > Mods is greyed out (Weather (Needs Graphics Overhaul)) and nothing is drawn. The overhaul can be on with the weather off. See [Weather](#weather). |
@@ -143,7 +143,7 @@ straight away.
 - A slider for each value: drag it, or roll the mouse wheel over it for one step. Right click or double click puts back Skate 3's
   own value, which is the mark on the track. A value that differs from Skate 3's is shown in orange.
 - A switch for each on/off setting: click the row.
-- **Presets**: the built-in Realistic and Skate 3 Default, then your saved presets. The one your settings match is marked
+- **Presets**: the built-in Realistic, Skate 3 Default and Krinsher Realistic, then your saved presets. The one your settings match is marked
   "current". **Load** uses the preset you picked (a double click does too). **Save** writes your settings under the name typed in
   the box (Enter saves too). With the box empty, Save writes over the saved preset you picked. If the name is taken, the button
   turns into **Replace**: click it again to write over it. **Delete** removes the picked saved preset's file (click twice).
@@ -198,6 +198,8 @@ Without a mouse, **Pad Settings** on the mod's page has the same settings as lis
   auto push, and a lower, wider camera. Grinds need a truer line than in Skate 3 (an ollie that only just reaches a rail no longer
   snaps onto it): raise Grind Magnetism if you want Skate 3's reach back.
 - **Skate 3 Default** sets every value back to the game's own (the mod stays on).
+- **Krinsher Realistic** is Krinsher's own Realistic set from his table: his tunables at his values, the percentage sliders at
+  100 % (see [Krinsher's Tunables](#krinshers-tunables)).
 - In the window: pick one and press **Load**. In Pad Settings > Presets: press A on it. You can change any row afterwards.
 - Saving: the window's **Save** (above), or in Pad Settings > Presets **Save New Preset** (a name you type: letters, digits and
   spaces). There, **Saved Preset** picks one of your saved presets and **Load Preset** uses it.
@@ -227,6 +229,38 @@ Recordings and online:
 - **Online.** Online play always uses stock Skate 3 physics. Each player's game simulates only its own skater, so a tuned skater
   would be playing by different rules from everyone else.
 - **Party Play.** Party Play uses the mod's settings for the whole party (it is one skater, so every player gets the same physics).
+
+### Krinsher's Tunables
+
+The **Tunables** tab of the settings window (and **Pad Settings > Krinsher's Tunables** on a pad) holds Krinsher's sliders and switches.
+They come from his Skate 3 realistic mod: every slider and switch in the Tunables group of his Cheat Engine table *Reflipped*
+(made by Krinsher & matt for the PS3 game under RPCS3) that this port has a value for. Thanks, Krinsher.
+
+- **The groups:** Pop & Plants, Grind, Riding, Gravity, On Foot, Ragdoll, Hall of Meat, Animation, Camera, and Look & Misc. A group's
+  rows keep his names and his sub-groups (Pop height, Footplant, Hippy jump, the five Hall of Meat poses and so on).
+- **How the numbers read:** each slider shows the game's own number, not a percentage. For example, High pop height reads 1.71 and
+  Fall damage reads 11.2. The mark on the track is the game's value, and right click or a double click puts it back.
+- **Sliders that read 1.00:** these multiply the game's own value. This is used where his table has no number for the setting, or where
+  it covers a curve or a set of numbers (Grind friction 1 and 2, Jump Forward Amount, Far Cam, the clip speeds).
+- **They work with the percentage sliders:** Krinsher's Gravity, Push force and Push top speed multiply with the Gravity, Push Strength
+  and Top Speed percentages, and his Spin speed multiplies with Air Spin Speed.
+- **Presets:** a preset file lists the tunables you changed as `k.<key>` lines, in the game's numbers, with his name as a comment.
+  For example `k.high_pop	2.1	# High pop height`.
+- **Krinsher Realistic** (a built-in preset, under Presets in the window and on the pad page): his own Realistic set, the values his
+  table's Ctrl+R hotkeys write and the switches Ctrl+R turns on. The percentage sliders stay at 100 %. Most numbers are his as they are
+  (Gravity -12.5, Push top speed 15, Fall damage 4.5, Jump Height 12.5 ...). Where this port's slider measures something other than his
+  number, it holds the same change: his Pinch amount goes 0.25 -> 0.4 (x1.6), so here 40 -> 64. Three are stand-ins: **Bail timer** 120
+  (his 9999 means "never by itself"; his Hall of Meat Bail Timer, 100 s, puts you back either way), **Camera Shake Multiplier** 5 (his
+  change is x75, past the slider; his set turns the speed shake off anyway) and **Jog Speed** 4 (his walk is 1 and his own jog-button
+  script raises it to 4; this port has no jog button). General friction slow stays the game's own: his Vanilla number for it is 0, so
+  his change cannot be read as one of this port's.
+- **Demos and TAS runs** record them like everything else. Online play is stock, as always.
+
+What his table has that this port does not: the readouts (Current speed, the Ground Detections times), the switches that only turn his
+own scripts on (Movement Speeds, Jog), the Replay zoom limits (Community Edition already unlocks the zoom), the loading-symbol colours,
+Difficulty, Hall Of Meat Mode and Camera Angle (Game Settings has them), the dropper camera ids, Skate 2 Ragdoll, and the Hall of Meat
+screen effects (bone x-ray, its colours and brightness). This port does not draw those effects. The same goes for the open-world depth
+of field, the x-ray fade and the water normal size. The research notes list each one: research/modding/REALISTIC_MOD.md.
 
 ## Graphics Overhaul's menus
 

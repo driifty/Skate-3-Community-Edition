@@ -208,6 +208,7 @@ public:
     void set_tuning(GodHandTuningKey);           // 0x8288B6A0
     GodHandTuningKey tuning_key() const { return key_; }
     const GodHandTuning& tuning() const { return tunings_[static_cast<std::size_t>(key_)]; }
+    float host_camera_speed = 1.f; // ==== Realistic Mod ==== x the camera's yaw / pitch / zoom rates (Krinsher's "Object dropper cam speed")
     void set_options(std::uint8_t flags, float cursor_speed); // 0x8288DC58
     void set_lock_flags(std::uint32_t flags) { lock_ = flags; } // FE 0x825C9580 -> +6000
     void set_validity_flags(bool colouring, bool check_always); // 0x8288DBC8 (cursor+12 / +13)

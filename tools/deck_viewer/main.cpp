@@ -2863,8 +2863,23 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::string realistic_window_script;                   // --realistic-window "F:command;...": the settings window's test input (realistic_screen.hpp)
         std::optional<std::pair<std::uint64_t,skate3::RealisticTuning>> realistic_later; // --realistic-later TICK TEXT (test switch)
         // Processed2648 (TU3's typed gravity, -9.8) and the profile's gravity words read outside the lab, x the player's gravity
-        const auto realistic_gravity_y=[&]{const float g=std::bit_cast<float>(0xC11CCCCDu);return realistic_now.on&&realistic_now.gravity!=1.f?g*realistic_now.gravity:g;};
-        const auto realistic_gravity_k=[&]{return realistic_now.on?realistic_now.gravity:1.f;};
+        // the world gravity on the player: the Gravity percentage x Krinsher's "Gravity" (-9.8 = 1), and in a bail (state 300) x his
+        // "Bail Gravity/Object Gravity"
+        bool realistic_bailing=false; // the player is in a bail this tick (control_tick)
+        const auto realistic_gravity_k=[&]{
+            if(!realistic_now.on)return 1.f;
+            const float k=realistic_now.gravity*realistic_now.tune_ratio(skate3::Tune::gravity);
+            return realistic_bailing?k*realistic_now.tune_ratio(skate3::Tune::bail_gravity):k;};
+        const auto realistic_gravity_y=[&]{const float g=std::bit_cast<float>(0xC11CCCCDu);const float k=realistic_gravity_k();return k!=1.f?g*k:g;};
+        // ==== Realistic Mod ==== Krinsher's pop heights (the ollie kernel's physics_mode words: +64 manual, +68 low / JumpMinHeight, +72 high /
+        // JumpMaxHeight, the body's centre target over the ground) and Side Ollie Force (physics_jump JumpAdjustXFactor, cache word 1692), on
+        // the player's jump inputs (lab.jump_inputs, a copy each jump)
+        const auto realistic_jump=[&](skate3::research::GroundJumpInputs& in){
+            const auto& t=realistic_now;if(!t.on)return;
+            const auto scale=[&](std::uint32_t& w,skate3::Tune id){if(t.tuned(id))w=std::bit_cast<std::uint32_t>(std::bit_cast<float>(w)*t.tune_ratio(id));};
+            scale(in.mode[64/4],skate3::Tune::manual_pop);scale(in.mode[68/4],skate3::Tune::low_pop);scale(in.mode[72/4],skate3::Tune::high_pop);
+            scale(in.settings[1692/4],skate3::Tune::side_ollie);
+        };
         std::optional<std::set<std::string>> demo_signups; // ==== demo files v2 ==== a played demo's sign-up characters ("set lw_signups")
         // The world the off-board skater and a respawn read is a copy, rebuilt on a worker ~250 ms after a prop moves or comes to
         // rest and swapped in when it is ready: by the clock, so on another tick every run (MEASURED: 13 swaps in a recording, none
@@ -3376,8 +3391,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 for(std::string item;std::getline(items,item,',');){
                     const auto eq=item.find('=');if(eq==std::string::npos){if(item!="stock"&&!item.empty())throw std::invalid_argument("--realistic expects key=value,...: "+item);continue;}
                     const auto key=item.substr(0,eq),value=item.substr(eq+1);bool known=false;
+                    if(key=="preset"){ // a built-in preset by name ("preset=Krinsher Realistic"), the items after it change it
+                        for(const auto& p:skate3::modding::realistic_presets())if(value==p.name){t=p.tuning;known=true;}
+                        if(!known)throw std::invalid_argument("--realistic: no built-in preset called "+value);
+                        continue;}
                     for(const auto& fld:skate3::RealisticTuning::float_fields())if(key==fld.key){t.*fld.field=std::stof(value);known=true;}
                     for(const auto& fld:skate3::RealisticTuning::flag_fields())if(key==fld.key){t.*fld.field=value=="1"||value=="on";known=true;}
+                    if(key.starts_with("k."))for(std::size_t ti=0;ti<skate3::kTuneCount;++ti)if(key.compare(2,std::string::npos,skate3::tune_info()[ti].key)==0){ // Krinsher's tunables: the game's number
+                        t.tunes[ti]=skate3::tune_info()[ti].toggle?(value=="1"||value=="on"?1.f:0.f):std::stof(value);known=true;}
                     if(!known)throw std::invalid_argument("--realistic: no setting called "+key);
                 }
                 if(later)realistic_later.emplace(later_tick,t);else realistic_cli=t;
@@ -8333,6 +8354,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(t.manual_wobble!=1.f){g.manual_.procedural_noise_scale*=t.manual_wobble;g.manual_.animation_noise_scale*=t.manual_wobble;} // the manual's wobble
             if(!t.auto_revert)g.straighten_.strength=0.f;
             if(!t.auto_push)g.auto_push_enabled=false;
+            // Krinsher's tunables on the ground settings (the game's own numbers; x their ratio to stock)
+            using skate3::Tune;
+            if(t.tuned(Tune::push_force))for(auto& v:g.propulsion.mode_speed_changes)v*=t.tune_ratio(Tune::push_force); // MaxPushDVStart / End 1.5
+            if(t.tuned(Tune::push_top_speed))g.propulsion.maximum_pushable_speed*=t.tune_ratio(Tune::push_top_speed); // MaxPushableSpeed 8.5
+            g.speed.host_friction={t.tune_ratio(Tune::friction_slow),t.tune_ratio(Tune::friction_medium)}; // FrictionVsSpeedNew below / over 5 m/s
+            g.speed.host_steep_friction={t.tune_ratio(Tune::ditch_slow),t.tune_ratio(Tune::ditch_medium)}; // ... on steep ground
+            if(t.tuned(Tune::vert_force))g.speed.positive_gain*=t.tune_ratio(Tune::vert_force); // physics_speed_conservation GeneralAmount 0.25
+            if(t.tuned(Tune::vert_gravity)){const float k=t.tune_ratio(Tune::vert_gravity);g.speed.gravity*=k;g.speed.maximum_gravity_acceleration*=k;} // Gravity 9.8 (its cap 7 in step)
+            if(t.tuned(Tune::pump_force))g.unintentional_pump_scalar*=t.tune_ratio(Tune::pump_force); // UnintentionalPumpScalar (the automatic pump)
         };
         if(game_owner){ground_settings=gr::Settings::load(graph->collections(),gs::physics_mode_key(physics_mode),"smooth");lab.set_force_point_y_offset(host_deck_force_offset?graph->collections().real("physicsdeck","default","DeckForceYOffset"):ground_settings->force_point_y_offset);
             ground_settings_stock=ground_settings;} // ==== Realistic Mod ==== (realistic_ground)
@@ -10356,6 +10386,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 ground_animation_jump.reset(); // 82D33E30 recalculates the GroundJump every update
                 if((flags_2468&0x0040'0000u)!=0u){ // 82D33E30 jump branch on the edge-filtered `jump`: 82D93618
                     auto in=lab.jump_inputs(physics_mode); // AnimationProfile physics_mode
+                    realistic_jump(in); // ==== Realistic Mod ==== (stock: untouched)
                     const auto& deck=lab.body();
                     const rf::V4 velocity_400=deck_v4(8);
                     const auto put=[&](unsigned byte,float x,float y,float z){in.processed[byte/4]=std::bit_cast<std::uint32_t>(x);in.processed[byte/4+1]=std::bit_cast<std::uint32_t>(y);in.processed[byte/4+2]=std::bit_cast<std::uint32_t>(z);};
@@ -11016,7 +11047,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                              bit4=running?custom_set.has(running->id)&&running->family=="hall_of_meats":menu->game_settings().hom_mode==1;}}
                         const bool slowmo=bit4&&hom_bonus->broken_bone_slowmo();
                         if(slowmo&&!hom_camera_slowmo)std::cout<<"HOM broken-bone slow motion (camera WipeOut.SlowMo, shake) at tick "<<lab.ticks()<<'\n';
-                        hom_camera_slowmo=slowmo;
+                        hom_camera_slowmo=slowmo&&!(realistic_now.on&&realistic_now.tune_on(skate3::Tune::no_bone_slowmo)); // (==== Realistic Mod ==== Disable Bone Breaking Slowmo)
                     }
                     { // TU3's trick display update 82666BC0: when the sequence multiplier changes it posts UpdateMultiplier to the
                       // movie and, on reaching exactly x2 or x3, plays fe multiplyer_2 (1A67C3E0'088AC43D) / multiplyer_3
@@ -11164,7 +11195,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(realistic_trace){const auto& d=lab.body(); // ==== Realistic Mod ==== measurement line (--realistic-trace)
                 std::cout<<"RT "<<lab.ticks()<<" s "<<rf::state_value(state)<<" p "<<f(d[4])<<' '<<f(d[5])<<' '<<f(d[6])<<" v "<<f(d[8])<<' '<<f(d[9])<<' '<<f(d[10])
                          <<" up "<<f(d[20])<<' '<<f(d[21])<<' '<<f(d[22])<<" fw "<<f(d[24])<<' '<<f(d[25])<<' '<<f(d[26])<<" w "<<f(d[12])<<' '<<f(d[13])<<' '<<f(d[14])
-                         <<" rate "<<(graph?graph->realistic_trick_rate():1.f)<<" flick "<<(graph?graph->realistic_flick_strength():1.f)<<" tree "<<graph_tree_name<<'\n';}
+                         <<" rate "<<(graph?graph->realistic_trick_rate():1.f)<<" flick "<<(graph?graph->realistic_flick_strength():1.f);
+                if(lab.skater()){const auto& c=lab.skater()->com.centre_of_mass;std::cout<<" com "<<rf::bits(c[0])<<' '<<rf::bits(c[1])<<' '<<rf::bits(c[2]);} // the skater's physical COM
+                std::cout<<" tree "<<graph_tree_name<<'\n';}
             if(pos_trace!=0u&&lab.ticks()%pos_trace==0u){const auto& d=lab.body();
                 std::cout<<"POS tick "<<lab.ticks()<<" | deck "<<f(d[4])<<','<<f(d[5])<<','<<f(d[6])<<" velocity "<<f(d[8])<<','<<f(d[9])<<','<<f(d[10])
                          <<" forward "<<f(d[24])<<','<<f(d[25])<<','<<f(d[26])<<" state "<<rf::state_value(state);
@@ -11302,6 +11335,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             place_skater();
             if(air==Air::takeoff&&out.jump.jump){
                 auto in=lab.jump_inputs(physics_mode); // AnimationProfile physics_mode
+                realistic_jump(in); // ==== Realistic Mod ==== (stock: untouched)
                 const auto& deck=lab.body();
                 const auto put=[&](unsigned byte,float x,float y,float z){in.processed[byte/4]=std::bit_cast<std::uint32_t>(x);in.processed[byte/4+1]=std::bit_cast<std::uint32_t>(y);in.processed[byte/4+2]=std::bit_cast<std::uint32_t>(z);};
                 // Other processed-input fields remain the old HOST values.
@@ -13617,8 +13651,90 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // ==== Realistic Mod ==== realistic_now into the player's simulation, each value from its stock copy (taken at the first change).
         // Stock tuning = every stock value put back, exactly. The player's objects only: Reda, the ghosts and the living world have their own.
         struct RealisticStock{bool taken=false;float grind_lock=0.f,known_air_spin=0.f;std::optional<gaa::Settings> grind_air;
-            std::optional<sr::SlideStock> slide;std::array<float,5> bad_landing_scale{};std::array<bool,5> check_bad_landing{};float max_deck_error=0.f;};
+            std::optional<sr::SlideStock> slide;std::array<float,5> bad_landing_scale{};std::array<bool,5> check_bad_landing{};float max_deck_error=0.f;
+            // Krinsher's tunables: the player's owners' own settings, as loaded (realistic_apply puts them back, then tunes them)
+            std::optional<pl::FootplantSettings> footplant;std::optional<pl::BonelessSettings> boneless;
+            std::optional<decltype(obo::Owner::settings)> offboard_settings;std::optional<decltype(obo::Owner::gravity)> offboard_gravity;
+            std::optional<decltype(obo::Owner::landing_runtime.settings)> landing_settings;
+            std::optional<decltype(wpo::Owner::s)> wipeout_settings;};
         RealisticStock realistic_stock;
+        // ==== Realistic Mod ==== Krinsher's tunables (skate3/realistic_tunables.inc; research/modding/REALISTIC_MOD.md "Krinsher's tunables"):
+        // the player's own owners, each from its stock copy (taken the first time), then the tunables that differ from stock. A ratio
+        // (tune_ratio) scales the port's own number where his is one of several or the same quantity; a value (tv) is set where it is that
+        // number itself.
+        const auto realistic_krinsher=[&]{
+            using skate3::Tune;
+            const auto& t=realistic_now;auto& st=realistic_stock;
+            const auto r=[&](Tune id){return t.tune_ratio(id);};
+            const auto tv=[&](Tune id,float stock){return t.tuned(id)?t.tune(id):stock;};
+            // grind (the player's ViewerGrind runtime)
+            if(grind){gro::gr::RuntimeSettings::HostTuning h;
+                h.friction=r(Tune::grind_friction_2);h.friction_time=r(Tune::grind_friction_1);h.pin=r(Tune::pinch);h.centre=r(Tune::center_5050);
+                h.pop_out={r(Tune::grind_pop_out),r(Tune::lip_pop_out),r(Tune::tip_pop_out)};h.release_lift=r(Tune::exit_grind_height);
+                h.lock_in=r(Tune::lock_in);h.foot_pressure=r(Tune::foot_pressure);grind->set_host(h);}
+            // the landing / grind search cones (Ramp/Grind Magnet: x the cones' degrees-to-radians)
+            if(trajectory)trajectory->set_host_cone_scale(r(Tune::ramp_magnet));
+            // plants: Footplant Damage (max descending speed 10), Footplant Forever (release outward speed 2), No Comply Pop (the
+            // boneless curve 0, up to 3 m/s), Footplant/No Comply Speed (the launch's forward floor 1.92)
+            if(plants){if(!st.footplant){st.footplant=plants->footplant.settings;st.boneless=plants->boneless_settings;}
+                plants->footplant.settings=*st.footplant;plants->boneless_settings=*st.boneless;
+                plants->footplant.settings.max_descending_speed=tv(Tune::footplant_damage,st.footplant->max_descending_speed);
+                plants->footplant.settings.release_outward_speed=tv(Tune::footplant_forever,st.footplant->release_outward_speed);
+                if(t.tuned(Tune::nocomply_pop))for(auto& y:plants->boneless_settings.curves[0].y)y*=r(Tune::nocomply_pop);
+                plants->boneless_settings.host_forward_floor=tv(Tune::nocomply_speed,1.92f);}
+            // off-board: Gravity 2 (its gravity), Jumping Gravity, Jump Height / Forward, jog / run / sprint, the stride thresholds, the
+            // hippy jump (height, gravity, the landing speed that bails) and the landing helper (BodySpinDeltaAuto)
+            if(offboard){if(!st.offboard_settings){st.offboard_settings=offboard->settings;st.offboard_gravity=offboard->gravity;st.landing_settings=offboard->landing_runtime.settings;}
+                auto& o=*offboard;o.settings=*st.offboard_settings;o.controller.settings=st.offboard_settings->controller;o.landing_runtime.settings=*st.landing_settings;
+                const float g2=r(Tune::gravity_2);o.gravity={st.offboard_gravity->x*g2,st.offboard_gravity->y*g2,st.offboard_gravity->z*g2};
+                o.host_jump_gravity_k=r(Tune::jump_gravity);
+                o.settings.air_launch.jump_height*=r(Tune::jump_height);o.settings.air_launch.jump_speed_scalar*=r(Tune::jump_forward);
+                auto& mi=o.controller.settings.movement_intent; // (the Biped controller's own copy is the one it reads)
+                if(t.tuned(Tune::jog_speed))for(auto& y:mi.normal_speed.y)y*=r(Tune::jog_speed);
+                if(t.tuned(Tune::run_speed))for(auto& y:mi.sprint_speed.y)y*=r(Tune::run_speed);
+                mi.sprint_time_cap*=r(Tune::sprint_timer);
+                mi.host_always_sprint=t.on&&t.tune_on(Tune::infinite_sprint);
+                mi.host_stop_rate=tv(Tune::stops_running,5.f);mi.host_thresholds={r(Tune::start_jog),r(Tune::stops_running_fast)};
+                o.landing_runtime.settings.maximum_landing_speed=tv(Tune::hippy_damage,st.landing_settings->maximum_landing_speed);
+                o.landing_runtime.settings.automatic_delta=tv(Tune::landing_helper,st.landing_settings->automatic_delta);
+                o.landing_runtime.host_hippy_two_g=tv(Tune::hippy_height,19.6f);o.landing_runtime.host_hippy_gravity_k=r(Tune::hippy_gravity);}
+            // the bail (wipeout->s, the player's copy): fall damage, the bail's length, muscles, drive fade, bracing, the ragdoll's
+            // forces / alignment / friction / bounce / drag, and the five Hall of Meat poses
+            if(wipeout){if(!st.wipeout_settings)st.wipeout_settings=wipeout->s;
+                auto& s=wipeout->s;const auto& w=*st.wipeout_settings;s=w;
+                s.requests.air.max_landing_speed=tv(Tune::fall_damage,w.requests.air.max_landing_speed);
+                s.recovery.minimum_time=w.recovery.minimum_time*r(Tune::bail_timer);s.recovery.minimum_settled=w.recovery.minimum_settled*r(Tune::bail_timer);
+                s.recovery.maximum_time=tv(Tune::hom_bail_timer,w.recovery.maximum_time);
+                for(auto& x:s.drives.strength)x*=r(Tune::muscle);
+                s.weights.remove_drives_time=tv(Tune::tweak_damping,w.weights.remove_drives_time);
+                s.weights.collision_step=tv(Tune::self_preservation,w.weights.collision_step);
+                s.host_no_forces=t.on&&t.tune_on(Tune::no_forces);
+                s.host_drag_scale=r(Tune::ragdoll_damping);
+                s.host_friction={r(Tune::friction_upper),r(Tune::friction_mid),r(Tune::friction_lower)};
+                s.host_restitution={t.tuned(Tune::rebound_upper)?std::optional<float>(t.tune(Tune::rebound_upper)):std::nullopt,
+                                    t.tuned(Tune::rebound_legs)?std::optional<float>(t.tune(Tune::rebound_legs)):std::nullopt};
+                const bool writhe=t.on&&t.tune_on(Tune::writhe),no_align=t.on&&t.tune_on(Tune::no_alignment),no_align2=t.on&&t.tune_on(Tune::no_alignment_2);
+                for(std::size_t i=0;i<s.profiles.size();++i){auto& p=s.profiles[i];const auto& q=w.profiles[i];
+                    if(writhe){p.roll_on_ground=true;if(!(q.ground_roll_torque>0.f))p.ground_roll_torque=tv(Tune::writhe_amount,0.5f);}
+                    if(q.ground_roll_torque>0.f)p.ground_roll_torque=q.ground_roll_torque*r(Tune::writhe_amount);
+                    if(no_align){p.torque_distance=0.f;p.host_no_horizontal=true;}
+                    if(no_align2)p.ground_align_torque=0.f;}
+                // the poses: 0 free_fall (Gliding), 1 cannon_ball, 2 judo_kick, 3 swan_dive (Spread Eagle), 4 torpedo
+                const auto pose=[&](std::size_t i,Tune cap,Tune back,Tune fwd){auto& p=s.profiles[i];const auto& q=w.profiles[i];
+                    p.drift_maximum_speed=tv(cap,q.drift_maximum_speed);p.drift_forward=tv(fwd,q.drift_forward);
+                    if(t.tuned(back)||t.tuned(fwd))p.host_drift_backward=tv(back,q.drift_forward);};
+                pose(0,Tune::glide_cap,Tune::glide_back,Tune::glide_fwd);pose(1,Tune::cannon_cap,Tune::cannon_back,Tune::cannon_fwd);
+                pose(2,Tune::judo_cap,Tune::judo_back,Tune::judo_fwd);pose(3,Tune::spread_cap,Tune::spread_back,Tune::spread_fwd);
+                pose(4,Tune::torpedo_cap,Tune::torpedo_back,Tune::torpedo_fwd);
+                s.profiles[0].forward_spin=tv(Tune::fall_spin_fb,w.profiles[0].forward_spin);
+                s.profiles[0].torque_velocity=tv(Tune::fall_spin,w.profiles[0].torque_velocity);
+                s.profiles[0].drift_drag=tv(Tune::slow_fall,w.profiles[0].drift_drag);
+                s.profiles[3].drift_drag=tv(Tune::slow_fall_spread,w.profiles[3].drift_drag);
+                s.profiles[3].sideways_spin=tv(Tune::helicopter,w.profiles[3].sideways_spin);
+                s.profiles[4].sideways_spin=tv(Tune::torpedo_spin,w.profiles[4].sideways_spin);}
+            // Bone Breaking Multiplier (the bail damage's +0xBFC)
+            stats_feed.set_host_damage_scale(t.tuned(Tune::bone_break)?std::optional<float>(t.tune(Tune::bone_break)):std::nullopt);
+        };
         const auto realistic_apply=[&]{
             const auto& t=realistic_now;
             const auto k=[&](float v){return t.on?v:1.f;}; // a multiplier in effect (1 with the mod off)
@@ -13632,8 +13748,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                          <<", max deck error "<<st.max_deck_error<<" rad, gravity "<<f(profile.simulation[37])<<'\n';}
             const auto& st=realistic_stock;
             // gravity (the lab's bodies, the COM trajectory, Processed2648 below) and pop
-            lab.set_realistic(k(t.gravity),k(t.pop));
-            physics_air.set_gravity_scale(k(t.gravity));
+            // (Krinsher's "Gravity" multiplies the percentage; his "General pop height", the ollie kernel's -2 in sqrt(-2 g h), scales the
+            // rise the same way the Pop Height percentage does)
+            lab.set_realistic(realistic_gravity_k(),k(t.pop)*t.tune_ratio(skate3::Tune::general_pop));
+            physics_air.set_gravity_scale(realistic_gravity_k());
             // push, top speed, rolling friction, auto revert, auto push (realistic_ground)
             realistic_ground();
             // carve, PhysicsAir spin, trick speed, flick speed, Manual Catch
@@ -13652,6 +13770,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(k(t.powerslide_friction)!=1.f){for(auto& surface:slide_revert->slide.surfaces)for(auto& y:surface.speed_to_force.y)y*=t.powerslide_friction;
                     // the wheels' static / dynamic friction on the surface while sliding (82D3A900 sets them on all four wheels): the braking
                     for(auto& m:slide_revert->slide.materials)for(std::size_t w=0;w<2;++w)m[w]=std::bit_cast<std::uint32_t>(std::bit_cast<float>(m[w])*t.powerslide_friction);}}
+            realistic_krinsher(); // Krinsher's tunables on the grind, plants, off-board and bail owners (before the landing tolerance below)
             // landing tolerance: the bad-landing check's angle / impact limits (x tolerance; below 100 % the check runs in every mode) and
             // the ground deck-angle error a landing may have
             if(wipeout){for(std::size_t m=0;m<5;++m){auto& mode=wipeout->s.modes[m];mode.bad_landing_scale=st.bad_landing_scale[m];mode.check_bad_landing=st.check_bad_landing[m];
@@ -13677,6 +13796,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         };
         const auto control_tick = [&](float push,float steer,bool brake=false) {const skate3::viewer::frame_profile::Scope profile_control(skate3::viewer::frame_profile::control_tick);
             realistic_sync(); // ==== Realistic Mod ====
+            if(const bool bailing=rf::state_category(state)==300u;bailing!=realistic_bailing){ // ==== Realistic Mod ==== Bail Gravity in / out of a bail
+                realistic_bailing=bailing;
+                if(realistic_now.tuned(skate3::Tune::bail_gravity))
+                    lab.set_realistic(realistic_gravity_k(),(realistic_now.on?realistic_now.pop:1.f)*realistic_now.tune_ratio(skate3::Tune::general_pop));}
             { // ==== camera ==== Update1's dispatch of the posted cMsgSetSimRate (OnRequestSetSimRate 82857EC8); online speed = the network game's 1/60
                 sim_rate.dispatch(online_speed);
                 if(sim_rate.timer_hz()!=sim_rate_logged_hz&&(sim_rate_log||sim_rate.timer_hz()==60||sim_rate_logged_hz==60))
@@ -13938,13 +14061,22 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // ==== high camera ==== the Options Camera Angle (GameSettings +0xBC = ProfileBackEnd +188), which CameraManager 8252FEB0 copies
             // into the camera globals every update: Default_cameragraph runs CameraLow (0) or CameraHigh (1).
             s.camera_type=static_cast<unsigned>(menu?menu->game_settings().camera_angle:menu_options.settings.camera_angle)==1u?1u:0u;
+            if(realistic_now.on){ // ==== Realistic Mod ==== Krinsher's "Skate 2 Hall Of Meat Camera (For Low / High Camera)": hold one camera
+                if(realistic_now.tune_on(skate3::Tune::hom_cam_low))s.camera_type=0u;else if(realistic_now.tune_on(skate3::Tune::hom_cam_high))s.camera_type=1u;}
             camera_was_air=host_trajectory;
             ++camera_ticks;
             camera_previous2=camera_previous;camera_previous=camera_current;
             camera_rig->set_host_framing(realistic_now.on?realistic_now.camera_height:1.f,realistic_now.on?realistic_now.camera_distance:1.f); // ==== Realistic Mod ==== the follow camera's height and distance (1 / 1 = TU3)
+            { // ==== Realistic Mod ==== Krinsher's camera: the speed shake (off: Remove Very High Speed Camera Effects), its frequency, the
+              // off-board stick's tilt and turn speeds, Far Cam
+                using skate3::Tune;const auto& t=realistic_now;
+                camera_rig->set_host_shake(t.on&&t.tune_on(Tune::no_speed_fx)?0.f:t.tune_ratio(Tune::shake_mult),t.tune_ratio(Tune::shake_speed),
+                                           t.tune_ratio(Tune::offboard_v_speed),t.tune_ratio(Tune::far_cam));
+                camera_rig->set_host_orbit(t.tune_ratio(Tune::offboard_h_speed));}
             camera_rig->update(s,static_cast<float>(lab.timestep()));camera_current=camera_rig->view();
             camera_current.fov_y=playtest_config::scaled_fov(camera_current.fov_y,g_session_fov_percent.value_or(fov_percent));
             if(realistic_now.on&&realistic_now.camera_fov!=1.f)camera_current.fov_y=std::min(2.f*std::atan(std::tan(camera_current.fov_y*0.5f)*realistic_now.camera_fov),2.96f); // ==== Realistic Mod ==== field of view (as scaled_fov: the tangent scaled) // ==== field of view ==== Video Settings (100 = TU3)
+            if(realistic_now.tuned(skate3::Tune::fov))camera_current.fov_y=std::min(2.f*std::atan(std::tan(camera_current.fov_y*0.5f)*realistic_now.tune_ratio(skate3::Tune::fov)),2.96f); // ==== Realistic Mod ==== Krinsher's "Field of View" (60 = the game's)
             if(realistic_trace){const auto& d=lab.body(); // ==== Realistic Mod ==== the follow camera against the deck (--realistic-trace)
                 const float dx=camera_current.position[0]-f(d[4]),dy=camera_current.position[1]-f(d[5]),dz=camera_current.position[2]-f(d[6]);
                 std::cout<<"RTC "<<lab.ticks()<<" distance "<<std::sqrt(dx*dx+dy*dy+dz*dz)<<" height "<<dy<<" fov "<<camera_current.fov_y*57.29578f<<'\n';}
@@ -15965,6 +16097,18 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     auto& control=skate3::modding::realistic_control();
                     const bool replay_up=menu&&menu->replay_active();
                     if(menu&&!realistic_screen.font)realistic_screen.font=menu->fe_font("Futura Std Medium");
+                    { // ==== Realistic Mod ==== Krinsher's look / misc tunables, every displayed frame: Bloom and Lens Flare (the bloom's medium / fine
+                      // contributions), the filmer's fisheye constants, Saturation / Contrast (the Replay Editor's colour pass, not while the
+                      // editor runs: it sets its own), the player's landing dust, the marker's hold, the pedestrians, the dropper camera
+                        using skate3::Tune;const auto& t=realistic_now;
+                        viewer.set_host_bloom(t.tune_ratio(Tune::bloom),t.tune_ratio(Tune::lens_flare));
+                        viewer.set_host_lens(t.tune_ratio(Tune::lens_fov),t.tune_ratio(Tune::lens_distortion),t.tune_ratio(Tune::fisheye));
+                        if((t.tuned(Tune::saturation)||t.tuned(Tune::contrast))&&!(menu&&menu->replay_active())){render::FrameParams::ReplayFx fx;
+                            fx.saturation=t.tune(Tune::saturation);fx.contrast=t.tune(Tune::contrast);viewer.set_replay_fx(fx);}
+                        if(particles_rt::presentation)particles_rt::presentation->skaters[0].host_land_scale=t.tune_ratio(Tune::landing_particles);
+                        session_marker.host_speed=t.tune_ratio(Tune::back_to_marker);
+                        if(lw_system)lw_system->host_ped_scale=t.tune_ratio(Tune::pedestrians);
+                        if(park_editor::hand)park_editor::hand->host_camera_speed=t.tune_ratio(Tune::dropper_cam_speed);}
                     if(control.open_requested){
                         control.open_requested=false;
                         if(menu&&menu->holds_game())menu->toggle(); // back to the game (the front end pops all at once), the window over it
@@ -17451,9 +17595,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(photo_contrast!=0.f){look.contrast_near=photo_contrast;look.contrast_far=photo_contrast;} // (untouched: the picture as shot, no look at all)
                         if(photo_brightness!=0.f){look.brightness_near=photo_brightness;look.brightness_far=photo_brightness;}
                         if(photo_saturation!=0.f)look.saturate=photo_saturation;
-                        look.fisheye=photo_scene;
+                        look.fisheye=photo_scene&&!(realistic_now.on&&realistic_now.tune_on(skate3::Tune::no_fisheye)); // (==== Realistic Mod ==== Remove Cameraman Fisheye Effect)
                         viewer.set_replay_look(look);photo_look_set=true;}
-                    else if(photo_scene){viewer::DebugViewer::ReplayLook look;look.fisheye=true;
+                    else if(photo_scene){viewer::DebugViewer::ReplayLook look;look.fisheye=!(realistic_now.on&&realistic_now.tune_on(skate3::Tune::no_fisheye)); // (==== Realistic Mod ====)
                         if(story_nis->photo_grade&&!menu->photo_index()){look.saturate=-1.f;look.contrast_near=look.contrast_far=2.f;look.midpoint_near=look.midpoint_far=0.4f;}
                         viewer.set_replay_look(look);photo_look_set=true;}
                     else if(photo_look_set){viewer.set_replay_look(std::nullopt);photo_look_set=false;}
@@ -20016,7 +20160,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // flashes at the cuts) and, for the whole take, TU3's fisheye final pass (PostFX+3420 4414 while an NIS runs:
                     // postfx_basictex_fisheyePS; research/PARTY_PLAY.md section 13)
                     static const bool no_lens=[]{char* e=nullptr;std::size_t n=0;const bool on=_dupenv_s(&e,&n,"SKATE3_NO_LENS")==0&&e;std::free(e);return on;}(); // test aid (A / B)
-                    viewer::DebugViewer::ReplayLook look;look.fisheye=!no_lens;
+                    viewer::DebugViewer::ReplayLook look;look.fisheye=!no_lens&&!(realistic_now.on&&realistic_now.tune_on(skate3::Tune::no_fisheye)); // (==== Realistic Mod ====)
                     if(const auto g=party->nis_grade()){look.contrast_near=g->contrast_near;look.contrast_far=g->contrast_far;
                         look.midpoint_near=g->midpoint_near;look.midpoint_far=g->midpoint_far;look.saturate=g->saturate;look.modulate_near=g->modulate_near;look.modulate_far=g->modulate_far;}
                     if(const auto b=party->nis_bloom()){look.bloom_threshold=b->threshold;look.bloom_intensity=b->intensity;}

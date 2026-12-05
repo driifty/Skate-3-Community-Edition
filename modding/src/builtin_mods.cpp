@@ -2080,6 +2080,13 @@ class RealisticMod final : public Mod {
         // rounded to 1/10000 so the file reads "1.3", not the float's "1.2999999523162842" (it loads back to the same float)
         for (const auto& f : RealisticTuning::float_fields()) storage.set(f.key, std::round(static_cast<double>(t_.*f.field) * 10000.0) / 10000.0);
         for (const auto& f : RealisticTuning::flag_fields()) storage.set(f.key, t_.*f.field);
+        // Krinsher's tunables: only the ones changed from the game's value ("k.<key>", the game's own number)
+        const auto stock = stock_tunes();
+        for (std::size_t i = 0; i < kTuneCount; ++i) {
+            const std::string key = std::string("k.") + tune_info()[i].key;
+            if (std::bit_cast<std::uint32_t>(t_.tunes[i]) == std::bit_cast<std::uint32_t>(stock[i])) storage.values.erase(key);
+            else storage.set(key, static_cast<double>(t_.tunes[i]));
+        }
         storage.save();
     }
     void changed() { save(); apply(); }
@@ -2100,6 +2107,37 @@ class RealisticMod final : public Mod {
     assets::HostSettingRow switch_row(std::string title, bool RealisticTuning::*field) {
         auto row = toggle_row(std::move(title), [this, field] { return t_.*field; }, [this, field](bool on) { t_.*field = on; changed(); });
         row.select_toggles = true;
+        return row;
+    }
+    // One of Krinsher's tunables: a switch, or the value in the game's numbers (left / right a step; the step nearest the game's own value
+    // is exactly it).
+    assets::HostSettingRow tune_row(std::size_t i) {
+        const auto& info = tune_info()[i];
+        if (info.toggle) {
+            auto row = toggle_row(info.name, [this, i] { return t_.tunes[i] != 0.f; }, [this, i](bool on) { t_.tunes[i] = on ? 1.f : 0.f; changed(); });
+            row.select_toggles = true;
+            return row;
+        }
+        assets::HostSettingRow row;
+        row.title = info.name;
+        row.text = [this, i] {
+            const auto& info = tune_info()[i];
+            int decimals = 0;
+            for (double s = info.step; decimals < 4 && std::fabs(s - std::round(s)) > 1e-6; s *= 10.0) ++decimals;
+            char text[32];
+            std::snprintf(text, sizeof text, "%.*f", decimals, static_cast<double>(t_.tunes[i]));
+            return std::string(text);
+        };
+        row.number = [] { return 0; };
+        row.change = [this, i](int direction) {
+            const auto& info = tune_info()[i];
+            const double step = info.step;
+            const double now = std::round(static_cast<double>(t_.tunes[i]) / step) * step;
+            double v = std::clamp(now + step * direction, static_cast<double>(info.min), static_cast<double>(info.max));
+            if (std::fabs(v - info.stock) < step * 0.5) v = info.stock;
+            t_.tunes[i] = static_cast<float>(v);
+            changed();
+        };
         return row;
     }
     static assets::HostSettingRow note_row(std::string text) { // plain text (greyed out, not selectable)
@@ -2286,6 +2324,12 @@ public:
             t_.*f.field = std::isfinite(v) ? static_cast<float>(std::clamp(v, 0.0, 4.0)) : base.*f.field;
         }
         for (const auto& f : RealisticTuning::flag_fields()) t_.*f.field = storage.flag(f.key, base.*f.field);
+        for (std::size_t i = 0; i < kTuneCount; ++i) { // Krinsher's tunables (saved only when changed)
+            const auto& info = tune_info()[i];
+            const double v = storage.number(std::string("k.") + info.key, base.tunes[i]);
+            if (std::isfinite(v) && static_cast<float>(v) != base.tunes[i])
+                t_.tunes[i] = info.toggle ? (v != 0.0 ? 1.f : 0.f) : static_cast<float>(std::clamp(v, static_cast<double>(info.min), static_cast<double>(info.max)));
+        }
         apply();
         read_preset_files();
         offer_control();
@@ -2304,6 +2348,7 @@ public:
             submenu_row("Grinds", "grinds"),
             submenu_row("Assists", "assists"),
             submenu_row("Camera", "camera"),
+            submenu_row("Krinsher's Tunables", "tunables"),
             submenu_row("Presets", "presets"),
         }));
         screens.push_back(screen("physics", "Physics", {
@@ -2339,6 +2384,30 @@ public:
             percent_row("Camera Distance", &RealisticTuning::camera_distance, 0.5, 2.0, 0.05),
             percent_row("Field of View", &RealisticTuning::camera_fov, 0.6, 1.5, 0.05),
         }));
+        // Krinsher's tunables (his Reflipped table's Tunables group): a page a group, his sub-groups as titles
+        {
+            std::vector<assets::HostSettingRow> groups{note_row("By Krinsher (his Reflipped table)")};
+            std::vector<std::pair<std::string, std::vector<assets::HostSettingRow>>> pages;
+            std::string section;
+            for (std::size_t i = 0; i < kTuneCount; ++i) {
+                const auto& info = tune_info()[i];
+                if (pages.empty() || pages.back().first != info.tab) {
+                    pages.push_back({info.tab, {}});
+                    section.clear();
+                }
+                if (info.section[0] && section != info.section) {
+                    section = info.section;
+                    pages.back().second.push_back(note_row(section));
+                }
+                pages.back().second.push_back(tune_row(i));
+            }
+            for (std::size_t g = 0; g < pages.size(); ++g) {
+                const std::string page_id = "tunables" + std::to_string(g);
+                groups.push_back(submenu_row(pages[g].first, page_id));
+                screens.push_back(screen(page_id, pages[g].first, std::move(pages[g].second)));
+            }
+            screens.push_back(screen("tunables", "Krinsher's Tunables", std::move(groups)));
+        }
         screens.push_back(screen("presets", "Presets", preset_rows()));
     }
     void stop() override {

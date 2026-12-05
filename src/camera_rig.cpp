@@ -663,15 +663,18 @@ struct ShakeEffect {
         if (magnitude > impulse) { impulse = magnitude; return true; }
         return false;
     }
-    Basis update(float dt, float speed, float distance, const Basis& basis, bool enabled, const ShakeSamples& samples, const CameraSettings& S) {
+    Basis update(float dt, float speed, float distance, const Basis& basis, bool enabled, const ShakeSamples& samples, const CameraSettings& S,
+                 float host_amplitude = 1.f, float host_frequency = 1.f) { // (==== Realistic Mod ==== set_host_shake: 1 / 1 = TU3)
         weight = clampf(enabled ? std::fma(dt, 5.f, weight) : -std::fma(dt, 5.f, -weight), 0.f, 1.f);
         float amplitude = S.shake_amplitude_top_speed != 0.f
             ? std::fma(shake_curve(S.shake_amplitude_curve, clampf(speed / S.shake_amplitude_top_speed, 0.f, 1.f)), S.shake_amplitude_max - S.shake_amplitude_min, S.shake_amplitude_min)
             : S.shake_amplitude_min;
+        if (host_amplitude != 1.f) amplitude *= host_amplitude; // ==== Realistic Mod ==== the speed shake only (not a hit's impulse)
         amplitude = (impulse + amplitude) * weight;
         float frequency = S.shake_frequency_top_speed != 0.f
             ? std::fma(shake_curve(S.shake_frequency_curve, clampf(speed / S.shake_frequency_top_speed, 0.f, 1.f)), S.shake_frequency_max - S.shake_frequency_min, S.shake_frequency_min)
             : S.shake_frequency_min;
+        if (host_frequency != 1.f) frequency *= host_frequency; // ==== Realistic Mod ====
         if (impulse > 0.f) frequency = S.shake_impulse_frequency;
         time = std::fma(S.shake_data_fps * frequency, dt, time);
         const float whole = std::trunc(time);
@@ -793,6 +796,8 @@ void shot_interpolate(ShotParams& out, const ShotParams& from, const ShotParams&
 
 struct CameraRig::Impl {
     float host_height{1.f}, host_distance{1.f}; // ==== Realistic Mod ==== set_host_framing
+    float host_shake_amplitude{1.f}, host_shake_frequency{1.f}, host_free_cam_elevation{1.f}, host_far{1.f}; // ==== Realistic Mod ==== set_host_shake
+    float host_orbit{1.f}; // ==== Realistic Mod ==== set_host_orbit
     CameraProfile profile;
     CameraSettings S;
     // CameraMan
@@ -1065,6 +1070,10 @@ struct CameraRig::Impl {
         const Angles a = direction_to_angles({at[0], at[1], at[2]});
         const float elevation = host_height != 1.f ? -a.pitch * host_height : -a.pitch, heading = a.heading; // ==== Realistic Mod ====
         float distance = host_distance != 1.f ? shot.distance * host_distance : shot.distance;
+        if (host_far != 1.f) { // ==== Realistic Mod ==== Krinsher's "Far Cam": further back from 10 m/s, all of it at 20
+            const float speed = std::sqrt(state.anchor_velocity[0] * state.anchor_velocity[0] + state.anchor_velocity[2] * state.anchor_velocity[2]);
+            distance *= 1.f + (host_far - 1.f) * clampf((speed - 10.f) * 0.1f, 0.f, 1.f);
+        }
         float drop_elevation = 0.f;
         if (state.options & 0x40) {
             const float speed = length(state.anchor_velocity);
@@ -1521,7 +1530,7 @@ struct CameraRig::Impl {
                 const cn::V4 camera{frame.position[0], frame.position[1], frame.position[2], 0.f};
                 const cn::V4 velocity{c.velocity[0], c.velocity[1], c.velocity[2], 0.f};
                 const std::uint32_t selected = current.def.name.empty() ? 5u : current.def.shot.compass_north;
-                cn::update_orbit(native_compass, dt, position, camera, s.look[0], selected);
+                cn::update_orbit(native_compass, dt, position, camera, s.look[0], selected, host_orbit); // (==== Realistic Mod ====)
                 const cn::V4 look_target{s.compass_look_target[0], s.compass_look_target[1], s.compass_look_target[2], 0.f};
                 cn::update_follow(native_compass, position, camera, selected, s.air_flag_452, look_target, velocity);
                 native_compass.headings[8] = cn::camera_heading_8(position, forward, camera);
@@ -1721,7 +1730,9 @@ struct CameraRig::Impl {
         { // ==== camera ==== FreeCamManager::Update 82E084A0 (82DFED4C..ED88): the look stick with OptionUseFreeCamStick, else zero,
           // so a released stick or a shot without the option eases the pitch back to 0 (FreeCamElevationSpeed 2 per second).
             const std::array<float, 2> look = look_enabled ? s.look : std::array<float, 2>{};
-            camera_native::update_free_cam(free_cam, {S.free_cam_elevation_offset, S.free_cam_elevation_speed, S.free_cam_heading_offset, S.free_cam_heading_speed},
+            camera_native::update_free_cam(free_cam, {S.free_cam_elevation_offset,
+                                                      host_free_cam_elevation != 1.f ? S.free_cam_elevation_speed * host_free_cam_elevation : S.free_cam_elevation_speed,
+                                                      S.free_cam_heading_offset, S.free_cam_heading_speed},
                                            look[0], look[1]);
         }
         if (reset) {
@@ -1753,8 +1764,8 @@ struct CameraRig::Impl {
             const bool enabled = !s.wiping_out || (rig.positioner.flags & 0x80) || host.broken_bone_slowmo; // manager_output.rs: also in the slow motion
             const float speed = length(V{rig.velocity[0], 0.f, rig.velocity[2]});
             const float distance = length(sub(rig.anchor, rig.positioner.position));
-            frame.basis = shake[0].update(dt, speed, distance, orientation.basis, enabled, shake_samples[0], S);
-            if (!shake_samples[1].empty()) shake[1].update(dt, speed, distance, orientation.basis, enabled, shake_samples[1], S);
+            frame.basis = shake[0].update(dt, speed, distance, orientation.basis, enabled, shake_samples[0], S, host_shake_amplitude, host_shake_frequency);
+            if (!shake_samples[1].empty()) shake[1].update(dt, speed, distance, orientation.basis, enabled, shake_samples[1], S, host_shake_amplitude, host_shake_frequency);
             rig.offset = shake[0].translation;
 
         }
@@ -1771,6 +1782,13 @@ void CameraRig::set_collision(CameraCollisionFn fn) { impl_->collision = std::mo
 void CameraRig::set_positioner_collision(CameraCollisionFn fn) { impl_->positioner_collision = std::move(fn); }
 void CameraRig::set_slow_motion(const CameraSlowMotionSettings& settings) { impl_->slow_settings = settings; }
 void CameraRig::set_host_framing(float height, float distance) { impl_->host_height = height; impl_->host_distance = distance; } // ==== Realistic Mod ====
+void CameraRig::set_host_orbit(float rate) { impl_->host_orbit = rate; } // ==== Realistic Mod ====
+void CameraRig::set_host_shake(float amplitude, float frequency, float free_cam_elevation, float far) { // ==== Realistic Mod ====
+    impl_->host_shake_amplitude = amplitude;
+    impl_->host_shake_frequency = frequency;
+    impl_->host_free_cam_elevation = free_cam_elevation;
+    impl_->host_far = far;
+}
 std::vector<CameraSimRate> CameraRig::take_sim_rates() { return std::exchange(impl_->sim_rates, {}); }
 void CameraRig::set_shake_samples(int index, const std::vector<std::array<float, 8>>& rows) { if (index == 0 || index == 1) impl_->shake_samples[index] = ShakeSamples::from_rows(rows); }
 bool CameraRig::load_shake_file(int index, const std::filesystem::path& path) {

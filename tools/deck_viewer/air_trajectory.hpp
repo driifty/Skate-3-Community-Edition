@@ -86,6 +86,7 @@ struct SelectorSettings {
         trajectory_error_end{}, speed_factor_min{}, speed_factor_max{};
     PointGraph<8> cone_angle_z_vs_speed;
     float cone_x_second_pass{}, cone_z_second_pass{};
+    float host_cone_scale = 1.f; // ==== Realistic Mod ==== x the cones' degrees-to-radians (Krinsher's "Ramp/Grind Magnet": 0.01745 = 1)
     PointGraph<8> landing_time_bonus, landing_com_scalar_vs_slope, landing_force_scalar, grind_penalty_vs_distance;
     float score_middle_bonus{}, score_landing_force{}, score_landing_direction{}, score_transition{},
         surface_unrideable_score{}, surface_dont_align_score{}, natural_air_off_verts_scalar{}, minimum_valid_time{},
@@ -307,6 +308,7 @@ public:
     TrajectorySelector& selector() { return selector_; }
     const TrajectorySelector& selector() const { return selector_; }
     const SelectorSettings& settings() const { return settings_; }
+    void set_host_cone_scale(float k) { settings_.host_cone_scale = k; } // ==== Realistic Mod ==== the player's runtime only
     // Results waiting for the next update (host-synchronous submission).
     const std::optional<std::vector<QueryResult>>& pending_results() const { return pending_results_; }
     std::uint32_t submissions() const { return submissions_; }

@@ -592,6 +592,10 @@ struct Profile {
     float drift_maximum_speed{}, drift_forward{}, drift_sideways{};
     bool align_with_velocity{}, align_ground_with_velocity{};
     float ground_align_torque{}, tilt_degrees{}, drift_drag{};
+    // ==== Realistic Mod ==== HOST (the player's profiles, Krinsher's Hall of Meat tunables): the drift's pull when the stick is pulled
+    // BACK (TU3: drift_forward both ways), and no horizontal alignment in the air ("Remove Ragdoll Alignment")
+    std::optional<float> host_drift_backward;
+    bool host_no_horizontal = false;
 };
 using Profiles = std::array<Profile, 5>;
 // 82D3C3F8.
@@ -626,7 +630,8 @@ inline void prepare_profile(State& state, const Profiles& profiles, const std::a
 // 82D3C928, after the air rotational control; preserves body velocity W.
 inline void drift(const State& state, Skeleton& b, const Profile& p) {
     if (state.retained_velocity_active) return;
-    const V desired = math::madd(state.right, p.drift_sideways * state.sideways_input, math::scale(state.forward, p.drift_forward * state.forward_input));
+    const float forward_factor = p.host_drift_backward && state.forward_input < 0.f ? *p.host_drift_backward : p.drift_forward; // (==== Realistic Mod ====)
+    const V desired = math::madd(state.right, p.drift_sideways * state.sideways_input, math::scale(state.forward, forward_factor * state.forward_input));
     V change{};
     for (std::size_t i = 0; i < 4; ++i) change[i] = flip_sign(state.velocity[i]) * p.drift_drag;
     change[0] *= 0.02f;
@@ -757,7 +762,8 @@ inline void control_profile_air(State& state, Skeleton& b, const V& physical_com
     V spin = math::madd(input_forward_axis, forward_spin, math::madd(input_side_axis, side_spin, {}));
     if (math::dot(spin, state.angular_velocity) <= 0.f) state.control_time = 0.f;
     spin = math::scale(spin, profile.spin_vs_time.evaluate(state.control_time));
-    const V horizontal = std::fabs(side_spin) <= 0.1f ? detail::horizontal_alignment(profile, effective, direction, tilt_rotation) : V{};
+    const V horizontal = !profile.host_no_horizontal && std::fabs(side_spin) <= 0.1f // (==== Realistic Mod ==== host_no_horizontal)
+                             ? detail::horizontal_alignment(profile, effective, direction, tilt_rotation) : V{};
     const V control = math::add(math::madd(math::sub(spin, state.angular_velocity), profile.torque_velocity, distance_torque), horizontal);
     torque::apply(b, physical_com, control);
 }

@@ -1136,6 +1136,8 @@ struct DebugViewer::Impl {
     // stand-in for TU3's block A at Presentation+0x7A90, whose fill was not traced: PROVISIONAL)
     std::optional<DebugViewer::ReplayLook> replay_look;
     std::optional<render::FrameParams::ReplayFx> replay_fx; // ==== replay studio ==== set_replay_fx (one frame)
+    float host_bloom_medium = 1.f, host_bloom_fine = 1.f;     // ==== Realistic Mod ==== set_host_bloom
+    std::array<float, 3> host_lens{1.f, 1.f, 1.f};             // ==== Realistic Mod ==== set_host_lens (x lens_warp)
     std::optional<std::array<float, 3>> lens_warp; // ==== Party Play ==== postfx/main's fisheye warp (the fisheye pass's f_Fisheye_Warp)
     std::vector<render::RibbonVertex> replay_overlay;
     struct ColourInputs { float c = 1.f, m = 0.5f, s = 1.f; std::array<float, 4> b{}, k{1.f, 1.f, 1.f, 0.f}; };
@@ -3968,6 +3970,7 @@ struct DebugViewer::Impl {
             if (look.fisheye && lens_warp) {
                 q.lens.enabled = true;
                 q.lens.warp[0] = (*lens_warp)[0]; q.lens.warp[1] = (*lens_warp)[1]; q.lens.warp[2] = (*lens_warp)[2]; q.lens.warp[3] = 0.f;
+                for (std::size_t i = 0; i < 3; ++i) if (host_lens[i] != 1.f) q.lens.warp[i] *= host_lens[i]; // ==== Realistic Mod ==== set_host_lens
                 q.lens.vignette_uv_offset[0] = 0.f; q.lens.vignette_uv_offset[1] = 0.25f; q.lens.vignette_uv_offset[2] = 0.f; q.lens.vignette_uv_offset[3] = 0.f;
                 q.lens.tint[0] = 0.f; q.lens.tint[1] = 1.f; q.lens.tint[2] = 0.f; q.lens.tint[3] = 0.f;
             }
@@ -4028,6 +4031,11 @@ struct DebugViewer::Impl {
                 q.shadows.enabled = false;
                 q.deck_occlusion.enabled = false;
             }
+        }
+        if (!photo_frame && (host_bloom_medium != 1.f || host_bloom_fine != 1.f)) { // ==== Realistic Mod ==== set_host_bloom
+            auto& q = photo_params ? *photo_params : photo_params.emplace(params); // a copy: `params` persists
+            q.bloom.medium = params.bloom.medium * host_bloom_medium;
+            q.bloom.fine = params.bloom.fine * host_bloom_fine;
         }
         if (!photo_frame && replay_fx) { // ==== replay studio ==== the reworked Replay Editor's look, this frame only (set_replay_fx)
             auto& q = photo_params ? *photo_params : photo_params.emplace(params); // a copy: `params` persists
@@ -4772,6 +4780,8 @@ bool DebugViewer::export_posed_obj(const std::filesystem::path& dir, bool board,
 }
 void DebugViewer::set_replay_look(std::optional<ReplayLook> look) { impl_->replay_look = std::move(look); } // ==== replay-camera-menu ====
 void DebugViewer::set_replay_fx(std::optional<render::FrameParams::ReplayFx> fx) { impl_->replay_fx = fx; } // ==== replay studio ====
+void DebugViewer::set_host_bloom(float medium, float fine) { impl_->host_bloom_medium = medium; impl_->host_bloom_fine = fine; } // ==== Realistic Mod ====
+void DebugViewer::set_host_lens(float lens_fov, float distortion, float fisheye) { impl_->host_lens = {lens_fov, distortion, fisheye}; } // ==== Realistic Mod ====
 void DebugViewer::set_replay_fx_textures(const assets::SkateTexture* lut, const assets::SkateTexture* overlay) {
     if (impl_->renderer) impl_->renderer->set_replay_fx_textures(lut, overlay);
 }

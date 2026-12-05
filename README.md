@@ -135,3 +135,12 @@ Roadmap:
 Original animation-driven bodies/feet, solver order and input latency are part
 of “feel”; they are not optional visual polish. No 1:1 or playable claim is made
 until those paths are implemented and measured.
+
+## Credits
+
+- **Krinsher**: the Realistic Mod's **Tunables** (Game Settings > Mods > Realistic Mod, and its settings window's Tunables tab)
+  are the sliders and switches of the Tunables group in Krinsher's Skate 3 realistic mod (126 of them, every one this port has a value for), the Cheat Engine table
+  *Reflipped* (made by Krinsher & matt for the PS3 game under RPCS3). His names and the game's own numbers are kept; this
+  port finds the same values in the TU3 data and code (see [docs/MODDING.md](docs/MODDING.md#realistic-mod) and
+  [research/modding/REALISTIC_MOD.md](research/modding/REALISTIC_MOD.md)). His own Realistic values (what his table's Ctrl+R hotkeys
+  set) are the built-in preset **Krinsher Realistic**. Thanks, Krinsher.

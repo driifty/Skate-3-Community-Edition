@@ -57,6 +57,13 @@ struct StockSettings {
     bool inverse_mass{}, inverse_inertia{};
     std::array<float, 2> ragdoll_drag{};  // LinearDrag / AngularDrag x 822F860C
     std::array<fb::ContactMaterial, 2> ragdoll_materials{}; // body, head
+    // ==== Realistic Mod ==== HOST (Krinsher's ragdoll tunables, the player's settings; stock = TU3): no bail control at all ("Remove
+    // Ragdoll forces"), x the settling drag ("Ragdoll Damping"), x the ragdoll friction of the upper body (head, arms, hands), the middle
+    // and the legs, and the restitution of the upper body / legs (stock 0: the value itself) ("Body Friction", "Rebound Amount")
+    bool host_no_forces = false;
+    float host_drag_scale = 1.f;
+    std::array<float, 3> host_friction{1.f, 1.f, 1.f};
+    std::array<std::optional<float>, 2> host_restitution{};
     fb::FeedbackSettings feedback;        // skeleton_body_collision_settings.rs
     float maximum_ground_angle_degrees{}; // physics_reckoning MaxAllowedGroundNormalFromUp (BoardGround 82C07D20)
     float air_falling_min_up_y_260{}, air_falling_max_angle_264{}; // KnownAir upside-down check
@@ -420,7 +427,19 @@ inline void apply_ragdoll_properties(Owner& o, research::SkaterAssembly& a) {
         auto& p = a.state.parts[part];
         const auto& authored = a.definition.parts[part];
         a.collision_disabled[part] = false; // disable count 0, enabled
-        a.material_override[part] = material_words(o.s.ragdoll_materials[part == 1 || part == 3 || part == 7 ? 1u : 0u]);
+        auto material = o.s.ragdoll_materials[part == 1 || part == 3 || part == 7 ? 1u : 0u];
+        { // ==== Realistic Mod ==== per region: 0 upper (head 1, hands 3 / 7, forearms 4 / 8, arms 5 / 9), 2 legs (15..22), 1 the rest
+            const std::size_t region = part == 1 || part == 3 || part == 7 || part == 4 || part == 5 || part == 8 || part == 9 ? 0u
+                                       : part >= 15 && part <= 22                                                   ? 2u
+                                                                                                                    : 1u;
+            if (o.s.host_friction[region] != 1.f) {
+                material.static_friction *= o.s.host_friction[region];
+                material.dynamic_friction *= o.s.host_friction[region];
+            }
+            if (region == 0 && o.s.host_restitution[0]) material.restitution = *o.s.host_restitution[0];
+            if (region == 2 && o.s.host_restitution[1]) material.restitution = *o.s.host_restitution[1];
+        }
+        a.material_override[part] = material_words(material);
         if (o.s.inverse_mass) p.inertia[4] = authored.inverse_mass_ragdoll;
         if (o.s.inverse_inertia) {
             for (std::size_t k = 0; k < 3; ++k) p.inertia[k] = authored.ragdoll_inverse_inertia[k];
@@ -948,7 +967,8 @@ inline void advance(Owner& o, AdvanceContext& c) {
     const auto& gesture = p.wipeout_gesture_2916;
     if (!s.below_surface) {
         update_contact(o, a, sk, contact, velocity, effective[2], controls);
-        const float drag = s.slow && contact ? (s.over ? wo::math::clamp(s.settled_time * 0.15f + 0.05f, 0.f, 0.5f) : 0.05f) : 0.f;
+        float drag = s.slow && contact ? (s.over ? wo::math::clamp(s.settled_time * 0.15f + 0.05f, 0.f, 0.5f) : 0.05f) : 0.f;
+        if (o.s.host_drag_scale != 1.f) drag = wo::math::clamp(drag * o.s.host_drag_scale, 0.f, 1.f); // ==== Realistic Mod ==== "Ragdoll Damping"
         wo::body::set_wipeout_drag(sk, drag);
     }
     s.time += wo::kDt;
@@ -964,6 +984,8 @@ inline void advance(Owner& o, AdvanceContext& c) {
     bool control_applied = false;
     if (s.below_surface || s.imminent_surface_twelve) {
         wo::control_air(s, sk, com, controls, true);
+    } else if (o.s.host_no_forces) {
+        // ==== Realistic Mod ==== "Remove Ragdoll forces": no steering / spin / drift of the bailing body (a plain rag doll)
     } else if ((p.flags_2484 & 0x100u) != 0u && s.response_time >= 0.1f) {
         const auto normal = wo::response_normal(o.feedback.flags.compliant ? std::optional<V>(o.feedback.highest_normal) : std::nullopt,
                                                 o.prediction.result.valid() ? std::optional<V>(o.prediction.result.landing_normal) : std::nullopt);

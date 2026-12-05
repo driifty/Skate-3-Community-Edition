@@ -577,6 +577,12 @@ public:
     // ==== replay studio ==== (HOST) the reworked Replay Editor's look for the NEXT frame only (render::FrameParams::replay_fx: the
     // editor's colour, lens and film pass), and its LUT / overlay picture (kept until replaced; nullptr = none).
     void set_replay_fx(std::optional<render::FrameParams::ReplayFx>);
+    // ==== Realistic Mod ==== HOST: x the bloom's medium / fine contributions (post_fx/bloom 0.1 / 0.5: Krinsher's "Bloom", "Lens Flare"),
+    // every frame until changed. 1 / 1 = the game's.
+    void set_host_bloom(float medium, float fine);
+    // ==== Realistic Mod ==== HOST: x the fisheye pass's three warp constants (postfx/main 0.72 / 0.9 / 1.0: Krinsher's "Cameraman Lens
+    // FOV", "Cameraman Lens Distortion", "Cameraman Fisheye"). 1 / 1 / 1 = the game's.
+    void set_host_lens(float lens_fov, float distortion, float fisheye);
     void set_replay_fx_textures(const assets::SkateTexture* lut, const assets::SkateTexture* overlay);
     // While held, frames update as usual but draw and present nothing (the window keeps its last presented frame). The photo host
     // holds it while the photo's camera and pose stand in for the scene's, so they are never shown.

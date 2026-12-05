@@ -495,7 +495,7 @@ std::vector<V4> candidate_velocities(const LaunchInfo& info, const SelectorSetti
     V4 forward = normalize(cross(right, kUpVector));
     const float speed = length(v);
     float cone_speed = info.player_jumped ? length(info.com_velocity) : speed;
-    const float radians = word(0x3c8efa35u);
+    const float radians = s.host_cone_scale != 1.f ? word(0x3c8efa35u) * s.host_cone_scale : word(0x3c8efa35u); // (==== Realistic Mod ====)
     const float x = info.cone_angle_x * radians;
     const float z = (s.cone_angle_z_vs_speed.evaluate(cone_speed * 0.05f) * info.cone_angle_z) * radians;
     cone_speed = fmin_rs(fmax_rs(cone_speed, s.speed_factor_min), s.speed_factor_max);

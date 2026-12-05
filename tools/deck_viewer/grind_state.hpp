@@ -93,9 +93,24 @@ struct RuntimeSettings {
     PointGraph<8> tilt_vs_rotation{}, tilt_vs_slope{};
     float animated_board_threshold{};
     std::array<std::array<std::array<float, 2>, 3>, 5> vertical{}; // mode, jump group, [low, high]
+    // ==== Realistic Mod ==== Krinsher's grind tunables on the PLAYER's grind (realistic_tuning.hpp; 1 = TU3, the arithmetic untouched)
+    struct HostTuning {
+        float friction = 1.f;      // x the friction ops' strengths (50 / 40 / 40 on a 50-50 ...): "Grind friction 2"
+        float friction_time = 1.f; // x FrictionVsTime (the friction's rise over the grind's time): "Grind friction 1"
+        float pin = 1.f;           // x the pin force (-40 along the rail normal on a drop-in / steep entry): "Pinch amount"
+        float centre = 1.f;        // x the Align op's lateral spring (800 on a 50-50, 3000 on a 5-0 / backslash): "5050 Center Force"
+        std::array<float, 3> pop_out{1.f, 1.f, 1.f}; // x the vertical jump out of a grind, by jump group (vertical_jump): 50-50 / 5-0 / blunt
+                                                     // 2.5 m/s "Grind/blunt pop out", board / lip slide 2.61 "Board/Lip pop out", nose / tail
+                                                     // slide 2.61 "Tail/Nose pop out"
+        float release_lift = 1.f;  // x the lift of a grind left without a pop (release_force 125): "Exit Grind Manually Height"
+        float lock_in = 1.f;       // x slide_control's inward pull back onto the rail (10, 201 preparing a jump): "Grind/Slide Lock-In force"
+        float foot_pressure = 1.f; // x truck_compensation (-600 x |pitch| into the rail under the trucks): "Foot pressure force"
+        bool operator==(const HostTuning&) const = default;
+    } host;
     static RuntimeSettings load(const anim::StockCollections& data);
     std::vector<std::uint32_t> words() const; // reference comparison order
     float vertical_jump(Family family, std::uint32_t mode, float strength) const; // virtual 64 (throws on a bad mode)
+    static std::size_t jump_group(Family family) { return family == Family::Boardslide ? 1 : family == Family::Tipslide ? 2 : 0; }
 };
 float side_jump(Family family, std::uint32_t geometry_kind); // virtual 60
 
@@ -220,6 +235,7 @@ class GrindRuntime {
 public:
     explicit GrindRuntime(RuntimeSettings settings) : settings_(std::move(settings)) {}
     const RuntimeSettings& settings() const { return settings_; }
+    void set_host(const RuntimeSettings::HostTuning& h) { settings_.host = h; } // ==== Realistic Mod ==== the player's grind only
     std::optional<Family> active() const { return active_; }
     bool nonspecific_active() const { return nonspecific_active_; }
     const PhysicalState& state(Family f) const { return states_[static_cast<std::size_t>(f)]; }

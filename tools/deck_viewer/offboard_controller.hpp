@@ -149,7 +149,7 @@ struct BipedPhase {
         forward_target = true;
         rate = delta < 0.f ? (delta + 1.f) / duration_value : delta / duration_value;
     }
-    void stop() {
+    void stop(float rate_factor = 5.f) { // ==== Realistic Mod ==== rate_factor: Krinsher's "Stops Running" (5: TU3)
         using detail::wrap;
         float chosen = 0.f;
         float best = biped_detail::f32(0x7149f2cau);
@@ -166,7 +166,7 @@ struct BipedPhase {
         duration = 0.2f;
         target = chosen;
         const float distance = std::fabs(chosen - phase);
-        rate = detail::select(distance - (1.f - distance), 1.f - distance, distance) * 5.f;
+        rate = detail::select(distance - (1.f - distance), 1.f - distance, distance) * rate_factor;
     }
     // 82D7AD90: this fixed retail phase step is also used by Biped Air.
     void advance() {
@@ -246,7 +246,7 @@ struct BipedCadence {
     bool operator==(const BipedCadence&) const = default;
 
     // 82D80720. Called after movement stage 82D80548, before common publication.
-    void update(const CadenceInput& input, const CadenceThresholds& thresholds) {
+    void update(const CadenceInput& input, const CadenceThresholds& thresholds, float stop_rate = 5.f) { // (==== Realistic Mod ==== stop_rate)
         using namespace detail;
         Vector motion = subtract(input.motion_512, input.motion_reference_272);
         if (input.reject_enabled_708) motion = reject(motion, input.reject_axis_400);
@@ -259,7 +259,7 @@ struct BipedCadence {
         if (!(input.requested_phase_296 < 0.f)) {
             phase.request(input.requested_phase_296, input.requested_duration_288);
         } else if (locomotion_index == 0) {
-            if (!(phase.target >= 0.f)) phase.stop();
+            if (!(phase.target >= 0.f)) phase.stop(stop_rate);
         } else {
             const Vector& animation = input.animation_motion_224;
             const Vector horizontal{animation[0], 0.f, animation[2]};
@@ -651,6 +651,12 @@ struct Settings {
     PointGraph<8> sprint_blend;  // Biped3F0 <- physics_biped 1C0, x+16/y+48; header+8 is cap
     float sprint_time_cap{};
     PointGraph<8> slide_steering; // Biped440 <- physics_biped 300, x+16/y+48
+    // ==== Realistic Mod ==== HOST (Krinsher's on-foot tunables, the player's settings only; stock = TU3): sprint without the button
+    // ("Infinite Sprint"), the stride's settle rate on a stop (BipedPhase::stop's x5, "Stops Running"), x the walk -> run and run -> sprint
+    // speed thresholds ("Start jogging speed", "Stops Running Fast")
+    bool host_always_sprint = false;
+    float host_stop_rate = 5.f;
+    std::array<float, 2> host_thresholds{1.f, 1.f};
 };
 
 struct Input {
@@ -710,7 +716,7 @@ inline void State::update(const Settings& settings, const Input& input) {
     const float magnitude = select(minimum - input.magnitude, minimum, input.magnitude);
     const float dt = biped_detail::f32(0x3c888889u);
     sprint_grace = input.sprint_pressed ? biped_detail::f32(0x3e99999au) : sprint_grace - dt;
-    const bool sprint = (sprint_grace > 0.f || input.sprint_pressed) && !input.edge_active;
+    const bool sprint = (sprint_grace > 0.f || input.sprint_pressed || settings.host_always_sprint) && !input.edge_active; // (==== Realistic Mod ==== host_always_sprint)
     sprint_time = clamp(sprint_time + (sprint ? dt : -dt), 0.f, settings.sprint_time_cap);
     const float fast = settings.sprint_speed.evaluate(magnitude);
     const float normal = settings.normal_speed.evaluate(magnitude);
@@ -1822,7 +1828,14 @@ inline void update(State& s, const Settings& c, const GroundJob& j) {
         in.suppress_adjustment_353 = j.edge_active;
         in.contact_flags_176 = j.flags;
         in.contact_point_96 = xyz(j.target_position);
-        s.cadence.update(in, s.thresholds);
+        const auto& host = c.movement_intent; // ==== Realistic Mod ==== Krinsher's thresholds and stop rate (stock: TU3's call)
+        if (host.host_stop_rate != 5.f || host.host_thresholds[0] != 1.f || host.host_thresholds[1] != 1.f) {
+            auto thresholds = s.thresholds;
+            thresholds.values[1] *= host.host_thresholds[0];
+            thresholds.values[2] *= host.host_thresholds[1];
+            s.cadence.update(in, thresholds, host.host_stop_rate);
+        } else
+            s.cadence.update(in, s.thresholds);
     }
 }
 } // namespace step

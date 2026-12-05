@@ -739,7 +739,12 @@ void GodHand::cursor_input(const GodHandInput& in) {
 // 0x8288CE40 RECOVERED: only the larger side of each pair is added; yaw += signX * yawRate * side, pitch += signY * pitchRate *
 // side (skipped with the fixed camera); zoom (mode != 0, holding, not fixed) += zoomRate * (out - in) by the larger side.
 void GodHand::camera_input(const GodHandInput& in) {
-    const auto& t = tuning();
+    auto t = tuning();
+    if (host_camera_speed != 1.f) { // ==== Realistic Mod ==== Krinsher's "Object dropper cam speed"
+        t.camera_yaw_rate *= host_camera_speed;
+        t.camera_pitch_rate *= host_camera_speed;
+        t.camera_zoom_rate *= host_camera_speed;
+    }
     const float r = in.camera_right, l = in.camera_left, u = in.camera_up, d = in.camera_down;
     if (l <= r) {
         if (!fixed_camera_) yaw_delta_ = yaw_delta_ - -((sign_x_ * t.camera_yaw_rate) * r);

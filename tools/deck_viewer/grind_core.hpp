@@ -353,6 +353,7 @@ struct SlideInput {
     float translation_2796{}, total_mass_2660{}, update_frequency{};
     bool preparing_jump{};
     std::uint32_t geometry_kind{};
+    float inward_scale = 1.f; // ==== Realistic Mod ==== x the inward pulls (10, 201): Krinsher's "Grind/Slide Lock-In force"
 };
 std::vector<V> slide_control(Slide slide, const SlideInput& input);
 struct ReleaseInput {

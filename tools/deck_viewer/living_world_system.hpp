@@ -338,6 +338,7 @@ struct PhysicalLeaderIo {
 
 class System {
 public:
+    float host_ped_scale = 1.f; // ==== Realistic Mod ==== x the pedestrians' census scale (Krinsher's "Pedestrians")
     // ==== retail direct ==== `model_for(recipe, vehicle)`: a census recipe's model (the host builds it from livingworld.big at run time;
     // empty = none); a converted <recipe>.lod2.s3skater beside it is used as its LOD 2.
     using ModelFor = std::function<std::filesystem::path(const std::string& recipe, bool vehicle)>;
@@ -924,7 +925,7 @@ public:
         // by the code the ambient pass runs in gameMode 3 as in Career when the Free Play AI byte (sGameInfo+340) is 1. Called skaters
         // (reserved Call Skater slots) and the challenge AI are not ambient and stay, as with the option Off (maintenance 8245A9B8).
         if (settings.free_play || diag_.free_play) effective.ai_skaters = false;
-        const float ped_scale = zombie_ ? 1.f : slider_scale(settings.pedestrians), car_scale = zombie_ ? 0.f : slider_scale(settings.traffic);
+        const float ped_scale = zombie_ ? 1.f : slider_scale(settings.pedestrians) * host_ped_scale, car_scale = zombie_ ? 0.f : slider_scale(settings.traffic); // (==== Realistic Mod ==== host_ped_scale)
         for (auto& p : peds_) // a pending removal (a knocked-down zombie, or one beyond 15 when the mode went off): 0.5 s (+5988)
             if (p.active && p.remove_in >= 0.f && (p.remove_in -= dt) < 0.f) { p.active = false; p.gone = p.remove_reason; p.remove_in = -1.f; }
         if (!filled_) { // the initial fill

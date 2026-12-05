@@ -421,6 +421,9 @@ struct SpeedModelSettings {
     bool override_enabled{};
     float override_speed{};
     V4 normal_threshold{}, override_direction_threshold{};
+    // ==== Realistic Mod ==== Krinsher's ground frictions on the PLAYER's copy (1 = TU3): x the rolling drag below / at and over 5 m/s,
+    // and again on steep ground (the riding normal's y under 0.94, ~20 deg: ditches, banks, ramps)
+    std::array<float, 2> host_friction{1.f, 1.f}, host_steep_friction{1.f, 1.f};
 };
 struct SpeedModelState { float target_speed{}; std::uint32_t flags_1360{}; };
 struct SpeedModelInput {
@@ -462,10 +465,18 @@ inline std::array<float, 8> speed_model(SpeedModelState& state, const SpeedModel
         if (acceleration < 0.f) acceleration *= negative_within;
         target = acceleration + target;
     }
-    const float friction = -s.surface_friction.evaluate(in.surface_speed) * dt;
+    float friction = -s.surface_friction.evaluate(in.surface_speed) * dt;
+    float host_k = 1.f; // ==== Realistic Mod ==== (Krinsher's General / Ditch friction): x the rolling drag, the hands-off one too
+    if (s.host_friction[0] != 1.f || s.host_friction[1] != 1.f || s.host_steep_friction[0] != 1.f || s.host_steep_friction[1] != 1.f) {
+        const std::size_t fast = in.surface_speed >= 5.f ? 1u : 0u;
+        host_k = s.host_friction[fast];
+        if (in.normal_464[1] < 0.94f) host_k *= s.host_steep_friction[fast];
+        friction *= host_k;
+    }
     const float surface_delta = gravity > 0.f ? friction + gravity : (friction - gravity >= 0.f ? gravity : friction);
     target = (surface_delta + coffin) + target;
-    if (in.elapsed_without_input > s.no_input_delay) target = -std::fma(s.no_input_friction.evaluate(in.surface_speed), dt, -target);
+    if (in.elapsed_without_input > s.no_input_delay)
+        target = -std::fma(host_k != 1.f ? s.no_input_friction.evaluate(in.surface_speed) * host_k : s.no_input_friction.evaluate(in.surface_speed), dt, -target);
     if (in.balance != 0.f) target = -std::fma(s.manual_friction.evaluate(in.surface_speed), dt, -target);
     state.target_speed = target >= 0.f ? target : 0.f;
     float error = clamp_n(state.target_speed - speed, -bound, bound);

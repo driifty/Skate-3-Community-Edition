@@ -13,7 +13,9 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <bit>
 #include <cctype>
+#include <cstdio>
 #include <cmath>
 #include <iostream>
 #include <sstream>
@@ -43,21 +45,75 @@ constexpr float kText1 = 15.f, kSmall = 12.5f, kTiny = 11.f;
 constexpr float kPanelWidth = 430.f, kRow = 30.f, kPresetRow = 22.f;
 constexpr int kPresetRowsShown = 5;
 
-// A row of a tab: a slider (value) or a switch (flag).
+// A row of a tab: a slider (a percentage `value`, or one of Krinsher's tunables `tune` in the game's own units), a switch (`flag`,
+// or a toggle tunable), or a section title (`section`: no control).
 struct Row {
     const char* label;
     float RealisticTuning::*value;
     bool RealisticTuning::*flag;
     float min, max, step;
     const char* hint;
+    int tune = -1;          // index into skate3::tune_info()
+    bool section = false;   // a title line over the rows under it
 };
 constexpr Row slider(const char* label, float RealisticTuning::*value, float min, float max, float step, const char* hint) {
     return {label, value, nullptr, min, max, step, hint};
 }
 constexpr Row toggle(const char* label, bool RealisticTuning::*flag, const char* hint) { return {label, nullptr, flag, 0.f, 0.f, 0.f, hint}; }
 
-// The tabs (the same values, ranges and steps as the mod page's rows: modding/src/builtin_mods.cpp RealisticMod).
-const std::array<const char*, 5> kTabNames{"Physics", "Tricks", "Grinds", "Assists", "Camera"};
+bool is_switch(const Row& r) { return r.flag || (r.tune >= 0 && skate3::tune_info()[static_cast<std::size_t>(r.tune)].toggle); }
+float stock_of(const Row& r) { return r.tune >= 0 ? skate3::tune_info()[static_cast<std::size_t>(r.tune)].stock : 1.f; }
+float value_of(const RealisticTuning& t, const Row& r) { return r.tune >= 0 ? t.tunes[static_cast<std::size_t>(r.tune)] : t.*r.value; }
+void set_value(RealisticTuning& t, const Row& r, float v) {
+    if (r.tune >= 0) t.tunes[static_cast<std::size_t>(r.tune)] = v;
+    else t.*r.value = v;
+}
+bool switch_of(const RealisticTuning& t, const Row& r) { return r.tune >= 0 ? t.tunes[static_cast<std::size_t>(r.tune)] != 0.f : t.*r.flag; }
+void set_switch(RealisticTuning& t, const Row& r, bool on) {
+    if (r.tune >= 0) t.tunes[static_cast<std::size_t>(r.tune)] = on ? 1.f : 0.f;
+    else t.*r.flag = on;
+}
+// "85 %" (a percentage), or the value in the game's units with as many decimals as the step has ("1.70", "-9.8", "6")
+std::string shown(const Row& r, float v) {
+    if (r.tune < 0) return std::to_string(static_cast<int>(std::lround(static_cast<double>(v) * 100.0))) + " %";
+    int decimals = 0;
+    for (double s = r.step; decimals < 4 && std::fabs(s - std::round(s)) > 1e-6; s *= 10.0) ++decimals;
+    char text[32];
+    std::snprintf(text, sizeof text, "%.*f", decimals, static_cast<double>(v));
+    return text;
+}
+
+// The tabs (the same values, ranges and steps as the mod page's rows: modding/src/builtin_mods.cpp RealisticMod), then "Tunables":
+// Krinsher's (his Reflipped table's Tunables group, by name), one group a sub-tab.
+const std::array<const char*, 6> kTabNames{"Physics", "Tricks", "Grinds", "Assists", "Camera", "Tunables"};
+constexpr int kTunablesTab = 5;
+// Krinsher's groups, in the table's order, and each group's rows (a section title where his sub-group changes).
+const std::vector<std::pair<std::string, std::vector<Row>>>& tunable_groups() {
+    static const auto groups = [] {
+        std::vector<std::pair<std::string, std::vector<Row>>> out;
+        const auto& info = skate3::tune_info();
+        std::string section;
+        for (std::size_t i = 0; i < info.size(); ++i) {
+            const auto& t = info[i];
+            if (out.empty() || out.back().first != t.tab) {
+                out.push_back({t.tab, {}});
+                section.clear();
+            }
+            auto& rows = out.back().second;
+            if (t.section[0] && section != t.section) {
+                section = t.section;
+                Row title{t.section, nullptr, nullptr, 0.f, 0.f, 0.f, ""};
+                title.section = true;
+                rows.push_back(title);
+            }
+            Row row{t.name, nullptr, nullptr, t.min, t.max, t.step, t.hint};
+            row.tune = static_cast<int>(i);
+            rows.push_back(row);
+        }
+        return out;
+    }();
+    return groups;
+}
 const std::array<std::vector<Row>, 5>& tabs() {
     static const std::array<std::vector<Row>, 5> t{{
         {
@@ -97,11 +153,11 @@ const std::array<std::vector<Row>, 5>& tabs() {
     return t;
 }
 
-std::string percent(float v) { return std::to_string(static_cast<int>(std::lround(static_cast<double>(v) * 100.0))) + " %"; }
 float snapped(float v, const Row& r) {
+    const double stock = stock_of(r);
     double s = std::round(static_cast<double>(v) / r.step) * r.step;
     s = std::clamp(s, static_cast<double>(r.min), static_cast<double>(r.max));
-    if (std::fabs(s - 1.0) < 1e-4) s = 1.0; // 100 % is exactly the stock value
+    if (std::fabs(s - stock) < r.step * 0.5) return stock_of(r); // the step nearest the game's value is exactly the game's value
     return static_cast<float>(s);
 }
 std::string lower(std::string s) {
@@ -182,6 +238,11 @@ void RealisticScreen::layout() {
     r.take_top(34.f);
     footer_ = r.take_bottom(46.f);
     presets_ = r.take_bottom(214.f);
+    groups_ = {};
+    if (tab_ == kTunablesTab) { // Krinsher's groups: two lines of chips over the rows
+        groups_ = r.inset(10.f, 0.f).take_top(48.f);
+        r.take_top(54.f);
+    }
     body_ = r;
 }
 
@@ -249,6 +310,7 @@ void RealisticScreen::draw_header(modding::RealisticControl& ctl) {
     const bool online = links.online && links.online();
     const bool on = ctl.running();
     if (online) canvas_.text_fit("Online: everyone plays stock Skate 3", h.x + 14.f, h.y + 30.f, kTiny, 250.f, kWarning);
+    else if (on && tab_ == kTunablesTab) canvas_.text_fit("Tunables: Krinsher's Reflipped table. Changes are felt at once", h.x + 14.f, h.y + 30.f, kTiny, 250.f, kTextDim);
     else canvas_.text(on ? "Changes are felt at once" : "Switched off", h.x + 14.f, h.y + 30.f, kTiny, on ? kTextDim : kTextFaint);
     // the close box
     const rui::Rect x{h.right() - 34.f, h.y + 12.f, 22.f, 22.f};
@@ -269,58 +331,104 @@ void RealisticScreen::draw_header(modding::RealisticControl& ctl) {
 }
 
 void RealisticScreen::draw_tabs() {
-    const float w = (tabs_.w - 4.f * 4.f) / 5.f;
-    for (int i = 0; i < 5; ++i) {
+    const int n = static_cast<int>(kTabNames.size());
+    const float w = (tabs_.w - 4.f * static_cast<float>(n - 1)) / static_cast<float>(n);
+    for (int i = 0; i < n; ++i) {
         const rui::Rect r{tabs_.x + static_cast<float>(i) * (w + 4.f), tabs_.y, w, tabs_.h};
         remember("tab:" + std::to_string(i), r);
         if (button("tab" + std::to_string(i), r, kTabNames[static_cast<std::size_t>(i)], tab_ == i)) {
             tab_ = i;
             drag_row_ = -1;
         }
+        if (i == kTunablesTab && r.contains(in_.pointer)) hint_ = "Krinsher's tunables (his Reflipped table), in the game's own numbers.";
+    }
+    if (tab_ != kTunablesTab) return;
+    // Krinsher's groups: two lines of chips
+    const auto& groups = tunable_groups();
+    const int per_line = static_cast<int>((groups.size() + 1) / 2);
+    const float cw = (groups_.w - 4.f * static_cast<float>(per_line - 1)) / static_cast<float>(std::max(per_line, 1));
+    for (int i = 0; i < static_cast<int>(groups.size()); ++i) {
+        const int line = i / std::max(per_line, 1), col = i % std::max(per_line, 1);
+        const rui::Rect r{groups_.x + static_cast<float>(col) * (cw + 4.f), groups_.y + static_cast<float>(line) * 25.f, cw, 21.f};
+        remember("group:" + std::to_string(i), r);
+        if (button("group" + std::to_string(i), r, groups[static_cast<std::size_t>(i)].first, group_ == i)) {
+            group_ = i;
+            drag_row_ = -1;
+        }
     }
 }
 
+namespace {
+const std::vector<Row>& rows_for(int tab, int group) {
+    if (tab == kTunablesTab) {
+        const auto& groups = tunable_groups();
+        static const std::vector<Row> none;
+        return groups.empty() ? none : groups[static_cast<std::size_t>(std::clamp(group, 0, static_cast<int>(groups.size()) - 1))].second;
+    }
+    return tabs()[static_cast<std::size_t>(tab)];
+}
+} // namespace
+
 void RealisticScreen::draw_rows(modding::RealisticControl& ctl) {
-    const auto& rows = tabs()[static_cast<std::size_t>(tab_)];
+    const auto& rows = rows_for(tab_, group_);
     RealisticTuning t = ctl.settings();
+    // the list scrolls (the wheel over it, away from a slider's track; the bar on the right shows where)
+    const std::string list_key = tab_ == kTunablesTab ? "g" + std::to_string(group_) : "t" + std::to_string(tab_);
+    float& scroll = scroll_[list_key];
+    const float content = static_cast<float>(rows.size()) * kRow + 8.f;
+    const float max_scroll = std::max(0.f, content - body_.h);
+    bool wheel_used = false; // a slider took the wheel this frame
     canvas_.push_clip(body_);
-    float y = body_.y + 4.f;
+    float y = body_.y + 4.f - scroll;
+    int lane = 0;
     for (std::size_t i = 0; i < rows.size(); ++i, y += kRow) {
         const auto& row = rows[i];
-        const rui::Rect r{body_.x + 8.f, y, body_.w - 16.f, kRow - 2.f};
-        remember("row:" + std::to_string(i), r);
-        const bool hot = r.contains(in_.pointer) && drag_row_ < 0;
+        const rui::Rect r{body_.x + 8.f, y, body_.w - 20.f, kRow - 2.f};
+        if (row.section) { // a title: his sub-group's name
+            canvas_.text_fit(row.label, r.x + 4.f, r.y + kRow - 20.f, kSmall, r.w - 8.f, kAccent);
+            canvas_.rect({r.x + 4.f, r.y + kRow - 4.f, r.w - 8.f, 1.f}, kEdge);
+            lane = 0;
+            continue;
+        }
+        const bool visible = r.bottom() > body_.y && r.y < body_.bottom();
+        if (visible) remember("row:" + std::to_string(i), r);
+        const bool hot = visible && r.contains(in_.pointer) && body_.contains(in_.pointer) && drag_row_ < 0;
         if (hot || drag_row_ == static_cast<int>(i)) hint_ = row.hint;
-        canvas_.rect(r, i % 2 ? kLane : rui::with_alpha(kLane, .55f));
+        canvas_.rect(r, lane++ % 2 ? kLane : rui::with_alpha(kLane, .55f));
         if (hot) canvas_.rect(r, rui::with_alpha(kButtonHot, .5f));
-        canvas_.text_fit(row.label, r.x + 8.f, r.y + (r.h - 14.f) * .5f, 14.f, 160.f, kText);
-        if (row.flag) { // a switch: the row toggles it
-            const bool v = t.*row.flag;
+        const float label_w = row.tune >= 0 ? 222.f : 158.f; // his names are long: a wider label, a shorter track
+        canvas_.text_fit(row.label, r.x + 8.f, r.y + (r.h - 14.f) * .5f, row.tune >= 0 ? 13.f : 14.f, label_w, kText);
+        if (is_switch(row)) { // a switch: the row toggles it
+            const bool v = switch_of(t, row);
+            const bool stock = row.tune >= 0 ? v == (stock_of(row) != 0.f) : v == (RealisticTuning{}.*row.flag);
             const rui::Rect pill{r.right() - 62.f, r.y + 4.f, 54.f, r.h - 8.f};
-            remember("track:" + std::to_string(i), pill);
+            if (visible) remember("track:" + std::to_string(i), pill);
             canvas_.rect(pill, v ? kAccent : kButton);
+            if (!stock) canvas_.frame(pill, kText);
             canvas_.text(v ? "On" : "Off", pill.x + pill.w * .5f, pill.y + (pill.h - kSmall) * .5f, kSmall, v ? kAccentText : kTextDim, rui::Align::centre);
             if (hot && in_.left_pressed) {
-                t.*row.flag = !v;
+                set_switch(t, row, !v);
                 ctl.set(t, true);
             }
             continue;
         }
-        // a slider: 100 % (Skate 3's own value) marked on the track
-        float& value = t.*row.value;
-        const rui::Rect track{r.x + 170.f, r.y + r.h * .5f - 2.f, r.w - 170.f - 70.f, 4.f};
+        // a slider: Skate 3's own value (100 %, or the game's number) marked on the track
+        float value = value_of(t, row);
+        const float stock_value = stock_of(row);
+        const float track_x = label_w + 12.f;
+        const rui::Rect track{r.x + track_x, r.y + r.h * .5f - 2.f, r.w - track_x - 62.f, 4.f};
         const rui::Rect grab{track.x - 6.f, r.y, track.w + 12.f, r.h};
-        remember("track:" + std::to_string(i), track);
-        const auto x_of = [&](float v) { return track.x + (v - row.min) / std::max(row.max - row.min, 1e-6f) * track.w; };
-        const bool stock = value == 1.f;
+        if (visible) remember("track:" + std::to_string(i), track);
+        const auto x_of = [&](float v) { return track.x + (std::clamp(v, row.min, row.max) - row.min) / std::max(row.max - row.min, 1e-6f) * track.w; };
+        const bool stock = std::bit_cast<std::uint32_t>(value) == std::bit_cast<std::uint32_t>(stock_value);
         canvas_.rect(track, kButton);
         canvas_.rect({track.x, track.y, std::max(0.f, x_of(value) - track.x), track.h}, stock ? kTextFaint : kAccent);
-        if (1.f >= row.min && 1.f <= row.max) canvas_.rect({x_of(1.f) - .5f, track.y - 5.f, 1.5f, track.h + 10.f}, kTextDim);
+        if (stock_value >= row.min && stock_value <= row.max) canvas_.rect({x_of(stock_value) - .5f, track.y - 5.f, 1.5f, track.h + 10.f}, kTextDim);
         const bool dragging = drag_row_ == static_cast<int>(i);
         const rui::Rect knob{x_of(value) - 4.f, r.y + r.h * .5f - 8.f, 8.f, 16.f};
         canvas_.rect(knob, dragging ? kAccent : hot ? kText : kTextDim);
-        canvas_.text(percent(value), r.right() - 8.f, r.y + (r.h - 14.f) * .5f, 14.f, stock ? kTextDim : kAccent, rui::Align::right);
-        // the mouse: press / drag on the track, the wheel a step, right click or a double click back to 100 %
+        canvas_.text(shown(row, value), r.right() - 8.f, r.y + (r.h - 14.f) * .5f, 14.f, stock ? kTextDim : kAccent, rui::Align::right);
+        // the mouse: press / drag on the track, the wheel over the track a step, right click or a double click back to the game's value
         bool changed = false, save = false;
         if (hot && in_.left_pressed && grab.contains(in_.pointer) && !in_.double_click) {
             drag_row_ = static_cast<int>(i);
@@ -330,15 +438,27 @@ void RealisticScreen::draw_rows(modding::RealisticControl& ctl) {
             const float v = snapped(row.min + (in_.x() - track.x) / std::max(track.w, 1.f) * (row.max - row.min), row);
             if (v != value) { value = v; changed = true; drag_changed_ = true; }
         }
-        if (hot && (in_.right_pressed || in_.double_click) && value != 1.f) { value = 1.f; changed = save = true; }
-        if (hot && in_.wheel != 0.f) {
+        if (hot && (in_.right_pressed || in_.double_click) && !stock) { value = stock_value; changed = save = true; }
+        if (hot && in_.wheel != 0.f && grab.contains(in_.pointer)) {
+            wheel_used = true;
             const float steps = std::fabs(in_.wheel) < 1.f ? (in_.wheel > 0.f ? 1.f : -1.f) : std::round(in_.wheel);
             const float v = snapped(value + steps * row.step, row);
             if (v != value) { value = v; changed = save = true; }
         }
-        if (changed) ctl.set(t, save);
+        if (changed) {
+            set_value(t, row, value);
+            ctl.set(t, save);
+        }
     }
     canvas_.pop_clip();
+    if (!wheel_used && body_.contains(in_.pointer) && in_.wheel != 0.f) scroll -= in_.wheel * kRow * 2.f;
+    scroll = std::clamp(scroll, 0.f, max_scroll);
+    if (max_scroll > 0.f) { // the scroll bar
+        const rui::Rect bar{body_.right() - 9.f, body_.y + 2.f, 4.f, body_.h - 4.f};
+        canvas_.rect(bar, kPanelDark);
+        const float h = std::max(20.f, bar.h * body_.h / content);
+        canvas_.rect({bar.x, bar.y + (bar.h - h) * scroll / max_scroll, bar.w, h}, kTextFaint);
+    }
 }
 
 void RealisticScreen::draw_off() {
@@ -536,7 +656,9 @@ void RealisticScreen::apply_script(rui::Input& in) {
         const auto v = numbers(arg);
         if (what == "open") open();
         else if (what == "close") close();
-        else if (what == "tab" && !v.empty()) tab_ = std::clamp(static_cast<int>(v[0]), 0, 4);
+        else if (what == "tab" && !v.empty()) tab_ = std::clamp(static_cast<int>(v[0]), 0, static_cast<int>(kTabNames.size()) - 1);
+        else if (what == "group" && !v.empty()) { tab_ = kTunablesTab; group_ = std::clamp(static_cast<int>(v[0]), 0, static_cast<int>(tunable_groups().size()) - 1); }
+        else if (what == "scroll" && !v.empty()) in.wheel -= v[0]; // + = down the list (the wheel's opposite)
         else if ((what == "click" || what == "rclick" || what == "dclick") && v.size() >= 2) click_at(v[0], v[1], what == "rclick", what == "dclick");
         else if (what == "tap") { // the centre of a named place (test_rect, the frame before)
             const auto r = test_rect(arg);
@@ -572,7 +694,8 @@ void RealisticScreen::apply_script(rui::Input& in) {
 
 std::string RealisticScreen::trace_line() const {
     std::ostringstream o;
-    o << "REALISTIC_WINDOW_STATE open=" << open_ << " tab=" << kTabNames[static_cast<std::size_t>(tab_)] << " selected=" << selected_
+    o << "REALISTIC_WINDOW_STATE open=" << open_ << " tab=" << kTabNames[static_cast<std::size_t>(tab_)]
+      << (tab_ == kTunablesTab ? "/" + tunable_groups()[static_cast<std::size_t>(group_)].first : std::string()) << " selected=" << selected_
       << (selected_ >= 0 && selected_ < static_cast<int>(items_.size()) ? " (" + items_[static_cast<std::size_t>(selected_)].name + ")" : std::string())
       << " naming=" << naming_ << " name='" << name_.text() << "' drag=" << drag_row_;
     return o.str();

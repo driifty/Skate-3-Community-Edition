@@ -545,8 +545,10 @@ void PlayAnimationInstance::begin(const PlayAnimation& op, PlaybackContext& cont
         if (!*context.board_available) animation = &*op.no_board_animation;
     }
     service.set_posture_enabled(op.apply_posture);
+    float speed = op.playback_speed;
+    if (context.host_play_rate) speed *= context.host_play_rate(*animation, context); // ==== Realistic Mod ==== (1: TU3)
     const bool played = transition.kind >= 1 && transition.kind <= 4 &&
-                        service.play({*animation, op.playback_speed, 0.f, transition});
+                        service.play({*animation, speed, 0.f, transition});
     if (!played) {
         // Native Begin 82BB5630..5660 fallback; not a cover for missing tree implementations.
         TransitionSettings keep = op.transition;

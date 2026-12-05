@@ -202,6 +202,10 @@ public:
     // ==== Realistic Mod ==== HOST: the shots' height (x the elevation angle and the look-at height over the board) and distance
     // (x PositionDistance). 1 / 1 = the stock shots.
     void set_host_framing(float height, float distance);
+    // ==== Realistic Mod ==== HOST (Krinsher's camera tunables): x the speed shake's amplitude and frequency, x the free cam's elevation
+    // speed (the right stick off the board), x the distance at speed (blended in from 10 to 20 m/s). 1 = TU3.
+    void set_host_shake(float amplitude, float frequency, float free_cam_elevation, float far);
+    void set_host_orbit(float rate); // x the off-board orbit's turn rate (the right stick; 1 = TU3)
     // The cMsgSetSimRate messages the graph posted during the updates since the last call, in order.
     std::vector<CameraSimRate> take_sim_rates();
     const CameraView& view() const { return view_; }

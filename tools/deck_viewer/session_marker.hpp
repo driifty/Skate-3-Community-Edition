@@ -31,6 +31,7 @@ public:
         float progress = 0.f; // cMsgTeleport value this tick (0 when none was sent)
     };
     // One 60 Hz tick. `set` / `use` are the cInput states 42 / 43; `here` the actor now; `safe` IsSafeToUseSessionMarker.
+    float host_speed = 1.f; // ==== Realistic Mod ==== x the hold's pace (Krinsher's "Back To Marker Speed")
     Result tick(bool set, bool use, const Mark& here, bool safe, bool can_place = true) {
         Result r;
         if (set) {
@@ -40,7 +41,7 @@ public:
         if (use) {
             if (!used_) {
                 if (mark_) {
-                    hold_ += 1.f / 60.f;
+                    hold_ += host_speed != 1.f ? host_speed / 60.f : 1.f / 60.f; // (==== Realistic Mod ==== host_speed)
                     const float dx = (*mark_)[3][0] - here[3][0], dy = (*mark_)[3][1] - here[3][1], dz = (*mark_)[3][2] - here[3][2];
                     const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
                     if (d > 0.5f) {

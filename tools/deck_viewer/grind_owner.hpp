@@ -126,6 +126,7 @@ public:
         return c;
     }
     std::optional<gr::Family> active() const { return runtime_.active(); }
+    void set_host(const gr::RuntimeSettings::HostTuning& h) { runtime_.set_host(h); } // ==== Realistic Mod ==== (the player's grind)
     const gr::GrindRuntime::FrictionTrace& last_friction() const { return runtime_.last_friction(); }
 
     // ---- publication: ProcessOutput reset + grind Fill (before the solve) ----
