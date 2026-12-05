@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from backend.controllers import ps_pads as ps
+from backend.controllers import devices
 from backend.controllers import yaml_lite as yaml
 from backend.controllers.devices import DeviceListing, device_number, path_is_bluetooth
 from backend.controllers.editor import BindingCapture, Editor
@@ -335,3 +336,32 @@ def test_profile_files(tmp_path: Path) -> None:
     save_profile(tmp_path, tmp_path / "global" / "Mine.yml", parse_input_config(ds4), "global", "Mine")
     active = yaml.parse((tmp_path / "active_input_configurations.yml").read_text())
     assert active.find("Active Configurations").find("global").scalar == "Mine"
+
+
+@pytest.mark.skipif(not devices.WINDOWS, reason="winmm joysticks are Windows only")
+def test_a_faulting_joystick_driver_does_not_stop_the_launcher(monkeypatch) -> None:
+    """A tester's launcher died at start-up: joyGetPosEx faulted inside the joystick driver ("access violation writing
+    0x0000000000000000"), which ctypes raises as OSError. The listing goes on without winmm joysticks, and winmm is not called
+    again in that run."""
+    calls = {"count": 0, "pos": 0}
+
+    class FaultingWinmm:
+        def joyGetNumDevs(self):
+            calls["count"] += 1
+            return 16
+
+        def joyGetPosEx(self, joystick, info):
+            calls["pos"] += 1
+            raise OSError("exception: access violation writing 0x0000000000000000")
+
+        def joyGetDevCapsW(self, joystick, caps, size):
+            return 0
+
+    monkeypatch.setattr(devices, "_winmm", FaultingWinmm())
+    monkeypatch.setattr(devices, "_winmm_broken", False)
+    manager = devices.DeviceManager()  # not started: no HID thread
+    listed = manager.devices()
+    assert listed[0].handler is Handler.keyboard and not any(d.handler is Handler.mm for d in listed)
+    assert devices._winmm_broken and calls == {"count": 1, "pos": 1}
+    assert manager.devices()[0].handler is Handler.keyboard and calls == {"count": 1, "pos": 1}, "winmm is left alone afterwards"
+    assert manager.raw_values(Handler.mm, "Joystick #1") == [] and calls["pos"] == 1

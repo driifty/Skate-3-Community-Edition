@@ -1,3 +1,19 @@
+A FAULTING JOYSTICK DRIVER NO LONGER KILLS THE LAUNCHER (OR THE GAME) (2026-12-05, branch `joystick-fault` from CE main
+  bdc9d81f, worktree ..\.CLAUDE WORKSPACES\skate3-ce-input-delay; a tester's launcher crashed at start-up: main_window.refresh ->
+  controllers_page.set_input_configs -> editor._automatic_draft -> devices.devices() line 401, "OSError: exception: access violation
+  writing 0x0000000000000000" from winmm joyGetPosEx).
+- The fault is in that PC's joystick driver (JOYINFOEX / JOYCAPSW are right). Launcher: backend/controllers/devices.py _winmm_call
+  wraps joyGetNumDevs / joyGetPosEx / joyGetDevCapsW; ctypes raises the fault as OSError, the first one switches winmm joysticks off
+  for the run (devices() lists the keyboard, XInput and PlayStation pads; raw_values of a joystick is []).
+- Game: src/input/pad_manager.cpp calls the same functions (Manager::devices: F8 and the automatic draft; joystick_values for a
+  player on the MMJoystick handler), where a fault would end the game. include/skate3/input/winmm_guard.hpp runs each under SEH
+  (access violation / in-page error), the first fault switches them off for the run with one PAD line; SKATE3_TEST_WINMM_FAULT=1
+  writes through a null pointer inside the guard (the tester's fault) for the test.
+- RUN: launcher tests/test_controllers.py (a fake winmm raising the tester's OSError: the listing goes on, winmm not called again),
+  pytest 206; a real ctypes null write is the same OSError. pad_input_tests winmm_guard_tests (the deliberate null write caught,
+  JOYERR_UNPLUGGED, off for the run); ctest 244/244 in the worktree.
+- State: committed on `joystick-fault`, not merged.
+
 PARTY PLAY SESSION SPOTS FOR SKATE 2, TU3'S END-OF-TURN 2 S, BETTER PARTY PLAY SWITCHES (2026-12-05, branch `pp-session-spots` from CE
   main 8b389d06, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater). Details: research/PARTY_PLAY.md section 26.
 - Skate 2's spots take their Session Spot rule (ContestCumulativeScoring: Fun Track and 16 more) as CumulativeScoring in Party Play
