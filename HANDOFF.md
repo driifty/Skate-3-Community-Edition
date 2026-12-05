@@ -11,7 +11,8 @@ INPUT DELAY IN GAME SETTINGS > MODS > OTHER (2026-12-05, branch `input-delay` fr
   in the worktree. Hidden University runs, --pad-trace + --virtual-pad ds4, SKATE3_HIDDEN_UNCAPPED=1 (60 fps): --input-delay-ms 17 ->
   the press reaches the game 16.7 ms after its poll, 100 -> 100.0 ms; the row set to 50 from the menu (screen=Mods, up, select, down x2,
   right x3) -> 49.9 ms, config.ini input_delay_ms = 50; 17 then back to Off -> no delay. Screenshot: the page fits its 14 rows.
-- State: committed on `input-delay`, not merged.
+- State: merged into CE main on the user's "Yes, merge" (f6165363; main ctest 246/246, launcher pytest 205). Not pushed. The
+  playtest is rebuilt from it on the user's "then build playtest".
 
 ONLINE SPEED = THE SKATE 2 PORT'S 2.5% (2026-12-05, branch `online-speed-wispp` from CE main 5f1a3f6c, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "look how wispp does the online speed", "Port it", then "just change our 3% to wispp
