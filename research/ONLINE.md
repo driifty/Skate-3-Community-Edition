@@ -1483,6 +1483,68 @@ ml_online.txt = the `online` map listing).
   run without a skater ("ONLINE 0 puppet slots ... no skinned character") never acts on a picked row or `--online-challenge`:
   pass `--physical-skater --character <a .s3skater>` (e.g. skate 3 cpp's private\cas\marquee\ai_skater_03.s3skater).
 
+## Custom items between players (2026-12-05, branch item-streaming)
+
+User (2026-12-04): "can we modify the server so that it allows the custom cosmetics to load between clients including streaming
+meshes and textures if the client doesnt have it when its a skate 3, but it knows that and works perfectly normal for skate 2 so
+we dont effect the skate 2 client ... make sure the streaming of custom items are safe as theres real chance for buffer exploits".
+Before this a player of this port wearing a pack item showed without it to any player lacking the pack (the select line names a
+`0xCE5C...` material the receiver's database does not have; `build_for_puppet` leaves the part out).
+
+DESIGN, this port's own, with a server change in the Rust port (worktree `.CLAUDE WORKSPACES\skate2-ce-item-streaming`, branch
+`ce-item-streaming` from upstream 0.3.6; its spec `docs/online/ce-items.md`, code `crates/skate2-net/src/ce_items.rs`,
+`server/items.rs`). It works only on a server running that change (upstream's, or one the user hosts); against any other server
+this game plays as before.
+- **Skate 2 untouched.** This game asks for the extension with 9 bytes after its connect's proof (`"S3CE"`, version 1, features);
+  a server that has it answers with a grant after the accept's proof. A Skate 2 game asks for nothing, so its connection is
+  byte-for-byte what it was: no grant, no item message to or from it. A server without the change reads up to the proof and
+  ignores the rest (this game then has no grant). Item messages use tags 0xC0..0xC3, decoded only on a granted connection.
+- **What goes.** `ItemManifest` (each worn pack item: the id the look names, the SHA-256 and size of its container), `ItemRequest`
+  (by hash), `ItemUpload` (the server asks the owner), `ItemChunk` (16 KiB pieces, in order), `ItemUnavailable`. The server asks
+  the owner once, checks the SHA-256 and the container's structure, caches it (256 MiB, least recently used out;
+  `--item-cache-mb`, 0 = off), and sends it only to members of the same game whose other member announced it.
+- **The container (S3CI v1, `online/ce_items.hpp`).** The pack entry's fields and its files already decoded: BC1 / BC3 blocks
+  (mip 0, power-of-two sides 4..1024), plain vertex / UV / skin / index arrays. Every count is checked against the bytes left before
+  anything is allocated, every float for range, every index for bounds, every string for its characters; one failure refuses the
+  item whole. The receiver runs no PNG, JPEG, glTF or decompression code on received bytes: it writes the item out as a pack of one
+  item from the checked values (PNGs it encodes from the decoded blocks, a glTF binary it writes from the arrays, an info.json of
+  checked strings), and the pack reader takes that as an installed pack (`tools/deck_viewer/online_items.hpp`).
+- **Sending** (`online_items_wear` / `online_items_frame`, main.cpp): the created skater's select lines name its pack items;
+  each is made once on a worker (`make_item`: its images scaled to at most 1024, the maps 512, BC-compressed; its meshes as
+  `read_custom_cosmetic_mesh` reads them; smaller pictures until it fits 8 MiB) and announced after the look (`Session`, never within
+  2 s of the last manifest). Uploads are paced at 1 MiB/s and only while under 96 reliable fragments are in flight
+  (`ClientCore::send_uploads`), so the game's own messages never wait behind item data. Only this game's installed packs go.
+- **Receiving.** A manifest's item this game lacks (`known`: its database, own packs or received) is read from `<gamedata or
+  local>\online_items\<sha256>.s3ci` (checked again) or asked for; the chunks are assembled in order up to the announced size,
+  the SHA-256 compared, `decode_item` run, the file kept. Then, on a worker, a copy of the part database gets the items
+  (`assets::apply_streamed_custom_cosmetics`: a registry of their own, never Edit Skater's lists, never replacing an id this game
+  has), each item must come out as the id it was worn as (`key_is_item`), and the wearers' skaters are built again from that copy
+  (`CasLiveSkater::build_for_puppet(..., db)`, a thread-local database for that build only; the look's key carries the received
+  items so the puppet is rebuilt).
+- **A pack item the receiver lacks** (not yet come, or a server without the extension): an item moved to another list (a prop, belt,
+  piercing, wrist item) is left off, any other is drawn as its model's retail variant (`online_without_missing_items`, main.cpp).
+  Before, its select line built the model with a material the database lacked: a prop on the head model stood as a second,
+  untextured head (RUN: a white collar on the puppet while the lip ring had not come; gone with this, and the finished puppet's
+  22,114 vertices are the installed pack's).
+- **Skate 2 players** (`skate2_without_pack_items`, main.cpp): no Skate 2 game has a pack item's files, and this game could not even
+  build its Skate 2 look ("no part file .../cas_db/belt/..."), so a Skate 2 player saw the Skate 2 default skater. The Skate 2 look now
+  carries each pack item as the retail variant it was made from (a mesh top or pants as its base), a prop, belt, piercing or other
+  item with its own mesh left off; this port's own look inside it keeps the items for this port's players.
+- **RUN** (local server from the branch, hidden clients; scratchpad e2e\items_e2e.ps1, items_s2.ps1):
+  - A wears 5 ce_props items; B without packs receives and checks all 5 (one after a retry) and rebuilds A's skater (gloves, wire,
+    chain on B's screen); C not asking (SKATE3_ONLINE_NO_ITEMS) stays in the game and is sent no item message.
+  - A sends bytes that are not their hash / a broken container (SKATE3_ONLINE_TEST_BAD_ITEM=hash / container): the server refuses each
+    ("its SHA-256 is not the announced one", "item version"); B never gets them, asks three more times, draws A without them.
+  - The real Skate 2 game (the Rust port 0.3.6, unchanged) in the same game as A (dressed in 3 props + the example PBR tee,
+    SKATE3_ONLINE_LOOK_DRESS) and B: connected throughout, sent no item message, "character building (33695 bytes)", "shows": A in the
+    tee's retail variant and jeans (before the stand-ins: "character format 83", "shows as the default skater"); B received all 4 items.
+- Test aids: `SKATE3_ONLINE_NO_ITEMS=1` (do not ask: a connection as before), `SKATE3_ONLINE_TEST_LOOK` (a created look's bytes),
+  `SKATE3_ONLINE_TEST_BAD_ITEM=hash|container`, `SKATE3_ONLINE_LOOK_DRESS` (now this port's own look and items too).
+- Tests: `online_net` (`custom_items`: round trips, every rule refused on both sides, 20,000 corrupted containers each refused or
+  read back exactly; `custom_items_client`: the connect without / with the ask, no grant from an older server, item messages only
+  when granted, an upload in order and paced); the Rust port's `cargo test -p skate2-net` (155: the extension, every limit, a
+  plain connection never sent an item message, a bad upload refused and its owner ignored, the cache).
+
 ## Not done / open
 
 - How a Skate 2 Rust game DRAWS this port's skater was not seen (its capture mode cannot be used online): it takes
