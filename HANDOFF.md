@@ -111,7 +111,7 @@ towards a sxl style game but keep the flickit system no 2 analog stick bullshit"
   PlaybackContext::host_play_rate, arms). What each is and what was left out: REALISTIC_MOD.md "Krinsher's tunables". Credits: README.md
   "Credits", docs/MODDING.md "Krinsher's Tunables". --realistic accepts k.<key>=<game number>; RT lines carry " com x y z".
   Checked: identity (mod off / mod on at stock = the stock exe's per-tick hashes), ctest 241/241, hidden-run measurements in
-  REALISTIC_MOD.md; test folder clone .TESTING BUILDS\Skate 3 Community Edition - Realistic = build 952994. UNCOMMITTED (after febaf05d).
+  REALISTIC_MOD.md; test folder clone .TESTING BUILDS\Skate 3 Community Edition - Realistic = build 952994. Committed with the values below on realistic-mod (2026-12-05, after febaf05d).
 - KRINSHER'S VALUES (user, 2026-12-04: "could you copy his like values over too yk"): his table's Ctrl+R hotkeys (Realistic; Ctrl+N =
   Vanilla) and Ctrl+R switches, as the third built-in preset "Krinsher Realistic" (realistic_mod.cpp; percentage sliders 100 %). His
   number as it is where his Vanilla = the port's stock / the same kind of number, his change (stock x R / V) where the port's slider is
@@ -120,7 +120,8 @@ towards a sxl style game but keep the flickit system no 2 analog stick bullshit"
   --realistic accepts preset=<built-in name>. Table: REALISTIC_MOD.md "Krinsher's values"; docs/MODDING.md, README.md credit.
   The worktree moved to .CLAUDE WORKSPACES\skate3-ce-realistic (2026-12-04): build\game and build\playtest re-configured there.
   Checked: ctest 238/238 (mods_builtin + realistic_screen load it), 24 hidden runs stock vs the preset (REALISTIC_MOD.md), the test
-  folder .TESTING BUILDS\Skate 3 Community Edition - Realistic refreshed = build 649573 (a hidden start applies the preset). UNCOMMITTED.
+  folder .TESTING BUILDS\Skate 3 Community Edition - Realistic refreshed = build 649573 (a hidden start applies the preset). Committed a7b6174b on realistic-mod (user: "Commit it"; the CE
+  main session merges).
 - New built-in mod `realistic-mod` / config `realistic_mod` (off by default): include/skate3/realistic_tuning.hpp (the tuning, stock
   defaults, its text form), modding/src/realistic_mod.cpp (request, presets), builtin_mods.cpp RealisticMod (Game Settings > Mods >
   Realistic Mod: Physics / Tricks & Catch / Grinds / Assists / Camera / Presets, values shown as "85 %").
