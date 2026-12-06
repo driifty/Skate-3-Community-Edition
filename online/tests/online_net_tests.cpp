@@ -553,10 +553,46 @@ void facts() {
           "Facts round trip");
 }
 
+// Protocol 19 (the Skate 2 Rust port's 0.3.7, protocol.rs): the lobby listing carries its members' nicknames, the host
+// is told the game's lobby code, Enter Challenge and Join By Code, Join By Code's answers and the custom items kick.
+void protocol_19() {
+    check(PROTOCOL_VERSION == 19, "protocol 19");
+    const auto lobbies = [](std::uint8_t players, const std::vector<std::string>& names) {
+        Writer w;
+        w.u8(24);
+        w.varint(1);
+        w.u32(7);
+        w.u8(0);
+        w.u64(0x55);
+        w.u8(players);
+        w.u8(8);
+        w.u8(0);
+        w.varint(names.size());
+        for (const std::string& name : names) w.string(name);
+        return w.take();
+    };
+    const auto listed = decode_server_message(lobbies(3, {"Host", "Mc'Gill", "Big Bob"}));
+    check(listed && listed->kind == ServerMessage::Kind::Lobbies && listed->lobbies.size() == 1 && listed->lobbies[0].players == 3 &&
+              listed->lobbies[0].names == std::vector<std::string>{"Host", "Mc'Gill", "Big Bob"},
+          "a lobby's nicknames");
+    const auto unnamed = decode_server_message(lobbies(8, {}));
+    check(unnamed && unnamed->lobbies.size() == 1 && unnamed->lobbies[0].names.empty(), "a lobby with no nicknames");
+    check(!decode_server_message(lobbies(2, {"A", "B", "C"})), "more nicknames than players is refused");
+    check(decode_server_message(lobbies(2, {"A", "B"})).has_value(), "as many nicknames as players");
+    const auto code = decode_server_message(Bytes{32, 0x3f, 0x42, 0x0f, 0x00});
+    check(code && code->kind == ServerMessage::Kind::LobbyCode && code->lobby_code == 999'999, "LobbyCode is server message 32");
+    check(!decode_server_message(Bytes{32, 1, 2, 3}), "a short lobby code is refused");
+    check(!decode_server_message(Bytes{33}), "server message 33 is unknown");
+    check(std::string(server_message_name(ServerMessage::Kind::LobbyCode)) == "LobbyCode", "LobbyCode's name");
+    check(client_message::enter_challenge() == Bytes{26}, "Enter Challenge is client message 26");
+    check(client_message::join_by_code(482'913) == Bytes{27, 0x61, 0x5e, 0x07, 0x00}, "Join By Code is client message 27: the code");
+    check(lobby_code::valid(100'000) && lobby_code::valid(999'999) && !lobby_code::valid(99'999) && !lobby_code::valid(1'000'000), "lobby codes are six digits");
+    check(play_now::REFUSED == 5 && play_now::TOO_MANY_TRIES == 6 && play_now::BUSY == 7 && leave::KICKED_FOR_ITEMS == 12, "the new codes");
+}
+
 // Protocol 17 (the Skate 2 Rust port's 0.3.6, protocol.rs): the host's challenge options, its end of an endless Spot Battle
 // (the facts notes' `ended`, bit 13) and a Spot Battle's carried state for a player who joins it in play.
 void protocol_17() {
-    check(PROTOCOL_VERSION == 17, "protocol 17");
     FactsNotes notes;
     notes.ended = true;
     Bytes relayed = client_message::facts(9, 1, notes, Bytes{1});
@@ -585,7 +621,6 @@ void protocol_17() {
     const auto carried = decode_server_message(Bytes{31, 3, 9, 8, 7});
     check(carried && carried->kind == ServerMessage::Kind::ChallengeCarry && carried->data == Bytes{9, 8, 7}, "ChallengeCarry is server message 31");
     check(!decode_server_message(Bytes{29, 0}), "trailing bytes are refused");
-    check(!decode_server_message(Bytes{32}), "server message 32 is unknown");
     check(std::string(server_message_name(ServerMessage::Kind::ChallengeCarry)) == "ChallengeCarry", "the new messages' names");
     check(client_message::carry(7, Bytes{1, 2, 3}) == Bytes{25, 7, 0, 0, 0, 3, 1, 2, 3}, "Carry is client message 25: the session, then the state");
     check(client_message::game_request(request::SET_CHALLENGE_OPTION, option::INFINITE_ROUNDS | 1u << 8)[0] == client_message::game_request(request::START_GAME, 0)[0],
@@ -1413,6 +1448,7 @@ int main(int argc, char** argv) {
     protocol();
     facts();
     protocol_17();
+    protocol_19();
     facts_scopes();
     for (const auto& [name, test] : {std::pair<const char*, void (*)()>{"custom items", custom_items}, {"custom items client", custom_items_client}}) {
         try { test(); } catch (const std::exception& e) { check(false, std::string(name) + " threw: " + e.what()); }

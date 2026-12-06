@@ -57,12 +57,22 @@ inline constexpr std::uint8_t LOCK_TIME = 1, START_TIME = 2, HURRY_TIME = 3, DIS
 // What became of a matchmaking request.
 namespace play_now {
 inline constexpr std::uint8_t JOINED = 0, NO_MATCH = 1, NO_SERVER = 2, CANCELED = 3, FULL = 4;
+// Join By Code (0.3.7, PC port addition): the coded game plays another version or a challenge this build has not; the
+// address tried too many codes of late; the game plays a freeskate activity, which takes no one in until it ends.
+inline constexpr std::uint8_t REFUSED = 5, TOO_MANY_TRIES = 6, BUSY = 7;
+}
+// A game's lobby code (0.3.7, PC port addition): six digits, the first not 0, from the game's making to its end; its host
+// is told it (ServerMessage LobbyCode) and anyone who has it joins the game with it (client_message::join_by_code).
+namespace lobby_code {
+inline constexpr std::uint32_t FIRST = 100'000, LAST = 999'999;
+inline constexpr bool valid(std::uint32_t code) { return code >= FIRST && code <= LAST; }
 }
 // Why a player left a game.
 namespace leave {
 inline constexpr std::uint8_t QUIT = 0, LOST_CONNECTION = 1, KICKED_BY_HOST = 4, KICKED_FOR_INACTIVITY = 5, KICKED_FOR_HOST_REQUEST = 6, KICKED_FOR_NICKNAME = 7,
                               KICKED_BEFORE_SIGN_IN = 8, KICKED_FOR_CHAT = 9, KICKED_FOR_FLOOD = 10,
-                              KICKED_FOR_IDLE = 11; // 0.3.6: 60 s with neither a frame nor Busy where no round waited on it
+                              KICKED_FOR_IDLE = 11, // 0.3.6: 60 s with neither a frame nor Busy where no round waited on it
+                              KICKED_FOR_ITEMS = 12; // 0.3.7: misused the custom items extension (an item message unreliable, a chunk out of order)
 
 }
 // Why the server refused a client.
@@ -115,6 +125,7 @@ struct LobbyInfo {
     std::uint8_t players = 0;
     std::uint8_t max_players = 0;
     Phase phase = Phase::LobbySkate;
+    std::vector<std::string> names; // 0.3.7: the members' nicknames in slot order, at most `players` (the browser's Players popup)
 };
 
 struct GameResult {
@@ -186,6 +197,10 @@ Bytes content(const std::vector<std::uint64_t>& challenges);
 Bytes stalled(std::uint64_t user_id, std::uint32_t tick);
 // 0.3.6: a Spot Battle's state at the turn it has just ended, for a player who waits to join it (ChallengeJoining).
 Bytes carry(std::uint32_t session, ByteSpan data);
+// 0.3.7: the pause menu's Enter Challenge (a member who left the Spot Battle in play joins it again at its next turn), and
+// the Online options' Join By Code (the game with that lobby code; else PlayNowResult says why).
+Bytes enter_challenge();
+Bytes join_by_code(std::uint32_t code);
 } // namespace client_message
 
 // A Spot Battle's state carried to a player who joins it in play (0.3.6, online_challenge.rs encode_carry / decode_carry,
@@ -244,6 +259,7 @@ struct ServerMessage {
         ChallengeEnded,     // the host ended the challenge in play (0.3.6)
         ChallengeJoining,   // a player waits to join the Spot Battle in play: send its state (0.3.6)
         ChallengeCarry,     // data: the state the battle about to load starts from (0.3.6)
+        LobbyCode,          // lobby_code: the game's code, to its host after GameJoined / HostChanged (0.3.7)
     };
     Kind kind = Kind::Welcome;
     std::uint64_t user_id = 0;
@@ -277,6 +293,7 @@ struct ServerMessage {
     std::string text;
     std::vector<LobbyInfo> lobbies;
     std::uint32_t timeout = 0;
+    std::uint32_t lobby_code = 0;
 };
 
 // The message in `bytes`; nullopt for a malformed one.

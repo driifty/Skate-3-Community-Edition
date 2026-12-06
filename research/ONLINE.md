@@ -1848,6 +1848,17 @@ Left (not done): the swap still rebuilds the whole model on the game thread (Uni
 1.9 M indices, ~20 ms of the above); a first swap after a load uploads the player's own textures once more (the load's are the
 game's stored originals, the kept sources are RGBA: different bytes). A worker could prepare both.
 
+## Protocol 19: the Skate 2 Rust port's 0.3.7 (2026-12-06, branch protocol-19)
+
+The 0.3.7 release raised `PROTOCOL_VERSION` 17 -> 19 (skate2-net transport.rs); a 17 client is refused (`refuse::VERSION`) before
+the build secret matters. Wire changes taken: a lobby listing's game carries its members' nicknames (`LobbyInfo::names`, a varint
+count of at most `players`, then each nickname), server message 32 `LobbyCode` (u32, six digits, to the host), client messages 26
+`EnterChallenge` and 27 `JoinByCode` (u32), PlayNowResult codes 5..7 for Join By Code and the custom items kick (leave 12).
+Behaviour of a 0.3.7 server this game does not take part in yet: a 1-Up in play takes joiners from a participant's carry (ours carry
+only a Spot Battle), and the host may end any challenge (ChallengeEnded then GameReset(LobbySkate)).
+RUN: two hidden clients on a local 0.3.7 server built from the tag with the release key: signed in, the items extension granted,
+the host told its lobby code, the second client's listing decoded and joined (HANDOFF.md).
+
 ## Custom items between players (2026-12-05, branch item-streaming)
 
 User (2026-12-04): "can we modify the server so that it allows the custom cosmetics to load between clients including streaming
