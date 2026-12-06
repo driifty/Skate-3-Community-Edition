@@ -1,3 +1,16 @@
+DISCORD STATUS: COMMUNITY EDITION NAME AND ICON, "IN THE LAUNCHER" (2026-12-06, branch `discord-com-icon` from CE main bdc9d81f,
+  worktree ..\.CLAUDE WORKSPACES\skate3-ce-weather; user: "change the discord rpc so it says Playing Skate 3 Community Edition and
+  have the icon as com_icon" / "have a thing that says in launcher when the game is not open").
+- The user renamed the Discord application (1571188180726579341) to "Skate 3 Community Edition" and set its App Icon (the small icon
+  beside the player in member lists; the S logo, same picture as the com_icon art). Checked through Discord's public
+  /applications/ID/rpc and /oauth2/applications/ID/assets: name, icon hash, assets icon + com_icon.
+- Game: tools/deck_viewer/discord_presence.hpp large_image com_icon, hover text "Skate 3 Community Edition" (ctest discord_presence).
+- Launcher: backend/discord_presence.py (Discord's local pipe, no library, as the game): "In the launcher" (+ "Playtest build N" and the
+  playtest button from the folder's build stamp) while the launcher is open and the game is not; it lets go when the game starts (the
+  game's own status) and comes back when it exits; off with config.ini discord_status = off. Started from main.py only (never tests).
+  tests/test_discord_presence.py (fake pipe); a handshake-only check against the real Discord pipe passed (no status set).
+- NOT tried: the status seen on a Discord profile (needs the launcher run by hand).
+
 PARTY PLAY SESSION SPOTS FOR SKATE 2, TU3'S END-OF-TURN 2 S, BETTER PARTY PLAY SWITCHES (2026-12-05, branch `pp-session-spots` from CE
   main 8b389d06, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater). Details: research/PARTY_PLAY.md section 26.
 - Skate 2's spots take their Session Spot rule (ContestCumulativeScoring: Fun Track and 16 more) as CumulativeScoring in Party Play
