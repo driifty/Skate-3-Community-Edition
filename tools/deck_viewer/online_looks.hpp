@@ -3,7 +3,8 @@
 // Every player of an online game sends its look in the Recipe message (online/remote_look.hpp). The puppets (the extra
 // actors main.cpp reserves, a skater and a board each) start as copies of this game's own character; this is the
 // bookkeeping that gives each one the look of the player on it: a look key per slot, one build at a time on a worker,
-// the finished builds handed to DebugViewer::replace_extra_actors together (each call rebuilds the scene's upload once).
+// the finished builds handed to DebugViewer::replace_extra_actors together (each call replaces the skater model's part of the
+// scene's upload once; it rebuilt the whole upload, half a second in University, until 2026-12-06: research/ONLINE.md "The join freeze").
 // The builds themselves are main.cpp's (they use its character loaders).
 #include "skate3/online/remote_look.hpp"
 #include "skate3/viewer/debug_viewer.hpp"

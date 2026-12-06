@@ -401,6 +401,17 @@ public:
     // Progress runs on the render thread between completed transfer batches.
     // It may present UI-only frames; it must not start another scene upload.
     VisualMapStats upload_visual_map(const VisualMapData&, std::span<const assets::SkateTexture>, const std::function<void()>& progress = {});
+    // ==== live looks ==== (HOST; visual_map.hpp VisualModelUpdate) Replaces the skater model's part of the uploaded visual map (the
+    // board, the character, the extra actors) and leaves the map as it is: the model's lists go into the room the upload kept after
+    // its index lists (VisualMapData::reserve_model_*), its materials over the old model's, its textures (`textures`: the model's
+    // own, ids from VisualModelUpdate::texture_first) into the slots after the map's. `serials`: one per texture (0 or missing:
+    // unknown), the caller's name for its pixels, as VisualMapData::model_texture_serials: a texture whose serial the uploaded model
+    // holds keeps its image and is not read, so a changed texture needs a serial never used before. The still (unposed) vertices
+    // are written only when a frame draws the model from them (the game draws it from FrameParams::board_vertices). One short wait
+    // for the GPU; no map texture, vertex or cull data is touched. False, with nothing changed: no map, the upload kept no room,
+    // the update is not for this upload, or the new model does not fit the room or the texture slots; the caller then uploads the
+    // whole map again.
+    bool update_visual_model(VisualModelUpdate, std::span<const assets::SkateTexture* const> textures, std::span<const std::uint64_t> serials = {});
     void set_automatic_glow_paint(GlowPaintLayers, std::vector<SignGlowLight>);
     // ---- world texture streaming (research/WORLD_STREAMING_TEXTURES.md)
     // Shows `texture` (the original stored format and mips) for map texture `id` (one-based, as the materials use it) instead of

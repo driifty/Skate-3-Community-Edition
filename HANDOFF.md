@@ -1,3 +1,26 @@
+THE ONLINE JOIN FREEZE: ANOTHER PLAYER'S SKATER NO LONGER RE-UPLOADS THE MAP (2026-12-06, branch `online-sync` from CE main 88b77770,
+  worktree ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "when joining a game or someone else join while your playing the game
+  essentially freezes for a sec"). Details: research/ONLINE.md "The join freeze"; research/PERFORMANCE.md 11.
+- Cause (MEASURED): the swap of a finished skater (DebugViewer::replace_extra_actors -> rebuild_live_upload) rebuilt and uploaded the
+  whole scene on the game thread: University 531 / 547 ms a swap (2.7 M map vertices, 4292 textures, cull data).
+- Fix (HOST): the skater model's part alone is replaced in place: render::build_visual_model (the model's lists / materials, shared
+  append_skater), VulkanRenderer::update_visual_model (the lists into room kept after the uploaded index lists, the materials over
+  the old ones, textures kept by serial so only the new skater's are uploaded, the still vertices only when a frame draws without
+  the stream), DebugViewer keep_live_room / live_upload_base / live_texture_serials (only options.live_actor_looks = online play).
+  The whole upload stays as the fallback (a model that does not fit) and for every other scene (Edit Skater, Free Play, Party
+  Play); SKATE3_LIVE_UPLOAD=full forces it. Diagnostics: LIVE_UPLOAD log lines, --frame-timing (FRAME_SLOW).
+- Also fixed: replace_extra_actors did not wait for the render thread's draw in flight (replace_character does).
+- A trap (research/ONLINE.md): the board's and the character's textures must be named by their pixels, not their position
+  (attach_material_maps appends; the load's list is not a rebuild's). Naming them by position lost the GPU four frames later.
+- RUN (two hidden games, local skate2-server, the joiner as a pro; notes folder duo.ps1 / joinseq.ps1): the swap 463 / 450 ms ->
+  35 / 42 ms (the frame 477 / 464 -> 46 / 53 ms), two joins in a row, both skaters drawn as the old route draws them, every game
+  SHUTDOWN clean with 0 validation messages; ctest 244/244 (rendering_tests test_visual_model_update is new).
+- Left: the swap still rebuilds the whole model on the game thread (~20 ms in University: the living world's actors) and uploads
+  the new skater's ~50 textures in that frame (~10 ms). Also run with every built-in mod on (38 / 44 ms, clean). Not run: three
+  games at once, the real server, the user's own PC and settings.
+- State: MERGED into CE main on the user's word (2026-12-06: "Merge it"; online-sync 4517b248 + this line), not pushed. The test
+  folder .TESTING BUILDS\Skate 3 Community Edition - Online Sync is still the older build 593772 (it does not have this fix).
+
 ONLINE REVERT MAPS ARE COMMUNITY EDITION ONLY (2026-12-06, branch `online-revert-maps` on top of `demo-playback`, same worktree;
   user: Wispp keeps Library Exit and the maps like it manual maps in the Skate 2 port, "force it to be revert map and mark it as a
   different map code or whatever so the skate 2 client cant see and so only skate 3 to skate 3 can see it"). Details:

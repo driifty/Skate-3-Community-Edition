@@ -1101,6 +1101,15 @@ struct VulkanRenderer::Impl {
     int park_shadow_dump_slot = -1;
     Buffer park_shadow_dump;
     std::uint32_t model_vertex_first = 0, model_vertex_count = 0;
+    // ==== live looks ==== what upload_visual_map kept for update_visual_model: where the model's lists go in map_indices and how
+    // many fit, the room of its vertices and materials, its first texture slot and its textures' bytes.
+    struct LiveModel {
+        bool valid = false;
+        std::uint32_t index_first = 0, index_capacity = 0, vertex_capacity = 0, material_first = 0, material_capacity = 0, texture_first = 0;
+        std::uint64_t texture_bytes = 0;
+        // the last update's still vertices, not in map_vertices yet (flush_live_vertices: when a frame draws the model from them)
+        std::vector<assets::SkateVertex> pending_vertices;
+    } live_model;
 
     // Visual map (converted .skate intermediate).
     struct Texture {
@@ -1108,6 +1117,7 @@ struct VulkanRenderer::Impl {
         VkDeviceMemory memory = VK_NULL_HANDLE;
         VkImageView view = VK_NULL_HANDLE;
         std::shared_ptr<const assets::SkateTexture> original_pixels;
+        std::uint64_t live_serial=0;        // ==== live looks ==== a model texture's serial (VisualMapData::model_texture_serials; 0 unknown)
         std::uint64_t allocation_bytes=0;
         std::int32_t pool_block=-1;         // streamed images: sub-allocated from stream_pool (memory is the block's, not owned)
         VkDeviceSize pool_offset=0,pool_size=0;
@@ -1950,12 +1960,13 @@ struct VulkanRenderer::Impl {
         for (auto& list : retired) { for (auto& b : list) destroy(b); list.clear(); }
     }
 
+    // reserve: bytes of room kept after the data (==== live looks ==== update_visual_model writes there later; never read before)
     void upload(Buffer& target, const void* data, VkDeviceSize size, std::uint32_t count,
-                VkBufferUsageFlags usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, const std::function<void()>& progress = {}) {
+                VkBufferUsageFlags usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, const std::function<void()>& progress = {}, VkDeviceSize reserve = 0) {
         vkDeviceWaitIdle(device);
         destroy(target);
         if (size == 0) return;
-        target = make_buffer(size, usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        target = make_buffer(size + reserve, usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
         target.count = count;
         const VkDeviceSize limit=progress?(16ull<<20):size;
         for(VkDeviceSize offset=0;offset<size;){
@@ -6514,6 +6525,20 @@ struct VulkanRenderer::Impl {
         }catch(...){ /* Optional optimization; no gameplay dependency. */ }
     }
 
+    // A map texture leaves its slot: kept for the next upload that asks for the same pixels (retained_textures, upload_textures)
+    // when `cache` and it carries them, destroyed otherwise. The device is idle.
+    void retire_map_texture(Texture& t,bool cache) {
+        if(cache&&t.original_pixels&&t.allocation_bytes<=retained_texture_limit){
+            while(!retained_textures.empty()&&retained_texture_bytes+t.allocation_bytes>retained_texture_limit){
+                auto old=retained_textures.begin();retained_texture_bytes-=old->second.allocation_bytes;
+                destroy_image(old->second.image,old->second.memory,old->second.view);retained_textures.erase(old);
+            }
+            const auto& pixels=*t.original_pixels;
+            retained_texture_bytes+=t.allocation_bytes;
+            t.live_serial=0;
+            retained_textures.emplace(TextureCacheKey{pixels.name,pixels.width,pixels.height},std::move(t));t={};
+        }else destroy_image(t.image,t.memory,t.view);
+    }
     void destroy_visual_map(const std::function<void()>& progress={},bool keep_pipelines=false,bool cache_textures=false) {
         for (auto& pipeline : paint_emission_pipelines) {
             if (pipeline) vkDestroyPipeline(device,pipeline,nullptr);
@@ -6564,16 +6589,9 @@ struct VulkanRenderer::Impl {
         // Map descriptors/pipelines are detached above; the loader draws only its
         // separate UI atlas. Yield while retiring thousands of old allocations.
         auto last=std::chrono::steady_clock::now();
+        live_model = {}; // ==== live looks ====
         for (Texture& t : textures) {
-            if(cache_textures&&t.original_pixels&&t.allocation_bytes<=retained_texture_limit){
-                while(!retained_textures.empty()&&retained_texture_bytes+t.allocation_bytes>retained_texture_limit){
-                    auto old=retained_textures.begin();retained_texture_bytes-=old->second.allocation_bytes;
-                    destroy_image(old->second.image,old->second.memory,old->second.view);retained_textures.erase(old);
-                }
-                const auto& pixels=*t.original_pixels;
-                retained_texture_bytes+=t.allocation_bytes;
-                retained_textures.emplace(TextureCacheKey{pixels.name,pixels.width,pixels.height},std::move(t));t={};
-            }else destroy_image(t.image,t.memory,t.view);
+            retire_map_texture(t,cache_textures);
             if(progress&&std::chrono::steady_clock::now()-last>=std::chrono::milliseconds(8)) {
                 progress();last=std::chrono::steady_clock::now();
             }
@@ -6759,8 +6777,11 @@ struct VulkanRenderer::Impl {
     // no mips), or, for entries with an `original` (the game's texture: stored format and mip chain), uploads those levels as they
     // are. With `cube`, each RGBA source is a vertical strip of six faces uploaded unchanged as the six layers of a cube-compatible
     // image (each layer gets its own mip chain, so filtering never crosses face boundaries); a cube `original` holds its six faces.
+    // append_at (==== live looks ==== update_visual_model): the sources go to the target's slots append_at, append_at + 1, ... and
+    // the slots before them stay as they are (no white slot is made); 0: the whole target, slot 0 white.
     std::uint64_t upload_textures(std::span<const assets::SkateTexture> source, bool cube = false, bool ui = false,
-                                  std::vector<Texture>* custom_target = nullptr, const std::function<void()>& progress = {}, std::span<const std::uint32_t> selection = {}) {
+                                  std::vector<Texture>* custom_target = nullptr, const std::function<void()>& progress = {}, std::span<const std::uint32_t> selection = {},
+                                  std::size_t append_at = 0) {
         struct Pending { std::uint32_t slot, width, height, levels; VkDeviceSize offset; std::shared_ptr<OriginalUpload> original; };
         const VkDeviceSize batch_limit = progress ? 16ull << 20 : 256ull << 20;
         std::uint64_t gpu_bytes = 0;
@@ -6780,9 +6801,10 @@ struct VulkanRenderer::Impl {
         // White in this pass: no size, or only an original of the other shape (the native district's cube maps have no RGBA strip:
         // their 2D slot is never sampled, the cube pass uploads them).
         const auto stand_in=[&](const assets::SkateTexture& t){return t.width==0||(t.rgba.empty()&&t.original&&t.original->faces!=layers);};
-        target.resize(source_count + 1);
+        const std::size_t shift = append_at ? append_at - 1 : 0; // target slot = index into [white, source...] + shift
+        target.resize(source_count + 1 + shift);
 
-        std::size_t next = 0; // index into [white, source...]
+        std::size_t next = append_at ? 1 : 0; // index into [white, source...]
         const std::size_t total = source_count + 1;
         while (next < total) {
             std::vector<Pending> batch;
@@ -6802,7 +6824,7 @@ struct VulkanRenderer::Impl {
                     if(found!=range.second){
                         retained_texture_bytes-=found->second.allocation_bytes;
                         gpu_bytes+=found->second.allocation_bytes;
-                        target[next]=std::move(found->second);retained_textures.erase(found);++reused_images;
+                        target[next+shift]=std::move(found->second);retained_textures.erase(found);++reused_images;
                         if(progress&&next%32==0&&std::chrono::steady_clock::now()-cache_progress>=std::chrono::milliseconds(8)){
                             progress();cache_progress=std::chrono::steady_clock::now();
                         }
@@ -6825,7 +6847,7 @@ struct VulkanRenderer::Impl {
             check(vkMapMemory(device, staging.memory, 0, bytes, 0, &mapped), "vkMapMemory(texture staging)");
             for (const Pending& p : batch) {
                 const bool is_white = p.slot == 0 || stand_in(texture(p.slot - 1));
-                Texture& t = target[p.slot];
+                Texture& t = target[p.slot + shift];
                 if (p.original) {
                     const OriginalUpload& u = *p.original;
                     std::memcpy(static_cast<std::uint8_t*>(mapped) + p.offset, u.bytes, static_cast<std::size_t>(u.size));
@@ -6884,7 +6906,7 @@ struct VulkanRenderer::Impl {
 
             one_time_submit([&](VkCommandBuffer cb) {
                 for (const Pending& p : batch) {
-                    const VkImage image = target[p.slot].image;
+                    const VkImage image = target[p.slot + shift].image;
                     if (p.original) { record_original_copy(cb, staging.buffer, p.offset, image, *p.original); continue; }
                     auto barrier = [&](std::uint32_t level, std::uint32_t count, VkPipelineStageFlags2 ss, VkAccessFlags2 sa,
                                        VkImageLayout ol, VkPipelineStageFlags2 ds, VkAccessFlags2 da, VkImageLayout nl) {
@@ -7260,13 +7282,32 @@ struct VulkanRenderer::Impl {
                 b = make_buffer(blend_triangles.size() * 3 * sizeof(std::uint32_t), VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
                                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
 
+        // ==== live looks ==== room for update_visual_model after each buffer's data (VisualMapData::reserve_model_*)
+        const bool live_room = data.model_material_first && data.model_texture_first && data.reserve_model_indices;
         upload(map_vertices, data.vertices.data(), data.vertices.size() * sizeof(assets::SkateVertex),
-               static_cast<std::uint32_t>(data.vertices.size()),VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,progress);
+               static_cast<std::uint32_t>(data.vertices.size()),VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,progress,
+               live_room ? VkDeviceSize{data.reserve_model_vertices} * sizeof(assets::SkateVertex) : 0);
         ++map_geometry_generation; world_shadow_kept.valid = false; // ==== performance ==== the world shadow map's geometry
         std::vector<std::uint32_t> indices(data.opaque_indices);
         indices.insert(indices.end(), data.blend_indices.begin(), data.blend_indices.end());
         indices.insert(indices.end(), data.hair_indices.begin(), data.hair_indices.end());
-        upload(map_indices, indices.data(), indices.size() * 4, static_cast<std::uint32_t>(indices.size()), VK_BUFFER_USAGE_INDEX_BUFFER_BIT,progress);
+        upload(map_indices, indices.data(), indices.size() * 4, static_cast<std::uint32_t>(indices.size()), VK_BUFFER_USAGE_INDEX_BUFFER_BIT,progress,
+               live_room ? VkDeviceSize{data.reserve_model_indices} * 4 : 0);
+        live_model = {};
+        if (live_room && !indices.empty() && data.model_material_first <= data.materials.size() && data.model_texture_first <= source.size() + 1) {
+            live_model.valid = true;
+            live_model.index_first = static_cast<std::uint32_t>(indices.size());
+            live_model.index_capacity = data.reserve_model_indices;
+            live_model.vertex_capacity = data.model_vertex_count + data.reserve_model_vertices;
+            live_model.material_first = data.model_material_first;
+            live_model.material_capacity = static_cast<std::uint32_t>(data.materials.size()) - data.model_material_first + data.reserve_model_materials;
+            live_model.texture_first = data.model_texture_first;
+            for (std::size_t id = data.model_texture_first; id < textures.size(); ++id) {
+                const std::size_t i = id - data.model_texture_first;
+                textures[id].live_serial = i < data.model_texture_serials.size() ? data.model_texture_serials[i] : 0;
+                live_model.texture_bytes += textures[id].allocation_bytes;
+            }
+        }
         paint_emission_ranges.resize(std::min(actual_slots,static_cast<std::size_t>(glow_texture_slots)));
         const auto index_emission = [&](std::span<const std::uint32_t> world, std::uint32_t base, std::size_t kind) {
             using namespace visual_material_flags;
@@ -7465,7 +7506,8 @@ struct VulkanRenderer::Impl {
         }
         map_sun_lit = std::any_of(data.materials.begin(), data.materials.end(), [](const VisualMaterial& m) { return (m.flags & visual_material_flags::host_sun_lit) != 0; });
         upload(map_materials, data.materials.data(), data.materials.size() * sizeof(VisualMaterial),
-               static_cast<std::uint32_t>(data.materials.size()), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,progress);
+               static_cast<std::uint32_t>(data.materials.size()), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,progress,
+               live_model.valid ? VkDeviceSize{data.reserve_model_materials} * sizeof(VisualMaterial) : 0);
 
         stage("descriptors");
         // Basic sampling: repeat, trilinear, 8x anisotropic. Original sampler state is not recovered.
@@ -7581,6 +7623,215 @@ struct VulkanRenderer::Impl {
         map_texture_capacity=slots;map_cube_capacity=cube_slots;
         stage("complete");
         return stats;
+    }
+
+    // ==== live looks ==== (VulkanRenderer::update_visual_model; visual_map.hpp VisualModelUpdate) The skater model's part of the
+    // uploaded map replaced in place. Every draw of the model takes its ranges by first / count, so the new lists go after the
+    // uploaded ones (live_model.index_first) and the old model's indices stay where they are, undrawn.
+    bool update_visual_model(VisualModelUpdate u, std::span<const assets::SkateTexture* const> source, std::span<const std::uint64_t> serials) {
+        if (!map_set || !live_model.valid || !map_vertices.buffer || !map_indices.buffer || !map_materials.buffer || textures.empty()) return false;
+        if (u.index_first != live_model.index_first || u.material_first != live_model.material_first || u.texture_first != live_model.texture_first ||
+            u.vertex_first != model_vertex_first || u.texture_first > textures.size())
+            return false;
+        if (u.indices.size() > live_model.index_capacity || u.vertices.size() > live_model.vertex_capacity || u.materials.size() > live_model.material_capacity)
+            return false;
+        const std::size_t actual_slots = std::size_t{u.texture_first} + source.size(); // the white slot, the map's textures, the model's
+        if (actual_slots > map_texture_capacity) return false;
+        for (const VisualMaterial& m : u.materials)
+            if (m.albedo >= actual_slots || m.lightmap >= actual_slots || m.decal >= actual_slots || m.normal >= actual_slots || m.specular >= actual_slots ||
+                m.environment >= cube_textures.size() || ((m.flags & visual_material_flags::skate2_lightmap) ? (m.reserved[0] & 0x1FFFFFFFu)
+                                                          : (m.flags & visual_material_flags::host_detail) ? (m.reserved[0] & 0xFFFFu) : m.reserved[0]) >= actual_slots ||
+                m.reserved[1] >= actual_slots)
+                return false;
+        const std::uint32_t vertex_end = u.vertex_first + static_cast<std::uint32_t>(u.vertices.size());
+        for (const std::uint32_t index : u.indices)
+            if (index < u.vertex_first || index >= vertex_end) return false;
+        for (const auto& v : u.vertices)
+            if (v.material < u.material_first || v.material >= u.material_first + u.materials.size()) return false;
+
+        auto lap_mark = std::chrono::steady_clock::now();
+        std::ostringstream laps;
+        const auto lap = [&](const char* what) {
+            const auto now = std::chrono::steady_clock::now();
+            laps << ' ' << what << ' ' << std::chrono::duration<double, std::milli>(now - lap_mark).count();
+            lap_mark = now;
+        };
+        vkDeviceWaitIdle(device);
+        lap("idle");
+        // The textures. One the uploaded model holds under the same serial keeps its image, whatever its slot is now, and is
+        // not read; the others are uploaded; what the new model no longer names is destroyed. A stream copy shown in a slot
+        // (DebugViewer::patch_character_maps) stays only while its texture stays in that slot.
+        const std::size_t first = u.texture_first, old_slots = textures.size();
+        std::unordered_map<std::uint64_t, std::size_t> held;
+        for (std::size_t id = first; id < old_slots; ++id)
+            if (textures[id].live_serial && textures[id].image) held.emplace(textures[id].live_serial, id);
+        std::vector<Texture> next(source.size());
+        std::vector<std::uint8_t> in_place(source.size(), 0), is_fresh(source.size(), 0);
+        std::vector<std::size_t> fresh;
+        for (std::size_t i = 0; i < source.size(); ++i) {
+            const std::uint64_t serial = i < serials.size() ? serials[i] : 0;
+            const auto it = serial ? held.find(serial) : held.end();
+            if (it == held.end()) { fresh.push_back(i); is_fresh[i] = 1; continue; }
+            next[i] = std::move(textures[it->second]);
+            textures[it->second] = {};
+            in_place[i] = it->second == first + i;
+            held.erase(it);
+        }
+        for (std::size_t id = first; id < stream_slots.size() && id < std::max(old_slots, actual_slots); ++id) {
+            if (id - first < in_place.size() && in_place[id - first]) continue;
+            StreamSlot& s = stream_slots[id];
+            if (s.image.image) destroy_stream_image(s.image);
+            s.wanted.reset();
+            s.shown.reset(); // (still queued: stream_uploads drops it, wanted == shown)
+        }
+        for (auto& dirty : stream_dirty) std::erase_if(dirty, [&](std::uint32_t id) { return id >= first; }); // every set is written below
+        for (std::size_t id = first; id < old_slots; ++id)
+            if (textures[id].image) retire_map_texture(textures[id], false);
+        textures.resize(first);
+        if (!fresh.empty()) {
+            std::vector<assets::SkateTexture> pixels;
+            pixels.reserve(fresh.size());
+            for (const std::size_t i : fresh) pixels.push_back(*source[i]);
+            std::vector<Texture> uploaded;
+            upload_textures(pixels, false, false, &uploaded, {}, {}, 1); // uploaded[k + 1] is pixels[k]
+            for (std::size_t k = 0; k < fresh.size(); ++k) next[fresh[k]] = std::move(uploaded[k + 1]);
+        }
+        std::uint64_t texture_bytes = 0;
+        for (std::size_t i = 0; i < next.size(); ++i) {
+            next[i].live_serial = i < serials.size() ? serials[i] : 0;
+            texture_bytes += next[i].allocation_bytes;
+        }
+        textures.insert(textures.end(), std::make_move_iterator(next.begin()), std::make_move_iterator(next.end()));
+        // the playing Edit Skater graphics (animated_decals): the model's slots are these now; a video still shown keeps playing
+        for (auto& entry : animated_decals) std::erase_if(entry.second.slots, [&](std::uint32_t slot) { return slot >= first; });
+        for (std::size_t i = 0; i < source.size(); ++i) {
+            const auto& t = *source[i];
+            if (!t.original && t.width && t.height && assets::is_local_cas_video(t.name)) {
+                auto& decal = animated_decals[{t.name, t.width, t.height}];
+                decal.slots.push_back(static_cast<std::uint32_t>(first + i));
+                if (is_fresh[i]) decal.uploaded.reset(); // its picture goes to the new image on the next frame
+            }
+        }
+        std::erase_if(animated_decals, [](const auto& entry) { return entry.second.slots.empty(); });
+        map_texture_bytes = map_texture_bytes - std::min(map_texture_bytes, live_model.texture_bytes) + texture_bytes;
+        live_model.texture_bytes = texture_bytes;
+        // the Glow Painter's texture names (the first glow_texture_slots slots): the model's follow its slots
+        for (auto it = glow_texture_keys.begin(); it != glow_texture_keys.end();) {
+            std::erase_if(it->second, [&](std::uint32_t slot) { return slot >= first; });
+            it = it->second.empty() ? glow_texture_keys.erase(it) : std::next(it);
+        }
+        for (std::size_t i = 0; i < source.size() && first + i < glow_texture_slots; ++i)
+            if (!source[i]->name.empty()) glow_texture_keys[source[i]->name].push_back(static_cast<std::uint32_t>(first + i));
+        paint_emission_ranges.resize(std::min(actual_slots, static_cast<std::size_t>(glow_texture_slots)));
+        glow_uploaded.fill(nullptr);
+        lap("textures");
+        if (const std::size_t count = std::max(old_slots, actual_slots) - first) {
+            std::vector<VkDescriptorImageInfo> infos(count);
+            for (std::size_t k = 0; k < count; ++k) { // (a slot's stream copy while it has one, as write_stream_descriptors)
+                const std::size_t id = first + k;
+                const VkImageView view = id < stream_slots.size() && stream_slots[id].image.view ? stream_slots[id].image.view
+                                         : id < textures.size() && textures[id].view ? textures[id].view : textures[0].view;
+                infos[k] = {VK_NULL_HANDLE, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+            }
+            for (const VkDescriptorSet set : map_sets) {
+                if (!set) continue;
+                const VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set, 0, static_cast<std::uint32_t>(first),
+                                                 static_cast<std::uint32_t>(count), VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, infos.data(), nullptr, nullptr};
+                vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+            }
+        }
+
+        lap("descriptors");
+        // The index lists and the materials: one staging buffer, two copies. The still vertices wait (flush_live_vertices).
+        const VkDeviceSize index_bytes = u.indices.size() * sizeof(std::uint32_t), material_bytes = u.materials.size() * sizeof(VisualMaterial);
+        if (const VkDeviceSize bytes = index_bytes + material_bytes) {
+            Buffer staging = make_buffer(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+            void* mapped = nullptr;
+            check(vkMapMemory(device, staging.memory, 0, bytes, 0, &mapped), "vkMapMemory(model update)");
+            auto* at = static_cast<std::uint8_t*>(mapped);
+            if (index_bytes) std::memcpy(at, u.indices.data(), static_cast<std::size_t>(index_bytes));
+            if (material_bytes) std::memcpy(at + index_bytes, u.materials.data(), static_cast<std::size_t>(material_bytes));
+            vkUnmapMemory(device, staging.memory);
+            one_time_submit([&](VkCommandBuffer cb) {
+                if (index_bytes) {
+                    const VkBufferCopy region{0, VkDeviceSize{u.index_first} * sizeof(std::uint32_t), index_bytes};
+                    vkCmdCopyBuffer(cb, staging.buffer, map_indices.buffer, 1, &region);
+                }
+                if (material_bytes) {
+                    const VkBufferCopy region{index_bytes, VkDeviceSize{u.material_first} * sizeof(VisualMaterial), material_bytes};
+                    vkCmdCopyBuffer(cb, staging.buffer, map_materials.buffer, 1, &region);
+                }
+            });
+            destroy(staging);
+        }
+
+        lap("copies");
+        // The model's ranges, as upload_visual_map takes them from VisualMapData.
+        model_vertex_count = static_cast<std::uint32_t>(u.vertices.size());
+        live_model.pending_vertices = std::move(u.vertices);
+        board_stale.fill(true);
+        actor_opaque_first = u.actor_opaque_first;
+        actor_opaque_indices = u.actor_opaque_count;
+        actor_opaque_casters = u.actor_opaque_caster_count;
+        board_opaque_first = u.board_opaque_first;
+        board_opaque_indices = u.board_opaque_count;
+        actor_blend_first = u.actor_blend_first;
+        actor_blend_indices = u.actor_blend_count;
+        actor_blend_depth_indices = std::min(u.actor_blend_depth_count, u.actor_blend_count);
+        actor_blend_casters = u.actor_blend_caster_count;
+        actor_hair_first = u.actor_hair_first;
+        actor_hair_indices = u.actor_hair_count;
+        board_blend_first = u.board_blend_first;
+        board_blend_indices = u.board_blend_count;
+        actor_opaque_runs = u.actor_opaque_runs;
+        board_opaque_runs = u.board_opaque_runs;
+        actor_instance_runs = u.actor_instances;
+        actor_excluded_scene.clear();
+        for (auto& t : actor_excluded_tile) t.clear();
+        std::vector<IndexRun> other_actors;
+        for (const auto& actor : u.actor_instances) other_actors.insert(other_actors.end(), actor.begin(), actor.end());
+        std::sort(other_actors.begin(), other_actors.end(), [](const IndexRun& a, const IndexRun& b) { return a.first < b.first; });
+        player_shadow_runs.clear();
+        for (const IndexRun range : {IndexRun{board_opaque_first, board_opaque_indices}, {board_blend_first, board_blend_indices},
+                                     {actor_opaque_first, actor_opaque_indices}, {actor_blend_first, actor_blend_indices},
+                                     {actor_hair_first, actor_hair_indices}})
+            for_each_unexcluded(range.first, range.count, other_actors, [&](std::uint32_t run_first, std::uint32_t count) {
+                player_shadow_runs.push_back({run_first, count});
+            });
+        material_culls_back.resize(std::size_t{u.material_first} + u.materials.size(), 0);
+        for (std::size_t m = 0; m < u.materials.size(); ++m)
+            material_culls_back[u.material_first + m] = (u.materials[m].flags & visual_material_flags::culls_back) ? 1 : 0;
+        lap("ranges");
+        std::ostringstream which; // the uploaded textures' places among the model's, as ranges
+        for (std::size_t k = 0; k < fresh.size();) {
+            std::size_t end = k + 1;
+            while (end < fresh.size() && fresh[end] == fresh[end - 1] + 1) ++end;
+            which << ' ' << fresh[k];
+            if (end - k > 1) which << '-' << fresh[end - 1];
+            k = end;
+        }
+        std::cout << "LIVE_UPLOAD renderer (ms):" << laps.str() << " (" << source.size() - fresh.size() << " textures kept, " << fresh.size()
+                  << " uploaded:" << which.str() << ")\n"; // HOST diagnostic
+        return true;
+    }
+    // ==== live looks ==== the still vertices update_visual_model took, into map_vertices: only when a frame draws the model from
+    // them (draw()); the game draws it from the posed stream, so a swap mid-game never pays for this copy.
+    void flush_live_vertices() {
+        auto vertices = std::move(live_model.pending_vertices);
+        live_model.pending_vertices = {};
+        if (vertices.empty() || !map_vertices.buffer) return;
+        vkDeviceWaitIdle(device);
+        const VkDeviceSize bytes = vertices.size() * sizeof(assets::SkateVertex);
+        Buffer staging = make_buffer(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        void* mapped = nullptr;
+        check(vkMapMemory(device, staging.memory, 0, bytes, 0, &mapped), "vkMapMemory(model vertices)");
+        std::memcpy(mapped, vertices.data(), static_cast<std::size_t>(bytes));
+        vkUnmapMemory(device, staging.memory);
+        one_time_submit([&](VkCommandBuffer cb) {
+            const VkBufferCopy region{0, VkDeviceSize{model_vertex_first} * sizeof(assets::SkateVertex), bytes};
+            vkCmdCopyBuffer(cb, staging.buffer, map_vertices.buffer, 1, &region);
+        });
+        destroy(staging);
     }
 
     // ==== loading times ==== the map pipelines' layouts and compile, shared by the per-map path (upload_visual_map) and the fixed
@@ -8416,6 +8667,9 @@ struct VulkanRenderer::Impl {
     // With the HDRI's sun (HostLighting::sun_from_sky) the baked shadows no longer match: the static world-shadow map is drawn every
     // frame for the static world's sun shadow (map.frag host_world_shadow).
     bool draw(const FrameParams& p, Capture* capture, const Extent* offscreen = nullptr) {
+        // ==== live looks ==== this frame draws the model from its still vertices: the last update's go into the buffer first
+        if (!live_model.pending_vertices.empty() && ((p.show_skater && !p.board_stream_includes_actor) || (p.show_board && p.board_vertices.empty())))
+            flush_live_vertices();
         ensure_host_sky();
         const HostLighting l = host_lighting();
         if (l.dynamic_shadows && !(l.dynamic_lighting && l.sun_from_sky)) return draw_scene(p, capture, offscreen);
@@ -10523,6 +10777,9 @@ bool VulkanRenderer::draw_offscreen(const FrameParams& p, Extent size, Capture& 
 }
 VisualMapStats VulkanRenderer::upload_visual_map(const VisualMapData& data, std::span<const assets::SkateTexture> textures, const std::function<void()>& progress) {
     return impl_->upload_visual_map(data, textures, progress);
+}
+bool VulkanRenderer::update_visual_model(VisualModelUpdate update, std::span<const assets::SkateTexture* const> textures, std::span<const std::uint64_t> serials) {
+    return impl_->update_visual_model(std::move(update), textures, serials);
 }
 void VulkanRenderer::set_colour_lut_texture(const assets::SkateTexture& t){impl_->set_colour_lut(t);}
 void VulkanRenderer::update_colour_lut_texture(const assets::SkateTexture& t){impl_->update_colour_lut(t);}

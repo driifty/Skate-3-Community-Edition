@@ -787,8 +787,9 @@ taken up when the worker is free: a pro = `marquee_character` (his marquee.big b
 skater = `CasLiveSkater::build_for_puppet` in memory from this game's own part data (a part it lacks, e.g. a DLC pack that
 is not installed, is left out; no cloth); a Skate 2 character = `build_skate2_skater` (below); the stock skater otherwise or
 when the build fails. One build at a time (`std::async`), the finished ones handed to `DebugViewer::replace_extra_actors`
-together once nothing more is being built: each call rebuilds the scene's whole upload once (0.3 to 0.5 s in University,
-measured), so players who arrive together cost one rebuild. A puppet is not drawn while its player's look is awaited
+together once nothing more is being built, so players who arrive together cost one swap. Each call used to rebuild the
+scene's whole upload (0.5 s in University: the join freeze); since 2026-12-06 it replaces the skater model's part alone
+("The join freeze" below). A puppet is not drawn while its player's look is awaited
 (3 s from arrival) or in work (8 s at most). HOST: the batching, the hide and its limits are this port's.
 
 **The viewer (`DebugViewerOptions::live_actor_looks`, `DebugViewer::replace_extra_actors`).** With the option the load keeps
@@ -1784,6 +1785,68 @@ rule off (research/SCORING_1TO1.md "manuals_are_connectors"; Library Exit and th
 - Hall of Meat's bail visuals in an online round on TU3's graph: on only in a Hall of Meat (types 31 / 33), as Party Play starts
   them. They were on for every TU3 game, so a revert map's Spot Battle (and a custom map's boxes, Skate 1's battles) showed a Hall
   of Meat score on each bail (seen in the first revert-map run's render).
+
+## The join freeze: a swapped skater replaces the model's part alone (2026-12-06, branch online-sync)
+
+User: "when joining a game or someone else join while your playing the game essentially freezes for a sec".
+
+**Cause (MEASURED).** A player's skater is built on a worker; handing it to the viewer (`DebugViewer::replace_extra_actors` ->
+`rebuild_live_upload`) rebuilt and uploaded the WHOLE scene on the game thread. University, one swap, two runs: 531 / 547 ms
+(model merge 20, `build_visual_map` 107, cull islands 79, texture list 9, `upload_visual_map` 312 with 4224 of 4292 textures
+from the texture cache, world texture restream 4). Joining a game is the same swap for the players already there. Nothing else
+stalls at a join: the watcher's `--frame-timing` shows that one frame only.
+
+**Fix (HOST; all of it this port's own renderer design).** Every draw of the skater model (the board, the character, the extra
+actors: the living world's 57 instances / 29 bundles in University, the 7 puppets among them) takes its index range by
+first / count, so the new model does not have to sit inside the map's lists.
+- `render::build_visual_model(VisualModelBase, model)` (renderer/visual_map): the model's part alone, as `build_visual_map`
+  appends it (the shared `append_skater`), its lists placed at a given position: `VisualModelUpdate`. `rendering_tests`
+  `test_visual_model_update` holds it to the whole build's model part (ranges, triangles in order, cull runs, instance runs).
+- `VulkanRenderer::upload_visual_map` keeps room when `VisualMapData::reserve_model_*` ask for it (indices after the uploaded
+  lists, vertices and materials after the model's); `update_visual_model` then, after one wait for the GPU: writes the new
+  lists into that room (the old model's indices stay, undrawn) and the materials over the old ones, sets the model's ranges /
+  cull runs / instance runs / player shadow runs, and puts the textures into the slots after the map's. Nothing of the map
+  (4292 textures, 2.7 M vertices, clusters, shadow blocks) is touched. It refuses (the whole upload again, as before) when the
+  model does not fit the room or the texture slots.
+- Textures by serial (`VisualMapData::model_texture_serials`): a texture whose serial the uploaded model holds keeps its image,
+  whatever its slot is now; only new ones are uploaded. A bundle's textures never change: (bundle number, index), checked at
+  load against the uploaded list by name and size. The board's and the character's are named by their PIXELS (a hash of name,
+  size, bytes: all of them up to 64 KB, 4096 samples above; plus a generation `replace_character` moves on), because their
+  list is not the same from the load to a rebuild: `assets::attach_material_maps` appends, the load attaches once, a rebuild
+  attaches again after the kept board's maps, and a bank's words are texture ids. (FOUND the hard way: naming them by
+  position kept wrong images in the player's slots; a bank read as texture ids indexed outside the texture array and the GPU
+  was lost four frames later, `vkWaitForFences` -4.)
+- The model's still (unposed) vertices are not uploaded at the swap: the game draws the model from the posed stream
+  (`FrameParams::board_vertices`). `flush_live_vertices` writes them when a frame draws the model without the stream.
+- `DebugViewer`: `keep_live_room` (only `options.live_actor_looks`, i.e. online play), `live_upload_base`, the fast path in
+  `rebuild_live_upload` (bundle textures stay in their bundles, passed by pointer); it is used only while the upload's counts
+  are the kept map's. `SKATE3_LIVE_UPLOAD=full`: the old whole upload (A/B).
+- Also on the CPU side: `append_skater` picks each triangle's list from a per-material table (it compared material names per
+  triangle), `attach_actor_instances` makes runs without sorting 620 000 positions, the actors loop reserves.
+- FOUND and fixed: `DebugViewer::replace_extra_actors` did not wait for the render thread's draw in flight
+  (`replace_character` does): the swap changed what that draw reads. It joins it now.
+
+**RUN** (two hidden games on the local skate2-server, University, the joiner as a pro: notes folder `duo.ps1 -RiderArgs
+--character private/npcs/pros_f/chris_cole.s3skater -WatcherArgs --frame-timing`; `joinseq.ps1` for two joins in a row):
+- Before, the old route in the same build (`SKATE3_LIVE_UPLOAD=full`): swaps 463 / 450 ms, the frames they ran in 477 / 464 ms.
+- After, the watcher (144 fps): two joins in a row (Chris Cole, then Danny Way after the first left) 35 / 42 ms, frames 46 /
+  53 ms. First swap by step: actors 6.1, serials 1.4, lists 12.4, instances 1.8, update 12.7 (textures 9.4, copies 1.4);
+  79 textures uploaded (the new skater's 64 and the 15 bank strips a rebuild re-attaches), 1126 kept; the second uploads the
+  new skater's 52 only, 1141 kept. The joiners (60 fps): 35 / 34 ms, frames 54 / 53 ms.
+- Every game ran to its end (`SHUTDOWN clean`, validation_messages 0). The watcher's screenshots: Chris Cole, then Danny Way in
+  the same slot, each with his board and shadow, the local skater unchanged, the same picture as the old route's.
+- ctest 244/244.
+- Kept textures changing slots is exercised by every first swap: the rebuild's list has the 15 re-attached bank strips at 18..32,
+  so the 1108 kept textures after them (the character's, every bundle's) sit 15 slots further than the load put them.
+- The watcher with every built-in mod on (`joinseq.ps1 -Mods on`; the other runs pass `--mods off`): 38 / 44 ms, frames 48 /
+  55 ms, clean, the same picture.
+- NOT RUN: three games at once (a bundle leaving the middle of the list while another player's follows it; the rule of two
+  hidden games at a time), a created skater with a playing Edit Skater video graphic, the real server, a judged frame on the
+  user's own PC and settings.
+
+Left (not done): the swap still rebuilds the whole model on the game thread (University: the actors' 375 000 vertices and
+1.9 M indices, ~20 ms of the above); a first swap after a load uploads the player's own textures once more (the load's are the
+game's stored originals, the kept sources are RGBA: different bytes). A worker could prepare both.
 
 ## Not done / open
 
