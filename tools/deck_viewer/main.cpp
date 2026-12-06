@@ -19447,7 +19447,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(!std::exchange(hud_editor_shown,true))std::cout<<"DEMO_EDITOR HUD shown from the "<<(editor_demo_file?"demo's":"run's")<<" notes ("<<hud_notes.size()<<")\n";
                     }else if(std::exchange(hud_editor_shown,false)){ // the editor left (or its HUD row Off): this game's own HUD again
                         hud_tape_play.clear(hud_screens);hud_trick_play.clear();score_feed.watched_reset();hud_editor_input={};
-                        if(auto* td=menu->trick_display_screen())td->publish(hud_input,{});
+                        // the replay's trick goes (CloseTrickDisplay), this game's own display again (it kept the replay's last trick)
+                        if(auto* td=menu->trick_display_screen()){assets::TrickDisplayEvents close{};close.close_tricks=true;td->publish(hud_input,close);}
                     }else if(demo_round_playing()&&demo_round_play.online&&!hud_party_live){
                         hud_tape_play.seek(3,demo_file->notes,demo_tick,hud_screens);hud_playback_shown=true;
                     }else{

@@ -708,6 +708,18 @@ it shows the cumulative score"; "add in the options menu to toggle UI on/off in 
   Library Exit VERIFIED 7322; plain free skate VERIFIED 2521 (`recorded_in free`, 304 trick records in 42 s); the user's repaired
   10:15 run VERIFIED 3360.
 
+### Render Video "stuck at the end" (2026-12-06 evening, branch render-end from CE main c6727c75)
+
+User: "there still a bug where it get stuck at the end of rendering" (a solo Party Play Naval Assault run, build 693381 = c6727c75;
+its video `naval.mp4` was complete: 1329 frames = the clip at online speed). Reproduced with the user's own exe (a copy in a scratch
+playtest layout, the hidden game: Replay Editor, Load Demo, Render Video by the test hooks): the headless copy renders all of it and
+exits 0; the game then shows "Video saved: ... A Continue" over the Render Video settings, and A does nothing (pictures of three
+presses). The settings were to close as the render starts (`close_render_settings`: B on their page), but that B left them up, so
+`render_over_editor_` stayed true and the editor got no pad: its popup could not be answered; only B (closing the settings) got out.
+Fix: `PauseFrontEnd::pop_overlay` closes the settings overlay from the host when the render starts; the editor is current again for
+its message. Also: leaving the editor with its HUD row On left the replay's last trick on the live trick display ("Nose Manual
+2,201" in free skate): it is closed (CloseTrickDisplay) as the game's own display comes back.
+
 ## To repeat
 
 ```

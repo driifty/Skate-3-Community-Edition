@@ -1382,7 +1382,15 @@ public:
         std::cout<<"DEMO_EDITOR render settings "<<(render_over_editor_?"open":"could not open")<<'\n';
         return render_over_editor_;
     }
-    void close_render_settings(){if(render_over_editor_&&options_&&options_->is_open())pause_fe->input(assets::FeInput::back);}
+    // (user 2026-12-06: "there still a bug where it get stuck at the end of rendering") The settings close as the render starts: B on
+    // their page only went back a page and left them up, so the editor got no pad when the render was over and its "Video saved"
+    // popup could not be answered with A. Popped from the front end now; B as before where that cannot be done.
+    void close_render_settings(){
+        if(!render_over_editor_)return;
+        if(pause_fe->pop_overlay("GameSettings"))render_over_editor_=false;
+        else if(options_&&options_->is_open())pause_fe->input(assets::FeInput::back);
+        if(!(options_&&options_->is_open()))render_over_editor_=false;
+    }
     bool render_settings_open()const{return render_over_editor_;}
     // ==== controller cam ==== (replay/editor controller_cam.hpp) the controller drawn over the replay with the inputs of the tick on
     // screen: which one (the editor's menu, Render Video's copy), the inputs (main.cpp sets them each frame; none = not drawn) and
