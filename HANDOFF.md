@@ -1,3 +1,15 @@
+ITEM-STREAMING TAKEN BACK OUT OF CE MAIN (2026-12-06, CE main session; user: "ye take it out its not been added to the server MB, in
+  future if i say merge all dont include that ill merge that explicitly").
+- The 2026-12-05 "merge all work into main" took in item-streaming (5f1a3f6c, branch tip 1ef310cf) despite the hold in its entry below
+  ("DO NOT MERGE item-streaming into main until the user says it is in Wispp's server"). This commit reverts that merge (git revert -m 1
+  5f1a3f6c): online custom items, online/ce_items, tools/deck_viewer/online_items.hpp, the custom_cosmetics / cas_live_skater / client /
+  online_play / main.cpp parts and their docs are out of main. The item-streaming entry below stays as the branch's record.
+- A blanket "merge all" never includes item-streaming; the user merges it by name once the server change is live on Wispp's server.
+  Git now sees item-streaming as merged: to bring it in, revert THIS commit (then merge any newer item-streaming commits), not a plain
+  git merge.
+- Playtest 525332 (7b3e6254) still has item-streaming (inert against the 0.3.6 server: no grant, no items); the next playtest rebuild
+  from main drops it.
+
 DISCORD STATUS: COMMUNITY EDITION NAME AND ICON, "IN THE LAUNCHER" (2026-12-06, branch `discord-com-icon` from CE main bdc9d81f,
   worktree ..\.CLAUDE WORKSPACES\skate3-ce-weather; user: "change the discord rpc so it says Playing Skate 3 Community Edition and
   have the icon as com_icon" / "have a thing that says in launcher when the game is not open").

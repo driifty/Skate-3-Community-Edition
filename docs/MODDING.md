@@ -502,12 +502,6 @@ fields, by the game's own rules.
 A pack folder you put in `cosmetics` yourself (without the launcher) is read too, and the launcher leaves it alone. A skater saved
 wearing an item whose pack is gone wears that slot's default part instead.
 
-**Online.** Other Community Edition players see the pack items you wear even without your pack, on a server that carries custom
-items (the Skate 2 Rust port's server with the custom items extension; research/ONLINE.md "Custom items between players"): your game
-sends each item once through the server (its pictures at most 1024 pixels a side, its meshes as they are, at most 8 MiB an item), and
-theirs checks it and builds it onto your skater. They are not added to their Edit Skater. Skate 2 players and servers without the
-extension see you as before.
-
 **Cosmetic Builder.** The launcher makes packs for you in developer mode (Settings > Developer > Developer mode, then the
 Cosmetic Builder button in the sidebar): name the pack, add items, pick each item's model from the alias list, drop its images
 on the Base colour / Normal / Roughness / Metallic / Ambient occlusion / Emissive / Edit Skater picture slots and the pack picture
