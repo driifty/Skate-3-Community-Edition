@@ -1832,8 +1832,9 @@ inline bool shown = false;                                // the last frame sent
 inline std::optional<std::array<float, 3>> tip;           // the lip prop's lit end the last frame (the 30 Hz particle step adds it too)
 inline constexpr int kColumns = 20, kRows = 4, kFrames = 80;
 inline constexpr double kFps = 24.0;                      // 80 frames: a 3.3 s loop
-inline constexpr float kWidth = 0.2f, kHeight = 0.5f;     // metres: the frame's 51.2 x 128 px (0.4); the smoke column is about a fifth of the
-                                                          // frame's width (~4 cm here): smaller cards drew a line of a pixel or two at play distance
+inline constexpr float kWidth = 0.1f, kHeight = 0.25f;   // metres: the frame's 51.2 x 128 px (0.4); half the first build's 0.2 x 0.5 (user
+                                                          // 2026-12-06: "the smoke is too much need to be half as big"); the smoke column is
+                                                          // about a fifth of the frame's width (~2 cm here)
 // The card: its bottom middle at `tip` (the smoke rises from the bottom middle of each frame), its width along the camera's right
 // flattened onto the ground.
 template <class Camera>
@@ -23114,7 +23115,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 else if(!nis_player_joints.empty())viewer.set_character_joint_poses(std::move(nis_player_joints)); // ==== cutscenes ==== the player in the cast
                 else viewer.set_character_joint_poses(std::move(joints));
                 { // ==== cigarette smoke ==== the card at the lip prop's lit end, this frame (the retail particles' last quads under it)
-                    const auto smoke_tip=cigarette_smoke::texture!=~0u?viewer.character_lip_prop_tip():std::nullopt;
+                    // Edit Clothing's Smoke row of the cigarette (cac::Record::smoke): off, no card
+                    const bool smoke_on=viewer::host::PauseMenuHost::cas_session().record.smoke;
+                    const auto smoke_tip=cigarette_smoke::texture!=~0u&&smoke_on?viewer.character_lip_prop_tip():std::nullopt;
                     cigarette_smoke::tip=smoke_tip;
                     if(smoke_tip||cigarette_smoke::shown){
                         auto smoke_quads=cigarette_smoke::retail_quads;auto smoke_batches=cigarette_smoke::retail_batches;

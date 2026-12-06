@@ -1,3 +1,13 @@
+CIGARETTE SMOKE: HALF SIZE, A SMOKE ROW IN EDIT SKATER (2026-12-06, branch `smoke-option` from CE main c6727c75, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "the smoke is too much need to be half as big also can we make it so the smoke
+  being on a option in edit skater"). Details: research/CREATE_A_SKATER.md "the cigarette's smoke".
+- main.cpp cigarette_smoke: the card 10 x 25 cm (was 20 x 50), drawn only while the skater's record says Smoke On.
+- create_skater: Record::smoke (record.txt `smoke 0` when off; skater setups' host text keeps it), Edit Clothing option 125 "Smoke"
+  for the Props cigarette (cac::is_smoking_prop).
+- Checks: ctest -E world_query_candidate 244/244 (cas_dlc_tests: a setup's Smoke Off); hidden runs: card with the default, none with
+  smoke 0. Not run: the Edit Clothing row in a hidden Edit Skater session.
+- State: committed on `smoke-option` and merged into CE main on the user's "merge into main" (not pushed).
+
 ONLINE RELEASE 0.3.7 ON ITEM-STREAMING (2026-12-06, branch `item-streaming`, CE main session; user: "in item-streaming make the
   version number 3.7 too").
 - online/CMakeLists.txt `_online_release_default` 0.3.6 -> 0.3.7 (release.hpp's note and research/ONLINE.md with it): this branch's
