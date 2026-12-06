@@ -3944,13 +3944,22 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // not by "all", until a race has run tick for tick against the Rust game.
                     const auto online_type_on=[&](int online_game_type){const char* online_word=online_game_type==4?"skate":online_game_type==53?"spot":online_game_type==31?"hom":online_game_type==19?"race":"";
                         return (online_skate2_types=="all"&&online_game_type!=19)||(*online_word&&online_skate2_types.find(online_word)!=std::string::npos);};
-                    std::vector<std::string> online_s2_warnings;std::size_t online_s2_count=0;
+                    std::vector<std::string> online_s2_warnings;std::size_t online_s2_count=0;std::string online_revert_kept;
                     for(const auto& g:skate3::missions::skate2_online_games(online_db,*options.game_big_dir/"db.big",options.game_big_dir->parent_path(),&online_s2_warnings)){
                         if(!g.buildable||!online_type_on(g.game_type))continue;
                         std::string online_stem=g.district;for(char& online_ch:online_stem)online_ch=static_cast<char>(std::tolower(static_cast<unsigned char>(online_ch)));
                         if(online_stem.starts_with("dist_"))online_stem=online_stem.substr(5);
                         if(online_stem!="university"&&online_stem!="downtown"&&online_stem!="industrial")continue;
                         const auto online_net=static_cast<std::uint8_t>(g.net_type);
+                        // ==== revert maps ==== (user 2026-12-06: Wispp's Skate 2 port keeps Library Exit and the spots like it manual
+                        // maps; "force it to be revert map and mark it as a different map code ... so only skate 3 to skate 3 can see it")
+                        // A Spot Battle whose record turns manuals off (Library Exit and the base game's other plain Spot Battles: a landed
+                        // trick banks at its landing even into a manual, the competition players' "revert map"; ChallengeDatabase::
+                        // manuals_are_connectors) is not shared: it stays this port's own game, under its "skate3-native/" key (which the
+                        // Skate 2 port does not list, so only Community Edition players meet in it), on TU3's graph with the record's rule.
+                        if(g.game_type==53)if(const auto online_rec=online_db.challenge(g.name))if(const auto online_rule=online_db.manuals_are_connectors(*online_rec);online_rule&&!*online_rule
+                            &&std::any_of(online_list.begin(),online_list.end(),[&](const online_play::ChallengeInfo& online_c){return online_c.name==g.name&&online_c.net_type==online_net&&!online_c.skate2;})){
+                            online_revert_kept+=(online_revert_kept.empty()?"":", ")+g.name;continue;}
                         bool online_was_session=false; // the spot stays under its TU3 heading on the map (Session Spots) when its game is shared
                         for(const auto& online_c:online_list)if(online_c.name==g.name&&online_c.net_type==online_net)online_was_session=online_c.session_spot;
                         std::erase_if(online_list,[&](const online_play::ChallengeInfo& online_c){return online_c.name==g.name&&online_c.net_type==online_net;}); // this port's own game of the spot
@@ -3958,6 +3967,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         online_play::ChallengeInfo online_shared{g.name,g.key,online_net,online_stem,g.title_id};online_shared.skate2=true;online_shared.game_type=g.game_type;online_shared.session_spot=online_was_session;
                         online_list.push_back(std::move(online_shared));++online_s2_count;}
                     for(const auto& online_w:online_s2_warnings)std::cout<<"ONLINE Skate 2 games: "<<online_w<<'\n';
+                    if(!online_revert_kept.empty())std::cout<<"ONLINE revert maps kept Community Edition only (this port's key, TU3's graph and rule): "<<online_revert_kept<<'\n';
                     std::cout<<"ONLINE "<<online_s2_count<<" games shared with the Skate 2 port over its scripts ("<<online_skate2_types<<"; Skate 2 data "<<online_s2_big->string()<<")\n";
                     // ==== skate 2 world ==== Skate 2's OWN online challenges at San Vanelona's spots (skate2_online_places.hpp: its challenge
                     // bank's Online challenges whose Location is in the world's BAM_Sim.loc), with the user's Skate 2 world: the retail key and

@@ -1,3 +1,16 @@
+ONLINE REVERT MAPS ARE COMMUNITY EDITION ONLY (2026-12-06, branch `online-revert-maps` on top of `demo-playback`, same worktree;
+  user: Wispp keeps Library Exit and the maps like it manual maps in the Skate 2 port, "force it to be revert map and mark it as a
+  different map code or whatever so the skate 2 client cant see and so only skate 3 to skate 3 can see it"). Details:
+  research/ONLINE.md "Revert maps stay Community Edition only".
+- A Spot Battle whose Skate 3 record turns manuals off (a "revert map": the trick banks at its landing even into a manual) is no
+  longer swapped for the game shared with the Skate 2 port (retail key, Skate 2's script, manuals always on). It stays this port's
+  own game: key "skate3-native/<name>" (the Skate 2 port does not list it), TU3's graph with the record's rule. 15 spots (ots_dwtn
+  01-04, 06; ots_indu 01-05; ots_univ 01-05); shared games 58 -> 43; Session Spots / DLC spots / S.K.A.T.E. / Hall of Meat stay shared.
+- RUN (hidden, local skate2-server): online Library Exit runs TU3's graph, its demo has score_rules 0 0 (was 1 0 on Skate 2's
+  script), turns end at the first landed trick, VERIFIED 7322; Megapark (Session Spot) still runs Skate 2's script (1 0); ctest
+  244/244. Not tried: two Community Edition players meeting in a revert map; a Skate 2 client's list (it cannot know the key).
+- State: committed on `online-revert-maps`, not merged, not pushed.
+
 DEMOS KEEP WHAT THEY WERE RECORDED IN (PARTY PLAY / ONLINE, THE SPOT, REVERT MAP / SESSION SPOT) AND THEIR HUD; REPLAY EDITOR "HUD:
   ON / OFF" (2026-12-06, branch `demo-playback`, same worktree; user: "the demos need to keep track of if they are recorded in a
   PP/online and maps type like revert maps or session" (revert map = the comp players' word for a spot like Library Exit: the trick

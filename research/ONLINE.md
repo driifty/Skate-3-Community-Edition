@@ -1545,6 +1545,22 @@ this game plays as before.
   when granted, an upload in order and paced); the Rust port's `cargo test -p skate2-net` (155: the extension, every limit, a
   plain connection never sent an item message, a bad upload refused and its owner ignored, the cache).
 
+## Revert maps stay Community Edition only (2026-12-06, branch online-revert-maps)
+
+User: Wispp's Skate 2 port keeps Library Exit and the spots like it as manual maps; "force it to be revert map and mark it as a
+different map code or whatever so the skate 2 client cant see and so only skate 3 to skate 3 can see it". A "revert map" is the
+competition players' word for a spot whose trick banks at its landing even if you roll into a manual: the challenge's manuals
+rule off (research/SCORING_1TO1.md "manuals_are_connectors"; Library Exit and the base game's other plain Spot Battles).
+
+- Before: with the Skate 2 data (online_skate2 "all", the default) every Spot Battle the Skate 2 port also offers was replaced by
+  the shared game (the retail key, Skate 2's script). The script starts the round with manuals connecting and never turns them
+  off, so online Library Exit was a manual map here too (found by the demo-playback branch: its demo's `score_rules 1 0`).
+- Now: a Spot Battle whose Skate 3 record turns manuals off is not shared. It stays this port's own game: the "skate3-native/<name>"
+  key (`challenge_wire_key`), which the Skate 2 port does not know and does not list, so only Community Edition players meet in it;
+  the round runs TU3's graph with the record's rule (online_challenge.hpp begin: `manuals_connect_ = manuals_rule_`). The game log
+  names them: "ONLINE revert maps kept Community Edition only ...". Session Spots, the DLC spots, S.K.A.T.E. and Hall of Meat set no
+  rule and stay shared.
+
 ## Not done / open
 
 - How a Skate 2 Rust game DRAWS this port's skater was not seen (its capture mode cannot be used online): it takes
