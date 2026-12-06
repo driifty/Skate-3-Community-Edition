@@ -29,6 +29,9 @@ DEMOS KEEP WHAT THEY WERE RECORDED IN (PARTY PLAY / ONLINE, THE SPOT, REVERT MAP
   VERIFIED 2521; the user's repaired run VERIFIED 3360; ctest 244/244 (+ a clip HUD-note pruning check in demo_file_tests).
 - FOUND, not changed: online Spot Battles run on Skate 2's script, which keeps manuals connecting: online Library Exit is not a
   revert map in play (score_rules 1 0; Party Play's is 0 0). Its label still says revert map (the spot's own rule).
+- Later the same day: CE main b9195e02 merged in (fd05a56f; HANDOFF both entries kept); the round's black (a turn end's
+  "blackscreen drop", the loading fader) is in the tape too (hud_fade, cf9d1e3b): an online demo's render goes black at a turn's
+  end as the run did. Merged build: ctest 244/244, the user's repaired run and the Party Play Session Spot demo verify.
 - Test folder refreshed: build 494352 = 0301799a; gamedata\demos also has University-online-session-spot-megapark.s3demo (a
   local-server online Session Spot run with its HUD); its skate 3.exe -demo-verify: VERIFIED 7322 and the repaired run 3360. The
   user's own 13:59 online run there (build 379583, no HUD notes) VERIFIED 38463 on this build.
