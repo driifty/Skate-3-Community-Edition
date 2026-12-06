@@ -785,6 +785,14 @@ public:
     // ==== manuals connect ==== whether the skater on show keeps a combo going through a manual (the scoring's
     // manuals_are_connectors): the challenge's rule from its start (manuals_rule_), changed by ChallengeManager.SetManualsAreConnectors
     bool manuals_connect() const { return shown_ >= 0 && shown_ < 4 ? manuals_[static_cast<std::size_t>(shown_)] : manuals_[0]; }
+    // ==== demo files v2 ==== what kind of spot it is, for a demo's label: the challenge's manuals rule (false = a "revert map", the
+    // competition players' word: the turn's trick banks at its landing even into a manual, Library Exit) and a Session Spot's
+    // CumulativeScoring (every trick of the turn adds up)
+    std::optional<bool> manuals_rule() const { return manuals_rule_; }
+    bool cumulative() const {
+        try { if (self_) if (const auto f = self_->field("CumulativeScoring")) return f->truthy(); } catch (const std::exception&) {}
+        return false;
+    }
     // A custom map's box (Custom): a plain Spot Battle box as the base game's plain Spot Battles (manuals do not keep the combo),
     // a Session Spot box (CumulativeScoring) as the retail Session Spots (not set); the other types are not set either.
     static std::optional<bool> custom_manuals_rule(const Custom& c) {

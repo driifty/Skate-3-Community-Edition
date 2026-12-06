@@ -20,6 +20,9 @@ public:
     void show(std::string title, bool party_play); // SetState 4 (intro, then hold)
     void hide();                                    // SetState 5 (outro)
     bool showing() const { return shown_; }
+    // ==== demo files v2 ==== what it shows (the HUD a demo keeps, demo_hud.hpp)
+    const std::string& title() const { return title_; }
+    bool party_play() const { return party_play_; }
     void update(double seconds);
     void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const;
     std::vector<std::string> sounds; // Audio.PlaySound cues for the host

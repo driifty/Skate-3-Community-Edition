@@ -1,3 +1,60 @@
+DEMOS KEEP WHAT THEY WERE RECORDED IN (PARTY PLAY / ONLINE, THE SPOT, REVERT MAP / SESSION SPOT) AND THEIR HUD; REPLAY EDITOR "HUD:
+  ON / OFF" (2026-12-06, branch `demo-playback`, same worktree; user: "the demos need to keep track of if they are recorded in a
+  PP/online and maps type like revert maps or session" (revert map = the comp players' word for a spot like Library Exit: the trick
+  banks at its landing even into a manual), "make sure its got the ui ... where it shows the cumulative score", "add in the options
+  menu to toggle UI on/off in replay playback"). Details: research/DEMO_FILES.md "What a run was in, and its HUD"; docs/DEMOS.md.
+- Round events score_rules (the score feed's manuals / multiplier rules: a playback uses the file's) and spot (party / online /
+  career, challenge, kind, title, revert); header `set recorded_in` / `set spot` at save; Load Demo's list: "... - Online: Library
+  Exit (Spot Battle, revert map)", "- Party Play: Megapark (Session Spot)".
+- The HUD a demo keeps: tools/deck_viewer/demo_hud.hpp (hud_* notes once a frame from the HUD movies, getters added in assets; the
+  trick display as hud_trick records per tick). A played / rendered online demo shows its round's HUD from the file (Party Play
+  re-runs its own); the Replay Editor's new menu row "HUD: On / Off" (default On) draws the HUD as it was at the tick on screen
+  (a demo's notes or this run's own); a demo playing with it Off draws none.
+- RUN (hidden, local skate2-server for online): online Session Spot Megapark VERIFIED 7322, its render shows "Score 1,252 / 424",
+  the board, timer, "Round 3" and the 3-2-1; its editor (HUD On) "0 / 1,252" + board, (Off) none; the editor's trick display fed
+  from the file ("Varial Kickflip"); Party Play Session Spot VERIFIED 7322; online Library Exit VERIFIED 7322; plain free skate
+  VERIFIED 2521; the user's repaired run VERIFIED 3360; ctest 244/244 (+ a clip HUD-note pruning check in demo_file_tests).
+- FOUND, not changed: online Spot Battles run on Skate 2's script, which keeps manuals connecting: online Library Exit is not a
+  revert map in play (score_rules 1 0; Party Play's is 0 0). Its label still says revert map (the spot's own rule).
+- Later the same day: CE main b9195e02 merged in (fd05a56f; HANDOFF both entries kept); the round's black (a turn end's
+  "blackscreen drop", the loading fader) is in the tape too (hud_fade, cf9d1e3b): an online demo's render goes black at a turn's
+  end as the run did. Merged build: ctest 244/244, the user's repaired run and the Party Play Session Spot demo verify.
+- Test folder refreshed: build 494352 = 0301799a; gamedata\demos also has University-online-session-spot-megapark.s3demo (a
+  local-server online Session Spot run with its HUD); its skate 3.exe -demo-verify: VERIFIED 7322 and the repaired run 3360. The
+  user's own 13:59 online run there (build 379583, no HUD notes) VERIFIED 38463 on this build.
+- State: committed on `demo-playback`, not merged, not pushed.
+
+ONLINE RUNS PLAY BACK: A ROUND'S HOLD, TELEPORTS, LIMIT, SET AND PLAY AREA ARE IN THE DEMO; RENDER PROGRESS ENDS (2026-12-06, branch
+  `demo-playback` from CE main db077d37, worktree ..\.CLAUDE WORKSPACES\skate3-ce-demo-playback; user: "playback of runs failed this
+  clip is not cheated and yet failed anyway", "when rendering it gets stuck on the last 2-5 seconds", "the desync seems to happen
+  wayyy more in party play/online"). Details: research/DEMO_FILES.md "Round events: online runs re-run".
+- Cause: the user's clip was an F10 last run of an online Spot Battle (Skate 2's Funpark, Infinite Rounds). Render Video / Validate
+  re-run a demo, and the round's hold of the skater (ForceBrake + neutral pad, 990..1260), its teleport's tick (asked inside a tick,
+  noted a tick early) were not in the file: the re-run differed from tick 990 (the video: bails into fences). No sim change since
+  the recording (the same build; the user's 10:28 free-skate clip verifies on this branch).
+- Fix: round events in demo files (replay::demo::Note, "e <tick> <kind> <value>": hold, bail_limit, round_set, bounds, online),
+  recorded per tick and applied at the same places in a playback; a teleport asked during a recorded tick is noted on the next
+  tick. Online runs are no longer tainted "an online game". Party Play still is (other players / shapes / turns not in demos).
+- Render: with online speed on a video frame is 2.05 ticks, the progress counted 2.0 (stopped at 97.6%): render_expected / 1.025.
+- RUN (hidden, scratch profiles, the user's config / cosmetics copied, never their folder): the user's run with its three round
+  events (test aid SKATE3_DEMO_TEST_NOTES, then a repaired copy): VERIFIED 3360/3360 (before: differs from 990). Local-server
+  online recordings (one client, --online-start-alone, Infinite Rounds, a scripted pad, --demo-record): University ots_univ_01_ol
+  VERIFIED 14522 ticks (before the "online" event: differed at 4003, a street bin an online game hides), San Vanelona
+  f_1a_28_ots_svm05_funpark_ol VERIFIED 14522 ticks. Plain clip_long recording VERIFIED 2521. Render of the user's run: 1355 of
+  1354 expected frames (before 1355 of 1388).
+- PARTY PLAY (same day, user: "Do this task here"): a party's run re-runs the party, as a TAS run does. Header party_* set-up
+  (+ Better Party Play's countdown / press_a, pinned with the new --party-flag KEY=0|1), demo_launch starts it; the party's frame
+  events (party_start, party_ready, party_skip_nis, party_reset, party_restart_challenge, party_end_challenge, party_choice) are
+  noted and a playback stops at each; the waiting players step after every tick (party_ghosts_step) instead of once a drawn
+  frame (the multi-player desync); no file teleports while a party runs. Party Play is no longer tainted. RUN: 2-player Spot
+  Battle 7321 and Infinite Rounds 14522 ticks, Hall of Meat 7322: no difference; a fresh Hall of Meat VERIFIED 7321/7321;
+  main's exe on the same Spot Battle differs at 609; render of the Hall of Meat run shows the party (Go!, timer, leaderboard,
+  turn hand-over); ctest 244/244. Not run: a waiting player knocked over, the end-screen / pause-row / LB+Up events.
+- Test folder: `.TESTING BUILDS\Skate 3 Community Edition - Demo Playback`, build 379583 = 91b3f164 (config.ini from the bug fixes
+  folder + skate1_data, the user's cosmetics packs copied in; gamedata\demos: the user's run repaired with its three round
+  events and a 2-player Party Play Hall of Meat run; its `skate 3.exe -demo-verify` exits 0 on both, VERIFIED 3360 / 7321).
+- State: committed on `demo-playback`, not merged, not pushed.
+
 ONLINE: OTHER PLAYERS MOVE ON THIS GAME'S FRAME CLOCK, THE FRAMES CARRY THE TICK'S CAMERA (2026-12-05, branch `online-sync` from CE main
   7b3e6254, worktree ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "fix online audio client to client and the player character still
   looks unsmooth"). Details: research/ONLINE.md "Other players' motion: one clock, the tick's camera".

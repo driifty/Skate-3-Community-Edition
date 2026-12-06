@@ -26,6 +26,7 @@ void HudCentralScreen::state(int n) {
 }
 void HudCentralScreen::show(HudCentralMessage message, bool celebratory) {
     message_ = std::move(message);
+    ++serial_; celebratory_ = celebratory; // ==== demo files v2 ====
     state(1); // Show(true)
     state(celebratory ? 17 : 4);
     showing_ = true;
