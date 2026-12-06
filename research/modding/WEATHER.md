@@ -19,11 +19,15 @@ default), **Random Weather** (Off) and **Random Every** (2 / 5 / 10 / 20 minutes
 - **Needs the Graphics Overhaul.** With the overhaul off (or paused by Performance Mode) the Mods list shows the entry greyed out, as
   "Weather (Needs Graphics Overhaul)" (a label row: it cannot be highlighted or opened), and nothing is drawn: the overhaul's stop sets
   HostGraphics::weather_off. The Weather mod's own stop sets HostGraphics::weather_mod_off; either one is HostLighting::weather.off.
-- Kinds: render::weather_kind_* (render/host_sky.hpp) 0 clear, 1 snow, 2 rain, 3 storm, 4 cloudy, 5 sunny. HostWeatherFrame::kind is
-  only what falls (cloudy and sunny drop nothing).
+- Kinds: render::weather_kind_* (render/host_sky.hpp) 0 clear, 1 snow, 2 rain, 3 storm, 4 cloudy, 5 sunny, 6 after rain.
+  HostWeatherFrame::kind is only what falls (cloudy, sunny and after rain drop nothing).
+- **After Rain** (2026-12-06, user: "a new weather thats after rain where theres like some puddles on the ground n shi but its not
+  actually raining"): the ground wet to 0.5 + 0.3 x intensity (a downpour soaks to 0.7..1), so its puddles and reflections stay (no
+  rain rings: they follow how much falls); the rain's clouds breaking up (grey-white, broken 0.75 - 0.5 x intensity, the sun losing
+  25..70 %). No rain sound. Rain -> After Rain stops the rain and never dries the ground between. Storage `after_rain`.
 - **Random Weather** (2026-12-05, user: "have a toggle that just every so often selects a random weather like clear and add
-  cloudy/sunny" / "only do snow rarely"): picks another kind than now by the odds clear 24, cloudy 24, sunny 22, rain 16, storm 9,
-  snow 5 (of 100), at an intensity within 3 of the slider, for 0.6..1.4 x Random Every. Its state is the process's (Weather::roll()), so
+  cloudy/sunny" / "only do snow rarely"): picks another kind than now by the odds clear 21, cloudy 21, sunny 20, rain 15, after
+  rain 10, storm 8, snow 5 (of 100; 2026-12-05 before After Rain: 24 / 24 / 22 / 16 / 9 / 5), at an intensity within 3 of the slider, for 0.6..1.4 x Random Every. Its state is the process's (Weather::roll()), so
   it carries on over a map load (a new scene's ModManager); its random numbers are its own (std::mt19937). Turning it on picks one at
   once; with it on, the Weather row shows the weather now and a pick there stays until the next change; turning it off keeps the weather
   it was on. The renderer's ramps make each change gradual.
@@ -112,10 +116,16 @@ numbers (`std::mt19937`, seeded from `std::random_device`), never the game's. It
   pressed, greyer snow as before.
 - **Footprints** (2026-12-05, user: "footsteps for snow", "use a print texture"): while the player is off the board on their feet
   (BipedGround / OffBoardPushing), main.cpp hands the weather the solved pose's toe (parts 15 / 19) and foot (16 / 20) positions
-  (HostWeatherFrame::feet, read only). WeatherSystem sees a foot plant (its toe within 3 cm of the ground under the walker, followed as the lowest
-  toe seen: down at once, up at most 0.6 m/s; height only, as the skater's walk and jog slide the stance foot; a planted foot that slid 30 cm
-  plants again) and
-  leaves a footprint: the sole's centre between foot and toe, headed from one to the other, which foot. The renderer gives each a
+  (HostWeatherFrame::feet, read only) and, since 2026-12-06 (user: "get the footsteps accurate to the walking"), the game's own feet
+  bytes: OffBoard 306 (left) / 307 (right), TU3's feet manager's support test, the same bytes that start the footstep sounds
+  (graph_skater: the walk / run clips' IsMuteL/RFoot and IsForceDownL/RFoot attributes feed it). A foot is down while its byte is;
+  its print is made once it has been down 0.08 s (the heel strike over, the sole flat), or as it lifts if it was down for less, where
+  it lay; a down foot that slid 30 cm prints again. (Before: a toe within 3 cm of the ground under the walker, followed as the lowest
+  toe; prints landed late on slopes and at the first touch. That test is kept for runs without the bytes: the unit tests.)
+  The sole: the toe (15 / 19) and foot (16 / 20) parts are body centres about 10.5 cm apart, not the heel and the tip; the print's
+  centre is their midpoint moved `WeatherSystem::sole_ahead` = -6 cm along the foot, measured on the user's skater standing still
+  after a walk (fixed-camera shots from both sides: at 0 the print stuck out past the toes, at -6 cm it lies under the shoe with a
+  little of the heel showing). Headed from the foot part to the toe part, which foot. The renderer gives each a
   print-table entry (1..255, reused round and round; the oldest print lets go of its cells first) and marks the sole and a cell round
   it with that id in the track map's G channel (the map is RG8: R the wheels' cut). map.frag reads the id at the nearest cell, the
   entry's place and heading (ShadowUniform host_weather_prints[256]) and samples the shoe print texture in the print's own frame
@@ -151,6 +161,10 @@ numbers (`std::mt19937`, seeded from `std::random_device`), never the game's. It
   alive), up and out to the sides and lagging behind the board, falling under gravity until they reach the ground they left or their
   0.3..0.65 s life ends; drawn as soft streaks along their motion in the drops' light, fading over their life. None is drawn under cover
   (the occlusion map at the drop, as the falling rain; 1.2.1, user: "why do i have water effects on my wheels when yk im under cover").
+- **Splashes off the feet** (2026-12-06, user: "can we have it so that walking has a splashing effect"; WeatherSystem::foot_splash, the
+  same drops and shader): on wet ground (rain, a storm, after rain; not snow) each foot that lands (its feet byte turning on) throws
+  10..26 drops out and up round the sole, and each push-off (the byte turning off) kicks 3..11 back behind the toe; more, faster and
+  higher with the walk's pace (the feet's midpoint, 0 standing .. 1 at a 3 m/s run) and the wetness. Life 0.25..0.55 s, 6..16 mm.
 - Snowflakes melt into the ground over their last 0.7 m (the occlusion map's top under them) and are drawn a little dimmer (x0.85,
   alpha 0.75) so they do not sit as bright dots on the snow (2026-12-05).
 - **The bolt** (weather_bolt.vert / .frag): weather_bolt(seed, foot, top) builds a jagged channel (midpoint displacement, 128 segments)

@@ -122,7 +122,7 @@ public:
             sources_ = std::move(sources);
             db_ = sources_->db;
             banks_ = assets::load_cas_bank_context(game_data, repo_private);
-            std::cout << "CAS_PARTS " << cdb()->models.size() << " models, " << cdb()->materials.size() << " materials from "
+            std::cout << "CAS_PARTS " << db_->models.size() << " models, " << db_->materials.size() << " materials from "
                       << sources_->archives.front()->path().string() << " + " << sources_->archives.size() - 1 << " DLC packs\n";
             return true;
         } catch (const std::exception& e) {
@@ -209,15 +209,8 @@ public:
     // the same build on the caller's thread, kept in memory. A part this game cannot read (a DLC pack that is not installed,
     // an id of another build) is left out instead of failing the skater, nothing is remembered for morphed(), and no cloth
     // is set up (extra actors are skinned rigidly). Throws when no part at all could be built.
-    // ==== online ==== `with`: the database to build it from in place of this game's (a copy holding the custom items received from
-    // other players, online_items.hpp), for this build on this thread only.
-    Built build_for_puppet(const Request& r, std::shared_ptr<const assets::CasDb> with = nullptr) {
+    Built build_for_puppet(const Request& r) {
         if (!ready()) throw std::runtime_error("no Create-A-Skater data");
-        struct Use {
-            const assets::CasDb* before;
-            explicit Use(const assets::CasDb* db) : before(build_db_) { if (db) build_db_ = db; }
-            ~Use() { build_db_ = before; }
-        } use(with.get());
         return build(r, nullptr, true);
     }
     // The finished skater for outside the set (Finish): the request built synchronously and written as <out> + .native.s3matx
@@ -314,8 +307,8 @@ private:
             std::lock_guard lock(cache_mutex_);
             return geometry_.emplace(key, std::move(g)).first->second;
         }
-        const auto model = cdb()->models.find(p.asset);
-        if (model == cdb()->models.end()) throw std::runtime_error("cas_db has no model " + std::to_string(p.asset));
+        const auto model = db_->models.find(p.asset);
+        if (model == db_->models.end()) throw std::runtime_error("cas_db has no model " + std::to_string(p.asset));
         const auto bytes = read(assets::cas_model_path(model->second));
         auto g = std::make_shared<assets::CasPartGeometry>(assets::read_cas_part_geometry(bytes, p.slot));
         const bool skate1_body = p.body == assets::CosmeticSource::skate1;
@@ -407,7 +400,7 @@ private:
         if (scalp && assets::foreign_model_source(p.asset) == assets::CosmeticSource::skate1 && p.slot == "Hair")
             if (const auto* head = skate3_head()) {
                 std::optional<std::array<float, 2>> solid;
-                if (const auto m = cdb()->materials.find(p.material); m != cdb()->materials.end())
+                if (const auto m = db_->materials.find(p.material); m != db_->materials.end())
                     for (const auto& [channel, id] : m->second.textures)
                         if (channel == "diffuse") {
                             try { solid = assets::skate1_scalp_uv(texture(id, "Retail_" + p.slot + "_" + channel)); }
@@ -518,7 +511,7 @@ private:
                 o << " | matinst " << k << ':';
                 for (const auto id : model->second.material_loops[k]) {
                     o << ' ' << std::hex << id << std::dec;
-                    if (const auto m = cdb()->materials.find(id); m != cdb()->materials.end()) {
+                    if (const auto m = db_->materials.find(id); m != db_->materials.end()) {
                         o << '(' << m->second.shader;
                         for (const auto& [channel, tid] : m->second.textures) o << ' ' << channel;
                         o << ')';
@@ -536,8 +529,8 @@ private:
             std::lock_guard lock(cache_mutex_);
             if (const auto it = under_.find(asset); it != under_.end()) return it->second;
         }
-        const auto model = cdb()->models.find(asset);
-        if (model == cdb()->models.end()) throw std::runtime_error("cas_db has no model " + std::to_string(asset));
+        const auto model = db_->models.find(asset);
+        if (model == db_->models.end()) throw std::runtime_error("cas_db has no model " + std::to_string(asset));
         auto g = std::make_shared<assets::CasPartGeometry>(assets::read_cas_part_geometry(read(assets::cas_model_path(model->second)), slot + "Under"));
         std::lock_guard lock(cache_mutex_);
         return under_.emplace(asset, std::move(g)).first->second;
@@ -553,7 +546,7 @@ private:
             if (!image) throw std::runtime_error("the custom cosmetic image for texture " + std::to_string(id) + " cannot be read");
             // the game's shading reads the diffuse alpha as gloss: the retail variant's (copy_custom_cosmetic_gloss), not the image's
             if (const auto* item = assets::custom_cosmetic_by_texture(id))
-                if (const auto base = cdb()->materials.find(item->base_material); base != cdb()->materials.end())
+                if (const auto base = db_->materials.find(item->base_material); base != db_->materials.end())
                     for (const auto& [channel, retail] : base->second.textures)
                         if (channel == "diffuse" && !assets::is_custom_cosmetic_texture(retail)) {
                             assets::copy_custom_cosmetic_gloss(*image, texture(retail, name));
@@ -625,8 +618,8 @@ private:
             std::lock_guard lock(cache_mutex_);
             return materials_.emplace(key.str(), std::move(built)).first->second;
         }
-        const auto m = cdb()->materials.find(p.material);
-        if (m == cdb()->materials.end()) throw std::runtime_error("cas_db has no material " + std::to_string(p.material));
+        const auto m = db_->materials.find(p.material);
+        if (m == db_->materials.end()) throw std::runtime_error("cas_db has no material " + std::to_string(p.material));
         assets::CasPartMaterialInput in;
         in.slot = p.slot;
         in.shader_variant = g.shader_variant;
@@ -674,8 +667,8 @@ private:
                 std::cout << "CAS_GRAPHIC " << p.slot << " loaded " << s.local_png << '\n';
             } else std::cout << "CAS_GRAPHIC " << p.slot << " unavailable: " << s.local_png << '\n';
         } else if (stamp != r.stamps.end()) {
-            const auto sm = cdb()->materials.find(stamp->second.material);
-            if (sm != cdb()->materials.end())
+            const auto sm = db_->materials.find(stamp->second.material);
+            if (sm != db_->materials.end())
                 for (const auto& [channel, id] : sm->second.textures)
                     if (channel == "decal") { in.stamp = assets::CasStamp{texture(id, "stamp"), stamp->second.placement, stamp->second.zone}; break; }
         }
@@ -686,7 +679,7 @@ private:
                     else std::cout << "CAS_GRAPHIC " << p.slot << " tattoo unavailable: " << t.local_png << '\n';
                     continue;
                 }
-                if (const auto tm = cdb()->materials.find(t.material); tm != cdb()->materials.end())
+                if (const auto tm = db_->materials.find(t.material); tm != db_->materials.end())
                     for (const auto& [channel, id] : tm->second.textures)
                         if (channel == "decal") { in.tattoos.push_back({texture(id, "stamp"), t.placement, t.zone}); break; }
             }
@@ -824,7 +817,7 @@ private:
             }
             // ==== foreign cosmetics ==== Skate 1's hair names its cut-out "transparency" (material(): made the "alpha" map): masked too, else
             // its cards cast whole rectangles of shadow (the shadow pass draws an unmasked part solid: blocky grey on the forehead)
-            if (const auto m = cdb()->materials.find(p.material); m != cdb()->materials.end())
+            if (const auto m = db_->materials.find(p.material); m != db_->materials.end())
                 for (const auto& [channel, id] : m->second.textures)
                     if (channel == "alpha" || (channel == "transparency" && assets::foreign_model_source(p.asset) == assets::CosmeticSource::skate1)) {
                         masked.push_back("Retail_" + p.slot);
@@ -854,14 +847,14 @@ private:
                     apply_tint(r, p, *g, maps, maps.size(), &albedo.back().second);
                 }
             } catch (const std::exception& e) { std::cout << "CAS material " << p.slot << ": " << e.what() << " (approximate shading)\n"; }
-            const auto cm = cdb()->materials.find(p.material); // (a pack's mesh: no cloth, it has none of the game's particle data)
+            const auto cm = db_->materials.find(p.material); // (a pack's mesh: no cloth, it has none of the game's particle data)
             const auto shape = assets::custom_cosmetic_shape(p.asset, p.material); // a pack mesh: its own cloth ("cloth"), else none
             // ==== undershirt ==== (HOST) the inner torso is never cloth (TU3's own is a plain cloth material): a T-shirt's picture
             // on it keeps it a rigid layer under the top, whatever that T-shirt's material is
             // ==== foreign cosmetics ==== a part of Skate 2 / Skate 1 is rigid: the cloth data (r2b) is Skate 3's own, none exists for them
             ropa.push_back(p.slot != "InnerTorso" && assets::foreign_model_source(p.asset) == assets::CosmeticSource::skate3 &&
                            (shape ? shape->cloth > 0 && !g->coord_index.empty()
-                                  : cm != cdb()->materials.end() && cm->second.shader.size() > 5 && cm->second.shader.ends_with("_ropa")));
+                                  : cm != db_->materials.end() && cm->second.shader.size() > 5 && cm->second.shader.ends_with("_ropa")));
             if (!only_slots.empty()) g = grown_for_picture(*g, p.slot);
             raw.push_back(g.get());
             raw_part.push_back(&p);
@@ -1022,8 +1015,8 @@ private:
             for (std::size_t i = 0; !torso.empty() && i < raw.size(); ++i) {
                 const auto* req = raw_part[i];
                 if (!req->slot.starts_with("Equipment") || assets::foreign_model_source(req->asset) != assets::CosmeticSource::marquee) continue;
-                const auto model = cdb()->models.find(req->asset);
-                if (model == cdb()->models.end() || model->second.name.find("bag_") == std::string::npos) continue;
+                const auto model = db_->models.find(req->asset);
+                if (model == db_->models.end() || model->second.name.find("bag_") == std::string::npos) continue;
                 const auto key = "bag " + std::to_string(req->asset) + ' ' + std::to_string(req->material) + (req->female ? " female" : "") +
                                  " body" + std::to_string(static_cast<int>(req->body)) + worn;
                 Geometry fitted;
@@ -1082,11 +1075,11 @@ private:
                         if (maps[i].kind == 4 && maps[i].material == "Retail_" + g->slot) assets::patch_material_map_words(maps[i].texture, words);
                     assets::tint_cas_albedo(albedo.back().second, (*tint)[0]);
                 }
-                const auto cm = cdb()->materials.find(item->under_material);
-                if (cm != cdb()->materials.end())
+                const auto cm = db_->materials.find(item->under_material);
+                if (cm != db_->materials.end())
                     for (const auto& [channel, id] : cm->second.textures)
                         if (channel == "alpha") { masked.push_back("Retail_" + g->slot); break; }
-                ropa.push_back(cm != cdb()->materials.end() && cm->second.shader.size() > 5 && cm->second.shader.ends_with("_ropa"));
+                ropa.push_back(cm != db_->materials.end() && cm->second.shader.size() > 5 && cm->second.shader.ends_with("_ropa"));
                 raw.push_back(g.get());
                 parts.push_back(g);
             } catch (const std::exception& e) { std::cout << "CAS part " << p.slot << "Under: " << e.what() << '\n'; }
@@ -1168,9 +1161,6 @@ private:
 
     std::shared_ptr<const assets::CasSources> sources_;
     std::shared_ptr<const assets::CasDb> db_;
-    // ==== online ==== the database a puppet build on this thread reads (build_for_puppet's `with`), else db_
-    static inline thread_local const assets::CasDb* build_db_ = nullptr;
-    const assets::CasDb* cdb() const { return build_db_ ? build_db_ : db_.get(); }
     assets::CasBankContextPtr banks_;
     std::mutex cache_mutex_;
     // ==== multi-select ==== (HOST) a ring worn as the slot's second is the same model under another part name ("Accessory_1"): the
@@ -1190,13 +1180,13 @@ private:
             if (stock_deck_tried_) return stock_deck_;
         }
         std::optional<StockDeck> found;
-        for (const auto& [id, m] : cdb()->models)
+        for (const auto& [id, m] : db_->models)
             if (m.slot == "SkateBoard" && m.name == "skateboard" && assets::foreign_model_source(id) == assets::CosmeticSource::skate3) {
                 try {
                     StockDeck d;
                     const std::uint64_t material = !m.material_loops.empty() && !m.material_loops.front().empty() ? m.material_loops.front().front() : 0;
                     d.geometry = geometry({"SkateBoard", id, material});
-                    if (const auto mat = cdb()->materials.find(material); mat != cdb()->materials.end())
+                    if (const auto mat = db_->materials.find(material); mat != db_->materials.end())
                         for (const auto& [channel, tex] : mat->second.textures)
                             if (channel == "normal") d.normal = texture(tex, "Retail_SkateBoard_normal");
                     found = std::move(d);
@@ -1229,7 +1219,7 @@ private:
         if (head_tried_[k]) return head_body_[k].get();
         head_tried_[k] = true;
         Geometry found;
-        for (const auto& [id, m] : cdb()->models) {
+        for (const auto& [id, m] : db_->models) {
             if (m.slot != "Rostral" || m.name != (female ? "female_thin_head" : "head_mesh") || assets::foreign_model_source(id) != assets::CosmeticSource::skate3) continue;
             try {
                 found = std::make_shared<assets::CasPartGeometry>(assets::read_cas_part_geometry(read(assets::cas_model_path(m)), "Rostral"));
@@ -1284,7 +1274,7 @@ private:
         Geometry found;
         std::string found_name;
         for (const bool bare_only : {true, false}) {
-            for (const auto& [id, m] : cdb()->models) {
+            for (const auto& [id, m] : db_->models) {
                 if (m.slot != "Leg" || assets::foreign_model_source(id) != assets::CosmeticSource::skate3 || m.attribute("Gender") != "male") continue;
                 if (m.attribute("LegModelType") != type) continue;
                 const auto socks = m.attribute("RequiresSockStyle");
@@ -1312,7 +1302,7 @@ private:
         std::vector<const assets::CasPartGeometry*> parts{undershirt_body(female), arm_body(female, "shoulder"), pants_body(female)};
         std::vector<Geometry> read_here;
         for (const std::string slot : {"Rostral", "Feet"})
-            for (const auto& [id, m] : cdb()->models) {
+            for (const auto& [id, m] : db_->models) {
                 if (m.slot != slot || assets::foreign_model_source(id) != assets::CosmeticSource::skate3) continue;
                 if (slot == "Rostral" && (m.attribute("Gender") == "female") != female) continue;
                 try {
@@ -1490,7 +1480,7 @@ private:
         if (const auto it = arm_body_.find(key); it != arm_body_.end()) { if (name) *name = it->second.second; return it->second.first.get(); }
         Geometry found;
         std::string found_name;
-        for (const auto& [id, m] : cdb()->models) {
+        for (const auto& [id, m] : db_->models) {
             if (m.slot != "Arm" || assets::foreign_model_source(id) != assets::CosmeticSource::skate3) continue;
             if ((m.attribute("Gender") == "female") != female || m.attribute("ArmModelType") != type) continue;
             try {
@@ -1516,7 +1506,7 @@ private:
         Geometry found;
         std::string found_name;
         for (const bool jeans_only : {true, false}) {
-            for (const auto& [id, m] : cdb()->models) {
+            for (const auto& [id, m] : db_->models) {
                 if (m.slot != "Pants" || assets::foreign_model_source(id) != assets::CosmeticSource::skate3) continue;
                 if ((m.attribute("Gender") == "female") != female || !m.attribute("LegModelRequired").empty()) continue;
                 if (jeans_only && m.name.find("jean") == std::string::npos) continue;
@@ -1543,9 +1533,9 @@ private:
         const std::pair<int, bool> key{static_cast<int>(source), female};
         if (const auto it = bare_torso_body_.find(key); it != bare_torso_body_.end()) return it->second.get();
         Geometry found;
-        for (const auto id : cdb()->model_order) {
-            const auto m = cdb()->models.find(id);
-            if (m == cdb()->models.end() || m->second.slot != "OuterTorso" || assets::foreign_model_source(id) != source) continue;
+        for (const auto id : db_->model_order) {
+            const auto m = db_->models.find(id);
+            if (m == db_->models.end() || m->second.slot != "OuterTorso" || assets::foreign_model_source(id) != source) continue;
             if ((m->second.attribute("Gender") == "female") != female || m->second.name.find("wholetorso") == std::string::npos) continue;
             try {
                 found = std::make_shared<assets::CasPartGeometry>(assets::read_cas_part_geometry(read(assets::cas_model_path(m->second)), "OuterTorso"));
@@ -1562,7 +1552,7 @@ private:
         if (undershirt_tried_[k]) return undershirt_body_[k].get();
         undershirt_tried_[k] = true;
         Geometry found;
-        for (const auto& [id, m] : cdb()->models) {
+        for (const auto& [id, m] : db_->models) {
             if (m.slot != "InnerTorso" || assets::foreign_model_source(id) != assets::CosmeticSource::skate3) continue;
             if ((m.attribute("Gender") == "female") != female) continue;
             try {

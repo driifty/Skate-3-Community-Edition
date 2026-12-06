@@ -129,6 +129,7 @@ struct AemsTrickFrame {
     std::string scorable_name;
     std::uint32_t flags_96{};
     std::int32_t mode_1060{7};
+    bool heard{}; // ==== online ==== another skater's flips played although it is not the local player (HOST: the heard skater, unwatched)
     bool airborne{}, trick_active{}, local{true}, brake{}, manual_brake{}, soft_wheels{}, offboard_310{}, bail{},
          on_foot{}, grinding{}, global_224{};
 };
@@ -1459,7 +1460,7 @@ class AemsFlipAudio {
         if (initial) packet_[26] = s.local ? std::clamp(out.level[6], 0, 32767) : 0;
     }
     void process(const AemsTrickFrame& s, const Outputs& out) {
-        if (!s.local) return;
+        if (!s.local && !s.heard) return;
         const bool off = offboard(s), go = s.airborne ? s.trick_active : off;
         if (!go || flips_posted_) return;
         flips_id_ = off ? 34 : s.audio_trick;

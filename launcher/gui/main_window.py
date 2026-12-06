@@ -56,6 +56,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.services = services; self.selected_mod = ""; self.force_exit = False; self.details_animation = None
         self.pool = QThreadPool.globalInstance(); self.last_verification = None
+        self.discord = None  # ==== discord ==== the launcher's Discord status (start_discord_status: main.py, never the tests)
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.Window)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setWindowTitle("Skate 3 Community Edition")
@@ -543,12 +544,39 @@ class MainWindow(QMainWindow):
         self.ui.playButton.setEnabled(False); self.ui.verificationLabel.setText("Verifying and launching…")
         def done(process: object) -> None:
             self.ui.playButton.setEnabled(True); self.ui.verificationLabel.setText(f"Running (PID {process.pid})"); self.tray.hide_for_game(self)
+            if self.discord: self.discord.set_game_running(True)  # the game's own status takes over
         def failed(exc: Exception) -> None:
             self.ui.playButton.setEnabled(True); QMessageBox.critical(self, "Cannot launch", str(exc))
         self._work(lambda: self.services.launcher.launch(on_exit=lambda code: self.game_exited.emit(code)), done, failed)
 
     def _on_game_exit(self, code: int) -> None:
         self.show_and_raise(); self.ui.verificationLabel.setText(f"Game exited with code {code}"); self.refresh()
+        if self.discord: self.discord.set_game_running(False)  # "In the launcher" again
+
+    # ---- ==== discord ==== "In the launcher" on the player's Discord while the game is closed (backend/discord_presence.py; user,
+    # 2026-12-06: "have a thing that says in launcher when the game is not open"), as the game's discord_status allows
+    def start_discord_status(self) -> None:
+        from backend.discord_presence import DiscordPresence
+        self.discord = DiscordPresence(self._discord_enabled, self._discord_build)
+        self.discord.set_game_running(self.services.launcher.running)
+        self.discord.start()
+
+    def stop_discord_status(self) -> None:
+        if self.discord: self.discord.stop()
+
+    def _discord_enabled(self) -> bool:
+        """The game's config.ini discord_status (on unless it says off); no game folder: no status."""
+        path = config_for(self.services.settings.get("game.executable"))
+        if path is None or not path.is_file(): return False
+        setting = GameSettings(path).load().find("", "discord_status")
+        return setting is None or setting.value.strip().lower() != "off"
+
+    def _discord_build(self) -> str:
+        """The game folder's build number (its build stamp), as the game shows "Playtest build N"; empty for a dev build."""
+        from backend.verification import read_build_stamp
+        executable = self.services.settings.get("game.executable")
+        stamp = read_build_stamp(Path(executable)) if executable else None
+        return stamp["build_id"] if stamp and stamp["build_id"].isdigit() else ""
 
     def show_and_raise(self) -> None:
         self.show(); self.showNormal() if self.isMinimized() else None; self.raise_(); self.activateWindow()

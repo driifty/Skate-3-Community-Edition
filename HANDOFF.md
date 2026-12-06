@@ -52,6 +52,121 @@ ONLINE RUNS PLAY BACK: A ROUND'S HOLD, TELEPORTS, LIMIT, SET AND PLAY AREA ARE I
   events and a 2-player Party Play Hall of Meat run; its `skate 3.exe -demo-verify` exits 0 on both, VERIFIED 3360 / 7321).
 - State: committed on `demo-playback`, not merged, not pushed.
 
+ONLINE: OTHER PLAYERS MOVE ON THIS GAME'S FRAME CLOCK, THE FRAMES CARRY THE TICK'S CAMERA (2026-12-05, branch `online-sync` from CE main
+  7b3e6254, worktree ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "fix online audio client to client and the player character still
+  looks unsmooth"). Details: research/ONLINE.md "Other players' motion: one clock, the tick's camera".
+- Motion, three faults, none visible at the 30 fps of hidden runs: (1) the playout read steady_clock inside Session::update(), after the
+  frame's ticks, while this game's skater and camera are drawn on the frame clock: Session::frame_time(frame_seconds) + playout_ticks();
+  (2) the frames carried the DRAWN camera (alpha) labelled as the tick's: now camera_current; (3) the spectate camera was the frame
+  before's: set again where the watched skater is posed. A/B switches: SKATE3_ONLINE_WALL_CLOCK / _DRAWN_CAMERA / _LATE_CAMERA = 1.
+- RUN (two hidden clients, local skate2-server, watcher uncapped at 144 / 300 fps, SKATE3_ONLINE_FRAME_LOG=1 with the new ONLINE_SENT /
+  ONLINE_DRAW lines): a frame's step of the moment shown against the frame's length: 144 fps RMS 1.85 ms (26.7% of a frame) -> 0.019 ms;
+  300 fps 1.06 ms (31.9%) -> 0.010 ms. Spectating (test aid SKATE3_ONLINE_TEST_SPECTATE=1): camera-to-skater distance change a frame RMS
+  19.3 mm, flipping direction in 69.7% of frames -> 3.95 mm, 1.1% (the rider's own game: 4.0 mm). ctest -E world_query_candidate 244/244.
+- Build note: a worktree needs -DSKATE3_ONLINE_KEY_DIR=<skate 3 cpp>/private/online at configure (as the clone's cache has), or a local
+  release server refuses it ("does not match the server's version").
+- Sound (research/ONLINE.md "Other players' sound: the rest of Contacts, Class_rolling, Class_Seams"): the heard skater ran 4 of
+  Contacts' 10 routines and had no Class_rolling / Class_Seams, and this game's record left their fields empty. Now the record carries
+  the feet (toe in the deck box, toe velocity), the hands, the deck's knock and the bail impacts (3-tick maximum), and the heard skater
+  runs update_body / _hands / _deck / _foot_taps / _foot_scuffs, a second AemsRollingAudio (obj(1,0,1)) and a second AemsSeamsAudio
+  (obj(1,4,1)). update_hands read the local Contacts object (fixed).
+- RUN (rider + spectating watcher, both to WAV from a copy of the user's sound save): the watcher against the rider's own capture,
+  median -5.2 dB (from -21.8 to +6.0 a second, 7 of 28 s within 3 dB) -> -0.5 dB (-4.3 to +3.3, 31 of 35 s); foot catches 0 -> 39 of 39,
+  scrapes 0 -> 102 of 111, hand grabs 8 of 8, deck knocks 7 of 7, bail impacts 9 of 11. Nobody has listened yet.
+- Left: the distance mix of a skater not being watched is TU3's (thin past 5 m, gone near 10 m); one other skater heard at a time; the
+  foot-drag loop, rattle / squeaks / skid, Treatments are the local skater's; a real Skate 2 game as the listener not run.
+- Flips (2026-12-06, user after trying it with another player: "im not sending flip trick sounds either, and his flip trick sounds sound
+  like almost compressed"; research/ONLINE.md "Flip sounds between players"): the watched skater's whoosh restarted on every landing
+  bounce (7 starts for 4 kickflips), its spin was guessed from the deck's axes, and it ran on a private mixer about 7 dB too loud; a
+  Skate 2 game got no trick number and no spin from us; unwatched, nobody's flips played. Now the record carries the deck's spin and the
+  trick's Skate 2 scorable number (online/skate2_scorables.hpp), its floats are blended between samples (Session::sample), and the
+  heard skater's Tricks reads them on the game's MixMap (obj(1,5,1)), one whoosh a trick, watched or not (HOST;
+  SKATE3_REMOTE_RETAIL_FLIPS=1 = retail). RUN: watching, flip seconds +6.7 dB -> -0.4 dB against the rider's own, 9 whooshes for 10
+  flips; beside the rider unwatched, 9 of 10 flips heard (none before), -1.2 dB. BOTH players need this build.
+- Skate 2 players, dark catches (2026-12-06, user after playing with a Skate 2 client; research/ONLINE.md "Hearing a Skate 2 player,
+  dark catches, Skate 3-only tricks"): a Skate 2 game's record spikes its skater's COM velocity to 18..108 m/s (standing still too),
+  which this port answered with bursts of wind: HOST guard, the heard skater's body speed rises at most 36 m/s2 (watching the real
+  Rust game: 33 wind starts up to 342 km/h -> 12, up to 17). The record now carries Skate 3-only tricks as 269 + TU3's id (dark
+  catches and flick-outs went as "no trick"), the pop's strength (jump_fraction), the air time, the foot landing bucket and the feet's
+  velocities, and this port's own "board is dark" flag in a spare flag bit; the heard skater's Contacts takes the dark flag, the trick
+  name and the launch strength. RUN: this port to this port, the watcher plays the rider's 8 dark catches, 16 inverted catches and 8
+  flick-out scrapes; the real Skate 2 game accepts the record (22 dark catches beside it, no error). A change for the Skate
+  2 port (read the bit for a remote skater, set it from its own Skate 3 physics; 0 -> 30 inverted foot catches, 0 -> 15 flick-out
+  scrapes beside this port) was written, tested and then REMOVED the same day on the user's word ("get rid of the code you wrote
+  for wispp repo we dont need that do we"): no branch, no build, nothing sent to Wispp. A Skate 2 game plays no dark cue for
+  another player; this port plays them for a Skate 2 player from its tricks (below).
+- Footplants (2026-12-06, research/SOUND_PROGRESS.md "footplant sounds", TU3 read): a boneless / no comply has no foot step and no
+  jump cloth in TU3 either (NOT CHANGED). The aerial footplant was wrong and is fixed: its step played as the largest landing (the
+  landing window was held open by the plant), the jump cloth of the plant's end (sk8_foley 67 / 69 / 71, then 68 / 70 / 72 at the
+  apex) and of the hippy jump was missing, both feet take the plant's surface, the shoe's "initiate jump" no longer sticks. The
+  heard skater gets the same from its record (`hippy_jump_strength` is now sent).
+- Against a Skate 2 player (2026-12-06, user: "skate 2 - skate 2 has the dark catch sound works so clearly our client is missing
+  something"; research/ONLINE.md "A Skate 2 player's skater against this port's"): two real Skate 2 games measured beside each
+  other. A 0.3.6 game plays, for another Skate 2 player's dark catch, the pop, a board hit at the pop, the wheel landing and
+  foot scrapes; no foot catch and no dark cue (those would need a change in the Skate 2 port). For this port's rider it missed the wheel
+  landing half the time and the board hit always. FIXED in the sender: the wheels' landing as the audio conditioner publishes it
+  (a latch, strength over aud_contacts 3D399FE04952B425), the board-airborne rule (TU3 Air 438), the body impacts' four-frame
+  maximum: landings 7 of 15 -> 9 of 9. OPEN: the board hit at a standing pop, because this port's physics reports no deck contact
+  there (`SKATE3_DECK_TRACE=1`; it does on a rolling ollie); the local game misses that hit too.
+- A Skate 2 player's dark catch heard here (2026-12-06, user: the other player's "high pitched, sound that plays right at the end
+  of a darkcatch" was missing; research/ONLINE.md "the dark board from its tricks"): a 0.3.6 game sends no dark flag, so HOST: the
+  heard skater's dark board is worked out from its record's tricks (`*_darkcatch` / darkslide on, `darktolight*` / `darkslideout_*`
+  off; a sender that sets the bit is taken at its word). RUN beside the real Skate 2 game: inverted catches 0 -> 22, flick-out
+  scrapes 0 -> 11 for 11 dark catches. Also: the darkcatch landing plays within five updates after the darkcatch ends (TU3
+  sub_824B0DA8 / LandGround 824BAC14); Class_Treatment gets the jump height (KnownAir Air +200), not confirmed audible.
+- State: MERGED into CE main on the user's word (2026-12-06: "merge this into main ... im gonna make playtest"), not pushed. Test folder: .TESTING BUILDS\Skate 3 Community Edition - Online Sync.
+
+CIGARETTE SMOKE (2026-12-06, branch `cigarette-smoke` from CE main 36ef55f5, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user:
+  "make the cigerette model thats used in props always have a small smoke effect on it, use a billboard card looping texture so its
+  performant, just find one on the internet"). Details: research/CREATE_A_SKATER.md "the cigarette's smoke".
+- The Props item Dan Drehobl Cigarette smokes: one looping card a frame at its lit end (DebugViewer::character_lip_prop_tip, main.cpp
+  cigarette_smoke, the retail particle pass). Art: Unity Labs' CC0 CandleSmoke01 flipbook, assets/art/fx/cigarette_smoke.png (README
+  there), embedded with cmake/embed_files.cmake (fx_art_file).
+- RUN: hidden University runs with the cigarette in the saved skater (record.txt backed up and restored): the part found (50 vertices,
+  6.3 cm from LeftLowerLip), the wisp rising past the head from the game camera. ctest -E world_query_candidate 244/244.
+- Not covered: Call Skater, online players and Free Play pros (only the drawn player skater).
+- State: merged into CE main on the user's "Commit to main" (2026-12-06). Not pushed. Playtest not rebuilt.
+
+ITEM-STREAMING TAKEN BACK OUT OF CE MAIN (2026-12-06, CE main session; user: "ye take it out its not been added to the server MB, in
+  future if i say merge all dont include that ill merge that explicitly").
+- The 2026-12-05 "merge all work into main" took in item-streaming (5f1a3f6c, branch tip 1ef310cf) despite the hold in its entry below
+  ("DO NOT MERGE item-streaming into main until the user says it is in Wispp's server"). This commit reverts that merge (git revert -m 1
+  5f1a3f6c): online custom items, online/ce_items, tools/deck_viewer/online_items.hpp, the custom_cosmetics / cas_live_skater / client /
+  online_play / main.cpp parts and their docs are out of main. The item-streaming entry below stays as the branch's record.
+- A blanket "merge all" never includes item-streaming; the user merges it by name once the server change is live on Wispp's server.
+  Git now sees item-streaming as merged: to bring it in, revert THIS commit (then merge any newer item-streaming commits), not a plain
+  git merge.
+- Playtest 525332 (7b3e6254) still has item-streaming (inert against the 0.3.6 server: no grant, no items); the next playtest rebuild
+  from main drops it.
+
+DISCORD STATUS: COMMUNITY EDITION NAME AND ICON, "IN THE LAUNCHER" (2026-12-06, branch `discord-com-icon` from CE main bdc9d81f,
+  worktree ..\.CLAUDE WORKSPACES\skate3-ce-weather; user: "change the discord rpc so it says Playing Skate 3 Community Edition and
+  have the icon as com_icon" / "have a thing that says in launcher when the game is not open").
+- The user renamed the Discord application (1571188180726579341) to "Skate 3 Community Edition" and set its App Icon (the small icon
+  beside the player in member lists; the S logo, same picture as the com_icon art). Checked through Discord's public
+  /applications/ID/rpc and /oauth2/applications/ID/assets: name, icon hash, assets icon + com_icon.
+- Game: tools/deck_viewer/discord_presence.hpp large_image com_icon, hover text "Skate 3 Community Edition" (ctest discord_presence).
+- Launcher: backend/discord_presence.py (Discord's local pipe, no library, as the game): "In the launcher" (+ "Playtest build N" and the
+  playtest button from the folder's build stamp) while the launcher is open and the game is not; it lets go when the game starts (the
+  game's own status) and comes back when it exits; off with config.ini discord_status = off. Started from main.py only (never tests).
+  tests/test_discord_presence.py (fake pipe); a handshake-only check against the real Discord pipe passed (no status set).
+- NOT tried: the status seen on a Discord profile (needs the launcher run by hand).
+
+WEATHER: FOOTPRINTS FROM THE GAME'S FEET, SPLASHES OFF THE FEET, AFTER RAIN (2026-12-06, branch `weather-walk` from CE main db077d37,
+  worktree ..\.CLAUDE WORKSPACES\skate3-ce-weather; user: "can we have it so that walking has a splashing effect, and can we get the
+  footsteps accurate to the walking, can we also add a new weather thats after rain where theres like some puddles on the ground").
+- Footprints: when each foot is down now comes from the game's own feet bytes (OffBoard 306 left / 307 right: TU3's feet manager, the
+  footstep sounds' support test; main.cpp -> HostWeatherFeet::down). Printed once the foot has been down 0.08 s, or as it lifts; the
+  sole centre 6 cm back from the toe/foot parts' midpoint (WeatherSystem::sole_ahead, measured with fixed-camera shots of the user's
+  skater standing after a walk). SKATE3_WEATHER_FEET=1 logs WEATHER_FEET (each frame) and WEATHER_PRINT (each print).
+- Foot splashes (WeatherSystem::foot_splash): drops round a landing foot, a few kicked back at push-off, on wet ground (not snow), more
+  with the pace. Same drops / shader as the wheels' spray (no pack change).
+- After Rain (render::weather_kind_after_rain = 6; menu Clear / Sunny / Cloudy / After Rain / Rain / Thunderstorm / Snow; storage
+  after_rain; --weather after_rain): wet ground 0.5 + 0.3 x intensity with its puddles, nothing falls, clouds breaking up. Random odds
+  clear 21 cloudy 21 sunny 20 rain 15 after rain 10 storm 8 snow 5.
+- Checked: ctest weather_system (feet bytes, short touch, foot splashes, after rain) and mods_builtin; hidden walk runs in snow 10
+  (prints alternate L / R one per step, under the shoes), After Rain 6 / 10 shots, splashes visible off a running foot.
+
 A FAULTING JOYSTICK DRIVER NO LONGER KILLS THE LAUNCHER (OR THE GAME) (2026-12-05, branch `joystick-fault` from CE main
   bdc9d81f, worktree ..\.CLAUDE WORKSPACES\skate3-ce-input-delay; a tester's launcher crashed at start-up: main_window.refresh ->
   controllers_page.set_input_configs -> editor._automatic_draft -> devices.devices() line 401, "OSError: exception: access violation
