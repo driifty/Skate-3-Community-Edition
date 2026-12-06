@@ -474,7 +474,8 @@ public:
     void delete_highlighted_logo();
     // ==== item codes ==== (HOST, user 2026-12-02: "if you have dev mode enabled you can press ctrl c with the keybind showing in the
     // top left and it copys the code you need to make that custom texture in the cosmetic builder", "the item you have hovered over
-    // not specifically the selected one") the item the list's highlight is on (-1: not an item list, or the remove entry), and its
+    // not specifically the selected one") the item the list's highlight is on (on a top / pants list's remove entry: the bare torso / the white shorts taking it off puts
+    // on; -1: not an item list, or another list's remove entry), and its
     // code: "0x<model>:0x<variant>" (a pack item: its model and the retail variant it was made from), what the Cosmetic Builder's
     // Model box and a pack's "model" take (custom_cosmetics.hpp)
     int highlighted_part() const;
