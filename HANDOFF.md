@@ -41,7 +41,7 @@ DEMOS KEEP WHAT THEY WERE RECORDED IN (PARTY PLAY / ONLINE, THE SPOT, REVERT MAP
 - Test folder refreshed: build 494352 = 0301799a; gamedata\demos also has University-online-session-spot-megapark.s3demo (a
   local-server online Session Spot run with its HUD); its skate 3.exe -demo-verify: VERIFIED 7322 and the repaired run 3360. The
   user's own 13:59 online run there (build 379583, no HUD notes) VERIFIED 38463 on this build.
-- State: committed on `demo-playback`, not merged, not pushed.
+- State: merged into CE main on the user's "merge it all into main" (2026-12-06: demo-playback 6d5186bb, online-revert-maps 070d959f). Not pushed.
 
 ONLINE RUNS PLAY BACK: A ROUND'S HOLD, TELEPORTS, LIMIT, SET AND PLAY AREA ARE IN THE DEMO; RENDER PROGRESS ENDS (2026-12-06, branch
   `demo-playback` from CE main db077d37, worktree ..\.CLAUDE WORKSPACES\skate3-ce-demo-playback; user: "playback of runs failed this
@@ -72,7 +72,7 @@ ONLINE RUNS PLAY BACK: A ROUND'S HOLD, TELEPORTS, LIMIT, SET AND PLAY AREA ARE I
 - Test folder: `.TESTING BUILDS\Skate 3 Community Edition - Demo Playback`, build 379583 = 91b3f164 (config.ini from the bug fixes
   folder + skate1_data, the user's cosmetics packs copied in; gamedata\demos: the user's run repaired with its three round
   events and a 2-player Party Play Hall of Meat run; its `skate 3.exe -demo-verify` exits 0 on both, VERIFIED 3360 / 7321).
-- State: committed on `demo-playback`, not merged, not pushed.
+- State: merged into CE main on the user's "merge it all into main" (2026-12-06: demo-playback 6d5186bb, online-revert-maps 070d959f). Not pushed.
 
 ONLINE: OTHER PLAYERS MOVE ON THIS GAME'S FRAME CLOCK, THE FRAMES CARRY THE TICK'S CAMERA (2026-12-05, branch `online-sync` from CE main
   7b3e6254, worktree ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "fix online audio client to client and the player character still
