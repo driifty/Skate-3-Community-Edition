@@ -20,6 +20,7 @@ public:
     void show(int count);  // ShowCountdown with this number (0 = GO)
     void hide();           // HideCountdown
     bool showing() const { return shown_; }
+    int count() const { return count_; } // ==== demo files v2 ==== the number shown (the HUD a demo keeps, demo_hud.hpp)
     void update(double seconds);
     void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const;
     std::vector<std::string> sounds; // Audio.PlaySound cues for the host

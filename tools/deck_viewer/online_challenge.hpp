@@ -194,6 +194,7 @@ public:
     // After load(), before begin(): the Skate 2 challenge's graph (skate2_port_graph) and `self` replace the Skate 3 game's,
     // and the round runs as a Skate 2 graph round.
     void use_skate2_challenge(sm::ChallengeGraphCode graph, std::shared_ptr<const sm::ChallengeDataProvider> data) {
+        cumulative_ = cumulative_ || cumulative_of(data); // ==== demo files v2 ====
         graph_ = std::move(graph);
         self_ = std::move(data);
         skate2_graph_ = true;
@@ -213,6 +214,11 @@ public:
     // (the Rust port's TURN_BAIL_LIMIT 5.0 s for S.K.A.T.E., SPOT_BATTLE_BAIL_LIMIT 4.0 s for Spot Battle, none for HoM).
     std::optional<int> trick_pattern_index() const { return trick_pattern_; }
     bool manuals_connect() const { return manuals_connect_; }
+    // ==== demo files v2 ==== what kind of spot it is, for a demo's label (as party_play::Host's): the challenge's manuals rule (false =
+    // a "revert map", Library Exit) and a Session Spot's CumulativeScoring, as the challenge was loaded (a Skate 2 script's data
+    // replaces `self` afterwards: its ContestCumulativeScoring counts too)
+    std::optional<bool> manuals_rule() const { return manuals_rule_; }
+    bool cumulative() const { return cumulative_; }
     bool hom_visuals_enabled() const { return hom_visuals_; }
     // Physics::IsScoringMultiplierActive for the local skater while the round runs: does a sequence score with the multiplier
     // (and count a line)? A Skate 2 graph (the Rust port's challenge/system.rs, Skate 2's 0x827accc8): off for OwnTheSpot (and
@@ -242,6 +248,7 @@ public:
             index_ = sa::load_mission_spatial_index(content_dir, dlc_bigs);
             missions_big_ = content_dir / "missions.big";
             self_ = db_->data(challenge_);
+            cumulative_ = cumulative_of(self_); // ==== demo files v2 ====
             graph_ = db_->graph(challenge_);
             manuals_rule_ = db_->manuals_are_connectors(challenge_); // ==== manuals connect ==== (Library Exit: false)
             loaded_ = true;
@@ -268,6 +275,7 @@ public:
             challenge_ = *found;
             index_ = sa::load_mission_spatial_index(content_dir, dlc_bigs);
             self_ = party_play::Host::custom_data(db_->data(challenge_), custom);
+            cumulative_ = cumulative_of(self_); // ==== demo files v2 ====
             graph_ = db_->graph(challenge_);
             manuals_rule_ = party_play::Host::custom_manuals_rule(custom); // ==== manuals connect ==== a plain Spot Battle box: false
             log.push_back("ONLINE_CHALLENGE " + custom.id + " (custom map) runs on the retail game " + retail + party_play::Host::custom_fields_text(custom) + "; " +
@@ -299,6 +307,7 @@ public:
             challenge_ = *found;
             index_ = party_play::skate1::spatial(battle);
             self_ = std::make_shared<party_play::skate1::SpotData>(db_->data(challenge_), battle);
+            cumulative_ = cumulative_of(self_); // ==== demo files v2 ====
             graph_ = db_->graph(challenge_);
             manuals_rule_.reset(); // ==== manuals connect ==== Skate 1's battles: the Session Spot record it runs on sets none
             challenge_.name = challenge;
@@ -432,7 +441,12 @@ public:
                 trick_pattern_.reset();
                 manuals_connect_ = hom_visuals_ = true;
                 pending_votes_.clear();
-            } else manuals_connect_ = manuals_rule_.value_or(true); // ==== manuals connect ==== the challenge's rule (TU3 8256C840)
+            } else {
+                manuals_connect_ = manuals_rule_.value_or(true); // ==== manuals connect ==== the challenge's rule (TU3 8256C840)
+                // Hall of Meat's bail visuals (its score over a bail) only in a Hall of Meat, as Party Play's context starts them (the
+                // round set them on for every TU3 game: a revert map's Spot Battle showed a Hall of Meat score on each bail, 2026-12-06)
+                hom_visuals_ = challenge_.type == 31 || challenge_.type == 33;
+            }
             for (auto& s : seats_) s.coder = net::FactsCoder(scope_); // ==== online facts ==== the round's scope
             local_coder_ = net::FactsCoder(scope_);
             local_ = local;
@@ -1619,6 +1633,13 @@ private:
     // ==== online ==== a Skate 2 graph round (set_skate2_graph) and what its natives asked of the local skater
     bool skate2_graph_ = false, manuals_connect_ = true, hom_visuals_ = true;
     std::optional<bool> manuals_rule_; // ==== manuals connect ==== the loaded challenge's rule (sm::ChallengeDatabase::manuals_are_connectors)
+    bool cumulative_ = false;          // ==== demo files v2 ==== a Session Spot (cumulative()), as loaded
+    static bool cumulative_of(const std::shared_ptr<const sm::ChallengeDataProvider>& data) {
+        try {
+            if (data) for (const char* name : {"CumulativeScoring", "ContestCumulativeScoring"}) if (const auto f = data->field(name); f && f->truthy()) return true;
+        } catch (const std::exception&) {}
+        return false;
+    }
     // ==== online 0.3.6 ==== the extended rounds (the Rust port's Round / OnlineChallenge fields of the same names)
     bool option_infinite_rounds_ = false;
     std::uint32_t option_round_lock_ = 0, round_lock_ = 0;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "skate3/assets/apt_renderer.hpp"
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <set>
@@ -25,6 +26,10 @@ public:
     void show(HudCentralMessage, bool celebratory); // SetState(17) when celebratory, else SetState(4)
     void hide();                                     // SetState(5)
     bool showing() const { return showing_; }
+    // ==== demo files v2 ==== the message shown, and a count of shows (the HUD a demo keeps, demo_hud.hpp)
+    const HudCentralMessage& message() const { return message_; }
+    std::uint32_t serial() const { return serial_; }
+    bool celebratory() const { return celebratory_; }
     void update(double seconds);
     void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const;
     AptPlayer* player() const { return player_.get(); }
@@ -40,6 +45,8 @@ private:
     AptValue screen_;
     HudCentralMessage message_;
     bool showing_{};
+    std::uint32_t serial_ = 0; // ==== demo files v2 ==== shows so far
+    bool celebratory_ = false;
     double clock_{};
     std::set<std::string> missing_;
 };

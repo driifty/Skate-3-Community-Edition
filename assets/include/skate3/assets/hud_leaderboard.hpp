@@ -42,6 +42,7 @@ public:
     explicit HudLeaderboardScreen(std::shared_ptr<const AptMovieContext>);
     ~HudLeaderboardScreen() override;
     void set(const Data&);                    // the data; refreshes the movie when it changed
+    const Data& data() const { return data_; } // ==== demo files v2 ==== the HUD a demo keeps (demo_hud.hpp)
     void show(bool on);
     bool showing() const { return shown_; }
     void update(double seconds);

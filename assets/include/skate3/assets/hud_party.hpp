@@ -22,6 +22,15 @@ public:
     // 0xA64002B7 / 0x29E6ED21.
     std::uint32_t message(int letters, bool skate_mode, bool local_player);
     void reset();  // SetState(-2): no message left over from another scene
+    // ==== demo files v2 ==== the messages so far and the last one's arguments (the HUD a demo keeps, demo_hud.hpp)
+    std::uint32_t serial() const { return serial_; }
+    int last_letters() const { return last_letters_; }
+    bool last_skate() const { return last_skate_; }
+    bool last_local() const { return last_local_; }
+private:
+    std::uint32_t serial_ = 0;
+    int last_letters_ = 0;
+    bool last_skate_ = false, last_local_ = false;
 };
 
 // hud2/dpo, DPOHUD (eHUDComponent 15, vtable 0x82305D14): a "numerator / denominator" bar with a title and an icon. RECOVERED: OnShow
@@ -41,6 +50,7 @@ public:
     void show(bool on);
     bool showing() const { return shown_; }
     void set(Data d);                   // state 3 while shown when it changed
+    const Data& data() const { return data_; } // ==== demo files v2 ==== the HUD a demo keeps (demo_hud.hpp)
     std::function<double()> leaderboard_height; // the leaderboard movie's _global.LeaderboardHUD_Height (0 without one)
     AptValue global(std::string_view) override;
 protected:
@@ -68,6 +78,7 @@ public:
     void show(bool on);
     bool showing() const { return shown_; }
     void set(Data d);                   // state 3 while shown when it changed
+    const Data& data() const { return data_; } // ==== demo files v2 ==== the HUD a demo keeps (demo_hud.hpp)
     int units = 0;                      // Game Settings' units (ProfileBackEnd +0xA8): 0 metric, else imperial (the metric rows' text)
     // FELanguage.GetLocalizedTime (LanguageCmdTranslator 0x825AAC08 -> BuildTimeFormatString 0x8290EB38), for the metric rows
     static std::string time_text(double seconds);
