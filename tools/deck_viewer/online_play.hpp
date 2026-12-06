@@ -2167,6 +2167,7 @@ private:
         case Kind::Kicked:
             say(m.code == net::leave::KICKED_FOR_INACTIVITY ? "Removed from the game: 5 second challenge timeout"
                 : m.code == net::leave::KICKED_FOR_IDLE   ? "Removed from the game: 60 second inactivity timeout"
+                : m.code == net::leave::KICKED_FOR_ITEMS  ? "Removed from the game: custom item data the server refused"
                                                           : "You were kicked from the game");
             in_game_ = false;
             remotes_.clear();
@@ -2198,6 +2199,10 @@ private:
         case Kind::ChallengeJoining:
             joining_wanted_ = true;
             std::cout << "ONLINE a player waits to join the Spot Battle in play\n";
+            break;
+        case Kind::LobbyCode: // 0.3.7: the game's six-digit code, told to its host (no Join By Code / code display here yet)
+            lobby_code_ = m.lobby_code;
+            std::cout << "ONLINE this game's lobby code: " << m.lobby_code << '\n';
             break;
         case Kind::ChallengeCarry:
             carry_ = m.data;
@@ -2658,6 +2663,7 @@ private:
     double frame_clock_ = 0.0; // the sum of this game's frame times (frame_time): the playout's clock
     bool signed_in_ = false, in_game_ = false, list_requested_ = false, joined_requested_ = false, loading_ = false;
     std::optional<std::vector<net::LobbyInfo>> lobbies_;
+    std::uint32_t lobby_code_ = 0; // 0.3.7: this game's lobby code while this console hosts it (ServerMessage LobbyCode)
     // The lobby browser.
     bool browse_requested_ = false, browse_by_player_ = false;
     std::optional<Listings> listings_;

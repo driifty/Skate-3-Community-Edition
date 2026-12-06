@@ -1,3 +1,25 @@
+ONLINE PROTOCOL 19 (THE SKATE 2 RUST PORT'S 0.3.7): THE 0.3.7 BUILD COULD NOT SIGN IN (2026-12-06, branch `protocol-19` from CE main
+  f2724548, CE main session in worktree ..\.CLAUDE WORKSPACES\skate3-ce-input-delay; the user's 0.3.7 playtest build 693381: "Your game
+  doesn't match the server's version").
+- Wispp's v0.3.7 (tag, workspace version 0.3.7) raised skate2-net PROTOCOL_VERSION 17 -> 19 and changed the wire: LobbyInfo carries its
+  members' nicknames (varint count <= players, strings <= MAX_NAME), ServerMessage 32 LobbyCode { u32 } to the host after GameJoined /
+  HostChanged, ClientMessage 26 EnterChallenge and 27 JoinByCode { u32 }, play_now REFUSED 5 / TOO_MANY_TRIES 6 / BUSY 7 (Join By
+  Code), leave KICKED_FOR_ITEMS 12. Our client sent 17, so the server refused it (refuse VERSION); the build secret was already right
+  (our 0.3.7 build id baa9205a = the 0.3.7 server's).
+- Ported: transport.hpp PROTOCOL_VERSION 19; protocol.hpp / .cpp (LobbyInfo::names, Kind::LobbyCode + lobby_code, client_message::
+  enter_challenge / join_by_code, lobby_code::valid, the new codes); online_play.hpp keeps the lobby code (lobby_code_, logged) and
+  names the items kick. online_net_tests protocol_19 (names decoded, more names than players refused, LobbyCode, 26 / 27 bytes).
+- NOT ported (0.3.7 features with no UI here yet): showing the lobby code, Join By Code, the pause menu's Enter Challenge, the browser's
+  Players popup (names are decoded), a 1-Up's carry for a player joining it in play (0.3.7 sends ChallengeJoining for a 1-Up too; this
+  game answers only a Spot Battle's, so a joiner waits for the 1-Up's end unless a Rust participant carries it), the host's End
+  Challenge of any challenge type (the server sends ChallengeEnded then GameReset(LobbySkate); this game takes both as before).
+- RUN: ctest 244/244 in the worktree. A local 0.3.7 server built from the tag with the release key (%TEMP%\s2srv037, never the live
+  server; the worktree build pointed at skate 3 cpp\private\online with -DSKATE3_ONLINE_KEY_DIR, no key copied): Test A and Test B
+  (hidden, scratch profiles) signed in, "custom items: this server carries them", A made the free skate and was told lobby code
+  491145, B listed 1 game, joined it in slot 1 and took A's look; the server's log matches. Not tried: the live server, a Rust 0.3.7
+  game as a peer.
+- State: committed on `protocol-19`, not merged.
+
 CIGARETTE SMOKE: HALF SIZE, A SMOKE ROW IN EDIT SKATER (2026-12-06, branch `smoke-option` from CE main c6727c75, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "the smoke is too much need to be half as big also can we make it so the smoke
   being on a option in edit skater"). Details: research/CREATE_A_SKATER.md "the cigarette's smoke".
