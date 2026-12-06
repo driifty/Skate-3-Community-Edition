@@ -45,6 +45,25 @@ def device_number(name: str) -> int:
 _HANDLER_OF = {ps.Model.ds3: Handler.ds3, ps.Model.ds4: Handler.ds4, ps.Model.dualsense: Handler.dualsense}
 _MODEL_OF = {v: k for k, v in _HANDLER_OF.items()}
 
+# Winmm joysticks (RPCS3's MMJoystick handler) are read through the joystick driver, and a bad driver can fault inside the call: a
+# tester's launcher died at start-up with "OSError: exception: access violation writing 0x0000000000000000" from joyGetPosEx
+# (2026-12-05). ctypes turns that fault into an OSError; the first one switches winmm joysticks off for the rest of the run, so
+# the launcher (the Controllers page, its automatic draft) still opens with the keyboard, XInput and PlayStation pads.
+_winmm_broken = False
+
+
+def _winmm_call(function, *args):
+    """function(*args), or None once a winmm call has faulted (this one or an earlier one)."""
+    global _winmm_broken
+    if _winmm_broken:
+        return None
+    try:
+        return function(*args)
+    except OSError as error:
+        _winmm_broken = True
+        print(f"controllers: winmm joysticks switched off, the joystick driver faulted ({error})", file=sys.stderr)
+        return None
+
 
 # ---------------------------------------------------------------------------------------------------------------- Win32
 if WINDOWS:
@@ -396,9 +415,9 @@ class DeviceManager:
             pads = [p for p in self._pads if not p.dead]
         for pad in pads:
             out.append(DeviceListing(_HANDLER_OF[pad.model], f"{ps.DEVICE_PREFIX[pad.model]}{pad.number}", pad.detail()))
-        for joystick in range(min(_winmm.joyGetNumDevs(), 16)):
+        for joystick in range(min(_winmm_call(_winmm.joyGetNumDevs) or 0, 16)):
             info = JOYINFOEX(dwSize=ctypes.sizeof(JOYINFOEX), dwFlags=JOY_RETURNALL)
-            if _winmm.joyGetPosEx(joystick, ctypes.byref(info)) == JOYERR_NOERROR:
+            if _winmm_call(_winmm.joyGetPosEx, joystick, ctypes.byref(info)) == JOYERR_NOERROR:
                 out.append(DeviceListing(Handler.mm, f"Joystick #{joystick + 1}"))
         return out
 
@@ -465,8 +484,8 @@ class DeviceManager:
             return []
         caps = JOYCAPSW()
         info = JOYINFOEX(dwSize=ctypes.sizeof(JOYINFOEX), dwFlags=JOY_RETURNALL)
-        if (_winmm.joyGetDevCapsW(joystick, ctypes.byref(caps), ctypes.sizeof(caps)) != JOYERR_NOERROR
-                or _winmm.joyGetPosEx(joystick, ctypes.byref(info)) != JOYERR_NOERROR):
+        if (_winmm_call(_winmm.joyGetDevCapsW, joystick, ctypes.byref(caps), ctypes.sizeof(caps)) != JOYERR_NOERROR
+                or _winmm_call(_winmm.joyGetPosEx, joystick, ctypes.byref(info)) != JOYERR_NOERROR):
             self._joystick_retry[joystick] = time.monotonic() + 1.0
             return []
         axis_value = (info.dwXpos, info.dwYpos, info.dwZpos, info.dwRpos, info.dwUpos, info.dwVpos)
