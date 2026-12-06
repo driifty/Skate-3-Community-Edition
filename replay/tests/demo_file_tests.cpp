@@ -196,9 +196,9 @@ int main() {
                                               {7, "hud_trick", "+0=6"}};
             for (const auto& n : all) h.note(n);
             const auto c = h.copy_clip(5, 10);
-            const std::vector<demo::Note> kept{{1, "hold", "1"}, {2, "hud_dpo", "-"}, {4, "hud_trick", "k 7,8"}, {4, "hud_trick", "+1=9"},
+            const std::vector<demo::Note> hud_kept{{1, "hold", "1"}, {2, "hud_dpo", "-"}, {4, "hud_trick", "k 7,8"}, {4, "hud_trick", "+1=9"},
                                                {6, "hud_dpo", "1|5|0|#|0|1"}, {7, "hud_trick", "+0=6"}};
-            check(c && c->notes == kept, "a clip keeps of the HUD notes before it only what its first tick shows, the round events all");
+            check(c && c->notes == hud_kept, "a clip keeps of the HUD notes before it only what its first tick shows, the round events all");
             check(h.notes().size() == all.size(), "the history itself keeps them all");
         }
         check(clip.track == track, "the presentation track comes back");
