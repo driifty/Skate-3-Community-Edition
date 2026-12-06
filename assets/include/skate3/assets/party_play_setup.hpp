@@ -28,7 +28,7 @@ class TextEntryPopup; // pause_submenus.hpp
 //      map's Versus tab (a row a type, each type's spots under retail's headings; PauseMenuHost::fill_party_map);
 //   2. this one page holds every setting, drawn by the host as a grid on the Mods > Other card (render_settings_grid):
 //      left:  Challenge (A: back to the map), Players, [Better Party Play: Difficulty, Round (a 1-Up's), Infinite Rounds (a Spot
-//             Battle's), Cutscenes], Start Party Play;
+//             Battle's), Cutscenes, 3-2-1 Countdown, Press A to Start], Start Party Play;
 //      right: Player 1..4, each player's skater (left / right; the players past the count dim); with Better Party Play A types that
 //             player's name (the mod's Names, kept in its storage as name1..name4).
 //   B goes back to the map, in the same type's list on the same row. A on Start starts the party (`start`), as A on TU3's
@@ -54,10 +54,13 @@ public:
     // mod's settings on this page. Its storage (local/mod-data/party-play-plus/storage.txt) is the host's: read on every open,
     // written on each change, with the keys the mod page used ("difficulty", "cutscenes", "name1".."name4").
     bool party_plus = false;
-    struct Saved { int difficulty = 0; bool cutscenes = true; std::array<std::string, 4> names; };
+    // countdown: the game's 3-2-1 before a run (off: Better Party Play removes it, as it always did); press_a: the "Press A to
+    // begin" ready screen between turns (user 2026-12-05: "have a toggle for turning off the 3 2 1, and also add a toggle thats default
+    // on for having the thing of pressing A to start in party play"). Keys "countdown" / "press_a" (b:0|1).
+    struct Saved { int difficulty = 0; bool cutscenes = true; std::array<std::string, 4> names; bool countdown = false, press_a = true; };
     std::function<Saved()> load_saved;
     std::function<void(const std::string& key, int value)> save_number;              // "difficulty": 0 Easy, 1 Normal, 2 Hardcore
-    std::function<void(const std::string& key, bool value)> save_flag;               // "cutscenes"
+    std::function<void(const std::string& key, bool value)> save_flag;               // "cutscenes", "countdown", "press_a"
     std::function<void(const std::string& key, const std::string& value)> save_text; // "name1".."name4"; "" clears it
     std::function<int(const std::string& challenge)> round_count;                    // a 1-Up's rounds (0: none to pick)
     static constexpr std::size_t kNameLength = 16;                                   // the mod's Names
@@ -97,7 +100,7 @@ public:
     bool is_open() const override { return open_; }
 
 private:
-    enum class Row { challenge, players, difficulty, round, endless, cutscenes, start, player };
+    enum class Row { challenge, players, difficulty, round, endless, cutscenes, countdown, press_a, start, player };
     struct Line { Row row; int player = 0; int column = 0, line = 0; };
     std::vector<Line> lines() const;  // the page's rows in cursor order
     bool enabled(const Line&) const;  // a player past the count is dim and passed over

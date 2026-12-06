@@ -31,6 +31,28 @@ ONLINE: OTHER PLAYERS MOVE ON THIS GAME'S FRAME CLOCK, THE FRAMES CARRY THE TICK
   flips; beside the rider unwatched, 9 of 10 flips heard (none before), -1.2 dB. BOTH players need this build.
 - State: on branch online-sync, not merged, not pushed. Test folder: .TESTING BUILDS\Skate 3 Community Edition - Online Sync.
 
+PARTY PLAY SESSION SPOTS FOR SKATE 2, TU3'S END-OF-TURN 2 S, BETTER PARTY PLAY SWITCHES (2026-12-05, branch `pp-session-spots` from CE
+  main 8b389d06, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater). Details: research/PARTY_PLAY.md section 26.
+- Skate 2's spots take their Session Spot rule (ContestCumulativeScoring: Fun Track and 16 more) as CumulativeScoring in Party Play
+  (was false for all). Skate 1 was already a Session Spot (Rosalita Park's record), unchanged.
+- The "blackscreen drop": TU3's spot_battle script, a 2.0 s timer after the turn's time (then a 0.5 s fade, end_turn); the port
+  already runs it. 1-Up has none (end_run pins and scores at once). No code change for it.
+- Better Party Play: "3-2-1 Countdown" (off = removed, as before) and "Press A to Start" (on, every player count) on the setup page
+  and the mod page; storage "countdown" / "press_a".
+- RUN: hidden Fun Track and Skate 1 parties (both switch settings). ctest -E world_query_candidate 244/244.
+- State: merged into CE main on the user's "Commit to main" (2026-12-05). Not pushed. Playtest not rebuilt.
+
+DJ MUSIC FOLLOWS THE SCORE MULTIPLIER (2026-12-05, branch `music-x3-remix` from CE main 7b3e6254, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; a pasted report: "Freeroam music is missing the 3x remix and keeps playing in the
+  menu"). Details: research/SOUND_PROGRESS.md 2026-12-05.
+- viewer/src/music_system.hpp: update_interactive (UpdateInteractiveMusic 8249D578, aud_interactive tables from db.big) and
+  update_x3 (event 0x162EA22: the x3 stinger, then the second mix); main.cpp feeds set_combo (multiplier word + line score);
+  SKATE3_TEST_COMBO takes "<hex>@<from>-<to>".
+- RUN: hidden University runs: x1.5 and x3 switch the DJ song to its second mix, x3 plays its stinger, both drop back after the hold.
+  ctest -E world_query_candidate 244/244 (a first run reported one failure, the rerun with nothing changed passed: flaky).
+- Pause menu NOT changed: TU3 keeps the music playing there; the user: "Keep retail".
+- State: merged into CE main on the user's "Commit to main" (2026-12-05). Not pushed. Playtest not rebuilt.
+
 PARTY PLAY MAP = THE ONLINE CHALLENGE MAP'S VERSUS TAB (2026-12-05, branch `pp-versus-tab` from CE main 079d98a2, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "just have it as a versus tab and its organised like retail skate 3 online challenge
   map exactly ... people have muscle memory for these things"). Details: research/PARTY_PLAY.md section 25.

@@ -142,6 +142,8 @@ std::vector<PartyPlaySetupScreen::Line> PartyPlaySetupScreen::lines() const {
         if (rounds() >= 1) out.push_back({Row::round, 0, 0, line++});
         if (event_ == 0) out.push_back({Row::endless, 0, 0, line++}); // a Spot Battle: Infinite Rounds
         out.push_back({Row::cutscenes, 0, 0, line++});
+        out.push_back({Row::countdown, 0, 0, line++});
+        out.push_back({Row::press_a, 0, 0, line++});
     }
     out.push_back({Row::start, 0, 0, line++});
     for (int p = 0; p < 4; ++p) out.push_back({Row::player, p, 1, p});
@@ -184,6 +186,8 @@ std::string PartyPlaySetupScreen::selected_row() const {
     case Row::round: return "round";
     case Row::endless: return "endless";
     case Row::cutscenes: return "cutscenes";
+    case Row::countdown: return "countdown";
+    case Row::press_a: return "press_a";
     case Row::start: return "start";
     case Row::player: return "player" + std::to_string(l.player + 1);
     }
@@ -235,6 +239,8 @@ SettingsGrid PartyPlaySetupScreen::grid() const {
         }
         case Row::endless: cell.title = "Infinite Rounds"; cell.value = endless_ ? "On" : "Off"; cell.arrows = true; break;
         case Row::cutscenes: cell.title = "Cutscenes"; cell.value = saved_.cutscenes ? "On" : "Off"; cell.arrows = true; break;
+        case Row::countdown: cell.title = "3-2-1 Countdown"; cell.value = saved_.countdown ? "On" : "Off"; cell.arrows = true; break;
+        case Row::press_a: cell.title = "Press A to Start"; cell.value = saved_.press_a ? "On" : "Off"; cell.arrows = true; break;
         case Row::start: cell.title = "Start Party Play"; cell.plain = true; break;
         case Row::player:
             cell.title = player_title(l.player);
@@ -295,6 +301,14 @@ void PartyPlaySetupScreen::step(const Line& l, int direction) {
     case Row::cutscenes:
         saved_.cutscenes = !saved_.cutscenes;
         if (save_flag) save_flag("cutscenes", saved_.cutscenes);
+        break;
+    case Row::countdown:
+        saved_.countdown = !saved_.countdown;
+        if (save_flag) save_flag("countdown", saved_.countdown);
+        break;
+    case Row::press_a:
+        saved_.press_a = !saved_.press_a;
+        if (save_flag) save_flag("press_a", saved_.press_a);
         break;
     case Row::player: {
         if (!enabled(l) || skater_recipes_.empty()) return;

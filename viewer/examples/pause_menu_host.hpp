@@ -1606,6 +1606,12 @@ public:
         const auto all=read_party_storage();const auto it=all.find("cutscenes");
         if(it==all.end()||it->second.size()<3)return true;
         return it->second[2]!='0';}
+    // ==== Better Party Play ==== one of the mod's switches ("b:0|1"): "countdown" (the 3-2-1 kept, off unless switched on), "press_a"
+    // (the ready screen between turns, on unless switched off). `fallback` when the key is not stored.
+    static bool party_flag(const std::string& key,bool fallback){
+        const auto all=read_party_storage();const auto it=all.find(key);
+        if(it==all.end()||it->second.size()<3||!it->second.starts_with("b:"))return fallback;
+        return it->second[2]!='0';}
     // ==== Better Party Play ==== the mod page's Names (its "name1".."name4" text values, "s:<name>"): "" where none is set.
     static std::array<std::string,4> party_names(){
         const auto all=read_party_storage();std::array<std::string,4> out;
@@ -2804,7 +2810,7 @@ private:
             party_setup_->text_popup=party_entry_.get();
             party_setup_->party_plus=party_better_;
             // ==== Better Party Play ==== the mod's storage, the keys its page always used (the page and the mod page share them)
-            party_setup_->load_saved=[]{assets::PartyPlaySetupScreen::Saved out;out.difficulty=party_saved("difficulty",0);out.cutscenes=party_cutscenes_on();out.names=party_names();return out;};
+            party_setup_->load_saved=[]{assets::PartyPlaySetupScreen::Saved out;out.difficulty=party_saved("difficulty",0);out.cutscenes=party_cutscenes_on();out.countdown=party_flag("countdown",false);out.press_a=party_flag("press_a",true);out.names=party_names();return out;};
             party_setup_->save_number=[](const std::string& key,int value){party_store(key,"n:"+std::to_string(value));};
             party_setup_->save_flag=[](const std::string& key,bool on){party_store(key,on?"b:1":"b:0");};
             party_setup_->save_text=[](const std::string& key,const std::string& text){party_store(key,text.empty()?std::string():"s:"+text);};
