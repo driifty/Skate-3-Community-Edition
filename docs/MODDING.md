@@ -376,7 +376,9 @@ All Mart uses sharpened, upscaled copies of its storefront atlases, shop neon an
 
 ## Custom cosmetics
 
-Your own textures on the game's decks, shirts, pants, hats, shoes and socks, as new items in Edit Skater. A cosmetics pack is a
+Your own textures on the game's decks, shirts, pants, hats, shoes and socks, as new items in Edit Skater. To model your own clothes,
+props, piercings and accessories in Blender, on the game's own skaters, use the cosmetic kit (docs/COSMETIC_KIT.md): its Export button
+makes the whole pack. A cosmetics pack is a
 launcher mod of type `cosmetics_texture`:
 
 ```text
