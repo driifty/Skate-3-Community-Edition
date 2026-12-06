@@ -97,6 +97,15 @@ struct DebugViewerOptions {
     // join the visual map before the native world step (no geometry); the decorations are drawn with set_decorations, their material
     // ids based at decoration_material_base().
     std::shared_ptr<const assets::SkateMap> decoration_shell;
+    // ==== christmas ==== the retail texture the decorations' trees are built from (a pine's branch and bark, christmas_pack.hpp):
+    // its high-resolution copy is read from `district`'s Tex cell covering (x, z) once a process (any world: University's pine in
+    // DownTown too), and a material over it (sun + ambient lit, cut out at `cutoff`) joins the visual map after the shell
+    // (decoration_tree_material). Retail data read at run time, never copied.
+    struct DecorationTexture {
+        std::string district, key;
+        float x = 0.f, z = 0.f, cutoff = .5f;
+    };
+    std::optional<DecorationTexture> decoration_tree_texture;
     std::optional<std::filesystem::path> skater_model;
     // Board-only S3SKTR03 rig (v2 legacy direct bindings also readable).
     // Cannot be combined with the legacy static CAS model.
@@ -419,6 +428,8 @@ public:
     // ==== christmas ==== the world's material id of the decoration shell's material 0 (its material k is base + k); nullopt when the
     // shell was not merged (no pack, or no world). set_decorations replaces the decorations drawn (render::VulkanRenderer::upload_decorations).
     std::optional<std::uint32_t> decoration_material_base() const;
+    // The world's material id of the trees' retail material (DebugViewerOptions::decoration_tree_texture); nullopt: not read.
+    std::optional<std::uint32_t> decoration_tree_material() const;
     void set_decorations(std::span<const assets::SkateVertex> vertices, std::span<const std::uint32_t> indices,
                          std::span<const render::DecorationPart> parts);
     // ==== christmas ==== this frame's bulb cards: world-space triangles with UI textures, drawn with the ribbons (after them)

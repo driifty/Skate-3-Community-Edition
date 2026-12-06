@@ -5834,7 +5834,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             try{return viewer::christmas_pack::build(*pack);}
             catch(const std::exception& e){std::cout<<"CHRISTMAS models not read: "<<e.what()<<'\n';return nullptr;}
         }();
-        if(christmas_decor)options.decoration_shell=std::shared_ptr<const assets::SkateMap>(christmas_decor,&christmas_decor->shell);
+        if(christmas_decor){
+            options.decoration_shell=std::shared_ptr<const assets::SkateMap>(christmas_decor,&christmas_decor->shell);
+            const auto& pine=viewer::christmas_pack::kPineTexture; // the trees: Skate 3's own pine texture, its branch cards
+            options.decoration_tree_texture=viewer::DebugViewerOptions::DecorationTexture{pine.district,pine.key,pine.x,pine.z,pine.cutoff};
+        }
         const double viewer_began=load_timing_now();
         viewer::DebugViewer viewer(options);
         if(s2_sets_named){
@@ -5968,7 +5972,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if (!christmas_decor || !base) return;
             if (!world) { viewer.set_decorations({}, {}, {}); std::cout << "CHRISTMAS decorations: none in this world\n"; return; }
             const auto began = std::chrono::steady_clock::now();
-            auto g = viewer::christmas_pack::geometry(*christmas_decor, *world, *base);
+            auto g = viewer::christmas_pack::geometry(*christmas_decor, *world, *base, viewer.decoration_tree_material());
             viewer.set_decorations(g.vertices, g.indices, g.parts);
             christmas_cards = std::move(g.cards);
             std::cout << "CHRISTMAS decorations: " << g.trees << " trees, " << g.wires << " wires, " << g.bulbs << " bulbs (" << g.vertices.size()

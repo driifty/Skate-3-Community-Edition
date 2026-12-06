@@ -1,7 +1,7 @@
 # Christmas decorations (the `christmas` mod and the Christmas pack)
 
 User request, 2026-12-05 (relayed by the CE main session): a Christmas mod with two placement modes like Drifty's Lamp Editor, Christmas
-trees (a downloaded model) placed where you click, and hanging lights (pins, a wire with lights between consecutive pins, a natural
+trees (first a downloaded model; since pack 1.3.0 built from Skate 3's own pine texture, "The tree model" below) placed where you click, and hanging lights (pins, a wire with lights between consecutive pins, a natural
 catenary dip frozen when placed, low-poly bulbs, splines for the wires). Everything placed saves to a file the user can send back; that
 file is packed into a distributable mod that only draws the decorations. Player docs: docs/MODDING.md "Christmas" and "Christmas pack".
 
@@ -12,7 +12,8 @@ file is packed into a distributable mod that only draws the decorations. Player 
 | Placements file (format 1) and the hanging wire (catenary, bulb spacing, palettes) | `modding/include/skate3/modding/christmas.hpp` (header-only) |
 | The built-in mod `christmas` (default on): which placements, publishes the district's, saves, the menu rows | `modding/src/builtin_mods.cpp` class `Christmas` |
 | The Decoration Editor (free camera, crosshair, toolbar, undo, remove) | `modding/src/christmas_editor.hpp` |
-| The pack (finding it, its static glTF reader, the materials shell, the geometry) | `tools/deck_viewer/christmas_pack.hpp` |
+| The pack (finding it, its static glTF reader, the materials shell, the pine-card fir, the geometry) | `tools/deck_viewer/christmas_pack.hpp` |
+| The retail pine texture (read at run time) and its material | `assets::read_high_texture` (assets/src/world_texture_stream.cpp); `DebugViewerOptions::decoration_tree_texture`, `DebugViewer::decoration_tree_material` |
 | The mod's host callbacks (developer mode, pack placements, show_decorations, glow_lines) | `ModHost` in `modding/include/skate3/modding/mod_manager.hpp`; filled in `tools/deck_viewer/main.cpp` |
 | Materials joined to every world at load | `DebugViewerOptions::decoration_shell`, `DebugViewer::decoration_material_base` (viewer/src/debug_viewer.cpp, before the native world step) |
 | The decorations' own buffer | `VulkanRenderer::upload_decorations` (renderer/src/vk_renderer.cpp): drawn after the dynamic props in the opaque pass (faces unculled); each part (`render::DecorationPart`: a tree, or a wire with its bulbs: its index range and world bounds) is frustum-culled every frame, and a tree casts only into the near shadow tiles its bounds touch (next to the living-world instances' cull; `SKATE3_DECOR_TRACE=1` logs what is drawn) |
@@ -59,7 +60,34 @@ file is packed into a distributable mod that only draws the decorations. Player 
 
 ## The tree model
 
-**Since pack 1.2.0 (2026-12-06; user: "trees are too high poly find a low poly one or make it yourself idrc")** the tree is made by
+**Since pack 1.3.0 (2026-12-06; user: "use skate 3s existing ways of building trees in the map and its textures with the alphas n shi
+as they look and render fine")** the tree is built the way the retail world builds its pines, from their own texture:
+
+- **What retail does (RECOVERED, data).** University's hill pines (the only conifers in the three districts; the skate.Park Foliage
+  pieces are bushes, palms, hedges and a fall tree) are material `sur_Foliage_LongTree_01_D`, effect `environmentsimple.alphatest`: a
+  bark trunk and alpha-tested branch cards over one texture, key `0x00007dc803e3870a`. The bark is the strip u 0 .. 0.255; one pine
+  sprig fills u 0.285 .. 0.995, hanging from its stem at (0.617, 0) down to v 0.975. Resident (Pres) copy 64 x 64; the Tex stream's
+  copy is 512 x 512.
+- **Reading it (HOST, no conversion).** `assets::read_high_texture` (world_texture_stream.hpp) reads the one Tex cell whose square
+  holds a given point (`kPineTexture`: University, (-606, -910), a pine's spot) and returns that texture's 512 x 512 copy, rows flipped
+  as the stream's. `DebugViewer` reads it once a process when the decorations' shell joins a world (`DebugViewerOptions::
+  decoration_tree_texture`; ~6 ms, cached, so DownTown and Industrial use University's texture too) and adds a material for it: the
+  object dropper's sun + ambient (`host_dynamic_lit`), alpha mode 1, cutoff 0.5 (`DebugViewer::decoration_tree_material`).
+- **The shape (HOST).** `christmas_pack::make_card_tree`: a 7-sided tapered trunk wrapped in the bark strip; 15 whorls from 0.28 to
+  0.9 of the height, 8 branches at the bottom to 4 at the top, each whorl turned the golden angle, each branch a crossed pair of sprig
+  cards (across the branch and up through it) drooping 0.62 .. 0.32 rad, reach 1.05 m shrinking to 0.2 m; three sprigs round the tip;
+  a glowing gold star (both faces); 40 fairy lights in a spiral. Foliage normals point out from the trunk and up (round lighting rather
+  than flat cards). About 800 vertices / 400 triangles, a fixed seed, 2.9 m at scale 1. It casts shadows whole (alpha-tested like the
+  world's).
+- **Fallback.** Without a readable University (a world archive missing), `geometry()` uses the pack's `mod/models/christmas_tree.glb`
+  (pack 1.2.0's low-poly tree, below) as before.
+- **Cost.** The cards are few triangles but alpha-tested overdraw. The scene draws the decorations in view nearest first (the
+  renderer's decoration cull sorts them by distance to their bounds), so a tree hidden behind a nearer one is dropped by the depth test.
+  In-process A/B (2026-12-06, 2560x1440, the PC busy): 64 trees in an 8 x 8 grid 3.5 m apart filling the view at the University
+  spawn: decoration drawing 3.1 ms in file order, 1.3 ms nearest first, the frame +1.3 ms over no decorations. The heavy pack (5 trees,
+  1609 bulbs): +0.25 ms GPU, the same as pack 1.2.0's low-poly tree.
+
+Pack 1.2.0's tree (still in the pack as the fallback): **(2026-12-06; user: "trees are too high poly find a low poly one or make it yourself idrc")** the tree is made by
 `tools/christmas/make_tree_glb.py`: five stacked cones with jagged drooping rims (22 rim points, flat shaded, two greens), a trunk, a glowing
 star and 18 baubles: 398 triangles (378 cast shadows), 2.97 m, 50 KB, no textures (base colour factors). Its fairy lights are 34 empty
 nodes named `light.NNN` in a spiral just outside the needles: `read_glb` collects them (`GlbModel::lights`) and every tree gets a bulb card

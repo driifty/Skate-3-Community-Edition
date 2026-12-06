@@ -673,16 +673,20 @@ game uses the first folder there whose info.json says `"type": "christmas"`. A c
 build puts the pack there) and `local\christmas`, or `--christmas-dir DIR`.
 
     info.json, thumb.png
-    mod/models/christmas_tree.glb   the tree (a static glTF binary: y up, metres, standing on its origin; empty nodes named
+    mod/models/christmas_tree.glb   the spare tree (a static glTF binary: y up, metres, standing on its origin; empty nodes named
                                     light... are its fairy lights, drawn as small bulb cards in the multicolour palette)
     mod/textures/bulb_card.png      optional: the bulb's card (white or grey on black: the bulb's colour tints it and it is ADDED to
                                     the picture; the card is 32 cm, the bulb hangs 4.5 cm under the wire); without it the game's own
     mod/placements.txt              where every tree and string of lights stands (the format above)
 
+The trees are built the way the game builds University's pine trees: a bark trunk and branch cards cut out by the alpha of the
+pines' own texture, which the game reads from your Skate 3 files when a world loads (so it looks and lights like the map's trees, in
+every district). The pack's `christmas_tree.glb` is drawn only when that texture cannot be read.
+
 The game reads a model's triangles, normals, first UV set, each material's base colour (factor and embedded PNG / JPEG), alpha mode (a
 BLEND material is drawn as a cut-out) and emission (an emissive material glows, as a custom map's emission does). The build makes the
 pack (`<build>/Christmas.sce`, target `skate3_christmas_pack`) from `assets/mods/christmas`; `tools/christmas/make_tree_glb.py` makes the
-low-poly tree (about 400 triangles, 34 fairy lights), `tools/christmas/make_bulb_card.py` draws the card, and
+spare low-poly tree (about 400 triangles, 34 fairy lights), `tools/christmas/make_bulb_card.py` draws the card, and
 `tools/christmas/convert_tree_glb.py` trims a downloaded glTF tree to what the game reads, for your own. The launcher
 refuses a pack without the tree, a model that is not a glTF binary or a card that is not a PNG, and warns when its placements place
 nothing.

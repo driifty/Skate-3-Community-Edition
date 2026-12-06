@@ -385,8 +385,149 @@ struct Decor {
     float tree_height = 2.9f;
     std::vector<std::array<float, 3>> tree_lights; // the tree's fairy lights (model space): bulb cards on every tree
     std::uint32_t wire = 0;        // the wire's material (shell id)
+    std::uint32_t star = 0;        // the card tree's star (shell id, glowing gold)
     assets::SkateTexture card;     // a bulb's card (RGBA, white: tinted by the bulb's colour, added to the picture)
+    struct CardTreeModel {          // the fir of the pine texture's cards (make_card_tree, below), built once
+        std::vector<assets::SkateVertex> vertices;
+        std::vector<std::uint32_t> indices;
+        std::vector<std::array<float, 3>> lights;
+    } card_tree;
 };
+
+// ---- the trees, Skate 3's way ----
+// User, 2026-12-06: "use skate 3s existing ways of building trees in the map and its textures with the alphas". University's hill pines
+// (RECOVERED, data: material sur_Foliage_LongTree_01_D, effect environmentsimple.alphatest) are a bark trunk and alpha-tested branch
+// cards over ONE texture, 0x00007dc803e3870a: the bark in the strip u 0 .. 0.255, one pine branch sprig in u 0.28 .. 1 hanging from its
+// stem at (0.617, 0) to v 0.98 (512 x 512 in the Tex stream, 64 x 64 resident). The Christmas tree is built the same way, from that
+// texture (read at run time: DebugViewerOptions::decoration_tree_texture), in a fir's shape: a tapered trunk, whorls of crossed drooping
+// branch cards shorter towards the top, a glowing star and fairy lights. HOST: the shape and its numbers.
+struct RetailTreeTexture {
+    const char* district;
+    const char* key;
+    float x, z;   // where a pine stands (the Tex cell there holds the texture)
+    float cutoff; // the alpha test
+};
+inline constexpr RetailTreeTexture kPineTexture{"University", "0x00007dc803e3870a", -606.f, -910.f, .5f};
+
+struct CardTree {
+    std::vector<assets::SkateVertex> vertices; // material 1: the pine texture's material; 2: the star
+    std::vector<std::uint32_t> indices;
+    std::vector<std::array<float, 3>> lights;  // the fairy lights (model space)
+    float height = 2.9f;
+};
+
+// The fir, 2.9 m to the top of the star at scale 1, standing on its origin (deterministic: a fixed seed).
+inline CardTree make_card_tree() {
+    CardTree t;
+    std::uint32_t seed = 20261206u;
+    const auto random = [&] { seed = seed * 1664525u + 1013904223u; return static_cast<float>(seed >> 8) / 16777216.f; }; // 0..1
+    const auto add = [&](const std::array<float, 3>& p, const std::array<float, 3>& n, float u, float v, std::uint32_t material) {
+        assets::SkateVertex out{};
+        for (int k = 0; k < 3; ++k) { out.position[k] = p[static_cast<std::size_t>(k)]; out.normal[k] = n[static_cast<std::size_t>(k)]; }
+        out.uv[0] = u;
+        out.uv[1] = v;
+        out.material = material;
+        t.vertices.push_back(out);
+        return static_cast<std::uint32_t>(t.vertices.size() - 1);
+    };
+    const auto norm = [](std::array<float, 3> a) {
+        const float l = std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+        if (l > 1e-6f) for (auto& c : a) c /= l;
+        return a;
+    };
+    constexpr float H = 2.75f, kTop = .96f;                     // the foliage to H * kTop; the star above
+    constexpr float kBarkU = .25f, kSprigLeft = .285f, kSprigRight = .995f, kStemU = .617f, kSprigBottom = .975f;
+    // the trunk: 7 sides, tapering, the bark strip round it (v repeats every 1.2 m)
+    {
+        constexpr int sides = 7;
+        const float r0 = .075f, r1 = .02f, y1 = H * .9f;
+        for (int k = 0; k < sides; ++k) {
+            const float a0 = 6.2831853f * k / sides, a1 = 6.2831853f * (k + 1) / sides;
+            const float u0 = kBarkU * k / sides, u1 = kBarkU * (k + 1) / sides;
+            const std::array<float, 3> n0{std::cos(a0), 0.f, std::sin(a0)}, n1{std::cos(a1), 0.f, std::sin(a1)};
+            const auto b0 = add({r0 * n0[0], 0.f, r0 * n0[2]}, n0, u0, 0.f, 1), b1 = add({r0 * n1[0], 0.f, r0 * n1[2]}, n1, u1, 0.f, 1);
+            const auto t0 = add({r1 * n0[0], y1, r1 * n0[2]}, n0, u0, y1 / 1.2f, 1), t1 = add({r1 * n1[0], y1, r1 * n1[2]}, n1, u1, y1 / 1.2f, 1);
+            t.indices.insert(t.indices.end(), {b0, t0, b1, b1, t0, t1});
+        }
+    }
+    // a branch card: its stem at `at`, hanging along `along` for `length`, `across` its width's direction
+    const auto card = [&](const std::array<float, 3>& at, const std::array<float, 3>& along, const std::array<float, 3>& across, float length) {
+        const float width = length * (kSprigRight - kSprigLeft) / kSprigBottom;
+        const float left = width * (kStemU - kSprigLeft) / (kSprigRight - kSprigLeft), right = width - left;
+        // foliage normals: out from the trunk and up (soft, round lighting rather than the flat card's)
+        const auto normal = [&](const std::array<float, 3>& p) { return norm({p[0], .55f * std::sqrt(p[0] * p[0] + p[2] * p[2]) + .2f, p[2]}); };
+        std::array<std::array<float, 3>, 4> c{};
+        for (int k = 0; k < 3; ++k) {
+            const auto i = static_cast<std::size_t>(k);
+            c[0][i] = at[i] - across[i] * left;
+            c[1][i] = at[i] + across[i] * right;
+            c[2][i] = at[i] + along[i] * length + across[i] * right;
+            c[3][i] = at[i] + along[i] * length - across[i] * left;
+        }
+        const auto v0 = add(c[0], normal(c[0]), kSprigLeft, 0.f, 1), v1 = add(c[1], normal(c[1]), kSprigRight, 0.f, 1);
+        const auto v2 = add(c[2], normal(c[2]), kSprigRight, kSprigBottom, 1), v3 = add(c[3], normal(c[3]), kSprigLeft, kSprigBottom, 1);
+        t.indices.insert(t.indices.end(), {v0, v1, v2, v0, v2, v3});
+    };
+    // the whorls: from 0.3 H up, branch reach shrinking towards the top, the lower ones drooping more
+    constexpr int whorls = 15;
+    const float y0 = H * .28f, y1 = H * .9f, reach0 = 1.05f, reach1 = .2f;
+    for (int w = 0; w < whorls; ++w) {
+        const float s = static_cast<float>(w) / (whorls - 1); // 0 bottom .. 1 top
+        const float y = y0 + (y1 - y0) * s;
+        const float reach = reach0 + (reach1 - reach0) * std::pow(s, .85f);
+        const int branches = static_cast<int>(std::lround(8.f - 4.f * s));
+        const float turn = 2.39996f * static_cast<float>(w); // the golden angle a whorl
+        for (int b = 0; b < branches; ++b) {
+            const float a = turn + 6.2831853f * (b + .3f * (random() - .5f)) / branches;
+            const float droop = (.62f - .3f * s) + .12f * (random() - .5f); // radians below level
+            const float length = reach * (.9f + .2f * random());
+            const std::array<float, 3> out{std::cos(a), 0.f, std::sin(a)};
+            const std::array<float, 3> along = norm({out[0] * std::cos(droop), -std::sin(droop) + .15f, out[2] * std::cos(droop)});
+            const std::array<float, 3> side{-out[2], 0.f, out[0]};
+            // the crossed card: across the branch, and up through it
+            std::array<float, 3> up{along[1] * side[2] - along[2] * side[1], along[2] * side[0] - along[0] * side[2], along[0] * side[1] - along[1] * side[0]};
+            up = norm(up);
+            const std::array<float, 3> at{out[0] * .03f, y + .04f * (random() - .5f), out[2] * .03f};
+            card(at, along, side, length);
+            card(at, along, up, length * .85f);
+        }
+    }
+    // the top: three short sprigs pointing up round the leader
+    for (int k = 0; k < 3; ++k) {
+        const float a = 2.094f * k + .4f;
+        const std::array<float, 3> along = norm({.25f * std::cos(a), -1.f, .25f * std::sin(a)});
+        const std::array<float, 3> side{-std::sin(a), 0.f, std::cos(a)};
+        card({0.f, H * kTop, 0.f}, along, side, .5f); // hanging down from the top: the sprig's stem at the tip
+    }
+    // the star (glowing, both faces) on the tip
+    {
+        const float cy = H * kTop + .12f, outer = .13f, inner = .055f, depth = .022f;
+        std::array<std::array<float, 3>, 10> ring{};
+        for (int k = 0; k < 10; ++k) {
+            const float a = 1.5707963f + 6.2831853f * k / 10.f, r = k % 2 == 0 ? outer : inner;
+            ring[static_cast<std::size_t>(k)] = {r * std::cos(a), cy + r * std::sin(a), 0.f};
+        }
+        for (const float side : {1.f, -1.f}) {
+            const auto centre = add({0.f, cy, depth * side}, {0.f, 0.f, side}, .5f, .5f, 2);
+            for (int k = 0; k < 10; ++k) {
+                const auto a = add(ring[static_cast<std::size_t>(k)], {0.f, 0.f, side}, .5f, .5f, 2);
+                const auto b = add(ring[static_cast<std::size_t>((k + 1) % 10)], {0.f, 0.f, side}, .5f, .5f, 2);
+                if (side > 0.f) t.indices.insert(t.indices.end(), {centre, a, b}); else t.indices.insert(t.indices.end(), {centre, b, a});
+            }
+        }
+        t.height = cy + outer;
+    }
+    // the fairy lights: a spiral round the cone, just inside its reach
+    constexpr int lights = 40;
+    for (int k = 0; k < lights; ++k) {
+        const float s = (k + .5f) / lights;
+        const float y = y0 + (y1 - y0) * s;
+        const float reach = (reach0 + (reach1 - reach0) * std::pow(s, .85f)) * .62f + .05f;
+        const float a = 6.2831853f * 4.5f * s + .4f;
+        t.lights.push_back({reach * std::cos(a), y - .12f, reach * std::sin(a)});
+    }
+    return t;
+}
 
 // A bulb's card and its glow, in kCardHalf x 2 metres: the bulb (a C9 glass, 1.0) a little below the middle, where it hangs from the wire,
 // in a soft halo that fades out before the card's edge. tools/christmas/make_bulb_card.py writes the same picture as a PNG.
@@ -556,6 +697,7 @@ inline std::shared_ptr<const Decor> build(const Pack& pack) {
         }
     }
     decor->wire = detail::lit_material(shell, "christmas:wire", detail::colour_texture(shell, {.012f, .035f, .015f, 1.f}, "christmas:wire"), 0, .5f);
+    decor->star = detail::glow_colour(shell, {1.f, .75f, .22f}, "christmas:star");
     std::optional<assets::SkateTexture> card;
     if (!pack.card.empty()) {
         std::error_code ec;
@@ -566,9 +708,14 @@ inline std::shared_ptr<const Decor> build(const Pack& pack) {
     }
     decor->card = card ? std::move(*card) : default_card();
     decor->card.name = "christmas:bulb_card";
+    {
+        auto ct = make_card_tree();
+        decor->card_tree = {std::move(ct.vertices), std::move(ct.indices), std::move(ct.lights)};
+    }
     std::cout << "CHRISTMAS models: tree " << decor->tree_vertices.size() << " vertices / " << decor->tree_indices.size() / 3 << " triangles ("
               << decor->tree_shadow_indices.size() / 3 << " cast shadows, " << decor->tree_height << " m, " << decor->tree_lights.size()
-              << " fairy lights), bulb card " << decor->card.width << " x " << decor->card.height << (card ? " (the pack's)" : " (the game's)")
+              << " fairy lights; the pine-card fir " << decor->card_tree.vertices.size() << " vertices / " << decor->card_tree.indices.size() / 3
+              << " triangles, " << decor->card_tree.lights.size() << " lights), bulb card " << decor->card.width << " x " << decor->card.height << (card ? " (the pack's)" : " (the game's)")
               << "; " << shell.materials.size() << " materials, " << shell.textures.size() << " textures\n";
     return decor;
 }
@@ -608,7 +755,9 @@ inline std::vector<xm::Point> string_line(const xm::LightString& s) {
 }
 
 // `base` is added to every material id (the world's id of shell material 0, DebugViewer::decoration_material_base).
-inline Geometry geometry(const Decor& decor, const xm::World& world, std::uint32_t base) {
+// `tree_material`: the world's id of the pine texture's material (DebugViewer::decoration_tree_material): the trees are the card fir;
+// nullopt: the pack's tree model.
+inline Geometry geometry(const Decor& decor, const xm::World& world, std::uint32_t base, std::optional<std::uint32_t> tree_material = std::nullopt) {
     Geometry g;
     const auto put = [&](const std::vector<assets::SkateVertex>& model, const std::vector<std::uint32_t>& indices, float yaw, float scale,
                          const xm::Point& at) {
@@ -644,16 +793,26 @@ inline Geometry geometry(const Decor& decor, const xm::World& world, std::uint32
         g.parts.push_back(p);
     };
     std::vector<std::pair<std::size_t, std::uint32_t>> tree_parts; // (part, first vertex) of each tree: their shadow ranges go last
+    // the card fir: its vertices' material 1 = the pine texture's (an id relative to base, as put adds base), 2 = the star
+    std::vector<assets::SkateVertex> fir;
+    const bool card_tree = tree_material && *tree_material > base && !decor.card_tree.vertices.empty();
+    if (card_tree) {
+        fir = decor.card_tree.vertices;
+        for (auto& v : fir) v.material = v.material == 1 ? *tree_material - base : decor.star;
+    }
+    const auto& tree_vertices = card_tree ? fir : decor.tree_vertices;
+    const auto& tree_indices = card_tree ? decor.card_tree.indices : decor.tree_indices;
+    const auto& tree_lights = card_tree ? decor.card_tree.lights : decor.tree_lights;
     for (const auto& t : world.trees) {
         const auto first_index = g.indices.size(), first_vertex = g.vertices.size();
-        put(decor.tree_vertices, decor.tree_indices, t.yaw * 3.14159265f / 180.f, t.scale, t.at);
+        put(tree_vertices, tree_indices, t.yaw * 3.14159265f / 180.f, t.scale, t.at);
         part(first_index, first_vertex, true);
         if (g.parts.size() && g.parts.back().first == first_index) tree_parts.push_back({g.parts.size() - 1, static_cast<std::uint32_t>(first_vertex)});
         // its fairy lights, in the multicolour palette (each tree starting at another colour)
         const float yaw = t.yaw * 3.14159265f / 180.f, cy = std::cos(yaw), sy = std::sin(yaw);
         const auto multi = xm::palette(xm::Colours::multi);
-        for (std::size_t k = 0; k < decor.tree_lights.size(); ++k) {
-            const auto& l = decor.tree_lights[k];
+        for (std::size_t k = 0; k < tree_lights.size(); ++k) {
+            const auto& l = tree_lights[k];
             const float x = l[0] * t.scale, y = l[1] * t.scale, z = l[2] * t.scale;
             g.cards.push_back({{x * cy + z * sy + t.at[0], y + t.at[1], -x * sy + z * cy + t.at[2]},
                                card_colour(multi[(k + g.trees) % multi.size()]), std::clamp(kTreeCardHalf * t.scale, .05f, .25f)});
@@ -712,7 +871,7 @@ inline Geometry geometry(const Decor& decor, const xm::World& world, std::uint32
             part(first_index, first_vertex, false);
         }
     }
-    if (!decor.tree_shadow_indices.empty())
+    if (!card_tree && !decor.tree_shadow_indices.empty()) // (the card fir casts whole: it is light already)
         for (const auto& [index, first_vertex] : tree_parts) {
             auto& p = g.parts[index];
             p.shadow_first = static_cast<std::uint32_t>(g.indices.size());

@@ -906,6 +906,7 @@ struct DebugViewer::Impl {
     std::map<std::uint64_t, std::uint32_t> park_material_bases;   // skate.Park palette: model -> material count before it
     std::map<std::string, DebugViewer::MissionHull, std::less<>> mission_hulls; // ==== career story ==== challenge hulls by group (stable addresses)
     std::optional<std::uint32_t> decoration_material_base; // ==== christmas ==== the decoration shell's place in the materials
+    std::optional<std::uint32_t> decoration_tree_material; // ==== christmas ==== the trees' retail material (one-based world id)
     std::map<std::uint64_t, assets::SkateMap> park_models;        // skate.Park palette geometry (textures moved into the map)
     std::vector<assets::SkateRail> map_rails;               // .skate rails (grind splines)
     std::vector<assets::SkateExtension> map_grind_extensions; // WMET source identities
@@ -2731,6 +2732,39 @@ struct DebugViewer::Impl {
             assets::merge_skate_object(*skate, *options.decoration_shell, {0.f, 0.f, 0.f}, 0.f, "christmas");
             std::cout << "CHRISTMAS decorations: " << options.decoration_shell->materials.size() << " materials, " << options.decoration_shell->textures.size()
                       << " textures joined the visual map at " << *decoration_material_base << '\n';
+            if (const auto& want = options.decoration_tree_texture; want && options.game_big_dir) {
+                // the trees' texture: the retail pine's high-resolution copy, read once a process (kept for every world after)
+                static std::map<std::string, std::shared_ptr<const assets::GpuTexture>> read;
+                auto& texture = read[want->district + "|" + want->key];
+                const auto began = std::chrono::steady_clock::now();
+                if (!texture) try {
+                    assets::WorldArchive archive(options.game_big_dir->parent_path(), want->district);
+                    texture = assets::read_high_texture(archive, want->key, want->x, want->z);
+                } catch (const std::exception& e) { std::cout << "CHRISTMAS tree texture " << want->district << ' ' << want->key << " unreadable: " << e.what() << '\n'; }
+                if (texture) {
+                    assets::SkateMap tree;
+                    assets::SkateTexture t;
+                    t.name = "christmas:tree@" + want->key;
+                    t.width = texture->width;
+                    t.height = texture->height;
+                    t.original = texture;
+                    tree.textures.push_back(std::move(t));
+                    assets::SkateMaterial m; // as the object dropper's props: sun + ambient (no lightmap), cut out by the texture's alpha
+                    m.name = "christmas:tree";
+                    m.colour = {1.f, 1.f, 1.f};
+                    m.roughness = .9f;
+                    m.textures[0] = 1;
+                    m.alpha_mode = 1;
+                    m.alpha_cutoff = want->cutoff;
+                    m.host_dynamic_lit = true;
+                    tree.materials.push_back(std::move(m));
+                    decoration_tree_material = static_cast<std::uint32_t>(skate->materials.size()) + 1;
+                    assets::merge_skate_object(*skate, tree, {0.f, 0.f, 0.f}, 0.f, "christmas-tree");
+                    std::cout << "CHRISTMAS tree texture " << want->district << ' ' << want->key << ' ' << texture->width << 'x' << texture->height
+                              << " (material " << *decoration_tree_material << ") in "
+                              << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count() << " ms\n";
+                } else std::cout << "CHRISTMAS tree texture " << want->district << ' ' << want->key << " not found: the pack's tree model\n";
+            }
         }
         #if SKATE3_HAS_NATIVE_WORLD
         if(skate && options.game_big_dir && options.native_world){
@@ -4555,6 +4589,7 @@ std::array<float, 2> DebugViewer::park_tint_uv(std::array<float, 3> tint) {
     return {byte(tint[0]) + 256.f * byte(tint[1]), byte(tint[2])};
 }
 std::optional<std::uint32_t> DebugViewer::decoration_material_base() const { return impl_->decoration_material_base; }
+std::optional<std::uint32_t> DebugViewer::decoration_tree_material() const { return impl_->decoration_tree_material; }
 void DebugViewer::set_decorations(std::span<const assets::SkateVertex> v, std::span<const std::uint32_t> i,
                                   std::span<const render::DecorationPart> parts) {
     impl_->join_render();

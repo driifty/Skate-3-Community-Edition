@@ -12,6 +12,10 @@ CHRISTMAS DECORATIONS: TREES, HANGING LIGHTS, THE DECORATION EDITOR AND CHRISTMA
   --christmas-dir gamedata\christmas.
 - Since pack 1.2.0 the tree is generated (tools/christmas/make_tree_glb.py: 398 triangles, 34 fairy-light markers drawn as bulb cards):
   no third-party asset left (1.0 / 1.1 had the user's download with no licence file).
+- Since pack 1.3.0 (user: "use skate 3s existing ways of building trees in the map and its textures with the alphas") the tree is
+  built like University's retail pines: a bark trunk + crossed alpha-tested sprig cards over their texture 0x00007dc803e3870a, read at
+  run time from University's Tex cell (assets::read_high_texture, cached per process, so every district has it); the glb tree is the
+  fallback. The decorations in view draw nearest first (64-tree forest: 3.1 -> 1.3 ms of drawing at 1440p).
 - RUN: hidden University runs (pack placements drawn, the editor placing trees / pins by scripted mouse, saved file, culling traced),
   see the CE main notes ce-christmas.md. ctest -E world_query_candidate 244/244. Test folder `.TESTING BUILDS\Skate 3 Community Edition -
   Christmas` = build 997359 from c1768499 (with the culling; pack installed, Developer mode on; refreshed with --skip-launcher-build).
