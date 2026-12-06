@@ -720,6 +720,25 @@ Fix: `PauseFrontEnd::pop_overlay` closes the settings overlay from the host when
 its message. Also: leaving the editor with its HUD row On left the replay's last trick on the live trick display ("Nose Manual
 2,201" in free skate): it is closed (CloseTrickDisplay) as the game's own display comes back.
 
+### Load Demo drew another skater as pink shards (2026-12-06 evening, branch render-end)
+
+Seen while reproducing the render's stuck end: Load Demo of the user's Party Play run, in a game with another skater (the default),
+drew the skater as stretched pink shards. Not Party Play: a recorded frame keeps the skater's joint matrices in the RECORDING game's
+joint table (`build_character_pose`, by index), and the editor put them on this game's skater by index. With the demo's own skater
+loaded (`--character` of the demo skater playback builds) the same frame drew right. So any demo of another skater (another
+player's, or one's own after a look whose skeleton differs) drew broken; one's own demos with one's own skater were fine.
+- `DebugViewer::set_character_joint_poses_named`: each recorded pose lands on the loaded skater's joint of the same name (the
+  case aside: one skater's NECK is another's Neck). A joint the recording does not have rides on its nearest ancestor it has; a root
+  helper (LeftUpLegHlp: a root on the default skater, absent on the user's) on the joint its name helps (LeftUpLeg), else on the hips;
+  never the bind pose at the world's origin (that was the band across the road). The map is kept until the names change.
+- The recording's joint table: new demos carry it (`set skater_joints a,b,...`, history_begin: the loaded skater's names, as many as
+  a frame poses). Older ones: the demo's skater as a playback builds it from the header's profile (local/cache/skaters/demo-<id>,
+  built when missing; needs the same data a playback does: the cosmetics packs, Skate 1 data for Skate 1 items), its model's names.
+  `EditorHost::joint_names` holds the table while a Load Demo is in the editor (empty = this skater's own order: own recordings, a
+  played demo's editor, the same table).
+- Checked: the user's Naval Assault demo in a default-skater game: "102 recorded, mapped by name onto this skater's 103"; the end, the
+  middle and the start of the clip draw clean (pictures), where the same exe without the map drew shards.
+
 ## To repeat
 
 ```

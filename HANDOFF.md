@@ -7,10 +7,16 @@ RENDER VIDEO NO LONGER ENDS STUCK (2026-12-06 evening, branch `render-end` from 
   editor gets no pad: A did nothing, only B got out.
 - Fix: PauseFrontEnd::pop_overlay; close_render_settings pops the settings overlay. With the fixed exe A closes the message and the
   editor is as it was. Also: leaving the editor with its HUD row On no longer leaves the replay's last trick on the live trick display.
-- Seen, not changed: Load Demo of this Party Play run draws the skater broken in the editor's recorded frames (stretched pink shards
-  around a bail; the same in the user's build), likely the party's pro shown on the game's own skater.
-- Checked: build clean, ctest 244/244. Test folder `.TESTING BUILDS\Skate 3 Community Edition - Demo Playback` recreated (the
-  folder was removed ~19:30) = build 142598 (this fix). State: committed on `render-end`, not merged, not pushed.
+- Checked: build clean, ctest 244/244.
+- LOAD DEMO OF ANOTHER SKATER (user: "Do this task here", the broken skater seen in that repro: pink shards). Not Party Play: a
+  recorded frame keeps the skater's joint matrices in the recording game's joint table and the editor put them on this game's skater
+  by index. Now by name (DebugViewer::set_character_joint_poses_named; the case aside, NECK / Neck; a joint the recording lacks rides
+  on an ancestor, a root helper such as LeftUpLegHlp on LeftUpLeg, else the hips). New demos carry their table (`set skater_joints`);
+  older ones get it from the demo's skater built from the header's profile (as a playback builds it). Checked by pictures: the user's
+  demo in a default-skater game (end, middle, start of the clip clean), a new default-skater demo on the user's skater (clean); ctest
+  244/244. research/DEMO_FILES.md "Load Demo drew another skater as pink shards".
+- Test folder `.TESTING BUILDS\Skate 3 Community Edition - Demo Playback` recreated (the folder was removed ~19:30) = build 301660
+  (both fixes). State: committed on `render-end`, not merged, not pushed.
 
 ONLINE RELEASE 0.3.7 ON ITEM-STREAMING (2026-12-06, branch `item-streaming`, CE main session; user: "in item-streaming make the
   version number 3.7 too").

@@ -91,7 +91,8 @@ instant replay; without the Skate.Create pack: B) and pick **Load Demo**: the de
 first, five at a time ("More demos" shows the next five). Pick one and the editor shows it at once, in your game as it is:
 a demo saves the clip's recorded frames (what was on screen: the skater, the board, the camera, the people on the street), so
 nothing is re-run or reloaded. Leave the editor (Quit) and you are back exactly where you were. A demo of another map, or an
-older file without recorded frames, asks first and then loads that map to play it (your game loads again).
+older file without recorded frames, asks first and then loads that map to play it (your game loads again). A demo of another
+skater (someone else's) shows his recorded moves on your skater (the joints matched by name).
 
 In a demo's editor the menu also has:
 - **Validate**: the game re-runs the demo out of sight, with a black screen and a progress bar meanwhile (Esc, or B / Back,
