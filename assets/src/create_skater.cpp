@@ -4211,7 +4211,9 @@ void CreateSkaterScreen::select(int index) { // OnMenuSelect 0x825FE3C0
     menus_[static_cast<std::size_t>(menu)].current = index;
     commit_hsv(); // ==== hex colours ==== a slider's colour not yet in the record
     if (o == 119) { open_hex_entry(menu_colour_slot(menu)); return; } // ==== hex colours ==== A on the code row: type one
-    if (o == 125) { step_value(o, 1); return; } // ==== cigarette smoke ==== (HOST) A switches the Smoke row too (step_value queues the redraw)
+    // ==== cigarette smoke ==== (HOST) A on the Smoke row confirms Edit Clothing like its other rows (the wear-styles case below), leaving
+    // Smoke as it is; left / right switch it. (It used to switch Smoke on A, so A never left the menu: user 2026-12-06, "clicking on
+    // cigereete to change the style doesnt allow you to confirm it, so it just softlocked you in that menu".)
     if (o == 120 && menu == m_wear_styles && current_part_ >= 0) { // ==== undershirt ==== (HOST) the normal T-shirt list, to pick the shirt under this top
         s_.fe.undershirt_top = current_part_;
         s_.fe.undershirt_filter = part_filter_; // the list under Edit Clothing is given back as it was (pop)
