@@ -1,3 +1,22 @@
+ONLINE REVERT MAPS ARE COMMUNITY EDITION ONLY (2026-12-06, branch `online-revert-maps` on top of `demo-playback`, same worktree;
+  user: Wispp keeps Library Exit and the maps like it manual maps in the Skate 2 port, "force it to be revert map and mark it as a
+  different map code or whatever so the skate 2 client cant see and so only skate 3 to skate 3 can see it"). Details:
+  research/ONLINE.md "Revert maps stay Community Edition only".
+- A Spot Battle whose Skate 3 record turns manuals off (a "revert map": the trick banks at its landing even into a manual) is no
+  longer swapped for the game shared with the Skate 2 port (retail key, Skate 2's script, manuals always on). It stays this port's
+  own game: key "skate3-native/<name>" (the Skate 2 port does not list it), TU3's graph with the record's rule. 15 spots (ots_dwtn
+  01-04, 06; ots_indu 01-05; ots_univ 01-05); shared games 58 -> 43; Session Spots / DLC spots / S.K.A.T.E. / Hall of Meat stay shared.
+- RUN (hidden, local skate2-server): online Library Exit runs TU3's graph, its demo has score_rules 0 0 (was 1 0 on Skate 2's
+  script), turns end at the first landed trick, VERIFIED 7322; Megapark (Session Spot) still runs Skate 2's script (1 0); ctest
+  244/244. Not tried: two Community Edition players meeting in a revert map; a Skate 2 client's list (it cannot know the key).
+- Later the same day (user: "remerge from main as online and party play have the like black screen drops where after the 3 2 1 it
+  gives about 2 seconds before finishing"): CE main b9195e02 merged (through demo-playback). Main has no change to a turn's end:
+  the "blackscreen drop" (2.0 s after the turn's time, then a 0.5 s fade) is TU3's spot_battle script, already in Party Play (60
+  frames of end_turn) and now in the revert maps online (TU3's graph); the shared games on Skate 2's script go from end_turn to the
+  next countdown at once (as in main). Online demos now keep the black (demo-playback cf9d1e3b).
+- Online rounds on TU3's graph had Hall of Meat's bail visuals on in every game: the first revert-map render showed a Hall of Meat
+  score on a bail. Now only in a Hall of Meat, as Party Play (92a1f2f0); re-run: none shown, VERIFIED 7321.
+
 DEMOS KEEP WHAT THEY WERE RECORDED IN (PARTY PLAY / ONLINE, THE SPOT, REVERT MAP / SESSION SPOT) AND THEIR HUD; REPLAY EDITOR "HUD:
   ON / OFF" (2026-12-06, branch `demo-playback`, same worktree; user: "the demos need to keep track of if they are recorded in a
   PP/online and maps type like revert maps or session" (revert map = the comp players' word for a spot like Library Exit: the trick

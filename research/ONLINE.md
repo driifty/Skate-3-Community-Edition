@@ -1763,6 +1763,28 @@ Also since the merge:
   (collisions 683 + 763), pop + L4, Class_Flips per trick part, inverted catches 1163 / 1159, Treatments.abk samples 17 / 16
   (Skate 2's pre-land whoosh), the flick-out scrape 97, catches 1115 / 1112, the wheel hit, L4 land.
 
+## Revert maps stay Community Edition only (2026-12-06, branch online-revert-maps)
+
+User: Wispp's Skate 2 port keeps Library Exit and the spots like it as manual maps; "force it to be revert map and mark it as a
+different map code or whatever so the skate 2 client cant see and so only skate 3 to skate 3 can see it". A "revert map" is the
+competition players' word for a spot whose trick banks at its landing even if you roll into a manual: the challenge's manuals
+rule off (research/SCORING_1TO1.md "manuals_are_connectors"; Library Exit and the base game's other plain Spot Battles).
+
+- Before: with the Skate 2 data (online_skate2 "all", the default) every Spot Battle the Skate 2 port also offers was replaced by
+  the shared game (the retail key, Skate 2's script). The script starts the round with manuals connecting and never turns them
+  off, so online Library Exit was a manual map here too (found by the demo-playback branch: its demo's `score_rules 1 0`).
+- Now: a Spot Battle whose Skate 3 record turns manuals off is not shared. It stays this port's own game: the "skate3-native/<name>"
+  key (`challenge_wire_key`), which the Skate 2 port does not know and does not list, so only Community Edition players meet in it;
+  the round runs TU3's graph with the record's rule (online_challenge.hpp begin: `manuals_connect_ = manuals_rule_`). The game log
+  names them: "ONLINE revert maps kept Community Edition only ...". Session Spots, the DLC spots, S.K.A.T.E. and Hall of Meat set no
+  rule and stay shared.
+- The turn's "blackscreen drop" (TU3's spot_battle: a 2.0 s timer after the turn's time, then a 0.5 s fade, end_turn) comes with
+  TU3's graph: a revert map has it online as in Party Play (end_turn ~2 s before the next countdown). The shared games on Skate 2's
+  script go from end_turn to the next countdown in one tick (as before; changing that alone would part from the Skate 2 players).
+- Hall of Meat's bail visuals in an online round on TU3's graph: on only in a Hall of Meat (types 31 / 33), as Party Play starts
+  them. They were on for every TU3 game, so a revert map's Spot Battle (and a custom map's boxes, Skate 1's battles) showed a Hall
+  of Meat score on each bail (seen in the first revert-map run's render).
+
 ## Not done / open
 
 - How a Skate 2 Rust game DRAWS this port's skater was not seen (its capture mode cannot be used online): it takes
