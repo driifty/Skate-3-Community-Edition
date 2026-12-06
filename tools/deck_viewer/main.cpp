@@ -5895,7 +5895,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // ==== christmas ==== (declared before the mod manager: its mods' callbacks reach them while it is destroyed)
         std::shared_ptr<const skate3::modding::christmas::World> christmas_shown;        // the decorations drawn
         std::vector<skate3::modding::ModGlowLine> christmas_glow;                         // the Decoration Editor's guides
-        std::vector<std::pair<std::array<float, 3>, std::array<float, 3>>> christmas_cards; // the bulbs' cards: middle and colour
+        std::vector<viewer::christmas_pack::Geometry::Card> christmas_cards; // the bulbs' cards (the strings' and the trees')
         std::optional<std::uint32_t> christmas_card_texture;                              // the card in the APT texture table
         skate3::modding::ModManager mod_manager;
         // ==== weather ==== one weather system a scene (render/weather.hpp): it starts at the setting's full amount (no build-up to
@@ -23105,10 +23105,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const std::array<float,3> right{view[0],view[4],view[8]},up{view[1],view[5],view[9]};
                     std::vector<std::pair<float,std::size_t>> shown;shown.reserve(christmas_cards.size());
                     for(std::size_t k=0;k<christmas_cards.size();++k){
-                        const auto& p=christmas_cards[k].first;
+                        const auto& p=christmas_cards[k].at;
                         const float dx=p[0]-eye.x,dy=p[1]-eye.y,dz=p[2]-eye.z;
                         const float depth=dx*fwd.x+dy*fwd.y+dz*fwd.z;
-                        if(depth<-viewer::christmas_pack::kCardHalf||depth>kCardReach)continue;
+                        if(depth<-christmas_cards[k].half||depth>kCardReach)continue;
                         shown.push_back({dx*dx+dy*dy+dz*dz,k});
                     }
                     if(shown.size()>kMostCards){std::nth_element(shown.begin(),shown.begin()+kMostCards,shown.end());shown.resize(kMostCards);}
@@ -23123,7 +23123,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             cards.push_back(out);};
                         corner(-1.f,1.f,0.f,0.f);corner(1.f,1.f,1.f,0.f);corner(1.f,-1.f,1.f,1.f);
                         corner(-1.f,1.f,0.f,0.f);corner(1.f,-1.f,1.f,1.f);corner(-1.f,-1.f,0.f,1.f);};
-                    for(const auto& [d2,k]:shown)card(christmas_cards[k].first,christmas_cards[k].second,viewer::christmas_pack::kCardHalf);
+                    for(const auto& [d2,k]:shown)card(christmas_cards[k].at,christmas_cards[k].colour,christmas_cards[k].half);
                     for(const auto& line:christmas_glow) // the Decoration Editor's pins
                         if(line.card&&!line.points.empty())card(line.points.front(),{line.colour[0],line.colour[1],line.colour[2]},line.radius);
                     if(!cards.empty()){

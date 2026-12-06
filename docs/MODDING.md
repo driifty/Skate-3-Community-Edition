@@ -673,15 +673,17 @@ game uses the first folder there whose info.json says `"type": "christmas"`. A c
 build puts the pack there) and `local\christmas`, or `--christmas-dir DIR`.
 
     info.json, thumb.png
-    mod/models/christmas_tree.glb   the tree (a static glTF binary: y up, metres, standing on its origin)
+    mod/models/christmas_tree.glb   the tree (a static glTF binary: y up, metres, standing on its origin; empty nodes named
+                                    light... are its fairy lights, drawn as small bulb cards in the multicolour palette)
     mod/textures/bulb_card.png      optional: the bulb's card (white or grey on black: the bulb's colour tints it and it is ADDED to
                                     the picture; the card is 32 cm, the bulb hangs 4.5 cm under the wire); without it the game's own
     mod/placements.txt              where every tree and string of lights stands (the format above)
 
 The game reads a model's triangles, normals, first UV set, each material's base colour (factor and embedded PNG / JPEG), alpha mode (a
 BLEND material is drawn as a cut-out) and emission (an emissive material glows, as a custom map's emission does). The build makes the
-pack (`<build>/Christmas.sce`, target `skate3_christmas_pack`) from `assets/mods/christmas`; `tools/christmas/convert_tree_glb.py` made the
-tree from a downloaded model (it keeps only what the game reads), `tools/christmas/make_bulb_card.py` draws the card. The launcher
+pack (`<build>/Christmas.sce`, target `skate3_christmas_pack`) from `assets/mods/christmas`; `tools/christmas/make_tree_glb.py` makes the
+low-poly tree (about 400 triangles, 34 fairy lights), `tools/christmas/make_bulb_card.py` draws the card, and
+`tools/christmas/convert_tree_glb.py` trims a downloaded glTF tree to what the game reads, for your own. The launcher
 refuses a pack without the tree, a model that is not a glTF binary or a card that is not a PNG, and warns when its placements place
 nothing.
 

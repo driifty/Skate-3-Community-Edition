@@ -10,7 +10,8 @@ CHRISTMAS DECORATIONS: TREES, HANGING LIGHTS, THE DECORATION EDITOR AND CHRISTMA
   (pack 1.1.0; the 1.0.0 neon-tube glows cost ~2 ms CPU per 113 bulbs: the user's 144 -> 70 fps).
 - Launcher: backend/christmas.py + mod_validator / runtime / launcher / main_window; tests/test_christmas.py. Playtest layout passes
   --christmas-dir gamedata\christmas.
-- The tree is the user's download (no licence file; mesh names say a port by "mark2580"): check before publishing the pack.
+- Since pack 1.2.0 the tree is generated (tools/christmas/make_tree_glb.py: 398 triangles, 34 fairy-light markers drawn as bulb cards):
+  no third-party asset left (1.0 / 1.1 had the user's download with no licence file).
 - RUN: hidden University runs (pack placements drawn, the editor placing trees / pins by scripted mouse, saved file, culling traced),
   see the CE main notes ce-christmas.md. ctest -E world_query_candidate 244/244. Test folder `.TESTING BUILDS\Skate 3 Community Edition -
   Christmas` = build 997359 from c1768499 (with the culling; pack installed, Developer mode on; refreshed with --skip-launcher-build).

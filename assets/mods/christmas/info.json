@@ -1,9 +1,9 @@
 {
   "id": "christmas",
   "name": "Christmas Decorations",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "type": "christmas",
   "author": "Skate 3 Community Edition",
-  "description": "Christmas trees and strings of hanging lights around the world. The game's Christmas mod draws them (Game Settings > Mods > Christmas, on by default). The tree is a glTF model and every bulb a glowing card (mod/textures/bulb_card.png); where every tree and light stands is in mod/placements.txt.",
+  "description": "Christmas trees and strings of hanging lights around the world. The game's Christmas mod draws them (Game Settings > Mods > Christmas, on by default). The tree is a low-poly glTF model with its own fairy lights, and every bulb a glowing card (mod/textures/bulb_card.png); where every tree and light stands is in mod/placements.txt.",
   "tags": ["christmas", "decorations", "graphics"]
 }

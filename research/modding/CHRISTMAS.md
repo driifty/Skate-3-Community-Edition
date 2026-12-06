@@ -59,15 +59,21 @@ file is packed into a distributable mod that only draws the decorations. Player 
 
 ## The tree model
 
-`C:\Users\manni\Downloads\christmas-tree.zip` (user's download, 2026-12-05): `source/Christmas tree.glb` (Blender glTF I/O 3.6, 2.88 m,
-6 meshes / 8 primitives, 58.5k vertices, 32.7k triangles, 8 embedded PNGs) plus loose copies of the textures. **No licence file.** The
-meshes are named `mark2580\ue4\trees\ChristmasTree.mdl_...`: a port by "mark2580" of a tree from another game. Check its licence before
-the pack is published. `tools/christmas/convert_tree_glb.py` keeps what the game reads (drops the normal / metallic-roughness images and the
-KHR material extensions, BLEND needles -> MASK 0.45): 5.8 MB.
+**Since pack 1.2.0 (2026-12-06; user: "trees are too high poly find a low poly one or make it yourself idrc")** the tree is made by
+`tools/christmas/make_tree_glb.py`: five stacked cones with jagged drooping rims (22 rim points, flat shaded, two greens), a trunk, a glowing
+star and 18 baubles: 398 triangles (378 cast shadows), 2.97 m, 50 KB, no textures (base colour factors). Its fairy lights are 34 empty
+nodes named `light.NNN` in a spiral just outside the needles: `read_glb` collects them (`GlbModel::lights`) and every tree gets a bulb card
+at each (kTreeCardHalf 8.5 cm x the tree's scale, the multicolour palette, each tree starting at another colour). Heavy pack (5 trees,
+1609 string bulbs, 170 tree lights), 2560x1440: decoration primitives +25k (32 669-triangle tree: +574k, then +364k with the light shadow
+copy), GPU +0.3 ms, geometry built in 0.8 ms (was 14). It is all generated here, so there is no third-party licence to check.
+
+Pack 1.0 / 1.1 used a downloaded model: `C:\Users\manni\Downloads\christmas-tree.zip` (2026-12-05), `source/Christmas tree.glb` (Blender
+glTF I/O 3.6, 58.5k vertices, 32.7k triangles, 8 embedded PNGs, no licence file; meshes named `mark2580\ue4\trees\ChristmasTree.mdl_...`, a
+port from another game). `tools/christmas/convert_tree_glb.py` (kept for anyone's own glTF tree) trimmed it to what the game reads.
 
 ## Checks
 
 - ctest -E world_query_candidate: 244 / 244 (2026-12-05, with the culling). `mods_builtin` (tests/rendering/mods_check.cpp): eleven built-in mods; placements parse / write round trip; a 10 m wire at 2 %
   slack is 10.2 m long and 0.87 m deep; bulbs every 30 cm.
-- launcher `tests/test_christmas.py` (with test_weather: 14 passed).
+- launcher `tests/test_christmas.py` (with test_weather: 15 passed).
 - Hidden runs: see the session notes `ce-christmas.md` (CE main's notes folder) for the commands and screenshots.
