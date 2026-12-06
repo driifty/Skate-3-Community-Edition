@@ -14,6 +14,7 @@
 // The session is one per process (Session::instance()): run_viewer is entered again for every map load and the connection
 // has to outlive it. Off unless config.ini says `online = on` (or --online); never in a --hidden run without --online.
 #include "skate3/online/audio_record.hpp"
+#include "skate3/online/skate2_scorables.hpp"
 #include "skate3/online/client.hpp"
 #include "skate3/online/release.hpp"
 #include "skate3/io/long_path.hpp"
@@ -31,6 +32,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <iomanip>
 #include <iostream>
 #include <limits>
 #include <map>
@@ -741,6 +743,7 @@ struct RemoteView {
     std::uint64_t user_id = 0;
     std::uint64_t look_serial = 0; // which Recipe of this player is current (0: none yet); Session::look has its bytes
     double playout_delay = 0.0; // how far behind its newest frame this remote is shown, in ticks (Playout::delay; for the trace)
+    double moment = 0.0;        // the remote tick on show, as a real number (Playout::next; for the trace)
     // 0.3.6 (the Rust port's Skate During Turn Wait): the frame shown carries TURN_WAIT_FLAG, its player skating freely through
     // another player's turn; the other games leave such a skater undrawn and unheard (remote_skater.rs turn_wait).
     bool turn_wait = false;
@@ -1287,6 +1290,30 @@ public:
     // Lines for the player (joins, leaves, chat, connection notices), oldest first.
     std::vector<std::string> take_messages() { return std::exchange(messages_, {}); }
 
+    // ==== online motion ==== The clock the other players' frames are played out on (Playout's local time): this game's FRAME
+    // clock, the sum of the frame times its own simulation is fed with (main.cpp `frame_seconds`, the accumulator's), so every
+    // skater of a drawn frame is shown at one moment. The Rust port has one clock too: it steps its remotes once a local tick.
+    // Before 2026-12-05 the playout read `steady_clock::now()` inside update(), after the frame's own ticks, sound and pose:
+    // a frame that ran a tick reached it a millisecond or more later than one that ran none, so above the tick rate (144 or
+    // 300 frames a second, where only some frames run a tick) the other players' moment ran ahead and fell back against this
+    // game's skater and camera every few frames (user, 2026-12-05: "the player character still looks unsmooth"). Unseen in
+    // 30 fps hidden runs, where every frame runs two ticks. SKATE3_ONLINE_WALL_CLOCK=1 gives the old clock back (A/B).
+    void frame_time(double seconds) { frame_clock_ += seconds; }
+    static bool wall_playout() {
+        static const bool on = [] {
+            char* text = nullptr;
+            std::size_t size = 0;
+            const bool set = _dupenv_s(&text, &size, "SKATE3_ONLINE_WALL_CLOCK") == 0 && text && *text == '1';
+            std::free(text);
+            return set;
+        }();
+        return on;
+    }
+    double playout_ticks() const { return (wall_playout() ? now_ : frame_clock_) * 60.0; }
+    double frame_clock() const { return frame_clock_; }
+    double wall_clock() const { return now_; }
+    static bool motion_log() { return frame_log(); } // SKATE3_ONLINE_FRAME_LOG (the game's ONLINE_DRAW lines)
+
     // Once a displayed frame: what the server said, the lobby choice, keep-alives.
     void update() {
         const double now = std::chrono::duration<double>(std::chrono::steady_clock::now() - epoch_).count();
@@ -1413,6 +1440,17 @@ public:
         const bool ends = wire_tick_ % net::INTERVAL == 0 || wire_tick_ / net::INTERVAL != run_tick_ / net::INTERVAL || teleported || last_teleport_ || run_.size() + 1 >= net::MAX_RUN;
         last_teleport_ = teleported;
         run_tick_ = wire_tick_;
+        if (frame_log()) { // diagnostic SKATE3_ONLINE_FRAME_LOG: every tick sent, its hips and board in the world (the tick's own, sample or not)
+            std::cout << std::setprecision(9) << "ONLINE_SENT tick " << wire_tick_ << " lab " << ticks << " root " << root[12] << ' ' << root[13] << ' ' << root[14];
+            if (pose.size() > 25)
+                for (const std::size_t bone : {std::size_t(1), std::size_t(25)}) { // the wire's HIPS and SKATEBOARD_ROOT, both on the root
+                    const net::Bone& b = pose[bone];
+                    const Mat4 world = mul(root, rigid(normalized({b[4], b[5], b[6], b[7]}), b[8], b[9], b[10]));
+                    std::cout << (bone == 1 ? " hips " : " board ") << world[12] << ' ' << world[13] << ' ' << world[14];
+                }
+            if (local_camera_) std::cout << " cam " << (*local_camera_)[0] << ' ' << (*local_camera_)[1] << ' ' << (*local_camera_)[2];
+            std::cout << (ends ? " sample" : "") << (teleported ? " teleported" : "") << std::setprecision(6) << '\n';
+        }
         if (ends) {
             if (last_pose_.size() == pose.size())
                 for (std::size_t k = 0; k < pose.size(); ++k) {
@@ -1922,12 +1960,12 @@ private:
                 }
                 if (!from->newest || *from->newest < tick) from->newest = tick;
                 if (frame_log()) // diagnostic SKATE3_ONLINE_FRAME_LOG: every frame received, as it came
-                    std::cout << "ONLINE_FRAME in " << from->name << " tick " << tick << " at " << now_ * 60.0 << " root "
+                    std::cout << "ONLINE_FRAME in " << from->name << " tick " << tick << " at " << playout_ticks() << " root "
                               << bits_float(event.frame.header[net::ROOT_WORD + 4]) << ' ' << bits_float(event.frame.header[net::ROOT_WORD + 5]) << ' '
                               << bits_float(event.frame.header[net::ROOT_WORD + 6]) << " flags " << std::hex << event.frame.header[48] << std::dec
                               << (event.frame.pose ? " pose" : "") << (event.run_end ? " run_end" : "") << (held_update_ || loading_ ? " held" : "") << '\n';
                 if (held_update_ || loading_) from->playout.held(tick);
-                else from->playout.arrived(now_ * 60.0, tick);
+                else from->playout.arrived(playout_ticks(), tick);
                 if (event.run_end && (!from->last_run_end || Playout::tick_before(*from->last_run_end, tick))) {
                     // The spacing of the sender's runs (2 or 3 ticks); a wider one is a loss, a tick's a teleport's.
                     if (from->last_run_end)
@@ -2347,10 +2385,11 @@ private:
     // The frames around the moment on show, blended into `view`. The moment on show is the playout's (Playout: it trails the
     // arrivals by as much as they have been late, and moves at the sender's pace).
     void sample(Remote& remote, RemoteView& view) {
-        const auto moment = remote.playout.next(now_ * 60.0);
+        const auto moment = remote.playout.next(playout_ticks());
         if (!moment) return;
         const double shown = *moment;
         view.playout_delay = remote.playout.delay;
+        view.moment = shown;
         const auto key = static_cast<std::uint32_t>(std::max(0.0, std::floor(shown)));
         // The trick HUD records up to the tick on show, in order (the Rust port's HudFollower::pass): a malformed or
         // missing one is a lost tick; the events are what moved between two valid records. Following starts at the
@@ -2400,7 +2439,7 @@ private:
         }
         view.root = rigid(q, p[0], p[1], p[2]);
         if (frame_log())
-            std::cout << "ONLINE_FRAME shown " << remote.name << " moment " << shown << " at " << now_ * 60.0 << " before " << before->first
+            std::cout << "ONLINE_FRAME shown " << remote.name << " moment " << shown << " at " << playout_ticks() << " before " << before->first
                       << (after != remote.frames.end() ? " after " + std::to_string(after->first) : std::string(" after none")) << " root " << p[0] << ' '
                       << p[1] << ' ' << p[2] << " newest " << (remote.newest ? static_cast<long long>(*remote.newest) : -1LL) << '\n';
         view.turn_wait = (before->second.header[48] & 0x0800u) != 0; // TURN_WAIT_FLAG (header word 48), the Rust port's 0.3.6
@@ -2408,6 +2447,66 @@ private:
         // `before`'s record, at_root); none from a game that sends none. Wheels that touched down on the ticks passed since
         // the last frame drawn are gathered, so a landing between two drawn frames is not lost.
         if (auto record = net::unflatten(before->second.audio_floats, before->second.audio_words)) {
+            // ==== online sound ==== (user, 2026-12-05: another player's flips "sound like almost compressed") The record's floats
+            // travel on sample ticks only (every third tick, the frame that carries the pose; the frames between carry the last
+            // sample's), so every speed, velocity, spin and offset a remote skater's sound follows stood still for three ticks and
+            // then jumped: twenty steps a second in the rolling's pitch and level, the wind, the flip whoosh's spin. The moment on
+            // show lies between two samples (the playout trails the newest frame), so the floats are blended between them as the
+            // pose is; the tick's own integers and flags stay `before`'s. The one-tick values (a wheel's landing strength, the
+            // body and deck impacts, a grind's impact) are not blended: a blend would only weaken them. SKATE3_ONLINE_STEPPED_AUDIO=1:
+            // the held sample, as before (A/B).
+            static const bool stepped = [] {
+                char* text = nullptr;
+                std::size_t size = 0;
+                const bool set = _dupenv_s(&text, &size, "SKATE3_ONLINE_STEPPED_AUDIO") == 0 && text && *text == '1';
+                std::free(text);
+                return set;
+            }();
+            const net::NetFrame* sample_before = nullptr;
+            const net::NetFrame* sample_after = nullptr;
+            if (!stepped) {
+                for (auto it = after; it != remote.frames.begin();) {
+                    --it;
+                    if (it->second.pose) {
+                        sample_before = &it->second;
+                        break;
+                    }
+                }
+                for (auto it = after; it != remote.frames.end(); ++it)
+                    if (it->second.pose) {
+                        sample_after = &it->second;
+                        break;
+                    }
+            }
+            if (sample_before && sample_after && sample_after->tick > sample_before->tick && sample_after->tick - sample_before->tick <= net::MAX_RUN &&
+                sample_before->audio_floats.size() == sample_after->audio_floats.size() && sample_before->audio_floats.size() == before->second.audio_floats.size() &&
+                !teleported(sample_before->tick, sample_after->tick)) {
+                const float t = static_cast<float>(std::clamp((shown - sample_before->tick) / static_cast<double>(sample_after->tick - sample_before->tick), 0.0, 1.0));
+                std::vector<float> blended(sample_before->audio_floats.size());
+                for (std::size_t k = 0; k < blended.size(); ++k) {
+                    const float a = sample_before->audio_floats[k], b = sample_after->audio_floats[k];
+                    blended[k] = std::isfinite(a) && std::isfinite(b) ? a + (b - a) * t : sample_before->audio_floats[k];
+                }
+                if (auto smooth = net::unflatten(blended, before->second.audio_words)) {
+                    smooth->wheel_impact_strength = record->wheel_impact_strength;
+                    smooth->averaged_skeleton_collision_info.contact_force = record->averaged_skeleton_collision_info.contact_force;
+                    smooth->averaged_skeleton_collision_info.vehicle_impact = record->averaged_skeleton_collision_info.vehicle_impact;
+                    smooth->averaged_skeleton_collision_info.skater_impact = record->averaged_skeleton_collision_info.skater_impact;
+                    smooth->averaged_skeleton_collision_info.pedestrian_impact = record->averaged_skeleton_collision_info.pedestrian_impact;
+                    smooth->averaged_deck_contact_force = record->averaged_deck_contact_force;
+                    smooth->grind_impact_speed = record->grind_impact_speed;
+                    const auto unit = [](net::Lanes& v) { // a blended direction, its length made 1 again
+                        const float length = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+                        if (length > 1e-6f)
+                            for (std::size_t lane = 0; lane < 3; ++lane) v[lane] /= length;
+                    };
+                    unit(smooth->effective_transform_y);
+                    unit(smooth->deck_nose_dir);
+                    unit(smooth->hips_mat_y);
+                    unit(smooth->ground_up_vector);
+                    record = std::move(smooth);
+                }
+            }
             for (auto it = remote.frames.upper_bound(remote.audio_tick); it != after && remote.audio_following; ++it)
                 if (auto passed = net::unflatten(it->second.audio_floats, it->second.audio_words))
                     for (std::size_t w = 0; w < 4; ++w)
@@ -2496,6 +2595,7 @@ private:
     bool test_releasing_ = false;
     bool held_update_ = false; // this update came after a long frame of this game's own (update)
     double now_ = 0.0, retry_at_ = 0.0, alive_sent_ = 0.0, list_at_ = 0.0, join_at_ = 0.0, matchmake_at_ = 0.0;
+    double frame_clock_ = 0.0; // the sum of this game's frame times (frame_time): the playout's clock
     bool signed_in_ = false, in_game_ = false, list_requested_ = false, joined_requested_ = false, loading_ = false;
     std::optional<std::vector<net::LobbyInfo>> lobbies_;
     // The lobby browser.
