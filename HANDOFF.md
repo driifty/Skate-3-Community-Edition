@@ -11,6 +11,37 @@ DISCORD STATUS: COMMUNITY EDITION NAME AND ICON, "IN THE LAUNCHER" (2026-12-06, 
   tests/test_discord_presence.py (fake pipe); a handshake-only check against the real Discord pipe passed (no status set).
 - NOT tried: the status seen on a Discord profile (needs the launcher run by hand).
 
+WEATHER: FOOTPRINTS FROM THE GAME'S FEET, SPLASHES OFF THE FEET, AFTER RAIN (2026-12-06, branch `weather-walk` from CE main db077d37,
+  worktree ..\.CLAUDE WORKSPACES\skate3-ce-weather; user: "can we have it so that walking has a splashing effect, and can we get the
+  footsteps accurate to the walking, can we also add a new weather thats after rain where theres like some puddles on the ground").
+- Footprints: when each foot is down now comes from the game's own feet bytes (OffBoard 306 left / 307 right: TU3's feet manager, the
+  footstep sounds' support test; main.cpp -> HostWeatherFeet::down). Printed once the foot has been down 0.08 s, or as it lifts; the
+  sole centre 6 cm back from the toe/foot parts' midpoint (WeatherSystem::sole_ahead, measured with fixed-camera shots of the user's
+  skater standing after a walk). SKATE3_WEATHER_FEET=1 logs WEATHER_FEET (each frame) and WEATHER_PRINT (each print).
+- Foot splashes (WeatherSystem::foot_splash): drops round a landing foot, a few kicked back at push-off, on wet ground (not snow), more
+  with the pace. Same drops / shader as the wheels' spray (no pack change).
+- After Rain (render::weather_kind_after_rain = 6; menu Clear / Sunny / Cloudy / After Rain / Rain / Thunderstorm / Snow; storage
+  after_rain; --weather after_rain): wet ground 0.5 + 0.3 x intensity with its puddles, nothing falls, clouds breaking up. Random odds
+  clear 21 cloudy 21 sunny 20 rain 15 after rain 10 storm 8 snow 5.
+- Checked: ctest weather_system (feet bytes, short touch, foot splashes, after rain) and mods_builtin; hidden walk runs in snow 10
+  (prints alternate L / R one per step, under the shoes), After Rain 6 / 10 shots, splashes visible off a running foot.
+
+A FAULTING JOYSTICK DRIVER NO LONGER KILLS THE LAUNCHER (OR THE GAME) (2026-12-05, branch `joystick-fault` from CE main
+  bdc9d81f, worktree ..\.CLAUDE WORKSPACES\skate3-ce-input-delay; a tester's launcher crashed at start-up: main_window.refresh ->
+  controllers_page.set_input_configs -> editor._automatic_draft -> devices.devices() line 401, "OSError: exception: access violation
+  writing 0x0000000000000000" from winmm joyGetPosEx).
+- The fault is in that PC's joystick driver (JOYINFOEX / JOYCAPSW are right). Launcher: backend/controllers/devices.py _winmm_call
+  wraps joyGetNumDevs / joyGetPosEx / joyGetDevCapsW; ctypes raises the fault as OSError, the first one switches winmm joysticks off
+  for the run (devices() lists the keyboard, XInput and PlayStation pads; raw_values of a joystick is []).
+- Game: src/input/pad_manager.cpp calls the same functions (Manager::devices: F8 and the automatic draft; joystick_values for a
+  player on the MMJoystick handler), where a fault would end the game. include/skate3/input/winmm_guard.hpp runs each under SEH
+  (access violation / in-page error), the first fault switches them off for the run with one PAD line; SKATE3_TEST_WINMM_FAULT=1
+  writes through a null pointer inside the guard (the tester's fault) for the test.
+- RUN: launcher tests/test_controllers.py (a fake winmm raising the tester's OSError: the listing goes on, winmm not called again),
+  pytest 206; a real ctypes null write is the same OSError. pad_input_tests winmm_guard_tests (the deliberate null write caught,
+  JOYERR_UNPLUGGED, off for the run); ctest 244/244 in the worktree.
+- State: committed on `joystick-fault`, not merged.
+
 PARTY PLAY SESSION SPOTS FOR SKATE 2, TU3'S END-OF-TURN 2 S, BETTER PARTY PLAY SWITCHES (2026-12-05, branch `pp-session-spots` from CE
   main 8b389d06, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater). Details: research/PARTY_PLAY.md section 26.
 - Skate 2's spots take their Session Spot rule (ContestCumulativeScoring: Fun Track and 16 more) as CumulativeScoring in Party Play
