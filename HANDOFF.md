@@ -1,3 +1,17 @@
+RENDER VIDEO NO LONGER ENDS STUCK (2026-12-06 evening, branch `render-end` from CE main c6727c75, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-demo-playback; user: "there still a bug where it get stuck at the end of rendering", a solo Party
+  Play Naval Assault demo from build-dist\My version, build 693381). Details: research/DEMO_FILES.md "Render Video stuck at the end".
+- Cause (reproduced with the user's own exe copied into a scratch playtest layout, Replay Editor -> Load Demo -> Render Video by the
+  test hooks, the editor's pad by rpad=): the copy renders it all and exits 0; the game then shows "Video saved ... A Continue" over
+  the Render Video settings, which were to close as the render started (one B on their page only went back a page). With them up the
+  editor gets no pad: A did nothing, only B got out.
+- Fix: PauseFrontEnd::pop_overlay; close_render_settings pops the settings overlay. With the fixed exe A closes the message and the
+  editor is as it was. Also: leaving the editor with its HUD row On no longer leaves the replay's last trick on the live trick display.
+- Seen, not changed: Load Demo of this Party Play run draws the skater broken in the editor's recorded frames (stretched pink shards
+  around a bail; the same in the user's build), likely the party's pro shown on the game's own skater.
+- Checked: build clean, ctest 244/244. Test folder `.TESTING BUILDS\Skate 3 Community Edition - Demo Playback` recreated (the
+  folder was removed ~19:30) = build 142598 (this fix). State: committed on `render-end`, not merged, not pushed.
+
 ONLINE RELEASE 0.3.7 ON ITEM-STREAMING (2026-12-06, branch `item-streaming`, CE main session; user: "in item-streaming make the
   version number 3.7 too").
 - online/CMakeLists.txt `_online_release_default` 0.3.6 -> 0.3.7 (release.hpp's note and research/ONLINE.md with it): this branch's
