@@ -543,6 +543,11 @@ int main(int argc, char** argv) {
                             check(s5.record.worn(cac::accessory) == saved.worn(cac::accessory) && s5.record.worn(cac::jewellery) == saved.worn(cac::jewellery),
                                   "skater setups: swapping a setup in wears its stacked items");
                             check(s5.saved_host_text() == host, "skater setups: record.txt now describes the swapped-in skater");
+                            // ==== cigarette smoke ==== (2026-12-06) a setup's Smoke Off comes with it (its host text's "smoke" line) and is
+                            // kept in record.txt; a setup without the line smokes
+                            check(s5.swap_in(*data, host + "smoke\t0\n") && !s5.record.smoke && s5.saved_host_text().find("smoke\t0\n") != std::string::npos,
+                                  "cigarette smoke: a setup's Smoke Off is swapped in and kept in record.txt");
+                            check(s5.swap_in(*data, host) && s5.record.smoke && s5.saved_host_text() == host, "cigarette smoke: a setup without the line smokes");
                             ProfileSave again5;
                             again5.open(dir);
                             CasSession s6;
