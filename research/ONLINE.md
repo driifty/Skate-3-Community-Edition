@@ -1688,6 +1688,61 @@ falls back to the axes' estimate and the HUD key, and that player hears no flip 
 **Not run:** a real Skate 2 game (does it now play this port's flips; does this port read its scorable numbers by name: a Skate 2
 trick whose name Skate 3's tuning lacks plays no whoosh); a grind between two flips with the trick flag held; nobody has listened.
 
+## Hearing a Skate 2 player, dark catches, Skate 3-only tricks (2026-12-06, branch online-sync)
+
+User, after playing the flip build with a Skate 2 (Rust) client: "hearing/spectating someone still sounds like off ... like the
+sound is the being started from the wrong position or echoing weirdly", "skate 2 clients arent recieve dark catch flick out
+sounds from the skate 3 client", "our footplants sounds are wrong client side".
+
+**The real Skate 2 game as the other player** (scratchpad rust_duo.ps1, as rust_interop.ps1 of 2026-11-24: the Rust port's
+skate2-pc.exe on the local server, its window in the background, its sound to a file with `SKATE2_AUDIO_DUMP`, joined with
+`SKATE2_DIAGNOSTIC_ONLINE=join:8`, pushing and ollieing with `SKATE2_DIAGNOSTIC_PUSH_OLLIE`; this port hosts San Vanelona's free
+skate with `SKATE2_DATA`, its sound to a WAV).
+
+**Wind bursts (the "echoing").** A Skate 2 game's record gives its skater's `centre_of_mass_velocity` instants of 18 to 108 m/s,
+standing still included (the board at 0.03 m/s) and after every landing. Its own wind reads the board's speed
+(sense_of_speed.rs `physics.board_speed`); this port's wind and rattle (SenseOfSpeed), cloth, the impacts' speed graph and the
+board's acceleration follow the body's speed, as TU3's do. Watching the Skate 2 player: 33 wind starts in 75 s, at up to 342 km/h.
+HOST guard (main.cpp, where the heard skater's frame is made): its body speed may not rise faster than 36 m/s2 (a hard pop;
+a fall is 9.8) and drops at once. After: 12 wind starts (its ollies), the highest 17 km/h. `--online-trace` logs each held instant
+("body speed ... held to").
+
+**Checked and left** (not the cause): another skater's sounds sit on the side the skater is drawn on (a watcher standing beside a
+rider on its left: 68 to 72% of the energy in the left channel; a screenshot of the same frame); watching, the watcher's left /
+right balance follows the rider's own within about 1 dB a second; no doubled starts between the two captures. The mixer helpers
+hard-wired to the local player's objects (touchdown / landing / offboard mix outputs) are only reached by the old, non-engine
+renderer.
+
+**Dark catch.** The Skate 2 port has Skate 3's dark-catch sounds (contacts.rs: the inverted foot catch, the flick-out scrape
+`skate3_inverted_scrape`, `land_skate3_dark_catch`), keyed off `skate3_dark_catch` / `skate3_physics`. Neither is a field of the
+record, so no game can make a Skate 2 game play them for a remote skater: that needs a change in the Skate 2 port (NOT DONE; the
+bit below is there for it). What this port did not send and now does:
+- `raw_scorable_id` of a trick Skate 2 lacks: 269 + TU3's EScorableID, the Skate 2 port's own numbering of Skate 3 tricks
+  (skate3_catalog.rs `host_id`). Every dark catch (`*_darkcatch`), flick-out (`darktolight*`, `darkslideout_*`) and darkslide went
+  out as -1, "no trick": no pop and, watched, no flip on a Skate 2 game. It plays them from linked Skate 3 data.
+- `jump_fraction`: the pop's strength as the local take-off normalizes the launch speed (1 above 2.65 m/s, else x 0.3774), kept
+  from the last launch. It was 0, the lowest pop, always.
+- `time_in_known_air` (the board's air time), `off_board_jump_landing` (the shoe's landing bucket), `foot_left / right_vel`.
+- This port's own flag: the board dark side up (`SkaterAudioRecord::ce_board_dark`, the graph's IsDark), in the top bit of the
+  last flag word, which Skate 2's 43 flags leave free and its unflatten never reads. The heard skater's Contacts takes it
+  (`set_dark`), with the record's trick name and launch strength for its pop (a boneless / no comply pops at level 0, as locally).
+- The heard skater's trick name: Skate 2's number by its list, a number from 269 on by TU3's scorable table.
+
+**RUN.**
+- This port to this port, the rider dark-catching and flicking out eight times beside the watcher (input: a flip with R1 held, a
+  second flick): the watcher's log has the rider's own counts: dark on / off 8 / 8, inverted foot catches 16, flick-out scrapes 8,
+  flips 24, take-offs 8 (before: none of the dark ones). The record's trick during the flick-out: 592 (darktolightheelflip).
+- The real Skate 2 game beside this port doing 22 dark catches: it stays in the game, nothing refused or logged as an error (the
+  extra bit and the numbers past 268 are accepted). Whether it PLAYED anything for them was not judged (its own skater's sound is
+  in the same dump).
+- Tests: `online_net` (the dark flag: no value added, the last flag word's top bit, a round trip, absent = false).
+
+**Footplants: found, not changed.** A boneless on this game (LT + A, state 103 -> 602 -> air) posts a level 0 pop and its landing;
+no foot step for the planted foot and no jump cloth. The plant step comes from the FootPlant manager's publication (448 / 449 /
+450: the aerial footplant's ray hit), which a Boneless on flat ground never sets; the Skate 2 port fills its `is_foot_planting`
+from the same manager, and plays a jump-up cloth on the plant's falling edge that this port has no counterpart of. Which bits
+TU3's Boneless / NoComply states give the audio, and its plant-release cloth cues, are not recovered: left for TU3 research.
+
 ## Not done / open
 
 - How a Skate 2 Rust game DRAWS this port's skater was not seen (its capture mode cannot be used online): it takes

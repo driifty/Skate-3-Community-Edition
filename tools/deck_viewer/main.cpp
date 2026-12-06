@@ -6467,6 +6467,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // spectates that skater's turn, its flip whoosh / trick cloth: a second Class_Flips on a private MixMap, fed as the local
         // player (TU3 SkaterManager::SetLocalIndex makes the skater on show the local one; user: "i cant hear the flick outs")
         std::uint64_t online_heard_trick_key=0;
+        std::int32_t online_own_landing_bucket=1; // ==== online ==== this game's own foot landing bucket of the last tick (the shoe's p[12]; 1 = none), for the record
         // ==== online ==== the heard skater is the one this game spectates: TU3 SkaterManager::SetLocalIndex (the Skate 2 port's
         // online_audio_local) makes it the local player for the sound, so its objects play as the local player's (Contacts' L4
         // pops and landings, spread and effects; the grind loop's local fields), and the local-only objects play from its
@@ -12974,7 +12975,33 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(audio_trick_active&&!audio_scorable_name.empty()){
                     std::string online_trick(audio_scorable_name);
                     for(auto& online_ch:online_trick)if(online_ch>='A'&&online_ch<='Z')online_ch=static_cast<char>(online_ch-'A'+'a');
-                    online_ar.raw_scorable_id=skate3::online::skate2_scorable_id(online_trick);}
+                    online_ar.raw_scorable_id=skate3::online::skate2_scorable_id(online_trick);
+                    // ==== online sound ==== (user, 2026-12-06: "skate 2 clients arent receive dark catch flick out sounds from the skate 3
+                    // client") a trick Skate 2 lacks (every dark catch, the flick-outs darktolight* / darkslideout_*, the darkslides,
+                    // laser flips ...) went out as "no trick", so a Skate 2 game played no pop and no flip for it. The Skate 2 port
+                    // numbers such a trick 269 + TU3's EScorableID (its skate3_catalog.rs host_id) and plays it from linked Skate 3 data.
+                    if(online_ar.raw_scorable_id<0&&score_feed.loaded()){
+                        static std::string online_s3_name;static std::int32_t online_s3_id=-1;
+                        if(online_s3_name!=online_trick){online_s3_name=online_trick;online_s3_id=-1;
+                            for(int online_k=0;online_k<skate3::scoring::kScorableCount;++online_k)if(const auto* online_info=score_feed.catalog().info(online_k)){
+                                std::string online_n(online_info->name);for(auto& online_ch:online_n)if(online_ch>='A'&&online_ch<='Z')online_ch=static_cast<char>(online_ch-'A'+'a');
+                                if(online_n==online_trick){online_s3_id=static_cast<std::int32_t>(skate3::online::skate2_scorable_names.size())+online_k;break;}}}
+                        online_ar.raw_scorable_id=online_s3_id;}}
+                // The board dark side up (this port's own flag in a spare bit, audio_record.hpp): the heard skater's inverted catch,
+                // flick-out scrape and dark landing on another game of this port. A Skate 2 game has those sounds but no field to
+                // learn it from; it ignores the bit.
+                online_ar.ce_board_dark=audio_is_dark;
+                // The pop's strength: the launch speed as the local take-off normalizes it (Contacts +468: 1 above 2.65 m/s, else
+                // x 0.3774), which is Skate 2's jump fraction (its take_off_ground splits it at the same two vault values). It went
+                // out as 0, so every pop of this skater played at the lowest level on a Skate 2 game. Kept from the last launch: the
+                // floats travel every third tick and the take-off reads it on the tick the wheels leave.
+                {static float online_jump_fraction=0.f;
+                    if(audio_launch_velocity>0.f)online_jump_fraction=audio_launch_velocity>2.65f?1.f:audio_launch_velocity*std::bit_cast<float>(0x3EC13521u);
+                    online_ar.jump_fraction=online_jump_fraction;}
+                online_ar.off_board_jump_landing=online_own_landing_bucket; // the feet's landing after a jump or a footplant (the shoe's bucket; 1 = none)
+                if(const auto* online_feet=lab.skater()){ // the toes' own velocities (left = part 15, right = 19): the shoe's slide speed on a hearing game
+                    const auto& online_lv=online_feet->record.velocities[15];const auto& online_rv=online_feet->record.velocities[19];
+                    online_ar.foot_left_vel={f(online_lv[0]),f(online_lv[1]),f(online_lv[2]),0.f};online_ar.foot_right_vel={f(online_rv[0]),f(online_rv[1]),f(online_rv[2]),0.f};}
                 online_ar.is_deck_in_contact=audio_deck_impact>0.f;
                 {static std::array<std::array<float,6>,3> online_impact_ring{};static std::size_t online_impact_at=0;
                     std::array<float,6> online_impacts{};
@@ -13007,6 +13034,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 online_ar.is_holding_skateboard=is_biped(state)&&publication.offboard.flag_311;
                 online_ar.is_jumping=state==PS::BipedAir;
                 if(is_biped(state))online_ar.is_skateboard_airborne=false; // the board is not in the air under a skater on foot
+                {static float online_air_time=0.f; // how long the board has been in the air (a hearing game's landing reads it: Skate 2's time_in_known_air)
+                    online_air_time=online_ar.is_skateboard_airborne?online_air_time+static_cast<float>(lab.timestep()):0.f;
+                    online_ar.time_in_known_air=online_air_time;}
                 if(const auto* online_actor=lab.skater()){
                     const auto& online_hips=online_actor->state.parts[23].body;
                     online_ar.torso_angular_vel={f(online_hips[12]),f(online_hips[13]),f(online_hips[14]),0.f};
@@ -13418,6 +13448,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // AEMS heel steps. With no skater heard the loops are told nothing plays, so they let go. While this game
                 // spectates that skater it is the local player (online_heard_watched, SetLocalIndex): Contacts and the grind
                 // loop play as the local player's, and the flip whoosh and SenseOfSpeed run from its record (blocks below).
+                // ==== online sound ==== the name of a record's scorable number: Skate 2's own 269 (skate2_scorables.hpp), and past them
+                // a Skate 3 trick Skate 2 lacks as 269 + TU3's EScorableID (this port's sender and the Skate 2 port's Skate 3 physics).
+                const auto online_trick_name=[&](std::int32_t id)->std::string_view{
+                    if(id<0)return {};
+                    const auto base=static_cast<std::int32_t>(online_play::net::skate2_scorable_names.size());
+                    if(id<base)return online_play::net::skate2_scorable_name(id);
+                    if(score_feed.loaded())if(const auto* info=score_feed.catalog().info(id-base))return info->name;
+                    return {};};
                 if(board_audio&&remote_collision_audio){
                     static std::uint64_t online_contacts_id=0;
                     static bool online_was_push_contact=false;
@@ -13447,8 +13485,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         online_air_age=online_air_raw?online_air_age+online_dt:0.f;
                         const bool online_trick=online_trick_age<=.3f;
                         const bool online_airborne=online_air_raw&&(online_trick||online_air_age>.1f);
-                        remote_collision_audio->update_landing(r.wheel_contact,r.audio_surfaces,online_airborne,r.grinding,online_trick,r.push_contact,{},
-                                                               0.f,online_retail_wheels?!(wheel_hardness_2764<0.5f):r.wheel_soft,online_dt,r.board_position,rs,*board_audio);
+                        // (2026-12-06) the pop takes the record's trick (a boneless / no comply pops at level 0, a scraping trick scrapes)
+                        // and the sender's launch strength (its jump fraction back as the launch speed the take-off normalizes; a game
+                        // that sends none: the COM's rise, as before); the board dark side up for the catch, scrape and landing
+                        const float online_launch=ar.jump_fraction>=1.f?3.f:ar.jump_fraction>0.f&&std::isfinite(ar.jump_fraction)?ar.jump_fraction/std::bit_cast<float>(0x3EC13521u):0.f;
+                        remote_collision_audio->set_dark(ar.ce_board_dark);
+                        remote_collision_audio->update_landing(r.wheel_contact,r.audio_surfaces,online_airborne,r.grinding,online_trick,r.push_contact,online_trick_name(ar.raw_scorable_id),
+                                                               online_launch,online_retail_wheels?!(wheel_hardness_2764<0.5f):r.wheel_soft,online_dt,r.board_position,rs,*board_audio);
                     }else{online_trick_age=1e9f;online_air_age=0.f;}
                     // Rail: the record's grind (eGrindType, the same numbering in both games) on the grind edge's tag, as the local
                     // grind turns its tag into the material (0 or past 0x8F: none, 143).
@@ -13575,6 +13618,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // approach through the plant) keeps the landing-bucket window open like off-board air does.
                     frame.landing_bucket=audio_foot_landing.update(spatial.com_velocity[1],state==PS::BipedAir||publication.footplant_448,audio_trick_active,
                         collision_audio?collision_audio->tuning().audio_trick_id(audio_scorable_name):-1);
+                    online_own_landing_bucket=frame.landing_bucket; // ==== online ==== the record's off_board_jump_landing (next tick's)
 #if defined(SKATE3_HAS_SKATER_DRIVES)
                     if(const auto* actor=lab.skater()){
                         const std::array<unsigned,2> parts{19,15}, ankles{20,16};
@@ -13711,7 +13755,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             // latched while the record's trick flag is on, as the local audio_trick_id_latched
                             const bool remote_trick_on=rr.trick_active;
                             std::int32_t remote_now=-1,remote_now_2=-1;
-                            if(const auto remote_name=online_play::net::skate2_scorable_name(ra.raw_scorable_id);!remote_name.empty()){
+                            if(const auto remote_name=online_trick_name(ra.raw_scorable_id);!remote_name.empty()){
                                 remote_now=collision_audio->tuning().audio_trick_id(remote_name);remote_now_2=collision_audio->tuning().audio_trick_id_2(remote_name);}
                             if(remote_now==-1&&remote_now_2==-1){remote_now=collision_audio->tuning().audio_trick_id_by_key(online_heard_trick_key);
                                 remote_now_2=collision_audio->tuning().audio_trick_id_2_by_key(online_heard_trick_key);}
@@ -21367,6 +21411,25 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             const auto three=[](const online_play::net::Lanes& l){return std::array<float,3>{l[0],l[1],l[2]};};
                             r.id=online_record_user;
                             r.com_position=three(a.centre_of_mass);r.com_velocity=three(a.centre_of_mass_velocity);
+                            // ==== online sound ==== (user, 2026-12-06, hearing a Skate 2 player: "the sound is being started from the wrong
+                            // position or echoing weirdly") a Skate 2 game's record gives its body an instant of 26 to 95 m/s on the
+                            // ticks after a landing (measured against the real Rust game: |COM velocity| 95 to 340 km/h with the board at
+                            // 1 m/s; its own wind reads the board's speed, never this). This port's wind, cloth, impacts and the board's
+                            // acceleration follow the body's speed as TU3's do, so each of those instants was a burst of wind and
+                            // rattle. HOST guard: the heard skater's body speed may not rise faster than 36 m/s2 (a hard pop is about
+                            // that; a fall is 9.8); it may drop at once. Not finite: none.
+                            {static std::uint64_t online_speed_of=0;static float online_speed_kept=0.f;
+                                float& vx=r.com_velocity[0];float& vy=r.com_velocity[1];float& vz=r.com_velocity[2];
+                                if(!std::isfinite(vx)||!std::isfinite(vy)||!std::isfinite(vz))vx=vy=vz=0.f;
+                                const float online_now=std::sqrt(vx*vx+vy*vy+vz*vz);
+                                const float online_board=std::isfinite(a.skateboard_surface_speed)?std::max(0.f,a.skateboard_surface_speed):0.f;
+                                if(online_record_user!=online_speed_of){online_speed_of=online_record_user;online_speed_kept=std::min(online_now,online_board+6.f);}
+                                const float online_most=online_speed_kept+36.f*static_cast<float>(std::clamp(frame_seconds,0.0,0.1));
+                                if(online_now>online_most&&online_now>0.f){const float online_k=online_most/online_now;vx*=online_k;vy*=online_k;vz*=online_k;
+                                    static int online_spikes=0;
+                                    if(online_trace&&online_now>online_most+8.f&&++online_spikes<=40)std::cout<<"ONLINE sound: "<<online_heard_name<<"'s body speed "<<online_now<<" m/s held to "<<online_most<<" (the board "<<online_board<<" m/s)\n";
+                                    online_speed_kept=online_most;}
+                                else online_speed_kept=online_now;}
                             r.board_position=three(a.deck_position);r.board_velocity=three(a.deck_velocity);
                             r.board_up=three(a.effective_transform_y);r.board_forward=three(a.deck_nose_dir);
                             for(std::size_t w=0;w<4;++w){r.audio_surfaces[w]=static_cast<std::uint32_t>(a.wheel_audio_surface_type[w])&0x7Fu;

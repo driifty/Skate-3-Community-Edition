@@ -29,6 +29,17 @@ ONLINE: OTHER PLAYERS MOVE ON THIS GAME'S FRAME CLOCK, THE FRAMES CARRY THE TICK
   heard skater's Tricks reads them on the game's MixMap (obj(1,5,1)), one whoosh a trick, watched or not (HOST;
   SKATE3_REMOTE_RETAIL_FLIPS=1 = retail). RUN: watching, flip seconds +6.7 dB -> -0.4 dB against the rider's own, 9 whooshes for 10
   flips; beside the rider unwatched, 9 of 10 flips heard (none before), -1.2 dB. BOTH players need this build.
+- Skate 2 players, dark catches (2026-12-06, user after playing with a Skate 2 client; research/ONLINE.md "Hearing a Skate 2 player,
+  dark catches, Skate 3-only tricks"): a Skate 2 game's record spikes its skater's COM velocity to 18..108 m/s (standing still too),
+  which this port answered with bursts of wind: HOST guard, the heard skater's body speed rises at most 36 m/s2 (watching the real
+  Rust game: 33 wind starts up to 342 km/h -> 12, up to 17). The record now carries Skate 3-only tricks as 269 + TU3's id (dark
+  catches and flick-outs went as "no trick"), the pop's strength (jump_fraction), the air time, the foot landing bucket and the feet's
+  velocities, and this port's own "board is dark" flag in a spare flag bit; the heard skater's Contacts takes the dark flag, the trick
+  name and the launch strength. RUN: this port to this port, the watcher plays the rider's 8 dark catches, 16 inverted catches and 8
+  flick-out scrapes; the real Skate 2 game accepts the record (22 dark catches beside it, no error). A Skate 2 game still cannot play
+  its dark-catch sounds for a remote skater: its flags are not in the record (needs a change in Wispp's client).
+- Footplants: found, not changed: a boneless / no comply posts no foot step and no jump cloth (the plant bits are the aerial FootPlant
+  manager's); TU3's rule for those states is not recovered.
 - State: on branch online-sync, not merged, not pushed. Test folder: .TESTING BUILDS\Skate 3 Community Edition - Online Sync.
 
 PARTY PLAY SESSION SPOTS FOR SKATE 2, TU3'S END-OF-TURN 2 S, BETTER PARTY PLAY SWITCHES (2026-12-05, branch `pp-session-spots` from CE
