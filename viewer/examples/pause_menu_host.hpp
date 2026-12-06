@@ -1606,9 +1606,12 @@ public:
         const auto all=read_party_storage();const auto it=all.find("cutscenes");
         if(it==all.end()||it->second.size()<3)return true;
         return it->second[2]!='0';}
+    // ==== demo files v2: Party Play ==== switches pinned for this process (--party-flag KEY=0|1: a played demo's header), over the storage
+    static std::map<std::string,bool>& party_flag_overrides(){static std::map<std::string,bool> overrides;return overrides;}
     // ==== Better Party Play ==== one of the mod's switches ("b:0|1"): "countdown" (the 3-2-1 kept, off unless switched on), "press_a"
     // (the ready screen between turns, on unless switched off). `fallback` when the key is not stored.
     static bool party_flag(const std::string& key,bool fallback){
+        if(const auto o=party_flag_overrides().find(key);o!=party_flag_overrides().end())return o->second; // a played demo's (--party-flag)
         const auto all=read_party_storage();const auto it=all.find(key);
         if(it==all.end()||it->second.size()<3||!it->second.starts_with("b:"))return fallback;
         return it->second[2]!='0';}

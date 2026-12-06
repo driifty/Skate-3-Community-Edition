@@ -40,7 +40,9 @@
 //   checks <n>                     outside the clip a tick's checksum is kept every n ticks (inside: every tick)
 //   unverifiable <reason>          something in the run a re-run cannot repeat (the clip still plays from its track)
 // then the events ("e" lines: the teleports, and since 2026-12-06 the round events "e <tick> <kind> <value>": hold 1|0,
-// bail_limit <hex float>|-, round_set <challenge>|<hull,hull...> or -, bounds <place>|-; see Note), and the ticks in binary,
+// bail_limit <hex float>|-, round_set <challenge>|<hull,hull...> or -, bounds <place>|-, online 1|0, and a party's frame events
+// party_start, party_ready skip|a, party_skip_nis, party_reset, party_restart_challenge, party_end_challenge, party_choice <n>;
+// see Note), and the ticks in binary,
 // packed with LZMS (Windows' Compression API):
 //   data lzms <raw bytes> <packed bytes>, a newline, the packed bytes, a newline
 //   track lzms <raw bytes> <packed bytes> ...   (optional) the clip's presentation track (replay_track.hpp)

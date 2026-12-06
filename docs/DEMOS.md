@@ -42,8 +42,12 @@ A round of more than five minutes keeps its last five minutes of picture (all of
   round holding you through its intro and 3-2-1, its teleports, its wipeout limit, a Skate 2 round's set pieces, the play area,
   the street props an online game takes away), so an online run plays back, renders and verifies like any other. A file saved
   by an older build says "not verifiable: an online game".
-- Some things cannot be re-run yet. A clip saved after one of them still plays, but says "not verifiable" and why: Party Play,
-  a challenge, switching the 1.0 bounce pop (F5), changing the pedestrian / traffic / AI skater sliders or a cheat, the object
+- Party Play runs re-run too (since 2026-12-06): the demo keeps the party's set-up (the event, the players, Better Party Play's
+  switches) and when it started, each ready screen, cutscene skip, LB + Up reset and end choice; playing it starts the same party
+  and the waiting players stand and get knocked over exactly as they did. A file saved by an older build says "not verifiable:
+  Party Play".
+- Some things cannot be re-run yet. A clip saved after one of them still plays, but says "not verifiable" and why: a career
+  challenge, switching the 1.0 bounce pop (F5), changing the pedestrian / traffic / AI skater sliders or a cheat, the object
   dropper or the park editor, called pros riding along.
 
 ## Play
@@ -164,6 +168,6 @@ never the ones of the PC it plays on.
 - A demo plays back exactly only on the build that recorded it: any change to the physics changes the run. The header
   names the build.
 - Other PCs: the same exe should give the same run, but that is not yet tested across different processors.
-- Not recorded yet: called skaters; the other players of an online game or of Party Play; challenges and their scoring; props
-  you dropped or moved before recording.
+- Not recorded yet: called skaters; the other players of an online game; career challenges and their scoring; props you
+  dropped or moved before recording.
 - The camera is the game's own, run again during playback with the camera options of the PC that plays the demo.

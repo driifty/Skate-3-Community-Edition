@@ -16,6 +16,14 @@ ONLINE RUNS PLAY BACK: A ROUND'S HOLD, TELEPORTS, LIMIT, SET AND PLAY AREA ARE I
   VERIFIED 14522 ticks (before the "online" event: differed at 4003, a street bin an online game hides), San Vanelona
   f_1a_28_ots_svm05_funpark_ol VERIFIED 14522 ticks. Plain clip_long recording VERIFIED 2521. Render of the user's run: 1355 of
   1354 expected frames (before 1355 of 1388).
+- PARTY PLAY (same day, user: "Do this task here"): a party's run re-runs the party, as a TAS run does. Header party_* set-up
+  (+ Better Party Play's countdown / press_a, pinned with the new --party-flag KEY=0|1), demo_launch starts it; the party's frame
+  events (party_start, party_ready, party_skip_nis, party_reset, party_restart_challenge, party_end_challenge, party_choice) are
+  noted and a playback stops at each; the waiting players step after every tick (party_ghosts_step) instead of once a drawn
+  frame (the multi-player desync); no file teleports while a party runs. Party Play is no longer tainted. RUN: 2-player Spot
+  Battle 7321 and Infinite Rounds 14522 ticks, Hall of Meat 7322: no difference; a fresh Hall of Meat VERIFIED 7321/7321;
+  main's exe on the same Spot Battle differs at 609; render of the Hall of Meat run shows the party (Go!, timer, leaderboard,
+  turn hand-over); ctest 244/244. Not run: a waiting player knocked over, the end-screen / pause-row / LB+Up events.
 - Test folder: `.TESTING BUILDS\Skate 3 Community Edition - Demo Playback`, build 368479 (config.ini from the bug fixes folder +
   skate1_data, the user's cosmetics packs copied in, gamedata\demos has the user's run repaired with its three round events:
   its `skate 3.exe -demo-verify` exits 0, VERIFIED 3360/3360).

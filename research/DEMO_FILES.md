@@ -631,8 +631,29 @@ playback put it in a tick early. A teleport asked during a recorded tick (`demo_
 between ticks, the round's idle steps while the game is held, keeps its tick: shifting every teleport of the user's file broke
 tick 59.)
 
-An online run is no longer tainted "an online game" (files of older builds still are). Party Play still is: its other players,
-their shapes and turns are not in a demo yet.
+An online run is no longer tainted "an online game" (files of older builds still are).
+
+Party Play (the same day; the user: "the desync seems to happen wayyy more in party play/online"). A party's run re-runs the PARTY
+itself, as a TAS run in a party does (research/TAS.md): the header keeps the set-up (`set party_play <challenge>:<recipes>`,
+party_physics, party_round, party_cutscenes, party_plus, and Better Party Play's switches party_countdown / party_press_a, pinned
+in a playback with `--party-flag KEY=0|1`), demo_launch starts the same party, and the party's Lua steps in the ticks as it did.
+What the frame does to a running party between two ticks is kept as party events, noted on the tick that runs next; a playback
+stops its ticks at each and the frame applies it in place of the pad:
+
+| kind | the live frame |
+| --- | --- |
+| `party_start` | the party is made (presented frame 30, its data read in the background): a playback makes it on that tick, waiting for its data |
+| `party_ready skip/a` | a ready screen answered (Press A to Start off, or A) |
+| `party_skip_nis` | A skipped a cutscene |
+| `party_reset` | Better Party Play's LB + Up |
+| `party_restart_challenge`, `party_end_challenge` | the pause rows |
+| `party_choice <EndMissionOption>` | an end screen's choice (Rematch / Retry / Continue / Exit / Change Settings) |
+
+The waiting players (party_ghosts: their stand animation, spot, physical skeleton, simulated target near the live skater, the
+shapes handed to the next tick's solve) were stepped once a DRAWN frame with the frame's time; they now step after every tick
+(`party_ghosts_step`, from demo_props_after: live, demo playback and TAS alike), and the frame only draws them (dt 0). While a
+party runs in a playback the file's teleports are not put in (the party asks for its own). The pro swap at a turn
+(`replace_character`) is drawing only and stays per frame. Party Play is no longer tainted.
 
 Render "stuck on the last seconds": with online speed on (the playtest's default) a video frame takes 2.5% more game time (the
 frame accumulator), so a clip fills 2.5% fewer frames than the progress counted (the user's 2776-tick clip: 1355 frames of 1388
