@@ -1750,6 +1750,50 @@ footplant (601) was wrong in this port and is fixed: its step played as the larg
 end (sk8_foley 67 / 69 / 71, then 68 / 70 / 72 at the apex) was missing, as was the hippy jump's. The heard skater gets the same
 from its record, and the record now carries `hippy_jump_strength`.
 
+## A Skate 2 player's skater against this port's, as a Skate 2 game plays them (2026-12-06, measured)
+
+User: "skate 2 - skate 2 has the dark catch sound works so clearly our client is missing something". Right, and what I had said
+("the same gap applies between two Skate 2 players") came from reading code, not from a run. Measured with two REAL Skate 2 games
+(0.3.6) on the local server (notes folder `ce-online-sync-tools/rust_pair.ps1`: the rider on `SKATE2_DIAGNOSTIC_PHYSICS=Skate3:Easy`
+with `SKATE2_DIAGNOSTIC_RIGHT_STICK` / `SKATE2_DIAGNOSTIC_HOLD` playing this port's test input, a heelflip dark catch and its flick
+out every 300 frames; the listener's `SKATE2_TRACE_AUDIO=1` lists every splice and AEMS start; `evlist.py` counts them; area
+`freeskate_waterfront`, where the two stay in earshot) against this port's rider beside the same listener.
+
+What a 0.3.6 game plays for another player's dark catch (splice banks: 12 ollies, 5 collisions, 10 soft landings, 16 foot
+catch, 17 foot scrapes, 28 / 29 Skate 3's):
+
+| per trick | Skate 2 rider (11 tricks) | this port's rider before (15) | after (9) |
+|---|---|---|---|
+| pop (12) | 11 | 15 | 9 |
+| board hit at the pop (5, index 681) | 11 | 0 | 0 |
+| wheel landing (10) | 10 | 7 | 9 |
+| foot scrapes (17) | 43 | 58 | 32 |
+| foot catch (16), Skate 3 dark cues (28 / 29) | 0 | 0 | 0 |
+
+- No foot catch and no dark-catch cue plays Skate 2 to Skate 2 either. The feet's deck-box flags, their times off the deck
+  (0.067 / 0.2 / 0.133 / 0.167 s) and speeds are the SAME numbers from both riders; Skate 2's catch needs more than 0.29 s
+  off the deck (its `FOOTCATCH` 6BFB6A3F22AAF797), so all four catches of a dark catch are refused. The dark cues need the change
+  in the Skate 2 port (above).
+- FOUND, FIXED: the wheels' landing. `PhysOutConditioner_Audio::UpdateWheelLanding` (skate2-core
+  physical_player_conditioner_audio_update.rs, Skate 2 0x827C6848's child) publishes `wheel_landed` as a LATCH (set when a wheel
+  that was off the ground for more than kMinAirFrames 5 touches, cleared once it has been off that long again) and
+  `wheel_impact_strength` as the wheel's speed into its contact normal (its velocity of the tick before) over aud_contacts
+  3D399FE04952B425 (9 in TU3's db.big), capped at 1 and kept. This port sent a one-tick pulse and the deck's speed in m/s:
+  CheckForWheelHits counts the wheels landed and not played, so pulses never added up, and the strength (a float, every third
+  tick) was usually the sample's 0. Ported into the sender.
+- FIXED: `is_skateboard_airborne` is TU3's Air 438 (Update5_ProcessOutput 82DB7604..766C): state 200..299 and no wheel in
+  contact. It was "no wheel and not grinding", true in a bail and a foot plant.
+- FIXED: the body impacts are the most of the last FOUR frames (UpdateAveragedCollisionInfo); it was three.
+- OPEN, the board hit at the pop. The record's `averaged_deck_contact_force` is right (the four-frame maximum of the deck's
+  acceleration along its contact normal x 0.00125, as the conditioner makes it), but this port's physics reports no deck
+  contact at a standing pop: `SKATE3_DECK_TRACE=1` (the deck part's contact per tick) shows none in 16 standing ollies and 9
+  standing heelflips, with the user's board and with the default skater, at a take-off tilt of 0.62 .. 0.69; a rolling ollie at
+  the same tilt (0.691) has it for one tick (and plays locally). Wispp's Skate 3 physics has it at every standing heelflip. So
+  the solved rows of the hard-hooked board at the pop differ (BoardGround 82C07D20's input): this port's own game misses that
+  board hit too. Not looked into further.
+- This port to this port after the change (rider flipping in place): the watcher has 7 of 8 take-offs, 8 of 9 landings, 17 of 19
+  foot catches.
+
 ## Not done / open
 
 - How a Skate 2 Rust game DRAWS this port's skater was not seen (its capture mode cannot be used online): it takes

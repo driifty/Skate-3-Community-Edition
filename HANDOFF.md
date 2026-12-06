@@ -45,6 +45,14 @@ ONLINE: OTHER PLAYERS MOVE ON THIS GAME'S FRAME CLOCK, THE FRAMES CARRY THE TICK
   landing window was held open by the plant), the jump cloth of the plant's end (sk8_foley 67 / 69 / 71, then 68 / 70 / 72 at the
   apex) and of the hippy jump was missing, both feet take the plant's surface, the shoe's "initiate jump" no longer sticks. The
   heard skater gets the same from its record (`hippy_jump_strength` is now sent).
+- Against a Skate 2 player (2026-12-06, user: "skate 2 - skate 2 has the dark catch sound works so clearly our client is missing
+  something"; research/ONLINE.md "A Skate 2 player's skater against this port's"): two real Skate 2 games measured beside each
+  other. A 0.3.6 game plays, for another Skate 2 player's dark catch, the pop, a board hit at the pop, the wheel landing and
+  foot scrapes; no foot catch and no dark cue (those need the Skate 2 branch above). For this port's rider it missed the wheel
+  landing half the time and the board hit always. FIXED in the sender: the wheels' landing as the audio conditioner publishes it
+  (a latch, strength over aud_contacts 3D399FE04952B425), the board-airborne rule (TU3 Air 438), the body impacts' four-frame
+  maximum: landings 7 of 15 -> 9 of 9. OPEN: the board hit at a standing pop, because this port's physics reports no deck contact
+  there (`SKATE3_DECK_TRACE=1`; it does on a rolling ollie); the local game misses that hit too.
 - State: on branch online-sync, not merged, not pushed. Test folder: .TESTING BUILDS\Skate 3 Community Edition - Online Sync.
 
 PARTY PLAY SESSION SPOTS FOR SKATE 2, TU3'S END-OF-TURN 2 S, BETTER PARTY PLAY SWITCHES (2026-12-05, branch `pp-session-spots` from CE

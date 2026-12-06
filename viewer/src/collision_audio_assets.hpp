@@ -65,6 +65,9 @@ struct CollisionAudioTuning {
     std::int32_t landing_board{95};
     float landing_air{}, landing_split{}, landing_high{}, landing_scale_a{1.f}, landing_scale_b{1.f};
     float wheel_bucket_high{0.5f}, wheel_bucket_low{0.31f};
+    // PhysOutConditioner_Audio::UpdateWheelLanding's divisor (aud_contacts `default` 3D399FE04952B425): a wheel's landing
+    // speed into its surface over this is the record's wheel impact strength (capped at 1). 0 = not in the file.
+    float wheel_impact_range{};
     // RECOVERED (TU3 SFXObj_Contacts, IsDark = Processed2484 0x00200000 -> PhysOut_State+80
     // -> audio record +152 0x20 -> PlayerPhysics +769 -> Contacts +484 latch):
     // PlayFootCatch 824B9268 / sub_824C0B90 soft tap sets, PlayFootScrapeSound 824B97A8
@@ -412,6 +415,7 @@ inline CollisionAudioTuning load_collision_audio_tuning(const std::filesystem::p
     out.landing_scale_b = real(db, wheel, kLandingScaleB, 1.f);
     out.wheel_bucket_high = real(db, wheel, kWheelBucketHigh, 0.5f);
     out.wheel_bucket_low = real(db, wheel, kWheelBucketLow, 0.31f);
+    out.wheel_impact_range = real(db, wheel, 0x3D399FE04952B425ull);
     // aud_contacts default (class C26949FCB638A2CA) and the foot-catch collection.
     out.dark_land_id = word(db, wheel, 0xF262042EAA295711ull, -1);
     out.dark_land_long_id = word(db, wheel, 0x3A2F1C788E21D92Dull, -1);

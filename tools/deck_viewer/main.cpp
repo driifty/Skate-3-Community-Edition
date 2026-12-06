@@ -6580,7 +6580,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     collision_audio=loading_work([&]{return std::make_unique<viewer::audio::CollisionAudioOutput>(db_path,audiofiles,collision_decoded);});
                     const auto& tuning=collision_audio->tuning();
                     std::cout<<"COLLISION_AUDIO ready: "<<tuning.materials.size()<<" retail materials; landing_air="<<tuning.landing_air
-                             <<" split="<<tuning.landing_split<<" high="<<tuning.landing_high<<'\n';
+                             <<" split="<<tuning.landing_split<<" high="<<tuning.landing_high<<" wheel_impact_range="<<tuning.wheel_impact_range<<'\n';
                     std::cout<<"COLLISION_AUDIO dark: land="<<tuning.dark_land_id<<'/'<<tuning.dark_land_long_id
                              <<" occluded="<<tuning.dark_land_occluded_id<<'/'<<tuning.dark_land_occluded_long_id
                              <<" air="<<tuning.dark_land_air<<" scuff_soft="<<tuning.scuff_ids_soft[0]<<','<<tuning.scuff_ids_soft[1]
@@ -12416,6 +12416,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 observation.deck_contact_normal=riding->ground.parts[6].normal;
                 observation.deck_audio_surface=riding->ground.part_audio_surfaces[2];
                 observation.unridden=is_biped(state)||state==PS::WipeoutGround;
+                {static const bool deck_trace=[]{char* e=nullptr;std::size_t n=0;const bool on=_dupenv_s(&e,&n,"SKATE3_DECK_TRACE")==0&&e&&*e=='1';std::free(e);return on;}(); // diagnostic: the deck part's contact (the board hit's input)
+                    if(deck_trace){static bool deck_was=false;
+                        const bool deck_now=riding->ground.parts[6].in_contact,deck_flag=observation.part_contact&&(*observation.part_contact)[6];
+                        if(deck_now||deck_flag||deck_was)std::cout<<"DECK_TRACE tick "<<lab.ticks()<<" state "<<rf::state_value(state)<<" ground.parts[6] "<<deck_now
+                            <<" part_contact[6] "<<deck_flag<<" trucks "<<riding->ground.parts[4].in_contact<<riding->ground.parts[5].in_contact<<" unridden "<<observation.unridden<<'\n';
+                        deck_was=deck_now||deck_flag;}}
                 graph->set_board_ground(observation);graph->set_host_reckoning_order(host_reckoning_order);graph->set_host_reckoning_attributes(host_reckoning_attributes||lab.ticks()<nate_new_from); // ==== nocomply-speed ====
                 if(surface_profiles){ // ==== surfaces ==== FillPhysOut 82C02FE0: Collision+16 = the wheel surface vote 82C08818 (CollisionInfo
                     // +776) over this tick's wheel lines (82C079E0, published before the solve) and BoardGround's contacts / water flag.
@@ -12936,22 +12942,50 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const rf::V4 online_normal=riding?riding->ground.wheel_normal:rf::V4{0.f,1.f,0.f,0.f};
                 online_ar.ground_up_vector=online_lanes(online_normal);
                 online_ar.skateboard_surface_speed=rf::length(rf::sub(online_deck_vel,rf::scale(online_normal,rf::dot3(online_deck_vel,online_normal))));
-                static std::array<bool,4> online_was_down{};
+                // ==== online sound ==== (user, 2026-12-06: "skate 2 - skate 2 has the dark catch sound works so clearly our client
+                // is missing something"; measured: a Skate 2 game played a Skate 2 rider's landing 10 times in 11, this port's 7 in
+                // 15) the wheels' landing as PhysOutConditioner_Audio::UpdateWheelLanding publishes it and a Skate 2 client sends
+                // it (skate2-core physical_player_conditioner_audio_update.rs, Skate 2 0x827C6848's child): `landed` is a LATCH, set
+                // when a wheel that was off the ground for more than kMinAirFrames (5) touches and cleared only once it has been
+                // off that long again; the strength is the wheel's speed into its contact normal (its velocity of the tick
+                // before) over aud_contacts 3D399FE04952B425, capped at 1, and stays. This port sent a one-tick pulse with the
+                // deck's speed in m/s: CheckForWheelHits counts the wheels landed and not yet played, so a pulse per wheel never
+                // added up, and the strength (a float: every third tick) was usually the sample's 0.
+                static std::array<bool,4> online_wheel_was{},online_wheel_landed{};
+                static std::array<int,4> online_wheel_air{};
+                static std::array<float,4> online_wheel_impact{};
+                static std::array<rf::V4,4> online_wheel_velocity{};
+                const float online_impact_range=collision_audio?collision_audio->tuning().wheel_impact_range:0.f;
+                const auto online_bodies=lab.bodies();
                 for(std::size_t online_w=0;online_w<4;++online_w){
                     const bool online_down=riding&&riding->ground.parts[online_w].in_contact;
                     online_ar.wheel_pos[online_w]=online_down?skate3::online::Lanes{riding->ground.parts[online_w].point[0],riding->ground.parts[online_w].point[1],riding->ground.parts[online_w].point[2],0.f}:online_ar.deck_position;
                     online_ar.wheel_audio_surface_type[online_w]=riding?static_cast<std::int32_t>(riding->ground.wheel_audio_surfaces[online_w]&0x7Fu):0;
                     online_ar.wheel_surface_pattern[online_w]=riding?static_cast<std::int32_t>(riding->wheel_lines.seam_patterns[online_w]):0;
                     online_ar.num_wheels_in_contact+=online_down?1:0;
-                    online_ar.wheel_landed[online_w]=online_down&&!online_was_down[online_w];
-                    if(online_ar.wheel_landed[online_w])online_ar.wheel_impact_strength[online_w]=std::abs(rf::dot3(online_deck_vel,online_normal));
-                    online_was_down[online_w]=online_down;}
+                    const bool online_airborne=!online_wheel_was[online_w]&&online_wheel_air[online_w]>5;
+                    if(online_airborne)online_wheel_landed[online_w]=false;
+                    if(online_down&&online_airborne){
+                        const float online_into=rf::dot3(riding->ground.parts[online_w].normal,online_wheel_velocity[online_w]);
+                        const float online_speed=online_into>=0.f?0.f:-online_into;
+                        const float online_strength=online_impact_range>0.f?online_speed/online_impact_range:online_speed;
+                        online_wheel_impact[online_w]=1.f-online_strength>=0.f?online_strength:1.f;
+                        online_wheel_landed[online_w]=true;}
+                    online_wheel_was[online_w]=online_down;
+                    online_wheel_velocity[online_w]=lab.full_board()&&online_w<online_bodies.size()
+                        ?rf::V4{f(online_bodies[online_w][8]),f(online_bodies[online_w][9]),f(online_bodies[online_w][10]),0.f}:online_deck_vel;
+                    online_wheel_air[online_w]=online_down?0:online_wheel_air[online_w]+1;
+                    online_ar.wheel_landed[online_w]=online_wheel_landed[online_w];
+                    online_ar.wheel_impact_strength[online_w]=online_wheel_impact[online_w];}
                 online_ar.front_truck_audio_surface_type=online_ar.wheel_audio_surface_type[0];online_ar.back_truck_audio_surface_type=online_ar.wheel_audio_surface_type[3];
                 online_ar.is_front_truck_in_contact=riding&&(riding->ground.parts[0].in_contact||riding->ground.parts[1].in_contact);
                 online_ar.is_back_truck_in_contact=riding&&(riding->ground.parts[2].in_contact||riding->ground.parts[3].in_contact);
                 online_ar.physics_state=static_cast<std::int32_t>(rf::state_value(state));
                 online_ar.is_grinding=air==Air::grind||air==Air::grind_trick;
-                online_ar.is_skateboard_airborne=online_ar.num_wheels_in_contact==0&&!online_ar.is_grinding;
+                // RECOVERED (Update5_ProcessOutput 82DB7604..766C, PhysOut Air 438 -> the record's in-air bit, FillSkaterData
+                // 827A1B78): the board is airborne in the air states (200..299) with no wheel in contact. Not in a foot plant /
+                // boneless (600..602), a bail (300) or on foot: the receivers' take-off and landing edges follow this.
+                online_ar.is_skateboard_airborne=online_ar.physics_state>=200&&online_ar.physics_state<300&&online_ar.num_wheels_in_contact==0;
                 online_ar.is_wiping_out=air==Air::wipeout;
                 online_ar.is_manual=audio_manual_balance;online_ar.is_foot_braking=audio_braking;
                 online_ar.is_physically_pushing=audio_push_contact;online_ar.is_generally_pushing=graph_pushing&&!is_biped(state);
@@ -13013,7 +13047,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const auto& online_lv=online_feet->record.velocities[15];const auto& online_rv=online_feet->record.velocities[19];
                     online_ar.foot_left_vel={f(online_lv[0]),f(online_lv[1]),f(online_lv[2]),0.f};online_ar.foot_right_vel={f(online_rv[0]),f(online_rv[1]),f(online_rv[2]),0.f};}
                 online_ar.is_deck_in_contact=audio_deck_impact>0.f;
-                {static std::array<std::array<float,6>,3> online_impact_ring{};static std::size_t online_impact_at=0;
+                {static std::array<std::array<float,6>,4> online_impact_ring{};static std::size_t online_impact_at=0; // UpdateAveragedCollisionInfo: the most of the last four frames
                     std::array<float,6> online_impacts{};
                     if(const auto* online_body=lab.skater();wipeout&&online_body){const auto& online_fb=wipeout->feedback;
                         for(std::size_t i=0;i<6;++i){const auto& online_rg=online_fb.regions[i];
