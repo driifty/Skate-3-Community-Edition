@@ -66,13 +66,16 @@ public:
             spray_.fill(0.f);
             foot_ = {};
             ground_.reset();
+            walk_from_.reset();
+            walk_speed_ = 0.f;
+            foot_events_.clear();
             forced_.reset();
             settle_ = true; // (switched on again: the setting's full amount at once)
             return due;
         }
         const float step = static_cast<float>(std::clamp(dt, 0.0, 0.25));
         const int setting = std::clamp(weather.kind, 0, weather_kinds - 1);
-        // what falls: snow, rain or a storm's rain; clear, cloudy and sunny skies drop nothing
+        // what falls: snow, rain or a storm's rain; clear, cloudy, sunny and after-rain skies drop nothing
         const int wanted = setting >= weather_kind_snow && setting <= weather_kind_storm ? setting : weather_kind_clear;
         const float intensity = std::clamp(weather.intensity, 0.1f, 1.f);
         frame_.intensity = intensity;
@@ -88,7 +91,10 @@ public:
         // Lying snow: a minute to cover at the heaviest, longer when light; melts in about 40 s. Wet ground: soaked in 20 s, dries in 90 s.
         const bool snowing = frame_.kind == 1, raining = frame_.kind >= 2;
         const float snow_target = snowing ? frame_.amount * (0.6f + 0.4f * intensity) : 0.f;
-        const float wet_target = raining ? frame_.amount * (0.7f + 0.3f * intensity) : 0.f;
+        // after rain (user, 2026-12-06: "after rain where theres like some puddles on the ground n shi but its not actually raining"):
+        // the ground stays wet with its puddles, a little short of a downpour's soak
+        const float after_rain = setting == weather_kind_after_rain ? 0.5f + 0.3f * intensity : 0.f; // (10: puddles, not a flood)
+        const float wet_target = std::max(raining ? frame_.amount * (0.7f + 0.3f * intensity) : 0.f, after_rain);
         frame_.snow = approach(frame_.snow, snow_target, frame_.snow < snow_target ? step * (0.4f + 0.6f * intensity) / 60.f : step / 40.f);
         wet_ = approach(wet_, wet_target, wet_ < wet_target ? step / 20.f : step / 90.f);
         // The sky: the overcast comes and goes in 8 s (as the fall does), a sunny day's light too; the clouds' look moves to the new
@@ -102,14 +108,14 @@ public:
             frame_.kind = wanted;
             frame_.amount = wanted ? 1.f : 0.f;
             frame_.snow = wanted == 1 ? 0.6f + 0.4f * intensity : 0.f;
-            wet_ = wanted >= 2 ? 0.7f + 0.3f * intensity : 0.f;
+            wet_ = wanted >= 2 ? 0.7f + 0.3f * intensity : after_rain;
             frame_.overcast = covered ? 1.f : 0.f;
             frame_.sunshine = setting == weather_kind_sunny ? 1.f : 0.f;
             if (covered) blend_look(sky_look(setting, intensity), 1.f);
         }
         frame_.time = std::fmod(frame_.time + step, 1200.f); // the drops' clock (kept small for the shader's precision)
-        splash(step, intensity);
         steps(step);
+        splash(step, intensity);
         // ---- lightning
         const bool storm = frame_.kind == 3 && frame_.amount > 0.5f;
         if (storm || forced_) {
@@ -198,6 +204,8 @@ private:
         case weather_kind_cloudy:
             return {tint({0.84f, 0.86f, 0.90f}, 1.f - 0.32f * i), 0.1f + 0.75f * i, 0.1f + 0.1f * i, 0.75f + 0.25f * i,
                     std::clamp(1.1f - 1.1f * i, 0.f, 1.f)};
+        case weather_kind_after_rain: // the rain's clouds breaking up: grey-white, the sun coming through, more of it the lighter
+            return {tint({0.78f, 0.80f, 0.85f}, 1.f - 0.25f * i), 0.25f + 0.45f * i, 0.15f, 0.75f + 0.2f * i, std::clamp(0.75f - 0.5f * i, 0.f, 1.f)};
         default: return {tint({0.58f, 0.60f, 0.64f}, 1.f - 0.25f * i), 0.75f + 0.2f * i, 0.25f, 0.8f + 0.2f * i, 0.f}; // rain
         }
     }
@@ -225,8 +233,9 @@ private:
             for (std::size_t c = 0; c < 3; ++c) d.position[c] += d.velocity[c] * step;
         }
         std::erase_if(drops_, [](const Drop& d) { return d.age >= d.life || d.position[1] < d.floor; });
-        const auto& w = frame_.wheels;
         const float wet = frame_.kind == 1 ? 0.f : wet_;
+        if (wet > 0.05f) foot_splash(wet, intensity);
+        const auto& w = frame_.wheels;
         if (!w.valid || wet <= 0.05f || step <= 0.f) { spray_.fill(0.f); return; }
         const float vx = w.velocity[0], vz = w.velocity[2];
         const float speed = std::sqrt(vx * vx + vz * vz);
@@ -249,6 +258,38 @@ private:
                 d.velocity = {vx * carry + out * az, lift, vz * carry - out * ax};
                 d.life = 0.3f + 0.35f * uniform();
                 d.size = 0.006f + 0.009f * uniform();
+                drops_.push_back(d);
+            }
+        }
+    }
+    // The feet on wet ground (user, 2026-12-06: "can we have it so that walking has a splashing effect"): a foot landing throws a ring
+    // of drops out and up round the sole, a foot pushing off kicks a few back behind it; more and higher the faster the walk (a jog,
+    // a run) and the wetter the ground. Under cover the drops' shader hides them, as it does the wheels' spray.
+    void foot_splash(float wet, float intensity) {
+        const float pace = std::clamp(walk_speed_ / 3.f, 0.f, 1.f); // 0 standing .. 1 a run (3 m/s)
+        for (const auto& e : foot_events_) {
+            const float count = (e.landing ? 10.f + 16.f * pace : 3.f + 8.f * pace) * wet * (0.7f + 0.3f * intensity);
+            for (int n = 0; n < static_cast<int>(count + uniform()); ++n) {
+                if (drops_.size() >= splash_most) return;
+                Drop d;
+                const float a = 6.2831853f * uniform();
+                const float ca = std::cos(a), sa = std::sin(a);
+                // along the sole (heading) and across it: a landing round the whole sole, a push-off from the toe
+                const float along = e.landing ? (uniform() - 0.5f) * 0.24f : 0.08f + 0.04f * uniform();
+                const float across = (uniform() - 0.5f) * 0.09f;
+                d.position = {e.centre[0] + e.heading[0] * along + e.heading[1] * across, e.ground + 0.01f,
+                              e.centre[1] + e.heading[1] * along - e.heading[0] * across};
+                d.floor = e.ground - 0.03f;
+                if (e.landing) {
+                    const float out = (0.35f + 0.9f * uniform()) * (0.6f + 0.6f * pace);
+                    d.velocity = {ca * out, (0.5f + 0.9f * uniform()) * (0.7f + 0.6f * pace), sa * out};
+                } else { // back behind the foot, a little to the sides
+                    const float back = (0.4f + 0.8f * uniform()) * (0.5f + 0.8f * pace), side = (uniform() - 0.5f) * 0.6f;
+                    d.velocity = {-e.heading[0] * back + e.heading[1] * side, (0.6f + 0.9f * uniform()) * (0.6f + 0.6f * pace),
+                                  -e.heading[1] * back - e.heading[0] * side};
+                }
+                d.life = 0.25f + 0.3f * uniform();
+                d.size = 0.006f + 0.010f * uniform();
                 drops_.push_back(d);
             }
         }
@@ -303,45 +344,94 @@ private:
     std::vector<Drop> drops_;
     std::array<float, 4> spray_{}; // each wheel's drops owed (fractions carried from frame to frame)
 
-    // The feet's plants (user, 2026-12-05: "footsteps for snow"): the ground under the walker is followed as the lowest toe seen (down at
-    // once, up at most 0.6 m/s: a step up); a foot is planted while its toe is within 3 cm of it. Each new plant (or a planted foot that
-    // slid 30 cm) leaves a footprint: the sole's centre between the foot part and the toe, headed from the one to the other, and which
-    // foot. The frame keeps the last 16. (Height only: the skater's walk and jog slide the stance foot a little, so its speed says nothing.)
+public:
+    // Where the sole lies against the solved pose's parts (HOST, measured on the player's skater: research/modding/WEATHER.md
+    // "Footprints"): its centre `sole_ahead` metres ahead of the midpoint between the foot part (the ankle) and the toe part, along
+    // the line from the one to the other.
+    static constexpr float sole_ahead = -0.06f;
+    // A down foot counts as settled (heel strike over, the sole flat) after this long: its print is made then.
+    static constexpr float settle_seconds = 0.08f;
+
+private:
+    // The feet's plants (user, 2026-12-05: "footsteps for snow"; 2026-12-06: "get the footsteps accurate to the walking"). When each foot
+    // is down comes from the game's own feet bytes (OffBoard 306 / 307: TU3's feet manager, the support test that starts the footstep
+    // sounds); without them (a test) a foot is down while its toe is within 3 cm of the ground under the walker, followed as the lowest
+    // toe (down at once, up at most 0.6 m/s: a step up). A print is made where the foot lies once it has been down settle_seconds, or
+    // as it lifts when it was down for less; a down foot that slid 30 cm leaves another. Each landing and push-off is also a splash
+    // event (foot_splash). The frame keeps the last 16 prints.
     struct FootState {
-        std::array<float, 3> print{};
-        bool planted = false, printed = false;
+        std::array<float, 3> print{}, toe{}, ankle{};
+        float down_for = 0.f;
+        bool down = false, printed = false;
     };
+    struct FootEvent {
+        std::array<float, 2> centre{}, heading{0.f, 1.f};
+        float ground = 0.f;
+        bool landing = true; // false: a push-off
+    };
+    static std::array<float, 2> heading_of(const std::array<float, 3>& toe, const std::array<float, 3>& ankle) {
+        float hx = toe[0] - ankle[0], hz = toe[2] - ankle[2];
+        const float len = std::sqrt(hx * hx + hz * hz);
+        if (len > 1e-3f) return {hx / len, hz / len};
+        return {0.f, 1.f};
+    }
+    static std::array<float, 2> sole_centre(const std::array<float, 3>& toe, const std::array<float, 3>& ankle) {
+        const auto h = heading_of(toe, ankle);
+        return {0.5f * (toe[0] + ankle[0]) + h[0] * sole_ahead, 0.5f * (toe[2] + ankle[2]) + h[1] * sole_ahead};
+    }
+    void footprint(std::size_t i, const std::array<float, 3>& toe, const std::array<float, 3>& ankle) {
+        HostWeatherFootprint p;
+        p.centre = sole_centre(toe, ankle);
+        p.heading = heading_of(toe, ankle);
+        p.id = ++footprint_id_;
+        p.left = i == 0;
+        frame_.footprints.push_back(p);
+        if (frame_.footprints.size() > 16) frame_.footprints.erase(frame_.footprints.begin());
+        foot_[i].print = toe;
+        foot_[i].printed = true;
+    }
     void steps(float step) {
+        foot_events_.clear();
         const auto& f = frame_.feet;
-        if (!f.walking || step <= 0.f) { foot_ = {}; ground_.reset(); return; }
+        if (!f.walking || step <= 0.f) { foot_ = {}; ground_.reset(); walk_from_.reset(); walk_speed_ = 0.f; return; }
         const float low = std::min(f.toe[0][1], f.toe[1][1]);
         ground_ = ground_ ? std::min(low, *ground_ + 0.6f * step) : low;
+        { // the walk's pace (for the splashes): the feet's midpoint, smoothed over about a stride
+            const std::array<float, 2> mid{0.25f * (f.toe[0][0] + f.toe[1][0] + f.heel[0][0] + f.heel[1][0]),
+                                           0.25f * (f.toe[0][2] + f.toe[1][2] + f.heel[0][2] + f.heel[1][2])};
+            if (walk_from_) {
+                const float dx = mid[0] - (*walk_from_)[0], dz = mid[1] - (*walk_from_)[1];
+                const float now = std::min(std::sqrt(dx * dx + dz * dz) / step, 12.f);
+                walk_speed_ += (now - walk_speed_) * std::min(1.f, step / 0.5f);
+            }
+            walk_from_ = mid;
+        }
         for (std::size_t i = 0; i < 2; ++i) {
             auto& s = foot_[i];
             const auto& toe = f.toe[i];
-            const bool planted = toe[1] - *ground_ < 0.03f;
-            if (planted) {
+            const auto& ankle = f.heel[i];
+            const bool down = f.has_down ? f.down[i] : toe[1] - *ground_ < 0.03f;
+            if (down) {
+                s.down_for = s.down ? s.down_for + step : 0.f;
+                if (!s.down) foot_events_.push_back({sole_centre(toe, ankle), heading_of(toe, ankle), toe[1], true});
+                s.toe = toe;
+                s.ankle = ankle;
                 const float px = toe[0] - s.print[0], pz = toe[2] - s.print[2];
-                if (!s.planted || !s.printed || px * px + pz * pz > 0.3f * 0.3f) {
-                    float hx = toe[0] - f.heel[i][0], hz = toe[2] - f.heel[i][2];
-                    const float len = std::sqrt(hx * hx + hz * hz);
-                    if (len > 1e-3f) { hx /= len; hz /= len; } else { hx = 0.f; hz = 1.f; }
-                    HostWeatherFootprint p;
-                    p.centre = {0.5f * (toe[0] + f.heel[i][0]), 0.5f * (toe[2] + f.heel[i][2])};
-                    p.heading = {hx, hz};
-                    p.id = ++footprint_id_;
-                    p.left = i == 0;
-                    frame_.footprints.push_back(p);
-                    if (frame_.footprints.size() > 16) frame_.footprints.erase(frame_.footprints.begin());
-                    s.print = toe;
-                    s.printed = true;
-                }
+                if ((!s.printed && s.down_for >= settle_seconds) || (s.printed && px * px + pz * pz > 0.3f * 0.3f)) footprint(i, toe, ankle);
+            } else if (s.down) { // lifting: a short touch is printed where it was; the push-off splashes
+                if (!s.printed) footprint(i, s.toe, s.ankle);
+                foot_events_.push_back({sole_centre(s.toe, s.ankle), heading_of(s.toe, s.ankle), s.toe[1], false});
+                s.printed = false;
+                s.down_for = 0.f;
             }
-            s.planted = planted;
+            s.down = down;
         }
     }
     std::array<FootState, 2> foot_{};
-    std::optional<float> ground_; // the ground under the walker (the lowest toe, followed)
+    std::vector<FootEvent> foot_events_;          // this frame's landings and push-offs (foot_splash)
+    std::optional<float> ground_;                 // the ground under the walker (the lowest toe, followed; without the feet bytes)
+    std::optional<std::array<float, 2>> walk_from_;
+    float walk_speed_ = 0.f;                       // m/s, smoothed
     std::uint32_t footprint_id_ = 0;
 };
 

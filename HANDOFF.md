@@ -1,3 +1,18 @@
+WEATHER: FOOTPRINTS FROM THE GAME'S FEET, SPLASHES OFF THE FEET, AFTER RAIN (2026-12-06, branch `weather-walk` from CE main db077d37,
+  worktree ..\.CLAUDE WORKSPACES\skate3-ce-weather; user: "can we have it so that walking has a splashing effect, and can we get the
+  footsteps accurate to the walking, can we also add a new weather thats after rain where theres like some puddles on the ground").
+- Footprints: when each foot is down now comes from the game's own feet bytes (OffBoard 306 left / 307 right: TU3's feet manager, the
+  footstep sounds' support test; main.cpp -> HostWeatherFeet::down). Printed once the foot has been down 0.08 s, or as it lifts; the
+  sole centre 6 cm back from the toe/foot parts' midpoint (WeatherSystem::sole_ahead, measured with fixed-camera shots of the user's
+  skater standing after a walk). SKATE3_WEATHER_FEET=1 logs WEATHER_FEET (each frame) and WEATHER_PRINT (each print).
+- Foot splashes (WeatherSystem::foot_splash): drops round a landing foot, a few kicked back at push-off, on wet ground (not snow), more
+  with the pace. Same drops / shader as the wheels' spray (no pack change).
+- After Rain (render::weather_kind_after_rain = 6; menu Clear / Sunny / Cloudy / After Rain / Rain / Thunderstorm / Snow; storage
+  after_rain; --weather after_rain): wet ground 0.5 + 0.3 x intensity with its puddles, nothing falls, clouds breaking up. Random odds
+  clear 21 cloudy 21 sunny 20 rain 15 after rain 10 storm 8 snow 5.
+- Checked: ctest weather_system (feet bytes, short touch, foot splashes, after rain) and mods_builtin; hidden walk runs in snow 10
+  (prints alternate L / R one per step, under the shoes), After Rain 6 / 10 shots, splashes visible off a running foot.
+
 A FAULTING JOYSTICK DRIVER NO LONGER KILLS THE LAUNCHER (OR THE GAME) (2026-12-05, branch `joystick-fault` from CE main
   bdc9d81f, worktree ..\.CLAUDE WORKSPACES\skate3-ce-input-delay; a tester's launcher crashed at start-up: main_window.refresh ->
   controllers_page.set_input_configs -> editor._automatic_draft -> devices.devices() line 401, "OSError: exception: access violation

@@ -2897,7 +2897,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(!(in>>v.x>>c1>>v.y>>c2>>v.z)||c1!=','||c2!=','||!std::isfinite(v.x)||!std::isfinite(v.y)||!std::isfinite(v.z))throw std::invalid_argument("expected X,Y,Z: "+text);return v;};
         float steer_degrees=profile.board?profile.board->truck_twist_angle_degrees:0.f;
         bool start_paused=false;
-        // ==== weather ==== test aids (research/modding/WEATHER.md): --weather KIND[,LEVEL] (clear / snow / rain / storm / cloudy / sunny, 1..10) over the
+        // ==== weather ==== test aids (research/modding/WEATHER.md): --weather KIND[,LEVEL] (clear / snow / rain / storm / cloudy / sunny / after_rain, 1..10) over the
         // Weather mod's setting, mods on or off; --weather-strike SECONDS[,METRES[,DEGREES]]: a lightning strike that many seconds
         // into the scene (the weather's clock), at that distance and bearing (from +z, about +y)
         std::optional<std::pair<int,float>> weather_arg;
@@ -3602,8 +3602,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if (arg == "--start-paused") { start_paused = true; continue; }
             if(arg=="--weather"&&i+1<argc){ // ==== weather ==== KIND[,LEVEL]
                 const std::string v=argv[++i];const auto comma=v.find(',');const std::string kind=v.substr(0,comma);
-                const int k=kind=="clear"?0:kind=="snow"?1:kind=="rain"?2:kind=="storm"||kind=="thunderstorm"?3:kind=="cloudy"?4:kind=="sunny"?5:-1;
-                if(k<0)throw std::invalid_argument("--weather expects clear, snow, rain, storm, cloudy or sunny[,1..10]: "+v);
+                const int k=kind=="clear"?0:kind=="snow"?1:kind=="rain"?2:kind=="storm"||kind=="thunderstorm"?3:kind=="cloudy"?4:kind=="sunny"?5:kind=="after_rain"||kind=="afterrain"?6:-1;
+                if(k<0)throw std::invalid_argument("--weather expects clear, snow, rain, storm, cloudy, sunny or after_rain[,1..10]: "+v);
                 const float level=comma==std::string::npos?5.f:std::stof(v.substr(comma+1));
                 weather_arg=std::pair{k,std::clamp(level,1.f,10.f)/10.f};continue;}
             if(arg=="--weather-dir"&&i+1<argc){weather_dirs.emplace_back(argv[++i]);continue;} // ==== weather ==== the Weather pack's folder
@@ -16017,12 +16017,27 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             const auto& t=rec[i?19:15][3];const auto& h=rec[i?20:16][3];
                             feet.toe[i]={t[0],t[1],t[2]};feet.heel[i]={h[0],h[1],h[2]};}
                         feet.walking=std::isfinite(feet.toe[0][0]+feet.toe[0][1]+feet.toe[0][2]+feet.toe[1][0]+feet.toe[1][1]+feet.toe[1][2]+
-                                                   feet.heel[0][0]+feet.heel[0][2]+feet.heel[1][0]+feet.heel[1][2]);}
+                                                   feet.heel[0][0]+feet.heel[0][2]+feet.heel[1][0]+feet.heel[1][2]);
+                        // when each foot is down: the game's own feet bytes (OffBoard 306 left / 307 right, TU3's feet manager: the
+                        // footstep sounds' support test), so the prints and splashes land with the steps heard (user, 2026-12-06:
+                        // "get the footsteps accurate to the walking")
+                        feet.down={publication.offboard.flags_306_307[0],publication.offboard.flags_306_307[1]};
+                        feet.has_down=true;
+                        static const bool feet_log=[]{char* v=nullptr;std::size_t n=0;const bool on=_dupenv_s(&v,&n,"SKATE3_WEATHER_FEET")==0&&v&&*v=='1';std::free(v);return on;}();
+                        if(feet_log)std::cout<<"WEATHER_FEET t "<<weather_clock<<" down "<<feet.down[0]<<feet.down[1]
+                                             <<" L toe "<<feet.toe[0][0]<<','<<feet.toe[0][1]<<','<<feet.toe[0][2]<<" ankle "<<feet.heel[0][0]<<','<<feet.heel[0][1]<<','<<feet.heel[0][2]
+                                             <<" R toe "<<feet.toe[1][0]<<','<<feet.toe[1][1]<<','<<feet.toe[1][2]<<" ankle "<<feet.heel[1][0]<<','<<feet.heel[1][1]<<','<<feet.heel[1][2]<<'\n';}
 #endif
                     weather_system.feet(feet);
                 }
                 const auto thunder=weather_system.update(weather_step,setting,{weather_cam.position.x,weather_cam.position.y,weather_cam.position.z});
                 const auto weather_frame=weather_system.frame();
+                { // diagnostic SKATE3_WEATHER_FEET=1: each new footprint (with the WEATHER_FEET lines above)
+                    static const bool on=[]{char* v=nullptr;std::size_t n=0;const bool o=_dupenv_s(&v,&n,"SKATE3_WEATHER_FEET")==0&&v&&*v=='1';std::free(v);return o;}();
+                    static std::uint32_t logged=0;
+                    if(on)for(const auto& p:weather_frame.footprints)if(p.id>logged){logged=p.id;
+                        std::cout<<"WEATHER_PRINT t "<<weather_clock<<" id "<<p.id<<(p.left?" L ":" R ")<<p.centre[0]<<','<<p.centre[1]<<" heading "<<p.heading[0]<<','<<p.heading[1]<<'\n';}
+                }
                 skate3::render::set_host_weather_frame(weather_frame);
                 const float sfx=menu?std::clamp(menu->game_settings().sfx_volume,0.f,1.f):1.f;
                 const auto right=weather_cam.right();

@@ -616,14 +616,14 @@ int main() {
                   graphics_panel_fits(),
               "Weather's page: Weather (Clear), Weather Intensity, Random Weather, Random Every (5 Minutes) within the viewport");
         press(assets::FeInput::down); // Weather
-        const std::pair<int, std::u16string_view> order[] = {{5, u"Sunny"}, {4, u"Cloudy"}, {2, u"Rain"}, {3, u"Thunderstorm"}, {1, u"Snow"}, {0, u"Clear"}};
+        const std::pair<int, std::u16string_view> order[] = {{5, u"Sunny"}, {4, u"Cloudy"}, {6, u"After Rain"}, {2, u"Rain"}, {3, u"Thunderstorm"}, {1, u"Snow"}, {0, u"Clear"}};
         bool in_order = true;
         for (const auto& [kind, name] : order) {
             press(assets::FeInput::right);
             in_order = in_order && render::host_lighting().weather.kind == kind && has(name);
             if (kind == 2) check(weather_storage().find("weather\ts:rain") != std::string::npos, "Rain is saved in the Weather mod's storage");
         }
-        check(in_order, "Right on Weather steps Sunny, Cloudy, Rain, Thunderstorm, Snow and round to Clear, each published");
+        check(in_order, "Right on Weather steps Sunny, Cloudy, After Rain, Rain, Thunderstorm, Snow and round to Clear, each published");
         press(assets::FeInput::right); // Sunny
         press(assets::FeInput::right); // Cloudy
         press(assets::FeInput::down); // Weather Intensity
@@ -639,7 +639,7 @@ int main() {
         press(assets::FeInput::left); // 2 Minutes
         check(has(u"2 Minutes") && weather_storage().find("random_minutes\tn:2") != std::string::npos, "Random Every 2 Minutes is saved");
         { // a long run of it: a change every 1.2 to 2.8 minutes, never the same twice running, snow rarely
-            std::array<int, 6> picks{};
+            std::array<int, 7> picks{};
             int changes = 0, last = render::host_lighting().weather.kind;
             bool repeat = false;
             double longest = 0, since = 0;
@@ -650,7 +650,7 @@ int main() {
                     if (line.find("random weather:") != std::string::npos) {
                         const int now = render::host_lighting().weather.kind;
                         repeat = repeat || now == last;
-                        ++picks[static_cast<std::size_t>(std::clamp(now, 0, 5))];
+                        ++picks[static_cast<std::size_t>(std::clamp(now, 0, 6))];
                         ++changes;
                         longest = std::max(longest, since);
                         since = 0;
@@ -658,7 +658,7 @@ int main() {
                     }
             }
             std::cout << "    random weather over 120000 s: " << changes << " changes; clear " << picks[0] << ", snow " << picks[1] << ", rain "
-                      << picks[2] << ", storm " << picks[3] << ", cloudy " << picks[4] << ", sunny " << picks[5] << '\n';
+                      << picks[2] << ", storm " << picks[3] << ", cloudy " << picks[4] << ", sunny " << picks[5] << ", after rain " << picks[6] << '\n';
             check(changes > 700 && changes < 1700 && longest <= 2.8 * 60 + 1 && !repeat, "Random Weather changes every 1.2 to 2.8 minutes, never to the same");
             check(std::all_of(picks.begin(), picks.end(), [](int n) { return n > 0; }) && picks[1] * 100 < changes * 10 &&
                       picks[1] * 2 < picks[2],
@@ -667,8 +667,8 @@ int main() {
         pump();
         tick(30);
         const int rolled = render::host_lighting().weather.kind;
-        static constexpr std::u16string_view kind_names[] = {u"Clear", u"Snow", u"Rain", u"Thunderstorm", u"Cloudy", u"Sunny"};
-        check(has(kind_names[static_cast<std::size_t>(std::clamp(rolled, 0, 5))]) && has(u"2 Minutes"),
+        static constexpr std::u16string_view kind_names[] = {u"Clear", u"Snow", u"Rain", u"Thunderstorm", u"Cloudy", u"Sunny", u"After Rain"};
+        check(has(kind_names[static_cast<std::size_t>(std::clamp(rolled, 0, 6))]) && has(u"2 Minutes"),
               "the open page shows the weather Random Weather changed to");
         press(assets::FeInput::up); // Random Weather
         press(assets::FeInput::left); // Off: the weather now stays
@@ -689,7 +689,7 @@ int main() {
         check(!render::host_lighting().weather.off && render::host_lighting().weather.kind == rolled, "switched on again: its weather back");
         open_mod(9);
         press(assets::FeInput::down); // Weather
-        for (int k = 0; k < 6 && render::host_lighting().weather.kind != 0; ++k) press(assets::FeInput::right); // back to Clear for the rest
+        for (int k = 0; k < 7 && render::host_lighting().weather.kind != 0; ++k) press(assets::FeInput::right); // back to Clear for the rest
         check(render::host_lighting().weather.kind == 0, "and back to Clear");
         pump();
 
