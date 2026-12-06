@@ -53,6 +53,12 @@ ONLINE: OTHER PLAYERS MOVE ON THIS GAME'S FRAME CLOCK, THE FRAMES CARRY THE TICK
   (a latch, strength over aud_contacts 3D399FE04952B425), the board-airborne rule (TU3 Air 438), the body impacts' four-frame
   maximum: landings 7 of 15 -> 9 of 9. OPEN: the board hit at a standing pop, because this port's physics reports no deck contact
   there (`SKATE3_DECK_TRACE=1`; it does on a rolling ollie); the local game misses that hit too.
+- A Skate 2 player's dark catch heard here (2026-12-06, user: the other player's "high pitched, sound that plays right at the end
+  of a darkcatch" was missing; research/ONLINE.md "the dark board from its tricks"): a 0.3.6 game sends no dark flag, so HOST: the
+  heard skater's dark board is worked out from its record's tricks (`*_darkcatch` / darkslide on, `darktolight*` / `darkslideout_*`
+  off; a sender that sets the bit is taken at its word). RUN beside the real Skate 2 game: inverted catches 0 -> 22, flick-out
+  scrapes 0 -> 11 for 11 dark catches. Also: the darkcatch landing plays within five updates after the darkcatch ends (TU3
+  sub_824B0DA8 / LandGround 824BAC14); Class_Treatment gets the jump height (KnownAir Air +200), not confirmed audible.
 - State: MERGED into CE main on the user's word (2026-12-06: "merge this into main ... im gonna make playtest"), not pushed. Test folder: .TESTING BUILDS\Skate 3 Community Edition - Online Sync.
 
 CIGARETTE SMOKE (2026-12-06, branch `cigarette-smoke` from CE main 36ef55f5, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user:
