@@ -413,3 +413,11 @@ San Vanelona); Windows logged AppHangB1 twice, so the game stopped responding (n
 - Other in-frame compiles: paint glow (ensure_paint_emission, paint_emission.frag: 1.7 KB of source) stays; it is small.
 - Also seen (not changed): starting the online game reads Skate 2's spatial index on the main thread (online_challenge::Host::
   load_skate2_own -> load_mission_spatial_index, 3.5 s without a frame).
+
+## 11. The online join freeze: a swapped skater no longer re-uploads the map (2026-12-06)
+
+User: "when joining a game or someone else join while your playing the game essentially freezes for a sec". Another player's skater
+swapped in (`DebugViewer::replace_extra_actors`) rebuilt and uploaded the whole scene on the game thread: University 531 / 547 ms.
+Now the skater model's part alone is replaced in place (`render::build_visual_model`, `VulkanRenderer::update_visual_model`): see
+research/ONLINE.md "The join freeze" for the design, the measurements and what is left. Diagnostics: `LIVE_UPLOAD` log lines (each
+swap's cost by step), `SKATE3_LIVE_UPLOAD=full` (the old whole upload), `--frame-timing` (`FRAME_SLOW` lines).

@@ -21756,7 +21756,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // ==== online ==== The other players' own skaters (online_looks.hpp). Each player's Recipe names its look
                     // (online/remote_look.hpp): a pro's marquee.big recipe, a created skater's profile text, or a Skate 2 game's
                     // character. One look is built at a time on a worker (as Party Play reads its pros), the finished ones go to
-                    // the viewer together (a swap rebuilds the scene's upload, so players who arrive together cost one rebuild),
+                    // the viewer together (a swap replaces the skater model's part of the scene's upload, so players who arrive together cost one),
                     // and a puppet stays hidden while its player's look is on its way. A look this game cannot build (a Skate 2
                     // player's without the Skate 2 data reader, a refused blob, a part set that does not read) is the stock skater.
                     if(online_look_board.size()){
