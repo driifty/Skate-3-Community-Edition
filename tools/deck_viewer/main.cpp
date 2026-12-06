@@ -27,6 +27,7 @@
 #include "skate3/assets/trick_guide.hpp" // ==== trick guide ==== the stage, ViewScene camera tracks and clips (research/TRICK_GUIDE.md)
 #include "skate3/assets/cas_set.hpp"
 #include "skate3/assets/custom_cosmetics.hpp" // ==== Custom Cosmetics ==== the packs folder (--cosmetics-dir)
+#include "skate3/assets/fx_art.hpp"          // ==== cigarette smoke ==== the smoke flipbook built into the game
 #include "skate3/assets/ropa.hpp" // ==== cloth / hair ==== the ROPA sidecars of the built skaters
 #include "../../viewer/src/character_scene_lighting.hpp"
 #include "graph_skater.hpp"
@@ -1816,6 +1817,54 @@ inline void physics_tick(skate3::viewer::DebugViewer& viewer,const std::string& 
 // ==== particles ==== the retail particle system (research/PARTICLES.md): the catalogue from the user's db.big (particleeffects*,
 // AudioSurfaceMap), the textures from miscboot.big particletextures.rx2, TU3's ParticlePresentation stepped once per game frame.
 // SKATE3_PARTICLES=0 turns it off (HOST A / B switch); SKATE3_PARTICLE_TRACE=1 prints a line per second.
+// ==== cigarette smoke ==== (HOST, user 2026-12-06: "make the cigerette model thats used in props always have a small smoke effect on it,
+// use a billboard card looping texture so its performant") one card a frame at the lit end of the prop worn at the lips (Dan Drehobl's
+// cigarette: DebugViewer::character_lip_prop_tip), standing upright, turned to the camera about the vertical, playing a looping
+// flipbook (assets/art/fx/cigarette_smoke.png: Unity Labs' CandleSmoke01, CC0, 20 x 4 frames) through the retail particle pass
+// (RibbonProgram::particle: alpha blended, depth tested, no depth write). The retail particles step at 30 Hz (every second tick): their
+// last quads are kept here so the card can be added every drawn frame and follow the head smoothly.
+namespace cigarette_smoke {
+inline std::uint32_t texture = ~0u;                      // the flipbook in the ribbon pass's texture table (per scene)
+inline std::vector<skate3::render::RibbonVertex> retail_quads;  // the retail particles' last quads and batches
+inline std::vector<skate3::render::RibbonBatch> retail_batches;
+inline bool shown = false;                                // the last frame sent drew the card
+inline std::optional<std::array<float, 3>> tip;           // the lip prop's lit end the last frame (the 30 Hz particle step adds it too)
+inline constexpr int kColumns = 20, kRows = 4, kFrames = 80;
+inline constexpr double kFps = 24.0;                      // 80 frames: a 3.3 s loop
+inline constexpr float kWidth = 0.2f, kHeight = 0.5f;     // metres: the frame's 51.2 x 128 px (0.4); the smoke column is about a fifth of the
+                                                          // frame's width (~4 cm here): smaller cards drew a line of a pixel or two at play distance
+// The card: its bottom middle at `tip` (the smoke rises from the bottom middle of each frame), its width along the camera's right
+// flattened onto the ground.
+template <class Camera>
+void append(const std::array<float, 3>& tip, const Camera& cam, std::vector<skate3::render::RibbonVertex>& out,
+            std::vector<skate3::render::RibbonBatch>& batches) {
+    const auto right = cam.right();
+    float rx = right.x, rz = right.z;
+    const float len = std::sqrt(rx * rx + rz * rz);
+    if (len < 1e-4f) { rx = 1.f; rz = 0.f; } else { rx /= len; rz /= len; }
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const int frame = static_cast<int>(std::fmod(seconds * kFps, static_cast<double>(kFrames)));
+    const float u0 = static_cast<float>(frame % kColumns) / kColumns, u1 = u0 + 1.f / kColumns;
+    const float v0 = static_cast<float>(frame / kColumns) / kRows, v1 = v0 + 1.f / kRows;
+    const float hx = rx * kWidth * .5f, hz = rz * kWidth * .5f;
+    const auto corner = [&](float side, float up, float u, float v) {
+        skate3::render::RibbonVertex c;
+        c.position[0] = tip[0] + hx * side; c.position[1] = tip[1] + kHeight * up; c.position[2] = tip[2] + hz * side;
+        c.uv[0] = u; c.uv[1] = v;
+        c.colour[0] = c.colour[1] = c.colour[2] = 1.f; c.colour[3] = .9f; // (the flipbook's colour and density are set at load)
+        c.texture = texture;
+        return c;
+    };
+    skate3::render::RibbonBatch batch;
+    batch.first_vertex = static_cast<std::uint32_t>(out.size());
+    batch.program = skate3::render::RibbonProgram::particle;
+    batch.wrapped = false; // (clamped: no bleed from the next frame)
+    const auto bl = corner(-1.f, 0.f, u0, v1), br = corner(1.f, 0.f, u1, v1), tl = corner(-1.f, 1.f, u0, v0), tr = corner(1.f, 1.f, u1, v0);
+    for (const auto& c : {bl, br, tr, bl, tr, tl}) out.push_back(c);
+    batch.vertex_count = 6;
+    batches.push_back(batch);
+}
+} // namespace cigarette_smoke
 namespace particles_rt {
 namespace pr = skate3::viewer::particles;
 inline std::optional<skate3::assets::ParticleCatalog> catalog;
@@ -6229,6 +6278,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         else std::cout<<"PARTICLES texture "<<d->texture<<" ("<<d->name<<", type "<<t<<") is not in particletextures.rx2: not drawn (PROVISIONAL, TU3 draws its missing-texture asset)\n";}
                     std::cout<<"PARTICLES textures: "<<loaded<<" from miscboot.big particletextures.rx2\n";}
             }catch(const std::exception& e){std::cout<<"PARTICLES textures unavailable: "<<e.what()<<'\n';}
+            cigarette_smoke::texture=~0u;cigarette_smoke::retail_quads.clear();cigarette_smoke::retail_batches.clear();cigarette_smoke::shown=false;cigarette_smoke::tip.reset();
+            if(menu)if(auto smoke=assets::decode_image_memory(assets::fx_art_file("cigarette_smoke.png"))){ // ==== cigarette smoke ==== the flipbook
+                // the file is a sheer mid grey (straight alpha, its median 12 / 255; grey ~99 where it is denser): a card of it vanished at
+                // play distance (hidden runs 2026-12-06). Lightened toward white and its alpha x 2.5, here, so the shipped file stays the CC0 one
+                for(std::size_t i=0;i+3<smoke->rgba.size();i+=4){
+                    for(std::size_t k=0;k<3;++k)smoke->rgba[i+k]=static_cast<std::uint8_t>(smoke->rgba[i+k]+(255-smoke->rgba[i+k])*0.55f);
+                    smoke->rgba[i+3]=static_cast<std::uint8_t>(std::min(255.f,smoke->rgba[i+3]*2.5f));}
+                smoke->name="cigarette_smoke";cigarette_smoke::texture=menu->add_texture(std::move(*smoke));std::cout<<"CIGARETTE_SMOKE flipbook loaded (texture "<<cigarette_smoke::texture<<")\n";}
             if(options.game_big_dir&&lw_system)try{ // ==== peds ==== ChaseArrowMan's four arrows (825D6EC0: arrow_warn / arrow_chase / arrow_tired /
                 // arrow_giveup .Texture), the retail fedynamic.big's arrow_*.rx2, read in place
                 const assets::BigArchive fe(*options.game_big_dir/"fedynamic.big");
@@ -12685,6 +12742,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 P.update(pc,&s,{},dmos,2.f/60.f);
                 std::vector<render::RibbonVertex> quads;std::vector<render::RibbonBatch> batches;
                 P.manager.build(pc,particles_rt::texture_of,quads,batches);
+                cigarette_smoke::retail_quads=quads;cigarette_smoke::retail_batches=batches; // ==== cigarette smoke ==== (the card goes on top every frame)
+                if(cigarette_smoke::tip)cigarette_smoke::append(*cigarette_smoke::tip,viewer.camera(),quads,batches); // (and here: whichever sends last)
                 viewer.set_particles(std::move(quads),std::move(batches));
                 }
                 if(presented&&particles_rt::trace()&&++particles_rt::frames%30==0)
@@ -22195,6 +22254,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(park_editor::hand&&park_editor::hand->active())viewer.set_character_joint_poses({}); // the editor: the skater is unspawned
                 else if(!nis_player_joints.empty())viewer.set_character_joint_poses(std::move(nis_player_joints)); // ==== cutscenes ==== the player in the cast
                 else viewer.set_character_joint_poses(std::move(joints));
+                { // ==== cigarette smoke ==== the card at the lip prop's lit end, this frame (the retail particles' last quads under it)
+                    const auto smoke_tip=cigarette_smoke::texture!=~0u?viewer.character_lip_prop_tip():std::nullopt;
+                    cigarette_smoke::tip=smoke_tip;
+                    if(smoke_tip||cigarette_smoke::shown){
+                        auto smoke_quads=cigarette_smoke::retail_quads;auto smoke_batches=cigarette_smoke::retail_batches;
+                        if(smoke_tip){cigarette_smoke::append(*smoke_tip,viewer.camera(),smoke_quads,smoke_batches);if(!cigarette_smoke::shown)std::cout<<"CIGARETTE_SMOKE card at "<<(*smoke_tip)[0]<<','<<(*smoke_tip)[1]<<','<<(*smoke_tip)[2]<<" ("<<smoke_quads.size()<<" particle vertices)\n";}
+                        viewer.set_particles(std::move(smoke_quads),std::move(smoke_batches));
+                        cigarette_smoke::shown=smoke_tip.has_value();}
+                }
             }
             if(lab.skater()&&(character_part.empty()||wire_volumes)){const auto actor_volumes=lab.skater()->volumes();for(unsigned i=1;i<26;++i){if(i>=24&&!wire_volumes)continue;const auto& current=lab.skater()->state.parts[i].body;const auto pose=viewer::host::interpolate_body(previous_actor[i],current,alpha,100+i);draw_volume(draw,actor_volumes[i],i<24?debug_colour::cyan:debug_colour::yellow,current,pose);}}
 #endif

@@ -134,6 +134,18 @@ add_custom_command(
   COMMENT "Other page card -> other_panel_art.cpp"
   VERBATIM)
 target_sources(skate3_assets PRIVATE "${SKATE3_OTHER_PANEL_SOURCE}")
+# ==== cigarette smoke ==== the Community Edition's effect art (art/fx/*.png: the cigarette prop's smoke flipbook, Unity Labs' CC0
+# CandleSmoke01; credits in art/fx/README.md), built into the game the same way (fx_art_file() in fx_art.hpp).
+set(SKATE3_FX_ART_DIR "${CMAKE_CURRENT_LIST_DIR}/art/fx")
+set(SKATE3_FX_ART_SOURCE "${CMAKE_CURRENT_BINARY_DIR}/generated/fx_art.cpp")
+add_custom_command(
+  OUTPUT "${SKATE3_FX_ART_SOURCE}"
+  COMMAND "${CMAKE_COMMAND}" "-DDIR=${SKATE3_FX_ART_DIR}" "-DGLOB=*.png" "-DOUTPUT=${SKATE3_FX_ART_SOURCE}"
+          -DNAMESPACE=skate3::assets -DFUNCTION=fx_art_file -P "${CMAKE_CURRENT_LIST_DIR}/../cmake/embed_files.cmake"
+  DEPENDS "${SKATE3_FX_ART_DIR}/cigarette_smoke.png" "${CMAKE_CURRENT_LIST_DIR}/../cmake/embed_files.cmake"
+  COMMENT "Effect art -> fx_art.cpp"
+  VERBATIM)
+target_sources(skate3_assets PRIVATE "${SKATE3_FX_ART_SOURCE}")
 # Unity's crunch transcoder (third_party/crunch, zlib licence): Skater XL maps' Crunched textures (src/unity_crunch.cpp only)
 set_source_files_properties(src/unity_crunch.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/crunch")
 # The Replay Editor's take (replay/take: keys, channels, the ICE camera): the trick guide reads the retail game's takes into it.

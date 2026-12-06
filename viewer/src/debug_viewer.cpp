@@ -933,6 +933,10 @@ struct DebugViewer::Impl {
     std::vector<assets::SkateVertex> posed_board;
     std::optional<assets::SkaterModel> character; // GPU material ids, after the board
     std::vector<Mat4> character_poses;
+    // ==== cigarette smoke ==== character_lip_prop_tip's part, found once per character model (its vertex array): the joint and the
+    // bind-space point of the lip prop's lit end, or none
+    const void* lip_prop_model = nullptr; std::size_t lip_prop_vertices = 0;
+    std::optional<std::pair<std::size_t, std::array<float, 3>>> lip_prop_tip;
     // Living world actors (ViewerOptions::extra_actor_models): the shared bundle (GPU material ids, like
     // `character`), the latest poses and, once needed, the collapsed vertices that hide the instance. Their slices of
     // posed_board persist between frames: an instance is re-skinned only when set_extra_actor_poses changed it (`dirty`).
@@ -4332,6 +4336,75 @@ void DebugViewer::set_character_joint_poses(std::vector<Mat4> poses) {
     impl_->character_poses = std::move(poses);
 }
 void DebugViewer::set_character_hand_curl(float radians) { impl_->character_hand_curl = radians; }
+std::optional<std::array<float, 3>> DebugViewer::character_lip_prop_tip() const {
+    const auto& c = impl_->character;
+    if (!c || !c->skin || impl_->character_poses.empty()) return std::nullopt;
+    const auto& m = *c;
+    const auto& skin = *m.skin;
+    if (impl_->lip_prop_model != m.vertices.data() || impl_->lip_prop_vertices != m.vertices.size()) { // a new model: find the part
+        impl_->lip_prop_model = m.vertices.data();
+        impl_->lip_prop_vertices = m.vertices.size();
+        impl_->lip_prop_tip.reset();
+        const auto upper = [](std::string s) { for (auto& ch : s) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch))); return s; };
+        const auto lip = [&](std::size_t j) {
+            if (j >= skin.joint_names.size()) return false;
+            const auto n = upper(skin.joint_names[j]);
+            return n.find("LIP") != std::string::npos || n.find("MOUTH") != std::string::npos;
+        };
+        const auto dominant = [&](std::size_t v) {
+            std::size_t best = 0; float weight = -1.f;
+            for (std::size_t k = 0; k < 4; ++k) if (skin.weights[v][k] > weight) { weight = skin.weights[v][k]; best = skin.joints[v][k]; }
+            return best;
+        };
+        const auto bind_position = [&](std::size_t j) { // the joint's bind position: the inverse bind's inverse (column-major, affine)
+            const auto& ib = skin.inverse_bind[j];
+            const float a = ib[0], b = ib[4], cc = ib[8], d = ib[1], e = ib[5], f = ib[9], g = ib[2], h = ib[6], i = ib[10];
+            const float det = a * (e * i - f * h) - b * (d * i - f * g) + cc * (d * h - e * g);
+            if (std::abs(det) < 1e-12f) return std::array<float, 3>{};
+            const float s = 1.f / det;
+            const float r[3][3] = {{(e * i - f * h) * s, (cc * h - b * i) * s, (b * f - cc * e) * s},
+                                   {(f * g - d * i) * s, (a * i - cc * g) * s, (cc * d - a * f) * s},
+                                   {(d * h - e * g) * s, (b * g - a * h) * s, (a * e - b * d) * s}};
+            std::array<float, 3> out{};
+            for (int row = 0; row < 3; ++row) out[static_cast<std::size_t>(row)] = -(r[row][0] * ib[12] + r[row][1] * ib[13] + r[row][2] * ib[14]);
+            return out;
+        };
+        // the parts by the material their vertices carry (the uploaded model's ids: the bundle's own plus a base, so not its names)
+        std::map<std::uint32_t, std::vector<std::size_t>> parts;
+        if (skin.joints.size() == m.vertices.size() && skin.weights.size() == m.vertices.size())
+            for (std::size_t v = 0; v < m.vertices.size(); ++v) parts[m.vertices[v].material].push_back(v);
+        static const bool trace = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_LIP_PROP_TRACE") == 0 && v; std::free(v); return on; }();
+        for (const auto& [material, part] : parts) {
+            std::set<std::size_t> joints;
+            std::size_t at_lips = 0;
+            for (const auto v : part) { const auto j = dominant(v); joints.insert(j); at_lips += lip(j) && j < skin.inverse_bind.size(); }
+            if (trace) {
+                std::cout << "LIP_PROP_TRACE material id " << material << ": " << part.size() << " vertices, " << at_lips << " on lip / mouth joints:";
+                std::size_t shown = 0;
+                for (const auto j : joints) if (shown++ < 6) std::cout << ' ' << (j < skin.joint_names.size() ? skin.joint_names[j] : std::string("?"));
+                std::cout << '\n';
+            }
+            if (impl_->lip_prop_tip || at_lips != part.size()) continue; // every vertex at the lips: a prop held there
+            std::array<float, 3> mouth{};
+            for (const auto j : joints) { const auto b = bind_position(j); for (std::size_t k = 0; k < 3; ++k) mouth[k] += b[k] / static_cast<float>(joints.size()); }
+            std::size_t tip = part.front(); float farthest = -1.f;
+            for (const auto v : part) {
+                float d2 = 0.f;
+                for (std::size_t k = 0; k < 3; ++k) { const float dk = m.vertices[v].position[k] - mouth[k]; d2 += dk * dk; }
+                if (d2 > farthest) { farthest = d2; tip = v; }
+            }
+            const auto& t = m.vertices[tip].position;
+            impl_->lip_prop_tip = std::pair{dominant(tip), std::array<float, 3>{t[0], t[1], t[2]}};
+            std::cout << "CIGARETTE_SMOKE the lip prop (material id " << material << ", " << part.size() << " vertices on " << joints.size()
+                      << " lip joints): its end " << std::sqrt(farthest) * 100.f << " cm from them, on joint " << skin.joint_names[dominant(tip)] << '\n';
+        }
+    }
+    if (!impl_->lip_prop_tip || impl_->lip_prop_tip->first >= impl_->character_poses.size()) return std::nullopt;
+    const auto& pose = impl_->character_poses[impl_->lip_prop_tip->first]; // bind space -> world (column-major)
+    const auto& b = impl_->lip_prop_tip->second;
+    return std::array<float, 3>{pose[0] * b[0] + pose[4] * b[1] + pose[8] * b[2] + pose[12], pose[1] * b[0] + pose[5] * b[1] + pose[9] * b[2] + pose[13],
+                                pose[2] * b[0] + pose[6] * b[1] + pose[10] * b[2] + pose[14]};
+}
 std::size_t DebugViewer::extra_actor_count() const { return impl_->extra_actors.size(); }
 // Rigid bundles report one pose slot per body ("body0".."bodyN", no parents, identity binds).
 std::vector<std::string> DebugViewer::extra_actor_joint_names(std::size_t i) const {

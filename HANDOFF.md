@@ -1,3 +1,14 @@
+CIGARETTE SMOKE (2026-12-06, branch `cigarette-smoke` from CE main 36ef55f5, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user:
+  "make the cigerette model thats used in props always have a small smoke effect on it, use a billboard card looping texture so its
+  performant, just find one on the internet"). Details: research/CREATE_A_SKATER.md "the cigarette's smoke".
+- The Props item Dan Drehobl Cigarette smokes: one looping card a frame at its lit end (DebugViewer::character_lip_prop_tip, main.cpp
+  cigarette_smoke, the retail particle pass). Art: Unity Labs' CC0 CandleSmoke01 flipbook, assets/art/fx/cigarette_smoke.png (README
+  there), embedded with cmake/embed_files.cmake (fx_art_file).
+- RUN: hidden University runs with the cigarette in the saved skater (record.txt backed up and restored): the part found (50 vertices,
+  6.3 cm from LeftLowerLip), the wisp rising past the head from the game camera. ctest -E world_query_candidate 244/244.
+- Not covered: Call Skater, online players and Free Play pros (only the drawn player skater).
+- State: merged into CE main on the user's "Commit to main" (2026-12-06). Not pushed. Playtest not rebuilt.
+
 ITEM-STREAMING TAKEN BACK OUT OF CE MAIN (2026-12-06, CE main session; user: "ye take it out its not been added to the server MB, in
   future if i say merge all dont include that ill merge that explicitly").
 - The 2026-12-05 "merge all work into main" took in item-streaming (5f1a3f6c, branch tip 1ef310cf) despite the hold in its entry below
