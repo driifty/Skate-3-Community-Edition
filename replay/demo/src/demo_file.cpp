@@ -132,7 +132,7 @@ std::vector<std::uint8_t> unpack(std::span<const std::uint8_t> packed, std::size
 }
 
 bool save(const std::filesystem::path& path, const Header& header, std::span<const Row> rows, std::span<const Teleport> teleports,
-          std::span<const std::uint8_t> track, std::string* error) {
+          std::span<const Note> notes, std::span<const std::uint8_t> track, std::string* error) {
     try {
         const auto raw = encode_rows(rows, header.clip, header.checks_every);
         const auto packed = pack(raw);
@@ -148,6 +148,7 @@ bool save(const std::filesystem::path& path, const Header& header, std::span<con
             out << "S3DEMO " << format_version << '\n';
             write_header_lines(out, header);
             for (const auto& t : teleports) if (t.tick < rows.size()) write_teleport(out, t);
+            for (const auto& n : notes) if (n.tick < rows.size()) write_note(out, n);
             out << "data lzms " << raw.size() << ' ' << packed.size() << '\n';
             out.write(reinterpret_cast<const char*>(packed.data()), static_cast<std::streamsize>(packed.size()));
             out << '\n';

@@ -1,3 +1,23 @@
+ONLINE RUNS PLAY BACK: A ROUND'S HOLD, TELEPORTS, LIMIT, SET AND PLAY AREA ARE IN THE DEMO; RENDER PROGRESS ENDS (2026-12-06, branch
+  `demo-playback` from CE main db077d37, worktree ..\.CLAUDE WORKSPACES\skate3-ce-demo-playback; user: "playback of runs failed this
+  clip is not cheated and yet failed anyway", "when rendering it gets stuck on the last 2-5 seconds", "the desync seems to happen
+  wayyy more in party play/online"). Details: research/DEMO_FILES.md "Round events: online runs re-run".
+- Cause: the user's clip was an F10 last run of an online Spot Battle (Skate 2's Funpark, Infinite Rounds). Render Video / Validate
+  re-run a demo, and the round's hold of the skater (ForceBrake + neutral pad, 990..1260), its teleport's tick (asked inside a tick,
+  noted a tick early) were not in the file: the re-run differed from tick 990 (the video: bails into fences). No sim change since
+  the recording (the same build; the user's 10:28 free-skate clip verifies on this branch).
+- Fix: round events in demo files (replay::demo::Note, "e <tick> <kind> <value>": hold, bail_limit, round_set, bounds, online),
+  recorded per tick and applied at the same places in a playback; a teleport asked during a recorded tick is noted on the next
+  tick. Online runs are no longer tainted "an online game". Party Play still is (other players / shapes / turns not in demos).
+- Render: with online speed on a video frame is 2.05 ticks, the progress counted 2.0 (stopped at 97.6%): render_expected / 1.025.
+- RUN (hidden, scratch profiles, the user's config / cosmetics copied, never their folder): the user's run with its three round
+  events (test aid SKATE3_DEMO_TEST_NOTES, then a repaired copy): VERIFIED 3360/3360 (before: differs from 990). Local-server
+  online recordings (one client, --online-start-alone, Infinite Rounds, a scripted pad, --demo-record): University ots_univ_01_ol
+  VERIFIED 14522 ticks (before the "online" event: differed at 4003, a street bin an online game hides), San Vanelona
+  f_1a_28_ots_svm05_funpark_ol VERIFIED 14522 ticks. Plain clip_long recording VERIFIED 2521. Render of the user's run: 1355 of
+  1354 expected frames (before 1355 of 1388).
+- State: committed on `demo-playback`, not merged, not pushed.
+
 A FAULTING JOYSTICK DRIVER NO LONGER KILLS THE LAUNCHER (OR THE GAME) (2026-12-05, branch `joystick-fault` from CE main
   bdc9d81f, worktree ..\.CLAUDE WORKSPACES\skate3-ce-input-delay; a tester's launcher crashed at start-up: main_window.refresh ->
   controllers_page.set_input_configs -> editor._automatic_draft -> devices.devices() line 401, "OSError: exception: access violation

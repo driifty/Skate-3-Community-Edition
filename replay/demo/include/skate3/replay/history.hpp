@@ -30,6 +30,7 @@ public:
         header_ = std::move(header);
         rows_.clear();
         events_.clear();
+        notes_.clear();
         taint_.reset();
         clip_from_.reset();
         on_ = true;
@@ -41,6 +42,9 @@ public:
     // The row of a tick (nullptr past the end): the controller cam shows a tick's inputs.
     const Row* row(std::uint64_t tick) const { return tick < rows_.size() ? &rows_[static_cast<std::size_t>(tick)] : nullptr; }
     void note(const Teleport& event) { events_.push_back(event); }
+    // A round event (Note) of this tick: an online round's hold, wipeout limit, set, play area.
+    void note(Note event) { notes_.push_back(std::move(event)); }
+    const std::vector<Note>& notes() const { return notes_; }
     // A "set" line of the header changed during the run (the Realistic Mod's "realistic_changes": each change with its tick, so a
     // clip that crosses it plays back with it).
     void set_setting(std::string key, std::string value) { header_.set(std::move(key), std::move(value)); }
@@ -72,10 +76,11 @@ public:
         Header header;
         std::vector<Row> rows;
         std::vector<Teleport> events;
+        std::vector<Note> notes;
     };
     std::optional<ClipCopy> copy_clip(std::uint64_t from, std::uint64_t to) const {
         if (!on_ || to <= from || to > rows_.size()) return std::nullopt;
-        ClipCopy c{header_, std::vector<Row>(rows_.begin(), rows_.begin() + static_cast<std::ptrdiff_t>(to)), events_};
+        ClipCopy c{header_, std::vector<Row>(rows_.begin(), rows_.begin() + static_cast<std::ptrdiff_t>(to)), events_, notes_};
         c.header.clip = std::make_pair(from, to);
         if (taint_ && taint_->first < to) c.header.unverifiable = taint_->second;
         return c;
@@ -85,7 +90,7 @@ public:
         Saved out;
         out.unverifiable = c.header.unverifiable;
         const auto began = std::chrono::steady_clock::now();
-        out.ok = demo::save(file, c.header, c.rows, c.events, track, &out.error);
+        out.ok = demo::save(file, c.header, c.rows, c.events, c.notes, track, &out.error);
         std::error_code size_error;
         if (out.ok) out.bytes = skate3::io::file_size(file, size_error);
         out.milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
@@ -119,6 +124,7 @@ private:
     Header header_;
     std::vector<Row> rows_;
     std::vector<Teleport> events_;
+    std::vector<Note> notes_;
     std::optional<std::pair<std::uint64_t, std::string>> taint_;
     std::optional<std::uint64_t> clip_from_;
 };

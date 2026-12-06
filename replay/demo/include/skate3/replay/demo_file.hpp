@@ -39,7 +39,9 @@
 //   clip <from> <to>               the ticks the clip shows, [from, to) (playback runs the ticks before `from` unseen)
 //   checks <n>                     outside the clip a tick's checksum is kept every n ticks (inside: every tick)
 //   unverifiable <reason>          something in the run a re-run cannot repeat (the clip still plays from its track)
-// then the events ("e" lines), and the ticks in binary, packed with LZMS (Windows' Compression API):
+// then the events ("e" lines: the teleports, and since 2026-12-06 the round events "e <tick> <kind> <value>": hold 1|0,
+// bail_limit <hex float>|-, round_set <challenge>|<hull,hull...> or -, bounds <place>|-; see Note), and the ticks in binary,
+// packed with LZMS (Windows' Compression API):
 //   data lzms <raw bytes> <packed bytes>, a newline, the packed bytes, a newline
 //   track lzms <raw bytes> <packed bytes> ...   (optional) the clip's presentation track (replay_track.hpp)
 //   end <ticks>
@@ -87,6 +89,15 @@ struct Teleport {
     bool on_board{};                    // the host's manual on-board request that goes with it
     bool operator==(const Teleport&) const = default;
 };
+// v2: a fact from outside the simulation that changes the run from a tick on, as a teleport does: an online round's hold on the
+// skater ("hold 1" / "hold 0"), its wipeout limit, its set pieces, its play area (research/DEMO_FILES.md "Round events"). A
+// playback applies each before its tick runs. "e <tick> <kind> <value>" (the value is the rest of the line; a build that does
+// not know the kind skips it).
+struct Note {
+    std::uint64_t tick{};
+    std::string kind, value;
+    bool operator==(const Note&) const = default;
+};
 struct Header {
     std::string build = "dev", map, physics = "easy", spawn, yaw, profile;
     bool living_world = false;
@@ -109,6 +120,7 @@ struct File {
     Header header;
     std::vector<Row> rows;
     std::vector<Teleport> teleports;
+    std::vector<Note> notes; // v2: the round events (Note), in tick order
     bool complete = false; // the "end" line was there
     std::vector<std::uint8_t> track; // v2: the clip's presentation track (unpacked), empty when the file has none
     int version = format_version;    // the file's format (1: text ticks, every row with its camera basis)
@@ -143,7 +155,7 @@ std::vector<std::uint8_t> unpack(std::span<const std::uint8_t> packed, std::size
 // A v2 file: the header (its clip, checks and unverifiable lines included), the events before the last row, the ticks, the
 // presentation track (may be empty). Written to <path>.part and renamed: a file appears whole or not at all.
 bool save(const std::filesystem::path& path, const Header& header, std::span<const Row> rows, std::span<const Teleport> teleports,
-          std::span<const std::uint8_t> track, std::string* error = nullptr);
+          std::span<const Note> notes, std::span<const std::uint8_t> track, std::string* error = nullptr);
 
 inline std::uint32_t bits(float v) { return std::bit_cast<std::uint32_t>(v); }
 inline float from_bits(std::uint32_t v) { return std::bit_cast<float>(v); }
@@ -151,6 +163,11 @@ inline void write_teleport(std::ostream& out, const Teleport& t) {
     out << "e " << t.tick << " teleport" << std::hex;
     for (const float v : t.transform) out << ' ' << bits(v);
     out << std::dec << ' ' << t.stance << ' ' << (t.offboard ? 1 : 0) << ' ' << std::hex << bits(t.score) << std::dec << ' ' << (t.on_board ? 1 : 0) << '\n';
+}
+inline void write_note(std::ostream& out, const Note& n) {
+    out << "e " << n.tick << ' ' << n.kind;
+    if (!n.value.empty()) out << ' ' << n.value;
+    out << '\n';
 }
 
 // FNV-1a 64 over 32-bit words: the per-tick checksum's mix, and the profile text's identity.
@@ -330,7 +347,13 @@ inline File read(const std::filesystem::path& path, bool header_only = false) {
             Teleport t;
             std::string what;
             row >> t.tick >> what;
-            if (what != "teleport") continue; // a newer build's event
+            if (!row) fail(number, "an event is damaged");
+            if (what != "teleport") { // a round event (Note); the playback applies the kinds it knows
+                Note n{t.tick, what, {}};
+                std::getline(row >> std::ws, n.value);
+                file.notes.push_back(std::move(n));
+                continue;
+            }
             row >> std::hex;
             for (float& v : t.transform) {
                 std::uint32_t w{};

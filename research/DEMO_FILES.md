@@ -600,6 +600,44 @@ its clips, the video writer, the export settings). Namespaces `skate3::replay`, 
 main.cpp keeps the game's side (the header from the game's state, the ticks, playback, the render loop). The shared per-tick
 capture online uses is online's own (the Rust port's replay frames in `online/`), so nothing there moved.
 
+### Round events: online runs re-run (2026-12-06)
+
+The user: "demos are broken ... playback of runs failed this clip is not cheated and yet failed anyway", then "it also seems to be
+when rendering it gets stuck on the last 2-5 seconds, but the desync seems to happen wayyy more in party play/online". The clip:
+an F10 "last run" of an online Spot Battle in San Vanelona (Infinite Rounds), recorded and rendered on the same build (525332).
+
+Why it failed. Render Video and Validate re-run the demo in a headless copy (only Load Demo shows the recorded frames), and an
+online round does things to this game's skater from outside the simulation that the file did not keep, so the re-run was another
+run (the video: the skater bailing into fences). Measured on that file (hidden `--demo-verify`, the user's config and cosmetics
+copied so his own skater builds): the first tick that differs was 990 of 3360, with a neutral pad from 576 to 1260 (the player
+waiting). Adding what the round did, one thing at a time (test aid `SKATE3_DEMO_TEST_NOTES`): a hold from 990 -> differs at 1019
+(the round's teleport); that teleport one tick later (`SKATE3_DEMO_TEST_TELEPORT_SHIFT=1@1000`) -> differs at 1260 (the player's
+first A press: still held); the hold released at 1260 (1080 / 1140 / 1200 / 1240 differ at their own tick) -> NO difference over
+all 3360 ticks. The run was clean; the round's hold (4.5 s, 990..1260) and the teleport's tick were all that was missing.
+
+What a round does to the local skater (main.cpp), now kept as round events (`replay::demo::Note`, "e <tick> <kind> <value>"):
+
+| kind | what | recorded | applied in a playback |
+| --- | --- | --- | --- |
+| `hold 1/0` | the scripts' pin (and Party Play's held, spectating in free skate): ForceBrake + a neutral pad and no push / steer / brake | the value control_tick ran with | control_tick |
+| `bail_limit <hex>/-` | the round's wipeout limit (wipeout_owner turn_bail_limit) | as the tick starts (the wipeout reads it before the round steps) | before the tick |
+| `round_set <challenge>/<hulls>` or `-` | a Skate 2 round's set objects (dropper props) and its hull geometry (mission hulls) | where the round's set is read | the same two places |
+| `bounds <place>/-` | the online play area: the out-of-bounds return (State69) and the respawn position filter | as the tick starts (the frame's) | before the tick (`online_bounds_load`, `RespawnOwner::play_bounds`) |
+| `online 1/0` | in an online game: no street props on a Skate 3 map (world_dmo_census), no career challenges | after the tick (the props' census reads the frame's) | the census, mission_host |
+
+And the round's teleports themselves were noted on the wrong tick: a round asks for one INSIDE a tick (online_host->sim_tick,
+after the tick took its checkpoint reply, Processed2468 bit 1), so the next tick takes it; the file said the asking tick and a
+playback put it in a tick early. A teleport asked during a recorded tick (`demo_ticking`) is now noted on the next tick. (One asked
+between ticks, the round's idle steps while the game is held, keeps its tick: shifting every teleport of the user's file broke
+tick 59.)
+
+An online run is no longer tainted "an online game" (files of older builds still are). Party Play still is: its other players,
+their shapes and turns are not in a demo yet.
+
+Render "stuck on the last seconds": with online speed on (the playtest's default) a video frame takes 2.5% more game time (the
+frame accumulator), so a clip fills 2.5% fewer frames than the progress counted (the user's 2776-tick clip: 1355 frames of 1388
+at 30 fps; nothing in the video froze, checked frame by frame). The count now divides by the speed, so the bar ends at the end.
+
 ## To repeat
 
 ```

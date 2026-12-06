@@ -38,9 +38,13 @@ A round of more than five minutes keeps its last five minutes of picture (all of
   characters that were standing in the world (a playback puts out the same ones, whatever its own save's progress).
 - The session marker works and is recorded, and so are Challenge Map trips inside a district.
 - Not in a menu scene (Edit Skater, the Free Play skater picker, Call Skater): there F9 / F10 say "Demos record in Free Skate".
-- Some things cannot be re-run yet. A clip saved after one of them still plays, but says "not verifiable" and why: an
-  online game, Party Play, a challenge, switching the 1.0 bounce pop (F5), changing the pedestrian / traffic / AI skater sliders or
-  a cheat, the object dropper or the park editor, called pros riding along.
+- Online games re-run too (since 2026-12-06): what the online game and its rounds do to your skater is kept with the clip (the
+  round holding you through its intro and 3-2-1, its teleports, its wipeout limit, a Skate 2 round's set pieces, the play area,
+  the street props an online game takes away), so an online run plays back, renders and verifies like any other. A file saved
+  by an older build says "not verifiable: an online game".
+- Some things cannot be re-run yet. A clip saved after one of them still plays, but says "not verifiable" and why: Party Play,
+  a challenge, switching the 1.0 bounce pop (F5), changing the pedestrian / traffic / AI skater sliders or a cheat, the object
+  dropper or the park editor, called pros riding along.
 
 ## Play
 
@@ -160,6 +164,6 @@ never the ones of the PC it plays on.
 - A demo plays back exactly only on the build that recorded it: any change to the physics changes the run. The header
   names the build.
 - Other PCs: the same exe should give the same run, but that is not yet tested across different processors.
-- Not recorded yet: called skaters; online play; challenges and their scoring; props you dropped
-  or moved before recording.
+- Not recorded yet: called skaters; the other players of an online game or of Party Play; challenges and their scoring; props
+  you dropped or moved before recording.
 - The camera is the game's own, run again during playback with the camera options of the PC that plays the demo.
