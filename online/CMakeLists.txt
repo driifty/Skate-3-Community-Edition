@@ -1,7 +1,7 @@
 # Online play: the client of the Skate 2 Rust port's dedicated servers (research/ONLINE.md). No game code here: the
 # connection's encryption, the transport, the protocol's messages, the replay-frame codec and the threaded client.
 add_library(skate3_online STATIC src/crypto.cpp src/range.cpp src/frames.cpp src/protocol.cpp src/transport.cpp src/client.cpp src/facts.cpp
-  src/remote_look.cpp)
+  src/remote_look.cpp src/ce_items.cpp)
 target_include_directories(skate3_online PUBLIC include)
 if(WIN32)
   target_link_libraries(skate3_online PUBLIC ws2_32 bcrypt)
@@ -20,7 +20,7 @@ endif()
 # Raise _online_release_default with each Rust port release: its servers turn older builds away. A build folder made before
 # a raise keeps its cached version, so a cached value nobody chose (the previous default) follows the new one; a version
 # given with -DSKATE3_ONLINE_RELEASE_VERSION stays.
-set(_online_release_default "0.3.6")
+set(_online_release_default "0.3.7")
 if(DEFINED CACHE{SKATE3_ONLINE_RELEASE_VERSION})
   if(DEFINED CACHE{SKATE3_ONLINE_RELEASE_DEFAULT_SEEN})
     set(_online_release_old "${SKATE3_ONLINE_RELEASE_DEFAULT_SEEN}")

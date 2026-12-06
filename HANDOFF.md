@@ -1,3 +1,25 @@
+ONLINE RELEASE 0.3.7 ON ITEM-STREAMING (2026-12-06, branch `item-streaming`, CE main session; user: "in item-streaming make the
+  version number 3.7 too").
+- online/CMakeLists.txt `_online_release_default` 0.3.6 -> 0.3.7 (release.hpp's note and research/ONLINE.md with it): this branch's
+  build secret is the 0.3.7 release's, so it joins only a 0.3.7 Rust port server (the release with the item extension) and a 0.3.6
+  server turns it away. An existing build folder whose cached SKATE3_ONLINE_RELEASE_VERSION was the old default (0.3.6) follows to
+  0.3.7 by itself. Main stays 0.3.6 until this branch is merged.
+- Unchanged: PROTOCOL_VERSION 17 (transport.hpp) and SKATE3_ONLINE_GAME_VERSION; if Wispp's 0.3.7 raises the protocol number, raise
+  it here too. The "0.3.6" notes on the extended-rounds code say when that came and stay.
+
+ITEM-STREAMING BROUGHT UP TO CE MAIN, READY TO MERGE CLEANLY (2026-12-06, branch `item-streaming`, CE main session in worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-input-delay; user: "remerge main item-streaming into its branch after youve done cosmetic-kit so that
+  its a clean merge for item streaming into main if we do it").
+- item-streaming fast-forwarded to CE main eed34c71 (which holds the 2026-12-05 merge 5f1a3f6c AND its revert 68ec13a2), then this
+  commit reverts 68ec13a2: the branch is today's main plus custom items between online players (online/ce_items, online_items.hpp,
+  the custom_cosmetics / cas_live_skater / client / online_play / main.cpp parts, MODDING.md rows, research/ONLINE.md "Custom items
+  between players" after the online-sync sections). Only HANDOFF.md (main's kept) and ONLINE.md (both sections kept) conflicted.
+- To put it in main: `git merge item-streaming` from main (a fast-forward while main has not moved; otherwise an ordinary merge).
+  Do not revert 68ec13a2 on main as well: this branch already carries that.
+- Still held: merge only on the user's word once the server change is live on Wispp's server; a blanket "merge all" leaves it out.
+- RUN: build + ctest on this tree (see the commit's checks in the CE main session's notes); NOT re-run: the online item tests
+  against a local server with the Rust extension (items_e2e.ps1), so a live check with two games is still owed before the merge.
+
 COSMETIC KIT: A BLENDER ADD-ON TO MAKE CUSTOM COSMETICS (2026-12-06, branch `cosmetic-kit` from CE main db077d37, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-custom-cosmetics; user: "build a system for these, so anyone can make em ... spawn the female male
   models from the plugin so they just need the plugin ... have a export button in there to make the model and cosmetic"; told that the
