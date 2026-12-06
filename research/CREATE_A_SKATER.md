@@ -712,7 +712,8 @@ the Props row (create_skater.cpp option 123). Test: `skate3_foreign_cosmetics_te
   534d024e704b62be 2c7f38170017301a` (the cigarette: marquee model / material), `--saved-skater`.
   Later the same day (user: "the smoke is too much need to be half as big also can we make it so the smoke being on a option in edit
   skater"): the card is 10 x 25 cm (half), and Edit Clothing of the Props cigarette (X on it in the Props list; `cac::is_smoking_prop`:
-  Equipment model 534d024e704b62be) ends with a **Smoke** row (On / Off; left / right or A switch it; option 125). The choice is
+  Equipment model 534d024e704b62be) ends with a **Smoke** row (On / Off; left / right switch it, A confirms Edit Clothing like its other rows and leaves it as it is;
+  option 125). The choice is
   `cac::Record::smoke` (default On): record.txt has `smoke 0` only when it is off; the host text a Swap Skater setup carries keeps the
   line (host_overlay_text / apply_host_overlay), the profile save has no field for it. main.cpp draws the card only while
   `PauseMenuHost::cas_session().record.smoke`. Checked: cas_dlc_tests (a setup's Smoke Off swaps in and stays in record.txt, one

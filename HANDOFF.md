@@ -1,3 +1,13 @@
+EDIT SKATER: A ON THE CIGARETTE'S SMOKE ROW CONFIRMS (2026-12-06, branch `smoke-a-confirm` from CE main 16f278b2, CE main session in
+  worktree ..\.CLAUDE WORKSPACES\skate3-ce-input-delay; user: "clicking on cigereete to change the style doesnt allow you to confirm it, so
+  it just softlocked you in that menu, make it so pressing a confirms it, and doesnt change the option").
+- assets/src/create_skater.cpp CreateSkaterScreen::select: the Smoke row (option 125) no longer switches on A; A falls through to the
+  m_wear_styles accept (the Props list, as a multi-select slot, or Slappys), as A on Style does. Left / right still switch Smoke
+  (step_value case 125). research/CREATE_A_SKATER.md says so.
+- RUN: build + ctest 244/244 in the worktree. NOT run: the row clicked through in a hidden Edit Skater session (A on 125 now reaches the
+  same accept as A on Style: kOptions[125].sub is -1, nothing between returns).
+- State: committed on `smoke-a-confirm`.
+
 ONLINE PROTOCOL 19 (THE SKATE 2 RUST PORT'S 0.3.7): THE 0.3.7 BUILD COULD NOT SIGN IN (2026-12-06, branch `protocol-19` from CE main
   f2724548, CE main session in worktree ..\.CLAUDE WORKSPACES\skate3-ce-input-delay; the user's 0.3.7 playtest build 693381: "Your game
   doesn't match the server's version").
