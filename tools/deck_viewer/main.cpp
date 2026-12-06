@@ -1972,7 +1972,9 @@ static const assets::CasBankContext* marquee_worker_banks(const std::optional<st
 // ==== retail direct ==== TU3's new-player skater, miscload.big data/cacrecipes/SavedRecipeFallbackMale.bin (the recipe the old
 // default-skater export and tools/retail_board_export.py read), as Create-A-Skater profile text (CasSession::record_text, as a saved
 // skater). nullopt (logged) without the game data or the part database.
-static std::optional<std::string> default_recipe_text(const std::optional<std::filesystem::path>& game_big_dir){
+// ==== cosmetic kit ==== (user 2026-12-06: "a blender cosmetic plugin ... spawn the female male models from the plugin") `female`: TU3's
+// SavedRecipeFallbackFemale.bin beside the male one (the new-player skater when the player picks a woman).
+static std::optional<std::string> default_recipe_text(const std::optional<std::filesystem::path>& game_big_dir,bool female=false){
     try{
         if(game_big_dir){assets::set_cas_game_data(*game_big_dir);assets::set_cas_createacharacter(assets::find_createacharacter_big(*game_big_dir));}
         auto& cas=viewer::host::PauseMenuHost::cas_session();
@@ -1980,10 +1982,11 @@ static std::optional<std::string> default_recipe_text(const std::optional<std::f
         const auto misc=assets::find_cas_game_file("big/miscload.big",game_big_dir?*game_big_dir/"miscload.big":std::filesystem::path{});
         if(misc.empty()){std::cout<<"CAS_DEFAULT no miscload.big\n";return std::nullopt;}
         const assets::BigArchive big(misc);
-        const auto* entry=big.find("data/cacrecipes/SavedRecipeFallbackMale.bin");
-        if(!entry){std::cout<<"CAS_DEFAULT miscload.big has no data/cacrecipes/SavedRecipeFallbackMale.bin\n";return std::nullopt;}
+        const std::string file=female?"SavedRecipeFallbackFemale.bin":"SavedRecipeFallbackMale.bin";
+        const auto* entry=big.find("data/cacrecipes/"+file);
+        if(!entry){std::cout<<"CAS_DEFAULT miscload.big has no data/cacrecipes/"<<file<<'\n';return std::nullopt;}
         auto text=cas.record_text(assets::decode_cac_record(big.read(*entry)));
-        if(!text)std::cout<<"CAS_DEFAULT SavedRecipeFallbackMale.bin holds no skater the part database can build\n";
+        if(!text)std::cout<<"CAS_DEFAULT "<<file<<" holds no skater the part database can build\n";
         return text;
     }catch(const std::exception& e){std::cout<<"CAS_DEFAULT recipe not read: "<<e.what()<<'\n';return std::nullopt;}
 }
@@ -23438,6 +23441,18 @@ static int deck_viewer_main(int argc,char** argv){
     // ==== cloth / hair ==== --build-skater PROFILE.txt OUT.s3skater [GAME_BIG_DIR] (test tool): builds a Create-A-Skater skater from a
     // flat profile (the private/cas/profile.txt format) with the live builder, as the saved skater is built, and writes the bundle,
     // its .native.s3matx / .materials.s3matx and its ROPA sidecar beside OUT; play it with --character OUT. Writes nothing else.
+    // ==== cosmetic kit ==== --default-skater-profile male|female OUT.txt [GAME_BIG_DIR]: TU3's default skater of that gender as profile text
+    // (what --build-skater takes), for the Blender cosmetic kit's skaters (tools/blender/build_cosmetic_kit.ps1).
+    if((argc==4||argc==5)&&std::string_view(argv[1])=="--default-skater-profile"){
+        const std::string_view gender=argv[2];
+        if(gender!="male"&&gender!="female"){std::cerr<<"DEFAULT_SKATER male or female\n";return 2;}
+        const auto big=argc==5?std::optional<std::filesystem::path>(argv[4]):default_game_big_dir();
+        const auto text=default_recipe_text(big,gender=="female");
+        if(!text){std::cerr<<"DEFAULT_SKATER no "<<gender<<" default skater (the game data was not found)\n";return 1;}
+        skate3::io::ofstream out(argv[3],std::ios::binary|std::ios::trunc);out<<*text;
+        std::cout<<"DEFAULT_SKATER "<<gender<<" -> "<<argv[3]<<'\n';
+        return out?0:1;
+    }
     if((argc==4||argc==5)&&std::string_view(argv[1])=="--build-skater"){
         std::optional<std::filesystem::path> big;if(argc==5)big=std::filesystem::path(argv[4]);
         if(big){assets::set_cas_createacharacter(assets::find_createacharacter_big(*big));assets::set_cas_game_data(*big);}

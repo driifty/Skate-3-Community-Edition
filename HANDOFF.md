@@ -1,3 +1,19 @@
+COSMETIC KIT: A BLENDER ADD-ON TO MAKE CUSTOM COSMETICS (2026-12-06, branch `cosmetic-kit` from CE main db077d37, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-custom-cosmetics; user: "build a system for these, so anyone can make em ... spawn the female male
+  models from the plugin so they just need the plugin ... have a export button in there to make the model and cosmetic"; told that the
+  skaters are EA's: "just have it in the blender plugin"). docs/COSMETIC_KIT.md.
+- tools/blender/skate3_cosmetic_tools (add-on, Blender 4.2+): Spawn Female / Male (data/skaters.blend inside the zip: TU3's default
+  skaters, 103 bones, 7 parts each), Make Item (category -> the game model it stands on, For female / male / both, modelled on,
+  weights automatic / my own with added bones folded to the game bone above, physics cloth / rope, over clothes, piercing place),
+  Export Pack (.sce: per gender glb, the other fitted by surface offset, textures from the Principled BSDF, Workbench pictures).
+- Game: --default-skater-profile male|female OUT.txt (SavedRecipeFallbackFemale.bin beside the male one). tools/blender/
+  build_cosmetic_kit.ps1 packages it (the skaters from the user's game files into the zip; data/ is ignored, never committed).
+- Checked: tests_headless.py (both skaters, 4 items, 6 entries, an added bone folded to Head, a loose bone refused); the game's tool
+  reads the pack (6 items in Edit Skater: WristItem, Hat, Piercings, Equipment); the game drew each item on its skater (hidden
+  --cosmetic-preview, the Custom Cosmetics test folder's exe): the wristband on the left wrist; the zip installs and spawns in a
+  scratch Blender profile. Deliverables: Custom textures\cosmetic kit\skate3_cosmetic_tools.zip and female_skater.blend.
+- State: committed on `cosmetic-kit` (not merged).
+
 A FAULTING JOYSTICK DRIVER NO LONGER KILLS THE LAUNCHER (OR THE GAME) (2026-12-05, branch `joystick-fault` from CE main
   bdc9d81f, worktree ..\.CLAUDE WORKSPACES\skate3-ce-input-delay; a tester's launcher crashed at start-up: main_window.refresh ->
   controllers_page.set_input_configs -> editor._automatic_draft -> devices.devices() line 401, "OSError: exception: access violation
