@@ -1312,6 +1312,8 @@ struct DebugViewer::Impl {
     std::vector<RibbonVertex> particle_vertices; // set_particles (retail particles, before the ribbons)
     std::vector<RibbonBatch> particle_batches;
     std::vector<RibbonVertex> merged_ribbon_vertices; // the frame's particles + ribbons (FrameParams::ribbons)
+    std::vector<RibbonVertex> card_vertices; // ==== christmas ==== set_decoration_cards (after the ribbons)
+    std::vector<RibbonBatch> card_batches;
     std::vector<RibbonBatch> merged_ribbon_batches;
     std::vector<RibbonVertex> park_gizmo; // set_park_gizmo (the skate.Park axis gizmo pass)
     std::vector<SplineBlock> ribbon_splines; // set_ribbon_splines (spline_defaultVS constants)
@@ -3524,16 +3526,23 @@ struct DebugViewer::Impl {
         params.window.ui = {window_ui_vertices, window_ui_batches};
         params.aux.clear = aux_clear;
         params.aux.ui = {aux_ui_vertices, aux_ui_batches};
-        if (particle_batches.empty()) {
+        if (particle_batches.empty() && card_batches.empty()) {
             params.ribbons = ribbon_vertices;
             params.ribbon_batches = ribbon_batches;
-        } else { // the particles first (TU3 0x82799418 before 827AFC80), then the ribbons with their vertex offsets moved
+        } else { // the particles first (TU3 0x82799418 before 827AFC80), then the ribbons with their vertex offsets moved, then the
+                 // Christmas bulb cards (HOST)
             merged_ribbon_vertices.assign(particle_vertices.begin(), particle_vertices.end());
             merged_ribbon_vertices.insert(merged_ribbon_vertices.end(), ribbon_vertices.begin(), ribbon_vertices.end());
+            merged_ribbon_vertices.insert(merged_ribbon_vertices.end(), card_vertices.begin(), card_vertices.end());
             merged_ribbon_batches.assign(particle_batches.begin(), particle_batches.end());
             const auto base = static_cast<std::uint32_t>(particle_vertices.size());
             for (RibbonBatch b : ribbon_batches) { // every batch indexes params.ribbons (the spline_defaultVS ones too)
                 b.first_vertex += base;
+                merged_ribbon_batches.push_back(b);
+            }
+            const auto card_base = base + static_cast<std::uint32_t>(ribbon_vertices.size());
+            for (RibbonBatch b : card_batches) {
+                b.first_vertex += card_base;
                 merged_ribbon_batches.push_back(b);
             }
             params.ribbons = merged_ribbon_vertices;
@@ -4616,6 +4625,7 @@ void DebugViewer::upload_ui_textures(std::span<const assets::SkateTexture> textu
 void DebugViewer::set_screen_blur(const render::ScreenBlur& blur) { impl_->screen_blur = blur; }
 void DebugViewer::set_world_ribbons(std::vector<RibbonVertex> vertices, std::vector<RibbonBatch> batches) { impl_->ribbon_vertices = std::move(vertices); impl_->ribbon_batches = std::move(batches); }
 void DebugViewer::set_particles(std::vector<RibbonVertex> vertices, std::vector<RibbonBatch> batches) { impl_->particle_vertices = std::move(vertices); impl_->particle_batches = std::move(batches); }
+void DebugViewer::set_decoration_cards(std::vector<RibbonVertex> vertices, std::vector<RibbonBatch> batches) { impl_->card_vertices = std::move(vertices); impl_->card_batches = std::move(batches); }
 void DebugViewer::set_park_gizmo(std::vector<RibbonVertex> vertices) { impl_->park_gizmo = std::move(vertices); }
 void DebugViewer::set_ribbon_splines(std::vector<SplineBlock> blocks) { impl_->ribbon_splines = std::move(blocks); }
 void DebugViewer::set_neon_paths(std::vector<NeonPath> paths) { impl_->neon_paths = std::move(paths); }

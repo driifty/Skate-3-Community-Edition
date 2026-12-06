@@ -28,7 +28,8 @@ def glb(meshes: int = 1) -> bytes:
 PLACEMENTS = "format 1\nworld University\ntree 1 2 3 0 1\nlights multi\npin 0 5 0\npin 6 5 0 1.02\nworld DownTown\ntree 4 5 6\n"
 
 
-def make_christmas_sce(path: Path, models: dict[str, bytes] | None = None, placements: str | None = PLACEMENTS) -> Path:
+def make_christmas_sce(path: Path, models: dict[str, bytes] | None = None, placements: str | None = PLACEMENTS,
+                       card: bytes | None = None) -> Path:
     info = {"id": "christmas", "name": "Christmas Decorations", "version": "1.0.0", "type": CHRISTMAS_TYPE, "author": "test",
             "description": "trees and lights"}
     with zipfile.ZipFile(path, "w") as archive:
@@ -38,6 +39,8 @@ def make_christmas_sce(path: Path, models: dict[str, bytes] | None = None, place
             archive.writestr(f"mod/models/{name}", data)
         if placements is not None:
             archive.writestr("mod/placements.txt", placements)
+        if card is not None:
+            archive.writestr("mod/textures/bulb_card.png", card)
     return path
 
 
@@ -56,14 +59,20 @@ def test_a_pack_that_places_nothing_installs_with_a_warning(tmp_path: Path) -> N
 
 
 @pytest.mark.parametrize("models, placements, message", [
-    ({"christmas_tree.glb": glb()}, PLACEMENTS, "needs mod/models/bulb.glb"),
-    ({"christmas_tree.glb": b"not a model at all, just some text", "bulb.glb": glb()}, PLACEMENTS, "not a glTF 2.0 binary"),
-    ({"christmas_tree.glb": glb(meshes=0), "bulb.glb": glb()}, PLACEMENTS, "no meshes"),
+    ({"bulb.glb": glb()}, PLACEMENTS, "needs mod/models/christmas_tree.glb"),
+    ({"christmas_tree.glb": b"not a model at all, just some text"}, PLACEMENTS, "not a glTF 2.0 binary"),
+    ({"christmas_tree.glb": glb(meshes=0)}, PLACEMENTS, "no meshes"),
     (None, "format 2\n", "format 2"),
 ])
 def test_a_package_the_game_cannot_use_is_refused(tmp_path: Path, models, placements, message: str) -> None:
     with pytest.raises(ValidationError, match=message):
         inspect_package(make_christmas_sce(tmp_path / "bad.sce", models=models, placements=placements))
+
+
+def test_the_bulb_card_is_optional_but_must_be_a_png(tmp_path: Path) -> None:
+    assert inspect_package(make_christmas_sce(tmp_path / "card.sce", card=PNG)).warnings == []
+    with pytest.raises(ValidationError, match="not a PNG"):
+        inspect_package(make_christmas_sce(tmp_path / "bad_card.sce", card=b"GIF89a not a png"))
 
 
 def test_check_christmas_counts_the_placements() -> None:
@@ -81,7 +90,7 @@ def test_a_launch_puts_the_enabled_pack_in_the_games_christmas_folder(tmp_path: 
     mods = tmp_path / "mods"
     (mods / "christmas" / "mod" / "models").mkdir(parents=True)
     (mods / "christmas" / "info.json").write_text(json.dumps({"id": "christmas", "type": CHRISTMAS_TYPE, "version": "1.0.0"}), encoding="utf-8")
-    (mods / "christmas" / "mod" / "models" / "bulb.glb").write_bytes(glb())
+    (mods / "christmas" / "mod" / "models" / "christmas_tree.glb").write_bytes(glb())
     folder = christmas_folder(game)
     assert folder == game / "gamedata" / "christmas"
     # the player's own pack there is never touched
@@ -89,7 +98,7 @@ def test_a_launch_puts_the_enabled_pack_in_the_games_christmas_folder(tmp_path: 
     (folder / "my-own" / "info.json").write_text("{}", encoding="utf-8")
     synced = sync_christmas(game, mods, [("christmas", "1.0.0")])
     assert list(synced.staged) == ["christmas"]
-    assert (folder / "christmas" / "mod" / "models" / "bulb.glb").read_bytes() == glb()
+    assert (folder / "christmas" / "mod" / "models" / "christmas_tree.glb").read_bytes() == glb()
     assert (folder / "christmas" / MANAGED_MARKER).is_file()
     # disabled: the launcher's copy goes, the player's stays
     sync_christmas(game, mods, [])

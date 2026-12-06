@@ -2,11 +2,12 @@ CHRISTMAS DECORATIONS: TREES, HANGING LIGHTS, THE DECORATION EDITOR AND CHRISTMA
   8b389d06, worktree ..\.CLAUDE WORKSPACES\skate3-ce-christmas; asked through the CE main session: "a Christmas mod ... two placement
   modes like Drifty's light editor ... save out to a file ... pack those placements into the mod file"). Details: research/modding/CHRISTMAS.md.
 - New built-in mod `christmas` (config.ini `christmas = on`, default on) + a plain `.sce` pack type `christmas` (Christmas.sce, CMake target
-  skate3_christmas_pack: mod/models/christmas_tree.glb + bulb.glb + mod/placements.txt). Placements format + catenary:
+  skate3_christmas_pack: mod/models/christmas_tree.glb + mod/textures/bulb_card.png + mod/placements.txt). Placements format + catenary:
   modding/include/skate3/modding/christmas.hpp. Editor: modding/src/christmas_editor.hpp (Lamp Editor pattern; only with
   --developer-mode). Game side: tools/deck_viewer/christmas_pack.hpp (static .glb reader, materials shell merged at world load,
   geometry), VulkanRenderer::upload_decorations (own buffer after the dynamic props; each tree / wire frustum-culled per frame, trees
-  cast only into the near shadow tiles they touch; SKATE3_DECOR_TRACE=1), bulb glows as neon paths.
+  cast only into the near shadow tiles they touch, with a lighter copy; SKATE3_DECOR_TRACE=1), bulbs as additive camera-facing cards
+  (pack 1.1.0; the 1.0.0 neon-tube glows cost ~2 ms CPU per 113 bulbs: the user's 144 -> 70 fps).
 - Launcher: backend/christmas.py + mod_validator / runtime / launcher / main_window; tests/test_christmas.py. Playtest layout passes
   --christmas-dir gamedata\christmas.
 - The tree is the user's download (no licence file; mesh names say a port by "mark2580"): check before publishing the pack.

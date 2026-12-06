@@ -53,6 +53,8 @@ struct DecorationPart {
     std::uint32_t first = 0, count = 0;
     std::array<float, 3> minimum{}, maximum{};
     bool caster = false; // casts into the shadow cascades (the trees)
+    // the indices it casts with (a lighter copy of the part: christmas_pack.hpp Decor::tree_shadow_indices); 0 = casts with first / count
+    std::uint32_t shadow_first = 0, shadow_count = 0;
 };
 
 // Full-screen FE blur applied to the 3D scene before the UI (retail render manager

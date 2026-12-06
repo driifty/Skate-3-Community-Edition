@@ -6,13 +6,16 @@
 //
 //   info.json              "type": "christmas"
 //   mod/models/christmas_tree.glb   the tree (a static glTF binary: positions, normals, UVs, base colour, alpha, emission)
-//   mod/models/bulb.glb             one light bulb hanging from its socket (origin = the top of the socket, glass down -Y)
+//   mod/textures/bulb_card.png      optional: a light bulb as a glowing card (white: the bulb's colour tints it; drawn added to the
+//                                   picture, facing the camera); without it the game's own (default_card, tools/christmas/make_bulb_card.py)
 //   mod/placements.txt              the trees and strings of lights (modding/include/skate3/modding/christmas.hpp)
 //
 // The launcher copies the enabled pack into gamedata\christmas\<id>; the playtest layout passes that folder as --christmas-dir. The
-// game reads the first folder there (by name) whose info.json says "christmas". The models' materials and textures are added to every
-// world as it loads (DebugViewerOptions::decoration_shell); the decorations of the world the player is in are drawn from one buffer
-// (VulkanRenderer::upload_decorations), rebuilt only when they change.
+// game reads the first folder there (by name) whose info.json says "christmas". The tree's materials and textures are added to every
+// world as it loads (DebugViewerOptions::decoration_shell); the trees and wires of the world the player is in are drawn from one buffer
+// (VulkanRenderer::upload_decorations), rebuilt only when they change, each culled per frame. The bulbs are cards (user, 2026-12-06:
+// "could we not render png cards for the bulbs instead of actual meshes and just billboard em"), built each frame for the bulbs in
+// front of the camera (main.cpp, DebugViewer::set_decoration_cards): 6 vertices a bulb.
 #include <skate3/assets/custom_cosmetics.hpp>
 #include <skate3/assets/skate_map.hpp>
 #include <skate3/io/long_path.hpp>
@@ -291,7 +294,8 @@ inline GlbModel read_glb(const std::filesystem::path& path) {
 struct Pack {
     std::filesystem::path folder;
     std::string id, name, version;
-    std::filesystem::path tree, bulb; // mod/models/*.glb
+    std::filesystem::path tree;       // mod/models/christmas_tree.glb
+    std::filesystem::path card;       // mod/textures/bulb_card.png (empty: the game's own card)
     std::string placements;           // mod/placements.txt (empty when it has none)
 };
 
@@ -326,9 +330,9 @@ inline std::optional<Pack> read(const std::filesystem::path& folder, std::string
     p.version = info.string("version");
     const auto models = folder / "mod" / "models";
     if (skate3::io::is_regular_file(models / "christmas_tree.glb", ec)) p.tree = models / "christmas_tree.glb";
-    if (skate3::io::is_regular_file(models / "bulb.glb", ec)) p.bulb = models / "bulb.glb";
+    if (skate3::io::is_regular_file(folder / "mod" / "textures" / "bulb_card.png", ec)) p.card = folder / "mod" / "textures" / "bulb_card.png";
     p.placements = read_text(folder / "mod" / "placements.txt", 16u << 20);
-    if (p.tree.empty() || p.bulb.empty()) problem = "mod/models needs christmas_tree.glb and bulb.glb";
+    if (p.tree.empty()) problem = "mod/models needs christmas_tree.glb";
     return p;
 }
 } // namespace detail
@@ -368,18 +372,46 @@ inline const std::optional<Pack>& load(const std::vector<std::filesystem::path>&
 // which the world's material ids of shell material k are base + k); the vertices below use the shell's one-based material ids.
 struct Decor {
     assets::SkateMap shell;
-    std::vector<assets::SkateVertex> tree_vertices, bulb_vertices;
-    std::vector<std::uint32_t> tree_indices, bulb_indices;
+    std::vector<assets::SkateVertex> tree_vertices;
+    std::vector<std::uint32_t> tree_indices;
+    // what a tree casts its shadow with (HOST): its lit triangles (no glowing ones: the garland's bulbs sit inside the tree), and of a
+    // cut-out material (the needle cards) every other pair; about half the tree, drawn once per shadow tile
+    std::vector<std::uint32_t> tree_shadow_indices;
     float tree_height = 2.9f;
-    std::uint32_t bulb_glass = 0;  // the bulb's emissive material (shell id): replaced per bulb by its colour's
     std::uint32_t wire = 0;        // the wire's material (shell id)
-    float bulb_glow_depth = .06f;  // how far below its hanging point the glass's middle is (from the model)
-    std::vector<std::pair<std::array<float, 3>, std::uint32_t>> colours; // bulb colour -> its glowing material (shell id)
-    std::uint32_t colour_material(const std::array<float, 3>& c) const {
-        for (const auto& [rgb, id] : colours) if (rgb == c) return id;
-        return bulb_glass;
-    }
+    assets::SkateTexture card;     // a bulb's card (RGBA, white: tinted by the bulb's colour, added to the picture)
 };
+
+// A bulb's card and its glow, in kCardHalf x 2 metres: the bulb (a C9 glass, 1.0) a little below the middle, where it hangs from the wire,
+// in a soft halo that fades out before the card's edge. tools/christmas/make_bulb_card.py writes the same picture as a PNG.
+inline constexpr float kCardHalf = .16f;    // half the card's size (metres)
+inline constexpr float kCardDrop = .045f;   // the card's middle below the wire
+inline constexpr float kCardStrength = 1.6f; // the bulb colour's multiplier (the bulb clips to its colour, the halo carries it) ...
+inline constexpr float kCardLuma = .45f;    // ... lowered for a colour brighter than this (a white bulb would glow twice a red one's)
+inline std::array<float, 3> card_colour(const std::array<float, 3>& c) {
+    const float luma = .2126f * c[0] + .7152f * c[1] + .0722f * c[2];
+    const float k = kCardStrength * std::min(1.f, kCardLuma / std::max(luma, 1e-3f));
+    return {c[0] * k, c[1] * k, c[2] * k};
+}
+inline assets::SkateTexture default_card(std::uint32_t size = 128) {
+    assets::SkateTexture t;
+    t.name = "christmas:bulb_card";
+    t.width = t.height = size;
+    t.rgba.resize(std::size_t(size) * size * 4);
+    for (std::uint32_t py = 0; py < size; ++py)
+        for (std::uint32_t px = 0; px < size; ++px) {
+            const float x = (px + .5f) / size * 2.f - 1.f, y = 1.f - (py + .5f) / size * 2.f; // -1..1, y up
+            const float bx = x / .13f, by = (y + .05f) / .22f;
+            const float bulb = std::clamp((1.f - std::sqrt(bx * bx + by * by)) / .25f, 0.f, 1.f);
+            const float r = std::sqrt(x * x + y * y);
+            const float halo = (.5f * std::exp(-(r / .25f) * (r / .25f)) + .12f * std::exp(-(r / .6f) * (r / .6f))) *
+                               std::clamp((1.f - r) / .15f, 0.f, 1.f);
+            const auto v = static_cast<std::uint8_t>(std::lround(std::clamp(bulb + halo, 0.f, 1.f) * 255.f));
+            auto* out = &t.rgba[(std::size_t(py) * size + px) * 4];
+            out[0] = out[1] = out[2] = out[3] = v;
+        }
+    return t;
+}
 
 namespace detail {
 // The game's textures store the square root of linear light (custom_map.cpp colour_texture).
@@ -485,7 +517,7 @@ inline std::vector<std::uint32_t> add_materials(assets::SkateMap& shell, GlbMode
 }
 } // namespace detail
 
-// Reads the pack's two models into a Decor. Throws std::runtime_error ("tree: ...", "bulb: ...") when one cannot be read.
+// Reads the pack's tree and bulb card into a Decor. Throws std::runtime_error ("tree: ...") when the tree cannot be read.
 inline std::shared_ptr<const Decor> build(const Pack& pack) {
     auto decor = std::make_shared<Decor>();
     auto& shell = decor->shell;
@@ -502,25 +534,33 @@ inline std::shared_ptr<const Decor> build(const Pack& pack) {
     };
     const auto tree = take(pack.tree, "tree", decor->tree_vertices, decor->tree_indices);
     decor->tree_height = std::max(tree.max[1], .1f);
-    const auto bulb = take(pack.bulb, "bulb", decor->bulb_vertices, decor->bulb_indices);
-    // the bulb's glowing material: the one its glass uses (the first emissive one); every colour of every palette gets its own
-    for (const auto& v : decor->bulb_vertices)
-        if (shell.materials[v.material - 1].host_emissive) { decor->bulb_glass = v.material; break; }
-    { // the glass's middle: halfway down its vertices' heights
-        float top = -INFINITY, bottom = INFINITY;
-        for (const auto& v : decor->bulb_vertices)
-            if (v.material == decor->bulb_glass) { top = std::max(top, v.position[1]); bottom = std::min(bottom, v.position[1]); }
-        if (top > bottom) decor->bulb_glow_depth = -(top + bottom) * .5f;
+    {
+        std::map<std::uint32_t, std::size_t> seen; // per material: its triangles so far
+        for (std::size_t t = 0; t + 2 < decor->tree_indices.size(); t += 3) {
+            const auto material = decor->tree_vertices[decor->tree_indices[t]].material;
+            if (!material || material > shell.materials.size()) continue;
+            const auto& m = shell.materials[material - 1];
+            if (m.host_emissive) continue;
+            const auto n = seen[material]++;
+            if (m.alpha_mode == 1 && (n / 2) % 2 == 1) continue;
+            decor->tree_shadow_indices.insert(decor->tree_shadow_indices.end(),
+                                              {decor->tree_indices[t], decor->tree_indices[t + 1], decor->tree_indices[t + 2]});
+        }
     }
     decor->wire = detail::lit_material(shell, "christmas:wire", detail::colour_texture(shell, {.012f, .035f, .015f, 1.f}, "christmas:wire"), 0, .5f);
-    for (std::size_t p = 0; p < xm::kColourNames.size(); ++p)
-        for (const auto& c : xm::palette(static_cast<xm::Colours>(p))) {
-            if (std::any_of(decor->colours.begin(), decor->colours.end(), [&](const auto& e) { return e.first == c; })) continue;
-            decor->colours.push_back({c, detail::glow_colour(shell, c, "christmas:bulb" + std::to_string(decor->colours.size()))});
-        }
+    std::optional<assets::SkateTexture> card;
+    if (!pack.card.empty()) {
+        std::error_code ec;
+        const bool big = skate3::io::file_size(pack.card, ec) > (4u << 20);
+        if (!big) card = assets::decode_image_file(pack.card, 0, 0);
+        if (card && (card->width > 512 || card->height > 512)) card = assets::decode_image_file(pack.card, 256, 256);
+        if (!card) std::cout << "CHRISTMAS mod/textures/bulb_card.png could not be read (over 4 MiB, or not a PNG): the game's own card\n";
+    }
+    decor->card = card ? std::move(*card) : default_card();
+    decor->card.name = "christmas:bulb_card";
     std::cout << "CHRISTMAS models: tree " << decor->tree_vertices.size() << " vertices / " << decor->tree_indices.size() / 3 << " triangles ("
-              << decor->tree_height << " m), bulb " << decor->bulb_vertices.size() << " vertices; " << shell.materials.size() << " materials, "
-              << shell.textures.size() << " textures\n";
+              << decor->tree_shadow_indices.size() / 3 << " cast shadows, " << decor->tree_height << " m), bulb card " << decor->card.width << " x " << decor->card.height << (card ? " (the pack's)" : " (the game's)")
+              << "; " << shell.materials.size() << " materials, " << shell.textures.size() << " textures\n";
     return decor;
 }
 
@@ -531,12 +571,12 @@ inline constexpr float kBulbSpacing = .3f;
 struct Geometry {
     std::vector<assets::SkateVertex> vertices;
     std::vector<std::uint32_t> indices;
-    // each tree and each wire (with its bulbs): its index range and world bounds, culled against the view and the shadow tiles every
+    // each tree and each wire: its index range and world bounds, culled against the view and the shadow tiles every
     // frame (VulkanRenderer::upload_decorations); the trees cast shadows
     std::vector<skate3::render::DecorationPart> parts;
     std::size_t trees = 0, wires = 0, bulbs = 0;
-    // each bulb's glass (its middle, world metres) and colour: the game draws a glow round the nearest ones (main.cpp, neon paths)
-    std::vector<std::pair<xm::Point, std::array<float, 3>>> glows;
+    // each bulb's card: its middle (world metres) and colour (card_colour of the palette's)
+    std::vector<std::pair<xm::Point, std::array<float, 3>>> cards;
 };
 
 // A string's whole wire, pin to pin, as one polyline (each wire a catenary sampled about every 20 cm).
@@ -556,7 +596,7 @@ inline std::vector<xm::Point> string_line(const xm::LightString& s) {
 inline Geometry geometry(const Decor& decor, const xm::World& world, std::uint32_t base) {
     Geometry g;
     const auto put = [&](const std::vector<assets::SkateVertex>& model, const std::vector<std::uint32_t>& indices, float yaw, float scale,
-                         const xm::Point& at, std::optional<std::uint32_t> glass_as) {
+                         const xm::Point& at) {
         const float c = std::cos(yaw), s = std::sin(yaw);
         const auto first = static_cast<std::uint32_t>(g.vertices.size());
         for (auto v : model) {
@@ -567,7 +607,6 @@ inline Geometry geometry(const Decor& decor, const xm::World& world, std::uint32
             const float nx = v.normal[0], nz = v.normal[2];
             v.normal[0] = nx * c + nz * s;
             v.normal[2] = -nx * s + nz * c;
-            if (glass_as && v.material == decor.bulb_glass) v.material = *glass_as;
             v.material += base;
             g.vertices.push_back(v);
         }
@@ -589,13 +628,14 @@ inline Geometry geometry(const Decor& decor, const xm::World& world, std::uint32
         p.caster = caster;
         g.parts.push_back(p);
     };
+    std::vector<std::pair<std::size_t, std::uint32_t>> tree_parts; // (part, first vertex) of each tree: their shadow ranges go last
     for (const auto& t : world.trees) {
         const auto first_index = g.indices.size(), first_vertex = g.vertices.size();
-        put(decor.tree_vertices, decor.tree_indices, t.yaw * 3.14159265f / 180.f, t.scale, t.at, std::nullopt);
+        put(decor.tree_vertices, decor.tree_indices, t.yaw * 3.14159265f / 180.f, t.scale, t.at);
         part(first_index, first_vertex, true);
+        if (g.parts.size() && g.parts.back().first == first_index) tree_parts.push_back({g.parts.size() - 1, static_cast<std::uint32_t>(first_vertex)});
         ++g.trees;
     }
-    std::uint32_t bulb_number = 0;
     for (const auto& s : world.strings) {
         // each wire (pin to pin) on its own: a part of its own for culling; the bulbs' colours run on along the string
         const auto colours = xm::palette(s.colours);
@@ -641,17 +681,20 @@ inline Geometry geometry(const Decor& decor, const xm::World& world, std::uint32
             // the bulbs, hanging straight down from the wire, every kBulbSpacing, in the string's colours
             for (const auto& at : xm::along(line, kBulbSpacing)) {
                 const auto& colour = colours[colour_at % colours.size()];
-                const auto glass = decor.colour_material(colour);
-                const float yaw = static_cast<float>((bulb_number * 2654435761u) % 6283u) / 1000.f; // a turn each, so the facets vary
-                put(decor.bulb_vertices, decor.bulb_indices, yaw, 1.f, {at[0], at[1] - kWireRadius * .5f, at[2]}, glass);
-                g.glows.push_back({{at[0], at[1] - decor.bulb_glow_depth, at[2]}, colour});
+                g.cards.push_back({{at[0], at[1] - kCardDrop, at[2]}, card_colour(colour)});
                 ++colour_at;
-                ++bulb_number;
                 ++g.bulbs;
             }
             part(first_index, first_vertex, false);
         }
     }
+    if (!decor.tree_shadow_indices.empty())
+        for (const auto& [index, first_vertex] : tree_parts) {
+            auto& p = g.parts[index];
+            p.shadow_first = static_cast<std::uint32_t>(g.indices.size());
+            for (const auto i : decor.tree_shadow_indices) g.indices.push_back(first_vertex + i);
+            p.shadow_count = static_cast<std::uint32_t>(g.indices.size()) - p.shadow_first;
+        }
     return g;
 }
 

@@ -282,12 +282,12 @@ private:
             const float dx = p[0] - view.origin.x, dy = p[1] - view.origin.y, dz = p[2] - view.origin.z;
             return dx * dx + dy * dy + dz * dz < 120.f * 120.f;
         };
-        for (std::size_t i = 0; i < world.strings.size() && lines.size() < 400; ++i)
+        // every pin a card (cheap: 6 vertices; a tube is hundreds, rebuilt every frame)
+        for (std::size_t i = 0; i < world.strings.size() && lines.size() < 4000; ++i)
             for (const auto& pin : world.strings[i].pins) {
                 if (!close_to(pin.at)) continue;
                 const bool building = current_ && *current_ == i;
-                lines.push_back({{{pin.at[0], pin.at[1] - .06f, pin.at[2]}, {pin.at[0], pin.at[1] + .06f, pin.at[2]}},
-                                 building ? std::array<float, 4>{1.f, .85f, .2f, 1.f} : std::array<float, 4>{.9f, .9f, .9f, 1.f}, .025f});
+                lines.push_back({{pin.at}, building ? std::array<float, 4>{1.f, .8f, .15f, 1.f} : std::array<float, 4>{.7f, .7f, .7f, 1.f}, .12f, true});
             }
         if (target) {
             if (mode_ == Mode::trees) {

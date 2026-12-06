@@ -1,8 +1,9 @@
 """The Christmas pack: `christmas` mods (docs/MODDING.md "Christmas", research/modding/CHRISTMAS.md; user, 2026-12-05: Christmas trees and
 hanging lights placed with an editor, packed into a distributable mod "with just the decorations").
 
-A plain package (no encryption): the decorations' models as static glTF binaries under mod/models (christmas_tree.glb, bulb.glb) and
-where they stand, mod/placements.txt (the game's Decoration Editor writes that file). The game reads it from `gamedata\\christmas\\<mod>`
+A plain package (no encryption): the tree as a static glTF binary (mod/models/christmas_tree.glb), optionally the bulbs' card
+(mod/textures/bulb_card.png: the bulbs are glowing cards facing the camera, since pack 1.1.0) and where everything stands,
+mod/placements.txt (the game's Decoration Editor writes that file). The game reads it from `gamedata\\christmas\\<mod>`
 (tools/deck_viewer/christmas_pack.hpp; the game's playtest layout passes the folder as --christmas-dir). At every launch the launcher
 makes the packs it manages there equal to the active profile's enabled `christmas` mods, as it does for the Weather pack
 (backend/cosmetics.py sync_pack_folder): a folder there without the launcher's marker is the player's own and is left alone. The game
@@ -22,7 +23,10 @@ from .game_folder import gamedata_of
 
 CHRISTMAS_TYPE = "christmas"
 CHRISTMAS_FOLDER = "christmas"  # in gamedata\ (christmas_folder), beside skate 3.exe in an older folder
-MODELS = ("christmas_tree.glb", "bulb.glb")
+MODELS = ("christmas_tree.glb",)
+CARD = "mod/textures/bulb_card.png"  # optional: without it the game draws its own
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+MAX_CARD = 4 << 20  # the game's limit (christmas_pack.hpp build)
 PLACEMENTS = "mod/placements.txt"
 MAX_MODEL = 96 << 20  # the game's limit (christmas_pack.hpp read_glb)
 MAX_PLACEMENTS = 16 << 20
@@ -77,9 +81,9 @@ def count_placements(text: str) -> tuple[int, int, int]:
 
 
 def check_christmas(raw: dict[str, Any], names: Iterable[str], read: Callable[[str], bytes]) -> ChristmasCheck:
-    """A `christmas` package: the two models under mod/models (glTF binaries) and, optionally, mod/placements.txt. Without both models
-    the game draws nothing, so a pack missing one is refused; a pack without placements (or with none in it) only draws once you place
-    decorations in the game's Decoration Editor, a warning."""
+    """A `christmas` package: the tree under mod/models (a glTF binary), optionally the bulb card (a PNG) and mod/placements.txt. Without
+    the tree the game draws nothing, so a pack without it is refused, as is a card that is not a PNG; a pack without placements (or
+    with none in it) only draws once you place decorations in the game's Decoration Editor, a warning."""
     del raw  # (nothing in info.json is specific to the type)
     files = {n.casefold(): n for n in names if _inside(n)}
     models, warnings = [], []
@@ -89,6 +93,10 @@ def check_christmas(raw: dict[str, Any], names: Iterable[str], read: Callable[[s
             raise ValidationError(f"A Christmas pack needs mod/models/{model} (the game reads {' and '.join(MODELS)}).")
         _check_glb(name, read(name))
         models.append(name)
+    if (card := files.get(CARD)) is not None:
+        data = read(card)
+        if len(data) > MAX_CARD or not data.startswith(PNG_MAGIC):
+            raise ValidationError(f"{card}: not a PNG the game reads (a PNG of at most {MAX_CARD >> 20} MiB)")
     trees = strings = worlds = 0
     placements = files.get(PLACEMENTS)
     if placements is None:

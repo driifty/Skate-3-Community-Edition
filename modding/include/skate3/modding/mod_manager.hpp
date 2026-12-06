@@ -47,6 +47,7 @@ struct ModGlowLine {
     std::vector<std::array<float, 3>> points;
     std::array<float, 4> colour{1.f, 1.f, 1.f, 1.f};
     float radius = .02f;
+    bool card = false; // a glowing card facing the camera at points[0] (the bulbs' card, half its size `radius`) instead of a tube
 };
 
 struct ModHost {

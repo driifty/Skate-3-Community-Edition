@@ -8636,9 +8636,13 @@ struct VulkanRenderer::Impl {
         }
         { // ==== christmas ==== each decoration (a tree, a wire with its bulbs) outside the scene frustum (HOST 0.5 m guard) leaves the
           // scene pass, and a tree outside a near tile's x / y planes leaves that tile, as the living-world instances above
-            const auto add = [](DecorRuns& to, const DecorationPart& d) {
-                if (!to.empty() && to.back().first + to.back().second == d.first) to.back().second += d.count;
-                else to.push_back({d.first, d.count});
+            const auto add_range = [](DecorRuns& to, std::uint32_t first, std::uint32_t count) {
+                if (!to.empty() && to.back().first + to.back().second == first) to.back().second += count;
+                else to.push_back({first, count});
+            };
+            const auto add = [&](DecorRuns& to, const DecorationPart& d) { add_range(to, d.first, d.count); };
+            const auto add_caster = [&](DecorRuns& to, const DecorationPart& d) {
+                if (d.shadow_count) add_range(to, d.shadow_first, d.shadow_count); else add(to, d);
             };
             decor_scene_runs.clear();
             for (auto& t : decor_tile_runs) t.clear();
@@ -8653,7 +8657,7 @@ struct VulkanRenderer::Impl {
                     if (!frame_cull || box_in_frustum(view, lo, hi, .5f)) add(decor_scene_runs, d);
                     if (d.caster)
                         for (std::size_t k = 0; k < 3; ++k)
-                            if (!frame_cull || box_in_frustum(tiles[k], lo, hi, .5f)) add(decor_tile_runs[k], d);
+                            if (!frame_cull || box_in_frustum(tiles[k], lo, hi, .5f)) add_caster(decor_tile_runs[k], d);
                 }
             }
             // HOST diagnostic (SKATE3_DECOR_TRACE=1): the indices drawn in the scene and in each near tile, whenever they change
@@ -10552,13 +10556,15 @@ void VulkanRenderer::upload_decorations(std::span<const assets::SkateVertex> v, 
         m.upload_deferred(m.decor_indices, nullptr, 0, 0, VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
         return;
     }
-    for (const auto& d : parts) { // (a part past the indices is left out)
+    for (auto d : parts) { // (a part past the indices is left out; a shadow range past them casts with the part)
         if (!d.count || std::size_t{d.first} + d.count > i.size()) continue;
+        if (std::size_t{d.shadow_first} + d.shadow_count > i.size()) d.shadow_count = 0;
         m.decor_parts.push_back(d);
         if (!d.caster) continue;
+        const std::uint32_t first = d.shadow_count ? d.shadow_first : d.first, count = d.shadow_count ? d.shadow_count : d.count;
         auto& runs = m.decor_casters;
-        if (!runs.empty() && runs.back().first + runs.back().second == d.first) runs.back().second += d.count;
-        else runs.push_back({d.first, d.count});
+        if (!runs.empty() && runs.back().first + runs.back().second == first) runs.back().second += count;
+        else runs.push_back({first, count});
     }
     m.upload_deferred(m.decor_vertices, v.data(), v.size_bytes(), static_cast<std::uint32_t>(v.size()), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
     m.upload_deferred(m.decor_indices, i.data(), i.size_bytes(), static_cast<std::uint32_t>(i.size()), VK_BUFFER_USAGE_INDEX_BUFFER_BIT);

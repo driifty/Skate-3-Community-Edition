@@ -5895,7 +5895,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // ==== christmas ==== (declared before the mod manager: its mods' callbacks reach them while it is destroyed)
         std::shared_ptr<const skate3::modding::christmas::World> christmas_shown;        // the decorations drawn
         std::vector<skate3::modding::ModGlowLine> christmas_glow;                         // the Decoration Editor's guides
-        std::vector<std::pair<std::array<float, 3>, std::array<float, 3>>> christmas_bulbs; // the bulbs' glass and colour (their glow)
+        std::vector<std::pair<std::array<float, 3>, std::array<float, 3>>> christmas_cards; // the bulbs' cards: middle and colour
+        std::optional<std::uint32_t> christmas_card_texture;                              // the card in the APT texture table
         skate3::modding::ModManager mod_manager;
         // ==== weather ==== one weather system a scene (render/weather.hpp): it starts at the setting's full amount (no build-up to
         // wait for after a load), its own random numbers (never the game's); its thunder and rain through the audio engine
@@ -5962,14 +5963,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         mod_host.show_decorations = [&](std::shared_ptr<const skate3::modding::christmas::World> world) {
             if (world == christmas_shown) return;
             christmas_shown = world;
+            christmas_cards.clear();
             const auto base = viewer.decoration_material_base();
-            christmas_bulbs.clear();
             if (!christmas_decor || !base) return;
             if (!world) { viewer.set_decorations({}, {}, {}); std::cout << "CHRISTMAS decorations: none in this world\n"; return; }
             const auto began = std::chrono::steady_clock::now();
             auto g = viewer::christmas_pack::geometry(*christmas_decor, *world, *base);
             viewer.set_decorations(g.vertices, g.indices, g.parts);
-            christmas_bulbs = std::move(g.glows);
+            christmas_cards = std::move(g.cards);
             std::cout << "CHRISTMAS decorations: " << g.trees << " trees, " << g.wires << " wires, " << g.bulbs << " bulbs (" << g.vertices.size()
                       << " vertices) in " << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count() << " ms\n";
         };
@@ -6465,6 +6466,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
                 std::cout<<"CHASE_ARROWS "<<loaded<<" of 4 arrow textures from fedynamic.big\n";
             }catch(const std::exception& e){std::cout<<"CHASE_ARROWS unavailable: "<<e.what()<<'\n';}
+            if(christmas_decor)christmas_card_texture=menu->add_texture(christmas_decor->card); // ==== christmas ==== the bulb card
             const bool ui_texture_table_changed=menu->texture_count()!=ui_texture_count_before_trail;
             if(ui_texture_table_changed)std::cout<<"MISSION_TRAIL texture table extended from "<<ui_texture_count_before_trail<<" to "<<menu->texture_count()<<"; reuploading APT descriptors"<<'\n';
             if(ui_texture_table_changed||(!same&&!reused_menu_resources))menu->upload(viewer);
@@ -23093,28 +23095,57 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     neon_paths.push_back(std::move(path));
                 }
             }
-            if(!christmas_bulbs.empty()){ // ==== christmas ==== a glow round the nearest bulbs (the neon tubes' bloom shell; Light Bloom sets it)
-                constexpr float kGlowReach=45.f;constexpr std::size_t kMostGlows=400;
-                const auto& eye=(debug_cam?debug_cam->camera:viewer.camera()).position;
-                std::vector<std::pair<float,std::size_t>> close_bulbs;
-                for(std::size_t k=0;k<christmas_bulbs.size();++k){
-                    const auto& p=christmas_bulbs[k].first;
-                    const float d2=(p[0]-eye.x)*(p[0]-eye.x)+(p[1]-eye.y)*(p[1]-eye.y)+(p[2]-eye.z)*(p[2]-eye.z);
-                    if(d2<kGlowReach*kGlowReach)close_bulbs.push_back({d2,k});
+            { // ==== christmas ==== the bulbs as cards facing the camera (christmas_pack.hpp): added to the picture (ONE / ONE), depth-tested;
+              // those behind the camera or past kCardReach left out, at most kMostCards (the nearest)
+                std::vector<render::RibbonVertex> cards;std::vector<render::RibbonBatch> card_batches;
+                if((!christmas_cards.empty()||!christmas_glow.empty())&&christmas_card_texture){
+                    constexpr float kCardReach=250.f;constexpr std::size_t kMostCards=8000;
+                    const auto& cam=debug_cam?debug_cam->camera:viewer.camera();
+                    const auto view=cam.view();const auto fwd=cam.forward();const auto eye=cam.position;
+                    const std::array<float,3> right{view[0],view[4],view[8]},up{view[1],view[5],view[9]};
+                    std::vector<std::pair<float,std::size_t>> shown;shown.reserve(christmas_cards.size());
+                    for(std::size_t k=0;k<christmas_cards.size();++k){
+                        const auto& p=christmas_cards[k].first;
+                        const float dx=p[0]-eye.x,dy=p[1]-eye.y,dz=p[2]-eye.z;
+                        const float depth=dx*fwd.x+dy*fwd.y+dz*fwd.z;
+                        if(depth<-viewer::christmas_pack::kCardHalf||depth>kCardReach)continue;
+                        shown.push_back({dx*dx+dy*dy+dz*dz,k});
+                    }
+                    if(shown.size()>kMostCards){std::nth_element(shown.begin(),shown.begin()+kMostCards,shown.end());shown.resize(kMostCards);}
+                    cards.reserve(shown.size()*6);
+                    const auto card=[&](const std::array<float,3>& p,const std::array<float,3>& rgb,float h){
+                        const auto corner=[&](float sx,float sy,float u,float v){
+                            render::RibbonVertex out;
+                            for(int c=0;c<3;++c)out.position[c]=p[static_cast<std::size_t>(c)]+(right[static_cast<std::size_t>(c)]*sx+up[static_cast<std::size_t>(c)]*sy)*h;
+                            out.uv[0]=u;out.uv[1]=v;
+                            out.colour[0]=rgb[0];out.colour[1]=rgb[1];out.colour[2]=rgb[2];out.colour[3]=1.f;
+                            out.texture=*christmas_card_texture;
+                            cards.push_back(out);};
+                        corner(-1.f,1.f,0.f,0.f);corner(1.f,1.f,1.f,0.f);corner(1.f,-1.f,1.f,1.f);
+                        corner(-1.f,1.f,0.f,0.f);corner(1.f,-1.f,1.f,1.f);corner(-1.f,-1.f,0.f,1.f);};
+                    for(const auto& [d2,k]:shown)card(christmas_cards[k].first,christmas_cards[k].second,viewer::christmas_pack::kCardHalf);
+                    for(const auto& line:christmas_glow) // the Decoration Editor's pins
+                        if(line.card&&!line.points.empty())card(line.points.front(),{line.colour[0],line.colour[1],line.colour[2]},line.radius);
+                    if(!cards.empty()){
+                        render::RibbonBatch batch;
+                        batch.first_vertex=0;batch.vertex_count=static_cast<std::uint32_t>(cards.size());
+                        batch.additive=true;batch.wrapped=false;
+                        card_batches.push_back(batch);
+                    }
                 }
-                if(close_bulbs.size()>kMostGlows){std::nth_element(close_bulbs.begin(),close_bulbs.begin()+kMostGlows,close_bulbs.end());close_bulbs.resize(kMostGlows);}
-                for(const auto& [d2,k]:close_bulbs){
-                    const auto& [p,rgb]=christmas_bulbs[k];
-                    render::NeonPath path;
-                    path.points.push_back({{p[0],p[1]+.012f,p[2]},1.f});
-                    path.points.push_back({{p[0],p[1]-.012f,p[2]},1.f});
-                    path.colour[0]=rgb[0];path.colour[1]=rgb[1];path.colour[2]=rgb[2];path.colour[3]=1.f;
-                    path.radius=.016f;
-                    path.light=0.f;
-                    neon_paths.push_back(std::move(path));
-                }
+                viewer.set_decoration_cards(std::move(cards),std::move(card_batches));
             }
             for(const auto& line:christmas_glow){ // ==== christmas ==== the Decoration Editor's guides: thin neon tubes, no light of their own
+                if(line.card&&christmas_card_texture)continue; // (drawn as a card above)
+                if(line.card&&!line.points.empty()){ // no card texture (no pack): a short tube
+                    const auto& p=line.points.front();
+                    render::NeonPath path;
+                    path.points.push_back({{p[0],p[1]-.06f,p[2]},1.f});path.points.push_back({{p[0],p[1]+.06f,p[2]},1.f});
+                    for(int c=0;c<4;++c)path.colour[c]=line.colour[static_cast<std::size_t>(c)];
+                    path.radius=.025f;path.light=0.f;
+                    neon_paths.push_back(std::move(path));
+                    continue;
+                }
                 if(line.points.size()<2)continue;
                 render::NeonPath path;
                 for(const auto& p:line.points)path.points.push_back({{p[0],p[1],p[2]},1.f});

@@ -112,6 +112,7 @@ add_dependencies(skate3_deck_viewer skate3_weather_pack) # (the playtest preset 
 # ${CMAKE_BINARY_DIR}/christmas_pack, zipped to ${CMAKE_BINARY_DIR}/Christmas.sce and copied beside the exe (christmas\christmas, which a
 # run without --christmas-dir reads), as the Weather pack.
 file(GLOB _christmas_models CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/assets/mods/christmas/mod/models/*.glb")
+file(GLOB _christmas_textures CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/assets/mods/christmas/mod/textures/*.png")
 set(_christmas_pack "${CMAKE_BINARY_DIR}/christmas_pack")
 set(_christmas_info "${CMAKE_SOURCE_DIR}/assets/mods/christmas/info.json" "${CMAKE_SOURCE_DIR}/assets/mods/christmas/thumb.png")
 set(_christmas_placements "${CMAKE_SOURCE_DIR}/assets/mods/christmas/mod/placements.txt")
@@ -121,12 +122,15 @@ add_custom_command(
   COMMAND "${CMAKE_COMMAND}" -E make_directory "${_christmas_pack}/mod/models"
   COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${_christmas_info} "${_christmas_pack}"
   COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${_christmas_models} "${_christmas_pack}/mod/models"
+  COMMAND "${CMAKE_COMMAND}" -E rm -f "${_christmas_pack}/mod/models/bulb.glb" # (1.0.0's bulb model: the bulbs are cards since 1.1.0)
+  COMMAND "${CMAKE_COMMAND}" -E make_directory "${_christmas_pack}/mod/textures"
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${_christmas_textures} "${_christmas_pack}/mod/textures"
   COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_christmas_placements}" "${_christmas_pack}/mod/placements.txt"
   COMMAND "${CMAKE_COMMAND}" -E rm -f "${CMAKE_BINARY_DIR}/Christmas.sce"
   COMMAND "${CMAKE_COMMAND}" -E tar cf "${CMAKE_BINARY_DIR}/Christmas.sce" --format=zip info.json thumb.png mod
   COMMAND "${CMAKE_COMMAND}" -E copy_directory "${_christmas_pack}" "${_weather_exe_dir}/christmas/christmas"
   WORKING_DIRECTORY "${_christmas_pack}"
-  DEPENDS ${_christmas_info} ${_christmas_models} "${_christmas_placements}"
+  DEPENDS ${_christmas_info} ${_christmas_models} ${_christmas_textures} "${_christmas_placements}"
   COMMENT "The Christmas pack -> Christmas.sce"
   VERBATIM)
 add_custom_target(skate3_christmas_pack DEPENDS "${CMAKE_BINARY_DIR}/Christmas.sce")

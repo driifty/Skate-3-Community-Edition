@@ -629,7 +629,8 @@ SPIR-V, and warns when either half is missing.
 
 Game Settings > Mods > Christmas (`christmas`, on by default) draws Christmas trees and strings of hanging lights around the world. The
 models and where they stand come from the Christmas pack (`Christmas.sce`, below): without it nothing is drawn. The trees are lit by the
-sun and cast shadows; the bulbs glow in their own colours day and night.
+sun and cast shadows; each bulb is a glowing card that always faces you (a bright bulb in a soft halo, in its string's colour,
+added to the picture), so thousands of lights cost next to nothing.
 
 - **Placements** says whose decorations you see: the Christmas pack's, or Your Own (Decoration Editor) once you have placed some. Your own
   file, `local/mod-data/christmas/placements.txt`, wins over the pack's (in a game folder: `gamedata\cache\files\local\mod-data\christmas`).
@@ -673,14 +674,16 @@ build puts the pack there) and `local\christmas`, or `--christmas-dir DIR`.
 
     info.json, thumb.png
     mod/models/christmas_tree.glb   the tree (a static glTF binary: y up, metres, standing on its origin)
-    mod/models/bulb.glb             one bulb, hanging from its origin down -Y; its emissive material takes each bulb's colour
+    mod/textures/bulb_card.png      optional: the bulb's card (white or grey on black: the bulb's colour tints it and it is ADDED to
+                                    the picture; the card is 32 cm, the bulb hangs 4.5 cm under the wire); without it the game's own
     mod/placements.txt              where every tree and string of lights stands (the format above)
 
 The game reads a model's triangles, normals, first UV set, each material's base colour (factor and embedded PNG / JPEG), alpha mode (a
 BLEND material is drawn as a cut-out) and emission (an emissive material glows, as a custom map's emission does). The build makes the
 pack (`<build>/Christmas.sce`, target `skate3_christmas_pack`) from `assets/mods/christmas`; `tools/christmas/convert_tree_glb.py` made the
-tree from a downloaded model (it keeps only what the game reads), `tools/christmas/make_bulb_glb.py` makes the bulb. The launcher refuses a
-pack without both models or with a model that is not a glTF binary, and warns when its placements place nothing.
+tree from a downloaded model (it keeps only what the game reads), `tools/christmas/make_bulb_card.py` draws the card. The launcher
+refuses a pack without the tree, a model that is not a glTF binary or a card that is not a PNG, and warns when its placements place
+nothing.
 
 ## Skate 2 and Skate 1 items, and the Y filter in Edit Skater
 

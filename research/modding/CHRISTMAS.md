@@ -28,11 +28,23 @@ file is packed into a distributable mod that only draws the decorations. Player 
   (embedded PNG / JPEG through WIC, `assets::decode_image_memory`), alpha mode (BLEND drawn as MASK) and emission.
 - **Lit materials** are the object dropper's (`SkateMaterial::host_dynamic_lit`: the sun + ambient path, no lightmap); **glowing ones**
   are the custom maps' emission (`incandescent.default` with a white lightmap, `host_emissive`, the colour scaled so its brightest channel
-  is 1 / 4: the program brightens about 4x). Every bulb colour of every palette has its own glowing material.
+  is 1 / 4: the program brightens about 4x).
+- **Bulbs are cards** (pack 1.1.0, user 2026-12-06: "could we not render png cards for the bulbs instead of actual meshes and just
+  billboard em", "make the light glow stronger"): one camera-facing quad per bulb (`mod/textures/bulb_card.png`, else
+  `christmas_pack::default_card`), built each frame in main.cpp for the bulbs in front of the camera within 250 m (at most 8000, the
+  nearest), drawn with the ribbon pass's additive pipeline (ONE / ONE, depth test, no write) through
+  `DebugViewer::set_decoration_cards` (after the ribbons). The scene target is RGBA8, so the glow is the card's halo plus the game's
+  bloom on the clipped core; colours are scaled by `card_colour` (x1.6, lowered for bright colours so a white bulb does not glow twice
+  a red one). The Decoration Editor's pins are cards too. 1.0.0's bulb mesh (bulb.glb) and its neon-tube glow are gone.
+- **The 2026-12-06 frame-rate report** ("it goes from 144 with it off to 70 ish"): the neon-tube glows were rebuilt on the CPU every
+  frame (8 rings x 10 sides, ~420 vertices a bulb, drawn twice): RENDER_STATS cpu_record_ms 0.43 -> 2.38 for 113 bulbs (up to ~7 ms at
+  the 400-glow cap). With cards: 0.47 -> 0.53 ms for 1609 bulbs. The trees now cast with a lighter copy (`Decor::tree_shadow_indices`:
+  no glowing triangles, every other pair of needle triangles: 15 227 of 32 669 triangles), decorations' primitives 574k -> 364k for 5
+  trees + 1609 bulbs; GPU (2560x1440, RTX 4070 Ti SUPER, the PC busy: noisy) +0.8 ms on a quiet pair.
 - **Own buffer, not the dynamic props.** The object dropper's `rebuild()` re-uploads the whole prop buffer when open-world DMOs change
   their fade state (several times a minute while skating). The tree is 58.5k vertices; twenty trees in that buffer would be a ~65 MB copy
   and upload on each of those: hitches. `upload_decorations` is called only when the decorations change (a world loads, an edit).
-- **Culling.** Every tree (58.5k vertices) and every wire with its bulbs is a part with its own bounds: the scene pass draws only the
+- **Culling.** Every tree (58.5k vertices) and every wire is a part with its own bounds: the scene pass draws only the
   parts in the view (HOST 0.5 m guard), each near shadow tile only the trees in its x / y planes (as the living-world instances). Checked
   2026-12-05: with three trees behind the spawn camera, 549 135 of 843 156 indices drawn (exactly the three trees left out), the nearest
   tile two trees, the picture the same as without them (0.05 % pixel noise).
