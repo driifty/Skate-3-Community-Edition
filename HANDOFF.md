@@ -9,7 +9,13 @@ ONLINE REVERT MAPS ARE COMMUNITY EDITION ONLY (2026-12-06, branch `online-revert
 - RUN (hidden, local skate2-server): online Library Exit runs TU3's graph, its demo has score_rules 0 0 (was 1 0 on Skate 2's
   script), turns end at the first landed trick, VERIFIED 7322; Megapark (Session Spot) still runs Skate 2's script (1 0); ctest
   244/244. Not tried: two Community Edition players meeting in a revert map; a Skate 2 client's list (it cannot know the key).
-- State: committed on `online-revert-maps`, not merged, not pushed.
+- Later the same day (user: "remerge from main as online and party play have the like black screen drops where after the 3 2 1 it
+  gives about 2 seconds before finishing"): CE main b9195e02 merged (through demo-playback). Main has no change to a turn's end:
+  the "blackscreen drop" (2.0 s after the turn's time, then a 0.5 s fade) is TU3's spot_battle script, already in Party Play (60
+  frames of end_turn) and now in the revert maps online (TU3's graph); the shared games on Skate 2's script go from end_turn to the
+  next countdown at once (as in main). Online demos now keep the black (demo-playback cf9d1e3b).
+- Online rounds on TU3's graph had Hall of Meat's bail visuals on in every game: the first revert-map render showed a Hall of Meat
+  score on a bail. Now only in a Hall of Meat, as Party Play (92a1f2f0); re-run: none shown, VERIFIED 7321.
 
 DEMOS KEEP WHAT THEY WERE RECORDED IN (PARTY PLAY / ONLINE, THE SPOT, REVERT MAP / SESSION SPOT) AND THEIR HUD; REPLAY EDITOR "HUD:
   ON / OFF" (2026-12-06, branch `demo-playback`, same worktree; user: "the demos need to keep track of if they are recorded in a
