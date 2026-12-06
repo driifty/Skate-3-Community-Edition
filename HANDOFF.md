@@ -16,6 +16,9 @@ ONLINE RUNS PLAY BACK: A ROUND'S HOLD, TELEPORTS, LIMIT, SET AND PLAY AREA ARE I
   VERIFIED 14522 ticks (before the "online" event: differed at 4003, a street bin an online game hides), San Vanelona
   f_1a_28_ots_svm05_funpark_ol VERIFIED 14522 ticks. Plain clip_long recording VERIFIED 2521. Render of the user's run: 1355 of
   1354 expected frames (before 1355 of 1388).
+- Test folder: `.TESTING BUILDS\Skate 3 Community Edition - Demo Playback`, build 368479 (config.ini from the bug fixes folder +
+  skate1_data, the user's cosmetics packs copied in, gamedata\demos has the user's run repaired with its three round events:
+  its `skate 3.exe -demo-verify` exits 0, VERIFIED 3360/3360).
 - State: committed on `demo-playback`, not merged, not pushed.
 
 A FAULTING JOYSTICK DRIVER NO LONGER KILLS THE LAUNCHER (OR THE GAME) (2026-12-05, branch `joystick-fault` from CE main
