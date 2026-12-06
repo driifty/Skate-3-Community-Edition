@@ -14,12 +14,12 @@
 // The session is one per process (Session::instance()): run_viewer is entered again for every map load and the connection
 // has to outlive it. Off unless config.ini says `online = on` (or --online); never in a --hidden run without --online.
 #include "skate3/online/audio_record.hpp"
+#include "skate3/online/skate2_scorables.hpp"
 #include "skate3/online/client.hpp"
 #include "skate3/online/release.hpp"
 #include "skate3/io/long_path.hpp"
 #include "skate3/assets/skate2_world.hpp" // ==== skate 2 world ==== district_available
 #include "online_hud_record.hpp"
-#include "online_items.hpp" // ==== online ==== custom items between players
 #include "skate3/render/camera.hpp"
 #include "presentation_helpers.hpp"
 
@@ -32,6 +32,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <iomanip>
 #include <iostream>
 #include <limits>
 #include <map>
@@ -742,6 +743,7 @@ struct RemoteView {
     std::uint64_t user_id = 0;
     std::uint64_t look_serial = 0; // which Recipe of this player is current (0: none yet); Session::look has its bytes
     double playout_delay = 0.0; // how far behind its newest frame this remote is shown, in ticks (Playout::delay; for the trace)
+    double moment = 0.0;        // the remote tick on show, as a real number (Playout::next; for the trace)
     // 0.3.6 (the Rust port's Skate During Turn Wait): the frame shown carries TURN_WAIT_FLAG, its player skating freely through
     // another player's turn; the other games leave such a skater undrawn and unheard (remote_skater.rs turn_wait).
     bool turn_wait = false;
@@ -1288,6 +1290,30 @@ public:
     // Lines for the player (joins, leaves, chat, connection notices), oldest first.
     std::vector<std::string> take_messages() { return std::exchange(messages_, {}); }
 
+    // ==== online motion ==== The clock the other players' frames are played out on (Playout's local time): this game's FRAME
+    // clock, the sum of the frame times its own simulation is fed with (main.cpp `frame_seconds`, the accumulator's), so every
+    // skater of a drawn frame is shown at one moment. The Rust port has one clock too: it steps its remotes once a local tick.
+    // Before 2026-12-05 the playout read `steady_clock::now()` inside update(), after the frame's own ticks, sound and pose:
+    // a frame that ran a tick reached it a millisecond or more later than one that ran none, so above the tick rate (144 or
+    // 300 frames a second, where only some frames run a tick) the other players' moment ran ahead and fell back against this
+    // game's skater and camera every few frames (user, 2026-12-05: "the player character still looks unsmooth"). Unseen in
+    // 30 fps hidden runs, where every frame runs two ticks. SKATE3_ONLINE_WALL_CLOCK=1 gives the old clock back (A/B).
+    void frame_time(double seconds) { frame_clock_ += seconds; }
+    static bool wall_playout() {
+        static const bool on = [] {
+            char* text = nullptr;
+            std::size_t size = 0;
+            const bool set = _dupenv_s(&text, &size, "SKATE3_ONLINE_WALL_CLOCK") == 0 && text && *text == '1';
+            std::free(text);
+            return set;
+        }();
+        return on;
+    }
+    double playout_ticks() const { return (wall_playout() ? now_ : frame_clock_) * 60.0; }
+    double frame_clock() const { return frame_clock_; }
+    double wall_clock() const { return now_; }
+    static bool motion_log() { return frame_log(); } // SKATE3_ONLINE_FRAME_LOG (the game's ONLINE_DRAW lines)
+
     // Once a displayed frame: what the server said, the lobby choice, keep-alives.
     void update() {
         const double now = std::chrono::duration<double>(std::chrono::steady_clock::now() - epoch_).count();
@@ -1311,19 +1337,6 @@ public:
             handle(event);
         }
         if (!client_) return;
-        // ==== online ==== custom items: what this game asks for, and its own manifest once its look is out (again when what it wears
-        // changes, never within two seconds of the last: the server drops one that comes sooner)
-        if (items_granted_) {
-            items_.tick(now);
-            for (auto& request : items_.take_requests()) client_->send(std::move(request));
-            if (in_game_ && recipe_once_ && now - items_manifest_at_ >= 2.1)
-                if (auto manifest = items_.manifest_due()) {
-                    client_->send(std::move(*manifest));
-                    items_.manifest_sent();
-                    items_manifest_at_ = now;
-                    std::cout << "ONLINE custom items: sent this game's manifest (" << items_.local_refs().size() << " items)\n";
-                }
-        }
         test_extended_rounds();
         // No wish: signed in and offline (the player picks a game in the Online Challenge Map).
         if (signed_in_ && !in_game_ && (wish_.kind != Wish::Kind::None || pending_join_)) matchmake();
@@ -1427,6 +1440,17 @@ public:
         const bool ends = wire_tick_ % net::INTERVAL == 0 || wire_tick_ / net::INTERVAL != run_tick_ / net::INTERVAL || teleported || last_teleport_ || run_.size() + 1 >= net::MAX_RUN;
         last_teleport_ = teleported;
         run_tick_ = wire_tick_;
+        if (frame_log()) { // diagnostic SKATE3_ONLINE_FRAME_LOG: every tick sent, its hips and board in the world (the tick's own, sample or not)
+            std::cout << std::setprecision(9) << "ONLINE_SENT tick " << wire_tick_ << " lab " << ticks << " root " << root[12] << ' ' << root[13] << ' ' << root[14];
+            if (pose.size() > 25)
+                for (const std::size_t bone : {std::size_t(1), std::size_t(25)}) { // the wire's HIPS and SKATEBOARD_ROOT, both on the root
+                    const net::Bone& b = pose[bone];
+                    const Mat4 world = mul(root, rigid(normalized({b[4], b[5], b[6], b[7]}), b[8], b[9], b[10]));
+                    std::cout << (bone == 1 ? " hips " : " board ") << world[12] << ' ' << world[13] << ' ' << world[14];
+                }
+            if (local_camera_) std::cout << " cam " << (*local_camera_)[0] << ' ' << (*local_camera_)[1] << ' ' << (*local_camera_)[2];
+            std::cout << (ends ? " sample" : "") << (teleported ? " teleported" : "") << std::setprecision(6) << '\n';
+        }
         if (ends) {
             if (last_pose_.size() == pose.size())
                 for (std::size_t k = 0; k < pose.size(); ++k) {
@@ -1461,19 +1485,6 @@ public:
         }
         client_->send_tick(std::move(messages), std::exchange(run_, {}));
         alive_sent_ = now_;
-    }
-
-    // ==== online ==== custom items between players (online_items.hpp): the game sets its own items and what it has, and takes what came.
-    online_items::Exchange& items() { return items_; }
-    bool items_granted() const { return items_granted_; }
-    // SKATE3_ONLINE_NO_ITEMS=1 does not ask the server for them (a connection as every build's before them).
-    static bool ask_items() {
-        static const bool no = [] { char* e = nullptr; std::size_t n = 0; const bool v = _dupenv_s(&e, &n, "SKATE3_ONLINE_NO_ITEMS") == 0 && e && *e == '1'; std::free(e); return v; }();
-        return !no;
-    }
-    // Rebuild a player's skater: an item it wears has come (online_items.hpp). Its look's serial moves on.
-    void refresh_look(std::uint64_t user_id) {
-        if (const auto look = looks_.find(user_id); look != looks_.end()) look->second.serial = ++look_serial_;
     }
 
     // This game's own look, as the Recipe message carries it (net::encode_skate3_look). A changed one goes out again.
@@ -1549,16 +1560,13 @@ private:
         server_ = settings_.server.empty() ? std::string(net::default_server()) : settings_.server;
         const net::Build build = net::release_build();
         std::cout << "ONLINE connecting to " << server_ << " as " << nickname_ << " (build " << build.id() << (build.is_development() ? ", no release key: a release server will refuse it" : "") << ")\n";
-        client_ = std::make_unique<net::Client>(server_, nickname_, std::string(net::game_version()), build, ask_items());
-        items_granted_ = false;
+        client_ = std::make_unique<net::Client>(server_, nickname_, std::string(net::game_version()), build);
         signed_in_ = in_game_ = false;
         list_requested_ = joined_requested_ = false;
     }
 
     void stop() {
         client_.reset(); // tells the server and joins the thread
-        items_granted_ = false;
-        items_.new_game();
         signed_in_ = in_game_ = false;
         remotes_.clear();
         looks_.clear();
@@ -1579,8 +1587,6 @@ private:
 
     void leave_game() {
         if (client_) client_->send(net::client_message::leave_game());
-        if (client_) client_->cancel_uploads(); // ==== online ==== custom items: the server ends them with the game
-        items_.new_game();
         in_game_ = false;
         remotes_.clear();
         looks_.clear();
@@ -1876,8 +1882,6 @@ private:
         case Kind::SignedIn:
             signed_in_ = true;
             user_id_ = event.user_id;
-            items_granted_ = event.grant && event.grant->items(); // ==== online ==== custom items
-            std::cout << "ONLINE custom items: " << (!ask_items() ? "not asked for (SKATE3_ONLINE_NO_ITEMS)" : items_granted_ ? "this server carries them" : "this server does not carry them") << '\n';
             std::cout << "ONLINE signed in as " << nickname_ << '\n'; // no line on the screen: the EA Nation popup closes
             sign_in_seen_ = false;
             // What this game reports of its physics. The protocol has no field for a player's physics (the Rust port's
@@ -1956,12 +1960,12 @@ private:
                 }
                 if (!from->newest || *from->newest < tick) from->newest = tick;
                 if (frame_log()) // diagnostic SKATE3_ONLINE_FRAME_LOG: every frame received, as it came
-                    std::cout << "ONLINE_FRAME in " << from->name << " tick " << tick << " at " << now_ * 60.0 << " root "
+                    std::cout << "ONLINE_FRAME in " << from->name << " tick " << tick << " at " << playout_ticks() << " root "
                               << bits_float(event.frame.header[net::ROOT_WORD + 4]) << ' ' << bits_float(event.frame.header[net::ROOT_WORD + 5]) << ' '
                               << bits_float(event.frame.header[net::ROOT_WORD + 6]) << " flags " << std::hex << event.frame.header[48] << std::dec
                               << (event.frame.pose ? " pose" : "") << (event.run_end ? " run_end" : "") << (held_update_ || loading_ ? " held" : "") << '\n';
                 if (held_update_ || loading_) from->playout.held(tick);
-                else from->playout.arrived(now_ * 60.0, tick);
+                else from->playout.arrived(playout_ticks(), tick);
                 if (event.run_end && (!from->last_run_end || Playout::tick_before(*from->last_run_end, tick))) {
                     // The spacing of the sender's runs (2 or 3 ticks); a wider one is a loss, a tick's a teleport's.
                     if (from->last_run_end)
@@ -1986,29 +1990,6 @@ private:
             }
             break;
         case Kind::Message: message(event.message); break;
-        case Kind::Item: item_message(event.item); break;
-        }
-    }
-
-    // ==== online ==== custom items (online_items.hpp): another player's manifest, the server asking for one of this game's items, the
-    // chunks of an item this game asked for, or the end of such a request without it.
-    void item_message(const net::items::ServerItemMessage& m) {
-        using K = net::items::ServerItemMessage::Kind;
-        switch (m.kind) {
-        case K::Manifest:
-            if (m.user_id != user_id_) {
-                std::cout << "ONLINE custom items of " << name_of(m.user_id) << ": " << m.items.size() << '\n';
-                items_.manifest(m.user_id, m.items);
-            }
-            break;
-        case K::Upload:
-            if (const auto bytes = items_.upload(m.hash)) {
-                client_->upload_item(m.hash, bytes);
-                std::cout << "ONLINE custom item " << online_items::hash_text(m.hash).substr(0, 8) << ": the server asked for it (" << bytes->size() << " bytes)\n";
-            }
-            break;
-        case K::Chunk: items_.chunk(m); break;
-        case K::Unavailable: items_.unavailable(m.hash); break;
         }
     }
 
@@ -2064,8 +2045,6 @@ private:
             break;
         case Kind::GameJoined: {
             in_game_ = true;
-            items_.new_game(); // ==== online ==== custom items: the new game's manifests come after it
-            items_manifest_at_ = -10.0;
             infinite_rounds_ = false; // ==== online 0.3.6 ==== the server says the game's options after GameJoined
             round_lock_ = 0;
             chat_enabled_ = false; // the server says ChatEnabled once this player's skater is in the new game's world
@@ -2123,7 +2102,6 @@ private:
                 remotes_.erase(m.user_id);
                 looks_.erase(m.user_id);
             }
-            items_.leave(m.user_id);
             break;
         }
         case Kind::Kicked:
@@ -2407,10 +2385,11 @@ private:
     // The frames around the moment on show, blended into `view`. The moment on show is the playout's (Playout: it trails the
     // arrivals by as much as they have been late, and moves at the sender's pace).
     void sample(Remote& remote, RemoteView& view) {
-        const auto moment = remote.playout.next(now_ * 60.0);
+        const auto moment = remote.playout.next(playout_ticks());
         if (!moment) return;
         const double shown = *moment;
         view.playout_delay = remote.playout.delay;
+        view.moment = shown;
         const auto key = static_cast<std::uint32_t>(std::max(0.0, std::floor(shown)));
         // The trick HUD records up to the tick on show, in order (the Rust port's HudFollower::pass): a malformed or
         // missing one is a lost tick; the events are what moved between two valid records. Following starts at the
@@ -2460,7 +2439,7 @@ private:
         }
         view.root = rigid(q, p[0], p[1], p[2]);
         if (frame_log())
-            std::cout << "ONLINE_FRAME shown " << remote.name << " moment " << shown << " at " << now_ * 60.0 << " before " << before->first
+            std::cout << "ONLINE_FRAME shown " << remote.name << " moment " << shown << " at " << playout_ticks() << " before " << before->first
                       << (after != remote.frames.end() ? " after " + std::to_string(after->first) : std::string(" after none")) << " root " << p[0] << ' '
                       << p[1] << ' ' << p[2] << " newest " << (remote.newest ? static_cast<long long>(*remote.newest) : -1LL) << '\n';
         view.turn_wait = (before->second.header[48] & 0x0800u) != 0; // TURN_WAIT_FLAG (header word 48), the Rust port's 0.3.6
@@ -2468,6 +2447,66 @@ private:
         // `before`'s record, at_root); none from a game that sends none. Wheels that touched down on the ticks passed since
         // the last frame drawn are gathered, so a landing between two drawn frames is not lost.
         if (auto record = net::unflatten(before->second.audio_floats, before->second.audio_words)) {
+            // ==== online sound ==== (user, 2026-12-05: another player's flips "sound like almost compressed") The record's floats
+            // travel on sample ticks only (every third tick, the frame that carries the pose; the frames between carry the last
+            // sample's), so every speed, velocity, spin and offset a remote skater's sound follows stood still for three ticks and
+            // then jumped: twenty steps a second in the rolling's pitch and level, the wind, the flip whoosh's spin. The moment on
+            // show lies between two samples (the playout trails the newest frame), so the floats are blended between them as the
+            // pose is; the tick's own integers and flags stay `before`'s. The one-tick values (a wheel's landing strength, the
+            // body and deck impacts, a grind's impact) are not blended: a blend would only weaken them. SKATE3_ONLINE_STEPPED_AUDIO=1:
+            // the held sample, as before (A/B).
+            static const bool stepped = [] {
+                char* text = nullptr;
+                std::size_t size = 0;
+                const bool set = _dupenv_s(&text, &size, "SKATE3_ONLINE_STEPPED_AUDIO") == 0 && text && *text == '1';
+                std::free(text);
+                return set;
+            }();
+            const net::NetFrame* sample_before = nullptr;
+            const net::NetFrame* sample_after = nullptr;
+            if (!stepped) {
+                for (auto it = after; it != remote.frames.begin();) {
+                    --it;
+                    if (it->second.pose) {
+                        sample_before = &it->second;
+                        break;
+                    }
+                }
+                for (auto it = after; it != remote.frames.end(); ++it)
+                    if (it->second.pose) {
+                        sample_after = &it->second;
+                        break;
+                    }
+            }
+            if (sample_before && sample_after && sample_after->tick > sample_before->tick && sample_after->tick - sample_before->tick <= net::MAX_RUN &&
+                sample_before->audio_floats.size() == sample_after->audio_floats.size() && sample_before->audio_floats.size() == before->second.audio_floats.size() &&
+                !teleported(sample_before->tick, sample_after->tick)) {
+                const float t = static_cast<float>(std::clamp((shown - sample_before->tick) / static_cast<double>(sample_after->tick - sample_before->tick), 0.0, 1.0));
+                std::vector<float> blended(sample_before->audio_floats.size());
+                for (std::size_t k = 0; k < blended.size(); ++k) {
+                    const float a = sample_before->audio_floats[k], b = sample_after->audio_floats[k];
+                    blended[k] = std::isfinite(a) && std::isfinite(b) ? a + (b - a) * t : sample_before->audio_floats[k];
+                }
+                if (auto smooth = net::unflatten(blended, before->second.audio_words)) {
+                    smooth->wheel_impact_strength = record->wheel_impact_strength;
+                    smooth->averaged_skeleton_collision_info.contact_force = record->averaged_skeleton_collision_info.contact_force;
+                    smooth->averaged_skeleton_collision_info.vehicle_impact = record->averaged_skeleton_collision_info.vehicle_impact;
+                    smooth->averaged_skeleton_collision_info.skater_impact = record->averaged_skeleton_collision_info.skater_impact;
+                    smooth->averaged_skeleton_collision_info.pedestrian_impact = record->averaged_skeleton_collision_info.pedestrian_impact;
+                    smooth->averaged_deck_contact_force = record->averaged_deck_contact_force;
+                    smooth->grind_impact_speed = record->grind_impact_speed;
+                    const auto unit = [](net::Lanes& v) { // a blended direction, its length made 1 again
+                        const float length = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+                        if (length > 1e-6f)
+                            for (std::size_t lane = 0; lane < 3; ++lane) v[lane] /= length;
+                    };
+                    unit(smooth->effective_transform_y);
+                    unit(smooth->deck_nose_dir);
+                    unit(smooth->hips_mat_y);
+                    unit(smooth->ground_up_vector);
+                    record = std::move(smooth);
+                }
+            }
             for (auto it = remote.frames.upper_bound(remote.audio_tick); it != after && remote.audio_following; ++it)
                 if (auto passed = net::unflatten(it->second.audio_floats, it->second.audio_words))
                     for (std::size_t w = 0; w < 4; ++w)
@@ -2556,6 +2595,7 @@ private:
     bool test_releasing_ = false;
     bool held_update_ = false; // this update came after a long frame of this game's own (update)
     double now_ = 0.0, retry_at_ = 0.0, alive_sent_ = 0.0, list_at_ = 0.0, join_at_ = 0.0, matchmake_at_ = 0.0;
+    double frame_clock_ = 0.0; // the sum of this game's frame times (frame_time): the playout's clock
     bool signed_in_ = false, in_game_ = false, list_requested_ = false, joined_requested_ = false, loading_ = false;
     std::optional<std::vector<net::LobbyInfo>> lobbies_;
     // The lobby browser.
@@ -2601,9 +2641,6 @@ private:
     std::map<std::uint64_t, Look> looks_; // the Recipe each other player of the game sent last
     std::uint64_t look_serial_ = 0;
     net::Bytes local_look_;       // this game's own Recipe (empty until the game sets it)
-    online_items::Exchange items_; // ==== online ==== custom items between players
-    bool items_granted_ = false;   // the server carries them (its grant at sign-in)
-    double items_manifest_at_ = -10.0;
     double recipe_sent_at_ = -10.0;
     bool recipe_once_ = false;    // this game has had a recipe from here (a changed one may go without a frame)
     bool in_scene_ = false;       // the last configure() was for the character-creator set

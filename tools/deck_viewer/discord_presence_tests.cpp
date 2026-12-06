@@ -68,11 +68,11 @@ void json_tests() {
     check_equal(json_escape("a\"b\\c\nd\x01"), "a\\\"b\\\\c\\nd\\u0001", "json_escape");
     check_equal(activity_json(game_activity("296086", 1700000000)),
                 "{\"details\":\"Playtest build 296086\",\"timestamps\":{\"start\":1700000000},"
-                "\"assets\":{\"large_image\":\"icon\",\"large_text\":\"Skate 3\"},"
+                "\"assets\":{\"large_image\":\"com_icon\",\"large_text\":\"Skate 3 Community Edition\"},"
                 "\"buttons\":[{\"label\":\"Join the playtest Discord\",\"url\":\"https://discord.gg/CKrTgvYRrY\"}]}",
                 "playtest activity");
     check_equal(activity_json(game_activity("", 1700000000)),
-                "{\"timestamps\":{\"start\":1700000000},\"assets\":{\"large_image\":\"icon\",\"large_text\":\"Skate 3\"}}",
+                "{\"timestamps\":{\"start\":1700000000},\"assets\":{\"large_image\":\"com_icon\",\"large_text\":\"Skate 3 Community Edition\"}}",
                 "dev build activity: no build number, no button");
     check(std::string(playtest_button_label).size() <= 32, "button label fits Discord's 32 characters");
     check_equal(handshake_json("123"), "{\"v\":1,\"client_id\":\"123\"}", "handshake");

@@ -11,6 +11,10 @@
 // variant optional). The shape is the part's LOD 0 in its bind pose (no morphs, no skin), in metres, y up (glTF's and the game's);
 // normals are the part's authored ones (else its tangent frame's, else the faces'), faces turned counter-clockwise. The variant (the
 // one asked for, else the model's first with a diffuse map) gives the diffuse texture: embedded in the .glb, a .png beside the .obj.
+// (user 2026-12-06: the Cropped Off-Shoulder eagle tee, 0xce5e5a4be565223d:0x2c7f3817001733b1, came out as the plain tee) A cosmetics
+// pack's shape is the one Edit Skater draws: a mesh wear style's model (0xCE5E...) or an item with its own "mesh_file" exports the
+// pack's .glb fitted to its base model (build_custom_cosmetic_geometry), not the base model's part file; a pack item's diffuse is its
+// pack image.
 #include "skate3/assets/cas_sources.hpp"
 
 #include <cstddef>
@@ -29,6 +33,7 @@ struct AssetExportResult {
     std::uint64_t model = 0, variant = 0;
     std::size_t vertices = 0, triangles = 0;
     bool textured = false;
+    std::filesystem::path pack_mesh;          // the cosmetics pack's .glb the shape came from (empty: the game's part)
     std::vector<std::filesystem::path> files; // what was written (the .glb; the .obj, .mtl and .png)
     std::string summary() const;              // one line for the log / the launcher
 };

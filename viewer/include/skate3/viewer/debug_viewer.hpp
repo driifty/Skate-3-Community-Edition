@@ -312,6 +312,11 @@ public:
     std::vector<std::int32_t> character_joint_parents() const;
     std::vector<render::Mat4> character_joint_inverse_bind() const;
     void set_character_joint_poses(std::vector<render::Mat4>);
+    // ==== cigarette smoke ==== (HOST) the lit end of a prop worn at the lips (Dan Drehobl's cigarette, the only one): a part drawn with
+    // an Equipment material ("Retail_Equipment...") whose every vertex rides a lip / mouth joint most; its point farthest from those
+    // joints' bind positions, where the character is drawn now (its latest joint poses, world space). nullopt: the drawn character wears
+    // none, or it is not posed (hidden). The part is looked up once per character model.
+    std::optional<std::array<float, 3>> character_lip_prop_tip() const;
     // Living world actors (ViewerOptions::extra_actor_models, same order): the skin of each
     // instance and its joint poses (bind-space -> world per joint; empty hides it).
     std::size_t extra_actor_count() const;

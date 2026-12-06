@@ -27,6 +27,7 @@
 #include "skate3/assets/trick_guide.hpp" // ==== trick guide ==== the stage, ViewScene camera tracks and clips (research/TRICK_GUIDE.md)
 #include "skate3/assets/cas_set.hpp"
 #include "skate3/assets/custom_cosmetics.hpp" // ==== Custom Cosmetics ==== the packs folder (--cosmetics-dir)
+#include "skate3/assets/fx_art.hpp"          // ==== cigarette smoke ==== the smoke flipbook built into the game
 #include "skate3/assets/ropa.hpp" // ==== cloth / hair ==== the ROPA sidecars of the built skaters
 #include "../../viewer/src/character_scene_lighting.hpp"
 #include "graph_skater.hpp"
@@ -1817,6 +1818,54 @@ inline void physics_tick(skate3::viewer::DebugViewer& viewer,const std::string& 
 // ==== particles ==== the retail particle system (research/PARTICLES.md): the catalogue from the user's db.big (particleeffects*,
 // AudioSurfaceMap), the textures from miscboot.big particletextures.rx2, TU3's ParticlePresentation stepped once per game frame.
 // SKATE3_PARTICLES=0 turns it off (HOST A / B switch); SKATE3_PARTICLE_TRACE=1 prints a line per second.
+// ==== cigarette smoke ==== (HOST, user 2026-12-06: "make the cigerette model thats used in props always have a small smoke effect on it,
+// use a billboard card looping texture so its performant") one card a frame at the lit end of the prop worn at the lips (Dan Drehobl's
+// cigarette: DebugViewer::character_lip_prop_tip), standing upright, turned to the camera about the vertical, playing a looping
+// flipbook (assets/art/fx/cigarette_smoke.png: Unity Labs' CandleSmoke01, CC0, 20 x 4 frames) through the retail particle pass
+// (RibbonProgram::particle: alpha blended, depth tested, no depth write). The retail particles step at 30 Hz (every second tick): their
+// last quads are kept here so the card can be added every drawn frame and follow the head smoothly.
+namespace cigarette_smoke {
+inline std::uint32_t texture = ~0u;                      // the flipbook in the ribbon pass's texture table (per scene)
+inline std::vector<skate3::render::RibbonVertex> retail_quads;  // the retail particles' last quads and batches
+inline std::vector<skate3::render::RibbonBatch> retail_batches;
+inline bool shown = false;                                // the last frame sent drew the card
+inline std::optional<std::array<float, 3>> tip;           // the lip prop's lit end the last frame (the 30 Hz particle step adds it too)
+inline constexpr int kColumns = 20, kRows = 4, kFrames = 80;
+inline constexpr double kFps = 24.0;                      // 80 frames: a 3.3 s loop
+inline constexpr float kWidth = 0.2f, kHeight = 0.5f;     // metres: the frame's 51.2 x 128 px (0.4); the smoke column is about a fifth of the
+                                                          // frame's width (~4 cm here): smaller cards drew a line of a pixel or two at play distance
+// The card: its bottom middle at `tip` (the smoke rises from the bottom middle of each frame), its width along the camera's right
+// flattened onto the ground.
+template <class Camera>
+void append(const std::array<float, 3>& tip, const Camera& cam, std::vector<skate3::render::RibbonVertex>& out,
+            std::vector<skate3::render::RibbonBatch>& batches) {
+    const auto right = cam.right();
+    float rx = right.x, rz = right.z;
+    const float len = std::sqrt(rx * rx + rz * rz);
+    if (len < 1e-4f) { rx = 1.f; rz = 0.f; } else { rx /= len; rz /= len; }
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const int frame = static_cast<int>(std::fmod(seconds * kFps, static_cast<double>(kFrames)));
+    const float u0 = static_cast<float>(frame % kColumns) / kColumns, u1 = u0 + 1.f / kColumns;
+    const float v0 = static_cast<float>(frame / kColumns) / kRows, v1 = v0 + 1.f / kRows;
+    const float hx = rx * kWidth * .5f, hz = rz * kWidth * .5f;
+    const auto corner = [&](float side, float up, float u, float v) {
+        skate3::render::RibbonVertex c;
+        c.position[0] = tip[0] + hx * side; c.position[1] = tip[1] + kHeight * up; c.position[2] = tip[2] + hz * side;
+        c.uv[0] = u; c.uv[1] = v;
+        c.colour[0] = c.colour[1] = c.colour[2] = 1.f; c.colour[3] = .9f; // (the flipbook's colour and density are set at load)
+        c.texture = texture;
+        return c;
+    };
+    skate3::render::RibbonBatch batch;
+    batch.first_vertex = static_cast<std::uint32_t>(out.size());
+    batch.program = skate3::render::RibbonProgram::particle;
+    batch.wrapped = false; // (clamped: no bleed from the next frame)
+    const auto bl = corner(-1.f, 0.f, u0, v1), br = corner(1.f, 0.f, u1, v1), tl = corner(-1.f, 1.f, u0, v0), tr = corner(1.f, 1.f, u1, v0);
+    for (const auto& c : {bl, br, tr, bl, tr, tl}) out.push_back(c);
+    batch.vertex_count = 6;
+    batches.push_back(batch);
+}
+} // namespace cigarette_smoke
 namespace particles_rt {
 namespace pr = skate3::viewer::particles;
 inline std::optional<skate3::assets::ParticleCatalog> catalog;
@@ -2267,192 +2316,15 @@ static std::string online_without_lines(const std::string& text,const std::funct
                      <<"; it goes with how it is drawn without them ("<<std::count(out.begin(),out.end(),'\n')<<" lines)\n";
     return out;
 }
-// ==== online ==== custom items between players (online_items.hpp, research/ONLINE.md "Custom items between players"): this game's worn
-// pack items made into containers on a worker (each once), the items other players wear that this game lacks applied on a worker to a
-// copy of the part database that only their skaters are built from (never Edit Skater's), and their skaters rebuilt once they came.
-struct OnlineItemsState {
-    std::shared_ptr<const assets::CasDb> db;                       // this game's database with the received items (null: none yet)
-    std::set<std::uint64_t> received;                              // the keys received and applied
-    std::map<std::uint64_t,online_items::Exchange::Local> made;    // this game's own containers, by key
-    std::vector<std::uint64_t> wear;bool wear_dirty=false;         // the keys this game's look wears
-    std::future<std::vector<online_items::Exchange::Local>> make_job;
-    struct Applied{std::shared_ptr<const assets::CasDb> db;std::vector<std::uint64_t> keys;std::vector<online_items::items::Hash> failed;};
-    std::vector<online_items::Exchange::Ready> pending;
-    std::future<Applied> apply_job;
-    bool set_up=false;
-};
-static OnlineItemsState& online_items_state(){static OnlineItemsState s;return s;}
-// This game's look wears these pack items (the created skater's profile text): their containers are made, then announced.
-static void online_items_wear(const std::string& text){
-    auto& s=online_items_state();
-    auto keys=online_items::worn_pack_keys(text);
-    if(keys!=s.wear){s.wear=std::move(keys);s.wear_dirty=true;}
-    if(!s.wear.empty())std::cout<<"ONLINE custom items: this game's skater wears "<<s.wear.size()<<" pack item(s)\n";
-}
-// The received items a look wears that this game has now (its key changes as they come, so its skater is built again).
-static std::string online_items_suffix(const std::string& text){
-    auto& s=online_items_state();std::string out;
-    for(const auto key:online_items::worn_pack_keys(text))if(s.received.contains(key))out+="+"+online_items::hex16(key);
-    return out.empty()?out:"#items"+out;
-}
-static void online_items_frame(online_play::Session& online){
-    auto& s=online_items_state();
-    auto& exchange=online.items();
-    if(!s.set_up){
-        s.set_up=true;
-        // received items: gamedata\online_items beside the maps folder (the playtest), local\online_items in a dev run
-        const auto online_root=viewer::custom_maps_folder().parent_path();
-        exchange.set_cache_dir((online_root.empty()?std::filesystem::path("local"):online_root)/"online_items");
-        exchange.set_known([](std::uint64_t key){ // what this game has: its own packs' items and the ones received (no part data: ask for none)
-            auto& st=online_items_state();
-            const auto db=st.db?st.db:(cas_live_skater().ready()?cas_live_skater().db():nullptr);
-            return !db||db->materials.contains(key)||db->models.contains(key);});
-    }
-    // this game's own: made on a worker, once each
-    if(s.make_job.valid()&&s.make_job.wait_for(std::chrono::seconds(0))==std::future_status::ready){
-        auto made=s.make_job.get();
-        for(const auto& l:made)s.made[l.key]=l;
-        std::vector<online_items::Exchange::Local> local;
-        for(const auto key:s.wear)if(const auto it=s.made.find(key);it!=s.made.end())local.push_back(it->second);
-        exchange.set_local(std::move(local));
-    }
-    if(s.wear_dirty&&!s.make_job.valid()){
-        s.wear_dirty=false;
-        std::vector<std::uint64_t> todo;for(const auto key:s.wear)if(!s.made.contains(key))todo.push_back(key);
-        s.make_job=std::async(std::launch::async,[todo]{
-            std::vector<online_items::Exchange::Local> out;
-            for(const auto key:todo){
-                std::string why;
-                const auto began=std::chrono::steady_clock::now();
-                if(auto bytes=online_items::make_item(key,why)){
-                    // test aid (HOST): SKATE3_ONLINE_TEST_BAD_ITEM=container sends a broken container under its own hash (the server's
-                    // structure check refuses it), =hash sends other bytes than the hash announced (the server's SHA-256 check refuses them)
-                    char* bad=nullptr;std::size_t bad_n=0;std::string bad_mode;if(_dupenv_s(&bad,&bad_n,"SKATE3_ONLINE_TEST_BAD_ITEM")==0&&bad)bad_mode=bad;std::free(bad);
-                    if(bad_mode=="container"&&bytes->size()>8){(*bytes)[4]=0x7f;std::cout<<"ONLINE test aid: item 0x"<<online_items::hex16(key)<<" goes broken (its version byte)\n";}
-                    online_items::Exchange::Local l;l.key=key;l.hash=online_play::net::sha256(*bytes);
-                    if(bad_mode=="hash"&&!bytes->empty()){(*bytes)[bytes->size()/2]^=0x5a;std::cout<<"ONLINE test aid: item 0x"<<online_items::hex16(key)<<" goes as other bytes than its hash\n";}
-                    l.bytes=std::make_shared<const online_play::net::Bytes>(std::move(*bytes));
-                    std::cout<<"ONLINE custom item 0x"<<online_items::hex16(key)<<": ready to share ("<<l.bytes->size()<<" bytes, "
-                             <<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count()<<" ms)\n";
-                    out.push_back(std::move(l));
-                }else std::cout<<"ONLINE custom item 0x"<<online_items::hex16(key)<<": not shared ("<<why<<")\n";
-            }
-            return out;});
-    }
-    // the other players': applied on a worker to a copy of the database, then their skaters built again
-    for(auto& r:exchange.take_ready())s.pending.push_back(std::move(r));
-    if(s.apply_job.valid()&&s.apply_job.wait_for(std::chrono::seconds(0))==std::future_status::ready){
-        auto applied=s.apply_job.get();
-        if(applied.db)s.db=applied.db;
-        for(const auto& h:applied.failed)exchange.mark_failed(h);
-        for(const auto key:applied.keys){
-            s.received.insert(key);
-            for(const auto user:exchange.wearers(key))online.refresh_look(user);
-        }
-    }
-    if(!s.pending.empty()&&!s.apply_job.valid()&&cas_live_skater().ready()){
-        auto base=s.db?s.db:cas_live_skater().db();
-        s.apply_job=std::async(std::launch::async,[base,todo=std::exchange(s.pending,{}),dir=exchange.cache_dir()]{
-            OnlineItemsState::Applied out;
-            auto db=std::make_shared<assets::CasDb>(*base);
-            std::vector<assets::CustomCosmeticPack> packs;std::vector<const online_items::Exchange::Ready*> from;
-            for(const auto& r:todo){
-                try{packs.push_back(online_items::write_item_pack(r.item,dir/online_items::hash_text(r.hash)));from.push_back(&r);}
-                catch(const std::exception& e){std::cout<<"ONLINE custom item "<<online_items::hash_text(r.hash).substr(0,8)<<": not used ("<<e.what()<<")\n";out.failed.push_back(r.hash);}
-            }
-            std::vector<std::string> log;
-            const auto n=assets::apply_streamed_custom_cosmetics(*db,packs,&log);
-            for(const auto& line:log)std::cout<<"ONLINE custom item: "<<line<<'\n';
-            for(const auto* r:from){
-                if(online_items::key_is_item(r->key,r->item)){out.keys.push_back(r->key);
-                    std::cout<<"ONLINE custom item "<<online_items::hash_text(r->hash).substr(0,8)<<": "<<r->item.pack<<" \""<<r->item.key<<"\" is 0x"<<online_items::hex16(r->key)<<" here\n";}
-                else{std::cout<<"ONLINE custom item "<<online_items::hash_text(r->hash).substr(0,8)<<": not the item it was worn as (0x"<<online_items::hex16(r->key)<<"): not used\n";out.failed.push_back(r->hash);}
-            }
-            if(n)out.db=std::move(db);
-            return out;});
-    }
-}
 // ==== foreign cosmetics ==== another player's created skater as this game draws it: the games (Skate 2 / Skate 1) its parts come from
 // that this game's part data lacks (not set up here) take the sender's "without" parts (profile_text_for), so the puppet keeps a top /
 // pants / hair; from an older sender (no such lines) those parts are left out, as before. Main thread (the part database is read).
-// ==== online ==== (custom items) a pack item this game does not have (yet: online_items.hpp asks for it): an item moved to another list
-// (a prop, a belt, a piercing, a wrist item: its model only lends a shape, often the head's) is left off, any other pack item is drawn
-// as its model's retail variant. Before, such a line built its model with a material the database lacked: a prop on the head model
-// stood as a second, untextured head over the player's own (seen 2026-12-05: a white collar where a lip ring had not come yet).
-static std::string online_without_missing_items(const std::string& text,const assets::CasDb& db){
-    std::string out;std::size_t at=0;int dropped=0,retail=0;
-    while(at<text.size()){
-        const auto end=std::min(text.find('\n',at),text.size());
-        std::string line=text.substr(at,end-at);at=end+1;
-        if(line.rfind("select\t",0)==0){
-            std::vector<std::string> f;std::size_t p=0;
-            for(;;){const auto q=line.find('\t',p);f.push_back(line.substr(p,q==std::string::npos?std::string::npos:q-p));if(q==std::string::npos)break;p=q+1;}
-            if(f.size()>=4){
-                const std::uint64_t model=std::strtoull(f[2].c_str(),nullptr,16),material=std::strtoull(f[3].c_str(),nullptr,16);
-                const auto m=db.models.find(model);
-                const bool missing=(assets::is_custom_cosmetic_material(material)&&!db.materials.contains(material))||(assets::is_custom_cosmetic_model(model)&&m==db.models.end());
-                if(missing){
-                    std::uint64_t variant=0;
-                    if(m!=db.models.end()&&m->second.slot==f[1])
-                        for(const auto& l:m->second.lods)if(l.index==0&&!l.instances.empty()){
-                            for(const auto& [v,name]:l.instances[0])if(!assets::is_custom_cosmetic_material(v)&&db.materials.contains(v)){variant=v;break;}
-                            break;}
-                    if(!variant){++dropped;continue;}
-                    char hex[17];std::snprintf(hex,sizeof hex,"%016llx",static_cast<unsigned long long>(variant));
-                    line=f[0]+"\t"+f[1]+"\t"+f[2]+"\t"+hex;for(std::size_t k=4;k<f.size();++k)line+="\t"+f[k];
-                    ++retail;
-                }
-            }
-        }
-        out+=line;out+='\n';
-    }
-    if(dropped||retail)std::cout<<"ONLINE look: "<<dropped<<" pack item(s) this game does not have left off, "<<retail<<" drawn as their retail variant\n";
-    return out;
-}
-// ==== online ==== (custom items) the Skate 2 look of a skater wearing pack items: no Skate 2 game has their files (one it lacks and it shows its
-// default skater; seen 2026-12-05 with the real Skate 2 game, and this game could not even build the look: "no part file .../belt/..."). A
-// pack item goes as the retail variant it was made from (a retextured tee as that tee; a mesh top or pants as its base: a skirt as its
-// shorts), one with its own mesh elsewhere (gloves, a hat of its own) or moved to another list (a prop, a belt, a piercing) is left off.
-// A pack wear style's model goes as its base model. This game's own packs (the sender's registry).
-static std::string skate2_without_pack_items(const std::string& text,const assets::CasDb& db,int& retail,int& dropped){
-    std::string out;std::size_t at=0;retail=dropped=0;
-    const auto hex=[](std::uint64_t v){char b[17];std::snprintf(b,sizeof b,"%016llx",static_cast<unsigned long long>(v));return std::string(b);};
-    while(at<text.size()){
-        const auto end=std::min(text.find('\n',at),text.size());
-        std::string line=text.substr(at,end-at);at=end+1;
-        if(line.rfind("select"+std::string(1,'\t'),0)==0){
-            std::vector<std::string> f;std::size_t p=0;
-            for(;;){const auto q=line.find('\t',p);f.push_back(line.substr(p,q==std::string::npos?std::string::npos:q-p));if(q==std::string::npos)break;p=q+1;}
-            if(f.size()>=4){
-                std::uint64_t model=std::strtoull(f[2].c_str(),nullptr,16),material=std::strtoull(f[3].c_str(),nullptr,16);
-                if(assets::is_custom_cosmetic_model(model)||assets::is_custom_cosmetic_material(material)){
-                    bool drop=false;
-                    if(const auto* style=assets::custom_cosmetic_model(model))model=style->base_model; // a mesh wear style: its base model
-                    else if(assets::is_custom_cosmetic_model(model))drop=true;
-                    if(const auto* c=assets::custom_cosmetic_by_material(material)){
-                        const auto m=db.models.find(c->model);
-                        const std::string own=m==db.models.end()?std::string():m->second.slot;
-                        const bool clothing=own=="OuterTorso"||own=="InnerTorso"||own=="Pants"||own=="Torso"||own=="Leg";
-                        if(own.empty()||c->slot!=own||(!c->mesh.empty()&&!clothing))drop=true; // moved to another list, or a shape of its own
-                        else material=c->base_material;
-                    }else if(assets::is_custom_cosmetic_material(material))drop=true;
-                    if(drop){++dropped;continue;}
-                    line=f[0]+'\t'+f[1]+'\t'+hex(model)+'\t'+hex(material);for(std::size_t k=4;k<f.size();++k)line+='\t'+f[k];
-                    ++retail;
-                }
-            }
-        }
-        out+=line;out+='\n';
-    }
-    return out;
-}
 static std::string online_drawable_text(const std::string& text){
     const auto db=cas_live_skater().ready()?cas_live_skater().db():nullptr;
     unsigned missing=0;
     if(db)for(const auto& p:viewer::host::CasLiveSkater::parse(text).parts)
         if(const unsigned bit=online_play::net::foreign_bit(p.asset);bit&&db->models.find(p.asset)==db->models.end())missing|=bit;
     auto out=online_play::net::profile_text_for(text,missing);
-    if(const auto items_db=online_items_state().db?online_items_state().db:db)out=online_without_missing_items(out,*items_db); // ==== online ==== custom items
     if(missing)std::cout<<"ONLINE look: its items of "<<online_sources_text(missing)<<" are not set up here: "
                         <<(text.find("\nwithout\t")!=std::string::npos||text.rfind("without\t",0)==0?"drawn as its player's game draws it without them":"left out (an older sender)")<<'\n';
     return out;
@@ -2898,7 +2770,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(!(in>>v.x>>c1>>v.y>>c2>>v.z)||c1!=','||c2!=','||!std::isfinite(v.x)||!std::isfinite(v.y)||!std::isfinite(v.z))throw std::invalid_argument("expected X,Y,Z: "+text);return v;};
         float steer_degrees=profile.board?profile.board->truck_twist_angle_degrees:0.f;
         bool start_paused=false;
-        // ==== weather ==== test aids (research/modding/WEATHER.md): --weather KIND[,LEVEL] (clear / snow / rain / storm / cloudy / sunny, 1..10) over the
+        // ==== weather ==== test aids (research/modding/WEATHER.md): --weather KIND[,LEVEL] (clear / snow / rain / storm / cloudy / sunny / after_rain, 1..10) over the
         // Weather mod's setting, mods on or off; --weather-strike SECONDS[,METRES[,DEGREES]]: a lightning strike that many seconds
         // into the scene (the weather's clock), at that distance and bearing (from +z, about +y)
         std::optional<std::pair<int,float>> weather_arg;
@@ -3649,8 +3521,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if (arg == "--start-paused") { start_paused = true; continue; }
             if(arg=="--weather"&&i+1<argc){ // ==== weather ==== KIND[,LEVEL]
                 const std::string v=argv[++i];const auto comma=v.find(',');const std::string kind=v.substr(0,comma);
-                const int k=kind=="clear"?0:kind=="snow"?1:kind=="rain"?2:kind=="storm"||kind=="thunderstorm"?3:kind=="cloudy"?4:kind=="sunny"?5:-1;
-                if(k<0)throw std::invalid_argument("--weather expects clear, snow, rain, storm, cloudy or sunny[,1..10]: "+v);
+                const int k=kind=="clear"?0:kind=="snow"?1:kind=="rain"?2:kind=="storm"||kind=="thunderstorm"?3:kind=="cloudy"?4:kind=="sunny"?5:kind=="after_rain"||kind=="afterrain"?6:-1;
+                if(k<0)throw std::invalid_argument("--weather expects clear, snow, rain, storm, cloudy, sunny or after_rain[,1..10]: "+v);
                 const float level=comma==std::string::npos?5.f:std::stof(v.substr(comma+1));
                 weather_arg=std::pair{k,std::clamp(level,1.f,10.f)/10.f};continue;}
             if(arg=="--weather-dir"&&i+1<argc){weather_dirs.emplace_back(argv[++i]);continue;} // ==== weather ==== the Weather pack's folder
@@ -4291,10 +4163,6 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 std::free(e);
             }
             online_play::Session::instance().set_local_look(online_own_bytes);
-            { // ==== online ==== custom items: the pack items this look wears (online_items_frame makes and announces them)
-                const auto online_decoded=online_play::net::decode_look(online_own_bytes);
-                online_items_wear(online_decoded.format==online_play::net::DecodedLook::Format::Skate3&&online_decoded.skate3.kind==online_play::net::Skate3Look::Kind::Created?online_decoded.skate3.text:std::string());
-            }
             std::cout<<"ONLINE this game's look: "<<online_local_key.substr(0,online_local_key.find(':'))<<" ("<<online_own_bytes.size()<<" bytes)\n";
             if(online_puppets)open_cas_live(options.game_big_dir); // another player's created skater is built from the same part data
         }
@@ -6469,6 +6337,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         else std::cout<<"PARTICLES texture "<<d->texture<<" ("<<d->name<<", type "<<t<<") is not in particletextures.rx2: not drawn (PROVISIONAL, TU3 draws its missing-texture asset)\n";}
                     std::cout<<"PARTICLES textures: "<<loaded<<" from miscboot.big particletextures.rx2\n";}
             }catch(const std::exception& e){std::cout<<"PARTICLES textures unavailable: "<<e.what()<<'\n';}
+            cigarette_smoke::texture=~0u;cigarette_smoke::retail_quads.clear();cigarette_smoke::retail_batches.clear();cigarette_smoke::shown=false;cigarette_smoke::tip.reset();
+            if(menu)if(auto smoke=assets::decode_image_memory(assets::fx_art_file("cigarette_smoke.png"))){ // ==== cigarette smoke ==== the flipbook
+                // the file is a sheer mid grey (straight alpha, its median 12 / 255; grey ~99 where it is denser): a card of it vanished at
+                // play distance (hidden runs 2026-12-06). Lightened toward white and its alpha x 2.5, here, so the shipped file stays the CC0 one
+                for(std::size_t i=0;i+3<smoke->rgba.size();i+=4){
+                    for(std::size_t k=0;k<3;++k)smoke->rgba[i+k]=static_cast<std::uint8_t>(smoke->rgba[i+k]+(255-smoke->rgba[i+k])*0.55f);
+                    smoke->rgba[i+3]=static_cast<std::uint8_t>(std::min(255.f,smoke->rgba[i+3]*2.5f));}
+                smoke->name="cigarette_smoke";cigarette_smoke::texture=menu->add_texture(std::move(*smoke));std::cout<<"CIGARETTE_SMOKE flipbook loaded (texture "<<cigarette_smoke::texture<<")\n";}
             if(options.game_big_dir&&lw_system)try{ // ==== peds ==== ChaseArrowMan's four arrows (825D6EC0: arrow_warn / arrow_chase / arrow_tired /
                 // arrow_giveup .Texture), the retail fedynamic.big's arrow_*.rx2, read in place
                 const assets::BigArchive fe(*options.game_big_dir/"fedynamic.big");
@@ -6507,6 +6383,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::unique_ptr<viewer::audio::BoardRollingAudio> board_audio;
         bool online_retail_wheels=false; // SKATE3_REMOTE_RETAIL_FILTER=1: the heard skater takes TU3's NPC wheel type (the opposite of this game's), not its own
         std::unique_ptr<viewer::audio::AemsRollingAudio> class_rolling_audio;
+        bool remote_flips_shared=false; // ==== online ==== the heard skater's flips read the game's MixMap (obj(1, 5, 1)), not a private one
+        std::unique_ptr<viewer::audio::AemsRollingAudio> remote_class_rolling_audio; // ==== online ==== another skater's board on the AEMS rolling surfaces (the second state's Class_rolling)
         std::unique_ptr<viewer::audio::CollisionAudioOutput> collision_audio;
         // ==== online ==== TU3's second CSTATE_Player's Contacts (another skater's pops, landings, wheel hits, push plants) and
         // the skater it plays this frame (set where the remote views are taken, read by the tick's audio block).
@@ -6524,6 +6402,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // spectates that skater's turn, its flip whoosh / trick cloth: a second Class_Flips on a private MixMap, fed as the local
         // player (TU3 SkaterManager::SetLocalIndex makes the skater on show the local one; user: "i cant hear the flick outs")
         std::uint64_t online_heard_trick_key=0;
+        std::int32_t online_own_landing_bucket=1; // ==== online ==== this game's own foot landing bucket of the last tick (the shoe's p[12]; 1 = none), for the record
         // ==== online ==== the heard skater is the one this game spectates: TU3 SkaterManager::SetLocalIndex (the Skate 2 port's
         // online_audio_local) makes it the local player for the sound, so its objects play as the local player's (Contacts' L4
         // pops and landings, spread and effects; the grind loop's local fields), and the local-only objects play from its
@@ -6566,7 +6445,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         float body_com_speed_216=0.f; // the bridge's previous-frame |COM v| (824B0DA8 +216)
         std::unique_ptr<viewer::audio::AemsTreatmentAudio> treatment_audio;
         std::unique_ptr<viewer::audio::AemsSeamsAudio> seams_audio; // Class_Seams (sidewalk cracks)
+        std::unique_ptr<viewer::audio::AemsSeamsAudio> remote_seams_audio; // ==== online ==== another skater's wheels over the cracks (the second state's Cracks)
         float treatment_air_time=0.f; // the bridge's +236 (time in the air phase)
+        // RECOVERED (KnownAir's Fill, skate-core air/known/output.rs: Air +200 = the state's max y 188 - start y 184): the jump's
+        // height so far, Class_Treatment's w9 (the pre-landing whoosh). INFERRED: it keeps its value outside KnownAir, as a
+        // PhysOut field no other Fill writes does.
+        float treatment_jump_height=0.f;
         float music_speed_kmh=0.f;bool music_bailed=false; // the player speed / bail the music zone gate reads (P+0x6C, P+0x98)
         std::uint32_t music_combo_flags=0;int music_combo_score=0; // ==== music ==== the combo multiplier word and the line's score (the DJ controller)
         std::unique_ptr<viewer::audio::WheelsAudio> wheels_audio;
@@ -6638,6 +6522,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 try{
                     class_rolling_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsRollingAudio>(rolling_banks,audiofiles,menu_options.audio_volume);});
                     std::cout<<"AEMS_ROLLING ready: four retail Class_rolling banks and decoded S10A samples\n";
+                    if(audio_engine&&online_settings.enabled) // ==== online ==== another skater's Class_rolling (engine mode only, as its other objects)
+                        remote_class_rolling_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsRollingAudio>(rolling_banks,audiofiles,menu_options.audio_volume);});
                 }catch(const std::exception& e){
                     std::cerr<<"AEMS_ROLLING unavailable: "<<e.what()<<'\n';
                     class_rolling_audio.reset();
@@ -6649,11 +6535,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     collision_audio=loading_work([&]{return std::make_unique<viewer::audio::CollisionAudioOutput>(db_path,audiofiles,collision_decoded);});
                     const auto& tuning=collision_audio->tuning();
                     std::cout<<"COLLISION_AUDIO ready: "<<tuning.materials.size()<<" retail materials; landing_air="<<tuning.landing_air
-                             <<" split="<<tuning.landing_split<<" high="<<tuning.landing_high<<'\n';
+                             <<" split="<<tuning.landing_split<<" high="<<tuning.landing_high<<" wheel_impact_range="<<tuning.wheel_impact_range<<'\n';
                     std::cout<<"COLLISION_AUDIO dark: land="<<tuning.dark_land_id<<'/'<<tuning.dark_land_long_id
                              <<" occluded="<<tuning.dark_land_occluded_id<<'/'<<tuning.dark_land_occluded_long_id
                              <<" air="<<tuning.dark_land_air<<" scuff_soft="<<tuning.scuff_ids_soft[0]<<','<<tuning.scuff_ids_soft[1]
                              <<" tap_soft="<<tuning.tap_ids_soft[0][0]<<','<<tuning.tap_ids_soft[1][0]<<','<<tuning.tap_ids_soft[2][0]<<'\n';
+                    std::cout<<"COLLISION_AUDIO jump cloth: up="<<tuning.jump_up_ids[0]<<','<<tuning.jump_up_ids[1]<<','<<tuning.jump_up_ids[2]<<','<<tuning.jump_up_ids[3]
+                             <<" down="<<tuning.jump_down_ids[0]<<','<<tuning.jump_down_ids[1]<<','<<tuning.jump_down_ids[2]<<','<<tuning.jump_down_ids[3]
+                             <<" hippy="<<tuning.hippy_strength[0]<<','<<tuning.hippy_strength[1]<<" ("<<tuning.jump_cloth_fields<<" of 10 from db.big)\n";
                     std::cout<<"COLLISION_AUDIO grind_material:";
                     for(std::uint32_t m=0;m<95;++m)std::cout<<' '<<tuning.grind_material(m);
                     std::cout<<" none="<<tuning.grind_material(143)<<'\n';
@@ -6690,8 +6579,24 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     trick_audio.reset();
                 }
                 if(trick_audio) // ==== online ==== the spectated skater's flips (private MixMap), built the first time a turn is watched
-                    remote_trick_audio_make=[audiofiles,mixmap_path,trick_decoded,cloth_decoded,volume=menu_options.audio_volume]{
-                        return std::make_unique<viewer::audio::AemsFlipAudio>(audiofiles,mixmap_path,trick_decoded,cloth_decoded,volume);};
+                    // ==== online sound ==== (2026-12-06) the heard skater's flips take their levels from the game's one MixMap, the
+                    // second state's Tricks (obj(1, 5, 1)), as its board, contacts, rail, wheels and cloth do: the SFX slider, the
+                    // distance and the ducking reach them like every other sound of that skater. They ran on a private copy of the
+                    // mixer with the slider applied by hand, and came out about 7 dB over the same flips in the rider's own game
+                    // (measured with the user's sound save, SFX 10%). SKATE3_REMOTE_PRIVATE_FLIPS=1: the private mixer again (A/B).
+                    remote_trick_audio_make=[audiofiles,mixmap_path,trick_decoded,cloth_decoded,volume=menu_options.audio_volume,&board_audio,&remote_flips_shared]{
+                        auto made=std::make_unique<viewer::audio::AemsFlipAudio>(audiofiles,mixmap_path,trick_decoded,cloth_decoded,volume);
+                        static const bool private_mixer=[]{char* e=nullptr;std::size_t n=0;const bool on=_dupenv_s(&e,&n,"SKATE3_REMOTE_PRIVATE_FLIPS")==0&&e&&*e=='1';std::free(e);return on;}();
+                        if(viewer::audio::rwac::AudioEngine::enabled()&&!private_mixer){
+                            made->use_shared_mixer(
+                                [&board_audio]{std::array<std::int32_t,12> v{};if(!board_audio)return v;
+                                    constexpr auto key=viewer::audio::mixmap_keys::obj(1,5,1);
+                                    for(std::size_t i=0;i<9;++i)v[i]=board_audio->mix_level(key,i);
+                                    v[9]=board_audio->mix_raw(key,0);v[10]=board_audio->mix_pitch(key,2);v[11]=board_audio->mix_pitch(key,5);return v;},
+                                [&board_audio]{constexpr auto reverb=viewer::audio::mixmap_keys::obj(0,5,0);
+                                    return board_audio?std::array<std::int32_t,2>{board_audio->mix_level(reverb,2),board_audio->mix_level(reverb,3)}:std::array<std::int32_t,2>{};});
+                            remote_flips_shared=true;}
+                        return made;};
             }else std::cout<<"AEMS_TRICKS unavailable: needs audiofiles.big, MixMapSK8.mxb, and decoded private/game-audio/flip-tricks plus cloth-tricks banks\n";
             const auto shoe_decoded=viewer::host::resolve_demo_asset("private/game-audio/footsteps");
             if(board_audio&&skate3::io::is_regular_file(audiofiles)&&(audio_engine||skate3::io::is_directory(shoe_decoded))){
@@ -6761,6 +6666,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     seams_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsSeamsAudio>(audiofiles,seams_decoded,db_path,
                         [surfaces](std::uint32_t material,std::size_t word){return surfaces?surfaces->surface_map_word(material,word):0;},menu_options.audio_volume);});
                     std::cout<<"AEMS_SEAMS ready: retail Class_Seams and decoded Seams_Bank samples\n";
+                    if(audio_engine&&online_settings.enabled) // ==== online ==== another skater's Class_Seams (engine mode only, as its other objects)
+                        remote_seams_audio=loading_work([&]{return std::make_unique<viewer::audio::AemsSeamsAudio>(audiofiles,seams_decoded,db_path,
+                            [surfaces](std::uint32_t material,std::size_t word){return surfaces?surfaces->surface_map_word(material,word):0;},menu_options.audio_volume);});
                 }catch(const std::exception& e){std::cerr<<"AEMS_SEAMS unavailable: "<<e.what()<<'\n';}
             }else std::cout<<"AEMS_SEAMS unavailable: needs decoded private/game-audio/seams (tools/prepare_audio.py --only seams)\n";
             if(const auto treatment_decoded=viewer::host::resolve_demo_asset("private/game-audio/treatments");
@@ -7782,7 +7690,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // this game's look alone. Test aid SKATE3_ONLINE_LOOK_DUMP=<file> writes the bytes sent.
                     if(online_settings.enabled&&!scene_picker&&online_rig.usable()){
                         char* online_e=nullptr;std::size_t online_n=0;const bool online_test_look=_dupenv_s(&online_e,&online_n,"SKATE3_ONLINE_TEST_LOOK")==0&&online_e&&*online_e;std::free(online_e);
-                        auto online_own=online_play::net::encode_skate3_look(online_local_look(character_model));
+                        const auto online_own=online_play::net::encode_skate3_look(online_local_look(character_model));
                         std::optional<assets::CacRecordData> online_record;std::string online_text;std::string online_what;
                         if(character_model.parent_path().filename()=="cas"&&character_model.filename()=="custom.s3skater"){
                             auto& online_cas=viewer::host::PauseMenuHost::cas_session();
@@ -7795,11 +7703,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             online_what="the default skater";
                             char* online_dress=nullptr;std::size_t online_dress_n=0; // test aid SKATE3_ONLINE_LOOK_DRESS (dressed_default_record)
                             if(online_record&&_dupenv_s(&online_dress,&online_dress_n,"SKATE3_ONLINE_LOOK_DRESS")==0&&online_dress&&*online_dress){
-                                if(auto dressed=dressed_default_record(*online_record,online_dress)){online_record=std::move(dressed->first);online_text=std::move(dressed->second);online_what="the dressed default skater";
-                                    // ... and this port's own look and its custom items are the dressed skater too (custom items between players)
-                                    using OnlineLook=online_play::net::Skate3Look;
-                                    online_own=online_play::net::encode_skate3_look(OnlineLook{OnlineLook::Kind::Created,online_text});
-                                    online_items_wear(online_text);}
+                                if(auto dressed=dressed_default_record(*online_record,online_dress)){online_record=std::move(dressed->first);online_text=std::move(dressed->second);online_what="the dressed default skater";}
                                 else online_record.reset();}
                             std::free(online_dress);
                         }
@@ -7810,10 +7714,6 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(online_record)if(auto online_no_s1=viewer::host::PauseMenuHost::cas_session().record_text_without(*online_record,6)){
                             online_text=std::move(*online_no_s1);
                             std::cout<<"ONLINE Skate 2 look: its Skate 1 and marquee items as their slots' default parts (no Skate 2 game has their files)\n";}
-                        if(const auto online_src=online_record?assets::cas_sources():nullptr;online_src&&online_src->db){const auto& online_db=online_src->db; // ==== online ==== custom items
-                            int online_retail=0,online_dropped=0;
-                            online_text=skate2_without_pack_items(online_text,*online_db,online_retail,online_dropped);
-                            if(online_retail||online_dropped)std::cout<<"ONLINE Skate 2 look: its pack items as their retail variants ("<<online_retail<<") or left off ("<<online_dropped<<"): no Skate 2 game has their files\n";}
                         if(online_test_look)std::cout<<"ONLINE Skate 2 look: not built (SKATE3_ONLINE_TEST_LOOK sends its file)\n";
                         else if(!online_record)std::cout<<"ONLINE Skate 2 look: "<<(online_what.empty()?"a pro or another character: Skate 2 games show their default skater":"no CAC record for "+online_what)<<'\n';
                         else{
@@ -11109,6 +11009,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 publication.air_144=physics_air.landing_normal();
             } else if(state==PS::KnownAir){
                 publication.air_184=ka::time_until_collision_184(known_air,flags_2468);
+                treatment_jump_height=known_air.max_y_188-known_air.start_y_184;
                 publication.air_437=true;
                 publication.air_32=publication.air_144=known_air.landing_normal_64;
                 published_ttl.push_back({lab.ticks(),publication.air_184});
@@ -11129,8 +11030,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool audio_braking{},audio_special{},audio_trick_active{},audio_push_contact{};
         float audio_deck_impact{};
         bool audio_is_dark{}; // Processed2484 IsDark 0x00200000 (graph attribute kIsDark)
+        float audio_jump_strength{}; // Processed 2624 (the animation's jump strength) -> PhysOut_Ground +0x12C (82DB74E4): the hippy jump strength's input
         std::uint32_t audio_deck_surface{};
         std::string audio_scorable_name;
+        // ID_TRICK_HIPPYJUMP (scorable 234, "hippyjump"): the trick SFXObj_OffBoard's jump cloth starts on (PlayerPhysics +0x174)
+        const auto audio_is_hippy_jump=[](std::string_view name){
+            constexpr std::string_view hippy="hippyjump";
+            return name.size()==hippy.size()&&std::equal(name.begin(),name.end(),hippy.begin(),
+                [](char a,char b){return (a>='A'&&a<='Z'?static_cast<char>(a-'A'+'a'):a)==b;});};
         std::int32_t audio_trick_id_latched=-1,audio_trick_id_2_latched=-1;
         std::string graph_tree_name; // HOST diagnostic: the MotionGraph's current tree after the last graph tick (PUSHING log)
         // ==== online ==== the graph's animation outputs of the last tick that the online facts read (online_facts_frame.hpp)
@@ -11201,6 +11108,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                              <<(down?" knocked down":" (already down)")<<'\n';}
                 audio_deck_impact=out.deck_impact;graph_tree_name=out.tree;
                 audio_is_dark=(out.attribute_flags_2484&0x0020'0000u)!=0u;
+                audio_jump_strength=out.jump.jump_strength;
                 audio_deck_surface=out.deck_audio_surface;
                 audio_steering_turn=out.ground.turn_2676;
                 audio_deck_tilt=out.truck_tilt;
@@ -12467,6 +12375,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 observation.deck_contact_normal=riding->ground.parts[6].normal;
                 observation.deck_audio_surface=riding->ground.part_audio_surfaces[2];
                 observation.unridden=is_biped(state)||state==PS::WipeoutGround;
+                {static const bool deck_trace=[]{char* e=nullptr;std::size_t n=0;const bool on=_dupenv_s(&e,&n,"SKATE3_DECK_TRACE")==0&&e&&*e=='1';std::free(e);return on;}(); // diagnostic: the deck part's contact (the board hit's input)
+                    if(deck_trace){static bool deck_was=false;
+                        const bool deck_now=riding->ground.parts[6].in_contact,deck_flag=observation.part_contact&&(*observation.part_contact)[6];
+                        if(deck_now||deck_flag||deck_was)std::cout<<"DECK_TRACE tick "<<lab.ticks()<<" state "<<rf::state_value(state)<<" ground.parts[6] "<<deck_now
+                            <<" part_contact[6] "<<deck_flag<<" trucks "<<riding->ground.parts[4].in_contact<<riding->ground.parts[5].in_contact<<" unridden "<<observation.unridden<<'\n';
+                        deck_was=deck_now||deck_flag;}}
                 graph->set_board_ground(observation);graph->set_host_reckoning_order(host_reckoning_order);graph->set_host_reckoning_attributes(host_reckoning_attributes||lab.ticks()<nate_new_from); // ==== nocomply-speed ====
                 if(surface_profiles){ // ==== surfaces ==== FillPhysOut 82C02FE0: Collision+16 = the wheel surface vote 82C08818 (CollisionInfo
                     // +776) over this tick's wheel lines (82C079E0, published before the solve) and BoardGround's contacts / water flag.
@@ -12960,6 +12874,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 P.update(pc,&s,{},dmos,2.f/60.f);
                 std::vector<render::RibbonVertex> quads;std::vector<render::RibbonBatch> batches;
                 P.manager.build(pc,particles_rt::texture_of,quads,batches);
+                cigarette_smoke::retail_quads=quads;cigarette_smoke::retail_batches=batches; // ==== cigarette smoke ==== (the card goes on top every frame)
+                if(cigarette_smoke::tip)cigarette_smoke::append(*cigarette_smoke::tip,viewer.camera(),quads,batches); // (and here: whichever sends last)
                 viewer.set_particles(std::move(quads),std::move(batches));
                 }
                 if(presented&&particles_rt::trace()&&++particles_rt::frames%30==0)
@@ -12987,26 +12903,124 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const rf::V4 online_normal=riding?riding->ground.wheel_normal:rf::V4{0.f,1.f,0.f,0.f};
                 online_ar.ground_up_vector=online_lanes(online_normal);
                 online_ar.skateboard_surface_speed=rf::length(rf::sub(online_deck_vel,rf::scale(online_normal,rf::dot3(online_deck_vel,online_normal))));
-                static std::array<bool,4> online_was_down{};
+                // ==== online sound ==== (user, 2026-12-06: "skate 2 - skate 2 has the dark catch sound works so clearly our client
+                // is missing something"; measured: a Skate 2 game played a Skate 2 rider's landing 10 times in 11, this port's 7 in
+                // 15) the wheels' landing as PhysOutConditioner_Audio::UpdateWheelLanding publishes it and a Skate 2 client sends
+                // it (skate2-core physical_player_conditioner_audio_update.rs, Skate 2 0x827C6848's child): `landed` is a LATCH, set
+                // when a wheel that was off the ground for more than kMinAirFrames (5) touches and cleared only once it has been
+                // off that long again; the strength is the wheel's speed into its contact normal (its velocity of the tick
+                // before) over aud_contacts 3D399FE04952B425, capped at 1, and stays. This port sent a one-tick pulse with the
+                // deck's speed in m/s: CheckForWheelHits counts the wheels landed and not yet played, so a pulse per wheel never
+                // added up, and the strength (a float: every third tick) was usually the sample's 0.
+                static std::array<bool,4> online_wheel_was{},online_wheel_landed{};
+                static std::array<int,4> online_wheel_air{};
+                static std::array<float,4> online_wheel_impact{};
+                static std::array<rf::V4,4> online_wheel_velocity{};
+                const float online_impact_range=collision_audio?collision_audio->tuning().wheel_impact_range:0.f;
+                const auto online_bodies=lab.bodies();
                 for(std::size_t online_w=0;online_w<4;++online_w){
                     const bool online_down=riding&&riding->ground.parts[online_w].in_contact;
                     online_ar.wheel_pos[online_w]=online_down?skate3::online::Lanes{riding->ground.parts[online_w].point[0],riding->ground.parts[online_w].point[1],riding->ground.parts[online_w].point[2],0.f}:online_ar.deck_position;
                     online_ar.wheel_audio_surface_type[online_w]=riding?static_cast<std::int32_t>(riding->ground.wheel_audio_surfaces[online_w]&0x7Fu):0;
                     online_ar.wheel_surface_pattern[online_w]=riding?static_cast<std::int32_t>(riding->wheel_lines.seam_patterns[online_w]):0;
                     online_ar.num_wheels_in_contact+=online_down?1:0;
-                    online_ar.wheel_landed[online_w]=online_down&&!online_was_down[online_w];
-                    if(online_ar.wheel_landed[online_w])online_ar.wheel_impact_strength[online_w]=std::abs(rf::dot3(online_deck_vel,online_normal));
-                    online_was_down[online_w]=online_down;}
+                    const bool online_airborne=!online_wheel_was[online_w]&&online_wheel_air[online_w]>5;
+                    if(online_airborne)online_wheel_landed[online_w]=false;
+                    if(online_down&&online_airborne){
+                        const float online_into=rf::dot3(riding->ground.parts[online_w].normal,online_wheel_velocity[online_w]);
+                        const float online_speed=online_into>=0.f?0.f:-online_into;
+                        const float online_strength=online_impact_range>0.f?online_speed/online_impact_range:online_speed;
+                        online_wheel_impact[online_w]=1.f-online_strength>=0.f?online_strength:1.f;
+                        online_wheel_landed[online_w]=true;}
+                    online_wheel_was[online_w]=online_down;
+                    online_wheel_velocity[online_w]=lab.full_board()&&online_w<online_bodies.size()
+                        ?rf::V4{f(online_bodies[online_w][8]),f(online_bodies[online_w][9]),f(online_bodies[online_w][10]),0.f}:online_deck_vel;
+                    online_wheel_air[online_w]=online_down?0:online_wheel_air[online_w]+1;
+                    online_ar.wheel_landed[online_w]=online_wheel_landed[online_w];
+                    online_ar.wheel_impact_strength[online_w]=online_wheel_impact[online_w];}
                 online_ar.front_truck_audio_surface_type=online_ar.wheel_audio_surface_type[0];online_ar.back_truck_audio_surface_type=online_ar.wheel_audio_surface_type[3];
                 online_ar.is_front_truck_in_contact=riding&&(riding->ground.parts[0].in_contact||riding->ground.parts[1].in_contact);
                 online_ar.is_back_truck_in_contact=riding&&(riding->ground.parts[2].in_contact||riding->ground.parts[3].in_contact);
                 online_ar.physics_state=static_cast<std::int32_t>(rf::state_value(state));
                 online_ar.is_grinding=air==Air::grind||air==Air::grind_trick;
-                online_ar.is_skateboard_airborne=online_ar.num_wheels_in_contact==0&&!online_ar.is_grinding;
+                // RECOVERED (Update5_ProcessOutput 82DB7604..766C, PhysOut Air 438 -> the record's in-air bit, FillSkaterData
+                // 827A1B78): the board is airborne in the air states (200..299) with no wheel in contact. Not in a foot plant /
+                // boneless (600..602), a bail (300) or on foot: the receivers' take-off and landing edges follow this.
+                online_ar.is_skateboard_airborne=online_ar.physics_state>=200&&online_ar.physics_state<300&&online_ar.num_wheels_in_contact==0;
                 online_ar.is_wiping_out=air==Air::wipeout;
                 online_ar.is_manual=audio_manual_balance;online_ar.is_foot_braking=audio_braking;
                 online_ar.is_physically_pushing=audio_push_contact;online_ar.is_generally_pushing=graph_pushing&&!is_biped(state);
-                online_ar.is_left_foot_on_deck=online_ar.is_right_foot_on_deck=!is_biped(state);
+                // ==== online sound ==== (user, 2026-12-05: "fix online audio client to client") what the receivers' Contacts reads for
+                // the feet, the hands, the deck and the body, which went out empty or wrong, so no game played this skater's foot
+                // catches and scrapes, hand grabs, board knocks or bail impacts (the Skate 2 port's contacts.rs runs them for every
+                // skater from these fields; this port's remote Contacts does too now):
+                // - a foot on the deck is its toe in the deck box (FillPhysOut_FeetDeckInteraction; it was "riding", so no foot ever
+                //   left the board), with the toe's velocity in the deck's space (its Y the catch's speed, X / Z the scrape's);
+                // - a hand on the deck (the IK hand in the padded deck box, as the local hand grabs);
+                // - the deck's knock (the four-tick maximum the local sound reads) and its surface;
+                // - the six body regions' impacts of a bail, each the maximum of the last three ticks: the record's floats travel
+                //   every third tick, and an impact lasts one.
+                online_ar.is_left_foot_on_deck=!is_biped(state)&&feet_in_deck_box[0];online_ar.is_right_foot_on_deck=!is_biped(state)&&feet_in_deck_box[1];
+                online_ar.foot_l_vel_deck_space={audio_local_toe_velocity[0][0],audio_local_toe_velocity[0][1],audio_local_toe_velocity[0][2],0.f};
+                online_ar.foot_r_vel_deck_space={audio_local_toe_velocity[1][0],audio_local_toe_velocity[1][1],audio_local_toe_velocity[1][2],0.f};
+                if(foot_ik&&!(is_biped(state)&&!publication.offboard.flag_311)){
+                    const float online_pad=std::bit_cast<float>(0x3CF5C28Fu);
+                    const float online_bx=foot_ik->settings.deck_half_width+online_pad,online_by=online_pad,online_bz=foot_ik->settings.deck_total_half_length;
+                    const auto online_hand=[&](std::size_t h){const auto& t=foot_ik->state.frames[2+h].board[3];
+                        return online_bx>t[0]&&t[0]>-online_bx&&online_by>t[1]&&t[1]>-online_by&&online_bz>t[2]&&t[2]>-online_bz;};
+                    online_ar.is_grabbing_left=online_hand(0);online_ar.is_grabbing_right=online_hand(1);}
+                online_ar.averaged_deck_contact_force=audio_deck_impact;online_ar.deck_audio_surface_type=static_cast<std::int32_t>(audio_deck_surface&0x7Fu);
+                // ==== online sound ==== the flip whoosh's inputs (user, 2026-12-05: "im not sending flip trick sounds"): the deck's
+                // spin about its own X (side), Y (up) and Z (nose), the local whoosh's project_spin, and the trick under way as
+                // Skate 2's scorable number (skate2_scorables.hpp), which is what a Skate 2 game picks the trick's sounds by (its
+                // tricks.rs plays no flip without it) and what this port's heard skater reads. Both went out empty: -1 and zero.
+                {const auto& online_db=lab.body();const std::array<float,3> online_w{f(online_db[12]),f(online_db[13]),f(online_db[14])};
+                    const auto online_spin=[&](unsigned at){return online_w[0]*f(online_db[at])+online_w[1]*f(online_db[at+1])+online_w[2]*f(online_db[at+2]);};
+                    online_ar.deck_local_xyz_angular_speed={online_spin(16),online_spin(20),online_spin(24),0.f};}
+                if(audio_trick_active&&!audio_scorable_name.empty()){
+                    std::string online_trick(audio_scorable_name);
+                    for(auto& online_ch:online_trick)if(online_ch>='A'&&online_ch<='Z')online_ch=static_cast<char>(online_ch-'A'+'a');
+                    online_ar.raw_scorable_id=skate3::online::skate2_scorable_id(online_trick);
+                    // ==== online sound ==== (user, 2026-12-06: "skate 2 clients arent receive dark catch flick out sounds from the skate 3
+                    // client") a trick Skate 2 lacks (every dark catch, the flick-outs darktolight* / darkslideout_*, the darkslides,
+                    // laser flips ...) went out as "no trick", so a Skate 2 game played no pop and no flip for it. The Skate 2 port
+                    // numbers such a trick 269 + TU3's EScorableID (its skate3_catalog.rs host_id) and plays it from linked Skate 3 data.
+                    if(online_ar.raw_scorable_id<0&&score_feed.loaded()){
+                        static std::string online_s3_name;static std::int32_t online_s3_id=-1;
+                        if(online_s3_name!=online_trick){online_s3_name=online_trick;online_s3_id=-1;
+                            for(int online_k=0;online_k<skate3::scoring::kScorableCount;++online_k)if(const auto* online_info=score_feed.catalog().info(online_k)){
+                                std::string online_n(online_info->name);for(auto& online_ch:online_n)if(online_ch>='A'&&online_ch<='Z')online_ch=static_cast<char>(online_ch-'A'+'a');
+                                if(online_n==online_trick){online_s3_id=static_cast<std::int32_t>(skate3::online::skate2_scorable_names.size())+online_k;break;}}}
+                        online_ar.raw_scorable_id=online_s3_id;}}
+                // The board dark side up (this port's own flag in a spare bit, audio_record.hpp): the heard skater's inverted catch,
+                // flick-out scrape and dark landing on another game of this port. A Skate 2 game has those sounds but no field to
+                // learn it from; it ignores the bit.
+                online_ar.ce_board_dark=audio_is_dark;
+                // The pop's strength: the launch speed as the local take-off normalizes it (Contacts +468: 1 above 2.65 m/s, else
+                // x 0.3774), which is Skate 2's jump fraction (its take_off_ground splits it at the same two vault values). It went
+                // out as 0, so every pop of this skater played at the lowest level on a Skate 2 game. Kept from the last launch: the
+                // floats travel every third tick and the take-off reads it on the tick the wheels leave.
+                {static float online_jump_fraction=0.f;
+                    if(audio_launch_velocity>0.f)online_jump_fraction=audio_launch_velocity>2.65f?1.f:audio_launch_velocity*std::bit_cast<float>(0x3EC13521u);
+                    online_ar.jump_fraction=online_jump_fraction;}
+                online_ar.off_board_jump_landing=online_own_landing_bucket; // the feet's landing after a jump or a footplant (the shoe's bucket; 1 = none)
+                if(const auto* online_feet=lab.skater()){ // the toes' own velocities (left = part 15, right = 19): the shoe's slide speed on a hearing game
+                    const auto& online_lv=online_feet->record.velocities[15];const auto& online_rv=online_feet->record.velocities[19];
+                    online_ar.foot_left_vel={f(online_lv[0]),f(online_lv[1]),f(online_lv[2]),0.f};online_ar.foot_right_vel={f(online_rv[0]),f(online_rv[1]),f(online_rv[2]),0.f};}
+                online_ar.is_deck_in_contact=audio_deck_impact>0.f;
+                {static std::array<std::array<float,6>,4> online_impact_ring{};static std::size_t online_impact_at=0; // UpdateAveragedCollisionInfo: the most of the last four frames
+                    std::array<float,6> online_impacts{};
+                    if(const auto* online_body=lab.skater();wipeout&&online_body){const auto& online_fb=wipeout->feedback;
+                        for(std::size_t i=0;i<6;++i){const auto& online_rg=online_fb.regions[i];
+                            if(!online_rg.part||*online_rg.part>=24)continue;
+                            const auto& online_dv=online_body->record.velocity_changes[*online_rg.part];
+                            const float online_along=std::abs(f(online_dv[0])*online_rg.normal[0]+f(online_dv[1])*online_rg.normal[1]+f(online_dv[2])*online_rg.normal[2]);
+                            float online_x=online_along*f(online_body->weights.part[*online_rg.part])*10.f;
+                            if(std::bit_cast<float>(0x3A83126Fu)-online_x>=0.f)online_x=std::bit_cast<float>(0x3A83126Fu);
+                            online_impacts[i]=std::clamp(online_x,0.f,1.f);}}
+                    online_impact_ring[online_impact_at]=online_impacts;online_impact_at=(online_impact_at+1)%online_impact_ring.size();
+                    for(std::size_t i=0;i<6;++i)for(const auto& online_fr:online_impact_ring)
+                        online_ar.averaged_skeleton_collision_info.contact_force[i]=std::max(online_ar.averaged_skeleton_collision_info.contact_force[i],online_fr[i]);}
                 online_ar.turn=audio_steering_turn;online_ar.wheel_hardness=wheel_hardness_2764;
                 online_ar.is_starting_to_jump=audio_trick_active; // the take-off's trick (the receivers' pop)
                 // What the receivers' Rail / OffBoard / Clothing objects read (2026-11-24; before, only the board's values went
@@ -13020,11 +13034,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 online_ar.right_foot_down=publication.offboard.flags_306_307[1];online_ar.left_foot_down=publication.offboard.flags_306_307[0];
                 online_ar.is_right_foot_planting=publication.footplant_right_450;online_ar.is_left_foot_planting=publication.footplant_left_449;
                 online_ar.is_foot_planting=publication.footplant_448;online_ar.foot_plant_surface_id=static_cast<std::uint32_t>(publication.footplant_surface_224&0x7Fu);
+                // PhysOut_Audio +0x30 (UpdateHippyJumpStrength 82772D30): which jump cloth a plant's end / a hippy jump plays
+                if(collision_audio)online_ar.hippy_jump_strength=collision_audio->tuning().hippy_level(audio_jump_strength);
                 online_ar.right_foot_surface_id=static_cast<std::uint32_t>(offboard_lines[1].surface&0x7Fu);
                 online_ar.left_foot_surface_id=static_cast<std::uint32_t>(offboard_lines[0].surface&0x7Fu);
                 online_ar.is_holding_skateboard=is_biped(state)&&publication.offboard.flag_311;
                 online_ar.is_jumping=state==PS::BipedAir;
                 if(is_biped(state))online_ar.is_skateboard_airborne=false; // the board is not in the air under a skater on foot
+                {static float online_air_time=0.f; // how long the board has been in the air (a hearing game's landing reads it: Skate 2's time_in_known_air)
+                    online_air_time=online_ar.is_skateboard_airborne?online_air_time+static_cast<float>(lab.timestep()):0.f;
+                    online_ar.time_in_known_air=online_air_time;}
                 if(const auto* online_actor=lab.skater()){
                     const auto& online_hips=online_actor->state.parts[23].body;
                     online_ar.torso_angular_vel={f(online_hips[12]),f(online_hips[13]),f(online_hips[14]),0.f};
@@ -13276,6 +13295,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     viewer::audio::TreatmentFrame tf;
                     tf.air_time=treatment_air_time;
                     tf.until_landing=game_owner?publication.air_184:0.f;
+                    tf.jump_height=game_owner?treatment_jump_height:0.f; // Air +200 (it went as 0: no jump was ever high for the treatment)
                     tf.teleport=marker_progress>0.f;tf.teleport_amount=marker_progress;
                     treatment_audio->update(tf,{board_audio->mix_level(tk,2),board_audio->mix_raw(tk,0),board_audio->mix_pitch(tk,1)});
                 }
@@ -13396,10 +13416,17 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(collision_audio&&board_audio){
                     const std::array<bool,2> feet{publication.offboard.flags_306_307[1],publication.offboard.flags_306_307[0]};
                     const float com_speed=std::hypot(spatial.com_velocity[0],spatial.com_velocity[1],spatial.com_velocity[2]);
+                    // CheckForJumps 824E9678's other two starts (RECOVERED, research/SOUND_PROGRESS.md 2026-12-06): the hippy
+                    // jump trick (FillSkaterData 827A1B78: the scorable is ID_TRICK_HIPPYJUMP) and the end of a foot plant
+                    // (Air 448), with the hippy jump strength. A boneless / no comply (602) gives neither.
+                    viewer::audio::CollisionAudioOutput::OffboardJumpFrame foot_jump;
+                    foot_jump.hippy_jump=audio_trick_active&&audio_is_hippy_jump(audio_scorable_name);
+                    foot_jump.planting=publication.footplant_448;
+                    foot_jump.hippy_strength=collision_audio->tuning().hippy_level(audio_jump_strength);
                     collision_audio->update_offboard_foley(is_biped(state),feet,com_speed,
                                                            state==PS::BipedAir,spatial.com_velocity[1],
                                                            publication.offboard.flag_311, // board held in hand (CheckForCloth)
-                                                           *board_audio);
+                                                           *board_audio,foot_jump);
                     collision_audio->update_collisions(spatial,lab.timestep(),*board_audio); // TU3 collision states on the audio engine
                 }
                 if(collision_audio&&board_audio&&riding){
@@ -13436,11 +13463,24 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // AEMS heel steps. With no skater heard the loops are told nothing plays, so they let go. While this game
                 // spectates that skater it is the local player (online_heard_watched, SetLocalIndex): Contacts and the grind
                 // loop play as the local player's, and the flip whoosh and SenseOfSpeed run from its record (blocks below).
+                // ==== online sound ==== the name of a record's scorable number: Skate 2's own 269 (skate2_scorables.hpp), and past them
+                // a Skate 3 trick Skate 2 lacks as 269 + TU3's EScorableID (this port's sender and the Skate 2 port's Skate 3 physics).
+                const auto online_trick_name=[&](std::int32_t id)->std::string_view{
+                    if(id<0)return {};
+                    const auto base=static_cast<std::int32_t>(online_play::net::skate2_scorable_names.size());
+                    if(id<base)return online_play::net::skate2_scorable_name(id);
+                    if(score_feed.loaded())if(const auto* info=score_feed.catalog().info(id-base))return info->name;
+                    return {};};
                 if(board_audio&&remote_collision_audio){
                     static std::uint64_t online_contacts_id=0;
                     static bool online_was_push_contact=false;
+                    // the heard skater's dark board, worked out from its tricks while its game sends no flag (below)
+                    static bool online_dark_flagged=false,online_dark_inferred=false;
+                    static float online_dark_ground=0.f;
+                    static std::int32_t online_dark_trick=-1;
                     const std::uint64_t online_now_id=online_heard_frame?online_heard_frame->id:0;
-                    if(online_now_id!=online_contacts_id){remote_collision_audio->reset();online_contacts_id=online_now_id;online_was_push_contact=false;}
+                    if(online_now_id!=online_contacts_id){remote_collision_audio->reset();online_contacts_id=online_now_id;online_was_push_contact=false;
+                        online_dark_flagged=online_dark_inferred=false;online_dark_ground=0.f;online_dark_trick=-1;}
                     const bool online_has=online_heard_frame&&online_heard_record;
                     const viewer::audio::RemoteBoardAudioFrame r=online_has?*online_heard_frame:viewer::audio::RemoteBoardAudioFrame{};
                     const online_play::net::SkaterAudioRecord ar=online_has?*online_heard_record:online_play::net::SkaterAudioRecord{};
@@ -13465,8 +13505,30 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         online_air_age=online_air_raw?online_air_age+online_dt:0.f;
                         const bool online_trick=online_trick_age<=.3f;
                         const bool online_airborne=online_air_raw&&(online_trick||online_air_age>.1f);
-                        remote_collision_audio->update_landing(r.wheel_contact,r.audio_surfaces,online_airborne,r.grinding,online_trick,r.push_contact,{},
-                                                               0.f,online_retail_wheels?!(wheel_hardness_2764<0.5f):r.wheel_soft,online_dt,r.board_position,rs,*board_audio);
+                        // (2026-12-06) the pop takes the record's trick (a boneless / no comply pops at level 0, a scraping trick scrapes)
+                        // and the sender's launch strength (its jump fraction back as the launch speed the take-off normalizes; a game
+                        // that sends none: the COM's rise, as before); the board dark side up for the catch, scrape and landing
+                        const float online_launch=ar.jump_fraction>=1.f?3.f:ar.jump_fraction>0.f&&std::isfinite(ar.jump_fraction)?ar.jump_fraction/std::bit_cast<float>(0x3EC13521u):0.f;
+                        // HOST (user, 2026-12-06: "your missing a high pitched, sound that plays right at the end of a darkcatch",
+                        // "Only other player"): a Skate 2 game (0.3.6) sends no "board is dark" flag, so its dark catches played none
+                        // of the dark cues here: no inverted foot catch, no foot scraping the board back over at the flick-out (sk8_foley
+                        // 97 through its EQ), no dark landing. Its record does name the tricks (Skate 3's by 269 + TU3's id): a
+                        // `*_darkcatch` or a darkslide puts the board dark side up, a `darktolight*` / `darkslideout_*` is the flick
+                        // out; a bail, stepping off, or half a second on the wheels ends it too. A sender that has set the flag
+                        // itself (this port; a Skate 2 game with the dark-catch change) is taken at its word instead.
+                        if(ar.ce_board_dark)online_dark_flagged=true;
+                        if(ar.raw_scorable_id!=online_dark_trick){
+                            online_dark_trick=ar.raw_scorable_id;
+                            std::string online_dark_name(online_trick_name(ar.raw_scorable_id));
+                            for(auto& ch:online_dark_name)if(ch>='A'&&ch<='Z')ch=static_cast<char>(ch-'A'+'a');
+                            const std::string_view online_dn=online_dark_name;
+                            if(online_dn.starts_with("darktolight")||online_dn.starts_with("darkslideout"))online_dark_inferred=false;
+                            else if(online_dn.ends_with("_darkcatch")||online_dn.find("darkslide")!=std::string_view::npos)online_dark_inferred=true;}
+                        online_dark_ground=online_air_raw||r.grinding?0.f:online_dark_ground+online_dt;
+                        if(r.bail||r.on_foot||online_dark_ground>.5f)online_dark_inferred=false;
+                        remote_collision_audio->set_dark(online_dark_flagged?ar.ce_board_dark:online_dark_inferred);
+                        remote_collision_audio->update_landing(r.wheel_contact,r.audio_surfaces,online_airborne,r.grinding,online_trick,r.push_contact,online_trick_name(ar.raw_scorable_id),
+                                                               online_launch,online_retail_wheels?!(wheel_hardness_2764<0.5f):r.wheel_soft,online_dt,r.board_position,rs,*board_audio);
                     }else{online_trick_age=1e9f;online_air_age=0.f;}
                     // Rail: the record's grind (eGrindType, the same numbering in both games) on the grind edge's tag, as the local
                     // grind turns its tag into the material (0 or past 0x8F: none, 143).
@@ -13481,10 +13543,76 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // held board's rattle is the local skater's only. Clothing: the push leg foley (pushing begins / a push plant).
                     const float online_com_speed=std::sqrt(r.com_velocity[0]*r.com_velocity[0]+r.com_velocity[1]*r.com_velocity[1]+r.com_velocity[2]*r.com_velocity[2]);
                     const bool online_offboard_air=r.on_foot&&ar.is_jumping;
+                    // The jump cloth's other starts are any skater's (CheckForJumps has no local test): the record's hippy
+                    // jump trick (Skate 2's number and TU3's are both 234), its foot plant and its hippy jump strength.
+                    viewer::audio::CollisionAudioOutput::OffboardJumpFrame online_foot_jump;
+                    online_foot_jump.hippy_jump=ar.raw_scorable_id==234;
+                    online_foot_jump.planting=ar.is_foot_planting;
+                    online_foot_jump.hippy_strength=ar.hippy_jump_strength&3;
                     remote_collision_audio->update_offboard_foley(r.on_foot&&!online_offboard_air,{ar.right_foot_down||ar.is_right_foot_planting,ar.left_foot_down||ar.is_left_foot_planting},
-                                                                  online_com_speed,online_offboard_air,r.com_velocity[1],false,*board_audio);
+                                                                  online_com_speed,online_offboard_air,r.com_velocity[1],false,*board_audio,online_foot_jump);
                     remote_collision_audio->update_push_foley(r.pushing&&!r.on_foot,r.push_contact&&!online_was_push_contact&&!r.on_foot,r.bail,online_dt,*board_audio);
                     online_was_push_contact=r.push_contact;
+                    // ==== online sound ==== (2026-12-05) Contacts' other routines for the heard skater, which TU3 and the Skate 2 port
+                    // run for every attached skater (contacts.rs: none of them asks for the local player) and this port ran for its own
+                    // skater only: the body regions' impacts of a bail (CheckForBodyCollisions), the hands on the deck
+                    // (CheckForHandGrabs), the deck's knocks (CheckForBoardCollisions), the feet catching the board
+                    // (CheckForFootCatches) and scraping on it (CheckForFootScrapes), each from the record's own field. A game that
+                    // sends none of them (this port before today) plays none, as before.
+                    {
+                        static float online_body_speed=0.f; // the tick before's |COM velocity| (the impacts' speed graph)
+                        const auto& online_ci=ar.averaged_skeleton_collision_info;
+                        std::array<float,6> online_impacts{};std::array<std::uint32_t,6> online_tags{};
+                        if(online_has)for(std::size_t i=0;i<6;++i){ // whenever the record has one (its bail flag comes a tick after the first hit)
+                            online_impacts[i]=std::isfinite(online_ci.contact_force[i])?std::clamp(online_ci.contact_force[i],0.f,1.f):0.f;
+                            online_tags[i]=static_cast<std::uint32_t>(online_ci.audio_surface_type[i])&0x7Fu;}
+                        remote_collision_audio->update_body(false,online_body_speed,online_impacts,online_tags,online_has&&online_ci.is_face_contact,r.com_position,rs,online_dt,*board_audio);
+                        online_body_speed=online_has?online_com_speed:0.f;
+                        const bool online_board_air=online_has&&ar.is_skateboard_airborne&&!r.on_foot&&!r.bail&&!r.grinding;
+                        remote_collision_audio->update_hands({online_has&&ar.is_grabbing_left,online_has&&ar.is_grabbing_right},online_board_air,online_dt,*board_audio);
+                        const float online_deck=online_has&&std::isfinite(ar.averaged_deck_contact_force)?std::clamp(ar.averaged_deck_contact_force,0.f,1.f):0.f;
+                        remote_collision_audio->update_deck(online_deck,static_cast<std::uint32_t>(ar.deck_audio_surface_type)&0x7Fu,r.on_foot,r.bail,r.board_position,rs,online_dt,*board_audio);
+                        const bool online_no_feet=!online_has||r.on_foot||r.bail;
+                        const std::array<bool,2> online_feet{online_has&&ar.is_left_foot_on_deck,online_has&&ar.is_right_foot_on_deck};
+                        const auto online_fin=[](float v){return std::isfinite(v)?std::abs(v):0.f;};
+                        const std::array<float,2> online_toe_y{online_fin(ar.foot_l_vel_deck_space[1]),online_fin(ar.foot_r_vel_deck_space[1])};
+                        const std::array<float,2> online_toe_xz{std::max(online_fin(ar.foot_l_vel_deck_space[0]),online_fin(ar.foot_l_vel_deck_space[2])),
+                                                                std::max(online_fin(ar.foot_r_vel_deck_space[0]),online_fin(ar.foot_r_vel_deck_space[2]))};
+                        remote_collision_audio->update_foot_taps(online_feet,online_toe_y,online_no_feet,online_dt,*board_audio);
+                        remote_collision_audio->update_foot_scuffs(online_feet,online_toe_xz,static_cast<std::uint32_t>(std::count(r.wheel_contact.begin(),r.wheel_contact.end(),true)),online_no_feet,online_dt,*board_audio);
+                    }
+                    // ==== online sound ==== the heard skater's Class_rolling (the second SkateBoard's AEMS rolling: the surfaces the
+                    // grain player has no voice for, and the held layers), as the local board's below; before 2026-12-05 another
+                    // skater's board was silent on those surfaces.
+                    if(remote_class_rolling_audio){
+                        remote_class_rolling_audio->update(board_audio->remote_class_rolling_updates());
+                        remote_class_rolling_audio->update_layers(board_audio->remote_class_rolling_layers(online_has&&r.surface_pattern==1u&&r.wheel_contact[0]));
+                    }
+                    // ==== online sound ==== the heard skater's wheels over the cracks: Class_Seams on the second state's Cracks
+                    // (obj(1, 4, 1); the Skate 2 port's cracks.rs runs for every attached skater), as the local one below: each wheel's
+                    // surface (held while it is off the ground), its seam pattern and its place in the world from the record.
+                    if(remote_seams_audio){
+                        constexpr auto online_sk=viewer::audio::mixmap_keys::obj(1,4,1);
+                        static std::array<std::uint32_t,4> online_seams_held{143u,143u,143u,143u};static std::uint64_t online_seams_id=0;
+                        const bool online_seams_off=!online_has||r.on_foot||r.bail;
+                        if(online_seams_off||online_now_id!=online_seams_id)online_seams_held.fill(143u);
+                        online_seams_id=online_now_id;
+                        viewer::audio::SeamsFrame online_sf;
+                        for(std::size_t w=0;w<4;++w){
+                            const auto online_tag=r.audio_surfaces[w]&0x7Fu;
+                            if(!online_seams_off&&r.wheel_contact[w]&&online_tag!=0)online_seams_held[w]=online_tag-1u;
+                            online_sf.material[w]=online_seams_held[w];
+                            online_sf.wheel_position[w]={ar.wheel_pos[w][0],ar.wheel_pos[w][1],ar.wheel_pos[w][2]};
+                            online_sf.pattern[w]=!online_seams_off&&r.wheel_contact[w]?static_cast<std::uint32_t>(ar.wheel_surface_pattern[w]):0u;
+                            online_sf.wheel_contact[w]=r.wheel_contact[w]&&!online_seams_off;
+                        }
+                        online_sf.airborne=online_seams_off||(ar.is_skateboard_airborne&&std::none_of(r.wheel_contact.begin(),r.wheel_contact.end(),[](bool c){return c;}));
+                        online_sf.grinding=r.grinding;online_sf.balance=r.manual;online_sf.soft_wheels=online_retail_wheels?!(wheel_hardness_2764<0.5f):r.wheel_soft;
+                        online_sf.push_planted=r.push_contact;online_sf.ground_speed=r.speed;online_sf.turn=r.turn;
+                        const auto online_in0=remote_seams_audio->update(online_sf,online_dt,{board_audio->mix_level(online_sk,1),board_audio->mix_level(online_sk,6),board_audio->mix_level(online_sk,5),
+                            board_audio->mix_level(online_sk,3),board_audio->mix_level(online_sk,4),board_audio->mix_raw(online_sk,0),board_audio->mix_pitch(online_sk,2)});
+                        board_audio->mix_input(online_sk,0,online_in0);
+                    }
                     if(remote_wheels_audio){ // Wheels of the second state (MixMap object state 1 / 2, instance 1)
                         constexpr auto wk=viewer::audio::mixmap_keys::obj(1,2,1);
                         viewer::audio::WheelsFrame wf;
@@ -13529,10 +13657,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     frame.footstep_strength=audio_footstep_strength;
                     frame.footplant=publication.footplant_448;
                     frame.jump_held=collision_audio&&collision_audio->offboard_jump_held();
-                    // INFERRED: a footplant is a foot landing out of board air, so the plant (FootPlant 448, set from the
-                    // approach through the plant) keeps the landing-bucket window open like off-board air does.
-                    frame.landing_bucket=audio_foot_landing.update(spatial.com_velocity[1],state==PS::BipedAir||publication.footplant_448,audio_trick_active,
+                    // RECOVERED (audio PlayerPhysics fill sub_824B0DA8): the landing bucket counts only within 20 ticks of the
+                    // off-board air state (+0x2CE reloads +720); a foot plant does not open that window (nothing there reads Air
+                    // 448), so a plant out of board air steps with bucket 1. A footplant trick (audio trick 31) is only
+                    // exempt from the "trick under way" override.
+                    frame.landing_bucket=audio_foot_landing.update(spatial.com_velocity[1],state==PS::BipedAir,audio_trick_active,
                         collision_audio?collision_audio->tuning().audio_trick_id(audio_scorable_name):-1);
+                    online_own_landing_bucket=frame.landing_bucket; // ==== online ==== the record's off_board_jump_landing (next tick's)
 #if defined(SKATE3_HAS_SKATER_DRIVES)
                     if(const auto* actor=lab.skater()){
                         const std::array<unsigned,2> parts{19,15}, ankles{20,16};
@@ -13540,11 +13671,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             const auto& v=actor->record.velocities[parts[foot]];
                             frame.foot_xz_speed[foot]=std::hypot(f(v[0]),f(v[2]));
                             frame.foot_vertical_speed[foot]=std::abs(f(actor->state.parts[ankles[foot]].body[13]));
-                            const auto tag=offboard_lines[1-foot].surface&0x7fu;
+                            // RECOVERED (FillSkaterData 827A1B78): while a foot plant is on (Air 448) BOTH feet's surfaces
+                            // are the plant contact's (Air 224) in place of the off-board feet's.
+                            const auto tag=(publication.footplant_448?publication.footplant_surface_224:offboard_lines[1-foot].surface)&0x7fu;
                             frame.foot_material[foot]=tag?tag-1u:143u;
-                            // INFERRED: a planted toe stands on the plant contact's surface (FootPlant 224).
-                            const bool planted=foot==0?publication.footplant_right_450:publication.footplant_left_449;
-                            if(planted&&(publication.footplant_surface_224&0x7fu)!=0u)frame.foot_material[foot]=(publication.footplant_surface_224&0x7fu)-1u;
                         }
                         frame.step_code=audio_step_code.update(
                             {publication.offboard.flags_306_307[0],publication.offboard.flags_306_307[1]},
@@ -13612,16 +13742,34 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     static bool remote_flips_on=false;
                     static std::array<float,3> remote_flip_up{},remote_flip_forward{};static bool remote_flip_primed=false;
                     static std::array<float,3> remote_flip_spin{};static float remote_flip_age=0.f;
-                    const bool remote_flips_want=online_heard_watched&&online_heard_frame&&online_heard_record&&collision_audio;
+                    // ==== online sound ==== (user, 2026-12-05, after a session with another player: "im not sending flip trick sounds
+                    // either, and his flip trick sounds sound like almost compressed")
+                    // - HOST: the heard skater's flip whoosh and trick cloth play whether or not this game watches it. TU3 and the
+                    //   Skate 2 port run Tricks for the local player only (the watched skater is the local one), so two players in a
+                    //   free skate never heard each other's flips. Unwatched it is not the local player: the class's local flags and
+                    //   flange stay off and its mixer takes it as another skater's. SKATE3_REMOTE_RETAIL_FLIPS=1: only while watched.
+                    // - The spin is the sender's own (the record's deck_local_xyz_angular_speed, which this port now fills and a
+                    //   Skate 2 game always did); only a game that sends none gets the old estimate from the deck's axes between two
+                    //   records, which read a fast flip low and its pitch on the wrong ticks.
+                    // - The trick is the record's (its scorable number names it, skate2_scorables.hpp; else the HUD record's key), on
+                    //   the record's trick flag as the local whoosh is on the local one. Before, any air with a trick still on the HUD
+                    //   started a whoosh: every small bounce after a landing started another (7 starts for 4 kickflips, measured).
+                    //   HOST guard: one whoosh a trick; after it ends on the ground the next waits for the flag to drop or another trick.
+                    static const bool remote_retail_flips=[]{char* e=nullptr;std::size_t n=0;const bool on=_dupenv_s(&e,&n,"SKATE3_REMOTE_RETAIL_FLIPS")==0&&e&&*e=='1';std::free(e);return on;}();
+                    const bool remote_flips_want=(online_heard_watched||!remote_retail_flips)&&online_heard_frame&&online_heard_record&&collision_audio;
                     if(remote_flips_want&&!remote_trick_audio&&remote_trick_audio_make&&!remote_trick_audio_failed){
                         try{remote_trick_audio=remote_trick_audio_make();std::cout<<"AEMS_TRICKS remote: a second Class_Flips for the skater on show\n";}
                         catch(const std::exception& e){remote_trick_audio_failed=true;std::cerr<<"AEMS_TRICKS remote unavailable: "<<e.what()<<'\n';}}
                     if(remote_trick_audio&&(remote_flips_want||remote_flips_on)){
                         viewer::audio::AemsTrickFrame rf_frame;
-                        rf_frame.dt=lab.timestep();rf_frame.time_scale=1.f;rf_frame.local=true;
+                        rf_frame.dt=lab.timestep();rf_frame.time_scale=1.f;rf_frame.local=online_heard_watched;rf_frame.heard=true;
                         rf_frame.camera_position=spatial.camera_position;rf_frame.camera_forward=spatial.camera_forward;rf_frame.camera_velocity=spatial.camera_velocity;
+                        static std::uint64_t remote_flip_skater=0;static bool remote_spin_sent=false;
+                        static std::int32_t remote_flip_id=-1,remote_flip_id_2=-1;static bool remote_flip_flew=false,remote_flip_done=false;
                         if(remote_flips_want){
                             const auto& rr=*online_heard_frame;const auto& ra=*online_heard_record;
+                            if(rr.id!=remote_flip_skater){remote_flip_skater=rr.id;remote_spin_sent=false;remote_flip_primed=false;remote_flip_spin={};
+                                remote_flip_id=remote_flip_id_2=-1;remote_flip_flew=remote_flip_done=false;}
                             const std::array<float,3> up=rr.board_up,forward=rr.board_forward;
                             remote_flip_age+=lab.timestep();
                             if(remote_flip_primed&&(up!=remote_flip_up||forward!=remote_flip_forward)){
@@ -13638,17 +13786,40 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             const auto side=cross(up,forward);
                             const auto dot=[](const std::array<float,3>& a,const std::array<float,3>& b){return a[0]*b[0]+a[1]*b[1]+a[2]*b[2];};
                             rf_frame.deck_spin_xy={dot(remote_flip_spin,side),dot(remote_flip_spin,up)};rf_frame.deck_spin=dot(remote_flip_spin,forward);
+                            // the sender's own spin about the deck's X (side), Y (up) and Z (nose), once it has sent one
+                            const auto& remote_w=ra.deck_local_xyz_angular_speed;
+                            if(std::isfinite(remote_w[0])&&std::isfinite(remote_w[1])&&std::isfinite(remote_w[2])&&(remote_w[0]!=0.f||remote_w[1]!=0.f||remote_w[2]!=0.f))remote_spin_sent=true;
+                            if(remote_spin_sent){rf_frame.deck_spin_xy={remote_w[0],remote_w[1]};rf_frame.deck_spin=remote_w[2];}
                             rf_frame.com_position=rr.com_position;rf_frame.com_velocity=rr.com_velocity;
                             rf_frame.board_position=rr.board_position;rf_frame.board_velocity=rr.board_velocity;rf_frame.followed_facing=forward;
                             rf_frame.ground_speed=rr.speed;
                             rf_frame.wheel_count=static_cast<std::uint32_t>(std::count(rr.wheel_contact.begin(),rr.wheel_contact.end(),true));
                             rf_frame.airborne=ra.is_skateboard_airborne&&!rr.on_foot&&!rr.bail&&!rr.grinding;
-                            rf_frame.audio_trick=collision_audio->tuning().audio_trick_id_by_key(online_heard_trick_key);
-                            rf_frame.audio_trick_2=collision_audio->tuning().audio_trick_id_2_by_key(online_heard_trick_key);
-                            rf_frame.trick_active=rf_frame.airborne&&online_heard_trick_key!=0;
+                            // the trick: the record's scorable (the name both games' tunings are keyed by), else the HUD record's key;
+                            // latched while the record's trick flag is on, as the local audio_trick_id_latched
+                            const bool remote_trick_on=rr.trick_active;
+                            std::int32_t remote_now=-1,remote_now_2=-1;
+                            if(const auto remote_name=online_trick_name(ra.raw_scorable_id);!remote_name.empty()){
+                                remote_now=collision_audio->tuning().audio_trick_id(remote_name);remote_now_2=collision_audio->tuning().audio_trick_id_2(remote_name);}
+                            if(remote_now==-1&&remote_now_2==-1){remote_now=collision_audio->tuning().audio_trick_id_by_key(online_heard_trick_key);
+                                remote_now_2=collision_audio->tuning().audio_trick_id_2_by_key(online_heard_trick_key);}
+                            if(remote_trick_on&&(remote_now!=-1||remote_now_2!=-1)){
+                                if(remote_now!=remote_flip_id||remote_now_2!=remote_flip_id_2)remote_flip_done=false; // another trick
+                                remote_flip_id=remote_now;remote_flip_id_2=remote_now_2;}
+                            if(!remote_trick_on)remote_flip_done=false;
+                            static float remote_flip_down=0.f; // how long the board has been out of the air
+                            remote_flip_down=rf_frame.airborne?0.f:remote_flip_down+lab.timestep();
+                            if(remote_flip_done&&!rf_frame.airborne&&remote_flip_down>.3f)remote_flip_done=false; // settled: a later air is a trick's own
+                            if(rf_frame.airborne&&remote_trick_on)remote_flip_flew=true;
+                            else if(!rf_frame.airborne&&remote_flip_flew){remote_flip_flew=false;remote_flip_done=true;} // it came down: no whoosh on a bounce
+                            const bool remote_trick_for_audio=remote_trick_on&&!remote_flip_done;
+                            rf_frame.audio_trick=remote_trick_for_audio?remote_flip_id:-1;
+                            rf_frame.audio_trick_2=remote_trick_for_audio?remote_flip_id_2:-1;
+                            rf_frame.trick_active=remote_trick_for_audio;
+                            if(!rf_frame.airborne&&!remote_trick_on){remote_flip_id=remote_flip_id_2=-1;}
                             rf_frame.brake=rr.braking;rf_frame.on_foot=rr.on_foot;rf_frame.grinding=rr.grinding;rf_frame.bail=rr.bail;
                             rf_frame.soft_wheels=online_retail_wheels?!(wheel_hardness_2764<0.5f):rr.wheel_soft;
-                        }else{remote_flip_primed=false;remote_flip_spin={};}
+                        }else{remote_flip_primed=false;remote_flip_spin={};remote_flip_skater=0;}
                         remote_trick_audio->update(rf_frame);
                         remote_flips_on=remote_flips_want;
                     }
@@ -16371,12 +16542,27 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             const auto& t=rec[i?19:15][3];const auto& h=rec[i?20:16][3];
                             feet.toe[i]={t[0],t[1],t[2]};feet.heel[i]={h[0],h[1],h[2]};}
                         feet.walking=std::isfinite(feet.toe[0][0]+feet.toe[0][1]+feet.toe[0][2]+feet.toe[1][0]+feet.toe[1][1]+feet.toe[1][2]+
-                                                   feet.heel[0][0]+feet.heel[0][2]+feet.heel[1][0]+feet.heel[1][2]);}
+                                                   feet.heel[0][0]+feet.heel[0][2]+feet.heel[1][0]+feet.heel[1][2]);
+                        // when each foot is down: the game's own feet bytes (OffBoard 306 left / 307 right, TU3's feet manager: the
+                        // footstep sounds' support test), so the prints and splashes land with the steps heard (user, 2026-12-06:
+                        // "get the footsteps accurate to the walking")
+                        feet.down={publication.offboard.flags_306_307[0],publication.offboard.flags_306_307[1]};
+                        feet.has_down=true;
+                        static const bool feet_log=[]{char* v=nullptr;std::size_t n=0;const bool on=_dupenv_s(&v,&n,"SKATE3_WEATHER_FEET")==0&&v&&*v=='1';std::free(v);return on;}();
+                        if(feet_log)std::cout<<"WEATHER_FEET t "<<weather_clock<<" down "<<feet.down[0]<<feet.down[1]
+                                             <<" L toe "<<feet.toe[0][0]<<','<<feet.toe[0][1]<<','<<feet.toe[0][2]<<" ankle "<<feet.heel[0][0]<<','<<feet.heel[0][1]<<','<<feet.heel[0][2]
+                                             <<" R toe "<<feet.toe[1][0]<<','<<feet.toe[1][1]<<','<<feet.toe[1][2]<<" ankle "<<feet.heel[1][0]<<','<<feet.heel[1][1]<<','<<feet.heel[1][2]<<'\n';}
 #endif
                     weather_system.feet(feet);
                 }
                 const auto thunder=weather_system.update(weather_step,setting,{weather_cam.position.x,weather_cam.position.y,weather_cam.position.z});
                 const auto weather_frame=weather_system.frame();
+                { // diagnostic SKATE3_WEATHER_FEET=1: each new footprint (with the WEATHER_FEET lines above)
+                    static const bool on=[]{char* v=nullptr;std::size_t n=0;const bool o=_dupenv_s(&v,&n,"SKATE3_WEATHER_FEET")==0&&v&&*v=='1';std::free(v);return o;}();
+                    static std::uint32_t logged=0;
+                    if(on)for(const auto& p:weather_frame.footprints)if(p.id>logged){logged=p.id;
+                        std::cout<<"WEATHER_PRINT t "<<weather_clock<<" id "<<p.id<<(p.left?" L ":" R ")<<p.centre[0]<<','<<p.centre[1]<<" heading "<<p.heading[0]<<','<<p.heading[1]<<'\n';}
+                }
                 skate3::render::set_host_weather_frame(weather_frame);
                 const float sfx=menu?std::clamp(menu->game_settings().sfx_volume,0.f,1.f):1.f;
                 const auto right=weather_cam.right();
@@ -16401,6 +16587,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // TAS speed was left out there, so a playtest's slow motion did nothing; user, 2026-12-03: "recording and playing while having
             // the speed set slower doesnt slow down the game")
             accumulator += (online_speed ? frame_seconds*(1.+online_speed_percent/100.) : frame_seconds*sim_rate.speed()*edit_rate)*(tas_run?tas_speed:1.0);
+            online_play::Session::instance().frame_time(frame_seconds); // ==== online motion ==== the other players are shown on this frame clock (online_play.hpp frame_time)
             previous = now;
             XINPUT_STATE pad_state{};
             int found_slot=-1;
@@ -19111,9 +19298,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const float object_gain=viewer::audio::rwac::AudioEngine::enabled()?1.f:sfx_gain;
                 if(board_audio)board_audio->set_user_gain(object_gain);
                 if(class_rolling_audio)class_rolling_audio->set_user_gain(object_gain);
+                if(remote_class_rolling_audio)remote_class_rolling_audio->set_user_gain(object_gain);
                 if(collision_audio)collision_audio->set_user_gain(object_gain);
                 if(trick_audio)trick_audio->set_user_gain(object_gain);
-                if(remote_trick_audio)remote_trick_audio->set_user_gain(sfx_gain); // its private MixMap does not carry the slider
+                if(remote_trick_audio)remote_trick_audio->set_user_gain(remote_flips_shared?object_gain:sfx_gain); // a private MixMap does not carry the slider
                 if(shoe_audio)shoe_audio->set_user_gain(object_gain);
                 if(grind_audio)grind_audio->set_user_gain(object_gain);
                 if(remote_grind_audio)remote_grind_audio->set_user_gain(object_gain);
@@ -19127,6 +19315,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(clothing_audio)clothing_audio->set_user_gain(object_gain);
                 if(treatment_audio)treatment_audio->set_user_gain(object_gain);
                 if(seams_audio)seams_audio->set_user_gain(object_gain);
+                if(remote_seams_audio)remote_seams_audio->set_user_gain(object_gain);
                 if(wheels_audio)wheels_audio->set_user_gain(object_gain);
                 if(wheel_skid_audio)wheel_skid_audio->set_user_gain(object_gain);
                 if(board_slide_audio)board_slide_audio->set_user_gain(object_gain);
@@ -20675,6 +20864,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const float dyaw=std::remainder(camera_current.yaw-camera_previous.yaw,6.28318531f);
                 cam.yaw=camera_previous.yaw+dyaw*alpha;cam.pitch=lerp3(camera_previous.pitch,camera_current.pitch);cam.fov_y=lerp3(camera_previous.fov_y,camera_current.fov_y);cam.roll=lerp3(camera_previous.roll,camera_current.roll);
                 viewer.set_gameplay_camera(cam);frame_camera=cam;online_own_camera=cam; // ==== online ==== the camera this game's frames carry
+                // ==== online motion ==== (user, 2026-12-05: "the player character still looks unsmooth") the frames carry the TICK's
+                // camera (camera_current), as they carry the tick's pose and root (the 2026-11-27 fix below) and as the replay records
+                // it: the camera drawn is partway between two ticks (alpha), and that fraction of a tick went out labelled as the whole
+                // tick, so a game watching this player (a round's turn, Spectate) saw the skater slide up to a tick of travel (13 cm at
+                // 8 m/s) against its own camera and snap back, at the beat of the sender's frame rate against its tick rate.
+                // SKATE3_ONLINE_DRAWN_CAMERA=1 sends the drawn camera again (A/B).
+                {static const bool online_drawn_camera=[]{char* e=nullptr;std::size_t n=0;const bool on=_dupenv_s(&e,&n,"SKATE3_ONLINE_DRAWN_CAMERA")==0&&e&&*e=='1';std::free(e);return on;}();
+                    if(!online_drawn_camera&&alpha!=1.f){FreeFlyCamera online_tc=cam;online_tc.position={camera_current.position[0],camera_current.position[1],camera_current.position[2]};
+                        online_tc.yaw=camera_current.yaw;online_tc.pitch=camera_current.pitch;online_tc.roll=camera_current.roll;online_tc.fov_y=camera_current.fov_y;online_own_camera=online_tc;}}
                 { // the motion blur's previous camera: one camera tick earlier at the same alpha (SetParameters_MotionBlur 0x827F3418)
                     FreeFlyCamera pc;const auto lerp_p=[&](float a,float b){return std::lerp(a,b,alpha);};
                     pc.position={lerp_p(camera_previous2.position[0],camera_previous.position[0]),lerp_p(camera_previous2.position[1],camera_previous.position[1]),
@@ -21436,6 +21634,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     online_watchable.clear();
                     for(const auto& online_v:online_views)if(!online_v.pose.empty()&&online_v.camera)online_watchable.insert(online_v.user_id);
                     const online_play::RemoteView* online_free_view=nullptr;
+                    {static const bool online_test_spectate=[]{char* e=nullptr;std::size_t n=0;const bool on=_dupenv_s(&e,&n,"SKATE3_ONLINE_TEST_SPECTATE")==0&&e&&*e=='1';std::free(e);return on;}();
+                        static bool online_test_spectated=false; // test aid (HOST): SKATE3_ONLINE_TEST_SPECTATE=1 spectates the first player that can be watched, once
+                        if(online_test_spectate&&!online_test_spectated&&!online_free_watch&&!online_watchable.empty()){online_test_spectated=true;online_free_watch=*online_watchable.begin();online_free_lost=0;
+                            std::cout<<"ONLINE spectate (free skate): test aid, watching the first player\n";}}
                     if(online_free_watch){
                         static bool online_free_b_before=true;
                         const WORD online_free_buttons=(found_slot>=0?pad_state.Gamepad.wButtons:0)|(test_pad_frames>0?test_pad_buttons:0);
@@ -21495,6 +21697,25 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             const auto three=[](const online_play::net::Lanes& l){return std::array<float,3>{l[0],l[1],l[2]};};
                             r.id=online_record_user;
                             r.com_position=three(a.centre_of_mass);r.com_velocity=three(a.centre_of_mass_velocity);
+                            // ==== online sound ==== (user, 2026-12-06, hearing a Skate 2 player: "the sound is being started from the wrong
+                            // position or echoing weirdly") a Skate 2 game's record gives its body an instant of 26 to 95 m/s on the
+                            // ticks after a landing (measured against the real Rust game: |COM velocity| 95 to 340 km/h with the board at
+                            // 1 m/s; its own wind reads the board's speed, never this). This port's wind, cloth, impacts and the board's
+                            // acceleration follow the body's speed as TU3's do, so each of those instants was a burst of wind and
+                            // rattle. HOST guard: the heard skater's body speed may not rise faster than 36 m/s2 (a hard pop is about
+                            // that; a fall is 9.8); it may drop at once. Not finite: none.
+                            {static std::uint64_t online_speed_of=0;static float online_speed_kept=0.f;
+                                float& vx=r.com_velocity[0];float& vy=r.com_velocity[1];float& vz=r.com_velocity[2];
+                                if(!std::isfinite(vx)||!std::isfinite(vy)||!std::isfinite(vz))vx=vy=vz=0.f;
+                                const float online_now=std::sqrt(vx*vx+vy*vy+vz*vz);
+                                const float online_board=std::isfinite(a.skateboard_surface_speed)?std::max(0.f,a.skateboard_surface_speed):0.f;
+                                if(online_record_user!=online_speed_of){online_speed_of=online_record_user;online_speed_kept=std::min(online_now,online_board+6.f);}
+                                const float online_most=online_speed_kept+36.f*static_cast<float>(std::clamp(frame_seconds,0.0,0.1));
+                                if(online_now>online_most&&online_now>0.f){const float online_k=online_most/online_now;vx*=online_k;vy*=online_k;vz*=online_k;
+                                    static int online_spikes=0;
+                                    if(online_trace&&online_now>online_most+8.f&&++online_spikes<=40)std::cout<<"ONLINE sound: "<<online_heard_name<<"'s body speed "<<online_now<<" m/s held to "<<online_most<<" (the board "<<online_board<<" m/s)\n";
+                                    online_speed_kept=online_most;}
+                                else online_speed_kept=online_now;}
                             r.board_position=three(a.deck_position);r.board_velocity=three(a.deck_velocity);
                             r.board_up=three(a.effective_transform_y);r.board_forward=three(a.deck_nose_dir);
                             for(std::size_t w=0;w<4;++w){r.audio_surfaces[w]=static_cast<std::uint32_t>(a.wheel_audio_surface_type[w])&0x7Fu;
@@ -21537,7 +21758,6 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // the viewer together (a swap rebuilds the scene's upload, so players who arrive together cost one rebuild),
                     // and a puppet stays hidden while its player's look is on its way. A look this game cannot build (a Skate 2
                     // player's without the Skate 2 data reader, a refused blob, a part set that does not read) is the stock skater.
-                    online_items_frame(online); // ==== online ==== custom items between players
                     if(online_look_board.size()){
                         const double online_look_now=std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
                         bool online_look_waiting=false; // a recipe not taken up yet (the worker is busy)
@@ -21550,9 +21770,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             const auto* online_bytes=online.look(view.user_id);
                             if(!online_bytes)continue;
                             auto online_look=online_play::net::decode_look(*online_bytes);
-                            std::string online_key=online_looks::key_of(online_look,*online_bytes);
-                            if(online_look.format==online_play::net::DecodedLook::Format::Skate3&&online_look.skate3.kind==online_play::net::Skate3Look::Kind::Created)
-                                online_key+=online_items_suffix(online_look.skate3.text); // ==== online ==== the received items it wears
+                            const std::string online_key=online_looks::key_of(online_look,*online_bytes);
                             using OnlineFormat=online_play::net::DecodedLook::Format;using OnlineKind=online_play::net::Skate3Look::Kind;
                             std::cout<<"ONLINE look of "<<view.name<<": "<<(online_look.format==OnlineFormat::Skate3?online_look.skate3.kind==OnlineKind::Marquee?"pro "+online_look.skate3.text:online_look.skate3.kind==OnlineKind::Created?std::string("created skater"):std::string("stock skater")
                                 :online_look.format==OnlineFormat::Skate2?"Skate 2 "+online_look.skate2.category+" "+online_look.skate2.schema+" ("+std::to_string(online_look.skate2.components.size())+" parts)":online_look.format==OnlineFormat::Empty?std::string("none sent"):"refused: "+online_look.error)<<'\n';
@@ -21572,7 +21790,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             std::optional<online_play::net::Skate2Look> online_s2_look;
                             if(online_s2)online_s2_look=std::move(online_look.skate2);
                             online_look_board.start(std::async(std::launch::async,[online_puppet=view.puppet,online_user=view.user_id,online_serial=view.look_serial,online_key,online_text=online_created&&cas_live_skater().ready()?online_drawable_text(online_look.skate3.text):std::string(),
-                                    online_pro,online_s2,online_s2_look=std::move(online_s2_look),online_items_db=online_items_state().db,big=options.game_big_dir,online_banks,material=shared_material_maps,native=shared_native_maps,anim=anim_assets,v=&viewer]{
+                                    online_pro,online_s2,online_s2_look=std::move(online_s2_look),big=options.game_big_dir,online_banks,material=shared_material_maps,native=shared_native_maps,anim=anim_assets,v=&viewer]{
                                 online_looks::Built out;out.puppet=online_puppet;out.user=online_user;out.serial=online_serial;out.key=online_key;
                                 const auto began=std::chrono::steady_clock::now();
                                 const auto from_file=[&](const std::filesystem::path& model){ // a bundle with its maps, as the scene's load reads one
@@ -21580,7 +21798,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                     auto loaded=v->load_character_swap(model,std::nullopt,maps.first,maps.second);
                                     out.model=std::move(loaded.character);out.maps=std::move(loaded.maps);};
                                 try{
-                                    if(!online_text.empty()){auto built=cas_live_skater().build_for_puppet(viewer::host::CasLiveSkater::parse(online_text),online_items_db);
+                                    if(!online_text.empty()){auto built=cas_live_skater().build_for_puppet(viewer::host::CasLiveSkater::parse(online_text));
                                         out.model=std::move(built.model);out.maps=std::move(built.maps);out.shown=online_key;out.what="created skater";}
                                     else if(online_s2_look){
                                         const auto* banks=online_banks?online_banks:marquee_worker_banks(big);
@@ -21651,6 +21869,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             sc.roll=std::atan2(render::dot(render::cross(up0,up_cam),at),render::dot(up0,up_cam));
                             sc.fov_y=(view.camera_fov>1.f?view.camera_fov:60.f)*0.017453292519943295f;
                             online_spectate_camera=sc;
+                            // ==== online motion ==== the watched player's camera of THIS moment for the frame that draws its skater at this
+                            // moment. The camera chain above (before the frames are read) set the one of the frame before, so the skater
+                            // led its camera by a frame's travel, which shook with every uneven frame time. Only while that camera is
+                            // the one on show (not a scene's shot or another view set after it). SKATE3_ONLINE_LATE_CAMERA=1: as before (A/B).
+                            {static const bool online_late_camera=[]{char* e=nullptr;std::size_t n=0;const bool on=_dupenv_s(&e,&n,"SKATE3_ONLINE_LATE_CAMERA")==0&&e&&*e=='1';std::free(e);return on;}();
+                                if(!online_late_camera&&frame_camera&&online_spectate_previous&&frame_camera->position.x==online_spectate_previous->position.x&&frame_camera->position.y==online_spectate_previous->position.y
+                                   &&frame_camera->position.z==online_spectate_previous->position.z&&frame_camera->yaw==online_spectate_previous->yaw&&frame_camera->pitch==online_spectate_previous->pitch){
+                                    viewer.set_gameplay_camera(sc);viewer.set_gameplay_camera_previous(*online_spectate_previous);frame_camera=sc;}}
                             online_spectate_focus=std::array<float,3>{view.root[12],view.root[13],view.root[14]}; // the stream focus follows the watched skater (the next frame's)
                             const int online_spectate_id=online_free_view?1000+static_cast<int>(view.slot):online_view_player; // 1000+: a free-skate player, else the round's index
                             if(online_spectating!=online_spectate_id){online_spectating=online_spectate_id;online_spectate_previous.reset();
@@ -21673,6 +21899,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         viewer.set_extra_actor_poses(instance,std::move(puppet.palette));
                         viewer.set_extra_actor_poses(instance+1,std::vector<Mat4>(online_board_slots,puppet.board));
                         online_drawn[static_cast<std::size_t>(view.puppet)]=true;
+                        if(online_play::Session::motion_log()) // diagnostic SKATE3_ONLINE_FRAME_LOG: what is drawn of this player this frame, and on which clocks
+                            std::cout<<std::setprecision(9)<<"ONLINE_DRAW "<<viewer.presented_frames()<<" clock "<<online.frame_clock()<<" wall "<<online.wall_clock()<<" ticks "<<lab.ticks()<<" alpha "<<alpha
+                                     <<' '<<view.name<<" moment "<<view.moment<<" root "<<view.root[12]<<' '<<view.root[13]<<' '<<view.root[14]<<" hips "<<puppet.hips[12]<<' '<<puppet.hips[13]<<' '<<puppet.hips[14]
+                                     <<" board "<<puppet.board[12]<<' '<<puppet.board[13]<<' '<<puppet.board[14]
+                                     <<" cam "<<(frame_camera?frame_camera->position.x:viewer.camera().position.x)<<' '<<(frame_camera?frame_camera->position.y:viewer.camera().position.y)<<' '<<(frame_camera?frame_camera->position.z:viewer.camera().position.z)
+                                     <<(online_watching&&online_is_watched(view)?" watched":"")<<std::setprecision(6)<<'\n';
                         if(online_trace&&viewer.presented_frames()%120==0)std::cout<<"ONLINE remote "<<view.name<<" on puppet "<<view.puppet<<": hips "<<puppet.hips[12]<<' '<<puppet.hips[13]<<' '<<puppet.hips[14]<<" board "<<puppet.board[12]<<' '<<puppet.board[13]<<' '<<puppet.board[14]<<'\n';
                         if(online_trace){ // how evenly this remote moves on screen: frames where a moving skater stood still (a playout that ran into its newest frame) and the playout's delay
                             // ... and jitter: frames whose step turned back against the one before (root, and the hips as drawn)
@@ -22685,6 +22917,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(park_editor::hand&&park_editor::hand->active())viewer.set_character_joint_poses({}); // the editor: the skater is unspawned
                 else if(!nis_player_joints.empty())viewer.set_character_joint_poses(std::move(nis_player_joints)); // ==== cutscenes ==== the player in the cast
                 else viewer.set_character_joint_poses(std::move(joints));
+                { // ==== cigarette smoke ==== the card at the lip prop's lit end, this frame (the retail particles' last quads under it)
+                    const auto smoke_tip=cigarette_smoke::texture!=~0u?viewer.character_lip_prop_tip():std::nullopt;
+                    cigarette_smoke::tip=smoke_tip;
+                    if(smoke_tip||cigarette_smoke::shown){
+                        auto smoke_quads=cigarette_smoke::retail_quads;auto smoke_batches=cigarette_smoke::retail_batches;
+                        if(smoke_tip){cigarette_smoke::append(*smoke_tip,viewer.camera(),smoke_quads,smoke_batches);if(!cigarette_smoke::shown)std::cout<<"CIGARETTE_SMOKE card at "<<(*smoke_tip)[0]<<','<<(*smoke_tip)[1]<<','<<(*smoke_tip)[2]<<" ("<<smoke_quads.size()<<" particle vertices)\n";}
+                        viewer.set_particles(std::move(smoke_quads),std::move(smoke_batches));
+                        cigarette_smoke::shown=smoke_tip.has_value();}
+                }
             }
             if(lab.skater()&&(character_part.empty()||wire_volumes)){const auto actor_volumes=lab.skater()->volumes();for(unsigned i=1;i<26;++i){if(i>=24&&!wire_volumes)continue;const auto& current=lab.skater()->state.parts[i].body;const auto pose=viewer::host::interpolate_body(previous_actor[i],current,alpha,100+i);draw_volume(draw,actor_volumes[i],i<24?debug_colour::cyan:debug_colour::yellow,current,pose);}}
 #endif

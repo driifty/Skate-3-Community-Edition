@@ -54,6 +54,7 @@ def main() -> int:
             if not lock.tryLock(100): return 1
     from gui.main_window import MainWindow
     window = MainWindow(services)
+    window.start_discord_status(); app.aboutToQuit.connect(window.stop_discord_status)  # "In the launcher" on Discord
     QLocalServer.removeServer(server_name)
     server = QLocalServer(window); server.listen(server_name)
     def activate_existing() -> None:

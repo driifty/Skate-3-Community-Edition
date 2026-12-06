@@ -73,7 +73,7 @@ HostGraphics clamp_graphics(HostGraphics g) {
         g.sun_temperature_kelvin = std::clamp(g.sun_temperature_kelvin, kMinLightTemperature, kMaxLightTemperature);
     if (g.lamp_temperature_kelvin != 0)
         g.lamp_temperature_kelvin = std::clamp(g.lamp_temperature_kelvin, kMinLightTemperature, kMaxLightTemperature);
-    g.weather = std::clamp(g.weather, 0, 5); // render::weather_kind_clear .. weather_kind_sunny
+    g.weather = std::clamp(g.weather, 0, 6); // render::weather_kind_clear .. weather_kind_after_rain
     g.weather_intensity = std::isfinite(g.weather_intensity) ? std::clamp(g.weather_intensity, 0.1f, 1.f) : 0.5f;
     return g;
 }
@@ -471,7 +471,7 @@ void set_host_graphics(const HostGraphics& graphics) {
     publish();
 }
 void set_weather_override(std::optional<std::pair<int, float>> weather) {
-    if (weather) weather = std::pair{std::clamp(weather->first, 0, 5), std::clamp(weather->second, 0.1f, 1.f)};
+    if (weather) weather = std::pair{std::clamp(weather->first, 0, 6), std::clamp(weather->second, 0.1f, 1.f)};
     weather_override() = weather;
     publish();
 }
