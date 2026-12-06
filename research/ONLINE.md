@@ -1732,6 +1732,35 @@ catch, 17 foot scrapes, 28 / 29 Skate 3's):
 - This port to this port after the change (rider flipping in place): the watcher has 7 of 8 take-offs, 8 of 9 landings, 17 of 19
   foot catches.
 
+## A Skate 2 player's dark catch heard on this port: the dark board from its tricks (2026-12-06)
+
+User, after the merge: "your missing a high pitched, sound that plays right at the end of a darkcatch", and asked which player:
+"Only other player". That is the foot scraping the board back over at the flick-out (sk8_foley 97 through effect
+0D73DB849EC8E2B2, whose EQ lifts 1650 Hz). The local skater had it and so had another player on this port (the record's dark
+bit); a Skate 2 game (0.3.6) sends no dark flag, so its dark catches played none of the dark cues here.
+
+HOST (main.cpp, the heard skater's Contacts): while the sender has never set the bit, the board's dark side is worked out from
+the record's tricks (Skate 3's go as 269 + TU3's id, names from the scorable table): a `*_darkcatch` or a darkslide puts it
+dark side up, a `darktolight*` / `darkslideout_*` is the flick out, and a bail, stepping off or half a second on the wheels
+ends it too. A sender that has set the bit (this port; a Skate 2 game with the dark-catch change) is taken at its word.
+
+RUN (the real Skate 2 game on Skate 3 physics dark-catching and flicking out beside this port, local server; notes folder
+`rust_duo.ps1` with `SKATE2_DIAGNOSTIC_PHYSICS=Skate3:Easy`, `SKATE2_DIAGNOSTIC_RIGHT_STICK`, `SKATE2_DIAGNOSTIC_HOLD` in
+`-RustEnv`): before, dark on 0, inverted foot catches 0, flick-out scrapes 0 (11 take-offs, 47 plain catches); after, dark
+on / off 11 / 11, inverted catches 22, flick-out scrapes 11 for the 11 dark catches it was there for.
+
+Also since the merge:
+- RECOVERED: the darkcatch landing plays while the board is dark OR was within the last five updates (the audio PlayerPhysics
+  fill sub_824B0DA8: +0x301 dark, +0x304 a count, +0x308 the kept flag; LandGround 824BAC14..2C tests +0x301 then +0x308). This
+  port tested "dark now" only. `CollisionAudioOutput::set_dark` keeps it. Not reached by a scripted run (the flick-out has to
+  end within five ticks of the landing); a landing on the dark board plays cue 861 as before.
+- Class_Treatment's w9, the jump height, is KnownAir's Air +200 (the state's max y 188 - start y 184; skate-core
+  air/known/output.rs); it went as 0 (HOST, "not published"). A rolling ollie's capture shows no measurable change before the
+  landing: not confirmed audible.
+- What Wispp's game plays LOCALLY through a dark catch (its own `SKATE2_TRACE_AUDIO`): scrapes, cloth_trick, the board hit
+  (collisions 683 + 763), pop + L4, Class_Flips per trick part, inverted catches 1163 / 1159, Treatments.abk samples 17 / 16
+  (Skate 2's pre-land whoosh), the flick-out scrape 97, catches 1115 / 1112, the wheel hit, L4 land.
+
 ## Not done / open
 
 - How a Skate 2 Rust game DRAWS this port's skater was not seen (its capture mode cannot be used online): it takes

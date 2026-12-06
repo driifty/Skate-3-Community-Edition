@@ -6372,6 +6372,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::unique_ptr<viewer::audio::AemsSeamsAudio> seams_audio; // Class_Seams (sidewalk cracks)
         std::unique_ptr<viewer::audio::AemsSeamsAudio> remote_seams_audio; // ==== online ==== another skater's wheels over the cracks (the second state's Cracks)
         float treatment_air_time=0.f; // the bridge's +236 (time in the air phase)
+        // RECOVERED (KnownAir's Fill, skate-core air/known/output.rs: Air +200 = the state's max y 188 - start y 184): the jump's
+        // height so far, Class_Treatment's w9 (the pre-landing whoosh). INFERRED: it keeps its value outside KnownAir, as a
+        // PhysOut field no other Fill writes does.
+        float treatment_jump_height=0.f;
         float music_speed_kmh=0.f;bool music_bailed=false; // the player speed / bail the music zone gate reads (P+0x6C, P+0x98)
         std::uint32_t music_combo_flags=0;int music_combo_score=0; // ==== music ==== the combo multiplier word and the line's score (the DJ controller)
         std::unique_ptr<viewer::audio::WheelsAudio> wheels_audio;
@@ -10929,6 +10933,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 publication.air_144=physics_air.landing_normal();
             } else if(state==PS::KnownAir){
                 publication.air_184=ka::time_until_collision_184(known_air,flags_2468);
+                treatment_jump_height=known_air.max_y_188-known_air.start_y_184;
                 publication.air_437=true;
                 publication.air_32=publication.air_144=known_air.landing_normal_64;
                 published_ttl.push_back({lab.ticks(),publication.air_184});
@@ -13204,6 +13209,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     viewer::audio::TreatmentFrame tf;
                     tf.air_time=treatment_air_time;
                     tf.until_landing=game_owner?publication.air_184:0.f;
+                    tf.jump_height=game_owner?treatment_jump_height:0.f; // Air +200 (it went as 0: no jump was ever high for the treatment)
                     tf.teleport=marker_progress>0.f;tf.teleport_amount=marker_progress;
                     treatment_audio->update(tf,{board_audio->mix_level(tk,2),board_audio->mix_raw(tk,0),board_audio->mix_pitch(tk,1)});
                 }
@@ -13382,8 +13388,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(board_audio&&remote_collision_audio){
                     static std::uint64_t online_contacts_id=0;
                     static bool online_was_push_contact=false;
+                    // the heard skater's dark board, worked out from its tricks while its game sends no flag (below)
+                    static bool online_dark_flagged=false,online_dark_inferred=false;
+                    static float online_dark_ground=0.f;
+                    static std::int32_t online_dark_trick=-1;
                     const std::uint64_t online_now_id=online_heard_frame?online_heard_frame->id:0;
-                    if(online_now_id!=online_contacts_id){remote_collision_audio->reset();online_contacts_id=online_now_id;online_was_push_contact=false;}
+                    if(online_now_id!=online_contacts_id){remote_collision_audio->reset();online_contacts_id=online_now_id;online_was_push_contact=false;
+                        online_dark_flagged=online_dark_inferred=false;online_dark_ground=0.f;online_dark_trick=-1;}
                     const bool online_has=online_heard_frame&&online_heard_record;
                     const viewer::audio::RemoteBoardAudioFrame r=online_has?*online_heard_frame:viewer::audio::RemoteBoardAudioFrame{};
                     const online_play::net::SkaterAudioRecord ar=online_has?*online_heard_record:online_play::net::SkaterAudioRecord{};
@@ -13412,7 +13423,24 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         // and the sender's launch strength (its jump fraction back as the launch speed the take-off normalizes; a game
                         // that sends none: the COM's rise, as before); the board dark side up for the catch, scrape and landing
                         const float online_launch=ar.jump_fraction>=1.f?3.f:ar.jump_fraction>0.f&&std::isfinite(ar.jump_fraction)?ar.jump_fraction/std::bit_cast<float>(0x3EC13521u):0.f;
-                        remote_collision_audio->set_dark(ar.ce_board_dark);
+                        // HOST (user, 2026-12-06: "your missing a high pitched, sound that plays right at the end of a darkcatch",
+                        // "Only other player"): a Skate 2 game (0.3.6) sends no "board is dark" flag, so its dark catches played none
+                        // of the dark cues here: no inverted foot catch, no foot scraping the board back over at the flick-out (sk8_foley
+                        // 97 through its EQ), no dark landing. Its record does name the tricks (Skate 3's by 269 + TU3's id): a
+                        // `*_darkcatch` or a darkslide puts the board dark side up, a `darktolight*` / `darkslideout_*` is the flick
+                        // out; a bail, stepping off, or half a second on the wheels ends it too. A sender that has set the flag
+                        // itself (this port; a Skate 2 game with the dark-catch change) is taken at its word instead.
+                        if(ar.ce_board_dark)online_dark_flagged=true;
+                        if(ar.raw_scorable_id!=online_dark_trick){
+                            online_dark_trick=ar.raw_scorable_id;
+                            std::string online_dark_name(online_trick_name(ar.raw_scorable_id));
+                            for(auto& ch:online_dark_name)if(ch>='A'&&ch<='Z')ch=static_cast<char>(ch-'A'+'a');
+                            const std::string_view online_dn=online_dark_name;
+                            if(online_dn.starts_with("darktolight")||online_dn.starts_with("darkslideout"))online_dark_inferred=false;
+                            else if(online_dn.ends_with("_darkcatch")||online_dn.find("darkslide")!=std::string_view::npos)online_dark_inferred=true;}
+                        online_dark_ground=online_air_raw||r.grinding?0.f:online_dark_ground+online_dt;
+                        if(r.bail||r.on_foot||online_dark_ground>.5f)online_dark_inferred=false;
+                        remote_collision_audio->set_dark(online_dark_flagged?ar.ce_board_dark:online_dark_inferred);
                         remote_collision_audio->update_landing(r.wheel_contact,r.audio_surfaces,online_airborne,r.grinding,online_trick,r.push_contact,online_trick_name(ar.raw_scorable_id),
                                                                online_launch,online_retail_wheels?!(wheel_hardness_2764<0.5f):r.wheel_soft,online_dt,r.board_position,rs,*board_audio);
                     }else{online_trick_age=1e9f;online_air_age=0.f;}
