@@ -18,8 +18,8 @@ THE ONLINE JOIN FREEZE: ANOTHER PLAYER'S SKATER NO LONGER RE-UPLOADS THE MAP (20
 - Left: the swap still rebuilds the whole model on the game thread (~20 ms in University: the living world's actors) and uploads
   the new skater's ~50 textures in that frame (~10 ms). Also run with every built-in mod on (38 / 44 ms, clean). Not run: three
   games at once, the real server, the user's own PC and settings.
-- State: committed on online-sync, NOT merged into CE main (the user has not said so for this fix), not pushed. The test folder
-  .TESTING BUILDS\Skate 3 Community Edition - Online Sync is still the older build 593772.
+- State: MERGED into CE main on the user's word (2026-12-06: "Merge it"; online-sync 4517b248 + this line), not pushed. The test
+  folder .TESTING BUILDS\Skate 3 Community Edition - Online Sync is still the older build 593772 (it does not have this fix).
 
 ONLINE REVERT MAPS ARE COMMUNITY EDITION ONLY (2026-12-06, branch `online-revert-maps` on top of `demo-playback`, same worktree;
   user: Wispp keeps Library Exit and the maps like it manual maps in the Skate 2 port, "force it to be revert map and mark it as a
