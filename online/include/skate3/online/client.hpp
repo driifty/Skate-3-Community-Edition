@@ -2,11 +2,13 @@
 // Online play: the game's side of the connection to the Skate 2 Rust port's dedicated server (skate2-net
 // `client.rs`). ClientCore is the logic over datagrams; Client runs it on a UDP socket in its own thread, so neither
 // a slow network nor the frame codec ever holds up a simulation tick.
+#include "skate3/online/ce_items.hpp"
 #include "skate3/online/frames.hpp"
 #include "skate3/online/protocol.hpp"
 #include "skate3/online/transport.hpp"
 
 #include <cstdint>
+#include <deque>
 #include <memory>
 #include <optional>
 #include <string>
@@ -37,6 +39,7 @@ struct ClientEvent {
         Message,      // message
         Frame,        // user_id, frame, run_end: a remote player's replay frame, decoded
         Facts,        // user_id, message (tick, stint, notes, data): a remote player's challenge facts of one tick
+        Item,         // item: a custom items message (ce_items.hpp), on a connection the server granted them
     };
     Kind kind = Kind::Message;
     std::uint64_t user_id = 0;
@@ -44,12 +47,15 @@ struct ClientEvent {
     ServerMessage message;
     NetFrame frame;
     bool run_end = false;
+    std::optional<items::Grant> grant; // SignedIn: the custom items the server carries (none: an older server, or turned off)
+    items::ServerItemMessage item;
 };
 
 // The client's logic over datagrams.
 class ClientCore {
 public:
-    ClientCore(std::uint64_t nonce, std::string_view nickname, std::string_view game_version, const Build& build, TimePoint now);
+    // ask_items: ask the server for custom items (ce_items.hpp) at connect; a server without them ignores the ask.
+    ClientCore(std::uint64_t nonce, std::string_view nickname, std::string_view game_version, const Build& build, TimePoint now, bool ask_items = false);
 
     bool closed() const { return state_ == State::Closed; }
     bool connected() const { return state_ == State::Connected; }
@@ -63,6 +69,14 @@ public:
     void send_frames(const std::vector<NetFrame>& frames);  // a run of the player's frames
     void receive(ByteSpan datagram, TimePoint now);         // a datagram from the server
     void update(TimePoint now);                             // retries, acks, pings and the connection's datagrams
+    // ==== custom items ==== what the server granted (none before the accept, or when it has none)
+    const std::optional<items::Grant>& grant() const { return grant_; }
+    // The server's ItemUpload answered: the item's bytes go out in chunks, paced (UPLOAD_RATE) and round robin with the other
+    // uploads, never while much of the connection's reliable data is in flight. An item it was not granted for is not sent.
+    void upload_item(const items::Hash& hash, std::shared_ptr<const Bytes> data);
+    // Ends the uploads still going (the game left its game: the server ended them, and their chunks would only be ignored).
+    void cancel_uploads() { uploads_.clear(); }
+    std::size_t uploading() const { return uploads_.size(); }
 
 private:
     enum class State { Connecting, Connected, Closed };
@@ -89,13 +103,22 @@ private:
     std::optional<TimePoint> last_ping_;
     std::optional<Duration> rtt_;
     bool signed_in_ = false;
+    // ==== custom items ====
+    bool ask_items_ = false;
+    std::optional<items::Grant> grant_;
+    struct Upload { items::Hash hash{}; std::shared_ptr<const Bytes> data; std::size_t offset = 0; };
+    std::deque<Upload> uploads_;
+    double upload_tokens_ = 0;
+    std::optional<TimePoint> upload_clock_;
+    void send_uploads(TimePoint now);
 };
 
 // A connection to the dedicated server on its own thread.
 class Client {
 public:
     // Starts connecting to `server` ("host:port", or a host at the default port) as `nickname`.
-    Client(std::string server, std::string nickname, std::string game_version, const Build& build);
+    // ask_items: ask for custom items at connect (ClientCore).
+    Client(std::string server, std::string nickname, std::string game_version, const Build& build, bool ask_items = false);
     ~Client(); // tells the server and joins the thread
     Client(const Client&) = delete;
     Client& operator=(const Client&) = delete;
@@ -106,6 +129,9 @@ public:
     // Whether the game is loading: meanwhile the thread says Busy for it whenever the game has said nothing for a
     // while (the server drops a member silent for two seconds).
     void set_loading(bool loading);
+    // ==== custom items ==== (ClientCore::upload_item / cancel_uploads)
+    void upload_item(const items::Hash& hash, std::shared_ptr<const Bytes> data);
+    void cancel_uploads();
     std::vector<ClientEvent> poll(); // everything heard since the last call
     // The last ping's round trip in milliseconds, or a negative value before one.
     double rtt_ms() const;

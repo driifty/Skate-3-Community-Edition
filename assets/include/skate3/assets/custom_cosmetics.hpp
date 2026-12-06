@@ -152,6 +152,7 @@ struct CustomCosmeticModel {
     std::filesystem::path mesh, skin_mesh; // the .glb shape; a top's own torso skin (empty: the game's bare torso)
     std::size_t variants = 0;              // the base model's variants it lists
     float cloth = 0.f;                     // ==== cloth ==== its mesh's sway (metres at the hem; 0: rigid)
+    std::string key;                       // ==== online ==== the entry's id (its model id is made of pack id, key and base model)
 };
 
 // The packs folder: off (empty) until the game turns it on (main.cpp: local/cosmetics), so tools and tests that open the CAS
@@ -167,6 +168,13 @@ std::size_t apply_custom_cosmetics(CasDb& db);
 std::size_t apply_custom_cosmetics(CasDb& db, std::span<const CustomCosmeticPack> packs, std::vector<std::string>* log = nullptr);
 // The registered items as Edit Skater parts (after PartDb::load_recipe). Returns how many were added.
 std::size_t add_custom_cosmetic_parts(cac::PartDb& parts);
+// ==== online ==== (HOST, user 2026-12-04: custom items between players, research/ONLINE.md "Custom items between players") items another
+// player wears that this game has no pack for, received and written out as packs of one item (tools/deck_viewer/online_items.hpp):
+// added to `db` (the caller's copy of the CAS database, used for that player's skater only) and to a registry of their own that the
+// lookups below read after this game's own. Never in Edit Skater's lists (add_custom_cosmetic_parts reads this game's packs only),
+// never replacing one of this game's items (an id already in `db` is skipped). Kept for the process: nothing is removed, so a
+// pointer the lookups gave stays good.
+std::size_t apply_streamed_custom_cosmetics(CasDb& db, std::span<const CustomCosmeticPack> packs, std::vector<std::string>* log = nullptr);
 std::span<const CustomCosmetic> custom_cosmetics();
 
 constexpr std::uint64_t custom_cosmetic_material_tag = 0xCE5Cull << 48, custom_cosmetic_texture_tag = 0xCE5Dull << 48;
@@ -228,6 +236,19 @@ CasPartMaterial build_custom_cosmetic_pbr_material(const CustomCosmetic& item, s
 // the first of `bones` that has the joint; a vertex with none takes its nearest base vertex's), and the base model's morph targets
 // (body shape) carried to each vertex from its nearest base vertex. Throws std::runtime_error naming the problem.
 struct CasPartGeometry;
+// ==== online ==== a pack mesh as build_custom_cosmetic_geometry reads it, before it meets the game's joints: the triangles of every
+// primitive of the first skinned mesh node (else the first mesh node, placed by its nodes), their normals (smooth ones from the faces
+// when a primitive had none), each vertex's skin joints as indices into `joints` (-1: none) with their weights. Throws.
+struct CustomCosmeticMesh {
+    std::vector<std::array<float, 3>> positions, normals;
+    std::vector<std::array<float, 2>> uvs;
+    std::vector<std::string> joints;              // the skin's joints by name (empty: not skinned)
+    std::vector<std::array<int, 4>> joint_index;  // per vertex
+    std::vector<std::array<float, 4>> weights;    // per vertex
+    std::vector<std::uint32_t> indices;
+    bool has_normals = true;                      // every primitive had its own
+};
+CustomCosmeticMesh read_custom_cosmetic_mesh(const std::filesystem::path& mesh_file);
 CasPartGeometry build_custom_cosmetic_geometry(const CustomCosmetic& item, const CasPartGeometry& base,
                                                std::span<const CasPartGeometry* const> bones);
 // The same for any .glb (`what` names it in errors): a top's own torso skin (CustomCosmetic::skin_mesh) on the game's bare torso,

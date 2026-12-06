@@ -1,3 +1,16 @@
+ITEM-STREAMING BROUGHT UP TO CE MAIN, READY TO MERGE CLEANLY (2026-12-06, branch `item-streaming`, CE main session in worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-input-delay; user: "remerge main item-streaming into its branch after youve done cosmetic-kit so that
+  its a clean merge for item streaming into main if we do it").
+- item-streaming fast-forwarded to CE main eed34c71 (which holds the 2026-12-05 merge 5f1a3f6c AND its revert 68ec13a2), then this
+  commit reverts 68ec13a2: the branch is today's main plus custom items between online players (online/ce_items, online_items.hpp,
+  the custom_cosmetics / cas_live_skater / client / online_play / main.cpp parts, MODDING.md rows, research/ONLINE.md "Custom items
+  between players" after the online-sync sections). Only HANDOFF.md (main's kept) and ONLINE.md (both sections kept) conflicted.
+- To put it in main: `git merge item-streaming` from main (a fast-forward while main has not moved; otherwise an ordinary merge).
+  Do not revert 68ec13a2 on main as well: this branch already carries that.
+- Still held: merge only on the user's word once the server change is live on Wispp's server; a blanket "merge all" leaves it out.
+- RUN: build + ctest on this tree (see the commit's checks in the CE main session's notes); NOT re-run: the online item tests
+  against a local server with the Rust extension (items_e2e.ps1), so a live check with two games is still owed before the merge.
+
 COSMETIC KIT: A BLENDER ADD-ON TO MAKE CUSTOM COSMETICS (2026-12-06, branch `cosmetic-kit` from CE main db077d37, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-custom-cosmetics; user: "build a system for these, so anyone can make em ... spawn the female male
   models from the plugin so they just need the plugin ... have a export button in there to make the model and cosmetic"; told that the
