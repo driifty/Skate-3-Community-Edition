@@ -1483,6 +1483,255 @@ ml_online.txt = the `online` map listing).
   run without a skater ("ONLINE 0 puppet slots ... no skinned character") never acts on a picked row or `--online-challenge`:
   pass `--physical-skater --character <a .s3skater>` (e.g. skate 3 cpp's private\cas\marquee\ai_skater_03.s3skater).
 
+## Other players' motion: one clock, the tick's camera (2026-12-05, branch online-sync)
+
+User: "the player character still looks unsmooth". Earlier rounds ported the Rust port's playout (2026-11-24) and sent the tick's
+pose (2026-11-27); every check ran hidden at 30 frames a second, where the faults below do not show.
+
+**Measured** (two hidden clients on a local server; the watcher uncapped with `SKATE3_HIDDEN_UNCAPPED=1 --max-frame-rate 144 / 300`;
+`SKATE3_ONLINE_FRAME_LOG=1`, whose new lines are `ONLINE_SENT` = every tick the rider sends with its root, hips, board and camera in
+the world, and `ONLINE_DRAW` = every frame the watcher draws: frame clock, wall clock, ticks + alpha, the moment shown, the root /
+hips / board and the camera on show).
+
+1. **Two clocks (the main fault).** The playout's local time was `steady_clock::now()` read inside `Session::update()`, after the
+   frame's own ticks, sound and pose; this game's skater and camera are drawn on the frame clock (`frame_seconds`, read at the top of
+   the frame, fed to the accumulator). A frame that ran a tick reached `update()` a few milliseconds later than one that ran none,
+   so above the tick rate, where only some frames run a tick, the other players' moment ran ahead and fell back against this game's
+   every few frames. The wall clock's steps at 144 fps alternated about 0.26 / 0.57 ticks against 0.42. The Rust port has one clock
+   (it steps its remotes once a local tick). Fix: `Session::frame_time(frame_seconds)` (main.cpp, beside the accumulator) sums the
+   frame clock, and `playout_ticks()` gives it to `Playout::arrived / next`. `SKATE3_ONLINE_WALL_CLOCK=1` is the old clock (A/B).
+   How far a frame's step of the moment shown is from the frame's own length, while the rider moves:
+   | watcher | old clock | frame clock |
+   |---|---|---|
+   | 144 fps | RMS 1.85 ms = 26.7% of a frame, 95th 2.8 ms, worst 13.9 ms | RMS 0.019 ms = 0.3%, worst 0.07 ms |
+   | 300 fps | RMS 1.06 ms = 31.9% of a frame, worst 6.6 ms | RMS 0.010 ms = 0.3%, worst 0.12 ms |
+2. **The camera in the frames was the drawn one.** `online_own_camera` was the camera as drawn (alpha between two ticks) and went
+   out labelled as the tick's, the fault the pose had before 2026-11-27. A game watching this player (a round's turn, Spectate) saw
+   the skater slide against its camera by up to a tick of travel (13 cm at 8 m/s), at the beat of the sender's frame rate against
+   its tick rate. Fix: the frames carry `camera_current` (the tick's), as the replay records it. `SKATE3_ONLINE_DRAWN_CAMERA=1`: as
+   before (A/B).
+3. **The watched player's camera came a frame late.** The camera chain set the spectate camera computed in the frame before, while
+   the puppet was posed for this frame. Fix: when the spectate camera is the one on show, the frame that poses the skater also sets
+   that moment's camera (main.cpp, where `online_spectate_camera` is made). `SKATE3_ONLINE_LATE_CAMERA=1`: as before (A/B).
+   Watching a rider (test aid `SKATE3_ONLINE_TEST_SPECTATE=1`: spectate the first player that can be watched), 144 fps, rider at
+   60 fps, 6 m/s: the camera-to-skater distance changed by RMS 19.3 mm a frame (95th 34.8, worst 80.6) and flipped direction in
+   69.7% of frames; with the three fixes RMS 3.95 mm (95th 9.2, worst 20.0), 1.1% of frames, which is the rider's own game (9.4 mm a
+   tick = 4.0 mm a watcher frame).
+
+**Not faults of the link** (measured, left alone): the root as drawn is within 0.4 mm RMS of the rider's own root at that moment
+(the wire's millimetre grid). The hips and board as drawn are 6.5 / 3.6 mm RMS off the rider's own, because the rider's own body
+moves unevenly tick to tick (its physical skater: 3 to 5 mm a tick on a smooth root and board), which the 20 Hz pose samples leave
+out; the puppet is the smoother of the two.
+
+Test: `online_play_pose` (`playout_tests`: a rider at 61.5 ticks a second in runs of three, watched at 144 fps with frame times
+35% uneven: every frame's step is the frame's length at the sender's pace within 3%, none stopped or back).
+
+## Other players' sound: the rest of Contacts, Class_rolling, Class_Seams (2026-12-05, branch online-sync)
+
+User: "fix online audio client to client" (before: 2026-11-17, 11-24, 11-28, 11-30 above; BUGFIX_NOV30.md 6 listed what was left).
+
+**Measured.** A rider and a watcher on a local server, both writing their sound to a WAV (`--audio-out wav:`), both from a COPY of
+the user's sound save (SFX 10%). The watcher spectates the rider (`SKATE3_ONLINE_TEST_SPECTATE=1`), so the rider is the local player
+for the sound (SetLocalIndex) and the watcher's capture should be the rider's own. The two WAVs are lined up (file times, then their
+envelopes) and compared a second at a time; the logs' `CONTACTS_ENGINE` / `COLLISION_AUDIO` / `AEMS_*` lines count what played.
+
+**Before** (CE main 7b3e6254): the watcher played none of the rider's foot scrapes (71 on the rider), foot catches (17), board
+knocks or bail impacts, no Class_rolling and no Class_Seams. Where the rider's own sound was over -72 dBFS the watcher was 5.2 dB
+quieter (median), from -21.8 to +6.0 dB a second (sd 5.9), 7 of 28 seconds within 3 dB. On the surfaces Class_rolling plays
+(rolling ids 7, 8, 10..13) the other skater's board made no sound at all (the grain player has no voice there: volume 0).
+
+**Cause.** This game's own skater runs ten Contacts routines; the heard skater ran four (`update_landing`, `update_grind_contacts`,
+`update_offboard_foley`, `update_push_foley`). Class_rolling and Class_Seams were made for the local board only. And this game's
+record left what the missing routines read empty or wrong, so no game (a Skate 2 game's contacts.rs either) could play them.
+TU3 and the Skate 2 port run all of Contacts and Cracks for every attached skater (contacts.rs `update_params`, cracks.rs: none of
+them asks for the local player; only the score and the L4 sweeteners do).
+
+**The record** (main.cpp, the record fill; Skate 2's field meanings, presentation.rs `fill_skater_data`):
+- `is_left / right_foot_on_deck`: the foot's toe in the deck box (FillPhysOut_FeetDeckInteraction; left = part 15). It was "riding",
+  so no foot ever left the board. `foot_l / r_vel_deck_space`: the toe's velocity in the deck's space (Y = the catch's speed,
+  X / Z = the scrape's).
+- `is_grabbing_left / right`: the IK hand inside the padded deck box (the local hand grabs' test). INFERRED: limb 2 = left.
+- `averaged_deck_contact_force`, `deck_audio_surface_type`, `is_deck_in_contact`: the deck's knock (the four-tick maximum the local
+  sound reads) and its surface.
+- `averaged_skeleton_collision_info.contact_force[0..5]`: the six body regions' impacts of a bail, each the maximum of the last
+  three ticks (the record's floats travel on sample ticks, every third; an impact lasts one tick).
+
+**The heard skater** (main.cpp, the remote block):
+- `update_body`, `update_hands`, `update_deck`, `update_foot_taps`, `update_foot_scuffs` on the second Contacts, each from its
+  record field (a game that sends none plays none, as before). `update_hands` read the LOCAL Contacts object (a hard-coded
+  obj(1, 1, 0)): now the instance's own. `reset()` clears the body ring, the hands and the deck tag for the next skater.
+- Class_rolling: a second `AemsRollingAudio` on the second SkateBoard (`BoardRollingAudio::remote_class_rolling_updates` /
+  `remote_class_rolling_layers`, obj(1, 0, 1)): the trucks on surfaces 7, 8, 10..13 and the held layers 0 / 3 / 5.
+- Class_Seams: a second `AemsSeamsAudio` on the second Cracks (obj(1, 4, 1)): each wheel's surface (held off the ground), seam
+  pattern and world position from the record.
+
+**After**, the same run: foot catches 39 / 39, foot scrapes 102 (rider 111), hand grabs 8 / 8, deck knocks 7 / 7, body impacts 9
+(rider 11), seams playing. The watcher is 0.5 dB quieter (median; mean -0.3), from -4.3 to +3.3 dB a second (sd 2.1), 31 of 35
+seconds within 3 dB; per band (20-150, 150-600, 600-2500, 2500-8000, 8000+ Hz) +0.3 / -1.8 / -1.1 / -0.7 / -0.8 dB (before
++0.8 / -2.8 / -4.9 / -4.2 / -5.6).
+
+**Left** (not done): not spectating, another skater keeps TU3's distance mix (the MixMap's second state: its high-pass rises to
+1.1 kHz by 10 m and the rolling fades out near there; measured, not changed); only one other skater is heard at a time (TU3's
+second CSTATE_Player); the foot-drag loop (`foot_drag_audio`), the board rattle / squeaks / wheel skid classes, Treatments and
+the dark-landing flag stay the local skater's; against a real Skate 2 game (does it now play this port's catches and impacts)
+was not run; nobody has listened yet.
+
+## Flip sounds between players (2026-12-06, branch online-sync)
+
+User, after a session with another player on the first Online Sync build: "nope still very off, im not sending flip trick sounds
+either, and his flip trick sounds sound like almost compressed".
+
+**Found** (a rider doing kickflips, a watcher; both writing WAVs from a copy of the user's sound save; counts from the logs'
+`AEMS_FLIPS post` lines):
+1. **The watched skater's whoosh restarted on every bounce after a landing.** The remote Tricks took any air with a trick still on
+   the HUD record as a trick in the air: 7 starts for the rider's 4 kickflips.
+2. **Its spin was a guess.** The deck's spin was rebuilt from the record's deck axes between two samples (20 a second, small-angle):
+   at the start it read the clamp (1000) on the deck's X where the rider's own whoosh had 0.
+3. **Its level came from a private mixer.** The second Class_Flips ran on a private copy of the MixMap with the SFX slider applied by
+   hand: about 7 dB over the same flips in the rider's own game (a rider flipping in place, ten flip seconds: watcher median +6.7 dB,
+   up to +8.6).
+4. **A Skate 2 game got nothing to play a flip with.** Its tricks.rs takes the trick from `raw_scorable_id` (Skate 2's scorable
+   number) and the whoosh's strength from `deck_local_xyz_angular_speed`; this port sent -1 and zero.
+5. **Not watching, nobody's flips are played**: TU3 and the Skate 2 port run Tricks for the local player only (a watched skater is
+   the local one), so two players in a free skate never hear each other's flips.
+6. Every float of the record stood still for three ticks (they travel on sample ticks), then jumped.
+
+**Changed.**
+- The record: `deck_local_xyz_angular_speed` = the deck's spin about its own X (side), Y (up), Z (nose), the local whoosh's
+  `project_spin`; `raw_scorable_id` = the Skate 2 number of the trick under way while the audio's trick flag is on
+  (`online/skate2_scorables.hpp`: Skate 2's 269 scorable names in id order, from the Rust port's scorables.rs; Skate 3 names the
+  tricks both games have the same way). A Skate 3 trick Skate 2 lacks goes as -1, as before.
+- `Session::sample`: the record's floats are blended between the two samples around the moment on show, as the pose is; the tick's
+  integers and flags stay the frame's; the one-tick values (wheel landing strength, body and deck impacts, grind impact) stay the
+  held sample's. `SKATE3_ONLINE_STEPPED_AUDIO=1`: as before.
+- The heard skater's Tricks (main.cpp, the remote flips block):
+  - the spin is the sender's once it has sent one (the axes' estimate only for a game that sends none);
+  - the trick is the record's scorable by name (else the HUD record's key), on the record's trick flag, latched as the local one;
+  - one whoosh a trick: after it ends on the ground the next waits for the flag to drop, another trick, or 0.3 s on the ground;
+  - its levels come from the game's MixMap, the second state's Tricks (obj(1, 5, 1), `use_shared_mixer`), as that skater's other
+    objects. `SKATE3_REMOTE_PRIVATE_FLIPS=1`: the private mixer again;
+  - HOST: it plays for the heard skater whether or not this game watches it (`AemsTrickFrame::heard`; unwatched the class's local
+    flags and flange stay off). `SKATE3_REMOTE_RETAIL_FLIPS=1`: only while watched, as retail.
+
+**After** (the rider flipping in place, ten flips):
+- watching: 9 whooshes for the rider's 10 (the first came before the watcher heard the rider), none on a bounce; the spin word at the
+  start "0,0,1000" against the rider's "0,0,931"; the mixer's levels at the start 2375 / 1454 / 32754 against the rider's 2497 /
+  1454 / 32765; the flip seconds in the watcher's capture -0.4 dB (median) against the rider's own, from -3.2 to +0.1 (was +6.7,
+  up to +8.6);
+- not watching, standing beside the rider: 9 of the 10 flips play (none before), -1.2 dB (median), 19 of 20 seconds within 3 dB.
+
+**Both players need this build.** A game on an older build neither plays the new fields nor sends them: against it this build
+falls back to the axes' estimate and the HUD key, and that player hears no flip outside a watched turn.
+
+**Not run:** a real Skate 2 game (does it now play this port's flips; does this port read its scorable numbers by name: a Skate 2
+trick whose name Skate 3's tuning lacks plays no whoosh); a grind between two flips with the trick flag held; nobody has listened.
+
+## Hearing a Skate 2 player, dark catches, Skate 3-only tricks (2026-12-06, branch online-sync)
+
+User, after playing the flip build with a Skate 2 (Rust) client: "hearing/spectating someone still sounds like off ... like the
+sound is the being started from the wrong position or echoing weirdly", "skate 2 clients arent recieve dark catch flick out
+sounds from the skate 3 client", "our footplants sounds are wrong client side".
+
+**The real Skate 2 game as the other player** (scratchpad rust_duo.ps1, as rust_interop.ps1 of 2026-11-24: the Rust port's
+skate2-pc.exe on the local server, its window in the background, its sound to a file with `SKATE2_AUDIO_DUMP`, joined with
+`SKATE2_DIAGNOSTIC_ONLINE=join:8`, pushing and ollieing with `SKATE2_DIAGNOSTIC_PUSH_OLLIE`; this port hosts San Vanelona's free
+skate with `SKATE2_DATA`, its sound to a WAV).
+
+**Wind bursts (the "echoing").** A Skate 2 game's record gives its skater's `centre_of_mass_velocity` instants of 18 to 108 m/s,
+standing still included (the board at 0.03 m/s) and after every landing. Its own wind reads the board's speed
+(sense_of_speed.rs `physics.board_speed`); this port's wind and rattle (SenseOfSpeed), cloth, the impacts' speed graph and the
+board's acceleration follow the body's speed, as TU3's do. Watching the Skate 2 player: 33 wind starts in 75 s, at up to 342 km/h.
+HOST guard (main.cpp, where the heard skater's frame is made): its body speed may not rise faster than 36 m/s2 (a hard pop;
+a fall is 9.8) and drops at once. After: 12 wind starts (its ollies), the highest 17 km/h. `--online-trace` logs each held instant
+("body speed ... held to").
+
+**Checked and left** (not the cause): another skater's sounds sit on the side the skater is drawn on (a watcher standing beside a
+rider on its left: 68 to 72% of the energy in the left channel; a screenshot of the same frame); watching, the watcher's left /
+right balance follows the rider's own within about 1 dB a second; no doubled starts between the two captures. The mixer helpers
+hard-wired to the local player's objects (touchdown / landing / offboard mix outputs) are only reached by the old, non-engine
+renderer.
+
+**Dark catch.** The Skate 2 port has Skate 3's dark-catch sounds (contacts.rs: the inverted foot catch, the flick-out scrape
+`skate3_inverted_scrape`, `land_skate3_dark_catch`), keyed off `skate3_dark_catch` / `skate3_physics`. Neither is a field of the
+record, so no game can make a Skate 2 game play them for a remote skater: that needs a change in the Skate 2 port. DONE there
+(2026-12-06, the Rust repository's local branch `ce-remote-dark-catch`, commit 23436f9 on 0.3.6; not pushed, the user sends it
+to Wispp): `audio_record::SKATE3_DARK_CATCH_FLAG` is the bit below; `flatten` sets it from its own Skate 3 physics, `unflatten`
+gives it back as `skate3_dark_catch` with `skate3_physics` on while it is set. RUN (that game built with the change, Skate 3
+linked, beside this port dark-catching and flicking out): 0.3.6 as released 0 inverted foot catches / 0 scrapes; with the change
+30 inverted catches (cues 1159 / 1162) and 15 flick-out scrapes (cue 97) for the 15 dark catches it was there for. My runs
+before that (rust1 .. rust4) had no Skate 3 data linked in the Skate 2 game, so they could not show this either way.
+What this port did not send and now does:
+- `raw_scorable_id` of a trick Skate 2 lacks: 269 + TU3's EScorableID, the Skate 2 port's own numbering of Skate 3 tricks
+  (skate3_catalog.rs `host_id`). Every dark catch (`*_darkcatch`), flick-out (`darktolight*`, `darkslideout_*`) and darkslide went
+  out as -1, "no trick": no pop and, watched, no flip on a Skate 2 game. It plays them from linked Skate 3 data.
+- `jump_fraction`: the pop's strength as the local take-off normalizes the launch speed (1 above 2.65 m/s, else x 0.3774), kept
+  from the last launch. It was 0, the lowest pop, always.
+- `time_in_known_air` (the board's air time), `off_board_jump_landing` (the shoe's landing bucket), `foot_left / right_vel`.
+- This port's own flag: the board dark side up (`SkaterAudioRecord::ce_board_dark`, the graph's IsDark), in the top bit of the
+  last flag word, which Skate 2's 43 flags leave free and its unflatten never reads. The heard skater's Contacts takes it
+  (`set_dark`), with the record's trick name and launch strength for its pop (a boneless / no comply pops at level 0, as locally).
+- The heard skater's trick name: Skate 2's number by its list, a number from 269 on by TU3's scorable table.
+
+**RUN.**
+- This port to this port, the rider dark-catching and flicking out eight times beside the watcher (input: a flip with R1 held, a
+  second flick): the watcher's log has the rider's own counts: dark on / off 8 / 8, inverted foot catches 16, flick-out scrapes 8,
+  flips 24, take-offs 8 (before: none of the dark ones). The record's trick during the flick-out: 592 (darktolightheelflip).
+- The real Skate 2 game beside this port doing 22 dark catches: it stays in the game, nothing refused or logged as an error (the
+  extra bit and the numbers past 268 are accepted). Whether it PLAYED anything for them was not judged (its own skater's sound is
+  in the same dump).
+- Tests: `online_net` (the dark flag: no value added, the last flag word's top bit, a round trip, absent = false).
+
+**Footplants (corrected 2026-12-06, TU3 read: research/SOUND_PROGRESS.md "footplant sounds").** A boneless / no comply
+(LT + A, state 103 -> 602 -> air) posts a level 0 pop and its landing, no foot step and no jump cloth: that IS TU3's rule (the
+plant publications are the aerial FootPlant manager's, 600..602 are not off board), so nothing was changed there. The aerial
+footplant (601) was wrong in this port and is fixed: its step played as the largest landing, and the jump cloth of the plant's
+end (sk8_foley 67 / 69 / 71, then 68 / 70 / 72 at the apex) was missing, as was the hippy jump's. The heard skater gets the same
+from its record, and the record now carries `hippy_jump_strength`.
+
+## A Skate 2 player's skater against this port's, as a Skate 2 game plays them (2026-12-06, measured)
+
+User: "skate 2 - skate 2 has the dark catch sound works so clearly our client is missing something". Right, and what I had said
+("the same gap applies between two Skate 2 players") came from reading code, not from a run. Measured with two REAL Skate 2 games
+(0.3.6) on the local server (notes folder `ce-online-sync-tools/rust_pair.ps1`: the rider on `SKATE2_DIAGNOSTIC_PHYSICS=Skate3:Easy`
+with `SKATE2_DIAGNOSTIC_RIGHT_STICK` / `SKATE2_DIAGNOSTIC_HOLD` playing this port's test input, a heelflip dark catch and its flick
+out every 300 frames; the listener's `SKATE2_TRACE_AUDIO=1` lists every splice and AEMS start; `evlist.py` counts them; area
+`freeskate_waterfront`, where the two stay in earshot) against this port's rider beside the same listener.
+
+What a 0.3.6 game plays for another player's dark catch (splice banks: 12 ollies, 5 collisions, 10 soft landings, 16 foot
+catch, 17 foot scrapes, 28 / 29 Skate 3's):
+
+| per trick | Skate 2 rider (11 tricks) | this port's rider before (15) | after (9) |
+|---|---|---|---|
+| pop (12) | 11 | 15 | 9 |
+| board hit at the pop (5, index 681) | 11 | 0 | 0 |
+| wheel landing (10) | 10 | 7 | 9 |
+| foot scrapes (17) | 43 | 58 | 32 |
+| foot catch (16), Skate 3 dark cues (28 / 29) | 0 | 0 | 0 |
+
+- No foot catch and no dark-catch cue plays Skate 2 to Skate 2 either. The feet's deck-box flags, their times off the deck
+  (0.067 / 0.2 / 0.133 / 0.167 s) and speeds are the SAME numbers from both riders; Skate 2's catch needs more than 0.29 s
+  off the deck (its `FOOTCATCH` 6BFB6A3F22AAF797), so all four catches of a dark catch are refused. The dark cues need the change
+  in the Skate 2 port (above).
+- FOUND, FIXED: the wheels' landing. `PhysOutConditioner_Audio::UpdateWheelLanding` (skate2-core
+  physical_player_conditioner_audio_update.rs, Skate 2 0x827C6848's child) publishes `wheel_landed` as a LATCH (set when a wheel
+  that was off the ground for more than kMinAirFrames 5 touches, cleared once it has been off that long again) and
+  `wheel_impact_strength` as the wheel's speed into its contact normal (its velocity of the tick before) over aud_contacts
+  3D399FE04952B425 (9 in TU3's db.big), capped at 1 and kept. This port sent a one-tick pulse and the deck's speed in m/s:
+  CheckForWheelHits counts the wheels landed and not played, so pulses never added up, and the strength (a float, every third
+  tick) was usually the sample's 0. Ported into the sender.
+- FIXED: `is_skateboard_airborne` is TU3's Air 438 (Update5_ProcessOutput 82DB7604..766C): state 200..299 and no wheel in
+  contact. It was "no wheel and not grinding", true in a bail and a foot plant.
+- FIXED: the body impacts are the most of the last FOUR frames (UpdateAveragedCollisionInfo); it was three.
+- OPEN, the board hit at the pop. The record's `averaged_deck_contact_force` is right (the four-frame maximum of the deck's
+  acceleration along its contact normal x 0.00125, as the conditioner makes it), but this port's physics reports no deck
+  contact at a standing pop: `SKATE3_DECK_TRACE=1` (the deck part's contact per tick) shows none in 16 standing ollies and 9
+  standing heelflips, with the user's board and with the default skater, at a take-off tilt of 0.62 .. 0.69; a rolling ollie at
+  the same tilt (0.691) has it for one tick (and plays locally). Wispp's Skate 3 physics has it at every standing heelflip. So
+  the solved rows of the hard-hooked board at the pop differ (BoardGround 82C07D20's input): this port's own game misses that
+  board hit too. Not looked into further.
+- This port to this port after the change (rider flipping in place): the watcher has 7 of 8 take-offs, 8 of 9 landings, 17 of 19
+  foot catches.
+
 ## Not done / open
 
 - How a Skate 2 Rust game DRAWS this port's skater was not seen (its capture mode cannot be used online): it takes

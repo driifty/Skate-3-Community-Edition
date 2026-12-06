@@ -1,3 +1,60 @@
+ONLINE: OTHER PLAYERS MOVE ON THIS GAME'S FRAME CLOCK, THE FRAMES CARRY THE TICK'S CAMERA (2026-12-05, branch `online-sync` from CE main
+  7b3e6254, worktree ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "fix online audio client to client and the player character still
+  looks unsmooth"). Details: research/ONLINE.md "Other players' motion: one clock, the tick's camera".
+- Motion, three faults, none visible at the 30 fps of hidden runs: (1) the playout read steady_clock inside Session::update(), after the
+  frame's ticks, while this game's skater and camera are drawn on the frame clock: Session::frame_time(frame_seconds) + playout_ticks();
+  (2) the frames carried the DRAWN camera (alpha) labelled as the tick's: now camera_current; (3) the spectate camera was the frame
+  before's: set again where the watched skater is posed. A/B switches: SKATE3_ONLINE_WALL_CLOCK / _DRAWN_CAMERA / _LATE_CAMERA = 1.
+- RUN (two hidden clients, local skate2-server, watcher uncapped at 144 / 300 fps, SKATE3_ONLINE_FRAME_LOG=1 with the new ONLINE_SENT /
+  ONLINE_DRAW lines): a frame's step of the moment shown against the frame's length: 144 fps RMS 1.85 ms (26.7% of a frame) -> 0.019 ms;
+  300 fps 1.06 ms (31.9%) -> 0.010 ms. Spectating (test aid SKATE3_ONLINE_TEST_SPECTATE=1): camera-to-skater distance change a frame RMS
+  19.3 mm, flipping direction in 69.7% of frames -> 3.95 mm, 1.1% (the rider's own game: 4.0 mm). ctest -E world_query_candidate 244/244.
+- Build note: a worktree needs -DSKATE3_ONLINE_KEY_DIR=<skate 3 cpp>/private/online at configure (as the clone's cache has), or a local
+  release server refuses it ("does not match the server's version").
+- Sound (research/ONLINE.md "Other players' sound: the rest of Contacts, Class_rolling, Class_Seams"): the heard skater ran 4 of
+  Contacts' 10 routines and had no Class_rolling / Class_Seams, and this game's record left their fields empty. Now the record carries
+  the feet (toe in the deck box, toe velocity), the hands, the deck's knock and the bail impacts (3-tick maximum), and the heard skater
+  runs update_body / _hands / _deck / _foot_taps / _foot_scuffs, a second AemsRollingAudio (obj(1,0,1)) and a second AemsSeamsAudio
+  (obj(1,4,1)). update_hands read the local Contacts object (fixed).
+- RUN (rider + spectating watcher, both to WAV from a copy of the user's sound save): the watcher against the rider's own capture,
+  median -5.2 dB (from -21.8 to +6.0 a second, 7 of 28 s within 3 dB) -> -0.5 dB (-4.3 to +3.3, 31 of 35 s); foot catches 0 -> 39 of 39,
+  scrapes 0 -> 102 of 111, hand grabs 8 of 8, deck knocks 7 of 7, bail impacts 9 of 11. Nobody has listened yet.
+- Left: the distance mix of a skater not being watched is TU3's (thin past 5 m, gone near 10 m); one other skater heard at a time; the
+  foot-drag loop, rattle / squeaks / skid, Treatments are the local skater's; a real Skate 2 game as the listener not run.
+- Flips (2026-12-06, user after trying it with another player: "im not sending flip trick sounds either, and his flip trick sounds sound
+  like almost compressed"; research/ONLINE.md "Flip sounds between players"): the watched skater's whoosh restarted on every landing
+  bounce (7 starts for 4 kickflips), its spin was guessed from the deck's axes, and it ran on a private mixer about 7 dB too loud; a
+  Skate 2 game got no trick number and no spin from us; unwatched, nobody's flips played. Now the record carries the deck's spin and the
+  trick's Skate 2 scorable number (online/skate2_scorables.hpp), its floats are blended between samples (Session::sample), and the
+  heard skater's Tricks reads them on the game's MixMap (obj(1,5,1)), one whoosh a trick, watched or not (HOST;
+  SKATE3_REMOTE_RETAIL_FLIPS=1 = retail). RUN: watching, flip seconds +6.7 dB -> -0.4 dB against the rider's own, 9 whooshes for 10
+  flips; beside the rider unwatched, 9 of 10 flips heard (none before), -1.2 dB. BOTH players need this build.
+- Skate 2 players, dark catches (2026-12-06, user after playing with a Skate 2 client; research/ONLINE.md "Hearing a Skate 2 player,
+  dark catches, Skate 3-only tricks"): a Skate 2 game's record spikes its skater's COM velocity to 18..108 m/s (standing still too),
+  which this port answered with bursts of wind: HOST guard, the heard skater's body speed rises at most 36 m/s2 (watching the real
+  Rust game: 33 wind starts up to 342 km/h -> 12, up to 17). The record now carries Skate 3-only tricks as 269 + TU3's id (dark
+  catches and flick-outs went as "no trick"), the pop's strength (jump_fraction), the air time, the foot landing bucket and the feet's
+  velocities, and this port's own "board is dark" flag in a spare flag bit; the heard skater's Contacts takes the dark flag, the trick
+  name and the launch strength. RUN: this port to this port, the watcher plays the rider's 8 dark catches, 16 inverted catches and 8
+  flick-out scrapes; the real Skate 2 game accepts the record (22 dark catches beside it, no error). The Skate 2 side is done in
+  the Rust repository's local branch `ce-remote-dark-catch` (23436f9 on 0.3.6, not pushed: the user sends it to Wispp): it reads
+  the bit for a remote skater and sets it from its own Skate 3 physics. RUN, that game beside this port: 0 -> 30 inverted foot
+  catches and 0 -> 15 flick-out scrapes for 15 dark catches. Test build of it: `skate 2 pc\dark catch sounds\skate2-pc.exe`.
+- Footplants (2026-12-06, research/SOUND_PROGRESS.md "footplant sounds", TU3 read): a boneless / no comply has no foot step and no
+  jump cloth in TU3 either (NOT CHANGED). The aerial footplant was wrong and is fixed: its step played as the largest landing (the
+  landing window was held open by the plant), the jump cloth of the plant's end (sk8_foley 67 / 69 / 71, then 68 / 70 / 72 at the
+  apex) and of the hippy jump was missing, both feet take the plant's surface, the shoe's "initiate jump" no longer sticks. The
+  heard skater gets the same from its record (`hippy_jump_strength` is now sent).
+- Against a Skate 2 player (2026-12-06, user: "skate 2 - skate 2 has the dark catch sound works so clearly our client is missing
+  something"; research/ONLINE.md "A Skate 2 player's skater against this port's"): two real Skate 2 games measured beside each
+  other. A 0.3.6 game plays, for another Skate 2 player's dark catch, the pop, a board hit at the pop, the wheel landing and
+  foot scrapes; no foot catch and no dark cue (those need the Skate 2 branch above). For this port's rider it missed the wheel
+  landing half the time and the board hit always. FIXED in the sender: the wheels' landing as the audio conditioner publishes it
+  (a latch, strength over aud_contacts 3D399FE04952B425), the board-airborne rule (TU3 Air 438), the body impacts' four-frame
+  maximum: landings 7 of 15 -> 9 of 9. OPEN: the board hit at a standing pop, because this port's physics reports no deck contact
+  there (`SKATE3_DECK_TRACE=1`; it does on a rolling ollie); the local game misses that hit too.
+- State: MERGED into CE main on the user's word (2026-12-06: "merge this into main ... im gonna make playtest"), not pushed. Test folder: .TESTING BUILDS\Skate 3 Community Edition - Online Sync.
+
 CIGARETTE SMOKE (2026-12-06, branch `cigarette-smoke` from CE main 36ef55f5, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user:
   "make the cigerette model thats used in props always have a small smoke effect on it, use a billboard card looping texture so its
   performant, just find one on the internet"). Details: research/CREATE_A_SKATER.md "the cigarette's smoke".

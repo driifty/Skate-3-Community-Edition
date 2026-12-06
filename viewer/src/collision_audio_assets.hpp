@@ -65,6 +65,9 @@ struct CollisionAudioTuning {
     std::int32_t landing_board{95};
     float landing_air{}, landing_split{}, landing_high{}, landing_scale_a{1.f}, landing_scale_b{1.f};
     float wheel_bucket_high{0.5f}, wheel_bucket_low{0.31f};
+    // PhysOutConditioner_Audio::UpdateWheelLanding's divisor (aud_contacts `default` 3D399FE04952B425): a wheel's landing
+    // speed into its surface over this is the record's wheel impact strength (capped at 1). 0 = not in the file.
+    float wheel_impact_range{};
     // RECOVERED (TU3 SFXObj_Contacts, IsDark = Processed2484 0x00200000 -> PhysOut_State+80
     // -> audio record +152 0x20 -> PlayerPhysics +769 -> Contacts +484 latch):
     // PlayFootCatch 824B9268 / sub_824C0B90 soft tap sets, PlayFootScrapeSound 824B97A8
@@ -73,6 +76,20 @@ struct CollisionAudioTuning {
     std::array<std::int32_t, 2> scuff_ids_soft{{97, 96}};
     std::int32_t dark_land_id{-1}, dark_land_long_id{-1}, dark_land_occluded_id{-1}, dark_land_occluded_long_id{-1};
     float dark_land_air{};
+    // RECOVERED (TU3 SFXObj_OffBoard::CheckForJumps 824E9678, db.big aud_clothing `default`): the jump cloth's sk8_foley
+    // cues going up / coming down: [0] the jump off the board on foot (200AB82413E0FF3D / A3A1BB4E3ACD6927), [1..3] the
+    // short / normal / high hippy jump (FCBAFB90598F3B83 / F0F46BA2D527E511, 65E8997F265A4191 / 9913D205D51E5F24,
+    // 76DE6529A45AC896 / 8AA9F40C9CEABCA6), which a foot plant's end plays too.
+    std::array<std::int32_t, 4> jump_up_ids{{65, 67, 69, 71}}, jump_down_ids{{66, 68, 70, 72}};
+    // RECOVERED (PhysOutConditioner_Audio::UpdateHippyJumpStrength 82772D30): the hippy jump strength (PhysOut_Audio
+    // +0x30 -> PlayerPhysics +0x130) is the animation's jump strength (Processed 2624, copied to PhysOut_Ground +0x12C by
+    // Update5_ProcessOutput 82DB74E4) against aud_clothing 468752B0BEE65CDB's two values: above [1] high (2), above [0]
+    // normal (1), else short (0).
+    std::array<float, 2> hippy_strength{{0.45f, 0.75f}};
+    std::int32_t jump_cloth_fields{}; // how many of those 10 values db.big gave (the start-up log line shows it)
+    std::int32_t hippy_level(float jump_strength) const {
+        return !(jump_strength <= hippy_strength[1]) ? 2 : jump_strength > hippy_strength[0] ? 1 : 0;
+    }
 
     std::int32_t audio_trick_id(std::string_view scorable_name) const {
         if (scorable_name.empty()) return -1;
@@ -398,6 +415,7 @@ inline CollisionAudioTuning load_collision_audio_tuning(const std::filesystem::p
     out.landing_scale_b = real(db, wheel, kLandingScaleB, 1.f);
     out.wheel_bucket_high = real(db, wheel, kWheelBucketHigh, 0.5f);
     out.wheel_bucket_low = real(db, wheel, kWheelBucketLow, 0.31f);
+    out.wheel_impact_range = real(db, wheel, 0x3D399FE04952B425ull);
     // aud_contacts default (class C26949FCB638A2CA) and the foot-catch collection.
     out.dark_land_id = word(db, wheel, 0xF262042EAA295711ull, -1);
     out.dark_land_long_id = word(db, wheel, 0x3A2F1C788E21D92Dull, -1);
@@ -411,6 +429,24 @@ inline CollisionAudioTuning load_collision_audio_tuning(const std::filesystem::p
     for (std::size_t kind = 0; kind < soft_tap_fields.size(); ++kind)
         if (const auto ids = words(db, catches, soft_tap_fields[kind]); ids.size() >= 3)
             out.tap_ids_soft[kind] = {ids[0], ids[1], ids[2]};
+    // aud_clothing `default`: the jump cloth's cues and the hippy jump strength thresholds (CheckForJumps 824E9678,
+    // UpdateHippyJumpStrength 82772D30). The members' defaults are the retail file's own values.
+    if (const auto* clothing = db.find_collection("aud_clothing", "default")) {
+        constexpr std::array<std::uint64_t, 4> up{0x200AB82413E0FF3Dull, 0xFCBAFB90598F3B83ull, 0x65E8997F265A4191ull, 0x76DE6529A45AC896ull};
+        constexpr std::array<std::uint64_t, 4> down{0xA3A1BB4E3ACD6927ull, 0xF0F46BA2D527E511ull, 0x9913D205D51E5F24ull, 0x8AA9F40C9CEABCA6ull};
+        for (std::size_t i = 0; i < up.size(); ++i) {
+            out.jump_cloth_fields += (value(db, clothing, up[i]) != nullptr) + (value(db, clothing, down[i]) != nullptr);
+            out.jump_up_ids[i] = word(db, clothing, up[i], out.jump_up_ids[i]);
+            out.jump_down_ids[i] = word(db, clothing, down[i], out.jump_down_ids[i]);
+        }
+        if (const auto* v = value(db, clothing, 0x468752B0BEE65CDBull); v && v->array && v->array->items.size() >= 2)
+            for (std::size_t i = 0; i < 2; ++i)
+                if (const auto bytes = v->array->items[i]; bytes.size() >= 4) {
+                    out.hippy_strength[i] = std::bit_cast<float>((std::uint32_t(bytes[0]) << 24) | (std::uint32_t(bytes[1]) << 16) |
+                                                                 (std::uint32_t(bytes[2]) << 8) | std::uint32_t(bytes[3]));
+                    ++out.jump_cloth_fields;
+                }
+    }
     if (!(out.landing_air > 0.f) || !(out.landing_high > out.landing_split))
         throw std::runtime_error("db.big: invalid board landing audio tuning");
     return out;

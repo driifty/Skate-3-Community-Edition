@@ -1100,6 +1100,16 @@ void audio_records() {
     const auto relative = relative_to_root(record, root);
     check(relative.wheel_pos[3] == Lanes{-104.f, 45.5f, -894.f, 1.f}, "audio record positions about the root");
     check(at_root(relative, root) == record, "audio record positions back at the root");
+    // This port's own flag (the board dark side up) rides in the top bit of the last flag word: the layout's counts stay Skate
+    // 2's, every flag Skate 2 reads is untouched, and a record without the bit (a Skate 2 game's) reads it false.
+    SkaterAudioRecord dark = record;
+    dark.ce_board_dark = true;
+    const auto [dark_floats, dark_words] = flatten(dark);
+    check(dark_floats == floats && dark_words.size() == words.size(), "the dark flag adds no value to the record");
+    check(dark_words.back() == (words.back() | 0x80000000u) && (words.back() & 0x80000000u) == 0, "the dark flag is the last flag word's top bit, free in Skate 2's layout");
+    const auto dark_back = unflatten(dark_floats, dark_words);
+    check(dark_back && dark_back->ce_board_dark && *dark_back == dark, "the dark flag comes back");
+    check(!unflatten(floats, words)->ce_board_dark, "a record without the bit is not dark");
 }
 
 } // namespace

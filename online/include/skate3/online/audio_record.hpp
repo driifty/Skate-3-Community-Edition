@@ -70,6 +70,11 @@ struct SkaterAudioRecord {
     float momentum_meter_multiplier = 0, overall_wipeout_duration = 0, contact_force_total_during_wipeout = 0;
     bool hom_bail_in_progress = false, hom_effect_enabled = false;
     std::uint32_t hom_score = 0;
+    // Not a field of Skate 2's record (kept out of `visit`): the board is dark side up (Skate 3's dark catch, the graph's IsDark),
+    // which the Contacts of a game that hears this skater needs for the inverted catch, the flick-out scrape and the dark landing.
+    // It travels in the top bit of the last flag word (kCeBoardDarkBit), which the record's 43 flags leave free and the Skate 2
+    // port's unflatten never looks at (it reads the flags it knows by position), so a Skate 2 game is not affected by it.
+    bool ce_board_dark = false;
     bool operator==(const SkaterAudioRecord&) const = default;
 };
 
@@ -224,6 +229,8 @@ struct Unpack {
     }
 };
 
+inline constexpr std::uint32_t kCeBoardDarkBit = 0x80000000u; // in the last flag word (SkaterAudioRecord::ce_board_dark)
+
 inline std::array<Lanes*, 6> positions(SkaterAudioRecord& r) {
     return {&r.centre_of_mass, &r.deck_position, &r.wheel_pos[0], &r.wheel_pos[1], &r.wheel_pos[2], &r.wheel_pos[3]};
 }
@@ -237,6 +244,7 @@ inline std::pair<std::vector<float>, std::vector<std::uint32_t>> flatten(const S
     audio_record_detail::visit(copy, pack);
     std::vector<std::uint32_t> words = std::move(pack.words);
     words.insert(words.end(), pack.flags.begin(), pack.flags.end());
+    if (record.ce_board_dark && !pack.flags.empty()) words.back() |= audio_record_detail::kCeBoardDarkBit;
     return {std::move(pack.floats), std::move(words)};
 }
 
@@ -255,6 +263,7 @@ inline std::optional<SkaterAudioRecord> unflatten(const std::vector<float>& floa
     SkaterAudioRecord record;
     audio_record_detail::visit(record, unpack);
     if (unpack.short_) return std::nullopt;
+    record.ce_board_dark = flag_words > 0 && (words.back() & audio_record_detail::kCeBoardDarkBit) != 0;
     return record;
 }
 
