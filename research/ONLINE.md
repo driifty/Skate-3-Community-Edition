@@ -1653,13 +1653,15 @@ renderer.
 
 **Dark catch.** The Skate 2 port has Skate 3's dark-catch sounds (contacts.rs: the inverted foot catch, the flick-out scrape
 `skate3_inverted_scrape`, `land_skate3_dark_catch`), keyed off `skate3_dark_catch` / `skate3_physics`. Neither is a field of the
-record, so no game can make a Skate 2 game play them for a remote skater: that needs a change in the Skate 2 port. DONE there
-(2026-12-06, the Rust repository's local branch `ce-remote-dark-catch`, commit 23436f9 on 0.3.6; not pushed, the user sends it
-to Wispp): `audio_record::SKATE3_DARK_CATCH_FLAG` is the bit below; `flatten` sets it from its own Skate 3 physics, `unflatten`
-gives it back as `skate3_dark_catch` with `skate3_physics` on while it is set. RUN (that game built with the change, Skate 3
-linked, beside this port dark-catching and flicking out): 0.3.6 as released 0 inverted foot catches / 0 scrapes; with the change
-30 inverted catches (cues 1159 / 1162) and 15 flick-out scrapes (cue 97) for the 15 dark catches it was there for. My runs
-before that (rust1 .. rust4) had no Skate 3 data linked in the Skate 2 game, so they could not show this either way.
+record, so no game can make a Skate 2 game play them for a remote skater: that needs a change in the Skate 2 port. One was
+written and tested on 2026-12-06 and then REMOVED the same day on the user's word ("get rid of the code you wrote for wispp
+repo we dont need that do we"): the branch, its worktree and its test build are gone, nothing was sent to Wispp. For the
+record, it was about 15 lines in `crates/skate2-core/src/online/audio_record.rs`: `flatten` set the bit below from its own
+Skate 3 physics, `unflatten` gave it back as `skate3_dark_catch` with `skate3_physics` on while set; beside this port
+dark-catching (Skate 3 linked in that game) it took a 0.3.6 game from 0 inverted foot catches / 0 flick-out scrapes to 30 / 15
+for 15 dark catches. So a Skate 2 game plays no dark cue for another player, this port's or a Skate 2 one (it does not between
+two Skate 2 games either). This port does play them for a Skate 2 player (below: the dark board from its tricks). My runs
+before that test (rust1 .. rust4) had no Skate 3 data linked in the Skate 2 game, so they could not show this either way.
 What this port did not send and now does:
 - `raw_scorable_id` of a trick Skate 2 lacks: 269 + TU3's EScorableID, the Skate 2 port's own numbering of Skate 3 tricks
   (skate3_catalog.rs `host_id`). Every dark catch (`*_darkcatch`), flick-out (`darktolight*`, `darkslideout_*`) and darkslide went
@@ -1710,7 +1712,7 @@ catch, 17 foot scrapes, 28 / 29 Skate 3's):
 
 - No foot catch and no dark-catch cue plays Skate 2 to Skate 2 either. The feet's deck-box flags, their times off the deck
   (0.067 / 0.2 / 0.133 / 0.167 s) and speeds are the SAME numbers from both riders; Skate 2's catch needs more than 0.29 s
-  off the deck (its `FOOTCATCH` 6BFB6A3F22AAF797), so all four catches of a dark catch are refused. The dark cues need the change
+  off the deck (its `FOOTCATCH` 6BFB6A3F22AAF797), so all four catches of a dark catch are refused. The dark cues would need the change
   in the Skate 2 port (above).
 - FOUND, FIXED: the wheels' landing. `PhysOutConditioner_Audio::UpdateWheelLanding` (skate2-core
   physical_player_conditioner_audio_update.rs, Skate 2 0x827C6848's child) publishes `wheel_landed` as a LATCH (set when a wheel
