@@ -24,9 +24,9 @@ ONLINE RUNS PLAY BACK: A ROUND'S HOLD, TELEPORTS, LIMIT, SET AND PLAY AREA ARE I
   Battle 7321 and Infinite Rounds 14522 ticks, Hall of Meat 7322: no difference; a fresh Hall of Meat VERIFIED 7321/7321;
   main's exe on the same Spot Battle differs at 609; render of the Hall of Meat run shows the party (Go!, timer, leaderboard,
   turn hand-over); ctest 244/244. Not run: a waiting player knocked over, the end-screen / pause-row / LB+Up events.
-- Test folder: `.TESTING BUILDS\Skate 3 Community Edition - Demo Playback`, build 368479 (config.ini from the bug fixes folder +
-  skate1_data, the user's cosmetics packs copied in, gamedata\demos has the user's run repaired with its three round events:
-  its `skate 3.exe -demo-verify` exits 0, VERIFIED 3360/3360).
+- Test folder: `.TESTING BUILDS\Skate 3 Community Edition - Demo Playback`, build 379583 = 91b3f164 (config.ini from the bug fixes
+  folder + skate1_data, the user's cosmetics packs copied in; gamedata\demos: the user's run repaired with its three round
+  events and a 2-player Party Play Hall of Meat run; its `skate 3.exe -demo-verify` exits 0 on both, VERIFIED 3360 / 7321).
 - State: committed on `demo-playback`, not merged, not pushed.
 
 A FAULTING JOYSTICK DRIVER NO LONGER KILLS THE LAUNCHER (OR THE GAME) (2026-12-05, branch `joystick-fault` from CE main
