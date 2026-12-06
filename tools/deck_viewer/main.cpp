@@ -19230,6 +19230,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     hud_screens.banner=menu->hud_spotfound_screen();hud_screens.hom=menu->hud_homscoring_screen();
                     hud_screens.trick_hidden=[&]{return menu->trick_display_hidden();};hud_screens.set_trick_hidden=[&](bool hidden){menu->set_trick_display_hidden(hidden);};
                     hud_screens.sound=[&](std::uint32_t cue){menu->queue_fe_sound(cue);};
+                    hud_screens.fade=[&]{return menu->party_fade();};hud_screens.set_fade=[&](float world,float screen){menu->set_party_fade(world,screen);};
                     menu->set_demo_playing(demo_round_playing()&&!demo_render&&!demo_verify);
 #if defined(SKATE3_HAS_MISSIONS)
                     const bool hud_party_live=party&&party->running(),hud_round_live=hud_party_live||(online_host&&online_host->running());
@@ -19243,7 +19244,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(std::exchange(hud_playback_shown,false)){hud_tape_play.clear(hud_screens);}
                         // a party or an online round still going on keeps its HUD on those movies (it sets them every frame): the round's
                         // HUD as it is now, the trick display as it was
-                        if(!hud_round_live)hud_tape_play.seek(hud_source,hud_notes,t,hud_screens);
+                        if(!hud_round_live)hud_tape_play.seek(hud_source,hud_notes,t,hud_screens,false);
                         else if(hud_tape_play.active())hud_tape_play.clear(hud_screens);
                         if(auto* td=menu->trick_display_screen();td&&score_feed.loaded()){
                             const auto feed=hud_trick_play.seek(hud_source,hud_notes,t);

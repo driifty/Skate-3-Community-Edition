@@ -692,6 +692,10 @@ it shows the cumulative score"; "add in the options menu to toggle UI on/off in 
   the run did not keep (career cards, the event log, the vote, chase arrows) stays off. With a party or online round still running
   live, the editor leaves the round's movies to it (they are set every frame) and shows the trick display alone from the notes.
   A demo playing with the row Off draws no HUD (PauseMenuHost::set_demo_playing).
+- The round's black (user, after a merge of CE main: online and Party Play have the "black screen drops", the 2 s after a turn's
+  time and the fade): `hud_fade <effect>|<loading>` (PauseMenuHost::set_party_fade, to 1/100, "-" for none) is in the tape too and a
+  played / rendered online demo sets it each drawn frame (the editor leaves it out, the replay stays to be seen). Checked: an online
+  Library Exit (TU3's graph) render goes black for its turn end and fades into the next turn. Party Play makes its own again.
 - Test aids: SKATE3_TEST_EDITOR_HUD=0|1 (the row at start), SKATE3_TEST_EDITOR_SHOT=<png> (a picture of the editor after 90 frames).
 - FOUND (not changed here): the online Spot Battles run on Skate 2's script (ONLINE_CHALLENGE "... runs Skate 2's script", the
   online host's skate2_graph_: manuals_connect_ = true at begin, and the script never sets it), so online Library Exit scores like
