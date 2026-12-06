@@ -420,6 +420,36 @@ int main() {
         check(read(priv / "mod-data" / "hud-colours" / "storage.txt").find("text\tn:2") != std::string::npos, "the choice is in the mod's saved values");
         tick(30);
         check(has(u"White"), "the row shows White at once");
+        // a typed hex colour (user, 2026-12-06: "allow the user to pick the hex code if they click it instead of picking presets")
+        const auto type_colour = [&](std::string_view code) {
+            press(assets::FeInput::select);
+            auto* entry = host->typing();
+            check(entry != nullptr, "A on HUD Text Colour opens the hex code entry");
+            if (!entry) return std::string();
+            tick(90);
+            const std::string shown = entry->edit().text();
+            entry->key({assets::TextKey::Kind::select_all});
+            for (char c : code) entry->type(c);
+            press(assets::FeInput::select);
+            tick(90);
+            pump();
+            tick(30);
+            return shown;
+        };
+        check(type_colour("#12ab9f") == "#FFFFFF", "the entry opens with the colour's code (#FFFFFF for White)");
+        const auto hud_store = [&] { return read(priv / "mod-data" / "hud-colours" / "storage.txt"); };
+        check(assets::apt_hud_palette().text == 0x12AB9F && hud_store().find("text\tn:0") != std::string::npos &&
+                  hud_store().find("text_hex\ts:#12AB9F") != std::string::npos,
+              "a typed code is the text colour, saved as text 0 + text_hex #12AB9F");
+        check(has(u"#12AB9F"), "the row shows the typed code");
+        type_colour("nope");
+        check(assets::apt_hud_palette().text == 0x12AB9F, "letters that are not hex are not taken (the entry only takes 0-9, A-F and #)");
+        press(assets::FeInput::right);
+        check(assets::apt_hud_palette().text == 0x2EF2FF && has(u"Cyan") && hud_store().find("text_hex") == std::string::npos,
+              "Right from a typed code steps on from its nearest swatch (Teal -> Cyan), and the code is dropped");
+        type_colour("fff");
+        check(assets::apt_hud_palette().text == 0xFFFFFF && has(u"White") && hud_store().find("text\tn:2") != std::string::npos,
+              "#FFF is White's own colour: the White swatch");
 
         // Media Controls' page (the fifth mod): Enabled, Now Playing, Game Music, Now Playing Popup.
         mm.set_enabled("media-controls", true);

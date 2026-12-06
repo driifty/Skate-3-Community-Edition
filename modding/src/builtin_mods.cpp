@@ -215,6 +215,10 @@ protected:
 
 // ==== HUD Colours ==== text and authored glow effects in the HUD and menus (assets::set_apt_hud_palette).
 // A swatch of -1 uses the game's own colour.
+// Hex colours (user, 2026-12-06: "allow the user to pick the hex code if they click it instead of picking presets"): A on a colour row
+// opens the text entry popup with the colour's code (#RRGGBB; RGB, with or without '#', is taken too); left / right still step the
+// swatches (from a typed colour: from its nearest swatch). Storage: "text" / "glow" = the swatch number, 0 = a typed colour, kept in
+// "text_hex" / "glow_hex" ("#RRGGBB"). An older build reads 0 as Retail.
 class HudColours final : public Mod {
     struct Swatch { const char* name; std::int64_t colour; };
     static constexpr Swatch kSwatches[] = {
@@ -225,34 +229,100 @@ class HudColours final : public Mod {
         {"Black", 0x000000},
     };
     static constexpr int kCount = static_cast<int>(std::size(kSwatches));
-    int text_ = 1, glow_ = 1; // 1-based swatch numbers
+    struct Pick {
+        int swatch = 1;          // 1-based swatch number, 0 = the typed colour
+        std::int64_t hex = -1;   // the typed colour (0xRRGGBB) when swatch is 0
+        std::int64_t colour() const { return swatch ? kSwatches[swatch - 1].colour : hex; }
+    };
+    Pick text_, glow_;
     double strength_ = 10;    // 0..10, 10 = the game's own glow
 
     void apply() const {
         assets::AptHudPalette p;
-        p.text = kSwatches[text_ - 1].colour;
-        p.glow = kSwatches[glow_ - 1].colour;
+        p.text = text_.colour();
+        p.glow = glow_.colour();
         p.glow_strength = static_cast<int>(strength_);
         assets::set_apt_hud_palette(p);
     }
-    static std::vector<std::string> names() {
-        std::vector<std::string> out;
-        for (const auto& s : kSwatches) out.emplace_back(s.name);
+    static std::string hex_text(std::int64_t colour) {
+        char out[8];
+        std::snprintf(out, sizeof out, "#%06X", static_cast<unsigned>(colour & 0xFFFFFF));
         return out;
+    }
+    // "#RRGGBB", "RRGGBB", "#RGB" or "RGB" (any case, spaces around ignored) -> 0xRRGGBB; nullopt otherwise
+    static std::optional<std::int64_t> parse_hex(std::string text) {
+        while (!text.empty() && text.front() == ' ') text.erase(text.begin());
+        while (!text.empty() && text.back() == ' ') text.pop_back();
+        if (!text.empty() && text.front() == '#') text.erase(text.begin());
+        if (text.size() == 3) text = {text[0], text[0], text[1], text[1], text[2], text[2]};
+        if (text.size() != 6 || !std::all_of(text.begin(), text.end(), [](char c) { return std::isxdigit(static_cast<unsigned char>(c)) != 0; }))
+            return std::nullopt;
+        return static_cast<std::int64_t>(std::stoul(text, nullptr, 16));
+    }
+    static int nearest_swatch(std::int64_t colour) { // the closest colour swatch (never Retail)
+        int best = 2;
+        long best_distance = -1;
+        for (int i = 2; i <= kCount; ++i) {
+            const auto c = kSwatches[i - 1].colour;
+            long d = 0;
+            for (int shift : {16, 8, 0}) {
+                const long delta = static_cast<long>((c >> shift) & 0xFF) - static_cast<long>((colour >> shift) & 0xFF);
+                d += delta * delta;
+            }
+            if (best_distance < 0 || d < best_distance) { best = i; best_distance = d; }
+        }
+        return best;
+    }
+    void store(Pick& pick, const std::string& key, Pick next) {
+        pick = next;
+        storage.set(key, static_cast<double>(pick.swatch));
+        if (pick.swatch) storage.values.erase(key + "_hex");
+        else storage.set(key + "_hex", hex_text(pick.hex));
+        storage.save();
+        apply();
+    }
+    assets::HostSettingRow colour_row(std::string title, Pick& pick, std::string key) {
+        assets::HostSettingRow row;
+        row.title = std::move(title);
+        row.text = [&pick] { return pick.swatch ? std::string(kSwatches[pick.swatch - 1].name) : hex_text(pick.hex); };
+        row.number = [] { return 0; };
+        row.change = [this, &pick, key](int direction) {
+            const int from = pick.swatch ? pick.swatch : nearest_swatch(pick.hex);
+            store(pick, key, {((from - 1 + direction) % kCount + kCount) % kCount + 1, -1});
+        };
+        row.typed_initial = [&pick] { const auto c = pick.colour(); return c < 0 ? std::string("#") : hex_text(c); };
+        row.typed = [this, &pick, key](const std::string& typed) {
+            std::string bare = typed;
+            std::erase(bare, ' ');
+            if (bare.empty() || bare == "#") { store(pick, key, {1, -1}); return; } // nothing typed: Retail
+            const auto colour = parse_hex(typed);
+            if (!colour) { say(key + ": \"" + typed + "\" is not a hex colour (#RRGGBB)"); return; }
+            for (int i = 2; i <= kCount; ++i)
+                if (kSwatches[i - 1].colour == *colour) { store(pick, key, {i, -1}); return; } // a swatch's own colour: that swatch
+            store(pick, key, {0, *colour});
+            say(key + " = " + hex_text(*colour));
+        };
+        row.max_length = 7;
+        row.valid_characters = "#0123456789ABCDEFabcdef";
+        return row;
+    }
+    Pick load(const std::string& key) const {
+        const double v = storage.number(key, 1);
+        const int i = static_cast<int>(v);
+        if (i == 0 && v == 0.0)
+            if (const auto colour = parse_hex(storage.text(key + "_hex", {}))) return {0, *colour};
+        return {i >= 1 && i <= kCount && static_cast<double>(i) == v ? i : 1, -1};
     }
 
 public:
     void start() override {
-        const auto swatch = [](double v) { const int i = static_cast<int>(v); return i >= 1 && i <= kCount && static_cast<double>(i) == v ? i : 1; };
-        text_ = swatch(storage.number("text", 1));
-        glow_ = swatch(storage.number("glow", 1));
+        text_ = load("text");
+        glow_ = load("glow");
         strength_ = storage.number("glow_strength", 10);
         apply();
         screens.push_back(screen("hud", "HUD Settings", {
-            selector_row("HUD Text Colour", names, [this] { return text_; },
-                         [this](int i) { text_ = i; storage.set("text", static_cast<double>(i)); storage.save(); apply(); }),
-            selector_row("HUD Glow Colour", names, [this] { return glow_; },
-                         [this](int i) { glow_ = i; storage.set("glow", static_cast<double>(i)); storage.save(); apply(); }),
+            colour_row("HUD Text Colour", text_, "text"),
+            colour_row("HUD Glow Colour", glow_, "glow"),
             slider_row("HUD Glow Strength", 0, 10, 1, [this] { return strength_; },
                        [this](double n) { strength_ = n; storage.set("glow_strength", n); storage.save(); apply(); }),
         }));
@@ -2604,7 +2674,7 @@ const std::vector<Entry>& entries() {
             "and spotlight editor, and fog and light bloom. Game Settings > Mods > Graphics Overhaul. The Weather mod needs it on.",
             make_mod<GraphicsOverhaul>);
         add("hud-colours", "hud_colours", "HUD Colours", "1.0.0",
-            "Recolour the HUD and every menu: text colour, glow colour and glow strength (Game Settings > Mods > HUD Colours).", make_mod<HudColours>);
+            "Recolour the HUD and every menu: text colour, glow colour (a preset, or A to type a hex code) and glow strength (Game Settings > Mods > HUD Colours).", make_mod<HudColours>);
         add("media-controls", "media_controls", "Media Controls", "1.0.0",
             "The game's music controls play your own music: whatever plays in Windows (Spotify, a browser, any app your keyboard's media "
             "keys reach). In the LB quick menu D-pad Left goes back a track and D-pad Right skips to the next one, LB + A plays or "

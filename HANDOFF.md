@@ -1,3 +1,17 @@
+HUD COLOURS: ONLINE / REPLAY / HALL OF MEAT ART + HEX CODES (2026-12-06, branch `ui-recolor` from CE main b9195e02, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "some ui elements missing from recolor, mostly the online shi, replay editor ...
+  also the hall of meat screen ... allow the user to pick the hex code if they click it instead of picking presets").
+  Details: research/BUGFIX_NOV30.md "HUD Colours: the online / Party Play / Hall of Meat HUD and the replay editor; hex codes".
+- apt_renderer.cpp `PaletteLayer::theme` / `kThemeMovies`: the party / online HUD movies, the bail score and the replay editor swap their
+  blue artwork to the glow swatch (blue-only, no `always`); text keeps the text rule; tintBox / mEffects / host pictures untouched.
+- builtin_mods.cpp HudColours: A on a colour row types a hex code (storage text/glow 0 + text_hex/glow_hex); pause_submenus.cpp lets a
+  typed row with `change` step left / right.
+- Checks: skate3_hud_colour_check PASS, ctest -E world_query_candidate 244/244 (mods_builtin has the hex entry);
+  hidden runs with White text / Red glow: replay editor chips / bar / playhead, Party Play Fun Track leaderboard + Score box, free skate
+  Hall of Meat card all red. Before/after sheet: local/ui-recolor-shots/hud-colours-before-after.png (worktree, ignored).
+  Bug-fix test folder refreshed with this build (make_test_folder.py --skip-game-build, build 156370)
+- State: committed on `ui-recolor` and merged into CE main on the user's "Commit to main" (not pushed).
+
 ONLINE: OTHER PLAYERS MOVE ON THIS GAME'S FRAME CLOCK, THE FRAMES CARRY THE TICK'S CAMERA (2026-12-05, branch `online-sync` from CE main
   7b3e6254, worktree ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "fix online audio client to client and the player character still
   looks unsmooth"). Details: research/ONLINE.md "Other players' motion: one clock, the tick's camera".

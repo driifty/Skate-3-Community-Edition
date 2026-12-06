@@ -887,7 +887,7 @@ std::optional<OptionsScreen::Grid> OptionsScreen::grid() const {
         cell.selected = i == std::clamp(grid_selection_, 0, count - 1);
         if (!row.opens.empty() || row.label || row.activate) cell.plain = true;
         else if (row.slider && row.number) { cell.value = std::to_string(std::clamp(row.number(), 0, 10) * 10) + "%"; cell.arrows = true; }
-        else if (row.text) { cell.value = row.text(); cell.arrows = static_cast<bool>(row.change) && !row.typed; }
+        else if (row.text) { cell.value = row.text(); cell.arrows = static_cast<bool>(row.change); } // a typed row with `change` steps too (HUD Colours)
         else cell.plain = true;
         out.cells.push_back(std::move(cell));
     }
@@ -909,7 +909,7 @@ bool OptionsScreen::grid_input(FeInput in) {
     };
     const auto step = [&](int direction) { // the value one step on (or back), with the list's own left / right cues
         const auto* host = host_row_of(row);
-        if (!host || !host->change || !host->opens.empty() || host->label || host->activate || host->typed) return;
+        if (!host || !host->change || !host->opens.empty() || host->label || host->activate) return;
         play_sound(direction > 0 ? "FE sound 0x1C45EA28" : "FE sound 0xB4997B49");
         change(row, direction);
     };
@@ -1098,7 +1098,9 @@ void OptionsScreen::change(int row, int direction) { // ReceiveInput 0x8260C258,
     auto toggle = [](bool& v) { v = !v; };
     auto slider = [&](float& v) { v = std::clamp(v + 0.1f * static_cast<float>(direction), 0.f, 1.f); if (v < 0.05f) v = 0.f; };
     if (const auto* host = host_row_of(row)) { // HOST: a mod's row; the mod applies and saves it
-        if (!host->opens.empty() || host->label || host->activate || host->typed) return; // an entry that opens a screen or acts (A), or plain text
+        // an entry that opens a screen or acts (A), plain text, or a typed value with no steps (a typed row with `change`, HUD Colours'
+        // colours: left / right step its presets, A types a code)
+        if (!host->opens.empty() || host->label || host->activate || (host->typed && !host->change)) return;
         const std::string title = host->title;
         const auto change = host->change; // a copy: the callback may ask for the registry to be rebuilt
         if (change) change(direction);

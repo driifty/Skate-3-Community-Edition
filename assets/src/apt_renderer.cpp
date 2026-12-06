@@ -880,9 +880,31 @@ void set_apt_hud_palette(const AptHudPalette& palette) {
     publish_palette(p);
 }
 
+namespace {
+// ==== HUD Colours: theme movies ==== (user, 2026-12-06, screenshots of the Party Play HUD and the replay editor with the glow on Red:
+// "some ui elements missing from recolor, mostly the online shi, replay editor ... also the hall of meat screen"). These movies draw
+// their retail blue as artwork (bitmaps and fills), not font text or glow clips, so the text / glow rules never reached it: the
+// leaderboard's frame and panel (mHolder / mBacker, 132D4A .. 92C0EB), the bail score's card (mThrasher_bg), the score-to-beat bars
+// (mPrimary), the replay editor's button chips, bottom bar (mBottomLine 3B4E66) and playhead. Their artwork is the `theme` layer:
+// ui.frag's blue-family swap in the glow colour (no `always`), so neutral and non-blue art (button pictures, the yellow turn marker,
+// player and team colours) keeps its colours. The menus' panels are neutral greys and cream (the Options panel), so they are not here.
+constexpr std::string_view kThemeMovies[] = {
+    "hud2/leaderboardhud.apt", "hud2/homscoring.apt", "hud2/dpo.apt", "hud2/hudabd.apt", "hud2/hudthrowmes.apt",
+    "hud2/hudonlinevoting.apt", "hud2/hud_online_eventlog2.apt", "hud2/hudcountdown.apt", "challenge/spotfound.apt",
+    "challenge/throwdownresults.apt", "partyplay/partyplay_start.apt", "online/friends.apt",
+    "replay2/replay_editor2.apt", "replay2/replay_editor3.apt",
+};
+bool theme_movie(std::string_view source) {
+    for (const auto movie : kThemeMovies)
+        if (source.ends_with(movie)) return true;
+    return false;
+}
+} // namespace
+
 void AptPlayer::render(std::vector<render::UiVertex>& vertices, std::vector<render::UiBatch>& batches) const {
     const AptHudPalette palette = hud_colours ? apt_hud_palette() : AptHudPalette{};
-    emit(*root_, AptMatrix{}, AptColourTransform{}, vertices, batches, palette, PaletteLayer::authored);
+    const bool theme = palette.glow >= 0 && theme_movie(movie_->asset->source);
+    emit(*root_, AptMatrix{}, AptColourTransform{}, vertices, batches, palette, theme ? PaletteLayer::theme : PaletteLayer::authored);
 }
 
 void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, const AptColourTransform& parent_colour,
@@ -915,6 +937,9 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
     if ((inst.name_ == "mcSwitch" && inst.parent_ == root_.get() && inst.movie_->asset->source.ends_with("trickdisplay2.apt")) ||
         same_name_nocase(inst.name_, "mArrowleft") || same_name_nocase(inst.name_, "mArrowright") || inst.name_ == "mNotchHolder")
         layer = PaletteLayer::accent;
+    // A theme movie's colour-coded parts keep their colours: the leaderboard rows' team tint (tintBox) and the replay editor's camera
+    // list (mEffects: Default / Follow / Tripod / Free cam, the colours of the timeline's camera bands, EditorScreen::custom_control).
+    if (layer == PaletteLayer::theme && (inst.name_ == "tintBox" || inst.name_ == "mEffects")) layer = PaletteLayer::authored;
 
     const auto tint = [&](render::UiVertex& v, PaletteLayer text_or_effect) {
         if (text_or_effect == PaletteLayer::glow_effect)
@@ -922,7 +947,8 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
         const bool use_glow_colour = text_or_effect != PaletteLayer::authored;
         if ((use_glow_colour ? palette.glow : palette.text) < 0) return;
         const auto flags = render::ui_recolour |
-            (use_glow_colour ? render::ui_recolour_glow | render::ui_recolour_always : render::ui_recolour_text);
+            (text_or_effect == PaletteLayer::theme ? render::ui_recolour_glow // blue art only: the hue swap without `always`
+             : use_glow_colour ? render::ui_recolour_glow | render::ui_recolour_always : render::ui_recolour_text);
         if (v.texture != std::numeric_limits<std::uint32_t>::max()) v.texture |= flags;
         else render::recolour_ui_colour(v.colour, flags);
     };
@@ -963,8 +989,8 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
             vertices.push_back(v);
         }
     };
-    if (inst.image_override) {
-        draw_image(*inst.image_override, inst.local_bounds(), layer);
+    if (inst.image_override) { // a picture the host put there (a gamer picture, a photo): never the theme swap
+        draw_image(*inst.image_override, inst.local_bounds(), layer == PaletteLayer::theme ? PaletteLayer::authored : layer);
         return;
     }
     const auto* c = inst.character();
@@ -1111,7 +1137,7 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
                     v.uv[1] = q[3];
                     shade(rgba, v);
                     v.texture = font->atlas.slot;
-                    if (!shadow_pass) tint(v, glow_text ? PaletteLayer::glow_effect : layer);
+                    if (!shadow_pass) tint(v, glow_text ? PaletteLayer::glow_effect : layer == PaletteLayer::theme ? PaletteLayer::authored : layer);
                     vertices.push_back(v);
                 }
                 batches.push_back(batch);

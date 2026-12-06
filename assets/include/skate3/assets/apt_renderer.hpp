@@ -57,7 +57,9 @@ void set_apt_language(std::string language);
 
 // HUD Colours applies the text swatch to blue and bright neutral glyphs. The glow swatch and alpha
 // strength apply to glow fonts and authored highlight effects. Crossbar icons and the multiplier
-// face take the glow swatch at their authored opacity. Other artwork keeps its authored colours. A swatch of -1 uses the retail colour, and a strength of 10 uses the retail alpha.
+// face take the glow swatch at their authored opacity. The online / Party Play / Hall of Meat HUD
+// movies and the replay editor recolour their blue artwork (panels, frames, button chips) with the
+// glow swatch. Other artwork keeps its authored colours. A swatch of -1 uses the retail colour, and a strength of 10 uses the retail alpha.
 struct AptHudPalette {
     std::int64_t text = -1, glow = -1; // 0xRRGGBB, or -1 = retail
     int glow_strength = 10;
@@ -390,7 +392,9 @@ private:
     void queue_actions(AptInstance&, std::uint32_t frame);
     void run_action(AptInstance&, std::uint32_t offset);
     void warn(std::string);
-    enum class PaletteLayer { authored, glow_effect, accent };
+    // theme: the online / Party Play / Hall of Meat HUD and the replay editor (apt_renderer.cpp kThemeMovies): their authored blue
+    // artwork takes the glow swatch (blue only, so player / team colours and button pictures keep theirs); text there stays `authored`
+    enum class PaletteLayer { authored, glow_effect, accent, theme };
     void emit(const AptInstance&, const AptMatrix&, const AptColourTransform&,
               std::vector<render::UiVertex>&, std::vector<render::UiBatch>&, const AptHudPalette&, PaletteLayer) const;
 

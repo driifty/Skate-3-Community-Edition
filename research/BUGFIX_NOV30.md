@@ -222,6 +222,48 @@ stance word, and writes the textures of the stance word and of the option arrows
   false}`; `hud_colour_check` asserts each word and "both / none = nothing". research/TRICKDISPLAY2_HUD.md's UpdateStance table was
   wrong (it had the `A && B` and `A && !B` branches swapped): corrected there. Not checked in play (a real switch ride): needs a run.
 
+## HUD Colours: the online / Party Play / Hall of Meat HUD and the replay editor; hex codes (2026-12-06, "some ui elements missing from recolor, mostly the online shi, replay editor ... also the hall of meat screen ... allow the user to pick the hex code if they click it instead of picking presets")
+
+The user's two screenshots (the replay editor over Fun Track, Party Play Fun Track's Session Spot HUD) were taken with the TEXT swatch on
+White and the GLOW on Red: the replay text came out neutral 242,242,242 = retail cream F3EDD2 through the text rule (max(c) x White),
+not unrecoloured. So "the colour" = the glow swatch, and what stayed blue is authored ARTWORK, which the text / glow / accent rules never
+reached. Found with `tests/rendering/hud_colour_dump` (now also dumps the party leaderboard with and without teams, the bail score, the
+vote, the event log, the 3-2-1, the score to beat, the S.K.A.T.E. letters and trick list, the spot banner; each bitmap's mean texel
+colour, "BLUE" when ui.frag's blue family) and `SKATE3_APT_TRACE=1` game runs (the replay editor):
+- hud2/leaderboardhud: mHolder (132D4A / 153252 / 28425A, the dark panel) and mBacker (7FADDE / 92C0EB, the light frame) bitmaps;
+  tintBox (the rows' tint, white x black a0.2), mTurn (yellow F3D95C) not blue.
+- hud2/homscoring (the bail score card): mScore.mThrasher_bg bitmaps, one with vertex colour B6EAFE over white, one 96BBE4.
+- hud2/dpo (score to beat / Session Spot's score, the "Score 0 / 0" box): mDPO.mPrimary bitmaps 709AD0 / 86B4D9.
+- replay2/replay_editor3 (Skate.Create; 2 without it): mReplay.mBottomLine solid 3B4E66 (the bottom bar), the button chips
+  (mcPlay, mcRewind, ... slots 529 / 530 under every chip), mPlayhead; the camera list mEffects (Default / Follow / Tripod / Free cam)
+  matches the timeline's camera bands (EditorScreen::custom_control: yellow follow, blue tripod, green free, grey game).
+- The menus' panels are neutral (the Options panel 1B1F22 / 24292D / 252A2E, cream FEEAC0), so they were never the problem.
+Fix (`assets/src/apt_renderer.cpp`): `PaletteLayer::theme`, the start layer of the movies in `kThemeMovies` (leaderboardhud, homscoring,
+dpo, hudabd, hudthrowmes, hudonlinevoting, hud_online_eventlog2, hudcountdown, challenge/spotfound, challenge/throwdownresults,
+partyplay/partyplay_start, online/friends, replay2/replay_editor2 / 3) while the glow swatch is set. Theme art gets
+`ui_recolour | ui_recolour_glow` without `always`: only blue-family colours are swapped (lo + chroma x glow), so neutral art, the yellow
+turn marker, player / team colours and button pictures keep theirs. Text in those movies keeps the text rule; a host picture
+(image_override) is never swapped; `tintBox` and `mEffects` subtrees stay authored (team tint, camera colours). Glow at Retail: no change.
+Not checked: replay_help / replay_help2 (not in the list: unknown art, a controller picture would turn), the S.K.A.T.E. letters' art
+(nothing drawn in the dump), throwdownresults / partyplay_start / friends (in the list by folder, not traced).
+
+Hex codes (`modding/src/builtin_mods.cpp` HudColours): A on HUD Text Colour / HUD Glow Colour opens the text entry popup (the typed-row
+framework, `HostSettingRow::typed`) with the colour's code ("#" for Retail); #RRGGBB, RRGGBB, #RGB or RGB in any case; a code equal to a
+swatch's colour picks that swatch; an empty entry is Retail; anything else is refused (logged). Left / Right still step the swatches (from
+a typed colour: from its nearest swatch). Storage: "text" / "glow" = the swatch number, 0 = typed, the code in "text_hex" / "glow_hex"
+(an older build reads 0 as Retail). `OptionsScreen` (pause_submenus.cpp): a typed row that also has `change` takes left / right (before,
+typed rows ignored them; the other typed rows have no `change`, unchanged).
+Checked: `skate3_hud_colour_check` (by hand: the leaderboard's frame takes the theme flags, Retail glow leaves it, the yellow turn marker
+and the text rule kept), `mods_builtin` (A on HUD Text Colour opens the entry with #FFFFFF; #12ab9f is applied and saved as text 0 +
+text_hex #12AB9F; letters that are not hex are refused; Right from it steps Teal -> Cyan and drops the code; #FFF is the White swatch),
+ctest -E world_query_candidate 244/244. Hidden runs (White text / Red glow, the user's screenshots' setting): the replay editor's chips,
+bottom bar and playhead red, its text white, the A / X / B pictures as they are; Party Play Fun Track (Session Spot; Better Party
+Play's Press A to Start off for the run: A presses do not reach the ready screen in a hidden run) leaderboard and Score box red, the
+player's yellow row kept; free skate Hall of Meat (SKATE3_TEST_HOM_MODE, `0 launch 2 90 22`, --physical-skater) the THRASHER card red
+where Retail glow leaves it light blue. Not seen in a run: the vote, the event log, the S.K.A.T.E. panels, online sessions.
+Test-run trap (scratchpad script, not the game): a PowerShell `-Store` parameter and a `$store` path variable are the SAME variable
+(names ignore case): the script wrote the file's own path into storage.txt, so those runs read no HUD settings.
+
 ## A challenge's start sets the session marker (2026-12-01, "challenges dont set marker on spawn, including online")
 
 TU3 (RECOVERED): TeleportPlayerNow sets a forced session marker when the RepositionAI's `repositionMarker` is set; Lua
