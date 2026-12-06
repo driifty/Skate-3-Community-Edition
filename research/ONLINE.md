@@ -1638,6 +1638,56 @@ second CSTATE_Player); the foot-drag loop (`foot_drag_audio`), the board rattle 
 the dark-landing flag stay the local skater's; against a real Skate 2 game (does it now play this port's catches and impacts)
 was not run; nobody has listened yet.
 
+## Flip sounds between players (2026-12-06, branch online-sync)
+
+User, after a session with another player on the first Online Sync build: "nope still very off, im not sending flip trick sounds
+either, and his flip trick sounds sound like almost compressed".
+
+**Found** (a rider doing kickflips, a watcher; both writing WAVs from a copy of the user's sound save; counts from the logs'
+`AEMS_FLIPS post` lines):
+1. **The watched skater's whoosh restarted on every bounce after a landing.** The remote Tricks took any air with a trick still on
+   the HUD record as a trick in the air: 7 starts for the rider's 4 kickflips.
+2. **Its spin was a guess.** The deck's spin was rebuilt from the record's deck axes between two samples (20 a second, small-angle):
+   at the start it read the clamp (1000) on the deck's X where the rider's own whoosh had 0.
+3. **Its level came from a private mixer.** The second Class_Flips ran on a private copy of the MixMap with the SFX slider applied by
+   hand: about 7 dB over the same flips in the rider's own game (a rider flipping in place, ten flip seconds: watcher median +6.7 dB,
+   up to +8.6).
+4. **A Skate 2 game got nothing to play a flip with.** Its tricks.rs takes the trick from `raw_scorable_id` (Skate 2's scorable
+   number) and the whoosh's strength from `deck_local_xyz_angular_speed`; this port sent -1 and zero.
+5. **Not watching, nobody's flips are played**: TU3 and the Skate 2 port run Tricks for the local player only (a watched skater is
+   the local one), so two players in a free skate never hear each other's flips.
+6. Every float of the record stood still for three ticks (they travel on sample ticks), then jumped.
+
+**Changed.**
+- The record: `deck_local_xyz_angular_speed` = the deck's spin about its own X (side), Y (up), Z (nose), the local whoosh's
+  `project_spin`; `raw_scorable_id` = the Skate 2 number of the trick under way while the audio's trick flag is on
+  (`online/skate2_scorables.hpp`: Skate 2's 269 scorable names in id order, from the Rust port's scorables.rs; Skate 3 names the
+  tricks both games have the same way). A Skate 3 trick Skate 2 lacks goes as -1, as before.
+- `Session::sample`: the record's floats are blended between the two samples around the moment on show, as the pose is; the tick's
+  integers and flags stay the frame's; the one-tick values (wheel landing strength, body and deck impacts, grind impact) stay the
+  held sample's. `SKATE3_ONLINE_STEPPED_AUDIO=1`: as before.
+- The heard skater's Tricks (main.cpp, the remote flips block):
+  - the spin is the sender's once it has sent one (the axes' estimate only for a game that sends none);
+  - the trick is the record's scorable by name (else the HUD record's key), on the record's trick flag, latched as the local one;
+  - one whoosh a trick: after it ends on the ground the next waits for the flag to drop, another trick, or 0.3 s on the ground;
+  - its levels come from the game's MixMap, the second state's Tricks (obj(1, 5, 1), `use_shared_mixer`), as that skater's other
+    objects. `SKATE3_REMOTE_PRIVATE_FLIPS=1`: the private mixer again;
+  - HOST: it plays for the heard skater whether or not this game watches it (`AemsTrickFrame::heard`; unwatched the class's local
+    flags and flange stay off). `SKATE3_REMOTE_RETAIL_FLIPS=1`: only while watched, as retail.
+
+**After** (the rider flipping in place, ten flips):
+- watching: 9 whooshes for the rider's 10 (the first came before the watcher heard the rider), none on a bounce; the spin word at the
+  start "0,0,1000" against the rider's "0,0,931"; the mixer's levels at the start 2375 / 1454 / 32754 against the rider's 2497 /
+  1454 / 32765; the flip seconds in the watcher's capture -0.4 dB (median) against the rider's own, from -3.2 to +0.1 (was +6.7,
+  up to +8.6);
+- not watching, standing beside the rider: 9 of the 10 flips play (none before), -1.2 dB (median), 19 of 20 seconds within 3 dB.
+
+**Both players need this build.** A game on an older build neither plays the new fields nor sends them: against it this build
+falls back to the axes' estimate and the HUD key, and that player hears no flip outside a watched turn.
+
+**Not run:** a real Skate 2 game (does it now play this port's flips; does this port read its scorable numbers by name: a Skate 2
+trick whose name Skate 3's tuning lacks plays no whoosh); a grind between two flips with the trick flag held; nobody has listened.
+
 ## Not done / open
 
 - How a Skate 2 Rust game DRAWS this port's skater was not seen (its capture mode cannot be used online): it takes

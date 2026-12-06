@@ -6448,6 +6448,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::unique_ptr<viewer::audio::BoardRollingAudio> board_audio;
         bool online_retail_wheels=false; // SKATE3_REMOTE_RETAIL_FILTER=1: the heard skater takes TU3's NPC wheel type (the opposite of this game's), not its own
         std::unique_ptr<viewer::audio::AemsRollingAudio> class_rolling_audio;
+        bool remote_flips_shared=false; // ==== online ==== the heard skater's flips read the game's MixMap (obj(1, 5, 1)), not a private one
         std::unique_ptr<viewer::audio::AemsRollingAudio> remote_class_rolling_audio; // ==== online ==== another skater's board on the AEMS rolling surfaces (the second state's Class_rolling)
         std::unique_ptr<viewer::audio::CollisionAudioOutput> collision_audio;
         // ==== online ==== TU3's second CSTATE_Player's Contacts (another skater's pops, landings, wheel hits, push plants) and
@@ -6618,8 +6619,24 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     trick_audio.reset();
                 }
                 if(trick_audio) // ==== online ==== the spectated skater's flips (private MixMap), built the first time a turn is watched
-                    remote_trick_audio_make=[audiofiles,mixmap_path,trick_decoded,cloth_decoded,volume=menu_options.audio_volume]{
-                        return std::make_unique<viewer::audio::AemsFlipAudio>(audiofiles,mixmap_path,trick_decoded,cloth_decoded,volume);};
+                    // ==== online sound ==== (2026-12-06) the heard skater's flips take their levels from the game's one MixMap, the
+                    // second state's Tricks (obj(1, 5, 1)), as its board, contacts, rail, wheels and cloth do: the SFX slider, the
+                    // distance and the ducking reach them like every other sound of that skater. They ran on a private copy of the
+                    // mixer with the slider applied by hand, and came out about 7 dB over the same flips in the rider's own game
+                    // (measured with the user's sound save, SFX 10%). SKATE3_REMOTE_PRIVATE_FLIPS=1: the private mixer again (A/B).
+                    remote_trick_audio_make=[audiofiles,mixmap_path,trick_decoded,cloth_decoded,volume=menu_options.audio_volume,&board_audio,&remote_flips_shared]{
+                        auto made=std::make_unique<viewer::audio::AemsFlipAudio>(audiofiles,mixmap_path,trick_decoded,cloth_decoded,volume);
+                        static const bool private_mixer=[]{char* e=nullptr;std::size_t n=0;const bool on=_dupenv_s(&e,&n,"SKATE3_REMOTE_PRIVATE_FLIPS")==0&&e&&*e=='1';std::free(e);return on;}();
+                        if(viewer::audio::rwac::AudioEngine::enabled()&&!private_mixer){
+                            made->use_shared_mixer(
+                                [&board_audio]{std::array<std::int32_t,12> v{};if(!board_audio)return v;
+                                    constexpr auto key=viewer::audio::mixmap_keys::obj(1,5,1);
+                                    for(std::size_t i=0;i<9;++i)v[i]=board_audio->mix_level(key,i);
+                                    v[9]=board_audio->mix_raw(key,0);v[10]=board_audio->mix_pitch(key,2);v[11]=board_audio->mix_pitch(key,5);return v;},
+                                [&board_audio]{constexpr auto reverb=viewer::audio::mixmap_keys::obj(0,5,0);
+                                    return board_audio?std::array<std::int32_t,2>{board_audio->mix_level(reverb,2),board_audio->mix_level(reverb,3)}:std::array<std::int32_t,2>{};});
+                            remote_flips_shared=true;}
+                        return made;};
             }else std::cout<<"AEMS_TRICKS unavailable: needs audiofiles.big, MixMapSK8.mxb, and decoded private/game-audio/flip-tricks plus cloth-tricks banks\n";
             const auto shoe_decoded=viewer::host::resolve_demo_asset("private/game-audio/footsteps");
             if(board_audio&&skate3::io::is_regular_file(audiofiles)&&(audio_engine||skate3::io::is_directory(shoe_decoded))){
@@ -12946,6 +12963,17 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         return online_bx>t[0]&&t[0]>-online_bx&&online_by>t[1]&&t[1]>-online_by&&online_bz>t[2]&&t[2]>-online_bz;};
                     online_ar.is_grabbing_left=online_hand(0);online_ar.is_grabbing_right=online_hand(1);}
                 online_ar.averaged_deck_contact_force=audio_deck_impact;online_ar.deck_audio_surface_type=static_cast<std::int32_t>(audio_deck_surface&0x7Fu);
+                // ==== online sound ==== the flip whoosh's inputs (user, 2026-12-05: "im not sending flip trick sounds"): the deck's
+                // spin about its own X (side), Y (up) and Z (nose), the local whoosh's project_spin, and the trick under way as
+                // Skate 2's scorable number (skate2_scorables.hpp), which is what a Skate 2 game picks the trick's sounds by (its
+                // tricks.rs plays no flip without it) and what this port's heard skater reads. Both went out empty: -1 and zero.
+                {const auto& online_db=lab.body();const std::array<float,3> online_w{f(online_db[12]),f(online_db[13]),f(online_db[14])};
+                    const auto online_spin=[&](unsigned at){return online_w[0]*f(online_db[at])+online_w[1]*f(online_db[at+1])+online_w[2]*f(online_db[at+2]);};
+                    online_ar.deck_local_xyz_angular_speed={online_spin(16),online_spin(20),online_spin(24),0.f};}
+                if(audio_trick_active&&!audio_scorable_name.empty()){
+                    std::string online_trick(audio_scorable_name);
+                    for(auto& online_ch:online_trick)if(online_ch>='A'&&online_ch<='Z')online_ch=static_cast<char>(online_ch-'A'+'a');
+                    online_ar.raw_scorable_id=skate3::online::skate2_scorable_id(online_trick);}
                 online_ar.is_deck_in_contact=audio_deck_impact>0.f;
                 {static std::array<std::array<float,6>,3> online_impact_ring{};static std::size_t online_impact_at=0;
                     std::array<float,6> online_impacts{};
@@ -13618,16 +13646,34 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     static bool remote_flips_on=false;
                     static std::array<float,3> remote_flip_up{},remote_flip_forward{};static bool remote_flip_primed=false;
                     static std::array<float,3> remote_flip_spin{};static float remote_flip_age=0.f;
-                    const bool remote_flips_want=online_heard_watched&&online_heard_frame&&online_heard_record&&collision_audio;
+                    // ==== online sound ==== (user, 2026-12-05, after a session with another player: "im not sending flip trick sounds
+                    // either, and his flip trick sounds sound like almost compressed")
+                    // - HOST: the heard skater's flip whoosh and trick cloth play whether or not this game watches it. TU3 and the
+                    //   Skate 2 port run Tricks for the local player only (the watched skater is the local one), so two players in a
+                    //   free skate never heard each other's flips. Unwatched it is not the local player: the class's local flags and
+                    //   flange stay off and its mixer takes it as another skater's. SKATE3_REMOTE_RETAIL_FLIPS=1: only while watched.
+                    // - The spin is the sender's own (the record's deck_local_xyz_angular_speed, which this port now fills and a
+                    //   Skate 2 game always did); only a game that sends none gets the old estimate from the deck's axes between two
+                    //   records, which read a fast flip low and its pitch on the wrong ticks.
+                    // - The trick is the record's (its scorable number names it, skate2_scorables.hpp; else the HUD record's key), on
+                    //   the record's trick flag as the local whoosh is on the local one. Before, any air with a trick still on the HUD
+                    //   started a whoosh: every small bounce after a landing started another (7 starts for 4 kickflips, measured).
+                    //   HOST guard: one whoosh a trick; after it ends on the ground the next waits for the flag to drop or another trick.
+                    static const bool remote_retail_flips=[]{char* e=nullptr;std::size_t n=0;const bool on=_dupenv_s(&e,&n,"SKATE3_REMOTE_RETAIL_FLIPS")==0&&e&&*e=='1';std::free(e);return on;}();
+                    const bool remote_flips_want=(online_heard_watched||!remote_retail_flips)&&online_heard_frame&&online_heard_record&&collision_audio;
                     if(remote_flips_want&&!remote_trick_audio&&remote_trick_audio_make&&!remote_trick_audio_failed){
                         try{remote_trick_audio=remote_trick_audio_make();std::cout<<"AEMS_TRICKS remote: a second Class_Flips for the skater on show\n";}
                         catch(const std::exception& e){remote_trick_audio_failed=true;std::cerr<<"AEMS_TRICKS remote unavailable: "<<e.what()<<'\n';}}
                     if(remote_trick_audio&&(remote_flips_want||remote_flips_on)){
                         viewer::audio::AemsTrickFrame rf_frame;
-                        rf_frame.dt=lab.timestep();rf_frame.time_scale=1.f;rf_frame.local=true;
+                        rf_frame.dt=lab.timestep();rf_frame.time_scale=1.f;rf_frame.local=online_heard_watched;rf_frame.heard=true;
                         rf_frame.camera_position=spatial.camera_position;rf_frame.camera_forward=spatial.camera_forward;rf_frame.camera_velocity=spatial.camera_velocity;
+                        static std::uint64_t remote_flip_skater=0;static bool remote_spin_sent=false;
+                        static std::int32_t remote_flip_id=-1,remote_flip_id_2=-1;static bool remote_flip_flew=false,remote_flip_done=false;
                         if(remote_flips_want){
                             const auto& rr=*online_heard_frame;const auto& ra=*online_heard_record;
+                            if(rr.id!=remote_flip_skater){remote_flip_skater=rr.id;remote_spin_sent=false;remote_flip_primed=false;remote_flip_spin={};
+                                remote_flip_id=remote_flip_id_2=-1;remote_flip_flew=remote_flip_done=false;}
                             const std::array<float,3> up=rr.board_up,forward=rr.board_forward;
                             remote_flip_age+=lab.timestep();
                             if(remote_flip_primed&&(up!=remote_flip_up||forward!=remote_flip_forward)){
@@ -13644,17 +13690,40 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             const auto side=cross(up,forward);
                             const auto dot=[](const std::array<float,3>& a,const std::array<float,3>& b){return a[0]*b[0]+a[1]*b[1]+a[2]*b[2];};
                             rf_frame.deck_spin_xy={dot(remote_flip_spin,side),dot(remote_flip_spin,up)};rf_frame.deck_spin=dot(remote_flip_spin,forward);
+                            // the sender's own spin about the deck's X (side), Y (up) and Z (nose), once it has sent one
+                            const auto& remote_w=ra.deck_local_xyz_angular_speed;
+                            if(std::isfinite(remote_w[0])&&std::isfinite(remote_w[1])&&std::isfinite(remote_w[2])&&(remote_w[0]!=0.f||remote_w[1]!=0.f||remote_w[2]!=0.f))remote_spin_sent=true;
+                            if(remote_spin_sent){rf_frame.deck_spin_xy={remote_w[0],remote_w[1]};rf_frame.deck_spin=remote_w[2];}
                             rf_frame.com_position=rr.com_position;rf_frame.com_velocity=rr.com_velocity;
                             rf_frame.board_position=rr.board_position;rf_frame.board_velocity=rr.board_velocity;rf_frame.followed_facing=forward;
                             rf_frame.ground_speed=rr.speed;
                             rf_frame.wheel_count=static_cast<std::uint32_t>(std::count(rr.wheel_contact.begin(),rr.wheel_contact.end(),true));
                             rf_frame.airborne=ra.is_skateboard_airborne&&!rr.on_foot&&!rr.bail&&!rr.grinding;
-                            rf_frame.audio_trick=collision_audio->tuning().audio_trick_id_by_key(online_heard_trick_key);
-                            rf_frame.audio_trick_2=collision_audio->tuning().audio_trick_id_2_by_key(online_heard_trick_key);
-                            rf_frame.trick_active=rf_frame.airborne&&online_heard_trick_key!=0;
+                            // the trick: the record's scorable (the name both games' tunings are keyed by), else the HUD record's key;
+                            // latched while the record's trick flag is on, as the local audio_trick_id_latched
+                            const bool remote_trick_on=rr.trick_active;
+                            std::int32_t remote_now=-1,remote_now_2=-1;
+                            if(const auto remote_name=online_play::net::skate2_scorable_name(ra.raw_scorable_id);!remote_name.empty()){
+                                remote_now=collision_audio->tuning().audio_trick_id(remote_name);remote_now_2=collision_audio->tuning().audio_trick_id_2(remote_name);}
+                            if(remote_now==-1&&remote_now_2==-1){remote_now=collision_audio->tuning().audio_trick_id_by_key(online_heard_trick_key);
+                                remote_now_2=collision_audio->tuning().audio_trick_id_2_by_key(online_heard_trick_key);}
+                            if(remote_trick_on&&(remote_now!=-1||remote_now_2!=-1)){
+                                if(remote_now!=remote_flip_id||remote_now_2!=remote_flip_id_2)remote_flip_done=false; // another trick
+                                remote_flip_id=remote_now;remote_flip_id_2=remote_now_2;}
+                            if(!remote_trick_on)remote_flip_done=false;
+                            static float remote_flip_down=0.f; // how long the board has been out of the air
+                            remote_flip_down=rf_frame.airborne?0.f:remote_flip_down+lab.timestep();
+                            if(remote_flip_done&&!rf_frame.airborne&&remote_flip_down>.3f)remote_flip_done=false; // settled: a later air is a trick's own
+                            if(rf_frame.airborne&&remote_trick_on)remote_flip_flew=true;
+                            else if(!rf_frame.airborne&&remote_flip_flew){remote_flip_flew=false;remote_flip_done=true;} // it came down: no whoosh on a bounce
+                            const bool remote_trick_for_audio=remote_trick_on&&!remote_flip_done;
+                            rf_frame.audio_trick=remote_trick_for_audio?remote_flip_id:-1;
+                            rf_frame.audio_trick_2=remote_trick_for_audio?remote_flip_id_2:-1;
+                            rf_frame.trick_active=remote_trick_for_audio;
+                            if(!rf_frame.airborne&&!remote_trick_on){remote_flip_id=remote_flip_id_2=-1;}
                             rf_frame.brake=rr.braking;rf_frame.on_foot=rr.on_foot;rf_frame.grinding=rr.grinding;rf_frame.bail=rr.bail;
                             rf_frame.soft_wheels=online_retail_wheels?!(wheel_hardness_2764<0.5f):rr.wheel_soft;
-                        }else{remote_flip_primed=false;remote_flip_spin={};}
+                        }else{remote_flip_primed=false;remote_flip_spin={};remote_flip_skater=0;}
                         remote_trick_audio->update(rf_frame);
                         remote_flips_on=remote_flips_want;
                     }
@@ -18897,7 +18966,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(remote_class_rolling_audio)remote_class_rolling_audio->set_user_gain(object_gain);
                 if(collision_audio)collision_audio->set_user_gain(object_gain);
                 if(trick_audio)trick_audio->set_user_gain(object_gain);
-                if(remote_trick_audio)remote_trick_audio->set_user_gain(sfx_gain); // its private MixMap does not carry the slider
+                if(remote_trick_audio)remote_trick_audio->set_user_gain(remote_flips_shared?object_gain:sfx_gain); // a private MixMap does not carry the slider
                 if(shoe_audio)shoe_audio->set_user_gain(object_gain);
                 if(grind_audio)grind_audio->set_user_gain(object_gain);
                 if(remote_grind_audio)remote_grind_audio->set_user_gain(object_gain);

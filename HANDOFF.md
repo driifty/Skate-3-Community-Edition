@@ -21,6 +21,14 @@ ONLINE: OTHER PLAYERS MOVE ON THIS GAME'S FRAME CLOCK, THE FRAMES CARRY THE TICK
   scrapes 0 -> 102 of 111, hand grabs 8 of 8, deck knocks 7 of 7, bail impacts 9 of 11. Nobody has listened yet.
 - Left: the distance mix of a skater not being watched is TU3's (thin past 5 m, gone near 10 m); one other skater heard at a time; the
   foot-drag loop, rattle / squeaks / skid, Treatments are the local skater's; a real Skate 2 game as the listener not run.
+- Flips (2026-12-06, user after trying it with another player: "im not sending flip trick sounds either, and his flip trick sounds sound
+  like almost compressed"; research/ONLINE.md "Flip sounds between players"): the watched skater's whoosh restarted on every landing
+  bounce (7 starts for 4 kickflips), its spin was guessed from the deck's axes, and it ran on a private mixer about 7 dB too loud; a
+  Skate 2 game got no trick number and no spin from us; unwatched, nobody's flips played. Now the record carries the deck's spin and the
+  trick's Skate 2 scorable number (online/skate2_scorables.hpp), its floats are blended between samples (Session::sample), and the
+  heard skater's Tricks reads them on the game's MixMap (obj(1,5,1)), one whoosh a trick, watched or not (HOST;
+  SKATE3_REMOTE_RETAIL_FLIPS=1 = retail). RUN: watching, flip seconds +6.7 dB -> -0.4 dB against the rider's own, 9 whooshes for 10
+  flips; beside the rider unwatched, 9 of 10 flips heard (none before), -1.2 dB. BOTH players need this build.
 - State: on branch online-sync, not merged, not pushed. Test folder: .TESTING BUILDS\Skate 3 Community Edition - Online Sync.
 
 PARTY PLAY MAP = THE ONLINE CHALLENGE MAP'S VERSUS TAB (2026-12-05, branch `pp-versus-tab` from CE main 079d98a2, worktree

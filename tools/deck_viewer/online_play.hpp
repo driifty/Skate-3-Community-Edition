@@ -14,6 +14,7 @@
 // The session is one per process (Session::instance()): run_viewer is entered again for every map load and the connection
 // has to outlive it. Off unless config.ini says `online = on` (or --online); never in a --hidden run without --online.
 #include "skate3/online/audio_record.hpp"
+#include "skate3/online/skate2_scorables.hpp"
 #include "skate3/online/client.hpp"
 #include "skate3/online/release.hpp"
 #include "skate3/io/long_path.hpp"
@@ -2506,6 +2507,66 @@ private:
         // `before`'s record, at_root); none from a game that sends none. Wheels that touched down on the ticks passed since
         // the last frame drawn are gathered, so a landing between two drawn frames is not lost.
         if (auto record = net::unflatten(before->second.audio_floats, before->second.audio_words)) {
+            // ==== online sound ==== (user, 2026-12-05: another player's flips "sound like almost compressed") The record's floats
+            // travel on sample ticks only (every third tick, the frame that carries the pose; the frames between carry the last
+            // sample's), so every speed, velocity, spin and offset a remote skater's sound follows stood still for three ticks and
+            // then jumped: twenty steps a second in the rolling's pitch and level, the wind, the flip whoosh's spin. The moment on
+            // show lies between two samples (the playout trails the newest frame), so the floats are blended between them as the
+            // pose is; the tick's own integers and flags stay `before`'s. The one-tick values (a wheel's landing strength, the
+            // body and deck impacts, a grind's impact) are not blended: a blend would only weaken them. SKATE3_ONLINE_STEPPED_AUDIO=1:
+            // the held sample, as before (A/B).
+            static const bool stepped = [] {
+                char* text = nullptr;
+                std::size_t size = 0;
+                const bool set = _dupenv_s(&text, &size, "SKATE3_ONLINE_STEPPED_AUDIO") == 0 && text && *text == '1';
+                std::free(text);
+                return set;
+            }();
+            const net::NetFrame* sample_before = nullptr;
+            const net::NetFrame* sample_after = nullptr;
+            if (!stepped) {
+                for (auto it = after; it != remote.frames.begin();) {
+                    --it;
+                    if (it->second.pose) {
+                        sample_before = &it->second;
+                        break;
+                    }
+                }
+                for (auto it = after; it != remote.frames.end(); ++it)
+                    if (it->second.pose) {
+                        sample_after = &it->second;
+                        break;
+                    }
+            }
+            if (sample_before && sample_after && sample_after->tick > sample_before->tick && sample_after->tick - sample_before->tick <= net::MAX_RUN &&
+                sample_before->audio_floats.size() == sample_after->audio_floats.size() && sample_before->audio_floats.size() == before->second.audio_floats.size() &&
+                !teleported(sample_before->tick, sample_after->tick)) {
+                const float t = static_cast<float>(std::clamp((shown - sample_before->tick) / static_cast<double>(sample_after->tick - sample_before->tick), 0.0, 1.0));
+                std::vector<float> blended(sample_before->audio_floats.size());
+                for (std::size_t k = 0; k < blended.size(); ++k) {
+                    const float a = sample_before->audio_floats[k], b = sample_after->audio_floats[k];
+                    blended[k] = std::isfinite(a) && std::isfinite(b) ? a + (b - a) * t : sample_before->audio_floats[k];
+                }
+                if (auto smooth = net::unflatten(blended, before->second.audio_words)) {
+                    smooth->wheel_impact_strength = record->wheel_impact_strength;
+                    smooth->averaged_skeleton_collision_info.contact_force = record->averaged_skeleton_collision_info.contact_force;
+                    smooth->averaged_skeleton_collision_info.vehicle_impact = record->averaged_skeleton_collision_info.vehicle_impact;
+                    smooth->averaged_skeleton_collision_info.skater_impact = record->averaged_skeleton_collision_info.skater_impact;
+                    smooth->averaged_skeleton_collision_info.pedestrian_impact = record->averaged_skeleton_collision_info.pedestrian_impact;
+                    smooth->averaged_deck_contact_force = record->averaged_deck_contact_force;
+                    smooth->grind_impact_speed = record->grind_impact_speed;
+                    const auto unit = [](net::Lanes& v) { // a blended direction, its length made 1 again
+                        const float length = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+                        if (length > 1e-6f)
+                            for (std::size_t lane = 0; lane < 3; ++lane) v[lane] /= length;
+                    };
+                    unit(smooth->effective_transform_y);
+                    unit(smooth->deck_nose_dir);
+                    unit(smooth->hips_mat_y);
+                    unit(smooth->ground_up_vector);
+                    record = std::move(smooth);
+                }
+            }
             for (auto it = remote.frames.upper_bound(remote.audio_tick); it != after && remote.audio_following; ++it)
                 if (auto passed = net::unflatten(it->second.audio_floats, it->second.audio_words))
                     for (std::size_t w = 0; w < 4; ++w)
