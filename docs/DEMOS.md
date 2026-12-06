@@ -46,6 +46,15 @@ A round of more than five minutes keeps its last five minutes of picture (all of
   switches) and when it started, each ready screen, cutscene skip, LB + Up reset and end choice; playing it starts the same party
   and the waiting players stand and get knocked over exactly as they did. A file saved by an older build says "not verifiable:
   Party Play".
+- A demo keeps what it was recorded in and where (since 2026-12-06): Party Play or online, the spot and its kind (Spot Battle,
+  Session Spot, S.K.A.T.E., 1-Up, Hall of Meat), and whether it is a "revert map" (a spot like Library Exit, where a trick banks
+  at its landing even if you roll away in a manual). Load Demo's list says so after the name: "Online: Library Exit (Spot
+  Battle, revert map)", "Party Play: Megapark (Session Spot)". A re-run scores the way the run did (a revert map banks the
+  trick at the landing; no multiplier in a Spot Battle), whatever the game around it is doing.
+- The HUD is in the demo too (since 2026-12-06): the trick display, and a challenge's HUD (the score bar with a Session Spot's
+  cumulative score, the turn timer, the leaderboard, the messages, the 3-2-1, the S.K.A.T.E. / 1-Up letters, the spot's banner,
+  Hall of Meat's bail score) as they were at every moment. A played or rendered online run shows its round's HUD from the file
+  (the round itself is not re-run: the other players are not in a demo); Party Play makes its own again.
 - Some things cannot be re-run yet. A clip saved after one of them still plays, but says "not verifiable" and why: a career
   challenge, switching the 1.0 bounce pop (F5), changing the pedestrian / traffic / AI skater sliders or a cheat, the object
   dropper or the park editor, called pros riding along.
@@ -92,7 +101,14 @@ In a demo's editor the menu also has:
   and end marked, and a summary per button (presses, the shortest hold, the shortest gap between two presses), for
   moderators looking for macros. The file is in your temp folder ("Skate 3 demo inputs"); Save As keeps it.
 
-Every Replay Editor's menu (a demo's or your own game's) also has **Controller: Off / Xbox / PlayStation**, the controller cam: a
+Every Replay Editor's menu (a demo's or your own game's) also has **HUD: On / Off**: the game's HUD over the replay as it was at the
+moment on screen (scrubbing too): the trick display with its score, and in a challenge the score bar (a Session Spot's
+cumulative score), timer, leaderboard and the rest. On by default; Off for clean footage. It is the HUD of the run the editor
+shows: a demo's from its file, your own game's from this map's run (with a Party Play or online round still going on, that
+round's HUD stays as it is now). A demo played from the start (not Load Demo's recorded frames) follows it too while it plays.
+Render Video has its own HUD switch.
+
+Every Replay Editor's menu also has **Controller: Off / Xbox / PlayStation**, the controller cam: a
 controller in the bottom right corner showing what was pressed at the moment on screen (buttons and bumpers light up,
 triggers fill in, sticks move), like a streamer's GamePad Viewer overlay. Render Video puts it into the video too (also with
 the HUD off). The controllers are GamePad Viewer's (https://gamepadviewer.com/), built into the game: the art is in

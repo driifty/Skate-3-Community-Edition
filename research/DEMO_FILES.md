@@ -659,6 +659,51 @@ Render "stuck on the last seconds": with online speed on (the playtest's default
 frame accumulator), so a clip fills 2.5% fewer frames than the progress counted (the user's 2776-tick clip: 1355 frames of 1388
 at 30 fps; nothing in the video froze, checked frame by frame). The count now divides by the speed, so the bar ends at the end.
 
+### What a run was in, and its HUD (2026-12-06)
+
+User: "the demos need to keep track of if they are recorded in a PP/online and maps type like revert maps or session" (a
+"revert map" is the competition players' word for a spot like Library Exit: the turn's trick banks at its landing even into a
+manual, the challenge's manuals rule off, research/SCORING_1TO1.md "manuals_are_connectors"); "make sure its got the ui ... where
+it shows the cumulative score"; "add in the options menu to toggle UI on/off in replay playback".
+
+- Two more round events, noted on change in `demo_recorded_tick`: `score_rules <manuals> <multiplier>` (what the score feed ran
+  the tick with: the round's manuals rule ANDed as before, the multiplier off in Party Play and online Spot Battles / 1-Ups) and
+  `spot <mode>|<challenge>|<kind>|<title>|<revert>` (party / online / career; Spot Battle, Session Spot = CumulativeScoring,
+  S.K.A.T.E., 1-Up, Hall of Meat; `revert` when the challenge's manuals rule is false; the hosts' new `manuals_rule()` and
+  `cumulative()`). A playback runs the score feed with the file's rules (the online round that set them is not re-run, so a
+  re-run of a Library Exit run kept manuals connecting); `spot` is a label only.
+- `save_clip` adds two header lines from the notes over the clip: `set recorded_in party|online|career|free` and `set spot ...`
+  (the round at the clip's start, else the first in it). Load Demo's list reads them (header only): "University-...-run (46 s) -
+  Online: Library Exit (Spot Battle, revert map)".
+- The HUD a demo keeps (`tools/deck_viewer/demo_hud.hpp`): once a frame the Recorder reads the HUD movies (getters added to the
+  DPO bar, leaderboard, timer, central message, 3-2-1, letters, banner, HoM score movies, and the trick display's hidden flag) and
+  notes each change as `hud_*` on the tick that runs next; a central message / letter is an event (the movie's show serial). The
+  timer is noted only where it leaves the clock (from its last note it counts 1/60 s a tick, or stands): a 2-minute turn is a
+  few notes. The trick display is noted per tick as the online frames' trick HUD record (online_hud_record.hpp): `hud_trick k
+  <16 hex words>` every 120 changes, `+i=hex,...` (the words that changed) between. `History::copy_clip` keeps of the `hud_*`
+  notes before a clip only what its first tick still shows (per kind from the last full value on).
+- The Player puts the HUD as the notes have it at a tick on the same movies (a show / hide only where the note in force
+  changes; letters only within 1.5 s of theirs). Used by: a played / rendered ONLINE demo (`online 1` in force and no party:
+  the round's HUD from the file; Party Play re-runs its own), and the Replay Editor with its new menu row **HUD: On / Off**
+  (default On): the notes of the demo in the editor (Load Demo, a played demo's editor) or this run's history, at the editor's
+  `shown_tick()`; the trick display from the `hud_trick` records through the score feed's watched display (as an online round
+  shows another player's), feeding each record between two frames or, after a jump (the editor opening, scrubbing), the records
+  from the one before the last trick event within 6 s of the tick (a trick's name comes with its event). In the editor the HUD
+  the run did not keep (career cards, the event log, the vote, chase arrows) stays off. With a party or online round still running
+  live, the editor leaves the round's movies to it (they are set every frame) and shows the trick display alone from the notes.
+  A demo playing with the row Off draws no HUD (PauseMenuHost::set_demo_playing).
+- Test aids: SKATE3_TEST_EDITOR_HUD=0|1 (the row at start), SKATE3_TEST_EDITOR_SHOT=<png> (a picture of the editor after 90 frames).
+- FOUND (not changed here): the online Spot Battles run on Skate 2's script (ONLINE_CHALLENGE "... runs Skate 2's script", the
+  online host's skate2_graph_: manuals_connect_ = true at begin, and the script never sets it), so online Library Exit scores like
+  any spot: its demo notes `score_rules 1 0` while Party Play's Library Exit has `0 0`. The label still says "revert map" (the
+  spot's own rule, from its record). The same swap hid a Session Spot's CumulativeScoring from the online host (its `self` is the
+  Skate 2 template's): the host keeps the flag from the load (`cumulative_`).
+- Checked (hidden, local skate2-server for online): online Session Spot Megapark 2 min VERIFIED 7322 (spot `Session Spot`, the
+  cumulative score in the notes 94 / 314 / 424 / 1,252), rendered with "Score 1,252 / 424", the board, timer, "Round 3" and the
+  3-2-1; its editor (HUD On) "0 / 1,252" + the board at the last tick, (HUD Off) none; Party Play Session Spot VERIFIED 7322; online
+  Library Exit VERIFIED 7322; plain free skate VERIFIED 2521 (`recorded_in free`, 304 trick records in 42 s); the user's repaired
+  10:15 run VERIFIED 3360.
+
 ## To repeat
 
 ```

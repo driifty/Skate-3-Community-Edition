@@ -32,6 +32,7 @@
 #include "graph_skater.hpp"
 #include "trick_feed.hpp"
 #include "score_feed.hpp"
+#include "demo_hud.hpp" // ==== demo files v2 ==== the HUD a demo keeps
 #include "stats_feed.hpp"
 #include "hom_bail.hpp"
 #include "sim_rate.hpp" // ==== camera ==== TU3's game clock rate (the Low graph's slow motion)
@@ -3034,12 +3035,21 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // that first ran with it; a playback runs every tick with the values the file's notes give (DemoRound), at the same places.
         struct DemoRound{bool hold=false;std::string bail_limit="-",set,hulls,bounds; // bail_limit: float bits in hex or "-"; set: the
             bool online=false; // in an online game: no street props on a Skate 3 map, no career challenges (the game's, not a round's)
+            // the score feed's rules ("<manuals connect> <multiplier>", "1 0": a re-run's trick display banks and multiplies as the run's
+            // did; "" = not in the file, this game's own) and the spot ("<mode>|<challenge>|<kind>|<title>|<rules>", demo_spot_text;
+            // nothing is done with it: Load Demo's list says what the run was)
+            std::string rules,spot;
             bool operator==(const DemoRound&)const=default;};                         // challenge; hulls: its groups, comma separated
         DemoRound demo_round_noted,demo_round_play; // the values last noted in this history / the file's values so far (a playback)
         std::size_t demo_next_note=0;
         bool demo_ticking=false; // a recorded tick is running: a teleport asked now is taken by the next tick (Processed2468 bit 1)
         bool demo_round_tick_hold=false; // the hold the last tick ran with (control_tick): a hold also zeroes its pad and controls
         std::string demo_round_tick_set,demo_round_tick_hulls; // the round's set the last tick ran with (its challenge, its hull groups)
+        std::string demo_round_tick_rules; // the score feed's rules the last tick ran with (DemoRound::rules)
+        // ==== demo files v2: the HUD a demo keeps ==== (demo_hud.hpp) the recorder (each frame's HUD, each tick's trick display), the
+        // players (a played online demo's frames, the Replay Editor with its HUD row On), and whether they put anything on the movies
+        demo_hud::Recorder hud_tape_rec;demo_hud::Player hud_tape_play;demo_hud::TrickPlayer hud_trick_play;
+        bool hud_editor_shown=false,hud_playback_shown=false;assets::TrickDisplayInput hud_editor_input;
         const auto demo_round_bail_text=[](const std::optional<float>& seconds){if(!seconds)return std::string("-");char x[16];std::snprintf(x,sizeof x,"%08x",replay::demo::bits(*seconds));return std::string(x);};
         const auto demo_round_join=[](const std::vector<std::string>& groups){std::string out;for(const auto& g:groups)out+=(out.empty()?"":",")+g;return out;};
         const auto demo_round_split=[](const std::string& text){std::vector<std::string> out;std::size_t at=0;
@@ -11259,6 +11269,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // ==== online ==== Spot Battle and 1-Up score without the multiplier. ==== Party Play ==== a local party's game
                     // too (user, 2026-11-26: "in party play points shouldnt have multipliers"; the trick display shows none)
                     score_feed.reward_delay_extra=0; /* the reward must land before the combo banks or the HUD never shows CLEAN */score_feed.multiplier_active=score_multiplier&&!(party&&party->running())&&(!(online_host&&online_host->running())||online_host->multiplier_active()); // ==== score parity ==== score_multiplier = off
+                    // ==== demo files v2: round events ==== a playback: the run's rules (an online round is not here to give them: a "revert
+                    // map" such as Library Exit banks the trick at its landing, a Spot Battle has no multiplier); a recording notes them
+                    if(demo_round_playing()&&demo_round_play.rules.size()==3){score_feed.manuals_are_connectors=demo_round_play.rules[0]=='1';score_feed.multiplier_active=demo_round_play.rules[2]=='1';}
+                    demo_round_tick_rules=std::string(score_feed.manuals_are_connectors?"1":"0")+(score_feed.multiplier_active?" 1":" 0");
 #endif
                     if(!score_trace.empty()&&trajectory){ // Diagnostic (clean-landing parity, --score-trace runs only): the air selector's pick
                         static std::size_t last_index=~std::size_t{0};static float last_vx=1e9f;
@@ -15039,6 +15053,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             return false;};
         const auto history_begin=[&]{
             challenge_run=replay::demo::ChallengeRun{};run_timer_seen=false;
+            hud_tape_rec=demo_hud::Recorder{}; // ==== the HUD a demo keeps ==== a new run starts with nothing shown
             static constexpr std::array<const char*,3> modes{"easy","normal","hardcore"};
             replay::demo::Header h;
             h.build=discord_build_id.empty()?discord_presence::build_id_from_environment():discord_build_id;if(h.build.empty())h.build="dev";
@@ -15262,6 +15277,31 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             party_ghosts_step(static_cast<float>(lab.timestep())); // ==== Party Play ==== the waiting players, this tick (before the living world merges their shapes)
             if(ticked_world)lw_sim(static_cast<float>(lab.timestep())); // ==== demo files v2 ==== the living world, this tick
             if(dropper_live::dirty||dropper_live::census_dirty||(demo_copy_due&&world_tick>=*demo_copy_due))demo_hold=true;};
+        // ==== demo files v2 ==== what the run is in now, for a demo's label (DemoRound::spot): "<mode>|<challenge>|<kind>|<title>|<rules>",
+        // mode party / online / career, kind Spot Battle / Session Spot / S.K.A.T.E. / 1-Up / Hall of Meat ..., rules "revert" for a
+        // "revert map" (the competition players' word: the challenge's manuals rule is off, a trick banks at its landing even into a
+        // manual: Library Exit) or "" ; "" in free skate. Worked out once a challenge.
+        std::string demo_spot_key,demo_spot_cached;
+        const auto demo_spot_text=[&]()->std::string{
+#if defined(SKATE3_HAS_MISSIONS)
+            const auto describe=[&](const char* mode,const auto& host)->std::string{
+                const auto& c=host.challenge();
+                const std::string key=std::string(mode)+"|"+c.name;
+                if(key==demo_spot_key)return demo_spot_cached;
+                demo_spot_key=key;
+                const bool cumulative=host.cumulative();
+                const char* kind=c.type==53?(cumulative?"Session Spot":"Spot Battle"):c.type==4?"S.K.A.T.E.":c.type==32?"1-Up":c.type==33||c.type==31?"Hall of Meat":c.type==9?"Own the Spot":"challenge";
+                std::string title=c.title_id;
+                if(title.starts_with('#'))title.erase(0,1);
+                else if(menu&&!title.empty()){const auto text=menu->localize_utf8(title);if(!text.empty()&&text!=title)title=text;}
+                const auto rule=host.manuals_rule();
+                demo_spot_cached=demo_hud::join({mode,c.name,kind,title,rule&&!*rule?"revert":""});
+                return demo_spot_cached;};
+            if(party&&party->running())return describe("party",*party);
+            if(online_host&&online_host->running())return describe("online",*online_host);
+            if(challenge_bridge&&challenge_bridge->running())return "career";
+#endif
+            return {};};
         const auto demo_recorded_tick=[&](float push,float steer,float brake,const auto& run){
             if(!history.on())realistic_sync(); // ==== Realistic Mod ==== the run's first tick: its tuning is the header's start, not a change
             if(!history.on()&&history_allowed)history_begin(); // the run's first tick: the history starts
@@ -15277,6 +15317,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             demo_ticking=true;run();demo_ticking=false;
             round_now.hold=demo_round_tick_hold;round_now.set=demo_round_tick_set;round_now.hulls=demo_round_tick_hulls; // what it ran with
             round_now.online=online_play::Session::instance().in_game(); // (the frame's: the props' census after the tick reads the same)
+            round_now.rules=demo_round_tick_rules;round_now.spot=demo_spot_text();
+            if(score_feed.loaded())hud_tape_rec.trick(score_feed.hud_record(),[&](std::string kind,std::string value){history.note(replay::demo::Note{demo_tick,std::move(kind),std::move(value)});}); // ==== the HUD a demo keeps ====
             if(round_now!=demo_round_noted){const auto note=[&](const char* kind,std::string value){history.note(replay::demo::Note{demo_tick,kind,std::move(value)});
                     std::cout<<"DEMO round event tick "<<demo_tick<<": "<<kind<<' '<<history.notes().back().value<<'\n';};
                 if(round_now.online!=demo_round_noted.online)note("online",round_now.online?"1":"0");
@@ -15284,6 +15326,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(round_now.bail_limit!=demo_round_noted.bail_limit)note("bail_limit",round_now.bail_limit);
                 if(round_now.set!=demo_round_noted.set||round_now.hulls!=demo_round_noted.hulls)note("round_set",round_now.set.empty()&&round_now.hulls.empty()?"-":round_now.set+"|"+round_now.hulls);
                 if(round_now.bounds!=demo_round_noted.bounds)note("bounds",round_now.bounds.empty()?"-":round_now.bounds);
+                if(round_now.rules!=demo_round_noted.rules&&!round_now.rules.empty())note("score_rules",round_now.rules);
+                if(round_now.spot!=demo_round_noted.spot)note("spot",round_now.spot.empty()?"-":round_now.spot);
                 demo_round_noted=round_now;}
             if(!graph||!graph->take_camera_basis_read())r.camera.reset(); // ==== demo files v2 ==== kept only for a tick that read it (the off-board / bail remap)
             const auto& slot=tick_pads[tick_device<tick_pads.size()?tick_device:0];const gs::PadState s=slot?*slot:gs::PadState{};
@@ -15342,7 +15386,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         demo_round_play.set=n.value=="-"?std::string():n.value.substr(0,bar);
                         demo_round_play.hulls=n.value=="-"||bar==std::string::npos?std::string():n.value.substr(bar+1);}
                     else if(n.kind=="bounds")demo_round_play.bounds=n.value=="-"?std::string():n.value;
-                    else continue; // a newer build's kind
+                    else if(n.kind=="score_rules")demo_round_play.rules=n.value;
+                    else if(n.kind=="spot"){demo_round_play.spot=n.value=="-"?std::string():n.value;continue;} // (a label: nothing to do)
+                    else continue; // a newer build's kind (and the HUD's, put on by the frame: demo_hud.hpp)
                     std::cout<<"DEMO round event tick "<<demo_tick<<": "<<n.kind<<' '<<n.value<<'\n';}
                 demo_round_applied=true;}
             if(demo_round_applied)demo_round_apply();
@@ -15565,6 +15611,18 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(menu&&!menu->replay_active()){const auto frames=menu->replay_editor().recorder.range(from,to);track_frames=frames.size();if(frames.size()>=2)track=replay::encode_track(frames);}
             auto copy=history.copy_clip(from,to);
             if(!copy){std::cout<<"DEMO not saved: no such clip in this run's history\n";return std::nullopt;}
+            { // ==== demo files v2 ==== what the clip was recorded in, for Load Demo's list: "set recorded_in" party / online / career / free and
+              // "set spot" (the spot the clip shows: the round's at its start, else the first one in it; DemoRound::spot)
+                std::string online_at,spot_at,spot_in;bool online_in=false,career=false;
+                for(const auto& n:copy->notes){
+                    if(n.kind=="online"){if(n.tick<=from)online_at=n.value;else if(n.tick<to&&n.value=="1")online_in=true;}
+                    else if(n.kind=="spot"){if(n.tick<=from)spot_at=n.value;else if(n.tick<to&&spot_in.empty()&&n.value!="-")spot_in=n.value;}}
+                const std::string spot=spot_at.empty()||spot_at=="-"?spot_in:spot_at;
+                career=spot=="career";
+                const char* in=copy->header.setting("party_play")?"party":online_in||online_at=="1"?"online":career?"career":"free";
+                copy->header.set("recorded_in",in);
+                if(!spot.empty()&&!career)copy->header.set("spot",spot);
+                std::cout<<"DEMO recorded in "<<in<<(spot.empty()||career?std::string():", spot "+spot)<<'\n';}
             std::cout<<"DEMO track: "<<track_frames<<" recorded frame(s) of the clip's "<<(to-from)<<" ticks, "<<track.size()<<" bytes before packing; writing "<<file.string()<<'\n';
             pending_saves.push_back({std::async(std::launch::async,[copy=std::move(*copy),file,track=std::move(track)]{return replay::demo::History::write_clip(copy,file,track);}),file,from,to,std::move(done)});
             return file;};
@@ -15654,7 +15712,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // own run): what Render Video and Validate work on
         std::optional<std::filesystem::path> editor_demo_file;std::optional<std::pair<std::uint64_t,std::uint64_t>> editor_demo_clip;std::uint64_t editor_demo_rows=0;
         std::vector<replay::demo::Row> editor_demo_inputs_rows; // ==== controller cam ==== the inputs of the demo in the editor (its rows)
-        struct EditorDemoPending{std::filesystem::path file;std::vector<replay::Sample> frames;replay::demo::Header header;std::uint64_t rows=0;std::vector<replay::demo::Row> inputs;};
+        struct EditorDemoPending{std::filesystem::path file;std::vector<replay::Sample> frames;replay::demo::Header header;std::uint64_t rows=0;std::vector<replay::demo::Row> inputs;std::vector<replay::demo::Note> notes;};
+        std::vector<replay::demo::Note> editor_demo_notes; // ==== the HUD a demo keeps ==== the notes of the demo in the editor (its HUD)
         std::optional<EditorDemoPending> editor_demo_pending; // taken by the frame loop (not inside the editor's own input)
         std::deque<std::string> editor_messages;              // lines the editor shows in its popup (EditorModel::take_message)
         // ==== demo render / validate ==== a headless copy of the game (start_headless_game): Validate re-runs the demo there and says
@@ -15760,6 +15819,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 menu->set_controller_skin(skin);
                 std::cout<<"CONTROLLER_CAM "<<replay::controller_skin_name(skin)<<'\n';
                 return {};};
+            // ==== the HUD a demo keeps ==== the editor's "HUD" row: the game's HUD over the replay as it was (demo_hud.hpp), or none
+            model.hud=[&]{return menu->replay_hud();};
+            model.set_hud=[&](bool on){menu->set_replay_hud(on);std::cout<<"DEMO_EDITOR HUD "<<(on?"on":"off")<<'\n';};
             model.demo_list=[&]{
                 demo_listed.clear();std::vector<std::string> labels;
                 std::vector<std::pair<std::filesystem::file_time_type,std::filesystem::path>> found;std::error_code ec;
@@ -15769,7 +15831,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     std::error_code time_error;found.emplace_back(skate3::io::last_write_time(f,time_error),f);}
                 std::sort(found.begin(),found.end(),[](const auto& a,const auto& b){return a.first>b.first;});
                 for(const auto& [when,f]:found){std::string label=f.stem().string();
-                    try{const auto h=replay::demo::read(f,true).header;if(h.clip)label+=" ("+replay::demo::length_text(h.clip->second-h.clip->first)+")";}
+                    try{const auto h=replay::demo::read(f,true).header;if(h.clip)label+=" ("+replay::demo::length_text(h.clip->second-h.clip->first)+")";
+                        // ==== demo files v2 ==== what it was recorded in ("set recorded_in" / "set spot", save_clip): "Party Play: Megapark
+                        // (Session Spot)", "Online: Library Exit (Spot Battle, revert map)"; nothing for free skate
+                        const auto* in=h.setting("recorded_in");
+                        const std::string mode=in&&*in=="party"?"Party Play":in&&*in=="online"?"Online":in&&*in=="career"?"Career challenge":"";
+                        if(!mode.empty()){label+=" - "+mode;
+                            if(const auto* spot=h.setting("spot")){const auto sf=demo_hud::split(*spot);
+                                const std::string title=sf.size()>3&&!sf[3].empty()?sf[3]:sf.size()>1?sf[1]:std::string();
+                                std::string kind=sf.size()>2?sf[2]:std::string();if(sf.size()>4&&sf[4]=="revert")kind+=kind.empty()?"revert map":", revert map";
+                                if(!title.empty())label+=": "+title;if(!kind.empty())label+=" ("+kind+")";}}}
                     catch(const std::exception&){continue;} // not a demo this build reads
                     demo_listed.push_back(f);labels.push_back(label);}
                 std::cout<<"DEMO_EDITOR Load Demo: "<<labels.size()<<" demo(s) in "<<demos_folder().string()<<'\n';
@@ -15787,7 +15858,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         return "This demo was recorded on "+std::filesystem::path(f.header.map).stem().string()+". Load that map and play it there? Your game loads again.";
                     try{auto frames=replay::decode_track(f.track);
                         std::cout<<"DEMO load asked in the editor: "<<file.string()<<" ("<<frames.size()<<" recorded frames, in this game)\n";
-                        editor_demo_pending=EditorDemoPending{file,std::move(frames),f.header,f.rows.size(),std::move(f.rows)};}
+                        editor_demo_pending=EditorDemoPending{file,std::move(frames),f.header,f.rows.size(),std::move(f.rows),std::move(f.notes)};}
                     catch(const std::exception& e){editor_messages.push_back("This demo's recorded frames cannot be read: "+std::string(e.what()));}
                     return {};}
                 g_demo_load_request=file;demo_load_requested=true; // the frame loop ends here; the main loop plays it (the game loads again)
@@ -15858,7 +15929,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(f.header.map!=options.map.filename().string())
                         return "This project was recorded on "+std::filesystem::path(f.header.map).stem().string()+": go there first (Free Skate > Locations), then open it";
                     try{auto frames=replay::decode_track(f.track);
-                        editor_demo_pending=EditorDemoPending{file,std::move(frames),f.header,f.rows.size(),std::move(f.rows)};}
+                        editor_demo_pending=EditorDemoPending{file,std::move(frames),f.header,f.rows.size(),std::move(f.rows),std::move(f.notes)};}
                     catch(const std::exception& e){return "Its recorded frames cannot be read: "+std::string(e.what());}
                     std::cout<<"STUDIO project ride: "<<file.string()<<'\n';
                     return {};};
@@ -18953,6 +19024,48 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     menu->pad_triggers={std::max(menu->pad_triggers[0],menu_test_pad.lt),std::max(menu->pad_triggers[1],menu_test_pad.rt)};}
                 menu->park_edit().trace_keys=!menu_inputs.empty(); // the editors' key-code trace for the controls tests
                 menu->set_challenge_active(mission_host&&mission_host->follow_active());
+                { // ==== demo files v2: the HUD a demo keeps ==== (demo_hud.hpp) The Replay Editor with its HUD row On: the HUD as the run had it at
+                  // the tick on screen (the demo in it, else this run's history), the trick display from its records. A played online demo: the
+                  // round's HUD from the file (the round is not here). Else, while the run is recorded, this frame's HUD is noted where it changed.
+                    demo_hud::Screens hud_screens;
+                    hud_screens.dpo=menu->hud_dpo_screen();hud_screens.board=menu->hud_leaderboard_screen();hud_screens.timer=menu->hud_timer_screen();
+                    hud_screens.central=menu->hud_central_screen();hud_screens.countdown=menu->hud_countdown_screen();hud_screens.letters=menu->hud_throwmes_screen();
+                    hud_screens.banner=menu->hud_spotfound_screen();hud_screens.hom=menu->hud_homscoring_screen();
+                    hud_screens.trick_hidden=[&]{return menu->trick_display_hidden();};hud_screens.set_trick_hidden=[&](bool hidden){menu->set_trick_display_hidden(hidden);};
+                    hud_screens.sound=[&](std::uint32_t cue){menu->queue_fe_sound(cue);};
+                    menu->set_demo_playing(demo_round_playing()&&!demo_render&&!demo_verify);
+#if defined(SKATE3_HAS_MISSIONS)
+                    const bool hud_party_live=party&&party->running(),hud_round_live=hud_party_live||(online_host&&online_host->running());
+#else
+                    const bool hud_party_live=false,hud_round_live=false;
+#endif
+                    if(menu->replay_active()&&menu->replay_hud()){
+                        const auto t=menu->replay_editor().shown_tick();
+                        const std::span<const replay::demo::Note> hud_notes=editor_demo_file?std::span<const replay::demo::Note>(editor_demo_notes):std::span<const replay::demo::Note>(history.notes());
+                        const int hud_source=editor_demo_file?2:1;
+                        if(std::exchange(hud_playback_shown,false)){hud_tape_play.clear(hud_screens);}
+                        // a party or an online round still going on keeps its HUD on those movies (it sets them every frame): the round's
+                        // HUD as it is now, the trick display as it was
+                        if(!hud_round_live)hud_tape_play.seek(hud_source,hud_notes,t,hud_screens);
+                        else if(hud_tape_play.active())hud_tape_play.clear(hud_screens);
+                        if(auto* td=menu->trick_display_screen();td&&score_feed.loaded()){
+                            const auto feed=hud_trick_play.seek(hud_source,hud_notes,t);
+                            if(feed.reset){score_feed.watched_reset();hud_editor_input={};if(feed.steps.empty())td->publish(hud_editor_input,{});}
+                            const auto hud_name_before=hud_editor_input.localized_trick_name;
+                            for(const auto& hud_step:feed.steps){assets::TrickDisplayEvents ev{};if(score_feed.watched_step(hud_step,hud_editor_input,ev))td->publish(hud_editor_input,ev);}
+                            if(hud_editor_input.localized_trick_name!=hud_name_before)std::cout<<"DEMO_EDITOR trick display at tick "<<t<<": \""<<hud_editor_input.localized_trick_name<<"\" "<<hud_editor_input.sequence_score<<'\n';}
+                        if(!std::exchange(hud_editor_shown,true))std::cout<<"DEMO_EDITOR HUD shown from the "<<(editor_demo_file?"demo's":"run's")<<" notes ("<<hud_notes.size()<<")\n";
+                    }else if(std::exchange(hud_editor_shown,false)){ // the editor left (or its HUD row Off): this game's own HUD again
+                        hud_tape_play.clear(hud_screens);hud_trick_play.clear();score_feed.watched_reset();hud_editor_input={};
+                        if(auto* td=menu->trick_display_screen())td->publish(hud_input,{});
+                    }else if(demo_round_playing()&&demo_round_play.online&&!hud_party_live){
+                        hud_tape_play.seek(3,demo_file->notes,demo_tick,hud_screens);hud_playback_shown=true;
+                    }else{
+                        if(std::exchange(hud_playback_shown,false))hud_tape_play.clear(hud_screens);
+                        if(history.on()&&!demo_round_playing()&&!menu->replay_active())
+                            hud_tape_rec.sample(hud_screens,demo_tick,[&](std::string kind,std::string value){history.note(replay::demo::Note{demo_tick,std::move(kind),std::move(value)});});
+                    }
+                }
                 { // ==== controller cam ==== the inputs of the tick on screen: the editor's playhead (the rows of the demo in it, else this
                   // run's history), a rendered demo's last tick (as the HUD, the frame before this frame's ticks)
                     const replay::demo::Row* row=nullptr;
@@ -20074,7 +20187,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(menu&&editor_demo_pending){ // ==== demo player ==== a demo's recorded frames into the editor (Load Demo), this game as it is
                 auto pending=std::move(*editor_demo_pending);editor_demo_pending.reset();
                 if(menu->show_in_editor(std::move(pending.frames))){
-                    editor_demo_file=pending.file;editor_demo_clip=pending.header.clip;editor_demo_rows=pending.rows;editor_demo_inputs_rows=std::move(pending.inputs);
+                    editor_demo_file=pending.file;editor_demo_clip=pending.header.clip;editor_demo_rows=pending.rows;editor_demo_inputs_rows=std::move(pending.inputs);editor_demo_notes=std::move(pending.notes);
                     auto& model=menu->replay_editor().model;model.render_video=[&]{menu->open_render_settings();};model.validate=editor_demo_validate;model.view_inputs=editor_demo_inputs;
                     std::cout<<"DEMO_EDITOR shows "<<pending.file.string()<<" from its recorded frames\n";}
                 else{editor_messages.push_back("This demo's recorded frames could not be shown");if(auto* sc=menu->replay_editor().screen)sc->clear_pending_take();}}
@@ -20083,7 +20196,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(!demo_editor_armed&&demo_tick>=clip_start){demo_editor_armed=true;auto& recorder=menu->replay_editor().recorder;
                     recorder.clear();recorder.set_capacity(static_cast<std::size_t>(demo_file->rows.size()-clip_start)+120);}
                 if(demo_done&&!demo_editor_opened){demo_editor_opened=true;
-                    editor_demo_file=*demo_play_path;editor_demo_clip=demo_file->header.clip;editor_demo_rows=demo_file->rows.size();editor_demo_inputs_rows=demo_file->rows;
+                    editor_demo_file=*demo_play_path;editor_demo_clip=demo_file->header.clip;editor_demo_rows=demo_file->rows.size();editor_demo_inputs_rows=demo_file->rows;editor_demo_notes=demo_file->notes;
                     auto& model=menu->replay_editor().model;
                     model.render_video=[&]{menu->open_render_settings();};model.validate=editor_demo_validate;model.view_inputs=editor_demo_inputs; // the editor menu's Render Video / Validate / View Inputs
                     if(!menu->open_replay_editor())std::cout<<"DEMO_EDITOR could not open (no editor movie or no recording)\n";}
@@ -20101,6 +20214,17 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(!loaded&&test_load>=0&&menu->replay_active()&&model.demo_list&&model.load_demo){loaded=true;model.demo_list();
                     const auto question=model.load_demo(test_load,false);if(!question.empty())std::cout<<"DEMO_EDITOR test: Load Demo asks: "<<question<<'\n';}
                 shown=editor_demo_file&&menu->replay_active()?shown+1:0;
+                { // ==== the HUD a demo keeps ==== SKATE3_TEST_EDITOR_HUD=0 turns the editor's HUD row Off; SKATE3_TEST_EDITOR_SHOT=<png> takes a
+                  // picture of the editor once it has been open 90 frames (a demo's, or this run's own)
+                    static const int test_editor_hud=env_int("SKATE3_TEST_EDITOR_HUD");
+                    static bool hud_set=false,shot_taken=false;static std::uint64_t open_frames=0;
+                    if(!hud_set&&test_editor_hud>=0){hud_set=true;menu->set_replay_hud(test_editor_hud==1);}
+                    open_frames=menu->replay_active()?open_frames+1:0;
+                    if(!shot_taken&&open_frames>90){shot_taken=true;char* e=nullptr;std::size_t n=0;
+                        if(_dupenv_s(&e,&n,"SKATE3_TEST_EDITOR_SHOT")==0&&e&&*e){viewer.request_screenshot(std::filesystem::path(e));
+                            std::cout<<"DEMO_EDITOR test: picture of the editor (HUD "<<(menu->replay_hud()?"on":"off")<<", tick "<<menu->replay_editor().shown_tick()<<") into "<<e<<'\n';}
+                        std::free(e);}
+                }
                 if(!validated&&test_validate==1&&shown>30&&model.validate){validated=true;model.validate();}
                 if(!rendered&&shown>60&&!render_job){rendered=true;char* e=nullptr;std::size_t n=0;
                     if(_dupenv_s(&e,&n,"SKATE3_TEST_DEMO_RENDER")==0&&e){unsigned w=0,h=0,f=0;double a=0.,b=1.;
@@ -23345,6 +23469,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         g_render_video_asked=nullptr; // ==== demo render ==== (it holds this run's state)
         if(menu){auto& model=menu->replay_editor().model;model.render_video=nullptr;model.demo_list=nullptr;model.load_demo=nullptr;model.validate=nullptr;model.view_inputs=nullptr;model.take_message=nullptr;
             model.controller_cam=nullptr;model.set_controller_cam=nullptr;menu->set_controller_input(std::nullopt); // (as do these: a carried menu outlives the run)
+            model.hud=nullptr;model.set_hud=nullptr;menu->set_demo_playing(false); // ==== the HUD a demo keeps ====
             model.save_replay=nullptr;model.replay_list=nullptr;model.load_replay=nullptr; // ==== replay studio ==== (they hold this run's locals)
             if(auto* st=menu->replay_editor().studio.get()){st->links.save_project=nullptr;st->links.open_demo=nullptr;st->links.render_video=nullptr;st->links.normal_take=nullptr;st->links.open_take=nullptr;}}
         if(validate_job){TerminateProcess(validate_job->process,1);close_headless(*validate_job);validate_job.reset();} // ==== demo validate ==== a check still running goes with the run

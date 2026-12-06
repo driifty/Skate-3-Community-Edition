@@ -187,6 +187,20 @@ int main() {
             h.begin(header);
             check(h.notes().empty(), "a new run's history has no round events");
         }
+        { // the HUD's notes before a clip: per kind only from its last full value on (a '+' value changes the one before it)
+            demo::History h;
+            h.begin(header);
+            for (int i = 0; i < 10; ++i) h.record(rows[static_cast<std::size_t>(i)]);
+            const std::vector<demo::Note> all{{0, "hud_dpo", "1|0|0|#|0|1"}, {1, "hold", "1"}, {1, "hud_trick", "k 1,2"}, {2, "hud_dpo", "-"},
+                                              {3, "hud_trick", "+0=5"}, {4, "hud_trick", "k 7,8"}, {4, "hud_trick", "+1=9"}, {6, "hud_dpo", "1|5|0|#|0|1"},
+                                              {7, "hud_trick", "+0=6"}};
+            for (const auto& n : all) h.note(n);
+            const auto c = h.copy_clip(5, 10);
+            const std::vector<demo::Note> kept{{1, "hold", "1"}, {2, "hud_dpo", "-"}, {4, "hud_trick", "k 7,8"}, {4, "hud_trick", "+1=9"},
+                                               {6, "hud_dpo", "1|5|0|#|0|1"}, {7, "hud_trick", "+0=6"}};
+            check(c && c->notes == kept, "a clip keeps of the HUD notes before it only what its first tick shows, the round events all");
+            check(h.notes().size() == all.size(), "the history itself keeps them all");
+        }
         check(clip.track == track, "the presentation track comes back");
         check(demo::read(v2, true).rows.empty() && demo::read(v2, true).header == clip_header, "v2 header only: no rows");
         const auto raw_ticks = demo::encode_rows(rows, clip_header.clip, 60);

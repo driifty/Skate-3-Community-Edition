@@ -31,6 +31,7 @@ HudThrowMesScreen::HudThrowMesScreen(std::shared_ptr<const AptMovieContext> movi
 }
 std::uint32_t HudThrowMesScreen::message(int letters, bool skate_mode, bool local_player) {
     if (!is_open()) return 0;
+    ++serial_; last_letters_ = letters; last_skate_ = skate_mode; last_local_ = local_player; // ==== demo files v2 ====
     // 0x826692F8: data+12 (ShowSkateMessage's 3rd argument, default true) -> SetState(n), else SetState(n + 5) (1-Up's letters)
     set_state(skate_mode ? letters : letters + 5);
     if (skate_mode) return letters >= 5 ? 0x5221C726u : 0x4490DB56u;

@@ -547,6 +547,13 @@ public:
     // ==== Party Play ==== HUD2.Show('main', TrickDisplayHUD, on): S.K.A.T.E. hides the trick display (trick text, score, multiplier)
     // for the whole game; its movie neither updates nor draws while hidden (the component's update stops, research/PARTY_PLAY.md 14)
     void set_trick_display_hidden(bool hidden){trick_display_hidden_=hidden;}
+    bool trick_display_hidden()const{return trick_display_hidden_;} // ==== demo files v2 ==== the HUD a demo keeps (demo_hud.hpp)
+    // ==== demo files v2 ==== the Replay Editor's "HUD" row (user 2026-12-06: "toggle UI on/off in replay playback"): the game's HUD over
+    // the replay as it was at the tick on screen (main.cpp puts it on the movies from the run's notes, demo_hud.hpp). On by default; a
+    // played demo's frames (before its editor opens) follow it too.
+    void set_replay_hud(bool on){replay_hud_=on;}
+    bool replay_hud()const{return replay_hud_;}
+    void set_demo_playing(bool on){demo_playing_=on;}
     // ==== Party Play ==== the gFETrickGuideGestures name of a scoring_trick's first input (TrickButtonInputs Hash_03ACC9F200807B87
     // [0], 58 / 59 -> none), read from db.big at run time; "" when the trick or the field is missing
     std::string trick_gesture(std::string_view identifier){
@@ -1772,32 +1779,36 @@ public:
         // leaderboard behind "Player 2 ready!" though spot_battle never hides it) Party Play's ready screen, FE state 32.
         // The end-of-challenge result too (FrontEnd.OpenContinueRetryDialog -> PushState(4) FrontEndState_EndChallengeOptions, OnEnter
         // 825F0CE8 clears the central HUD; the retail capture has no objective card, timer or trick display under the card).
-        const bool hud_off=pause_fe->active()||(party_start_&&party_start_->is_open())||std::exchange(party_nis_,false)||end_challenge_active();
+        // ==== demo files v2 ==== the Replay Editor with its HUD row On: the HUD a demo keeps (demo_hud.hpp) over the replay, under the
+        // editor's own screens; the HUD the run did not keep (career cards, the event log ...) stays off there. A played demo with the
+        // row Off: no HUD.
+        const bool editor_hud=replay_active()&&replay_hud_&&!render_over_editor_;
+        const bool hud_off=!editor_hud&&(pause_fe->active()||(party_start_&&party_start_->is_open())||std::exchange(party_nis_,false)||end_challenge_active()||(demo_playing_&&!replay_hud_));
         if(!loading_outro)party_black(party_fade_[0]); // ==== Party Play ==== the challenge effect fade, under the HUD (set_party_fade)
         if(trick_display&&hud&&!hud_off&&!loading_outro&&!trick_display_hidden_){trick_display->update(dt);trick_display->render(pause_vertices,pause_batches);}
         if(hud_central&&!hud_off&&!loading_outro){hud_central->update(dt);hud_central->render(pause_vertices,pause_batches);} // central challenge messages
-        if(killed_it_&&!hud_off&&!loading_outro){killed_it_->update(dt);killed_it_->render(pause_vertices,pause_batches);} // ==== career chain ==== KILLED IT stamp
-        if(owned_it_&&!hud_off&&!loading_outro){owned_it_->update(dt);owned_it_->render(pause_vertices,pause_batches);} // ==== career story ==== OWNED crest
-        if(hud_objective&&!hud_off&&!loading_outro){hud_objective->update(dt);hud_objective->render(pause_vertices,pause_batches);} // original bottom-right challenge objective card
-        if(hud_distance&&!hud_off&&!loading_outro){hud_distance->update(dt);hud_distance->render(pause_vertices,pause_batches);} // original distance meter movie
+        if(killed_it_&&!hud_off&&!editor_hud&&!loading_outro){killed_it_->update(dt);killed_it_->render(pause_vertices,pause_batches);} // ==== career chain ==== KILLED IT stamp
+        if(owned_it_&&!hud_off&&!editor_hud&&!loading_outro){owned_it_->update(dt);owned_it_->render(pause_vertices,pause_batches);} // ==== career story ==== OWNED crest
+        if(hud_objective&&!hud_off&&!editor_hud&&!loading_outro){hud_objective->update(dt);hud_objective->render(pause_vertices,pause_batches);} // original bottom-right challenge objective card
+        if(hud_distance&&!hud_off&&!editor_hud&&!loading_outro){hud_distance->update(dt);hud_distance->render(pause_vertices,pause_batches);} // original distance meter movie
         if(hud_timer_&&!hud_off&&!loading_outro){hud_timer_->update(dt);hud_timer_->render(pause_vertices,pause_batches);} // original challenge timer movie
         if(rec_dot_&&rec_time_&&!loading_outro){ // ==== demo files v2 ==== the recording marker (over menus too: the recording goes on)
             rec_dot_->update(dt);rec_dot_->render(pause_vertices,pause_batches);rec_time_->update(dt);rec_time_->render(pause_vertices,pause_batches);}
         if(hud_leaderboard_&&!hud_off&&!loading_outro){hud_leaderboard_->update(dt);hud_leaderboard_->render(pause_vertices,pause_batches);} // ==== Party Play ==== leaderboard
-        if(contest_leaderboard_&&!hud_off&&!loading_outro){contest_leaderboard_->update(dt);contest_leaderboard_->render(pause_vertices,pause_batches);} // ==== career story ==== the standings box
-        if(contest_dpo_&&!hud_off&&!loading_outro){contest_dpo_->update(dt);contest_dpo_->render(pause_vertices,pause_batches);} // ==== career story ==== the DPO box
-        if(hud_abd_&&hud_abd_->showing()&&!hud_off&&!loading_outro){hud_abd_->update(dt);hud_abd_->render(pause_vertices,pause_batches);} // ==== Party Play ==== S.K.A.T.E. column
+        if(contest_leaderboard_&&!hud_off&&!editor_hud&&!loading_outro){contest_leaderboard_->update(dt);contest_leaderboard_->render(pause_vertices,pause_batches);} // ==== career story ==== the standings box
+        if(contest_dpo_&&!hud_off&&!editor_hud&&!loading_outro){contest_dpo_->update(dt);contest_dpo_->render(pause_vertices,pause_batches);} // ==== career story ==== the DPO box
+        if(hud_abd_&&hud_abd_->showing()&&!hud_off&&!editor_hud&&!loading_outro){hud_abd_->update(dt);hud_abd_->render(pause_vertices,pause_batches);} // ==== Party Play ==== S.K.A.T.E. column
         if(hud_dpo_&&hud_dpo_->showing()&&!hud_off&&!loading_outro){hud_dpo_->update(dt);hud_dpo_->render(pause_vertices,pause_batches);} // ==== Party Play ==== DPO bar
         if(hud_homscoring_&&!hud_off&&!loading_outro){hud_homscoring_->update(dt);hud_homscoring_->render(pause_vertices,pause_batches);} // ==== Party Play ==== HoM score (plays its outro)
         if(hud_throwmes_&&!hud_off&&!loading_outro){hud_throwmes_->update(dt);hud_throwmes_->render(pause_vertices,pause_batches);} // ==== Party Play ==== letters (the movie hides itself)
-        if(hud_voting_&&!hud_off&&!loading_outro){hud_voting_->update(dt);hud_voting_->render(pause_vertices,pause_batches);} // ==== online ==== the vote on a run
-        if(hud_eventlog_){hud_eventlog_->update(dt);if(hud_eventlog_->lines()&&!hud_off&&!loading_outro)hud_eventlog_->render(pause_vertices,pause_batches);} // ==== online ==== the event log (its lines time out under a pause too)
+        if(hud_voting_&&!hud_off&&!editor_hud&&!loading_outro){hud_voting_->update(dt);hud_voting_->render(pause_vertices,pause_batches);} // ==== online ==== the vote on a run
+        if(hud_eventlog_){hud_eventlog_->update(dt);if(hud_eventlog_->lines()&&!hud_off&&!editor_hud&&!loading_outro)hud_eventlog_->render(pause_vertices,pause_batches);} // ==== online ==== the event log (its lines time out under a pause too)
         if(hud_countdown_){if(!hud_off&&!loading_outro){hud_countdown_->update(dt);hud_countdown_->render(pause_vertices,pause_batches);} // ==== Party Play ==== 3-2-1-GO
             for(const auto& cue:std::exchange(hud_countdown_->sounds,{}))dispatch_sound(cue);}
-        if(hud_spotfound_){if(!pause_fe->active()&&!loading_outro){hud_spotfound_->update(dt);hud_spotfound_->render(pause_vertices,pause_batches);} // ==== Party Play ==== spot intro banner
+        if(hud_spotfound_){if((!pause_fe->active()||editor_hud)&&!(demo_playing_&&!replay_hud_)&&!loading_outro){hud_spotfound_->update(dt);hud_spotfound_->render(pause_vertices,pause_batches);} // ==== Party Play ==== spot intro banner
             for(const auto& cue:std::exchange(hud_spotfound_->sounds,{}))dispatch_sound(cue);}
-        if(hud_tutorial_&&!hud_off&&!loading_outro){hud_tutorial_->update(dt);hud_tutorial_->render(pause_vertices,pause_batches);} // ==== career chain ==== tutorial callout
-        if(!hud_off&&!loading_outro)for(const auto& a:chase_arrows_){ // ==== peds ==== ChaseArrowMan: RenderOnScreenArrow 825E31F8 / RenderOffScreenArrow 825E2DF0
+        if(hud_tutorial_&&!hud_off&&!editor_hud&&!loading_outro){hud_tutorial_->update(dt);hud_tutorial_->render(pause_vertices,pause_batches);} // ==== career chain ==== tutorial callout
+        if(!hud_off&&!editor_hud&&!loading_outro)for(const auto& a:chase_arrows_){ // ==== peds ==== ChaseArrowMan: RenderOnScreenArrow 825E31F8 / RenderOffScreenArrow 825E2DF0
             // the quad hangs below its anchor, its corners turned by pi (RotatePoint): the picture upside down (uv turned over)
             const float hw=a.size*.5f,h=a.size,c=std::cos(a.angle),s=std::sin(a.angle);
             const float corners[6][4]={{-hw,0.f,1.f,1.f},{hw,0.f,0.f,1.f},{hw,h,0.f,0.f},{-hw,0.f,1.f,1.f},{hw,h,0.f,0.f},{-hw,h,1.f,0.f}};
@@ -4301,6 +4312,7 @@ private:
     std::unique_ptr<assets::HudDpoScreen> hud_dpo_;              // ==== Party Play ==== hud2/dpo
     std::unique_ptr<assets::HudHomScoringScreen> hud_homscoring_; // ==== Party Play ==== hud2/homscoring
     bool trick_display_hidden_=false;                            // ==== Party Play ==== HUD2.Show('main', TrickDisplayHUD, false)
+    bool replay_hud_=true,demo_playing_=false;                   // ==== demo files v2 ==== the Replay Editor's HUD row; a demo's rows play
     std::map<std::string,std::string,std::less<>> trick_gestures_; // ==== Party Play ==== trick_gesture's cache
     std::unique_ptr<assets::HudVotingScreen> hud_voting_; // ==== online ==== hud2/hudonlinevoting
     std::unique_ptr<assets::HudEventLogScreen> hud_eventlog_; // ==== online ==== hud2/hud_online_eventlog2

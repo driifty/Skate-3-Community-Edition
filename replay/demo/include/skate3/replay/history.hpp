@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <ctime>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -80,7 +81,21 @@ public:
     };
     std::optional<ClipCopy> copy_clip(std::uint64_t from, std::uint64_t to) const {
         if (!on_ || to <= from || to > rows_.size()) return std::nullopt;
-        ClipCopy c{header_, std::vector<Row>(rows_.begin(), rows_.begin() + static_cast<std::ptrdiff_t>(to)), events_, notes_};
+        ClipCopy c{header_, std::vector<Row>(rows_.begin(), rows_.begin() + static_cast<std::ptrdiff_t>(to)), events_, {}};
+        // The HUD's notes ("hud_*", the HUD a demo keeps) before the clip: only what its first tick still shows, per kind from the
+        // last full value on (a value starting '+' changes the one before it). The other notes all (a re-run needs them).
+        std::map<std::string, std::size_t> hud_from;
+        for (std::size_t i = 0; i < notes_.size(); ++i)
+            if (notes_[i].tick < from && notes_[i].kind.starts_with("hud_") && !notes_[i].value.starts_with('+')) hud_from[notes_[i].kind] = i;
+        c.notes.reserve(notes_.size());
+        for (std::size_t i = 0; i < notes_.size(); ++i) {
+            const auto& n = notes_[i];
+            if (n.tick < from && n.kind.starts_with("hud_")) {
+                const auto at = hud_from.find(n.kind);
+                if (at == hud_from.end() || i < at->second) continue;
+            }
+            c.notes.push_back(n);
+        }
         c.header.clip = std::make_pair(from, to);
         if (taint_ && taint_->first < to) c.header.unverifiable = taint_->second;
         return c;

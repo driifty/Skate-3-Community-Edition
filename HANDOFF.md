@@ -1,3 +1,22 @@
+DEMOS KEEP WHAT THEY WERE RECORDED IN (PARTY PLAY / ONLINE, THE SPOT, REVERT MAP / SESSION SPOT) AND THEIR HUD; REPLAY EDITOR "HUD:
+  ON / OFF" (2026-12-06, branch `demo-playback`, same worktree; user: "the demos need to keep track of if they are recorded in a
+  PP/online and maps type like revert maps or session" (revert map = the comp players' word for a spot like Library Exit: the trick
+  banks at its landing even into a manual), "make sure its got the ui ... where it shows the cumulative score", "add in the options
+  menu to toggle UI on/off in replay playback"). Details: research/DEMO_FILES.md "What a run was in, and its HUD"; docs/DEMOS.md.
+- Round events score_rules (the score feed's manuals / multiplier rules: a playback uses the file's) and spot (party / online /
+  career, challenge, kind, title, revert); header `set recorded_in` / `set spot` at save; Load Demo's list: "... - Online: Library
+  Exit (Spot Battle, revert map)", "- Party Play: Megapark (Session Spot)".
+- The HUD a demo keeps: tools/deck_viewer/demo_hud.hpp (hud_* notes once a frame from the HUD movies, getters added in assets; the
+  trick display as hud_trick records per tick). A played / rendered online demo shows its round's HUD from the file (Party Play
+  re-runs its own); the Replay Editor's new menu row "HUD: On / Off" (default On) draws the HUD as it was at the tick on screen
+  (a demo's notes or this run's own); a demo playing with it Off draws none.
+- RUN (hidden, local skate2-server for online): online Session Spot Megapark VERIFIED 7322, its render shows "Score 1,252 / 424",
+  the board, timer, "Round 3" and the 3-2-1; its editor (HUD On) "0 / 1,252" + board, (Off) none; the editor's trick display fed
+  from the file ("Varial Kickflip"); Party Play Session Spot VERIFIED 7322; online Library Exit VERIFIED 7322; plain free skate
+  VERIFIED 2521; the user's repaired run VERIFIED 3360; ctest 244/244 (+ a clip HUD-note pruning check in demo_file_tests).
+- FOUND, not changed: online Spot Battles run on Skate 2's script, which keeps manuals connecting: online Library Exit is not a
+  revert map in play (score_rules 1 0; Party Play's is 0 0). Its label still says revert map (the spot's own rule).
+
 ONLINE RUNS PLAY BACK: A ROUND'S HOLD, TELEPORTS, LIMIT, SET AND PLAY AREA ARE IN THE DEMO; RENDER PROGRESS ENDS (2026-12-06, branch
   `demo-playback` from CE main db077d37, worktree ..\.CLAUDE WORKSPACES\skate3-ce-demo-playback; user: "playback of runs failed this
   clip is not cheated and yet failed anyway", "when rendering it gets stuck on the last 2-5 seconds", "the desync seems to happen
