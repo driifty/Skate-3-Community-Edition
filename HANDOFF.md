@@ -12,10 +12,14 @@ ONLINE REVERT MAPS ARE COMMUNITY EDITION ONLY (2026-12-06, branch `online-revert
 - Later the same day (user: "remerge from main as online and party play have the like black screen drops where after the 3 2 1 it
   gives about 2 seconds before finishing"): CE main b9195e02 merged (through demo-playback). Main has no change to a turn's end:
   the "blackscreen drop" (2.0 s after the turn's time, then a 0.5 s fade) is TU3's spot_battle script, already in Party Play (60
-  frames of end_turn) and now in the revert maps online (TU3's graph); the shared games on Skate 2's script go from end_turn to the
-  next countdown at once (as in main). Online demos now keep the black (demo-playback cf9d1e3b).
+  frames of end_turn) and now in the revert maps online (TU3's graph). The shared Skate 3 spots on Skate 2's script run the Skate
+  2 Rust port's own Skate 3 rule for it (script_fixes.rs SKATE3_SOURCE, in missions/src/skate2_challenge.cpp verbatim: the 2 s
+  EndRunTimerID before end_turn, then FadeOut 0.5 s), as Wispp's 0.3.6 does; Skate 2's own San Vanelona places have none. The user
+  then: "keep the blackscreen only for skate 3": nothing changed. Online demos now keep the black (demo-playback cf9d1e3b).
 - Online rounds on TU3's graph had Hall of Meat's bail visuals on in every game: the first revert-map render showed a Hall of Meat
   score on a bail. Now only in a Hall of Meat, as Party Play (92a1f2f0); re-run: none shown, VERIFIED 7321.
+- State: merged into CE main on the user's "merge it all into main" (2026-12-06: online-revert-maps 070d959f, after demo-playback
+  6d5186bb). Not pushed. Test folder `.TESTING BUILDS\Skate 3 Community Edition - Demo Playback` = build 469734 (the same tree).
 
 DEMOS KEEP WHAT THEY WERE RECORDED IN (PARTY PLAY / ONLINE, THE SPOT, REVERT MAP / SESSION SPOT) AND THEIR HUD; REPLAY EDITOR "HUD:
   ON / OFF" (2026-12-06, branch `demo-playback`, same worktree; user: "the demos need to keep track of if they are recorded in a
