@@ -1778,6 +1778,12 @@ rule off (research/SCORING_1TO1.md "manuals_are_connectors"; Library Exit and th
   the round runs TU3's graph with the record's rule (online_challenge.hpp begin: `manuals_connect_ = manuals_rule_`). The game log
   names them: "ONLINE revert maps kept Community Edition only ...". Session Spots, the DLC spots, S.K.A.T.E. and Hall of Meat set no
   rule and stay shared.
+- The turn's "blackscreen drop" (TU3's spot_battle: a 2.0 s timer after the turn's time, then a 0.5 s fade, end_turn) comes with
+  TU3's graph: a revert map has it online as in Party Play (end_turn ~2 s before the next countdown). The shared games on Skate 2's
+  script go from end_turn to the next countdown in one tick (as before; changing that alone would part from the Skate 2 players).
+- Hall of Meat's bail visuals in an online round on TU3's graph: on only in a Hall of Meat (types 31 / 33), as Party Play starts
+  them. They were on for every TU3 game, so a revert map's Spot Battle (and a custom map's boxes, Skate 1's battles) showed a Hall
+  of Meat score on each bail (seen in the first revert-map run's render).
 
 ## Not done / open
 

@@ -441,7 +441,12 @@ public:
                 trick_pattern_.reset();
                 manuals_connect_ = hom_visuals_ = true;
                 pending_votes_.clear();
-            } else manuals_connect_ = manuals_rule_.value_or(true); // ==== manuals connect ==== the challenge's rule (TU3 8256C840)
+            } else {
+                manuals_connect_ = manuals_rule_.value_or(true); // ==== manuals connect ==== the challenge's rule (TU3 8256C840)
+                // Hall of Meat's bail visuals (its score over a bail) only in a Hall of Meat, as Party Play's context starts them (the
+                // round set them on for every TU3 game: a revert map's Spot Battle showed a Hall of Meat score on each bail, 2026-12-06)
+                hom_visuals_ = challenge_.type == 31 || challenge_.type == 33;
+            }
             for (auto& s : seats_) s.coder = net::FactsCoder(scope_); // ==== online facts ==== the round's scope
             local_coder_ = net::FactsCoder(scope_);
             local_ = local;
