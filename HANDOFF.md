@@ -36,10 +36,11 @@ ONLINE: OTHER PLAYERS MOVE ON THIS GAME'S FRAME CLOCK, THE FRAMES CARRY THE TICK
   catches and flick-outs went as "no trick"), the pop's strength (jump_fraction), the air time, the foot landing bucket and the feet's
   velocities, and this port's own "board is dark" flag in a spare flag bit; the heard skater's Contacts takes the dark flag, the trick
   name and the launch strength. RUN: this port to this port, the watcher plays the rider's 8 dark catches, 16 inverted catches and 8
-  flick-out scrapes; the real Skate 2 game accepts the record (22 dark catches beside it, no error). The Skate 2 side is done in
-  the Rust repository's local branch `ce-remote-dark-catch` (23436f9 on 0.3.6, not pushed: the user sends it to Wispp): it reads
-  the bit for a remote skater and sets it from its own Skate 3 physics. RUN, that game beside this port: 0 -> 30 inverted foot
-  catches and 0 -> 15 flick-out scrapes for 15 dark catches. Test build of it: `skate 2 pc\dark catch sounds\skate2-pc.exe`.
+  flick-out scrapes; the real Skate 2 game accepts the record (22 dark catches beside it, no error). A change for the Skate
+  2 port (read the bit for a remote skater, set it from its own Skate 3 physics; 0 -> 30 inverted foot catches, 0 -> 15 flick-out
+  scrapes beside this port) was written, tested and then REMOVED the same day on the user's word ("get rid of the code you wrote
+  for wispp repo we dont need that do we"): no branch, no build, nothing sent to Wispp. A Skate 2 game plays no dark cue for
+  another player; this port plays them for a Skate 2 player from its tricks (below).
 - Footplants (2026-12-06, research/SOUND_PROGRESS.md "footplant sounds", TU3 read): a boneless / no comply has no foot step and no
   jump cloth in TU3 either (NOT CHANGED). The aerial footplant was wrong and is fixed: its step played as the largest landing (the
   landing window was held open by the plant), the jump cloth of the plant's end (sk8_foley 67 / 69 / 71, then 68 / 70 / 72 at the
@@ -48,7 +49,7 @@ ONLINE: OTHER PLAYERS MOVE ON THIS GAME'S FRAME CLOCK, THE FRAMES CARRY THE TICK
 - Against a Skate 2 player (2026-12-06, user: "skate 2 - skate 2 has the dark catch sound works so clearly our client is missing
   something"; research/ONLINE.md "A Skate 2 player's skater against this port's"): two real Skate 2 games measured beside each
   other. A 0.3.6 game plays, for another Skate 2 player's dark catch, the pop, a board hit at the pop, the wheel landing and
-  foot scrapes; no foot catch and no dark cue (those need the Skate 2 branch above). For this port's rider it missed the wheel
+  foot scrapes; no foot catch and no dark cue (those would need a change in the Skate 2 port). For this port's rider it missed the wheel
   landing half the time and the board hit always. FIXED in the sender: the wheels' landing as the audio conditioner publishes it
   (a latch, strength over aud_contacts 3D399FE04952B425), the board-airborne rule (TU3 Air 438), the body impacts' four-frame
   maximum: landings 7 of 15 -> 9 of 9. OPEN: the board hit at a standing pop, because this port's physics reports no deck contact
