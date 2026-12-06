@@ -16,6 +16,10 @@ DEMOS KEEP WHAT THEY WERE RECORDED IN (PARTY PLAY / ONLINE, THE SPOT, REVERT MAP
   VERIFIED 2521; the user's repaired run VERIFIED 3360; ctest 244/244 (+ a clip HUD-note pruning check in demo_file_tests).
 - FOUND, not changed: online Spot Battles run on Skate 2's script, which keeps manuals connecting: online Library Exit is not a
   revert map in play (score_rules 1 0; Party Play's is 0 0). Its label still says revert map (the spot's own rule).
+- Test folder refreshed: build 494352 = 0301799a; gamedata\demos also has University-online-session-spot-megapark.s3demo (a
+  local-server online Session Spot run with its HUD); its skate 3.exe -demo-verify: VERIFIED 7322 and the repaired run 3360. The
+  user's own 13:59 online run there (build 379583, no HUD notes) VERIFIED 38463 on this build.
+- State: committed on `demo-playback`, not merged, not pushed.
 
 ONLINE RUNS PLAY BACK: A ROUND'S HOLD, TELEPORTS, LIMIT, SET AND PLAY AREA ARE IN THE DEMO; RENDER PROGRESS ENDS (2026-12-06, branch
   `demo-playback` from CE main db077d37, worktree ..\.CLAUDE WORKSPACES\skate3-ce-demo-playback; user: "playback of runs failed this
