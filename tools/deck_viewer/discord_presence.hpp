@@ -1,9 +1,10 @@
 #pragma once
 // ==== discord ==== HOST (not a TU3 feature): Discord Rich Presence. While the game runs, the player's Discord profile shows
-// "Playing Skate 3" (the Discord application's name) with the game's icon and, in a playtest build, the build number and a
-// button to join the playtest Discord (user, 2026-11-14: "add discord rpc saying like skate 3 and while were doing playtesting
-// show a link to click to join the discord to test the playtest / include the game icon i gave you for the app / and show the
-// build number").
+// "Playing Skate 3 Community Edition" (the Discord application's name) with the game's icon and, in a playtest build, the build
+// number and a button to join the playtest Discord (user, 2026-11-14: "add discord rpc saying like skate 3 and while were doing
+// playtesting show a link to click to join the discord to test the playtest / include the game icon i gave you for the app / and
+// show the build number"; 2026-12-06: "change the discord rpc so it says Playing Skate 3 Community Edition and have the icon as
+// com_icon": the user renamed the application and set its App Icon, which the member list shows beside the player's name).
 //
 // Discord's local RPC, no library: the Discord app listens on the named pipes \\.\pipe\discord-ipc-0..9. Each message is a
 // frame: opcode (uint32, little-endian), JSON length (uint32), UTF-8 JSON.
@@ -15,7 +16,8 @@
 // Discord clears the activity when the pipe closes or the pid exits. A background thread connects, sets the activity once,
 // answers pings and reconnects every 15 s while Discord is not running (or after it restarts); the game thread only starts it.
 //
-// The application (its name "Skate 3", its icon and the "icon" art asset) is made at discord.com/developers/applications;
+// The application (its name "Skate 3 Community Edition", its App Icon and the "com_icon" art asset; "icon" is the old logo) is made
+// at discord.com/developers/applications;
 // application_id is its Application ID (public, not a secret). Empty = no Discord status.
 // Off with config.ini discord_status = off, with --no-discord, and in --hidden runs (tests) unless --discord.
 #include <windows.h>
@@ -39,10 +41,11 @@
 
 namespace discord_presence {
 
-inline constexpr const char* application_id = "1571188180726579341"; // the user's "Skate 3" app (2026-11-14)
+inline constexpr const char* application_id = "1571188180726579341"; // the user's "Skate 3 Community Edition" app (2026-11-14)
 inline constexpr const char* playtest_invite_url = "https://discord.gg/CKrTgvYRrY";
 inline constexpr const char* playtest_button_label = "Join the playtest Discord"; // Discord allows 32 characters
-inline constexpr const char* large_image_key = "icon";                            // the application's art asset (the game icon)
+inline constexpr const char* large_image_key = "com_icon";                        // the application's art asset (the game icon)
+inline constexpr const char* large_image_text = "Skate 3 Community Edition";      // its hover text
 
 enum Opcode : std::uint32_t { op_handshake = 0, op_frame = 1, op_close = 2, op_ping = 3, op_pong = 4 };
 
@@ -146,12 +149,12 @@ inline std::string text_field(std::string_view json, std::string_view key) {
     return {};
 }
 
-// What the game shows: the icon with "Skate 3" as its hover text and the time played; a playtest build (launch.bat's BUILD_ID)
-// adds "Playtest build N" and the button to the playtest Discord.
+// What the game shows: the icon with "Skate 3 Community Edition" as its hover text and the time played; a playtest build
+// (launch.bat's BUILD_ID) adds "Playtest build N" and the button to the playtest Discord.
 inline Activity game_activity(const std::string& build_id, std::int64_t start_unix) {
     Activity activity;
     activity.large_image = large_image_key;
-    activity.large_text = "Skate 3";
+    activity.large_text = large_image_text;
     activity.start_unix = start_unix;
     if (!build_id.empty()) {
         activity.details = "Playtest build " + build_id;

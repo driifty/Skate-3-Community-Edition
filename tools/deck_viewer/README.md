@@ -2746,14 +2746,17 @@ presets On Screen Help. Menu data comes from `python tools/menus/export_menu_dat
   invented label in a retail screen. `--exposure-key-test FRAME,STEPS` (hidden tests) makes STEPS Up (+) / Down (-) presses
   from that presented frame, one a frame, through the same path. ctest `playtest_config_exposure` covers the read / write.
 - **Discord status (HOST, 2026-11-14, `discord_presence.hpp`; config.ini `discord_status = on / off`, unset = on):** while the
-  game runs, the player's Discord profile shows "Playing Skate 3" with the game icon and the time played; a playtest build
+  game runs, the player's Discord profile shows "Playing Skate 3 Community Edition" with the game icon (the `com_icon` art,
+  2026-12-06) and the time played; a playtest build
   (launch.bat's `BUILD_ID` environment variable, or `--build-id N`) adds "Playtest build N" and a "Join the playtest Discord"
   button (`playtest_invite_url`). No library: Discord's local RPC over `\\.\pipe\discord-ipc-0..9` (handshake, SET_ACTIVITY,
   ping / pong), on a background thread that retries every 15 s while Discord is closed; the status clears when the game
-  exits. The name, icon and the `icon` art asset belong to the Discord application whose Application ID is
+  exits. The name ("Skate 3 Community Edition", renamed by the user 2026-12-06), its App Icon (the small icon beside the
+  player in member lists) and the `com_icon` art asset (`icon` is the old logo) belong to the Discord application whose Application ID is
   `discord_presence::application_id` (empty = no status; the art is `private/branding/skate3-discord-1024.png`, made from
   skate3.ico). `--no-discord` turns it off; a `--hidden` run never sets it unless `--discord`. One `DISCORD` line in the
-  log says what happened. ctest `discord_presence` runs the client against a stand-in Discord on a private pipe.
+  log says what happened. ctest `discord_presence` runs the client against a stand-in Discord on a private pipe. While the
+  game is closed the launcher shows "In the launcher" under the same application (launcher/backend/discord_presence.py).
 - **Online play (HOST, 2026-11-15, `online_play.hpp`, `online_challenge.hpp`, `online/`; research/ONLINE.md):** config.ini
   `online = on` (default off), `online_name`, `online_server` (empty = the build's own), `online_challenge`; or `--online`,
   `--online-name N`, `--online-server HOST:PORT`, `--online-challenge NAME`. The game is a client of the Skate 2 PC port's

@@ -697,6 +697,19 @@ the Props row (create_skater.cpp option 123). Test: `skate3_foreign_cosmetics_te
   with it, then Skate 3's inverse binds). Drehobl's cigarette rides his lip joints (LEFTLOWERLIP / LOWERLIP / LEFTMOUTH, 1 - 2 cm in front of Skate 3's):
   it now sits at the corner of the skater's lips; and the skater's joint table takes a joint's bind from the first part (Equipment before Rostral), so a
   prop with his face binds bent the head's lips toward his.
+- H (**the cigarette's smoke**, 2026-12-06; user: "make the cigerette model thats used in props always have a small smoke effect on it, use
+  a billboard card looping texture so its performant, just find one on the internet"): one camera-facing card a frame at the cigarette's
+  lit end, upright (the smoke rises), turned to the camera about the vertical, 20 x 50 cm, playing a looping flipbook at 24 fps through
+  the retail particle pass (alpha blended, depth tested). The art: Unity Labs' CC0 "CandleSmoke01" flipbook (20 x 4 frames, a thin
+  rising column that loops cleanly: frame 79 -> 0 differs no more than neighbours), `assets/art/fx/cigarette_smoke.png` (credits
+  `assets/art/fx/README.md`), built into the exe (`fx_art_file`); lightened toward white and its alpha x 2.5 at load (the file is a sheer
+  mid grey, alpha median 12 / 255: unchanged it vanished at play distance). The end: `DebugViewer::character_lip_prop_tip` finds, once
+  per character model, the part whose every vertex rides a lip / mouth joint most (the uploaded model's material ids, not names: a CAS
+  part's material is "Retail_<slot>"), its point farthest from those joints' bind positions (6.3 cm from LeftLowerLip on Skate 3's
+  male), and returns it through the joint's current pose. Only the drawn player skater (not Call Skater / online puppets / Free Play
+  pros: the `_prop` recipes' built model puts the cigarette on RIGHT_PROP, the hand). Main.cpp `cigarette_smoke`; diagnostic
+  `SKATE3_LIP_PROP_TRACE=1` lists each part's lip share. Hidden check: the test folder's record.txt with `part Equipment
+  534d024e704b62be 2c7f38170017301a` (the cigarette: marquee model / material), `--saved-skater`.
 - R / I (the hand props): the phone, cameras, can, cup, bottle, pen, crowbar, bolt cutter and horn are skinned to the skater rig's root prop joint
   RIGHT_PROP (bound at the origin; MarqueeSkeletonPres.abin lists LEFT_PROP / RIGHT_PROP, no clips). Skate 3's skater has no such joint (they sat on
   the floor: "nothing drawn"). They ride the right hand with the grip TU3's own clips give that joint in the hand's frame: `skate3_clip_bank_list

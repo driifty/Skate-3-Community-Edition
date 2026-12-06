@@ -27,6 +27,7 @@
 #include "skate3/assets/trick_guide.hpp" // ==== trick guide ==== the stage, ViewScene camera tracks and clips (research/TRICK_GUIDE.md)
 #include "skate3/assets/cas_set.hpp"
 #include "skate3/assets/custom_cosmetics.hpp" // ==== Custom Cosmetics ==== the packs folder (--cosmetics-dir)
+#include "skate3/assets/fx_art.hpp"          // ==== cigarette smoke ==== the smoke flipbook built into the game
 #include "skate3/assets/ropa.hpp" // ==== cloth / hair ==== the ROPA sidecars of the built skaters
 #include "../../viewer/src/character_scene_lighting.hpp"
 #include "graph_skater.hpp"
@@ -1816,6 +1817,54 @@ inline void physics_tick(skate3::viewer::DebugViewer& viewer,const std::string& 
 // ==== particles ==== the retail particle system (research/PARTICLES.md): the catalogue from the user's db.big (particleeffects*,
 // AudioSurfaceMap), the textures from miscboot.big particletextures.rx2, TU3's ParticlePresentation stepped once per game frame.
 // SKATE3_PARTICLES=0 turns it off (HOST A / B switch); SKATE3_PARTICLE_TRACE=1 prints a line per second.
+// ==== cigarette smoke ==== (HOST, user 2026-12-06: "make the cigerette model thats used in props always have a small smoke effect on it,
+// use a billboard card looping texture so its performant") one card a frame at the lit end of the prop worn at the lips (Dan Drehobl's
+// cigarette: DebugViewer::character_lip_prop_tip), standing upright, turned to the camera about the vertical, playing a looping
+// flipbook (assets/art/fx/cigarette_smoke.png: Unity Labs' CandleSmoke01, CC0, 20 x 4 frames) through the retail particle pass
+// (RibbonProgram::particle: alpha blended, depth tested, no depth write). The retail particles step at 30 Hz (every second tick): their
+// last quads are kept here so the card can be added every drawn frame and follow the head smoothly.
+namespace cigarette_smoke {
+inline std::uint32_t texture = ~0u;                      // the flipbook in the ribbon pass's texture table (per scene)
+inline std::vector<skate3::render::RibbonVertex> retail_quads;  // the retail particles' last quads and batches
+inline std::vector<skate3::render::RibbonBatch> retail_batches;
+inline bool shown = false;                                // the last frame sent drew the card
+inline std::optional<std::array<float, 3>> tip;           // the lip prop's lit end the last frame (the 30 Hz particle step adds it too)
+inline constexpr int kColumns = 20, kRows = 4, kFrames = 80;
+inline constexpr double kFps = 24.0;                      // 80 frames: a 3.3 s loop
+inline constexpr float kWidth = 0.2f, kHeight = 0.5f;     // metres: the frame's 51.2 x 128 px (0.4); the smoke column is about a fifth of the
+                                                          // frame's width (~4 cm here): smaller cards drew a line of a pixel or two at play distance
+// The card: its bottom middle at `tip` (the smoke rises from the bottom middle of each frame), its width along the camera's right
+// flattened onto the ground.
+template <class Camera>
+void append(const std::array<float, 3>& tip, const Camera& cam, std::vector<skate3::render::RibbonVertex>& out,
+            std::vector<skate3::render::RibbonBatch>& batches) {
+    const auto right = cam.right();
+    float rx = right.x, rz = right.z;
+    const float len = std::sqrt(rx * rx + rz * rz);
+    if (len < 1e-4f) { rx = 1.f; rz = 0.f; } else { rx /= len; rz /= len; }
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const int frame = static_cast<int>(std::fmod(seconds * kFps, static_cast<double>(kFrames)));
+    const float u0 = static_cast<float>(frame % kColumns) / kColumns, u1 = u0 + 1.f / kColumns;
+    const float v0 = static_cast<float>(frame / kColumns) / kRows, v1 = v0 + 1.f / kRows;
+    const float hx = rx * kWidth * .5f, hz = rz * kWidth * .5f;
+    const auto corner = [&](float side, float up, float u, float v) {
+        skate3::render::RibbonVertex c;
+        c.position[0] = tip[0] + hx * side; c.position[1] = tip[1] + kHeight * up; c.position[2] = tip[2] + hz * side;
+        c.uv[0] = u; c.uv[1] = v;
+        c.colour[0] = c.colour[1] = c.colour[2] = 1.f; c.colour[3] = .9f; // (the flipbook's colour and density are set at load)
+        c.texture = texture;
+        return c;
+    };
+    skate3::render::RibbonBatch batch;
+    batch.first_vertex = static_cast<std::uint32_t>(out.size());
+    batch.program = skate3::render::RibbonProgram::particle;
+    batch.wrapped = false; // (clamped: no bleed from the next frame)
+    const auto bl = corner(-1.f, 0.f, u0, v1), br = corner(1.f, 0.f, u1, v1), tl = corner(-1.f, 1.f, u0, v0), tr = corner(1.f, 1.f, u1, v0);
+    for (const auto& c : {bl, br, tr, bl, tr, tl}) out.push_back(c);
+    batch.vertex_count = 6;
+    batches.push_back(batch);
+}
+} // namespace cigarette_smoke
 namespace particles_rt {
 namespace pr = skate3::viewer::particles;
 inline std::optional<skate3::assets::ParticleCatalog> catalog;
@@ -2266,192 +2315,15 @@ static std::string online_without_lines(const std::string& text,const std::funct
                      <<"; it goes with how it is drawn without them ("<<std::count(out.begin(),out.end(),'\n')<<" lines)\n";
     return out;
 }
-// ==== online ==== custom items between players (online_items.hpp, research/ONLINE.md "Custom items between players"): this game's worn
-// pack items made into containers on a worker (each once), the items other players wear that this game lacks applied on a worker to a
-// copy of the part database that only their skaters are built from (never Edit Skater's), and their skaters rebuilt once they came.
-struct OnlineItemsState {
-    std::shared_ptr<const assets::CasDb> db;                       // this game's database with the received items (null: none yet)
-    std::set<std::uint64_t> received;                              // the keys received and applied
-    std::map<std::uint64_t,online_items::Exchange::Local> made;    // this game's own containers, by key
-    std::vector<std::uint64_t> wear;bool wear_dirty=false;         // the keys this game's look wears
-    std::future<std::vector<online_items::Exchange::Local>> make_job;
-    struct Applied{std::shared_ptr<const assets::CasDb> db;std::vector<std::uint64_t> keys;std::vector<online_items::items::Hash> failed;};
-    std::vector<online_items::Exchange::Ready> pending;
-    std::future<Applied> apply_job;
-    bool set_up=false;
-};
-static OnlineItemsState& online_items_state(){static OnlineItemsState s;return s;}
-// This game's look wears these pack items (the created skater's profile text): their containers are made, then announced.
-static void online_items_wear(const std::string& text){
-    auto& s=online_items_state();
-    auto keys=online_items::worn_pack_keys(text);
-    if(keys!=s.wear){s.wear=std::move(keys);s.wear_dirty=true;}
-    if(!s.wear.empty())std::cout<<"ONLINE custom items: this game's skater wears "<<s.wear.size()<<" pack item(s)\n";
-}
-// The received items a look wears that this game has now (its key changes as they come, so its skater is built again).
-static std::string online_items_suffix(const std::string& text){
-    auto& s=online_items_state();std::string out;
-    for(const auto key:online_items::worn_pack_keys(text))if(s.received.contains(key))out+="+"+online_items::hex16(key);
-    return out.empty()?out:"#items"+out;
-}
-static void online_items_frame(online_play::Session& online){
-    auto& s=online_items_state();
-    auto& exchange=online.items();
-    if(!s.set_up){
-        s.set_up=true;
-        // received items: gamedata\online_items beside the maps folder (the playtest), local\online_items in a dev run
-        const auto online_root=viewer::custom_maps_folder().parent_path();
-        exchange.set_cache_dir((online_root.empty()?std::filesystem::path("local"):online_root)/"online_items");
-        exchange.set_known([](std::uint64_t key){ // what this game has: its own packs' items and the ones received (no part data: ask for none)
-            auto& st=online_items_state();
-            const auto db=st.db?st.db:(cas_live_skater().ready()?cas_live_skater().db():nullptr);
-            return !db||db->materials.contains(key)||db->models.contains(key);});
-    }
-    // this game's own: made on a worker, once each
-    if(s.make_job.valid()&&s.make_job.wait_for(std::chrono::seconds(0))==std::future_status::ready){
-        auto made=s.make_job.get();
-        for(const auto& l:made)s.made[l.key]=l;
-        std::vector<online_items::Exchange::Local> local;
-        for(const auto key:s.wear)if(const auto it=s.made.find(key);it!=s.made.end())local.push_back(it->second);
-        exchange.set_local(std::move(local));
-    }
-    if(s.wear_dirty&&!s.make_job.valid()){
-        s.wear_dirty=false;
-        std::vector<std::uint64_t> todo;for(const auto key:s.wear)if(!s.made.contains(key))todo.push_back(key);
-        s.make_job=std::async(std::launch::async,[todo]{
-            std::vector<online_items::Exchange::Local> out;
-            for(const auto key:todo){
-                std::string why;
-                const auto began=std::chrono::steady_clock::now();
-                if(auto bytes=online_items::make_item(key,why)){
-                    // test aid (HOST): SKATE3_ONLINE_TEST_BAD_ITEM=container sends a broken container under its own hash (the server's
-                    // structure check refuses it), =hash sends other bytes than the hash announced (the server's SHA-256 check refuses them)
-                    char* bad=nullptr;std::size_t bad_n=0;std::string bad_mode;if(_dupenv_s(&bad,&bad_n,"SKATE3_ONLINE_TEST_BAD_ITEM")==0&&bad)bad_mode=bad;std::free(bad);
-                    if(bad_mode=="container"&&bytes->size()>8){(*bytes)[4]=0x7f;std::cout<<"ONLINE test aid: item 0x"<<online_items::hex16(key)<<" goes broken (its version byte)\n";}
-                    online_items::Exchange::Local l;l.key=key;l.hash=online_play::net::sha256(*bytes);
-                    if(bad_mode=="hash"&&!bytes->empty()){(*bytes)[bytes->size()/2]^=0x5a;std::cout<<"ONLINE test aid: item 0x"<<online_items::hex16(key)<<" goes as other bytes than its hash\n";}
-                    l.bytes=std::make_shared<const online_play::net::Bytes>(std::move(*bytes));
-                    std::cout<<"ONLINE custom item 0x"<<online_items::hex16(key)<<": ready to share ("<<l.bytes->size()<<" bytes, "
-                             <<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count()<<" ms)\n";
-                    out.push_back(std::move(l));
-                }else std::cout<<"ONLINE custom item 0x"<<online_items::hex16(key)<<": not shared ("<<why<<")\n";
-            }
-            return out;});
-    }
-    // the other players': applied on a worker to a copy of the database, then their skaters built again
-    for(auto& r:exchange.take_ready())s.pending.push_back(std::move(r));
-    if(s.apply_job.valid()&&s.apply_job.wait_for(std::chrono::seconds(0))==std::future_status::ready){
-        auto applied=s.apply_job.get();
-        if(applied.db)s.db=applied.db;
-        for(const auto& h:applied.failed)exchange.mark_failed(h);
-        for(const auto key:applied.keys){
-            s.received.insert(key);
-            for(const auto user:exchange.wearers(key))online.refresh_look(user);
-        }
-    }
-    if(!s.pending.empty()&&!s.apply_job.valid()&&cas_live_skater().ready()){
-        auto base=s.db?s.db:cas_live_skater().db();
-        s.apply_job=std::async(std::launch::async,[base,todo=std::exchange(s.pending,{}),dir=exchange.cache_dir()]{
-            OnlineItemsState::Applied out;
-            auto db=std::make_shared<assets::CasDb>(*base);
-            std::vector<assets::CustomCosmeticPack> packs;std::vector<const online_items::Exchange::Ready*> from;
-            for(const auto& r:todo){
-                try{packs.push_back(online_items::write_item_pack(r.item,dir/online_items::hash_text(r.hash)));from.push_back(&r);}
-                catch(const std::exception& e){std::cout<<"ONLINE custom item "<<online_items::hash_text(r.hash).substr(0,8)<<": not used ("<<e.what()<<")\n";out.failed.push_back(r.hash);}
-            }
-            std::vector<std::string> log;
-            const auto n=assets::apply_streamed_custom_cosmetics(*db,packs,&log);
-            for(const auto& line:log)std::cout<<"ONLINE custom item: "<<line<<'\n';
-            for(const auto* r:from){
-                if(online_items::key_is_item(r->key,r->item)){out.keys.push_back(r->key);
-                    std::cout<<"ONLINE custom item "<<online_items::hash_text(r->hash).substr(0,8)<<": "<<r->item.pack<<" \""<<r->item.key<<"\" is 0x"<<online_items::hex16(r->key)<<" here\n";}
-                else{std::cout<<"ONLINE custom item "<<online_items::hash_text(r->hash).substr(0,8)<<": not the item it was worn as (0x"<<online_items::hex16(r->key)<<"): not used\n";out.failed.push_back(r->hash);}
-            }
-            if(n)out.db=std::move(db);
-            return out;});
-    }
-}
 // ==== foreign cosmetics ==== another player's created skater as this game draws it: the games (Skate 2 / Skate 1) its parts come from
 // that this game's part data lacks (not set up here) take the sender's "without" parts (profile_text_for), so the puppet keeps a top /
 // pants / hair; from an older sender (no such lines) those parts are left out, as before. Main thread (the part database is read).
-// ==== online ==== (custom items) a pack item this game does not have (yet: online_items.hpp asks for it): an item moved to another list
-// (a prop, a belt, a piercing, a wrist item: its model only lends a shape, often the head's) is left off, any other pack item is drawn
-// as its model's retail variant. Before, such a line built its model with a material the database lacked: a prop on the head model
-// stood as a second, untextured head over the player's own (seen 2026-12-05: a white collar where a lip ring had not come yet).
-static std::string online_without_missing_items(const std::string& text,const assets::CasDb& db){
-    std::string out;std::size_t at=0;int dropped=0,retail=0;
-    while(at<text.size()){
-        const auto end=std::min(text.find('\n',at),text.size());
-        std::string line=text.substr(at,end-at);at=end+1;
-        if(line.rfind("select\t",0)==0){
-            std::vector<std::string> f;std::size_t p=0;
-            for(;;){const auto q=line.find('\t',p);f.push_back(line.substr(p,q==std::string::npos?std::string::npos:q-p));if(q==std::string::npos)break;p=q+1;}
-            if(f.size()>=4){
-                const std::uint64_t model=std::strtoull(f[2].c_str(),nullptr,16),material=std::strtoull(f[3].c_str(),nullptr,16);
-                const auto m=db.models.find(model);
-                const bool missing=(assets::is_custom_cosmetic_material(material)&&!db.materials.contains(material))||(assets::is_custom_cosmetic_model(model)&&m==db.models.end());
-                if(missing){
-                    std::uint64_t variant=0;
-                    if(m!=db.models.end()&&m->second.slot==f[1])
-                        for(const auto& l:m->second.lods)if(l.index==0&&!l.instances.empty()){
-                            for(const auto& [v,name]:l.instances[0])if(!assets::is_custom_cosmetic_material(v)&&db.materials.contains(v)){variant=v;break;}
-                            break;}
-                    if(!variant){++dropped;continue;}
-                    char hex[17];std::snprintf(hex,sizeof hex,"%016llx",static_cast<unsigned long long>(variant));
-                    line=f[0]+"\t"+f[1]+"\t"+f[2]+"\t"+hex;for(std::size_t k=4;k<f.size();++k)line+="\t"+f[k];
-                    ++retail;
-                }
-            }
-        }
-        out+=line;out+='\n';
-    }
-    if(dropped||retail)std::cout<<"ONLINE look: "<<dropped<<" pack item(s) this game does not have left off, "<<retail<<" drawn as their retail variant\n";
-    return out;
-}
-// ==== online ==== (custom items) the Skate 2 look of a skater wearing pack items: no Skate 2 game has their files (one it lacks and it shows its
-// default skater; seen 2026-12-05 with the real Skate 2 game, and this game could not even build the look: "no part file .../belt/..."). A
-// pack item goes as the retail variant it was made from (a retextured tee as that tee; a mesh top or pants as its base: a skirt as its
-// shorts), one with its own mesh elsewhere (gloves, a hat of its own) or moved to another list (a prop, a belt, a piercing) is left off.
-// A pack wear style's model goes as its base model. This game's own packs (the sender's registry).
-static std::string skate2_without_pack_items(const std::string& text,const assets::CasDb& db,int& retail,int& dropped){
-    std::string out;std::size_t at=0;retail=dropped=0;
-    const auto hex=[](std::uint64_t v){char b[17];std::snprintf(b,sizeof b,"%016llx",static_cast<unsigned long long>(v));return std::string(b);};
-    while(at<text.size()){
-        const auto end=std::min(text.find('\n',at),text.size());
-        std::string line=text.substr(at,end-at);at=end+1;
-        if(line.rfind("select"+std::string(1,'\t'),0)==0){
-            std::vector<std::string> f;std::size_t p=0;
-            for(;;){const auto q=line.find('\t',p);f.push_back(line.substr(p,q==std::string::npos?std::string::npos:q-p));if(q==std::string::npos)break;p=q+1;}
-            if(f.size()>=4){
-                std::uint64_t model=std::strtoull(f[2].c_str(),nullptr,16),material=std::strtoull(f[3].c_str(),nullptr,16);
-                if(assets::is_custom_cosmetic_model(model)||assets::is_custom_cosmetic_material(material)){
-                    bool drop=false;
-                    if(const auto* style=assets::custom_cosmetic_model(model))model=style->base_model; // a mesh wear style: its base model
-                    else if(assets::is_custom_cosmetic_model(model))drop=true;
-                    if(const auto* c=assets::custom_cosmetic_by_material(material)){
-                        const auto m=db.models.find(c->model);
-                        const std::string own=m==db.models.end()?std::string():m->second.slot;
-                        const bool clothing=own=="OuterTorso"||own=="InnerTorso"||own=="Pants"||own=="Torso"||own=="Leg";
-                        if(own.empty()||c->slot!=own||(!c->mesh.empty()&&!clothing))drop=true; // moved to another list, or a shape of its own
-                        else material=c->base_material;
-                    }else if(assets::is_custom_cosmetic_material(material))drop=true;
-                    if(drop){++dropped;continue;}
-                    line=f[0]+'\t'+f[1]+'\t'+hex(model)+'\t'+hex(material);for(std::size_t k=4;k<f.size();++k)line+='\t'+f[k];
-                    ++retail;
-                }
-            }
-        }
-        out+=line;out+='\n';
-    }
-    return out;
-}
 static std::string online_drawable_text(const std::string& text){
     const auto db=cas_live_skater().ready()?cas_live_skater().db():nullptr;
     unsigned missing=0;
     if(db)for(const auto& p:viewer::host::CasLiveSkater::parse(text).parts)
         if(const unsigned bit=online_play::net::foreign_bit(p.asset);bit&&db->models.find(p.asset)==db->models.end())missing|=bit;
     auto out=online_play::net::profile_text_for(text,missing);
-    if(const auto items_db=online_items_state().db?online_items_state().db:db)out=online_without_missing_items(out,*items_db); // ==== online ==== custom items
     if(missing)std::cout<<"ONLINE look: its items of "<<online_sources_text(missing)<<" are not set up here: "
                         <<(text.find("\nwithout\t")!=std::string::npos||text.rfind("without\t",0)==0?"drawn as its player's game draws it without them":"left out (an older sender)")<<'\n';
     return out;
@@ -2897,7 +2769,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(!(in>>v.x>>c1>>v.y>>c2>>v.z)||c1!=','||c2!=','||!std::isfinite(v.x)||!std::isfinite(v.y)||!std::isfinite(v.z))throw std::invalid_argument("expected X,Y,Z: "+text);return v;};
         float steer_degrees=profile.board?profile.board->truck_twist_angle_degrees:0.f;
         bool start_paused=false;
-        // ==== weather ==== test aids (research/modding/WEATHER.md): --weather KIND[,LEVEL] (clear / snow / rain / storm / cloudy / sunny, 1..10) over the
+        // ==== weather ==== test aids (research/modding/WEATHER.md): --weather KIND[,LEVEL] (clear / snow / rain / storm / cloudy / sunny / after_rain, 1..10) over the
         // Weather mod's setting, mods on or off; --weather-strike SECONDS[,METRES[,DEGREES]]: a lightning strike that many seconds
         // into the scene (the weather's clock), at that distance and bearing (from +z, about +y)
         std::optional<std::pair<int,float>> weather_arg;
@@ -3602,8 +3474,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if (arg == "--start-paused") { start_paused = true; continue; }
             if(arg=="--weather"&&i+1<argc){ // ==== weather ==== KIND[,LEVEL]
                 const std::string v=argv[++i];const auto comma=v.find(',');const std::string kind=v.substr(0,comma);
-                const int k=kind=="clear"?0:kind=="snow"?1:kind=="rain"?2:kind=="storm"||kind=="thunderstorm"?3:kind=="cloudy"?4:kind=="sunny"?5:-1;
-                if(k<0)throw std::invalid_argument("--weather expects clear, snow, rain, storm, cloudy or sunny[,1..10]: "+v);
+                const int k=kind=="clear"?0:kind=="snow"?1:kind=="rain"?2:kind=="storm"||kind=="thunderstorm"?3:kind=="cloudy"?4:kind=="sunny"?5:kind=="after_rain"||kind=="afterrain"?6:-1;
+                if(k<0)throw std::invalid_argument("--weather expects clear, snow, rain, storm, cloudy, sunny or after_rain[,1..10]: "+v);
                 const float level=comma==std::string::npos?5.f:std::stof(v.substr(comma+1));
                 weather_arg=std::pair{k,std::clamp(level,1.f,10.f)/10.f};continue;}
             if(arg=="--weather-dir"&&i+1<argc){weather_dirs.emplace_back(argv[++i]);continue;} // ==== weather ==== the Weather pack's folder
@@ -4232,10 +4104,6 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 std::free(e);
             }
             online_play::Session::instance().set_local_look(online_own_bytes);
-            { // ==== online ==== custom items: the pack items this look wears (online_items_frame makes and announces them)
-                const auto online_decoded=online_play::net::decode_look(online_own_bytes);
-                online_items_wear(online_decoded.format==online_play::net::DecodedLook::Format::Skate3&&online_decoded.skate3.kind==online_play::net::Skate3Look::Kind::Created?online_decoded.skate3.text:std::string());
-            }
             std::cout<<"ONLINE this game's look: "<<online_local_key.substr(0,online_local_key.find(':'))<<" ("<<online_own_bytes.size()<<" bytes)\n";
             if(online_puppets)open_cas_live(options.game_big_dir); // another player's created skater is built from the same part data
         }
@@ -6410,6 +6278,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         else std::cout<<"PARTICLES texture "<<d->texture<<" ("<<d->name<<", type "<<t<<") is not in particletextures.rx2: not drawn (PROVISIONAL, TU3 draws its missing-texture asset)\n";}
                     std::cout<<"PARTICLES textures: "<<loaded<<" from miscboot.big particletextures.rx2\n";}
             }catch(const std::exception& e){std::cout<<"PARTICLES textures unavailable: "<<e.what()<<'\n';}
+            cigarette_smoke::texture=~0u;cigarette_smoke::retail_quads.clear();cigarette_smoke::retail_batches.clear();cigarette_smoke::shown=false;cigarette_smoke::tip.reset();
+            if(menu)if(auto smoke=assets::decode_image_memory(assets::fx_art_file("cigarette_smoke.png"))){ // ==== cigarette smoke ==== the flipbook
+                // the file is a sheer mid grey (straight alpha, its median 12 / 255; grey ~99 where it is denser): a card of it vanished at
+                // play distance (hidden runs 2026-12-06). Lightened toward white and its alpha x 2.5, here, so the shipped file stays the CC0 one
+                for(std::size_t i=0;i+3<smoke->rgba.size();i+=4){
+                    for(std::size_t k=0;k<3;++k)smoke->rgba[i+k]=static_cast<std::uint8_t>(smoke->rgba[i+k]+(255-smoke->rgba[i+k])*0.55f);
+                    smoke->rgba[i+3]=static_cast<std::uint8_t>(std::min(255.f,smoke->rgba[i+3]*2.5f));}
+                smoke->name="cigarette_smoke";cigarette_smoke::texture=menu->add_texture(std::move(*smoke));std::cout<<"CIGARETTE_SMOKE flipbook loaded (texture "<<cigarette_smoke::texture<<")\n";}
             if(options.game_big_dir&&lw_system)try{ // ==== peds ==== ChaseArrowMan's four arrows (825D6EC0: arrow_warn / arrow_chase / arrow_tired /
                 // arrow_giveup .Texture), the retail fedynamic.big's arrow_*.rx2, read in place
                 const assets::BigArchive fe(*options.game_big_dir/"fedynamic.big");
@@ -7735,7 +7611,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // this game's look alone. Test aid SKATE3_ONLINE_LOOK_DUMP=<file> writes the bytes sent.
                     if(online_settings.enabled&&!scene_picker&&online_rig.usable()){
                         char* online_e=nullptr;std::size_t online_n=0;const bool online_test_look=_dupenv_s(&online_e,&online_n,"SKATE3_ONLINE_TEST_LOOK")==0&&online_e&&*online_e;std::free(online_e);
-                        auto online_own=online_play::net::encode_skate3_look(online_local_look(character_model));
+                        const auto online_own=online_play::net::encode_skate3_look(online_local_look(character_model));
                         std::optional<assets::CacRecordData> online_record;std::string online_text;std::string online_what;
                         if(character_model.parent_path().filename()=="cas"&&character_model.filename()=="custom.s3skater"){
                             auto& online_cas=viewer::host::PauseMenuHost::cas_session();
@@ -7748,11 +7624,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             online_what="the default skater";
                             char* online_dress=nullptr;std::size_t online_dress_n=0; // test aid SKATE3_ONLINE_LOOK_DRESS (dressed_default_record)
                             if(online_record&&_dupenv_s(&online_dress,&online_dress_n,"SKATE3_ONLINE_LOOK_DRESS")==0&&online_dress&&*online_dress){
-                                if(auto dressed=dressed_default_record(*online_record,online_dress)){online_record=std::move(dressed->first);online_text=std::move(dressed->second);online_what="the dressed default skater";
-                                    // ... and this port's own look and its custom items are the dressed skater too (custom items between players)
-                                    using OnlineLook=online_play::net::Skate3Look;
-                                    online_own=online_play::net::encode_skate3_look(OnlineLook{OnlineLook::Kind::Created,online_text});
-                                    online_items_wear(online_text);}
+                                if(auto dressed=dressed_default_record(*online_record,online_dress)){online_record=std::move(dressed->first);online_text=std::move(dressed->second);online_what="the dressed default skater";}
                                 else online_record.reset();}
                             std::free(online_dress);
                         }
@@ -7763,10 +7635,6 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(online_record)if(auto online_no_s1=viewer::host::PauseMenuHost::cas_session().record_text_without(*online_record,6)){
                             online_text=std::move(*online_no_s1);
                             std::cout<<"ONLINE Skate 2 look: its Skate 1 and marquee items as their slots' default parts (no Skate 2 game has their files)\n";}
-                        if(const auto online_src=online_record?assets::cas_sources():nullptr;online_src&&online_src->db){const auto& online_db=online_src->db; // ==== online ==== custom items
-                            int online_retail=0,online_dropped=0;
-                            online_text=skate2_without_pack_items(online_text,*online_db,online_retail,online_dropped);
-                            if(online_retail||online_dropped)std::cout<<"ONLINE Skate 2 look: its pack items as their retail variants ("<<online_retail<<") or left off ("<<online_dropped<<"): no Skate 2 game has their files\n";}
                         if(online_test_look)std::cout<<"ONLINE Skate 2 look: not built (SKATE3_ONLINE_TEST_LOOK sends its file)\n";
                         else if(!online_record)std::cout<<"ONLINE Skate 2 look: "<<(online_what.empty()?"a pro or another character: Skate 2 games show their default skater":"no CAC record for "+online_what)<<'\n';
                         else{
@@ -12915,6 +12783,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 P.update(pc,&s,{},dmos,2.f/60.f);
                 std::vector<render::RibbonVertex> quads;std::vector<render::RibbonBatch> batches;
                 P.manager.build(pc,particles_rt::texture_of,quads,batches);
+                cigarette_smoke::retail_quads=quads;cigarette_smoke::retail_batches=batches; // ==== cigarette smoke ==== (the card goes on top every frame)
+                if(cigarette_smoke::tip)cigarette_smoke::append(*cigarette_smoke::tip,viewer.camera(),quads,batches); // (and here: whichever sends last)
                 viewer.set_particles(std::move(quads),std::move(batches));
                 }
                 if(presented&&particles_rt::trace()&&++particles_rt::frames%30==0)
@@ -16290,12 +16160,27 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             const auto& t=rec[i?19:15][3];const auto& h=rec[i?20:16][3];
                             feet.toe[i]={t[0],t[1],t[2]};feet.heel[i]={h[0],h[1],h[2]};}
                         feet.walking=std::isfinite(feet.toe[0][0]+feet.toe[0][1]+feet.toe[0][2]+feet.toe[1][0]+feet.toe[1][1]+feet.toe[1][2]+
-                                                   feet.heel[0][0]+feet.heel[0][2]+feet.heel[1][0]+feet.heel[1][2]);}
+                                                   feet.heel[0][0]+feet.heel[0][2]+feet.heel[1][0]+feet.heel[1][2]);
+                        // when each foot is down: the game's own feet bytes (OffBoard 306 left / 307 right, TU3's feet manager: the
+                        // footstep sounds' support test), so the prints and splashes land with the steps heard (user, 2026-12-06:
+                        // "get the footsteps accurate to the walking")
+                        feet.down={publication.offboard.flags_306_307[0],publication.offboard.flags_306_307[1]};
+                        feet.has_down=true;
+                        static const bool feet_log=[]{char* v=nullptr;std::size_t n=0;const bool on=_dupenv_s(&v,&n,"SKATE3_WEATHER_FEET")==0&&v&&*v=='1';std::free(v);return on;}();
+                        if(feet_log)std::cout<<"WEATHER_FEET t "<<weather_clock<<" down "<<feet.down[0]<<feet.down[1]
+                                             <<" L toe "<<feet.toe[0][0]<<','<<feet.toe[0][1]<<','<<feet.toe[0][2]<<" ankle "<<feet.heel[0][0]<<','<<feet.heel[0][1]<<','<<feet.heel[0][2]
+                                             <<" R toe "<<feet.toe[1][0]<<','<<feet.toe[1][1]<<','<<feet.toe[1][2]<<" ankle "<<feet.heel[1][0]<<','<<feet.heel[1][1]<<','<<feet.heel[1][2]<<'\n';}
 #endif
                     weather_system.feet(feet);
                 }
                 const auto thunder=weather_system.update(weather_step,setting,{weather_cam.position.x,weather_cam.position.y,weather_cam.position.z});
                 const auto weather_frame=weather_system.frame();
+                { // diagnostic SKATE3_WEATHER_FEET=1: each new footprint (with the WEATHER_FEET lines above)
+                    static const bool on=[]{char* v=nullptr;std::size_t n=0;const bool o=_dupenv_s(&v,&n,"SKATE3_WEATHER_FEET")==0&&v&&*v=='1';std::free(v);return o;}();
+                    static std::uint32_t logged=0;
+                    if(on)for(const auto& p:weather_frame.footprints)if(p.id>logged){logged=p.id;
+                        std::cout<<"WEATHER_PRINT t "<<weather_clock<<" id "<<p.id<<(p.left?" L ":" R ")<<p.centre[0]<<','<<p.centre[1]<<" heading "<<p.heading[0]<<','<<p.heading[1]<<'\n';}
+                }
                 skate3::render::set_host_weather_frame(weather_frame);
                 const float sfx=menu?std::clamp(menu->game_settings().sfx_volume,0.f,1.f):1.f;
                 const auto right=weather_cam.right();
@@ -21532,7 +21417,6 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // the viewer together (a swap rebuilds the scene's upload, so players who arrive together cost one rebuild),
                     // and a puppet stays hidden while its player's look is on its way. A look this game cannot build (a Skate 2
                     // player's without the Skate 2 data reader, a refused blob, a part set that does not read) is the stock skater.
-                    online_items_frame(online); // ==== online ==== custom items between players
                     if(online_look_board.size()){
                         const double online_look_now=std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
                         bool online_look_waiting=false; // a recipe not taken up yet (the worker is busy)
@@ -21545,9 +21429,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             const auto* online_bytes=online.look(view.user_id);
                             if(!online_bytes)continue;
                             auto online_look=online_play::net::decode_look(*online_bytes);
-                            std::string online_key=online_looks::key_of(online_look,*online_bytes);
-                            if(online_look.format==online_play::net::DecodedLook::Format::Skate3&&online_look.skate3.kind==online_play::net::Skate3Look::Kind::Created)
-                                online_key+=online_items_suffix(online_look.skate3.text); // ==== online ==== the received items it wears
+                            const std::string online_key=online_looks::key_of(online_look,*online_bytes);
                             using OnlineFormat=online_play::net::DecodedLook::Format;using OnlineKind=online_play::net::Skate3Look::Kind;
                             std::cout<<"ONLINE look of "<<view.name<<": "<<(online_look.format==OnlineFormat::Skate3?online_look.skate3.kind==OnlineKind::Marquee?"pro "+online_look.skate3.text:online_look.skate3.kind==OnlineKind::Created?std::string("created skater"):std::string("stock skater")
                                 :online_look.format==OnlineFormat::Skate2?"Skate 2 "+online_look.skate2.category+" "+online_look.skate2.schema+" ("+std::to_string(online_look.skate2.components.size())+" parts)":online_look.format==OnlineFormat::Empty?std::string("none sent"):"refused: "+online_look.error)<<'\n';
@@ -21567,7 +21449,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             std::optional<online_play::net::Skate2Look> online_s2_look;
                             if(online_s2)online_s2_look=std::move(online_look.skate2);
                             online_look_board.start(std::async(std::launch::async,[online_puppet=view.puppet,online_user=view.user_id,online_serial=view.look_serial,online_key,online_text=online_created&&cas_live_skater().ready()?online_drawable_text(online_look.skate3.text):std::string(),
-                                    online_pro,online_s2,online_s2_look=std::move(online_s2_look),online_items_db=online_items_state().db,big=options.game_big_dir,online_banks,material=shared_material_maps,native=shared_native_maps,anim=anim_assets,v=&viewer]{
+                                    online_pro,online_s2,online_s2_look=std::move(online_s2_look),big=options.game_big_dir,online_banks,material=shared_material_maps,native=shared_native_maps,anim=anim_assets,v=&viewer]{
                                 online_looks::Built out;out.puppet=online_puppet;out.user=online_user;out.serial=online_serial;out.key=online_key;
                                 const auto began=std::chrono::steady_clock::now();
                                 const auto from_file=[&](const std::filesystem::path& model){ // a bundle with its maps, as the scene's load reads one
@@ -21575,7 +21457,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                     auto loaded=v->load_character_swap(model,std::nullopt,maps.first,maps.second);
                                     out.model=std::move(loaded.character);out.maps=std::move(loaded.maps);};
                                 try{
-                                    if(!online_text.empty()){auto built=cas_live_skater().build_for_puppet(viewer::host::CasLiveSkater::parse(online_text),online_items_db);
+                                    if(!online_text.empty()){auto built=cas_live_skater().build_for_puppet(viewer::host::CasLiveSkater::parse(online_text));
                                         out.model=std::move(built.model);out.maps=std::move(built.maps);out.shown=online_key;out.what="created skater";}
                                     else if(online_s2_look){
                                         const auto* banks=online_banks?online_banks:marquee_worker_banks(big);
@@ -22694,6 +22576,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(park_editor::hand&&park_editor::hand->active())viewer.set_character_joint_poses({}); // the editor: the skater is unspawned
                 else if(!nis_player_joints.empty())viewer.set_character_joint_poses(std::move(nis_player_joints)); // ==== cutscenes ==== the player in the cast
                 else viewer.set_character_joint_poses(std::move(joints));
+                { // ==== cigarette smoke ==== the card at the lip prop's lit end, this frame (the retail particles' last quads under it)
+                    const auto smoke_tip=cigarette_smoke::texture!=~0u?viewer.character_lip_prop_tip():std::nullopt;
+                    cigarette_smoke::tip=smoke_tip;
+                    if(smoke_tip||cigarette_smoke::shown){
+                        auto smoke_quads=cigarette_smoke::retail_quads;auto smoke_batches=cigarette_smoke::retail_batches;
+                        if(smoke_tip){cigarette_smoke::append(*smoke_tip,viewer.camera(),smoke_quads,smoke_batches);if(!cigarette_smoke::shown)std::cout<<"CIGARETTE_SMOKE card at "<<(*smoke_tip)[0]<<','<<(*smoke_tip)[1]<<','<<(*smoke_tip)[2]<<" ("<<smoke_quads.size()<<" particle vertices)\n";}
+                        viewer.set_particles(std::move(smoke_quads),std::move(smoke_batches));
+                        cigarette_smoke::shown=smoke_tip.has_value();}
+                }
             }
             if(lab.skater()&&(character_part.empty()||wire_volumes)){const auto actor_volumes=lab.skater()->volumes();for(unsigned i=1;i<26;++i){if(i>=24&&!wire_volumes)continue;const auto& current=lab.skater()->state.parts[i].body;const auto pose=viewer::host::interpolate_body(previous_actor[i],current,alpha,100+i);draw_volume(draw,actor_volumes[i],i<24?debug_colour::cyan:debug_colour::yellow,current,pose);}}
 #endif

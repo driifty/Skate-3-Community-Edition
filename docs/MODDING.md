@@ -502,12 +502,6 @@ fields, by the game's own rules.
 A pack folder you put in `cosmetics` yourself (without the launcher) is read too, and the launcher leaves it alone. A skater saved
 wearing an item whose pack is gone wears that slot's default part instead.
 
-**Online.** Other Community Edition players see the pack items you wear even without your pack, on a server that carries custom
-items (the Skate 2 Rust port's server with the custom items extension; research/ONLINE.md "Custom items between players"): your game
-sends each item once through the server (its pictures at most 1024 pixels a side, its meshes as they are, at most 8 MiB an item), and
-theirs checks it and builds it onto your skater. They are not added to their Edit Skater. Skate 2 players and servers without the
-extension see you as before.
-
 **Cosmetic Builder.** The launcher makes packs for you in developer mode (Settings > Developer > Developer mode, then the
 Cosmetic Builder button in the sidebar): name the pack, add items, pick each item's model from the alias list, drop its images
 on the Base colour / Normal / Roughness / Metallic / Ambient occlusion / Emissive / Edit Skater picture slots and the pack picture
@@ -588,19 +582,20 @@ Game Settings > Mods > Weather (`weather`, on by default). It draws only while t
 (or paused by Performance Mode) its entry in the Mods list is greyed out, reads Weather (Needs Graphics Overhaul), and nothing is
 drawn, heard or left drying. With the Weather mod off the overhaul stays as it is, with no weather.
 
-- **Weather** is Clear, Sunny, Cloudy, Rain, Thunderstorm or Snow, and **Weather Intensity** goes from 1 to 10.
+- **Weather** is Clear, Sunny, Cloudy, After Rain, Rain, Thunderstorm or Snow, and **Weather Intensity** goes from 1 to 10.
   - Sunny is a bright clear day: a stronger sun with deeper shadows and a deeper blue sky (none at night).
   - Cloudy is clouds without anything falling: scattered white clouds with the sun mostly out when light, one grey deck that takes
     the sun away when heavy.
   - Rain, Thunderstorm and Snow cloud the sky over and dim the sun.
-  - Snow falls and lies on the ground, ledges and roofs, and gets under thin things such as rails. The board's wheels leave tracks in it and your feet leave shoe prints when you walk. Heavy snow lies a few centimetres deep: the wheels and feet cut grooves into it. It never lies on the skater or the board.
-  - Rain falls and leaves the ground wet, darker and shiny, with reflections of the world and the skater, and puddles with rain rings in them. Slopes are wet in patches, more so the steeper they are, and the wheels throw spray off wet ground, more the faster you go.
+  - Snow falls and lies on the ground, ledges and roofs, and gets under thin things such as rails. The board's wheels leave tracks in it and your feet leave shoe prints when you walk, each where and when that foot lands (the same moment as its footstep sound). Heavy snow lies a few centimetres deep: the wheels and feet cut grooves into it. It never lies on the skater or the board.
+  - Rain falls and leaves the ground wet, darker and shiny, with reflections of the world and the skater, and puddles with rain rings in them. Slopes are wet in patches, more so the steeper they are, and the wheels throw spray off wet ground, more the faster you go. Walking or running splashes too: each foot that lands throws drops round it and kicks a few back as it pushes off.
+  - After Rain: the rain has stopped but the ground is still wet, with its puddles and reflections, under clouds breaking up.
   - Thunderstorm is rain with lightning, and each strike's thunder comes later the further away it was.
   - Nothing falls, lies or gets wet under roofs and bridges.
   - A change made in the game builds up and clears over a few seconds. It is the same in every world, it is only looks, and it never changes how the board rides. See research/modding/WEATHER.md.
   - The falling rain and snow, the lightning bolt and the thunder and rain sounds come from the Weather pack (`Weather.sce`, see "Weather pack" below). Without it the sky, the snow cover, the wet ground and the flashes still show, but nothing falls, no bolt is drawn and it is silent.
 - **Random Weather** (Off by default) picks another weather every few minutes, at a random intensity within 3 of Weather
-  Intensity: Clear 24 %, Cloudy 24 %, Sunny 22 %, Rain 16 %, Thunderstorm 9 %, Snow 5 %. **Random Every** (2, 5, 10 or 20
+  Intensity: Clear 21 %, Cloudy 21 %, Sunny 20 %, Rain 15 %, After Rain 10 %, Thunderstorm 8 %, Snow 5 %. **Random Every** (2, 5, 10 or 20
   minutes) sets how often; each change comes after 0.6 to 1.4 times it. While it is on, Weather shows the weather now, and picking
   another one there keeps it until the next change. It carries on across map loads. Turning it off keeps the weather it is on.
 

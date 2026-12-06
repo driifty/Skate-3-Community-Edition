@@ -53,7 +53,74 @@ ONLINE: OTHER PLAYERS MOVE ON THIS GAME'S FRAME CLOCK, THE FRAMES CARRY THE TICK
   (a latch, strength over aud_contacts 3D399FE04952B425), the board-airborne rule (TU3 Air 438), the body impacts' four-frame
   maximum: landings 7 of 15 -> 9 of 9. OPEN: the board hit at a standing pop, because this port's physics reports no deck contact
   there (`SKATE3_DECK_TRACE=1`; it does on a rolling ollie); the local game misses that hit too.
-- State: on branch online-sync, not merged, not pushed. Test folder: .TESTING BUILDS\Skate 3 Community Edition - Online Sync.
+- State: MERGED into CE main on the user's word (2026-12-06: "merge this into main ... im gonna make playtest"), not pushed. Test folder: .TESTING BUILDS\Skate 3 Community Edition - Online Sync.
+
+CIGARETTE SMOKE (2026-12-06, branch `cigarette-smoke` from CE main 36ef55f5, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user:
+  "make the cigerette model thats used in props always have a small smoke effect on it, use a billboard card looping texture so its
+  performant, just find one on the internet"). Details: research/CREATE_A_SKATER.md "the cigarette's smoke".
+- The Props item Dan Drehobl Cigarette smokes: one looping card a frame at its lit end (DebugViewer::character_lip_prop_tip, main.cpp
+  cigarette_smoke, the retail particle pass). Art: Unity Labs' CC0 CandleSmoke01 flipbook, assets/art/fx/cigarette_smoke.png (README
+  there), embedded with cmake/embed_files.cmake (fx_art_file).
+- RUN: hidden University runs with the cigarette in the saved skater (record.txt backed up and restored): the part found (50 vertices,
+  6.3 cm from LeftLowerLip), the wisp rising past the head from the game camera. ctest -E world_query_candidate 244/244.
+- Not covered: Call Skater, online players and Free Play pros (only the drawn player skater).
+- State: merged into CE main on the user's "Commit to main" (2026-12-06). Not pushed. Playtest not rebuilt.
+
+ITEM-STREAMING TAKEN BACK OUT OF CE MAIN (2026-12-06, CE main session; user: "ye take it out its not been added to the server MB, in
+  future if i say merge all dont include that ill merge that explicitly").
+- The 2026-12-05 "merge all work into main" took in item-streaming (5f1a3f6c, branch tip 1ef310cf) despite the hold in its entry below
+  ("DO NOT MERGE item-streaming into main until the user says it is in Wispp's server"). This commit reverts that merge (git revert -m 1
+  5f1a3f6c): online custom items, online/ce_items, tools/deck_viewer/online_items.hpp, the custom_cosmetics / cas_live_skater / client /
+  online_play / main.cpp parts and their docs are out of main. The item-streaming entry below stays as the branch's record.
+- A blanket "merge all" never includes item-streaming; the user merges it by name once the server change is live on Wispp's server.
+  Git now sees item-streaming as merged: to bring it in, revert THIS commit (then merge any newer item-streaming commits), not a plain
+  git merge.
+- Playtest 525332 (7b3e6254) still has item-streaming (inert against the 0.3.6 server: no grant, no items); the next playtest rebuild
+  from main drops it.
+
+DISCORD STATUS: COMMUNITY EDITION NAME AND ICON, "IN THE LAUNCHER" (2026-12-06, branch `discord-com-icon` from CE main bdc9d81f,
+  worktree ..\.CLAUDE WORKSPACES\skate3-ce-weather; user: "change the discord rpc so it says Playing Skate 3 Community Edition and
+  have the icon as com_icon" / "have a thing that says in launcher when the game is not open").
+- The user renamed the Discord application (1571188180726579341) to "Skate 3 Community Edition" and set its App Icon (the small icon
+  beside the player in member lists; the S logo, same picture as the com_icon art). Checked through Discord's public
+  /applications/ID/rpc and /oauth2/applications/ID/assets: name, icon hash, assets icon + com_icon.
+- Game: tools/deck_viewer/discord_presence.hpp large_image com_icon, hover text "Skate 3 Community Edition" (ctest discord_presence).
+- Launcher: backend/discord_presence.py (Discord's local pipe, no library, as the game): "In the launcher" (+ "Playtest build N" and the
+  playtest button from the folder's build stamp) while the launcher is open and the game is not; it lets go when the game starts (the
+  game's own status) and comes back when it exits; off with config.ini discord_status = off. Started from main.py only (never tests).
+  tests/test_discord_presence.py (fake pipe); a handshake-only check against the real Discord pipe passed (no status set).
+- NOT tried: the status seen on a Discord profile (needs the launcher run by hand).
+
+WEATHER: FOOTPRINTS FROM THE GAME'S FEET, SPLASHES OFF THE FEET, AFTER RAIN (2026-12-06, branch `weather-walk` from CE main db077d37,
+  worktree ..\.CLAUDE WORKSPACES\skate3-ce-weather; user: "can we have it so that walking has a splashing effect, and can we get the
+  footsteps accurate to the walking, can we also add a new weather thats after rain where theres like some puddles on the ground").
+- Footprints: when each foot is down now comes from the game's own feet bytes (OffBoard 306 left / 307 right: TU3's feet manager, the
+  footstep sounds' support test; main.cpp -> HostWeatherFeet::down). Printed once the foot has been down 0.08 s, or as it lifts; the
+  sole centre 6 cm back from the toe/foot parts' midpoint (WeatherSystem::sole_ahead, measured with fixed-camera shots of the user's
+  skater standing after a walk). SKATE3_WEATHER_FEET=1 logs WEATHER_FEET (each frame) and WEATHER_PRINT (each print).
+- Foot splashes (WeatherSystem::foot_splash): drops round a landing foot, a few kicked back at push-off, on wet ground (not snow), more
+  with the pace. Same drops / shader as the wheels' spray (no pack change).
+- After Rain (render::weather_kind_after_rain = 6; menu Clear / Sunny / Cloudy / After Rain / Rain / Thunderstorm / Snow; storage
+  after_rain; --weather after_rain): wet ground 0.5 + 0.3 x intensity with its puddles, nothing falls, clouds breaking up. Random odds
+  clear 21 cloudy 21 sunny 20 rain 15 after rain 10 storm 8 snow 5.
+- Checked: ctest weather_system (feet bytes, short touch, foot splashes, after rain) and mods_builtin; hidden walk runs in snow 10
+  (prints alternate L / R one per step, under the shoes), After Rain 6 / 10 shots, splashes visible off a running foot.
+
+A FAULTING JOYSTICK DRIVER NO LONGER KILLS THE LAUNCHER (OR THE GAME) (2026-12-05, branch `joystick-fault` from CE main
+  bdc9d81f, worktree ..\.CLAUDE WORKSPACES\skate3-ce-input-delay; a tester's launcher crashed at start-up: main_window.refresh ->
+  controllers_page.set_input_configs -> editor._automatic_draft -> devices.devices() line 401, "OSError: exception: access violation
+  writing 0x0000000000000000" from winmm joyGetPosEx).
+- The fault is in that PC's joystick driver (JOYINFOEX / JOYCAPSW are right). Launcher: backend/controllers/devices.py _winmm_call
+  wraps joyGetNumDevs / joyGetPosEx / joyGetDevCapsW; ctypes raises the fault as OSError, the first one switches winmm joysticks off
+  for the run (devices() lists the keyboard, XInput and PlayStation pads; raw_values of a joystick is []).
+- Game: src/input/pad_manager.cpp calls the same functions (Manager::devices: F8 and the automatic draft; joystick_values for a
+  player on the MMJoystick handler), where a fault would end the game. include/skate3/input/winmm_guard.hpp runs each under SEH
+  (access violation / in-page error), the first fault switches them off for the run with one PAD line; SKATE3_TEST_WINMM_FAULT=1
+  writes through a null pointer inside the guard (the tester's fault) for the test.
+- RUN: launcher tests/test_controllers.py (a fake winmm raising the tester's OSError: the listing goes on, winmm not called again),
+  pytest 206; a real ctypes null write is the same OSError. pad_input_tests winmm_guard_tests (the deliberate null write caught,
+  JOYERR_UNPLUGGED, off for the run); ctest 244/244 in the worktree.
+- State: committed on `joystick-fault`, not merged.
 
 PARTY PLAY SESSION SPOTS FOR SKATE 2, TU3'S END-OF-TURN 2 S, BETTER PARTY PLAY SWITCHES (2026-12-05, branch `pp-session-spots` from CE
   main 8b389d06, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater). Details: research/PARTY_PLAY.md section 26.

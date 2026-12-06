@@ -2957,7 +2957,16 @@ void CreateSkaterScreen::remove_listed() {
 }
 // ==== item codes ==== (HOST, create_skater.hpp)
 int CreateSkaterScreen::highlighted_part() const {
-    if (!is_open() || top() != m_part_thumbs || current_part_ < 0 || static_cast<std::size_t>(current_part_) >= s_.parts.parts.size()) return -1;
+    if (!is_open() || top() != m_part_thumbs) return -1;
+    // (user 2026-12-06: "when hovering over a model tshirt to remove, then pressing control c should copy the shirtless model") the remove
+    // entry of a top or pants list: the part taking it off puts on (the bare torso, the white shorts), the one its preview shows; any
+    // other list's remove entry takes the item off and leaves nothing to copy
+    if (current_part_ == kRemove && !picking_undershirt()) {
+        if (filter_slot(part_filter_, outer_torso)) return bare_torso_part();
+        if (filter_slot(part_filter_, pants)) return bare_pants_part();
+        return -1;
+    }
+    if (current_part_ < 0 || static_cast<std::size_t>(current_part_) >= s_.parts.parts.size()) return -1;
     return current_part_;
 }
 std::string CreateSkaterScreen::item_code(int p) const {
