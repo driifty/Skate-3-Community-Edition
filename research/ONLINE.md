@@ -1715,8 +1715,14 @@ renderer.
 
 **Dark catch.** The Skate 2 port has Skate 3's dark-catch sounds (contacts.rs: the inverted foot catch, the flick-out scrape
 `skate3_inverted_scrape`, `land_skate3_dark_catch`), keyed off `skate3_dark_catch` / `skate3_physics`. Neither is a field of the
-record, so no game can make a Skate 2 game play them for a remote skater: that needs a change in the Skate 2 port (NOT DONE; the
-bit below is there for it). What this port did not send and now does:
+record, so no game can make a Skate 2 game play them for a remote skater: that needs a change in the Skate 2 port. DONE there
+(2026-12-06, the Rust repository's local branch `ce-remote-dark-catch`, commit 23436f9 on 0.3.6; not pushed, the user sends it
+to Wispp): `audio_record::SKATE3_DARK_CATCH_FLAG` is the bit below; `flatten` sets it from its own Skate 3 physics, `unflatten`
+gives it back as `skate3_dark_catch` with `skate3_physics` on while it is set. RUN (that game built with the change, Skate 3
+linked, beside this port dark-catching and flicking out): 0.3.6 as released 0 inverted foot catches / 0 scrapes; with the change
+30 inverted catches (cues 1159 / 1162) and 15 flick-out scrapes (cue 97) for the 15 dark catches it was there for. My runs
+before that (rust1 .. rust4) had no Skate 3 data linked in the Skate 2 game, so they could not show this either way.
+What this port did not send and now does:
 - `raw_scorable_id` of a trick Skate 2 lacks: 269 + TU3's EScorableID, the Skate 2 port's own numbering of Skate 3 tricks
   (skate3_catalog.rs `host_id`). Every dark catch (`*_darkcatch`), flick-out (`darktolight*`, `darkslideout_*`) and darkslide went
   out as -1, "no trick": no pop and, watched, no flip on a Skate 2 game. It plays them from linked Skate 3 data.
@@ -1737,11 +1743,12 @@ bit below is there for it). What this port did not send and now does:
   in the same dump).
 - Tests: `online_net` (the dark flag: no value added, the last flag word's top bit, a round trip, absent = false).
 
-**Footplants: found, not changed.** A boneless on this game (LT + A, state 103 -> 602 -> air) posts a level 0 pop and its landing;
-no foot step for the planted foot and no jump cloth. The plant step comes from the FootPlant manager's publication (448 / 449 /
-450: the aerial footplant's ray hit), which a Boneless on flat ground never sets; the Skate 2 port fills its `is_foot_planting`
-from the same manager, and plays a jump-up cloth on the plant's falling edge that this port has no counterpart of. Which bits
-TU3's Boneless / NoComply states give the audio, and its plant-release cloth cues, are not recovered: left for TU3 research.
+**Footplants (corrected 2026-12-06, TU3 read: research/SOUND_PROGRESS.md "footplant sounds").** A boneless / no comply
+(LT + A, state 103 -> 602 -> air) posts a level 0 pop and its landing, no foot step and no jump cloth: that IS TU3's rule (the
+plant publications are the aerial FootPlant manager's, 600..602 are not off board), so nothing was changed there. The aerial
+footplant (601) was wrong in this port and is fixed: its step played as the largest landing, and the jump cloth of the plant's
+end (sk8_foley 67 / 69 / 71, then 68 / 70 / 72 at the apex) was missing, as was the hippy jump's. The heard skater gets the same
+from its record, and the record now carries `hippy_jump_strength`.
 
 ## Not done / open
 

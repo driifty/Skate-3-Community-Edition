@@ -36,10 +36,15 @@ ONLINE: OTHER PLAYERS MOVE ON THIS GAME'S FRAME CLOCK, THE FRAMES CARRY THE TICK
   catches and flick-outs went as "no trick"), the pop's strength (jump_fraction), the air time, the foot landing bucket and the feet's
   velocities, and this port's own "board is dark" flag in a spare flag bit; the heard skater's Contacts takes the dark flag, the trick
   name and the launch strength. RUN: this port to this port, the watcher plays the rider's 8 dark catches, 16 inverted catches and 8
-  flick-out scrapes; the real Skate 2 game accepts the record (22 dark catches beside it, no error). A Skate 2 game still cannot play
-  its dark-catch sounds for a remote skater: its flags are not in the record (needs a change in Wispp's client).
-- Footplants: found, not changed: a boneless / no comply posts no foot step and no jump cloth (the plant bits are the aerial FootPlant
-  manager's); TU3's rule for those states is not recovered.
+  flick-out scrapes; the real Skate 2 game accepts the record (22 dark catches beside it, no error). The Skate 2 side is done in
+  the Rust repository's local branch `ce-remote-dark-catch` (23436f9 on 0.3.6, not pushed: the user sends it to Wispp): it reads
+  the bit for a remote skater and sets it from its own Skate 3 physics. RUN, that game beside this port: 0 -> 30 inverted foot
+  catches and 0 -> 15 flick-out scrapes for 15 dark catches. Test build of it: `skate 2 pc\dark catch sounds\skate2-pc.exe`.
+- Footplants (2026-12-06, research/SOUND_PROGRESS.md "footplant sounds", TU3 read): a boneless / no comply has no foot step and no
+  jump cloth in TU3 either (NOT CHANGED). The aerial footplant was wrong and is fixed: its step played as the largest landing (the
+  landing window was held open by the plant), the jump cloth of the plant's end (sk8_foley 67 / 69 / 71, then 68 / 70 / 72 at the
+  apex) and of the hippy jump was missing, both feet take the plant's surface, the shoe's "initiate jump" no longer sticks. The
+  heard skater gets the same from its record (`hippy_jump_strength` is now sent).
 - State: on branch online-sync, not merged, not pushed. Test folder: .TESTING BUILDS\Skate 3 Community Edition - Online Sync.
 
 PARTY PLAY SESSION SPOTS FOR SKATE 2, TU3'S END-OF-TURN 2 S, BETTER PARTY PLAY SWITCHES (2026-12-05, branch `pp-session-spots` from CE
