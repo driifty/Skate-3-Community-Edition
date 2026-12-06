@@ -57,10 +57,14 @@ struct Screens {
     std::function<bool()> trick_hidden;           // the round turned the trick display off (S.K.A.T.E.)
     std::function<void(bool)> set_trick_hidden;
     std::function<void(std::uint32_t)> sound;     // a letter's FE sound (GlobalFEPlaySound key half)
+    // the round's black: the challenge effect fade (a turn's end, the "blackscreen drop") and the FE loading fader, 0..1 each; set
+    // for one drawn frame (PauseMenuHost::set_party_fade)
+    std::function<std::array<float, 2>()> fade;
+    std::function<void(float, float)> set_fade;
 };
 
 // The kinds, in the order the Player applies them.
-inline constexpr std::array<std::string_view, 9> kKinds{"hud_dpo", "hud_board", "hud_timer", "hud_central", "hud_count", "hud_letters", "hud_banner", "hud_hom", "hud_trickhide"};
+inline constexpr std::array<std::string_view, 10> kKinds{"hud_dpo", "hud_board", "hud_timer", "hud_central", "hud_count", "hud_letters", "hud_banner", "hud_hom", "hud_trickhide", "hud_fade"};
 inline constexpr std::uint64_t kLetterTicks = 90; // a letter is shown when its note is this close before the tick (the movie hides itself)
 
 // A list of fields as one value: '|' between them, '\' escapes ('\\', '\p' = '|', '\n', '\r').
@@ -139,6 +143,11 @@ public:
         if (s.banner) put("hud_banner", s.banner->showing() ? join({"1", s.banner->party_play() ? "1" : "0", s.banner->title()}) : std::string("-"));
         if (s.hom) put("hud_hom", hom_value(*s.hom));
         if (s.trick_hidden) put("hud_trickhide", s.trick_hidden() ? "1" : "0");
+        if (s.fade) { // to 1/100 (a 0.5 s fade is some 30 notes)
+            const auto f = s.fade();
+            const auto q = [](float v) { char b[16]; std::snprintf(b, sizeof b, "%.2f", std::clamp(v, 0.f, 1.f)); return std::string(b); };
+            put("hud_fade", f[0] < 0.005f && f[1] < 0.005f ? std::string("-") : join({q(f[0]), q(f[1])}));
+        }
         if (s.central) { // a show is an event (its serial), a hide a state
             if (!central_seen_) { central_seen_ = true; central_serial_ = s.central->serial(); }
             if (s.central->serial() != central_serial_ && s.central->showing()) {
@@ -220,8 +229,9 @@ private:
 class Player {
 public:
     // The HUD as `notes` (in tick order) have it at `tick`, on the movies. A show / hide only where the shown note changes. `source`:
-    // which list the notes are (the run's history, a file): another one starts over.
-    void seek(int source, std::span<const Note> notes, std::uint64_t tick, const Screens& s) {
+    // which list the notes are (the run's history, a file): another one starts over. `fades`: the round's black too (a playback; the
+    // editor leaves it out: the replay stays to be seen)
+    void seek(int source, std::span<const Note> notes, std::uint64_t tick, const Screens& s, bool fades = true) {
         index(source, notes);
         for (const auto kind : kKinds) {
             const auto found = by_kind_.find(std::string(kind));
@@ -233,6 +243,11 @@ public:
             }
             auto& applied = applied_[std::string(kind)];
             if (kind == "hud_timer") { timer(at ? &notes[*at] : nullptr, tick, s); applied = at; continue; }
+            if (kind == "hud_fade") { // set for each drawn frame
+                if (fades && s.set_fade && at && notes[*at].value != "-") { const auto f = split(notes[*at].value); s.set_fade(static_cast<float>(to_double(f, 0)), static_cast<float>(to_double(f, 1))); }
+                applied = at;
+                continue;
+            }
             if (at == applied) continue;
             applied = at;
             apply(kind, at ? &notes[*at] : nullptr, tick, s);
