@@ -10,7 +10,6 @@
 #include "skate3/assets/ropa.hpp"
 
 #include <algorithm>
-#include <deque>
 #include <array>
 #include <bit>
 #include <cctype>
@@ -399,15 +398,6 @@ struct Registry {
     std::unordered_map<std::uint64_t, std::size_t> by_model;
 };
 Registry& registry() { static Registry r; return r; }
-// ==== online ==== received items (apply_streamed_custom_cosmetics): deques, so what a lookup returned stays where it is
-struct StreamedRegistry {
-    std::mutex mutex;
-    std::deque<CustomCosmetic> items;
-    std::deque<CustomCosmeticModel> models;
-    std::unordered_map<std::uint64_t, const CustomCosmetic*> by_material, by_texture;
-    std::unordered_map<std::uint64_t, const CustomCosmeticModel*> by_model;
-};
-StreamedRegistry& streamed_registry() { static StreamedRegistry r; return r; }
 
 std::string attribute(const CasDbModel& m, const CasDbMaterial& mat, std::string_view key) {
     auto v = mat.attribute(key); // the part's value: the model's cas ud overlaid by the material's non-empty one
@@ -718,17 +708,7 @@ std::size_t apply_custom_cosmetics(CasDb& db) {
     return n;
 }
 
-namespace {
-std::size_t apply_packs(CasDb& db, std::span<const CustomCosmeticPack> packs, std::vector<std::string>* log, bool streamed);
-}
 std::size_t apply_custom_cosmetics(CasDb& db, std::span<const CustomCosmeticPack> packs, std::vector<std::string>* log) {
-    return apply_packs(db, packs, log, false);
-}
-std::size_t apply_streamed_custom_cosmetics(CasDb& db, std::span<const CustomCosmeticPack> packs, std::vector<std::string>* log) {
-    return apply_packs(db, packs, log, true);
-}
-namespace {
-std::size_t apply_packs(CasDb& db, std::span<const CustomCosmeticPack> packs, std::vector<std::string>* log, bool streamed) {
     const auto say = [&](std::string line) { if (log) log->push_back(std::move(line)); };
     // the model an entry names: an id, an alias, else a cas_db model name (nullptr: said why)
     // ==== item codes ==== (user 2026-12-02, kirky-wrist.sce: "model" and "material" both 0x2c7f38170002067e) a variant's id given
@@ -955,7 +935,6 @@ std::size_t apply_packs(CasDb& db, std::span<const CustomCosmeticPack> packs, st
             m.mesh = item.mesh;
             m.skin_mesh = item.skin_mesh;
             m.cloth = item.cloth;
-            m.key = item.key;
             std::vector<std::uint64_t> seen;
             for (const auto& inst : l0->instances)
                 for (const auto& [v, n] : inst)
@@ -970,22 +949,6 @@ std::size_t apply_packs(CasDb& db, std::span<const CustomCosmeticPack> packs, st
                 (m.skin_mesh.empty() ? std::string() : ", its torso skin " + m.skin_mesh.filename().string()));
             models.push_back(std::move(m));
         }
-    if (streamed) { // ==== online ==== added to the received items, never in place of this game's
-        auto& s = streamed_registry();
-        std::lock_guard lock(s.mutex);
-        const auto n = items.size();
-        for (auto& c : items) {
-            const auto& kept = s.items.emplace_back(std::move(c));
-            s.by_material[kept.material] = &kept;
-            for (const auto& st : kept.styles) s.by_material[st.material] = &kept;
-            s.by_texture[kept.texture] = &kept;
-        }
-        for (auto& m : models) {
-            const auto& kept = s.models.emplace_back(std::move(m));
-            s.by_model[kept.model] = &kept;
-        }
-        return n + models.size();
-    }
     auto& r = registry();
     std::lock_guard lock(r.mutex);
     r.items = std::move(items);
@@ -1001,7 +964,6 @@ std::size_t apply_packs(CasDb& db, std::span<const CustomCosmeticPack> packs, st
     for (std::size_t i = 0; i < r.models.size(); ++i) r.by_model[r.models[i].model] = i;
     return r.items.size();
 }
-} // namespace
 
 std::size_t add_custom_cosmetic_parts(cac::PartDb& parts) {
     auto& r = registry();
@@ -1095,15 +1057,10 @@ std::span<const CustomCosmeticModel> custom_cosmetic_models() { return registry(
 
 const CustomCosmeticModel* custom_cosmetic_model(std::uint64_t model) {
     if (!is_custom_cosmetic_model(model)) return nullptr;
-    {
-        auto& r = registry();
-        std::lock_guard lock(r.mutex);
-        if (const auto i = r.by_model.find(model); i != r.by_model.end()) return &r.models[i->second];
-    }
-    auto& s = streamed_registry(); // ==== online ==== a received item
-    std::lock_guard lock(s.mutex);
-    const auto i = s.by_model.find(model);
-    return i == s.by_model.end() ? nullptr : i->second;
+    auto& r = registry();
+    std::lock_guard lock(r.mutex);
+    const auto i = r.by_model.find(model);
+    return i == r.by_model.end() ? nullptr : &r.models[i->second];
 }
 const CustomCosmeticModel* custom_cosmetic_model(std::string_view model_hex) {
     const auto id = parse_id(model_hex);
@@ -1120,15 +1077,10 @@ std::optional<CustomCosmeticShape> custom_cosmetic_shape(std::uint64_t model, st
 
 const CustomCosmetic* custom_cosmetic_by_material(std::uint64_t material) {
     if (!is_custom_cosmetic_material(material)) return nullptr;
-    {
-        auto& r = registry();
-        std::lock_guard lock(r.mutex);
-        if (const auto i = r.by_material.find(material); i != r.by_material.end()) return &r.items[i->second];
-    }
-    auto& s = streamed_registry(); // ==== online ==== a received item
-    std::lock_guard lock(s.mutex);
-    const auto i = s.by_material.find(material);
-    return i == s.by_material.end() ? nullptr : i->second;
+    auto& r = registry();
+    std::lock_guard lock(r.mutex);
+    const auto i = r.by_material.find(material);
+    return i == r.by_material.end() ? nullptr : &r.items[i->second];
 }
 const CustomCosmetic* custom_cosmetic_by_material(std::string_view material_hex) {
     const auto id = parse_id(material_hex);
@@ -1137,9 +1089,14 @@ const CustomCosmetic* custom_cosmetic_by_material(std::string_view material_hex)
 
 std::optional<SkateTexture> load_custom_cosmetic_texture(std::uint64_t texture) {
     if (!is_custom_cosmetic_texture(texture)) return std::nullopt;
-    const auto* item = custom_cosmetic_by_texture(texture); // this game's, else a received one (both kept in place)
-    if (!item) return std::nullopt;
-    const std::filesystem::path image = item->image;
+    std::filesystem::path image;
+    {
+        auto& r = registry();
+        std::lock_guard lock(r.mutex);
+        const auto i = r.by_texture.find(texture);
+        if (i == r.by_texture.end()) return std::nullopt;
+        image = r.items[i->second].image;
+    }
     auto full = decode_image_file(image, 0, 0);
     if (!full) return std::nullopt;
     const auto w = pow2_floor(full->width, 2048), h = pow2_floor(full->height, 2048);
@@ -1151,15 +1108,10 @@ std::optional<SkateTexture> load_custom_cosmetic_texture(std::uint64_t texture) 
 
 const CustomCosmetic* custom_cosmetic_by_texture(std::uint64_t texture) {
     if (!is_custom_cosmetic_texture(texture)) return nullptr;
-    {
-        auto& r = registry();
-        std::lock_guard lock(r.mutex);
-        if (const auto i = r.by_texture.find(texture); i != r.by_texture.end()) return &r.items[i->second];
-    }
-    auto& s = streamed_registry(); // ==== online ==== a received item
-    std::lock_guard lock(s.mutex);
-    const auto i = s.by_texture.find(texture);
-    return i == s.by_texture.end() ? nullptr : i->second;
+    auto& r = registry();
+    std::lock_guard lock(r.mutex);
+    const auto i = r.by_texture.find(texture);
+    return i == r.by_texture.end() ? nullptr : &r.items[i->second];
 }
 
 void copy_custom_cosmetic_gloss(SkateTexture& image, const SkateTexture& retail) {
@@ -1676,117 +1628,39 @@ CasPartGeometry build_custom_cosmetic_geometry(const CustomCosmetic& item, const
                                                std::span<const CasPartGeometry* const> bones) {
     return build_custom_cosmetic_geometry(item.mesh, item.name, base, bones);
 }
-// ==== online ==== (custom items between players) the mesh as build_custom_cosmetic_geometry reads it, before it meets the game's
-// joints: online_items.hpp sends these arrays, a received item's mesh is written back from them
-CustomCosmeticMesh read_custom_cosmetic_mesh(const std::filesystem::path& mesh_file) {
-    const auto g = read_glb(mesh_file);
-    const auto* nodes = g.json.at("nodes");
-    if (!nodes || !nodes->arr()) throw std::runtime_error("no nodes");
-    const auto& list = *nodes->arr();
-    // the mesh: the first node with a mesh and a skin, else the first with a mesh
-    std::size_t at = SIZE_MAX;
-    for (std::size_t n = 0; n < list.size(); ++n)
-        if (list[n].at("mesh") && (at == SIZE_MAX || (list[n].at("skin") && !list[at].at("skin")))) at = n;
-    if (at == SIZE_MAX) throw std::runtime_error("no mesh");
-    const auto& node = list[at];
-    const bool skinned = node.at("skin") != nullptr;
-    // an unskinned mesh is placed by its nodes (a skinned one is in the skeleton's space: glTF ignores its node's transform)
-    M4 place = identity4();
-    if (!skinned) {
-        std::vector<std::size_t> parent(list.size(), SIZE_MAX);
-        for (std::size_t n = 0; n < list.size(); ++n)
-            if (const auto* kids = list[n].at("children"); kids && kids->arr())
-                for (const auto& k : *kids->arr()) if (const auto c = static_cast<std::size_t>(number(&k)); c < list.size()) parent[c] = n;
-        for (std::size_t n = at, guard = 0; n != SIZE_MAX && guard < list.size(); n = parent[n], ++guard) place = mul4(local4(list[n]), place);
-    }
-    // its skin's joints by name: the game's joints (the base model's first, else any of `bones`) with the game's inverse binds
-    std::vector<std::string> glb_joint;
-    if (skinned) {
-        const auto& skin = entry(g.json, "skins", number(node.at("skin")));
-        if (const auto* js = skin.at("joints"); js && js->arr())
-            for (const auto& j : *js->arr()) {
-                const auto& jn = entry(g.json, "nodes", number(&j));
-                glb_joint.push_back(jn.at("name") && jn.at("name")->str() ? *jn.at("name")->str() : std::string());
-            }
-    }
-    // the triangles of every primitive
-    std::vector<V3> p, n;
-    std::vector<std::array<float, 2>> uv;
-    std::vector<std::array<int, 4>> vj;
-    std::vector<std::array<float, 4>> vw;
-    std::vector<std::uint32_t> idx;
-    bool have_normals = true;
-    const auto& mesh = entry(g.json, "meshes", number(node.at("mesh")));
-    const auto* prims = mesh.at("primitives");
-    if (!prims || !prims->arr() || prims->arr()->empty()) throw std::runtime_error("the mesh has no primitives");
-    for (const auto& prim : *prims->arr()) {
-        if (number(prim.at("mode"), 4) != 4) throw std::runtime_error("a primitive is not triangles");
-        const auto* attr = prim.at("attributes");
-        if (!attr || !attr->at("POSITION")) throw std::runtime_error("a primitive has no POSITION");
-        if (!attr->at("TEXCOORD_0")) throw std::runtime_error("a primitive has no UVs (TEXCOORD_0): unwrap it in Blender");
-        const auto P = accessor(g, number(attr->at("POSITION")), 3);
-        const auto T = accessor(g, number(attr->at("TEXCOORD_0")), 2);
-        const auto count = P.size() / 3;
-        if (T.size() / 2 != count) throw std::runtime_error("UVs and positions differ in count");
-        std::vector<double> N, J, W;
-        if (attr->at("NORMAL")) N = accessor(g, number(attr->at("NORMAL")), 3); else have_normals = false;
-        if (skinned && attr->at("JOINTS_0") && attr->at("WEIGHTS_0")) { J = accessor(g, number(attr->at("JOINTS_0")), 4); W = accessor(g, number(attr->at("WEIGHTS_0")), 4); }
-        const auto first = static_cast<std::uint32_t>(p.size());
-        for (std::size_t i = 0; i < count; ++i) {
-            const double x = P[3 * i], y = P[3 * i + 1], z = P[3 * i + 2];
-            p.push_back({static_cast<float>(place[0] * x + place[4] * y + place[8] * z + place[12]),
-                         static_cast<float>(place[1] * x + place[5] * y + place[9] * z + place[13]),
-                         static_cast<float>(place[2] * x + place[6] * y + place[10] * z + place[14])});
-            if (N.size() == 3 * count) {
-                const double a = N[3 * i], b = N[3 * i + 1], c = N[3 * i + 2];
-                n.push_back(unit3({static_cast<float>(place[0] * a + place[4] * b + place[8] * c), static_cast<float>(place[1] * a + place[5] * b + place[9] * c),
-                                   static_cast<float>(place[2] * a + place[6] * b + place[10] * c)}));
-            } else n.push_back({0, 0, 0});
-            uv.push_back({static_cast<float>(T[2 * i]), static_cast<float>(T[2 * i + 1])});
-            std::array<int, 4> j{-1, -1, -1, -1};
-            std::array<float, 4> w{};
-            if (J.size() == 4 * count)
-                for (std::size_t k = 0; k < 4; ++k) {
-                    const auto ji = static_cast<std::size_t>(J[4 * i + k]);
-                    w[k] = static_cast<float>(std::max(0.0, W[4 * i + k]));
-                    j[k] = w[k] > 0 && ji < glb_joint.size() ? static_cast<int>(ji) : -1;
-                }
-            vj.push_back(j);
-            vw.push_back(w);
-        }
-        if (prim.at("indices")) {
-            const auto I = accessor(g, number(prim.at("indices")), 1);
-            for (const double v : I) {
-                if (v < 0 || v >= static_cast<double>(count)) throw std::runtime_error("an index outside its primitive");
-                idx.push_back(first + static_cast<std::uint32_t>(v));
-            }
-        } else for (std::uint32_t i = 0; i < count; ++i) idx.push_back(first + i);
-    }
-    if (idx.size() < 3 || idx.size() % 3) throw std::runtime_error("no triangles");
-    if (!have_normals) { // smooth normals from the faces
-        for (auto& v : n) v = {0, 0, 0};
-        for (std::size_t t = 0; t + 2 < idx.size(); t += 3) {
-            const auto f = cross3(sub3(p[idx[t + 1]], p[idx[t]]), sub3(p[idx[t + 2]], p[idx[t]]));
-            for (int c = 0; c < 3; ++c) for (int k = 0; k < 3; ++k) n[idx[t + std::size_t(c)]][std::size_t(k)] += f[std::size_t(k)];
-        }
-        for (auto& v : n) v = unit3(v);
-    }
-    CustomCosmeticMesh out;
-    out.joints = std::move(glb_joint);
-    out.has_normals = have_normals;
-    out.positions = std::move(p);
-    out.normals = std::move(n);
-    out.uvs = std::move(uv);
-    out.joint_index = std::move(vj);
-    out.weights = std::move(vw);
-    out.indices = std::move(idx);
-    return out;
-}
-
 CasPartGeometry build_custom_cosmetic_geometry(const std::filesystem::path& mesh_file, const std::string& what, const CasPartGeometry& base,
                                                std::span<const CasPartGeometry* const> bones, bool base_frames) {
     try {
-        const auto mesh = read_custom_cosmetic_mesh(mesh_file);
+        const auto g = read_glb(mesh_file);
+        const auto* nodes = g.json.at("nodes");
+        if (!nodes || !nodes->arr()) throw std::runtime_error("no nodes");
+        const auto& list = *nodes->arr();
+        // the mesh: the first node with a mesh and a skin, else the first with a mesh
+        std::size_t at = SIZE_MAX;
+        for (std::size_t n = 0; n < list.size(); ++n)
+            if (list[n].at("mesh") && (at == SIZE_MAX || (list[n].at("skin") && !list[at].at("skin")))) at = n;
+        if (at == SIZE_MAX) throw std::runtime_error("no mesh");
+        const auto& node = list[at];
+        const bool skinned = node.at("skin") != nullptr;
+        // an unskinned mesh is placed by its nodes (a skinned one is in the skeleton's space: glTF ignores its node's transform)
+        M4 place = identity4();
+        if (!skinned) {
+            std::vector<std::size_t> parent(list.size(), SIZE_MAX);
+            for (std::size_t n = 0; n < list.size(); ++n)
+                if (const auto* kids = list[n].at("children"); kids && kids->arr())
+                    for (const auto& k : *kids->arr()) if (const auto c = static_cast<std::size_t>(number(&k)); c < list.size()) parent[c] = n;
+            for (std::size_t n = at, guard = 0; n != SIZE_MAX && guard < list.size(); n = parent[n], ++guard) place = mul4(local4(list[n]), place);
+        }
+        // its skin's joints by name: the game's joints (the base model's first, else any of `bones`) with the game's inverse binds
+        std::vector<std::string> glb_joint;
+        if (skinned) {
+            const auto& skin = entry(g.json, "skins", number(node.at("skin")));
+            if (const auto* js = skin.at("joints"); js && js->arr())
+                for (const auto& j : *js->arr()) {
+                    const auto& jn = entry(g.json, "nodes", number(&j));
+                    glb_joint.push_back(jn.at("name") && jn.at("name")->str() ? *jn.at("name")->str() : std::string());
+                }
+        }
         std::vector<const CasPartGeometry*> sources{&base};
         for (const auto* b : bones) if (b && b != &base) sources.push_back(b);
         CasPartGeometry out;
@@ -1814,17 +1688,68 @@ CasPartGeometry build_custom_cosmetic_geometry(const std::filesystem::path& mesh
             joint_of.emplace(key, -1);
             return -1;
         };
-        // the triangles (read_custom_cosmetic_mesh), each vertex's joints the game's by name
-        std::vector<V3> p = mesh.positions, n = mesh.normals;
-        std::vector<std::array<float, 2>> uv = mesh.uvs;
-        std::vector<std::array<int, 4>> vj(mesh.joint_index.size());
-        std::vector<std::array<float, 4>> vw = mesh.weights;
-        std::vector<std::uint32_t> idx = mesh.indices;
-        for (std::size_t i = 0; i < vj.size(); ++i)
-            for (std::size_t k = 0; k < 4; ++k) {
-                const int ji = mesh.joint_index[i][k];
-                vj[i][k] = ji >= 0 ? game_joint(mesh.joints[static_cast<std::size_t>(ji)]) : -1;
+        // the triangles of every primitive
+        std::vector<V3> p, n;
+        std::vector<std::array<float, 2>> uv;
+        std::vector<std::array<int, 4>> vj;
+        std::vector<std::array<float, 4>> vw;
+        std::vector<std::uint32_t> idx;
+        bool have_normals = true;
+        const auto& mesh = entry(g.json, "meshes", number(node.at("mesh")));
+        const auto* prims = mesh.at("primitives");
+        if (!prims || !prims->arr() || prims->arr()->empty()) throw std::runtime_error("the mesh has no primitives");
+        for (const auto& prim : *prims->arr()) {
+            if (number(prim.at("mode"), 4) != 4) throw std::runtime_error("a primitive is not triangles");
+            const auto* attr = prim.at("attributes");
+            if (!attr || !attr->at("POSITION")) throw std::runtime_error("a primitive has no POSITION");
+            if (!attr->at("TEXCOORD_0")) throw std::runtime_error("a primitive has no UVs (TEXCOORD_0): unwrap it in Blender");
+            const auto P = accessor(g, number(attr->at("POSITION")), 3);
+            const auto T = accessor(g, number(attr->at("TEXCOORD_0")), 2);
+            const auto count = P.size() / 3;
+            if (T.size() / 2 != count) throw std::runtime_error("UVs and positions differ in count");
+            std::vector<double> N, J, W;
+            if (attr->at("NORMAL")) N = accessor(g, number(attr->at("NORMAL")), 3); else have_normals = false;
+            if (skinned && attr->at("JOINTS_0") && attr->at("WEIGHTS_0")) { J = accessor(g, number(attr->at("JOINTS_0")), 4); W = accessor(g, number(attr->at("WEIGHTS_0")), 4); }
+            const auto first = static_cast<std::uint32_t>(p.size());
+            for (std::size_t i = 0; i < count; ++i) {
+                const double x = P[3 * i], y = P[3 * i + 1], z = P[3 * i + 2];
+                p.push_back({static_cast<float>(place[0] * x + place[4] * y + place[8] * z + place[12]),
+                             static_cast<float>(place[1] * x + place[5] * y + place[9] * z + place[13]),
+                             static_cast<float>(place[2] * x + place[6] * y + place[10] * z + place[14])});
+                if (N.size() == 3 * count) {
+                    const double a = N[3 * i], b = N[3 * i + 1], c = N[3 * i + 2];
+                    n.push_back(unit3({static_cast<float>(place[0] * a + place[4] * b + place[8] * c), static_cast<float>(place[1] * a + place[5] * b + place[9] * c),
+                                       static_cast<float>(place[2] * a + place[6] * b + place[10] * c)}));
+                } else n.push_back({0, 0, 0});
+                uv.push_back({static_cast<float>(T[2 * i]), static_cast<float>(T[2 * i + 1])});
+                std::array<int, 4> j{-1, -1, -1, -1};
+                std::array<float, 4> w{};
+                if (J.size() == 4 * count)
+                    for (std::size_t k = 0; k < 4; ++k) {
+                        const auto ji = static_cast<std::size_t>(J[4 * i + k]);
+                        w[k] = static_cast<float>(std::max(0.0, W[4 * i + k]));
+                        j[k] = w[k] > 0 && ji < glb_joint.size() ? game_joint(glb_joint[ji]) : -1;
+                    }
+                vj.push_back(j);
+                vw.push_back(w);
             }
+            if (prim.at("indices")) {
+                const auto I = accessor(g, number(prim.at("indices")), 1);
+                for (const double v : I) {
+                    if (v < 0 || v >= static_cast<double>(count)) throw std::runtime_error("an index outside its primitive");
+                    idx.push_back(first + static_cast<std::uint32_t>(v));
+                }
+            } else for (std::uint32_t i = 0; i < count; ++i) idx.push_back(first + i);
+        }
+        if (idx.size() < 3 || idx.size() % 3) throw std::runtime_error("no triangles");
+        if (!have_normals) { // smooth normals from the faces
+            for (auto& v : n) v = {0, 0, 0};
+            for (std::size_t t = 0; t + 2 < idx.size(); t += 3) {
+                const auto f = cross3(sub3(p[idx[t + 1]], p[idx[t]]), sub3(p[idx[t + 2]], p[idx[t]]));
+                for (int c = 0; c < 3; ++c) for (int k = 0; k < 3; ++k) n[idx[t + std::size_t(c)]][std::size_t(k)] += f[std::size_t(k)];
+            }
+            for (auto& v : n) v = unit3(v);
+        }
         // the game's front faces: the base model's turning (glTF's are counter-clockwise; flipped when the game's differ)
         std::vector<V3> base_p, base_n;
         for (const auto& v : base.model.vertices) { base_p.push_back(pos3(v)); base_n.push_back(frame_normal(v)); }

@@ -37,11 +37,6 @@ constexpr Duration ping_interval = std::chrono::seconds(1);
 // Busy itself, and for how long after the load began it does so.
 constexpr Duration loading_busy_interval = std::chrono::milliseconds(250);
 constexpr Duration loading_busy_limit = std::chrono::seconds(30);
-// ==== custom items ==== an owner's uploads: 1 MiB a second (the server takes 2 MiB a second, 8 MiB at once), at most 256 KiB at
-// once, and none while 96 reliable fragments (about 96 KB) are in flight, so the game's own messages never queue behind much item data.
-constexpr double upload_rate = 1024.0 * 1024.0;
-constexpr double upload_burst = 256.0 * 1024.0;
-constexpr std::size_t upload_in_flight = 96;
 
 Duration since(TimePoint now, TimePoint then) {
     return now > then ? now - then : Duration::zero();
@@ -61,9 +56,8 @@ std::uint64_t read_u64(ByteSpan bytes, std::size_t at) {
 
 } // namespace
 
-ClientCore::ClientCore(std::uint64_t nonce, std::string_view nickname, std::string_view game_version, const Build& build, TimePoint now, bool ask_items)
-    : build_(build), hello_(client_message::hello(nickname, game_version)), nonce_(nonce), next_attempt_(now), deadline_(now + connect_timeout), epoch_(now),
-      ask_items_(ask_items) {
+ClientCore::ClientCore(std::uint64_t nonce, std::string_view nickname, std::string_view game_version, const Build& build, TimePoint now)
+    : build_(build), hello_(client_message::hello(nickname, game_version)), nonce_(nonce), next_attempt_(now), deadline_(now + connect_timeout), epoch_(now) {
     handshake_ = Handshake::create();
     if (!handshake_) {
         state_ = State::Closed;
@@ -135,9 +129,6 @@ void ClientCore::receive(ByteSpan datagram, TimePoint now) {
         if (answer != nonce_ || !build_.verify_accept(answer, connection, handshake_->public_key(), server, proof)) return;
         auto session = Session::client(build_, *handshake_, server, answer, connection);
         if (!session) return;
-        // ==== custom items ==== the grant after the proof (asked for only; an older server sends none)
-        if (ask_items_) grant_ = items::read_grant(body.subspan(12 + KEY_BYTES + PROOF_BYTES));
-        if (grant_ && !grant_->items()) grant_.reset();
         endpoint_ = std::make_unique<Endpoint>(connection, std::move(*session), now);
         endpoint_->send_reliable(hello_);
         state_ = State::Connected;
@@ -167,20 +158,6 @@ void ClientCore::drain(TimePoint now) {
             reliable = false;
         }
         if (!bytes) return;
-        // ==== custom items ==== on a connection granted them (on any other the tag is an unknown message, as before)
-        if (grant_ && items::is_item_message(*bytes)) {
-            if (!reliable) continue; // the server sends them reliably only
-            try {
-                ClientEvent event;
-                event.kind = ClientEvent::Kind::Item;
-                event.item = items::decode_server_item_message(*bytes);
-                events_.push_back(std::move(event));
-            } catch (const DecodeError&) {
-                close(Disconnect{Disconnect::Kind::Closed, leave::LOST_CONNECTION, {}});
-                return;
-            }
-            continue;
-        }
         auto message = decode_server_message(*bytes);
         if (!message) {
             if (reliable) {
@@ -201,7 +178,6 @@ void ClientCore::handle(ServerMessage message, TimePoint now) {
         ClientEvent event;
         event.kind = ClientEvent::Kind::SignedIn;
         event.user_id = message.user_id;
-        event.grant = grant_;
         events_.push_back(std::move(event));
         return;
     }
@@ -243,9 +219,7 @@ void ClientCore::handle(ServerMessage message, TimePoint now) {
         rtt_ = std::chrono::duration_cast<Duration>(std::chrono::microseconds(elapsed > message.value ? elapsed - message.value : 0));
         return;
     }
-    case Kind::Kicked: uploads_.clear(); break; // out of its game: the server ended its uploads
     case Kind::GameJoined:
-        uploads_.clear();
         slots_.clear();
         for (const PlayerInfo& player : message.players) slots_[player.user_id] = player.slot;
         remote_frames_.clear();
@@ -278,12 +252,7 @@ void ClientCore::update(TimePoint now) {
         } else if (now >= next_attempt_) {
             next_attempt_ = now + connect_retry;
             const Key32& key = handshake_->public_key();
-            Bytes connect = connect_datagram(nonce_, key, build_.connect_proof(nonce_, key));
-            if (ask_items_) { // ==== custom items ==== asked after the proof (a server without them reads up to the proof only)
-                const Bytes ask = items::connect_extension(items::FEATURE_ITEMS);
-                connect.insert(connect.end(), ask.begin(), ask.end());
-            }
-            outgoing_.push_back(std::move(connect));
+            outgoing_.push_back(connect_datagram(nonce_, key, build_.connect_proof(nonce_, key)));
         }
         return;
     }
@@ -304,7 +273,6 @@ void ClientCore::update(TimePoint now) {
         }
     }
     if (!acks.empty()) endpoint_->send_deferred(client_message::frame_acks(acks), now);
-    send_uploads(now);
     if (signed_in_ && (!last_ping_ || since(now, *last_ping_) >= ping_interval)) {
         last_ping_ = now;
         endpoint_->send_unreliable(client_message::ping(micros(since(now, epoch_))));
@@ -312,46 +280,14 @@ void ClientCore::update(TimePoint now) {
     for (Bytes& datagram : endpoint_->poll(now)) outgoing_.push_back(std::move(datagram));
 }
 
-void ClientCore::upload_item(const items::Hash& hash, std::shared_ptr<const Bytes> data) {
-    if (!grant_ || !data || data->empty() || data->size() > grant_->max_item) return;
-    for (const Upload& upload : uploads_)
-        if (upload.hash == hash) return; // asked again: the one going on serves it
-    uploads_.push_back(Upload{hash, std::move(data), 0});
-}
-
-void ClientCore::send_uploads(TimePoint now) {
-    if (uploads_.empty() || !grant_ || state_ != State::Connected) {
-        upload_clock_.reset();
-        return;
-    }
-    if (upload_clock_) upload_tokens_ = std::min(upload_burst, upload_tokens_ + std::chrono::duration<double>(since(now, *upload_clock_)).count() * upload_rate);
-    upload_clock_ = now;
-    const std::size_t chunk = std::max<std::size_t>(1, std::min<std::size_t>(grant_->chunk, items::CHUNK));
-    while (!uploads_.empty() && endpoint_->unacknowledged() < upload_in_flight) {
-        Upload upload = std::move(uploads_.front());
-        uploads_.pop_front();
-        const std::size_t n = std::min(chunk, upload.data->size() - upload.offset);
-        if (upload_tokens_ < double(n)) {
-            uploads_.push_front(std::move(upload));
-            break;
-        }
-        upload_tokens_ -= double(n);
-        endpoint_->send_reliable(items::chunk_message(upload.hash, static_cast<std::uint32_t>(upload.offset), ByteSpan(upload.data->data() + upload.offset, n)));
-        upload.offset += n;
-        if (upload.offset < upload.data->size()) uploads_.push_back(std::move(upload)); // round robin: every upload moves on
-    }
-}
-
 // ---- The thread ----
 
 struct Client::Shared {
     struct Command {
-        enum class Kind { Send, Tick, Loading, Shutdown, Upload, CancelUploads } kind = Kind::Send;
+        enum class Kind { Send, Tick, Loading, Shutdown } kind = Kind::Send;
         std::vector<Bytes> messages;
         std::vector<NetFrame> frames;
         bool loading = false;
-        items::Hash hash{};                 // Upload
-        std::shared_ptr<const Bytes> item;  // Upload
     };
     std::mutex mutex;
     std::vector<Command> commands;
@@ -433,17 +369,16 @@ Socket open_socket(const std::string& server, std::string& error) {
     return socket;
 }
 
-void run_client(const std::shared_ptr<Client::Shared>& shared, const std::string& server, const std::string& nickname, const std::string& game_version, const Build& build,
-                bool ask_items);
+void run_client(const std::shared_ptr<Client::Shared>& shared, const std::string& server, const std::string& nickname, const std::string& game_version, const Build& build);
 
 } // namespace
 
-Client::Client(std::string server, std::string nickname, std::string game_version, const Build& build, bool ask_items) : shared_(std::make_shared<Shared>()) {
+Client::Client(std::string server, std::string nickname, std::string game_version, const Build& build) : shared_(std::make_shared<Shared>()) {
 #ifdef _WIN32
     shared_->wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 #endif
-    shared_->thread = std::thread([shared = shared_, server = std::move(server), nickname = std::move(nickname), game_version = std::move(game_version), build, ask_items] {
-        run_client(shared, server, nickname, game_version, build, ask_items);
+    shared_->thread = std::thread([shared = shared_, server = std::move(server), nickname = std::move(nickname), game_version = std::move(game_version), build] {
+        run_client(shared, server, nickname, game_version, build);
     });
 }
 
@@ -480,20 +415,6 @@ void Client::set_loading(bool loading) {
     shared_->push(std::move(command));
 }
 
-void Client::upload_item(const items::Hash& hash, std::shared_ptr<const Bytes> data) {
-    Shared::Command command;
-    command.kind = Shared::Command::Kind::Upload;
-    command.hash = hash;
-    command.item = std::move(data);
-    shared_->push(std::move(command));
-}
-
-void Client::cancel_uploads() {
-    Shared::Command command;
-    command.kind = Shared::Command::Kind::CancelUploads;
-    shared_->push(std::move(command));
-}
-
 std::vector<ClientEvent> Client::poll() {
     const std::lock_guard lock(shared_->mutex);
     return std::exchange(shared_->events, {});
@@ -510,8 +431,7 @@ TransportStats Client::stats() const {
 
 namespace {
 
-void run_client(const std::shared_ptr<Client::Shared>& shared, const std::string& server, const std::string& nickname, const std::string& game_version, const Build& build,
-                bool ask_items) {
+void run_client(const std::shared_ptr<Client::Shared>& shared, const std::string& server, const std::string& nickname, const std::string& game_version, const Build& build) {
     using Command = Client::Shared::Command;
 #ifdef _WIN32
     WSADATA wsa{};
@@ -559,7 +479,7 @@ void run_client(const std::shared_ptr<Client::Shared>& shared, const std::string
             for (const std::uint8_t byte : bytes) nonce = (nonce << 8) | byte;
         nonce |= 1;
     }
-    ClientCore core(nonce, nickname, game_version, build, Clock::now(), ask_items);
+    ClientCore core(nonce, nickname, game_version, build, Clock::now());
     std::array<std::uint8_t, 2048> buffer;
     std::optional<TimePoint> loading;
     TimePoint alive_sent = Clock::now();
@@ -593,8 +513,6 @@ void run_client(const std::shared_ptr<Client::Shared>& shared, const std::string
                 }
                 break;
             case Command::Kind::Shutdown: shutdown = true; break;
-            case Command::Kind::Upload: core.upload_item(command.hash, std::move(command.item)); break;
-            case Command::Kind::CancelUploads: core.cancel_uploads(); break;
             }
         }
         if (shutdown) {
