@@ -45,7 +45,7 @@ BUILD time by `skate3_online_release_gen`, which writes `<build>/online/generate
 derived secret: the key itself never reaches the executable (as the Rust game's own executable carries only its
 secret). Without the files the build works and gets the all-zero development secret, which no release server takes.
 
-CMake cache: `SKATE3_ONLINE_RELEASE_VERSION` (0.3.6; an existing build folder whose cached value is the previous default
+CMake cache: `SKATE3_ONLINE_RELEASE_VERSION` (0.3.7 on item-streaming, for the Rust port release with the item extension; an existing build folder whose cached value is the previous default
 follows a raised default by itself (`SKATE3_ONLINE_RELEASE_DEFAULT_SEEN`); one given by hand stays: pass
 `-DSKATE3_ONLINE_RELEASE_VERSION=<version>` to it: raise it when the Rust port releases, its servers turn older
 builds away), `SKATE3_ONLINE_GAME_VERSION` (`skate2-pc/0.1.0/net2`: the string players are matched on, the Rust

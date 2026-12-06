@@ -1,3 +1,12 @@
+ONLINE RELEASE 0.3.7 ON ITEM-STREAMING (2026-12-06, branch `item-streaming`, CE main session; user: "in item-streaming make the
+  version number 3.7 too").
+- online/CMakeLists.txt `_online_release_default` 0.3.6 -> 0.3.7 (release.hpp's note and research/ONLINE.md with it): this branch's
+  build secret is the 0.3.7 release's, so it joins only a 0.3.7 Rust port server (the release with the item extension) and a 0.3.6
+  server turns it away. An existing build folder whose cached SKATE3_ONLINE_RELEASE_VERSION was the old default (0.3.6) follows to
+  0.3.7 by itself. Main stays 0.3.6 until this branch is merged.
+- Unchanged: PROTOCOL_VERSION 17 (transport.hpp) and SKATE3_ONLINE_GAME_VERSION; if Wispp's 0.3.7 raises the protocol number, raise
+  it here too. The "0.3.6" notes on the extended-rounds code say when that came and stay.
+
 ITEM-STREAMING BROUGHT UP TO CE MAIN, READY TO MERGE CLEANLY (2026-12-06, branch `item-streaming`, CE main session in worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-input-delay; user: "remerge main item-streaming into its branch after youve done cosmetic-kit so that
   its a clean merge for item streaming into main if we do it").
