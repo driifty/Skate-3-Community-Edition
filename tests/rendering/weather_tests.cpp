@@ -221,7 +221,8 @@ int main() {
         check(w.frame().footprints.size() == 2, "footprints: none from a swinging foot");
         for (int i = 0; i < 10; ++i) { put(1, 0.25f, 0.02f, 0.7f); w.feet(feet); w.update(1.0 / 60.0, {1, 0.8f}, {0.f, 2.f, -3.f}); }
         prints = w.frame().footprints;
-        check(prints.size() == 3 && std::abs(prints.back().centre[1] - 0.7f) < 0.05f && prints.back().id == 3, "footprints: a step leaves a new one");
+        check(prints.size() == 3 && std::abs(prints.back().centre[1] - (0.7f + WeatherSystem::sole_ahead)) < 0.01f && prints.back().id == 3,
+              "footprints: a step leaves a new one (the sole's centre sole_ahead along the foot from the parts' midpoint)");
         feet.walking = false;
         w.feet(feet);
         w.update(1.0 / 60.0, {1, 0.8f}, {0.f, 2.f, -3.f});
@@ -235,6 +236,74 @@ int main() {
               t.print_at(10.f, 10.3f) == 0 && t.at(10.f, 10.f) == 0, "footprints: the print's id over the sole, not the wheels' cut");
         t.forget_print(7, {10.f, 10.f});
         check(t.print_at(10.f, 10.f) == 0, "footprints: a reused id lets go of the old print");
+    }
+    { // footprints from the game's own feet bytes (OffBoard 306 / 307): down is the game's word whatever the heights; a print once the
+      // foot has settled (0.08 s), a short touch printed as it lifts where it was down
+        skate3::render::WeatherSystem w(5);
+        w.scene_start();
+        skate3::render::HostWeatherFeet feet;
+        feet.walking = feet.has_down = true;
+        const auto put = [&](int i, float x, float y, float z) { feet.toe[i] = {x, y, z + 0.07f}; feet.heel[i] = {x, y + 0.08f, z - 0.07f}; };
+        put(0, 0.f, 0.3f, 0.f); // both well above the "ground": only the bytes say down
+        put(1, 0.25f, 0.3f, 0.f);
+        const auto tick = [&] { w.feet(feet); w.update(1.0 / 60.0, {1, 0.8f}, {0.f, 2.f, -3.f}); };
+        feet.down = {true, false};
+        for (int i = 0; i < 3; ++i) tick();
+        check(w.frame().footprints.empty(), "feet bytes: no print before the foot has settled");
+        for (int i = 0; i < 4; ++i) tick();
+        auto prints = w.frame().footprints;
+        check(prints.size() == 1 && prints[0].left, "feet bytes: the left foot (306 down) printed once settled; the right (307 up) not");
+        feet.down = {true, true}; // the right foot touches down for 2 frames, then lifts somewhere else
+        put(1, 0.25f, 0.3f, 0.6f);
+        tick(); tick();
+        feet.down = {true, false};
+        put(1, 0.25f, 0.4f, 0.9f);
+        tick();
+        prints = w.frame().footprints;
+        check(prints.size() == 2 && !prints.back().left && std::abs(prints.back().centre[1] - (0.6f + WeatherSystem::sole_ahead)) < 0.01f,
+              "feet bytes: a short touch is printed as it lifts, where it was down");
+        for (int i = 0; i < 30; ++i) tick();
+        check(w.frame().footprints.size() == 2, "feet bytes: a foot that stays down prints once");
+    }
+    { // splashes from the feet on wet ground (rain, after rain), none in snow or on dry ground; more on a run
+        const auto drops = [](int kind, float pace) {
+            skate3::render::WeatherSystem w(9);
+            w.scene_start();
+            skate3::render::HostWeatherFeet feet;
+            feet.walking = feet.has_down = true;
+            std::size_t most = 0;
+            float z = 0.f;
+            for (int i = 0; i < 120; ++i) { // a step every 20 frames, the walker moving `pace` m/s
+                z += pace / 60.f;
+                const bool left = (i / 20) % 2 == 0;
+                for (int f = 0; f < 2; ++f) { feet.toe[f] = {f * 0.2f, 0.02f, z + 0.07f}; feet.heel[f] = {f * 0.2f, 0.1f, z - 0.07f}; }
+                feet.down = {left, !left};
+                w.feet(feet);
+                w.update(1.0 / 60.0, {kind, 0.8f}, {0.f, 2.f, -3.f});
+                most = std::max(most, w.splash_count());
+            }
+            return most;
+        };
+        check(drops(2, 1.4f) > 3 && drops(6, 1.4f) > 3, "foot splashes: walking in the rain and after it throws drops");
+        check(drops(0, 1.4f) == 0 && drops(1, 1.4f) == 0, "foot splashes: none on dry ground or in snow");
+        check(drops(6, 3.5f) > drops(6, 1.0f), "foot splashes: more on a run than a walk");
+    }
+    { // after rain (6): the ground wet with its puddles, nothing falling, the clouds breaking up; rain -> after rain never dries between
+        WeatherSystem w(4);
+        w.update(step, weather(6, 0.5f), camera);
+        auto f = w.frame();
+        check(f.kind == 0 && f.amount == 0.f && std::abs(f.wet - 0.65f) < 1e-4f && f.snow == 0.f && f.overcast == 1.f && f.broken > 0.3f,
+              "after rain: wet ground at once at a scene's start, nothing falls, broken clouds");
+        WeatherSystem r(4);
+        r.update(step, weather(2, 0.8f), camera);
+        float driest = 1.f;
+        for (int i = 0; i < 60 * 60; ++i) { r.update(step, weather(6, 0.8f), camera); driest = std::min(driest, r.frame().wet); }
+        f = r.frame();
+        check(f.amount == 0.f && f.kind == 0 && driest > 0.7f && std::abs(f.wet - (0.5f + 0.3f * 0.8f)) < 1e-3f,
+              "rain -> after rain: the rain stops, the ground stays wet (a little less soaked)");
+        int thunder = 0;
+        for (int i = 0; i < 10 * 60 * 60; ++i) thunder += static_cast<int>(r.update(step, weather(6, 1.f), camera).size());
+        check(thunder == 0, "after rain: no lightning");
     }
     { // the spray off the wheels: only on wet ground, only moving, more the faster
         const auto count = [](int kind, float speed, bool down) {
