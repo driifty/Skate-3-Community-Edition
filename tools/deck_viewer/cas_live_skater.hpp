@@ -317,7 +317,11 @@ private:
         const auto model = cdb()->models.find(p.asset);
         if (model == cdb()->models.end()) throw std::runtime_error("cas_db has no model " + std::to_string(p.asset));
         const auto bytes = read(assets::cas_model_path(model->second));
-        auto g = std::make_shared<assets::CasPartGeometry>(assets::read_cas_part_geometry(bytes, p.slot));
+        // (user, 2026-12-07: "deer man of the dark woods hair crashes/softlocks the game") a part of another game or a marquee character in the
+        // Hair slot may have no secondary UVs (the Deerman's balaclava has none): it gets zero ones, as Free Play's marquee build reads it,
+        // instead of failing the whole skater ("Retail_Hair requires TEXCOORD_1": the saved skater fell back to the default one, Edit
+        // Skater's preview never finished). Skate 3's own hair keeps the check (every retail cut has the stream).
+        auto g = std::make_shared<assets::CasPartGeometry>(assets::read_cas_part_geometry(bytes, p.slot, source == assets::CosmeticSource::skate3));
         const bool skate1_body = p.body == assets::CosmeticSource::skate1;
         // ==== body base ==== (HOST) a Skate 1 part is bound with Skate 3's joints (its own inverse binds orient the arm and forearm twist
         // joints up to 180 degrees apart, the spine and neck 0.1 - 0.2: foreign_cosmetics_tests "INFO BIND"). Each part keeps its bind-pose
@@ -342,7 +346,9 @@ private:
         // skater's lips; and the skater's joint table takes a joint's bind from the first part (slot-name order: Equipment before Rostral),
         // so a prop with its character's face binds would have bent the head's lips toward his. A man's prop, ring, glasses or wrist item
         // on a woman likewise sits in her hand, not where his would be.
-        if (source == assets::CosmeticSource::marquee && g->model.skin) marquee_rebind(*g, p.female, model->second.name);
+        // ==== marquee items ==== (2026-12-07) a mask among the props (the Deerman's balaclava): an Equipment part with a MarqueeHead
+        const bool head_prop = p.slot.starts_with("Equipment") && !model->second.attribute("MarqueeHead").empty();
+        if (source == assets::CosmeticSource::marquee && g->model.skin) marquee_rebind(*g, p.female, model->second.name, head_prop);
         // ==== marquee items ==== (user 2026-12-02: Mike's backpack "looks shiny", "a bug from retail with this backpack but fix it in
         // ours") the backpack shares Mike's arm material in marquee.big: the skin program (its part file "default_skin", the cas_db's
         // marquee_skin_light: an environment map and skin sheen) on a nylon bag (foreign_cosmetics_tests INFO MARQUEE VARIANT / MATERIAL:
@@ -359,10 +365,14 @@ private:
         // then pushed out smoothly where it covers the skull until it leaves 5 mm there (Skate 3's tightest cap's room for the hat hair).
         // HOST diagnostic SKATE3_NO_HEAD_FIT=1: without it (A/B pictures).
         static const bool no_head_fit = [] { char* e = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&e, &n, "SKATE3_NO_HEAD_FIT") == 0 && e && *e == '1'; std::free(e); return on; }();
-        if (source == assets::CosmeticSource::marquee && (p.slot == "Hat" || p.slot == "Hair") && p.body == assets::CosmeticSource::skate3 && !no_head_fit)
+        // ==== marquee items ==== (2026-12-07) and a mask among the props (head_prop, above), as a hat, but from Skate 3's head itself: the
+        // Deerman's own "head" is only the face under his balaclava (12 x 12 cm, the front alone), so fitting from it stretched the mask
+        // x1.4 wide and x2 deep; from Skate 3's head it keeps its shape and is only pushed out where the skater's head would come through
+        if (source == assets::CosmeticSource::marquee && (p.slot == "Hat" || p.slot == "Hair" || head_prop) && p.body == assets::CosmeticSource::skate3 && !no_head_fit)
             if (const auto* made_over = marquee_head(model->second.attribute("MarqueeHead"), p.female))
                 if (const auto* head = skate3_head_worn(p.female)) {
-                    const auto fit = assets::fit_marquee_headwear(*g, *made_over, *head, p.slot == "Hat" ? 0.005f : 0.f, p.slot == "Hat" ? 0.015f : 0.f);
+                    const bool covers = p.slot == "Hat" || head_prop;
+                    const auto fit = assets::fit_marquee_headwear(*g, head_prop ? *head : *made_over, *head, covers ? 0.005f : 0.f, covers ? 0.015f : 0.f);
                     std::cout << "CAS marquee " << p.slot << " " << model->second.name << ": onto Skate 3's " << (p.female ? "female" : "male")
                               << " head (width x" << fit.width << ", depth x" << fit.depth << ", crown " << fit.lift * 1000.f << " mm; room over the skull "
                               << fit.room_before * 1000.f << " mm -> " << fit.room_after * 1000.f << " mm; moved " << fit.shift[0] * 1000.f << " "
@@ -1381,7 +1391,10 @@ private:
     // ==== marquee items ==== (geometry() above) `g`, bound to its character's skeleton, moved onto Skate 3's of that gender: each point v
     // to sum_j w_j * B_j * IBc_j * v (IBc_j its own inverse bind, B_j Skate 3's bind of that joint), then Skate 3's inverse binds for its
     // joints. A joint Skate 3's parts have no bind for keeps its own (the point moves with it as it was).
-    void marquee_rebind(assets::CasPartGeometry& g, bool female_skater, const std::string& name) {
+    // rigid_head: (2026-12-07) a mask over the whole head (Part::head_mask, the Deerman's balaclava) moves as one piece with the Head joint and
+    // is skinned to it alone: point by point by its face joints (the cigarette's way: the characters' face rigs sit 2-5 cm from Skate 3's)
+    // it came out a few centimetres too high and bent, the eye holes over the brows and the mouth hole over the nose
+    void marquee_rebind(assets::CasPartGeometry& g, bool female_skater, const std::string& name, bool rigid_head = false) {
         auto& skin = *g.model.skin;
         const auto& female = skate3_binds(female_skater); // (the target skeleton: the skater's gender)
         const auto apply = [](const std::array<float, 16>& m, const std::array<float, 3>& p) { // column-major, translation 12..14
@@ -1441,6 +1454,21 @@ private:
             }
         }
         if (!moved_joints || skin.joints.size() != g.model.vertices.size() || skin.weights.size() != g.model.vertices.size()) return;
+        if (rigid_head) { // every point on the Head joint, moved by its bind move alone
+            std::size_t head = skin.joint_names.size();
+            for (std::size_t j = 0; j < skin.joint_names.size(); ++j) {
+                std::string n = skin.joint_names[j];
+                for (auto& c : n) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+                if (n == "HEAD" && theirs[j]) head = j;
+            }
+            if (head < skin.joint_names.size())
+                for (std::size_t v = 0; v < g.model.vertices.size(); ++v) {
+                    const auto h = static_cast<std::uint8_t>(head);
+                    skin.joints[v] = {h, h, h, h};
+                    skin.weights[v] = {1.f, 0.f, 0.f, 0.f};
+                }
+            else std::cout << "CAS marquee " << name << ": no Head joint, moved by its own joints\n";
+        }
         const auto turn = [](const std::array<float, 16>& m, const std::array<float, 3>& d) { // a direction (no translation)
             return std::array<float, 3>{m[0] * d[0] + m[4] * d[1] + m[8] * d[2], m[1] * d[0] + m[5] * d[1] + m[9] * d[2], m[2] * d[0] + m[6] * d[1] + m[10] * d[2]};
         };
