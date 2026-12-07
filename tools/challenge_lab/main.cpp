@@ -385,7 +385,9 @@ int main(int argc, char** argv) {
             //   an online round takes its turn player and that player's fresh facts from (ChallengeGame::hud_turn_named /
             //   hud_clock_started);
             // - a failed run that leaves two players in the round is followed by one second, not three (the game ends sooner);
-            // - locked, every run starts at round 2's start.
+            // - locked, every run starts at round 2's start;
+            // - every run shows the score bar again (HUD2.Show(group, 15, true): Dpo::show_serial, where the online HUD lets the bar's
+            //   held score to beat catch up) and the bar's second number at the run's start is the round's best score.
             if (ch->type != 32) { std::cerr << ch->name << " is not a 1-Up\n"; return 1; }
             bool has_end_run = false, has_setup_round = false;
             const auto fixed = one_up_online_graph(graph, &has_end_run, &has_setup_round);
@@ -393,8 +395,8 @@ int main(int argc, char** argv) {
                       << (has_setup_round ? "found" : "MISSING") << '\n';
             if (!fixed || !has_end_run || !has_setup_round) return 1;
             struct Played {
-                int end = -1, runs = 0, unnamed = 0, unclocked = 0, errors = 0;
-                std::vector<int> starts, players;
+                int end = -1, runs = 0, unnamed = 0, unclocked = 0, errors = 0, unshown = 0, off_best = 0;
+                std::vector<int> starts, players, to_beat;
             };
             const int players = party > 0 ? party : 3;
             const auto play = [&](const ChallengeGraphCode& g, int lock) {
@@ -419,7 +421,7 @@ int main(int argc, char** argv) {
                 rt.start();
                 std::string state;
                 std::size_t named = 0;
-                int clocks = 0;
+                int clocks = 0, shown = 0;
                 for (int f = 0; f < frames && out.end < 0; ++f) {
                     game.frame(rt, f);
                     rt.tick();
@@ -439,6 +441,11 @@ int main(int argc, char** argv) {
                             out.players.push_back(game.turns_named.empty() ? -1 : game.turns_named.back());
                             const auto start = rt.var("CurrentStartIndex", 1);
                             out.starts.push_back(start && start->kind == ChallengeValue::Kind::Number ? static_cast<int>(start->n) : -1);
+                            if (ctx.hud.dpo.show_serial == shown) ++out.unshown;
+                            shown = ctx.hud.dpo.show_serial;
+                            out.to_beat.push_back(static_cast<int>(ctx.hud.dpo.b));
+                            const auto best = rt.var("RoundBestScore", 1);
+                            if (!best || best->kind != ChallengeValue::Kind::Number || static_cast<int>(best->n) != static_cast<int>(ctx.hud.dpo.b)) ++out.off_best;
                         }
                     }
                     if (game.finished()) out.end = f;
@@ -456,8 +463,9 @@ int main(int argc, char** argv) {
             const auto report = [&](const char* what, const Played& p) {
                 std::cout << "ONE_UP_ONLINE " << what << ": " << (p.end >= 0 ? "finished at frame " + std::to_string(p.end) : std::string("NOT FINISHED")) << ", " << p.runs << " runs ("
                           << p.unnamed << " without a turn named, " << p.unclocked << " without a countdown or timer started), " << p.errors << " errors; turn players "
-                          << list_of(p.players) << "; starts " << list_of(p.starts) << '\n';
-                if (p.end < 0 || p.errors || p.runs == 0 || p.unnamed || p.unclocked) ++bad;
+                          << list_of(p.players) << "; starts " << list_of(p.starts) << "; score bar: " << p.unshown << " runs without it shown again, "
+                          << p.off_best << " whose score to beat is not the round's best; to beat " << list_of(p.to_beat) << '\n';
+                if (p.end < 0 || p.errors || p.runs == 0 || p.unnamed || p.unclocked || p.unshown || p.off_best) ++bad;
             };
             report("the graph as shipped", shipped);
             report("the online graph", online_game);

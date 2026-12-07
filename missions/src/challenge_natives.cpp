@@ -262,7 +262,10 @@ void register_challenge_natives(ChallengeRuntime& rt, ChallengeGame& g, Challeng
     });
     add("HUD2", "RemoveGroupFromActive", [&c, hud_changed](ChallengeRuntime&, Args a) -> Out { std::erase(c.hud.active, gets(a, 0)); hud_changed(); return {}; });
     add("HUD2", "Show", [&c, hud_changed](ChallengeRuntime&, Args a) -> Out { // 0x82850138: component visible flag
-        if (auto it = c.hud.groups.find(gets(a, 0)); it != c.hud.groups.end()) it->second.shown[geti(a, 1)] = getb(a, 2, false);
+        if (auto it = c.hud.groups.find(gets(a, 0)); it != c.hud.groups.end()) {
+            it->second.shown[geti(a, 1)] = getb(a, 2, false);
+            if (geti(a, 1) == 15 && getb(a, 2, false)) ++c.hud.dpo.show_serial; // DPOHUD shown (again): a run's bar
+        }
         // the in-game HUD group "main" (always there in TU3, not a challenge group): its TrickDisplayHUD (gHUDComponentNames[8]) is
         // the trick text / score / multiplier movie; HUDManager2::Update sends it OnHide (SetScreenState 19) and its update stops
         if (gets(a, 0) == "main" && geti(a, 1) == 8) c.hud.trick_display = getb(a, 2, false);

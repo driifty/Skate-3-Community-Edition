@@ -1,3 +1,17 @@
+ONLINE 1-UP: THE SCORE BAR SHOWS THE SCORE TO BEAT AT EACH RUN (2026-12-07, branch `online-sync` from CE main 0dd338f0, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "its not changing the score to beat thing on the hud after switching rounds", "person A
+  hits 30,252 ... player b ... it should say 0/30,252 at the start"). Details: research/ONLINE.md "The 1-Up's score to beat".
+- CAUSE: the online HUD holds the bar's second number (B, the round's best) while the bar is up (the user's 2026-11-17 Session Spot
+  rule) and let it catch up only when the bar hid. A 1-Up keeps the bar up for the whole round (setup_run shows it again at every run
+  with DPOSetParams(0, best); end_round hides it), so every run after the round's first kept "0 / 0 pts".
+- FIX: ChallengeHud::Dpo::show_serial counts HUD2.Show(group, 15, true) (challenge_natives.cpp); main.cpp's hold lasts one showing.
+  A Session Spot's run still holds its best; Party Play never held B.
+- Checks: ctest online_one_up_turn now also needs every run to show the bar again with B = vars.RoundBestScore ("to beat 0 5000
+  5000" each round, 3 players); ctest -E world_query_candidate 247/247. Hidden two-game 1-Ups on the local 0.3.7 server: no line scored (the kickflip aid lands none at 1up_univ_02's
+  start, with no controller or a virtual pad; 1up_univ_01 is not played online), so the bar read "0 / 0 pts" all game:
+  the in-game bar with a real score to beat is NOT seen yet.
+- State: committed on `online-sync`; NOT merged, NOT pushed.
+
 A CONTROLLER LOST ON A BAD CONNECTION COMES BACK WITHOUT A REPLUG (2026-12-07, branch `controller-reconnect` from CE main 47e7c77c,
   worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "some users are reporting that sometimes if a controller has a partially
   bad connection the controller gets lost and the player has to unplug and then replug the controller to fix the issue"; not
