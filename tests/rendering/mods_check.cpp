@@ -792,8 +792,41 @@ int main() {
                   "Movable HUD starts on Retail: every element where the game draws it");
             check(assets::hud_element_for_movie("data/fe/source/screens/hud2/trickdisplay2.apt") == HudElement::trick_display &&
                       assets::hud_element_for_movie("source\\screens\\hud2\\LeaderboardHUD.apt") == HudElement::leaderboard &&
-                      !assets::hud_element_for_movie("source/screens/main/chyron.apt") && !assets::hud_element_for_movie("challenge/killedit.apt"),
-                  "the retail HUD movies are matched by path (any case, either slash); the crests and now playing are not elements");
+                      assets::hud_element_for_movie("source/screens/main/chyron.apt") == HudElement::music_display &&
+                      !assets::hud_element_for_movie("challenge/killedit.apt"),
+                  "the retail HUD movies are matched by path (any case, either slash), the music display's (main/chyron) too; the crests are not elements");
+            { // the music display: a new song's card (main/chyron) is drawn at its retail place and moves with the layout
+                std::vector<render::UiVertex> v;
+                std::vector<render::UiBatch> b;
+                const auto card = [&](int frames) { // the card's frame after `frames` frames: its bounds (UI units, what shows)
+                    for (int i = 0; i < frames; ++i) { v.clear(); b.clear(); assets::hud_layout_frame(); host->now_playing_frame_for_test(1. / 60., v, b); }
+                    const float w = assets::hud_view_width();
+                    std::array<float, 4> r{1e9f, 1e9f, -1e9f, -1e9f};
+                    for (const auto& x : v) {
+                        if (x.colour[3] <= .02f) continue;
+                        const float ux = (x.position[0] + 1.f) * w * .5f, uy = (x.position[1] + 1.f) * 360.f;
+                        r = {std::min(r[0], ux), std::min(r[1], uy), std::max(r[2], ux), std::max(r[3], uy)};
+                    }
+                    return r;
+                };
+                host->show_now_playing(u"#Song", u"#Artist", u"#Album");
+                const auto retail = card(90); // the intro is over: the card rests
+                const auto drawn = assets::hud_drawn(HudElement::music_display);
+                std::cout << "    music display rests at " << retail[0] << ", " << retail[1] << " .. " << retail[2] << ", " << retail[3] << '\n';
+                check(host->now_playing_up() && drawn && drawn->now && retail[2] > retail[0] &&
+                          std::abs(drawn->box[0] - retail[0]) < .5f && std::abs(drawn->box[1] - retail[1]) < .5f,
+                      "the music display (now playing) is a Movable HUD element: the editor sees the card it drew");
+                assets::HudLayout moved;
+                moved[HudElement::music_display] = {150.f, -300.f, 1.f};
+                assets::set_hud_layout(moved);
+                const auto there = card(1);
+                assets::set_hud_layout({});
+                check(std::abs(there[0] - retail[0] - 150.f) < .5f && std::abs(there[1] - retail[1] + 300.f) < .5f &&
+                          std::abs((there[2] - there[0]) - (retail[2] - retail[0])) < .5f,
+                      "moved 150 right and 300 up, the card is drawn there at its own size");
+                card(400); // its 5 s are up: the outro, then hidden
+                check(!host->now_playing_up(), "the card goes away on its own as before");
+            }
             open_mod(5);
             print_shown("in Movable HUD");
             check(has(u"Enabled") && has(u"Layout") && has(u"Retail") && has(u"Edit Layout") && has(u"Snap to Edges") && has(u"Reset Layout"),
