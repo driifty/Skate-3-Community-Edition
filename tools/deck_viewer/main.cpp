@@ -7519,6 +7519,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // ==== online ==== an online challenge round (online_challenge.hpp), made when the server starts one
         std::unique_ptr<online_challenge::Host> online_host;std::int32_t online_last_score_tick=-1;
         double online_dpo_a=-1,online_dpo_b=-1;std::string online_dpo_text_a,online_dpo_text_b;bool online_hom_bail=false; // the round's DPO values and texts, this bail seen (as Party Play's)
+        int online_dpo_show_serial=-1; // the script's showing of the bar whose best (B) is held (Dpo::show_serial)
         int online_central_serial=0,online_letters_serial=0;std::array<int,4> online_abd_serials{};double online_central_hide=0.0; /* hud_clock seconds */int online_countdown_shown=-1;std::uint64_t online_countdown_hide=0;
         party_play::Tick online_idle_tick;double online_idle_seconds=0.;bool online_ticked=false;
         std::future<PickerRead> party_read;                                        // a pro's model read for an in-place swap
@@ -22802,7 +22803,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(online_host)online_host->set_users(online.round_users()); // ==== online 0.3.6 ==== the carry names players by user id
                         const bool online_started=online_host&&online_host->loaded()&&online_host->loaded_challenge()==online_round->challenge&&online_host->begin(online_round->names,online_round->local,online_round->seed);
                         if(!online_started){std::cout<<"ONLINE_CHALLENGE cannot start "<<online_round->challenge<<": "<<(online_host?online_host->error:std::string("not loaded"))<<'\n';online_host.reset();online.leave_challenge();}
-                        online_last_score_tick=-1;online_central_serial=0;online_letters_serial=0;online_abd_serials={};online_dpo_a=online_dpo_b=-1;online_dpo_text_a.clear();online_dpo_text_b.clear();online_hom_bail=false;online_central_hide=0;online_countdown_shown=-1;online_countdown_hide=0;online_idle_seconds=0.;online_idle_tick={};
+                        online_last_score_tick=-1;online_central_serial=0;online_letters_serial=0;online_abd_serials={};online_dpo_a=online_dpo_b=-1;online_dpo_show_serial=-1;online_dpo_text_a.clear();online_dpo_text_b.clear();online_hom_bail=false;online_central_hide=0;online_countdown_shown=-1;online_countdown_hide=0;online_idle_seconds=0.;online_idle_tick={};
                     }
                     // ==== online ==== The local player's vote on another player's run (a Skate 2 graph's Spot Battle / Hall of Meat with three
                     // or more players: Online.StartVoting), on the game's voting HUD (hud2/hudonlinevoting, OnlineVotingHUD): it is up for
@@ -23053,7 +23054,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                     // HOST (the user, 2026-11-17: "the score display is like updating based in the best score while im in a
                                     // run it should update ... after a run"): the round's best (B) stays what it was when the bar came up
                                     // for this run and catches up once the run is over (the bar hidden); the run's own score (A) counts on.
-                                    const bool online_dpo_hold=online_dpo->showing()&&online_dpo_b>=0;
+                                    // A run's bar is each HUD2.Show(group, 15, true) (Dpo::show_serial): a 1-Up keeps the bar up for the
+                                    // whole round and shows it again at each run's setup_run with DPOSetParams(0, score to beat), so the
+                                    // score to beat catches up there (the user, 2026-12-07: "its not changing the score to beat thing on
+                                    // the hud after switching rounds"); a Session Spot's run still holds its best.
+                                    const bool online_dpo_hold=online_dpo->showing()&&online_dpo_b>=0&&online_dpo_data.show_serial==online_dpo_show_serial;
+                                    online_dpo_show_serial=online_dpo_data.show_serial;
                                     if(online_dpo_data.b!=online_dpo_b&&!online_dpo_hold){online_dpo_b=online_dpo_data.b;
                                         // the plain number: {0:points} / {0:d} read it as atoi and group it themselves ("39,970", as the
                                         // retail capture shows); a grouped "15,902" read as 15 (the user's "15,902 / 15")
