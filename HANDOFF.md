@@ -7,7 +7,7 @@ A CONTROLLER LOST ON A BAD CONNECTION COMES BACK WITHOUT A REPLUG (2026-12-07, b
   its old device path keeps its number and place; config mode: a player set to "XInput Pad #N" takes a free connected XInput pad when
   #N is gone (it came back under another number) and goes back to #N when it returns. PAD lines for XInput connect / disconnect.
 - Checks: pad_input_tests (reconnect_tests), ctest -E world_query_candidate 247/247; a hidden game run reads its pad as before. Not checked with a real pad (none on this PC).
-- State: uncommitted on `controller-reconnect` (commit / merge on the user's word).
+- State: committed on `controller-reconnect` (01b596cc) and merged into CE main on the user's "Commit to main" (not pushed).
 
 DO NOT MERGE `classic-peds` (c2dea8c8 + this hold, Skate 1 / 2 peds and traffic), NOT EVEN ON "MERGE ALL" (user, 2026-12-07:
   "mark that as a none merge even if merge all is said until thats resolved"): Skate 1's peds draw in flat red / blue. It is
