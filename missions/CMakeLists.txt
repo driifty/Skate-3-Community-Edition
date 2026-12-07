@@ -91,6 +91,17 @@ if(BUILD_TESTING)
     # mode OnlineChallenge, the sync points released): each runs to its end with two players.
     add_test(NAME online_challenges_lab COMMAND skate3_challenge_lab "${_party_db}" x --party-all 2 --online --game-mode 5)
     set_tests_properties(online_challenges_lab PROPERTIES PASS_REGULAR_EXPRESSION "PARTY_ALL [0-9]+ challenges, 0 not finished")
+    # ==== Better Party Play ==== the mod's changes on the retail graphs, headless (tools/deck_viewer/party_play_tweaks_tests.cpp:
+    # the 3-2-1 removed or kept, the round reset and its spawn hold, 1-Up's turn reload, the rounds). Built by hand until
+    # 2026-12-07 (skate 3 cpp build/better-party-play/*.cmd).
+    add_executable(skate3_party_tweaks_tests ../tools/deck_viewer/party_play_tweaks_tests.cpp)
+    target_link_libraries(skate3_party_tweaks_tests PRIVATE skate3_missions skate3_assets)
+    add_test(NAME party_play_tweaks COMMAND skate3_party_tweaks_tests "${_party_db}")
+    set_tests_properties(party_play_tweaks PROPERTIES PASS_REGULAR_EXPRESSION "ALL PASSED" FAIL_REGULAR_EXPRESSION "FAIL ")
+    # ==== online 1-Up turn ==== an online 1-Up's graph (the Rust port's end_run correction and Round Lock over Skate 3's own
+    # graph) and the HUD calls an online round takes its turn player and that player's fresh facts from
+    add_test(NAME online_one_up_turn COMMAND skate3_challenge_lab "${_party_db}" 1up_univ_01 --party 3 --one-up-online --frames 120000)
+    set_tests_properties(online_one_up_turn PROPERTIES PASS_REGULAR_EXPRESSION "ONE_UP_ONLINE OK" FAIL_REGULAR_EXPRESSION "ONE_UP_ONLINE FAIL")
     # ==== online ==== the Skate 2 template challenge of each offered Skate 3 game, built from both installs, every handler loads
     get_filename_component(_s2_db "${CMAKE_SOURCE_DIR}/../skate 2 data/data/db/db.big" ABSOLUTE)
     if(EXISTS "${_s2_db}")

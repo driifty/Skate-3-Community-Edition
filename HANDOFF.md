@@ -1,3 +1,43 @@
+ONLINE 1-UP: A LAGGING PLAYER NO LONGER HOLDS YOUR TURN; PARTY PLAY'S 3-2-1 AFTER A RESET (2026-12-07, branch `online-sync` from CE main
+  5ecc19c3, worktree ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "when playing online, other peoples games lagging make its so you
+  just cant start your round, it will freeze and then either lose you time or just not start. seems to only be 1 up round selection only",
+  then a tester's two: the 3-2-1 shows GO! at once after restarting a Spot Battle or 1-Up in Party Play; a Spot Battle's final two seconds
+  feel short). Details: research/ONLINE.md "The 1-Up's turn player", research/PARTY_PLAY.md section 27.
+- CAUSE (1-Up): this port's 1-Up still paced as the Skate 2 Rust port did up to 0.3.4: the 1up graph never passes AI.RepositionAI's
+  setCamera, so no turn player was ever named and EVERY player paced every tick. A lagging player held everyone's round, and what the
+  turn player's game had sent while pinned ran off against its countdown / run timer. The Rust port fixed that in 0.3.5 and this port
+  never took it (so a 1-Up with a Rust port player could not stay in step either).
+- PORTED (the Rust port's rules, 1-Up on TU3's graph only: online_challenge::Host::own_turn_rules): HUD2.LeaderboardSetTurn names the
+  turn player; that call, HUD2.StartCountdown and HUD2.StartTimer start the turn player's facts afresh (a new stint, what it sent ahead
+  dropped); every AI.RepositionAI of a 1-Up counts; the Rust port's end_run correction (a failed run's "out for this round" message
+  and two of its three seconds left out: sm::one_up_online_graph, which replaces one_up_round_lock_graph); the run timer HUD shows
+  the round's time less this game's lead (Host::display_lead). ChallengeGame::hud_turn_named / hud_clock_started are the new hooks
+  (missions/). online_play.hpp: a GameChange to the same challenge keeps the Round Lock (as the server and the Rust client).
+- PARTY PLAY (HOST): Better Party Play's round reset expired the 3-2-1's timer even with "3-2-1 Countdown" on, so GO! came at once
+  after every reset. tweaks::fast_forward_keep keeps the countdown's timer when the 3-2-1 is kept.
+- FINAL TWO SECONDS: measured, not changed. The user's four retail Own the Spot clips: timer gone -> fade 2.00 / 2.03 / 2.07 / 2.03 s,
+  the fade 29 frames, lines after the timer still score. Here the same graph gives 121 updates: 2.02 s at 60 Hz, 1.97 s with Online
+  Speed on (61.5 Hz; retail with another player in the session ran 62 Hz = 1.94 s). Online in a 1-Up it WAS shorter than that, by as
+  much as the round ran behind (above); in a Spot Battle the HUD timer now accounts for any such lead.
+- NEW TEST AIDS: SKATE3_TEST_LAG=<frame ms>[:<every s>:<hitch ms>] (a lagging game), SKATE3_ONLINE_1UP_OLD_PACING=1 (the 1-Up as before,
+  both games), skate3_challenge_lab ... --one-up-online; ctest online_one_up_turn and party_play_tweaks (party_play_tweaks_tests was
+  built by hand before; it is in missions/CMakeLists.txt now).
+- RUN: build clean; ctest -E world_query_candidate 246/246 (new: online_one_up_turn, party_play_tweaks). Two hidden games on a local
+  0.3.7 skate2-server (notes folder ce-online-sync-tools\oneup.ps1 / oneup_report.py), 1up_univ_02: no lag = one player paces a
+  run, "facts start afresh, 0 sent ahead" at each countdown and run, runs 1171 frames, the two games' state lines the same tick for
+  tick. The other game hitching 1.5 s every 4 s: OLD pacing = this game's facts up to 104 ticks (1.7 s) ahead of the round in each
+  run; NEW = runs 1172 / 1171 frames, nothing ahead. A Spot Battle under the same lag was fine before and after. Party Play hidden
+  (--party-flag countdown=1, L1 + D-pad Up every 900 frames): each reset's countdown 188 frames, "playing again after 192 updates"
+  (the headless test: 1 update without the fix's keep). Every game SHUTDOWN clean, 0 validation messages.
+- NOT RUN: a Rust port game as the other player (no tick-for-tick run against it since 2026-11-15), three players in a real round,
+  the public server, the fixes by hand on a pad.
+- NOT DONE: "round select seems to be broken if you have come from a different session" is not pinned down (asked the user). The
+  likeliest cause is 0.3.7's 1-Up join in play, which this game does not take part in (ONLINE.md "Still missing against a 0.3.7 game").
+  A host's End Challenge of a Spot Battle without Infinite Rounds (0.3.7) is not taken either.
+- Every CE player needs this build to play a 1-Up together (old and new pace different players).
+- State: committed on `online-sync`; NOT merged, NOT pushed. The test folder `.TESTING BUILDS\Skate 3 Community Edition - Online Sync`
+  is still build 593772 (without the join freeze fix and without this).
+
 EDIT SKATER: A ON THE CIGARETTE'S SMOKE ROW CONFIRMS (2026-12-06, branch `smoke-a-confirm` from CE main 16f278b2, CE main session in
   worktree ..\.CLAUDE WORKSPACES\skate3-ce-input-delay; user: "clicking on cigereete to change the style doesnt allow you to confirm it, so
   it just softlocked you in that menu, make it so pressing a confirms it, and doesnt change the option").

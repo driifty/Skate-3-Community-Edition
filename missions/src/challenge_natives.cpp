@@ -305,7 +305,8 @@ void register_challenge_natives(ChallengeRuntime& rt, ChallengeGame& g, Challeng
     add("HUD2", "ShowTeamCentralMessage", [central](ChallengeRuntime&, Args a) -> Out { central(ChallengeHud::Central::Kind::Plain, a); return {}; });
     add("HUD2", "ShowCustomTeamCentralMessage", [central](ChallengeRuntime&, Args a) -> Out { central(ChallengeHud::Central::Kind::Custom, a); return {}; });
     add("HUD2", "ClearModifiedCentralMessage", [&c, hud_changed](ChallengeRuntime&, Args) -> Out { c.hud.modified_visible = false; hud_changed(); return {}; }); // 0x828508E0
-    add("HUD2", "StartCountdown", [&c, hud_changed](ChallengeRuntime&, Args a) -> Out { // 0x82850468: "countdown" value, shown
+    add("HUD2", "StartCountdown", [&c, &g, hud_changed](ChallengeRuntime&, Args a) -> Out { // 0x82850468: "countdown" value, shown
+        g.hud_clock_started(); // ==== online 1-Up turn ==== before the group is looked up, as the Rust port's start_countdown
         if (!c.hud.groups.contains(gets(a, 0))) return {};
         c.hud.countdown.value = geti(a, 1);
         c.hud.countdown.on = true;
@@ -313,7 +314,8 @@ void register_challenge_natives(ChallengeRuntime& rt, ChallengeGame& g, Challeng
         hud_changed();
         return {};
     });
-    add("HUD2", "StartTimer", [&c, hud_changed](ChallengeRuntime&, Args a) -> Out { // 0x82850540: "timer" follows a timer id
+    add("HUD2", "StartTimer", [&c, &g, hud_changed](ChallengeRuntime&, Args a) -> Out { // 0x82850540: "timer" follows a timer id
+        g.hud_clock_started(); // ==== online 1-Up turn ==== before the group is looked up, as the Rust port's start_timer
         const auto group = c.hud.groups.find(gets(a, 0));
         if (group == c.hud.groups.end()) return {};
         c.hud.timer.timer_id = geti(a, 1);
@@ -371,9 +373,10 @@ void register_challenge_natives(ChallengeRuntime& rt, ChallengeGame& g, Challeng
     add("HUD2", "LeaderboardHUDSetVariantString", [&c, dirty](ChallengeRuntime&, Args a) -> Out { c.hud.leaderboard.variant = gets(a, 1); dirty(); return {}; }); // 0x82851AA0 -> +424
     add("HUD2", "LeaderboardHUDSetTeamRank", none);  // teams: online only
     add("HUD2", "LeaderboardHUDSetTeamScore", none);
-    add("HUD2", "LeaderboardSetTurn", [&c, row, dirty](ChallengeRuntime&, Args a) -> Out { // 0x828513C8
+    add("HUD2", "LeaderboardSetTurn", [&c, &g, row, dirty](ChallengeRuntime&, Args a) -> Out { // 0x828513C8
         const int id = geti(a, 1);
         const bool on = getb(a, 2, true), only = getb(a, 3, on);
+        if (on && only) g.hud_turn_named(id); // ==== online 1-Up turn ==== (the Rust port: is_turn && exclusive, both true by default)
         if (!only) { if (auto* r = row(id)) r->turn = on; }
         else for (int i = 0; i < c.hud.leaderboard.count; ++i) c.hud.leaderboard.rows[static_cast<std::size_t>(i)].turn = (i == id) && on;
         dirty();

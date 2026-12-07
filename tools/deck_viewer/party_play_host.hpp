@@ -752,8 +752,8 @@ public:
             for (auto& d : delayed_) d.frames = std::min(d.frames, 1);
             const bool playing = tweaks::in_play(*runtime_);
             if (!playing) fast_reset_left_play_ = true; // the graph has left the run (its restart / setup_run took effect)
-            const auto& cd = context_->hud.countdown; // the skipped countdown's spawn hold runs its full time
-            if (fast_reset_left_play_) tweaks::fast_forward(*runtime_, cd.on && cd.serial == skip_serial_ ? cd.value : -1);
+            // the skipped countdown's spawn hold runs its full time, and so does a 3-2-1 the mod keeps ("3-2-1 Countdown" on)
+            if (fast_reset_left_play_) tweaks::fast_forward(*runtime_, tweaks::fast_forward_keep(*context_, skip_serial_, countdown));
             if ((fast_reset_left_play_ && playing) || ++fast_reset_frames_ > 900) { fast_reset_ = false; log.push_back("PARTY_PLAY round reset: playing again after " + std::to_string(fast_reset_frames_) + " updates (Better Party Play)"); }
         }
         update_nis();

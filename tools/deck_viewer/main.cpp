@@ -16690,6 +16690,19 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 replacement_presented=true;
                 std::cout<<(arrival->scene_swap?"CAS_LOAD selection_to_present_ms=":"FREEPLAY_LOAD transition_to_present_ms=")<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-arrival->requested_at).count()<<" recipe="<<character_model.stem().string()<<'\n';
             }
+            { // test aid (HOST): SKATE3_TEST_LAG=<frame ms>[:<every seconds>:<hitch ms>] makes this game lag, to see what one player's lag does
+              // to the others (an online round): every frame sleeps <frame ms> (a low frame rate), and every <every seconds> the loop sleeps
+              // <hitch ms> once (a stall).
+                static const std::array<double,3> test_lag=[]{std::array<double,3> v{};char* e=nullptr;std::size_t n=0;
+                    if(_dupenv_s(&e,&n,"SKATE3_TEST_LAG")==0&&e&&*e){char* rest=e;for(auto& x:v){x=std::strtod(rest,&rest);if(*rest!=':')break;++rest;}}
+                    std::free(e);return v;}();
+                static auto test_lag_next=std::chrono::steady_clock::now()+std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(test_lag[1]));
+                if(test_lag[0]>0.)std::this_thread::sleep_for(std::chrono::duration<double,std::milli>(test_lag[0]));
+                if(test_lag[1]>0.&&test_lag[2]>0.&&std::chrono::steady_clock::now()>=test_lag_next){
+                    std::this_thread::sleep_for(std::chrono::duration<double,std::milli>(test_lag[2]));
+                    test_lag_next=std::chrono::steady_clock::now()+std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(test_lag[1]));
+                    std::cout<<"TEST_LAG a hitch of "<<test_lag[2]<<" ms\n";}
+            }
             const auto now = std::chrono::steady_clock::now();
             const double raw_frame_seconds=demo_render?1.0/(static_cast<double>(render_fps)*std::max(g_render_blur.renders,1))
                 :(tas_run&&!capture_video_path.empty())?1.0/30.0 // ==== TAS ==== a captured TAS run (SKATE3_CAPTURE_VIDEO): a frame is its 1/30 s in the video
@@ -22825,7 +22838,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 bool online_timer_shown=false;
                                 if(const auto online_timer_g=ctx.hud.groups.find(ctx.hud.timer.group);online_timer_g!=ctx.hud.groups.end())
                                     if(const auto online_timer_i=online_timer_g->second.shown.find(0);online_timer_i!=online_timer_g->second.shown.end())online_timer_shown=online_timer_i->second;
-                                if(ctx.hud.timer.on&&online_timer_shown)if(const auto s=online_host->runtime().timer_seconds_left(ctx.hud.timer.timer_id))left=static_cast<float>(*s);
+                                // ==== online 1-Up turn ==== a run's timer where this game's own play stands (online_challenge.hpp display_lead)
+                                if(ctx.hud.timer.on&&online_timer_shown)if(const auto s=online_host->runtime().timer_seconds_left(ctx.hud.timer.timer_id))
+                                    left=static_cast<float>(std::max(0.,*s-online_host->display_lead()/60.));
                                 static int online_timer_state=-1;const int online_timer_now=ctx.hud.timer.on?(left?2:1):0;
                                 if(online_timer_now!=online_timer_state){online_timer_state=online_timer_now;std::cout<<"ONLINE_CHALLENGE timer HUD "<<(online_timer_now==2?"counting":online_timer_now==1?"on, not shown":"off")
                                     <<" (timer "<<ctx.hud.timer.timer_id<<(left?", "+std::to_string(*left)+" s left":std::string())<<")\n";}

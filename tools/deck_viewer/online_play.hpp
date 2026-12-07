@@ -2221,7 +2221,10 @@ private:
             host_ = m.user_id;
             break;
         case Kind::GameChange: {
-            round_lock_ = 0; // ==== online 0.3.6 ==== the challenge changes: the round lock goes
+            // ==== online 0.3.6 ==== the challenge changes: the round lock goes with the old one. A change to the challenge the game
+            // is at keeps it, as the server (RequestChange) and the Rust port's online_game_change do: until 2026-12-07 this game
+            // dropped it at every change, and then loaded its 1-Up unlocked under a server and other games that had it locked.
+            if (m.challenge_type != game_type_ || m.challenge_key != location_) round_lock_ = 0;
             // The host moves the game (TU3: "Session is moving to a new location"). A place of this map is fine; one of
             // another district is travelled to, the game kept (take_travel); anything else this build does not have.
             const std::string to = map_of(m.challenge_type, m.challenge_key);
