@@ -34,8 +34,9 @@ folder `ce-new-mods\hud_elements.png`) and the user's answers:
     host, before the HUD) starts a frame of them.
 - `modding/src/builtin_mods.cpp` `MovableHud`: Layout (Retail, Minimal, Streamer, Custom 1-3), Edit Layout, Snap to Edges, Reset
   Layout; storage `layout`, `snap`, `custom1..3` (`key=x,y,scale;...`, only elements off their place).
-- Edit Layout: the mod publishes `HudEditorView` (a box per element: what it drew, else its retail box, as placed; the card's text;
-  the snap guide). `main.cpp`: the open editor closes the pause stack once, holds the game like the debug camera (`held`; not in an
+- Edit Layout: the mod publishes `HudEditorView` (a box per element, as placed: for a measured element its retail box and what it
+  drew together, so the trick display showing only its stance tag keeps its whole box (the first video's editor showed a tiny box
+  there); for an INFERRED one what it drew, else its retail box; the card's text; the snap guide). `main.cpp`: the open editor closes the pause stack once, holds the game like the debug camera (`held`; not in an
   online game), takes the pad from the skater and the menu (`hud_editor_has_pad`: open, or closed under 12 frames ago, so the A / B
   that closed it does nothing else), gives the mod pad the mouse and the Lamp Editor's keys (+ - / + for the triggers), and keeps the
   arrow keys from the exposure. `pause_menu_host.hpp render_hud_layout_editor` draws it.
@@ -48,6 +49,15 @@ folder `ce-new-mods\hud_elements.png`) and the user's answers:
 
 - ctest `mods_builtin` (tests/rendering/mods_check.cpp, "Movable HUD"): the page, the layouts, the vertex move, Edit Layout's stick /
   D-pad / trigger / mouse / snap / Y / A / B, off and on again.
+
+## Video
+
+2026-12-07 (user: "make a test folder also record a video showing it"): SKATE3_CAPTURE_VIDEO + SKATE3_CAPTURE_REALTIME=1 hidden runs
+(30 frames a second, real time) of the dev build: free skate at University (a line with the retail HUD; pause > Options > Mods >
+Movable HUD > Edit Layout via --menu-input; RT on the trick display, a mouse drag (lamp-pointer) that snaps it into the top-left
+safe corner, RB + the stick + LT on the trick analyser, a drag of the leaderboard's box to the top right; A; the line again), then a
+Party Play 1-Up with that Custom 1. --menu-input frames are presented frames; the script's ticks stop while the menu / editor hold
+the game.
 
 ## Open
 

@@ -14,21 +14,21 @@ namespace {
 // Hall of Meat score, the online event log / vote, the save icon and the controller cam are where their code puts them (INFERRED: no
 // capture). A drawn element's editor box is what it drew.
 constexpr HudElementInfo kElements[kHudElements] = {
-    {HudElement::trick_display, "trick_display", "Trick Display", {92.f, 466.f, 200.f, 188.f}, -1},
-    {HudElement::trick_analyser, "trick_analyser", "Trick Analyser", {586.f, 520.f, 108.f, 104.f}, 0},
-    {HudElement::manual_meter, "manual_meter", "Manual Meter", {644.f, 434.f, 50.f, 180.f}, 0},
-    {HudElement::timer, "timer", "Timer", {606.f, 606.f, 70.f, 56.f}, 0},
-    {HudElement::score_to_beat, "score_to_beat", "Score To Beat", {1036.f, 428.f, 160.f, 64.f}, 1},
-    {HudElement::leaderboard, "leaderboard", "Leaderboard", {930.f, 572.f, 264.f, 110.f}, 1},
-    {HudElement::countdown, "countdown", "3-2-1 Countdown", {596.f, 172.f, 88.f, 120.f}, 0},
-    {HudElement::centre_messages, "centre_messages", "Centre Messages", {440.f, 300.f, 400.f, 52.f}, 0},
-    {HudElement::skate_column, "skate_column", "S.K.A.T.E. Trick Column", {96.f, 470.f, 250.f, 60.f}, -1},
-    {HudElement::hom_score, "hom_score", "Hall of Meat Score", {860.f, 60.f, 380.f, 200.f}, 1},
-    {HudElement::event_log, "event_log", "Online Event Log", {40.f, 40.f, 460.f, 150.f}, -1},
-    {HudElement::voting, "voting", "Online Voting", {440.f, 240.f, 400.f, 200.f}, 0},
-    {HudElement::fps_counter, "fps_counter", "FPS Counter", {18.f, 14.f, 120.f, 34.f}, -2},
-    {HudElement::save_icon, "save_icon", "Save Icon", {1110.f, 592.f, 80.f, 80.f}, 1},
-    {HudElement::controller_cam, "controller_cam", "Controller Cam", {1018.f, 540.f, 240.f, 158.f}, 2},
+    {HudElement::trick_display, "trick_display", "Trick Display", {92.f, 466.f, 200.f, 188.f}, -1, true},
+    {HudElement::trick_analyser, "trick_analyser", "Trick Analyser", {586.f, 520.f, 108.f, 104.f}, 0, true},
+    {HudElement::manual_meter, "manual_meter", "Manual Meter", {644.f, 434.f, 50.f, 180.f}, 0, true},
+    {HudElement::timer, "timer", "Timer", {606.f, 606.f, 70.f, 56.f}, 0, true},
+    {HudElement::score_to_beat, "score_to_beat", "Score To Beat", {1036.f, 428.f, 160.f, 64.f}, 1, true},
+    {HudElement::leaderboard, "leaderboard", "Leaderboard", {930.f, 572.f, 264.f, 110.f}, 1, true},
+    {HudElement::countdown, "countdown", "3-2-1 Countdown", {596.f, 172.f, 88.f, 120.f}, 0, true},
+    {HudElement::centre_messages, "centre_messages", "Centre Messages", {440.f, 300.f, 400.f, 52.f}, 0, true},
+    {HudElement::skate_column, "skate_column", "S.K.A.T.E. Trick Column", {96.f, 470.f, 250.f, 60.f}, -1, true},
+    {HudElement::hom_score, "hom_score", "Hall of Meat Score", {860.f, 60.f, 380.f, 200.f}, 1, false},
+    {HudElement::event_log, "event_log", "Online Event Log", {40.f, 40.f, 460.f, 150.f}, -1, false},
+    {HudElement::voting, "voting", "Online Voting", {440.f, 240.f, 400.f, 200.f}, 0, false},
+    {HudElement::fps_counter, "fps_counter", "FPS Counter", {18.f, 14.f, 120.f, 34.f}, -2, true},
+    {HudElement::save_icon, "save_icon", "Save Icon", {1110.f, 592.f, 80.f, 80.f}, 1, false},
+    {HudElement::controller_cam, "controller_cam", "Controller Cam", {1018.f, 540.f, 240.f, 158.f}, 2, false},
 };
 
 // The retail HUD movies, by their .apt path (the demo recording marker's hudtimer copies are kept out by AptPlayer::hud_layout).

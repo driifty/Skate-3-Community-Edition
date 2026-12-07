@@ -51,6 +51,9 @@ struct HudElementInfo {
     // How it sits on a screen that is not 16:9: 0 = on the stage, centred; -1 / +1 = a movie that keeps it at the left / right edge
     // (apt_hud_edge_offset); -2 / +2 = the game's own drawing, a fixed distance from the left / right screen edge.
     int side;
+    // The box was measured on a capture: the editor's box is at least it (an element shows only part of itself at times: the trick
+    // display with only its stance tag). Not measured (INFERRED): the editor's box is what it drew, once it has.
+    bool measured;
 };
 std::span<const HudElementInfo> hud_elements();
 const HudElementInfo& hud_element_info(HudElement);

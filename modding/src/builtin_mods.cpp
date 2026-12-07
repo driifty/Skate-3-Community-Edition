@@ -2752,11 +2752,23 @@ private:
         storage.save();
     }
     static assets::HudElement element(int i) { return static_cast<assets::HudElement>(std::clamp(i, 0, kElements - 1)); }
-    // an element's box as the editor shows it: what it drew (else its retail box) where the work layout puts it
+    // an element's box as the editor shows it, where the work layout puts it: its retail box and what it drew (a measured element: the
+    // two together, so a trick display showing only its stance tag keeps its whole box; the others: what it drew, else the retail box)
     std::array<float, 4> box(int i, const assets::HudPlacement& p) const {
         const auto e = element(i);
-        const auto drawn = assets::hud_drawn(e);
-        return assets::hud_place_box(e, drawn ? drawn->box : assets::hud_retail_box(e), p);
+        auto b = assets::hud_retail_box(e);
+        if (const auto drawn = assets::hud_drawn(e)) {
+            const auto& d = drawn->box;
+            if (!assets::hud_element_info(e).measured) b = d;
+            else {
+                const float x1 = std::max(b[0] + b[2], d[0] + d[2]), y1 = std::max(b[1] + b[3], d[1] + d[3]);
+                b[0] = std::min(b[0], d[0]);
+                b[1] = std::min(b[1], d[1]);
+                b[2] = x1 - b[0];
+                b[3] = y1 - b[1];
+            }
+        }
+        return assets::hud_place_box(e, b, p);
     }
 
     void open_editor() {
