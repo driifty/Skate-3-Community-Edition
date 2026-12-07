@@ -221,7 +221,7 @@ void bake_positions(std::span<SkateVertex> out, const CasPartGeometry& part, con
 
 } // namespace
 
-CasPartGeometry read_cas_part_geometry(std::span<const std::uint8_t> rx2, std::string_view slot, bool hair_uv2) {
+CasPartGeometry read_cas_part_geometry(std::span<const std::uint8_t> rx2, std::string_view slot, bool hair_uv2, std::optional<std::size_t> mesh_index) {
     const Be be{rx2};
     static constexpr std::uint8_t kMagic[12]{0x89, 'R', 'W', '4', 'x', 'b', '2', 0, '\r', '\n', 0x1a, '\n'};
     if (rx2.size() < 0x60 || std::memcmp(rx2.data(), kMagic, sizeof kMagic) != 0) throw fail(slot, "not an RW4 .rx2 file");
@@ -246,8 +246,13 @@ CasPartGeometry read_cas_part_geometry(std::span<const std::uint8_t> rx2, std::s
             for (const auto& s : sections) if (s.type == kSkate1MeshData) mesh_descs.push_back(&s);
             skate1 = !mesh_descs.empty();
         }
-        // decode_dense_morphs wants exactly one mesh descriptor, and convert one renderable mesh.
-        if (mesh_descs.size() != 1) throw std::runtime_error("expected one mesh descriptor, found " + std::to_string(mesh_descs.size()));
+        // decode_dense_morphs wants exactly one mesh descriptor, and convert one renderable mesh. ==== classic worlds ==== `mesh_index`: the
+        // caller reads one mesh of several (a Skate 1 car body has two), without its morphs.
+        if (!mesh_index && mesh_descs.size() != 1) throw std::runtime_error("expected one mesh descriptor, found " + std::to_string(mesh_descs.size()));
+        if (mesh_index && *mesh_index >= mesh_descs.size())
+            throw std::runtime_error("mesh " + std::to_string(*mesh_index) + " of " + std::to_string(mesh_descs.size()));
+        const bool one_of_several = mesh_index && mesh_descs.size() != 1;
+        if (mesh_index) std::swap(mesh_descs.front(), mesh_descs[*mesh_index]);
 
         // rx2_skeleton._parse_model_data: tRModelData {bbox, IBP matrices, mesh table, name table, name pool, counts}.
         const auto md = model_data->file_offset;
@@ -418,7 +423,7 @@ CasPartGeometry read_cas_part_geometry(std::span<const std::uint8_t> rx2, std::s
         // retail_character.decode_dense_morphs: the descriptor's morph table {u64 hash, u32 stream section, u32 name}; each
         // target is the five sections {raw, VB, decl, descriptor, 0xEB000E} ending at its section, 16-byte vertices
         // {int16 x, y, z, remap; packed normal delta; float factor 1.0}, positions at 2^-14 m.
-        const auto morph_count = skate1 ? 0u : be.u32(mesh + 0x50), morph_table = skate1 ? 0u : be.u32(mesh + 0x54); // (Skate 1's blend shapes are left out)
+        const auto morph_count = skate1 || one_of_several ? 0u : be.u32(mesh + 0x50), morph_table = skate1 || one_of_several ? 0u : be.u32(mesh + 0x54); // (Skate 1's blend shapes are left out)
         out.morphs.resize(morph_count);
         for (std::uint32_t m = 0; m < morph_count; ++m) {
             const auto entry = mesh + morph_table + 16ull * m;
@@ -467,6 +472,20 @@ CasPartGeometry read_cas_part_geometry(std::span<const std::uint8_t> rx2, std::s
         out.shader_variant = slot == "Hair" ? "hair" : near.find("board") != std::string_view::npos || slot.starts_with("Skate") ? "default_skin" : "cloth";
     }
     return out;
+}
+
+std::size_t cas_part_mesh_count(std::span<const std::uint8_t> rx2) {
+    const Be be{rx2};
+    std::size_t skate3 = 0, skate1 = 0;
+    try {
+        const auto section_count = be.u32(0x20), index = be.u32(0x30);
+        for (std::uint32_t i = 0; i < section_count; ++i) {
+            const auto type = be.u32(index + 24ull * i + 0x14);
+            skate3 += type == kRx2MeshDescriptor;
+            skate1 += type == kSkate1MeshData;
+        }
+    } catch (const std::exception&) { return 0; }
+    return skate3 ? skate3 : skate1;
 }
 
 // retail_character.morph_weight with tools/cas/cas_build.py undriven_morphs: fat / fat_* take Body Shape fat, thin / thin_*

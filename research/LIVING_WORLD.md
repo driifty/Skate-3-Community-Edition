@@ -1778,3 +1778,75 @@ Hidden check (University, `push4` script = four pushes, `--script-live`, `SKATE3
 before, the pedestrian was knocked down only after ~17 ignored arm touches while it dodged; after, at the first body contact
 (5.5 m/s, `RidingIdle.Bumped`). 3000 frames of pushing at a pedestrian re-placed 6 m ahead: 20 avoids, 6 knockdowns (9 capsule
 contacts). Not played by a person.
+
+## Classic worlds: Skate 2's and Skate 1's peds and traffic (2026-12-07)
+
+User, 2026-12-07: "pull all skate 1 and 2 peds and traffic and make them work, wispp has the peds working in skate 2 and the skate 1
+code exists too make all this togglable normal settings page idk which section to put it in you pick".
+
+The living world above runs unchanged on the Skate 2 and Skate 1 maps: `living_world_data.cpp` builds the same five files from those
+games' own data (read in place, nothing converted), and their own `content/livingworld.big` gives the people and cars.
+
+### Skate 2 (San Vanelona, map stem `SanVanelona`; RECOVERED from the data and Wispp's Skate 2 Rust port)
+- World stream: `skate 2 data/data/content/worldbam.big`, BAM (`assets::skate2_world_location`).
+- Census layers: the layer word is a GUID whose high word is its layer number, npc `0x0000000203E387C2`, vehicle `0x0000000503E387C2`
+  (Rust `world_painter_layer.rs` LAYER_GUIDS). A key-table entry holds a palette region word, not a key; the dictionary's count is at +0
+  (Skate 3: +4). The region's name comes from `WorldPainter::Palette::kaTOC` (`skate2_world_palette.hpp`, 363 regions, copied from
+  Wispp's `world_painter_palette.rs`) and the census record's key is `attrib_hash64(name)`.
+- Vault: `skate2_vault` (db/db.big `skater.vlt` + `.bin`); the census chain's classes hash as Skate 3's.
+- An entity's Model is a GROUP: `RecipeMan::InitRecipeMappings` (0x82728488) files every loadable leaf model (`Load_Model`
+  0xA75AF7F3CFABE6E1 != 0, no children) under the collection it inherits from, and `GetRandomSubModelKey` (0x8271afc8) picks one of
+  the group; a model with no group is used as it is (Wispp `living_world_recipe_manager.rs`, `_runtime.rs`, `_attributes.rs`). The
+  group's own `filename` is empty, which is why only 3 recipes resolved before. `census_layer(classic)` lists the group's leaves
+  (ascending key) as the entity's recipes: 17 census keys, 35 pedestrian and 16 vehicle recipes.
+- Navmesh: NavMesh2 (`0x00EB0022`) is in the PRESENTATION stream (BAM_Pres), not Sim (Wispp
+  `docs/evidence/pedestrian-pres-navigation-registration-2026-10-01.md`: ProcessNavMesh2Data 0x82d5f230 registers it with the
+  simulation from a Pres collection). Its arenas are typed as models, so the builder reads every Pres asset's CPU section only
+  (`index_slots` + `read_asset(cpu_only)`). A tile (`classic_nav_tile`): five asset ids (its own, then the four beside it), bounds at
+  0x30 / 0x40, point / edge / cell counts at 0x50 / 0x54 / 0x58 and offsets at 0x5C / 0x60 / 0x64 (12 / 44 / 56 byte records); a cell
+  is three point ids, three edges, centroid 0x24, cost 0x30; an edge two points and its two cells; a cell reference is
+  `slot << 29 | index` (slot 0 this tile, 1-4 the header's neighbours; all ones, slot 7 or index 0x1FFFFFFF none). Cross-tile links
+  come from those references (once, from the lower end), not from stitching.
+- Roads (RAIN 0xEB0013) and AI paths (0xEB0014) parse as Skate 3's: 464 roads + passages (957), 7416 AI path copies.
+- Models: Skate 2's `content/livingworld.big` has Skate 3's layout (`recipe/livingworld|vehicle/<name>.xml`, `livingworld|vehicle/
+  model/<name>/<slot>/0x<id>.rx2`, `.../texture/`), so `livingworld_recipe_model` builds them as Skate 3's (cached in
+  `private/cas/marquee/skate2`): all 51 build (peds 39 joints on the Skate 3 pedestrian rig names, cars 8). A recipe that does not
+  build falls back to Skate 3's of the same name.
+
+### Skate 1 (San Van, map stem `SanVanelonaSkate1`; RECOVERED from its source and disc)
+- One loose BAM stream on the disc (`visit_skate1_world`; the builder reads its near cells once, then caches).
+- Census layers as Skate 2's GUIDs (`worldpaintertypes.h` eNPC_Census 2, eVehicle_Census 5); key table count at +4 (as Skate 3,
+  research/SKATE1_WORLD.md "Colour grade"), region word -> `skate1_world_palette.hpp` (140 regions, generated from the source's
+  WorldPainter statics, `_nosource/util/utility_lib.cpp` `{ "name", guid, &s_<name>_0x000000<id>03e387c0_Data }`) -> attrib_hash64,
+  which is the vault's census key. The record differs: one `tLWCensusEntry` per kind (the generated `livingworld_census.h` layout
+  {Vehicles, Pedestrians}; CensusMan::GetPointCensusInfo reads Pedestrians for the npc layer, Vehicles for the vehicle one), not
+  Skate 3's single entry, so `census_layer` reads `attrib_hash64("Pedestrians" / "Vehicles")` when the entry field is absent. Its
+  models are groups like Skate 2's (the parent's filename is empty). 12 census keys (8 npc, 4 vehicle), 17 ped and 12 car recipes.
+- Vault: `data/db/skater.vlt` + `.bin` (one vault), read through skate3::io with stream iterators (the disc image is mounted).
+- Navmesh: `pegasus::tNavMeshData` 0xEB0012 (the source's `pegasus/navmeshdata.h` + Fixup): a square grid of n edges a side (+20),
+  lists at +24 / +28 / +32; cell 36 B (u16 points, u16 edges, u16 neighbours, centroid +20, cost +32), edge 36 B (u16 points, u16
+  cells, 0xFFFF none). `skate1_nav_tile`; the tiles are stitched by their borders like Skate 3's (`NavTile::half` from the points).
+- AI paths are left out (their trick ids are not the TU3 table's).
+- Models: the disc's `data/content/livingworld.big` (21 peds, 15 cars, recipe v5.5), cached in `private/cas/marquee/skate1`. Its car
+  bodies (`Accessory`) hold TWO meshes in one RX2: `read_cas_part_geometry(..., mesh_index)` reads one of several (without morphs;
+  without it a part must still have exactly one) and `build_marquee_skater` reads each as its own part (`Accessory`, `Accessory_1`)
+  with the n-th `<matinst>`'s material (the last one's when it has fewer). Peds: 46 joints on the pedestrian rig names.
+
+### Toggles (HOST)
+- Game Settings > Video Settings > "Skate 1 & 2 Pedestrians" / "Skate 1 & 2 Traffic" (On / Off), after Performance Mode, saved as
+  config.ini `classic_pedestrians` / `classic_traffic` (unset = on). Off zeroes that slider on a Skate 1 / Skate 2 map (the census
+  cull then removes them at once); Skate 3's maps are not affected. The living world itself still has to be on (config.ini
+  `living_world`, Mods > Other > Living World). Not Difficulty Settings: its Play Mode row swallows up / down (retail), so rows under
+  it cannot be reached.
+- `tests/rendering/mods_check.cpp` checks the rows and their left / right.
+
+### Checks (2026-12-07, hidden runs of the worktree build, 640x360-1280x720)
+- San Vanelona: 17 peds at tick 300 at the map's spawn (no road 80-100 m from it, so no cars there: vehicles spawn on a road in that
+  ring); spawned at 475,120,975: 6-7 cars. A fixed camera over a road shows Skate 2 peds (textured, walking) and an AI skater.
+- San Van (Skate 1): 15-17 peds around the Library plaza at the spawn; spawned at 575,60,-25: 10 cars at tick 300 (a red car in the
+  wide road shot); peds walk the sidewalks and cross roads.
+- Toggles off (config.ini classic_pedestrians / classic_traffic = off): San Vanelona's sliders read 0 / 0, no peds or cars, the AI
+  skaters stay. mods_check PASS.
+- Skate 3 maps unchanged: skate3_living_world_data_check DownTown University Industrial OK, and their .s3census / .s3navmesh /
+  .s3rain / .s3roads byte-identical to the files the previous build made.
+- Not checked by a person; Skate 1's AI paths and AI skaters are left out (0 AI skaters ride there).

@@ -171,6 +171,8 @@ struct Config {
     std::optional<std::string> cosmetics_sources;  // ==== foreign cosmetics ==== the Edit Skater filter (Y): "skate3,skate2,skate1,custom", the ones that are on; unset = all
     std::optional<bool> living_world;              // ==== iso playtest ==== unset = off
     std::optional<bool> dlc_challenges_all;        // ==== DLC link ==== unset = on (dlc_link.hpp)
+    std::optional<bool> classic_pedestrians;       // ==== classic worlds ==== the Skate 1 / Skate 2 maps' pedestrians, unset = on
+    std::optional<bool> classic_traffic;           // ==== classic worlds ==== their traffic, unset = on
     std::optional<float> input_delay_ms;           // [dev] ==== input delay ==== 0..input_delay_ms_max, unset = 0
     std::optional<int> pad_poll_hz;                // [dev] ==== pad poll rate ==== 0..pad_poll_hz_max, unset = default_pad_poll_hz
     std::optional<bool> startup_sequence;          // [dev] ==== startup sequence ==== unset = off (every build)
@@ -212,6 +214,11 @@ inline constexpr const char* debug_camera_description =
 inline constexpr const char* vsync_description =
     "VSync (on / off): on = frames wait for the monitor's refresh, so the game never runs faster than the screen shows (a 240 Hz "
     "monitor caps it at 240); off = no wait, only max_fps caps it. Also in Game Settings > Mods > Other.";
+
+// ==== classic worlds ==== the comment save_setting writes above classic_pedestrians / classic_traffic in a file that lacks them.
+inline constexpr const char* classic_population_description =
+    "Skate 1 & 2 pedestrians / traffic (on / off): the people and cars of the Skate 2 and Skate 1 maps, when the living world is "
+    "on. Also in Game Settings > Video Settings.";
 
 inline const char* default_text =
     "# Skate 3 Native playtest settings. Save this file and restart the game to apply them.\n"
@@ -274,6 +281,10 @@ inline const char* default_text =
     "# Living world (on / off): pedestrians, traffic and AI skaters in the open-world maps (work in progress). How many\n"
     "# of each follows Start > Free Play > X Settings (traffic / pedestrians / AI skaters).\n"
     "living_world = off\n"
+    "# Skate 1 & 2 pedestrians / traffic (on / off): the people and cars of the Skate 2 and Skate 1 maps (their own, from those\n"
+    "# games' files), when the living world is on. Also in Game Settings > Video Settings.\n"
+    "classic_pedestrians = on\n"
+    "classic_traffic = on\n"
     "\n"
     "# Brightness (exposure) in stops, -3 to 3: 0 = the game's own picture, 1 = twice as bright, -1 = half as bright.\n"
     "# The Up and Down arrow keys change it while you play (a quarter stop, 0.25, a press) and save it here.\n"
@@ -551,6 +562,9 @@ inline Config load(const std::filesystem::path& path) {
         } else if (key == "living_world") { // ==== iso playtest ====
             config.living_world = parse_bool(value);
             if (!config.living_world) std::cout << "CONFIG line " << number << ": living_world needs on or off, got \"" << value << "\"\n";
+        } else if (key == "classic_pedestrians" || key == "classic_traffic") { // ==== classic worlds ====
+            (key == "classic_pedestrians" ? config.classic_pedestrians : config.classic_traffic) = parse_bool(value);
+            if (!parse_bool(value)) std::cout << "CONFIG line " << number << ": " << key << " needs on or off, got \"" << value << "\"\n";
         } else if (key == "dlc_challenges_all") { // ==== DLC link ====
             config.dlc_challenges_all = parse_bool(value);
             if (!config.dlc_challenges_all) std::cout << "CONFIG line " << number << ": dlc_challenges_all needs on or off, got \"" << value << "\"\n";

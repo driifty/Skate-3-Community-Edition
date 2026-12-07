@@ -1,3 +1,23 @@
+SKATE 1 + SKATE 2 PEDS AND TRAFFIC ON THEIR OWN MAPS (2026-12-07, branch `classic-peds` from CE main f85bcbb4, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "pull all skate 1 and 2 peds and traffic and make them work, wispp has the peds
+  working in skate 2 and the skate 1 code exists too make all this togglable normal settings page idk which section to put it in you
+  pick"). Details: research/LIVING_WORLD.md "Classic worlds".
+- living_world_data.cpp builds the census / roads / navmesh / AI paths of the Skate 2 (SanVanelona) and Skate 1 (SanVanelonaSkate1)
+  maps from their own data: palette regions -> census keys (skate2_world_palette.hpp from Wispp's port, skate1_world_palette.hpp
+  generated from the Skate 1 source), their vaults, model GROUPS (an entity's Model is a parent, its loadable leaves are the recipes:
+  Wispp's RecipeMan), Skate 2's NavMesh2 from its Pres stream (101 tiles / 133,326 cells, the count Wispp found), Skate 1's grid
+  navmesh (pegasus tNavMeshData, 231 tiles) and its per-kind census entries (Pedestrians / Vehicles).
+- main.cpp: those maps' people and cars are built from that game's own content/livingworld.big (private/cas/marquee/skate2|skate1);
+  marquee_skater.hpp + cas_part_geometry: a part of two meshes (Skate 1's car bodies) is read mesh by mesh.
+- Game Settings > Video Settings > "Skate 1 & 2 Pedestrians" / "Skate 1 & 2 Traffic" (after Performance Mode; config.ini
+  classic_pedestrians / classic_traffic, unset = on). Not Difficulty Settings: Play Mode swallows up / down there (retail).
+- Checks: hidden runs: San Vanelona 17 peds + 6-7 cars by a road, San Van 15-17 peds + 10 cars, toggles off -> none; mods_check PASS;
+  Skate 3 maps' living-world files byte-identical (skate3_living_world_data_check OK); ctest -E world_query_candidate 246/246.
+- Open (user, 2026-12-07, a playtest screenshot): Skate 1's peds draw in flat red / blue ("the blue and red rendering bug"):
+  their clothes' colourisation, not yet looked at. Skate 1's AI paths / AI skaters left out; cars only appear on roads 80-100 m from you (the census rule), so a spawn far from
+  a road has none until you move; not played by a person.
+- State: committed on `classic-peds` (saved on the user's word, not merged; work moved to the Swap Skater hover crash).
+
 DEERMAN BALACLAVA: A PROP, NO MORE CRASH (2026-12-07, branch `deer-mask` from CE main 61d90636, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater;
   user: "deer man of the dark woods hair crashes/softlocks the game i suspect its cause its actually a mask so move it to props and fix
   its crashing"). Details: research/CREATE_A_SKATER.md "the Deerman's balaclava".

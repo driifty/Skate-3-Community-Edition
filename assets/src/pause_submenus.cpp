@@ -833,6 +833,7 @@ enum SettingsRowId {
     row_colour_grade = 101, // HOST: ==== colour grade toggle ==== PC setting (config.ini colour_grade)
     row_performance_mode = 102, // HOST ==== performance mode ==== (render/host_sky.hpp host_performance_mode), after Colour Grade
     row_fov = 103, // HOST ==== field of view ==== after Performance Mode (only when the host gave it a setter)
+    row_classic_pedestrians = 104, row_classic_traffic = 105, // HOST ==== classic worlds ==== after Performance Mode / Field of View (with a setter)
     // HOST rows (not in TU3's table): the mod system's settings (host_settings.hpp). Entries opening a mod screen (after Video
     // Settings) 2000 + screen, Control Settings rows 3000 + row, a mod screen's rows 10000 + 100 x screen + row.
     };
@@ -1022,10 +1023,13 @@ int OptionsScreen::row_at(int index) const {
     const auto& rows = screen.rows;
     const auto at = [&](std::size_t i) { return i < rows.size() ? rows[i] : -1; };
     const auto i = static_cast<std::size_t>(index);
-    if ((screen_ == 4 || screen_ == 6) && i == rows.size()) return row_fps_counter;
-    if ((screen_ == 4 || screen_ == 6) && i == rows.size() + 1) return row_colour_grade;
-    if ((screen_ == 4 || screen_ == 6) && i == rows.size() + 2) return row_performance_mode;
-    if ((screen_ == 4 || screen_ == 6) && i == rows.size() + 3) return save_fov_percent_ ? row_fov : -1;
+    if ((screen_ == 4 || screen_ == 6) && i >= rows.size()) { // HOST rows after Video Settings' own (Field of View and the ==== classic
+        // worlds ==== rows only with a setter)
+        std::vector<int> extra{row_fps_counter, row_colour_grade, row_performance_mode};
+        if (save_fov_percent_) extra.push_back(row_fov);
+        if (save_classic_population_) extra.insert(extra.end(), {row_classic_pedestrians, row_classic_traffic});
+        return i - rows.size() < extra.size() ? extra[i - rows.size()] : -1;
+    }
     // HOST: Control Settings gets the mods' control rows after its own.
     if (screen.title.find("CONTROL") != std::string::npos && i >= rows.size())
         return i - rows.size() < host.control_rows.size() ? kHostControl + static_cast<int>(i - rows.size()) : -1;
@@ -1092,6 +1096,15 @@ void OptionsScreen::change(int row, int direction) { // ReceiveInput 0x8260C258,
         fov_percent_ = next;
         if (save_fov_percent_) save_fov_percent_(fov_percent_);
         events.push_back("GameSettings Field of View " + std::to_string(fov_percent_));
+        queue_state(50);
+        return;
+    }
+    if (row == row_classic_pedestrians || row == row_classic_traffic) { // ==== classic worlds ====
+        auto& value = row == row_classic_pedestrians ? classic_pedestrians_ : classic_traffic_;
+        value = !value;
+        if (save_classic_population_) save_classic_population_(classic_pedestrians_, classic_traffic_);
+        events.push_back(std::string("GameSettings ") + (row == row_classic_pedestrians ? "Skate 1 & 2 Pedestrians " : "Skate 1 & 2 Traffic ") +
+                         (value ? "on" : "off"));
         queue_state(50);
         return;
     }
@@ -1202,6 +1215,11 @@ std::optional<AptValue> OptionsScreen::native(std::string_view object, std::stri
         if (method == "GameSettings_GetOptionType") return AptValue::of("selector");
         if (method == "GameSettings_GetOptionTitle") return AptValue::of("#Performance Mode");
         if (method == "GameSettings_GetStringValue") return AptValue::of(on_off(performance_mode_));
+    }
+    if (row == row_classic_pedestrians || row == row_classic_traffic) { // ==== classic worlds ====
+        if (method == "GameSettings_GetOptionType") return AptValue::of("selector");
+        if (method == "GameSettings_GetOptionTitle") return AptValue::of(row == row_classic_pedestrians ? "#Skate 1 & 2 Pedestrians" : "#Skate 1 & 2 Traffic");
+        if (method == "GameSettings_GetStringValue") return AptValue::of(on_off(row == row_classic_pedestrians ? classic_pedestrians_ : classic_traffic_));
     }
     if (row == row_fov) { // ==== field of view ====
         if (method == "GameSettings_GetOptionType") return AptValue::of("selector");
