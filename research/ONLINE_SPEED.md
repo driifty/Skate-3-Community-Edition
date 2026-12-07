@@ -94,3 +94,6 @@ change our 3% to wispp 2.5% why you doing the other shi bro".
   60 Hz while the pause menu is up: simulation_sim_rate.rs `online_speed_pacing`) were NOT taken (the user: only the figure).
 - **CE:** `online_speed_percent` defaults to 2.5 (61.5 / 60), the rest of online_speed as before. Every config.ini written before has
   `online_speed_percent = 3.33` (the old template's value): read as 2.5 (a CONFIG line says so); another value is kept.
+- **The end of a run (2026-12-07):** a challenge timer counts ticks, so Online Speed shortened a Spot Battle's two seconds after
+  the run timer to 1.95 s. While that timer of the local player's own run counts, the clock is 60 Hz (research/PARTY_PLAY.md
+  section 28, which also has the retail check: timers are tick-bound in TU3, 62 ticks a second measured in online footage).

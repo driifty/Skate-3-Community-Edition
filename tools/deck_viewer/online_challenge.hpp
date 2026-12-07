@@ -738,6 +738,8 @@ public:
     // the Rust port follows it (online_challenge.rs online_switch_camera). This game's own skater until then. When it is
     // another player, the game shows that player's own camera (the frames carry it): spectating.
     int view_player() const { return view_player_ < 0 ? local_ : view_player_; }
+    // ==== run end at real time ==== whether the turn in play is this game's own (main.cpp's game clock: the end of a run)
+    bool local_turn() const { return turn_based_ && turn_ == local_; }
     void set_active_player(int) override {}
     bool online() const override { return true; }
     int local_player() const override { return tick_local_; }

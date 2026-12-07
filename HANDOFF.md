@@ -1,3 +1,24 @@
+THE END OF A RUN LASTS TWO REAL SECONDS WITH ONLINE SPEED ON; RETAIL CHECK: THE TIMERS COUNT TICKS (2026-12-07, branch `online-sync`
+  from CE main d5e56b37, worktree ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "can you check retail ... is it tied to tickrate or
+  not as ive been told its too fast, theres something called host drops", then "Yes, do it" to holding the clock for the end window).
+  Details: research/PARTY_PLAY.md section 28 (and 27), research/ONLINE_SPEED.md.
+- RETAIL (RECOVERED + MEASURED): a challenge timer is whole ticks ((int)(seconds * 60), one off per Simulation::SimUpdate2: timer
+  manager 82D57960 / 82D57B20 / 82D57C98 / 82D57DE0, through 825523E0 and 82BD0E98), so the Spot Battle's two seconds after the run
+  timer are 120 ticks: 2.0 s alone (the user's solo clips: 2.00 to 2.07 s to the fade), about 1.94 s at retail's 62 Hz with other
+  players (four online clips: a displayed second = 29.0 frames of 30 = 0.967 s). Nothing host-only was found in the scripts or the
+  timer code; the network's latency in frames is stored at Simulation + 0x94 and no reader of it was found. What "host drops" is
+  in retail: NOT FOUND. Wispp's port has nothing by that name.
+- CHANGED (HOST): while the end timer of the local player's own run counts (vars.EndRunTimerID), the game clock is 60 Hz in place of
+  Online Speed's 61.5: main.cpp run_end_clock at the accumulator and the pad's per-tick read; online only on this game's own turn
+  (online_challenge::Host::local_turn). Same ticks, so nothing changes for the other games of a round. A/B SKATE3_RUN_END_TICKS=1.
+  The game logs "RUN_END the run's end: N ticks in S s (...)".
+- RUN: Party Play hidden (ce-online-sync-tools/pp_runend.ps1): Online Speed on 121 ticks in 2.017 s (old: 1.967 s; Online Speed off:
+  2.017 s). Two hidden games online: ots_univ_01_ol (TU3's graph) and ots_univ_10_ol (Skate 2's script): 121 ticks in 2.017 s on
+  the player whose run ends, nothing on the one watching, state lines the same, SHUTDOWN clean. ctest -E world_query_candidate 247/247.
+- NOT RUN: by hand on a pad. NOT CHANGED: the turn timer itself still runs 2.5% fast with Online Speed on (a 20 s run is 19.5 s),
+  as retail's does online; a 1-Up has no end window.
+- State: committed on `online-sync` with the 1-Up join port below (f185f769); NOT merged, NOT pushed.
+
 ONLINE 1-UP: A PLAYER WHO JOINS A 1-UP IN PLAY IS TAKEN IN (THE RUST PORT'S 0.3.7) (2026-12-07, branch `online-sync` from CE main
   d5e56b37, worktree ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "round select seems to be broken if you have come from a
   different session too", then "Yes, port it" to the offer of this port; whether this is what he saw is NOT confirmed). Details:

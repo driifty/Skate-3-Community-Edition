@@ -1098,3 +1098,17 @@ time is not as long for the host, i believe wispp has a fix for host drops on hi
 - **This game.** The same 120 ticks: 2.02 s with Online Speed off, 1.97 s with it on (61.5 Hz; the playtest's default), for
   every player alike, host or not, since a run is counted in its own player's ticks. Until 2026-12-07 a 1-Up's run could
   also lose time to the other players' games (ONLINE.md, same section); that is fixed.
+- **The end of a run at real time (HOST, 2026-12-07).** User, to "make the end-of-run window last 2 real seconds even with
+  Online Speed on": "Yes, do it". While the end timer of the LOCAL player's own run counts (`vars.EndRunTimerID` names a
+  running timer: TU3's own Spot Battle graph, and the Skate 3 rules over Skate 2's script; online only on this game's own
+  turn, `online_challenge::Host::local_turn`), the game's clock runs at 60 Hz in place of Online Speed's 61.5 (main.cpp, the
+  accumulator's `run_end_clock`; the pad's per-tick read follows the same rate). The ticks are untouched (still 120 and the
+  one of the expiry), so every other game of an online round sees the same run: each game paces its own. Without Online
+  Speed nothing changes. A 1-Up has no such window (section 26) and is not touched. The game logs each one: `RUN_END the
+  run's end: N ticks in S s (...)`. A/B: `SKATE3_RUN_END_TICKS=1` keeps Online Speed through it.
+  RUN (hidden, 60 fps, notes folder `ce-online-sync-tools/pp_runend.ps1`, Party Play `ots_univ_01_ol:player`): Online Speed
+  on = 121 ticks in 2.017 s and 122 in 2.033 s; with `SKATE3_RUN_END_TICKS=1` = 121 ticks in 1.967 s (twice); Online Speed off
+  = 121 ticks in 2.017 s (twice). Two hidden games online (`oneup.ps1 -Challenge`): `ots_univ_01_ol` (TU3's graph) every own
+  run 121 ticks in 2.017 s (two on one game, three on the other), `ots_univ_10_ol` (Skate 2's script) 121 ticks in 2.017 s
+  on the player whose run ended, nothing on the one watching; the two games' state lines the same, `SHUTDOWN clean`. ctest -E
+  world_query_candidate 247/247. NOT RUN: by hand on a pad; against a Skate 2 port player (nothing of it is on the wire).
