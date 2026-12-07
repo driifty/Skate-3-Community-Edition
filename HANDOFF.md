@@ -1,3 +1,21 @@
+CAMERAMAN IS BACK: GAME SETTINGS > CAMERAMAN DRAWS THE FISHEYE LENS IN PLAY (2026-12-07, branch `cameraman` from cpp main 38df3c5e,
+  worktree ..\.CLAUDE WORKSPACES\skate3-cameraman; user: "pls add the camera man mode back into the game like the fisheye lens ect").
+- The Cameraman row (GameSettings::cameraman, ProfileBackEnd +0xA5) was stored and saved but nothing read it. TU3 readers (IDA,
+  every xref of dword_8306707C; research\private\tu3\symbols\cameraman\): (1) PostFX 0x827F4D28 picks post-effect set 4414 while it is
+  on: bits 0x20 / 0x1000 make the final pass 827EE180 draw postfx_basictex_fisheyePS in play (RECOVERED); (2) 0x82801990, every
+  frame from the RenderMan frame 0x827FF7D0, sets RenderMan+0x34788 (the "nis" render mode: DMO / entity technique 0x1E7BA14D and
+  an extra off-screen pass, 827C1188 / 827823D8 / 82784298) when it is on and the world is not a park (+0x34786), gated by
+  RenderMan+0x34787 whose writer was not found (RECOVERED reads, purpose INFERRED); the options menu and save only otherwise. No
+  camera, shake or audio reader.
+- Ported: (1). DebugViewer::set_cameraman (viewer/src/debug_viewer.cpp) adds the fisheye final pass of the Party Play intro's lens
+  (postfx/main's warp, the vignette_gradient edge, tint (0, 1, 0, 0)) to every frame but a skater photo, also over the Replay
+  Editor's / zombie look; main.cpp sets it from the menu's GameSettings every frame; `--cameraman on|off` presets the row for runs.
+  NOT ported: 4414's full uber and DOF / motion blur passes (no switch in the port's post chain) and (2) the "nis" render mode.
+- RUN: build + ctest -E world_query_candidate; hidden University starts `--cameraman off` / `on`: "CAMERAMAN fisheye lens on", the
+  barrel-warped frame with the dark round edge (scratchpad cameraman\cpp\cameraman-on.png); off unchanged.
+- State: ported from skate 3 cpp's `cameraman` commit (user: "quick fix for skate cpp that then gets merged back into ours"); merged
+  into CE main by the CE main session. Not pushed.
+
 THE END OF A RUN LASTS TWO REAL SECONDS WITH ONLINE SPEED ON; RETAIL CHECK: THE TIMERS COUNT TICKS (2026-12-07, branch `online-sync`
   from CE main d5e56b37, worktree ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "can you check retail ... is it tied to tickrate or
   not as ive been told its too fast, theres something called host drops", then "Yes, do it" to holding the clock for the end window).

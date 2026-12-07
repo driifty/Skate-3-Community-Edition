@@ -1145,6 +1145,8 @@ struct DebugViewer::Impl {
     // ==== replay-camera-menu ==== set_replay_look (one frame) and the inputs of the default colour matrix (post_fx/colour_matrix, the
     // stand-in for TU3's block A at Presentation+0x7A90, whose fill was not traced: PROVISIONAL)
     std::optional<DebugViewer::ReplayLook> replay_look;
+    bool cameraman = false; // ==== cameraman ==== set_cameraman: the fisheye final pass in play
+    bool cameraman_logged = false;
     std::optional<render::FrameParams::ReplayFx> replay_fx; // ==== replay studio ==== set_replay_fx (one frame)
     float host_bloom_medium = 1.f, host_bloom_fine = 1.f;     // ==== Realistic Mod ==== set_host_bloom
     std::array<float, 3> host_lens{1.f, 1.f, 1.f};             // ==== Realistic Mod ==== set_host_lens (x lens_warp)
@@ -4226,6 +4228,22 @@ struct DebugViewer::Impl {
                 else std::cout << "CHEAT zombie filter unavailable: " << (zombie_colour ? "the post-fx data did not load" : "db.big has no post_fx/colour_matrix_zombiemode") << '\n';
             }
         } else if (!zombie_look) zombie_look_logged = false;
+        // ==== cameraman ==== Game Settings > Cameraman (ProfileBackEnd +0xA5). R: PostFX 0x827F4D28 makes the post-effect set 4414 while
+        // the byte is set, and 4414's bits 0x20 / 0x1000 make the final pass 827EE180 draw postfx_basictex_fisheyePS in play, with no NIS
+        // (research/park_editor/remaining.md, post-effect set). The lens is the Party Play intro's above: f_Fisheye_Warp = postfx/main's
+        // warp, the vignette_gradient edge, tint (0, 1, 0, 0). Not ported from 4414: its full uber and DOF / motion blur passes (the
+        // port's post chain has no switch for them). Over the Replay Editor's or zombie look it adds the lens to that copy.
+        if (cameraman && !photo_frame && lens_warp) {
+            auto& q = photo_params ? *photo_params : photo_params.emplace(params); // a copy: `params` persists
+            if (!q.lens.enabled) {
+                q.lens.enabled = true;
+                q.lens.warp[0] = (*lens_warp)[0]; q.lens.warp[1] = (*lens_warp)[1]; q.lens.warp[2] = (*lens_warp)[2]; q.lens.warp[3] = 0.f;
+                q.lens.vignette_uv_offset[0] = 0.f; q.lens.vignette_uv_offset[1] = 0.25f; q.lens.vignette_uv_offset[2] = 0.f; q.lens.vignette_uv_offset[3] = 0.f;
+                q.lens.tint[0] = 0.f; q.lens.tint[1] = 1.f; q.lens.tint[2] = 0.f; q.lens.tint[3] = 0.f;
+            }
+            if (!std::exchange(cameraman_logged, true)) std::cout << "CAMERAMAN fisheye lens on (Game Settings > Cameraman, post-effect set 4414)\n";
+        } else if (cameraman && !lens_warp && !std::exchange(cameraman_logged, true)) std::cout << "CAMERAMAN no fisheye warp (postfx/main did not load)\n";
+        else if (!cameraman) cameraman_logged = false;
         if(options.defer_character_presentation&&character&&character_poses.empty())return true;
         const auto stream_began = std::chrono::steady_clock::now();
         stream_world_textures();
@@ -5060,6 +5078,7 @@ bool DebugViewer::export_posed_obj(const std::filesystem::path& dir, bool board,
     return true;
 }
 void DebugViewer::set_replay_look(std::optional<ReplayLook> look) { impl_->replay_look = std::move(look); } // ==== replay-camera-menu ====
+void DebugViewer::set_cameraman(bool on) { impl_->cameraman = on; } // ==== cameraman ====
 void DebugViewer::set_replay_fx(std::optional<render::FrameParams::ReplayFx> fx) { impl_->replay_fx = fx; } // ==== replay studio ====
 void DebugViewer::set_host_bloom(float medium, float fine) { impl_->host_bloom_medium = medium; impl_->host_bloom_fine = fine; } // ==== Realistic Mod ====
 void DebugViewer::set_host_lens(float lens_fov, float distortion, float fisheye) { impl_->host_lens = {lens_fov, distortion, fisheye}; } // ==== Realistic Mod ====
