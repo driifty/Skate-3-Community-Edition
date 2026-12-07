@@ -1991,6 +1991,11 @@ paced different players with different runs of facts, which no round survives.
 - A Spot Battle with the same lag (`ots_univ_01_ol`, TU3's graph here; its rules are unchanged): the turn player already paced
   alone there, and A's runs had nothing ahead of the round (13 ticks once, before the first sync point); same state lines on
   both games, both `SHUTDOWN clean`.
+- The host's Round Lock in a real round (first run of it: `SKATE3_ONLINE_TEST_OPTION=2:2` on the host): the server "host set
+  the round lock to 2", both games "The host has locked every round to round 2." and "the 1-Up's rounds are locked to round 2",
+  every run starts at `_1up_univ_02_startlocator_round_2` with the other player at `_waitlocator_rnd2`; 59 state lines the same
+  on both games. NOT reproduced: the user's "round select seems to be broken if you have come from a different session" (both
+  games here were fresh ones; a session change cannot be scripted in a hidden run yet).
 - ctest -E world_query_candidate 246/246 (two new: `online_one_up_turn`, `party_play_tweaks`).
 - NOT RUN: a Rust port game as the other player (the rules are its own sources' and its unit test
   `a_turn_that_begins_starts_its_players_facts_afresh` describes the same stints; no tick-for-tick run against it since
