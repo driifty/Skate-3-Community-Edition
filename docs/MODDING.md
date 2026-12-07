@@ -76,7 +76,7 @@ show it), **A** steps to the next value, **B** goes back.
 | Row | `config.ini` key | Takes effect |
 | --- | --- | --- |
 | Frame Rate Cap | `max_fps` | at once (Off = no cap; F3 still switches a cap off and on) |
-| Input Delay | `input_delay_ms` | at once: the game reads every controller this many ms late, in whole game ticks (Off, 17 ms = 1 tick, 33, 50, 67 ... 200, then 250, 300, 400, 500) |
+| Input Delay | `input_delay_ms` | at once: the game reads every controller this many ms late, in 1 ms steps (Off, 1, 2 ... 500 ms); the game reads the pad once a tick (about 17 ms), so it plays as the nearest whole tick |
 | Online Speed | `online_speed` | at once |
 | 1.0 Bounce Pop | `v10_bounce_pop` | at once (F5 does the same in play) |
 | Barrier Break | `skate_barrier_break` | at once (the next challenge) |
