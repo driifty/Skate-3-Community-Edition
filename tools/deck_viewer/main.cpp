@@ -1999,6 +1999,33 @@ static bool open_cas_live(const std::optional<std::filesystem::path>& game_big_d
     else cas_live.open(cac,data,"private");
     return cas_live.ready();
 }
+// ==== demo files ==== (user 2026-12-06: Load Demo of a Party Play run drew the skater as pink shards) The joint table a demo's
+// recorded frames are posed in: a frame keeps the skater's joint matrices in the recording game's own order, and the Replay Editor
+// put them on this game's skater, whose table differs when it is another skater (DebugViewer::set_character_joint_poses_named maps
+// them by name). The header's "set skater_joints" (demos since 2026-12-06), else the demo's skater as a playback builds it from the
+// header's profile (local/cache/skaters/demo-<id>.s3skater, built here when missing), else none (this game's own order).
+static std::vector<std::string> demo_recorded_joint_names(const replay::demo::Header& header,const std::optional<std::filesystem::path>& game_big_dir){
+    if(const auto* listed=header.setting("skater_joints")){
+        std::vector<std::string> out;std::istringstream in(*listed);
+        for(std::string one;std::getline(in,one,',');)if(!one.empty())out.push_back(one);
+        return out;}
+    if(header.profile.empty())return {};
+    try{
+        char id[24];std::snprintf(id,sizeof id,"%016llx",static_cast<unsigned long long>(replay::demo::text_identity(header.profile)));
+        const std::filesystem::path out=std::filesystem::path("local/cache/skaters")/(std::string("demo-")+id+".s3skater");
+        auto built_from=out;built_from.replace_extension(".profile.txt");
+        std::ostringstream have;{skate3::io::ifstream in(built_from);have<<in.rdbuf();}
+        std::error_code ec;
+        if(have.str()!=header.profile||!skate3::io::exists(out,ec)){
+            std::cout<<"DEMO_EDITOR building the demo's skater for its joint table ...\n"<<std::flush;
+            if(!open_cas_live(game_big_dir?game_big_dir:default_game_big_dir())){std::cout<<"DEMO_EDITOR no Create-A-Skater data: the skater's joints as they are\n";return {};}
+            skate3::io::create_directories(out.parent_path(),ec);
+            if(!cas_live_skater().save(viewer::host::CasLiveSkater::parse(header.profile),out)){std::cout<<"DEMO_EDITOR the demo's skater did not build: the skater's joints as they are\n";return {};}
+            skate3::io::ofstream text(built_from);text<<header.profile;}
+        const auto model=assets::load_skater_model(out);
+        return model.skin?model.skin->joint_names:std::vector<std::string>{};
+    }catch(const std::exception& e){std::cout<<"DEMO_EDITOR the demo's skater: "<<e.what()<<'\n';return {};}
+}
 // ==== Free Play characters ==== the game's content/marquee.big (the pros' recipes, part models and textures): beside --game-data's
 // big/ folder, else the raw game data found upward. Empty when there is none.
 static std::filesystem::path marquee_big_path(const std::optional<std::filesystem::path>& game_big_dir){
@@ -15440,6 +15467,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         h.set("animation_style",std::to_string(skater_setup.animation_style));h.set("posture",std::to_string(skater_setup.posture));
                         h.set("gestures",std::to_string(skater_setup.gestures[0])+' '+std::to_string(skater_setup.gestures[1])+' '+std::to_string(skater_setup.gestures[2])+' '+std::to_string(skater_setup.gestures[3]));}}
                 h.set("world_dmos",world_dmos::enabled?"1":"0"); // ==== demo files v2 ==== the street props are part of the world a run hits
+                { // ==== demo files ==== the joint table the recorded frames pose the skater in (demo_recorded_joint_names: Load Demo maps them
+                  // by name onto another skater's)
+                    auto joint_names=viewer.character_joint_names();
+                    if(joint_names.size()>character_part.size())joint_names.resize(character_part.size());
+                    std::string listed;for(const auto& n:joint_names)listed+=(listed.empty()?"":",")+n;
+                    if(!listed.empty())h.set("skater_joints",listed);}
 #if defined(SKATE3_HAS_MISSIONS)
                 // the career's sign-up characters stand in the living world by the save's progress (pedestrians react to them): the
                 // challenges whose character is out, so a playback on another save puts the same ones out
@@ -19461,7 +19494,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(!std::exchange(hud_editor_shown,true))std::cout<<"DEMO_EDITOR HUD shown from the "<<(editor_demo_file?"demo's":"run's")<<" notes ("<<hud_notes.size()<<")\n";
                     }else if(std::exchange(hud_editor_shown,false)){ // the editor left (or its HUD row Off): this game's own HUD again
                         hud_tape_play.clear(hud_screens);hud_trick_play.clear();score_feed.watched_reset();hud_editor_input={};
-                        if(auto* td=menu->trick_display_screen())td->publish(hud_input,{});
+                        // the replay's trick goes (CloseTrickDisplay), this game's own display again (it kept the replay's last trick)
+                        if(auto* td=menu->trick_display_screen()){assets::TrickDisplayEvents close{};close.close_tricks=true;td->publish(hud_input,close);}
                     }else if(demo_round_playing()&&demo_round_play.online&&!hud_party_live){
                         hud_tape_play.seek(3,demo_file->notes,demo_tick,hud_screens);hud_playback_shown=true;
                     }else{
@@ -20595,13 +20629,29 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(menu->show_in_editor(std::move(pending.frames))){
                     editor_demo_file=pending.file;editor_demo_clip=pending.header.clip;editor_demo_rows=pending.rows;editor_demo_inputs_rows=std::move(pending.inputs);editor_demo_notes=std::move(pending.notes);
                     auto& model=menu->replay_editor().model;model.render_video=[&]{menu->open_render_settings();};model.validate=editor_demo_validate;model.view_inputs=editor_demo_inputs;
+                    { // ==== demo files ==== the recorded skater's joint table, when it is not this skater's (demo_recorded_joint_names)
+                        auto recorded=demo_recorded_joint_names(pending.header,options.game_big_dir);
+                        const auto live=viewer.character_joint_names();
+                        const bool same=recorded.empty()||(recorded.size()<=live.size()&&std::equal(recorded.begin(),recorded.end(),live.begin()));
+                        std::cout<<"DEMO_EDITOR skater joints: "<<(recorded.empty()?std::string("not known, this skater's order"):same?std::string("the same table as this skater's"):
+                            std::to_string(recorded.size())+" recorded, mapped by name onto this skater's "+std::to_string(live.size()))<<'\n';
+                        if(!same){ // this skater's joints the recording does not have (they ride on an ancestor it has)
+                            const auto parents=viewer.character_joint_parents();
+                            for(std::size_t j=0;j<live.size();++j)if(std::find(recorded.begin(),recorded.end(),live[j])==recorded.end()){
+                                std::string chain;std::int32_t p=j<parents.size()?parents[j]:-1;
+                                for(std::size_t hop=0;p>=0&&static_cast<std::size_t>(p)<live.size()&&hop<8;++hop){chain+=" <- "+live[static_cast<std::size_t>(p)];
+                                    if(std::find(recorded.begin(),recorded.end(),live[static_cast<std::size_t>(p)])!=recorded.end())break;
+                                    p=static_cast<std::size_t>(p)<parents.size()?parents[static_cast<std::size_t>(p)]:-1;}
+                                std::cout<<"DEMO_EDITOR   not recorded: "<<live[j]<<(chain.empty()?std::string(" (a root)"):chain)<<'\n';}
+                            for(const auto& r:recorded)if(std::find(live.begin(),live.end(),r)==live.end())std::cout<<"DEMO_EDITOR   recorded, not on this skater: "<<r<<'\n';}
+                        menu->replay_editor().joint_names=same?std::vector<std::string>{}:std::move(recorded);}
                     std::cout<<"DEMO_EDITOR shows "<<pending.file.string()<<" from its recorded frames\n";}
                 else{editor_messages.push_back("This demo's recorded frames could not be shown");if(auto* sc=menu->replay_editor().screen)sc->clear_pending_take();}}
             if(demo_file&&!demo_verify&&!demo_render&&menu&&!tas_run){ // ==== demo player ==== the editor on the clip (its recording from the clip's start), at its end
                 const std::uint64_t clip_start=demo_file->header.clip?demo_file->header.clip->first:0;
                 if(!demo_editor_armed&&demo_tick>=clip_start){demo_editor_armed=true;auto& recorder=menu->replay_editor().recorder;
                     recorder.clear();recorder.set_capacity(static_cast<std::size_t>(demo_file->rows.size()-clip_start)+120);}
-                if(demo_done&&!demo_editor_opened){demo_editor_opened=true;
+                if(demo_done&&!demo_editor_opened){demo_editor_opened=true;menu->replay_editor().joint_names.clear(); // (frames posed by this game)
                     editor_demo_file=*demo_play_path;editor_demo_clip=demo_file->header.clip;editor_demo_rows=demo_file->rows.size();editor_demo_inputs_rows=demo_file->rows;editor_demo_notes=demo_file->notes;
                     auto& model=menu->replay_editor().model;
                     model.render_video=[&]{menu->open_render_settings();};model.validate=editor_demo_validate;model.view_inputs=editor_demo_inputs; // the editor menu's Render Video / Validate / View Inputs
@@ -20610,7 +20660,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     menu->replay_editor().model.render_video=nullptr;menu->replay_editor().model.validate=nullptr;menu->replay_editor().model.view_inputs=nullptr;editor_demo_file.reset(); // the editor left: the live game again
                     if(g_demo_return_arguments){g_demo_return_requested=true;std::cout<<"DEMO the editor was left: back to the player's own game\n";}} // (a demo loaded by re-running it: the game it was loaded from)
             }else if(menu&&editor_demo_file&&!menu->replay_active()&&!menu->render_settings_open()){ // the editor was left: this game's own recording again
-                editor_demo_file.reset();auto& model=menu->replay_editor().model;model.render_video=nullptr;model.validate=nullptr;model.view_inputs=nullptr;}
+                editor_demo_file.reset();auto& model=menu->replay_editor().model;model.render_video=nullptr;model.validate=nullptr;model.view_inputs=nullptr;
+                menu->replay_editor().joint_names.clear();}
             if(menu&&!demo_verify&&!demo_render){ // test hooks (hidden runs; once a process): SKATE3_TEST_LOAD_DEMO=N picks the Nth demo of Load Demo as soon as
                 // an editor is open; with a demo in the editor (some frames after): SKATE3_TEST_VALIDATE=1 checks it, SKATE3_TEST_DEMO_RENDER="WxH,FPS,FROM,TO"
                 // renders it (FROM / TO: the trim as fractions of the clip), SKATE3_TEST_LEAVE_EDITOR=1 leaves the editor once both are done

@@ -35,8 +35,29 @@ ONLINE 1-UP: A LAGGING PLAYER NO LONGER HOLDS YOUR TURN; PARTY PLAY'S 3-2-1 AFTE
   likeliest cause is 0.3.7's 1-Up join in play, which this game does not take part in (ONLINE.md "Still missing against a 0.3.7 game").
   A host's End Challenge of a Spot Battle without Infinite Rounds (0.3.7) is not taken either.
 - Every CE player needs this build to play a 1-Up together (old and new pace different players).
-- State: committed on `online-sync`; NOT merged, NOT pushed. The test folder `.TESTING BUILDS\Skate 3 Community Edition - Online Sync`
-  is still build 593772 (without the join freeze fix and without this).
+- State: committed on `online-sync` (a35ce381) and MERGED into CE main on the user's word ("Merge it", 2026-12-07; CE main 9d478d3f
+  with render-end merged into the branch first, built and tested there); not pushed. The test folder `.TESTING BUILDS\Skate 3
+  Community Edition - Online Sync` is still build 593772 (without the join freeze fix and without this).
+
+RENDER VIDEO NO LONGER ENDS STUCK (2026-12-06 evening, branch `render-end` from CE main c6727c75, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-demo-playback; user: "there still a bug where it get stuck at the end of rendering", a solo Party
+  Play Naval Assault demo from build-dist\My version, build 693381). Details: research/DEMO_FILES.md "Render Video stuck at the end".
+- Cause (reproduced with the user's own exe copied into a scratch playtest layout, Replay Editor -> Load Demo -> Render Video by the
+  test hooks, the editor's pad by rpad=): the copy renders it all and exits 0; the game then shows "Video saved ... A Continue" over
+  the Render Video settings, which were to close as the render started (one B on their page only went back a page). With them up the
+  editor gets no pad: A did nothing, only B got out.
+- Fix: PauseFrontEnd::pop_overlay; close_render_settings pops the settings overlay. With the fixed exe A closes the message and the
+  editor is as it was. Also: leaving the editor with its HUD row On no longer leaves the replay's last trick on the live trick display.
+- Checked: build clean, ctest 244/244.
+- LOAD DEMO OF ANOTHER SKATER (user: "Do this task here", the broken skater seen in that repro: pink shards). Not Party Play: a
+  recorded frame keeps the skater's joint matrices in the recording game's joint table and the editor put them on this game's skater
+  by index. Now by name (DebugViewer::set_character_joint_poses_named; the case aside, NECK / Neck; a joint the recording lacks rides
+  on an ancestor, a root helper such as LeftUpLegHlp on LeftUpLeg, else the hips). New demos carry their table (`set skater_joints`);
+  older ones get it from the demo's skater built from the header's profile (as a playback builds it). Checked by pictures: the user's
+  demo in a default-skater game (end, middle, start of the clip clean), a new default-skater demo on the user's skater (clean); ctest
+  244/244. research/DEMO_FILES.md "Load Demo drew another skater as pink shards".
+- Test folder `.TESTING BUILDS\Skate 3 Community Edition - Demo Playback` recreated (the folder was removed ~19:30) = build 301660
+  (both fixes). State: merged into CE main on the user's "do it now" (2026-12-07, after CE main 5ecc19c3 was merged into the branch). Not pushed.
 
 EDIT SKATER: A ON THE CIGARETTE'S SMOKE ROW CONFIRMS (2026-12-06, branch `smoke-a-confirm` from CE main 16f278b2, CE main session in
   worktree ..\.CLAUDE WORKSPACES\skate3-ce-input-delay; user: "clicking on cigereete to change the style doesnt allow you to confirm it, so

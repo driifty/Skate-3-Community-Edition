@@ -203,6 +203,9 @@ public:
     // popup list). The same overlay pushed again while it is current only reopens it (a popup replaced by the next one). False
     // when no screen is current (the caller opens it the usual way).
     bool push_overlay(std::string_view row);
+    // That overlay closed from the host (as B on it closes it): the screen under it is current again. False when `row` is not the
+    // current overlay. (==== demo render ==== the Render Video settings close when the render starts.)
+    bool pop_overlay(std::string_view row);
     // ==== Party Play ==== A popup over the crossbar (StateManagerFrontEndBase::OpenPopup from a StartHub row, e.g. 0x8261C5AC Exit
     // Party Play): TU3 keeps the crossbar state (56) under its popup list, so the crossbar stays drawn while the popup takes the input,
     // and is the current state again when it closes. Start is ignored meanwhile (the popup list, as over the editor). False when the
