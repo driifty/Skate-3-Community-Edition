@@ -1,3 +1,31 @@
+ONLINE 1-UP: A PLAYER WHO JOINS A 1-UP IN PLAY IS TAKEN IN (THE RUST PORT'S 0.3.7) (2026-12-07, branch `online-sync` from CE main
+  d5e56b37, worktree ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "round select seems to be broken if you have come from a
+  different session too", then "Yes, port it" to the offer of this port; whether this is what he saw is NOT confirmed). Details:
+  research/ONLINE.md "Joining a 1-Up in play".
+- WHAT WAS MISSING: the 0.3.7 server tells a 1-Up's players that a member waits to join (ChallengeJoining), a player's game holds at
+  the next setup_run and sends the 1-Up's state (Carry, version 2), and the server loads the 1-Up again for everyone with it. This
+  game answered only for a Spot Battle: among CE players the joiner waited for the 1-Up's end, and after a Rust port player's carry
+  this game started the 1-Up at round 1 while that player's went on from the carried round.
+- PORTED: online/ OneUpCarry + encode_one_up_carry / decode_one_up_carry; missions/src/skate2_challenge.cpp kOneUpJoinSource (the Rust
+  ONE_UP_JOIN_SOURCE verbatim, pc_one_up_capture, pc_one_up_table, wrappers of setup_run / nis_overview / setup_round) through
+  sm::one_up_online_graph; tools/deck_viewer/online_one_up_carry.hpp (script table <-> carry); online_challenge::Host (one_up_join_,
+  Online.OneUpHold / OneUpCarry natives, the restore at begin). The session's joining / carry path was the Spot Battle's already.
+- NEW CHECKS: ctest online_net (the Rust port's three carry tests and one carry's bytes), ctest online_one_up_join
+  (skate3_challenge_lab <db.big> 1up_univ_01 --one-up-join: three players, the fifth run's setup_run hands the state over and holds,
+  the state through the codec for a table of four, the 1-Up loaded again stands as carried and plays to its end with the joiner).
+- RUN: build clean; ctest -E world_query_candidate 247/247. Headless join: ONE_UP_JOIN OK (held in setup_run after 4 runs, 103 bytes,
+  the 1-Up loaded again: nis_overview -> setup_challenge -> setup_round -> setup_run, letters 0 1 1 1, the round 2 3 4 1, leader 1 on
+  5000, finishes, the joiner takes 2 of 7 runs). Real round with TWO hidden games and skate3_online_probe (new --load) as the joining
+  member on a local 0.3.7 server (notes folder ce-online-sync-tools/onejoin.ps1): the server "a player waits to join challenge ...",
+  "loading, the challenge before it with 1 more, 3 in all"; a game "the 1-Up holds at start 1 for a player joining it (64 bytes)";
+  both "the 1-Up goes on from start 1, 3 players in it, 3 in the round, 1 joined", then in step tick for tick; SHUTDOWN clean.
+- NOT RUN: a third real game as the joiner (the joiner's side ran only headless; the user's limit is two hidden games), a Rust port
+  game as a player or the joiner, the public server.
+- TRAP: every online 1-Up graph has the join wrappers now, so whatever runs sm::one_up_online_graph must provide Online.OneUpHold /
+  OneUpCarry / HasCarry / TakeCarry (and RoundLock).
+- STILL MISSING vs 0.3.7: a host's End Challenge of a Spot Battle that is not under Infinite Rounds.
+- State: committed on `online-sync`; NOT merged, NOT pushed.
+
 ONLINE 1-UP: A LAGGING PLAYER NO LONGER HOLDS YOUR TURN; PARTY PLAY'S 3-2-1 AFTER A RESET (2026-12-07, branch `online-sync` from CE main
   5ecc19c3, worktree ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "when playing online, other peoples games lagging make its so you
   just cant start your round, it will freeze and then either lose you time or just not start. seems to only be 1 up round selection only",

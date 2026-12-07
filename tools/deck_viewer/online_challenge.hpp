@@ -28,6 +28,7 @@
 #include "skate3/assets/skate2_world.hpp" // ==== skate 2 world ==== skate2_world_location
 #include "party_play_host.hpp"
 #include "online_facts_frame.hpp"
+#include "online_one_up_carry.hpp" // ==== online 0.3.7 1-Up join ====
 #include "online_trigger_overlap.hpp"
 #include "skate3/missions/skate2_challenge.hpp"
 #include "skate3/online/facts.hpp"
@@ -185,9 +186,11 @@ public:
     }
     // ChallengeJoining: a player waits to join this Spot Battle (online_challenge_joining): at the next countdown that would
     // start a turn the battle holds and its state goes to the server, which loads it again with the player in it.
+    // ==== online 0.3.7 1-Up join ==== the same for a 1-Up on Skate 3's own graph (the 0.3.7 server tells a 1-Up's players too):
+    // at the next setup_run that would set a run up the 1-Up holds and its state goes to the server.
     void joining() {
         join_wanted_ = true;
-        if (running() && spot_battle_join_) carry_wanted_ = true;
+        if (running() && (spot_battle_join_ || one_up_join_)) carry_wanted_ = true;
     }
     // The held battle's state for the server (ClientMessage::Carry), once.
     std::optional<std::vector<std::uint8_t>> take_carry() { return std::exchange(carry_out_, std::nullopt); }
@@ -513,17 +516,20 @@ public:
             }
             infinite_rounds_ = spot_battle_join_ && option_infinite_rounds_;
             ended_ = end_pending_ = end_due_ = end_taken_ = parked_ = false;
-            carry_wanted_ = spot_battle_join_ && join_wanted_;
             carry_out_.reset();
             restore_.reset();
             round_lock_ = 0;
+            one_up_join_ = false;
             if (!skate2_graph_ && challenge_.type == 32) {
                 // ==== online 1-Up turn ==== the Rust port's corrections of Skate 3's own 1-Up graph, which every game of the
                 // round runs (sm::one_up_online_graph): end_run's shorter wait after a failed run (since its 0.3.5) and the
                 // host's Round Lock over setup_round (0 = off: the handler as shipped).
+                // ==== online 0.3.7 1-Up join ==== and that port's join in play over setup_run / nis_overview / setup_round
                 bool has_end_run = false, has_setup_round = false;
-                if (auto fixed = sm::one_up_online_graph(graph_, &has_end_run, &has_setup_round)) runtime_graph = std::move(*fixed);
+                if (auto fixed = sm::one_up_online_graph(graph_, &has_end_run, &has_setup_round, &one_up_join_)) runtime_graph = std::move(*fixed);
+                else one_up_join_ = false;
                 if (!has_end_run) log.push_back("ONLINE_CHALLENGE no end_run timerexpired handler in " + challenge_.graph + ": a failed run's wait is the game's own three seconds");
+                if (!one_up_join_) log.push_back("ONLINE_CHALLENGE no setup_run / nis_overview / setup_round handlers in " + challenge_.graph + ": no join in play");
                 if (option_round_lock_ >= 1 && option_round_lock_ <= net::option::MAX_ROUND_LOCK) {
                     if (has_setup_round) {
                         round_lock_ = option_round_lock_;
@@ -531,6 +537,16 @@ public:
                     } else {
                         log.push_back("ONLINE_CHALLENGE no setup_round handler in " + challenge_.graph + ": the round lock is not applied");
                     }
+                }
+            }
+            carry_wanted_ = (spot_battle_join_ || one_up_join_) && join_wanted_;
+            if (one_up_join_ && !carry_bytes_.empty()) { // ==== online 0.3.7 1-Up join ==== (start_online_round: a 1-Up's carry)
+                if (const auto carry = net::decode_one_up_carry(carry_bytes_, users_)) {
+                    restore_ = one_up_carry_to_script(*carry);
+                    log.push_back("ONLINE_CHALLENGE the 1-Up goes on from start " + std::to_string(carry->start) + ", " + std::to_string(carry->alive.size()) + " players in it, " +
+                                  std::to_string(carry->in_round.size()) + " in the round, " + std::to_string(carry->joined.size()) + " joined");
+                } else {
+                    log.push_back("ONLINE_CHALLENGE the 1-Up's carried state (" + std::to_string(carry_bytes_.size()) + " bytes) does not read: it starts at its first round");
                 }
             }
             if (spot_battle_join_ && !carry_bytes_.empty()) {
@@ -566,6 +582,14 @@ public:
                 return out;
             });
             runtime_->add_native("Online", "RoundLock", [this](sm::ChallengeRuntime&, std::span<const V>) -> std::vector<V> { return {V::number(round_lock_)}; });
+            // ==== online 0.3.7 1-Up join ==== (kOneUpJoinSource's setup_run wrapper) 1 the 1-Up holds until the server loads it
+            // again, 2 a player waits to join (hand the state over), 0 go on; the state: true when it was one and is taken.
+            runtime_->add_native("Online", "OneUpHold", [this](sm::ChallengeRuntime&, std::span<const V>) -> std::vector<V> {
+                return {V::number(parked_ ? 1.0 : carry_wanted_ && one_up_join_ ? 2.0 : 0.0)};
+            });
+            runtime_->add_native("Online", "OneUpCarry", [this](sm::ChallengeRuntime&, std::span<const V> args) -> std::vector<V> {
+                return {V::boolean(!args.empty() && one_up_carry(args[0]))};
+            });
             drain();
             // As the Rust port runs a round (its challenge/system.rs flush, activity.rs start_main_challenge): the graph's
             // first state change waits in the queue for the first tick's flush; the game's own listeners hear a message
@@ -1698,6 +1722,7 @@ private:
     std::vector<std::uint64_t> users_;
     bool spot_battle_join_ = false, infinite_rounds_ = false, ended_ = false, end_pending_ = false, end_due_ = false, end_taken_ = false;
     bool join_wanted_ = false, carry_wanted_ = false, parked_ = false;
+    bool one_up_join_ = false; // ==== online 0.3.7 1-Up join ==== the round is a 1-Up whose graph takes the join's wrappers
     std::optional<V> restore_;                               // the carried state for Online.TakeCarry (pc_spot_battle_restore)
     std::optional<std::vector<std::uint8_t>> carry_out_;     // the held battle's state for the server
     // A decoded carry as pc_spot_battle_restore reads it (runtime.rs carry_table): the script's own one-based players.
@@ -1720,6 +1745,26 @@ private:
         root.set("Order", std::move(order)).set("Ranking", std::move(ranking)).set("Score", std::move(score)).set("Bonus", std::move(bonus));
         if (carry.vote) root.set("VoteScore", V::number(carry.vote->first)).set("VotePlayer", V::number(carry.vote->second + 1));
         return root;
+    }
+    // ==== online 0.3.7 1-Up join ==== Online.OneUpCarry(pc_one_up_capture's table): where it is a 1-Up's state with a row for
+    // every player of the round (runtime.rs one_up_join), the 1-Up holds (parked) and the state goes to the server, its
+    // players named by user id (send_challenge_carry); else false, and setup_run sets the run up as ever (the next one asks again).
+    bool one_up_carry(const V& table) {
+        const auto carry = one_up_carry_from_script(table, player_count());
+        if (!carry) {
+            log.push_back("ONLINE_CHALLENGE tick " + std::to_string(processed_) + ": the 1-Up's state does not read as one between two runs: it goes on, the player waits");
+            return false;
+        }
+        parked_ = true;
+        carry_wanted_ = false;
+        if (auto bytes = net::encode_one_up_carry(*carry, users_)) {
+            log.push_back("ONLINE_CHALLENGE tick " + std::to_string(processed_) + ": the 1-Up holds at start " + std::to_string(carry->start) + " for a player joining it (" +
+                          std::to_string(bytes->size()) + " bytes)");
+            carry_out_ = std::move(*bytes);
+        } else {
+            log.push_back("ONLINE_CHALLENGE the 1-Up's state names a player its table has not: not sent");
+        }
+        return true;
     }
     // Online.SpotBattleCarry(pc_spot_battle_capture's table): the battle holds (parked) and its state goes to the server,
     // its players named by user id (send_spot_battle_carry); a state naming a player the table has not is not sent.
