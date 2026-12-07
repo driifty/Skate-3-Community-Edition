@@ -1,3 +1,7 @@
+DO NOT MERGE `classic-peds` (c2dea8c8 + this hold, Skate 1 / 2 peds and traffic), NOT EVEN ON "MERGE ALL" (user, 2026-12-07:
+  "mark that as a none merge even if merge all is said until thats resolved"): Skate 1's peds draw in flat red / blue. It is
+  merged only once that is fixed and the user names the branch.
+
 SKATE 1 + SKATE 2 PEDS AND TRAFFIC ON THEIR OWN MAPS (2026-12-07, branch `classic-peds` from CE main f85bcbb4, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "pull all skate 1 and 2 peds and traffic and make them work, wispp has the peds
   working in skate 2 and the skate 1 code exists too make all this togglable normal settings page idk which section to put it in you
@@ -16,7 +20,8 @@ SKATE 1 + SKATE 2 PEDS AND TRAFFIC ON THEIR OWN MAPS (2026-12-07, branch `classi
 - Open (user, 2026-12-07, a playtest screenshot): Skate 1's peds draw in flat red / blue ("the blue and red rendering bug"):
   their clothes' colourisation, not yet looked at. Skate 1's AI paths / AI skaters left out; cars only appear on roads 80-100 m from you (the census rule), so a spawn far from
   a road has none until you move; not played by a person.
-- State: committed on `classic-peds` (saved on the user's word, not merged; work moved to the Swap Skater hover crash).
+- State: committed on `classic-peds`. DO NOT MERGE, not even on "merge all" (user, 2026-12-07: "mark that as a none merge
+  even if merge all is said until thats resolved"): first fix Skate 1's red / blue peds, then merge only on the user's word.
 
 DEERMAN BALACLAVA: A PROP, NO MORE CRASH (2026-12-07, branch `deer-mask` from CE main 61d90636, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater;
   user: "deer man of the dark woods hair crashes/softlocks the game i suspect its cause its actually a mask so move it to props and fix
