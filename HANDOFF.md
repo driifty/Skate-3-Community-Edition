@@ -1,3 +1,19 @@
+GRIPTAPE COLOUR AND GRAPHIC IN EDIT SKATER (2026-12-07, branch `claude/griptape-picker-577354` from c6727c75, worktree
+  .claude/worktrees/griptape-picker-577354, committed and pushed 2026-12-07, not merged; user: "a colour picker exclusively for the griptape and also a graphics picker",
+  then "i just want the same stuff from the clothing graphics dropper including drop in pngs").
+- Merchandise > Skateboards > Griptape: colour presets (the first is the deck's own grip), Hue / Saturation / Brightness, Colour Code, Add
+  Graphic (the clothes' Brand / Team / Custom Logos lists, then Graphic Adjust), Remove Graphic. How it works: research/CREATE_A_SKATER.md
+  "Griptape colour and graphic". New files: assets griptape.hpp / griptape.cpp / tests/griptape_tests.cpp.
+- Custom Logos is now asked for each time Graphic Categories opens (it was only read when Edit Skater opened); this holds for clothes too.
+- MERGE WITH `facial-hair` (pushed 2026-12-07): no renumbering. Keep its colour slots 22 / 23 with this branch's 24 / 25 and
+  `colour_slot_count = 26`; its option 125 line replaces this branch's placeholder 125; menus 38 / 39, `menu_count = 40`. Expect text conflicts at
+  the commit ticks (kBrowCommitTicks / kGripCommitTicks: both conditions), colour_slot, colour_rgb, record_profile_text, the CasLiveSkater tint
+  parse (the Grip branch goes before the plain tint one), assets/CMakeLists.txt, online_net_tests.cpp and CREATE_A_SKATER.md.
+- Checked: ctest 245 / 245 (Release, without world_query_candidate). Hidden game pictures: colour, a brand and a team logo, a dropped PNG,
+  move / size / turn / reset, remove, Skate 3 / 2 / 1 / marquee decks, a blue deck's underside unchanged, saved and shown in University after a
+  restart. A deck map is painted in 1.5 ms.
+- Not checked: online with two games, a pack deck (PBR or not), a real controller, skater setups, replays.
+
 ONLINE RELEASE 0.3.7 ON ITEM-STREAMING (2026-12-06, branch `item-streaming`, CE main session; user: "in item-streaming make the
   version number 3.7 too").
 - online/CMakeLists.txt `_online_release_default` 0.3.6 -> 0.3.7 (release.hpp's note and research/ONLINE.md with it): this branch's

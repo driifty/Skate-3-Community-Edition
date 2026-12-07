@@ -898,6 +898,9 @@ void remote_looks() {
             check(checked_profile_text("select\tArm\t1\t2\ntint\tHair\t0.1,0.1,0.1\t0.2,0.2,0.2\tpart\n", &why).empty() && why == "line 2 (tint)", "a tint's fifth field is only 'whole'; the refusal names the line");
             check(checked_profile_text("select\tArm\t1\t2\nskin\tOuterTorso\tzz\t1\n").empty(), "a skin line's ids are hex");
             check(checked_profile_text("male\t1\n", &why).empty() && why == "no part selected", "no part selected");
+            // ==== griptape ==== its colour and a game graphic go (an older build takes the lines too), the player's own picture stays home
+            const std::string grip = "select\tSkateBoard\t1\t2\ntint\tGripColour\t0.2,0.4,0.6\t0.2,0.4,0.6\ntint\tGripGraphic_00000c4c03e38817\t1,2,0\t0,0,0\n";
+            check(checked_profile_text(grip + "stamp_png\tGripGraphic\t0\t0\t1\t0\t0\t0\tlocal-png:mine.png\tmedia5:1:2\n", &why) == grip && why.empty(), "a griptape's lines");
         }
         check(checked_profile_text(std::string(SKATE3_LOOK_TEXT + 1, 'a')).empty(), "a text over the limit is refused");
         std::string many;

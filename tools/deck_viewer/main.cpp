@@ -21286,6 +21286,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // 1 / (fov radians * 2 / pi): the host lens with the same scale is 2 atan(fov / 90)
                     const float native_fov=fov.empty()?35.f:std::stof(fov);
                     want={p[2]+7.f,p[1],-(p[0]+3.5f),t[2]+7.f,t[1],-(t[0]+3.5f),2.f*std::atan(native_fov/90.f)*180.f/3.14159265f};
+                    if(const float dx=want[3]-want[0],dz=want[5]-want[2],n=std::hypot(dx,dz);cas.camera_pan!=0.f&&n>1e-4f) // ==== griptape ==== (HOST) sideways, onto the board
+                        for(const std::size_t k:{std::size_t{0},std::size_t{3}}){want[k]-=dz/n*cas.camera_pan;want[k+2]+=dx/n*cas.camera_pan;}
                 }
                 if(cas.loaded&&cas_shadow_camera!=cas.camera_key){ // its shadows: Hash_241CC15BA939C1BA "rendering:<key>:<name>", through the parents
                     cas_shadow_camera=cas.camera_key;std::string name="cascade_shadowmap";

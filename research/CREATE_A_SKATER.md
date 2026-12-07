@@ -833,6 +833,27 @@ the Props row (create_skater.cpp option 123). Test: `skate3_foreign_cosmetics_te
   times the chart's. The player's own pictures among them also get the colour fix the zone's own picture gets (word 13 path): their
   colours over one another (map kind 17 -> bank word 19), laid over the lit result at its brightness.
 
+## Griptape colour and graphic (HOST, 2026-12-07; user: "a colour picker exclusively for the griptape and also a graphics picker", then "i just want the same stuff from the clothing graphics dropper including drop in pngs")
+
+Edit Skater > Merchandise > Skateboards > Griptape (menu 38, options 126..129): the colour row, the Colour sliders and code (116..119), Add
+Graphic, Remove Graphic. The skater is turned round and the camera moved .48 m sideways (`CasSession::camera_pan`): the board is held with
+its underside to the front.
+
+- **Where it is drawn** (assets/src/griptape.cpp): every skater rides Skate 3's deck mesh with the picked deck's map on it, so one set of
+  texels (`deck_grip_texels`, from that mesh's faces) is the grip of every deck. The deck's diffuse map (kind 5; a PBR pack deck's base
+  colour, kind 12) is enlarged to at least 1024 a side and painted on the CPU: colour with a small grain, the picture over it, the eight
+  bolt heads over both. The map's alpha (gloss) is kept. The rim's up-facing bevel reads the ply strips (u > .905) and is left out.
+- **A deck with its own colour** (the whole-item tint, bank word 14): baked into the painted map, the word left off. A grip with a colour of
+  its own does not take the deck's. No grip look: nothing of this runs and the board is as before.
+- **Graphics**: the clothes' own lists (Graphic Categories > Brand / Team / Custom Logos, with file drop, X Delete and Y Unlimited), known to be
+  for the grip by menu 38 in the menu stack. Then menu 39, Graphic Adjust with the clothes' controls. Videos are refused. The size is free.
+- **Record**: colour slot 24 = "#RRGGBB" (empty: the deck's own grip), 25 = `<material id or local-png:file>|turn|size|along|across`.
+- **Live changes**: while a grip look is on, every change streams the painted map in place (`MaterialMapPatch::image`); the first one and the last one
+  gone rebuild the board.
+- **Profile text / online**: `tint GripColour`, `tint GripGraphic_<material id>` (placement in its numbers); these pass every build's
+  checked_profile_text. The player's own picture is a `stamp_png` line, which is never sent: others see the grip without it.
+- Check: skate3_griptape_tests (`SKATE3_GRIP_SHEET=<out.pam>`: plain and painted deck maps).
+
 ## Port
 
 `assets/include/skate3/assets/create_skater.hpp`, `assets/src/create_skater.cpp`: PartDb, AttribDb, Record, CasSession and

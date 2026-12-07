@@ -1843,6 +1843,16 @@ struct DebugViewer::Impl {
             };
             keep(m.native_params, 4);
             if (m.host_pbr) keep(m.params, 11);
+            if (m.name == "Retail_SkateBoard") { // ==== griptape ==== the map the grip is painted on (its place only: an image patch replaces it)
+                std::uint32_t local = m.host_pbr ? m.albedo : 0u;
+                if (!m.host_pbr && m.native_params && m.native_params <= merged.textures.size()) {
+                    const auto& bank = merged.textures[m.native_params - 1].rgba;
+                    const auto word = [&](std::size_t i) { std::uint32_t v = 0; for (std::size_t b = 0; b < 4; ++b) v |= std::uint32_t(bank[i * 4 + b]) << (8 * b); return v; };
+                    if (bank.size() >= 28 && word(0)) local = m.native_params - word(6) + word(0); // as map.frag's s3_native_texture
+                }
+                if (local && local <= merged.textures.size())
+                    character_maps[{m.name, m.host_pbr ? 12u : 5u}] = {static_cast<std::uint32_t>(live_map->textures.size()) + local, {}};
+            }
         }
         // The extra actors (swap_with_extra_actors) after the new character, as the load appends them: each bundle's materials and
         // textures, then every instance's slice (hidden until posed again).
@@ -2005,6 +2015,32 @@ struct DebugViewer::Impl {
         };
         for (const auto& p : patches) {
             auto& kept = character_maps.at({p.material, p.kind});
+            if (p.image) { // ==== griptape ==== the whole map, with its mips (a box filter)
+                for (auto& m : live_character_maps) if (m.material == p.material && m.kind == p.kind) m.texture = *p.image;
+                auto gpu = std::make_shared<assets::GpuTexture>();
+                gpu->format = assets::GpuTextureFormat::b8g8r8a8;
+                gpu->width = p.image->width;
+                gpu->height = p.image->height;
+                gpu->data = p.image->rgba;
+                for (std::size_t i = 0; i + 3 < gpu->data.size(); i += 4) std::swap(gpu->data[i], gpu->data[i + 2]);
+                gpu->levels.push_back({gpu->width, gpu->height, 0, gpu->data.size()});
+                for (auto from = gpu->levels.back(); from.width > 1 || from.height > 1; from = gpu->levels.back()) {
+                    const std::uint32_t w = std::max(1u, from.width / 2), h = std::max(1u, from.height / 2);
+                    const std::size_t offset = (gpu->data.size() + 15) & ~std::size_t(15), bytes = std::size_t(w) * h * 4;
+                    gpu->data.resize(offset + bytes);
+                    const auto* src = gpu->data.data() + from.offset;
+                    auto* dst = gpu->data.data() + offset;
+                    for (std::uint32_t y = 0; y < h; ++y)
+                        for (std::uint32_t x = 0; x < w; ++x) {
+                            const std::size_t x0 = x * 2, x1 = std::min(x * 2 + 1, from.width - 1), y0 = std::size_t(y * 2) * from.width, y1 = std::size_t(std::min(y * 2 + 1, from.height - 1)) * from.width;
+                            for (std::size_t c = 0; c < 4; ++c)
+                                *dst++ = static_cast<std::uint8_t>((src[(y0 + x0) * 4 + c] + src[(y0 + x1) * 4 + c] + src[(y1 + x0) * 4 + c] + src[(y1 + x1) * 4 + c] + 2) / 4);
+                        }
+                    gpu->levels.push_back({w, h, offset, bytes});
+                }
+                renderer->stream_map_texture(kept.id, std::move(gpu));
+                continue;
+            }
             assets::patch_material_map_words(kept.texture, p.words);
             patch_kept(p);
             // a one-row RGBA8 map as B8G8R8A8 (the stream path's 8-bit format): R and B trade bytes, sampled values the same
