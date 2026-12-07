@@ -1,3 +1,15 @@
+DEERMAN BALACLAVA: A PROP, NO MORE CRASH (2026-12-07, branch `deer-mask` from CE main 61d90636, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater;
+  user: "deer man of the dark woods hair crashes/softlocks the game i suspect its cause its actually a mask so move it to props and fix
+  its crashing"). Details: research/CREATE_A_SKATER.md "the Deerman's balaclava".
+- Cause: the balaclava (the Deerman's marquee "Hair") has no TEXCOORD_1, which the Hair read demands: the skater build failed.
+- foreign_cosmetics.cpp: a marquee Hair *balac* / *mask* -> Equipment (Props) with MarqueeHead; cas_live_skater.hpp: foreign parts read
+  without the hair UV2 demand, the mask rebinds rigidly on the Head joint and fits from Skate 3's head; create_skater: Part::head_mask ->
+  no hair while worn.
+- Checks: foreign_cosmetics_tests (the balaclava is a prop; all 35 marquee haircuts have UV2), ctest -E world_query_candidate 246/246; hidden runs in a throwaway
+  folder: the mask on the skater as on the Deerman, an old Hair-line record builds; Edit Skater's Props list: picked with A, worn, no hang.
+- Its Props picture: rendered into assets/art/marquee_cas_icons (it had none: the grid showed its texture); named "Deerman Balaclava".
+- State: committed on `deer-mask` and merged into CE main on the user's "Commit to main" (not pushed).
+
 GESTURES DURING THE 3-2-1 (2026-12-07, branch `gesture-waiting` from CE main d5e56b37, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater;
   user: "cannot gesture while waiting to start online and PP", "i mean when its doing the 3 2 1"). Details: research/PARTY_PLAY.md
   "Gestures while held".

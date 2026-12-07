@@ -304,6 +304,7 @@ std::size_t PartDb::add_foreign_parts(const CasDb& db, std::span<const std::uint
                 p.source = source;
                 p.model = hex16_id(asset);
                 p.material = hex16_id(material);
+                p.head_mask = slot == equipment && !value("MarqueeHead").empty(); // ==== marquee items ==== the Deerman's balaclava
                 const auto cost = value("Cost");
                 p.cost = cost.empty() ? 0xFFFFFFFFu : static_cast<std::uint32_t>(std::strtoul(cost.c_str(), nullptr, 10));
                 for (int k = 0; k < flag_count; ++k) p.flags[static_cast<std::size_t>(k)] = flag_value(value(kFlagNames[static_cast<std::size_t>(k)]));
@@ -2065,6 +2066,10 @@ Record corrected_record(const PartDb& parts, const AttribDb& attrib, Record r, b
     r.installed = pl;
     for (int slot = 0; slot < slot_count; ++slot) // ==== multi-select ==== (HOST) a slot Correct emptied (a top that takes the necklace off) has no others either
         if (multi_slot(slot) && r.installed[static_cast<std::size_t>(slot)] < 0) r.extras[static_cast<std::size_t>(slot)].clear();
+    // ==== marquee items ==== (HOST, 2026-12-07) a mask over the whole head (Part::head_mask, the Deerman's balaclava among the props): no hair
+    // under it (the hair came out through the mask as a big black shape); the record keeps the hair, so taking the mask off brings it back
+    for (const int w : r.worn(equipment))
+        if (w >= 0 && parts.parts[static_cast<std::size_t>(w)].head_mask) { r.installed[hair] = -1; break; }
     for (const int key : {0, 1, 2}) {
         const int i = r.installed[static_cast<std::size_t>(key == 0 ? hat : key == 1 ? outer_torso : skate_board)];
         if (i < 0 || !parts.parts[static_cast<std::size_t>(i)].flag(is_logoable)) r.remove_stamp(key);
