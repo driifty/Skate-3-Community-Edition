@@ -112,6 +112,9 @@ inline void apply_lens_fisheye(viewer::DebugViewer& viewer, render::FreeFlyCamer
 class EditorHost {
 public:
     Recorder recorder;                           // the game's recording (DataSysMan)
+    // HOST (Community Edition): the joint table the recording's skater poses are in, when it is not the loaded skater's (Load Demo of
+    // a demo recorded with another skater: DebugViewer::set_character_joint_poses_named); empty = the loaded skater's own order.
+    std::vector<std::string> joint_names;
     EditorModel model;                           // what the editor screen asks of the game (wire())
     EditorScreen* screen = nullptr;              // the editor movie (the host's screen list owns it)
     std::unique_ptr<HelpScreen> help;            // replay2/replay_help (FE state 13)
@@ -205,7 +208,8 @@ public:
         const auto s = recorder.sample(recorder.first() + take.param * take.length);
         shown_tick_ = s.tick;
         viewer.publish(s.snapshot);
-        viewer.set_character_joint_poses(s.joints);
+        if (joint_names.empty()) viewer.set_character_joint_poses(s.joints);
+        else viewer.set_character_joint_poses_named(s.joints, joint_names);
         Recorder::apply_actors(viewer, s.actors); // ==== living world in replays ==== the recorded pedestrians / traffic / AI skaters
         const auto av = recorder.avatars(s);
         const auto pose = screen->camera_pose(av);
@@ -294,7 +298,8 @@ public:
         const auto s = recorder.sample(recorder.first() + t);
         shown_tick_ = s.tick;
         viewer.publish(s.snapshot);
-        viewer.set_character_joint_poses(s.joints);
+        if (joint_names.empty()) viewer.set_character_joint_poses(s.joints);
+        else viewer.set_character_joint_poses_named(s.joints, joint_names);
         Recorder::apply_actors(viewer, s.actors);
         // the camera (kept out of walls when its key asks) and the look
         const auto c = studio_play::camera(viewer, st.camera(), s.hips, st.avoid_walls(), st.look());

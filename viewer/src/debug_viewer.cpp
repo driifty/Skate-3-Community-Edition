@@ -38,6 +38,7 @@
 #include "skate3/assets/cas_set.hpp" // ==== Create-A-Skater ==== the character-creator set from miscload.big
 #include "skate3/assets/trick_guide.hpp" // ==== trick guide ==== the trick guide stage from miscload.big
 #include "win32_window.hpp"
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -933,6 +934,10 @@ struct DebugViewer::Impl {
     std::vector<assets::SkateVertex> posed_board;
     std::optional<assets::SkaterModel> character; // GPU material ids, after the board
     std::vector<Mat4> character_poses;
+    // ==== demo files ==== set_character_joint_poses_named's map (for the names / table it was made for): per live joint the
+    // recorded index it takes, else -1
+    std::vector<std::string> pose_map_names, pose_map_live;
+    std::vector<std::int32_t> pose_map;
     // ==== cigarette smoke ==== character_lip_prop_tip's part, found once per character model (its vertex array): the joint and the
     // bind-space point of the lip prop's lit end, or none
     const void* lip_prop_model = nullptr; std::size_t lip_prop_vertices = 0;
@@ -4489,6 +4494,53 @@ void DebugViewer::set_character_joint_poses(std::vector<Mat4> poses) {
             poses.push_back(ride_on_posed_ancestor(c->skin->joint_parents, j, poses, posed));
     }
     impl_->character_poses = std::move(poses);
+}
+void DebugViewer::set_character_joint_poses_named(const std::vector<Mat4>& poses, const std::vector<std::string>& names) {
+    const auto& c = impl_->character;
+    if (!c || !c->skin || names.empty()) { set_character_joint_poses(poses); return; }
+    const auto& live = c->skin->joint_names;
+    const auto& parents = c->skin->joint_parents;
+    const auto upper = [](std::string n) { for (auto& ch : n) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch))); return n; };
+    auto& map = impl_->pose_map;
+    if (impl_->pose_map_names != names || impl_->pose_map_live != live) { // by name, the case aside (one skater's NECK is another's Neck)
+        impl_->pose_map_names = names;
+        impl_->pose_map_live = live;
+        std::vector<std::string> recorded(names.size());
+        for (std::size_t i = 0; i < names.size(); ++i) recorded[i] = upper(names[i]);
+        const auto find = [&](const std::string& n) -> std::int32_t {
+            const auto at = std::find(recorded.begin(), recorded.end(), n);
+            return at == recorded.end() ? -1 : static_cast<std::int32_t>(at - recorded.begin());
+        };
+        map.assign(live.size(), -1);
+        for (std::size_t j = 0; j < live.size(); ++j) map[j] = find(upper(live[j]));
+    }
+    std::vector<Mat4> out(live.size(), Mat4{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1});
+    std::vector<char> have(live.size(), 0);
+    for (std::size_t j = 0; j < live.size() && j < map.size(); ++j)
+        if (map[j] >= 0 && static_cast<std::size_t>(map[j]) < poses.size()) { out[j] = poses[static_cast<std::size_t>(map[j])]; have[j] = 1; }
+    // a joint the recording does not have: on its nearest ancestor it has; a root (a helper such as LeftUpLegHlp) on the joint its
+    // name helps (LeftUpLeg), else on the hips: never the bind pose at the world's origin (its skin then stretches across the map)
+    std::size_t hips = live.size();
+    for (std::size_t j = 0; j < live.size() && hips == live.size(); ++j) {
+        const auto n = upper(live[j]);
+        if (have[j] && (n == "HIPS" || n == "PELVIS" || n == "ROOT")) hips = j;
+    }
+    for (std::size_t j = 0; j < live.size() && hips == live.size(); ++j) if (have[j]) hips = j;
+    for (std::size_t j = 0; j < live.size(); ++j) {
+        if (have[j]) continue;
+        std::int32_t p = j < parents.size() ? parents[j] : -1;
+        for (std::size_t hop = 0; p >= 0 && static_cast<std::size_t>(p) < live.size() && !have[static_cast<std::size_t>(p)] && hop < live.size(); ++hop)
+            p = static_cast<std::size_t>(p) < parents.size() ? parents[static_cast<std::size_t>(p)] : -1;
+        if (p >= 0 && static_cast<std::size_t>(p) < live.size() && have[static_cast<std::size_t>(p)]) { out[j] = out[static_cast<std::size_t>(p)]; continue; }
+        auto base = upper(live[j]);
+        for (const char* suffix : {"_HLP", "HLP", "HELPER", "_HELPER"})
+            if (base.size() > std::strlen(suffix) && base.ends_with(suffix)) { base.resize(base.size() - std::strlen(suffix)); break; }
+        bool placed = false;
+        for (std::size_t k = 0; k < live.size(); ++k)
+            if (have[k] && k != j && upper(live[k]) == base) { out[j] = out[k]; placed = true; break; }
+        if (!placed && hips < live.size()) out[j] = out[hips];
+    }
+    impl_->character_poses = std::move(out);
 }
 void DebugViewer::set_character_hand_curl(float radians) { impl_->character_hand_curl = radians; }
 std::optional<std::array<float, 3>> DebugViewer::character_lip_prop_tip() const {
