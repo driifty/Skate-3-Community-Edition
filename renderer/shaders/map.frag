@@ -2548,11 +2548,19 @@ void main() {
     // The existing board-space frame follows flips and carried poses. Treat only
     // the grip-facing surface as matte tape, independent of its world orientation.
     float matte_grip = 0.0;
+    vec3 tape = base; // the deck's own colour here
+#ifdef SKATE3_NATIVE_CHARACTER
+    // ==== griptape ==== the game's board program reads its bank's diffuse map (the picked deck, a painted grip); m.x is the stock board's
+    if (native_character && board_part == BOARD_DECK) {
+        const uint deck_map = s3_native_texture(m3.w, 0);
+        if (deck_map != 0u) tape = textureGrad(sampler2D(textures[nonuniformEXT(deck_map)], samplers[0]), uv, detail_du1, detail_du2).rgb;
+    }
+#endif
     if (board_part == BOARD_DECK && s3_frame.flags.y != 0u && dot(world_normal, world_normal) > 1e-8 &&
         !host_emissive_material && pc.mode.x == VIEW_LIT &&
         dot(s3_frame.deck_row[1].xyz, s3_frame.deck_row[1].xyz) > 1e-8) {
         const float facing = dot(normalize(world_normal), normalize(s3_frame.deck_row[1].xyz));
-        const float pigment = max(base.r, max(base.g, base.b)) - min(base.r, min(base.g, base.b));
+        const float pigment = max(tape.r, max(tape.g, tape.b)) - min(tape.r, min(tape.g, tape.b));
         matte_grip = smoothstep(0.30, 0.65, facing) * (1.0 - smoothstep(0.10, 0.25, pigment));
     }
     bool host_lamp_done = false; // the Street Lamps' light went in with the sky tint
@@ -2609,7 +2617,8 @@ void main() {
         // reveal the artwork when the night sky contributes almost nothing.
         const vec3 ink = peak > 1e-5 ? colour * (base_peak / peak) : deck_base;
         colour += ink * (gain * headroom);
-        const float neutral_blue = max(colour.r, colour.g);
+        // neutral tape shows no more blue than red or green; blue tape keeps its own share of it
+        const float neutral_blue = max(colour.r, colour.g) * max(1.0, (tape.b - 0.06) / max(max(tape.r, tape.g), 0.02));
         colour.b = mix(colour.b, min(colour.b, neutral_blue), matte_grip);
     }
     if (dot(host_lamp_highlight, vec3(1.0)) > 0.0)

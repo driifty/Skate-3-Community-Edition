@@ -170,6 +170,8 @@ struct CasPartMaterialInput {
     // is not IsColourizable)
     bool whole_tint = false;
     std::optional<CasStamp> stamp;
+    // ==== face hair ==== (HOST, face_hair.hpp) cac_face's i_decal: laid over the tinted diffuse by its alpha, in linear RGB (i_params.z on)
+    std::optional<SkateTexture> face_overlay;
     std::vector<CasStamp> tattoos; // ==== tattoos ==== (HOST) the part's other tattoos: its tattoo chart (cas_tattoo_chart, map kind 16)
 };
 // ==== hex colours ==== (HOST) the bank words a tint sets on a part of this shader variant: i_modulateColor1 / 2 (the tint, or white

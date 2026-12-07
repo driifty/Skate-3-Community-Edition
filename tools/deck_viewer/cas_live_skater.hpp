@@ -4,12 +4,14 @@
 // textures read from data/content/createacharacter.big, native banks built per part, morphs applied to the live positions.
 // Parts, textures and banks are cached for the session; a build runs on a worker thread; a morph-only change (same parts)
 // gives new positions at once (DebugViewer::set_character_positions). Replaces tools/cas/cas_build.py for the set.
+#include "skate3/assets/face_hair.hpp"
 #include "skate3/assets/big_archive.hpp"
 #include "skate3/assets/cas_parts.hpp"
 #include "skate3/assets/cas_sources.hpp"
 #include "skate3/assets/local_cas_graphics.hpp"
 #include "skate3/assets/custom_cosmetics.hpp"
 #include "skate3/assets/foreign_cosmetics.hpp"
+#include "skate3/assets/griptape.hpp"
 #include "skate3/assets/ropa.hpp"
 #include <algorithm>
 #include <array>
@@ -56,6 +58,8 @@ public:
         // ==== Custom Cosmetics meshes ==== (HOST) a top with its own shape: the bare torso whose uncovered skin shows (by slot)
         struct Skin { std::uint64_t asset = 0, material = 0; };
         std::map<std::string, Skin> skins;
+        assets::FaceHairLook face; // ==== face hair ==== (HOST) the head's brow colour and facial hair style (tint lines FaceBrow / FaceHair_<style>)
+        assets::GripLook grip; // ==== griptape ==== (HOST) tint lines GripColour / GripGraphic_<material>, the stamp_png line GripGraphic
         bool male = true;
         std::uint64_t revision = 0; // CasSession::revision it was made from (the host's shown_revision once displayed)
         std::string key; // everything but the morphs: equal keys = same parts, materials, tints and stamps
@@ -65,6 +69,7 @@ public:
         Request r;
         std::istringstream in{std::string(profile)};
         std::ostringstream key, shape;
+        bool gripped = false;
         const auto hex = [](const std::string& s) { return static_cast<std::uint64_t>(std::stoull(s, nullptr, 16)); };
         for (std::string line; std::getline(in, line);) {
             std::vector<std::string> f;
@@ -78,6 +83,35 @@ public:
                 r.morphs.targets[name] = v;
                 if (name == "fat") r.morphs.fat = v;
                 if (name == "thin") r.morphs.thin = v;
+            } else if (f[0] == "tint" && f.size() >= 4 && f[1].starts_with("Face")) { // ==== face hair ==== a change rebuilds the head's maps
+                std::array<float, 3> c{};
+                if (sscanf_s(f[2].c_str(), "%f,%f,%f", &c[0], &c[1], &c[2]) == 3) {
+                    if (f[1] == "FaceBrow") r.face.brow = c;
+                    else if (f[1].starts_with("FaceHair_") && assets::find_face_hair_style(f[1].substr(9))) { r.face.style = f[1].substr(9); r.face.style_colour = c; }
+                }
+                key << line << '\n'; shape << line << '\n';
+            } else if ((f[0] == "tint" && f.size() >= 4 && f[1].starts_with("Grip")) || (f[0] == "stamp_png" && f.size() >= 10 && f[1] == "GripGraphic")) {
+                // ==== griptape ==== drawn in place (retinted); the first of them and the last one gone build the board again
+                if (f[1] == "GripColour") {
+                    std::array<float, 3> c{};
+                    if (sscanf_s(f[2].c_str(), "%f,%f,%f", &c[0], &c[1], &c[2]) == 3) {
+                        for (auto& v : c) v = v >= 0.f && v <= 1.f ? v : 0.f;
+                        r.grip.colour = c;
+                    }
+                } else {
+                    std::array<float, 4> at = assets::GripGraphic::start;
+                    const bool png = f[0] == "stamp_png";
+                    if (png) for (std::size_t k = 0; k < 4; ++k) at[k] = std::stof(f[3 + k]);
+                    else sscanf_s((f[2] + ',' + f[3]).c_str(), "%f,%f,%f,%f", &at[0], &at[1], &at[2], &at[3]);
+                    assets::GripGraphic g;
+                    g.placement = assets::checked_grip_placement(at);
+                    if (png) g.local_png = f[8], r.grip.file_revision = f[9];
+                    else if (f[1].starts_with("GripGraphic_")) g.material = std::strtoull(f[1].c_str() + 12, nullptr, 16);
+                    r.grip.graphic = assets::parse_grip_graphic(assets::grip_graphic_text(g)); // (checked as the record's is)
+                }
+                key << line << '\n';
+                if (!gripped) shape << "Grip\n";
+                gripped = true;
             } else if (f[0] == "tint" && f.size() >= 4) {
                 auto& t = r.tints[f[1]];
                 for (int k = 0; k < 2; ++k) sscanf_s(f[2 + k].c_str(), "%f,%f,%f", &t[k][0], &t[k][1], &t[k][2]);
@@ -176,6 +210,15 @@ public:
         for (const auto& p : r.parts) {
             const auto tint = tint_of(r, p.slot);
             const bool whole = tint && r.whole.contains(p.slot);
+            if (p.slot == "SkateBoard" && !r.grip.empty()) { // ==== griptape ==== the painted map carries the grip's and the deck's colours
+                if (r.grip == shown_request_->grip && tint == tint_of(*shown_request_, p.slot)) continue;
+                try {
+                    auto [kind, image] = grip_map(r, p, *geometry(p));
+                    if (!image) return std::nullopt;
+                    out.push_back({"Retail_" + p.slot, kind, {}, std::move(image)});
+                } catch (const std::exception&) { return std::nullopt; }
+                continue;
+            }
             if (tint == tint_of(*shown_request_, p.slot) && whole == (tint && shown_request_->whole.contains(p.slot))) continue;
             Geometry g;
             try { g = geometry(p); } catch (const std::exception&) { return std::nullopt; }
@@ -202,6 +245,7 @@ public:
             }
         shown_request_->tints = r.tints;
         shown_request_->whole = r.whole;
+        shown_request_->grip = r.grip;
         shown_request_->key = shown_key_ = r.key;
         return out;
     }
@@ -594,14 +638,60 @@ private:
     // The part's tint on a build's copies of its maps (from maps[first]) and its approximate base colour: the cached material is
     // untinted, so a new colour costs no material build (and no copy of the item's images per colour).
     void apply_tint(const Request& r, const Request::Part& p, const assets::CasPartGeometry& g, std::vector<assets::MaterialMap>& maps,
-                    std::size_t first, assets::SkateTexture* albedo) const {
+                    std::size_t first, assets::SkateTexture* albedo) {
         const auto tint = tint_of(r, p.slot);
+        if (p.slot == "SkateBoard" && !r.grip.empty()) // ==== griptape ==== the deck's colour is in the painted map (the bank's tint word stays off)
+            if (const auto [kind, image] = grip_map(r, p, g); image) {
+                for (std::size_t i = first; i < maps.size(); ++i)
+                    if (maps[i].kind == kind && maps[i].material == "Retail_" + p.slot) { const auto name = maps[i].texture.name; maps[i].texture = *image; maps[i].texture.name = name; }
+                if (albedo && albedo->width) { const auto name = albedo->name; *albedo = *image; albedo->name = name; }
+                return;
+            }
         if (!tint) return;
         if (const auto patch = tint_patch(p, g, tint, r.whole.contains(p.slot)))
             for (std::size_t i = first; i < maps.size(); ++i)
                 if (maps[i].kind == patch->kind && maps[i].material == patch->material) assets::patch_material_map_words(maps[i].texture, patch->words);
         if (albedo && albedo->width) assets::tint_cas_albedo(*albedo, (*tint)[0]);
     }
+    // ==== griptape ==== (HOST, griptape.hpp) the deck's diffuse map (kind 5; a PBR pack deck's base colour, kind 12) with the grip's colour
+    // and picture painted on it, in the deck's colour; null without one to paint on. The last one and its texels are kept.
+    std::pair<std::uint32_t, std::shared_ptr<const assets::SkateTexture>> grip_map(const Request& r, const Request::Part& p, const assets::CasPartGeometry& g) {
+        const auto m = material(r, p, g);
+        const auto map = std::find_if(m->maps.begin(), m->maps.end(), [](const assets::MaterialMap& x) { return x.kind == 5 || x.kind == 12; });
+        const auto deck = map == m->maps.end() ? std::nullopt : skate3_deck();
+        if (!deck || !deck->geometry) return {};
+        const auto tint = tint_of(r, p.slot);
+        std::ostringstream key;
+        key << p.material << ' ' << m.get();
+        if (tint) for (const float v : (*tint)[0]) key << ' ' << v;
+        if (r.grip.colour) for (const float v : *r.grip.colour) key << " c" << v;
+        if (r.grip.graphic) key << ' ' << assets::grip_graphic_text(*r.grip.graphic) << ' ' << r.grip.file_revision;
+        std::lock_guard lock(grip_mutex_);
+        if (grip_map_ && grip_key_ == key.str()) return {map->kind, grip_map_};
+        const auto w = assets::grip_map_side(map->texture.width), h = assets::grip_map_side(map->texture.height);
+        if (grip_texels_.width != w || grip_texels_.height != h) grip_texels_ = assets::deck_grip_texels(*deck->geometry, w, h);
+        const bool own = r.grip.graphic && !r.grip.graphic->local_png.empty();
+        if (r.grip.graphic) {
+            const auto name = own ? r.grip.graphic->local_png + ' ' + r.grip.file_revision : std::to_string(r.grip.graphic->material);
+            if (name != grip_picture_name_) { // (kept while a slider moves the colour under it)
+                grip_picture_name_ = name;
+                grip_picture_.clear();
+                if (own) { if (const auto png = assets::load_local_cas_graphic(r.grip.graphic->local_png)) grip_picture_ = assets::grip_picture(*png); }
+                else if (const auto sm = cdb()->materials.find(r.grip.graphic->material); sm != cdb()->materials.end())
+                    for (const auto& [channel, id] : sm->second.textures) if (channel == "decal") { grip_picture_ = assets::grip_picture(texture(id, "stamp")); break; }
+                std::cout << "CAS_GRIP graphic " << name << (grip_picture_.empty() ? " unavailable\n" : " loaded\n");
+            }
+        }
+        grip_map_ = std::make_shared<const assets::SkateTexture>(assets::paint_griptape(map->texture, grip_texels_, r.grip,
+            grip_picture_, tint ? std::optional((*tint)[0]) : std::nullopt));
+        grip_key_ = key.str();
+        return {map->kind, grip_map_};
+    }
+    std::mutex grip_mutex_;
+    assets::GripTexels grip_texels_;
+    std::string grip_key_, grip_picture_name_;
+    std::vector<assets::SkateTexture> grip_picture_;
+    std::shared_ptr<const assets::SkateTexture> grip_map_;
     std::shared_ptr<const assets::CasPartMaterial> material(const Request& r, const Request::Part& p, const assets::CasPartGeometry& g) {
         // untinted (apply_tint gives a build its part's colour)
         std::ostringstream key;
@@ -620,8 +710,16 @@ private:
                 for (const float v : t.placement) key << ' ' << v;
                 if (!t.local_png.empty()) key << '\t' << t.local_png << '\t' << t.file_revision;
             }
+        // ==== face hair ==== (HOST) only the last such head is kept: a dragged colour slider makes one after another
+        const bool face = p.slot == "Rostral" && !r.face.empty() && assets::foreign_model_source(p.asset) == assets::CosmeticSource::skate3;
+        if (face) {
+            key << " f" << r.face.style;
+            for (const float v : r.face.style_colour) key << ' ' << v;
+            if (r.face.brow) for (const float v : *r.face.brow) key << " b" << v;
+        }
         {
             std::lock_guard lock(cache_mutex_);
+            if (face && face_material_.first == key.str()) return face_material_.second;
             if (const auto it = materials_.find(key.str()); it != materials_.end()) return it->second;
         }
         // ==== Custom Cosmetics PBR ==== (HOST) a pack item with its own maps: the host PBR material (map.frag's PBR branch), not a
@@ -641,6 +739,10 @@ private:
         in.slot = p.slot;
         in.shader_variant = g.shader_variant;
         for (const auto& [channel, id] : m->second.textures) in.textures.emplace_back(channel, texture(id, "Retail_" + p.slot + "_" + channel));
+        if (face) {
+            try { in.face_overlay = face_hair_.apply(*cdb(), p.asset, p.material, r.face, [&](std::uint64_t id) { return texture(id, "face"); }, in.textures); }
+            catch (const std::exception& e) { std::cout << "CAS face hair: " << e.what() << '\n'; }
+        }
         // ==== marquee items ==== a marquee deck's atlas (deck, trucks and wheels of one mesh) laid out as Skate 3's deck map for the board
         // the skater rides (Skate 3's deck mesh; assets::marquee_deck_texture), its normal map Skate 3's deck's (the atlas's is laid out for
         // the marquee mesh). The board's own trucks and wheels stay the ones picked.
@@ -782,6 +884,7 @@ private:
             std::cout << "CAS material " << p.slot << " (foreign part, variant \"" << g.shader_variant << "\"): " << e.what() << " (its diffuse map as the base colour)\n";
         }
         std::lock_guard lock(cache_mutex_);
+        if (face) return (face_material_ = {key.str(), std::move(built)}).second;
         return materials_.emplace(key.str(), std::move(built)).first->second;
     }
     // remember: the shown skater for morphed() (only for the set's builds)
@@ -1189,6 +1292,8 @@ private:
     std::map<std::string, Geometry> geometry_;
     std::map<std::uint64_t, std::shared_ptr<const assets::SkateTexture>> textures_;
     std::map<std::string, std::shared_ptr<const assets::CasPartMaterial>> materials_;
+    std::pair<std::string, std::shared_ptr<const assets::CasPartMaterial>> face_material_; // ==== face hair ====
+    assets::FaceHairBuilder face_hair_;
     // ==== marquee items ==== Skate 3's deck "skateboard" (the deck of the board every skater rides: its map's layout is what a picked
     // deck's maps are read with) and its normal map, read once
     struct StockDeck { Geometry geometry; std::optional<assets::SkateTexture> normal; };

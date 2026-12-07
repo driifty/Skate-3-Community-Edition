@@ -48,6 +48,8 @@ add_library(skate3_assets STATIC
   src/custom_cosmetics.cpp
   src/asset_export.cpp
   src/foreign_cosmetics.cpp
+  src/face_hair.cpp
+  src/griptape.cpp
   src/local_cas_video.cpp
   src/host_graphics.cpp
   src/hud_layout.cpp
@@ -346,6 +348,14 @@ if(MSVC)
   target_compile_options(skate3_foreign_cosmetics_tests PRIVATE /W4 /WX /permissive-)
 endif()
 add_test(NAME foreign_cosmetics COMMAND skate3_foreign_cosmetics_tests "${_cas_game_data}")
+
+# ==== griptape ==== the grip's colour and picture (griptape.hpp); the deck's own checks with the game data
+add_executable(skate3_griptape_tests tests/griptape_tests.cpp)
+target_link_libraries(skate3_griptape_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_griptape_tests PRIVATE /W4 /WX /permissive-)
+endif()
+add_test(NAME griptape COMMAND skate3_griptape_tests "${_cas_game_data}")
 
 # ==== skater photo ==== TU3's Edit Skaters card photo (skater_photo.hpp, research/CAS_SKATER_PHOTO.md): crop / resize / TeamData
 # slot / camera checks always; the skater_photo records from the user's db.big and the backgrounds from fedynamic.big when present.

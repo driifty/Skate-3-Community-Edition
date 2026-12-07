@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // ==== foreign cosmetics ==== Skate 2's and Skate 1's Create-A-Skater items, read from the player's own game (foreign_cosmetics.hpp).
 #include "skate3/assets/foreign_cosmetics.hpp"
+#include "skate3/assets/griptape.hpp"
 
 #include "skate3/assets/cas_sources.hpp"
 #include "skate3/assets/custom_cosmetics.hpp"
@@ -2484,6 +2485,67 @@ SkateTexture marquee_deck_texture(const SkateTexture& atlas, const CasPartGeomet
     if (char* debug = nullptr; _dupenv_s(&debug, nullptr, "SKATE3_DECK_DEBUG") == 0 && debug && (std::free(debug), true))
         std::printf("DECK %s: the underside's u from end to end %.3f on the marquee deck, %.3f on Skate 3's\n", atlas.name.c_str(), from_run, to_run);
     return lay(from_run * to_run < 0.f);
+}
+
+// ==== griptape ==== (griptape.hpp) the deck map's texels under the grip faces, with a margin of 6 texels no other face reads
+GripTexels deck_grip_texels(const CasPartGeometry& deck, std::uint32_t width, std::uint32_t height) {
+    GripTexels out;
+    out.width = width, out.height = height;
+    out.on.assign(std::size_t(width) * height, 0);
+    out.at.assign(out.on.size(), {0.f, 0.f});
+    const auto keep = deck_points(deck);
+    auto frame = deck_frame(deck, keep);
+    out.aspect = frame.half[static_cast<std::size_t>(frame.along)] / frame.half[static_cast<std::size_t>(frame.across)];
+    auto faces = deck_faces(deck, keep, frame);
+    const auto middle = [&] { // the grip faces' mean v: the map's top half is the grip (a deck alone has no trucks to tell its up side by)
+        float sum = 0.f, n = 0.f;
+        for (const auto& d : faces) if (d.face == 0) for (const auto& uv : d.uv) sum += uv[1], n += 1.f;
+        return n > 0.f ? sum / n : 1.f;
+    };
+    if (middle() > .5f) { frame.sign = -frame.sign; faces = deck_faces(deck, keep, frame); }
+    std::vector<std::uint8_t> taken(out.on.size(), 0);
+    for (const int pass : {0, 1}) // the grip, then what the other faces read (where both do, the grip keeps it)
+        for (const auto& d : faces) {
+            const bool grip = d.face == 0 && (d.uv[0][0] + d.uv[1][0] + d.uv[2][0]) / 3.f < .905f; // the rim's up-facing bevel reads the ply's strips (u > .91)
+            if (grip != (pass == 0)) continue;
+            const float w = static_cast<float>(width), h = static_cast<float>(height);
+            const int x0 = std::max(0, static_cast<int>(std::floor(std::min({d.uv[0][0], d.uv[1][0], d.uv[2][0]}) * w - .5f)));
+            const int x1 = std::min(static_cast<int>(width) - 1, static_cast<int>(std::ceil(std::max({d.uv[0][0], d.uv[1][0], d.uv[2][0]}) * w)));
+            const int y0 = std::max(0, static_cast<int>(std::floor(std::min({d.uv[0][1], d.uv[1][1], d.uv[2][1]}) * h - .5f)));
+            const int y1 = std::min(static_cast<int>(height) - 1, static_cast<int>(std::ceil(std::max({d.uv[0][1], d.uv[1][1], d.uv[2][1]}) * h)));
+            for (int y = y0; y <= y1; ++y)
+                for (int x = x0; x <= x1; ++x) {
+                    std::array<float, 3> b{};
+                    const std::array<float, 2> p{(static_cast<float>(x) + .5f) / w, (static_cast<float>(y) + .5f) / h};
+                    if (!deck_barycentric(d.uv[0], d.uv[1], d.uv[2], p, b) || b[0] < -1e-3f || b[1] < -1e-3f || b[2] < -1e-3f) continue;
+                    const auto at = static_cast<std::size_t>(y) * width + static_cast<std::size_t>(x);
+                    if (pass) { taken[at] = 1; continue; }
+                    out.on[at] = 1;
+                    for (std::size_t k = 0; k < 2; ++k) out.at[at][k] = b[0] * d.at[0][k] + b[1] * d.at[1][k] + b[2] * d.at[2][k];
+                    out.at[at][0] = -out.at[at][0]; // (seen from above a picture is not mirrored)
+                }
+        }
+    for (int step = 0; step < 6; ++step) {
+        const auto was = out.on;
+        for (std::uint32_t y = 0; y < height; ++y)
+            for (std::uint32_t x = 0; x < width; ++x) {
+                const auto at = std::size_t(y) * width + x;
+                if (was[at] || taken[at]) continue;
+                for (const auto from : {x > 0 ? at - 1 : at, x + 1 < width ? at + 1 : at, y > 0 ? at - width : at, y + 1 < height ? at + width : at})
+                    if (was[from]) { out.on[at] = 2; out.at[at] = out.at[from]; break; }
+            }
+    }
+    // the eight bolt heads, where Skate 3's own deck maps draw them
+    constexpr std::array<std::array<float, 2>, 8> bolts{{{199.5f, 201.5f}, {259.5f, 200.5f}, {200.5f, 312.5f}, {261.5f, 314.f},
+                                                         {664.f, 197.f}, {723.5f, 197.5f}, {665.5f, 306.5f}, {724.f, 306.5f}}};
+    for (std::uint32_t y = 0; y < height / 2; ++y)
+        for (std::uint32_t x = 0; x < width; ++x)
+            for (const auto& b : bolts) {
+                const float dx = ((static_cast<float>(x) + .5f) / static_cast<float>(width) * 1024.f - b[0]) / 6.f;
+                const float dy = ((static_cast<float>(y) + .5f) / static_cast<float>(height) * 1024.f - b[1]) / 12.5f;
+                if (auto& on = out.on[std::size_t(y) * width + x]; on && dx * dx + dy * dy <= 1.f) on = 3;
+            }
+    return out;
 }
 
 } // namespace skate3::assets

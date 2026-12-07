@@ -5,6 +5,7 @@
 // research/CREATE_A_SKATER.md. Data, read at run time: the part database (createacharacter.big + DLC, cas_sources.hpp) and the
 // Attrib collections (db.big, AttribDb below); the thumbnails private/menu/cas/thumbs/ (tools/cas/cas_export.py).
 #include "skate3/assets/cosmetic_source.hpp"
+#include "skate3/assets/griptape.hpp"
 #include "skate3/assets/menu_search.hpp"
 #include "skate3/assets/retail_screen.hpp"
 #include "skate3/assets/save_cac.hpp"
@@ -51,7 +52,13 @@ constexpr int shoes_colour_slot = 13;                                  // HOST: 
 // the other shop items' colours: no zone, no presets, kept in the readable record only (the profile save has 13 slots)
 constexpr int glasses_colour_slot = 14, wrist_colour_slot = 15, truck_colour_slot = 16, wheel_colour_slot = 17,
               necklace_colour_slot = 18, ring_colour_slot = 19, piercing_colour_slot = 20,
-              belt_colour_slot = 21, /* ==== foreign cosmetics ==== Skate 1's belts */ colour_slot_count = 22;
+              belt_colour_slot = 21, /* ==== foreign cosmetics ==== Skate 1's belts */
+              // ==== face hair ==== (HOST, face_hair.hpp) the brows' own colour (empty: painted as the hair's, TU3), and the id of a facial
+              // hair style beyond the game's eight (no colour: kept here so it is saved, undone and swapped as the colours are)
+              brow_colour_slot = 22, face_hair_slot = 23,
+              // ==== griptape ==== (HOST, griptape.hpp) the grip's own colour ("#RRGGBB", empty: the deck's grip as it is) and its picture
+              // (no colour: grip_graphic_text, kept here so it is saved, undone and swapped as the colours are)
+              grip_colour_slot = 24, grip_graphic_slot = 25, colour_slot_count = 26;
 // The u8 fields after ComponentType (CACPart +36..+68, CACPart::SetUp 0x82DDE1B8); 1 set, 0 clear, 0xFF missing.
 enum Flag : int { is_colourizable, is_default, is_default_wear_style, is_layered_type, is_logoable, is_necklace_removed, is_skinned,
                   is_tattoo_viewing_choice, is_used_in_game, flag_count };
@@ -270,6 +277,7 @@ struct CasSession {
     std::uint64_t camera_key = 0xAD454A0ECD0E2EDFull; // SetCACCameraPresentationState (cac_camera key), "standing"
     std::uint64_t body_key = 0xAD454A0ECD0E2EDFull;   // CASSimManager+16 (cac_body state)
     float rotation = 0.f;                   // skater turn (LT / RT, sub_82536818)
+    float camera_pan = 0.f;                 // ==== griptape ==== (HOST) the camera moved this far to its right (metres), onto the turned skater's board
     int gesture_request = -1;               // PlayGestureAnimation (gesture table index)
     std::uint64_t revision = 0;             // bumped whenever the built skater would differ
     // ==== foreign cosmetics ==== (HOST, user 2026-11-30: "a filter popup ... lets you toggle off types so you can just show skate 3/2/1
@@ -376,7 +384,7 @@ struct CasSession {
     struct FeState {
         struct Menu { int current = 0, window = 0; std::vector<int> options; };
         std::vector<int> stack;                  // +5840 the menu stack
-        static constexpr std::size_t menu_count = 38;
+        static constexpr std::size_t menu_count = 40;
         std::array<Menu, menu_count> menus{};    // gCACMenu records plus the host's Custom Logos menu
         int banner = 0;                          // +6012: 0 Merchandise, 1 Body Mods, 2 Edit Skater
         int part_filter = 0, extra_filter = 0;   // +6028 option filter, +6036 the Filters menu choice
@@ -566,6 +574,14 @@ private:
     const std::string* local_graphic_at(int index) const;
     const std::string* local_tattoo(int entry) const; // ==== tattoos ==== (HOST) a Custom Tattoos entry's picture (else null)
     bool tattoo_worn(int entry) const;                // ==== tattoos ==== (HOST) the entry is worn at the location picked (X Adjust)
+    // ==== griptape ==== (HOST) Skateboards > Griptape: its graphic goes through the clothes' graphic lists and an adjust screen of its own
+    bool for_griptape() const; // the graphic lists were opened from the Griptape menu
+    void place_grip_graphic(const GripGraphic& g);
+    void adjust_grip_graphic(float turn, float size, float along, float across);
+    void leave_griptape();
+    std::optional<GripGraphic> grip_edit_; // while the sticks move it (put in the record every kGripAdjustTicks)
+    int grip_ticks_ = 0;
+    float grip_rotation_ = 0.f; // the skater's turn before the griptape menu turned them round
     void select_tattoo(int index);                    // ==== tattoos ==== (HOST) A in a tattoo list: on / off, several at once
     void local_graphics_changed();
     void toggle_logo_scaling();
