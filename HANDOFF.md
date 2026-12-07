@@ -1,3 +1,17 @@
+MOVABLE HUD (2026-12-07, branch `new-mods` from CE main 61d90636, worktree ..\.CLAUDE WORKSPACES\skate3-ce-new-mods, the CE New Mods
+  session; user: "movable ui elements / you should have a everthing that shows up when a normal gameplay so score could display trick
+  anylyser basically anything thats on screen when in normal gameplay in any gamemode / ask me with photos"). Details:
+  research/modding/MOVABLE_HUD.md, docs/MODDING.md "Movable HUD".
+- New built-in mod `movable-hud` (config `movable_hud`, on; Retail = no change): Layout (Retail, Minimal, Streamer, Custom 1-3), Edit
+  Layout (holds the game; LB / RB pick, stick / D-pad / mouse move, LT / RT size, Y reset, X snap, A save, B cancel), Snap to Edges,
+  Reset Layout. 15 elements, picked by the user from a photo board (trick display as one block; not the crests, photo viewfinder or Spot
+  Battle banner; objective card, distance meter, now playing "isnt in comumity edition").
+- assets/hud_layout.hpp/.cpp (elements, layout, place_hud_vertices: an element's drawn vertices moved in UI space); AptPlayer::render
+  maps HUD movies by path (AptPlayer::hud_layout off for the demo recording marker); pause_menu_host.hpp: FPS counter, save icon,
+  controller cam, the editor overlay; main.cpp: hold, pad, menu, mouse / keys for the editor.
+- Checks: ctest mods_builtin (Movable HUD block); hidden-run screenshots of the editor and a moved layout (see the research file).
+- State: on branch `new-mods`, not merged.
+
 GESTURES DURING THE 3-2-1 (2026-12-07, branch `gesture-waiting` from CE main d5e56b37, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater;
   user: "cannot gesture while waiting to start online and PP", "i mean when its doing the 3 2 1"). Details: research/PARTY_PLAY.md
   "Gestures while held".

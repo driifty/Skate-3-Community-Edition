@@ -64,6 +64,7 @@ void HudTimerScreen::set_text(std::optional<std::string> text, bool red) {
     if (changed) state(3);
 }
 void HudTimerScreen::place(float x, float y, float scale) {
+    player_->hud_layout = false; // ==== Movable HUD ==== a placed timer (the demo recording marker) is not the challenge timer element
     auto& root = player_->root();
     if (!authored_) {
         authored_ = std::array<float, 2>{640.f, 632.f}; // (the clip's place in the retail movie, if the lookup finds nothing)

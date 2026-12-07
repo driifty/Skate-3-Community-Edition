@@ -50,6 +50,7 @@ add_library(skate3_assets STATIC
   src/foreign_cosmetics.cpp
   src/local_cas_video.cpp
   src/host_graphics.cpp
+  src/hud_layout.cpp
   src/exr_dwa.cpp
   src/exr_piz.cpp
   src/ropa.cpp

@@ -17,6 +17,7 @@ carry over.
 | Graphics Overhaul | `graphics-overhaul` | `graphics_overhaul` | Dynamic lighting and shadows, live reflections (with a real sea at the harbours: waves, sun glitter, foam along the walls and round the pilings, light rippling on the pier's underside), skin that scatters light, challenge arrows as glowing neon tubes, custom HDRI skies (drop an `.hdr` or `.exr` on the window), street lamps that light up at night with a lamp and spotlight editor, fog and light bloom. Its Water page can turn its water off entirely (Water Shader) for the game's own. |
 | HUD Colours | `hud-colours` | `hud_colours` | Customizes HUD and menu text colour, glow colour, and glow strength. Pause-menu icons and trick metric strips use the glow swatch, and so do the SWITCH / FAKIE word beside the trick-score badge, the arrows either side of a setting's value and the segments of the sliders (Audio Settings, Edit Skater's Trucks and Wheels). The Mods > Other page follows both swatches too (its text, glow and arrows). The blue challenge arrows and race markers in the world take the glow colour (or the text colour when only that is picked). The online and Party Play HUD (the leaderboard's frame, the score-to-beat bars, the S.K.A.T.E. panels), the Hall of Meat bail score and the replay editor (its button chips, bottom bar and playhead) turn their blue artwork into the glow colour; player and team colours, button pictures and the replay editor's camera colours stay as they are. Press A on HUD Text Colour or HUD Glow Colour to type a hex code (#RRGGBB or #RGB) instead of a preset; Left / Right still step the presets. |
 | Media Controls | `media-controls` | `media_controls` | Off by default. The game's music controls play your own music: whatever plays in Windows (Spotify, a browser, any app your keyboard's media keys reach). In the LB quick menu, D-pad Left goes back a track and D-pad Right skips to the next, and LB + A plays or pauses. The now-playing popup shows the Windows track. Its rows: Now Playing (what Windows plays), Game Music (the game's own soundtrack: Muted, When Paused, On) and Now Playing Popup. See below. |
+| Movable HUD | `movable-hud` | `movable_hud` | Move and size every part of the gameplay HUD: the trick display (trick names, score ring and stance tag, as one block), trick analyser, manual meter, timer, score to beat, leaderboard, 3-2-1 countdown, centre messages, S.K.A.T.E. trick column, Hall of Meat score, online event log and voting, FPS counter, save icon and controller cam. Layouts: Retail (where it starts: the game's own), Minimal, Streamer and three of your own. See [Movable HUD](#movable-hud). |
 | Better Party Play (was Party Play+) | `party-play-plus` | `party_play_plus` | Party Play for 1 to 4 players (1 to start with) with The Legend (your own skater) first in every player's list. The Party Play settings page (after the Challenge Map pick) also has Difficulty (Easy / Normal / Hardcore physics for the whole party, saved), for a 1-Up Round (All Rounds or one of its rounds, as many as the event has), for a Spot Battle Infinite Rounds (no last round; the pause menu's End Challenge ends the battle after the turn in play), Cutscenes (On / Off, saved) and each player's name (A on a player, saved); the mod's own page (Game Settings > Mods > Better Party Play) has the saved ones on one page too. Solo 1-Up plays 1-Up's own rules; no 3-2-1 before a run; LB + D-pad Up resets the round (1-Up: the run again; other events: the event again); one spawn per turn setup; alone, no ready screen between turns. The id and config key are unchanged. With your Skate 1 disc image set (`skate1_data`), Skate 1's local Spot Battles are on Party Play's Challenge Map too (the Spot Battle tab, under San Van), played on Skate 3's Spot Battle rules with Skate 1's spots, turn times and rounds (Drifty). A skips a Party Play cutscene. |
 | Realistic Mod | `realistic-mod` | `realistic_mod` | Off by default. Skater XL-style physics for your own skater with the Flick-It controls kept (one stick does the tricks, never two): gravity, pop height, push strength, top speed, rolling friction, carve, air spin, board weight, landing tolerance, powerslide friction and manual wobble sliders; trick speed, or the speed of your flick setting the trick's speed; Manual Catch; grind magnetism; the auto revert, air auto-align, grind air assist and auto push assists; the follow camera's height, distance and field of view; built-in presets (Realistic, where the mod starts, Skate 3 Default and Krinsher Realistic) and your own saved as preset files; Krinsher's Tunables (the sliders and switches of his realistic mod, the Reflipped table, credited). Demos and TAS runs keep their own settings; online play is always stock. See [Realistic Mod](#realistic-mod). |
 | Regular Board Catch | `regular-board-catch` | `regular_board_catch` | Off by default. In your natural regular stance, the automatic board catch out of an off-board jump only takes a jump already headed for the deck, so a board that is merely near does not pull you off your jump. Goofy, held-board mounts and hippy jumps keep the stock catch. From Drifty's `mount-assist` branch (a Lua drop-in there). |
@@ -47,6 +48,7 @@ skater_trail = off
 media_controls = off
 realistic_mod = off
 weather = on
+movable_hud = on
 ```
 
 `off` stops that mod for the next start. A key that is not in the file leaves the choice that is saved in the game. The
@@ -606,6 +608,31 @@ drawn, heard or left drying. With the Weather mod off the overhaul stays as it i
   Intensity: Clear 21 %, Cloudy 21 %, Sunny 20 %, Rain 15 %, After Rain 10 %, Thunderstorm 8 %, Snow 5 %. **Random Every** (2, 5, 10 or 20
   minutes) sets how often; each change comes after 0.6 to 1.4 times it. While it is on, Weather shows the weather now, and picking
   another one there keeps it until the next change. It carries on across map loads. Turning it off keeps the weather it is on.
+
+## Movable HUD
+
+Game Settings > Mods > Movable HUD (`movable-hud`, on by default; on the Retail layout it changes nothing).
+
+- **Layout**: Retail (the game's own places), Minimal (everything at 80 %), Streamer (the leaderboard and the score to beat up in
+  the top right, so the bottom-right corner is free for a facecam), Custom 1, Custom 2 and Custom 3 (your own).
+- **Edit Layout** closes the pause menu and holds the game (an online game runs on, with your skater's pad neutral). Every element
+  gets a box with its name: bright for the one you are moving, faint for one that is not on screen right now. A card at the top
+  (at the bottom while the element is up there) shows the element, how far it is moved and its size.
+  - LB / RB (or F / Tab): pick the previous / next element. A click on a box picks it.
+  - Left stick, D-pad (or the arrow keys) or dragging with the mouse: move it.
+  - LT / RT (or - / +): smaller / bigger (40 % to 250 %, about its middle).
+  - Y: put it back where the game draws it. X (or G): Snap to Edges on / off.
+  - A (or Enter): save. On a Custom layout it saves there; on a built-in one (Retail, Minimal, Streamer) it saves to Custom 1,
+    starting from that layout. B (or Esc): leave without saving.
+- **Snap to Edges** (On by default): while you move an element its edges and middle snap to the screen edges, the game's safe frame
+  (7.5 % in from each edge, where the retail HUD sits) and the middle of the screen; a yellow line shows the one in use. An element
+  always keeps 24 units on screen.
+- **Reset Layout** puts every element of the Custom layout back; on a built-in layout it goes back to Retail.
+
+The elements move as a whole, after the game has drawn them, so their own animation (the trick names sliding up, the leaderboard
+growing) plays as before. The KILLED IT / OWNED crests, the photo challenge's viewfinder and the Spot Battle banner stay where the
+game puts them. Saved in `local/mod-data/movable-hud/storage.txt` (`custom1` .. `custom3`: `element=x,y,scale;...`). See
+`research/modding/MOVABLE_HUD.md`.
 
 ## Weather pack (`weather`)
 
