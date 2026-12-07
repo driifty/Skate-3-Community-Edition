@@ -873,6 +873,12 @@ const HostSettingsScreen* OptionsScreen::grid_screen() const {
     const auto k = static_cast<std::size_t>(screen_ - kHostScreen);
     return k < host.screens.size() && host.screens[k].columns > 1 && !host.screens[k].rows.empty() ? &host.screens[k] : nullptr;
 }
+std::string OptionsScreen::host_screen_key() const {
+    if (!RetailScreen::is_open() || screen_ < kHostScreen || screen_ >= kHostEntry) return {};
+    const auto& host = host_settings();
+    const auto k = static_cast<std::size_t>(screen_ - kHostScreen);
+    return k < host.screens.size() ? host.screens[k].key() : std::string();
+}
 std::optional<OptionsScreen::Grid> OptionsScreen::grid() const {
     const auto* screen = grid_screen();
     if (!screen) return std::nullopt;

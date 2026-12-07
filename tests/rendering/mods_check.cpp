@@ -452,6 +452,45 @@ int main() {
         check(assets::apt_hud_palette().text == 0xFFFFFF && has(u"White") && hud_store().find("text\tn:2") != std::string::npos,
               "#FFF is White's own colour: the White swatch");
 
+        // ==== online name colour boxes ==== (user, 2026-12-07: "open a submenu where it shows the actual screen with a full set of from
+        // player 1-8 ... and then allow you to change each one"; "allow a transparent color btw")
+        open_mod(3);
+        check(has(u"Online Name Colour Boxes") && !host->name_box_preview_shown(), "HUD Colours has Online Name Colour Boxes (no preview on its page)");
+        for (int k = 0; k < kOwnRows + 3; ++k) press(assets::FeInput::down); // past Text, Glow, Strength
+        press(assets::FeInput::select);
+        tick(90);
+        print_shown("in Online Name Colour Boxes");
+        check(has(u"Player 1") && has(u"Player 8") && count(u"Retail") >= 8, "its page: Player 1 to Player 8, each Retail");
+        check(host->name_box_preview_shown(), "the page shows the online leaderboard preview with the eight players");
+        press(assets::FeInput::right); // Player 1: Transparent
+        check(assets::apt_hud_palette().name_boxes[0] == assets::AptHudPalette::box_transparent && has(u"Transparent") &&
+                  hud_store().find("box1\tn:2") != std::string::npos,
+              "Right on Player 1: Transparent, saved as box1");
+        press(assets::FeInput::down); // Player 2
+        press(assets::FeInput::right);
+        press(assets::FeInput::right); // Transparent, White
+        check(assets::apt_hud_palette().name_boxes[1] == 0xFFFFFF && assets::apt_hud_palette().name_boxes[0] == assets::AptHudPalette::box_transparent &&
+                  assets::apt_hud_palette().name_boxes[2] == -1,
+              "each player has its own box: Player 2 White, Player 1 still Transparent, Player 3 Retail");
+        press(assets::FeInput::back);
+        tick(60);
+        check(!host->name_box_preview_shown(), "leaving the page takes the preview away");
+        mm.set_enabled("hud-colours", false);
+        pump();
+        check(assets::apt_hud_palette().name_boxes[0] == -1 && assets::apt_hud_palette().name_boxes[1] == -1, "HUD Colours off: the game's colours");
+        mm.set_enabled("hud-colours", true);
+        pump();
+        check(assets::apt_hud_palette().name_boxes[1] == 0xFFFFFF, "on again: the picks back");
+        open_mod(3);
+        for (int k = 0; k < kOwnRows + 3; ++k) press(assets::FeInput::down);
+        press(assets::FeInput::select);
+        tick(90);
+        press(assets::FeInput::left); // Player 1: Retail
+        press(assets::FeInput::down);
+        press(assets::FeInput::left);
+        press(assets::FeInput::left); // Player 2: Retail
+        check(assets::apt_hud_palette().name_boxes == assets::AptHudPalette{}.name_boxes, "and back to Retail for the rest");
+
         // Media Controls' page (the fifth mod): Enabled, Now Playing, Game Music, Now Playing Popup.
         mm.set_enabled("media-controls", true);
         pump();

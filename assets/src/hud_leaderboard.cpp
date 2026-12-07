@@ -72,7 +72,31 @@ void HudLeaderboardScreen::update(double seconds) {
     for (int n = 0; clock_ >= step && n < 16; ++n) { clock_ -= step; player_->advance(); }
     if (shown_) player_->root().set_visible(true);
 }
-void HudLeaderboardScreen::render(std::vector<render::UiVertex>& v, std::vector<render::UiBatch>& b) const { if (shown_) player_->render(v, b); }
+void HudLeaderboardScreen::render(std::vector<render::UiVertex>& v, std::vector<render::UiBatch>& b) const {
+    if (!shown_) return;
+    // ==== online name colour boxes ==== (HUD Colours > Online Name Colour Boxes) online, the colour box beside each name by player slot
+    // (Row::index, online_row.index = the slot; Player 1 = slot 0): a row is drawn on clip player_<its position item> (the data block's,
+    // as invoke() gives it), whose tintBox takes the picked colour, or none at all (Transparent). Party Play keeps the game's colours.
+    player_->colour_overrides.clear();
+    if (!data_.party_play) {
+        const auto boxes = apt_hud_palette().name_boxes;
+        int top = 0, bottom = 0;
+        for (int rank = 1; rank <= data_.count; ++rank) {
+            const auto& r = by_rank(rank);
+            const int position = data_.teams ? (r.team != 0 ? bottom++ : top++) : rank - 1;
+            if (r.index < 0 || r.index >= static_cast<int>(boxes.size())) continue;
+            const auto pick = boxes[static_cast<std::size_t>(r.index)];
+            if (pick == -1) continue;
+            if (auto* row = player_->root().find("mLeaderboardHUD.player_" + std::to_string(position)))
+                if (auto* box = row->child("tintBox"))
+                    player_->colour_overrides.emplace_back(box, pick == AptHudPalette::box_transparent
+                        ? std::array<float, 4>{-1.f, -1.f, -1.f, 0.f}
+                        : std::array<float, 4>{static_cast<float>((pick >> 16) & 0xFF) / 255.f, static_cast<float>((pick >> 8) & 0xFF) / 255.f,
+                                               static_cast<float>(pick & 0xFF) / 255.f, 1.f});
+        }
+    }
+    player_->render(v, b);
+}
 const HudLeaderboardScreen::Row& HudLeaderboardScreen::by_rank(int rank) const {
     // 0x8265DFD8 / 0x8265E510: the row whose rank matches, else the last row looked at
     static const Row none;

@@ -1,3 +1,16 @@
+ONLINE NAME COLOUR BOXES (2026-12-07, branch `new-mods` after CE main 308f7fde, the CE New Mods session; user: "online name color box
+  changer", then from the photo "only the colour box" + "only on my screen", "allow a transparent color btw", "when clicking it in the menu
+  open a submenu where it shows the actual screen with a full set of from player 1-8 as we support 8 player lobbys and then allow you to
+  change each one"). Details: docs/MODDING.md HUD Colours row.
+- HUD Colours > Online Name Colour Boxes: a page of Player 1-8 colour rows (Retail, Transparent, the swatches, A = hex), storage box1..8.
+- AptHudPalette::name_boxes[8] (by slot); HudLeaderboardScreen::render: online (not Party Play) each row's player_<position>.tintBox gets
+  its slot's colour through AptPlayer::colour_overrides (RGB replaced, alpha x: Transparent = not drawn; apt_renderer emit).
+- PauseMenuHost: while that page is open, the leaderboard (online lobby data, Player 1-8, 130 %) is drawn left of the menu
+  (update_name_box_preview / render_name_box_preview; OptionsScreen::host_screen_key).
+- Checks: mods_builtin (the page, the preview shown / hidden, picks per slot, off / on), hud_colour_check (green / transparent / retail
+  rows online, Party Play unchanged); hidden run screenshot (ce-new-mods notes online_name_colour_boxes.png).
+- State: on `new-mods`, not merged.
+
 MOVABLE HUD (2026-12-07, branch `new-mods` from CE main 61d90636, worktree ..\.CLAUDE WORKSPACES\skate3-ce-new-mods, the CE New Mods
   session; user: "movable ui elements / you should have a everthing that shows up when a normal gameplay so score could display trick
   anylyser basically anything thats on screen when in normal gameplay in any gamemode / ask me with photos"). Details:
