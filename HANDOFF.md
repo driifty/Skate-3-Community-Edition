@@ -12,7 +12,8 @@ SWAP SKATER HOVER CRASH (DEVICE LOST) FIXED (2026-12-07, branch `swap-hover-cras
 - Checks: reproduced on the old code (the worker took the in-flight draw on every hover; uncapped + 20 ms draws: vkWaitForFences
   VkResult -4, exit 1); fixed: two stress runs of 24 hovers clean (no stolen join, no overlap), save-then-hover runs clean;
   ctest -E world_query_candidate 247/247; a DownTown run clean.
-- State: uncommitted on `swap-hover-crash` (commit / merge on the user's word). `classic-peds` (Skate 1 / 2 peds) is saved on its
+- State: committed on `swap-hover-crash` (ee377f46) and merged into CE main 8565b62d on the user's "Commit to main" (not pushed).
+  `classic-peds` (Skate 1 / 2 peds) is saved on its
   own branch, c2dea8c8, not merged.
 
 ONLINE NAME COLOUR BOXES (2026-12-07, branch `new-mods` after CE main 308f7fde, the CE New Mods session; user: "online name color box
