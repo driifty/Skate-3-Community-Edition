@@ -11,6 +11,7 @@
 #include "skate3/assets/park_world_data.hpp"
 #include "skate3/assets/game_data.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cmath>
@@ -52,6 +53,7 @@ int main(int argc, char** argv) {
     bool online = false; int game_mode = 2; // ==== online ==== --online: the Online natives answer as in a network game; --game-mode N
     std::string fields, script, spatial;
     std::string skate2_db; bool skate2_games = false, skate2_all = false, skate2_own = false; // ==== online ====
+    bool one_up_online = false; // ==== online 1-Up turn ====
     int party = 0, party_all = 0, rematches = 0, frames = 60 * 60 * 20; // 20 min: 4-player Spot Battles with TU3's fades run ~16
     for (int i = 3; i < argc; ++i) {
         const std::string a = argv[i];
@@ -75,6 +77,7 @@ int main(int argc, char** argv) {
         else if (a == "--skate2-games") skate2_games = true;           // ==== online ==== the Skate 3 games the Rust port offers
         else if (a == "--skate2-all") skate2_all = true;               // ==== online ==== build + load every offered game
         else if (a == "--skate2-own") skate2_own = true;               // ==== skate 2 party play ==== argv[2]: one of Skate 2's own games
+        else if (a == "--one-up-online") one_up_online = true;         // ==== online 1-Up turn ==== the online 1-Up's graph and turn calls
     }
     try {
         // ==== skate 2 party play ==== --skate2 <Skate 2 db.big> --skate2-own: Skate 2's own online games (argv[2] "list": every one
@@ -368,6 +371,105 @@ int main(int argc, char** argv) {
                                   << at.name(v.type) << "] = " << show(challenge_value_from_attrib(at, v)) << '\n';
                     c = c->parent ? at.find_collection(c->class_key, c->parent) : nullptr;
                 }
+        }
+        if (one_up_online) {
+            // ==== online 1-Up turn ==== --one-up-online [--party N]: what an online round of Skate 3's own 1-Up graph rests on
+            // (online_challenge.hpp own_turn_rules; the Skate 2 Rust port since 0.3.5). The 1-Up is played headless three times as
+            // a network game: the graph as shipped, the online graph (one_up_online_graph: the end_run correction, the Round Lock
+            // off), and the online graph locked to round 2.
+            // - both handlers the corrections wrap are in the graph;
+            // - HUD2.LeaderboardSetTurn names a turn player and HUD2.StartCountdown / StartTimer run before every run: the calls
+            //   an online round takes its turn player and that player's fresh facts from (ChallengeGame::hud_turn_named /
+            //   hud_clock_started);
+            // - a failed run that leaves two players in the round is followed by one second, not three (the game ends sooner);
+            // - locked, every run starts at round 2's start.
+            if (ch->type != 32) { std::cerr << ch->name << " is not a 1-Up\n"; return 1; }
+            bool has_end_run = false, has_setup_round = false;
+            const auto fixed = one_up_online_graph(graph, &has_end_run, &has_setup_round);
+            std::cout << "ONE_UP_ONLINE end_run timerexpired handler " << (has_end_run ? "found" : "MISSING") << ", setup_round stateenter handler "
+                      << (has_setup_round ? "found" : "MISSING") << '\n';
+            if (!fixed || !has_end_run || !has_setup_round) return 1;
+            struct Played {
+                int end = -1, runs = 0, unnamed = 0, unclocked = 0, errors = 0;
+                std::vector<int> starts, players;
+            };
+            const int players = party > 0 ? party : 3;
+            const auto play = [&](const ChallengeGraphCode& g, int lock) {
+                Played out;
+                HeadlessPartyGame game(players);
+                game.auto_play = true;
+                game.self = self;
+                game.online_mode = true;
+                ChallengeRuntime rt(g, self, ch->key);
+                ChallengeContext ctx;
+                ctx.game_mode = 5; // Challenge.GameMode.OnlineChallenge
+                ctx.challenge_name = ch->name;
+                ctx.challenge_type = ch->type;
+                game.context = &ctx;
+                register_challenge_natives(rt, game, ctx);
+                rt.add_native("Online", "RoundLock", [lock](ChallengeRuntime&, std::span<const ChallengeValue>) -> std::vector<ChallengeValue> { return {ChallengeValue::number(lock)}; });
+                rt.start();
+                std::string state;
+                std::size_t named = 0;
+                int clocks = 0;
+                for (int f = 0; f < frames && out.end < 0; ++f) {
+                    game.frame(rt, f);
+                    rt.tick();
+                    for (const auto& l : rt.take_log())
+                        if (l.starts_with("ERROR") || l.starts_with("MISSING")) {
+                            if (++out.errors < 4) std::cout << "  [" << f << "] " << l << '\n';
+                        }
+                    game.take_log();
+                    if (rt.state() != state) {
+                        state = rt.state();
+                        if (state == "perform_run") {
+                            ++out.runs;
+                            if (game.turns_named.size() == named) ++out.unnamed;
+                            if (game.clock_starts == clocks) ++out.unclocked;
+                            named = game.turns_named.size();
+                            clocks = game.clock_starts;
+                            out.players.push_back(game.turns_named.empty() ? -1 : game.turns_named.back());
+                            const auto start = rt.var("CurrentStartIndex", 1);
+                            out.starts.push_back(start && start->kind == ChallengeValue::Kind::Number ? static_cast<int>(start->n) : -1);
+                        }
+                    }
+                    if (game.finished()) out.end = f;
+                }
+                if (rt.failed()) ++out.errors;
+                return out;
+            };
+            const auto list_of = [](const std::vector<int>& v) {
+                std::string s;
+                for (const int x : v) s += (s.empty() ? "" : " ") + std::to_string(x);
+                return s;
+            };
+            const Played shipped = play(graph, 0), online_game = play(*fixed, 0), locked = play(*fixed, 2);
+            int bad = 0;
+            const auto report = [&](const char* what, const Played& p) {
+                std::cout << "ONE_UP_ONLINE " << what << ": " << (p.end >= 0 ? "finished at frame " + std::to_string(p.end) : std::string("NOT FINISHED")) << ", " << p.runs << " runs ("
+                          << p.unnamed << " without a turn named, " << p.unclocked << " without a countdown or timer started), " << p.errors << " errors; turn players "
+                          << list_of(p.players) << "; starts " << list_of(p.starts) << '\n';
+                if (p.end < 0 || p.errors || p.runs == 0 || p.unnamed || p.unclocked) ++bad;
+            };
+            report("the graph as shipped", shipped);
+            report("the online graph", online_game);
+            report("the online graph locked to round 2", locked);
+            if (online_game.starts != shipped.starts || online_game.players != shipped.players) {
+                std::cout << "ONE_UP_ONLINE FAIL the online graph, unlocked, plays other runs than the shipped graph\n";
+                ++bad;
+            }
+            if (!(online_game.end < shipped.end)) {
+                std::cout << "ONE_UP_ONLINE FAIL the online graph is no shorter: a failed run's wait is not the one second\n";
+                ++bad;
+            } else {
+                std::cout << "ONE_UP_ONLINE the online graph ends " << shipped.end - online_game.end << " frames sooner (two seconds a failed run that leaves two players in the round)\n";
+            }
+            if (std::any_of(locked.starts.begin(), locked.starts.end(), [](int s) { return s != 2; })) {
+                std::cout << "ONE_UP_ONLINE FAIL a locked run starts elsewhere than round 2's start\n";
+                ++bad;
+            }
+            std::cout << "ONE_UP_ONLINE " << (bad ? "FAILED" : "OK") << '\n';
+            return bad ? 1 : 0;
         }
         if (party <= 0) {
             ChallengeRuntime rt(graph, self, ch->key);

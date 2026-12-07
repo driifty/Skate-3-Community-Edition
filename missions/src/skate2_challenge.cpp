@@ -965,6 +965,46 @@ function h_lock_3A771A0DE883277C(self, message, vars, ...)
 end
 )lua";
 
+// ==== online 1-Up turn ==== The Skate 2 Rust port's h_fix_82798540E62D81B7 (script_fixes.rs FIXES_SOURCE since 0.3.5; its key
+// for the same handler of a linked Skate 3 data folder, skate3/1up/d6052b5c5ff8304a) under this runtime's key: Skate 3's own
+// 1-Up graph's end_run timerexpired. The 1-Up shows a failed run's letter for three seconds (ShowLettersTimerID), then, while
+// the round still has two players or more, holds another three under a central message ("Failed to 1-Up. You're out for
+// this round!" / "... is out for the Round."). That port leaves the message out and makes the wait the one second the
+// handler waits when it has nothing to show; an elimination's message and wait stay. Every game of a round must run it:
+// the wait is in the round's ticks. Verbatim but for the key.
+constexpr std::uint64_t kSkate3OneUpEndRunTimer = 0xD6052B5C5FF8304Aull; // Skate 3's own 1-Up graph's end_run timerexpired
+const char* const kOneUpEndRunSource = R"lua(
+function h_run_D6052B5C5FF8304A(self, message, vars)
+    if message.TimerID ~= vars.ShowLettersTimerID then
+        h_D6052B5C5FF8304A(self, message, vars)
+        return
+    end
+    local showCentralMessage = HUD2.ShowCentralMessage
+    local addTimer = ChallengeTimer.AddHUDCountdownTimer
+    local failed = self.CentralMessageHALIDDidNotBeatHighScore
+    local skipped = false
+    HUD2.ShowCentralMessage = function(halID, colour, name)
+        if halID == failed or halID == "ID_CHALLENGE_CENTRAL_MESSAGE_1UP_OTHER_OUTFORROUND" then
+            skipped = true
+        else
+            showCentralMessage(halID, colour, name)
+        end
+    end
+    ChallengeTimer.AddHUDCountdownTimer = function(seconds)
+        if skipped then
+            seconds = 1
+        end
+        return addTimer(seconds)
+    end
+    local ok, problem = pcall(h_D6052B5C5FF8304A, self, message, vars)
+    HUD2.ShowCentralMessage = showCentralMessage
+    ChallengeTimer.AddHUDCountdownTimer = addTimer
+    if not ok then
+        error(problem)
+    end
+end
+)lua";
+
 // script_fixes.rs corrected(): prepare_follower's online follower search stops at the last follower.
 void correct_chunk(std::uint64_t handler, std::vector<std::uint8_t>& chunk) {
     if (handler != kSkatePrepareFollower) return;
@@ -1684,15 +1724,20 @@ ChallengeGraphCode skate2_port_graph(const Skate2OnlineChallenge& c, bool skate2
     return g;
 }
 
-std::optional<ChallengeGraphCode> one_up_round_lock_graph(const ChallengeGraphCode& graph) {
-    bool found = false;
+std::optional<ChallengeGraphCode> one_up_online_graph(const ChallengeGraphCode& graph, bool* end_run, bool* round_lock) {
+    bool lock = false, run = false;
     for (const auto& s : graph.states)
-        for (const auto& h : s.handlers)
-            if (h.key == kSkate3OneUpSetupRound) found = true;
-    if (!found) return std::nullopt;
+        for (const auto& h : s.handlers) {
+            if (h.key == kSkate3OneUpSetupRound) lock = true;
+            if (h.key == kSkate3OneUpEndRunTimer) run = true;
+        }
+    if (end_run) *end_run = run;
+    if (round_lock) *round_lock = lock;
+    if (!lock && !run) return std::nullopt;
     Skate2OnlineChallenge shell;
     shell.graph = graph;
-    shell.wrappers.push_back({kRoundLockSource, "round_lock", "h_lock_", {kSkate3OneUpSetupRound}});
+    if (run) shell.wrappers.push_back({kOneUpEndRunSource, "one_up_end_run", "h_run_", {kSkate3OneUpEndRunTimer}});
+    if (lock) shell.wrappers.push_back({kRoundLockSource, "round_lock", "h_lock_", {kSkate3OneUpSetupRound}});
     return skate2_port_graph(shell, false);
 }
 

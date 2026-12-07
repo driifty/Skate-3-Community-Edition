@@ -517,13 +517,20 @@ public:
             carry_out_.reset();
             restore_.reset();
             round_lock_ = 0;
-            if (!skate2_graph_ && challenge_.type == 32 && option_round_lock_ >= 1 && option_round_lock_ <= net::option::MAX_ROUND_LOCK) {
-                if (auto locked = sm::one_up_round_lock_graph(graph_)) {
-                    runtime_graph = std::move(*locked);
-                    round_lock_ = option_round_lock_;
-                    log.push_back("ONLINE_CHALLENGE the 1-Up's rounds are locked to round " + std::to_string(round_lock_));
-                } else {
-                    log.push_back("ONLINE_CHALLENGE no setup_round handler in " + challenge_.graph + ": the round lock is not applied");
+            if (!skate2_graph_ && challenge_.type == 32) {
+                // ==== online 1-Up turn ==== the Rust port's corrections of Skate 3's own 1-Up graph, which every game of the
+                // round runs (sm::one_up_online_graph): end_run's shorter wait after a failed run (since its 0.3.5) and the
+                // host's Round Lock over setup_round (0 = off: the handler as shipped).
+                bool has_end_run = false, has_setup_round = false;
+                if (auto fixed = sm::one_up_online_graph(graph_, &has_end_run, &has_setup_round)) runtime_graph = std::move(*fixed);
+                if (!has_end_run) log.push_back("ONLINE_CHALLENGE no end_run timerexpired handler in " + challenge_.graph + ": a failed run's wait is the game's own three seconds");
+                if (option_round_lock_ >= 1 && option_round_lock_ <= net::option::MAX_ROUND_LOCK) {
+                    if (has_setup_round) {
+                        round_lock_ = option_round_lock_;
+                        log.push_back("ONLINE_CHALLENGE the 1-Up's rounds are locked to round " + std::to_string(round_lock_));
+                    } else {
+                        log.push_back("ONLINE_CHALLENGE no setup_round handler in " + challenge_.graph + ": the round lock is not applied");
+                    }
                 }
             }
             if (spot_battle_join_ && !carry_bytes_.empty()) {
@@ -614,6 +621,13 @@ public:
     }
     // How many simulation ticks the round has waited at its next tick for another player's facts.
     int waiting_ticks() const { return waiting_; }
+    // ==== online 1-Up turn ==== How many ticks this game's own play is ahead of the round's ticks in a turn-based round (the
+    // round runs behind this game's facts while it also waits on another pacing player's): the HUD shows a run's timer that much
+    // further on, so it reads zero when this skater's own time is up and not when the round gets there, as the Rust port's
+    // TimerManager::display_lead (challenge/timers.rs display_time; its 3-2-1 shows the challenge's own time, as here).
+    int display_lead() const {
+        return runtime_ && !stopped_ && turn_based_ && paces(local_) && produced_ > processed_ ? static_cast<int>(produced_ - processed_) : 0;
+    }
     const std::string& player_name_of(int index) const { return seats_[static_cast<std::size_t>(index)].name; }
 
     std::vector<OutFacts> take_outgoing() { return std::exchange(outgoing_, {}); }
@@ -682,6 +696,7 @@ public:
         }
         int ran = 0;
         while (ran < 4 && !sync_round_ && next_tick()) ++ran;
+        if (!pinned_) run_lead_max_ = std::max(run_lead_max_, display_lead());
         waiting_ = ran ? 0 : waiting_ + 1;
         if (waiting_ == 240) log.push_back("ONLINE_CHALLENGE waiting at tick " + std::to_string(processed_) + " for another player's facts");
     }
@@ -786,7 +801,9 @@ public:
         const auto entry = rt.state_entries();
         // As Party Play (INFERRED there): a player teleported again to the same locator in the same state entry is
         // already there, so nothing new is reported for it.
-        const bool moved = called.teleport_entry != entry || called.teleport_locator != locator;
+        // ==== online 1-Up turn ==== the 1-Up's pacing is shared with the Rust port, whose AI.RepositionAI marks the player
+        // teleporting at every call (natives.rs ai_reposition) and moves it every time (teleport.rs): no "already there".
+        const bool moved = own_turn_rules() || called.teleport_entry != entry || called.teleport_locator != locator;
         called.teleport_entry = entry;
         called.teleport_locator = locator;
         if (set_local) turn_ = id;
@@ -885,7 +902,9 @@ public:
     void pin_player(int id, bool pin) override {
         if (id != local_ || pinned_ == pin) return;
         pinned_ = pin;
-        log.push_back(std::string("ONLINE_CHALLENGE local skater ") + (pin ? "pinned" : "unpinned"));
+        log.push_back(std::string("ONLINE_CHALLENGE local skater ") + (pin ? "pinned" : "unpinned") +
+                      (pin && run_lead_max_ > 0 ? " (unpinned, its facts ran up to " + std::to_string(run_lead_max_) + " ticks ahead of the round)" : std::string()));
+        run_lead_max_ = 0;
     }
     // Presentations (cChallengePresentationDirector, as the Rust port's challenge/presentation.rs runs a group in an
     // online round): the group's events in order, inside the call; an event that waits (a fade, a timer, a faded
@@ -1018,6 +1037,30 @@ public:
                 if (volume.kind == V::Kind::Number) return static_cast<float>(std::stoull(id, nullptr, 16)) == static_cast<float>(volume.n);
                 return false;
             });
+    }
+    // ==== online 1-Up turn ==== (the Skate 2 Rust port since 0.3.5: challenge/leaderboard_hud.rs leaderboard_set_turn and
+    // restart_skate3_turn, session/online/online_challenge.rs Round::set_contributors; research/ONLINE.md "The 1-Up's turn
+    // player"). A round of Skate 3's OWN 1-Up graph, the one game both ports run on that graph:
+    // - HUD2.LeaderboardSetTurn names the turn player. The 1-Up's AI.RepositionAI never passes setCamera, so until 2026-12-07
+    //   this port had no turn player in a 1-Up: every player paced every tick of it, a player whose game lagged held every
+    //   other player's run, and a Rust port player's game paced another set of players (the round waited for good).
+    // - Where the turn player's turn, countdown or run begins (that call, HUD2.StartCountdown, HUD2.StartTimer) its facts begin
+    //   a new run with the next tick, alike on every game: what its game sent ahead while the round waited on the other players
+    //   was sent standing pinned, and would run off, four ticks a tick, against the countdown or the run timer starting there.
+    // Any other round (a Skate 2 graph's, as that port has it; this port's own other TU3 graphs): unchanged.
+    bool own_turn_rules() const {
+        // diagnostic A/B (HOST): SKATE3_ONLINE_1UP_OLD_PACING=1 = the 1-Up as before 2026-12-07, every player pacing every tick
+        // (every game of the round has to set it: the pacing is the round's)
+        static const bool old = [] { char* e = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&e, &n, "SKATE3_ONLINE_1UP_OLD_PACING") == 0 && e && *e == '1'; std::free(e); return on; }();
+        return !old && !skate2_graph_ && challenge_.type == 32;
+    }
+    void hud_turn_named(int player) override {
+        if (!own_turn_rules()) return;
+        turn_ = player;
+        turn_restart_ = true;
+    }
+    void hud_clock_started() override {
+        if (own_turn_rules()) turn_restart_ = true;
     }
 
 private:
@@ -1450,18 +1493,24 @@ private:
     // from the tick the others wait at.
     void set_contributors() {
         const bool turn = turn_based_ && turn_ >= 0 && turn_ < player_count() && !seats_[static_cast<std::size_t>(turn_)].disconnected;
+        // ==== online 1-Up turn ==== the turn player whose turn, countdown or run began at this tick (taken every tick)
+        const int restart = std::exchange(turn_restart_, false) && turn_based_ && turn_ >= 0 && turn_ < static_cast<int>(net::MAX_PLAYERS) ? turn_ : -1;
         std::uint8_t next = 0;
         for (int i = 0; i < player_count(); ++i) {
             const Seat& s = seats_[static_cast<std::size_t>(i)];
             if (!s.disconnected && (!turn || i == turn_ || s.teleporting)) next |= static_cast<std::uint8_t>(1u << i);
         }
         for (int i = 0; i < player_count(); ++i)
-            if (((next >> i) & 1) && !((contributors_ >> i) & 1)) {
+            if (((next >> i) & 1) && (!((contributors_ >> i) & 1) || i == restart)) {
+                if (i == restart && ((contributors_ >> i) & 1))
+                    log.push_back("ONLINE_CHALLENGE tick " + std::to_string(processed_) + ": player " + std::to_string(i + 1) + "'s facts start afresh" +
+                                  (i == local_ ? ", " + std::to_string(produced_ - std::min(produced_, processed_)) + " sent ahead" : std::string()));
                 ++seats_[static_cast<std::size_t>(i)].stint;
                 if (i == local_) {
                     produced_ = processed_;
                     local_frames_.clear();
                     local_notes_.clear();
+                    for (NisLog& entry : nis_log_) entry.sent = false; // what a dropped tick's facts announced goes out again with the new run's
                 }
             }
         if (next != contributors_) log.push_back("ONLINE_CHALLENGE pacing players " + std::to_string(int(next)) + " from tick " + std::to_string(processed_) + " (turn player " + std::to_string(turn_ + 1) + ")");
@@ -1586,6 +1635,8 @@ private:
     std::unique_ptr<sm::ChallengeRuntime> runtime_;
     std::vector<Seat> seats_;
     int local_ = 0, turn_ = -1, camera_player_ = 0, view_player_ = -1;
+    bool turn_restart_ = false; // ==== online 1-Up turn ==== (own_turn_rules) the turn player's facts begin a new run after this tick
+    int run_lead_max_ = 0;      // the most display_lead() was while the local skater was unpinned (for the log)
     std::map<int, std::map<std::string, Indicator>> indicator_groups_; // VisualIndicators groups by CreateGroup id
     int tick_local_ = 0;             // Online.GetLocalPlayerID this tick (see set_input_player)
     std::vector<double> hud_loaded_; // the HUD groups created since the last tick's flush: their hudloaded hashes

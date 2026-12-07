@@ -137,7 +137,9 @@ int main(int argc, char** argv) {
             if (category && histogram) {
                 const auto loc = skate3::assets::AptLocalization::parse(pack.read(*category), pack.read(*histogram));
                 const auto t = loc.find(only);
-                std::cout << "lookup " << only << ": " << (t ? std::string(t->begin(), t->end()) : std::string("(missing)")) << '\n';
+                std::string text = t ? std::string() : std::string("(missing)");
+                if (t) for (const auto c : *t) text += c < 0x80 ? static_cast<char>(c) : '?'; // (a test aid's print: ASCII only)
+                std::cout << "lookup " << only << ": " << text << '\n';
             } else std::cout << "no english category/histogram pair\n";
             return 0;
         }
@@ -336,6 +338,47 @@ int main(int argc, char** argv) {
             check(r.finished && !r.errors, c + ": with the reset's spawn hold the game finishes");
             check(*left > tw::kResetSpawnHoldSeconds - 0.05, c + ": the reset's countdown timer holds the spawn time (" + std::to_string(*left) + " s)");
             check(*hold >= 50, c + ": fast_forward kept the spawn hold (" + std::to_string(*hold) + " updates before play)");
+        }
+        // 5c. The 3-2-1 kept (the mod page's "3-2-1 Countdown" on): a round reset fast-forwards its setup, not the countdown
+        //     (fast_forward_keep), which counts the player in again as at the game's start. Reported 2026-12-07: "after restarting
+        //     Spot Battle or 1-UP, the countdown no longer works and immediately displays GO!" (the reset expired the 3-2-1's timer
+        //     with the other waits). Measured: the updates from the reset's HUD2.StartCountdown to the run.
+        for (const auto& c : challenges) {
+            for (const bool kept : {false, true}) {
+                auto step = std::make_shared<int>(0);
+                auto serial = std::make_shared<int>(-1);
+                auto from = std::make_shared<int>(-1);
+                auto counted = std::make_shared<int>(-1);
+                auto ff = std::make_shared<bool>(false);
+                const auto r = play(db, c, 2, [=](ChallengeRuntime& rt, ChallengeContext& ctx, int f, Run& run) {
+                    const auto& cd = ctx.hud.countdown;
+                    if (*step == 0 && tw::in_play(rt) && tw::can_restart(rt, ctx)) { tw::restart(rt); *step = 1; *serial = cd.serial; *ff = true; ++run.restarts; return; }
+                    if (*ff) *ff = tw::fast_forward(rt, tw::fast_forward_keep(ctx, 0, kept)) &&
+                                   !(ctx.results.dialog == "press_a" && (ctx.results.dialog.clear(), rt.post("hudcomplete"), false));
+                    if (*step == 1 && cd.serial != *serial) { *step = 2; *from = f; }       // the reset's 3-2-1 started
+                    if (*step == 2 && tw::in_play(rt)) { *step = 3; *counted = f - *from; } // the run plays
+                });
+                if (*step < 3) continue; // no countdown after this challenge's reset (S.K.A.T.E.)
+                std::cout << "  " << c << " reset with the 3-2-1 " << (kept ? "kept" : "not kept") << ": " << *counted << " updates of countdown\n";
+                check(r.finished && !r.errors, c + ": a reset with the 3-2-1 " + (kept ? "kept" : "not kept") + " finishes");
+                if (kept) check(*counted >= 150, c + ": a kept 3-2-1 counts in after a round reset (" + std::to_string(*counted) + " updates)");
+                else check(*counted <= 3, c + ": without it the reset's countdown is gone at once (" + std::to_string(*counted) + " updates)");
+            }
+        }
+        { // the same for 1-Up's turn reload (LB + D-pad Up in a 1-Up: retry_turn)
+            auto seen = std::make_shared<int>(-1);
+            auto at = std::make_shared<int>(-1);
+            auto back = std::make_shared<int>(-1);
+            auto ff = std::make_shared<bool>(false);
+            const auto r = play(db, "1up_univ_01", 2, [=](ChallengeRuntime& rt, ChallengeContext& ctx, int f, Run& run) {
+                if (rt.state() == "perform_run" && *seen < 0) *seen = f;
+                if (*at < 0 && *seen >= 0 && f == *seen + 30 && tw::retry_turn(rt, ctx)) { *at = f; *ff = true; ++run.retries; return; }
+                if (*at >= 0 && *back < 0 && f > *at && rt.state() == "perform_run") *back = f;
+                if (*ff) *ff = tw::fast_forward(rt, tw::fast_forward_keep(ctx, 0, true)) &&
+                               !(ctx.results.dialog == "press_a" && (ctx.results.dialog.clear(), rt.post("hudcomplete"), false));
+            });
+            check(r.finished && !r.errors && r.retries == 1 && *back - *at >= 150,
+                  "1up_univ_01: a kept 3-2-1 counts in after the turn reload (" + std::to_string(*back - *at) + " updates)");
         }
         {
             auto seen = std::make_shared<int>(-1);

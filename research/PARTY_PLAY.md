@@ -1006,3 +1006,50 @@ add a toggle thats default on for having the thing of pressing A to start in par
   three turns with "ready screen skipped: Press A to Start is off", no 3-2-1 removed. The same with the defaults and A on the ready
   screen: the ready screen each round, "3-2-1 removed" after each. ctest -E world_query_candidate 244/244 (party_play_setup_units
   checks the two rows).
+
+## 27. The 3-2-1 after a round reset; the end of a turn measured in retail footage (2026-12-07, branch `online-sync`)
+
+Reported by a tester through the user: "The 3-2-1 countdown works perfectly the first time. However, after restarting Spot Battle or
+1-UP, the countdown no longer works and immediately displays GO! instead" and "The final two seconds seem to be shorter than they
+should be. It feels similar to the host player's timer, where you don't really get the full two seconds to land your final two tricks.
+This is especially noticeable when playing online."
+
+- **The 3-2-1 after a restart (HOST, fixed).** Better Party Play's round reset (LB + D-pad Up: `Host::begin_fast_reset`) runs the
+  graph's setup with every wait expired (`tweaks::fast_forward`) until a run plays. It spared one timer: the countdown's, when this
+  game had just removed its 3-2-1 (the GO! hold of section 26's switches). With the mod page's **3-2-1 Countdown** on, nothing removes
+  the 3-2-1, so the reset expired the countdown's timer with the other waits and GO! came at once: the countdown worked at the
+  game's start and never after a reset. Now `tweaks::fast_forward_keep` names the timer the fast-forward leaves running: the
+  countdown's when its 3-2-1 was removed OR is kept (`party_play::Host::countdown`). The reset is instant up to the countdown, which
+  then counts the player in as at the start. With the switch off (the default) nothing changes: GO! after the spawn hold.
+- **The end of a turn, measured (MEASURED, retail).** The user's own retail Own the Spot runs (`M:\videos\Videos\skate 3 pbs\`
+  `ditch 40k.mp4`, `megapark 60k.mp4`, `87 snow.mp4`, `Drydocks 40.4.mp4`; 1080p, 60 fps; frames read one by one, the fade found from
+  the mean luma):
+
+  | clip | "01" first shown | timer gone | fade starts | black | timer gone -> fade | fade |
+  |---|---|---|---|---|---|---|
+  | ditch 40k | 2129 | 2188 | 2308 | 2337 | 120 frames = 2.00 s | 29 frames |
+  | megapark 60k | 4003 | 4062 | 4184 | 4213 | 122 = 2.03 s | 29 |
+  | 87 snow | 4065 | 4124 | 4248 | 4277 | 124 = 2.07 s | 29 |
+  | Drydocks 40.4 | 2295 | 2354 | 2476 | 2505 | 122 = 2.03 s | 29 |
+
+  The timer shows "01" for 60 frames and then goes; "00" is never shown (the HUD rounds up, as `timer_hud_text` does). Lines landed
+  after the timer went still scored (ditch: 35,672 at frame 2188, 38,888 at 2230, about 40,000 at 2306). Each whole second of the
+  timer lasted 60 frames, so these games ran their timer at 60 Hz (a session with only the local player, research/ONLINE_SPEED.md).
+- **This game against that.** The graph's window is the 2.0 s timer of section 26: 121 updates from the run timer's end to the fade
+  (headless trace there). The game's timers count updates (TU3 `cChallengeTimerManager::Update` 0x82D57960: one frame a tick), so
+  the window's length in real time is the tick rate's: 2.02 s at 60 Hz, and **1.97 s with Online Speed on** (61.5 Hz, the playtest's
+  default: research/ONLINE_SPEED.md), where every second of the turn's timer is 0.976 s too (a 20 s turn is 19.5 s: measured in
+  the online 1-Up runs of 2026-12-07, 1200 ticks = 1171 frames at 60 fps). Retail with another player in the session ran its timer
+  at 62 Hz (the same window in 1.94 s). So nothing is missing from the window itself; with Online Speed on it is 0.06 s shorter
+  than in the clips above, and the same as retail's when Online Speed is off. NOT changed: whether a turn's timers should be
+  stretched by the Online Speed factor is the user's call (it would be this port's own rule, and cannot be done in an online round
+  shared with the Skate 2 port, whose games count the same ticks).
+- **Online, one more thing (fixed in the HUD):** research/ONLINE.md "The 1-Up's turn player" (the run timer where this game's own
+  play stands).
+- RUN: `party_play_tweaks_tests` (now ctest `party_play_tweaks`, missions/CMakeLists.txt; built by hand before) test 5c: after a
+  restart, the updates from the reset's HUD2.StartCountdown to the run are 1 without the keep and 183 / 183 / 181 with it (Spot
+  Battle, Hall of Meat, 1-Up; S.K.A.T.E. has no countdown), 1-Up's turn reload 252 updates to the run; ALL PASSED. Hidden game
+  (`--party-play ots_univ_01_ol:player --party-cutscenes 0 --party-flag countdown=1 --party-flag press_a=0`, a virtual pad pressing
+  L1 + D-pad Up every 900 frames): three resets, each `countdown` 188 frames long and "playing again after 192 updates", no
+  "3-2-1 removed" line, `SHUTDOWN clean`, 0 validation messages. ctest -E world_query_candidate 246/246.
+  NOT RUN: the reset by hand on a pad, the 3-2-1's numbers looked at on screen (the countdown HUD code is unchanged).
