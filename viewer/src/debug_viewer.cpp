@@ -46,6 +46,7 @@
 #include <psapi.h>
 #include <share.h>
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <condition_variable>
 #include <mutex>
@@ -1008,7 +1009,9 @@ struct DebugViewer::Impl {
                 bool r = false;
                 std::exception_ptr e;
                 try { r = j(); } catch (...) { e = std::current_exception(); }
-                { const std::lock_guard lock(m); result = r; error = e; busy = false; }
+                // (a job submitted while this one ran keeps the worker busy: wait() must not return while it draws. It was set
+                // false here, so after one draw launched without a join the host's joins stopped waiting: 2026-12-07)
+                { const std::lock_guard lock(m); result = r; error = e; busy = static_cast<bool>(job); }
                 finished.notify_all();
             }
         }
@@ -1043,7 +1046,18 @@ struct DebugViewer::Impl {
     // One draw in flight at a time, process-wide (viewers can share a renderer: the loading screen's, then the game's): joining
     // waits for it whichever viewer launched it. Only the host thread launches and joins.
     static Impl*& in_flight() { static Impl* owner = nullptr; return owner; }
+    // The thread that launches the draws (the host's). A join from any other thread is ignored: it took the draw in flight from
+    // the host, whose next frame then went on (posed vertices, the draw's inputs, the next draw queued) while the render thread
+    // still drew, and every later join stopped waiting: the Swap Skater hover's device lost (2026-12-07, user: "hovering over a
+    // saved skater in swap skater after saving another crashes the game"; the picker's read called load_character_swap, which
+    // joined, on its worker since 2026-11-19).
+    static std::atomic<std::thread::id>& host_thread() { static std::atomic<std::thread::id> id{}; return id; }
     static void join_render() {
+        if (const auto host = host_thread().load(); host != std::thread::id{} && host != std::this_thread::get_id()) {
+            static std::atomic<int> told{0};
+            if (told++ < 3) std::cout << "RENDER_THREAD a join from another thread is ignored (only the host thread joins its draws)\n";
+            return;
+        }
         Impl* owner = std::exchange(in_flight(), nullptr);
         if (!owner) return;
         owner->draw_in_flight = false;
@@ -1081,7 +1095,14 @@ struct DebugViewer::Impl {
         draw_params.board_vertex_changes = draw_board_changes;
         draw_in_flight = true;
         in_flight() = this;
-        render_worker->submit([this] { return renderer->draw_frame(draw_params, nullptr); });
+        host_thread() = std::this_thread::get_id();
+        // HOST diagnostic SKATE3_RENDER_THREAD_DELAY_MS=N: each draw waits N ms first (a slow GPU frame: widens any host / render
+        // thread overlap, the check of the Swap Skater device lost)
+        static const int delay_ms = [] { char* v = nullptr; std::size_t n = 0; int ms = 0; if (_dupenv_s(&v, &n, "SKATE3_RENDER_THREAD_DELAY_MS") == 0 && v) ms = std::atoi(v); std::free(v); return std::clamp(ms, 0, 200); }();
+        render_worker->submit([this] {
+            if (delay_ms) std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
+            return renderer->draw_frame(draw_params, nullptr);
+        });
     }
     void wait_collision_readers() { if (collision_readers.empty()) return; for (auto& w : collision_readers) w(); collision_readers.clear(); }
     // posed_board ranges [first, count) written since the renderer last took them (FrameParams::board_vertex_changes); all of it
@@ -1145,6 +1166,8 @@ struct DebugViewer::Impl {
     // ==== replay-camera-menu ==== set_replay_look (one frame) and the inputs of the default colour matrix (post_fx/colour_matrix, the
     // stand-in for TU3's block A at Presentation+0x7A90, whose fill was not traced: PROVISIONAL)
     std::optional<DebugViewer::ReplayLook> replay_look;
+    bool cameraman = false; // ==== cameraman ==== set_cameraman: the fisheye final pass in play
+    bool cameraman_logged = false;
     std::optional<render::FrameParams::ReplayFx> replay_fx; // ==== replay studio ==== set_replay_fx (one frame)
     float host_bloom_medium = 1.f, host_bloom_fine = 1.f;     // ==== Realistic Mod ==== set_host_bloom
     std::array<float, 3> host_lens{1.f, 1.f, 1.f};             // ==== Realistic Mod ==== set_host_lens (x lens_warp)
@@ -4226,6 +4249,22 @@ struct DebugViewer::Impl {
                 else std::cout << "CHEAT zombie filter unavailable: " << (zombie_colour ? "the post-fx data did not load" : "db.big has no post_fx/colour_matrix_zombiemode") << '\n';
             }
         } else if (!zombie_look) zombie_look_logged = false;
+        // ==== cameraman ==== Game Settings > Cameraman (ProfileBackEnd +0xA5). R: PostFX 0x827F4D28 makes the post-effect set 4414 while
+        // the byte is set, and 4414's bits 0x20 / 0x1000 make the final pass 827EE180 draw postfx_basictex_fisheyePS in play, with no NIS
+        // (research/park_editor/remaining.md, post-effect set). The lens is the Party Play intro's above: f_Fisheye_Warp = postfx/main's
+        // warp, the vignette_gradient edge, tint (0, 1, 0, 0). Not ported from 4414: its full uber and DOF / motion blur passes (the
+        // port's post chain has no switch for them). Over the Replay Editor's or zombie look it adds the lens to that copy.
+        if (cameraman && !photo_frame && lens_warp) {
+            auto& q = photo_params ? *photo_params : photo_params.emplace(params); // a copy: `params` persists
+            if (!q.lens.enabled) {
+                q.lens.enabled = true;
+                q.lens.warp[0] = (*lens_warp)[0]; q.lens.warp[1] = (*lens_warp)[1]; q.lens.warp[2] = (*lens_warp)[2]; q.lens.warp[3] = 0.f;
+                q.lens.vignette_uv_offset[0] = 0.f; q.lens.vignette_uv_offset[1] = 0.25f; q.lens.vignette_uv_offset[2] = 0.f; q.lens.vignette_uv_offset[3] = 0.f;
+                q.lens.tint[0] = 0.f; q.lens.tint[1] = 1.f; q.lens.tint[2] = 0.f; q.lens.tint[3] = 0.f;
+            }
+            if (!std::exchange(cameraman_logged, true)) std::cout << "CAMERAMAN fisheye lens on (Game Settings > Cameraman, post-effect set 4414)\n";
+        } else if (cameraman && !lens_warp && !std::exchange(cameraman_logged, true)) std::cout << "CAMERAMAN no fisheye warp (postfx/main did not load)\n";
+        else if (!cameraman) cameraman_logged = false;
         if(options.defer_character_presentation&&character&&character_poses.empty())return true;
         const auto stream_began = std::chrono::steady_clock::now();
         stream_world_textures();
@@ -4655,7 +4694,9 @@ bool DebugViewer::patch_character_maps(std::span<const assets::MaterialMapPatch>
 }
 DebugViewer::CharacterSwap DebugViewer::load_character_swap(const std::filesystem::path& character, const std::optional<std::filesystem::path>& board,
                                                             const std::optional<std::filesystem::path>& material_maps,
-                                                            const std::optional<std::filesystem::path>& native_maps) const { impl_->join_render();
+                                                            const std::optional<std::filesystem::path>& native_maps) const {
+    // ==== render thread ==== no join: this runs on the pickers' worker threads (Free Play / Swap Skater / Call Skater, Party Play)
+    // and reads files alone (load_bundles: any thread); joining from there broke the host's draw order (join_render)
     const auto& o = impl_->options;
     auto b = load_bundles(board, character, material_maps, native_maps, o.world_textures && !model_textures_rgba(), o.game_big_dir);
     if (!b.character) throw std::runtime_error("no character read from " + character.string());
@@ -5060,6 +5101,7 @@ bool DebugViewer::export_posed_obj(const std::filesystem::path& dir, bool board,
     return true;
 }
 void DebugViewer::set_replay_look(std::optional<ReplayLook> look) { impl_->replay_look = std::move(look); } // ==== replay-camera-menu ====
+void DebugViewer::set_cameraman(bool on) { impl_->cameraman = on; } // ==== cameraman ====
 void DebugViewer::set_replay_fx(std::optional<render::FrameParams::ReplayFx> fx) { impl_->replay_fx = fx; } // ==== replay studio ====
 void DebugViewer::set_host_bloom(float medium, float fine) { impl_->host_bloom_medium = medium; impl_->host_bloom_fine = fine; } // ==== Realistic Mod ====
 void DebugViewer::set_host_lens(float lens_fov, float distortion, float fisheye) { impl_->host_lens = {lens_fov, distortion, fisheye}; } // ==== Realistic Mod ====

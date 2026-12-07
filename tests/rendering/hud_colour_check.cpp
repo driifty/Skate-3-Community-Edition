@@ -292,6 +292,51 @@ int main() {
             render::recolour_ui_colour(yellow.data(), theme_flags);
             check(blue[0] > blue[1] + .1f && blue[0] > blue[2] + .1f && yellow == yellow_before, "theme swap: the panel blue 132D4A turns red, yellow stays");
             board->show(false);
+
+            // ==== online name colour boxes ==== (HUD Colours > Online Name Colour Boxes) online, each slot's colour box beside its name:
+            // Player 2 (slot 1) green, Player 3 (slot 2) transparent, Player 1 the game's colour; Party Play keeps the game's colours
+            assets::HudLeaderboardScreen::Data online;
+            online.layout = 11; online.party_play = false; online.online = true; online.title = "ID_FREESKATE_LOBBY";
+            for (int i = 0; i < 3; ++i) {
+                assets::HudLeaderboardScreen::Row r;
+                r.name = "#Player " + std::to_string(i + 1); r.rank = i + 1; r.value = 1; r.index = i; r.highlight = i == 0;
+                online.rows.push_back(r);
+            }
+            online.count = 3;
+            board->set(online); board->show(true);
+            for (int i = 0; i < 120; ++i) board->update(1. / 60.);
+            const auto boxes = [&] { // each row's box (player_N.tintBox): N -> its colour as drawn, alpha 0 rows left out
+                std::map<std::string, std::array<float, 4>> out;
+                assets::set_apt_draw_trace([&](const assets::AptDrawTraceItem& drawn) {
+                    if (drawn.text) return;
+                    for (const auto* at = drawn.instance; at; at = at->parent())
+                        if (at->name() == "tintBox" && at->parent()) { out[at->parent()->name()] = {drawn.rgba[0], drawn.rgba[1], drawn.rgba[2], drawn.rgba[3]}; break; }
+                });
+                std::vector<render::UiVertex> v; std::vector<render::UiBatch> b;
+                board->render(v, b);
+                assets::set_apt_draw_trace({});
+                return out;
+            };
+            assets::set_apt_hud_palette({});
+            const auto retail_boxes = boxes();
+            assets::AptHudPalette picked;
+            picked.name_boxes[1] = 0x00FF00;
+            picked.name_boxes[2] = assets::AptHudPalette::box_transparent;
+            assets::set_apt_hud_palette(picked);
+            const auto picked_boxes = boxes();
+            const auto green = [](const std::array<float, 4>& c) { return c[0] < .01f && c[1] > .99f && c[2] < .01f; };
+            check(retail_boxes.size() == 3 && retail_boxes.contains("player_1") && !green(retail_boxes.at("player_1")),
+                  "the online leaderboard draws a colour box for each of its three players");
+            check(picked_boxes.contains("player_1") && green(picked_boxes.at("player_1")), "Player 2's box takes the green picked for slot 2");
+            check(!picked_boxes.contains("player_2"), "Player 3's box is transparent: not drawn");
+            check(picked_boxes.contains("player_0") && picked_boxes.at("player_0") == retail_boxes.at("player_0"), "Player 1 (Retail) keeps the game's colour");
+            online.party_play = true;
+            board->set(online);
+            for (int i = 0; i < 30; ++i) board->update(1. / 60.);
+            const auto party_boxes = boxes();
+            check(party_boxes.contains("player_1") && !green(party_boxes.at("player_1")) && party_boxes.contains("player_2"),
+                  "Party Play keeps the game's colours");
+            board->show(false);
         }
         assets::set_apt_hud_palette({});
         std::cout << "PASS hud colour check\n";

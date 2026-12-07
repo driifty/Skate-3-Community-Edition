@@ -1,3 +1,68 @@
+A CONTROLLER LOST ON A BAD CONNECTION COMES BACK WITHOUT A REPLUG (2026-12-07, branch `controller-reconnect` from CE main 47e7c77c,
+  worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "some users are reporting that sometimes if a controller has a partially
+  bad connection the controller gets lost and the player has to unplug and then replug the controller to fix the issue"; not
+  reproducible on the user's PC). Details: research/RPCS3_PAD_HANDLERS.md section 6.
+- src/input/pad_manager.cpp: a DS4 / DualSense seen streaming that goes silent 2.5 s (a read the half-dropped link left waiting, which
+  never ended nor failed: the pad kept its frozen last state) is closed and opened again at the next 2 s scan; a pad found again at
+  its old device path keeps its number and place; config mode: a player set to "XInput Pad #N" takes a free connected XInput pad when
+  #N is gone (it came back under another number) and goes back to #N when it returns. PAD lines for XInput connect / disconnect.
+- Checks: pad_input_tests (reconnect_tests), ctest -E world_query_candidate 247/247; a hidden game run reads its pad as before. Not checked with a real pad (none on this PC).
+- State: committed on `controller-reconnect` (01b596cc) and merged into CE main on the user's "Commit to main" (not pushed).
+
+DO NOT MERGE `classic-peds` (c2dea8c8 + this hold, Skate 1 / 2 peds and traffic), NOT EVEN ON "MERGE ALL" (user, 2026-12-07:
+  "mark that as a none merge even if merge all is said until thats resolved"): Skate 1's peds draw in flat red / blue. It is
+  merged only once that is fixed and the user names the branch.
+
+SWAP SKATER HOVER CRASH (DEVICE LOST) FIXED (2026-12-07, branch `swap-hover-crash` from CE main 94ce3020, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "hovering over a saved skater in swap skater after saving another crashes the
+  game", build 641405: "Vulkan: vkQueueSubmit(upload) failed (VkResult -4)"; the user suspected the join-freeze change). Details:
+  research/PERFORMANCE.md 4.6.
+- Cause: DebugViewer::load_character_swap joined the render thread, and it runs on the pickers' worker threads (the Swap Skater /
+  Free Play / Call Skater preview read, Party Play's, an online player's look). The worker took the draw in flight from the host;
+  the host's next frame then ran (and queued its draw) while the render thread still drew, RenderWorker then reported idle with
+  that draw still to run, and replace_character's upload ran beside a draw: device lost. Old since the render thread (786d1120,
+  2026-11-19), not the join-freeze change; it needs a host faster than the draw (uncapped / vsync on / a visible window).
+- Fix (viewer/src/debug_viewer.cpp): no join in load_character_swap; join_render ignores a call off the thread that launches the
+  draws (logs RENDER_THREAD ... ignored); the worker stays busy while a job is queued. HOST diagnostic SKATE3_RENDER_THREAD_DELAY_MS.
+- Checks: reproduced on the old code (the worker took the in-flight draw on every hover; uncapped + 20 ms draws: vkWaitForFences
+  VkResult -4, exit 1); fixed: two stress runs of 24 hovers clean (no stolen join, no overlap), save-then-hover runs clean;
+  ctest -E world_query_candidate 247/247; a DownTown run clean.
+- State: committed on `swap-hover-crash` (ee377f46) and merged into CE main 8565b62d on the user's "Commit to main" (not pushed).
+  `classic-peds` (Skate 1 / 2 peds) is saved on its
+  own branch, c2dea8c8, not merged.
+
+ONLINE NAME COLOUR BOXES (2026-12-07, branch `new-mods` after CE main 308f7fde, the CE New Mods session; user: "online name color box
+  changer", then from the photo "only the colour box" + "only on my screen", "allow a transparent color btw", "when clicking it in the menu
+  open a submenu where it shows the actual screen with a full set of from player 1-8 as we support 8 player lobbys and then allow you to
+  change each one"). Details: docs/MODDING.md HUD Colours row.
+- HUD Colours > Online Name Colour Boxes: a page of Player 1-8 colour rows (Retail, Transparent, the swatches, A = hex), storage box1..8.
+- AptHudPalette::name_boxes[8] (by slot); HudLeaderboardScreen::render: online (not Party Play) each row's player_<position>.tintBox gets
+  its slot's colour through AptPlayer::colour_overrides (RGB replaced, alpha x: Transparent = not drawn; apt_renderer emit).
+- PauseMenuHost: while that page is open, the leaderboard (online lobby data, Player 1-8, 130 %) is drawn left of the menu
+  (update_name_box_preview / render_name_box_preview; OptionsScreen::host_screen_key).
+- Checks: mods_builtin (the page, the preview shown / hidden, picks per slot, off / on), hud_colour_check (green / transparent / retail
+  rows online, Party Play unchanged), the hex entry on a Player row (8b874d74; user: "allow you to click them and it lets you put hex
+  in too"); hidden run screenshots (ce-new-mods notes online_name_colour_boxes.png, _hex.png).
+- State: committed on `new-mods` (f604d463, 8b874d74) and merged into CE main on the user's "Merge it now" (not pushed).
+
+CAMERAMAN IS BACK: GAME SETTINGS > CAMERAMAN DRAWS THE FISHEYE LENS IN PLAY (2026-12-07, branch `cameraman` from cpp main 38df3c5e,
+  worktree ..\.CLAUDE WORKSPACES\skate3-cameraman; user: "pls add the camera man mode back into the game like the fisheye lens ect").
+- The Cameraman row (GameSettings::cameraman, ProfileBackEnd +0xA5) was stored and saved but nothing read it. TU3 readers (IDA,
+  every xref of dword_8306707C; research\private\tu3\symbols\cameraman\): (1) PostFX 0x827F4D28 picks post-effect set 4414 while it is
+  on: bits 0x20 / 0x1000 make the final pass 827EE180 draw postfx_basictex_fisheyePS in play (RECOVERED); (2) 0x82801990, every
+  frame from the RenderMan frame 0x827FF7D0, sets RenderMan+0x34788 (the "nis" render mode: DMO / entity technique 0x1E7BA14D and
+  an extra off-screen pass, 827C1188 / 827823D8 / 82784298) when it is on and the world is not a park (+0x34786), gated by
+  RenderMan+0x34787 whose writer was not found (RECOVERED reads, purpose INFERRED); the options menu and save only otherwise. No
+  camera, shake or audio reader.
+- Ported: (1). DebugViewer::set_cameraman (viewer/src/debug_viewer.cpp) adds the fisheye final pass of the Party Play intro's lens
+  (postfx/main's warp, the vignette_gradient edge, tint (0, 1, 0, 0)) to every frame but a skater photo, also over the Replay
+  Editor's / zombie look; main.cpp sets it from the menu's GameSettings every frame; `--cameraman on|off` presets the row for runs.
+  NOT ported: 4414's full uber and DOF / motion blur passes (no switch in the port's post chain) and (2) the "nis" render mode.
+- RUN: build + ctest -E world_query_candidate; hidden University starts `--cameraman off` / `on`: "CAMERAMAN fisheye lens on", the
+  barrel-warped frame with the dark round edge (scratchpad cameraman\cpp\cameraman-on.png); off unchanged.
+- State: ported from skate 3 cpp's `cameraman` commit (user: "quick fix for skate cpp that then gets merged back into ours"); merged
+  into CE main by the CE main session. Not pushed.
+
 THE END OF A RUN LASTS TWO REAL SECONDS WITH ONLINE SPEED ON; RETAIL CHECK: THE TIMERS COUNT TICKS (2026-12-07, branch `online-sync`
   from CE main d5e56b37, worktree ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "can you check retail ... is it tied to tickrate or
   not as ive been told its too fast, theres something called host drops", then "Yes, do it" to holding the clock for the end window).

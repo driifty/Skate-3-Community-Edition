@@ -583,6 +583,10 @@ public:
         std::optional<float> bloom_threshold, bloom_intensity;
     };
     void set_replay_look(std::optional<ReplayLook>);
+    // ==== cameraman ==== Game Settings > Cameraman (ProfileBackEnd +0xA5): while on, TU3's PostFX 0x827F4D28 picks post-effect set
+    // 4414 in play, whose bits 0x20 / 0x1000 draw the fisheye final pass (the Party Play intro's lens: postfx/main's warp and the
+    // vignette_gradient edge). Kept until changed; not over a skater photo.
+    void set_cameraman(bool);
     // ==== replay studio ==== (HOST) the reworked Replay Editor's look for the NEXT frame only (render::FrameParams::replay_fx: the
     // editor's colour, lens and film pass), and its LUT / overlay picture (kept until replaced; nullptr = none).
     void set_replay_fx(std::optional<render::FrameParams::ReplayFx>);

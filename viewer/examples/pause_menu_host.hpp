@@ -660,6 +660,7 @@ public:
             return pause_fe->open_party_map();}
         return pause_fe->open_screen(row);}
     assets::OptionsScreen* options_screen()const{return options_;} // HOST mod: the HUD colour check (verify-hud-colours)
+    bool name_box_preview_shown()const{return name_box_preview_&&name_box_preview_->showing();} // ==== online name colour boxes ==== (tests)
     // 825C9F88: FE state 54 pushed OVER the editor (state 53), which stays open under it and is the current screen again when 54
     // pops (PopState, then the editor's SetMode(E+528)): no pause menu in between.
     bool open_quick_menu(){return quick_menu_&&(pause_fe->push_overlay("ObjectQuickMenu")||pause_fe->open_screen("ObjectQuickMenu"));}
@@ -1647,7 +1648,7 @@ public:
     bool in_crossbar()const{return pause_fe->in_crossbar();}
     void open_spawn_picker(){pause_fe->open_spawn_picker();}
     void toggle() { pause_fe->toggle(); }
-    void update_for_test(double seconds){pause_fe->update(seconds);}
+    void update_for_test(double seconds){pause_fe->update(seconds);update_name_box_preview(seconds);}
     void input(assets::FeInput key){
         if(searching()){if((key==assets::FeInput::select||key==assets::FeInput::back)&&search_entry_->input(key))search_entry_->close();return;} // ==== menu search ====
         pause_fe->input(key);}
@@ -1906,6 +1907,8 @@ public:
         if(host_only){pause_vertices.clear();pause_batches.clear();}
         if(host_overlay&&!loading_outro)host_overlay(pause_vertices,pause_batches); // ==== TAS ==== the TAS tools' status bar and graph editor (tas/tas_screen.hpp)
         if(pause_fe->active()&&!loading_outro)render_options_grid(); // ==== Game Settings > Mods > Other ==== a two-column host screen
+        update_name_box_preview(dt); // ==== online name colour boxes ==== the leaderboard beside HUD Colours' page
+        if(!loading_outro)render_name_box_preview();
         if(pause_fe->active()&&!loading_outro&&party_setup_&&party_setup_->is_open()){ // ==== Party Play setup ==== the page, a name's entry over it
             render_settings_grid(party_setup_->grid());
             if(party_entry_&&party_entry_->is_open())party_entry_->render(pause_vertices,pause_batches);}
@@ -2534,6 +2537,11 @@ private:
         if(const auto board=load_movie("source/screens/hud2/leaderboardhud"))try{hud_leaderboard_=std::make_unique<assets::HudLeaderboardScreen>(board); // ==== Party Play ====
             hud_leaderboard_->localize=[this](std::string_view id){return localize_utf8(id);};}
             catch(const std::exception& e){std::cerr<<"HUD Leaderboard unavailable: "<<e.what()<<std::endl;}
+        if(const auto board=load_movie("source/screens/hud2/leaderboardhud"))try{ // ==== online name colour boxes ==== the menu's preview
+            name_box_preview_=std::make_unique<assets::HudLeaderboardScreen>(board);
+            name_box_preview_->localize=[this](std::string_view id){return localize_utf8(id);};
+            name_box_preview_->player()->hud_layout=false;} // (not the game's leaderboard: Movable HUD neither moves it nor reads its box)
+            catch(const std::exception& e){std::cerr<<"HUD Leaderboard preview unavailable: "<<e.what()<<std::endl;}
         if(const auto abd=load_movie("source/screens/hud2/hudabd"))try{hud_abd_=std::make_unique<assets::HudAbdScreen>(abd);configure_screen(*hud_abd_);hud_abd_->open();} // ==== Party Play ==== S.K.A.T.E.
             catch(const std::exception& e){std::cerr<<"HUD ABD unavailable: "<<e.what()<<std::endl;}
         // ==== Party Play ==== the S.K.A.T.E. / 1-Up letters, 1-Up's score to beat, Hall of Meat's bail score (research/PARTY_PLAY.md 15)
@@ -3753,6 +3761,58 @@ private:
     }
 
 
+    // ==== online name colour boxes ==== (HUD Colours > Online Name Colour Boxes; user, 2026-12-07: "open a submenu where it shows the
+    // actual screen with a full set of from player 1-8 as we support 8 player lobbys and then allow you to change each one") while that
+    // page is open: the online leaderboard (hud2/leaderboardhud filled as the online lobby fills it: RankName, Player 1-8 in slots 0-7,
+    // Player 1 the local player and the host) at 130 %, centred in the left third of the screen beside the menu; each row's box takes
+    // the colour picked for its slot as it changes (HudLeaderboardScreen::render, AptHudPalette::name_boxes).
+    std::unique_ptr<assets::HudLeaderboardScreen> name_box_preview_;
+    bool name_box_preview_open() const {
+        for (const auto* s : {options_, mods_})
+            if (s && s->is_open() && s->host_screen_key() == "core:mods/hud-colours.name_boxes") return true;
+        return false;
+    }
+    void update_name_box_preview(double dt) { // shown while the page is open, its players and animation (the frame's FE update and tests)
+        if (!name_box_preview_) return;
+        if (!name_box_preview_open()) { if (name_box_preview_->showing()) name_box_preview_->show(false); return; }
+        assets::HudLeaderboardScreen::Data d;
+        d.layout = 11; d.party_play = false; d.online = true; d.show_players = true; d.title = "ID_FREESKATE_LOBBY";
+        for (int i = 0; i < 8; ++i) {
+            assets::HudLeaderboardScreen::Row r;
+            r.name = "#Player " + std::to_string(i + 1); r.rank = i + 1; r.value = 1; r.index = i;
+            r.highlight = i == 0; r.turn = i == 0;
+            d.rows.push_back(std::move(r));
+        }
+        d.count = 8;
+        name_box_preview_->set(d);
+        if (!name_box_preview_->showing()) name_box_preview_->show(true);
+        name_box_preview_->update(dt);
+    }
+    void render_name_box_preview() {
+        if (!name_box_preview_ || !name_box_preview_->showing()) return;
+        std::vector<render::UiVertex> v;
+        std::vector<render::UiBatch> b;
+        name_box_preview_->render(v, b);
+        if (v.empty()) return;
+        const float w = assets::hud_view_width();
+        float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+        for (const auto& p : v) {
+            if (p.colour[3] <= .02f) continue;
+            const float ux = (p.position[0] + 1.f) * w * .5f, uy = (p.position[1] + 1.f) * 360.f;
+            x0 = std::min(x0, ux); y0 = std::min(y0, uy); x1 = std::max(x1, ux); y1 = std::max(y1, uy);
+        }
+        if (!(x1 > x0 && y1 > y0)) return;
+        constexpr float scale = 1.3f;
+        const float cx = (x0 + x1) * .5f, cy = (y0 + y1) * .5f, tx = w / 3.f * .5f + 40.f, ty = 360.f;
+        const auto base = static_cast<std::uint32_t>(pause_vertices.size());
+        for (auto p : v) {
+            const float ux = (p.position[0] + 1.f) * w * .5f, uy = (p.position[1] + 1.f) * 360.f;
+            p.position[0] = 2.f * (tx + (ux - cx) * scale) / w - 1.f;
+            p.position[1] = (ty + (uy - cy) * scale) / 360.f - 1.f;
+            pause_vertices.push_back(p);
+        }
+        for (auto batch : b) { batch.first_vertex += base; pause_batches.push_back(batch); }
+    }
     // ==== Movable HUD ==== the width draw_hud_label gives a label (Futura Std Medium), UI units
     float hud_label_width(std::string_view label, float line_height) const {
         const auto font = pause_fonts.find("Futura Std Medium");

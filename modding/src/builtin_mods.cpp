@@ -229,13 +229,25 @@ class HudColours final : public Mod {
         {"Indigo", 0x5B3DF5},  {"Purple", 0x9B3DFF}, {"Violet", 0xD24DFF}, {"Magenta", 0xFF2EE6},  {"Pink", 0xFF7AC2},
         {"Black", 0x000000},
     };
-    static constexpr int kCount = static_cast<int>(std::size(kSwatches));
+    // ==== online name colour boxes ==== the colour box beside each name on the online leaderboard: Retail, Transparent (user,
+    // 2026-12-07: "allow a transparent color btw") and the same colours
+    static constexpr Swatch kBoxSwatches[] = {
+        {"Retail", -1},        {"Transparent", assets::AptHudPalette::box_transparent}, {"White", 0xFFFFFF}, {"Silver", 0xB8C0CC},
+        {"Red", 0xFF2D2D},     {"Crimson", 0xC8102E},  {"Orange", 0xFF8A1F},  {"Gold", 0xFFC425},   {"Yellow", 0xFFF03A},
+        {"Lime", 0xA8FF2E},    {"Green", 0x2EE85A},    {"Mint", 0x4DFFC3},    {"Teal", 0x16C2B0},   {"Cyan", 0x2EF2FF},
+        {"Sky Blue", 0x4AB2FF}, {"Blue", 0x2E5BFF},    {"Indigo", 0x5B3DF5},  {"Purple", 0x9B3DFF}, {"Violet", 0xD24DFF},
+        {"Magenta", 0xFF2EE6}, {"Pink", 0xFF7AC2},     {"Black", 0x000000},
+    };
+    using Swatches = std::span<const Swatch>;
     struct Pick {
         int swatch = 1;          // 1-based swatch number, 0 = the typed colour
         std::int64_t hex = -1;   // the typed colour (0xRRGGBB) when swatch is 0
-        std::int64_t colour() const { return swatch ? kSwatches[swatch - 1].colour : hex; }
+        Swatches list = kSwatches;
+        std::int64_t colour() const { return swatch ? list[static_cast<std::size_t>(swatch - 1)].colour : hex; }
+        int count() const { return static_cast<int>(list.size()); }
     };
     Pick text_, glow_;
+    std::array<Pick, 8> boxes_{}; // Player 1-8's colour box (storage "box1".."box8")
     double strength_ = 10;    // 0..10, 10 = the game's own glow
 
     void apply() const {
@@ -243,6 +255,7 @@ class HudColours final : public Mod {
         p.text = text_.colour();
         p.glow = glow_.colour();
         p.glow_strength = static_cast<int>(strength_);
+        for (std::size_t i = 0; i < boxes_.size(); ++i) p.name_boxes[i] = boxes_[i].colour();
         assets::set_apt_hud_palette(p);
     }
     static std::string hex_text(std::int64_t colour) {
@@ -260,11 +273,12 @@ class HudColours final : public Mod {
             return std::nullopt;
         return static_cast<std::int64_t>(std::stoul(text, nullptr, 16));
     }
-    static int nearest_swatch(std::int64_t colour) { // the closest colour swatch (never Retail)
+    static int nearest_swatch(Swatches list, std::int64_t colour) { // the closest colour swatch (never Retail or Transparent)
         int best = 2;
         long best_distance = -1;
-        for (int i = 2; i <= kCount; ++i) {
-            const auto c = kSwatches[i - 1].colour;
+        for (int i = 1; i <= static_cast<int>(list.size()); ++i) {
+            const auto c = list[static_cast<std::size_t>(i - 1)].colour;
+            if (c < 0) continue;
             long d = 0;
             for (int shift : {16, 8, 0}) {
                 const long delta = static_cast<long>((c >> shift) & 0xFF) - static_cast<long>((colour >> shift) & 0xFF);
@@ -275,6 +289,7 @@ class HudColours final : public Mod {
         return best;
     }
     void store(Pick& pick, const std::string& key, Pick next) {
+        next.list = pick.list;
         pick = next;
         storage.set(key, static_cast<double>(pick.swatch));
         if (pick.swatch) storage.values.erase(key + "_hex");
@@ -285,11 +300,12 @@ class HudColours final : public Mod {
     assets::HostSettingRow colour_row(std::string title, Pick& pick, std::string key) {
         assets::HostSettingRow row;
         row.title = std::move(title);
-        row.text = [&pick] { return pick.swatch ? std::string(kSwatches[pick.swatch - 1].name) : hex_text(pick.hex); };
+        row.text = [&pick] { return pick.swatch ? std::string(pick.list[static_cast<std::size_t>(pick.swatch - 1)].name) : hex_text(pick.hex); };
         row.number = [] { return 0; };
         row.change = [this, &pick, key](int direction) {
-            const int from = pick.swatch ? pick.swatch : nearest_swatch(pick.hex);
-            store(pick, key, {((from - 1 + direction) % kCount + kCount) % kCount + 1, -1});
+            const int n = pick.count();
+            const int from = pick.swatch ? pick.swatch : nearest_swatch(pick.list, pick.hex);
+            store(pick, key, {((from - 1 + direction) % n + n) % n + 1, -1});
         };
         row.typed_initial = [&pick] { const auto c = pick.colour(); return c < 0 ? std::string("#") : hex_text(c); };
         row.typed = [this, &pick, key](const std::string& typed) {
@@ -298,8 +314,8 @@ class HudColours final : public Mod {
             if (bare.empty() || bare == "#") { store(pick, key, {1, -1}); return; } // nothing typed: Retail
             const auto colour = parse_hex(typed);
             if (!colour) { say(key + ": \"" + typed + "\" is not a hex colour (#RRGGBB)"); return; }
-            for (int i = 2; i <= kCount; ++i)
-                if (kSwatches[i - 1].colour == *colour) { store(pick, key, {i, -1}); return; } // a swatch's own colour: that swatch
+            for (int i = 1; i <= pick.count(); ++i)
+                if (pick.list[static_cast<std::size_t>(i - 1)].colour == *colour) { store(pick, key, {i, -1}); return; } // a swatch's own colour: that swatch
             store(pick, key, {0, *colour});
             say(key + " = " + hex_text(*colour));
         };
@@ -307,18 +323,19 @@ class HudColours final : public Mod {
         row.valid_characters = "#0123456789ABCDEFabcdef";
         return row;
     }
-    Pick load(const std::string& key) const {
+    Pick load(const std::string& key, Swatches list = kSwatches) const {
         const double v = storage.number(key, 1);
         const int i = static_cast<int>(v);
         if (i == 0 && v == 0.0)
-            if (const auto colour = parse_hex(storage.text(key + "_hex", {}))) return {0, *colour};
-        return {i >= 1 && i <= kCount && static_cast<double>(i) == v ? i : 1, -1};
+            if (const auto colour = parse_hex(storage.text(key + "_hex", {}))) return {0, *colour, list};
+        return {i >= 1 && i <= static_cast<int>(list.size()) && static_cast<double>(i) == v ? i : 1, -1, list};
     }
 
 public:
     void start() override {
         text_ = load("text");
         glow_ = load("glow");
+        for (std::size_t i = 0; i < boxes_.size(); ++i) boxes_[i] = load("box" + std::to_string(i + 1), kBoxSwatches);
         strength_ = storage.number("glow_strength", 10);
         apply();
         screens.push_back(screen("hud", "HUD Settings", {
@@ -326,7 +343,14 @@ public:
             colour_row("HUD Glow Colour", glow_, "glow"),
             slider_row("HUD Glow Strength", 0, 10, 1, [this] { return strength_; },
                        [this](double n) { strength_ = n; storage.set("glow_strength", n); storage.save(); apply(); }),
+            // ==== online name colour boxes ==== its own page; while it is open the game shows the online leaderboard with Player 1-8
+            // over the menu (PauseMenuHost::render_name_box_preview), each row's box in its colour as you change it
+            submenu_row("Online Name Colour Boxes", "name_boxes"),
         }));
+        std::vector<assets::HostSettingRow> players;
+        for (std::size_t i = 0; i < boxes_.size(); ++i)
+            players.push_back(colour_row("Player " + std::to_string(i + 1), boxes_[i], "box" + std::to_string(i + 1)));
+        screens.push_back(screen("name_boxes", "Online Name Colour Boxes", std::move(players)));
     }
     void stop() override { assets::set_apt_hud_palette({}); }
 };
