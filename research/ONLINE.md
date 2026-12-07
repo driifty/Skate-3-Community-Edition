@@ -917,6 +917,17 @@ update ... after a run and it should also expand to fit more score", "it keeps f
   numerator and the separator left of the denominator). "123,456 / 98,765 pts" fits inside it; ten-digit scores run past its
   left end, as they would in TU3. A host widening was tried (x-scaling that shape) and dropped: the visible box did not move,
   so it is drawn by something else. What the user saw ("15,902 / 15", a best that looked cut off) was the formatting bug.
+- **The 1-Up's score to beat (2026-12-07, branch online-sync; user: "its not changing the score to beat thing on the hud
+  after switching rounds", "person A hits 30,252, player b ... it should say 0/30,252 at the start").** The hold above
+  released B only when the bar hid. A 1-Up keeps the bar up for a whole round: its setup_run (each run) calls
+  DPOSetTitle, DPOSetParams(0, the round's best) and HUD2.Show(group, 15, true) again while the bar is up, and hides it
+  only at end_round (traced headless: Show 15 true at every setup_run, false at end_round; a Session Spot shows it at
+  challenge_running and hides it at end_turn). So the bar kept the B of the round's first run ("Set a Score", 0) for
+  every later run. Now `ChallengeHud::Dpo::show_serial` counts HUD2.Show(…, 15, true) calls (also while shown) and
+  main.cpp's hold lasts one showing: a new showing takes the current B. A Session Spot's run still holds its best.
+  Checked: `skate3_challenge_lab ... 1up_univ_01 --party 3 --one-up-online` (ctest online_one_up_turn) now also fails
+  unless every run shows the bar again and the bar's B at the run's start is vars.RoundBestScore: "to beat 0 5000 5000"
+  each round. Party Play never held B (no change there).
 - **Auto start**: off by default (above, "Challenges"). **The object dropper**: no quick-menu row, LB + B refused and an open
   world spawner closed while in an online game (props are this game's own; nobody else would see them).
 
