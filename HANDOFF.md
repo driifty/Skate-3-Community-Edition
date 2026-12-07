@@ -20,6 +20,17 @@ PLAYER LIST: NO OVERLAP AFTER KICK / MAKE HOST / SPECTATE (2026-12-07, branch `p
   with Make Host / Spectate showing; after, the one row "Test B" (scratchpad playerlist\before|after\5_reopened.png).
 - State: committed on `playerlist-fix`.
 
+MOVABLE HUD: THE MUSIC DISPLAY MOVES TOO (2026-12-07, branch `movable-music` from CE main bf8b24fd, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "erm you missed the music display for movability"). Details:
+  research/modding/MOVABLE_HUD.md.
+- assets/hud_layout: a 16th element, Music Display (`music_display`): the now-playing card (main/chyron, a new song or a Media
+  Controls track), matched by its movie path like the other retail HUD movies; box 82, 523, 382 x 128 (its resting card drawn
+  headless), on the left edge. Saved layouts without it keep it at its retail place.
+- pause_menu_host.hpp: test hook `now_playing_frame_for_test` (one frame of the card alone).
+- Checks: mods_builtin (the card is what the editor sees, moved 150 right / 300 up it is drawn there at its size, it still hides
+  on its own); ctest -E world_query_candidate 247/247.
+- State: not committed; asking the user to commit and merge into CE main.
+
 THE HELD BOARD'S TRUCKS NO LONGER LEAN IN EDIT SKATER (2026-12-07, branch `cas-truck-tilt` from CE main 050d7bc9, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "truck falls to the side in edit skater it shouldnt"). Details:
   research/CREATE_A_SKATER.md "The held board's trucks".

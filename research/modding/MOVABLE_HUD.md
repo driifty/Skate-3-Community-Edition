@@ -14,20 +14,24 @@ folder `ce-new-mods\hud_elements.png`) and the user's answers:
   the save icon and the controller cam.
 - Not movable: 14 the KILLED IT / OWNED crests, 16 the photo challenge viewfinder, 17 the Spot Battle intro banner (the bar along the
   bottom in the fly-through, `challenge/spotfound`; shown to the user as a photo first).
-- Left out ("isnt in comumity edition"): 12 the challenge objective card, 13 the distance meter, 19 the now-playing popup.
+- Left out ("isnt in comumity edition"): 12 the challenge objective card, 13 the distance meter.
+- Added later the same day (user: "erm you missed the music display for movability"): 19 the now-playing popup (main/chyron, the
+  card a new song or a Media Controls track brings up), the element "Music Display".
 - Editing with controller + mouse; resize, snap to edges and presets (not hiding).
 
 ## How it works
 
-- `assets/hud_layout.hpp/.cpp`: the 15 elements (key, name, 16:9 box measured on the photos, how it sits on other aspects), the
+- `assets/hud_layout.hpp/.cpp`: the 16 elements (key, name, 16:9 box measured on the photos, how it sits on other aspects), the
   layout the mod sets (`HudPlacement` x, y, scale per element), `place_hud_vertices` and the editor's view.
 - An element is moved **after it is drawn**: `place_hud_vertices(element, vertices, first)` moves the vertices it made in UI units (a
   720-line screen as wide as the image) about the centre of its retail box: p' = c + scale (p - c) + (x, y). The movies keep their own
   layout (edge offsets, scripted slides, the DPO bar stacking on the leaderboard's height), only the result moves.
   - Retail HUD movies: `AptPlayer::render` looks the movie up by its .apt path (`hud_element_for_movie`: trickdisplay2, trickanalyser,
     manualmeter, hudtimer, dpo, leaderboardhud, hudcountdown, hudcentral, hudabd, homscoring, hud_online_eventlog2,
-    hudonlinevoting). `AptPlayer::hud_layout = false` keeps a copy out: `HudTimerScreen::place` sets it (the demo recording marker's
-    two hudtimer copies).
+    hudonlinevoting; main/chyron, the music display). `AptPlayer::hud_layout = false` keeps a copy out: `HudTimerScreen::place` sets
+    it (the demo recording marker's two hudtimer copies).
+  - The music display is drawn over the menus too (pause_menu_host.hpp, after the menus), so a moved card stays moved in the pause
+    menu; its slide in and out (the movie's intro / outro) happens at the moved place.
   - The game's own drawing: `pause_menu_host.hpp` wraps the FPS counter, the save icon (the corner one, not the centred one over Edit
     Skater) and the controller cam.
   - It also notes the box each element drew (alpha above 2 %, not a whole-screen shape) for the editor; `hud_layout_frame()` (the
@@ -48,7 +52,9 @@ folder `ce-new-mods\hud_elements.png`) and the user's answers:
 ## Checks
 
 - ctest `mods_builtin` (tests/rendering/mods_check.cpp, "Movable HUD"): the page, the layouts, the vertex move, Edit Layout's stick /
-  D-pad / trigger / mouse / snap / Y / A / B, off and on again.
+  D-pad / trigger / mouse / snap / Y / A / B, off and on again; the music display (`PauseMenuHost::now_playing_frame_for_test`): a
+  new song's card, once its intro is over, is what the editor sees, moved 150 right / 300 up it is drawn there at its own size, and
+  it still goes away on its own.
 
 ## Video
 
@@ -62,5 +68,8 @@ the game.
 ## Open
 
 - An element that has not been on screen this session shows its photo-measured box (the Hall of Meat score, the online log and vote,
-  the save icon and the controller cam were not captured: INFERRED boxes) until it is drawn once.
-- The editor shows what is on screen when it opens; it does not bring up an element of another mode to place it.
+  the save icon and the controller cam were not captured: INFERRED boxes; the music display's is its resting card drawn headless,
+  82, 523, 382 x 128) until it is drawn once.
+- The editor shows what is on screen when it opens; it does not bring up an element of another mode to place it. The music display
+  shows only for a few seconds after a new song: until one has played this session the editor shows its box from the headless
+  drawing.

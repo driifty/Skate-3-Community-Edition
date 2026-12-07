@@ -12,7 +12,8 @@ namespace {
 
 // The 16:9 boxes were measured on the photo board (Party Play 1-Up / S.K.A.T.E., free skate with On Screen Help, 2026-12-07); the
 // Hall of Meat score, the online event log / vote, the save icon and the controller cam are where their code puts them (INFERRED: no
-// capture). A drawn element's editor box is what it drew.
+// capture). The music display's is main/chyron's resting card drawn headless (mods_check: 82, 523 .. 464, 651; mcChyron at 82, 523).
+// A drawn element's editor box is what it drew.
 constexpr HudElementInfo kElements[kHudElements] = {
     {HudElement::trick_display, "trick_display", "Trick Display", {92.f, 466.f, 200.f, 188.f}, -1, true},
     {HudElement::trick_analyser, "trick_analyser", "Trick Analyser", {586.f, 520.f, 108.f, 104.f}, 0, true},
@@ -29,6 +30,7 @@ constexpr HudElementInfo kElements[kHudElements] = {
     {HudElement::fps_counter, "fps_counter", "FPS Counter", {18.f, 14.f, 120.f, 34.f}, -2, true},
     {HudElement::save_icon, "save_icon", "Save Icon", {1110.f, 592.f, 80.f, 80.f}, 1, false},
     {HudElement::controller_cam, "controller_cam", "Controller Cam", {1018.f, 540.f, 240.f, 158.f}, 2, false},
+    {HudElement::music_display, "music_display", "Music Display", {82.f, 523.f, 382.f, 128.f}, -1, false},
 };
 
 // The retail HUD movies, by their .apt path (the demo recording marker's hudtimer copies are kept out by AptPlayer::hud_layout).
@@ -40,6 +42,7 @@ constexpr Movie kMovies[] = {
     {"hud2/hudcountdown.apt", HudElement::countdown},      {"hud2/hudcentral.apt", HudElement::centre_messages},
     {"hud2/hudabd.apt", HudElement::skate_column},         {"hud2/homscoring.apt", HudElement::hom_score},
     {"hud2/hud_online_eventlog2.apt", HudElement::event_log}, {"hud2/hudonlinevoting.apt", HudElement::voting},
+    {"main/chyron.apt", HudElement::music_display},
 };
 
 struct State {
