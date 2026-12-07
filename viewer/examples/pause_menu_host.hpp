@@ -1649,6 +1649,9 @@ public:
     void open_spawn_picker(){pause_fe->open_spawn_picker();}
     void toggle() { pause_fe->toggle(); }
     void update_for_test(double seconds){pause_fe->update(seconds);update_name_box_preview(seconds);}
+    // test hook (mods_check): one frame of the now-playing card alone, as render() draws it (==== Movable HUD ==== its place)
+    void now_playing_frame_for_test(double seconds,std::vector<render::UiVertex>& v,std::vector<render::UiBatch>& b){
+        if(chyron){chyron->update(seconds);chyron->render(v,b);}}
     void input(assets::FeInput key){
         if(searching()){if((key==assets::FeInput::select||key==assets::FeInput::back)&&search_entry_->input(key))search_entry_->close();return;} // ==== menu search ====
         pause_fe->input(key);}

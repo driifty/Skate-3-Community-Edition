@@ -39,8 +39,9 @@ enum class HudElement : std::uint8_t {
     fps_counter,     // the game's FPS counter (pause_menu_host.hpp render_fps_counter)
     save_icon,       // controls/autosave in its corner (not the centred one over Edit Skater)
     controller_cam,  // the controller cam (replays and videos)
+    music_display,   // main/chyron: the now-playing card (a new song; user, 2026-12-07: "you missed the music display for movability")
 };
-inline constexpr std::size_t kHudElements = 15;
+inline constexpr std::size_t kHudElements = 16;
 
 struct HudElementInfo {
     HudElement id;
