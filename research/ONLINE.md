@@ -67,7 +67,7 @@ The build prints the build id (`online: release 0.3.4, build 6342bfb2`); the ser
   Leaving the map leaves the game. The locations are the `freeskate_<district>_<area>` collection names typed into `online_play.hpp`
   (key = `attrib_hash64(name)`, the `challenges` collection key). CHECKED 2026-11-15 against the bank
   (`skate3_challenge_lab db.big --challenges`, type 22): all sixteen exist with those keys. The parks' and DLC maps'
-  free skates (`freeskate_park_*`, `freeskate_sksc_hub`, `freeskate_dlc_*`) are not joined: the Rust port offers
+  free skates (`freeskate_park_*`, `freeskate_dlc_*`; `freeskate_sksc_hub` too until 2026-12-07, "Skate School and San Van free skates") are not joined: the Rust port offers
   district worlds only.
 - Sends the local skater once a simulation tick (runs of three, 20 samples a second); `Busy` every 250 ms while no
   tick runs (pause, menus); the recipe (look) is this game's skater as a Skate 2 character with this port's own look inside
@@ -1926,3 +1926,33 @@ this game plays as before.
 - Against a Rust-port game: 1-Up with three or more players and a Rust player leaving mid-round were not run; the
   round screens of 2026-11-16 (the trick record, the vote, the spectating camera) were only run port to port.
 - The puppet board is the rigid retail board on the SKATEBOARD_ROOT bone (trucks and wheels do not turn).
+
+## Skate School and San Van free skates (2026-12-07, branch online-skate-school)
+
+User: "there is no skate school location in online", then "also add the skate 1 freeskate locations aswell".
+
+- **Why it was missing.** The online free skate locations are a typed list (`online_play.hpp` `districts`): the places the Skate 2 port
+  offers too. Skate School is a world of its own (DIST_SkateSchool) with a TU3 free skate (`freeskate_sksc_hub`, type 22); it was left
+  out because that port has the three districts only.
+- **Now.** Freeskate Locations has a Skate School row (picked directly: one location) and, with the player's Skate 1, San Van (22): the
+  Spots of the offline Locations tab (BAM.loc's Z_ locators, `skate1_free_skate.hpp`), named "skate1_free_<locator>".
+- **Keys.** `District::own_key`: "skate3-native/<name>" (`free_skate_key`). The server offers a player only the keys in its Content, so
+  Skate 2 port players and older Community Edition builds never see these games; no server change. A host who moves a session there
+  with such a player in it loses that player (the Rust port leaves with its DLC-required notice, an older build leaves the game), as
+  with every game of this port's own.
+- **Arrival.** Skate School: the retail start, 1.2 m a slot. San Van: slot 0 on the locator, the others on level, unobstructed ground on a
+  1.2 m grid around it (`skate1_free_spawn`, HOST; a fixed step put slot 1 into Zen's wall and onto Joel's bench). Skate School keeps its retail play area
+  (data/boundary/freeskate_sksc_hub.xml): the "Back to the top" teleporters at the bottom of its runs lie at or past its edge. San Van has none.
+- **Tried and dropped:** the locators of Skate 1's own `freeskate` challenges (`skate1_free_skate_starts`). Elementary School's has no
+  ground under it and X Games' hangs over an out-of-bounds surface: both sent the skater back to the previous place.
+- **Server version.** The Rust port's 0.3.7 raised PROTOCOL_VERSION to 19; this port still sends 17, so a 0.3.7 server refuses it
+  (refuse code 1, "Your game doesn't match the server's version"; RUN against a local build of a397ddc). Not changed here. The runs
+  below used a local server built from that repository's c241022 (protocol 17 with the item extension) and a throwaway key.
+- RUN (hidden, University start): the Freeskate tab with both rows, in and out of a session; Skate School joined by two players, each
+  drawn for the other, panel "Skate School"; a host alone moved the session Skate School -> San Van (Zen Plaza) -> Downtown; two
+  players in San Van followed the host between places. Those San Van runs were on the dropped locators.
+- RUN (hidden, two players, the spots as they are now): all 22 San Van spots, no bail or fall, both players computing the same slots; then
+  Skate School, where host and guest each left with Quit Session (env SKATE3_ONLINE_TEST_QUIT=skateschool). All 8 slots have a point
+  at every spot but Dyrdek, whose eighth player shares the locator.
+- NOT RUN: more than two players, Quit Session in San Van, the official server, a Skate 2 port player, a real pad.
+- Tests: `online_places`, `online_places_retail` (tools/deck_viewer/online_places_tests.cpp).

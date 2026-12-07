@@ -1,3 +1,15 @@
+ONLINE: SKATE SCHOOL AND SKATE 1'S SAN VAN AS FREE SKATE LOCATIONS (2026-12-07, branch `online-skate-school` from CE main 795401bc,
+  worktree .claude/worktrees/online-skate-school; user: "there is no skate school location in online", "also add the skate 1
+  freeskate locations aswell"). Details: research/ONLINE.md "Skate School and San Van free skates".
+- Online Challenge Map > Freeskate Locations: Skate School (one row) and San Van (22 spots, with the player's Skate 1). Keys of this
+  port's own: only Community Edition players with this build meet there; no server change.
+- FOUND, NOT FIXED: the Rust port's 0.3.7 server is protocol 19, this port sends 17 and is refused. Online on a 0.3.7 server needs that port.
+- Checked: skate3_online_places_tests with the game data and Skate 1; hidden two-player runs on a local protocol 17 server (two players
+  see each other at Skate School; the host moves the session on to San Van and Downtown).
+  Two players arrived at all 22 San Van spots without a bail, then at Skate School, and both left with Quit Session.
+- San Van's player slots take free ground around the locator (skate1_free_spawn): a fixed step put player 2 in Zen's wall and on Joel's bench.
+- ctest 246/246 (-E world_query_candidate).
+
 GRIPTAPE COLOUR AND GRAPHIC IN EDIT SKATER (2026-12-07, branch `claude/griptape-picker-577354` from c6727c75, worktree
   .claude/worktrees/griptape-picker-577354, merged into main 2026-12-07 on the user's word; user: "a colour picker exclusively for the griptape and also a graphics picker",
   then "i just want the same stuff from the clothing graphics dropper including drop in pngs").
