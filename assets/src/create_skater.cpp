@@ -180,6 +180,7 @@ const Part* PartDb::undershirt(const Part& tee) const {
     const auto i = undershirt_of_.find(tee.index);
     return i == undershirt_of_.end() ? nullptr : &parts[static_cast<std::size_t>(i->second)];
 }
+bool is_smoking_prop(const Part& p) { return p.slot == equipment && p.model == "534d024e704b62be"; } // ==== cigarette smoke ==== (HOST)
 const Part* PartDb::undershirt_source(const Part& inner) const {
     const auto i = undershirt_source_.find(inner.index);
     return i == undershirt_source_.end() ? nullptr : &parts[static_cast<std::size_t>(i->second)];
@@ -565,6 +566,7 @@ bool Record::load(const std::filesystem::path& file, const PartDb& db) {
     for (auto& e : extras) e.clear();
     stamps.clear();
     tattoos.clear();
+    smoke = true; // ==== cigarette smoke ==== a record without the line smokes
     std::string line;
     while (std::getline(in, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
@@ -592,6 +594,7 @@ bool Record::load(const std::filesystem::path& file, const PartDb& db) {
             const auto z = static_cast<std::size_t>(num(1));
             if (z < placements.size()) for (std::size_t k = 0; k < 4; ++k) placements[z][k] = static_cast<float>(num(2 + k));
         } else if (c[0] == "topless") topless = num(1) != 0.0;
+        else if (c[0] == "smoke") smoke = num(1) != 0.0; // ==== cigarette smoke ==== (HOST)
         else if (c[0] == "body" && c.size() >= 2) body = c[1];
         else if (c[0] == "tattoo" && c.size() >= 9 && (num(1) == 1.0 || num(1) == 2.0)) // ==== tattoos ==== (HOST) zone, location, placement, material, path
             tattoos.push_back({static_cast<int>(num(1)), static_cast<int>(num(2)), {static_cast<float>(num(3)), static_cast<float>(num(4)), static_cast<float>(num(5)), static_cast<float>(num(6))}, c[8], c[7]});
@@ -617,6 +620,7 @@ void Record::save(const std::filesystem::path& file, const PartDb& db) const {
     for (std::size_t z = 0; z < placements.size(); ++z)
         out << "placement\t" << z << '\t' << placements[z][0] << '\t' << placements[z][1] << '\t' << placements[z][2] << '\t' << placements[z][3] << '\n';
     out << "topless\t" << (topless ? 1 : 0) << '\n';
+    if (!smoke) out << "smoke\t0\n"; // ==== cigarette smoke ==== (HOST) only when switched off: the default needs no line
     out << "body\t" << body << '\n';
     for (const auto& t : tattoos) // ==== tattoos ==== (HOST)
         out << "tattoo\t" << t.zone << '\t' << t.location << '\t' << t.placement[0] << '\t' << t.placement[1] << '\t' << t.placement[2] << '\t'
@@ -785,6 +789,9 @@ constexpr OptionDef kOptions[] = {
     // ==== tattoos ==== (HOST, user 2026-12-03: "allow a person while on tattoo editor to just be able to drag a png in and it then be a
     // tattoo you can use that shows up in the list") the last tattoo category: the player's own pictures (the Custom Logos folder)
     {"#Custom Tattoos", "#Your own pictures: drop PNG or JPG files into the game window", -1, f_none, "option", 0, 0, 0}, // 124 HOST
+    // ==== cigarette smoke ==== (HOST, user 2026-12-06: "make it so the smoke being on a option in edit skater") Edit Clothing of the
+    // Props cigarette: its smoke on or off (Record::smoke)
+    {"#Smoke", "#Smoke rising from the cigarette's lit end", -1, f_none, "selector", 0, 0, 0}, // 125 HOST
 };
 constexpr int kOptionCount = static_cast<int>(std::size(kOptions));
 struct MenuDef { const char* name; const char* title; int layout, shop, a_text, b_type; std::vector<int> options; };
@@ -1704,7 +1711,7 @@ std::string host_overlay_text(const PartDb& parts, const std::string& record_txt
         if (!line.empty() && line.back() == '\r') line.pop_back();
         const auto c = split(line, '\t');
         bool keep = (c.size() >= 3 && c[0] == "colour") || (c.size() >= 9 && c[0] == "tattoo") ||
-                    (c.size() == 4 && c[0] == "stamp" && (c[1] == "3" || c[1] == "4"));
+                    (c.size() == 4 && c[0] == "stamp" && (c[1] == "3" || c[1] == "4")) || (c.size() >= 2 && c[0] == "smoke");
         if (c.size() >= 4 && (c[0] == "part" || c[0] == "extra")) {
             const auto* p = parts.find(c[2], c[3]);
             keep = p && multi_slot(p->slot);
@@ -1747,6 +1754,7 @@ void apply_host_overlay(Record& record, const PartDb& parts, const AttribDb& att
             }
             continue;
         }
+        if (c.size() >= 2 && c[0] == "smoke") { record.smoke = std::atoi(c[1].c_str()) != 0; continue; } // ==== cigarette smoke ====
         if (c.size() < 3 || c[0] != "colour") continue;
         const int z = std::atoi(c[1].c_str());
         if (z < 0 || z >= colour_slot_count) continue;
@@ -3252,6 +3260,7 @@ void CreateSkaterScreen::set_screen_state(int menu) { // SetScreenState 0x82600A
         // ==== undershirt ==== (HOST) the worn wear style decides (a jacket's open style asks for an undershirt, its closed one does not)
         if (cur && cur->slot == outer_torso && installed(outer_torso) >= 0 && wants_undershirt(db.parts[static_cast<std::size_t>(installed(outer_torso))]))
             options.push_back(120);
+        if (cur && is_smoking_prop(*cur)) options.push_back(125); // ==== cigarette smoke ==== (HOST) the Smoke row, last
         break;
     }
     case m_part_thumbs: {
@@ -4007,6 +4016,7 @@ std::string CreateSkaterScreen::string_value(int index) const { // GetStringValu
         return "#" + hex_colour_name(hsv_dirty_ && slot == hsv_slot_ ? hsv_to_rgb(hsv_) : colour_rgb(slot));
     }
     case 122: return std::string("#") + cosmetic_source_title(s_.body()); // ==== body base ====
+    case 125: return s_.record.smoke ? "#On" : "#Off"; // ==== cigarette smoke ====
     default: return "#";
     }
 }
@@ -4094,6 +4104,7 @@ void CreateSkaterScreen::step_value(int o, int dir) { // ReceiveInput 0x825FC7E8
     case 53: r.posture = ((r.posture + dir) % 4 + 4) % 4; changed(false); break; // posture (sub_82539688 re-poses)
     case 54: r.style = ((r.style + dir) % 4 + 4) % 4; changed(false); break;
     case 55: r.stance = r.stance == 0 ? 1 : 0; changed(false); break;
+    case 125: r.smoke = !r.smoke; changed(false); break; // ==== cigarette smoke ==== (HOST) On / Off (the model stays as built)
     case 63: cycle_list(false, -1); break;                 // skin tone (SetSkinNormal)
     case 65: cycle_list(true, hair); break;                // hair style (bald removes the hair)
     case 67: case 80: cycle_list(false, -1); break;        // facial hair / brow style: another head
@@ -4200,6 +4211,9 @@ void CreateSkaterScreen::select(int index) { // OnMenuSelect 0x825FE3C0
     menus_[static_cast<std::size_t>(menu)].current = index;
     commit_hsv(); // ==== hex colours ==== a slider's colour not yet in the record
     if (o == 119) { open_hex_entry(menu_colour_slot(menu)); return; } // ==== hex colours ==== A on the code row: type one
+    // ==== cigarette smoke ==== (HOST) A on the Smoke row confirms Edit Clothing like its other rows (the wear-styles case below), leaving
+    // Smoke as it is; left / right switch it. (It used to switch Smoke on A, so A never left the menu: user 2026-12-06, "clicking on
+    // cigereete to change the style doesnt allow you to confirm it, so it just softlocked you in that menu".)
     if (o == 120 && menu == m_wear_styles && current_part_ >= 0) { // ==== undershirt ==== (HOST) the normal T-shirt list, to pick the shirt under this top
         s_.fe.undershirt_top = current_part_;
         s_.fe.undershirt_filter = part_filter_; // the list under Edit Clothing is given back as it was (pop)

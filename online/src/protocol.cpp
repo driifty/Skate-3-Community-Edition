@@ -76,6 +76,8 @@ LobbyInfo read_lobby(Reader& r) {
     lobby.players = r.u8();
     lobby.max_players = r.u8();
     lobby.phase = read_phase(r);
+    const std::size_t names = r.len(lobby.players); // 0.3.7 (protocol 19): the members' nicknames, at most `players`
+    for (std::size_t i = 0; i < names; ++i) lobby.names.push_back(r.string(MAX_NAME));
     if (lobby.challenge_type >= challenge::COUNT || lobby.max_players == 0 || lobby.max_players > MAX_PLAYERS || lobby.players > lobby.max_players) throw DecodeError("lobby out of range");
     return lobby;
 }
@@ -155,7 +157,7 @@ ServerMessage decode(ByteSpan bytes) {
     Reader r(bytes);
     ServerMessage m;
     const std::uint8_t tag = r.u8();
-    if (tag > std::uint8_t(Kind::ChallengeCarry)) throw DecodeError("unknown server message");
+    if (tag > std::uint8_t(Kind::LobbyCode)) throw DecodeError("unknown server message");
     m.kind = static_cast<Kind>(tag);
     switch (m.kind) {
     case Kind::Welcome: m.user_id = r.u64(); break;
@@ -273,6 +275,7 @@ ServerMessage decode(ByteSpan bytes) {
         m.data.assign(data.begin(), data.end());
         break;
     }
+    case Kind::LobbyCode: m.lobby_code = r.u32(); break;
     }
     r.finish();
     return m;
@@ -478,6 +481,17 @@ Bytes stalled(std::uint64_t user_id, std::uint32_t tick) {
     return w.take();
 }
 
+Bytes enter_challenge() {
+    return just(26);
+}
+
+Bytes join_by_code(std::uint32_t code) {
+    Writer w;
+    w.u8(27);
+    w.u32(code);
+    return w.take();
+}
+
 Bytes carry(std::uint32_t session, ByteSpan data) {
     Writer w;
     w.u8(25);
@@ -589,7 +603,7 @@ const char* server_message_name(ServerMessage::Kind kind) {
                                             "PlayerLeave", "Recipe",       "GameReset",          "SyncPoint",    "AllPlayersComplete", "FinalResults",  "GameTimer",
                                             "ExitPostChallenge", "GameChange", "Kicked",         "Facts",        "RemoteFrames",   "FrameAck",          "Pong",
                                             "Vote",       "ChatEnabled",   "Chat",               "Lobbies",      "ChallengeLeave", "GameProposal",      "HostChanged",
-                                            "ChallengeOption", "ChallengeEnded", "ChallengeJoining", "ChallengeCarry"};
+                                            "ChallengeOption", "ChallengeEnded", "ChallengeJoining", "ChallengeCarry", "LobbyCode"};
     const std::size_t index = static_cast<std::size_t>(kind);
     return index < std::size(names) ? names[index] : "?";
 }

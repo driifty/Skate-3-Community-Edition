@@ -710,6 +710,15 @@ the Props row (create_skater.cpp option 123). Test: `skate3_foreign_cosmetics_te
   pros: the `_prop` recipes' built model puts the cigarette on RIGHT_PROP, the hand). Main.cpp `cigarette_smoke`; diagnostic
   `SKATE3_LIP_PROP_TRACE=1` lists each part's lip share. Hidden check: the test folder's record.txt with `part Equipment
   534d024e704b62be 2c7f38170017301a` (the cigarette: marquee model / material), `--saved-skater`.
+  Later the same day (user: "the smoke is too much need to be half as big also can we make it so the smoke being on a option in edit
+  skater"): the card is 10 x 25 cm (half), and Edit Clothing of the Props cigarette (X on it in the Props list; `cac::is_smoking_prop`:
+  Equipment model 534d024e704b62be) ends with a **Smoke** row (On / Off; left / right switch it, A confirms Edit Clothing like its other rows and leaves it as it is;
+  option 125). The choice is
+  `cac::Record::smoke` (default On): record.txt has `smoke 0` only when it is off; the host text a Swap Skater setup carries keeps the
+  line (host_overlay_text / apply_host_overlay), the profile save has no field for it. main.cpp draws the card only while
+  `PauseMenuHost::cas_session().record.smoke`. Checked: cas_dlc_tests (a setup's Smoke Off swaps in and stays in record.txt, one
+  without the line smokes); hidden runs in a throwaway packed folder with the cigarette in record.txt: "CIGARETTE_SMOKE card at ..."
+  with the default, no card with `smoke 0`. Not run: the Edit Clothing row itself in a hidden Edit Skater session.
 - R / I (the hand props): the phone, cameras, can, cup, bottle, pen, crowbar, bolt cutter and horn are skinned to the skater rig's root prop joint
   RIGHT_PROP (bound at the origin; MarqueeSkeletonPres.abin lists LEFT_PROP / RIGHT_PROP, no clips). Skate 3's skater has no such joint (they sat on
   the floor: "nothing drawn"). They ride the right hand with the grip TU3's own clips give that joint in the hand's frame: `skate3_clip_bank_list
