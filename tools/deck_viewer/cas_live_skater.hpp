@@ -4,6 +4,7 @@
 // textures read from data/content/createacharacter.big, native banks built per part, morphs applied to the live positions.
 // Parts, textures and banks are cached for the session; a build runs on a worker thread; a morph-only change (same parts)
 // gives new positions at once (DebugViewer::set_character_positions). Replaces tools/cas/cas_build.py for the set.
+#include "skate3/assets/face_hair.hpp"
 #include "skate3/assets/big_archive.hpp"
 #include "skate3/assets/cas_parts.hpp"
 #include "skate3/assets/cas_sources.hpp"
@@ -57,6 +58,7 @@ public:
         // ==== Custom Cosmetics meshes ==== (HOST) a top with its own shape: the bare torso whose uncovered skin shows (by slot)
         struct Skin { std::uint64_t asset = 0, material = 0; };
         std::map<std::string, Skin> skins;
+        assets::FaceHairLook face; // ==== face hair ==== (HOST) the head's brow colour and facial hair style (tint lines FaceBrow / FaceHair_<style>)
         assets::GripLook grip; // ==== griptape ==== (HOST) tint lines GripColour / GripGraphic_<material>, the stamp_png line GripGraphic
         bool male = true;
         std::uint64_t revision = 0; // CasSession::revision it was made from (the host's shown_revision once displayed)
@@ -81,6 +83,13 @@ public:
                 r.morphs.targets[name] = v;
                 if (name == "fat") r.morphs.fat = v;
                 if (name == "thin") r.morphs.thin = v;
+            } else if (f[0] == "tint" && f.size() >= 4 && f[1].starts_with("Face")) { // ==== face hair ==== a change rebuilds the head's maps
+                std::array<float, 3> c{};
+                if (sscanf_s(f[2].c_str(), "%f,%f,%f", &c[0], &c[1], &c[2]) == 3) {
+                    if (f[1] == "FaceBrow") r.face.brow = c;
+                    else if (f[1].starts_with("FaceHair_") && assets::find_face_hair_style(f[1].substr(9))) { r.face.style = f[1].substr(9); r.face.style_colour = c; }
+                }
+                key << line << '\n'; shape << line << '\n';
             } else if ((f[0] == "tint" && f.size() >= 4 && f[1].starts_with("Grip")) || (f[0] == "stamp_png" && f.size() >= 10 && f[1] == "GripGraphic")) {
                 // ==== griptape ==== drawn in place (retinted); the first of them and the last one gone build the board again
                 if (f[1] == "GripColour") {
@@ -691,8 +700,16 @@ private:
                 for (const float v : t.placement) key << ' ' << v;
                 if (!t.local_png.empty()) key << '\t' << t.local_png << '\t' << t.file_revision;
             }
+        // ==== face hair ==== (HOST) only the last such head is kept: a dragged colour slider makes one after another
+        const bool face = p.slot == "Rostral" && !r.face.empty() && assets::foreign_model_source(p.asset) == assets::CosmeticSource::skate3;
+        if (face) {
+            key << " f" << r.face.style;
+            for (const float v : r.face.style_colour) key << ' ' << v;
+            if (r.face.brow) for (const float v : *r.face.brow) key << " b" << v;
+        }
         {
             std::lock_guard lock(cache_mutex_);
+            if (face && face_material_.first == key.str()) return face_material_.second;
             if (const auto it = materials_.find(key.str()); it != materials_.end()) return it->second;
         }
         // ==== Custom Cosmetics PBR ==== (HOST) a pack item with its own maps: the host PBR material (map.frag's PBR branch), not a
@@ -712,6 +729,10 @@ private:
         in.slot = p.slot;
         in.shader_variant = g.shader_variant;
         for (const auto& [channel, id] : m->second.textures) in.textures.emplace_back(channel, texture(id, "Retail_" + p.slot + "_" + channel));
+        if (face) {
+            try { in.face_overlay = face_hair_.apply(*cdb(), p.asset, p.material, r.face, [&](std::uint64_t id) { return texture(id, "face"); }, in.textures); }
+            catch (const std::exception& e) { std::cout << "CAS face hair: " << e.what() << '\n'; }
+        }
         // ==== marquee items ==== a marquee deck's atlas (deck, trucks and wheels of one mesh) laid out as Skate 3's deck map for the board
         // the skater rides (Skate 3's deck mesh; assets::marquee_deck_texture), its normal map Skate 3's deck's (the atlas's is laid out for
         // the marquee mesh). The board's own trucks and wheels stay the ones picked.
@@ -853,6 +874,7 @@ private:
             std::cout << "CAS material " << p.slot << " (foreign part, variant \"" << g.shader_variant << "\"): " << e.what() << " (its diffuse map as the base colour)\n";
         }
         std::lock_guard lock(cache_mutex_);
+        if (face) return (face_material_ = {key.str(), std::move(built)}).second;
         return materials_.emplace(key.str(), std::move(built)).first->second;
     }
     // remember: the shown skater for morphed() (only for the set's builds)
@@ -1260,6 +1282,8 @@ private:
     std::map<std::string, Geometry> geometry_;
     std::map<std::uint64_t, std::shared_ptr<const assets::SkateTexture>> textures_;
     std::map<std::string, std::shared_ptr<const assets::CasPartMaterial>> materials_;
+    std::pair<std::string, std::shared_ptr<const assets::CasPartMaterial>> face_material_; // ==== face hair ====
+    assets::FaceHairBuilder face_hair_;
     // ==== marquee items ==== Skate 3's deck "skateboard" (the deck of the board every skater rides: its map's layout is what a picked
     // deck's maps are read with) and its normal map, read once
     struct StockDeck { Geometry geometry; std::optional<assets::SkateTexture> normal; };

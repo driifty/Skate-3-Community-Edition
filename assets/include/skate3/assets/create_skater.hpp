@@ -53,7 +53,9 @@ constexpr int shoes_colour_slot = 13;                                  // HOST: 
 constexpr int glasses_colour_slot = 14, wrist_colour_slot = 15, truck_colour_slot = 16, wheel_colour_slot = 17,
               necklace_colour_slot = 18, ring_colour_slot = 19, piercing_colour_slot = 20,
               belt_colour_slot = 21, /* ==== foreign cosmetics ==== Skate 1's belts */
-              // (22 and 23: branch facial-hair's brow_colour_slot and face_hair_slot)
+              // ==== face hair ==== (HOST, face_hair.hpp) the brows' own colour (empty: painted as the hair's, TU3), and the id of a facial
+              // hair style beyond the game's eight (no colour: kept here so it is saved, undone and swapped as the colours are)
+              brow_colour_slot = 22, face_hair_slot = 23,
               // ==== griptape ==== (HOST, griptape.hpp) the grip's own colour ("#RRGGBB", empty: the deck's grip as it is) and its picture
               // (no colour: grip_graphic_text, kept here so it is saved, undone and swapped as the colours are)
               grip_colour_slot = 24, grip_graphic_slot = 25, colour_slot_count = 26;

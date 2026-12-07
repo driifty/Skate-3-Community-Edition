@@ -1,18 +1,32 @@
 GRIPTAPE COLOUR AND GRAPHIC IN EDIT SKATER (2026-12-07, branch `claude/griptape-picker-577354` from c6727c75, worktree
-  .claude/worktrees/griptape-picker-577354, committed and pushed 2026-12-07, not merged; user: "a colour picker exclusively for the griptape and also a graphics picker",
+  .claude/worktrees/griptape-picker-577354, merged into main 2026-12-07 on the user's word; user: "a colour picker exclusively for the griptape and also a graphics picker",
   then "i just want the same stuff from the clothing graphics dropper including drop in pngs").
 - Merchandise > Skateboards > Griptape: colour presets (the first is the deck's own grip), Hue / Saturation / Brightness, Colour Code, Add
   Graphic (the clothes' Brand / Team / Custom Logos lists, then Graphic Adjust), Remove Graphic. How it works: research/CREATE_A_SKATER.md
   "Griptape colour and graphic". New files: assets griptape.hpp / griptape.cpp / tests/griptape_tests.cpp.
 - Custom Logos is now asked for each time Graphic Categories opens (it was only read when Edit Skater opened); this holds for clothes too.
-- MERGE WITH `facial-hair` (pushed 2026-12-07): no renumbering. Keep its colour slots 22 / 23 with this branch's 24 / 25 and
-  `colour_slot_count = 26`; its option 125 line replaces this branch's placeholder 125; menus 38 / 39, `menu_count = 40`. Expect text conflicts at
-  the commit ticks (kBrowCommitTicks / kGripCommitTicks: both conditions), colour_slot, colour_rgb, record_profile_text, the CasLiveSkater tint
-  parse (the Grip branch goes before the plain tint one), assets/CMakeLists.txt, online_net_tests.cpp and CREATE_A_SKATER.md.
 - Checked: ctest 245 / 245 (Release, without world_query_candidate). Hidden game pictures: colour, a brand and a team logo, a dropped PNG,
   move / size / turn / reset, remove, Skate 3 / 2 / 1 / marquee decks, a blue deck's underside unchanged, saved and shown in University after a
   restart. A deck map is painted in 1.5 ms.
+- Blue and purple grips drew teal / plum: map.frag's neutral-tape blue limit (matte_grip) read the stock board's texture (m.x), not the deck map
+  drawn. It now reads the bank's diffuse map (`tape`). Checked with facial hair merged in: ctest 245 / 245 and pictures; after them only the
+  limit's margin went from 0.02 to 0.06, to keep the stock grip's grey.
 - Not checked: online with two games, a pack deck (PBR or not), a real controller, skater setups, replays.
+
+EYEBROW COLOUR PICKER AND 24 MORE FACIAL HAIR STYLES (2026-12-07, branch `facial-hair` from CE main c6727c75, merged into main 2026-12-07 on the user's word; user:
+  "make it so eyebrows have there own colour picker for and make more extensive facial hair types port the ones from skate 1 and 2 and
+  also add goatees"). How it works: research/CREATE_A_SKATER.md "Eyebrow colour and more facial hair".
+- Brow menu: hair presets + Colour sliders for the brows alone (colour slot 22; nothing picked = retail). Facial Hair row: after the
+  game's eight, 7 new goatees, a chin strap, two chops, Skate 2's seven and Skate 1's seven (slot 23 holds the style id).
+- Code: assets/face_hair.hpp/.cpp (new), create_skater.cpp "==== face hair ====", cas_part_material.cpp (the face program's i_decal), cas_live_skater.hpp.
+- Limits: the Skate 3 body only; styles for men; beards follow the hair colour.
+- Checked: skate3_foreign_cosmetics_tests in sheet mode (build/game Release, both old games from their ISOs): all 24 styles on a light
+  and a dark man, a brow colour on men and women, looked at as pictures.
+- In the game (hidden Edit Skater runs, build/game Release): brow colours on a dark man, a light and a dark woman; Anchor Goatee and Skate 1
+  Soul Patch on a dark man; the brows and the beard are back after save + restart; the Brow menu's nine rows fit.
+- ctest -E world_query_candidate 243/243 (build/game Release; the face hair case in online_net_tests had raw line breaks, fixed).
+- Not checked: online with two games (no online release key on this PC).
+- Test folder: `.TESTING BUILDS\Skate 3 Community Edition - Eyebrows`, build 120701 (this tree; no launcher.exe; config and save copied from the user's).
 
 ONLINE RELEASE 0.3.7 ON ITEM-STREAMING (2026-12-06, branch `item-streaming`, CE main session; user: "in item-streaming make the
   version number 3.7 too").

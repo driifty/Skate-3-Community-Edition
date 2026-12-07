@@ -833,6 +833,28 @@ the Props row (create_skater.cpp option 123). Test: `skate3_foreign_cosmetics_te
   times the chart's. The player's own pictures among them also get the colour fix the zone's own picture gets (word 13 path): their
   colours over one another (map kind 17 -> bank word 19), laid over the lit result at its brightness.
 
+## Eyebrow colour and more facial hair (HOST, 2026-12-07; user: "make it so eyebrows have there own colour picker for and make more extensive facial hair types port the ones from skate 1 and 2 and also add goatees")
+
+How the games do it (RECOVERED from the three cas_db files and their textures): there is no beard or brow part. Each head (Rostral)
+material is one 512 x 512 diffuse map per skin tone x FacialHairStyle x colour x EyebrowStyle x colour. All three games have the same eight
+facial hair words (clean shaven, stubble, soul patch, stache, handle bar, goatee, full beard, billy goat) with different drawings.
+
+- **Getting the hair** (assets/src/face_hair.cpp): a black bearded light head against the clean shaven one gives the hair's coverage.
+  Skate 2's face layout is Skate 3's; Skate 1's is brought over by a thin plate spline through 19 face landmarks (PROVISIONAL, by eye).
+  Everything is read from the player's own games at run time; nothing is converted or shipped.
+- **Styles**: 10 new ones cut from Skate 3's own beard with outlines (7 goatees, a chin strap, two chops), 7 from Skate 2, 7 from Skate 1.
+  A game's seven are listed only when that game is set up. Men on the Skate 3 body only; worn on the clean shaven head.
+- **Brows**: with a colour picked, the painted brows are taken out (men: Skate 3's browless heads; women have none, so the six styles are
+  compared and each column filled from the skin around it) and the same brow style is drawn again in the colour.
+- **Drawing**: through i_decal of TU3's face program cac_face_defaultPS (RECOVERED, listing 12 / 20 / 22 / 23: mix(diffuse^2 x skin colour,
+  decal.rgb, decal.a x i_params.z), on the diffuse UVs), which nothing else binds on a face. It comes after the skin colour, so a colour does not change with the skin. Brightness of a colour: kShine (PROVISIONAL).
+- **Menu**: Brow gets the hair presets (option 125) and the Colour sliders. With nothing picked the brows are retail's, following the hair
+  colour. The sliders commit every 12 ticks there (each step rebuilds the head). Beards follow the hair colour.
+- **Record**: colour slot 22 = the brow colour, 23 = the style's id; saved, undone and kept in saved setups as the other host colours are.
+- **Profile text / online**: `tint FaceBrow` and `tint FaceHair_<style id>` lines. Tints of slots no part has pass every build's
+  checked_profile_text, so an older build shows the skater without them (INFERRED from that code, not seen with two games).
+- Check: skate3_foreign_cosmetics_tests (`SKATE3_FACE_HAIR_SHEET=<out.pam>` draws every style on a light and a dark head).
+
 ## Griptape colour and graphic (HOST, 2026-12-07; user: "a colour picker exclusively for the griptape and also a graphics picker", then "i just want the same stuff from the clothing graphics dropper including drop in pngs")
 
 Edit Skater > Merchandise > Skateboards > Griptape (menu 38, options 126..129): the colour row, the Colour sliders and code (116..119), Add
