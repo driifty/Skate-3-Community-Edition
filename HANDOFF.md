@@ -1,3 +1,13 @@
+RENDERED CLIPS LOAD THE WORLD'S DETAIL AROUND THE CAMERA (2026-12-07, branch `render-lod-camera` from CE main 0dd338f0, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user, with a clip: "rendering a clip doesnt do the lods based on the camera position in
+  renders instead of player positiopn"). Details: research/DEMO_FILES.md "A render's world detail follows its camera".
+- tools/deck_viewer/main.cpp: the render process's editor camera (Render Video's take, the Advanced Editor's camera keys) is the stream
+  focus with the skater's hips (set_replay_stream_focus, as the Replay Editor does), so the detailed cells and textures load where
+  the camera is, not only around the skater.
+- Checks: a take 350 m from the skater rendered with the old and the new build (old: low-detail foreground; new: full detail);
+  ctest -E world_query_candidate 247/247.
+- State: committed on `render-lod-camera` (b64105bd) and merged into CE main on the user's "Commit to main" (not pushed).
+
 ONLINE KICK WORKS AGAIN: THE PLAYER LIST'S KICK CONFIRMATION IS NO / YES (2026-12-07, branch `kick-fix` from CE main, CE main session in
   worktree ..\.CLAUDE WORKSPACES\skate3-ce-input-delay; user: "kicking people dont work bro").
 - Cause: the host's Kick (Player List, after TU3's confirmation ID_MESSENGER_KICK_CONFIRM) opened a park popup with Yes / No opening on No

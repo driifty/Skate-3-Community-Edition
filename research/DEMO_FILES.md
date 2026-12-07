@@ -747,3 +747,18 @@ skate3_deck_viewer retail University.skate --physical-skater --hidden --mute-aud
 ```
 
 Run it twice and compare the `HASH tick` lines.
+
+### A render's world detail follows its camera (2026-12-07; user, with a clip: "rendering a clip doesnt do the lods based on the camera
+position in renders instead of player positiopn")
+
+- The render process (`--demo-play ... --render ... --render-take | --render-edit`, what Render Video starts) put the editor's camera on
+  the frame (`set_gameplay_camera`) but left the stream focus on the skater: the world's detailed cells (the Pres cells / proxy world,
+  Skate 1's tiles) and its high-resolution textures were loaded around the skater, so a camera away from him drew the low-detail
+  world (blurry ground, blocky buildings). The Replay Editor itself already streamed around its camera and the recorded skater
+  (`set_replay_stream_focus`, editor_host.hpp); the render now does the same: main.cpp `render_stream_focus` = {the take's / the
+  Advanced Editor's keyed camera, the skater's hips}, handed over where each frame resets that focus (it is reset after the camera
+  is set, so it is kept in a variable until then).
+- Checked: the worktree's University demo rendered through a hand-made take (a tripod 350 m from the skater, looking at him; ticks
+  1000..1300): before, STREAM_TEX followed the skater and the foreground near the camera was the low-detail world; after,
+  `STREAM_TEX ... focus 294.6,-82.6 replay_skater 294.6,-432.7` and the full detail around the camera (side by side in the session).
+  A render with the game's own camera (no take, or an edit without camera keys) is unchanged.
