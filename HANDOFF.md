@@ -1,3 +1,14 @@
+PLAYER LIST: NO OVERLAP AFTER KICK / MAKE HOST / SPECTATE (2026-12-07, branch `playerlist-fix` from CE main bf8b24fd, CE main session in
+  worktree ..\.CLAUDE WORKSPACES\skate3-ce-input-delay; user: "after kicking someone the player list is still bugged", a picture of the
+  list with the player names drawn over Kick / Make Host / Spectate).
+- Cause: an action picked in the list's sub-menu closes the pause menu with the friends movie still in its sub-menu (GoToSubMenu sent,
+  no GoToRootMenu); the next open sent only InitList, so the root rows drew over the sub-menu's.
+- Fix: assets PlayerListScreen::movie_sub_ (set with GoToSubMenu, cleared with GoToRootMenu); on_open sends GoToRootMenu first when it
+  is set; the refresh after a join / leave also checks it.
+- RUN: local keyed 0.3.7 server, two hidden clients: Player List > Test B > Kick > No, then the list again: before, "Test B" over "Kick"
+  with Make Host / Spectate showing; after, the one row "Test B" (scratchpad playerlist\before|after\5_reopened.png).
+- State: committed on `playerlist-fix`.
+
 THE HELD BOARD'S TRUCKS NO LONGER LEAN IN EDIT SKATER (2026-12-07, branch `cas-truck-tilt` from CE main 050d7bc9, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "truck falls to the side in edit skater it shouldnt"). Details:
   research/CREATE_A_SKATER.md "The held board's trucks".
