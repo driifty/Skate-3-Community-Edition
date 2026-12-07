@@ -1,3 +1,11 @@
+THE HELD BOARD'S TRUCKS NO LONGER LEAN IN EDIT SKATER (2026-12-07, branch `cas-truck-tilt` from CE main 050d7bc9, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "truck falls to the side in edit skater it shouldnt"). Details:
+  research/CREATE_A_SKATER.md "The held board's trucks".
+- The skater sets draw the held board from a physics snapshot taken at the set's load; trucks were leaned by its unsettled wheels.
+  board_skin_poses at_rest + DebugViewer::set_board_at_rest(true) in the sets: the trucks as built. Riding is unchanged.
+- Checks: before / after Edit Skater captures (Loose trucks); rendering_tests; ctest -E world_query_candidate 247/247.
+- State: committed on `cas-truck-tilt` (89e4f176) and merged into CE main on the user's "Commit to main" (not pushed).
+
 ONLINE 1-UP: THE SCORE BAR SHOWS THE SCORE TO BEAT AT EACH RUN (2026-12-07, branch `online-sync` from CE main 0dd338f0, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "its not changing the score to beat thing on the hud after switching rounds", "person A
   hits 30,252 ... player b ... it should say 0/30,252 at the start"). Details: research/ONLINE.md "The 1-Up's score to beat".
