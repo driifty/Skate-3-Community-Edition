@@ -1,3 +1,11 @@
+THE HELD BOARD'S TRUCKS NO LONGER LEAN IN EDIT SKATER (2026-12-07, branch `cas-truck-tilt` from CE main 050d7bc9, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "truck falls to the side in edit skater it shouldnt"). Details:
+  research/CREATE_A_SKATER.md "The held board's trucks".
+- The skater sets draw the held board from a physics snapshot taken at the set's load; trucks were leaned by its unsettled wheels.
+  board_skin_poses at_rest + DebugViewer::set_board_at_rest(true) in the sets: the trucks as built. Riding is unchanged.
+- Checks: before / after Edit Skater captures (Loose trucks); rendering_tests; ctest -E world_query_candidate 247/247.
+- State: uncommitted on `cas-truck-tilt` (commit / merge on the user's word).
+
 RENDERED CLIPS LOAD THE WORLD'S DETAIL AROUND THE CAMERA (2026-12-07, branch `render-lod-camera` from CE main 0dd338f0, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user, with a clip: "rendering a clip doesnt do the lods based on the camera position in
   renders instead of player positiopn"). Details: research/DEMO_FILES.md "A render's world detail follows its camera".

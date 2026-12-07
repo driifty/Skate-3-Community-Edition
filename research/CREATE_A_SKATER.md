@@ -870,3 +870,13 @@ the Props row (create_skater.cpp option 123). Test: `skate3_foreign_cosmetics_te
 `assets/include/skate3/assets/create_skater.hpp`, `assets/src/create_skater.cpp`: PartDb, AttribDb, Record, CasSession and
 CreateSkaterScreen (the FE state). HOST policy: every progression unlock is unlocked (there is no career save), so promo /
 special packs stay hidden and the rest is available. The skater is assembled in place ("The skater from its parts" above).
+
+## The held board's trucks (HOST, 2026-12-07; user: "truck falls to the side in edit skater it shouldnt")
+
+- The skater sets (Edit Skater, Swap Skater, the Free Play / Call Skater pickers) draw the board in the hand from the board's
+  physics bodies as they were when the set loaded (main.cpp `scene_board_rest`), turned onto the hand. board_skin_poses leans each
+  truck by its axle (the two wheel bodies) against the deck; wheels that had not settled level leaned a truck for the whole visit,
+  most with Loose trucks (the rig's lean gain). A held board has no ground to lean on: `DebugViewer::set_board_at_rest(true)` in the
+  sets makes board_skin_poses draw the trucks as built (no lean, no compression). Riding is unchanged.
+- Checked: Edit Skater with the "My version" profile (Loose trucks): the old build's lower truck leaned to the side, the new build's
+  trucks are square to the deck; rendering_tests "A board at rest keeps its trucks as built"; ctest 247/247.
