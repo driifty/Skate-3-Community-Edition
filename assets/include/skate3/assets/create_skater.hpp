@@ -51,7 +51,10 @@ constexpr int shoes_colour_slot = 13;                                  // HOST: 
 // the other shop items' colours: no zone, no presets, kept in the readable record only (the profile save has 13 slots)
 constexpr int glasses_colour_slot = 14, wrist_colour_slot = 15, truck_colour_slot = 16, wheel_colour_slot = 17,
               necklace_colour_slot = 18, ring_colour_slot = 19, piercing_colour_slot = 20,
-              belt_colour_slot = 21, /* ==== foreign cosmetics ==== Skate 1's belts */ colour_slot_count = 22;
+              belt_colour_slot = 21, /* ==== foreign cosmetics ==== Skate 1's belts */
+              // ==== face hair ==== (HOST, face_hair.hpp) the brows' own colour (empty: painted as the hair's, TU3), and the id of a facial
+              // hair style beyond the game's eight (no colour: kept here so it is saved, undone and swapped as the colours are)
+              brow_colour_slot = 22, face_hair_slot = 23, colour_slot_count = 24;
 // The u8 fields after ComponentType (CACPart +36..+68, CACPart::SetUp 0x82DDE1B8); 1 set, 0 clear, 0xFF missing.
 enum Flag : int { is_colourizable, is_default, is_default_wear_style, is_layered_type, is_logoable, is_necklace_removed, is_skinned,
                   is_tattoo_viewing_choice, is_used_in_game, flag_count };

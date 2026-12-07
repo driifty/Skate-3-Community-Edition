@@ -1,3 +1,18 @@
+EYEBROW COLOUR PICKER AND 24 MORE FACIAL HAIR STYLES (2026-12-07, branch `facial-hair` from CE main c6727c75, committed and pushed 2026-12-07, not merged; user:
+  "make it so eyebrows have there own colour picker for and make more extensive facial hair types port the ones from skate 1 and 2 and
+  also add goatees"). How it works: research/CREATE_A_SKATER.md "Eyebrow colour and more facial hair".
+- Brow menu: hair presets + Colour sliders for the brows alone (colour slot 22; nothing picked = retail). Facial Hair row: after the
+  game's eight, 7 new goatees, a chin strap, two chops, Skate 2's seven and Skate 1's seven (slot 23 holds the style id).
+- Code: assets/face_hair.hpp/.cpp (new), create_skater.cpp "==== face hair ====", cas_part_material.cpp (the face program's i_decal), cas_live_skater.hpp.
+- Limits: the Skate 3 body only; styles for men; beards follow the hair colour.
+- Checked: skate3_foreign_cosmetics_tests in sheet mode (build/game Release, both old games from their ISOs): all 24 styles on a light
+  and a dark man, a brow colour on men and women, looked at as pictures.
+- In the game (hidden Edit Skater runs, build/game Release): brow colours on a dark man, a light and a dark woman; Anchor Goatee and Skate 1
+  Soul Patch on a dark man; the brows and the beard are back after save + restart; the Brow menu's nine rows fit.
+- ctest -E world_query_candidate 243/243 (build/game Release; the face hair case in online_net_tests had raw line breaks, fixed).
+- Not checked: online with two games (no online release key on this PC).
+- Test folder: `.TESTING BUILDS\Skate 3 Community Edition - Eyebrows`, build 120701 (this tree; no launcher.exe; config and save copied from the user's).
+
 ONLINE RELEASE 0.3.7 ON ITEM-STREAMING (2026-12-06, branch `item-streaming`, CE main session; user: "in item-streaming make the
   version number 3.7 too").
 - online/CMakeLists.txt `_online_release_default` 0.3.6 -> 0.3.7 (release.hpp's note and research/ONLINE.md with it): this branch's

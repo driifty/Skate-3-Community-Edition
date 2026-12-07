@@ -549,7 +549,7 @@ CasPartMaterial build_cas_part_material(const CasPartMaterialInput& in, const Ca
         else if (n == "g_vLightDir") rows.push_back({ctx.sun[0], ctx.sun[1], ctx.sun[2], 0});
         else if (n == "g_vViewPos") rows.push_back({0, 0, 0, 0}); // replaced from the live camera in GLSL
         else if (n == "i_shmult") for (std::size_t i = 0; i < std::min<std::size_t>(count, ctx.sh.size()); ++i) rows.push_back({ctx.sh[i][0], ctx.sh[i][1], ctx.sh[i][2], 0});
-        else if (n == "i_params") rows.push_back({1, 0, 0, 0}); // full opacity, no live CAC decal overlay
+        else if (n == "i_params") rows.push_back({1, 0, in.face_overlay ? 1.0 : 0.0, 0}); // full opacity; z: the live decal overlay's share (face hair, HOST; else none)
         else if (n.starts_with("i_modulateColor")) {
             const auto slot = n.substr(15);
             if (slot != "1" && slot != "2") throw std::runtime_error("Unbound native float input " + n);
@@ -581,7 +581,7 @@ CasPartMaterial build_cas_part_material(const CasPartMaterialInput& in, const Ca
     add(4, std::move(bank));
     for (std::uint32_t kind = 5; kind <= 8; ++kind) if (const auto t = textures.find(channels[kind - 5]); t != textures.end()) add(kind, *t->second);
     SkateTexture blank; blank.width = blank.height = 1; blank.rgba.assign(4, 0); // a 1x1 transparent black
-    add(9, stamped ? in.stamp->decal : blank); // i_decal: the stamp sheet, else none
+    add(9, in.face_overlay ? *in.face_overlay : stamped ? in.stamp->decal : blank); // i_decal: the stamp sheet, else none; face hair (HOST)
     add(10, blank);                            // i_decal2: no producer recovered (as the default banks)
     // ==== tattoos ==== (HOST) the other tattoos' charts, for a program that samples i_decal (the zone's own tattoo's path, map.frag)
     if ((w[10] & (1u << 4)) && !in.tattoos.empty())

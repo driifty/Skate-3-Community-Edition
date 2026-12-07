@@ -48,6 +48,7 @@ add_library(skate3_assets STATIC
   src/custom_cosmetics.cpp
   src/asset_export.cpp
   src/foreign_cosmetics.cpp
+  src/face_hair.cpp
   src/local_cas_video.cpp
   src/host_graphics.cpp
   src/exr_dwa.cpp

@@ -2,6 +2,7 @@
 // Create-A-Skater: a port of TU3's Sk8::FE::FrontEndState_CaC (FE state 15) and the part database / record / filters it reads.
 // Every rule names its TU3 function; research/CREATE_A_SKATER.md has the evidence. HOST stand-ins are marked.
 #include "skate3/assets/create_skater.hpp"
+#include "skate3/assets/face_hair.hpp"
 #include "skate3/io/long_path.hpp"
 #include "skate3/assets/apt_script.hpp"
 #include "skate3/assets/attrib_vlt.hpp"
@@ -785,6 +786,8 @@ constexpr OptionDef kOptions[] = {
     // ==== tattoos ==== (HOST, user 2026-12-03: "allow a person while on tattoo editor to just be able to drag a png in and it then be a
     // tattoo you can use that shows up in the list") the last tattoo category: the player's own pictures (the Custom Logos folder)
     {"#Custom Tattoos", "#Your own pictures: drop PNG or JPG files into the game window", -1, f_none, "option", 0, 0, 0}, // 124 HOST
+    // ==== face hair ==== (HOST, user 2026-12-07: "make it so eyebrows have there own colour picker")
+    {"ID_CAC_HAIR_COLOUR", nullptr, -1, f_none, "color", 0, 0, 0}, // 125 HOST
 };
 constexpr int kOptionCount = static_cast<int>(std::size(kOptions));
 struct MenuDef { const char* name; const char* title; int layout, shop, a_text, b_type; std::vector<int> options; };
@@ -817,7 +820,7 @@ const std::array<MenuDef, CasSession::FeState::menu_count> kMenus{{
     {"FacialHair", "ID_CAC_FACIAL_HAIR_TITLE", 3, 2, 2, 0, {67, 96}},
     {"FaceMod", "ID_CAC_FACE_MODIFICATION_TITLE", 0, 2, 2, 2, {69, 70, 71, 72, 73, 74}},
     {"Eyes", "ID_CAC_EYES_TITLE", 3, 2, 2, 0, {76, 116, 117, 118, 119, 77, 78, 79, 96}},
-    {"Brow", "ID_CAC_BROW_TITLE", 3, 2, 2, 0, {80, 81, 82, 83, 96}},
+    {"Brow", "ID_CAC_BROW_TITLE", 3, 2, 2, 0, {80, 125, 116, 117, 118, 81, 82, 83, 96}}, // (rows: set_screen_state m_brow; nine fit, so no Colour Code)
     {"Nose", "ID_CAC_NOSE_TITLE", 3, 2, 2, 0, {84, 85, 86, 87, 96}},
     {"Jaw", "ID_CAC_JAW_TITLE", 3, 2, 2, 0, {88, 89, 96}},
     {"Mouth", "ID_CAC_MOUTH_TITLE", 3, 2, 2, 0, {90, 92, 93, 96}},
@@ -840,6 +843,7 @@ enum MenuId : int {
     m_custom_logos};
 constexpr std::uint64_t kStanding = 0xAD454A0ECD0E2EDFull; // cac_camera / cac_body "standing"
 constexpr std::uint64_t kTopsCamera = 0x1CDBC33D837B77BFull; // the cac_camera of the T-Shirts .. Sweaters lists (kOptions 5..9)
+constexpr int kFaceHair = -1000; // ==== face hair ==== (HOST) kFaceHair - i: style i of face_hair_styles() in the Facial Hair row's list
 constexpr int kRemove = -2;                                 // the remove entry of a part list (FrontEndState_CaC+6788)
 // ==== tattoos ==== (HOST) a picture of the player's own in the Custom Tattoos list (stamps_): kLocalTattoo - its index in
 // fe.local_graphics; and fe.tattoo_category while that list is shown
@@ -1282,7 +1286,8 @@ const Collection* zone_colour(const AttribDb& attrib, const Record& r, int zone)
     return name.empty() ? nullptr : attrib.find("cac_colour", name);
 }
 // ==== hex colours ==== (HOST) GetColourZoneForComponent 0x82541310: skin components 3..5 take the skin zone 2
-int colour_zone(int colour_slot) { return colour_slot >= 3 && colour_slot <= 5 ? 2 : colour_slot; }
+// ==== face hair ==== (HOST) the brows' colour is one of the hair's
+int colour_zone(int colour_slot) { return colour_slot >= 3 && colour_slot <= 5 ? 2 : colour_slot == brow_colour_slot ? 1 : colour_slot; }
 // The zone's default colour name (cac_colour_zone, GetDefaultColourForZone); "" for none
 std::string zone_default_name(const AttribDb& attrib, int zone) {
     for (const auto* z : attrib.of_class("cac_colour_zone"))
@@ -1357,6 +1362,8 @@ const Collection* colour_preset(const AttribDb& attrib, int colour_slot, const s
     const auto rgb = hex_colour(name);
     return rgb ? nearest_colour(attrib, colour_zone(colour_slot), *rgb) : nullptr;
 }
+// ==== face hair ==== (HOST) a head without a painted beard: what a style of face_hair.hpp goes on
+bool clean_shaven(const PartDb& db, int head) { return head >= 0 && db.text(db.parts[static_cast<std::size_t>(head)], facial_hair_style) == "clean shaven"; }
 // CASColourHelper::GetColourSlotForPartSlot (HOST: the shoes' 13 and the other shop items' 14..20)
 int part_colour_slot(int part_slot) {
     switch (part_slot) {
@@ -2341,6 +2348,18 @@ std::string record_profile_text(const PartDb& parts, const AttribDb& attrib, con
                 << h[0] << ',' << h[1] << ',' << h[2] << (whole ? "\twhole" : "") << '\n';
         }
     }
+    // ==== face hair ==== (HOST, face_hair.hpp) the brows' own colour and a facial hair style beyond the game's, on Skate 3's heads. Written
+    // as tint lines of slots no part has: an online peer of an older build accepts and ignores them (an unknown line refuses the skater)
+    if (const int h = r.installed[rostral]; h >= 0 && parts.parts[static_cast<std::size_t>(h)].source == CosmeticSource::skate3) {
+        std::array<float, 3> b{}, unused{};
+        const auto line = [&](const std::string& slot) {
+            out << "tint\t" << slot << '\t' << b[0] << ',' << b[1] << ',' << b[2] << '\t' << b[0] << ',' << b[1] << ',' << b[2] << '\n';
+        };
+        if (colour_tones(attrib, 1, r.colours[brow_colour_slot], b, unused)) line("FaceBrow");
+        const auto& hair_colour = r.colours[1].empty() ? zone_default_name(attrib, 1) : r.colours[1];
+        if (find_face_hair_style(r.colours[face_hair_slot]) && r.male && clean_shaven(parts, h) && colour_tones(attrib, 1, hair_colour, b, unused))
+            line("FaceHair_" + r.colours[face_hair_slot]);
+    }
     // ==== Custom Cosmetics meshes ==== (HOST) a top with its own shape shows the body's skin wherever it does not cover the torso
     // (an off-shoulder neckline, a cropped hem): the bare torso of the skater's gender in the arms' skin tone and body (the choice
     // CasSession::bare_torso makes), which CasLiveSkater trims to what no other part covers
@@ -2408,6 +2427,7 @@ std::string record_profile_text(const PartDb& parts, const AttribDb& attrib, con
 }
 } // namespace
 std::vector<cac::Colour> CasSession::colours_for_zone(int colour_slot) const {
+    if (colour_slot == brow_colour_slot) colour_slot = 1; // ==== face hair ==== (HOST) the hair's presets
     // CASColourHelper::GetColoursAvailableForZone: the cac_colour family under the zone's default colour, by sort order.
     std::vector<Colour> out;
     std::string family;
@@ -3374,7 +3394,24 @@ void CreateSkaterScreen::set_screen_state(int menu) { // SetScreenState 0x82600A
         current_part_ = installed(rostral);
         part_filter_ = menu == m_brow ? f_eyebrow_style : f_facial_hair_style;
         update_parts_list();
-        const auto at = std::find(parts_.begin(), parts_.end(), current_part_);
+        // ==== face hair ==== (HOST) after the game's eight: the new styles, Skate 2's and Skate 1's (each with its game set up), on Skate
+        // 3's heads; the brows' colour rows there too
+        const bool skate3_head = s_.body() == CosmeticSource::skate3;
+        int worn = current_part_;
+        if (menu == m_facial_hair && skate3_head && s_.record.male) {
+            const auto set_up = [&](CosmeticSource source) {
+                return std::any_of(db.by_slot[rostral].begin(), db.by_slot[rostral].end(), [&](int i) { return db.parts[static_cast<std::size_t>(i)].source == source; });
+            };
+            const bool skate2 = set_up(CosmeticSource::skate2), skate1 = set_up(CosmeticSource::skate1);
+            const auto styles = face_hair_styles();
+            for (std::size_t i = 0; i < styles.size(); ++i) {
+                if ((styles[i].art == FaceHairArt::skate2 && !skate2) || (styles[i].art == FaceHairArt::skate1 && !skate1)) continue;
+                parts_.push_back(kFaceHair - static_cast<int>(i));
+                if (s_.record.colours[face_hair_slot] == styles[i].id && clean_shaven(db, current_part_)) worn = parts_.back();
+            }
+        }
+        if (menu == m_brow) options = skate3_head ? std::vector<int>{80, 125, 116, 117, 118, 81, 82, 83, 96} : std::vector<int>{80, 81, 82, 83, 96};
+        const auto at = std::find(parts_.begin(), parts_.end(), worn);
         selector_index_ = at == parts_.end() ? 0 : static_cast<int>(at - parts_.begin());
         break;
     }
@@ -3619,6 +3656,7 @@ int CreateSkaterScreen::colour_slot(int option) const { // sub_82603E98: option 
     case 66: return 1; // hair
     case 68: return 8; // facial hair
     case 76: return 6; // eye
+    case 125: return brow_colour_slot; // ==== face hair ====
     case 98: {         // CASColourHelper::GetColourSlotForPartSlot
         if (current_part_ < 0) return -1;
         return part_colour_slot(s_.parts.parts[static_cast<std::size_t>(current_part_)].slot);
@@ -3630,7 +3668,8 @@ int CreateSkaterScreen::colour_index(int option) const { // GetColourIndex 0x826
     const int slot = colour_slot(option);
     if (slot < 0) return 0;
     const auto colours = s_.colours_for_zone(slot);
-    const auto& chosen = s_.record.colours[static_cast<std::size_t>(slot)];
+    // ==== face hair ==== brows without a colour of their own show the hair's
+    const auto& chosen = s_.record.colours[static_cast<std::size_t>(slot == brow_colour_slot && s_.record.colours[brow_colour_slot].empty() ? 1 : slot)];
     for (std::size_t i = 0; i < colours.size(); ++i) if (colours[i].name == chosen) return static_cast<int>(i);
     if (const auto rgb = hex_colour(chosen)) { // ==== hex colours ==== the nearest preset
         int best = 0;
@@ -3701,6 +3740,7 @@ int CreateSkaterScreen::menu_colour_slot(int menu) const {
 std::array<float, 3> CreateSkaterScreen::colour_rgb(int slot) const {
     if (slot < 0 || static_cast<std::size_t>(slot) >= s_.record.colours.size()) return {1.f, 1.f, 1.f};
     const auto& name = s_.record.colours[static_cast<std::size_t>(slot)];
+    if (slot == brow_colour_slot && name.empty()) return colour_rgb(1); // ==== face hair ==== the hair's until one is picked
     if (const auto rgb = hex_colour(name)) return *rgb;
     std::string preset = name;
     const bool pack_item = current_part_ >= 0 && part_colour_slot(s_.parts.parts[static_cast<std::size_t>(current_part_)].slot) == slot &&
@@ -3734,7 +3774,7 @@ void CreateSkaterScreen::commit_hsv() {
 // while it is held. Also while a rebuild is pending (the value moves, the colour waits).
 // ==== hex colours ==== (HOST) every 2 ticks since a recolour is drawn in place (CasLiveSkater::retinted, no rebuild); it was
 // every 12 while each colour rebuilt the skater.
-constexpr int kColourCommitTicks = 2;
+constexpr int kColourCommitTicks = 2, kBrowCommitTicks = 12; // ==== face hair ==== the brows' colour rebuilds the head's maps
 bool CreateSkaterScreen::colour_sliders(float left_x, float dpad_x) {
     const int menu = top();
     if (kMenus[menu].layout != 3) return false;
@@ -3755,7 +3795,7 @@ bool CreateSkaterScreen::colour_sliders(float left_x, float dpad_x) {
         queue_state(50); // UpdateItemValue: the slider and the code row
         flush_states();
     }
-    if (hsv_dirty_ && !s_.swapping() && (dir == 0 || hsv_ticks_ >= kColourCommitTicks)) {
+    if (hsv_dirty_ && !s_.swapping() && (dir == 0 || hsv_ticks_ >= (slot == brow_colour_slot ? kBrowCommitTicks : kColourCommitTicks))) {
         const bool released = dir == 0;
         commit_hsv();
         if (released) { set_screen_state(top()); drag_moved_ = false; } // the code row (and the presets' pick) follow once let go
@@ -3912,7 +3952,7 @@ bool CreateSkaterScreen::mouse_sliders() {
         queue_state(50); // UpdateItemValue: the row's value
         flush_states();
     }
-    if (hsv_dirty_ && !s_.swapping() && ++hsv_ticks_ >= kColourCommitTicks) {
+    if (hsv_dirty_ && !s_.swapping() && ++hsv_ticks_ >= (slot == brow_colour_slot ? kBrowCommitTicks : kColourCommitTicks)) {
         commit_hsv();
         queue_state(50);
         flush_states();
@@ -3983,7 +4023,9 @@ std::string CreateSkaterScreen::string_value(int index) const { // GetStringValu
                if (part.source == CosmeticSource::skate2 || part.source == CosmeticSource::skate1) return foreign_hair_label(part); // ==== foreign cosmetics ====
                if (part.source == CosmeticSource::marquee) return "#" + marquee_item_name(db.text(part, model_name)); // ==== marquee items ====
                return halify("ID_CAC_HAIRSTYLE_" + db.text(part, hair_style)); }
-    case 67: { const int p = list_part(); if (p < 0) return "#FacialHairStyleNotTaggedError";
+    case 67: { const int p = list_part();
+               if (p <= kFaceHair) return std::string("#") + face_hair_styles()[static_cast<std::size_t>(kFaceHair - p)].label; // ==== face hair ====
+               if (p < 0) return "#FacialHairStyleNotTaggedError";
                const auto& v = db.text(db.parts[static_cast<std::size_t>(p)], facial_hair_style); return v.empty() ? "#FacialHairStyleNotTaggedError" : halify("ID_CAC_FACIAL_HAIR_" + v); }
     case 80: { const int p = list_part(); if (p < 0) return "#BrowStyleNotTaggedError";
                const auto& v = db.text(db.parts[static_cast<std::size_t>(p)], eyebrow_style); return v.empty() ? "#BrowStyleNotTaggedError" : halify("ID_CAC_EYEBROW_" + v); }
@@ -4074,6 +4116,12 @@ void CreateSkaterScreen::step_value(int o, int dir) { // ReceiveInput 0x825FC7E8
         const int n = static_cast<int>(parts_.size());
         selector_index_ = ((selector_index_ + dir) % n + n) % n;
         const int p = parts_[static_cast<std::size_t>(selector_index_)];
+        if (o == 67) s_.record.colours[face_hair_slot].clear(); // ==== face hair ==== (HOST) a game's own style, or the one picked now
+        if (p <= kFaceHair) { // on the clean shaven head
+            s_.record.colours[face_hair_slot] = face_hair_styles()[static_cast<std::size_t>(kFaceHair - p)].id;
+            for (const int c : parts_) if (clean_shaven(s_.parts, c)) { wear(c); current_part_ = c; break; }
+            return;
+        }
         if (p == kRemove && remove_allowed) remove(slot, true);
         else if (p >= 0) { wear(p); current_part_ = p; }
     };

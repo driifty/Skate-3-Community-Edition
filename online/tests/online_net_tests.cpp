@@ -872,6 +872,10 @@ void remote_looks() {
                       "stamp\tOuterTorso\t00000c4c03e38817\t0\t1\t-1\t-1\t1\nmale\t1\n",
               "the profile text keeps the lines a builder reads");
         check(checked_profile_text(kept) == kept, "a checked text checks to itself");
+        // ==== face hair ==== the brow colour and the added styles travel as tints of slots no part has, which every build accepts
+        const std::string face = "select\tArm\t12\t12\ntint\tFaceBrow\t0.5,0.1,0.1\t0.5,0.1,0.1\n"
+                                 "tint\tFaceHair_s2_goatee\t0.1,0.1,0.1\t0.1,0.1,0.1\n";
+        check(checked_profile_text(face) == face, "the face hair lines are kept");
         const Bytes created = encode_skate3_look({Kind::Created, text});
         const auto look = decode_look(created);
         check(look.format == Format::Skate3 && look.skate3.kind == Kind::Created && look.skate3.text == kept, "a created skater's look round trip");
