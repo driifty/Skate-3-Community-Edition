@@ -12,6 +12,7 @@
 #include "skate3/assets/host_graphics.hpp"
 #include "skate3/assets/memcard_save.hpp"
 #include "skate3/assets/host_settings.hpp"
+#include "skate3/assets/hud_layout.hpp"
 #include "skate3/assets/local_cas_graphics.hpp"
 #include "skate3/io/long_path.hpp"
 #include "skate3/render/host_sky.hpp"
@@ -228,13 +229,25 @@ class HudColours final : public Mod {
         {"Indigo", 0x5B3DF5},  {"Purple", 0x9B3DFF}, {"Violet", 0xD24DFF}, {"Magenta", 0xFF2EE6},  {"Pink", 0xFF7AC2},
         {"Black", 0x000000},
     };
-    static constexpr int kCount = static_cast<int>(std::size(kSwatches));
+    // ==== online name colour boxes ==== the colour box beside each name on the online leaderboard: Retail, Transparent (user,
+    // 2026-12-07: "allow a transparent color btw") and the same colours
+    static constexpr Swatch kBoxSwatches[] = {
+        {"Retail", -1},        {"Transparent", assets::AptHudPalette::box_transparent}, {"White", 0xFFFFFF}, {"Silver", 0xB8C0CC},
+        {"Red", 0xFF2D2D},     {"Crimson", 0xC8102E},  {"Orange", 0xFF8A1F},  {"Gold", 0xFFC425},   {"Yellow", 0xFFF03A},
+        {"Lime", 0xA8FF2E},    {"Green", 0x2EE85A},    {"Mint", 0x4DFFC3},    {"Teal", 0x16C2B0},   {"Cyan", 0x2EF2FF},
+        {"Sky Blue", 0x4AB2FF}, {"Blue", 0x2E5BFF},    {"Indigo", 0x5B3DF5},  {"Purple", 0x9B3DFF}, {"Violet", 0xD24DFF},
+        {"Magenta", 0xFF2EE6}, {"Pink", 0xFF7AC2},     {"Black", 0x000000},
+    };
+    using Swatches = std::span<const Swatch>;
     struct Pick {
         int swatch = 1;          // 1-based swatch number, 0 = the typed colour
         std::int64_t hex = -1;   // the typed colour (0xRRGGBB) when swatch is 0
-        std::int64_t colour() const { return swatch ? kSwatches[swatch - 1].colour : hex; }
+        Swatches list = kSwatches;
+        std::int64_t colour() const { return swatch ? list[static_cast<std::size_t>(swatch - 1)].colour : hex; }
+        int count() const { return static_cast<int>(list.size()); }
     };
     Pick text_, glow_;
+    std::array<Pick, 8> boxes_{}; // Player 1-8's colour box (storage "box1".."box8")
     double strength_ = 10;    // 0..10, 10 = the game's own glow
 
     void apply() const {
@@ -242,6 +255,7 @@ class HudColours final : public Mod {
         p.text = text_.colour();
         p.glow = glow_.colour();
         p.glow_strength = static_cast<int>(strength_);
+        for (std::size_t i = 0; i < boxes_.size(); ++i) p.name_boxes[i] = boxes_[i].colour();
         assets::set_apt_hud_palette(p);
     }
     static std::string hex_text(std::int64_t colour) {
@@ -259,11 +273,12 @@ class HudColours final : public Mod {
             return std::nullopt;
         return static_cast<std::int64_t>(std::stoul(text, nullptr, 16));
     }
-    static int nearest_swatch(std::int64_t colour) { // the closest colour swatch (never Retail)
+    static int nearest_swatch(Swatches list, std::int64_t colour) { // the closest colour swatch (never Retail or Transparent)
         int best = 2;
         long best_distance = -1;
-        for (int i = 2; i <= kCount; ++i) {
-            const auto c = kSwatches[i - 1].colour;
+        for (int i = 1; i <= static_cast<int>(list.size()); ++i) {
+            const auto c = list[static_cast<std::size_t>(i - 1)].colour;
+            if (c < 0) continue;
             long d = 0;
             for (int shift : {16, 8, 0}) {
                 const long delta = static_cast<long>((c >> shift) & 0xFF) - static_cast<long>((colour >> shift) & 0xFF);
@@ -274,6 +289,7 @@ class HudColours final : public Mod {
         return best;
     }
     void store(Pick& pick, const std::string& key, Pick next) {
+        next.list = pick.list;
         pick = next;
         storage.set(key, static_cast<double>(pick.swatch));
         if (pick.swatch) storage.values.erase(key + "_hex");
@@ -284,11 +300,12 @@ class HudColours final : public Mod {
     assets::HostSettingRow colour_row(std::string title, Pick& pick, std::string key) {
         assets::HostSettingRow row;
         row.title = std::move(title);
-        row.text = [&pick] { return pick.swatch ? std::string(kSwatches[pick.swatch - 1].name) : hex_text(pick.hex); };
+        row.text = [&pick] { return pick.swatch ? std::string(pick.list[static_cast<std::size_t>(pick.swatch - 1)].name) : hex_text(pick.hex); };
         row.number = [] { return 0; };
         row.change = [this, &pick, key](int direction) {
-            const int from = pick.swatch ? pick.swatch : nearest_swatch(pick.hex);
-            store(pick, key, {((from - 1 + direction) % kCount + kCount) % kCount + 1, -1});
+            const int n = pick.count();
+            const int from = pick.swatch ? pick.swatch : nearest_swatch(pick.list, pick.hex);
+            store(pick, key, {((from - 1 + direction) % n + n) % n + 1, -1});
         };
         row.typed_initial = [&pick] { const auto c = pick.colour(); return c < 0 ? std::string("#") : hex_text(c); };
         row.typed = [this, &pick, key](const std::string& typed) {
@@ -297,8 +314,8 @@ class HudColours final : public Mod {
             if (bare.empty() || bare == "#") { store(pick, key, {1, -1}); return; } // nothing typed: Retail
             const auto colour = parse_hex(typed);
             if (!colour) { say(key + ": \"" + typed + "\" is not a hex colour (#RRGGBB)"); return; }
-            for (int i = 2; i <= kCount; ++i)
-                if (kSwatches[i - 1].colour == *colour) { store(pick, key, {i, -1}); return; } // a swatch's own colour: that swatch
+            for (int i = 1; i <= pick.count(); ++i)
+                if (pick.list[static_cast<std::size_t>(i - 1)].colour == *colour) { store(pick, key, {i, -1}); return; } // a swatch's own colour: that swatch
             store(pick, key, {0, *colour});
             say(key + " = " + hex_text(*colour));
         };
@@ -306,18 +323,19 @@ class HudColours final : public Mod {
         row.valid_characters = "#0123456789ABCDEFabcdef";
         return row;
     }
-    Pick load(const std::string& key) const {
+    Pick load(const std::string& key, Swatches list = kSwatches) const {
         const double v = storage.number(key, 1);
         const int i = static_cast<int>(v);
         if (i == 0 && v == 0.0)
-            if (const auto colour = parse_hex(storage.text(key + "_hex", {}))) return {0, *colour};
-        return {i >= 1 && i <= kCount && static_cast<double>(i) == v ? i : 1, -1};
+            if (const auto colour = parse_hex(storage.text(key + "_hex", {}))) return {0, *colour, list};
+        return {i >= 1 && i <= static_cast<int>(list.size()) && static_cast<double>(i) == v ? i : 1, -1, list};
     }
 
 public:
     void start() override {
         text_ = load("text");
         glow_ = load("glow");
+        for (std::size_t i = 0; i < boxes_.size(); ++i) boxes_[i] = load("box" + std::to_string(i + 1), kBoxSwatches);
         strength_ = storage.number("glow_strength", 10);
         apply();
         screens.push_back(screen("hud", "HUD Settings", {
@@ -325,7 +343,14 @@ public:
             colour_row("HUD Glow Colour", glow_, "glow"),
             slider_row("HUD Glow Strength", 0, 10, 1, [this] { return strength_; },
                        [this](double n) { strength_ = n; storage.set("glow_strength", n); storage.save(); apply(); }),
+            // ==== online name colour boxes ==== its own page; while it is open the game shows the online leaderboard with Player 1-8
+            // over the menu (PauseMenuHost::render_name_box_preview), each row's box in its colour as you change it
+            submenu_row("Online Name Colour Boxes", "name_boxes"),
         }));
+        std::vector<assets::HostSettingRow> players;
+        for (std::size_t i = 0; i < boxes_.size(); ++i)
+            players.push_back(colour_row("Player " + std::to_string(i + 1), boxes_[i], "box" + std::to_string(i + 1)));
+        screens.push_back(screen("name_boxes", "Online Name Colour Boxes", std::move(players)));
     }
     void stop() override { assets::set_apt_hud_palette({}); }
 };
@@ -2640,6 +2665,294 @@ private:
     }
 };
 
+// ==== Movable HUD ==== (assets/hud_layout.hpp; research/modding/MOVABLE_HUD.md) every gameplay HUD element moved and sized where the
+// player wants it. User, 2026-12-07: "movable ui elements / you should have a everthing that shows up when a normal gameplay so score could
+// display trick anylyser basically anything thats on screen when in normal gameplay in any gamemode"; from the photo board: the trick
+// display as one block, controller + mouse, resize, snap to edges and presets (no hiding). Layouts: Retail, Minimal and Streamer built in,
+// Custom 1 to 3 the player's. Edit Layout holds the game and draws a box round every element (assets::HudEditorView): LB / RB pick, the
+// left stick, the D-pad or the mouse move, LT / RT (or - / +) size, Y puts the element back, X snaps, A saves, B cancels.
+class MovableHud final : public Mod {
+public:
+    static constexpr const char* kLayouts[] = {"Retail", "Minimal", "Streamer", "Custom 1", "Custom 2", "Custom 3"};
+    static constexpr int kBuiltIn = 3, kCustom = 3, kLayoutCount = kBuiltIn + kCustom;
+    static constexpr int kElements = static_cast<int>(assets::kHudElements);
+
+    // A built-in layout. Minimal: everything at 80 %. Streamer: the bottom-right corner kept free (a facecam's usual place): the
+    // leaderboard and the score to beat go up to the top right.
+    static assets::HudLayout preset(int layout) {
+        assets::HudLayout l;
+        if (layout == 1) for (auto& p : l.at) p.scale = .8f;
+        if (layout == 2) {
+            l[assets::HudElement::leaderboard].y = -532.f;   // 572 -> 40
+            l[assets::HudElement::score_to_beat].y = -270.f; // 428 -> 158, under it
+        }
+        return l;
+    }
+    // A custom layout as saved: "key=x,y,scale;..." for each element off its retail place.
+    static std::string encode(const assets::HudLayout& l) {
+        std::string out;
+        for (const auto& info : assets::hud_elements()) {
+            const auto& p = l[info.id];
+            if (p == assets::HudPlacement{}) continue;
+            if (!out.empty()) out += ';';
+            out += std::string(info.key) + '=' + number_text(p.x) + ',' + number_text(p.y) + ',' + number_text(p.scale);
+        }
+        return out;
+    }
+    static assets::HudLayout decode(const std::string& text) {
+        assets::HudLayout l;
+        std::istringstream in(text);
+        for (std::string item; std::getline(in, item, ';');) {
+            const auto eq = item.find('=');
+            if (eq == std::string::npos) continue;
+            const auto element = assets::hud_element_by_key(item.substr(0, eq));
+            if (!element) continue;
+            float v[3]{0.f, 0.f, 1.f};
+            std::istringstream values(item.substr(eq + 1));
+            std::string part;
+            for (int i = 0; i < 3 && std::getline(values, part, ','); ++i) {
+                const float f = std::strtof(part.c_str(), nullptr);
+                if (std::isfinite(f)) v[i] = f;
+            }
+            l[*element] = {v[0], v[1], std::clamp(v[2], assets::kHudMinScale, assets::kHudMaxScale)};
+        }
+        return l;
+    }
+
+    void start() override {
+        layout_ = std::clamp(static_cast<int>(std::lround(storage.number("layout", 0))), 0, kLayoutCount - 1);
+        snap_ = storage.flag("snap", true);
+        for (int c = 0; c < kCustom; ++c) custom_[c] = decode(storage.text("custom" + std::to_string(c + 1), ""));
+        apply();
+        assets::HostSettingRow edit;
+        edit.title = "Edit Layout";
+        edit.activate = [this] { open_editor(); };
+        assets::HostSettingRow reset;
+        reset.title = "Reset Layout";
+        reset.activate = [this] {
+            if (layout_ >= kBuiltIn) { custom_[layout_ - kBuiltIn] = {}; say(std::string(kLayouts[layout_]) + " reset"); }
+            else layout_ = 0; // a built-in one cannot change: back to Retail
+            save(); apply();
+            ++assets::host_settings().values_revision;
+        };
+        screens.push_back(screen("movable-hud", "Movable HUD", {
+            selector_row("Layout", [] { return std::vector<std::string>(std::begin(kLayouts), std::end(kLayouts)); },
+                         [this] { return layout_ + 1; },
+                         [this](int i) { layout_ = std::clamp(i - 1, 0, kLayoutCount - 1); save(); apply(); }),
+            std::move(edit),
+            toggle_row("Snap to Edges", [this] { return snap_; }, [this](bool on) { snap_ = on; save(); }),
+            std::move(reset),
+        }));
+    }
+    void stop() override {
+        if (editing_) close_editor();
+        assets::set_hud_layout({});
+    }
+    void frame(double dt) override {
+        if (editing_) edit(std::clamp(dt, 0.0, 0.1));
+    }
+
+private:
+    int layout_ = 0;
+    bool snap_ = true;
+    std::array<assets::HudLayout, kCustom> custom_{};
+    // the editor
+    bool editing_ = false;
+    int selected_ = 0, target_ = 0; // the element picked; the custom layout being edited
+    std::string from_;              // the built-in layout it started from ("" = itself)
+    assets::HudLayout work_;
+    std::array<assets::HudPlacement, assets::kHudElements> raw_{}; // where the stick / mouse put each one (before snapping)
+    bool dragging_ = false, mouse_was_down_ = false, was_moving_ = false;
+    std::array<float, 2> drag_from_{}, drag_start_{};
+    double dpad_held_ = 0;
+    std::optional<float> guide_x_, guide_y_;
+
+    assets::HudLayout chosen() const { return layout_ < kBuiltIn ? preset(layout_) : custom_[static_cast<std::size_t>(layout_ - kBuiltIn)]; }
+    void apply() const { assets::set_hud_layout(chosen()); }
+    void save() {
+        storage.set("layout", static_cast<double>(layout_));
+        storage.set("snap", snap_);
+        for (int c = 0; c < kCustom; ++c) storage.set("custom" + std::to_string(c + 1), encode(custom_[c]));
+        storage.save();
+    }
+    static assets::HudElement element(int i) { return static_cast<assets::HudElement>(std::clamp(i, 0, kElements - 1)); }
+    // an element's box as the editor shows it, where the work layout puts it: its retail box and what it drew (a measured element: the
+    // two together, so a trick display showing only its stance tag keeps its whole box; the others: what it drew, else the retail box)
+    std::array<float, 4> box(int i, const assets::HudPlacement& p) const {
+        const auto e = element(i);
+        auto b = assets::hud_retail_box(e);
+        if (const auto drawn = assets::hud_drawn(e)) {
+            const auto& d = drawn->box;
+            if (!assets::hud_element_info(e).measured) b = d;
+            else {
+                const float x1 = std::max(b[0] + b[2], d[0] + d[2]), y1 = std::max(b[1] + b[3], d[1] + d[3]);
+                b[0] = std::min(b[0], d[0]);
+                b[1] = std::min(b[1], d[1]);
+                b[2] = x1 - b[0];
+                b[3] = y1 - b[1];
+            }
+        }
+        return assets::hud_place_box(e, b, p);
+    }
+
+    void open_editor() {
+        if (layout_ < kBuiltIn) { target_ = 0; from_ = kLayouts[layout_]; work_ = preset(layout_); }
+        else { target_ = layout_ - kBuiltIn; from_.clear(); work_ = custom_[static_cast<std::size_t>(target_)]; }
+        raw_ = work_.at;
+        editing_ = true;
+        dragging_ = was_moving_ = false;
+        mouse_was_down_ = true; // a click already down (the menu's) does not grab
+        selected_ = 0;
+        for (int i = 0; i < kElements; ++i)
+            if (const auto d = assets::hud_drawn(element(i)); d && d->now) { selected_ = i; break; } // the first one on screen
+        say("Edit Layout: " + std::string(kLayouts[kBuiltIn + target_]) + (from_.empty() ? "" : " from " + from_));
+        assets::set_hud_layout(work_);
+        publish();
+    }
+    void close_editor() {
+        editing_ = false;
+        dragging_ = false;
+        assets::set_hud_editor_view({});
+        apply();
+    }
+
+    // Keeps 24 units of the box on screen; while it is being moved (or sized) snaps its left edge, centre or right edge (top, middle,
+    // bottom) to the screen edges, the safe frame (7.5 %, the retail HUD's margin: main.apt k_SafeFrameLeft 96 of 1280) or the middle,
+    // within 10 units. The stick / mouse position is kept apart from the snapped one, so a move goes on past a line.
+    void place(int i, bool moving) {
+        auto& raw = raw_[static_cast<std::size_t>(i)];
+        const float w = assets::hud_view_width();
+        guide_x_.reset(); guide_y_.reset();
+        const auto keep_on_screen = [&](assets::HudPlacement& q) {
+            constexpr float keep = 24.f;
+            const auto b = box(i, q);
+            if (b[0] + b[2] < keep) q.x += keep - (b[0] + b[2]);
+            if (b[0] > w - keep) q.x -= b[0] - (w - keep);
+            if (b[1] + b[3] < keep) q.y += keep - (b[1] + b[3]);
+            if (b[1] > 720.f - keep) q.y -= b[1] - (720.f - keep);
+        };
+        keep_on_screen(raw);
+        auto p = raw;
+        const auto b = box(i, p);
+        if (snap_ && moving) {
+            const auto snap_axis = [](float start, float size, std::initializer_list<float> lines, std::optional<float>& guide) {
+                float best = 10.f, move = 0.f;
+                for (const float line : lines)
+                    for (const float at : {start, start + size * .5f, start + size}) {
+                        const float d = line - at;
+                        if (std::abs(d) < best) { best = std::abs(d); move = d; guide = line; }
+                    }
+                return move;
+            };
+            p.x += snap_axis(b[0], b[2], {0.f, .075f * w, w * .5f, w - .075f * w, w}, guide_x_);
+            p.y += snap_axis(b[1], b[3], {0.f, 54.f, 360.f, 666.f, 720.f}, guide_y_);
+            keep_on_screen(p);
+        }
+        work_.at[static_cast<std::size_t>(i)] = p;
+    }
+
+    void edit(double dt) {
+        const auto& pad = game->pad;
+        if (game->pressed(kB)) { say("Edit Layout cancelled"); close_editor(); return; }
+        if (game->pressed(kA)) {
+            custom_[static_cast<std::size_t>(target_)] = work_;
+            layout_ = kBuiltIn + target_;
+            save();
+            say("Edit Layout saved to " + std::string(kLayouts[layout_]));
+            close_editor();
+            return;
+        }
+        // another element picked: the last one keeps where it snapped to
+        const auto pick = [&](int i) {
+            if (i == selected_) return;
+            raw_[static_cast<std::size_t>(selected_)] = work_.at[static_cast<std::size_t>(selected_)];
+            selected_ = i;
+        };
+        if (game->pressed(kRightBumper)) { pick((selected_ + 1) % kElements); dragging_ = false; }
+        if (game->pressed(kLeftBumper)) { pick((selected_ + kElements - 1) % kElements); dragging_ = false; }
+        auto& raw = raw_[static_cast<std::size_t>(selected_)];
+        if (game->pressed(kY)) {
+            raw = {};
+            was_moving_ = false; // (a move that ends here does not keep its old place over the reset)
+            say(std::string(assets::hud_element_info(element(selected_)).name) + " back to its retail place");
+        }
+        if (game->pressed(kX)) { snap_ = !snap_; save(); }
+        // the left stick: up to 480 units a second, squared for fine moves near the middle
+        const auto stick = [](float v) { const float a = std::abs(v); return a < .24f ? 0.f : std::copysign((a - .24f) / .76f, v); };
+        const float sx = stick(pad.move_x), sy = stick(pad.move_y);
+        raw.x += static_cast<float>(480.0 * dt) * sx * std::abs(sx);
+        raw.y -= static_cast<float>(480.0 * dt) * sy * std::abs(sy);
+        // the D-pad: one unit a press, held: 60 a second after 0.3 s
+        const int dx = (game->down(kRight) ? 1 : 0) - (game->down(kLeft) ? 1 : 0), dy = (game->down(kDown) ? 1 : 0) - (game->down(kUp) ? 1 : 0);
+        if (dx || dy) {
+            if (game->pressed(kRight) || game->pressed(kLeft) || game->pressed(kDown) || game->pressed(kUp)) { raw.x += dx; raw.y += dy; dpad_held_ = 0; }
+            else if ((dpad_held_ += dt) > .3) { raw.x += static_cast<float>(60.0 * dt) * dx; raw.y += static_cast<float>(60.0 * dt) * dy; }
+        } else dpad_held_ = 0;
+        // size: RT bigger, LT smaller (x2.5 a second at full pull)
+        const float grow = (static_cast<float>(pad.right_trigger) - static_cast<float>(pad.left_trigger)) / 255.f;
+        if (std::abs(grow) > .1f) raw.scale = std::clamp(raw.scale * std::exp(grow * .9163f * static_cast<float>(dt)), assets::kHudMinScale, assets::kHudMaxScale);
+        // the mouse: a click picks the smallest box under it (the picked one first) and drags it
+        if (pad.pointer) {
+            const auto [px, py] = *pad.pointer;
+            if (pad.pointer_down && !mouse_was_down_) {
+                int hit = -1;
+                float area = 1e12f;
+                for (int i = 0; i < kElements; ++i) {
+                    const auto b = box(i, work_.at[static_cast<std::size_t>(i)]);
+                    if (px < b[0] || py < b[1] || px > b[0] + b[2] || py > b[1] + b[3]) continue;
+                    const float a = i == selected_ ? 0.f : b[2] * b[3];
+                    if (a < area) { area = a; hit = i; }
+                }
+                if (hit >= 0) {
+                    pick(hit);
+                    dragging_ = true;
+                    drag_from_ = {px, py};
+                    drag_start_ = {raw_[static_cast<std::size_t>(hit)].x, raw_[static_cast<std::size_t>(hit)].y};
+                }
+            } else if (pad.pointer_down && dragging_) {
+                auto& r = raw_[static_cast<std::size_t>(selected_)];
+                r.x = drag_start_[0] + px - drag_from_[0];
+                r.y = drag_start_[1] + py - drag_from_[1];
+            }
+        }
+        if (!pad.pointer_down) dragging_ = false;
+        mouse_was_down_ = pad.pointer_down;
+        // snapping works while the element moves; where it snapped to is kept when the move ends
+        const bool moving = sx != 0.f || sy != 0.f || dx || dy || dragging_ || std::abs(grow) > .1f;
+        if (was_moving_ && !moving) raw_[static_cast<std::size_t>(selected_)] = work_.at[static_cast<std::size_t>(selected_)];
+        was_moving_ = moving;
+        for (int i = 0; i < kElements; ++i) {
+            if (i == selected_) place(i, moving);
+            else work_.at[static_cast<std::size_t>(i)] = raw_[static_cast<std::size_t>(i)];
+        }
+        assets::set_hud_layout(work_);
+        publish();
+    }
+
+    void publish() {
+        assets::HudEditorView v;
+        v.open = true;
+        for (int i = 0; i < kElements; ++i) {
+            const auto e = element(i);
+            const auto drawn = assets::hud_drawn(e);
+            v.boxes.push_back({box(i, work_.at[static_cast<std::size_t>(i)]), std::string(assets::hud_element_info(e).name), i == selected_,
+                               drawn && drawn->now});
+        }
+        const auto& p = work_.at[static_cast<std::size_t>(selected_)];
+        const auto& name = assets::hud_element_info(element(selected_)).name;
+        v.title = std::string(name) + " (" + std::to_string(selected_ + 1) + " of " + std::to_string(kElements) + ")";
+        char detail[160];
+        std::snprintf(detail, sizeof detail, "%s%s%s   Moved %+d, %+d   Size %d %%   Snap to Edges %s", kLayouts[kBuiltIn + target_],
+                      from_.empty() ? "" : ", from ", from_.c_str(), static_cast<int>(std::lround(p.x)), static_cast<int>(std::lround(p.y)),
+                      static_cast<int>(std::lround(p.scale * 100.f)), snap_ ? "On" : "Off");
+        v.detail = detail;
+        v.help = "LB / RB  Pick     Left Stick, D-pad or Mouse  Move     LT / RT (- / +)  Size     Y  Reset     X  Snap     A  Save     B  Cancel";
+        v.guide_x = guide_x_;
+        v.guide_y = guide_y_;
+        assets::set_hud_editor_view(std::move(v));
+    }
+};
+
 struct Entry {
     ModInfo info;
     std::unique_ptr<Mod> (*make)();
@@ -2681,6 +2994,13 @@ const std::vector<Entry>& entries() {
             "pauses, and the now-playing popup shows the Windows track. The game's own soundtrack is muted while it runs (Game "
             "Settings > Mods > Media Controls). Starts off.",
             make_mod<MediaControls>, false);
+        add("movable-hud", "movable_hud", "Movable HUD", "1.0.0",
+            "Move and size every part of the gameplay HUD: the trick display, trick analyser, manual meter, timer, score to beat, "
+            "leaderboard, 3-2-1, centre messages, S.K.A.T.E. trick column, Hall of Meat score, online event log and voting, FPS counter, "
+            "save icon and controller cam. Game Settings > Mods > Movable HUD > Edit Layout: LB / RB pick an element, the left stick, "
+            "D-pad or mouse move it, LT / RT size it, Y puts it back, X snaps to the screen edges, A saves. Layouts: Retail, Minimal "
+            "and Streamer, and three of your own.",
+            make_mod<MovableHud>);
         add("party-play-plus", "party_play_plus", "Better Party Play", "2.0.0", // id / config key kept: saved choices and configs stay valid
             "Party Play for 1 to 4 players (1 to start with), with The Legend (your own skater: your look, gestures, stance and style) as every player's first skater. The Party Play setup page also sets the difficulty (Easy, Normal or Hardcore physics), for a 1-Up the round (All Rounds or one round), whether to play the cutscenes, and each player's name (A on a player): the game says the names instead of Player 1 to 4. 1-Up works with one player, there is no 3-2-1 before a run (3-2-1 Countdown brings it back), LB + D-pad Up resets the round, and Press A to Start (on) keeps the ready screen between turns. The cutscenes, the 3-2-1, the ready screen, difficulty and names are kept, and are on Game Settings > Mods > Better Party Play too.", make_mod<PartyPlayPlus>);
         add("realistic-mod", "realistic_mod", "Realistic Mod", "1.0.0",

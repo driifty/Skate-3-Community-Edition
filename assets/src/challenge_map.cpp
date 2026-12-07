@@ -695,6 +695,17 @@ bool PauseFrontEnd::push_overlay(std::string_view row) {
     return true;
 }
 
+bool PauseFrontEnd::pop_overlay(std::string_view row) {
+    const auto found = screens_.find(row);
+    if (found == screens_.end() || !found->second || state_ != State::screen || current_ != found->second || under_.empty()) return false;
+    current_->close();
+    current_ = under_.back();
+    under_.pop_back();
+    pop_to_world_ = false;
+    events.push_back("FE pop " + std::string(row) + " (overlay, by the host)");
+    return true;
+}
+
 bool PauseFrontEnd::push_crossbar_popup(std::string_view row) {
     const auto found = screens_.find(row);
     if (found == screens_.end() || !found->second || state_ != State::crossbar) return false;

@@ -1,5 +1,6 @@
 #include "skate3/assets/apt_renderer.hpp"
 #include "skate3/assets/apt_script.hpp"
+#include "skate3/assets/hud_layout.hpp"
 #include <algorithm>
 #include <bit>
 #include <cctype>
@@ -875,6 +876,10 @@ void set_apt_hud_palette(const AptHudPalette& palette) {
     AptHudPalette p = palette;
     if (p.text > 0xFFFFFF) p.text = 0xFFFFFF;
     if (p.glow > 0xFFFFFF) p.glow = 0xFFFFFF;
+    for (auto& box : p.name_boxes) {
+        if (box > 0xFFFFFF) box = 0xFFFFFF;
+        if (box < AptHudPalette::box_transparent) box = -1;
+    }
     p.glow_strength = std::clamp(p.glow_strength, 0, 10);
     hud_palette_state() = p;
     publish_palette(p);
@@ -904,7 +909,11 @@ bool theme_movie(std::string_view source) {
 void AptPlayer::render(std::vector<render::UiVertex>& vertices, std::vector<render::UiBatch>& batches) const {
     const AptHudPalette palette = hud_colours ? apt_hud_palette() : AptHudPalette{};
     const bool theme = palette.glow >= 0 && theme_movie(movie_->asset->source);
+    const auto first = vertices.size();
     emit(*root_, AptMatrix{}, AptColourTransform{}, vertices, batches, palette, theme ? PaletteLayer::theme : PaletteLayer::authored);
+    // ==== Movable HUD ==== a gameplay HUD movie's drawing goes where the layout puts its element (assets/hud_layout.hpp)
+    if (hud_layout)
+        if (const auto element = hud_element_for_movie(movie_->asset->source)) place_hud_vertices(*element, vertices, first);
 }
 
 void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, const AptColourTransform& parent_colour,
@@ -956,7 +965,24 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
     // The root has no placement; it moves only once a script sets it (HUD movies shift mScreen, their root, by
     // _global.Screen_EdgeOffset: 0 at 16:9, so 16:9 is unchanged).
     const AptMatrix m = is_root && !inst.script_matrix_ ? parent_matrix : concatenate(parent_matrix, inst.matrix_);
-    const AptColourTransform colour = is_root ? parent_colour : parent_colour.then(inst.colour_);
+    AptColourTransform colour = is_root ? parent_colour : parent_colour.then(inst.colour_);
+    // ==== online name colour ==== a host's colour over this instance and its subtree (colour_overrides): its RGB replaces the
+    // transforms' (unless below 0), its alpha multiplies theirs (0: transparent, not drawn)
+    const auto* const forced_before = forced_colour_;
+    for (const auto& [target, rgba] : colour_overrides)
+        if (target == &inst) forced_colour_ = &rgba;
+    struct RestoreForced {
+        const std::array<float, 4>*& slot;
+        const std::array<float, 4>* value;
+        ~RestoreForced() { slot = value; }
+    } restore_forced{forced_colour_, forced_before};
+    if (forced_colour_) {
+        const auto& f = *forced_colour_;
+        if (f[0] >= 0.f)
+            for (std::size_t c = 0; c < 3; ++c) { colour.mul[c] = f[c]; colour.add[c] = 0.f; }
+        colour.mul[3] *= f[3];
+        colour.add[3] *= f[3];
+    }
     if (colour.mul[3] <= 0.f && colour.add[3] <= 0.f) return;
     const float stage_w = static_cast<float>(std::max(1u, movie_->asset->width));
     const float stage_h = static_cast<float>(std::max(1u, movie_->asset->height));

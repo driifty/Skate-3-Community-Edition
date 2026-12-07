@@ -105,7 +105,9 @@ the same tick order, so turns, scores and results come out of the shared run.
   tick; a tick runs once every pacing player's facts for it are in); once `AI.RepositionAI(..., setCamera = true)`
   names a turn player, that player and any player being teleported. Both flags are set at the call, as the Rust
   port's `challenge/natives.rs` does. FOUND: Skate 3's `1up` graph switches turns with `Online.SwitchCamera` only, so
-  in 1-Up every player paces every tick. A player that begins to pace again starts a new stint.
+  in 1-Up every player paced every tick UNTIL 2026-12-07: since then a 1-Up's turn player is the one
+  `HUD2.LeaderboardSetTurn` names, as the Rust port has it since its 0.3.5 ("The 1-Up's turn player" below). A player that
+  begins to pace again starts a new stint.
 - Script random numbers: `Sk8::Random::RandValue` as the Rust port has it (six words, add with carry), seeded from
   the Challenge reset's seed: every game draws the same start player and bonus objective.
 - Sync points: `spot_battle` and `hall_of_meat` call `Online.OnlineChallengeRoundSyncPoint(round, location)` in
@@ -915,6 +917,17 @@ update ... after a run and it should also expand to fit more score", "it keeps f
   numerator and the separator left of the denominator). "123,456 / 98,765 pts" fits inside it; ten-digit scores run past its
   left end, as they would in TU3. A host widening was tried (x-scaling that shape) and dropped: the visible box did not move,
   so it is drawn by something else. What the user saw ("15,902 / 15", a best that looked cut off) was the formatting bug.
+- **The 1-Up's score to beat (2026-12-07, branch online-sync; user: "its not changing the score to beat thing on the hud
+  after switching rounds", "person A hits 30,252, player b ... it should say 0/30,252 at the start").** The hold above
+  released B only when the bar hid. A 1-Up keeps the bar up for a whole round: its setup_run (each run) calls
+  DPOSetTitle, DPOSetParams(0, the round's best) and HUD2.Show(group, 15, true) again while the bar is up, and hides it
+  only at end_round (traced headless: Show 15 true at every setup_run, false at end_round; a Session Spot shows it at
+  challenge_running and hides it at end_turn). So the bar kept the B of the round's first run ("Set a Score", 0) for
+  every later run. Now `ChallengeHud::Dpo::show_serial` counts HUD2.Show(…, 15, true) calls (also while shown) and
+  main.cpp's hold lasts one showing: a new showing takes the current B. A Session Spot's run still holds its best.
+  Checked: `skate3_challenge_lab ... 1up_univ_01 --party 3 --one-up-online` (ctest online_one_up_turn) now also fails
+  unless every run shows the bar again and the bar's B at the run's start is vars.RoundBestScore: "to beat 0 5000 5000"
+  each round. Party Play never held B (no change there).
 - **Auto start**: off by default (above, "Challenges"). **The object dropper**: no quick-menu row, LB + B refused and an open
   world spawner closed while in an online game (props are this game's own; nobody else would see them).
 
@@ -1283,7 +1296,7 @@ spot-battle-infinite-rounds / spot-battle-joining / one-up-round-lock):
   `Online.SpotBattleHold / SpotBattleCarry / HasCarry / TakeCarry` (`Host::begin`).
 - Round Lock (a 1-Up on Skate 3's own graph): `h_lock_3A771A0DE883277C` over `setup_round`'s stateenter (the Rust port's
   `h_fix_C00A2C1293F4FB42`, verbatim but for the key) sets `CurrentStartIndex` (and `CurrentWaitIndex` where the 1-Up has
-  that wait) to the locked round, native `Online.RoundLock`; `sm::one_up_round_lock_graph`. Reset when the challenge changes.
+  that wait) to the locked round, native `Online.RoundLock`; `sm::one_up_online_graph` (until 2026-12-07 `one_up_round_lock_graph`). Reset when the challenge changes.
 - The host's rows (crossbar, Multiplayer tab): **Challenge Options** in the lobby (a popup: Infinite Rounds Off / On for a
   Spot Battle, Round Lock Off / Round 1..N for a 1-Up, N its round starts) and **End Challenge**, the first row while an
   Infinite Rounds battle plays (No / Yes, opening on No). HOST: Quit Session's icon, as Leave Challenge.
@@ -1848,6 +1861,17 @@ Left (not done): the swap still rebuilds the whole model on the game thread (Uni
 1.9 M indices, ~20 ms of the above); a first swap after a load uploads the player's own textures once more (the load's are the
 game's stored originals, the kept sources are RGBA: different bytes). A worker could prepare both.
 
+## Protocol 19: the Skate 2 Rust port's 0.3.7 (2026-12-06, branch protocol-19)
+
+The 0.3.7 release raised `PROTOCOL_VERSION` 17 -> 19 (skate2-net transport.rs); a 17 client is refused (`refuse::VERSION`) before
+the build secret matters. Wire changes taken: a lobby listing's game carries its members' nicknames (`LobbyInfo::names`, a varint
+count of at most `players`, then each nickname), server message 32 `LobbyCode` (u32, six digits, to the host), client messages 26
+`EnterChallenge` and 27 `JoinByCode` (u32), PlayNowResult codes 5..7 for Join By Code and the custom items kick (leave 12).
+Behaviour of a 0.3.7 server this game did not take part in at first: a 1-Up in play takes joiners from a participant's carry (taken
+since 2026-12-07: "Joining a 1-Up in play" below), and the host may end any challenge (ChallengeEnded then GameReset(LobbySkate)).
+RUN: two hidden clients on a local 0.3.7 server built from the tag with the release key: signed in, the items extension granted,
+the host told its lobby code, the second client's listing decoded and joined (HANDOFF.md).
+
 ## Custom items between players (2026-12-05, branch item-streaming)
 
 User (2026-12-04): "can we modify the server so that it allows the custom cosmetics to load between clients including streaming
@@ -1910,6 +1934,161 @@ this game plays as before.
   when granted, an upload in order and paced); the Rust port's `cargo test -p skate2-net` (155: the extension, every limit, a
   plain connection never sent an item message, a bad upload refused and its owner ignored, the cache).
 
+## The 1-Up's turn player and its fresh facts: the Rust port's 0.3.5 rules (2026-12-07, branch online-sync)
+
+User: "when playing online, other peoples games lagging make its so you just cant start your round, it will freeze and then
+either lose you time or just not start. seems to only be 1 up round selection only but not sure".
+
+**Cause (read from both ports, then MEASURED).** A round's ticks wait for the facts of every player who paces it ("Pacing"
+above). A turn-based round names its turn player with `AI.RepositionAI`'s setCamera; Skate 3's own `1up` graph never passes
+it (FOUND 2026-11-15, above), so this port's 1-Up had no turn player and **every player paced every tick of the whole 1-Up**.
+One player's game lagging held every other game's round. And what the turn player's own game sent while the round waited was
+sent standing pinned (the round, not the game, unpins the skater), so when the round came back it ran those ticks off, four a
+tick, against the countdown or the run timer: the turn started late, short, or was over before the skater was let go.
+That was the Skate 2 Rust port's own behaviour up to 0.3.4, which this port's round was written against. Its 0.3.5
+(`git diff v0.3.4 v0.3.5 -- crates/skate2-core/src/session/online/online_challenge.rs crates/skate2-core/src/challenge/`)
+changed it for a game that runs Skate 3's own graph (`skate3_natives::own_graph`: the 1-Up, the one game both ports run on
+that graph), and this port never took the change; against a Rust port player (the public server is 0.3.7) the two games then
+paced different players with different runs of facts, which no round survives.
+
+**The rules, as there (HOST in the sense that the Rust port made them; ported exactly, since every game of a round must agree):**
+- `HUD2.LeaderboardSetTurn(group, player, isTurn = true, exclusive = true)` names the turn player
+  (leaderboard_hud.rs `leaderboard_set_turn`: `turn_player = player`, `turn_restart = true`).
+- `HUD2.StartCountdown` and `HUD2.StartTimer` set `turn_restart` (`restart_skate3_turn`; before the group is looked up).
+- After the tick, `Round::set_contributors(next, restart)`: the turn player, where it paces the next tick, begins a NEW RUN of
+  facts (its stint + 1) even though it paced already. On its own game `produced = processed`, what it sent ahead is dropped and
+  what those facts announced is announced again; on the other games the old run's ticks no longer count.
+- Every `AI.RepositionAI` marks its player teleporting and moves it (natives.rs `ai_reposition`, teleport.rs: no "already
+  there"). This port's TU3 path skips a player teleported again to the same locator in the same state entry (Party Play's
+  INFERRED rule); while every player paced that made no difference to a 1-Up, now a 1-Up takes every call.
+- Since 0.3.5 too (script_fixes.rs `h_fix_82798540E62D81B7`): the 1-Up's `end_run` timerexpired, on `ShowLettersTimerID`, leaves
+  out the "Failed to 1-Up. You're out for this round!" / "... is out for the Round." central message and makes the three
+  seconds under it one second. The wait is in the round's ticks, so a game without it was 120 ticks behind a Rust game after
+  each such run.
+- The run timer on the HUD is shown where this game's own play stands (timers.rs `display_time`: the challenge's time less
+  `produced - processed`); the 3-2-1 shows the challenge's own time.
+
+**Here.**
+- `missions/`: `ChallengeGame::hud_turn_named(int)` / `hud_clock_started()` (defaults do nothing), called by the three HUD2
+  natives (challenge_natives.cpp); `sm::one_up_online_graph` (was `one_up_round_lock_graph`) wraps `end_run`'s timerexpired
+  (`h_run_D6052B5C5FF8304A` = the Rust source, this runtime's key) and `setup_round` (the Round Lock: `Online.RoundLock()` 0
+  leaves it as shipped), for every online 1-Up.
+- `online_challenge::Host` (`own_turn_rules()`: TU3's graph and type 32 only; a Skate 2 graph's round is as that port has it,
+  this port's own other TU3 graphs are unchanged): the hooks set `turn_` / `turn_restart_`; `set_contributors` starts the new
+  run ("tick N: player P's facts start afresh, K sent ahead"); `display_lead()` for the timer HUD (main.cpp; turn-based rounds);
+  the "local skater pinned" line says how far the game's facts ran ahead of the round while it was unpinned.
+- `online_play.hpp` GameChange: the Round Lock is dropped only when the challenge changes (the server's RequestChange and the
+  Rust port's `online_game_change`); it was dropped at every GameChange.
+- Diagnostics (HOST): `SKATE3_ONLINE_1UP_OLD_PACING=1` (every game of the round) = the 1-Up as before; `SKATE3_TEST_LAG=
+  <frame ms>[:<every seconds>:<hitch ms>]` makes a game lag; `skate3_challenge_lab <db.big> <1-Up> --party 3 --one-up-online`
+  (ctest `online_one_up_turn`): both handlers are in the graph, a turn is named and a clock started before every run, the online
+  graph ends two seconds sooner per failed run that leaves two players in the round, locked to round 2 every run starts there.
+- **Every CE player needs this build to play a 1-Up together**: an older build paces every player and waits for facts the new
+  one no longer sends.
+
+**RUN (2026-12-07; two hidden games, 60 fps, `--online-speed`, on a local 0.3.7 `skate2-server`, `1up_univ_02`; notes folder
+`ce-online-sync-tools/oneup.ps1`, report `oneup_report.py`).** A run is 1200 round ticks = 1171 frames at 61.5 Hz.
+- No lag: every player paces up to tick 183 (the intro's teleports), then one player at a time ("pacing players 2 from tick 183
+  (turn player 2)" ... "1 from tick 1884 (turn player 1)"), both for the three ticks of a turn's teleports. "player N's facts
+  start afresh, 0 sent ahead" at each countdown and each run. Each game's own runs: unpinned 1171 / 1172 frames. The two games'
+  74 state lines are the same tick for tick; both `SHUTDOWN clean`.
+- Player B's game hitching 1.5 s every 4 s (`SKATE3_TEST_LAG=0:4:1500`), the old pacing on both (`SKATE3_ONLINE_1UP_OLD_PACING=1`):
+  player A's facts ran **up to 104 ticks (1.7 s) ahead of the round** in each of its runs (the timer it saw was that far behind
+  its own time), its runs were unpinned 1225 / 1201 frames with the round stopping and catching up under it; B's own runs were
+  844 / 822 frames.
+- The same lag, the new pacing: A's runs **1172 / 1171 frames, nothing ahead of the round**, "0 sent ahead" at its starts; B's own
+  runs 1103 / 1117 frames (its own hitches still cost it its own time, and it dropped 11 ticks it had sent ahead at its first
+  turn). Same state lines on both games, both `SHUTDOWN clean`.
+- A Spot Battle with the same lag (`ots_univ_01_ol`, TU3's graph here; its rules are unchanged): the turn player already paced
+  alone there, and A's runs had nothing ahead of the round (13 ticks once, before the first sync point); same state lines on
+  both games, both `SHUTDOWN clean`.
+- The host's Round Lock in a real round (first run of it: `SKATE3_ONLINE_TEST_OPTION=2:2` on the host): the server "host set
+  the round lock to 2", both games "The host has locked every round to round 2." and "the 1-Up's rounds are locked to round 2",
+  every run starts at `_1up_univ_02_startlocator_round_2` with the other player at `_waitlocator_rnd2`; 59 state lines the same
+  on both games. NOT reproduced: the user's "round select seems to be broken if you have come from a different session" (both
+  games here were fresh ones; a session change cannot be scripted in a hidden run yet).
+- ctest -E world_query_candidate 246/246 (two new: `online_one_up_turn`, `party_play_tweaks`).
+- NOT RUN: a Rust port game as the other player (the rules are its own sources' and its unit test
+  `a_turn_that_begins_starts_its_players_facts_afresh` describes the same stints; no tick-for-tick run against it since
+  2026-11-15), three or more players in a real round (the lab's `--one-up-online` plays three, headless), a failed run's
+  shorter wait in a real round (the test pads score nothing), the public server.
+
+**Also from 0.3.7:** a 1-Up joined in play is the next section. Still missing: a host may end any Spot Battle (`host_endable`),
+here only one under Infinite Rounds.
+
+## Joining a 1-Up in play: the Rust port's 0.3.7 (2026-12-07, branch online-sync)
+
+User: "round select seems to be broken if you have come from a different session too", then, to the offer to port this: "Yes,
+port it". (Whether this is what he saw is NOT confirmed: his run log of that session was gone and he did not say more. It was
+the one part of a 0.3.7 1-Up this game did not take part in.)
+
+**What 0.3.7 does** (its docs/evidence/one-up-joining-2026-12-06.md; server.rs `announce_joiners` / `restart_with`; the game's
+runtime.rs `one_up_join`, script_fixes.rs `ONE_UP_JOIN_SOURCE`, online_challenge.rs `encode_one_up_carry` /
+`decode_one_up_carry`). A member who joins a game while its 1-Up plays no longer waits for the 1-Up's end:
+1. The server tells the 1-Up's players (`ChallengeJoining`, as for a Spot Battle; `Game::takes_joiners`).
+2. Each player's game holds the 1-Up where the next run is set up (`setup_run`'s stateenter sets none up) and the first to get
+   there sends the 1-Up's state (`ClientMessage::Carry`). A 1-Up that is over or between rounds (`ChallengeOver`, `RoundOver`)
+   or a team 1-Up gives none and goes on.
+3. The server loads the challenge again for the players and the joiners: `ChallengeCarry(data)`, then `GameReset(LoadChallenge)`.
+4. Every game reads the state by user id for the new table, and the 1-Up it loads skips its intro (`nis_overview` goes to
+   `setup_challenge`) and ends its first `setup_round` with the state in place (`pc_one_up_restore`): each carried player's
+   letters, elimination, best score and attempt; a joiner on the most letters of the players still in, not eliminated; the
+   round's start and wait; the players still in the 1-Up; the round's order from the next run's player on, a joiner just before
+   the round's leader (it runs in this round, against the leader's score; with no leader yet, last); the leader and the score
+   to beat. Where the leader left, or fewer than two of the round's players are left, the round starts again.
+- The carry (`ONE_UP_CARRY_VERSION` 2; its first byte tells it from a Spot Battle's 1): u8 2, varint start, varint wait, u8
+  restarted, u8 n + n x (u64 user id, u8 letters, u8 eliminated, zigzag best, u8 attempted), u8 n + n x u64 (the players still
+  in), u8 n + n x u64 (the round from the next run), u8 has_leader [u64 user id, zigzag score].
+
+**Before this port** this game took part in none of it for a 1-Up: it sent no state (among CE players the joiner waited for
+the 1-Up's end), and when a Rust port player's game sent one it read it as a Spot Battle's, dropped it and started the 1-Up
+at round 1 with nobody's letters, while that player's game went on from the carried round: two different 1-Ups under one
+round.
+
+**Here (ported exactly; every game of the round must agree).**
+- `online/` `OneUpCarry`, `encode_one_up_carry`, `decode_one_up_carry` (protocol.hpp / .cpp); ctest `online_net` has the Rust
+  port's three tests of them (the same table, a joiner before the leader / with no leader / the leader gone, bytes that are no
+  such state) and the bytes of one carry.
+- `missions/src/skate2_challenge.cpp` `kOneUpJoinSource`: `ONE_UP_JOIN_SOURCE` verbatim (`pc_one_up_setup_round`,
+  `pc_one_up_restore`), `pc_one_up_capture` (= runtime.rs `capture_one_up`), `pc_one_up_table` (= `one_up_table`) and the three
+  wrappers `h_join_<setup_run CDDBC4FEB37B7AB5 / nis_overview 05E32F9BB8DEF2DD / setup_round 3A771A0DE883277C>`;
+  `sm::one_up_online_graph` adds them after the Round Lock's (setup_round's handler is then the join's wrapper, which runs the
+  lock's inside). Natives the game provides: `Online.OneUpHold` (1 held, 2 a player waits, 0 go on), `Online.OneUpCarry(table)`
+  (true when it was a state and is taken), `Online.HasCarry`, `Online.TakeCarry`.
+- `tools/deck_viewer/online_one_up_carry.hpp`: the capture's table to an `OneUpCarry` (a row for every player of the round,
+  every listed player one of them) and a decoded one to the table `pc_one_up_table` reads.
+- `online_challenge::Host`: `one_up_join_` (a 1-Up on TU3's graph that has the three handlers); `joining()` arms it as it does a
+  Spot Battle's; `one_up_carry` (the 1-Up holds, "the 1-Up holds at start N for a player joining it (B bytes)", the state goes
+  out through `take_carry`); `begin` reads a carried state with `decode_one_up_carry` ("the 1-Up goes on from start N, A players
+  in it, R in the round, J joined"). The session's `ChallengeJoining` / `ChallengeCarry` / `Carry` path was already the Spot
+  Battle's and needed nothing.
+
+**RUN.**
+- Headless (`skate3_challenge_lab <db.big> 1up_univ_01 --one-up-join`, ctest `online_one_up_join`): three players (users 10,
+  20, 30); the fifth run's `setup_run` hands over a state with three rows (letters 0 1 1, start 2, the round from the next run
+  1 2 0, leader 0 on 5000) and the 1-Up then stays in `setup_run` (600 updates, no state change); 103 bytes; for the table
+  10, 20, 30, 40: joined 3, the round 1 2 3 0. The 1-Up loaded again with it: `... nis_overview -> setup_challenge ->
+  setup_round -> setup_run`, letters 0 1 1 1, the players in it 1 2 3 4, the round 2 3 4 1, start 2, leader 1 on 5000; it
+  plays to its end, 2 of its 7 runs the joiner's. `ONE_UP_JOIN OK`.
+- A real round (notes folder `ce-online-sync-tools/onejoin.ps1`: two hidden games on a local 0.3.7 `skate2-server` in
+  `1up_univ_02`, and `skate3_online_probe --join 1 --frames --load` as the member who joins: never three games at once, the
+  user's limit is two). The server: "a player waits to join challenge 1113137609", "challenge 1113137610 loading, the challenge
+  before it with 1 more, 3 in all", "started". Both games: "TurnC has joined pre-game lobby.", "a player waits to join the
+  challenge in play"; game A at its third run's `setup_run`: "tick 3445: the 1-Up holds at start 1 for a player joining it (64
+  bytes)", "sent the challenge's state"; both: "the next challenge starts from a carried state (64 bytes)", "the 1-Up goes on
+  from start 1, 3 players in it, 3 in the round, 1 joined", "started ... with 3 players". The probe sends no facts, so the new
+  1-Up waited at tick 0 until the probe left ("player 3 disconnected at tick 0"; a real joiner's game paces), then went on
+  from the carried round with the two: `nis_overview -> setup_challenge -> setup_round -> setup_run`, the next run the player's
+  whose run was next before the hold. The two games' lines of the restarted 1-Up are the same tick for tick; both
+  `SHUTDOWN clean`, 0 validation messages.
+- ctest -E world_query_candidate 247/247.
+- NOT RUN: a third real game as the joiner (so the joiner's own side, a game that loads the 1-Up with the state and takes its
+  runs, ran only headless), a Rust port game as a player or as the joiner (its sources are the ones ported; no 0.3.7 build of
+  that game is on this PC), a join while a run is being skated by hand, the public server.
+- Seen in that run and left: while a round waits at a tick for a player who sends none (here 72 s), a game that paces goes
+  on sending its facts, and when the round runs again it works through them four a tick (4476 ticks here, about 18 s); the
+  Rust port does the same.
+
 ## Not done / open
 
 - How a Skate 2 Rust game DRAWS this port's skater was not seen (its capture mode cannot be used online): it takes
@@ -1945,8 +2124,8 @@ User: "there is no skate school location in online", then "also add the skate 1 
   (data/boundary/freeskate_sksc_hub.xml): the "Back to the top" teleporters at the bottom of its runs lie at or past its edge. San Van has none.
 - **Tried and dropped:** the locators of Skate 1's own `freeskate` challenges (`skate1_free_skate_starts`). Elementary School's has no
   ground under it and X Games' hangs over an out-of-bounds surface: both sent the skater back to the previous place.
-- **Server version.** The Rust port's 0.3.7 raised PROTOCOL_VERSION to 19; this port still sends 17, so a 0.3.7 server refuses it
-  (refuse code 1, "Your game doesn't match the server's version"; RUN against a local build of a397ddc). Not changed here. The runs
+- **Server version.** The Rust port's 0.3.7 raised PROTOCOL_VERSION to 19; this branch sent 17 before it took GitHub main 35adf9f9 (protocol 19), so a 0.3.7 server refused it
+  (refuse code 1, "Your game doesn't match the server's version"; RUN against a local build of a397ddc). The runs
   below used a local server built from that repository's c241022 (protocol 17 with the item extension) and a throwaway key.
 - RUN (hidden, University start): the Freeskate tab with both rows, in and out of a session; Skate School joined by two players, each
   drawn for the other, panel "Skate School"; a host alone moved the session Skate School -> San Van (Zen Plaza) -> Downtown; two

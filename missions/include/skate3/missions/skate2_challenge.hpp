@@ -157,7 +157,16 @@ ChallengeGraphCode skate2_port_graph(const Skate2OnlineChallenge&, bool skate2_h
 // keys that are not).
 // ==== online 0.3.6 ==== Skate 3's own 1-Up graph with the host's Round Lock (the Skate 2 Rust port's h_fix_C00A2C1293F4FB42 over
 // its setup_round stateenter, reading the native Online.RoundLock()); nullopt when the graph has no such handler.
-std::optional<ChallengeGraphCode> one_up_round_lock_graph(const ChallengeGraphCode& graph);
+// ==== online 1-Up turn ==== (2026-12-07) and that port's end_run correction since 0.3.5 (h_fix_82798540E62D81B7 over the graph's
+// end_run timerexpired: a failed run's "out for this round" message and its three seconds are left out), which every game of an
+// online 1-Up runs, the lock or not (Online.RoundLock() 0 leaves setup_round as it is). `end_run` / `round_lock`: whether the
+// graph has each handler; nullopt when it has neither.
+// ==== online 0.3.7 1-Up join ==== and, where the graph has its setup_run / nis_overview / setup_round stateenters (`join`),
+// that port's 1-Up join in play (ONE_UP_JOIN_SOURCE and its runtime.rs one_up_join): setup_run holds for a player waiting to
+// join and hands the 1-Up's state to the native Online.OneUpCarry (Online.OneUpHold says when), and a 1-Up loaded with a
+// carried state (Online.HasCarry / TakeCarry) skips its intro and ends its first setup_round with that state in place. The
+// game that runs the graph provides those four natives and Online.RoundLock.
+std::optional<ChallengeGraphCode> one_up_online_graph(const ChallengeGraphCode& graph, bool* end_run = nullptr, bool* round_lock = nullptr, bool* join = nullptr);
 // ==== online 0.3.6 ==== Skate 3's own Spot Battle graph with Infinite Rounds' end and the join in play (the Skate 2 Rust port's
 // END_SOURCE / JOIN_SOURCE over its countdown / setup / reset stateenter, the natives Online.SpotBattleHold / SpotBattleCarry /
 // HasCarry / TakeCarry, pc_end_spot_battle_now); nullopt when one of those handlers is missing. Party Play uses the end alone.

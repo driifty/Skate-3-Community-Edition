@@ -13,6 +13,7 @@
 #include "skate3/assets/big_archive.hpp"
 #include "skate3/assets/apt_renderer.hpp"
 #include "skate3/assets/host_graphics.hpp"
+#include "skate3/assets/hud_layout.hpp" // ==== Movable HUD ====
 #include "ce_mods_icon.hpp"
 #include "ce_challenge_options_icon.hpp"
 #include "skate3/assets/other_panel_art.hpp" // ==== Game Settings > Mods > Other ==== the card's art
@@ -659,6 +660,7 @@ public:
             return pause_fe->open_party_map();}
         return pause_fe->open_screen(row);}
     assets::OptionsScreen* options_screen()const{return options_;} // HOST mod: the HUD colour check (verify-hud-colours)
+    bool name_box_preview_shown()const{return name_box_preview_&&name_box_preview_->showing();} // ==== online name colour boxes ==== (tests)
     // 825C9F88: FE state 54 pushed OVER the editor (state 53), which stays open under it and is the current screen again when 54
     // pops (PopState, then the editor's SetMode(E+528)): no pause menu in between.
     bool open_quick_menu(){return quick_menu_&&(pause_fe->push_overlay("ObjectQuickMenu")||pause_fe->open_screen("ObjectQuickMenu"));}
@@ -1382,7 +1384,15 @@ public:
         std::cout<<"DEMO_EDITOR render settings "<<(render_over_editor_?"open":"could not open")<<'\n';
         return render_over_editor_;
     }
-    void close_render_settings(){if(render_over_editor_&&options_&&options_->is_open())pause_fe->input(assets::FeInput::back);}
+    // (user 2026-12-06: "there still a bug where it get stuck at the end of rendering") The settings close as the render starts: B on
+    // their page only went back a page and left them up, so the editor got no pad when the render was over and its "Video saved"
+    // popup could not be answered with A. Popped from the front end now; B as before where that cannot be done.
+    void close_render_settings(){
+        if(!render_over_editor_)return;
+        if(pause_fe->pop_overlay("GameSettings"))render_over_editor_=false;
+        else if(options_&&options_->is_open())pause_fe->input(assets::FeInput::back);
+        if(!(options_&&options_->is_open()))render_over_editor_=false;
+    }
     bool render_settings_open()const{return render_over_editor_;}
     // ==== controller cam ==== (replay/editor controller_cam.hpp) the controller drawn over the replay with the inputs of the tick on
     // screen: which one (the editor's menu, Render Video's copy), the inputs (main.cpp sets them each frame; none = not drawn) and
@@ -1638,7 +1648,10 @@ public:
     bool in_crossbar()const{return pause_fe->in_crossbar();}
     void open_spawn_picker(){pause_fe->open_spawn_picker();}
     void toggle() { pause_fe->toggle(); }
-    void update_for_test(double seconds){pause_fe->update(seconds);}
+    void update_for_test(double seconds){pause_fe->update(seconds);update_name_box_preview(seconds);}
+    // test hook (mods_check): one frame of the now-playing card alone, as render() draws it (==== Movable HUD ==== its place)
+    void now_playing_frame_for_test(double seconds,std::vector<render::UiVertex>& v,std::vector<render::UiBatch>& b){
+        if(chyron){chyron->update(seconds);chyron->render(v,b);}}
     void input(assets::FeInput key){
         if(searching()){if((key==assets::FeInput::select||key==assets::FeInput::back)&&search_entry_->input(key))search_entry_->close();return;} // ==== menu search ====
         pause_fe->input(key);}
@@ -1774,6 +1787,7 @@ public:
         if(milestone_unlock_){for(const auto& cue:milestone_unlock_->sounds)dispatch_sound(cue);milestone_unlock_->sounds.clear();}
         if(teammate_unlock_){for(const auto& cue:teammate_unlock_->sounds)dispatch_sound(cue);teammate_unlock_->sounds.clear();}
         pause_vertices.clear(); pause_batches.clear();
+        assets::hud_layout_frame(); // ==== Movable HUD ==== a new frame of drawn element boxes (the layout editor's)
         // Game Settings > HUD (+0xA4): free skate hides the trick display (StartInGame 0x825D99C8 / 0x825DA2A0); other modes always show it.
         const bool hud=settings_.hud||!crossbar_model->mode().key.starts_with("FreePlay");
         // The in-game HUD is off while an FE state is up over the game: the pause stack, and (INFERRED from the retail capture: no
@@ -1896,6 +1910,8 @@ public:
         if(host_only){pause_vertices.clear();pause_batches.clear();}
         if(host_overlay&&!loading_outro)host_overlay(pause_vertices,pause_batches); // ==== TAS ==== the TAS tools' status bar and graph editor (tas/tas_screen.hpp)
         if(pause_fe->active()&&!loading_outro)render_options_grid(); // ==== Game Settings > Mods > Other ==== a two-column host screen
+        update_name_box_preview(dt); // ==== online name colour boxes ==== the leaderboard beside HUD Colours' page
+        if(!loading_outro)render_name_box_preview();
         if(pause_fe->active()&&!loading_outro&&party_setup_&&party_setup_->is_open()){ // ==== Party Play setup ==== the page, a name's entry over it
             render_settings_grid(party_setup_->grid());
             if(party_entry_&&party_entry_->is_open())party_entry_->render(pause_vertices,pause_batches);}
@@ -1960,10 +1976,15 @@ public:
             quad(fit<1.f?fit:1.f,fit<1.f?1.f:1.f/fit,1.f);
         }
         if (options_ && options_->fps_counter() && !loading_outro && !boot_black_ && !movie_overlay_ &&
-            !(replay_active() && replay_editor_.screen->clean_overlay_hidden()))
+            !(replay_active() && replay_editor_.screen->clean_overlay_hidden())) {
+            const auto first = pause_vertices.size();
             render_fps_counter(viewer.frames_per_second());
-        if (!pause_fe->active() && !loading_outro && !boot_black_ && !movie_overlay_)
+            assets::place_hud_vertices(assets::HudElement::fps_counter, pause_vertices, first); // ==== Movable HUD ====
+        }
+        if (!pause_fe->active() && !loading_outro && !boot_black_ && !movie_overlay_) {
             render_lamp_editor(assets::lamp_editor_panel());
+            render_hud_layout_editor(assets::hud_editor_view()); // ==== Movable HUD ==== Edit Layout
+        }
         if(controller_only_){pause_vertices.clear();pause_batches.clear();draw_controller_cam();} // ==== controller cam ==== a video with no HUD
         viewer.set_ui_frame(pause_vertices,pause_batches);
         const auto& fe_blur=pause_fe->blur();
@@ -2519,6 +2540,11 @@ private:
         if(const auto board=load_movie("source/screens/hud2/leaderboardhud"))try{hud_leaderboard_=std::make_unique<assets::HudLeaderboardScreen>(board); // ==== Party Play ====
             hud_leaderboard_->localize=[this](std::string_view id){return localize_utf8(id);};}
             catch(const std::exception& e){std::cerr<<"HUD Leaderboard unavailable: "<<e.what()<<std::endl;}
+        if(const auto board=load_movie("source/screens/hud2/leaderboardhud"))try{ // ==== online name colour boxes ==== the menu's preview
+            name_box_preview_=std::make_unique<assets::HudLeaderboardScreen>(board);
+            name_box_preview_->localize=[this](std::string_view id){return localize_utf8(id);};
+            name_box_preview_->player()->hud_layout=false;} // (not the game's leaderboard: Movable HUD neither moves it nor reads its box)
+            catch(const std::exception& e){std::cerr<<"HUD Leaderboard preview unavailable: "<<e.what()<<std::endl;}
         if(const auto abd=load_movie("source/screens/hud2/hudabd"))try{hud_abd_=std::make_unique<assets::HudAbdScreen>(abd);configure_screen(*hud_abd_);hud_abd_->open();} // ==== Party Play ==== S.K.A.T.E.
             catch(const std::exception& e){std::cerr<<"HUD ABD unavailable: "<<e.what()<<std::endl;}
         // ==== Party Play ==== the S.K.A.T.E. / 1-Up letters, 1-Up's score to beat, Hall of Meat's bail score (research/PARTY_PLAY.md 15)
@@ -3280,7 +3306,9 @@ private:
         const auto screen=assets::apt_screen();
         if(!screen.width||!screen.height)return;
         const float aspect=static_cast<float>(screen.width)/static_cast<float>(screen.height),margin=0.06f;
+        const auto first=pause_vertices.size();
         controller_cam_.draw(controller_skin_,*controller_input_,1.f-margin/aspect,1.f-margin,0.44f,aspect,pause_vertices,pause_batches);
+        assets::place_hud_vertices(assets::HudElement::controller_cam,pause_vertices,first); // ==== Movable HUD ====
     }
     std::map<std::uint32_t, std::array<float,4>> lamp_glyph_bounds_;
     std::map<std::string,assets::AptFontBinding> pause_fonts;
@@ -3342,7 +3370,9 @@ private:
         // EnableLoadingTag does nothing while the save tag is on; EnableAutoSaveTag(false) re-enables the load tag (825DF4F8)
         if(loading_screen)loading_screen->set_wheel_visible(!save_indicator_->visible());
     }
-    void render_save_indicator(){if(save_indicator_)save_indicator_->render(pause_vertices,pause_batches);} // on top of everything
+    void render_save_indicator(){if(save_indicator_){ // on top of everything
+        const auto first=pause_vertices.size();save_indicator_->render(pause_vertices,pause_batches);
+        if(!save_indicator_->central())assets::place_hud_vertices(assets::HudElement::save_icon,pause_vertices,first);}} // ==== Movable HUD ==== the corner one
     // ==== menu search ==== (HOST; the user, 2026-11-26: "when search is available can you add a hint somewhere on the screen") The
     // keys at the top right while the screen has a list to search (menu_search): a Tab keycap and "Search", and with a search in
     // force a Backspace keycap and "Clear search". The game's Futura Std Medium (as the FPS counter); the keycaps are light boxes
@@ -3733,6 +3763,133 @@ private:
         draw_hud_label(label, 22.f, 18.f, 24.f, true);
     }
 
+
+    // ==== online name colour boxes ==== (HUD Colours > Online Name Colour Boxes; user, 2026-12-07: "open a submenu where it shows the
+    // actual screen with a full set of from player 1-8 as we support 8 player lobbys and then allow you to change each one") while that
+    // page is open: the online leaderboard (hud2/leaderboardhud filled as the online lobby fills it: RankName, Player 1-8 in slots 0-7,
+    // Player 1 the local player and the host) at 130 %, centred in the left third of the screen beside the menu; each row's box takes
+    // the colour picked for its slot as it changes (HudLeaderboardScreen::render, AptHudPalette::name_boxes).
+    std::unique_ptr<assets::HudLeaderboardScreen> name_box_preview_;
+    bool name_box_preview_open() const {
+        for (const auto* s : {options_, mods_})
+            if (s && s->is_open() && s->host_screen_key() == "core:mods/hud-colours.name_boxes") return true;
+        return false;
+    }
+    void update_name_box_preview(double dt) { // shown while the page is open, its players and animation (the frame's FE update and tests)
+        if (!name_box_preview_) return;
+        if (!name_box_preview_open()) { if (name_box_preview_->showing()) name_box_preview_->show(false); return; }
+        assets::HudLeaderboardScreen::Data d;
+        d.layout = 11; d.party_play = false; d.online = true; d.show_players = true; d.title = "ID_FREESKATE_LOBBY";
+        for (int i = 0; i < 8; ++i) {
+            assets::HudLeaderboardScreen::Row r;
+            r.name = "#Player " + std::to_string(i + 1); r.rank = i + 1; r.value = 1; r.index = i;
+            r.highlight = i == 0; r.turn = i == 0;
+            d.rows.push_back(std::move(r));
+        }
+        d.count = 8;
+        name_box_preview_->set(d);
+        if (!name_box_preview_->showing()) name_box_preview_->show(true);
+        name_box_preview_->update(dt);
+    }
+    void render_name_box_preview() {
+        if (!name_box_preview_ || !name_box_preview_->showing()) return;
+        std::vector<render::UiVertex> v;
+        std::vector<render::UiBatch> b;
+        name_box_preview_->render(v, b);
+        if (v.empty()) return;
+        const float w = assets::hud_view_width();
+        float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+        for (const auto& p : v) {
+            if (p.colour[3] <= .02f) continue;
+            const float ux = (p.position[0] + 1.f) * w * .5f, uy = (p.position[1] + 1.f) * 360.f;
+            x0 = std::min(x0, ux); y0 = std::min(y0, uy); x1 = std::max(x1, ux); y1 = std::max(y1, uy);
+        }
+        if (!(x1 > x0 && y1 > y0)) return;
+        constexpr float scale = 1.3f;
+        const float cx = (x0 + x1) * .5f, cy = (y0 + y1) * .5f, tx = w / 3.f * .5f + 40.f, ty = 360.f;
+        const auto base = static_cast<std::uint32_t>(pause_vertices.size());
+        for (auto p : v) {
+            const float ux = (p.position[0] + 1.f) * w * .5f, uy = (p.position[1] + 1.f) * 360.f;
+            p.position[0] = 2.f * (tx + (ux - cx) * scale) / w - 1.f;
+            p.position[1] = (ty + (uy - cy) * scale) / 360.f - 1.f;
+            pause_vertices.push_back(p);
+        }
+        for (auto batch : b) { batch.first_vertex += base; pause_batches.push_back(batch); }
+    }
+    // ==== Movable HUD ==== the width draw_hud_label gives a label (Futura Std Medium), UI units
+    float hud_label_width(std::string_view label, float line_height) const {
+        const auto font = pause_fonts.find("Futura Std Medium");
+        if (font == pause_fonts.end()) return 0.f;
+        const auto& metrics = font->second.metrics;
+        const float scale = line_height / std::max(1.f, metrics.line_height);
+        float pen = 0.f;
+        for (const unsigned char ch : label)
+            if (const auto* glyph = metrics.mapped_glyph(ch)) pen += glyph->advance * scale;
+        return pen;
+    }
+    // ==== Movable HUD ==== the layout editor over the held game (assets::hud_editor_view, the Movable HUD mod's Edit Layout): a box round
+    // every element (bright: the picked one; faint: one that is not on screen now), its name, the snap guide in use and the keys, in a card
+    // at the top (at the bottom while the picked element is up there).
+    void render_hud_layout_editor(const assets::HudEditorView& view) {
+        if (!view.open) return;
+        const float w = assets::hud_view_width();
+        using Colour = std::array<float, 4>;
+        const auto quad = [&](float x, float y, float qw, float qh, Colour c) {
+            const auto first = static_cast<std::uint32_t>(pause_vertices.size());
+            constexpr int corners[6][2]{{0,0},{1,0},{1,1},{0,0},{1,1},{0,1}};
+            for (const auto& k : corners) {
+                render::UiVertex v;
+                v.position[0] = 2.f * (x + qw * k[0]) / w - 1.f;
+                v.position[1] = (y + qh * k[1]) / 360.f - 1.f;
+                v.texture = 0xffffffffu;
+                std::copy(c.begin(), c.end(), v.colour);
+                pause_vertices.push_back(v);
+            }
+            pause_batches.push_back({first, 6, false});
+        };
+        const auto outline = [&](const std::array<float, 4>& b, float t, Colour c) {
+            quad(b[0] - t, b[1] - t, b[2] + 2 * t, t, c);
+            quad(b[0] - t, b[1] + b[3], b[2] + 2 * t, t, c);
+            quad(b[0] - t, b[1], t, b[3], c);
+            quad(b[0] + b[2], b[1], t, b[3], c);
+        };
+        constexpr Colour ink{.025f, .033f, .045f, .85f}, edge{.31f, .77f, .84f, 1.f}, pick{.31f, .77f, .84f, .16f},
+            shown{.92f, .95f, .97f, .75f}, hidden{.92f, .95f, .97f, .35f}, guide{1.f, .82f, .2f, .95f};
+        const auto name_tag = [&](const assets::HudEditorBox& b, float opacity) {
+            const float tw = hud_label_width(b.name, 15.f);
+            const float x = std::clamp(b.box[0], 2.f, std::max(2.f, w - tw - 10.f));
+            const float y = b.box[1] >= 24.f ? b.box[1] - 22.f : b.box[1] + b.box[3] + 4.f;
+            quad(x - 1.f, y, tw + 10.f, 20.f, {ink[0], ink[1], ink[2], ink[3] * opacity});
+            draw_hud_label(b.name, x + 4.f, y + 2.f, 15.f, false, opacity);
+        };
+        for (const auto& b : view.boxes) {
+            if (b.selected) continue;
+            outline(b.box, 3.f, {ink[0], ink[1], ink[2], b.drawn ? .7f : .35f});
+            outline(b.box, 1.5f, b.drawn ? shown : hidden);
+            name_tag(b, b.drawn ? .9f : .55f);
+        }
+        const assets::HudEditorBox* selected = nullptr;
+        for (const auto& b : view.boxes) if (b.selected) selected = &b;
+        if (view.guide_x) quad(*view.guide_x - 1.f, 0.f, 2.f, 720.f, guide);
+        if (view.guide_y) quad(0.f, *view.guide_y - 1.f, w, 2.f, guide);
+        if (selected) {
+            quad(selected->box[0], selected->box[1], selected->box[2], selected->box[3], pick);
+            outline(selected->box, 4.f, ink);
+            outline(selected->box, 2.5f, edge);
+            name_tag(*selected, 1.f);
+        }
+        // the card: title (the element), detail (where it is), help (the keys)
+        const float card_w = std::min(w - 40.f, std::max({hud_label_width(view.title, 24.f), hud_label_width(view.detail, 17.f),
+                                                          hud_label_width(view.help, 15.f)}) + 40.f);
+        const float card_h = 84.f;
+        const bool low = selected && selected->box[1] + selected->box[3] * .5f < 230.f;
+        const float cx = (w - card_w) * .5f, cy = low ? 720.f - card_h - 18.f : 18.f;
+        quad(cx, cy, card_w, card_h, ink);
+        quad(cx, cy, card_w, 3.f, edge);
+        draw_hud_label(view.title, (w - hud_label_width(view.title, 24.f)) * .5f, cy + 9.f, 24.f);
+        draw_hud_label(view.detail, (w - hud_label_width(view.detail, 17.f)) * .5f, cy + 38.f, 17.f, false, .85f);
+        draw_hud_label(view.help, (w - hud_label_width(view.help, 15.f)) * .5f, cy + 60.f, 15.f, false, .75f);
+    }
 
     void render_lamp_editor(const assets::LampEditorPanel& panel) {
         if (panel.title.empty()) return;

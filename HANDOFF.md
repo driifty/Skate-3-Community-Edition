@@ -3,12 +3,348 @@ ONLINE: SKATE SCHOOL AND SKATE 1'S SAN VAN AS FREE SKATE LOCATIONS (2026-12-07, 
   freeskate locations aswell"). Details: research/ONLINE.md "Skate School and San Van free skates".
 - Online Challenge Map > Freeskate Locations: Skate School (one row) and San Van (22 spots, with the player's Skate 1). Keys of this
   port's own: only Community Edition players with this build meet there; no server change.
-- FOUND, NOT FIXED: the Rust port's 0.3.7 server is protocol 19, this port sends 17 and is refused. Online on a 0.3.7 server needs that port.
+- The two-player runs were before the merge of GitHub main 35adf9f9 (protocol 19), on a local protocol 17 server.
 - Checked: skate3_online_places_tests with the game data and Skate 1; hidden two-player runs on a local protocol 17 server (two players
   see each other at Skate School; the host moves the session on to San Van and Downtown).
   Two players arrived at all 22 San Van spots without a bail, then at Skate School, and both left with Quit Session.
 - San Van's player slots take free ground around the locator (skate1_free_spawn): a fixed step put player 2 in Zen's wall and on Joel's bench.
-- ctest 246/246 (-E world_query_candidate).
+- ctest -E world_query_candidate 250/250 after the merge of GitHub main 35adf9f9.
+
+CLOTH WIGGLE ON THE GAME TICK (2026-12-07, branch `playerlist-fix`, CE main session; user: "wiggle on clothing is frame rate dependent,
+  tie it to tickrate").
+- ROPA stepped once per 1/30 s (kPresentationStep, TU3's 30 Hz presentation INFERRED) with a late frame's whole time in one step; drawn
+  frames between steps carried the particles rigidly with the body, so the look changed with the frame rate. Now assets/ropa.hpp
+  kClothStep = 1/60 s: SkaterCloth::apply gathers the time and runs one Effect::update(1/60) per tick passed (more than
+  kClothMaxSteps 6 = a reset, the 0.1 s rule as before). research/CLOTH_HAIR.md says so.
+- RUN: ropa_tests: 300 fps takes 120 steps in 2 s; 1.5 s of travel at 30 / 60 / 300 fps takes the same steps and ends with the same
+  cloth (91 / 91 / 91 steps; 300 fps ends identical to 60 fps, 30 fps within 0.07 cm, each tick of a frame stepping with drivers
+  blended from the last step's to the frame's); build + ctest -E world_query_candidate.
+- State: committed on `playerlist-fix`.
+
+PLAYER LIST: NO OVERLAP AFTER KICK / MAKE HOST / SPECTATE (2026-12-07, branch `playerlist-fix` from CE main bf8b24fd, CE main session in
+  worktree ..\.CLAUDE WORKSPACES\skate3-ce-input-delay; user: "after kicking someone the player list is still bugged", a picture of the
+  list with the player names drawn over Kick / Make Host / Spectate).
+- Cause: an action picked in the list's sub-menu closes the pause menu with the friends movie still in its sub-menu (GoToSubMenu sent,
+  no GoToRootMenu); the next open sent only InitList, so the root rows drew over the sub-menu's.
+- Fix: assets PlayerListScreen::movie_sub_ (set with GoToSubMenu, cleared with GoToRootMenu); on_open sends GoToRootMenu first when it
+  is set; the refresh after a join / leave also checks it.
+- RUN: local keyed 0.3.7 server, two hidden clients: Player List > Test B > Kick > No, then the list again: before, "Test B" over "Kick"
+  with Make Host / Spectate showing; after, the one row "Test B" (scratchpad playerlist\before|after\5_reopened.png).
+- State: committed on `playerlist-fix`.
+
+MOVABLE HUD: THE MUSIC DISPLAY MOVES TOO (2026-12-07, branch `movable-music` from CE main bf8b24fd, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "erm you missed the music display for movability"). Details:
+  research/modding/MOVABLE_HUD.md.
+- assets/hud_layout: a 16th element, Music Display (`music_display`): the now-playing card (main/chyron, a new song or a Media
+  Controls track), matched by its movie path like the other retail HUD movies; box 82, 523, 382 x 128 (its resting card drawn
+  headless), on the left edge. Saved layouts without it keep it at its retail place.
+- pause_menu_host.hpp: test hook `now_playing_frame_for_test` (one frame of the card alone).
+- Checks: mods_builtin (the card is what the editor sees, moved 150 right / 300 up it is drawn there at its size, it still hides
+  on its own); ctest -E world_query_candidate 247/247.
+- State: not committed; asking the user to commit and merge into CE main.
+
+THE HELD BOARD'S TRUCKS NO LONGER LEAN IN EDIT SKATER (2026-12-07, branch `cas-truck-tilt` from CE main 050d7bc9, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "truck falls to the side in edit skater it shouldnt"). Details:
+  research/CREATE_A_SKATER.md "The held board's trucks".
+- The skater sets draw the held board from a physics snapshot taken at the set's load; trucks were leaned by its unsettled wheels.
+  board_skin_poses at_rest + DebugViewer::set_board_at_rest(true) in the sets: the trucks as built. Riding is unchanged.
+- Checks: before / after Edit Skater captures (Loose trucks); rendering_tests; ctest -E world_query_candidate 247/247.
+- State: committed on `cas-truck-tilt` (89e4f176) and merged into CE main on the user's "Commit to main" (not pushed).
+
+ONLINE 1-UP: THE SCORE BAR SHOWS THE SCORE TO BEAT AT EACH RUN (2026-12-07, branch `online-sync` from CE main 0dd338f0, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "its not changing the score to beat thing on the hud after switching rounds", "person A
+  hits 30,252 ... player b ... it should say 0/30,252 at the start"). Details: research/ONLINE.md "The 1-Up's score to beat".
+- CAUSE: the online HUD holds the bar's second number (B, the round's best) while the bar is up (the user's 2026-11-17 Session Spot
+  rule) and let it catch up only when the bar hid. A 1-Up keeps the bar up for the whole round (setup_run shows it again at every run
+  with DPOSetParams(0, best); end_round hides it), so every run after the round's first kept "0 / 0 pts".
+- FIX: ChallengeHud::Dpo::show_serial counts HUD2.Show(group, 15, true) (challenge_natives.cpp); main.cpp's hold lasts one showing.
+  A Session Spot's run still holds its best; Party Play never held B.
+- Checks: ctest online_one_up_turn now also needs every run to show the bar again with B = vars.RoundBestScore ("to beat 0 5000
+  5000" each round, 3 players); ctest -E world_query_candidate 247/247. Hidden two-game 1-Ups on the local 0.3.7 server: no line scored (the kickflip aid lands none at 1up_univ_02's
+  start, with no controller or a virtual pad; 1up_univ_01 is not played online), so the bar read "0 / 0 pts" all game:
+  the in-game bar with a real score to beat is NOT seen yet.
+- State: committed on `online-sync` (29979f26) and MERGED into CE main on the user's word ("Merge it", 2026-12-07, after CE main
+  050d7bc9 was merged into the branch). Not pushed.
+
+RENDERED CLIPS LOAD THE WORLD'S DETAIL AROUND THE CAMERA (2026-12-07, branch `render-lod-camera` from CE main 0dd338f0, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user, with a clip: "rendering a clip doesnt do the lods based on the camera position in
+  renders instead of player positiopn"). Details: research/DEMO_FILES.md "A render's world detail follows its camera".
+- tools/deck_viewer/main.cpp: the render process's editor camera (Render Video's take, the Advanced Editor's camera keys) is the stream
+  focus with the skater's hips (set_replay_stream_focus, as the Replay Editor does), so the detailed cells and textures load where
+  the camera is, not only around the skater.
+- Checks: a take 350 m from the skater rendered with the old and the new build (old: low-detail foreground; new: full detail);
+  ctest -E world_query_candidate 247/247.
+- State: committed on `render-lod-camera` (b64105bd) and merged into CE main on the user's "Commit to main" (not pushed).
+
+ONLINE KICK WORKS AGAIN: THE PLAYER LIST'S KICK CONFIRMATION IS NO / YES (2026-12-07, branch `kick-fix` from CE main, CE main session in
+  worktree ..\.CLAUDE WORKSPACES\skate3-ce-input-delay; user: "kicking people dont work bro").
+- Cause: the host's Kick (Player List, after TU3's confirmation ID_MESSENGER_KICK_CONFIRM) opened a park popup with Yes / No opening on No
+  (option 1, the last row). The popup's highlight never moved off No (up did nothing, by menu input or the pad), so A always answered
+  No and Session::kick was never called. The server's kick was fine (local 0.3.7 server: KICK_PLAYER removes the player, Kicked to
+  him, his address barred from the game).
+- Fix: main.cpp shows No / Yes opening on No (the form of Quit Session / End / Leave Challenge's confirmations, whose down-to-Yes
+  works); Yes (option 1) kicks. Why a last-row default does not move was not traced (assets ChoicePopup / sk8popup's picker).
+- RUN: local keyed 0.3.7 server, two hidden clients, a test hook picking Kick on the other player, pad Down then A: the popup shows
+  Yes highlighted, "ONLINE the host kicks Test B", the server "host kicked Test B", Test B "You were kicked from the game". The hooks
+  (SKATE3_ONLINE_TEST_KICK / _KICK_MENU, padbtn=UP / DOWN) stay on branch kick-check, not merged.
+- State: committed on `kick-fix`.
+
+A CONTROLLER LOST ON A BAD CONNECTION COMES BACK WITHOUT A REPLUG (2026-12-07, branch `controller-reconnect` from CE main 47e7c77c,
+  worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "some users are reporting that sometimes if a controller has a partially
+  bad connection the controller gets lost and the player has to unplug and then replug the controller to fix the issue"; not
+  reproducible on the user's PC). Details: research/RPCS3_PAD_HANDLERS.md section 6.
+- src/input/pad_manager.cpp: a DS4 / DualSense seen streaming that goes silent 2.5 s (a read the half-dropped link left waiting, which
+  never ended nor failed: the pad kept its frozen last state) is closed and opened again at the next 2 s scan; a pad found again at
+  its old device path keeps its number and place; config mode: a player set to "XInput Pad #N" takes a free connected XInput pad when
+  #N is gone (it came back under another number) and goes back to #N when it returns. PAD lines for XInput connect / disconnect.
+- Checks: pad_input_tests (reconnect_tests), ctest -E world_query_candidate 247/247; a hidden game run reads its pad as before. Not checked with a real pad (none on this PC).
+- State: committed on `controller-reconnect` (01b596cc) and merged into CE main on the user's "Commit to main" (not pushed).
+
+DO NOT MERGE `classic-peds` (c2dea8c8 + this hold, Skate 1 / 2 peds and traffic), NOT EVEN ON "MERGE ALL" (user, 2026-12-07:
+  "mark that as a none merge even if merge all is said until thats resolved"): Skate 1's peds draw in flat red / blue. It is
+  merged only once that is fixed and the user names the branch.
+
+SWAP SKATER HOVER CRASH (DEVICE LOST) FIXED (2026-12-07, branch `swap-hover-crash` from CE main 94ce3020, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "hovering over a saved skater in swap skater after saving another crashes the
+  game", build 641405: "Vulkan: vkQueueSubmit(upload) failed (VkResult -4)"; the user suspected the join-freeze change). Details:
+  research/PERFORMANCE.md 4.6.
+- Cause: DebugViewer::load_character_swap joined the render thread, and it runs on the pickers' worker threads (the Swap Skater /
+  Free Play / Call Skater preview read, Party Play's, an online player's look). The worker took the draw in flight from the host;
+  the host's next frame then ran (and queued its draw) while the render thread still drew, RenderWorker then reported idle with
+  that draw still to run, and replace_character's upload ran beside a draw: device lost. Old since the render thread (786d1120,
+  2026-11-19), not the join-freeze change; it needs a host faster than the draw (uncapped / vsync on / a visible window).
+- Fix (viewer/src/debug_viewer.cpp): no join in load_character_swap; join_render ignores a call off the thread that launches the
+  draws (logs RENDER_THREAD ... ignored); the worker stays busy while a job is queued. HOST diagnostic SKATE3_RENDER_THREAD_DELAY_MS.
+- Checks: reproduced on the old code (the worker took the in-flight draw on every hover; uncapped + 20 ms draws: vkWaitForFences
+  VkResult -4, exit 1); fixed: two stress runs of 24 hovers clean (no stolen join, no overlap), save-then-hover runs clean;
+  ctest -E world_query_candidate 247/247; a DownTown run clean.
+- State: committed on `swap-hover-crash` (ee377f46) and merged into CE main 8565b62d on the user's "Commit to main" (not pushed).
+  `classic-peds` (Skate 1 / 2 peds) is saved on its
+  own branch, c2dea8c8, not merged.
+
+ONLINE NAME COLOUR BOXES (2026-12-07, branch `new-mods` after CE main 308f7fde, the CE New Mods session; user: "online name color box
+  changer", then from the photo "only the colour box" + "only on my screen", "allow a transparent color btw", "when clicking it in the menu
+  open a submenu where it shows the actual screen with a full set of from player 1-8 as we support 8 player lobbys and then allow you to
+  change each one"). Details: docs/MODDING.md HUD Colours row.
+- HUD Colours > Online Name Colour Boxes: a page of Player 1-8 colour rows (Retail, Transparent, the swatches, A = hex), storage box1..8.
+- AptHudPalette::name_boxes[8] (by slot); HudLeaderboardScreen::render: online (not Party Play) each row's player_<position>.tintBox gets
+  its slot's colour through AptPlayer::colour_overrides (RGB replaced, alpha x: Transparent = not drawn; apt_renderer emit).
+- PauseMenuHost: while that page is open, the leaderboard (online lobby data, Player 1-8, 130 %) is drawn left of the menu
+  (update_name_box_preview / render_name_box_preview; OptionsScreen::host_screen_key).
+- Checks: mods_builtin (the page, the preview shown / hidden, picks per slot, off / on), hud_colour_check (green / transparent / retail
+  rows online, Party Play unchanged), the hex entry on a Player row (8b874d74; user: "allow you to click them and it lets you put hex
+  in too"); hidden run screenshots (ce-new-mods notes online_name_colour_boxes.png, _hex.png).
+- State: committed on `new-mods` (f604d463, 8b874d74) and merged into CE main on the user's "Merge it now" (not pushed).
+
+CAMERAMAN IS BACK: GAME SETTINGS > CAMERAMAN DRAWS THE FISHEYE LENS IN PLAY (2026-12-07, branch `cameraman` from cpp main 38df3c5e,
+  worktree ..\.CLAUDE WORKSPACES\skate3-cameraman; user: "pls add the camera man mode back into the game like the fisheye lens ect").
+- The Cameraman row (GameSettings::cameraman, ProfileBackEnd +0xA5) was stored and saved but nothing read it. TU3 readers (IDA,
+  every xref of dword_8306707C; research\private\tu3\symbols\cameraman\): (1) PostFX 0x827F4D28 picks post-effect set 4414 while it is
+  on: bits 0x20 / 0x1000 make the final pass 827EE180 draw postfx_basictex_fisheyePS in play (RECOVERED); (2) 0x82801990, every
+  frame from the RenderMan frame 0x827FF7D0, sets RenderMan+0x34788 (the "nis" render mode: DMO / entity technique 0x1E7BA14D and
+  an extra off-screen pass, 827C1188 / 827823D8 / 82784298) when it is on and the world is not a park (+0x34786), gated by
+  RenderMan+0x34787 whose writer was not found (RECOVERED reads, purpose INFERRED); the options menu and save only otherwise. No
+  camera, shake or audio reader.
+- Ported: (1). DebugViewer::set_cameraman (viewer/src/debug_viewer.cpp) adds the fisheye final pass of the Party Play intro's lens
+  (postfx/main's warp, the vignette_gradient edge, tint (0, 1, 0, 0)) to every frame but a skater photo, also over the Replay
+  Editor's / zombie look; main.cpp sets it from the menu's GameSettings every frame; `--cameraman on|off` presets the row for runs.
+  NOT ported: 4414's full uber and DOF / motion blur passes (no switch in the port's post chain) and (2) the "nis" render mode.
+- RUN: build + ctest -E world_query_candidate; hidden University starts `--cameraman off` / `on`: "CAMERAMAN fisheye lens on", the
+  barrel-warped frame with the dark round edge (scratchpad cameraman\cpp\cameraman-on.png); off unchanged.
+- State: ported from skate 3 cpp's `cameraman` commit (user: "quick fix for skate cpp that then gets merged back into ours"); merged
+  into CE main by the CE main session. Not pushed.
+
+THE END OF A RUN LASTS TWO REAL SECONDS WITH ONLINE SPEED ON; RETAIL CHECK: THE TIMERS COUNT TICKS (2026-12-07, branch `online-sync`
+  from CE main d5e56b37, worktree ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "can you check retail ... is it tied to tickrate or
+  not as ive been told its too fast, theres something called host drops", then "Yes, do it" to holding the clock for the end window).
+  Details: research/PARTY_PLAY.md section 28 (and 27), research/ONLINE_SPEED.md.
+- RETAIL (RECOVERED + MEASURED): a challenge timer is whole ticks ((int)(seconds * 60), one off per Simulation::SimUpdate2: timer
+  manager 82D57960 / 82D57B20 / 82D57C98 / 82D57DE0, through 825523E0 and 82BD0E98), so the Spot Battle's two seconds after the run
+  timer are 120 ticks: 2.0 s alone (the user's solo clips: 2.00 to 2.07 s to the fade), about 1.94 s at retail's 62 Hz with other
+  players (four online clips: a displayed second = 29.0 frames of 30 = 0.967 s). Nothing host-only was found in the scripts or the
+  timer code; the network's latency in frames is stored at Simulation + 0x94 and no reader of it was found. What "host drops" is
+  in retail: NOT FOUND. Wispp's port has nothing by that name.
+- CHANGED (HOST): while the end timer of the local player's own run counts (vars.EndRunTimerID), the game clock is 60 Hz in place of
+  Online Speed's 61.5: main.cpp run_end_clock at the accumulator and the pad's per-tick read; online only on this game's own turn
+  (online_challenge::Host::local_turn). Same ticks, so nothing changes for the other games of a round. A/B SKATE3_RUN_END_TICKS=1.
+  The game logs "RUN_END the run's end: N ticks in S s (...)".
+- RUN: Party Play hidden (ce-online-sync-tools/pp_runend.ps1): Online Speed on 121 ticks in 2.017 s (old: 1.967 s; Online Speed off:
+  2.017 s). Two hidden games online: ots_univ_01_ol (TU3's graph) and ots_univ_10_ol (Skate 2's script): 121 ticks in 2.017 s on
+  the player whose run ends, nothing on the one watching, state lines the same, SHUTDOWN clean. ctest -E world_query_candidate 247/247.
+- NOT RUN: by hand on a pad. NOT CHANGED: the turn timer itself still runs 2.5% fast with Online Speed on (a 20 s run is 19.5 s),
+  as retail's does online; a 1-Up has no end window.
+- State: committed on `online-sync` (d65f1b93) and MERGED into CE main with the 1-Up join port below on the user's word
+  ("Merge both", 2026-12-07, after CE main 308f7fde was merged into the branch). Not pushed.
+
+ONLINE 1-UP: A PLAYER WHO JOINS A 1-UP IN PLAY IS TAKEN IN (THE RUST PORT'S 0.3.7) (2026-12-07, branch `online-sync` from CE main
+  d5e56b37, worktree ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "round select seems to be broken if you have come from a
+  different session too", then "Yes, port it" to the offer of this port; whether this is what he saw is NOT confirmed). Details:
+  research/ONLINE.md "Joining a 1-Up in play".
+- WHAT WAS MISSING: the 0.3.7 server tells a 1-Up's players that a member waits to join (ChallengeJoining), a player's game holds at
+  the next setup_run and sends the 1-Up's state (Carry, version 2), and the server loads the 1-Up again for everyone with it. This
+  game answered only for a Spot Battle: among CE players the joiner waited for the 1-Up's end, and after a Rust port player's carry
+  this game started the 1-Up at round 1 while that player's went on from the carried round.
+- PORTED: online/ OneUpCarry + encode_one_up_carry / decode_one_up_carry; missions/src/skate2_challenge.cpp kOneUpJoinSource (the Rust
+  ONE_UP_JOIN_SOURCE verbatim, pc_one_up_capture, pc_one_up_table, wrappers of setup_run / nis_overview / setup_round) through
+  sm::one_up_online_graph; tools/deck_viewer/online_one_up_carry.hpp (script table <-> carry); online_challenge::Host (one_up_join_,
+  Online.OneUpHold / OneUpCarry natives, the restore at begin). The session's joining / carry path was the Spot Battle's already.
+- NEW CHECKS: ctest online_net (the Rust port's three carry tests and one carry's bytes), ctest online_one_up_join
+  (skate3_challenge_lab <db.big> 1up_univ_01 --one-up-join: three players, the fifth run's setup_run hands the state over and holds,
+  the state through the codec for a table of four, the 1-Up loaded again stands as carried and plays to its end with the joiner).
+- RUN: build clean; ctest -E world_query_candidate 247/247. Headless join: ONE_UP_JOIN OK (held in setup_run after 4 runs, 103 bytes,
+  the 1-Up loaded again: nis_overview -> setup_challenge -> setup_round -> setup_run, letters 0 1 1 1, the round 2 3 4 1, leader 1 on
+  5000, finishes, the joiner takes 2 of 7 runs). Real round with TWO hidden games and skate3_online_probe (new --load) as the joining
+  member on a local 0.3.7 server (notes folder ce-online-sync-tools/onejoin.ps1): the server "a player waits to join challenge ...",
+  "loading, the challenge before it with 1 more, 3 in all"; a game "the 1-Up holds at start 1 for a player joining it (64 bytes)";
+  both "the 1-Up goes on from start 1, 3 players in it, 3 in the round, 1 joined", then in step tick for tick; SHUTDOWN clean.
+- NOT RUN: a third real game as the joiner (the joiner's side ran only headless; the user's limit is two hidden games), a Rust port
+  game as a player or the joiner, the public server.
+- TRAP: every online 1-Up graph has the join wrappers now, so whatever runs sm::one_up_online_graph must provide Online.OneUpHold /
+  OneUpCarry / HasCarry / TakeCarry (and RoundLock).
+- STILL MISSING vs 0.3.7: a host's End Challenge of a Spot Battle that is not under Infinite Rounds.
+- State: committed on `online-sync` (f185f769) and MERGED into CE main on the user's word ("Merge both", 2026-12-07, after CE
+  main 308f7fde was merged into the branch). Not pushed.
+
+MOVABLE HUD (2026-12-07, branch `new-mods` from CE main 61d90636, worktree ..\.CLAUDE WORKSPACES\skate3-ce-new-mods, the CE New Mods
+  session; user: "movable ui elements / you should have a everthing that shows up when a normal gameplay so score could display trick
+  anylyser basically anything thats on screen when in normal gameplay in any gamemode / ask me with photos"). Details:
+  research/modding/MOVABLE_HUD.md, docs/MODDING.md "Movable HUD".
+- New built-in mod `movable-hud` (config `movable_hud`, on; Retail = no change): Layout (Retail, Minimal, Streamer, Custom 1-3), Edit
+  Layout (holds the game; LB / RB pick, stick / D-pad / mouse move, LT / RT size, Y reset, X snap, A save, B cancel), Snap to Edges,
+  Reset Layout. 15 elements, picked by the user from a photo board (trick display as one block; not the crests, photo viewfinder or Spot
+  Battle banner; objective card, distance meter, now playing "isnt in comumity edition").
+- assets/hud_layout.hpp/.cpp (elements, layout, place_hud_vertices: an element's drawn vertices moved in UI space); AptPlayer::render
+  maps HUD movies by path (AptPlayer::hud_layout off for the demo recording marker); pause_menu_host.hpp: FPS counter, save icon,
+  controller cam, the editor overlay; main.cpp: hold, pad, menu, mouse / keys for the editor.
+- Checks: ctest mods_builtin (Movable HUD block), ctest -E world_query_candidate 246/246; hidden-run screenshots of the editor and a
+  moved layout; a video (SKATE3_CAPTURE_VIDEO hidden runs: research/modding/MOVABLE_HUD.md "Video"), which found the editor's tiny
+  trick-display box (fixed: 880fc683, measured elements keep their retail box).
+- State: committed on `new-mods` (d861eab5, 880fc683) and merged into CE main on the user's "Merge it now" (not pushed). New Mods test
+  folder (.TESTING BUILDS\Skate 3 Community Edition - New Mods) has it.
+
+DEERMAN BALACLAVA: A PROP, NO MORE CRASH (2026-12-07, branch `deer-mask` from CE main 61d90636, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater;
+  user: "deer man of the dark woods hair crashes/softlocks the game i suspect its cause its actually a mask so move it to props and fix
+  its crashing"). Details: research/CREATE_A_SKATER.md "the Deerman's balaclava".
+- Cause: the balaclava (the Deerman's marquee "Hair") has no TEXCOORD_1, which the Hair read demands: the skater build failed.
+- foreign_cosmetics.cpp: a marquee Hair *balac* / *mask* -> Equipment (Props) with MarqueeHead; cas_live_skater.hpp: foreign parts read
+  without the hair UV2 demand, the mask rebinds rigidly on the Head joint and fits from Skate 3's head; create_skater: Part::head_mask ->
+  no hair while worn.
+- Checks: foreign_cosmetics_tests (the balaclava is a prop; all 35 marquee haircuts have UV2), ctest -E world_query_candidate 246/246; hidden runs in a throwaway
+  folder: the mask on the skater as on the Deerman, an old Hair-line record builds; Edit Skater's Props list: picked with A, worn, no hang.
+- Its Props picture: rendered into assets/art/marquee_cas_icons (it had none: the grid showed its texture); named "Deerman Balaclava".
+- State: committed on `deer-mask` and merged into CE main on the user's "Commit to main" (not pushed).
+
+GESTURES DURING THE 3-2-1 (2026-12-07, branch `gesture-waiting` from CE main d5e56b37, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater;
+  user: "cannot gesture while waiting to start online and PP", "i mean when its doing the 3 2 1"). Details: research/PARTY_PLAY.md
+  "Gestures while held".
+- main.cpp control_tick: the Party Play / online hold keeps the D-pad (TU3's ForceBrake lets a gesture start in play); not in a
+  cutscene or while the pause menu / end options take the D-pad.
+- Checks: hidden runs (virtual DS4, D-pad Up pulses): Party Play 3-2-1 + ready screen, solo online round start (local 0.3.7 server);
+  ctest -E world_query_candidate 246/246.
+- State: committed on `gesture-waiting` and merged into CE main on the user's "Commit to main" (not pushed).
+
+ONLINE 1-UP: A LAGGING PLAYER NO LONGER HOLDS YOUR TURN; PARTY PLAY'S 3-2-1 AFTER A RESET (2026-12-07, branch `online-sync` from CE main
+  5ecc19c3, worktree ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "when playing online, other peoples games lagging make its so you
+  just cant start your round, it will freeze and then either lose you time or just not start. seems to only be 1 up round selection only",
+  then a tester's two: the 3-2-1 shows GO! at once after restarting a Spot Battle or 1-Up in Party Play; a Spot Battle's final two seconds
+  feel short). Details: research/ONLINE.md "The 1-Up's turn player", research/PARTY_PLAY.md section 27.
+- CAUSE (1-Up): this port's 1-Up still paced as the Skate 2 Rust port did up to 0.3.4: the 1up graph never passes AI.RepositionAI's
+  setCamera, so no turn player was ever named and EVERY player paced every tick. A lagging player held everyone's round, and what the
+  turn player's game had sent while pinned ran off against its countdown / run timer. The Rust port fixed that in 0.3.5 and this port
+  never took it (so a 1-Up with a Rust port player could not stay in step either).
+- PORTED (the Rust port's rules, 1-Up on TU3's graph only: online_challenge::Host::own_turn_rules): HUD2.LeaderboardSetTurn names the
+  turn player; that call, HUD2.StartCountdown and HUD2.StartTimer start the turn player's facts afresh (a new stint, what it sent ahead
+  dropped); every AI.RepositionAI of a 1-Up counts; the Rust port's end_run correction (a failed run's "out for this round" message
+  and two of its three seconds left out: sm::one_up_online_graph, which replaces one_up_round_lock_graph); the run timer HUD shows
+  the round's time less this game's lead (Host::display_lead). ChallengeGame::hud_turn_named / hud_clock_started are the new hooks
+  (missions/). online_play.hpp: a GameChange to the same challenge keeps the Round Lock (as the server and the Rust client).
+- PARTY PLAY (HOST): Better Party Play's round reset expired the 3-2-1's timer even with "3-2-1 Countdown" on, so GO! came at once
+  after every reset. tweaks::fast_forward_keep keeps the countdown's timer when the 3-2-1 is kept.
+- FINAL TWO SECONDS: measured, not changed. The user's four retail Own the Spot clips: timer gone -> fade 2.00 / 2.03 / 2.07 / 2.03 s,
+  the fade 29 frames, lines after the timer still score. Here the same graph gives 121 updates: 2.02 s at 60 Hz, 1.97 s with Online
+  Speed on (61.5 Hz; retail with another player in the session ran 62 Hz = 1.94 s). Online in a 1-Up it WAS shorter than that, by as
+  much as the round ran behind (above); in a Spot Battle the HUD timer now accounts for any such lead.
+- NEW TEST AIDS: SKATE3_TEST_LAG=<frame ms>[:<every s>:<hitch ms>] (a lagging game), SKATE3_ONLINE_1UP_OLD_PACING=1 (the 1-Up as before,
+  both games), skate3_challenge_lab ... --one-up-online; ctest online_one_up_turn and party_play_tweaks (party_play_tweaks_tests was
+  built by hand before; it is in missions/CMakeLists.txt now).
+- RUN: build clean; ctest -E world_query_candidate 246/246 (new: online_one_up_turn, party_play_tweaks). Two hidden games on a local
+  0.3.7 skate2-server (notes folder ce-online-sync-tools\oneup.ps1 / oneup_report.py), 1up_univ_02: no lag = one player paces a
+  run, "facts start afresh, 0 sent ahead" at each countdown and run, runs 1171 frames, the two games' state lines the same tick for
+  tick. The other game hitching 1.5 s every 4 s: OLD pacing = this game's facts up to 104 ticks (1.7 s) ahead of the round in each
+  run; NEW = runs 1172 / 1171 frames, nothing ahead. A Spot Battle under the same lag was fine before and after. Party Play hidden
+  (--party-flag countdown=1, L1 + D-pad Up every 900 frames): each reset's countdown 188 frames, "playing again after 192 updates"
+  (the headless test: 1 update without the fix's keep). Every game SHUTDOWN clean, 0 validation messages.
+- NOT RUN: a Rust port game as the other player (no tick-for-tick run against it since 2026-11-15), three players in a real round,
+  the public server, the fixes by hand on a pad.
+- NOT DONE: "round select seems to be broken if you have come from a different session" is not pinned down (asked the user). The
+  likeliest cause is 0.3.7's 1-Up join in play, which this game does not take part in (ONLINE.md "Still missing against a 0.3.7 game").
+  A host's End Challenge of a Spot Battle without Infinite Rounds (0.3.7) is not taken either.
+- Every CE player needs this build to play a 1-Up together (old and new pace different players).
+- State: committed on `online-sync` (a35ce381) and MERGED into CE main on the user's word ("Merge it", 2026-12-07; CE main 9d478d3f
+  with render-end merged into the branch first, built and tested there); not pushed. The test folder `.TESTING BUILDS\Skate 3
+  Community Edition - Online Sync` is still build 593772 (without the join freeze fix and without this).
+
+RENDER VIDEO NO LONGER ENDS STUCK (2026-12-06 evening, branch `render-end` from CE main c6727c75, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-demo-playback; user: "there still a bug where it get stuck at the end of rendering", a solo Party
+  Play Naval Assault demo from build-dist\My version, build 693381). Details: research/DEMO_FILES.md "Render Video stuck at the end".
+- Cause (reproduced with the user's own exe copied into a scratch playtest layout, Replay Editor -> Load Demo -> Render Video by the
+  test hooks, the editor's pad by rpad=): the copy renders it all and exits 0; the game then shows "Video saved ... A Continue" over
+  the Render Video settings, which were to close as the render started (one B on their page only went back a page). With them up the
+  editor gets no pad: A did nothing, only B got out.
+- Fix: PauseFrontEnd::pop_overlay; close_render_settings pops the settings overlay. With the fixed exe A closes the message and the
+  editor is as it was. Also: leaving the editor with its HUD row On no longer leaves the replay's last trick on the live trick display.
+- Checked: build clean, ctest 244/244.
+- LOAD DEMO OF ANOTHER SKATER (user: "Do this task here", the broken skater seen in that repro: pink shards). Not Party Play: a
+  recorded frame keeps the skater's joint matrices in the recording game's joint table and the editor put them on this game's skater
+  by index. Now by name (DebugViewer::set_character_joint_poses_named; the case aside, NECK / Neck; a joint the recording lacks rides
+  on an ancestor, a root helper such as LeftUpLegHlp on LeftUpLeg, else the hips). New demos carry their table (`set skater_joints`);
+  older ones get it from the demo's skater built from the header's profile (as a playback builds it). Checked by pictures: the user's
+  demo in a default-skater game (end, middle, start of the clip clean), a new default-skater demo on the user's skater (clean); ctest
+  244/244. research/DEMO_FILES.md "Load Demo drew another skater as pink shards".
+- Test folder `.TESTING BUILDS\Skate 3 Community Edition - Demo Playback` recreated (the folder was removed ~19:30) = build 301660
+  (both fixes). State: merged into CE main on the user's "do it now" (2026-12-07, after CE main 5ecc19c3 was merged into the branch). Not pushed.
+
+EDIT SKATER: A ON THE CIGARETTE'S SMOKE ROW CONFIRMS (2026-12-06, branch `smoke-a-confirm` from CE main 16f278b2, CE main session in
+  worktree ..\.CLAUDE WORKSPACES\skate3-ce-input-delay; user: "clicking on cigereete to change the style doesnt allow you to confirm it, so
+  it just softlocked you in that menu, make it so pressing a confirms it, and doesnt change the option").
+- assets/src/create_skater.cpp CreateSkaterScreen::select: the Smoke row (option 125) no longer switches on A; A falls through to the
+  m_wear_styles accept (the Props list, as a multi-select slot, or Slappys), as A on Style does. Left / right still switch Smoke
+  (step_value case 125). research/CREATE_A_SKATER.md says so.
+- RUN: build + ctest 244/244 in the worktree. NOT run: the row clicked through in a hidden Edit Skater session (A on 125 now reaches the
+  same accept as A on Style: kOptions[125].sub is -1, nothing between returns).
+- State: committed on `smoke-a-confirm`.
+
+ONLINE PROTOCOL 19 (THE SKATE 2 RUST PORT'S 0.3.7): THE 0.3.7 BUILD COULD NOT SIGN IN (2026-12-06, branch `protocol-19` from CE main
+  f2724548, CE main session in worktree ..\.CLAUDE WORKSPACES\skate3-ce-input-delay; the user's 0.3.7 playtest build 693381: "Your game
+  doesn't match the server's version").
+- Wispp's v0.3.7 (tag, workspace version 0.3.7) raised skate2-net PROTOCOL_VERSION 17 -> 19 and changed the wire: LobbyInfo carries its
+  members' nicknames (varint count <= players, strings <= MAX_NAME), ServerMessage 32 LobbyCode { u32 } to the host after GameJoined /
+  HostChanged, ClientMessage 26 EnterChallenge and 27 JoinByCode { u32 }, play_now REFUSED 5 / TOO_MANY_TRIES 6 / BUSY 7 (Join By
+  Code), leave KICKED_FOR_ITEMS 12. Our client sent 17, so the server refused it (refuse VERSION); the build secret was already right
+  (our 0.3.7 build id baa9205a = the 0.3.7 server's).
+- Ported: transport.hpp PROTOCOL_VERSION 19; protocol.hpp / .cpp (LobbyInfo::names, Kind::LobbyCode + lobby_code, client_message::
+  enter_challenge / join_by_code, lobby_code::valid, the new codes); online_play.hpp keeps the lobby code (lobby_code_, logged) and
+  names the items kick. online_net_tests protocol_19 (names decoded, more names than players refused, LobbyCode, 26 / 27 bytes).
+- NOT ported (0.3.7 features with no UI here yet): showing the lobby code, Join By Code, the pause menu's Enter Challenge, the browser's
+  Players popup (names are decoded), a 1-Up's carry for a player joining it in play (0.3.7 sends ChallengeJoining for a 1-Up too; this
+  game answers only a Spot Battle's, so a joiner waits for the 1-Up's end unless a Rust participant carries it), the host's End
+  Challenge of any challenge type (the server sends ChallengeEnded then GameReset(LobbySkate); this game takes both as before).
+- RUN: ctest 244/244 in the worktree. A local 0.3.7 server built from the tag with the release key (%TEMP%\s2srv037, never the live
+  server; the worktree build pointed at skate 3 cpp\private\online with -DSKATE3_ONLINE_KEY_DIR, no key copied): Test A and Test B
+  (hidden, scratch profiles) signed in, "custom items: this server carries them", A made the free skate and was told lobby code
+  491145, B listed 1 game, joined it in slot 1 and took A's look; the server's log matches. Not tried: the live server, a Rust 0.3.7
+  game as a peer.
+- State: committed on `protocol-19`, not merged.
+
+CIGARETTE SMOKE: HALF SIZE, A SMOKE ROW IN EDIT SKATER (2026-12-06, branch `smoke-option` from CE main c6727c75, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "the smoke is too much need to be half as big also can we make it so the smoke
+  being on a option in edit skater"). Details: research/CREATE_A_SKATER.md "the cigarette's smoke".
+- main.cpp cigarette_smoke: the card 10 x 25 cm (was 20 x 50), drawn only while the skater's record says Smoke On.
+- create_skater: Record::smoke (record.txt `smoke 0` when off; skater setups' host text keeps it), Edit Clothing option 125 "Smoke"
+  for the Props cigarette (cac::is_smoking_prop).
+- Checks: ctest -E world_query_candidate 244/244 (cas_dlc_tests: a setup's Smoke Off); hidden runs: card with the default, none with
+  smoke 0. Not run: the Edit Clothing row in a hidden Edit Skater session.
+- State: committed on `smoke-option` and merged into CE main on the user's "merge into main" (not pushed).
 
 GRIPTAPE COLOUR AND GRAPHIC IN EDIT SKATER (2026-12-07, branch `claude/griptape-picker-577354` from c6727c75, worktree
   .claude/worktrees/griptape-picker-577354, merged into main 2026-12-07 on the user's word; user: "a colour picker exclusively for the griptape and also a graphics picker",

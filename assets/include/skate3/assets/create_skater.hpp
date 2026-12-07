@@ -86,8 +86,14 @@ struct Part {
     // ==== foreign cosmetics ==== (HOST) where the part comes from: Skate 3's data, the player's Skate 2 / Skate 1, a custom pack. The
     // Y filter shows and hides the lists by it (CasSession::shown).
     CosmeticSource source = CosmeticSource::skate3;
+    // ==== marquee items ==== (HOST, 2026-12-07) a mask among the props (the Deerman's balaclava: an Equipment model with a MarqueeHead,
+    // foreign_cosmetics.cpp): it covers the whole head, so the built skater wears no hair with it (corrected_record)
+    bool head_mask = false;
     bool flag(Flag f) const { return flags[f] != 0 && flags[f] != missing8; }
 };
+// ==== cigarette smoke ==== (HOST) the Props cigarette (Dan Drehobl's marquee prop dan_drehobl__cigarette_prop, model 534d024e704b62be in
+// marquee.big's cas_db): its Edit Clothing has the Smoke row (Record::smoke)
+bool is_smoking_prop(const Part&);
 
 // Sk8::CAC::CACPartDB over the authored part database.
 class PartDb {
@@ -225,6 +231,10 @@ struct Record {
     };
     std::vector<Tattoo> tattoos;
     bool topless = false;
+    // ==== cigarette smoke ==== (HOST, user 2026-12-06: "make it so the smoke being on a option in edit skater") Edit Clothing's Smoke
+    // row of the Props cigarette (is_smoking_prop): the drawn skater's cigarette smokes. The readable record keeps it ("smoke" line),
+    // and so does the host text a skater setup carries (host_overlay_text); the profile save has no field for it.
+    bool smoke = true;
     const Stamp* stamp(int key) const { for (const auto& s : stamps) if (s.key == key) return &s; return nullptr; }
     void set_stamp(int key, std::string path, std::string material); // SetStampInformation (replace, or append below 5)
     void remove_stamp(int key) { std::erase_if(stamps, [key](const Stamp& s) { return s.key == key; }); } // RemoveStamp

@@ -1090,7 +1090,7 @@ public:
     void send_carry(const std::vector<std::uint8_t>& data) {
         if (!client_ || !round_running_) return;
         client_->send(net::client_message::carry(round_session_, data));
-        std::cout << "ONLINE sent the battle's state for a joining player (session " << round_session_ << ", " << data.size() << " bytes)\n";
+        std::cout << "ONLINE sent the challenge's state for a joining player (session " << round_session_ << ", " << data.size() << " bytes)\n";
     }
     // ==== the host's Challenge Options and End Challenge (0.3.6 ui/online_hub.rs) ==== the option this game's challenge has:
     // Infinite Rounds for every Spot Battle (one shared over Skate 2's script, Skate 2's own, and since 2026-12-04 the ones on
@@ -2205,6 +2205,7 @@ private:
         case Kind::Kicked:
             say(m.code == net::leave::KICKED_FOR_INACTIVITY ? "Removed from the game: 5 second challenge timeout"
                 : m.code == net::leave::KICKED_FOR_IDLE   ? "Removed from the game: 60 second inactivity timeout"
+                : m.code == net::leave::KICKED_FOR_ITEMS  ? "Removed from the game: custom item data the server refused"
                                                           : "You were kicked from the game");
             in_game_ = false;
             remotes_.clear();
@@ -2235,11 +2236,15 @@ private:
             break;
         case Kind::ChallengeJoining:
             joining_wanted_ = true;
-            std::cout << "ONLINE a player waits to join the Spot Battle in play\n";
+            std::cout << "ONLINE a player waits to join the challenge in play\n"; // (a Spot Battle; since 0.3.7 a 1-Up too)
+            break;
+        case Kind::LobbyCode: // 0.3.7: the game's six-digit code, told to its host (no Join By Code / code display here yet)
+            lobby_code_ = m.lobby_code;
+            std::cout << "ONLINE this game's lobby code: " << m.lobby_code << '\n';
             break;
         case Kind::ChallengeCarry:
             carry_ = m.data;
-            std::cout << "ONLINE the next Spot Battle starts from a carried state (" << m.data.size() << " bytes)\n";
+            std::cout << "ONLINE the next challenge starts from a carried state (" << m.data.size() << " bytes)\n";
             break;
         case Kind::Chat: // into the event log (take_events), as the Rust port's: a line the game's prompt cannot make is not shown
             if (net::valid_chat(m.text)) {
@@ -2254,7 +2259,10 @@ private:
             host_ = m.user_id;
             break;
         case Kind::GameChange: {
-            round_lock_ = 0; // ==== online 0.3.6 ==== the challenge changes: the round lock goes
+            // ==== online 0.3.6 ==== the challenge changes: the round lock goes with the old one. A change to the challenge the game
+            // is at keeps it, as the server (RequestChange) and the Rust port's online_game_change do: until 2026-12-07 this game
+            // dropped it at every change, and then loaded its 1-Up unlocked under a server and other games that had it locked.
+            if (m.challenge_type != game_type_ || m.challenge_key != location_) round_lock_ = 0;
             // The host moves the game (TU3: "Session is moving to a new location"). A place of this map is fine; one of
             // another district is travelled to, the game kept (take_travel); anything else this build does not have.
             const std::string to = map_of(m.challenge_type, m.challenge_key);
@@ -2696,6 +2704,7 @@ private:
     double frame_clock_ = 0.0; // the sum of this game's frame times (frame_time): the playout's clock
     bool signed_in_ = false, in_game_ = false, list_requested_ = false, joined_requested_ = false, loading_ = false;
     std::optional<std::vector<net::LobbyInfo>> lobbies_;
+    std::uint32_t lobby_code_ = 0; // 0.3.7: this game's lobby code while this console hosts it (ServerMessage LobbyCode)
     // The lobby browser.
     bool browse_requested_ = false, browse_by_player_ = false;
     std::optional<Listings> listings_;

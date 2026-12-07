@@ -122,6 +122,9 @@ private:
     std::vector<Player> rows_;
     std::vector<int> actions_;
     int level_ = 0, selected_ = 0;
+    // HOST: the movie shows the sub-menu (GoToSubMenu sent, no GoToRootMenu since). An action (Kick, Make Host, Spectate) closes the
+    // pause menu from the sub-menu, so the next open sends GoToRootMenu before InitList (else both lists draw over each other).
+    bool movie_sub_ = false;
     double refresh_ = 0.0;
     std::optional<Action> action_;
 };
@@ -292,6 +295,9 @@ public:
     using GridCell = SettingsGridCell; // settings_grid.hpp (the Party Play setup page draws the same way)
     using Grid = SettingsGrid;
     std::optional<Grid> grid() const;
+    // HOST: the key ("owner/id") of the mod screen showing now, "" when none (==== online name colour boxes ==== the host draws the
+    // leaderboard preview over HUD Colours > Online Name Colour Boxes)
+    std::string host_screen_key() const;
 protected:
     void on_open() override;
     bool on_input(FeInput) override;

@@ -1832,8 +1832,9 @@ inline bool shown = false;                                // the last frame sent
 inline std::optional<std::array<float, 3>> tip;           // the lip prop's lit end the last frame (the 30 Hz particle step adds it too)
 inline constexpr int kColumns = 20, kRows = 4, kFrames = 80;
 inline constexpr double kFps = 24.0;                      // 80 frames: a 3.3 s loop
-inline constexpr float kWidth = 0.2f, kHeight = 0.5f;     // metres: the frame's 51.2 x 128 px (0.4); the smoke column is about a fifth of the
-                                                          // frame's width (~4 cm here): smaller cards drew a line of a pixel or two at play distance
+inline constexpr float kWidth = 0.1f, kHeight = 0.25f;   // metres: the frame's 51.2 x 128 px (0.4); half the first build's 0.2 x 0.5 (user
+                                                          // 2026-12-06: "the smoke is too much need to be half as big"); the smoke column is
+                                                          // about a fifth of the frame's width (~2 cm here)
 // The card: its bottom middle at `tip` (the smoke rises from the bottom middle of each frame), its width along the camera's right
 // flattened onto the ground.
 template <class Camera>
@@ -1997,6 +1998,33 @@ static bool open_cas_live(const std::optional<std::filesystem::path>& game_big_d
     else if(cac.empty())std::cout<<"CAS_PARTS no createacharacter.big (copy it from the game's data/content folder into game_data/content)\n";
     else cas_live.open(cac,data,"private");
     return cas_live.ready();
+}
+// ==== demo files ==== (user 2026-12-06: Load Demo of a Party Play run drew the skater as pink shards) The joint table a demo's
+// recorded frames are posed in: a frame keeps the skater's joint matrices in the recording game's own order, and the Replay Editor
+// put them on this game's skater, whose table differs when it is another skater (DebugViewer::set_character_joint_poses_named maps
+// them by name). The header's "set skater_joints" (demos since 2026-12-06), else the demo's skater as a playback builds it from the
+// header's profile (local/cache/skaters/demo-<id>.s3skater, built here when missing), else none (this game's own order).
+static std::vector<std::string> demo_recorded_joint_names(const replay::demo::Header& header,const std::optional<std::filesystem::path>& game_big_dir){
+    if(const auto* listed=header.setting("skater_joints")){
+        std::vector<std::string> out;std::istringstream in(*listed);
+        for(std::string one;std::getline(in,one,',');)if(!one.empty())out.push_back(one);
+        return out;}
+    if(header.profile.empty())return {};
+    try{
+        char id[24];std::snprintf(id,sizeof id,"%016llx",static_cast<unsigned long long>(replay::demo::text_identity(header.profile)));
+        const std::filesystem::path out=std::filesystem::path("local/cache/skaters")/(std::string("demo-")+id+".s3skater");
+        auto built_from=out;built_from.replace_extension(".profile.txt");
+        std::ostringstream have;{skate3::io::ifstream in(built_from);have<<in.rdbuf();}
+        std::error_code ec;
+        if(have.str()!=header.profile||!skate3::io::exists(out,ec)){
+            std::cout<<"DEMO_EDITOR building the demo's skater for its joint table ...\n"<<std::flush;
+            if(!open_cas_live(game_big_dir?game_big_dir:default_game_big_dir())){std::cout<<"DEMO_EDITOR no Create-A-Skater data: the skater's joints as they are\n";return {};}
+            skate3::io::create_directories(out.parent_path(),ec);
+            if(!cas_live_skater().save(viewer::host::CasLiveSkater::parse(header.profile),out)){std::cout<<"DEMO_EDITOR the demo's skater did not build: the skater's joints as they are\n";return {};}
+            skate3::io::ofstream text(built_from);text<<header.profile;}
+        const auto model=assets::load_skater_model(out);
+        return model.skin?model.skin->joint_names:std::vector<std::string>{};
+    }catch(const std::exception& e){std::cout<<"DEMO_EDITOR the demo's skater: "<<e.what()<<'\n';return {};}
 }
 // ==== Free Play characters ==== the game's content/marquee.big (the pros' recipes, part models and textures): beside --game-data's
 // big/ folder, else the raw game data found upward. Empty when there is none.
@@ -3276,7 +3304,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool script_realtime=false; // --script-realtime: --script-live with the ticks on the real-time accumulator (sounds at game speed; audio tests)
         bool frame_timing=false; // --frame-timing: a FRAME_SLOW line for each presented frame over 20 ms, with the host's rebuilds in it (HOST diagnostic)
         std::filesystem::path score_trace; // ==== scoring ==== --score-trace FILE
-        bool trick_analyzer_trace=false;std::optional<bool> natural_stance_override;std::optional<std::string> on_screen_help_preset;std::optional<int> camera_angle_preset; // ==== trick analyzer ====
+        bool trick_analyzer_trace=false;std::optional<bool> natural_stance_override;std::optional<std::string> on_screen_help_preset;std::optional<int> camera_angle_preset;std::optional<bool> cameraman_preset; // ==== trick analyzer ====
         std::filesystem::path camera_profile_path=retail_cache?retail_cache->camera_profile:std::filesystem::path("private/camera.s3cam");bool retail_camera=true,camera_goofy=false,camera_shake=true;std::uint64_t camera_trace_every=0;
         std::filesystem::path retail_xex, retail_update;
         bool menu_enabled=true,open_menu=false,open_freeskate_options=false,scene_picker=false;int scene_row=1;bool cas_scene=false,cas_resume=false,trick_guide_scene=false,call_skater_scene=false,swap_skater_scene=false;viewer::host::PauseMenuOptions menu_options;std::string open_menu_screen,menu_inputs,party_play_arg;bool replay_trace=false;XINPUT_GAMEPAD replay_test_pad{};int replay_test_frames=0;
@@ -3804,6 +3832,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             else if(arg=="--physics-mode"){const std::string m=argv[++i];physics_mode=m=="easy"?0u:m=="normal"?1u:m=="hardcore"?2u:99u;
                 if(physics_mode==99u)throw std::invalid_argument("--physics-mode must be easy, normal or hardcore");}
             else if(arg=="--camera-trace") camera_trace_every=std::stoull(argv[++i]);
+            else if(arg=="--cameraman"){const std::string v=argv[++i];if(v!="on"&&v!="off")throw std::invalid_argument("--cameraman on|off");cameraman_preset=v=="on";menu_options.settings.cameraman=*cameraman_preset;} // ==== cameraman ==== preset Game Settings > Cameraman
             else if(arg=="--camera-angle"){const std::string v=argv[++i];if(v!="low"&&v!="high")throw std::invalid_argument("--camera-angle low|high");camera_angle_preset=v=="high"?1:0;menu_options.settings.camera_angle=*camera_angle_preset;} // ==== high camera ==== preset Options > Camera Angle
             else if(arg=="--menu-open") open_menu=std::string(argv[++i])!="0";
             else if(arg=="--menu-screen") open_menu_screen=argv[++i]; // ==== pause submenus ==== open this crossbar row's screen at start (captures)
@@ -4963,6 +4992,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             assets::save_hooks::apply_profile_save(profile_save,{&menu_options.settings}); // every component's hook (assets/save_hooks.hpp)
             if(on_screen_help_preset){menu_options.settings.trick_analyzer=*on_screen_help_preset=="analyzer";menu_options.settings.manual_meter=*on_screen_help_preset=="meter";} // ==== trick analyzer ==== the test preset wins over the save's settings
             if(camera_angle_preset)menu_options.settings.camera_angle=*camera_angle_preset; // ==== high camera ==== likewise --camera-angle
+            if(cameraman_preset)menu_options.settings.cameraman=*cameraman_preset; // ==== cameraman ==== likewise --cameraman
             assets::save_hooks::apply_content_saves(viewer::host::resolve_demo_asset(native_profile_dir)); // parks / replays / photos beside it
             // the career the save holds (challenge status + progression actions) becomes the port's (viewer/examples/career_save.hpp);
             // it wins over the career-progress sidecar above, which stays the fallback for a SKATER.P without a career
@@ -7489,6 +7519,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // ==== online ==== an online challenge round (online_challenge.hpp), made when the server starts one
         std::unique_ptr<online_challenge::Host> online_host;std::int32_t online_last_score_tick=-1;
         double online_dpo_a=-1,online_dpo_b=-1;std::string online_dpo_text_a,online_dpo_text_b;bool online_hom_bail=false; // the round's DPO values and texts, this bail seen (as Party Play's)
+        int online_dpo_show_serial=-1; // the script's showing of the bar whose best (B) is held (Dpo::show_serial)
         int online_central_serial=0,online_letters_serial=0;std::array<int,4> online_abd_serials{};double online_central_hide=0.0; /* hud_clock seconds */int online_countdown_shown=-1;std::uint64_t online_countdown_hide=0;
         party_play::Tick online_idle_tick;double online_idle_seconds=0.;bool online_ticked=false;
         std::future<PickerRead> party_read;                                        // a pro's model read for an in-place swap
@@ -14472,7 +14503,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             const bool round_hold=demo_round_playing()?demo_round_play.hold:(party&&party->running()&&party->held())||online_pinned;
             demo_round_tick_hold=round_hold;
             if(graph)graph->set_force_brake(round_hold); // ==== Better Party Play ==== held() = pinned, or a turn being set up
-            if(round_hold||(party&&party->running()&&party->nis_playing())){for(auto& p:tick_pads)if(p)*p=gs::PadState{0,0,0,0,0,0,0,p->subtype_7};push=0.f;steer=0.f;brake=false;}
+            // (user, 2026-12-07: "cannot gesture while waiting to start online and PP") the D-pad's gestures stay while held: TU3's ForceBrake
+            // does not stop one starting in play (CharacterGesture's force_brake_bypass, true outside FE states 55 / 27: animation/host
+            // motion/gesture.cpp), and the pin only stops the skater. Not during a cutscene (the game is paused) or while a screen that
+            // takes the D-pad is up (the pause menu, Party Play's end options / results). A recording keeps the pad as it went in here.
+            if(round_hold||(party&&party->running()&&party->nis_playing())){
+                const bool nis=party&&party->running()&&party->nis_playing();
+                const bool dpad_screen=party_end_open||(menu&&(menu->active()||menu->end_popup_active()||menu->end_challenge_active()));
+                const WORD gestures=!nis&&!dpad_screen?static_cast<WORD>(XINPUT_GAMEPAD_DPAD_UP|XINPUT_GAMEPAD_DPAD_DOWN|XINPUT_GAMEPAD_DPAD_LEFT|XINPUT_GAMEPAD_DPAD_RIGHT):WORD{0};
+                for(auto& p:tick_pads)if(p)*p=gs::PadState{static_cast<std::uint16_t>(p->buttons&gestures),0,0,0,0,0,0,p->subtype_7};push=0.f;steer=0.f;brake=false;}
 #endif
             if(!graph){audio_steering_turn=steer;audio_braking=brake;audio_special=false;audio_trick_active=false;audio_push_contact=false;audio_scorable_name.clear();}
             // Positive host steer means left. The earlier negation turned the board
@@ -15239,6 +15278,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             else std::cout<<"PAD_POLL "<<pad_poll_hz<<" reads a second on a plain clock (config.ini [dev] pad_poll_hz)\n";
         }
         double accumulator = session.active?lab.timestep():0.0; // publish a gameplay pose before revealing a newly entered Free Play session
+        // ==== run end at real time ==== the local run's end timer counts (was / held at 60 Hz), and its ticks and seconds for the log
+        bool run_end_was=false,run_end_hold=false;double run_end_seconds=0.;auto run_end_tick=lab.ticks();
         // ==== g_fAnimationTime ==== the presentation clock handed to the viewer each frame: completed 60 Hz ticks (wrapping like TU3's
         // 32-bit frame word) and the drawn poses' phase (research/UV_SCROLL_TICKER.md, DebugViewer::set_presentation_clock).
         std::uint32_t presentation_ticks=0;
@@ -15439,6 +15480,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         h.set("animation_style",std::to_string(skater_setup.animation_style));h.set("posture",std::to_string(skater_setup.posture));
                         h.set("gestures",std::to_string(skater_setup.gestures[0])+' '+std::to_string(skater_setup.gestures[1])+' '+std::to_string(skater_setup.gestures[2])+' '+std::to_string(skater_setup.gestures[3]));}}
                 h.set("world_dmos",world_dmos::enabled?"1":"0"); // ==== demo files v2 ==== the street props are part of the world a run hits
+                { // ==== demo files ==== the joint table the recorded frames pose the skater in (demo_recorded_joint_names: Load Demo maps them
+                  // by name onto another skater's)
+                    auto joint_names=viewer.character_joint_names();
+                    if(joint_names.size()>character_part.size())joint_names.resize(character_part.size());
+                    std::string listed;for(const auto& n:joint_names)listed+=(listed.empty()?"":",")+n;
+                    if(!listed.empty())h.set("skater_joints",listed);}
 #if defined(SKATE3_HAS_MISSIONS)
                 // the career's sign-up characters stand in the living world by the save's progress (pedestrians react to them): the
                 // challenges whose character is out, so a playback on another save puts the same ones out
@@ -16002,6 +16049,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // ==== demo render ==== each presented frame's image goes into the video while the demo's ticks run. The viewer draws a
         // frame at the top of the loop from what the pass before set up: render_take says whether that frame belongs to the demo.
         std::unique_ptr<replay::video::Writer> render_video;bool render_take=false,render_failed=false,render_finish=false;
+        // ==== demo render ==== (2026-12-07, user: "rendering a clip doesnt do the lods based on the camera position in renders instead of
+        // player positiopn") the editor's camera that drew this frame of a render and the recorded skater's hips: the world's detail (the
+        // Pres cells, the proxy world, Skate 1's tiles) and its textures stream around both, as in the Replay Editor (editor_host.hpp), not
+        // around the skater alone, so a camera away from him renders the full world. Handed over where the frame resets that focus.
+        std::optional<std::array<Vec3,2>> render_stream_focus;
         std::uint64_t render_frames=0;const std::uint64_t render_expected=demo_render&&demo_file&&g_render_edit?[&]()->std::uint64_t{ // ==== replay studio ==== the edit's speed
                 try{return static_cast<std::uint64_t>(std::llround(replay::studio::play_length(replay::studio::project_from_json(replay::studio::json::parse(*g_render_edit)))*render_fps));}
                 catch(const std::exception&){return 0;}}():demo_render&&demo_file?static_cast<std::uint64_t>(std::llround(static_cast<double>(
@@ -16689,6 +16741,19 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 replacement_presented=true;
                 std::cout<<(arrival->scene_swap?"CAS_LOAD selection_to_present_ms=":"FREEPLAY_LOAD transition_to_present_ms=")<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-arrival->requested_at).count()<<" recipe="<<character_model.stem().string()<<'\n';
             }
+            { // test aid (HOST): SKATE3_TEST_LAG=<frame ms>[:<every seconds>:<hitch ms>] makes this game lag, to see what one player's lag does
+              // to the others (an online round): every frame sleeps <frame ms> (a low frame rate), and every <every seconds> the loop sleeps
+              // <hitch ms> once (a stall).
+                static const std::array<double,3> test_lag=[]{std::array<double,3> v{};char* e=nullptr;std::size_t n=0;
+                    if(_dupenv_s(&e,&n,"SKATE3_TEST_LAG")==0&&e&&*e){char* rest=e;for(auto& x:v){x=std::strtod(rest,&rest);if(*rest!=':')break;++rest;}}
+                    std::free(e);return v;}();
+                static auto test_lag_next=std::chrono::steady_clock::now()+std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(test_lag[1]));
+                if(test_lag[0]>0.)std::this_thread::sleep_for(std::chrono::duration<double,std::milli>(test_lag[0]));
+                if(test_lag[1]>0.&&test_lag[2]>0.&&std::chrono::steady_clock::now()>=test_lag_next){
+                    std::this_thread::sleep_for(std::chrono::duration<double,std::milli>(test_lag[2]));
+                    test_lag_next=std::chrono::steady_clock::now()+std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(test_lag[1]));
+                    std::cout<<"TEST_LAG a hitch of "<<test_lag[2]<<" ms\n";}
+            }
             const auto now = std::chrono::steady_clock::now();
             const double raw_frame_seconds=demo_render?1.0/(static_cast<double>(render_fps)*std::max(g_render_blur.renders,1))
                 :(tas_run&&!capture_video_path.empty())?1.0/30.0 // ==== TAS ==== a captured TAS run (SKATE3_CAPTURE_VIDEO): a frame is its 1/30 s in the video
@@ -16778,7 +16843,30 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // ==== TAS ==== slow motion: fewer ticks a second, each still 1/60 s; with online speed too (on by default in config.ini: the
             // TAS speed was left out there, so a playtest's slow motion did nothing; user, 2026-12-03: "recording and playing while having
             // the speed set slower doesnt slow down the game")
-            accumulator += (online_speed ? frame_seconds*(1.+online_speed_percent/100.) : frame_seconds*sim_rate.speed()*edit_rate)*(tas_run?tas_speed:1.0);
+            // ==== run end at real time ==== (HOST; user 2026-12-07: "Yes, do it" to "make the end-of-run window last 2 real seconds even
+            // with Online Speed on"; research/PARTY_PLAY.md section 28). A Spot Battle's run goes on for 120 ticks after its timer
+            // (EndRunTimerID: TU3's own graph, and the Skate 3 rules over Skate 2's), and a challenge timer counts ticks, so with
+            // Online Speed's 61.5 Hz those are 1.95 s (retail alone: 2.0 s; retail with others at 62 Hz: 1.94 s). While that timer of
+            // the LOCAL player's own run counts, this game's clock runs at 60 Hz: the same 120 ticks, in two seconds. Each game
+            // paces its own run, so no other game is asked for anything. A/B: SKATE3_RUN_END_TICKS=1 keeps Online Speed through it.
+            bool run_end_counting=false;
+#if defined(SKATE3_HAS_MISSIONS)
+            {const auto end_timer=[](const skate3::missions::ChallengeRuntime& rt){
+                    const auto id=rt.var("EndRunTimerID",1);
+                    return id&&id->kind==skate3::missions::ChallengeValue::Kind::Number&&rt.timer_seconds_left(static_cast<int>(id->n)).has_value();};
+                if(online_host&&online_host->running())run_end_counting=online_host->local_turn()&&end_timer(online_host->runtime());
+                else if(party&&party->running())run_end_counting=end_timer(party->runtime());}
+#endif
+            {static const bool run_end_ticks=[]{char* e=nullptr;std::size_t n=0;const bool on=_dupenv_s(&e,&n,"SKATE3_RUN_END_TICKS")==0&&e&&*e=='1';std::free(e);return on;}();
+                const bool hold=run_end_counting&&online_speed&&!run_end_ticks;
+                if(run_end_counting&&!run_end_was){run_end_tick=lab.ticks();run_end_seconds=0.;}
+                if(run_end_counting)run_end_seconds+=frame_seconds;
+                if(!run_end_counting&&run_end_was)
+                    std::cout<<"RUN_END the run's end: "<<lab.ticks()-run_end_tick<<" ticks in "<<run_end_seconds<<" s ("
+                             <<(!online_speed?"Online Speed off":run_end_ticks?"Online Speed kept: SKATE3_RUN_END_TICKS":"the game clock at 60 Hz for it")<<")\n";
+                run_end_was=run_end_counting;run_end_hold=hold;}
+            const double run_end_clock=run_end_hold?1.:1.+online_speed_percent/100.; // the game timer's rate over 60 Hz with Online Speed on
+            accumulator += (online_speed ? frame_seconds*run_end_clock : frame_seconds*sim_rate.speed()*edit_rate)*(tas_run?tas_speed:1.0);
             online_play::Session::instance().frame_time(frame_seconds); // ==== online motion ==== the other players are shown on this frame clock (online_play.hpp frame_time)
             previous = now;
             XINPUT_STATE pad_state{};
@@ -16793,7 +16881,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 pad_clock+=raw_frame_seconds;
                 if(!read){
                     // the game timer's rate (sim_rate / online speed, as the accumulator above): TU3's TimerHz
-                    const double timer_hz=60.*(online_speed?1.+online_speed_percent/100.:sim_rate.speed());
+                    const double timer_hz=60.*(online_speed?run_end_clock:sim_rate.speed());
                     const double period=pad_reads_per_tick?1./std::max(timer_hz,1.):1./pad_poll_hz;
                     if(pad_reads_per_tick&&!pad_sim_held){
                         read=accumulator>=step; // this frame runs a tick: its read
@@ -16826,7 +16914,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // frames' jitter around the tick cannot add a tick (before 2026-12-05 a delay of exactly n ticks was n or n + 1 by the
                     // frames' timing, and 5 ms was a whole tick).
                     const double read_period=pad_poll_hz<=0?raw_frame_seconds
-                        :pad_reads_per_tick?1./std::max(60.*(online_speed?1.+online_speed_percent/100.:sim_rate.speed()),1.):1./pad_poll_hz;
+                        :pad_reads_per_tick?1./std::max(60.*(online_speed?run_end_clock:sim_rate.speed()),1.):1./pad_poll_hz;
                     const double wait_ms=std::max(0.,static_cast<double>(input_delay_ms)-read_period*500.);
                     const auto due=now-std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double,std::milli>(wait_ms));
                     // a frame without a read right after the delay was switched on in play (Mods > Other > Input Delay): the pad as
@@ -17089,7 +17177,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                   // key repeats after 0.45 s every 0.12 s. Off while a menu is up (its text boxes type) and while a Keyboard pad of the
                   // input config has the arrows (RPCS3's keyboard default: the D-pad). --exposure-key-test FRAME,STEPS: STEPS presses
                   // (signed) from that presented frame, one a frame, through the same path (hidden runs cannot press keys).
-                    const bool up=!online_chat_keys&&!tas_screen.captures_keys()&&viewer.key_down(VK_UP),down=!online_chat_keys&&!tas_screen.captures_keys()&&viewer.key_down(VK_DOWN); // (==== TAS ==== the editor's arrows)
+                    const bool arrows_free=!online_chat_keys&&!tas_screen.captures_keys()&&!assets::hud_editor_view().open; // (==== TAS ==== / ==== Movable HUD ==== the editors' arrows)
+                    const bool up=arrows_free&&viewer.key_down(VK_UP),down=arrows_free&&viewer.key_down(VK_DOWN);
                     const auto frame_number=viewer.presented_frames();
                     int dir=0;
                     if(exposure_key_test&&frame_number>=exposure_key_test->first&&exposure_key_test->second!=0){
@@ -17129,7 +17218,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                               viewer::host::axis(mod_gamepad.sThumbLX,0), viewer::host::axis(mod_gamepad.sThumbLY,0)}
                     : skate3::modding::ModPad{};
                 const auto& light_panel = assets::lamp_editor_panel();
-                if (!light_panel.title.empty()) {
+                // ==== Movable HUD ==== Edit Layout takes the same keys and the mouse as the Lamp Editor (and - / + for size: the triggers)
+                const bool hud_layout_editing = assets::hud_editor_view().open;
+                if (!light_panel.title.empty() || hud_layout_editing) {
+                    if (hud_layout_editing) {
+                        if (viewer.key_down(VK_OEM_MINUS) || viewer.key_down(VK_SUBTRACT)) mod_pad.left_trigger = 255;
+                        if (viewer.key_down(VK_OEM_PLUS) || viewer.key_down(VK_ADD)) mod_pad.right_trigger = 255;
+                    }
                     if (viewer.key_down(VK_ESCAPE)) mod_pad.buttons |= XINPUT_GAMEPAD_B;
                     if (viewer.key_down(VK_RETURN)) mod_pad.buttons |= XINPUT_GAMEPAD_A;
                     if (viewer.key_down(VK_TAB)) mod_pad.buttons |= XINPUT_GAMEPAD_RIGHT_SHOULDER;
@@ -17182,6 +17277,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const bool mod_toggle=assets::take_debug_camera_toggle()||chord_toggle; // a mod's request acts like F2 too
                 const auto requested_camera = assets::take_debug_camera_state();
                 if (requested_camera == true && menu && menu->active()) menu->toggle(); // opening the editor dismisses the pause stack
+                { // ==== Movable HUD ==== Edit Layout (Game Settings > Mods > Movable HUD) dismisses the pause stack too: the HUD shows again
+                    static bool hud_editor_was_open = false;
+                    if (hud_layout_editing && !hud_editor_was_open && menu && menu->active()) menu->toggle();
+                    hud_editor_was_open = hud_layout_editing;
+                }
                 const bool apply_camera_request = requested_camera && *requested_camera != debug_cam.has_value();
                 const bool manual_camera_toggle = !requested_camera &&
                     (viewer.key_pressed(VK_F2) || test_f2 || mod_toggle) && (debug_cam || !menu_up);
@@ -19447,7 +19547,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(!std::exchange(hud_editor_shown,true))std::cout<<"DEMO_EDITOR HUD shown from the "<<(editor_demo_file?"demo's":"run's")<<" notes ("<<hud_notes.size()<<")\n";
                     }else if(std::exchange(hud_editor_shown,false)){ // the editor left (or its HUD row Off): this game's own HUD again
                         hud_tape_play.clear(hud_screens);hud_trick_play.clear();score_feed.watched_reset();hud_editor_input={};
-                        if(auto* td=menu->trick_display_screen())td->publish(hud_input,{});
+                        // the replay's trick goes (CloseTrickDisplay), this game's own display again (it kept the replay's last trick)
+                        if(auto* td=menu->trick_display_screen()){assets::TrickDisplayEvents close{};close.close_tricks=true;td->publish(hud_input,close);}
                     }else if(demo_round_playing()&&demo_round_play.online&&!hud_party_live){
                         hud_tape_play.seek(3,demo_file->notes,demo_tick,hud_screens);hud_playback_shown=true;
                     }else{
@@ -19471,6 +19572,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         else if(demo_render&&demo_file&&demo_tick>0&&demo_tick-1<demo_file->rows.size())row=&demo_file->rows[static_cast<std::size_t>(demo_tick-1)];}
                     if(row)menu->set_controller_input(replay::ControllerInput{row->buttons,row->left_trigger,row->right_trigger,row->left_x,row->left_y,row->right_x,row->right_y});
                     else menu->set_controller_input(std::nullopt);}
+                if(assets::hud_editor_has_pad())menu_buttons=0; // ==== Movable HUD ==== the layout editor has the pad (Start does not pause over it)
                 {const skate3::viewer::frame_profile::Scope profile_hud(skate3::viewer::frame_profile::hud);menu->frame(viewer,menu_buttons,options.screenshot?1.0/60.0:frame_seconds);} // HOST diagnostic scope
                 if(pad_trace){ // ==== pad poll rate ==== each button press the menus got (their `pressed`: down now, up last frame)
                     if(const WORD pressed=static_cast<WORD>(menu_buttons&~pad_trace_menu_buttons))
@@ -20353,7 +20455,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // (a story movie, the reward pages and the teammate screen take the pad too: TU3 pins the player for them, cMsgPinPlayer{1})
                 if(story_movie||story_nis||(menu&&(menu->reward_summary_active()||menu->milestone_unlock_active()||menu->teammate_unlock_active())))challenge_pinned=true;
 #endif
-                if(menu_open||world_spawner::pinned()||challenge_pinned)raw_pad={}; // ==== world spawner ==== flow 122's cMsgPinPlayer(1): no player input
+                if(menu_open||world_spawner::pinned()||challenge_pinned||assets::hud_editor_has_pad())raw_pad={}; // ==== world spawner ==== flow 122's cMsgPinPlayer(1): no player input (==== Movable HUD ==== nor under the layout editor)
                 // ==== bug-stuff ==== and the pinned actor's ForceBrake intent (82594310): a rolling skater brakes to the stop flow 122
                 // waits for (before, he rolled on, and after 4 s nothing opened: "sometimes it just doesn't work")
                 if(graph)graph->set_pinned(world_spawner::pinned());
@@ -20368,10 +20470,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // dropper without a GodHand sim keeps them. The open world's spawner showed the viewer's reference lines (the 50 m world
                 // axes, the spawn arrow, the map's bounding box) all over the screen while it was open (bug-stuff, 2026-11-17).
                 if(menu_overlays_hidden)viewer.set_gizmos_visible(menu->object_dropper_open()&&!menu->park_edit().sim);
+                // ==== cameraman ==== Game Settings > Cameraman (ProfileBackEnd +0xA5): the fisheye lens in play (DebugViewer::set_cameraman)
+                viewer.set_cameraman(menu->game_settings().cameraman);
             }
             // The graphs see every connected slot; Start belongs to the menu and an
             // open menu leaves the skater's pad neutral (connected, nothing held).
-            for(auto& p:frame_pads)if(p){p->buttons&=static_cast<std::uint16_t>(~XINPUT_GAMEPAD_START);if(menu_open||world_spawner::pinned()||challenge_pinned)*p=gs::PadState{0,0,0,0,0,0,0,p->subtype_7};}
+            for(auto& p:frame_pads)if(p){p->buttons&=static_cast<std::uint16_t>(~XINPUT_GAMEPAD_START);if(menu_open||world_spawner::pinned()||challenge_pinned||assets::hud_editor_has_pad())*p=gs::PadState{0,0,0,0,0,0,0,p->subtype_7};}
             tick_pads=frame_pads;tick_device=found_slot>=0?static_cast<std::size_t>(found_slot):0u;
             const auto pad=viewer::host::decode(raw_pad,previous_pad,XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
             previous_pad=raw_pad;
@@ -20412,7 +20516,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             const bool editor_world=menu&&menu->object_dropper_open()&&menu->park_edit().sim&&!tas_run&&!(demo_file&&!demo_done);
             const bool editor_world_only=editor_world&&!menu->park_edit().world_spawner;
             const bool spawner_world_ticks=editor_world&&!editor_world_only;
+            // ==== Movable HUD ==== the layout editor holds the game as the debug camera does (not an online game's, which runs on)
+            const bool hud_editor_holds = assets::hud_editor_view().open && !online_play::Session::instance().in_game();
             const bool held = paused || (menu_open && !poster_settling && !online_menu_overlay && !spawner_world_ticks) || scene_picker || debug_cam.has_value() || boot_seq.has_value() // the debug camera freezes the game; ==== startup sequence ==== the boot holds it
+                              || hud_editor_holds
                               || map_tutorial_wait // ==== career story ==== FrontEndState_MapTutorial over the game
                               || (menu && menu->presentation_locked()); // ==== challenge result ==== LockForPresentation: PauseMan::Push(6) under the result card
             pad_sim_held=held; // ==== pad poll rate ==== the next frame reads on the tick (not held) or on the timer clock (held)
@@ -20581,13 +20688,29 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(menu->show_in_editor(std::move(pending.frames))){
                     editor_demo_file=pending.file;editor_demo_clip=pending.header.clip;editor_demo_rows=pending.rows;editor_demo_inputs_rows=std::move(pending.inputs);editor_demo_notes=std::move(pending.notes);
                     auto& model=menu->replay_editor().model;model.render_video=[&]{menu->open_render_settings();};model.validate=editor_demo_validate;model.view_inputs=editor_demo_inputs;
+                    { // ==== demo files ==== the recorded skater's joint table, when it is not this skater's (demo_recorded_joint_names)
+                        auto recorded=demo_recorded_joint_names(pending.header,options.game_big_dir);
+                        const auto live=viewer.character_joint_names();
+                        const bool same=recorded.empty()||(recorded.size()<=live.size()&&std::equal(recorded.begin(),recorded.end(),live.begin()));
+                        std::cout<<"DEMO_EDITOR skater joints: "<<(recorded.empty()?std::string("not known, this skater's order"):same?std::string("the same table as this skater's"):
+                            std::to_string(recorded.size())+" recorded, mapped by name onto this skater's "+std::to_string(live.size()))<<'\n';
+                        if(!same){ // this skater's joints the recording does not have (they ride on an ancestor it has)
+                            const auto parents=viewer.character_joint_parents();
+                            for(std::size_t j=0;j<live.size();++j)if(std::find(recorded.begin(),recorded.end(),live[j])==recorded.end()){
+                                std::string chain;std::int32_t p=j<parents.size()?parents[j]:-1;
+                                for(std::size_t hop=0;p>=0&&static_cast<std::size_t>(p)<live.size()&&hop<8;++hop){chain+=" <- "+live[static_cast<std::size_t>(p)];
+                                    if(std::find(recorded.begin(),recorded.end(),live[static_cast<std::size_t>(p)])!=recorded.end())break;
+                                    p=static_cast<std::size_t>(p)<parents.size()?parents[static_cast<std::size_t>(p)]:-1;}
+                                std::cout<<"DEMO_EDITOR   not recorded: "<<live[j]<<(chain.empty()?std::string(" (a root)"):chain)<<'\n';}
+                            for(const auto& r:recorded)if(std::find(live.begin(),live.end(),r)==live.end())std::cout<<"DEMO_EDITOR   recorded, not on this skater: "<<r<<'\n';}
+                        menu->replay_editor().joint_names=same?std::vector<std::string>{}:std::move(recorded);}
                     std::cout<<"DEMO_EDITOR shows "<<pending.file.string()<<" from its recorded frames\n";}
                 else{editor_messages.push_back("This demo's recorded frames could not be shown");if(auto* sc=menu->replay_editor().screen)sc->clear_pending_take();}}
             if(demo_file&&!demo_verify&&!demo_render&&menu&&!tas_run){ // ==== demo player ==== the editor on the clip (its recording from the clip's start), at its end
                 const std::uint64_t clip_start=demo_file->header.clip?demo_file->header.clip->first:0;
                 if(!demo_editor_armed&&demo_tick>=clip_start){demo_editor_armed=true;auto& recorder=menu->replay_editor().recorder;
                     recorder.clear();recorder.set_capacity(static_cast<std::size_t>(demo_file->rows.size()-clip_start)+120);}
-                if(demo_done&&!demo_editor_opened){demo_editor_opened=true;
+                if(demo_done&&!demo_editor_opened){demo_editor_opened=true;menu->replay_editor().joint_names.clear(); // (frames posed by this game)
                     editor_demo_file=*demo_play_path;editor_demo_clip=demo_file->header.clip;editor_demo_rows=demo_file->rows.size();editor_demo_inputs_rows=demo_file->rows;editor_demo_notes=demo_file->notes;
                     auto& model=menu->replay_editor().model;
                     model.render_video=[&]{menu->open_render_settings();};model.validate=editor_demo_validate;model.view_inputs=editor_demo_inputs; // the editor menu's Render Video / Validate / View Inputs
@@ -20596,7 +20719,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     menu->replay_editor().model.render_video=nullptr;menu->replay_editor().model.validate=nullptr;menu->replay_editor().model.view_inputs=nullptr;editor_demo_file.reset(); // the editor left: the live game again
                     if(g_demo_return_arguments){g_demo_return_requested=true;std::cout<<"DEMO the editor was left: back to the player's own game\n";}} // (a demo loaded by re-running it: the game it was loaded from)
             }else if(menu&&editor_demo_file&&!menu->replay_active()&&!menu->render_settings_open()){ // the editor was left: this game's own recording again
-                editor_demo_file.reset();auto& model=menu->replay_editor().model;model.render_video=nullptr;model.validate=nullptr;model.view_inputs=nullptr;}
+                editor_demo_file.reset();auto& model=menu->replay_editor().model;model.render_video=nullptr;model.validate=nullptr;model.view_inputs=nullptr;
+                menu->replay_editor().joint_names.clear();}
             if(menu&&!demo_verify&&!demo_render){ // test hooks (hidden runs; once a process): SKATE3_TEST_LOAD_DEMO=N picks the Nth demo of Load Demo as soon as
                 // an editor is open; with a demo in the editor (some frames after): SKATE3_TEST_VALIDATE=1 checks it, SKATE3_TEST_DEMO_RENDER="WxH,FPS,FROM,TO"
                 // renders it (FROM / TO: the trim as fractions of the clip), SKATE3_TEST_LEAVE_EDITOR=1 leaves the editor once both are done
@@ -21356,6 +21480,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #if defined(SKATE3_HAS_SKATER_DRIVES)
             if(scene_picker&&update_cas_pose){
                 viewer.set_board_steering({0.f,0.f});viewer.set_board_wobble(0.f,0.f);
+                // (user, 2026-12-07: "truck falls to the side in edit skater it shouldnt") the held board is the physics bodies of the
+                // set's load (scene_board_rest), whose wheels may not have settled level: drawn with its trucks as built
+                viewer.set_board_at_rest(true);
                 if(!scene_root_frozen||std::exchange(scene_reground,false)){
                     // HOST set placement: ground the frame-zero skin once. A CAS
                     // presentation must not inherit falling/rolling simulation roots.
@@ -22429,8 +22556,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 std::string online_text=menu->localize_utf8("ID_MESSENGER_KICK_CONFIRM");
                                 if(const auto online_at=online_text.find("{0:s}");online_at!=std::string::npos)online_text.replace(online_at,5,online_menu_state->kick_name);
                                 std::replace(online_text.begin(),online_text.end(),'^',' ');
-                                menu->show_park_popup("#"+online_text,{"ID_COMMON_YES","ID_COMMON_NO"},1,[online_ms,online_fe](int online_choice){
-                                    online_ms->open=false;if(online_fe->active())online_fe->toggle();if(online_choice==0)online_ms->kick=true;},"ID_COMMON_WARNING_TITLE");
+                                // No / Yes opening on No, as the other confirmations (Quit Session, End / Leave Challenge). It was Yes / No opening
+                                // on No (option 1, the last row): the popup's highlight never left No, so A always answered No and the kick never
+                                // went out (user 2026-12-06: "kicking people dont work").
+                                menu->show_park_popup("#"+online_text,{"ID_COMMON_NO","ID_COMMON_YES"},0,[online_ms,online_fe](int online_choice){
+                                    online_ms->open=false;if(online_fe->active())online_fe->toggle();if(online_choice==1)online_ms->kick=true;},"ID_COMMON_WARNING_TITLE");
                             }
                         }
                         // the Player List screen's choice on a player: the host's Kick (after its confirmation) and Make Host
@@ -22683,7 +22813,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(online_host)online_host->set_users(online.round_users()); // ==== online 0.3.6 ==== the carry names players by user id
                         const bool online_started=online_host&&online_host->loaded()&&online_host->loaded_challenge()==online_round->challenge&&online_host->begin(online_round->names,online_round->local,online_round->seed);
                         if(!online_started){std::cout<<"ONLINE_CHALLENGE cannot start "<<online_round->challenge<<": "<<(online_host?online_host->error:std::string("not loaded"))<<'\n';online_host.reset();online.leave_challenge();}
-                        online_last_score_tick=-1;online_central_serial=0;online_letters_serial=0;online_abd_serials={};online_dpo_a=online_dpo_b=-1;online_dpo_text_a.clear();online_dpo_text_b.clear();online_hom_bail=false;online_central_hide=0;online_countdown_shown=-1;online_countdown_hide=0;online_idle_seconds=0.;online_idle_tick={};
+                        online_last_score_tick=-1;online_central_serial=0;online_letters_serial=0;online_abd_serials={};online_dpo_a=online_dpo_b=-1;online_dpo_show_serial=-1;online_dpo_text_a.clear();online_dpo_text_b.clear();online_hom_bail=false;online_central_hide=0;online_countdown_shown=-1;online_countdown_hide=0;online_idle_seconds=0.;online_idle_tick={};
                     }
                     // ==== online ==== The local player's vote on another player's run (a Skate 2 graph's Spot Battle / Hall of Meat with three
                     // or more players: Online.StartVoting), on the game's voting HUD (hud2/hudonlinevoting, OnlineVotingHUD): it is up for
@@ -22834,7 +22964,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 bool online_timer_shown=false;
                                 if(const auto online_timer_g=ctx.hud.groups.find(ctx.hud.timer.group);online_timer_g!=ctx.hud.groups.end())
                                     if(const auto online_timer_i=online_timer_g->second.shown.find(0);online_timer_i!=online_timer_g->second.shown.end())online_timer_shown=online_timer_i->second;
-                                if(ctx.hud.timer.on&&online_timer_shown)if(const auto s=online_host->runtime().timer_seconds_left(ctx.hud.timer.timer_id))left=static_cast<float>(*s);
+                                // ==== online 1-Up turn ==== a run's timer where this game's own play stands (online_challenge.hpp display_lead)
+                                if(ctx.hud.timer.on&&online_timer_shown)if(const auto s=online_host->runtime().timer_seconds_left(ctx.hud.timer.timer_id))
+                                    left=static_cast<float>(std::max(0.,*s-online_host->display_lead()/60.));
                                 static int online_timer_state=-1;const int online_timer_now=ctx.hud.timer.on?(left?2:1):0;
                                 if(online_timer_now!=online_timer_state){online_timer_state=online_timer_now;std::cout<<"ONLINE_CHALLENGE timer HUD "<<(online_timer_now==2?"counting":online_timer_now==1?"on, not shown":"off")
                                     <<" (timer "<<ctx.hud.timer.timer_id<<(left?", "+std::to_string(*left)+" s left":std::string())<<")\n";}
@@ -22932,7 +23064,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                     // HOST (the user, 2026-11-17: "the score display is like updating based in the best score while im in a
                                     // run it should update ... after a run"): the round's best (B) stays what it was when the bar came up
                                     // for this run and catches up once the run is over (the bar hidden); the run's own score (A) counts on.
-                                    const bool online_dpo_hold=online_dpo->showing()&&online_dpo_b>=0;
+                                    // A run's bar is each HUD2.Show(group, 15, true) (Dpo::show_serial): a 1-Up keeps the bar up for the
+                                    // whole round and shows it again at each run's setup_run with DPOSetParams(0, score to beat), so the
+                                    // score to beat catches up there (the user, 2026-12-07: "its not changing the score to beat thing on
+                                    // the hud after switching rounds"); a Session Spot's run still holds its best.
+                                    const bool online_dpo_hold=online_dpo->showing()&&online_dpo_b>=0&&online_dpo_data.show_serial==online_dpo_show_serial;
+                                    online_dpo_show_serial=online_dpo_data.show_serial;
                                     if(online_dpo_data.b!=online_dpo_b&&!online_dpo_hold){online_dpo_b=online_dpo_data.b;
                                         // the plain number: {0:points} / {0:d} read it as atoi and group it themselves ("39,970", as the
                                         // retail capture shows); a grouped "15,902" read as 15 (the user's "15,902 / 15")
@@ -23098,7 +23235,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         // no camera or shake keys: the edit shows the game camera, which is the demo's own here (as the normal editor's
                         // render without a take), not the recorded one: a re-run that drifts from the recording keeps its skater in view
                         const bool keyed=!edit_render->project.camera.empty()||!edit_render->project.shake.empty();
-                        if(keyed)viewer.set_gameplay_camera(edit_camera);
+                        if(keyed){viewer.set_gameplay_camera(edit_camera);render_stream_focus=std::array<Vec3,2>{edit_camera.position,hips};}
                         static bool said=false;if(!said){said=true;std::cout<<"DEMO render: the Advanced Editor's "<<(keyed?"camera":"look (the game's camera: no camera keys)")<<" from "<<t<<" s of the clip\n";}}
                 }else if(demo_render&&g_render_take&&demo_file&&frame_camera){ // ==== demo render ==== the Replay Editor's cameras (its take) over the clip
                     const std::uint64_t first=demo_file->header.clip?demo_file->header.clip->first:0;
@@ -23118,13 +23255,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         auto take_camera=replay::editor_camera(pose,pose.eye,take,editor_screen?editor_screen->shake_takes:no_shakes);
                         replay::apply_lens_fisheye(viewer,take_camera,pose.lens); // HOST: under 24 mm a fisheye (as the editor shows it)
                         viewer.set_gameplay_camera(take_camera);
+                        render_stream_focus=std::array<Vec3,2>{take_camera.position,hips};
                         static bool said=false;if(!said){said=true;std::cout<<"DEMO render: the editor's camera from "<<p<<" of the clip (type "<<static_cast<int>(replay::camera_type(take.camera.intervals[static_cast<std::size_t>(take.camera.at(p))].selectors))<<")\n";}}
                 }
                 if(park_editor::hand&&park_editor::hand->active())viewer.set_character_joint_poses({}); // the editor: the skater is unspawned
                 else if(!nis_player_joints.empty())viewer.set_character_joint_poses(std::move(nis_player_joints)); // ==== cutscenes ==== the player in the cast
                 else viewer.set_character_joint_poses(std::move(joints));
                 { // ==== cigarette smoke ==== the card at the lip prop's lit end, this frame (the retail particles' last quads under it)
-                    const auto smoke_tip=cigarette_smoke::texture!=~0u?viewer.character_lip_prop_tip():std::nullopt;
+                    // Edit Clothing's Smoke row of the cigarette (cac::Record::smoke): off, no card
+                    const bool smoke_on=viewer::host::PauseMenuHost::cas_session().record.smoke;
+                    const auto smoke_tip=cigarette_smoke::texture!=~0u&&smoke_on?viewer.character_lip_prop_tip():std::nullopt;
                     cigarette_smoke::tip=smoke_tip;
                     if(smoke_tip||cigarette_smoke::shown){
                         auto smoke_quads=cigarette_smoke::retail_quads;auto smoke_batches=cigarette_smoke::retail_batches;
@@ -23816,7 +23956,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
             }
             viewer.set_neon_paths(std::exchange(neon_paths,{})); // ==== neon paths ==== this frame's (the follow trails' and the Skater Trail's)
-            viewer.set_replay_stream_focus(std::nullopt);
+            viewer.set_replay_stream_focus(std::exchange(render_stream_focus,std::nullopt)); // ==== demo render ==== the editor's camera of a render (else none)
             if(menu&&menu->replay_active()){ // ==== replay editor ==== the editor's pad, then the take at the playhead replaces this frame's presentation
                 const bool test=replay_test_frames>0;if(test)--replay_test_frames;
                 if(lw_system)menu->replay_editor().extras=[&](skate3::viewer::DebugViewer& v,const replay::Sample& s,const FreeFlyCamera& c){ // ==== living world ==== the population at the playhead

@@ -149,7 +149,7 @@ renderer: the cloth step rewrites the posed positions before the upload.
   frame time, as CACPresEntity's mode 3 (fixed 2026-11-12 after the user saw Edit Skater's cloth stand still, detached, while the
   preview animated: the set's sim clock is paused).
 * Cadence (HOST, after the user saw the cloth run too fast at 300 fps): `SkaterCloth` gathers the time and steps the effects once
-  per whole 1/30 s (`kPresentationStep`) with all of it, so the solve count per second is retail's whatever the frame rate; a frame
+  per game tick (`kClothStep`, 1/60 s, one step for each tick passed; HOST 2026-12-07, it was one step per 1/30 s with all of it), so the solve count per second is retail's whatever the frame rate; a frame
   drawn between two steps carries each particle by its driver's move since the step, so the cloth never trails the interpolated
   body. `ropa_tests` checks 60 steps in 2 s at a 300 fps call rate and the same worst offset as at 60 fps.
 * Diagnostics (HOST): `SKATE3_NO_ROPA=1` keeps the character rigid; `SKATE3_ROPA_TRACE=1` prints each frame's step and the

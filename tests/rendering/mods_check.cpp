@@ -75,19 +75,20 @@ int main() {
         fs::create_directories(root);
         {
             const auto all = modding::builtin_mods();
-            check(all.size() == 10 && all[0].id == "clean-replays" && all[1].id == "custom-logos" &&
+            check(all.size() == 11 && all[0].id == "clean-replays" && all[1].id == "custom-logos" &&
                       all[2].id == "graphics-overhaul" && all[3].id == "hud-colours" && all[4].id == "media-controls" &&
-                      all[5].id == "party-play-plus" && all[6].id == "realistic-mod" && all[7].id == "regular-board-catch" &&
-                      all[8].id == "skater-trail" && all[9].id == "weather",
-                  "the game has ten built-in mods");
+                      all[5].id == "movable-hud" && all[6].id == "party-play-plus" && all[7].id == "realistic-mod" &&
+                      all[8].id == "regular-board-catch" && all[9].id == "skater-trail" && all[10].id == "weather",
+                  "the game has eleven built-in mods");
             check(all[0].config_key == "clean_replays" && all[1].config_key == "custom_logos" &&
                       all[2].config_key == "graphics_overhaul" && all[3].config_key == "hud_colours" &&
-                      all[4].config_key == "media_controls" && all[5].config_key == "party_play_plus" &&
-                      all[6].config_key == "realistic_mod" && all[7].config_key == "regular_board_catch" &&
-                      all[8].config_key == "skater_trail" && all[9].config_key == "weather",
+                      all[4].config_key == "media_controls" && all[5].config_key == "movable_hud" && all[6].config_key == "party_play_plus" &&
+                      all[7].config_key == "realistic_mod" && all[8].config_key == "regular_board_catch" &&
+                      all[9].config_key == "skater_trail" && all[10].config_key == "weather",
                   "each has its on / off key for the launcher's config.ini");
             check(all[0].default_on && all[1].default_on && all[2].default_on && all[3].default_on && !all[4].default_on &&
-                      all[5].default_on && !all[6].default_on && !all[7].default_on && !all[8].default_on && all[9].default_on,
+                      all[5].default_on && all[6].default_on && !all[7].default_on && !all[8].default_on && !all[9].default_on &&
+                      all[10].default_on,
                   "every mod starts on but Media Controls, the Realistic Mod, Regular Board Catch and the Skater Trail");
             check(modding::mod_id("Graphics_Overhaul") == std::optional<std::string>("graphics-overhaul") && !modding::mod_id("nope"),
                   "--mod takes a mod's id or its config key, any case");
@@ -451,6 +452,53 @@ int main() {
         check(assets::apt_hud_palette().text == 0xFFFFFF && has(u"White") && hud_store().find("text\tn:2") != std::string::npos,
               "#FFF is White's own colour: the White swatch");
 
+        // ==== online name colour boxes ==== (user, 2026-12-07: "open a submenu where it shows the actual screen with a full set of from
+        // player 1-8 ... and then allow you to change each one"; "allow a transparent color btw")
+        open_mod(3);
+        check(has(u"Online Name Colour Boxes") && !host->name_box_preview_shown(), "HUD Colours has Online Name Colour Boxes (no preview on its page)");
+        for (int k = 0; k < kOwnRows + 3; ++k) press(assets::FeInput::down); // past Text, Glow, Strength
+        press(assets::FeInput::select);
+        tick(90);
+        print_shown("in Online Name Colour Boxes");
+        check(has(u"Player 1") && has(u"Player 8") && count(u"Retail") >= 8, "its page: Player 1 to Player 8, each Retail");
+        check(host->name_box_preview_shown(), "the page shows the online leaderboard preview with the eight players");
+        press(assets::FeInput::right); // Player 1: Transparent
+        check(assets::apt_hud_palette().name_boxes[0] == assets::AptHudPalette::box_transparent && has(u"Transparent") &&
+                  hud_store().find("box1\tn:2") != std::string::npos,
+              "Right on Player 1: Transparent, saved as box1");
+        press(assets::FeInput::down); // Player 2
+        press(assets::FeInput::right);
+        press(assets::FeInput::right); // Transparent, White
+        check(assets::apt_hud_palette().name_boxes[1] == 0xFFFFFF && assets::apt_hud_palette().name_boxes[0] == assets::AptHudPalette::box_transparent &&
+                  assets::apt_hud_palette().name_boxes[2] == -1,
+              "each player has its own box: Player 2 White, Player 1 still Transparent, Player 3 Retail");
+        press(assets::FeInput::down); // Player 3: A opens the hex code entry (user: "allow you to click them and it lets you put hex in too")
+        type_colour("#123456");
+        check(assets::apt_hud_palette().name_boxes[2] == 0x123456 && has(u"#123456") && hud_store().find("box3_hex\ts:#123456") != std::string::npos,
+              "A on Player 3 opens the hex entry: #123456 is its box, saved as box3_hex");
+        check(host->name_box_preview_shown(), "the preview stays up after the entry closes");
+        type_colour("#");
+        check(assets::apt_hud_palette().name_boxes[2] == -1 && hud_store().find("box3_hex") == std::string::npos,
+              "a bare # puts Player 3 back to Retail");
+        press(assets::FeInput::back);
+        tick(60);
+        check(!host->name_box_preview_shown(), "leaving the page takes the preview away");
+        mm.set_enabled("hud-colours", false);
+        pump();
+        check(assets::apt_hud_palette().name_boxes[0] == -1 && assets::apt_hud_palette().name_boxes[1] == -1, "HUD Colours off: the game's colours");
+        mm.set_enabled("hud-colours", true);
+        pump();
+        check(assets::apt_hud_palette().name_boxes[1] == 0xFFFFFF, "on again: the picks back");
+        open_mod(3);
+        for (int k = 0; k < kOwnRows + 3; ++k) press(assets::FeInput::down);
+        press(assets::FeInput::select);
+        tick(90);
+        press(assets::FeInput::left); // Player 1: Retail
+        press(assets::FeInput::down);
+        press(assets::FeInput::left);
+        press(assets::FeInput::left); // Player 2: Retail
+        check(assets::apt_hud_palette().name_boxes == assets::AptHudPalette{}.name_boxes, "and back to Retail for the rest");
+
         // Media Controls' page (the fifth mod): Enabled, Now Playing, Game Music, Now Playing Popup.
         mm.set_enabled("media-controls", true);
         pump();
@@ -485,7 +533,7 @@ int main() {
               "running, the mod offers the settings window its settings and the preset files (Steep, gravity 150 %)");
         // the page (user: "a custom UI popup would be better ... rework it"): the window first, the list pages under Pad Settings
         const auto open_pad_section = [&](int section) {
-            open_mod(6);
+            open_mod(7);
             for (int k = 0; k < kOwnRows + 1; ++k) press(assets::FeInput::down); // Pad Settings
             press(assets::FeInput::select);
             tick(90);
@@ -493,7 +541,7 @@ int main() {
             press(assets::FeInput::select);
             tick(90);
         };
-        open_mod(6);
+        open_mod(7);
         print_shown("in Realistic Mod");
         check(has(u"Open Settings Window") && has(u"Pad Settings") && has(u"F12"), "the Realistic Mod's page: Open Settings Window, Pad Settings, F12");
         press(assets::FeInput::down); // Open Settings Window
@@ -501,7 +549,7 @@ int main() {
         tick(30);
         check(modding::realistic_control().open_requested, "A on Open Settings Window asks the game for the window");
         modding::realistic_control().open_requested = false;
-        open_mod(6);
+        open_mod(7);
         for (int k = 0; k < kOwnRows + 1; ++k) press(assets::FeInput::down); // Pad Settings
         press(assets::FeInput::select);
         tick(90);
@@ -638,7 +686,7 @@ int main() {
 
         // ==== weather ==== (research/modding/WEATHER.md) the Weather mod's page: Weather (Clear by default), Weather Intensity, Random
         // Weather (Off) and Random Every (5 Minutes)
-        open_mod(9);
+        open_mod(10);
         print_shown("in Weather");
         const auto weather_storage = [&] { return read(priv / "mod-data" / "weather" / "storage.txt"); };
         check(has(u"Enabled") && has(u"Weather") && has(u"Clear") && has(u"Weather Intensity") && has(u"Random Weather") &&
@@ -717,11 +765,197 @@ int main() {
         press(assets::FeInput::right);
         pump();
         check(!render::host_lighting().weather.off && render::host_lighting().weather.kind == rolled, "switched on again: its weather back");
-        open_mod(9);
+        open_mod(10);
         press(assets::FeInput::down); // Weather
         for (int k = 0; k < 7 && render::host_lighting().weather.kind != 0; ++k) press(assets::FeInput::right); // back to Clear for the rest
         check(render::host_lighting().weather.kind == 0, "and back to Clear");
         pump();
+
+        // ==== Movable HUD ==== (research/modding/MOVABLE_HUD.md) its page, the layouts, the vertices it moves and Edit Layout
+        {
+            using assets::HudElement;
+            const auto hud_storage = [&] { return read(priv / "mod-data" / "movable-hud" / "storage.txt"); };
+            // a drawn element: a 20 x 20 quad at UI (100, 500) as the trick display, through place_hud_vertices
+            const auto drawn_at = [&](HudElement e, float x, float y) {
+                std::vector<render::UiVertex> v(6);
+                const float corners[6][2]{{0, 0}, {1, 0}, {1, 1}, {0, 0}, {1, 1}, {0, 1}};
+                for (int i = 0; i < 6; ++i) {
+                    v[static_cast<std::size_t>(i)].position[0] = 2.f * (x + 20.f * corners[i][0]) / 1280.f - 1.f;
+                    v[static_cast<std::size_t>(i)].position[1] = (y + 20.f * corners[i][1]) / 360.f - 1.f;
+                }
+                assets::hud_layout_frame();
+                assets::place_hud_vertices(e, v, 0);
+                return std::array<float, 2>{(v[0].position[0] + 1.f) * 640.f, (v[0].position[1] + 1.f) * 360.f};
+            };
+            const auto close_to = [](std::array<float, 2> a, float x, float y) { return std::abs(a[0] - x) < .05f && std::abs(a[1] - y) < .05f; };
+            check(assets::hud_layout() == assets::HudLayout{} && close_to(drawn_at(HudElement::trick_display, 100.f, 500.f), 100.f, 500.f),
+                  "Movable HUD starts on Retail: every element where the game draws it");
+            check(assets::hud_element_for_movie("data/fe/source/screens/hud2/trickdisplay2.apt") == HudElement::trick_display &&
+                      assets::hud_element_for_movie("source\\screens\\hud2\\LeaderboardHUD.apt") == HudElement::leaderboard &&
+                      assets::hud_element_for_movie("source/screens/main/chyron.apt") == HudElement::music_display &&
+                      !assets::hud_element_for_movie("challenge/killedit.apt"),
+                  "the retail HUD movies are matched by path (any case, either slash), the music display's (main/chyron) too; the crests are not elements");
+            { // the music display: a new song's card (main/chyron) is drawn at its retail place and moves with the layout
+                std::vector<render::UiVertex> v;
+                std::vector<render::UiBatch> b;
+                const auto card = [&](int frames) { // the card's frame after `frames` frames: its bounds (UI units, what shows)
+                    for (int i = 0; i < frames; ++i) { v.clear(); b.clear(); assets::hud_layout_frame(); host->now_playing_frame_for_test(1. / 60., v, b); }
+                    const float w = assets::hud_view_width();
+                    std::array<float, 4> r{1e9f, 1e9f, -1e9f, -1e9f};
+                    for (const auto& x : v) {
+                        if (x.colour[3] <= .02f) continue;
+                        const float ux = (x.position[0] + 1.f) * w * .5f, uy = (x.position[1] + 1.f) * 360.f;
+                        r = {std::min(r[0], ux), std::min(r[1], uy), std::max(r[2], ux), std::max(r[3], uy)};
+                    }
+                    return r;
+                };
+                host->show_now_playing(u"#Song", u"#Artist", u"#Album");
+                const auto retail = card(90); // the intro is over: the card rests
+                const auto drawn = assets::hud_drawn(HudElement::music_display);
+                std::cout << "    music display rests at " << retail[0] << ", " << retail[1] << " .. " << retail[2] << ", " << retail[3] << '\n';
+                check(host->now_playing_up() && drawn && drawn->now && retail[2] > retail[0] &&
+                          std::abs(drawn->box[0] - retail[0]) < .5f && std::abs(drawn->box[1] - retail[1]) < .5f,
+                      "the music display (now playing) is a Movable HUD element: the editor sees the card it drew");
+                assets::HudLayout moved;
+                moved[HudElement::music_display] = {150.f, -300.f, 1.f};
+                assets::set_hud_layout(moved);
+                const auto there = card(1);
+                assets::set_hud_layout({});
+                check(std::abs(there[0] - retail[0] - 150.f) < .5f && std::abs(there[1] - retail[1] + 300.f) < .5f &&
+                          std::abs((there[2] - there[0]) - (retail[2] - retail[0])) < .5f,
+                      "moved 150 right and 300 up, the card is drawn there at its own size");
+                card(400); // its 5 s are up: the outro, then hidden
+                check(!host->now_playing_up(), "the card goes away on its own as before");
+            }
+            open_mod(5);
+            print_shown("in Movable HUD");
+            check(has(u"Enabled") && has(u"Layout") && has(u"Retail") && has(u"Edit Layout") && has(u"Snap to Edges") && has(u"Reset Layout"),
+                  "Movable HUD's page: Layout (Retail), Edit Layout, Snap to Edges, Reset Layout");
+            press(assets::FeInput::down); // Layout
+            press(assets::FeInput::right);
+            check(has(u"Minimal") && assets::hud_layout()[HudElement::leaderboard].scale == .8f &&
+                      hud_storage().find("layout\tn:1") != std::string::npos,
+                  "Right on Layout: Minimal, every element at 80 %, saved");
+            {
+                const auto p = drawn_at(HudElement::trick_display, 100.f, 500.f); // its retail box 92..292 x 466..654, centre (192, 560)
+                check(close_to(p, 192.f + .8f * (100.f - 192.f), 560.f + .8f * (500.f - 560.f)), "a drawn element is scaled about its retail box's centre");
+            }
+            press(assets::FeInput::right);
+            check(has(u"Streamer") && assets::hud_layout()[HudElement::leaderboard].y == -532.f &&
+                      assets::hud_layout()[HudElement::score_to_beat].y == -270.f && assets::hud_layout()[HudElement::timer] == assets::HudPlacement{},
+                  "Streamer: the leaderboard and the score to beat up in the top right, the rest where it was");
+            press(assets::FeInput::right);
+            check(has(u"Custom 1") && assets::hud_layout() == assets::HudLayout{}, "Custom 1, never edited: the retail layout");
+
+            // Edit Layout: A opens it over the game (the game closes the pause stack); the first element is picked
+            press(assets::FeInput::down); // Edit Layout
+            press(assets::FeInput::select);
+            pump();
+            const auto& view = assets::hud_editor_view();
+            check(view.open && view.boxes.size() == assets::kHudElements && view.boxes[0].selected && view.title.find("Trick Display") == 0 &&
+                      view.detail.find("Custom 1") == 0,
+                  "Edit Layout opens the editor: a box for each of the 15 elements, the trick display picked, editing Custom 1");
+            const auto pad_frames = [&](modding::ModPad pad, int frames) { for (int f = 0; f < frames; ++f) mm.frame(1. / 60., pad); };
+            const auto tap = [&](std::uint16_t button) { pad_frames({button}, 1); pad_frames({}, 1); };
+            tap(0x0200); // RB
+            check(view.title.find("Trick Analyser") == 0 && view.boxes[1].selected, "RB picks the next element (the trick analyser)");
+            tap(0x4000); // X: snap off, so the moves below are exact
+            {
+                modding::ModPad right{};
+                right.move_x = 1.f;
+                pad_frames(right, 30); // half a second at full tilt: 240 units
+            }
+            const float moved = assets::hud_layout()[HudElement::trick_analyser].x;
+            check(moved > 235.f && moved < 245.f && view.detail.find("Snap to Edges Off") != std::string::npos,
+                  "the left stick moves it (480 units a second at full tilt)");
+            tap(0x0008); // D-pad right: one unit
+            check(std::abs(assets::hud_layout()[HudElement::trick_analyser].x - moved - 1.f) < .01f, "a D-pad press nudges it one unit");
+            {
+                modding::ModPad grow{};
+                grow.right_trigger = 255;
+                pad_frames(grow, 30); // half a second: x1.58
+            }
+            const float scale = assets::hud_layout()[HudElement::trick_analyser].scale;
+            check(scale > 1.5f && scale < 1.66f, "RT makes it bigger (x2.5 a second)");
+            // the mouse: a click on the leaderboard's box picks it, a drag moves it (60 in from its left, near its bottom: the bigger
+            // trick analyser now covers its left end and the picked element wins a click; the save icon and controller cam boxes
+            // cover its right end)
+            {
+                const auto lb = view.boxes[static_cast<std::size_t>(HudElement::leaderboard)].box;
+                const float x = lb[0] + 60.f, y = lb[1] + lb[3] - 12.f;
+                modding::ModPad mouse{};
+                mouse.pointer = std::array<float, 2>{x, y};
+                pad_frames(mouse, 1);
+                mouse.pointer_down = true;
+                pad_frames(mouse, 1);
+                mouse.pointer = std::array<float, 2>{x - 50.f, y - 100.f};
+                pad_frames(mouse, 2);
+                mouse.pointer_down = false;
+                pad_frames(mouse, 1);
+            }
+            check(view.title.find("Leaderboard") == 0 && assets::hud_layout()[HudElement::leaderboard].x == -50.f &&
+                      assets::hud_layout()[HudElement::leaderboard].y == -100.f,
+                  "a click picks the leaderboard and dragging moves it with the mouse");
+            tap(0x4000); // snap on again
+            {
+                modding::ModPad left{};
+                left.move_x = -1.f;
+                pad_frames(left, 400); // far left: it stops with 24 units on screen ... and snaps to the edge on the way
+            }
+            const auto lb_box = view.boxes[static_cast<std::size_t>(HudElement::leaderboard)].box;
+            check(lb_box[0] + lb_box[2] >= 23.9f, "an element cannot leave the screen (24 units stay on it)");
+            {
+                modding::ModPad right{};
+                right.move_x = .5f; // slowly back right, until its left edge comes to the screen's
+                const auto left_edge_snapped = [&] {
+                    return view.guide_x && *view.guide_x == 0.f &&
+                           std::abs(view.boxes[static_cast<std::size_t>(HudElement::leaderboard)].box[0]) < .01f;
+                };
+                for (int f = 0; f < 1200 && !left_edge_snapped(); ++f) mm.frame(1. / 60., right);
+            }
+            check(view.guide_x && *view.guide_x == 0.f && std::abs(view.boxes[static_cast<std::size_t>(HudElement::leaderboard)].box[0]) < .01f,
+                  "Snap to Edges: its left edge snaps to the screen's left edge, the guide line shown");
+            tap(0x8000); // Y: the leaderboard back to its place
+            check(assets::hud_layout()[HudElement::leaderboard] == assets::HudPlacement{}, "Y puts the picked element back");
+            tap(0x1000); // A: saved to Custom 1
+            pump();
+            check(!view.open && assets::hud_layout()[HudElement::trick_analyser].x > 235.f &&
+                      hud_storage().find("custom1\ts:trick_analyser=") != std::string::npos && hud_storage().find("layout\tn:3") != std::string::npos,
+                  "A saves the layout to Custom 1 and closes the editor");
+            // B cancels: the next edit is not kept
+            open_mod(5);
+            for (int k = 0; k < 2; ++k) press(assets::FeInput::down); // Edit Layout
+            press(assets::FeInput::select);
+            pump();
+            {
+                modding::ModPad up{};
+                up.move_y = 1.f;
+                pad_frames(up, 30);
+            }
+            const auto before_cancel = assets::hud_layout()[HudElement::trick_display];
+            tap(0x2000); // B
+            pump();
+            check(before_cancel.y < -200.f && !view.open && assets::hud_layout()[HudElement::trick_display] == assets::HudPlacement{} &&
+                      assets::hud_layout()[HudElement::trick_analyser].x > 235.f,
+                  "B cancels: the moves of that edit are dropped, the saved layout stays");
+            // the moved trick analyser, as the game draws it
+            {
+                const auto p = assets::hud_layout()[HudElement::trick_analyser];
+                const auto at = drawn_at(HudElement::trick_analyser, 600.f, 540.f); // retail box 586..694 x 520..624, centre (640, 572)
+                check(close_to(at, 640.f + p.scale * (600.f - 640.f) + p.x, 572.f + p.scale * (540.f - 572.f) + p.y),
+                      "the game draws the trick analyser where Custom 1 put it");
+            }
+            mm.set_enabled("movable-hud", false);
+            pump();
+            check(assets::hud_layout() == assets::HudLayout{} && !view.open, "Movable HUD off: the retail layout");
+            mm.set_enabled("movable-hud", true);
+            pump();
+            check(assets::hud_layout()[HudElement::trick_analyser].x > 235.f, "on again: Custom 1 back");
+            open_mod(5);
+            press(assets::FeInput::down); // Layout
+            for (int k = 0; k < 3; ++k) press(assets::FeInput::right); // round to Retail
+            check(has(u"Retail") && assets::hud_layout() == assets::HudLayout{}, "and back to Retail for the rest");
+        }
 
         // ==== the ocean ==== the Water section: quality presets over the sea's parts, each still switchable (research/WATER.md 7c)
         open_graphics_section(GraphicsSection::water);

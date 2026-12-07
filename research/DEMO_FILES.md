@@ -708,6 +708,37 @@ it shows the cumulative score"; "add in the options menu to toggle UI on/off in 
   Library Exit VERIFIED 7322; plain free skate VERIFIED 2521 (`recorded_in free`, 304 trick records in 42 s); the user's repaired
   10:15 run VERIFIED 3360.
 
+### Render Video "stuck at the end" (2026-12-06 evening, branch render-end from CE main c6727c75)
+
+User: "there still a bug where it get stuck at the end of rendering" (a solo Party Play Naval Assault run, build 693381 = c6727c75;
+its video `naval.mp4` was complete: 1329 frames = the clip at online speed). Reproduced with the user's own exe (a copy in a scratch
+playtest layout, the hidden game: Replay Editor, Load Demo, Render Video by the test hooks): the headless copy renders all of it and
+exits 0; the game then shows "Video saved: ... A Continue" over the Render Video settings, and A does nothing (pictures of three
+presses). The settings were to close as the render starts (`close_render_settings`: B on their page), but that B left them up, so
+`render_over_editor_` stayed true and the editor got no pad: its popup could not be answered; only B (closing the settings) got out.
+Fix: `PauseFrontEnd::pop_overlay` closes the settings overlay from the host when the render starts; the editor is current again for
+its message. Also: leaving the editor with its HUD row On left the replay's last trick on the live trick display ("Nose Manual
+2,201" in free skate): it is closed (CloseTrickDisplay) as the game's own display comes back.
+
+### Load Demo drew another skater as pink shards (2026-12-06 evening, branch render-end)
+
+Seen while reproducing the render's stuck end: Load Demo of the user's Party Play run, in a game with another skater (the default),
+drew the skater as stretched pink shards. Not Party Play: a recorded frame keeps the skater's joint matrices in the RECORDING game's
+joint table (`build_character_pose`, by index), and the editor put them on this game's skater by index. With the demo's own skater
+loaded (`--character` of the demo skater playback builds) the same frame drew right. So any demo of another skater (another
+player's, or one's own after a look whose skeleton differs) drew broken; one's own demos with one's own skater were fine.
+- `DebugViewer::set_character_joint_poses_named`: each recorded pose lands on the loaded skater's joint of the same name (the
+  case aside: one skater's NECK is another's Neck). A joint the recording does not have rides on its nearest ancestor it has; a root
+  helper (LeftUpLegHlp: a root on the default skater, absent on the user's) on the joint its name helps (LeftUpLeg), else on the hips;
+  never the bind pose at the world's origin (that was the band across the road). The map is kept until the names change.
+- The recording's joint table: new demos carry it (`set skater_joints a,b,...`, history_begin: the loaded skater's names, as many as
+  a frame poses). Older ones: the demo's skater as a playback builds it from the header's profile (local/cache/skaters/demo-<id>,
+  built when missing; needs the same data a playback does: the cosmetics packs, Skate 1 data for Skate 1 items), its model's names.
+  `EditorHost::joint_names` holds the table while a Load Demo is in the editor (empty = this skater's own order: own recordings, a
+  played demo's editor, the same table).
+- Checked: the user's Naval Assault demo in a default-skater game: "102 recorded, mapped by name onto this skater's 103"; the end, the
+  middle and the start of the clip draw clean (pictures), where the same exe without the map drew shards.
+
 ## To repeat
 
 ```
@@ -716,3 +747,18 @@ skate3_deck_viewer retail University.skate --physical-skater --hidden --mute-aud
 ```
 
 Run it twice and compare the `HASH tick` lines.
+
+### A render's world detail follows its camera (2026-12-07; user, with a clip: "rendering a clip doesnt do the lods based on the camera
+position in renders instead of player positiopn")
+
+- The render process (`--demo-play ... --render ... --render-take | --render-edit`, what Render Video starts) put the editor's camera on
+  the frame (`set_gameplay_camera`) but left the stream focus on the skater: the world's detailed cells (the Pres cells / proxy world,
+  Skate 1's tiles) and its high-resolution textures were loaded around the skater, so a camera away from him drew the low-detail
+  world (blurry ground, blocky buildings). The Replay Editor itself already streamed around its camera and the recorded skater
+  (`set_replay_stream_focus`, editor_host.hpp); the render now does the same: main.cpp `render_stream_focus` = {the take's / the
+  Advanced Editor's keyed camera, the skater's hips}, handed over where each frame resets that focus (it is reset after the camera
+  is set, so it is kept in a variable until then).
+- Checked: the worktree's University demo rendered through a hand-made take (a tripod 350 m from the skater, looking at him; ticks
+  1000..1300): before, STREAM_TEX followed the skater and the foreground near the camera was the low-detail world; after,
+  `STREAM_TEX ... focus 294.6,-82.6 replay_skater 294.6,-432.7` and the full detail around the camera (side by side in the session).
+  A render with the game's own camera (no take, or an edit without camera keys) is unchanged.

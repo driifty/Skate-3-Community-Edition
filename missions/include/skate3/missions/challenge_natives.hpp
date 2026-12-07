@@ -95,8 +95,9 @@ struct ChallengeHud {
     // multiplier). S.K.A.T.E. turns it off in setup_skate and on again in complete.
     bool trick_display = true;
     // DPOHUD's data block 0 (ctor 0x8266ADA8; research/PARTY_PLAY.md section 15): the host builds the texts as 0x8266AF68 does, each
-    // when its value changes after the first DPOSetParams (params_serial counts them).
-    struct Dpo { std::string title = "#"; int format = 0, icon = 0; double a = 0, b = 0; int colour = 2; int params_serial = 0; } dpo;
+    // when its value changes after the first DPOSetParams (params_serial counts them). show_serial counts HUD2.Show(group, DPOHUD
+    // (15), true) calls, also those while the bar is up already (the 1-Up's setup_run shows it again at every run of a round).
+    struct Dpo { std::string title = "#"; int format = 0, icon = 0; double a = 0, b = 0; int colour = 2; int params_serial = 0; int show_serial = 0; } dpo;
 };
 
 struct ChallengeResults {               // FrontEnd.Results_* (the challenge results screen data, FEResults)
@@ -236,6 +237,12 @@ public:
     virtual void session_marker(bool set) = 0;
     virtual void reset_dmos() = 0;
     virtual void hud_changed() {}                               // a HUD / results native ran (the host redraws)
+    // ==== online 1-Up turn ==== (the Skate 2 Rust port since 0.3.5, challenge/leaderboard_hud.rs) HUD2.LeaderboardSetTurn made
+    // `player` the one row whose turn it is (isTurn and exclusive), and HUD2.StartCountdown / HUD2.StartTimer ran: an online
+    // round of Skate 3's own 1-Up graph names its turn player with the first and starts that player's facts afresh at all
+    // three (online_challenge.hpp Host). Anything else: nothing.
+    virtual void hud_turn_named(int /*player*/) {}
+    virtual void hud_clock_started() {}
     // ==== online ==== a network game (TU3 IsNetworkGame; research/ONLINE.md): the Online natives answer for it. Offline
     // (Party Play) keeps the answers above: not online, the local player is the input player, nobody is disconnected.
     virtual bool online() const { return false; }                 // Online.IsOnline 0x82846248
@@ -409,6 +416,11 @@ public:
     void hud_changed() override;
     bool online() const override { return online_mode; }
     int local_player() const override { return online_mode ? 0 : input_; }
+    // ==== online 1-Up turn ==== what the HUD natives told the game (the lab's --one-up-online reads them)
+    std::vector<int> turns_named;
+    int clock_starts = 0;
+    void hud_turn_named(int player) override { turns_named.push_back(player); }
+    void hud_clock_started() override { ++clock_starts; }
     void online_round_sync_point(ChallengeRuntime&, int, const std::string&) override { delayed_.push_back({1, {"onlinesynccomplete", ChallengeValue::table()}}); }
     int min_players_for_voting() const override { return online_mode ? 99 : 3; } // as the online host: no voting
     // ==== online ==== the lab's --skate2: a Skate 2 graph (ChallengeGame::skate2_graph). The lab also sets the runtime's

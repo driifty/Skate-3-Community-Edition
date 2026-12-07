@@ -272,7 +272,8 @@ void synthetic() {
               "a marquee item's id carries the 0x534D marker; its source bit is 4");
         check(marquee_item_name("eric_koston__eric_koston_shirt") == "Eric Koston Shirt" && marquee_item_name("cuz_can__popcan") == "Cuz Pop Can" &&
                   marquee_item_name("ai_skater_03__shirt") == "Skater 03 Shirt" && marquee_item_name("mike_prop__bag_mike") == "Mike Backpack" &&
-                  marquee_item_name("eric_koston_prop__camera_dslr") == "Eric Koston DSLR Camera" && marquee_item_name("dan_drehobl__cigarette_prop") == "Dan Drehobl Cigarette",
+                  marquee_item_name("eric_koston_prop__camera_dslr") == "Eric Koston DSLR Camera" && marquee_item_name("dan_drehobl__cigarette_prop") == "Dan Drehobl Cigarette" &&
+                  marquee_item_name("deerman_of_darkwoods__balaclarva") == "Deerman Balaclava",
               "a marquee item is named by its character and part: " + marquee_item_name("eric_koston_prop__camera_dslr"));
         CosmeticSources all;
         check(all.count() == 5 && all.has(CosmeticSource::marquee) && CosmeticSources::parse("skate3,marquee").text() == "skate3,marquee" &&
@@ -1133,6 +1134,43 @@ void with_data(const fs::path& game, const fs::path& skate2, const fs::path& ska
                     } else line += ", no head of its own";
                     std::printf("INFO MARQUEE HATS %s: %s\n", m.name.c_str(), line.c_str());
                 }
+                // ==== marquee items ==== (2026-12-07) a mask among the props (the Deerman's balaclava): its bind-pose box beside its own head's
+                // and Skate 3's male head's (x / y / z min .. max, cm)
+                const auto box = [](const CasPartGeometry& g) {
+                    std::array<float, 3> lo{1e9f, 1e9f, 1e9f}, hi{-1e9f, -1e9f, -1e9f};
+                    for (const auto& v : g.model.vertices) for (int k = 0; k < 3; ++k) { lo[k] = std::min(lo[k], v.position[k]); hi[k] = std::max(hi[k], v.position[k]); }
+                    char text[160];
+                    std::snprintf(text, sizeof text, "x %.1f..%.1f y %.1f..%.1f z %.1f..%.1f", lo[0] * 100, hi[0] * 100, lo[1] * 100, hi[1] * 100, lo[2] * 100, hi[2] * 100);
+                    return std::string(text);
+                };
+                bool balaclava_prop = false;
+                for (const auto id : mq->models) {
+                    const auto& m = sources->db->models.at(id);
+                    if (m.name == "deerman_of_darkwoods__balaclarva") balaclava_prop = m.slot == "Equipment" && !m.attribute("MarqueeHead").empty();
+                    if (m.slot != "Equipment" || m.attribute("MarqueeHead").empty()) continue;
+                    const auto bytes = sources->read(cas_model_path(m));
+                    const auto own = sources->read(m.attribute("MarqueeHead"));
+                    if (!bytes || !own) continue;
+                    std::printf("INFO MARQUEE MASK %s: %s; its head %s; Skate 3's head %s\n", m.name.c_str(), box(read_cas_part_geometry(*bytes, "Equipment", false)).c_str(),
+                                box(read_cas_part_geometry(*own, "Rostral", false)).c_str(), box(*head).c_str());
+                }
+                // (user, 2026-12-07: "deer man of the dark woods hair crashes/softlocks the game ... its actually a mask so move it to props")
+                check(balaclava_prop, "marquee: the Deerman's balaclava is a prop (Equipment) fitted on the head (MarqueeHead), not a haircut");
+                // every marquee part left in the Hair slot has the secondary UVs Skate 3's hair programs read (the balaclava had none: the
+                // skater failed to build)
+                std::size_t hair_parts = 0, hair_without_uv2 = 0;
+                for (const auto id : mq->models) {
+                    const auto& m = sources->db->models.at(id);
+                    if (m.slot != "Hair") continue;
+                    if (const auto bytes = sources->read(cas_model_path(m))) {
+                        ++hair_parts;
+                        try { (void)read_cas_part_geometry(*bytes, "Hair"); } catch (const std::exception& e) {
+                            ++hair_without_uv2;
+                            std::printf("FAIL? marquee hair %s: %s\n", m.name.c_str(), e.what());
+                        }
+                    }
+                }
+                check(hair_parts > 0 && hair_without_uv2 == 0, "marquee: every marquee haircut (" + std::to_string(hair_parts) + ") reads as Skate 3 hair (TEXCOORD_1)");
             }
         }
         { // INFO MARQUEE BOARD: a few boards' materials (shader, texture channels) beside a Skate 3 deck's

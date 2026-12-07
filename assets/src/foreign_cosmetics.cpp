@@ -372,7 +372,8 @@ std::string marquee_part_words(std::string_view recipe, std::string part) {
     static const std::unordered_map<std::string, std::string> words{
         {"popcan", "pop can"}, {"coffeecup", "coffee cup"}, {"waterbottle", "water bottle"}, {"cellphone", "cell phone"}, {"bull_horn", "bullhorn"},
         {"camera_dslr", "dslr camera"}, {"marqueepen", "pen"}, {"bag_mike", "backpack"}, {"piercing_sammy", "piercing"},
-        {"bolt_cutter", "bolt cutter"}, {"new_era_hat", "new era hat"}, {"new_era", "new era hat"}, {"terry_kennedy_pendant", "pendant"}};
+        {"bolt_cutter", "bolt cutter"}, {"new_era_hat", "new era hat"}, {"new_era", "new era hat"}, {"terry_kennedy_pendant", "pendant"},
+        {"balaclarva", "balaclava"}}; // (the Deerman's, misspelt in marquee.big)
     for (const char* suffix : {"_mesh", "_prop", "_model"})
         if (part.size() > std::string_view(suffix).size() && part.ends_with(suffix)) part.resize(part.size() - std::string_view(suffix).size());
     if (const auto w = words.find(part); w != words.end()) part = w->second;
@@ -517,7 +518,12 @@ std::optional<ForeignCas> open_marquee_cas(CasDb& into, const std::filesystem::p
                 CasDbModel m = found->second;
                 const std::string comp = m.slot, part = lower(m.name);
                 std::string slot;
-                if (comp == "Torso" || comp == "OuterTorso") slot = "OuterTorso";
+                // (user, 2026-12-07: "deer man of the dark woods hair crashes/softlocks the game i suspect its cause its actually a mask so move
+                // it to props") a mask in a character's Hair component (the Deerman's "balaclarva", the deer head) is worn over the head, not
+                // a haircut: a prop, fitted onto the skater's head as hats are (MarqueeHead below); the skater keeps their own hair
+                const bool mask = comp == "Hair" && (part.find("balac") != std::string::npos || part.find("mask") != std::string::npos);
+                if (mask) slot = "Equipment";
+                else if (comp == "Torso" || comp == "OuterTorso") slot = "OuterTorso";
                 else if (comp == "Pants" || comp == "Feet" || comp == "Hat" || comp == "Hair" || comp == "Glasses" || comp == "WristItem" ||
                          comp == "SkateBoard")
                     slot = comp;
@@ -549,7 +555,7 @@ std::optional<ForeignCas> open_marquee_cas(CasDb& into, const std::filesystem::p
                 auto& a = m.attributes;
                 a["Marquee"] = name;
                 a["MarqueeGender"] = gender;
-                if ((slot == "Hat" || slot == "Hair") && !head_file.empty()) a["MarqueeHead"] = head_file;
+                if ((slot == "Hat" || slot == "Hair" || mask) && !head_file.empty()) a["MarqueeHead"] = head_file;
                 if (slot == "OuterTorso") {
                     a["Gender"] = gender;
                     a["ArmModelRequired"] = arms;

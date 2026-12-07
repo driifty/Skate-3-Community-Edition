@@ -710,6 +710,38 @@ the Props row (create_skater.cpp option 123). Test: `skate3_foreign_cosmetics_te
   pros: the `_prop` recipes' built model puts the cigarette on RIGHT_PROP, the hand). Main.cpp `cigarette_smoke`; diagnostic
   `SKATE3_LIP_PROP_TRACE=1` lists each part's lip share. Hidden check: the test folder's record.txt with `part Equipment
   534d024e704b62be 2c7f38170017301a` (the cigarette: marquee model / material), `--saved-skater`.
+  Later the same day (user: "the smoke is too much need to be half as big also can we make it so the smoke being on a option in edit
+  skater"): the card is 10 x 25 cm (half), and Edit Clothing of the Props cigarette (X on it in the Props list; `cac::is_smoking_prop`:
+  Equipment model 534d024e704b62be) ends with a **Smoke** row (On / Off; left / right switch it, A confirms Edit Clothing like its other rows and leaves it as it is;
+  option 130; it was 125 until Drifty's hair colour took 125). The choice is
+  `cac::Record::smoke` (default On): record.txt has `smoke 0` only when it is off; the host text a Swap Skater setup carries keeps the
+  line (host_overlay_text / apply_host_overlay), the profile save has no field for it. main.cpp draws the card only while
+  `PauseMenuHost::cas_session().record.smoke`. Checked: cas_dlc_tests (a setup's Smoke Off swaps in and stays in record.txt, one
+  without the line smokes); hidden runs in a throwaway packed folder with the cigarette in record.txt: "CIGARETTE_SMOKE card at ..."
+  with the default, no card with `smoke 0`. Not run: the Edit Clothing row itself in a hidden Edit Skater session.
+- H (**the Deerman's balaclava**, 2026-12-07; user: "deer man of the dark woods hair crashes/softlocks the game i suspect its cause its
+  actually a mask so move it to props and fix its crashing"): the Deerman's marquee "Hair" component is a black knit balaclava
+  (deerman_of_darkwoods__balaclarva, marquee_cloth, model 534da03d31ca7ca4 / material 2c7f381700090c82). R (the log): "CAS save failed:
+  CAS part Hair: Retail_Hair requires TEXCOORD_1": it has no secondary UVs, which read_cas_part_geometry demands of a Hair part, so the
+  saved skater fell back to the default one and Edit Skater's preview never finished building. Fixes:
+  - foreign_cosmetics.cpp open_marquee_cas: a Hair component named *balac* / *mask* is a prop (Equipment, the Props list) with a
+    MarqueeHead; an old record's Hair line for it now wears it as the prop (the part's slot decides).
+  - cas_live_skater.hpp: a non-Skate 3 part reads its geometry with hair_uv2 off (zero secondary UVs, as Free Play's marquee build
+    does): no foreign / marquee hair fails a skater again (the other 35 marquee haircuts all have the stream: foreign_cosmetics_tests).
+  - Part::head_mask (an Equipment model with a MarqueeHead) -> corrected_record leaves the hair off while it is worn (the record keeps
+    it: taking the mask off brings it back).
+  - Fit: the Deerman's own "head" (his Rostral) is only the face under the mask (12 x 12 cm, the front alone: foreign_cosmetics_tests
+    INFO MARQUEE MASK), so the hat fit from it stretched the mask x1.36 wide / x2.03 deep; and moved point by point by its face joints
+    (the cigarette's way) it sat a few centimetres high, the eye holes over the brows. Now marquee_rebind(rigid_head) puts every point
+    on the Head joint, moved by that joint's bind move alone, and the fit runs from Skate 3's own head (no reshaping, only the push-out
+    where the skater's head would come through).
+  Checked (throwaway packed folder, the clone's record.txt + the mask): the skater builds, the Free Play picker's front view shows the
+  mask as on the Deerman (eye / mouth holes on the eyes / mouth, no hair); an old record with the mask on its Hair line builds with
+  it as the prop. Edit Skater (hidden run: Merchandise > Accessories > Props, the grid's fifth entry, A): "Deerman Balaclava" ticks on,
+  the skater wears it with no hair, no hang. Its picture (user: "have u rendered a thumb for it too"): it had none (its render had
+  failed with the skater build), so the grid showed its plain texture; rendered alone like the other props (tools/render_skate1_icons.py
+  --set marquee --names deerman_of_darkwoods__balaclarva_deermanbalaclarvamat --only-slots Equipment,Accessory,Jewellery,WristItem,
+  Glasses) into assets/art/marquee_cas_icons (MQ_ resource). Its name reads "Balaclava" (marquee.big spells it "balaclarva").
 - R / I (the hand props): the phone, cameras, can, cup, bottle, pen, crowbar, bolt cutter and horn are skinned to the skater rig's root prop joint
   RIGHT_PROP (bound at the origin; MarqueeSkeletonPres.abin lists LEFT_PROP / RIGHT_PROP, no clips). Skate 3's skater has no such joint (they sat on
   the floor: "nothing drawn"). They ride the right hand with the grip TU3's own clips give that joint in the hand's frame: `skate3_clip_bank_list
@@ -881,3 +913,13 @@ its underside to the front.
 `assets/include/skate3/assets/create_skater.hpp`, `assets/src/create_skater.cpp`: PartDb, AttribDb, Record, CasSession and
 CreateSkaterScreen (the FE state). HOST policy: every progression unlock is unlocked (there is no career save), so promo /
 special packs stay hidden and the rest is available. The skater is assembled in place ("The skater from its parts" above).
+
+## The held board's trucks (HOST, 2026-12-07; user: "truck falls to the side in edit skater it shouldnt")
+
+- The skater sets (Edit Skater, Swap Skater, the Free Play / Call Skater pickers) draw the board in the hand from the board's
+  physics bodies as they were when the set loaded (main.cpp `scene_board_rest`), turned onto the hand. board_skin_poses leans each
+  truck by its axle (the two wheel bodies) against the deck; wheels that had not settled level leaned a truck for the whole visit,
+  most with Loose trucks (the rig's lean gain). A held board has no ground to lean on: `DebugViewer::set_board_at_rest(true)` in the
+  sets makes board_skin_poses draw the trucks as built (no lean, no compression). Riding is unchanged.
+- Checked: Edit Skater with the "My version" profile (Loose trucks): the old build's lower truck leaned to the side, the new build's
+  trucks are square to the deck; rendering_tests "A board at rest keeps its trucks as built"; ctest 247/247.

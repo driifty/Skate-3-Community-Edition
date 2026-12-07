@@ -8,9 +8,11 @@
 #include "skate3/missions/challenge_data.hpp"
 #include "skate3/missions/challenge_natives.hpp"
 #include "skate3/missions/skate2_challenge.hpp" // ==== online ====
+#include "../deck_viewer/online_one_up_carry.hpp" // ==== online 0.3.7 1-Up join ==== (the lab's --one-up-join)
 #include "skate3/assets/park_world_data.hpp"
 #include "skate3/assets/game_data.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cmath>
@@ -52,6 +54,8 @@ int main(int argc, char** argv) {
     bool online = false; int game_mode = 2; // ==== online ==== --online: the Online natives answer as in a network game; --game-mode N
     std::string fields, script, spatial;
     std::string skate2_db; bool skate2_games = false, skate2_all = false, skate2_own = false; // ==== online ====
+    bool one_up_online = false; // ==== online 1-Up turn ====
+    bool one_up_join = false;   // ==== online 0.3.7 1-Up join ====
     int party = 0, party_all = 0, rematches = 0, frames = 60 * 60 * 20; // 20 min: 4-player Spot Battles with TU3's fades run ~16
     for (int i = 3; i < argc; ++i) {
         const std::string a = argv[i];
@@ -75,6 +79,8 @@ int main(int argc, char** argv) {
         else if (a == "--skate2-games") skate2_games = true;           // ==== online ==== the Skate 3 games the Rust port offers
         else if (a == "--skate2-all") skate2_all = true;               // ==== online ==== build + load every offered game
         else if (a == "--skate2-own") skate2_own = true;               // ==== skate 2 party play ==== argv[2]: one of Skate 2's own games
+        else if (a == "--one-up-online") one_up_online = true;         // ==== online 1-Up turn ==== the online 1-Up's graph and turn calls
+        else if (a == "--one-up-join") one_up_join = true;             // ==== online 0.3.7 1-Up join ==== a 1-Up joined in play
     }
     try {
         // ==== skate 2 party play ==== --skate2 <Skate 2 db.big> --skate2-own: Skate 2's own online games (argv[2] "list": every one
@@ -368,6 +374,305 @@ int main(int argc, char** argv) {
                                   << at.name(v.type) << "] = " << show(challenge_value_from_attrib(at, v)) << '\n';
                     c = c->parent ? at.find_collection(c->class_key, c->parent) : nullptr;
                 }
+        }
+        if (one_up_online) {
+            // ==== online 1-Up turn ==== --one-up-online [--party N]: what an online round of Skate 3's own 1-Up graph rests on
+            // (online_challenge.hpp own_turn_rules; the Skate 2 Rust port since 0.3.5). The 1-Up is played headless three times as
+            // a network game: the graph as shipped, the online graph (one_up_online_graph: the end_run correction, the Round Lock
+            // off), and the online graph locked to round 2.
+            // - both handlers the corrections wrap are in the graph;
+            // - HUD2.LeaderboardSetTurn names a turn player and HUD2.StartCountdown / StartTimer run before every run: the calls
+            //   an online round takes its turn player and that player's fresh facts from (ChallengeGame::hud_turn_named /
+            //   hud_clock_started);
+            // - a failed run that leaves two players in the round is followed by one second, not three (the game ends sooner);
+            // - locked, every run starts at round 2's start;
+            // - every run shows the score bar again (HUD2.Show(group, 15, true): Dpo::show_serial, where the online HUD lets the bar's
+            //   held score to beat catch up) and the bar's second number at the run's start is the round's best score.
+            if (ch->type != 32) { std::cerr << ch->name << " is not a 1-Up\n"; return 1; }
+            bool has_end_run = false, has_setup_round = false;
+            const auto fixed = one_up_online_graph(graph, &has_end_run, &has_setup_round);
+            std::cout << "ONE_UP_ONLINE end_run timerexpired handler " << (has_end_run ? "found" : "MISSING") << ", setup_round stateenter handler "
+                      << (has_setup_round ? "found" : "MISSING") << '\n';
+            if (!fixed || !has_end_run || !has_setup_round) return 1;
+            struct Played {
+                int end = -1, runs = 0, unnamed = 0, unclocked = 0, errors = 0, unshown = 0, off_best = 0;
+                std::vector<int> starts, players, to_beat;
+            };
+            const int players = party > 0 ? party : 3;
+            const auto play = [&](const ChallengeGraphCode& g, int lock) {
+                Played out;
+                HeadlessPartyGame game(players);
+                game.auto_play = true;
+                game.self = self;
+                game.online_mode = true;
+                ChallengeRuntime rt(g, self, ch->key);
+                ChallengeContext ctx;
+                ctx.game_mode = 5; // Challenge.GameMode.OnlineChallenge
+                ctx.challenge_name = ch->name;
+                ctx.challenge_type = ch->type;
+                game.context = &ctx;
+                register_challenge_natives(rt, game, ctx);
+                rt.add_native("Online", "RoundLock", [lock](ChallengeRuntime&, std::span<const ChallengeValue>) -> std::vector<ChallengeValue> { return {ChallengeValue::number(lock)}; });
+                // (the online graph's join wrappers ask these: nobody waits to join, no carried state; --one-up-join plays those)
+                rt.add_native("Online", "OneUpHold", [](ChallengeRuntime&, std::span<const ChallengeValue>) -> std::vector<ChallengeValue> { return {ChallengeValue::number(0)}; });
+                rt.add_native("Online", "OneUpCarry", [](ChallengeRuntime&, std::span<const ChallengeValue>) -> std::vector<ChallengeValue> { return {ChallengeValue::boolean(false)}; });
+                rt.add_native("Online", "HasCarry", [](ChallengeRuntime&, std::span<const ChallengeValue>) -> std::vector<ChallengeValue> { return {ChallengeValue::boolean(false)}; });
+                rt.add_native("Online", "TakeCarry", [](ChallengeRuntime&, std::span<const ChallengeValue>) -> std::vector<ChallengeValue> { return {}; });
+                rt.start();
+                std::string state;
+                std::size_t named = 0;
+                int clocks = 0, shown = 0;
+                for (int f = 0; f < frames && out.end < 0; ++f) {
+                    game.frame(rt, f);
+                    rt.tick();
+                    for (const auto& l : rt.take_log())
+                        if (l.starts_with("ERROR") || l.starts_with("MISSING")) {
+                            if (++out.errors < 4) std::cout << "  [" << f << "] " << l << '\n';
+                        }
+                    game.take_log();
+                    if (rt.state() != state) {
+                        state = rt.state();
+                        if (state == "perform_run") {
+                            ++out.runs;
+                            if (game.turns_named.size() == named) ++out.unnamed;
+                            if (game.clock_starts == clocks) ++out.unclocked;
+                            named = game.turns_named.size();
+                            clocks = game.clock_starts;
+                            out.players.push_back(game.turns_named.empty() ? -1 : game.turns_named.back());
+                            const auto start = rt.var("CurrentStartIndex", 1);
+                            out.starts.push_back(start && start->kind == ChallengeValue::Kind::Number ? static_cast<int>(start->n) : -1);
+                            if (ctx.hud.dpo.show_serial == shown) ++out.unshown;
+                            shown = ctx.hud.dpo.show_serial;
+                            out.to_beat.push_back(static_cast<int>(ctx.hud.dpo.b));
+                            const auto best = rt.var("RoundBestScore", 1);
+                            if (!best || best->kind != ChallengeValue::Kind::Number || static_cast<int>(best->n) != static_cast<int>(ctx.hud.dpo.b)) ++out.off_best;
+                        }
+                    }
+                    if (game.finished()) out.end = f;
+                }
+                if (rt.failed()) ++out.errors;
+                return out;
+            };
+            const auto list_of = [](const std::vector<int>& v) {
+                std::string s;
+                for (const int x : v) s += (s.empty() ? "" : " ") + std::to_string(x);
+                return s;
+            };
+            const Played shipped = play(graph, 0), online_game = play(*fixed, 0), locked = play(*fixed, 2);
+            int bad = 0;
+            const auto report = [&](const char* what, const Played& p) {
+                std::cout << "ONE_UP_ONLINE " << what << ": " << (p.end >= 0 ? "finished at frame " + std::to_string(p.end) : std::string("NOT FINISHED")) << ", " << p.runs << " runs ("
+                          << p.unnamed << " without a turn named, " << p.unclocked << " without a countdown or timer started), " << p.errors << " errors; turn players "
+                          << list_of(p.players) << "; starts " << list_of(p.starts) << "; score bar: " << p.unshown << " runs without it shown again, "
+                          << p.off_best << " whose score to beat is not the round's best; to beat " << list_of(p.to_beat) << '\n';
+                if (p.end < 0 || p.errors || p.runs == 0 || p.unnamed || p.unclocked || p.unshown || p.off_best) ++bad;
+            };
+            report("the graph as shipped", shipped);
+            report("the online graph", online_game);
+            report("the online graph locked to round 2", locked);
+            if (online_game.starts != shipped.starts || online_game.players != shipped.players) {
+                std::cout << "ONE_UP_ONLINE FAIL the online graph, unlocked, plays other runs than the shipped graph\n";
+                ++bad;
+            }
+            if (!(online_game.end < shipped.end)) {
+                std::cout << "ONE_UP_ONLINE FAIL the online graph is no shorter: a failed run's wait is not the one second\n";
+                ++bad;
+            } else {
+                std::cout << "ONE_UP_ONLINE the online graph ends " << shipped.end - online_game.end << " frames sooner (two seconds a failed run that leaves two players in the round)\n";
+            }
+            if (std::any_of(locked.starts.begin(), locked.starts.end(), [](int s) { return s != 2; })) {
+                std::cout << "ONE_UP_ONLINE FAIL a locked run starts elsewhere than round 2's start\n";
+                ++bad;
+            }
+            std::cout << "ONE_UP_ONLINE " << (bad ? "FAILED" : "OK") << '\n';
+            return bad ? 1 : 0;
+        }
+        if (one_up_join) {
+            // ==== online 0.3.7 1-Up join ==== --one-up-join: a 1-Up joined in play, headless, through the same pieces an online
+            // round uses (the online graph's wrappers, online_one_up_carry.hpp, the wire's codec). Three players (users 10, 20,
+            // 30) play; from the fifth run's setup_run on a player waits to join (Online.OneUpHold 2). Checked:
+            // - that setup_run hands over a state with a row for each player and then holds (no state change any more);
+            // - the state survives the wire (encode_one_up_carry / decode_one_up_carry) for the table 10, 20, 30, 40;
+            // - a new 1-Up of those four, loaded with it, goes nis_overview -> setup_challenge -> setup_round -> setup_run
+            //   (no intro) and stands as carried: each carried player's letters, the joiner on the most letters of the players
+            //   still in, the players in the 1-Up and in the round (the joiner before the round's leader), the leader and the
+            //   score to beat, the round's start;
+            // - it then plays to its end, the joiner taking runs.
+            if (ch->type != 32) { std::cerr << ch->name << " is not a 1-Up\n"; return 1; }
+            bool has_join = false;
+            const auto fixed = one_up_online_graph(graph, nullptr, nullptr, &has_join);
+            std::cout << "ONE_UP_JOIN setup_run / nis_overview / setup_round stateenter handlers " << (has_join ? "found" : "MISSING") << '\n';
+            if (!fixed || !has_join) return 1;
+            namespace net = skate3::online;
+            using V = ChallengeValue;
+            int bad = 0;
+            const auto fail = [&](const std::string& what) { std::cout << "ONE_UP_JOIN FAIL " << what << '\n'; ++bad; };
+            const auto numbers = [](const std::optional<V>& v) {
+                std::vector<int> out;
+                if (v) for (const auto& item : v->items) out.push_back(item.kind == V::Kind::Number ? static_cast<int>(item.n) : -999);
+                return out;
+            };
+            const auto text = [](const std::vector<int>& v) {
+                std::string s;
+                for (const int x : v) s += (s.empty() ? "" : " ") + std::to_string(x);
+                return s;
+            };
+            const auto number_of = [](const std::optional<V>& v) { return v && v->kind == V::Kind::Number ? static_cast<int>(v->n) : -999; };
+            // ---- the 1-Up in play
+            std::optional<net::OneUpCarry> captured;
+            int held_from = -1, frames_held = 0, changes_while_held = 0, runs_before = 0;
+            std::vector<int> letters_before;
+            {
+                HeadlessPartyGame game(3);
+                game.auto_play = true;
+                game.self = self;
+                game.online_mode = true;
+                ChallengeRuntime rt(*fixed, self, ch->key);
+                ChallengeContext ctx;
+                ctx.game_mode = 5;
+                ctx.challenge_name = ch->name;
+                ctx.challenge_type = ch->type;
+                game.context = &ctx;
+                register_challenge_natives(rt, game, ctx);
+                int runs = 0;
+                bool parked = false;
+                rt.add_native("Online", "RoundLock", [](ChallengeRuntime&, std::span<const V>) -> std::vector<V> { return {V::number(0)}; });
+                rt.add_native("Online", "HasCarry", [](ChallengeRuntime&, std::span<const V>) -> std::vector<V> { return {V::boolean(false)}; });
+                rt.add_native("Online", "TakeCarry", [](ChallengeRuntime&, std::span<const V>) -> std::vector<V> { return {}; });
+                rt.add_native("Online", "OneUpHold", [&](ChallengeRuntime&, std::span<const V>) -> std::vector<V> { return {V::number(parked ? 1 : runs >= 4 ? 2 : 0)}; });
+                rt.add_native("Online", "OneUpCarry", [&](ChallengeRuntime&, std::span<const V> args) -> std::vector<V> {
+                    if (!args.empty()) captured = online_challenge::one_up_carry_from_script(args[0], 3);
+                    parked = captured.has_value();
+                    return {V::boolean(parked)};
+                });
+                rt.start();
+                std::string state;
+                for (int f = 0; f < frames && frames_held < 600; ++f) {
+                    game.frame(rt, f);
+                    rt.tick();
+                    for (const auto& l : rt.take_log())
+                        if (l.starts_with("ERROR") || l.starts_with("MISSING")) { std::cout << "  [" << f << "] " << l << '\n'; ++bad; }
+                    game.take_log();
+                    if (rt.state() != state) {
+                        state = rt.state();
+                        if (state == "perform_run") ++runs;
+                        if (parked && held_from >= 0) ++changes_while_held;
+                    }
+                    if (parked) {
+                        if (held_from < 0) {
+                            held_from = f;
+                            runs_before = runs;
+                            if (const auto rows = rt.var("Competitor", 3))
+                                for (const auto& row : rows->items) {
+                                    const V* letters = row.get("NumLetters");
+                                    letters_before.push_back(letters && letters->kind == V::Kind::Number ? static_cast<int>(letters->n) : -999);
+                                }
+                        }
+                        ++frames_held;
+                    }
+                    if (game.finished()) break;
+                }
+                if (!captured) { fail("the 1-Up handed over no state at a setup_run with a player waiting"); std::cout << "ONE_UP_JOIN FAILED\n"; return 1; }
+                std::cout << "ONE_UP_JOIN held from frame " << held_from << " in " << state << " after " << runs_before << " runs, " << frames_held << " frames with " << changes_while_held
+                          << " state changes; letters " << text(letters_before) << "; start " << captured->start << ", wait " << captured->wait << ", alive " << text(captured->alive)
+                          << ", round from the next run " << text(captured->in_round) << ", leader "
+                          << (captured->leader ? std::to_string(captured->leader->first) + " on " + std::to_string(captured->leader->second) : std::string("none")) << '\n';
+                if (state != "setup_run" || changes_while_held != 0) fail("the 1-Up did not hold in setup_run");
+                if (captured->players.size() != 3) fail("the state has not a row for each of the three players");
+            }
+            // ---- the wire, for the table with the player who joined
+            const std::vector<std::uint64_t> before{10, 20, 30}, after{10, 20, 30, 40};
+            const auto bytes = net::encode_one_up_carry(*captured, before);
+            const auto restored = bytes ? net::decode_one_up_carry(*bytes, after) : std::nullopt;
+            if (!bytes || !restored) { fail("the state does not survive the wire"); std::cout << "ONE_UP_JOIN FAILED\n"; return 1; }
+            std::cout << "ONE_UP_JOIN " << bytes->size() << " bytes; for the table of four: joined " << text(restored->joined) << ", alive " << text(restored->alive) << ", round "
+                      << text(restored->in_round) << '\n';
+            if (restored->joined != std::vector<std::int32_t>{3}) fail("the fourth player did not read as joined");
+            // ---- the 1-Up loaded again with the state
+            {
+                HeadlessPartyGame game(4);
+                game.auto_play = true;
+                game.self = self;
+                game.online_mode = true;
+                ChallengeRuntime rt(*fixed, self, ch->key);
+                ChallengeContext ctx;
+                ctx.game_mode = 5;
+                ctx.challenge_name = ch->name;
+                ctx.challenge_type = ch->type;
+                game.context = &ctx;
+                register_challenge_natives(rt, game, ctx);
+                std::optional<V> restore = online_challenge::one_up_carry_to_script(*restored);
+                rt.add_native("Online", "RoundLock", [](ChallengeRuntime&, std::span<const V>) -> std::vector<V> { return {V::number(0)}; });
+                rt.add_native("Online", "OneUpHold", [](ChallengeRuntime&, std::span<const V>) -> std::vector<V> { return {V::number(0)}; });
+                rt.add_native("Online", "OneUpCarry", [](ChallengeRuntime&, std::span<const V>) -> std::vector<V> { return {V::boolean(false)}; });
+                rt.add_native("Online", "HasCarry", [&](ChallengeRuntime&, std::span<const V>) -> std::vector<V> { return {V::boolean(restore.has_value())}; });
+                rt.add_native("Online", "TakeCarry", [&](ChallengeRuntime&, std::span<const V>) -> std::vector<V> {
+                    std::vector<V> out;
+                    if (restore) out.push_back(std::move(*restore));
+                    restore.reset();
+                    return out;
+                });
+                rt.start();
+                std::string state, path;
+                bool checked = false;
+                int end = -1, errors = 0, joiner_runs = 0, runs = 0;
+                std::size_t named = 0;
+                for (int f = 0; f < frames && end < 0; ++f) {
+                    game.frame(rt, f);
+                    rt.tick();
+                    for (const auto& l : rt.take_log()) {
+                        if (l.starts_with("ERROR") || l.starts_with("MISSING")) { if (++errors < 4) std::cout << "  [" << f << "] " << l << '\n'; }
+                        // every state the 1-Up went through up to its first setup_run (several change within one update)
+                        if (const auto arrow = l.find(" -> "); !checked && l.starts_with("STATE ") && arrow != std::string::npos) path += (path.empty() ? "" : " -> ") + l.substr(arrow + 4);
+                    }
+                    game.take_log();
+                    if (rt.state() != state) {
+                        state = rt.state();
+                        if (state == "perform_run") {
+                            ++runs;
+                            if (game.turns_named.size() > named && game.turns_named.back() == 3) ++joiner_runs;
+                            named = game.turns_named.size();
+                        }
+                        if (state == "setup_run" && !checked) { // the first setup_round has just ended: the 1-Up stands as carried
+                            checked = true;
+                            std::cout << "ONE_UP_JOIN the restarted 1-Up: " << path << '\n';
+                            if (path.find("nis_overview -> setup_challenge -> setup_round -> setup_run") == std::string::npos) fail("the restarted 1-Up did not skip its intro to setup_round");
+                            const auto rows = rt.var("Competitor", 3);
+                            std::vector<int> letters;
+                            if (rows)
+                                for (const auto& row : rows->items) letters.push_back(row.get("NumLetters") && row.get("NumLetters")->kind == V::Kind::Number ? static_cast<int>(row.get("NumLetters")->n) : -999);
+                            int worst = 0;
+                            std::vector<int> expected(4, 0);
+                            for (const auto& row : restored->players) {
+                                expected[static_cast<std::size_t>(row.player)] = row.letters;
+                                if (!row.eliminated && std::find(restored->alive.begin(), restored->alive.end(), row.player) != restored->alive.end()) worst = std::max(worst, row.letters);
+                            }
+                            expected[3] = worst;
+                            const auto plus_one = [](std::vector<std::int32_t> v) { std::vector<int> out; for (const auto x : v) out.push_back(x + 1); return out; };
+                            const auto alive = numbers(rt.var("NonEliminatedPlayers", 2)), in_round = numbers(rt.var("PlayersInRound", 2));
+                            const int start = number_of(rt.var("CurrentStartIndex", 1)), leader = number_of(rt.var("RoundLeaderPlayerIndex", 1)), best = number_of(rt.var("RoundBestScore", 1));
+                            const auto has_leader = rt.var("RoundHasLeader", 1);
+                            std::cout << "ONE_UP_JOIN restored: letters " << text(letters) << " (expected " << text(expected) << "), alive " << text(alive) << ", round " << text(in_round)
+                                      << ", start " << start << ", leader " << leader << " on " << best << '\n';
+                            if (letters != expected) fail("the letters are not the carried ones with the joiner on the most of the players still in");
+                            if (alive != plus_one(restored->alive)) fail("the players in the 1-Up are not the carried ones and the joiner");
+                            if (in_round != plus_one(restored->in_round)) fail("the round's order is not the carried one with the joiner before the leader");
+                            if (start != restored->start) fail("the round's start is not the carried one");
+                            if (restored->leader && !(has_leader && has_leader->truthy() && leader == restored->leader->first + 1 && best == restored->leader->second)) fail("the round's leader and score to beat are not the carried ones");
+                            if (restore) fail("the carried state was not taken by setup_round");
+                        }
+                    }
+                    if (game.finished()) end = f;
+                }
+                if (rt.failed()) ++errors;
+                std::cout << "ONE_UP_JOIN the restarted 1-Up " << (end >= 0 ? "finished at frame " + std::to_string(end) : std::string("did NOT finish (state " + rt.state() + ")")) << ", " << runs << " runs, "
+                          << joiner_runs << " of them the joiner's, " << errors << " errors\n";
+                if (!checked) fail("the restarted 1-Up never reached setup_run");
+                if (end < 0 || errors) fail("the restarted 1-Up did not play to its end");
+                if (joiner_runs == 0) fail("the joiner took no run");
+            }
+            std::cout << "ONE_UP_JOIN " << (bad ? "FAILED" : "OK") << '\n';
+            return bad ? 1 : 0;
         }
         if (party <= 0) {
             ChallengeRuntime rt(graph, self, ch->key);
