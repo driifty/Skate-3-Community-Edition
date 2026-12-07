@@ -3304,7 +3304,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool script_realtime=false; // --script-realtime: --script-live with the ticks on the real-time accumulator (sounds at game speed; audio tests)
         bool frame_timing=false; // --frame-timing: a FRAME_SLOW line for each presented frame over 20 ms, with the host's rebuilds in it (HOST diagnostic)
         std::filesystem::path score_trace; // ==== scoring ==== --score-trace FILE
-        bool trick_analyzer_trace=false;std::optional<bool> natural_stance_override;std::optional<std::string> on_screen_help_preset;std::optional<int> camera_angle_preset; // ==== trick analyzer ====
+        bool trick_analyzer_trace=false;std::optional<bool> natural_stance_override;std::optional<std::string> on_screen_help_preset;std::optional<int> camera_angle_preset;std::optional<bool> cameraman_preset; // ==== trick analyzer ====
         std::filesystem::path camera_profile_path=retail_cache?retail_cache->camera_profile:std::filesystem::path("private/camera.s3cam");bool retail_camera=true,camera_goofy=false,camera_shake=true;std::uint64_t camera_trace_every=0;
         std::filesystem::path retail_xex, retail_update;
         bool menu_enabled=true,open_menu=false,open_freeskate_options=false,scene_picker=false;int scene_row=1;bool cas_scene=false,cas_resume=false,trick_guide_scene=false,call_skater_scene=false,swap_skater_scene=false;viewer::host::PauseMenuOptions menu_options;std::string open_menu_screen,menu_inputs,party_play_arg;bool replay_trace=false;XINPUT_GAMEPAD replay_test_pad{};int replay_test_frames=0;
@@ -3832,6 +3832,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             else if(arg=="--physics-mode"){const std::string m=argv[++i];physics_mode=m=="easy"?0u:m=="normal"?1u:m=="hardcore"?2u:99u;
                 if(physics_mode==99u)throw std::invalid_argument("--physics-mode must be easy, normal or hardcore");}
             else if(arg=="--camera-trace") camera_trace_every=std::stoull(argv[++i]);
+            else if(arg=="--cameraman"){const std::string v=argv[++i];if(v!="on"&&v!="off")throw std::invalid_argument("--cameraman on|off");cameraman_preset=v=="on";menu_options.settings.cameraman=*cameraman_preset;} // ==== cameraman ==== preset Game Settings > Cameraman
             else if(arg=="--camera-angle"){const std::string v=argv[++i];if(v!="low"&&v!="high")throw std::invalid_argument("--camera-angle low|high");camera_angle_preset=v=="high"?1:0;menu_options.settings.camera_angle=*camera_angle_preset;} // ==== high camera ==== preset Options > Camera Angle
             else if(arg=="--menu-open") open_menu=std::string(argv[++i])!="0";
             else if(arg=="--menu-screen") open_menu_screen=argv[++i]; // ==== pause submenus ==== open this crossbar row's screen at start (captures)
@@ -4991,6 +4992,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             assets::save_hooks::apply_profile_save(profile_save,{&menu_options.settings}); // every component's hook (assets/save_hooks.hpp)
             if(on_screen_help_preset){menu_options.settings.trick_analyzer=*on_screen_help_preset=="analyzer";menu_options.settings.manual_meter=*on_screen_help_preset=="meter";} // ==== trick analyzer ==== the test preset wins over the save's settings
             if(camera_angle_preset)menu_options.settings.camera_angle=*camera_angle_preset; // ==== high camera ==== likewise --camera-angle
+            if(cameraman_preset)menu_options.settings.cameraman=*cameraman_preset; // ==== cameraman ==== likewise --cameraman
             assets::save_hooks::apply_content_saves(viewer::host::resolve_demo_asset(native_profile_dir)); // parks / replays / photos beside it
             // the career the save holds (challenge status + progression actions) becomes the port's (viewer/examples/career_save.hpp);
             // it wins over the career-progress sidecar above, which stays the fallback for a SKATER.P without a career
@@ -15275,6 +15277,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             else std::cout<<"PAD_POLL "<<pad_poll_hz<<" reads a second on a plain clock (config.ini [dev] pad_poll_hz)\n";
         }
         double accumulator = session.active?lab.timestep():0.0; // publish a gameplay pose before revealing a newly entered Free Play session
+        // ==== run end at real time ==== the local run's end timer counts (was / held at 60 Hz), and its ticks and seconds for the log
+        bool run_end_was=false,run_end_hold=false;double run_end_seconds=0.;auto run_end_tick=lab.ticks();
         // ==== g_fAnimationTime ==== the presentation clock handed to the viewer each frame: completed 60 Hz ticks (wrapping like TU3's
         // 32-bit frame word) and the drawn poses' phase (research/UV_SCROLL_TICKER.md, DebugViewer::set_presentation_clock).
         std::uint32_t presentation_ticks=0;
@@ -16833,7 +16837,30 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // ==== TAS ==== slow motion: fewer ticks a second, each still 1/60 s; with online speed too (on by default in config.ini: the
             // TAS speed was left out there, so a playtest's slow motion did nothing; user, 2026-12-03: "recording and playing while having
             // the speed set slower doesnt slow down the game")
-            accumulator += (online_speed ? frame_seconds*(1.+online_speed_percent/100.) : frame_seconds*sim_rate.speed()*edit_rate)*(tas_run?tas_speed:1.0);
+            // ==== run end at real time ==== (HOST; user 2026-12-07: "Yes, do it" to "make the end-of-run window last 2 real seconds even
+            // with Online Speed on"; research/PARTY_PLAY.md section 28). A Spot Battle's run goes on for 120 ticks after its timer
+            // (EndRunTimerID: TU3's own graph, and the Skate 3 rules over Skate 2's), and a challenge timer counts ticks, so with
+            // Online Speed's 61.5 Hz those are 1.95 s (retail alone: 2.0 s; retail with others at 62 Hz: 1.94 s). While that timer of
+            // the LOCAL player's own run counts, this game's clock runs at 60 Hz: the same 120 ticks, in two seconds. Each game
+            // paces its own run, so no other game is asked for anything. A/B: SKATE3_RUN_END_TICKS=1 keeps Online Speed through it.
+            bool run_end_counting=false;
+#if defined(SKATE3_HAS_MISSIONS)
+            {const auto end_timer=[](const skate3::missions::ChallengeRuntime& rt){
+                    const auto id=rt.var("EndRunTimerID",1);
+                    return id&&id->kind==skate3::missions::ChallengeValue::Kind::Number&&rt.timer_seconds_left(static_cast<int>(id->n)).has_value();};
+                if(online_host&&online_host->running())run_end_counting=online_host->local_turn()&&end_timer(online_host->runtime());
+                else if(party&&party->running())run_end_counting=end_timer(party->runtime());}
+#endif
+            {static const bool run_end_ticks=[]{char* e=nullptr;std::size_t n=0;const bool on=_dupenv_s(&e,&n,"SKATE3_RUN_END_TICKS")==0&&e&&*e=='1';std::free(e);return on;}();
+                const bool hold=run_end_counting&&online_speed&&!run_end_ticks;
+                if(run_end_counting&&!run_end_was){run_end_tick=lab.ticks();run_end_seconds=0.;}
+                if(run_end_counting)run_end_seconds+=frame_seconds;
+                if(!run_end_counting&&run_end_was)
+                    std::cout<<"RUN_END the run's end: "<<lab.ticks()-run_end_tick<<" ticks in "<<run_end_seconds<<" s ("
+                             <<(!online_speed?"Online Speed off":run_end_ticks?"Online Speed kept: SKATE3_RUN_END_TICKS":"the game clock at 60 Hz for it")<<")\n";
+                run_end_was=run_end_counting;run_end_hold=hold;}
+            const double run_end_clock=run_end_hold?1.:1.+online_speed_percent/100.; // the game timer's rate over 60 Hz with Online Speed on
+            accumulator += (online_speed ? frame_seconds*run_end_clock : frame_seconds*sim_rate.speed()*edit_rate)*(tas_run?tas_speed:1.0);
             online_play::Session::instance().frame_time(frame_seconds); // ==== online motion ==== the other players are shown on this frame clock (online_play.hpp frame_time)
             previous = now;
             XINPUT_STATE pad_state{};
@@ -16848,7 +16875,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 pad_clock+=raw_frame_seconds;
                 if(!read){
                     // the game timer's rate (sim_rate / online speed, as the accumulator above): TU3's TimerHz
-                    const double timer_hz=60.*(online_speed?1.+online_speed_percent/100.:sim_rate.speed());
+                    const double timer_hz=60.*(online_speed?run_end_clock:sim_rate.speed());
                     const double period=pad_reads_per_tick?1./std::max(timer_hz,1.):1./pad_poll_hz;
                     if(pad_reads_per_tick&&!pad_sim_held){
                         read=accumulator>=step; // this frame runs a tick: its read
@@ -16881,7 +16908,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // frames' jitter around the tick cannot add a tick (before 2026-12-05 a delay of exactly n ticks was n or n + 1 by the
                     // frames' timing, and 5 ms was a whole tick).
                     const double read_period=pad_poll_hz<=0?raw_frame_seconds
-                        :pad_reads_per_tick?1./std::max(60.*(online_speed?1.+online_speed_percent/100.:sim_rate.speed()),1.):1./pad_poll_hz;
+                        :pad_reads_per_tick?1./std::max(60.*(online_speed?run_end_clock:sim_rate.speed()),1.):1./pad_poll_hz;
                     const double wait_ms=std::max(0.,static_cast<double>(input_delay_ms)-read_period*500.);
                     const auto due=now-std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double,std::milli>(wait_ms));
                     // a frame without a read right after the delay was switched on in play (Mods > Other > Input Delay): the pad as
@@ -20437,6 +20464,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // dropper without a GodHand sim keeps them. The open world's spawner showed the viewer's reference lines (the 50 m world
                 // axes, the spawn arrow, the map's bounding box) all over the screen while it was open (bug-stuff, 2026-11-17).
                 if(menu_overlays_hidden)viewer.set_gizmos_visible(menu->object_dropper_open()&&!menu->park_edit().sim);
+                // ==== cameraman ==== Game Settings > Cameraman (ProfileBackEnd +0xA5): the fisheye lens in play (DebugViewer::set_cameraman)
+                viewer.set_cameraman(menu->game_settings().cameraman);
             }
             // The graphs see every connected slot; Start belongs to the menu and an
             // open menu leaves the skater's pad neutral (connected, nothing held).

@@ -8,8 +8,78 @@ ONLINE NAME COLOUR BOXES (2026-12-07, branch `new-mods` after CE main 308f7fde, 
 - PauseMenuHost: while that page is open, the leaderboard (online lobby data, Player 1-8, 130 %) is drawn left of the menu
   (update_name_box_preview / render_name_box_preview; OptionsScreen::host_screen_key).
 - Checks: mods_builtin (the page, the preview shown / hidden, picks per slot, off / on), hud_colour_check (green / transparent / retail
-  rows online, Party Play unchanged); hidden run screenshot (ce-new-mods notes online_name_colour_boxes.png).
-- State: on `new-mods`, not merged.
+  rows online, Party Play unchanged), the hex entry on a Player row (8b874d74; user: "allow you to click them and it lets you put hex
+  in too"); hidden run screenshots (ce-new-mods notes online_name_colour_boxes.png, _hex.png).
+- State: committed on `new-mods` (f604d463, 8b874d74) and merged into CE main on the user's "Merge it now" (not pushed).
+
+CAMERAMAN IS BACK: GAME SETTINGS > CAMERAMAN DRAWS THE FISHEYE LENS IN PLAY (2026-12-07, branch `cameraman` from cpp main 38df3c5e,
+  worktree ..\.CLAUDE WORKSPACES\skate3-cameraman; user: "pls add the camera man mode back into the game like the fisheye lens ect").
+- The Cameraman row (GameSettings::cameraman, ProfileBackEnd +0xA5) was stored and saved but nothing read it. TU3 readers (IDA,
+  every xref of dword_8306707C; research\private\tu3\symbols\cameraman\): (1) PostFX 0x827F4D28 picks post-effect set 4414 while it is
+  on: bits 0x20 / 0x1000 make the final pass 827EE180 draw postfx_basictex_fisheyePS in play (RECOVERED); (2) 0x82801990, every
+  frame from the RenderMan frame 0x827FF7D0, sets RenderMan+0x34788 (the "nis" render mode: DMO / entity technique 0x1E7BA14D and
+  an extra off-screen pass, 827C1188 / 827823D8 / 82784298) when it is on and the world is not a park (+0x34786), gated by
+  RenderMan+0x34787 whose writer was not found (RECOVERED reads, purpose INFERRED); the options menu and save only otherwise. No
+  camera, shake or audio reader.
+- Ported: (1). DebugViewer::set_cameraman (viewer/src/debug_viewer.cpp) adds the fisheye final pass of the Party Play intro's lens
+  (postfx/main's warp, the vignette_gradient edge, tint (0, 1, 0, 0)) to every frame but a skater photo, also over the Replay
+  Editor's / zombie look; main.cpp sets it from the menu's GameSettings every frame; `--cameraman on|off` presets the row for runs.
+  NOT ported: 4414's full uber and DOF / motion blur passes (no switch in the port's post chain) and (2) the "nis" render mode.
+- RUN: build + ctest -E world_query_candidate; hidden University starts `--cameraman off` / `on`: "CAMERAMAN fisheye lens on", the
+  barrel-warped frame with the dark round edge (scratchpad cameraman\cpp\cameraman-on.png); off unchanged.
+- State: ported from skate 3 cpp's `cameraman` commit (user: "quick fix for skate cpp that then gets merged back into ours"); merged
+  into CE main by the CE main session. Not pushed.
+
+THE END OF A RUN LASTS TWO REAL SECONDS WITH ONLINE SPEED ON; RETAIL CHECK: THE TIMERS COUNT TICKS (2026-12-07, branch `online-sync`
+  from CE main d5e56b37, worktree ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "can you check retail ... is it tied to tickrate or
+  not as ive been told its too fast, theres something called host drops", then "Yes, do it" to holding the clock for the end window).
+  Details: research/PARTY_PLAY.md section 28 (and 27), research/ONLINE_SPEED.md.
+- RETAIL (RECOVERED + MEASURED): a challenge timer is whole ticks ((int)(seconds * 60), one off per Simulation::SimUpdate2: timer
+  manager 82D57960 / 82D57B20 / 82D57C98 / 82D57DE0, through 825523E0 and 82BD0E98), so the Spot Battle's two seconds after the run
+  timer are 120 ticks: 2.0 s alone (the user's solo clips: 2.00 to 2.07 s to the fade), about 1.94 s at retail's 62 Hz with other
+  players (four online clips: a displayed second = 29.0 frames of 30 = 0.967 s). Nothing host-only was found in the scripts or the
+  timer code; the network's latency in frames is stored at Simulation + 0x94 and no reader of it was found. What "host drops" is
+  in retail: NOT FOUND. Wispp's port has nothing by that name.
+- CHANGED (HOST): while the end timer of the local player's own run counts (vars.EndRunTimerID), the game clock is 60 Hz in place of
+  Online Speed's 61.5: main.cpp run_end_clock at the accumulator and the pad's per-tick read; online only on this game's own turn
+  (online_challenge::Host::local_turn). Same ticks, so nothing changes for the other games of a round. A/B SKATE3_RUN_END_TICKS=1.
+  The game logs "RUN_END the run's end: N ticks in S s (...)".
+- RUN: Party Play hidden (ce-online-sync-tools/pp_runend.ps1): Online Speed on 121 ticks in 2.017 s (old: 1.967 s; Online Speed off:
+  2.017 s). Two hidden games online: ots_univ_01_ol (TU3's graph) and ots_univ_10_ol (Skate 2's script): 121 ticks in 2.017 s on
+  the player whose run ends, nothing on the one watching, state lines the same, SHUTDOWN clean. ctest -E world_query_candidate 247/247.
+- NOT RUN: by hand on a pad. NOT CHANGED: the turn timer itself still runs 2.5% fast with Online Speed on (a 20 s run is 19.5 s),
+  as retail's does online; a 1-Up has no end window.
+- State: committed on `online-sync` (d65f1b93) and MERGED into CE main with the 1-Up join port below on the user's word
+  ("Merge both", 2026-12-07, after CE main 308f7fde was merged into the branch). Not pushed.
+
+ONLINE 1-UP: A PLAYER WHO JOINS A 1-UP IN PLAY IS TAKEN IN (THE RUST PORT'S 0.3.7) (2026-12-07, branch `online-sync` from CE main
+  d5e56b37, worktree ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "round select seems to be broken if you have come from a
+  different session too", then "Yes, port it" to the offer of this port; whether this is what he saw is NOT confirmed). Details:
+  research/ONLINE.md "Joining a 1-Up in play".
+- WHAT WAS MISSING: the 0.3.7 server tells a 1-Up's players that a member waits to join (ChallengeJoining), a player's game holds at
+  the next setup_run and sends the 1-Up's state (Carry, version 2), and the server loads the 1-Up again for everyone with it. This
+  game answered only for a Spot Battle: among CE players the joiner waited for the 1-Up's end, and after a Rust port player's carry
+  this game started the 1-Up at round 1 while that player's went on from the carried round.
+- PORTED: online/ OneUpCarry + encode_one_up_carry / decode_one_up_carry; missions/src/skate2_challenge.cpp kOneUpJoinSource (the Rust
+  ONE_UP_JOIN_SOURCE verbatim, pc_one_up_capture, pc_one_up_table, wrappers of setup_run / nis_overview / setup_round) through
+  sm::one_up_online_graph; tools/deck_viewer/online_one_up_carry.hpp (script table <-> carry); online_challenge::Host (one_up_join_,
+  Online.OneUpHold / OneUpCarry natives, the restore at begin). The session's joining / carry path was the Spot Battle's already.
+- NEW CHECKS: ctest online_net (the Rust port's three carry tests and one carry's bytes), ctest online_one_up_join
+  (skate3_challenge_lab <db.big> 1up_univ_01 --one-up-join: three players, the fifth run's setup_run hands the state over and holds,
+  the state through the codec for a table of four, the 1-Up loaded again stands as carried and plays to its end with the joiner).
+- RUN: build clean; ctest -E world_query_candidate 247/247. Headless join: ONE_UP_JOIN OK (held in setup_run after 4 runs, 103 bytes,
+  the 1-Up loaded again: nis_overview -> setup_challenge -> setup_round -> setup_run, letters 0 1 1 1, the round 2 3 4 1, leader 1 on
+  5000, finishes, the joiner takes 2 of 7 runs). Real round with TWO hidden games and skate3_online_probe (new --load) as the joining
+  member on a local 0.3.7 server (notes folder ce-online-sync-tools/onejoin.ps1): the server "a player waits to join challenge ...",
+  "loading, the challenge before it with 1 more, 3 in all"; a game "the 1-Up holds at start 1 for a player joining it (64 bytes)";
+  both "the 1-Up goes on from start 1, 3 players in it, 3 in the round, 1 joined", then in step tick for tick; SHUTDOWN clean.
+- NOT RUN: a third real game as the joiner (the joiner's side ran only headless; the user's limit is two hidden games), a Rust port
+  game as a player or the joiner, the public server.
+- TRAP: every online 1-Up graph has the join wrappers now, so whatever runs sm::one_up_online_graph must provide Online.OneUpHold /
+  OneUpCarry / HasCarry / TakeCarry (and RoundLock).
+- STILL MISSING vs 0.3.7: a host's End Challenge of a Spot Battle that is not under Infinite Rounds.
+- State: committed on `online-sync` (f185f769) and MERGED into CE main on the user's word ("Merge both", 2026-12-07, after CE
+  main 308f7fde was merged into the branch). Not pushed.
 
 MOVABLE HUD (2026-12-07, branch `new-mods` from CE main 61d90636, worktree ..\.CLAUDE WORKSPACES\skate3-ce-new-mods, the CE New Mods
   session; user: "movable ui elements / you should have a everthing that shows up when a normal gameplay so score could display trick

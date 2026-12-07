@@ -224,6 +224,37 @@ std::optional<Bytes> encode_carry(const SpotBattleCarry& carry, const std::vecto
 // are no such state.
 std::optional<SpotBattleCarry> decode_carry(ByteSpan data, const std::vector<std::uint64_t>& players);
 
+// ==== online 0.3.7 1-Up join ==== A Skate 3 1-Up's state where its next run is about to be set up (setup_run), carried to a
+// player who joins it in play (the Skate 2 Rust port's 0.3.7: challenge/players.rs OneUpCarry, session/online/
+// online_challenge.rs encode_one_up_carry / decode_one_up_carry, ONE_UP_CARRY_VERSION 2; its first byte tells it from a Spot
+// Battle's). Players are indices into the round's table here (Competitor[i].ID = i - 1), user ids on the wire.
+struct OneUpCarry {
+    struct Player {
+        std::int32_t player = 0, letters = 0; // NumLetters
+        bool eliminated = false;              // Eliminated, also for a player who left (Disconnected)
+        std::int32_t best = 0;                // BestScore
+        bool attempted = false;               // AttemptedChallenge
+        bool operator==(const Player&) const = default;
+    };
+    std::int32_t start = 0, wait = 0;   // CurrentStartIndex / CurrentWaitIndex, from 1
+    bool restarted = false;             // RoundRestarted
+    std::vector<Player> players;        // every Competitor row
+    std::vector<std::int32_t> alive;    // NonEliminatedPlayers, in its order
+    std::vector<std::int32_t> in_round; // PlayersInRound from the player whose run is next on, in its order
+    std::optional<std::pair<std::int32_t, std::int32_t>> leader; // RoundLeaderPlayerIndex and RoundBestScore, where the round has one
+    bool leader_left = false;           // (decoded) the round's leader is no longer in the table: the round starts again
+    std::vector<std::int32_t> joined;   // (decoded) the table's players who were not in the 1-Up before, in table order
+    bool operator==(const OneUpCarry&) const = default;
+};
+// The state for the server, its players named by `players`; nullopt when it names a player the table has not.
+std::optional<Bytes> encode_one_up_carry(const OneUpCarry& carry, const std::vector<std::uint64_t>& players);
+// The state a restarted 1-Up starts from, for its own table. A carried player no longer in the table is left out (a leader
+// who left marks the round to start again); the players who were not in the 1-Up before (`joined`) are still in it, after
+// the players carried, and in the round after the carried players who have still to run against the round's leader (before
+// the leader, who comes last of the round from its next run on), else after all of them. nullopt for bytes that are no such
+// state.
+std::optional<OneUpCarry> decode_one_up_carry(ByteSpan data, const std::vector<std::uint64_t>& players);
+
 // A message from the server. `kind` says which fields are set.
 struct ServerMessage {
     enum class Kind : std::uint8_t {
