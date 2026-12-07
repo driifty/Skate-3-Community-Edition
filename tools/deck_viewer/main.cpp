@@ -22535,8 +22535,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 std::string online_text=menu->localize_utf8("ID_MESSENGER_KICK_CONFIRM");
                                 if(const auto online_at=online_text.find("{0:s}");online_at!=std::string::npos)online_text.replace(online_at,5,online_menu_state->kick_name);
                                 std::replace(online_text.begin(),online_text.end(),'^',' ');
-                                menu->show_park_popup("#"+online_text,{"ID_COMMON_YES","ID_COMMON_NO"},1,[online_ms,online_fe](int online_choice){
-                                    online_ms->open=false;if(online_fe->active())online_fe->toggle();if(online_choice==0)online_ms->kick=true;},"ID_COMMON_WARNING_TITLE");
+                                // No / Yes opening on No, as the other confirmations (Quit Session, End / Leave Challenge). It was Yes / No opening
+                                // on No (option 1, the last row): the popup's highlight never left No, so A always answered No and the kick never
+                                // went out (user 2026-12-06: "kicking people dont work").
+                                menu->show_park_popup("#"+online_text,{"ID_COMMON_NO","ID_COMMON_YES"},0,[online_ms,online_fe](int online_choice){
+                                    online_ms->open=false;if(online_fe->active())online_fe->toggle();if(online_choice==1)online_ms->kick=true;},"ID_COMMON_WARNING_TITLE");
                             }
                         }
                         // the Player List screen's choice on a player: the host's Kick (after its confirmation) and Make Host

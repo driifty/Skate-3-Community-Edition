@@ -1,3 +1,16 @@
+ONLINE KICK WORKS AGAIN: THE PLAYER LIST'S KICK CONFIRMATION IS NO / YES (2026-12-07, branch `kick-fix` from CE main, CE main session in
+  worktree ..\.CLAUDE WORKSPACES\skate3-ce-input-delay; user: "kicking people dont work bro").
+- Cause: the host's Kick (Player List, after TU3's confirmation ID_MESSENGER_KICK_CONFIRM) opened a park popup with Yes / No opening on No
+  (option 1, the last row). The popup's highlight never moved off No (up did nothing, by menu input or the pad), so A always answered
+  No and Session::kick was never called. The server's kick was fine (local 0.3.7 server: KICK_PLAYER removes the player, Kicked to
+  him, his address barred from the game).
+- Fix: main.cpp shows No / Yes opening on No (the form of Quit Session / End / Leave Challenge's confirmations, whose down-to-Yes
+  works); Yes (option 1) kicks. Why a last-row default does not move was not traced (assets ChoicePopup / sk8popup's picker).
+- RUN: local keyed 0.3.7 server, two hidden clients, a test hook picking Kick on the other player, pad Down then A: the popup shows
+  Yes highlighted, "ONLINE the host kicks Test B", the server "host kicked Test B", Test B "You were kicked from the game". The hooks
+  (SKATE3_ONLINE_TEST_KICK / _KICK_MENU, padbtn=UP / DOWN) stay on branch kick-check, not merged.
+- State: committed on `kick-fix`.
+
 A CONTROLLER LOST ON A BAD CONNECTION COMES BACK WITHOUT A REPLUG (2026-12-07, branch `controller-reconnect` from CE main 47e7c77c,
   worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "some users are reporting that sometimes if a controller has a partially
   bad connection the controller gets lost and the player has to unplug and then replug the controller to fix the issue"; not
