@@ -9,7 +9,7 @@ research/modding/CHRISTMAS.md). This README is not packed.
 | `thumb.png` | `python -I tools/christmas/make_thumb.py assets/mods/christmas/thumb.png` |
 | `mod/textures/bulb_card.png` | `python -I tools/christmas/make_bulb_card.py assets/mods/christmas/mod/textures/bulb_card.png` |
 | `mod/models/christmas_tree.glb` | `python -I tools/christmas/make_tree_glb.py assets/mods/christmas/mod/models/christmas_tree.glb` |
-| `mod/placements.txt` | the Decoration Editor (`local/mod-data/christmas/placements.txt`, copied here to ship it) |
+| `mod/placements.txt` | placed by hand in the game with the Decoration Editor (2026-12-06, before the editor was removed; pack 1.4.0 on: 196 trees, 374 strings of lights, 2349 pins in University, DownTown, Industrial and SkateSchool) |
 
 Pack 1.3.0 on, the trees are built in the game from Skate 3's own pine texture (read from the player's game files at run time, never
 copied into the pack); `christmas_tree.glb` is the spare drawn only when that texture cannot be read.

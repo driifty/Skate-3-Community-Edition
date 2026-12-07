@@ -41,15 +41,6 @@ struct ModPaintPick {
     bool clamp_uv{};
 };
 
-// ==== christmas ==== a glowing guide line a mod's editor draws in the world this frame (the Decoration Editor's pins and wire to be):
-// a neon tube through `points` (world metres), its colour (linear RGB, alpha 1) and radius.
-struct ModGlowLine {
-    std::vector<std::array<float, 3>> points;
-    std::array<float, 4> colour{1.f, 1.f, 1.f, 1.f};
-    float radius = .02f;
-    bool card = false; // a glowing card facing the camera at points[0] (the bulbs' card, half its size `radius`) instead of a tube
-};
-
 struct ModHost {
     std::function<bool()> cas_open;                                    // Edit Skater is open
     std::function<bool(const std::filesystem::path&)> cas_import_logo; // adds a graphic to Custom Logos
@@ -62,14 +53,10 @@ struct ModHost {
     std::function<std::optional<std::array<float, 7>>()> camera_lens;
     std::function<std::optional<ModPaintPick>(float x, float y, float logical_width)> paint_pick;
     // ==== christmas ==== (docs/MODDING.md "Christmas")
-    std::function<bool()> developer_mode;           // --developer-mode (the launcher's Developer mode): editors for mod makers are offered
-    std::function<bool()> decorations_ready;        // the Christmas pack's models are loaded: decorations can be drawn
     std::function<std::string()> pack_placements;   // the Christmas pack's mod/placements.txt (empty without one)
-    std::function<std::string()> pack_placements_path; // where that file is (for the log and the docs)
     // The decorations of the world the player is in, drawn until the next call (nullptr: none). Cheap to call again with the same
     // pointer: the game rebuilds its geometry only for a new one.
     std::function<void(std::shared_ptr<const christmas::World>)> show_decorations;
-    std::function<void(std::vector<ModGlowLine>)> glow_lines; // this frame's guide lines (an editor calls it every frame it is open)
 };
 
 // One frame of controller input (XInput layout: wButtons bits, triggers 0..255).

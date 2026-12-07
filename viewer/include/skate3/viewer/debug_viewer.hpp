@@ -432,8 +432,9 @@ public:
     std::optional<std::uint32_t> decoration_tree_material() const;
     void set_decorations(std::span<const assets::SkateVertex> vertices, std::span<const std::uint32_t> indices,
                          std::span<const render::DecorationPart> parts);
-    // ==== christmas ==== this frame's bulb cards: world-space triangles with UI textures, drawn with the ribbons (after them)
-    void set_decoration_cards(std::vector<render::RibbonVertex> vertices, std::vector<render::RibbonBatch> batches);
+    // ==== christmas ==== this frame's bulb cards: world-space triangles with UI textures, drawn with the ribbons (after them). Swapped:
+    // the caller gets the previous frame's buffers back to fill again (thousands of cards a frame, no new allocation).
+    void set_decoration_cards(std::vector<render::RibbonVertex>& vertices, std::vector<render::RibbonBatch>& batches);
     // skate.Park palette (DebugViewerOptions::park_palette): a model's geometry (model space, its own material ids) and the visual
     // map material id its first material got (a vertex's material = base + its own material id). nullptr / nullopt when absent.
     const assets::SkateMap* park_model(std::uint64_t arena) const;

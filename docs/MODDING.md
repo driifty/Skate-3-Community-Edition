@@ -12,7 +12,7 @@ carry over.
 
 | Mod | Id | config.ini key | What it does |
 | --- | --- | --- | --- |
-| Christmas | `christmas` | `christmas` | Christmas trees and strings of hanging lights around the world, from the Christmas pack (`Christmas.sce`): its models and where each decoration stands. With the launcher's Developer mode its page has the Decoration Editor, to place them yourself. See [Christmas](#christmas). |
+| Christmas | `christmas` | `christmas` | Christmas trees and strings of hanging lights around the world, from the Christmas pack (`Christmas.sce`): its models and where each decoration stands. On or off. See [Christmas](#christmas). |
 | Clean Replays | `clean-replays` | `clean_replays` | Hides the Show LS prompt and the optional FPS counter while the replay controls are hidden. Click the left stick again to show the controls. |
 | Custom Logos | `custom-logos` | `custom_logos` | Your own PNG, JPEG and MP4 graphics in Edit Skater (Merchandise > Add Team Logo > Custom Logos): drop them on the game window while Edit Skater is open. The pictures are also tattoos (Body Modification > Upper / Lower Body Tattoo > Custom Tattoos; a picture dropped there opens that list). Adds Control Settings > Mouse Lock. |
 | Graphics Overhaul | `graphics-overhaul` | `graphics_overhaul` | Dynamic lighting and shadows, live reflections (with a real sea at the harbours: waves, sun glitter, foam along the walls and round the pilings, light rippling on the pier's underside), skin that scatters light, challenge arrows as glowing neon tubes, custom HDRI skies (drop an `.hdr` or `.exr` on the window), street lamps that light up at night with a lamp and spotlight editor, fog and light bloom. Its Water page can turn its water off entirely (Water Shader) for the game's own. |
@@ -102,7 +102,6 @@ All under `local/` (the player's own folder, next to the profile and the caches;
 | `local/mod-data/graphics-overhaul/skies/` | the skies you dropped on the game |
 | `local/mod-data/graphics-overhaul/lamps/<District>.txt` | your own street lamp list for a district (the Lamp Editor writes it) |
 | `local/mod-data/realistic-mod/presets/<name>.txt` | the Realistic Mod's saved presets (plain text, to share or edit) |
-| `local/mod-data/christmas/placements.txt` | your own Christmas decorations (the Decoration Editor writes it; it wins over the pack's) |
 
 ## Media Controls
 
@@ -627,32 +626,14 @@ SPIR-V, and warns when either half is missing.
 
 ## Christmas
 
-Game Settings > Mods > Christmas (`christmas`, on by default) draws Christmas trees and strings of hanging lights around the world. The
+Game Settings > Mods > Christmas (`christmas`, on by default) draws Christmas trees and strings of hanging lights around Port Carverton
+(University, DownTown, Industrial and the Skate School); switch it off there (or `christmas = off` in config.ini) and they are gone. The
 models and where they stand come from the Christmas pack (`Christmas.sce`, below): without it nothing is drawn. The trees are lit by the
 sun and cast shadows; each bulb is a glowing card that always faces you (a bright bulb in a soft halo, in its string's colour,
 added to the picture), so thousands of lights cost next to nothing.
 
-- **Placements** says whose decorations you see: the Christmas pack's, or Your Own (Decoration Editor) once you have placed some. Your own
-  file, `local/mod-data/christmas/placements.txt`, wins over the pack's (in a game folder: `gamedata\cache\files\local\mod-data\christmas`).
-- **Decoration Editor** (only with the launcher's Settings > Developer > Developer mode on): the free camera, like the Lamp Editor's, with a
-  crosshair and a toolbar. Fly with the sticks (WASD and IJKL), D-pad Up / Down (Space / Ctrl) to rise and sink, RT (Shift) to go faster.
-  It edits the world you are in, and starts from the pack's decorations when you have none of your own.
-
-| Controller | Keyboard or mouse | Christmas Trees | Hanging Lights |
-| --- | --- | --- | --- |
-| A | Enter, or click the world | Stand a tree where the crosshair (the mouse) points | Put a pin there: from a string's second pin on, a wire of lights hangs from the pin before |
-| LB | F | Tree size: Small, Medium, Large, Huge, Giant | How far the next wire dips: Tight, Slight, Natural, Loose, Deep |
-| X | G | | End the string: the next pin starts a new one |
-| Back | C | | The string's colours: Multicolour, Warm White, Cool White, Red, Green, Blue, Gold |
-| Y | Y | Undo | Undo |
-| Right stick click | Delete | Remove the tree or pin the crosshair points at | the same (the wires either side join up) |
-| RB | Tab | Switch to Hanging Lights | Switch to Christmas Trees |
-| B | Esc | Leave the editor | Leave the editor |
-
-A wire hangs as a real one would, a catenary between its two pins with a little more length than the straight line, worked out when you
-place the pin and then fixed: it never swings. Bulbs hang from it every 30 cm. Each change is saved at once (a locked file is kept in
-`placements.txt.recovery` and retried). To share what you placed, send `placements.txt`: packed into a Christmas pack as
-`mod/placements.txt`, everyone with the pack sees it, with no editor.
+A wire hangs as a real one would, a catenary between its two pins with a little more length than the straight line, worked out once
+when the world loads: it never swings. Bulbs hang from it every 30 cm. Where everything stands is the pack's `mod/placements.txt`.
 
 The file is plain text, one decoration per line:
 
@@ -677,7 +658,8 @@ build puts the pack there) and `local\christmas`, or `--christmas-dir DIR`.
                                     light... are its fairy lights, drawn as small bulb cards in the multicolour palette)
     mod/textures/bulb_card.png      optional: the bulb's card (white or grey on black: the bulb's colour tints it and it is ADDED to
                                     the picture; the card is 32 cm, the bulb hangs 4.5 cm under the wire); without it the game's own
-    mod/placements.txt              where every tree and string of lights stands (the format above)
+    mod/placements.txt              where every tree and string of lights stands (the format above; the pack's: 196 trees and
+                                    374 strings of lights in four districts)
 
 The trees are built the way the game builds University's pine trees: a bark trunk and branch cards cut out by the alpha of the
 pines' own texture, which the game reads from your Skate 3 files when a world loads (so it looks and lights like the map's trees, in
@@ -740,8 +722,8 @@ Skate 2 player sees the slot's default item in place of a marquee one.
   `LOOK_FIELDS`.
 - Weather pack: `tools/deck_viewer/weather_pack.hpp` (the game), `launcher/backend/weather.py` (the launcher), launcher
   `tests/test_weather.py`, `research/modding/WEATHER.md` "The Weather pack".
-- Christmas: `modding/include/skate3/modding/christmas.hpp` (the placements file, the hanging wire), `modding/src/christmas_editor.hpp`
-  (the Decoration Editor), `tools/deck_viewer/christmas_pack.hpp` (the pack, its glTF reader, the decorations' geometry),
+- Christmas: `modding/include/skate3/modding/christmas.hpp` (the placements file, the hanging wire), `modding/src/builtin_mods.cpp`
+  class `Christmas` (on / off), `tools/deck_viewer/christmas_pack.hpp` (the pack, its glTF reader, the decorations' geometry),
   `render::VulkanRenderer::upload_decorations` (their own buffer), `launcher/backend/christmas.py` (the launcher), ctest `mods_builtin`,
   launcher `tests/test_christmas.py`, `research/modding/CHRISTMAS.md`.
 - Custom cosmetics: `assets/include/skate3/assets/custom_cosmetics.hpp` (the game), `launcher/backend/cosmetics.py` (the

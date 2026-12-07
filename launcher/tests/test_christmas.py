@@ -54,7 +54,7 @@ def test_a_christmas_package_installs(services: Services, tmp_path: Path) -> Non
 
 
 def test_a_pack_that_places_nothing_installs_with_a_warning(tmp_path: Path) -> None:
-    assert any("Decoration Editor" in w for w in inspect_package(make_christmas_sce(tmp_path / "a.sce", placements=None)).warnings)
+    assert any("places nothing" in w for w in inspect_package(make_christmas_sce(tmp_path / "a.sce", placements=None)).warnings)
     assert any("places nothing" in w for w in inspect_package(make_christmas_sce(tmp_path / "b.sce", placements="format 1\n")).warnings)
 
 

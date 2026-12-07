@@ -1,10 +1,9 @@
-CHRISTMAS DECORATIONS: TREES, HANGING LIGHTS, THE DECORATION EDITOR AND CHRISTMAS.SCE (2026-12-05, branch `christmas-mod` from CE main
+CHRISTMAS DECORATIONS: TREES, HANGING LIGHTS AND CHRISTMAS.SCE (2026-12-05, branch `christmas-mod` from CE main
   8b389d06, worktree ..\.CLAUDE WORKSPACES\skate3-ce-christmas; asked through the CE main session: "a Christmas mod ... two placement
   modes like Drifty's light editor ... save out to a file ... pack those placements into the mod file"). Details: research/modding/CHRISTMAS.md.
 - New built-in mod `christmas` (config.ini `christmas = on`, default on) + a plain `.sce` pack type `christmas` (Christmas.sce, CMake target
   skate3_christmas_pack: mod/models/christmas_tree.glb + mod/textures/bulb_card.png + mod/placements.txt). Placements format + catenary:
-  modding/include/skate3/modding/christmas.hpp. Editor: modding/src/christmas_editor.hpp (Lamp Editor pattern; only with
-  --developer-mode). Game side: tools/deck_viewer/christmas_pack.hpp (static .glb reader, materials shell merged at world load,
+  modding/include/skate3/modding/christmas.hpp. (The Decoration Editor it was placed with is removed since 2026-12-07.) Game side: tools/deck_viewer/christmas_pack.hpp (static .glb reader, materials shell merged at world load,
   geometry), VulkanRenderer::upload_decorations (own buffer after the dynamic props; each tree / wire frustum-culled per frame, trees
   cast only into the near shadow tiles they touch, with a lighter copy; SKATE3_DECOR_TRACE=1), bulbs as additive camera-facing cards
   (pack 1.1.0; the 1.0.0 neon-tube glows cost ~2 ms CPU per 113 bulbs: the user's 144 -> 70 fps).
@@ -16,9 +15,14 @@ CHRISTMAS DECORATIONS: TREES, HANGING LIGHTS, THE DECORATION EDITOR AND CHRISTMA
   built like University's retail pines: a bark trunk + crossed alpha-tested sprig cards over their texture 0x00007dc803e3870a, read at
   run time from University's Tex cell (assets::read_high_texture, cached per process, so every district has it); the glb tree is the
   fallback. The decorations in view draw nearest first (64-tree forest: 3.1 -> 1.3 ms of drawing at 1440p).
-- RUN: hidden University runs (pack placements drawn, the editor placing trees / pins by scripted mouse, saved file, culling traced),
-  see the CE main notes ce-christmas.md. ctest -E world_query_candidate 244/244. Test folder `.TESTING BUILDS\Skate 3 Community Edition -
-  Christmas` = build 997359 from c1768499 (with the culling; pack installed, Developer mode on; refreshed with --skip-launcher-build).
+- 2026-12-07 (user: "pack ts into the mod remove the editor and this just be a toggle for on and off"): pack 1.4.0 ships the placer's
+  file as mod/placements.txt (196 trees, 374 strings, 2349 pins in University / DownTown / Industrial / SkateSchool); the mod (1.1.0) is
+  on / off only and reads only the pack's placements. The Decoration Editor (christmas_editor.hpp), its own file, ModGlowLine /
+  glow_lines and the developer-mode hooks are removed (in history: b6e7be24). Cost with them, in-process A/B at 1440p: +0.3 ms at the
+  University spawn, +0.5 ms at its densest spot.
+- RUN: hidden runs in University / DownTown / Industrial with the pack's placements (see the CE main notes ce-christmas.md);
+  ctest -E world_query_candidate; launcher tests/test_christmas.py + test_weather.py. Test folder `.TESTING BUILDS\Skate 3 Community
+  Edition - Christmas` refreshed with --skip-launcher-build, pack installed; `build-dist\Distributable mods\Christmas.sce` = the pack.
 - State: committed on `christmas-mod` only. Not merged, not pushed.
 
 DJ MUSIC FOLLOWS THE SCORE MULTIPLIER (2026-12-05, branch `music-x3-remix` from CE main 7b3e6254, worktree

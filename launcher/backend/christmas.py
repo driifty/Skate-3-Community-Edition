@@ -1,9 +1,9 @@
 """The Christmas pack: `christmas` mods (docs/MODDING.md "Christmas", research/modding/CHRISTMAS.md; user, 2026-12-05: Christmas trees and
-hanging lights placed with an editor, packed into a distributable mod "with just the decorations").
+hanging lights packed into a distributable mod "with just the decorations"; 2026-12-07: on / off only, no editor).
 
 A plain package (no encryption): the tree as a static glTF binary (mod/models/christmas_tree.glb), optionally the bulbs' card
 (mod/textures/bulb_card.png: the bulbs are glowing cards facing the camera, since pack 1.1.0) and where everything stands,
-mod/placements.txt (the game's Decoration Editor writes that file). The game reads it from `gamedata\\christmas\\<mod>`
+mod/placements.txt (docs/MODDING.md "Christmas": the format). The game reads it from `gamedata\\christmas\\<mod>`
 (tools/deck_viewer/christmas_pack.hpp; the game's playtest layout passes the folder as --christmas-dir). At every launch the launcher
 makes the packs it manages there equal to the active profile's enabled `christmas` mods, as it does for the Weather pack
 (backend/cosmetics.py sync_pack_folder): a folder there without the launcher's marker is the player's own and is left alone. The game
@@ -83,7 +83,7 @@ def count_placements(text: str) -> tuple[int, int, int]:
 def check_christmas(raw: dict[str, Any], names: Iterable[str], read: Callable[[str], bytes]) -> ChristmasCheck:
     """A `christmas` package: the tree under mod/models (a glTF binary), optionally the bulb card (a PNG) and mod/placements.txt. Without
     the tree the game draws nothing, so a pack without it is refused, as is a card that is not a PNG; a pack without placements (or
-    with none in it) only draws once you place decorations in the game's Decoration Editor, a warning."""
+    with none in it) draws nothing, a warning."""
     del raw  # (nothing in info.json is specific to the type)
     files = {n.casefold(): n for n in names if _inside(n)}
     models, warnings = [], []
@@ -100,7 +100,7 @@ def check_christmas(raw: dict[str, Any], names: Iterable[str], read: Callable[[s
     trees = strings = worlds = 0
     placements = files.get(PLACEMENTS)
     if placements is None:
-        warnings.append(f"No {PLACEMENTS}: nothing is placed until you place decorations in the game's Decoration Editor.")
+        warnings.append(f"No {PLACEMENTS}: the pack places nothing.")
     else:
         data = read(placements)
         if len(data) > MAX_PLACEMENTS:

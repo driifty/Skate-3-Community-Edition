@@ -8652,15 +8652,20 @@ struct VulkanRenderer::Impl {
                     tiles[k] = view_frustum(p.shadows.caster_view_projection[k], {});
                     tiles[k].planes[4] = tiles[k].planes[5] = {0.f, 0.f, 0.f, 1.f};
                 }
-                // HOST performance: the parts in view nearest first (distance to the box), so the depth test drops the alpha-tested
+                // HOST performance: the trees in view nearest first (distance to the box), so the depth test drops the alpha-tested
                 // branch cards of a tree hidden behind a nearer one before they are shaded (64 trees filling a 1440p view, in-process
-                // A/B 2026-12-06: 3.1 ms of decoration drawing in file order, 1.3 ms nearest first).
+                // A/B 2026-12-06: 3.1 ms of decoration drawing in file order, 1.3 ms nearest first). The wires (opaque, never cut out)
+                // keep their order after them, so neighbouring ones join into one draw (the pack's 700 wires a district).
                 static thread_local std::vector<std::pair<float, const DecorationPart*>> in_view;
+                static thread_local std::vector<const DecorationPart*> wires_in_view;
                 in_view.clear();
+                wires_in_view.clear();
                 const Vec3 eye = p.camera_position;
                 for (const auto& d : decor_parts) {
                     const Vec3 lo{d.minimum[0], d.minimum[1], d.minimum[2]}, hi{d.maximum[0], d.maximum[1], d.maximum[2]};
-                    if (!frame_cull || box_in_frustum(view, lo, hi, .5f)) {
+                    const bool seen = !frame_cull || box_in_frustum(view, lo, hi, .5f);
+                    if (seen && !d.caster) wires_in_view.push_back(&d);
+                    else if (seen) {
                         const float dx = std::max({lo.x - eye.x, 0.f, eye.x - hi.x}), dy = std::max({lo.y - eye.y, 0.f, eye.y - hi.y}),
                                     dz = std::max({lo.z - eye.z, 0.f, eye.z - hi.z});
                         in_view.push_back({dx * dx + dy * dy + dz * dz, &d});
@@ -8671,6 +8676,7 @@ struct VulkanRenderer::Impl {
                 }
                 std::stable_sort(in_view.begin(), in_view.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
                 for (const auto& [squared, d] : in_view) add(decor_scene_runs, *d);
+                for (const auto* d : wires_in_view) add(decor_scene_runs, *d);
             }
             // HOST diagnostic (SKATE3_DECOR_TRACE=1): the indices drawn in the scene and in each near tile, whenever they change
             static const bool trace = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_DECOR_TRACE") == 0 && v && *v != '0'; std::free(v); return on; }();

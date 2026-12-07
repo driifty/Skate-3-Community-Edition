@@ -5,16 +5,24 @@ trees (first a downloaded model; since pack 1.3.0 built from Skate 3's own pine 
 catenary dip frozen when placed, low-poly bulbs, splines for the wires). Everything placed saves to a file the user can send back; that
 file is packed into a distributable mod that only draws the decorations. Player docs: docs/MODDING.md "Christmas" and "Christmas pack".
 
+**2026-12-07 (pack 1.4.0, mod 1.1.0): the placer's decorations are the pack's, the editor is gone.** The user sent the placer's
+file ("pack ts into the mod remove the editor and this just be a toggle for on and off"): `assets/mods/christmas/mod/placements.txt`
+is that file unchanged (196 trees, 374 strings, 2349 pins: University 118 / 231 / 992, DownTown 14 / 72 / 783, Industrial 45 / 53 /
+421, SkateSchool 19 / 18 / 153). The mod has no page of its own now (Game Settings > Mods > Christmas > Enabled only) and reads
+only the pack's placements; the Decoration Editor (`modding/src/christmas_editor.hpp`), its own placements file
+(`local/mod-data/christmas/placements.txt`), its guide lines (`ModGlowLine`, `ModHost::glow_lines`) and its developer-mode /
+pack-path hooks were removed. They are in the branch's history (commit b6e7be24 and before) if an editor is wanted again;
+`christmas::write` stays (the format's writer, tested).
+
 ## Pieces
 
 | Piece | Where |
 | --- | --- |
 | Placements file (format 1) and the hanging wire (catenary, bulb spacing, palettes) | `modding/include/skate3/modding/christmas.hpp` (header-only) |
-| The built-in mod `christmas` (default on): which placements, publishes the district's, saves, the menu rows | `modding/src/builtin_mods.cpp` class `Christmas` |
-| The Decoration Editor (free camera, crosshair, toolbar, undo, remove) | `modding/src/christmas_editor.hpp` |
+| The built-in mod `christmas` (default on, on / off only): reads the pack's placements, publishes the district's | `modding/src/builtin_mods.cpp` class `Christmas` |
 | The pack (finding it, its static glTF reader, the materials shell, the pine-card fir, the geometry) | `tools/deck_viewer/christmas_pack.hpp` |
 | The retail pine texture (read at run time) and its material | `assets::read_high_texture` (assets/src/world_texture_stream.cpp); `DebugViewerOptions::decoration_tree_texture`, `DebugViewer::decoration_tree_material` |
-| The mod's host callbacks (developer mode, pack placements, show_decorations, glow_lines) | `ModHost` in `modding/include/skate3/modding/mod_manager.hpp`; filled in `tools/deck_viewer/main.cpp` |
+| The mod's host callbacks (pack_placements, show_decorations) | `ModHost` in `modding/include/skate3/modding/mod_manager.hpp`; filled in `tools/deck_viewer/main.cpp` |
 | Materials joined to every world at load | `DebugViewerOptions::decoration_shell`, `DebugViewer::decoration_material_base` (viewer/src/debug_viewer.cpp, before the native world step) |
 | The decorations' own buffer | `VulkanRenderer::upload_decorations` (renderer/src/vk_renderer.cpp): drawn after the dynamic props in the opaque pass (faces unculled); each part (`render::DecorationPart`: a tree, or a wire with its bulbs: its index range and world bounds) is frustum-culled every frame, and a tree casts only into the near shadow tiles its bounds touch (next to the living-world instances' cull; `SKATE3_DECOR_TRACE=1` logs what is drawn) |
 | The pack's files | `assets/mods/christmas` (info.json, thumb.png, mod/models/*.glb, mod/placements.txt); CMake target `skate3_christmas_pack` -> `<build>/Christmas.sce` + `christmas\christmas` beside the exe |
@@ -53,9 +61,7 @@ file is packed into a distributable mod that only draws the decorations. Player 
   straight down from the wire every 30 cm, each turned a little (the facets vary). Trees cast shadows.
 - **The catenary**: through both pins in their vertical plane, of length `slack` x the straight line (default 1.02, about 9 % of a level
   span's sag); solved once (Newton on sinh(x) / x), never simulated. A wire too short to hang, or hanging straight down, is straight.
-- **The editor only with Developer mode** (`--developer-mode`, the launcher's Settings > Developer): the pack is distributed "with just
-  the decorations"; players never see the editor. The own file (`local/mod-data/christmas/placements.txt`) wins over the pack's; the first
-  edit copies the pack's into it.
+- **No editor in the game** (since 2026-12-07; it was offered only with Developer mode, its file winning over the pack's).
 - Worlds are keyed by `render::host_detected_lamps()->district` (the map's stem, as the Lamp Editor's lists).
 
 ## The tree model
@@ -98,6 +104,24 @@ copy), GPU +0.3 ms, geometry built in 0.8 ms (was 14). It is all generated here,
 Pack 1.0 / 1.1 used a downloaded model: `C:\Users\manni\Downloads\christmas-tree.zip` (2026-12-05), `source/Christmas tree.glb` (Blender
 glTF I/O 3.6, 58.5k vertices, 32.7k triangles, 8 embedded PNGs, no licence file; meshes named `mark2580\ue4\trees\ChristmasTree.mdl_...`, a
 port from another game). `tools/christmas/convert_tree_glb.py` (kept for anyone's own glTF tree) trimmed it to what the game reads.
+
+## The placer's decorations: cost (2026-12-07)
+
+University holds the most: 118 trees, 761 wires, 37 062 bulbs (368 441 vertices, built in 28 ms at load). In-process A/B (a
+temporary switch, removed: every 300 frames all / no cards / no trees and wires / none, uncapped, 2560x1440, RTX 4070 Ti SUPER, the PC
+busy): at the spawn all 3.0 - 3.4 ms a frame against 2.8 - 3.1 ms with none (+0.3 ms); at the densest spot (camera 148,70,-150
+looking at 174,66,-178) all 4.0 - 4.3 ms against 3.66 ms (+0.5 ms: the bulb cards ~0.3, the trees and wires ~0.25). The first
+thousands of frames of a run were 8 - 15 ms in EVERY mode (none too): loading / the PC, not the decorations. Separate on / off runs
+are useless for this (their GPU time differed 4x from noise alone).
+
+DownTown has the most bulbs (711 wires, 53 452 bulbs: the strings run high between the towers), and the frame's card building (main
+thread) was ~1.0 ms there: every one of the 54k cards tested, then 8047 in view built (6 vertices each) into a new 2 MB buffer. Now
+(timed in the game at DownTown's densest view, camera -48,31,312 looking at -15,26,346): runs of 64 cards with a bounding sphere are
+culled against the frustum (a 2.4:1-wide one) and the reach first (-> 0.7 ms); past 100 m every other bulb is drawn at sqrt(2) the
+size, past 175 m every fourth at twice (the same light; they are a few pixels there), and the vertex buffers are swapped with the
+viewer's instead of allocated (`DebugViewer::set_decoration_cards` swaps) -> 4274 cards, 0.27 ms. The picture is the same to the eye.
+In the renderer only the trees draw nearest first; the wires keep their order and join into one draw where they are neighbours
+(University's draw calls with the pack 870 -> 544; 464 without).
 
 ## Checks
 

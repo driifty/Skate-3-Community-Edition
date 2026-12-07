@@ -1,9 +1,9 @@
 {
   "id": "christmas",
   "name": "Christmas Decorations",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "type": "christmas",
   "author": "Skate 3 Community Edition",
-  "description": "Christmas trees and strings of hanging lights around the world. The game's Christmas mod draws them (Game Settings > Mods > Christmas, on by default). The trees are built like the map's own pine trees, from Skate 3's pine texture (read from your game files), with fairy lights and a star; every bulb is a glowing card (mod/textures/bulb_card.png). mod/models/christmas_tree.glb is a spare tree for when that texture cannot be read; where every tree and light stands is in mod/placements.txt.",
+  "description": "Christmas trees and strings of hanging lights around Port Carverton: 196 trees and 374 strings of lights in University, Downtown, Industrial and the Skate School. The game's Christmas mod draws them (Game Settings > Mods > Christmas: on or off). The trees are built like the map's own pine trees, from Skate 3's pine texture (read from your game files), with fairy lights and a star; every bulb is a glowing card (mod/textures/bulb_card.png). mod/models/christmas_tree.glb is a spare tree for when that texture cannot be read; where every tree and light stands is in mod/placements.txt.",
   "tags": ["christmas", "decorations", "graphics"]
 }
