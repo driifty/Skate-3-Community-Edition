@@ -16,7 +16,7 @@ RENDER VIDEO NO LONGER ENDS STUCK (2026-12-06 evening, branch `render-end` from 
   demo in a default-skater game (end, middle, start of the clip clean), a new default-skater demo on the user's skater (clean); ctest
   244/244. research/DEMO_FILES.md "Load Demo drew another skater as pink shards".
 - Test folder `.TESTING BUILDS\Skate 3 Community Edition - Demo Playback` recreated (the folder was removed ~19:30) = build 301660
-  (both fixes). State: committed on `render-end`, not merged, not pushed.
+  (both fixes). State: merged into CE main on the user's "do it now" (2026-12-07, after CE main 5ecc19c3 was merged into the branch). Not pushed.
 
 EDIT SKATER: A ON THE CIGARETTE'S SMOKE ROW CONFIRMS (2026-12-06, branch `smoke-a-confirm` from CE main 16f278b2, CE main session in
   worktree ..\.CLAUDE WORKSPACES\skate3-ce-input-delay; user: "clicking on cigereete to change the style doesnt allow you to confirm it, so
