@@ -1053,3 +1053,48 @@ This is especially noticeable when playing online."
   L1 + D-pad Up every 900 frames): three resets, each `countdown` 188 frames long and "playing again after 192 updates", no
   "3-2-1 removed" line, `SHUTDOWN clean`, 0 validation messages. ctest -E world_query_candidate 246/246.
   NOT RUN: the reset by hand on a pad, the 3-2-1's numbers looked at on screen (the countdown HUD code is unchanged).
+
+## 28. Is the end of a run tied to the tick rate? "Host drops" (2026-12-07, branch `online-sync`)
+
+User: "can you check retail, cause im not sure if the time at the end of a run the time it waits before finishing the round is
+it tied to tickrate or not as ive been told its too fast, theres something called 'host drops' that happens where the ending
+time is not as long for the host, i believe wispp has a fix for host drops on his build".
+
+- **Yes, it is tied to the tick rate (RECOVERED, TU3; IDA on a copy of the symbol database, decompiles in the session's
+  scratchpad).**
+  - `cChallengeTimerManager::AddCountdownTimer(float)` 82D57C98 and `AddTimer` 82D57B20 store the time as whole ticks:
+    `(int)(time * 60.0f)`. The Spot Battle's `AddCountdownTimer(2.0)` is 120.
+  - `cChallengeTimerManager::Update(cTriggerTester const*)` 82D57960: a countdown at `<= 0` sends its expiry and is removed on the
+    next update, else it loses one tick (a paused one keeps its count; a count-up timer gains one). No clock is read.
+  - `GetTime` 82D57DE0 = ticks x 0.016666668; `TimerHUD::UpdateTime` 82663940 shows that value as it is.
+  - Who calls Update: `Simulation::SimUpdate2` 8285A3C0 (from `SimController::Update2`, once per simulated frame) -> the
+    challenge system's update 825523E0 -> the activity manager's update 82BD0E98, which calls every sub-controller's virtual at
+    +80 = that Update. So a timer counts simulated frames, one each.
+  - The simulated frames follow the game's timer: 60 Hz alone; with another player in the session
+    `OnlineNetwork::UpdateInputRate` sets it again every update, 58 to 62 Hz, normally 62 (research/ONLINE_SPEED.md). So the
+    same 120 ticks last 2.00 s offline or alone (the four clips of section 27: 2.00 to 2.07 s to the fade) and about 1.94 s in
+    a retail session with other players.
+- **Measured in retail online footage (MEASURED).** Four captures of online S.K.A.T.E. on the campus with two or three players
+  (`M:\videos\channel shit\DRK\clips\lSAMl_Skate3_20220505_20-25-35_Trim`, `20220523_17-09-40_Trim`, `20220524_19-25-09_Trim`,
+  `20220601_22-24-08_Trim`; 1080p, 30 fps, even frame times), the set-trick timer from 15 to 10, the first frame of each new
+  digit: gaps of 29 29 29 29, 29 30 28 29, 31 29 29 29 and 29 29 29 29 frames. Pooled 29.1 frames = 0.971 s a displayed second;
+  three of the four are 116 frames for four seconds = 0.967 s, which is 62 ticks a second (0.968 s); 30 frames (real time) is
+  ruled out. The solo Own the Spot clips of section 27 show 60 frames a second at 60 fps. So the retail timers run 3.3% fast
+  in a session with other players and at real time alone, as the code says.
+- **Nothing in the retail script or timer code is the host's alone.** The Spot Battle graph (393 distinct names in its
+  handlers) and the 1-Up graph (501) hold no host, latency or ping name: of the online ones only `IsOnline`,
+  `OnlineChallengeRoundSyncPoint`, `OnlineChallengeComplete`, `MakeOnlineBonusObjective`, `GetNumOnlineSkaters`. The run timer's
+  handler (`h_6C94E9C37482DE81`) is the one of section 26 for everyone. The network's measured latency in frames
+  (`INetwork::GetAvgLatency`, vtable +0x28) is stored at `Simulation + 0x94` by `SimController::Update1` (8285C998); of the 1119
+  functions that use the Simulation singleton, none reads that field off it (47 have some read at +0x94, all off other
+  objects), so it was not found feeding a timer or the HUD. NOT FOUND, then: what makes the retail host's end shorter. What
+  the code does give each console of its own is the timer rate above and how far its pad runs ahead of its simulation
+  (smallest for the host, whose own commands make no trip): INFERRED only that "host drops" comes from one of those.
+- **Wispp's port.** Nothing in it is called host drops (repository, notes and commit subjects searched at v0.3.7). What it
+  has: a turn is paced by its own player's game alone, "so its HUD shows exactly its own time" (docs/online/facts.md), the
+  0.3.5 changes for Skate 3's 1-Up ("Skate 3 1-Ups have been fixed with full Skate 3 round and timer logic implemented":
+  ported here 2026-12-07, research/ONLINE.md "The 1-Up's turn player"), and Online Speed ("forces your game to always be
+  slightly faster just like lobbies on original game were", 61.5 Hz).
+- **This game.** The same 120 ticks: 2.02 s with Online Speed off, 1.97 s with it on (61.5 Hz; the playtest's default), for
+  every player alike, host or not, since a run is counted in its own player's ticks. Until 2026-12-07 a 1-Up's run could
+  also lose time to the other players' games (ONLINE.md, same section); that is fixed.
