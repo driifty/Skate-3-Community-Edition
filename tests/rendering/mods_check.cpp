@@ -472,6 +472,14 @@ int main() {
         check(assets::apt_hud_palette().name_boxes[1] == 0xFFFFFF && assets::apt_hud_palette().name_boxes[0] == assets::AptHudPalette::box_transparent &&
                   assets::apt_hud_palette().name_boxes[2] == -1,
               "each player has its own box: Player 2 White, Player 1 still Transparent, Player 3 Retail");
+        press(assets::FeInput::down); // Player 3: A opens the hex code entry (user: "allow you to click them and it lets you put hex in too")
+        type_colour("#123456");
+        check(assets::apt_hud_palette().name_boxes[2] == 0x123456 && has(u"#123456") && hud_store().find("box3_hex\ts:#123456") != std::string::npos,
+              "A on Player 3 opens the hex entry: #123456 is its box, saved as box3_hex");
+        check(host->name_box_preview_shown(), "the preview stays up after the entry closes");
+        type_colour("#");
+        check(assets::apt_hud_palette().name_boxes[2] == -1 && hud_store().find("box3_hex") == std::string::npos,
+              "a bare # puts Player 3 back to Retail");
         press(assets::FeInput::back);
         tick(60);
         check(!host->name_box_preview_shown(), "leaving the page takes the preview away");
