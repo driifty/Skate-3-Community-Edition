@@ -16048,6 +16048,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // ==== demo render ==== each presented frame's image goes into the video while the demo's ticks run. The viewer draws a
         // frame at the top of the loop from what the pass before set up: render_take says whether that frame belongs to the demo.
         std::unique_ptr<replay::video::Writer> render_video;bool render_take=false,render_failed=false,render_finish=false;
+        // ==== demo render ==== (2026-12-07, user: "rendering a clip doesnt do the lods based on the camera position in renders instead of
+        // player positiopn") the editor's camera that drew this frame of a render and the recorded skater's hips: the world's detail (the
+        // Pres cells, the proxy world, Skate 1's tiles) and its textures stream around both, as in the Replay Editor (editor_host.hpp), not
+        // around the skater alone, so a camera away from him renders the full world. Handed over where the frame resets that focus.
+        std::optional<std::array<Vec3,2>> render_stream_focus;
         std::uint64_t render_frames=0;const std::uint64_t render_expected=demo_render&&demo_file&&g_render_edit?[&]()->std::uint64_t{ // ==== replay studio ==== the edit's speed
                 try{return static_cast<std::uint64_t>(std::llround(replay::studio::play_length(replay::studio::project_from_json(replay::studio::json::parse(*g_render_edit)))*render_fps));}
                 catch(const std::exception&){return 0;}}():demo_render&&demo_file?static_cast<std::uint64_t>(std::llround(static_cast<double>(
@@ -23208,7 +23213,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         // no camera or shake keys: the edit shows the game camera, which is the demo's own here (as the normal editor's
                         // render without a take), not the recorded one: a re-run that drifts from the recording keeps its skater in view
                         const bool keyed=!edit_render->project.camera.empty()||!edit_render->project.shake.empty();
-                        if(keyed)viewer.set_gameplay_camera(edit_camera);
+                        if(keyed){viewer.set_gameplay_camera(edit_camera);render_stream_focus=std::array<Vec3,2>{edit_camera.position,hips};}
                         static bool said=false;if(!said){said=true;std::cout<<"DEMO render: the Advanced Editor's "<<(keyed?"camera":"look (the game's camera: no camera keys)")<<" from "<<t<<" s of the clip\n";}}
                 }else if(demo_render&&g_render_take&&demo_file&&frame_camera){ // ==== demo render ==== the Replay Editor's cameras (its take) over the clip
                     const std::uint64_t first=demo_file->header.clip?demo_file->header.clip->first:0;
@@ -23228,6 +23233,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         auto take_camera=replay::editor_camera(pose,pose.eye,take,editor_screen?editor_screen->shake_takes:no_shakes);
                         replay::apply_lens_fisheye(viewer,take_camera,pose.lens); // HOST: under 24 mm a fisheye (as the editor shows it)
                         viewer.set_gameplay_camera(take_camera);
+                        render_stream_focus=std::array<Vec3,2>{take_camera.position,hips};
                         static bool said=false;if(!said){said=true;std::cout<<"DEMO render: the editor's camera from "<<p<<" of the clip (type "<<static_cast<int>(replay::camera_type(take.camera.intervals[static_cast<std::size_t>(take.camera.at(p))].selectors))<<")\n";}}
                 }
                 if(park_editor::hand&&park_editor::hand->active())viewer.set_character_joint_poses({}); // the editor: the skater is unspawned
@@ -23928,7 +23934,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
             }
             viewer.set_neon_paths(std::exchange(neon_paths,{})); // ==== neon paths ==== this frame's (the follow trails' and the Skater Trail's)
-            viewer.set_replay_stream_focus(std::nullopt);
+            viewer.set_replay_stream_focus(std::exchange(render_stream_focus,std::nullopt)); // ==== demo render ==== the editor's camera of a render (else none)
             if(menu&&menu->replay_active()){ // ==== replay editor ==== the editor's pad, then the take at the playhead replaces this frame's presentation
                 const bool test=replay_test_frames>0;if(test)--replay_test_frames;
                 if(lw_system)menu->replay_editor().extras=[&](skate3::viewer::DebugViewer& v,const replay::Sample& s,const FreeFlyCamera& c){ // ==== living world ==== the population at the playhead
