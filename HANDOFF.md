@@ -1,3 +1,14 @@
+CLOTH WIGGLE ON THE GAME TICK (2026-12-07, branch `playerlist-fix`, CE main session; user: "wiggle on clothing is frame rate dependent,
+  tie it to tickrate").
+- ROPA stepped once per 1/30 s (kPresentationStep, TU3's 30 Hz presentation INFERRED) with a late frame's whole time in one step; drawn
+  frames between steps carried the particles rigidly with the body, so the look changed with the frame rate. Now assets/ropa.hpp
+  kClothStep = 1/60 s: SkaterCloth::apply gathers the time and runs one Effect::update(1/60) per tick passed (more than
+  kClothMaxSteps 6 = a reset, the 0.1 s rule as before). research/CLOTH_HAIR.md says so.
+- RUN: ropa_tests: 300 fps takes 120 steps in 2 s; 1.5 s of travel at 30 / 60 / 300 fps takes the same steps and ends with the same
+  cloth (91 / 91 / 91 steps; 300 fps ends identical to 60 fps, 30 fps within 0.07 cm, each tick of a frame stepping with drivers
+  blended from the last step's to the frame's); build + ctest -E world_query_candidate.
+- State: committed on `playerlist-fix`.
+
 PLAYER LIST: NO OVERLAP AFTER KICK / MAKE HOST / SPECTATE (2026-12-07, branch `playerlist-fix` from CE main bf8b24fd, CE main session in
   worktree ..\.CLAUDE WORKSPACES\skate3-ce-input-delay; user: "after kicking someone the player list is still bugged", a picture of the
   list with the player names drawn over Kick / Make Host / Spectate).
