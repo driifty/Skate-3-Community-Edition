@@ -3,7 +3,11 @@
 // replay frames), and prints what it hears. research/ONLINE.md.
 //
 //   skate3_online_probe [--server host:port] [--name nickname] [--secret <64 hex>] [--version <game version>]
-//                       [--seconds n] [--freeskate <challenge key hex>] [--join <game id>] [--frames] [--chat "line"]
+//                       [--seconds n] [--freeskate <challenge key hex>] [--join <game id>] [--frames] [--chat "line"] [--load]
+//
+// --load: answer a challenge's load (GameReset LoadChallenge) with ChallengeLoaded, so a challenge that takes this member in
+// starts with it (a stand-in for a player joining a Spot Battle or 1-Up in play: it sends no facts, so the server takes it out
+// of the challenge again after its five seconds).
 //
 // Without --secret / --server the build's own release secret and default server are used (online/CMakeLists.txt).
 #include "skate3/online/client.hpp"
@@ -65,7 +69,7 @@ int main(int argc, char** argv) {
     double seconds = 6.0;
     std::optional<std::uint64_t> freeskate;
     std::optional<std::uint32_t> join;
-    bool send_frames = false;
+    bool send_frames = false, answer_loads = false;
     std::string chat;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -77,6 +81,7 @@ int main(int argc, char** argv) {
         else if (arg == "--freeskate") freeskate = std::strtoull(value().c_str(), nullptr, 16);
         else if (arg == "--join") join = std::uint32_t(std::strtoul(value().c_str(), nullptr, 10));
         else if (arg == "--frames") send_frames = true;
+        else if (arg == "--load") answer_loads = true;
         else if (arg == "--chat") chat = value();
         else if (arg == "--secret") {
             const auto parsed = Build::from_hex(value());
@@ -159,7 +164,13 @@ int main(int argc, char** argv) {
                 case ServerMessage::Kind::Recipe: std::printf(": %016llx %zu bytes", static_cast<unsigned long long>(m.user_id), m.data.size()); break;
                 case ServerMessage::Kind::Chat: std::printf(": %016llx \"%s\"", static_cast<unsigned long long>(m.user_id), m.text.c_str()); break;
                 case ServerMessage::Kind::Kicked: std::printf(": reason %u", m.code); break;
-                case ServerMessage::Kind::GameReset: std::printf(": kind %u", m.code); break;
+                case ServerMessage::Kind::GameReset:
+                    std::printf(": kind %u", m.code);
+                    if (answer_loads && m.code == reset::LOAD_CHALLENGE) {
+                        client.send(client_message::challenge_loaded());
+                        std::printf(" (answered ChallengeLoaded)");
+                    }
+                    break;
                 case ServerMessage::Kind::ChatEnabled:
                     if (!chat.empty() && !chat_sent && valid_chat(chat)) {
                         client.send(client_message::chat(chat));

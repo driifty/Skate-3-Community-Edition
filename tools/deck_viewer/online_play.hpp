@@ -1050,7 +1050,7 @@ public:
     void send_carry(const std::vector<std::uint8_t>& data) {
         if (!client_ || !round_running_) return;
         client_->send(net::client_message::carry(round_session_, data));
-        std::cout << "ONLINE sent the battle's state for a joining player (session " << round_session_ << ", " << data.size() << " bytes)\n";
+        std::cout << "ONLINE sent the challenge's state for a joining player (session " << round_session_ << ", " << data.size() << " bytes)\n";
     }
     // ==== the host's Challenge Options and End Challenge (0.3.6 ui/online_hub.rs) ==== the option this game's challenge has:
     // Infinite Rounds for every Spot Battle (one shared over Skate 2's script, Skate 2's own, and since 2026-12-04 the ones on
@@ -2198,7 +2198,7 @@ private:
             break;
         case Kind::ChallengeJoining:
             joining_wanted_ = true;
-            std::cout << "ONLINE a player waits to join the Spot Battle in play\n";
+            std::cout << "ONLINE a player waits to join the challenge in play\n"; // (a Spot Battle; since 0.3.7 a 1-Up too)
             break;
         case Kind::LobbyCode: // 0.3.7: the game's six-digit code, told to its host (no Join By Code / code display here yet)
             lobby_code_ = m.lobby_code;
@@ -2206,7 +2206,7 @@ private:
             break;
         case Kind::ChallengeCarry:
             carry_ = m.data;
-            std::cout << "ONLINE the next Spot Battle starts from a carried state (" << m.data.size() << " bytes)\n";
+            std::cout << "ONLINE the next challenge starts from a carried state (" << m.data.size() << " bytes)\n";
             break;
         case Kind::Chat: // into the event log (take_events), as the Rust port's: a line the game's prompt cannot make is not shown
             if (net::valid_chat(m.text)) {
