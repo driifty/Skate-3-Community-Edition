@@ -1,3 +1,12 @@
+GESTURES DURING THE 3-2-1 (2026-12-07, branch `gesture-waiting` from CE main d5e56b37, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater;
+  user: "cannot gesture while waiting to start online and PP", "i mean when its doing the 3 2 1"). Details: research/PARTY_PLAY.md
+  "Gestures while held".
+- main.cpp control_tick: the Party Play / online hold keeps the D-pad (TU3's ForceBrake lets a gesture start in play); not in a
+  cutscene or while the pause menu / end options take the D-pad.
+- Checks: hidden runs (virtual DS4, D-pad Up pulses): Party Play 3-2-1 + ready screen, solo online round start (local 0.3.7 server);
+  ctest -E world_query_candidate 246/246.
+- State: committed on `gesture-waiting` and merged into CE main on the user's "Commit to main" (not pushed).
+
 ONLINE 1-UP: A LAGGING PLAYER NO LONGER HOLDS YOUR TURN; PARTY PLAY'S 3-2-1 AFTER A RESET (2026-12-07, branch `online-sync` from CE main
   5ecc19c3, worktree ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "when playing online, other peoples games lagging make its so you
   just cant start your round, it will freeze and then either lose you time or just not start. seems to only be 1 up round selection only",
