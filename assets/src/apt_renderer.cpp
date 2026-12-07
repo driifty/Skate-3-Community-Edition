@@ -1,5 +1,6 @@
 #include "skate3/assets/apt_renderer.hpp"
 #include "skate3/assets/apt_script.hpp"
+#include "skate3/assets/hud_layout.hpp"
 #include <algorithm>
 #include <bit>
 #include <cctype>
@@ -904,7 +905,11 @@ bool theme_movie(std::string_view source) {
 void AptPlayer::render(std::vector<render::UiVertex>& vertices, std::vector<render::UiBatch>& batches) const {
     const AptHudPalette palette = hud_colours ? apt_hud_palette() : AptHudPalette{};
     const bool theme = palette.glow >= 0 && theme_movie(movie_->asset->source);
+    const auto first = vertices.size();
     emit(*root_, AptMatrix{}, AptColourTransform{}, vertices, batches, palette, theme ? PaletteLayer::theme : PaletteLayer::authored);
+    // ==== Movable HUD ==== a gameplay HUD movie's drawing goes where the layout puts its element (assets/hud_layout.hpp)
+    if (hud_layout)
+        if (const auto element = hud_element_for_movie(movie_->asset->source)) place_hud_vertices(*element, vertices, first);
 }
 
 void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, const AptColourTransform& parent_colour,

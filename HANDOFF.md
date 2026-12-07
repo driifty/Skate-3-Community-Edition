@@ -17,7 +17,8 @@ THE END OF A RUN LASTS TWO REAL SECONDS WITH ONLINE SPEED ON; RETAIL CHECK: THE 
   the player whose run ends, nothing on the one watching, state lines the same, SHUTDOWN clean. ctest -E world_query_candidate 247/247.
 - NOT RUN: by hand on a pad. NOT CHANGED: the turn timer itself still runs 2.5% fast with Online Speed on (a 20 s run is 19.5 s),
   as retail's does online; a 1-Up has no end window.
-- State: committed on `online-sync` with the 1-Up join port below (f185f769); NOT merged, NOT pushed.
+- State: committed on `online-sync` (d65f1b93) and MERGED into CE main with the 1-Up join port below on the user's word
+  ("Merge both", 2026-12-07, after CE main 308f7fde was merged into the branch). Not pushed.
 
 ONLINE 1-UP: A PLAYER WHO JOINS A 1-UP IN PLAY IS TAKEN IN (THE RUST PORT'S 0.3.7) (2026-12-07, branch `online-sync` from CE main
   d5e56b37, worktree ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "round select seems to be broken if you have come from a
@@ -45,7 +46,46 @@ ONLINE 1-UP: A PLAYER WHO JOINS A 1-UP IN PLAY IS TAKEN IN (THE RUST PORT'S 0.3.
 - TRAP: every online 1-Up graph has the join wrappers now, so whatever runs sm::one_up_online_graph must provide Online.OneUpHold /
   OneUpCarry / HasCarry / TakeCarry (and RoundLock).
 - STILL MISSING vs 0.3.7: a host's End Challenge of a Spot Battle that is not under Infinite Rounds.
-- State: committed on `online-sync`; NOT merged, NOT pushed.
+- State: committed on `online-sync` (f185f769) and MERGED into CE main on the user's word ("Merge both", 2026-12-07, after CE
+  main 308f7fde was merged into the branch). Not pushed.
+
+MOVABLE HUD (2026-12-07, branch `new-mods` from CE main 61d90636, worktree ..\.CLAUDE WORKSPACES\skate3-ce-new-mods, the CE New Mods
+  session; user: "movable ui elements / you should have a everthing that shows up when a normal gameplay so score could display trick
+  anylyser basically anything thats on screen when in normal gameplay in any gamemode / ask me with photos"). Details:
+  research/modding/MOVABLE_HUD.md, docs/MODDING.md "Movable HUD".
+- New built-in mod `movable-hud` (config `movable_hud`, on; Retail = no change): Layout (Retail, Minimal, Streamer, Custom 1-3), Edit
+  Layout (holds the game; LB / RB pick, stick / D-pad / mouse move, LT / RT size, Y reset, X snap, A save, B cancel), Snap to Edges,
+  Reset Layout. 15 elements, picked by the user from a photo board (trick display as one block; not the crests, photo viewfinder or Spot
+  Battle banner; objective card, distance meter, now playing "isnt in comumity edition").
+- assets/hud_layout.hpp/.cpp (elements, layout, place_hud_vertices: an element's drawn vertices moved in UI space); AptPlayer::render
+  maps HUD movies by path (AptPlayer::hud_layout off for the demo recording marker); pause_menu_host.hpp: FPS counter, save icon,
+  controller cam, the editor overlay; main.cpp: hold, pad, menu, mouse / keys for the editor.
+- Checks: ctest mods_builtin (Movable HUD block), ctest -E world_query_candidate 246/246; hidden-run screenshots of the editor and a
+  moved layout; a video (SKATE3_CAPTURE_VIDEO hidden runs: research/modding/MOVABLE_HUD.md "Video"), which found the editor's tiny
+  trick-display box (fixed: 880fc683, measured elements keep their retail box).
+- State: committed on `new-mods` (d861eab5, 880fc683) and merged into CE main on the user's "Merge it now" (not pushed). New Mods test
+  folder (.TESTING BUILDS\Skate 3 Community Edition - New Mods) has it.
+
+DEERMAN BALACLAVA: A PROP, NO MORE CRASH (2026-12-07, branch `deer-mask` from CE main 61d90636, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater;
+  user: "deer man of the dark woods hair crashes/softlocks the game i suspect its cause its actually a mask so move it to props and fix
+  its crashing"). Details: research/CREATE_A_SKATER.md "the Deerman's balaclava".
+- Cause: the balaclava (the Deerman's marquee "Hair") has no TEXCOORD_1, which the Hair read demands: the skater build failed.
+- foreign_cosmetics.cpp: a marquee Hair *balac* / *mask* -> Equipment (Props) with MarqueeHead; cas_live_skater.hpp: foreign parts read
+  without the hair UV2 demand, the mask rebinds rigidly on the Head joint and fits from Skate 3's head; create_skater: Part::head_mask ->
+  no hair while worn.
+- Checks: foreign_cosmetics_tests (the balaclava is a prop; all 35 marquee haircuts have UV2), ctest -E world_query_candidate 246/246; hidden runs in a throwaway
+  folder: the mask on the skater as on the Deerman, an old Hair-line record builds; Edit Skater's Props list: picked with A, worn, no hang.
+- Its Props picture: rendered into assets/art/marquee_cas_icons (it had none: the grid showed its texture); named "Deerman Balaclava".
+- State: committed on `deer-mask` and merged into CE main on the user's "Commit to main" (not pushed).
+
+GESTURES DURING THE 3-2-1 (2026-12-07, branch `gesture-waiting` from CE main d5e56b37, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater;
+  user: "cannot gesture while waiting to start online and PP", "i mean when its doing the 3 2 1"). Details: research/PARTY_PLAY.md
+  "Gestures while held".
+- main.cpp control_tick: the Party Play / online hold keeps the D-pad (TU3's ForceBrake lets a gesture start in play); not in a
+  cutscene or while the pause menu / end options take the D-pad.
+- Checks: hidden runs (virtual DS4, D-pad Up pulses): Party Play 3-2-1 + ready screen, solo online round start (local 0.3.7 server);
+  ctest -E world_query_candidate 246/246.
+- State: committed on `gesture-waiting` and merged into CE main on the user's "Commit to main" (not pushed).
 
 ONLINE 1-UP: A LAGGING PLAYER NO LONGER HOLDS YOUR TURN; PARTY PLAY'S 3-2-1 AFTER A RESET (2026-12-07, branch `online-sync` from CE main
   5ecc19c3, worktree ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "when playing online, other peoples games lagging make its so you

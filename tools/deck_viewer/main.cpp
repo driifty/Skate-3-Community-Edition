@@ -14500,7 +14500,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             const bool round_hold=demo_round_playing()?demo_round_play.hold:(party&&party->running()&&party->held())||online_pinned;
             demo_round_tick_hold=round_hold;
             if(graph)graph->set_force_brake(round_hold); // ==== Better Party Play ==== held() = pinned, or a turn being set up
-            if(round_hold||(party&&party->running()&&party->nis_playing())){for(auto& p:tick_pads)if(p)*p=gs::PadState{0,0,0,0,0,0,0,p->subtype_7};push=0.f;steer=0.f;brake=false;}
+            // (user, 2026-12-07: "cannot gesture while waiting to start online and PP") the D-pad's gestures stay while held: TU3's ForceBrake
+            // does not stop one starting in play (CharacterGesture's force_brake_bypass, true outside FE states 55 / 27: animation/host
+            // motion/gesture.cpp), and the pin only stops the skater. Not during a cutscene (the game is paused) or while a screen that
+            // takes the D-pad is up (the pause menu, Party Play's end options / results). A recording keeps the pad as it went in here.
+            if(round_hold||(party&&party->running()&&party->nis_playing())){
+                const bool nis=party&&party->running()&&party->nis_playing();
+                const bool dpad_screen=party_end_open||(menu&&(menu->active()||menu->end_popup_active()||menu->end_challenge_active()));
+                const WORD gestures=!nis&&!dpad_screen?static_cast<WORD>(XINPUT_GAMEPAD_DPAD_UP|XINPUT_GAMEPAD_DPAD_DOWN|XINPUT_GAMEPAD_DPAD_LEFT|XINPUT_GAMEPAD_DPAD_RIGHT):WORD{0};
+                for(auto& p:tick_pads)if(p)*p=gs::PadState{static_cast<std::uint16_t>(p->buttons&gestures),0,0,0,0,0,0,p->subtype_7};push=0.f;steer=0.f;brake=false;}
 #endif
             if(!graph){audio_steering_turn=steer;audio_braking=brake;audio_special=false;audio_trick_active=false;audio_push_contact=false;audio_scorable_name.clear();}
             // Positive host steer means left. The earlier negation turned the board
@@ -17161,7 +17169,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                   // key repeats after 0.45 s every 0.12 s. Off while a menu is up (its text boxes type) and while a Keyboard pad of the
                   // input config has the arrows (RPCS3's keyboard default: the D-pad). --exposure-key-test FRAME,STEPS: STEPS presses
                   // (signed) from that presented frame, one a frame, through the same path (hidden runs cannot press keys).
-                    const bool up=!online_chat_keys&&!tas_screen.captures_keys()&&viewer.key_down(VK_UP),down=!online_chat_keys&&!tas_screen.captures_keys()&&viewer.key_down(VK_DOWN); // (==== TAS ==== the editor's arrows)
+                    const bool arrows_free=!online_chat_keys&&!tas_screen.captures_keys()&&!assets::hud_editor_view().open; // (==== TAS ==== / ==== Movable HUD ==== the editors' arrows)
+                    const bool up=arrows_free&&viewer.key_down(VK_UP),down=arrows_free&&viewer.key_down(VK_DOWN);
                     const auto frame_number=viewer.presented_frames();
                     int dir=0;
                     if(exposure_key_test&&frame_number>=exposure_key_test->first&&exposure_key_test->second!=0){
@@ -17201,7 +17210,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                               viewer::host::axis(mod_gamepad.sThumbLX,0), viewer::host::axis(mod_gamepad.sThumbLY,0)}
                     : skate3::modding::ModPad{};
                 const auto& light_panel = assets::lamp_editor_panel();
-                if (!light_panel.title.empty()) {
+                // ==== Movable HUD ==== Edit Layout takes the same keys and the mouse as the Lamp Editor (and - / + for size: the triggers)
+                const bool hud_layout_editing = assets::hud_editor_view().open;
+                if (!light_panel.title.empty() || hud_layout_editing) {
+                    if (hud_layout_editing) {
+                        if (viewer.key_down(VK_OEM_MINUS) || viewer.key_down(VK_SUBTRACT)) mod_pad.left_trigger = 255;
+                        if (viewer.key_down(VK_OEM_PLUS) || viewer.key_down(VK_ADD)) mod_pad.right_trigger = 255;
+                    }
                     if (viewer.key_down(VK_ESCAPE)) mod_pad.buttons |= XINPUT_GAMEPAD_B;
                     if (viewer.key_down(VK_RETURN)) mod_pad.buttons |= XINPUT_GAMEPAD_A;
                     if (viewer.key_down(VK_TAB)) mod_pad.buttons |= XINPUT_GAMEPAD_RIGHT_SHOULDER;
@@ -17254,6 +17269,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const bool mod_toggle=assets::take_debug_camera_toggle()||chord_toggle; // a mod's request acts like F2 too
                 const auto requested_camera = assets::take_debug_camera_state();
                 if (requested_camera == true && menu && menu->active()) menu->toggle(); // opening the editor dismisses the pause stack
+                { // ==== Movable HUD ==== Edit Layout (Game Settings > Mods > Movable HUD) dismisses the pause stack too: the HUD shows again
+                    static bool hud_editor_was_open = false;
+                    if (hud_layout_editing && !hud_editor_was_open && menu && menu->active()) menu->toggle();
+                    hud_editor_was_open = hud_layout_editing;
+                }
                 const bool apply_camera_request = requested_camera && *requested_camera != debug_cam.has_value();
                 const bool manual_camera_toggle = !requested_camera &&
                     (viewer.key_pressed(VK_F2) || test_f2 || mod_toggle) && (debug_cam || !menu_up);
@@ -19544,6 +19564,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         else if(demo_render&&demo_file&&demo_tick>0&&demo_tick-1<demo_file->rows.size())row=&demo_file->rows[static_cast<std::size_t>(demo_tick-1)];}
                     if(row)menu->set_controller_input(replay::ControllerInput{row->buttons,row->left_trigger,row->right_trigger,row->left_x,row->left_y,row->right_x,row->right_y});
                     else menu->set_controller_input(std::nullopt);}
+                if(assets::hud_editor_has_pad())menu_buttons=0; // ==== Movable HUD ==== the layout editor has the pad (Start does not pause over it)
                 {const skate3::viewer::frame_profile::Scope profile_hud(skate3::viewer::frame_profile::hud);menu->frame(viewer,menu_buttons,options.screenshot?1.0/60.0:frame_seconds);} // HOST diagnostic scope
                 if(pad_trace){ // ==== pad poll rate ==== each button press the menus got (their `pressed`: down now, up last frame)
                     if(const WORD pressed=static_cast<WORD>(menu_buttons&~pad_trace_menu_buttons))
@@ -20426,7 +20447,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // (a story movie, the reward pages and the teammate screen take the pad too: TU3 pins the player for them, cMsgPinPlayer{1})
                 if(story_movie||story_nis||(menu&&(menu->reward_summary_active()||menu->milestone_unlock_active()||menu->teammate_unlock_active())))challenge_pinned=true;
 #endif
-                if(menu_open||world_spawner::pinned()||challenge_pinned)raw_pad={}; // ==== world spawner ==== flow 122's cMsgPinPlayer(1): no player input
+                if(menu_open||world_spawner::pinned()||challenge_pinned||assets::hud_editor_has_pad())raw_pad={}; // ==== world spawner ==== flow 122's cMsgPinPlayer(1): no player input (==== Movable HUD ==== nor under the layout editor)
                 // ==== bug-stuff ==== and the pinned actor's ForceBrake intent (82594310): a rolling skater brakes to the stop flow 122
                 // waits for (before, he rolled on, and after 4 s nothing opened: "sometimes it just doesn't work")
                 if(graph)graph->set_pinned(world_spawner::pinned());
@@ -20444,7 +20465,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             }
             // The graphs see every connected slot; Start belongs to the menu and an
             // open menu leaves the skater's pad neutral (connected, nothing held).
-            for(auto& p:frame_pads)if(p){p->buttons&=static_cast<std::uint16_t>(~XINPUT_GAMEPAD_START);if(menu_open||world_spawner::pinned()||challenge_pinned)*p=gs::PadState{0,0,0,0,0,0,0,p->subtype_7};}
+            for(auto& p:frame_pads)if(p){p->buttons&=static_cast<std::uint16_t>(~XINPUT_GAMEPAD_START);if(menu_open||world_spawner::pinned()||challenge_pinned||assets::hud_editor_has_pad())*p=gs::PadState{0,0,0,0,0,0,0,p->subtype_7};}
             tick_pads=frame_pads;tick_device=found_slot>=0?static_cast<std::size_t>(found_slot):0u;
             const auto pad=viewer::host::decode(raw_pad,previous_pad,XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
             previous_pad=raw_pad;
@@ -20485,7 +20506,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             const bool editor_world=menu&&menu->object_dropper_open()&&menu->park_edit().sim&&!tas_run&&!(demo_file&&!demo_done);
             const bool editor_world_only=editor_world&&!menu->park_edit().world_spawner;
             const bool spawner_world_ticks=editor_world&&!editor_world_only;
+            // ==== Movable HUD ==== the layout editor holds the game as the debug camera does (not an online game's, which runs on)
+            const bool hud_editor_holds = assets::hud_editor_view().open && !online_play::Session::instance().in_game();
             const bool held = paused || (menu_open && !poster_settling && !online_menu_overlay && !spawner_world_ticks) || scene_picker || debug_cam.has_value() || boot_seq.has_value() // the debug camera freezes the game; ==== startup sequence ==== the boot holds it
+                              || hud_editor_holds
                               || map_tutorial_wait // ==== career story ==== FrontEndState_MapTutorial over the game
                               || (menu && menu->presentation_locked()); // ==== challenge result ==== LockForPresentation: PauseMan::Push(6) under the result card
             pad_sim_held=held; // ==== pad poll rate ==== the next frame reads on the tick (not held) or on the timer clock (held)

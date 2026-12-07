@@ -364,6 +364,9 @@ public:
     void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const;
     // Startup and loading movies set this to false to keep their authored colours.
     bool hud_colours = true;
+    // ==== Movable HUD ==== a gameplay HUD movie moves with its element (assets/hud_layout.hpp); false keeps a copy of one where it is
+    // (the demo recording marker, a placed hudtimer)
+    bool hud_layout = true;
 
     // Diagnostics: unsupported features met while playing (masks, unknown opcodes...).
     const std::vector<std::string>& warnings() const { return warnings_; }

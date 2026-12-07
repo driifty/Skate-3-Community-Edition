@@ -374,6 +374,16 @@ mark the spot once the turn runs.
   (MotionGraphIncludes/forcebrake.xml: R_STAND_IDLE2_N_0_CYC, mongo R_STAND_IDLE_MONGO_0_CYC), and the ForceBrake intent keeps
   gestures from starting (CharacterGesture). I: the pin command raises that AG intent. The port: `GraphSkater::set_force_brake`
   adds the ForceBrake action intent each tick while the party pin is on (the pad stays neutral too).
+- **Gestures while held (2026-12-07, user: "cannot gesture while waiting to start online and PP", "i mean when its doing the 3 2 1").**
+  R: ForceBrake does not stop a D-pad gesture starting in play: CharacterGesture's start test is `!(ForceBrake && !bypass)` and the
+  bypass (Actor +44 virtual 24) is true outside FE states 55 / 27 (animation/host motion/gesture.cpp, graph_skater.cpp's
+  `force_brake_bypass`). The port's hold made the whole pad neutral, so no gesture could start during the 3-2-1 / the ready screen /
+  an online round's start. main.cpp's hold now keeps the D-pad's four buttons (the pin still stops the skater: no sticks, triggers,
+  face buttons); not during a cutscene (the game is paused) or while the pause menu or Party Play's end options / results are up
+  (they take the D-pad). INFERRED: the rest of the pad stays neutral as before. A demo records the pad after the hold, so older
+  recordings (zeroed D-pad) replay unchanged. Checked (hidden runs, virtual DS4 pad pressing D-pad Up every 90 frames): Party Play
+  Fun Track with Better Party Play's 3-2-1 on (gestures on "3" and "2", foot down), the Press A ready screen, and a solo online
+  Spot Battle on a local 0.3.7 skate2-server (`--online-start 3 --online-start-alone`: gestures during the round's 3-2-1).
 - **Waiting players.** The capture's waiting player stands the same way. R: ActionGraph `NoInputBrake` (TimeSinceLastInput > 10 s,
   noinputbrake.xml: MG intent Brake) takes an idle skater to the stationary brake stand. The ghosts play R_STAND_IDLE2_N_0_CYC
   (I: the B_STAND tree's leaf).
