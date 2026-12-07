@@ -1,3 +1,20 @@
+SWAP SKATER HOVER CRASH (DEVICE LOST) FIXED (2026-12-07, branch `swap-hover-crash` from CE main 94ce3020, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "hovering over a saved skater in swap skater after saving another crashes the
+  game", build 641405: "Vulkan: vkQueueSubmit(upload) failed (VkResult -4)"; the user suspected the join-freeze change). Details:
+  research/PERFORMANCE.md 4.6.
+- Cause: DebugViewer::load_character_swap joined the render thread, and it runs on the pickers' worker threads (the Swap Skater /
+  Free Play / Call Skater preview read, Party Play's, an online player's look). The worker took the draw in flight from the host;
+  the host's next frame then ran (and queued its draw) while the render thread still drew, RenderWorker then reported idle with
+  that draw still to run, and replace_character's upload ran beside a draw: device lost. Old since the render thread (786d1120,
+  2026-11-19), not the join-freeze change; it needs a host faster than the draw (uncapped / vsync on / a visible window).
+- Fix (viewer/src/debug_viewer.cpp): no join in load_character_swap; join_render ignores a call off the thread that launches the
+  draws (logs RENDER_THREAD ... ignored); the worker stays busy while a job is queued. HOST diagnostic SKATE3_RENDER_THREAD_DELAY_MS.
+- Checks: reproduced on the old code (the worker took the in-flight draw on every hover; uncapped + 20 ms draws: vkWaitForFences
+  VkResult -4, exit 1); fixed: two stress runs of 24 hovers clean (no stolen join, no overlap), save-then-hover runs clean;
+  ctest -E world_query_candidate 247/247; a DownTown run clean.
+- State: uncommitted on `swap-hover-crash` (commit / merge on the user's word). `classic-peds` (Skate 1 / 2 peds) is saved on its
+  own branch, c2dea8c8, not merged.
+
 ONLINE NAME COLOUR BOXES (2026-12-07, branch `new-mods` after CE main 308f7fde, the CE New Mods session; user: "online name color box
   changer", then from the photo "only the colour box" + "only on my screen", "allow a transparent color btw", "when clicking it in the menu
   open a submenu where it shows the actual screen with a full set of from player 1-8 as we support 8 player lobbys and then allow you to
