@@ -140,7 +140,8 @@ layout(set = 1, binding = 0, std140) uniform ShadowFrame { // set 1: the frame b
     vec4 host_weather_tracks; // the wheels' tracks in snow (binding 23, wrapped): xy its square's origin X / Z, z 1 / its size (m), w 1 = live
     vec4 host_weather_print;  // the shoe print (binding 24): x the width, y the length its texture covers (m), z its depth 0..1, w 1 = loaded
     vec4 host_weather_prints[256]; // the footprints (binding 23's G): xy the centre X / Z, z the heading (rad about +y from +z), w 1 left / -1 right
-    vec4 host_weather_extra;  // x how much falls 0..1 (host_weather.y is the sky's weight), y how broken the cloud deck is (0 one deck, 1 scattered clouds), z a sunny sky's saturation 0..1
+    vec4 host_weather_extra;  // x how much falls 0..1 (host_weather.y is the sky's weight), y how broken the cloud deck is (0 one deck, 1 scattered clouds), z a sunny sky's saturation 0..1,
+                              // w After Rain's puddles 0..1 (its Wetness) on ground that has dried
 } s3_frame;
 
 // ==== skate 2 world ==== Skate 2's per-vertex fog (the Rust port's compute_fog_factor, environment_shading.rs): f = clamp(distance x
@@ -2716,7 +2717,8 @@ void main() {
     // props, water, glass or glow cards): the wet ground with its reflections (the previous frame's picture: host_weather_ssr) and
     // snow lying where the sky is open above it; on everything the lightning's light, and the characters take the overcast's share
     // (their own programs light them by the sun). Before the fog, which veils it all.
-    if (s3_on(OFF_WEATHER) && (s3_frame.host_weather.y > 0.0 || s3_frame.host_weather_ground.x > 0.0 || s3_frame.host_weather_ground.y > 0.0) &&
+    if (s3_on(OFF_WEATHER) && (s3_frame.host_weather.y > 0.0 || s3_frame.host_weather_ground.x > 0.0 || s3_frame.host_weather_ground.y > 0.0 ||
+                               s3_frame.host_weather_extra.w > 0.0) &&
         pc.mode.x == VIEW_LIT) {
         // (Skate 1's and Skate 2's sky domes are drawn by their own formulas, not flagged as the sky: map.vert centres them on the eye)
         const bool foreign_sky = (m2.w & FLAG_SKATE2_SKY) != 0u;
@@ -2765,8 +2767,12 @@ void main() {
                                  : 0.28;
             }
             // (a part cover, under a tree's edge or a roof's, stays dry: the rain reaches only what is well open)
-            const float wet = ground ? s3_frame.host_weather_ground.y * smoothstep(0.35, 0.85, open) : 0.0;
-            if (wet > 0.0) {
+            const float shelter = smoothstep(0.35, 0.85, open);
+            const float wet = ground ? s3_frame.host_weather_ground.y * shelter : 0.0;
+            // After Rain (2026-12-08, user: "it should basically be fully dried up ... have intermittant puddles"): the film of water
+            // has dried (wet 0); puddles stay in the high places of the puddle field on flat open ground, as many as its Wetness
+            const float pools = ground ? s3_frame.host_weather_extra.w * shelter : 0.0;
+            if (wet > 0.0 || pools > 0.0) {
                 // Water runs off a slope: the steeper it is (tilt 0 flat .. 1 at about 40 degrees) the more it is wet only in patches,
                 // runnels stretched down the slope, with no standing water (user, 2026-12-05: "slopes should get spotty rain scale it
                 // based on the slop like angle"). Flat ground: soaked evenly, standing water in the low patches of a noise (more of it
@@ -2782,8 +2788,20 @@ void main() {
                     soak = wet * mix(1.0, 0.15 + 0.85 * spots, tilt);
                 }
                 const float flat_up = smoothstep(0.975, 0.995, wn.y);
+                // the puddle field (render/weather.hpp WeatherSystem::puddle_field has the same numbers, for the spray: keep them in step)
                 const float field = wx_fbm(world_position.xz * 0.16) + 0.25 * wx_noise(world_position.xz * 1.3);
-                const float puddle = flat_up * smoothstep(0.64, 0.71, field + 0.22 * (s3_frame.host_weather_ground.y - 1.0) + 0.1 * s3_frame.host_weather_ground.w) * wet;
+                float puddle = flat_up * smoothstep(0.64, 0.71, field + 0.22 * (s3_frame.host_weather_ground.y - 1.0) + 0.1 * s3_frame.host_weather_ground.w) * wet;
+                if (pools > 0.0) {
+                    // After Rain's: where the field passes the Wetness's level (WeatherSystem::puddle_threshold / puddle_at: about 2 % of
+                    // flat open ground at Wetness 1, 5 % at 3, 9 % at 5, 20 % at 10), fading in and out below 0.1; round each a damp edge
+                    // (wider the wetter), darker and still a film of water next to the puddle (it reflects), matte further out
+                    const float amount = clamp(s3_frame.host_weather_extra.w, 0.0, 1.0);
+                    const float stands = 0.75 + 0.2 * pow(1.0 - amount, 1.5); // the field's level where water stands
+                    const float fade = min(1.0, amount / 0.1) * shelter;
+                    puddle = max(puddle, flat_up * smoothstep(stands - 0.015, stands + 0.015, field) * fade);
+                    const float margin = 0.05 + 0.05 * amount;
+                    soak = max(soak, 0.85 * smoothstep(0.965, 0.99, wn.y) * smoothstep(stands - margin, stands, field) * fade); // (flat ground only, as the puddles: no damp blotches on a bank)
+                }
                 vec3 lin = host_tone_in(colour);
                 lin *= mix(1.0, 0.45, soak * mix(0.4, 1.0, up)) * mix(1.0, 0.45, puddle); // water over the surface: darker, the reflection shows
                 // the reflecting surface: rain rings in the water, a little unevenness on the rest

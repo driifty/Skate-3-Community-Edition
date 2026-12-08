@@ -712,6 +712,25 @@ int main() {
         check(std::abs(render::host_lighting().weather.intensity - 0.6f) < 1e-4f && render::host_lighting().weather.kind == 4,
               "Right on Weather Intensity: 6 of 10 (Cloudy)");
         press(assets::FeInput::left);
+        // After Rain (2026-12-08): the row reads Wetness, its own value (3 by default), the intensity kept; the row count stays
+        check(has(u"Weather Intensity") && !has(u"Wetness"), "Cloudy: the row reads Weather Intensity");
+        press(assets::FeInput::up); // Weather
+        press(assets::FeInput::right); // After Rain
+        print_shown("on After Rain");
+        check(render::host_lighting().weather.kind == 6 && has(u"Wetness") && !has(u"Weather Intensity") &&
+                  std::abs(render::host_lighting().weather.wetness - 0.3f) < 1e-4f,
+              "After Rain: the Weather Intensity row reads Wetness (3 of 10 by default)");
+        press(assets::FeInput::down); // Wetness
+        press(assets::FeInput::right);
+        check(std::abs(render::host_lighting().weather.wetness - 0.4f) < 1e-4f && std::abs(render::host_lighting().weather.intensity - 0.5f) < 1e-4f &&
+                  weather_storage().find("wetness\tn:4") != std::string::npos,
+              "Right on Wetness: 4 of 10, published and saved, the intensity kept");
+        press(assets::FeInput::up); // Weather
+        press(assets::FeInput::left); // Cloudy
+        check(render::host_lighting().weather.kind == 4 && has(u"Weather Intensity") && !has(u"Wetness") &&
+                  std::abs(render::host_lighting().weather.wetness - 0.4f) < 1e-4f,
+              "back to Cloudy: Weather Intensity again, the Wetness kept");
+        press(assets::FeInput::down); // Weather Intensity
         press(assets::FeInput::down); // Random Weather
         press(assets::FeInput::right); // On: a weather picked now
         pump();

@@ -61,6 +61,7 @@ public:
             frame_ = HostWeatherFrame{};
             frame_.time = time;
             wet_ = 0.f;
+            puddles_ = 0.f;
             strikes_.clear();
             drops_.clear();
             spray_.fill(0.f);
@@ -91,15 +92,20 @@ public:
         // Lying snow: a minute to cover at the heaviest, longer when light; melts in about 40 s. Wet ground: soaked in 20 s, dries in 90 s.
         const bool snowing = frame_.kind == 1, raining = frame_.kind >= 2;
         const float snow_target = snowing ? frame_.amount * (0.6f + 0.4f * intensity) : 0.f;
-        // after rain (user, 2026-12-06: "after rain where theres like some puddles on the ground n shi but its not actually raining"):
-        // the ground stays wet with its puddles, a little short of a downpour's soak
-        const float after_rain = setting == weather_kind_after_rain ? 0.5f + 0.3f * intensity : 0.f; // (10: puddles, not a flood)
-        const float wet_target = std::max(raining ? frame_.amount * (0.7f + 0.3f * intensity) : 0.f, after_rain);
+        // After Rain (user, 2026-12-06: "after rain where theres like some puddles on the ground n shi but its not actually raining";
+        // 2026-12-08: "the after rain is too much rain, have no clouds with the after rain and have intermittant puddles ... it should
+        // basically be fully dried up, actually add a slider of 'wetness' when after rain is selected"): the ground's film of water dries
+        // (wet goes to 0) and only puddles stay, as many as its Wetness: they come in over 20 s and, once it is over, dry in 2 minutes.
+        const bool after_rain = setting == weather_kind_after_rain;
+        const float wetness = std::clamp(weather.wetness, 0.1f, 1.f);
+        const float wet_target = raining ? frame_.amount * (0.7f + 0.3f * intensity) : 0.f;
         frame_.snow = approach(frame_.snow, snow_target, frame_.snow < snow_target ? step * (0.4f + 0.6f * intensity) / 60.f : step / 40.f);
         wet_ = approach(wet_, wet_target, wet_ < wet_target ? step / 20.f : step / 90.f);
+        const float puddles_target = after_rain ? wetness : 0.f;
+        puddles_ = approach(puddles_, puddles_target, puddles_ < puddles_target ? step / 20.f : step / 120.f);
         // The sky: the overcast comes and goes in 8 s (as the fall does), a sunny day's light too; the clouds' look moves to the new
-        // weather's (a few seconds), taken at once while no cloud shows.
-        const bool covered = setting != weather_kind_clear && setting != weather_kind_sunny;
+        // weather's (a few seconds), taken at once while no cloud shows. After Rain is a clear sky (its clouds gone, 2026-12-08).
+        const bool covered = setting != weather_kind_clear && setting != weather_kind_sunny && !after_rain;
         if (covered) blend_look(sky_look(setting, intensity), frame_.overcast <= 0.f ? 1.f : 1.f - std::exp(-step / 4.f));
         frame_.overcast = approach(frame_.overcast, covered ? 1.f : 0.f, step / 8.f);
         frame_.sunshine = approach(frame_.sunshine, setting == weather_kind_sunny ? 1.f : 0.f, step / 8.f);
@@ -108,7 +114,8 @@ public:
             frame_.kind = wanted;
             frame_.amount = wanted ? 1.f : 0.f;
             frame_.snow = wanted == 1 ? 0.6f + 0.4f * intensity : 0.f;
-            wet_ = wanted >= 2 ? 0.7f + 0.3f * intensity : after_rain;
+            wet_ = wanted >= 2 ? 0.7f + 0.3f * intensity : 0.f;
+            puddles_ = puddles_target;
             frame_.overcast = covered ? 1.f : 0.f;
             frame_.sunshine = setting == weather_kind_sunny ? 1.f : 0.f;
             if (covered) blend_look(sky_look(setting, intensity), 1.f);
@@ -162,6 +169,7 @@ public:
     HostWeatherFrame frame() const {
         HostWeatherFrame f = frame_;
         f.wet = wet_;
+        f.puddles = puddles_;
         f.splashes.reserve(drops_.size());
         for (const auto& d : drops_) f.splashes.push_back({d.position, d.velocity, d.age / d.life, d.size});
         return f;
@@ -172,6 +180,18 @@ public:
     // ground, at most this many alive.
     static constexpr float splash_rate = 30.f;
     static constexpr std::size_t splash_most = 2400;
+
+    // After Rain's puddles. map.frag's weather block (the puddles) has the same numbers: keep the two in step. A noise
+    // field over the ground in world metres (wx_fbm at 0.16 per metre plus a finer wx_noise: patches about 6 m across); water stands
+    // where it is highest. The amount (the Wetness, 0.1..1) sets how high it must be: about 2 % of flat open ground at Wetness 1, 5 % at
+    // 3, 9 % at 5 and 20 % at 10 (the field's quantiles, measured over a square kilometre); below 0.1 they fade out as they dry.
+    static float puddle_field(float x, float z) { return fbm(x * 0.16f, z * 0.16f) + 0.25f * noise(x * 1.3f, z * 1.3f); }
+    static float puddle_threshold(float amount) { return 0.75f + 0.2f * std::pow(1.f - std::clamp(amount, 0.f, 1.f), 1.5f); }
+    static float puddle_at(float amount, float field) {
+        if (amount <= 0.f) return 0.f;
+        const float t = puddle_threshold(amount);
+        return smoothstep(t - 0.015f, t + 0.015f, field) * std::min(1.f, amount / 0.1f);
+    }
 
 private:
     struct Stroke { float at, strength, decay; };
@@ -204,8 +224,6 @@ private:
         case weather_kind_cloudy:
             return {tint({0.84f, 0.86f, 0.90f}, 1.f - 0.32f * i), 0.1f + 0.75f * i, 0.1f + 0.1f * i, 0.75f + 0.25f * i,
                     std::clamp(1.1f - 1.1f * i, 0.f, 1.f)};
-        case weather_kind_after_rain: // the rain's clouds breaking up: grey-white, the sun coming through, more of it the lighter
-            return {tint({0.78f, 0.80f, 0.85f}, 1.f - 0.25f * i), 0.25f + 0.45f * i, 0.15f, 0.75f + 0.2f * i, std::clamp(0.75f - 0.5f * i, 0.f, 1.f)};
         default: return {tint({0.58f, 0.60f, 0.64f}, 1.f - 0.25f * i), 0.75f + 0.2f * i, 0.25f, 0.8f + 0.2f * i, 0.f}; // rain
         }
     }
@@ -218,6 +236,40 @@ private:
         mix(frame_.broken, to.broken);
     }
     float uniform() { return std::uniform_real_distribution<float>(0.f, 1.f)(rng_); }
+    // map.frag's wx_hash / wx_noise / wx_fbm (hashes without sine, D. Hoskins), for After Rain's puddles on this side
+    static float fract(float v) { return v - std::floor(v); }
+    static float smoothstep(float a, float b, float v) {
+        const float t = std::clamp((v - a) / (b - a), 0.f, 1.f);
+        return t * t * (3.f - 2.f * t);
+    }
+    static float hash(float x, float y) {
+        float a = fract(x * 0.1031f), b = fract(y * 0.1031f), c = a;
+        const float d = a * (b + 33.33f) + b * (c + 33.33f) + c * (a + 33.33f);
+        a += d; b += d; c += d;
+        return fract((a + b) * c);
+    }
+    static float noise(float x, float y) {
+        const float ix = std::floor(x), iy = std::floor(y), fx = x - ix, fy = y - iy;
+        const float ux = fx * fx * (3.f - 2.f * fx), uy = fy * fy * (3.f - 2.f * fy);
+        const float low = hash(ix, iy) + (hash(ix + 1.f, iy) - hash(ix, iy)) * ux;
+        const float high = hash(ix, iy + 1.f) + (hash(ix + 1.f, iy + 1.f) - hash(ix, iy + 1.f)) * ux;
+        return low + (high - low) * uy;
+    }
+    static float fbm(float x, float y) {
+        float sum = 0.f, amplitude = 0.5f;
+        for (int i = 0; i < 4; ++i) {
+            sum += amplitude * noise(x, y);
+            const float nx = 1.6f * x - 1.2f * y + 17.3f, ny = 1.2f * x + 1.6f * y - 9.1f;
+            x = nx;
+            y = ny;
+            amplitude *= 0.5f;
+        }
+        return sum / 0.9375f;
+    }
+    // the water under a point (x, z) of ground that is flat to `flat` (0..1): the film of water (the rain's), else After Rain's puddle there
+    float water_at(float film, float x, float z, float flat) const {
+        return puddles_ > 0.f && flat > 0.f ? std::max(film, flat * puddle_at(puddles_, puddle_field(x, z))) : film;
+    }
 
     // The spray off the wheels on wet ground (not on snow): drops leave each wheel that is down, more and faster the faster the board
     // goes (none below 0.8 m/s), thrown up and out to the sides and lagging behind the board, falling under gravity until they reach
@@ -233,17 +285,30 @@ private:
             for (std::size_t c = 0; c < 3; ++c) d.position[c] += d.velocity[c] * step;
         }
         std::erase_if(drops_, [](const Drop& d) { return d.age >= d.life || d.position[1] < d.floor; });
+        // (After Rain: the ground has dried, so only a wheel or a foot in one of its puddles throws water)
         const float wet = frame_.kind == 1 ? 0.f : wet_;
-        if (wet > 0.05f) foot_splash(wet, intensity);
+        if (wet > 0.05f || puddles_ > 0.f) foot_splash(wet, intensity);
         const auto& w = frame_.wheels;
-        if (!w.valid || wet <= 0.05f || step <= 0.f) { spray_.fill(0.f); return; }
+        if (!w.valid || (wet <= 0.05f && puddles_ <= 0.f) || step <= 0.f) { spray_.fill(0.f); return; }
         const float vx = w.velocity[0], vz = w.velocity[2];
         const float speed = std::sqrt(vx * vx + vz * vz);
         if (speed < 0.8f) { spray_.fill(0.f); return; }
         const float ax = vx / speed, az = vz / speed; // along the board's travel; (az, -ax) across it
-        const float rate = splash_rate * std::min(speed, 14.f) * wet * (0.7f + 0.3f * intensity);
+        // how level the ground under the wheels is (the plane through three of them; puddles stand only on flat ground, as map.frag's)
+        float flat = 0.f;
+        {
+            const auto& p = w.position;
+            const float e1[3] = {p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]};
+            const float e2[3] = {p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]};
+            const float n[3] = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]};
+            const float length = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+            if (length > 1e-6f) flat = smoothstep(0.975f, 0.995f, std::abs(n[1]) / length);
+        }
         for (std::size_t i = 0; i < 4; ++i) {
             if (!w.down[i]) { spray_[i] = 0.f; continue; }
+            const float here = water_at(wet, w.position[i][0], w.position[i][2], flat);
+            if (here <= 0.05f) { spray_[i] = 0.f; continue; }
+            const float rate = splash_rate * std::min(speed, 14.f) * here * (0.7f + 0.3f * intensity);
             spray_[i] += rate * step;
             while (spray_[i] >= 1.f) {
                 spray_[i] -= 1.f;
@@ -265,9 +330,11 @@ private:
     // The feet on wet ground (user, 2026-12-06: "can we have it so that walking has a splashing effect"): a foot landing throws a ring
     // of drops out and up round the sole, a foot pushing off kicks a few back behind it; more and higher the faster the walk (a jog,
     // a run) and the wetter the ground. Under cover the drops' shader hides them, as it does the wheels' spray.
-    void foot_splash(float wet, float intensity) {
+    void foot_splash(float film, float intensity) {
         const float pace = std::clamp(walk_speed_ / 3.f, 0.f, 1.f); // 0 standing .. 1 a run (3 m/s)
         for (const auto& e : foot_events_) {
+            const float wet = water_at(film, e.centre[0], e.centre[1], 1.f); // (a foot gives no slope: taken as flat)
+            if (wet <= 0.05f) continue;
             const float count = (e.landing ? 10.f + 16.f * pace : 3.f + 8.f * pace) * wet * (0.7f + 0.3f * intensity);
             for (int n = 0; n < static_cast<int>(count + uniform()); ++n) {
                 if (drops_.size() >= splash_most) return;
@@ -336,6 +403,7 @@ private:
     std::mt19937 rng_;
     HostWeatherFrame frame_;
     float wet_ = 0.f;
+    float puddles_ = 0.f; // After Rain's puddles (its Wetness, ramped)
     float next_strike_ = 5.f;
     float flash_now_ = 0.f;
     bool settle_ = true;

@@ -2531,7 +2531,8 @@ public:
 // greyed out: ModManager::Impl::register_mods_screen), from the Weather pack's shaders and recordings. User, 2026-12-05: "make the
 // weather mod a separate mod not the graphics overhaul section ... if someone doesnt have the graphics overhaul on tho just make the mod
 // greyed out, and you can have graphics overhaul but no weather" / "have a toggle that just every so often selects a random weather
-// like clear and add cloudy/sunny" / "only do snow rarely".
+// like clear and add cloudy/sunny" / "only do snow rarely". After Rain (2026-12-08): a clear sky over dried ground with puddles left, its own
+// Wetness slider in the Weather Intensity row's place (user: "actually add a slider of 'wetness' when after rain is selected").
 class Weather final : public Mod {
 public:
     // the saved names in render::weather_kind_* order; the menu's order and names
@@ -2559,6 +2560,7 @@ public:
         kind_ = 0;
         for (int k = 0; k < render::weather_kinds; ++k) if (storage.text("weather", "clear") == kKinds[k]) kind_ = k;
         level_ = std::clamp(number("weather_intensity", 5), 1.0, 10.0);
+        wetness_ = std::clamp(number("wetness", 3), 1.0, 10.0);
         random_ = storage.flag("random", false);
         every_ = 5;
         for (const int m : kEveryMinutes) if (number("random_minutes", 5) == m) every_ = m;
@@ -2581,8 +2583,7 @@ public:
                              else kind_ = k;
                              save(); apply();
                          }),
-            slider_row("Weather Intensity", 1, 10, 1, [this] { return random_ && roll().started ? roll().level : level_; },
-                       [this](double n) { level_ = n; if (random_) roll().level = n; save(); apply(); }),
+            intensity_row(),
             toggle_row("Random Weather", [this] { return random_; },
                        [this](bool on) {
                            if (!on && random_ && roll().started) { kind_ = roll().kind; level_ = roll().level; } // the weather now stays
@@ -2605,6 +2606,7 @@ public:
         const assets::HostGraphics retail;
         g.weather = retail.weather;
         g.weather_intensity = retail.weather_intensity;
+        g.weather_wetness = retail.weather_wetness;
         g.weather_mod_off = true; // none left drying or melting: the frame cost goes with the mod
         assets::set_host_graphics(g);
     }
@@ -2621,6 +2623,7 @@ public:
 private:
     int kind_ = 0;         // the weather (render::weather_kind_*) with Random Weather off
     double level_ = 5;     // its intensity 1..10; with Random Weather on, the middle of the random ones
+    double wetness_ = 3;   // After Rain's Wetness 1..10 (how many puddles are left; Random Weather's After Rain takes it too)
     bool random_ = false;
     int every_ = 5;        // Random Weather's minutes between changes (each 0.6 to 1.4 times it)
 
@@ -2630,6 +2633,20 @@ private:
     }
     double period() const { return every_ * 60.0; }
     int shown_kind() const { return random_ && roll().started ? roll().kind : kind_; }
+    // Weather Intensity, or under After Rain (nothing falls, no clouds) its Wetness: one row whose title follows the Weather row, so the
+    // page keeps its rows and the cursor stays where it is
+    assets::HostSettingRow intensity_row() {
+        const auto wet = [this] { return shown_kind() == render::weather_kind_after_rain; };
+        auto row = slider_row("Weather Intensity", 1, 10, 1,
+                              [this, wet] { return wet() ? wetness_ : random_ && roll().started ? roll().level : level_; },
+                              [this, wet](double n) {
+                                  if (wet()) wetness_ = n;
+                                  else { level_ = n; if (random_) roll().level = n; }
+                                  save(); apply();
+                              });
+        row.title_now = [wet] { return std::string(wet() ? "Wetness" : "Weather Intensity"); };
+        return row;
+    }
     // Random Weather's next: another kind than now by the odds, its intensity within 3 of the slider's, for 0.6..1.4 x Random Every
     void pick() {
         auto& r = roll();
@@ -2655,12 +2672,14 @@ private:
         const bool rolled = random_ && roll().started;
         g.weather = rolled ? roll().kind : kind_;
         g.weather_intensity = static_cast<float>(std::clamp(rolled ? roll().level : level_, 1.0, 10.0) / 10.0);
+        g.weather_wetness = static_cast<float>(std::clamp(wetness_, 1.0, 10.0) / 10.0);
         g.weather_mod_off = false;
         assets::set_host_graphics(g);
     }
     void save() {
         storage.set("weather", std::string(kKinds[std::clamp(kind_, 0, render::weather_kinds - 1)]));
         storage.set("weather_intensity", level_);
+        storage.set("wetness", wetness_);
         storage.set("random", random_);
         storage.set("random_minutes", static_cast<double>(every_));
         storage.save();
@@ -3194,10 +3213,10 @@ const std::vector<Entry>& entries() {
             "A glowing neon trail behind your board, like the trail behind a leader you follow: its colour (your HUD colour by default), "
             "length and thickness, and whether it lights the ground (Game Settings > Mods > Skater Trail). Starts off.",
             make_mod<SkaterTrail>, false);
-        add("weather", "weather", "Weather", "1.0.0",
+        add("weather", "weather", "Weather", "1.1.0",
             "Snow, rain and thunderstorms (lightning, and thunder that comes later the further the strike), cloudy and sunny days, or "
             "Random Weather: another weather every few minutes, snow only now and then. Snow lies and takes your board's tracks and "
-            "your footprints, rain soaks the ground into shining puddles and sprays off your wheels. Needs the Graphics Overhaul on "
+            "your footprints, rain soaks the ground into shining puddles and sprays off your wheels, After Rain leaves puddles on dried ground (its own Wetness slider). Needs the Graphics Overhaul on "
             "(greyed out in Game Settings > Mods without it) and the Weather pack. Game Settings > Mods > Weather.",
             make_mod<Weather>);
         return out;

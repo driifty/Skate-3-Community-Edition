@@ -616,14 +616,17 @@ Game Settings > Mods > Weather (`weather`, on by default). It draws only while t
 (or paused by Performance Mode) its entry in the Mods list is greyed out, reads Weather (Needs Graphics Overhaul), and nothing is
 drawn, heard or left drying. With the Weather mod off the overhaul stays as it is, with no weather.
 
-- **Weather** is Clear, Sunny, Cloudy, After Rain, Rain, Thunderstorm or Snow, and **Weather Intensity** goes from 1 to 10.
+- **Weather** is Clear, Sunny, Cloudy, After Rain, Rain, Thunderstorm or Snow, and **Weather Intensity** goes from 1 to 10 (with After
+  Rain picked that row is **Wetness** instead, 1 to 10, 3 by default).
   - Sunny is a bright clear day: a stronger sun with deeper shadows and a deeper blue sky (none at night).
   - Cloudy is clouds without anything falling: scattered white clouds with the sun mostly out when light, one grey deck that takes
     the sun away when heavy.
   - Rain, Thunderstorm and Snow cloud the sky over and dim the sun.
   - Snow falls and lies on the ground, ledges and roofs, and gets under thin things such as rails. The board's wheels leave tracks in it and your feet leave shoe prints when you walk, each where and when that foot lands (the same moment as its footstep sound). Heavy snow lies a few centimetres deep: the wheels and feet cut grooves into it. It never lies on the skater or the board.
   - Rain falls and leaves the ground wet, darker and shiny, with reflections of the world and the skater, and puddles with rain rings in them. Slopes are wet in patches, more so the steeper they are, and the wheels throw spray off wet ground, more the faster you go. Walking or running splashes too: each foot that lands throws drops round it and kicks a few back as it pushes off.
-  - After Rain: the rain has stopped but the ground is still wet, with its puddles and reflections, under clouds breaking up.
+  - After Rain: the rain has gone and so have the clouds. The ground has dried, but puddles are left here and there on flat open ground,
+    each with a damp edge, still as mirrors. **Wetness** sets how many: a few small ones at 1, more and bigger up to 10. Only a wheel or a
+    foot in a puddle splashes. After Rain straight after Rain dries the ground over about a minute and a half, leaving the puddles.
   - Thunderstorm is rain with lightning, and each strike's thunder comes later the further away it was.
   - Nothing falls, lies or gets wet under roofs and bridges.
   - A change made in the game builds up and clears over a few seconds. It is the same in every world, it is only looks, and it never changes how the board rides. See research/modding/WEATHER.md.
