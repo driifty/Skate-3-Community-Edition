@@ -709,6 +709,47 @@ The build makes it (`<build>/Weather.sce`, target `skate3_weather_pack`) from `a
 and the CC0 recordings in `assets/audio/weather`. The launcher refuses a pack with neither shaders nor sounds, or a shader that is not
 SPIR-V, and warns when either half is missing.
 
+## Plugin mods (`plugin`)
+
+Some mods are code that comes in their own `.sce` instead of in the game: without the pack the mod is not in the game at all (no entry on
+Game Settings > Mods). Install the `.sce` in the launcher (Import SCE) and keep it enabled; at each launch the launcher copies it into
+`gamedata\plugins` (a folder placed there by hand is left alone). The game lists each one on Game Settings > Mods like the other mods: its
+own page with Enabled, its settings, Version and By.
+
+A plugin runs code on your PC, so the launcher installs only plugins signed by the Community Edition (`mod/plugin.dll.sig`); a changed or
+unsigned one is refused. A checkout's game reads `plugins` beside the exe (the build puts its plugins there) and `local\plugins`, or
+`--plugins-dir DIR`. Making one: research/modding/PLUGINS.md.
+
+    info.json ("type": "plugin"), thumb.png
+    mod/plugin.dll, mod/plugin.dll.sig   the code and its signature
+    mod/...                               the plugin's own files
+
+## First Person Bhop (`first-person-bhop`, Bhop.sce)
+
+A fun mod, a plugin (above): with `Bhop.sce` installed, Game Settings > Mods > First Person Bhop. Switch it on and you leave your board and
+play on foot in first person, moving like a Source game, with bunny hopping. Switch it off and your skater is back, standing where you are.
+It works in free roam: a challenge, the Replay Editor, Edit Skater or an online game gives you your skater back.
+
+- **Movement**: **Half-Life 2**, **CS:GO** (the default) or **Portal**.
+  - Half-Life 2: Half-Life 2's movement. Run backwards and jump, then keep jumping as you land while facing away from where you are going,
+    holding nothing (or forward): every jump adds the speed you have over the limit again (Accelerated Back Hopping). Hopping forward is
+    held to the limit; a tap of S at each jump turns it into a boost (AFH), but S held in the air brakes you hard.
+  - Portal: Half-Life 2's jumping for Portal's player (150 u/s, no sprint) with Portal's low air control. Back hop to build speed, then
+    turn round and keep hopping forward just holding S (AFH): you keep speeding up. Air strafing gains a little, and with S at each jump
+    the gains stay.
+  - CS:GO: CS:GO's movement as a bhop server runs it (sv_airaccelerate 150). In the air hold A or D and turn the view the same way,
+    smoothly: each hop gains speed. Jumping the moment you land keeps your speed.
+- **Auto Hop** (On): hold jump to hop on every landing. Off: press jump as you land (the mouse wheel works, one notch a jump).
+- **Air Accelerate**: the movement's own (Half-Life 2 10, CS:GO 150, Portal 3), or 10, 12, 100, 150 or 1000 (bhop and surf servers).
+- **Mouse Sensitivity** (Source's numbers: 0.022 degrees a count), **Stick Sensitivity**, **Field of View** (Source's: horizontal at 4:3,
+  70 to 110), **Speedometer** (units a second at the bottom), **Crosshair**, **Player Height** (40 % to
+  100 % of a Source player's size; 50 % to start: your speed and jumps stay the same).
+
+Keys: W A S D move, the mouse looks, Space or the mouse wheel jumps, Ctrl (or C) ducks, Shift sprints (Half-Life 2) or walks (CS:GO), Alt
+walks (Half-Life 2). Pad: left stick moves, right stick looks, A (or RB) jumps, B (or the right stick) ducks, LB sprints / walks. Start
+pauses as usual. Each movement's numbers are in the pack's `mod/styles/hl2.cfg` and `csgo.cfg` (Source cvar names: `sv_airaccelerate 12`):
+edit them to try your own. The movement is a port of Valve's public Source SDK 2013. See research/modding/FIRST_PERSON_BHOP.md.
+
 ## Skate 2 and Skate 1 items, and the Y filter in Edit Skater
 
 If you set up your own Skate 2 (`skate2_data`) and / or Skate 1 (`skate1_data`) in the launcher's settings (or `config.ini`), Edit Skater also
@@ -758,6 +799,10 @@ Skate 2 player sees the slot's default item in place of a marquee one.
   `LOOK_FIELDS`.
 - Weather pack: `tools/deck_viewer/weather_pack.hpp` (the game), `launcher/backend/weather.py` (the launcher), launcher
   `tests/test_weather.py`, `research/modding/WEATHER.md` "The Weather pack".
+- Plugin mods: the ABI `modding/include/skate3/modding/plugin_abi.h`, the game's host `tools/deck_viewer/plugin_host.hpp` (and its hooks in
+  main.cpp, `ModManager::add_pack_mod`), `launcher/backend/plugins.py` + `plugin_signing.py`, `tools/sign_plugin.py`, launcher
+  `tests/test_plugins.py`, ctest `mods_builtin`, `research/modding/PLUGINS.md`. First Person Bhop: `plugins/bhop` (ctest `bhop_movement`),
+  `research/modding/FIRST_PERSON_BHOP.md`.
 - Custom cosmetics: `assets/include/skate3/assets/custom_cosmetics.hpp` (the game), `launcher/backend/cosmetics.py` (the
   launcher), ctest `custom_cosmetics`, launcher `tests/test_cosmetics.py`, `research/modding/CUSTOM_COSMETICS.md`. A new alias
   goes in both alias lists (a launcher test keeps them equal) and the table in the research note.
