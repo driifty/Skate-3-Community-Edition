@@ -54,6 +54,8 @@ add_library(skate3_assets STATIC
   src/local_cas_video.cpp
   src/host_graphics.cpp
   src/hud_layout.cpp
+  src/font_raster.cpp
+  src/custom_fonts.cpp
   src/exr_dwa.cpp
   src/exr_piz.cpp
   src/ropa.cpp
@@ -158,7 +160,7 @@ if(NOT TARGET skate3_replay_take)
 endif()
 target_link_libraries(skate3_assets PUBLIC skate3_replay_take)
 if(WIN32)
-  target_link_libraries(skate3_assets PRIVATE windowscodecs ole32 mfplat mfreadwrite mfuuid)
+  target_link_libraries(skate3_assets PRIVATE windowscodecs ole32 mfplat mfreadwrite mfuuid dwrite) # (dwrite: ==== Custom Font ==== font_raster.cpp)
 endif()
 target_compile_features(skate3_assets PUBLIC cxx_std_20)
 if(MSVC)
@@ -356,6 +358,16 @@ if(MSVC)
   target_compile_options(skate3_foreign_cosmetics_tests PRIVATE /W4 /WX /permissive-)
 endif()
 add_test(NAME foreign_cosmetics COMMAND skate3_foreign_cosmetics_tests "${_cas_game_data}")
+
+# ==== Custom Font ==== font files drawn into atlases (font_raster.hpp): Windows' own Arial as .ttf and wrapped as a .woff, a .ttc,
+# a file that is not a font, the extensions taken
+add_executable(skate3_font_raster_tests tests/font_raster_tests.cpp)
+target_link_libraries(skate3_font_raster_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_font_raster_tests PRIVATE /W4 /WX /permissive-)
+endif()
+add_test(NAME font_raster COMMAND skate3_font_raster_tests)
+set_tests_properties(font_raster PROPERTIES PASS_REGULAR_EXPRESSION "ALL PASSED" FAIL_REGULAR_EXPRESSION "FAIL ")
 
 # ==== griptape ==== the grip's colour and picture (griptape.hpp); the deck's own checks with the game data
 add_executable(skate3_griptape_tests tests/griptape_tests.cpp)

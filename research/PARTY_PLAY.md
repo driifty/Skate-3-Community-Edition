@@ -1122,3 +1122,36 @@ time is not as long for the host, i believe wispp has a fix for host drops on hi
   run 121 ticks in 2.017 s (two on one game, three on the other), `ots_univ_10_ol` (Skate 2's script) 121 ticks in 2.017 s
   on the player whose run ended, nothing on the one watching; the two games' state lines the same, `SHUTDOWN clean`. ctest -E
   world_query_candidate 247/247. NOT RUN: by hand on a pad; against a Skate 2 port player (nothing of it is on the wire).
+
+## 29. Every run gets its 2 s, the last one too (QOL, 2026-12-07, branch `new-mods`)
+
+User: "this is a QOL mod so just rewrite the code and have a dev config.ini thing to turn it off but dont expose to user / theres a
+thing at the end of a online challenge in the comp community its gets called challenge and it makes it so the user doesnt the extra
+2 seconds you normally get, can you remove that so every round gets 2s extra not just the ones that arnt the challenge yk".
+
+- **TU3's rule (RECOVERED, headless trace `skate3_challenge_lab <db.big> ots_univ_01_ol --party 2 --auto --trace`).** challenge_running
+  timerexpired (h_6C94E9C37482DE81) at the run timer's end: removes the timer, hides its HUD and the spot's indicator, then either
+  starts `ChallengeTimer.AddCountdownTimer(2.0)` as `vars.EndRunTimerID` (its expiry: FadeOut 0.5 and `end_turn`, section 26) or, on
+  the challenge's LAST run, `ChangeState("end_turn")` at once: the last run of a battle has no 2 s. A Session Spot (Rosalita Park)
+  the same: its last run 121 updates shorter than the others. `vars.EndRunTimerID` is never cleared (61 after a three-round
+  battle). Skate 2's script with the Skate 3 rules (Wispp's SKATE3_SOURCE EndRun, skate2_challenge.cpp kSkate3Source) already gives
+  every run the 2 s, the last one included (it leaves out only the fade).
+- **Changed (HOST).** `kTu3LastRunWindowSource` (missions/src/skate2_challenge.cpp) over TU3's timerexpired and sequencecomplete:
+  the handler's own direct `end_turn` (the last run's) starts a 2.0 s timer of ours (`vars.PcLastRunTimerID`) instead; its expiry
+  ends the turn as the last run's own end does (no fade); the game's own window (EndRunTimerID's expiry) passes through untouched.
+  Online: `spot_battle_online_graph` carries it (every Spot Battle on TU3's graph online); Party Play: `spot_battle_last_run_graph`
+  for every type 53 battle (Skate 3, Skate 2 and Skate 1 spots all run TU3's graph there; Infinite Rounds' graph has it already).
+  main.cpp's real-time clock for the end window (section 28) watches PcLastRunTimerID too, so the last run's 2 s are real seconds.
+- **The switch (developers only).** config.ini `[dev] last_run_window = off` gives back TU3's rule; on when unset. Not written into
+  the shipped config.ini (playtest_config.hpp default_text): the user asked for it not to be shown to players. The game logs
+  `LAST_RUN_WINDOW ...` when the key is set and `ONLINE_CHALLENGE the last run's 2 s after the timer: on|off` at each online round.
+- **Online.** Every game of the round runs the same graph, so every CE game of this build gives the last run its window; a game
+  without it (an older CE build) would end the last turn 2 s sooner than this one. A Skate 2 port game runs Skate 2's script, which
+  already has it.
+- **Checks.** ctest `spot_battle_last_run_window` (challenge lab `--last-run-window`, ots_univ_01_ol, 2 players, 6 runs: shipped
+  181 x5 then 60; with the window and as the online graph 181 x6; online graph with the switch off 181 x5 then 60), the same by hand
+  on ots_dwtn_10_ol (a Session Spot: 1322 x5 then 1201, and 1322 x6 with it). Hidden Party Play (`nm_pp_runend.ps1 -OnlineSpeed`,
+  one player, three rounds): three `RUN_END the run's end: 121 ticks in 2.0 s`, the third (last) one new. Two hidden games online on
+  the local 0.3.7 server (`nm_oneup.ps1 -Challenge ots_univ_01_ol`): six runs, each game's own three with `RUN_END 121 ticks in 2.017
+  s`, the last run's (game A's) among them; both games' state changes at the same ticks; results and the next challenge on both.
+  NOT RUN: by hand on a pad; with an older CE build or a Skate 2 port game in the round.

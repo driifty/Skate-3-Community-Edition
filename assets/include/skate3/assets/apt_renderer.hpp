@@ -91,6 +91,7 @@ struct AptMovieContext {
     std::map<std::int32_t, AptTextureBinding> texture_slots;
     std::map<std::string, AptFontBinding> fonts; // by bmpFont family name
     std::string fallback_font;                    // used for families without a bmpFont
+    mutable signed char hud_text = -1;            // ==== Custom Font ==== hud_text_movie(asset->source), worked out once (-1: not yet)
     std::map<std::uint32_t, AptImportedCharacter> imports;
     const AptLocalization* localization{};
     // Optional owner for movies that outlive their frontend host during district loading.

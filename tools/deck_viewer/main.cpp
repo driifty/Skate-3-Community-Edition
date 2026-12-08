@@ -3796,6 +3796,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(config.input_delay_ms)input_delay_ms=*config.input_delay_ms; // ==== input delay ==== [dev]
                 if(config.pad_poll_hz)pad_poll_hz=*config.pad_poll_hz; // ==== pad poll rate ==== [dev]
                 if(config.startup_sequence)startup_sequence=*config.startup_sequence; // ==== startup sequence ==== [dev]
+#if defined(SKATE3_HAS_MISSIONS)
+                if(config.last_run_window){skate3::missions::set_last_run_window(*config.last_run_window); // ==== QOL: the last run's two seconds ==== [dev], hidden
+                    std::cout<<"LAST_RUN_WINDOW "<<(*config.last_run_window?"on":"off: a Spot Battle's last run ends at once (TU3's rule)")<<" ([dev] last_run_window)\n";}
+#endif
                 continue;}
             if(arg=="--input-delay-ms"&&i+1<argc){input_delay_ms=std::clamp(std::stof(argv[++i]),0.f,playtest_config::input_delay_ms_max);continue;} // ==== input delay ====
             if(arg=="--startup-sequence"){startup_sequence=true;continue;}     // ==== startup sequence ==== the boot before play
@@ -3849,6 +3853,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const float level=comma==std::string::npos?5.f:std::stof(v.substr(comma+1));
                 weather_arg=std::pair{k,std::clamp(level,1.f,10.f)/10.f};continue;}
             if(arg=="--weather-dir"&&i+1<argc){weather_dirs.emplace_back(argv[++i]);continue;} // ==== weather ==== the Weather pack's folder
+            if(arg=="--fonts-dir"&&i+1<argc){assets::set_fonts_dir(argv[++i]);continue;} // ==== Custom Font ==== the fonts folder the mod lists (playtest: gamedata\fonts)
             if(arg=="--weather-strike"&&i+1<argc){ // ==== weather ==== SECONDS[,METRES[,DEGREES]]
                 const std::string v=argv[++i];WeatherStrikeArg w;char c1=0,c2=0;std::istringstream in(v);in>>w.at;
                 if(in>>c1)in>>w.distance;if(in>>c2)in>>w.degrees;
@@ -11547,7 +11552,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                          <<" start_v "<<sel->start_velocity[0]<<','<<sel->start_velocity[1]<<','<<sel->start_velocity[2]
                                          <<" com_v "<<sel->com_trajectory.velocity[0]<<','<<sel->com_trajectory.velocity[1]<<','<<sel->com_trajectory.velocity[2]
                                          <<" landing_n "<<sel->landing_normal[0]<<','<<sel->landing_normal[1]<<','<<sel->landing_normal[2]<<'\n';}}}
-                    if(score_feed.tick(out,frame,hud_input,events)&&!online_hud_watching)menu->trick_display_screen()->publish(hud_input,events);
+                    if(score_feed.tick(out,frame,hud_input,events)&&!online_hud_watching){
+                        // test aid (HOST): SKATE3_TEST_MULTIPLIER=2 / 3 pins the trick display's multiplier badge (photos of x2 / x3:
+                        // a scripted line rarely gets past x1.5); the score and the online record are untouched
+                        static const float test_multiplier=[]{char* v=nullptr;std::size_t n=0;float m=0.f;if(_dupenv_s(&v,&n,"SKATE3_TEST_MULTIPLIER")==0&&v)m=std::strtof(v,nullptr);std::free(v);return m;}();
+                        if(test_multiplier>0.f&&hud_input.available)hud_input.multiplier=test_multiplier;
+                        menu->trick_display_screen()->publish(hud_input,events);}
                     online_play::Session::instance().set_local_hud(online_hud::encode(score_feed.hud_record())); // ==== online ==== this tick's trick HUD record for the frames
                     if(hom_bonus){ // ==== Party Play ==== Hall of Meat's bail bonus, once per game tick (WipeoutScorer::Update 82DAE4F0)
                         const auto& in=score_feed.last_input();
@@ -16976,8 +16986,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             bool run_end_counting=false;
 #if defined(SKATE3_HAS_MISSIONS)
             {const auto end_timer=[](const skate3::missions::ChallengeRuntime& rt){
-                    const auto id=rt.var("EndRunTimerID",1);
-                    return id&&id->kind==skate3::missions::ChallengeValue::Kind::Number&&rt.timer_seconds_left(static_cast<int>(id->n)).has_value();};
+                    // (==== QOL: the last run's two seconds ==== the last run's window is PcLastRunTimerID: spot_battle_last_run_graph)
+                    for(const char* name:{"EndRunTimerID","PcLastRunTimerID"}){
+                        const auto id=rt.var(name,1);
+                        if(id&&id->kind==skate3::missions::ChallengeValue::Kind::Number&&rt.timer_seconds_left(static_cast<int>(id->n)).has_value())return true;}
+                    return false;};
                 if(online_host&&online_host->running())run_end_counting=online_host->local_turn()&&end_timer(online_host->runtime());
                 else if(party&&party->running())run_end_counting=end_timer(party->runtime());}
 #endif

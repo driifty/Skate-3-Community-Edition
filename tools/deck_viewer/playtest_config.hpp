@@ -81,6 +81,11 @@
 //                        movie ea_intro, Press Start), as TU3's StateBootFlow shows it; off = straight into the game. Off by
 //                        default and when unset, in every build (the user, 2026-11-27: "make the default config for the startup
 //                        shi to be turned off"; it was on in the playtest exe); --hidden / scripted runs never show it.
+//   last_run_window = on ==== QOL: the last run's two seconds ==== a Spot Battle's last run gets the 2 s after its timer that every
+//                        other run gets (missions set_last_run_window; research/PARTY_PLAY.md section 29); off = TU3's rule (the
+//                        challenge's last run ends at once). On when unset. NOT in the shipped config.ini (default_text): the
+//                        user, 2026-12-07: "this is a QOL mod so just rewrite the code and have a dev config.ini thing to turn it
+//                        off but dont expose to user".
 //   [controls] (==== controllers ====, skate3/input/pad_config.hpp)
 //   controller_profile =  a global profile name in _internal\input_configs\global (RPCS3's --input-config); empty = RPCS3's own
 //                        pick (per-game config, the active configuration, Default.yml), or automatic when there is no file
@@ -176,15 +181,16 @@ struct Config {
     std::optional<int> pad_poll_hz;                // [dev] ==== pad poll rate ==== 0..pad_poll_hz_max, unset = default_pad_poll_hz
     std::optional<bool> startup_sequence;          // [dev] ==== startup sequence ==== unset = off (every build)
     std::optional<bool> gpu_limit_on;              // [dev] ==== gpu limit toggle ==== unset = on (gpu_limit applies)
+    std::optional<bool> last_run_window;           // [dev] ==== QOL: the last run's two seconds ==== unset = on (not in default_text)
     std::vector<std::pair<std::string, bool>> mods; // [mods] ==== mods ==== the keys the file has (mod_keys), in file order
     std::optional<std::string> blender;             // [maps] ==== custom maps ==== blender.exe (or its folder); empty = found by the game
     std::optional<std::string> skaterxl_maps;       // [maps] ==== Skater XL maps ==== linked folders (';' between); empty = no Skater XL maps
 };
 
 // ==== mods ==== the [mods] keys: one per mod built into the game (skate3::modding::builtin_mods' config_key).
-inline constexpr std::array<std::string_view, 11> mod_keys{"graphics_overhaul", "hud_colours", "custom_logos", "clean_replays",
+inline constexpr std::array<std::string_view, 12> mod_keys{"graphics_overhaul", "hud_colours", "custom_logos", "clean_replays",
                                                            "party_play_plus", "regular_board_catch", "skater_trail", "media_controls",
-                                                           "realistic_mod", "weather", "movable_hud"};
+                                                           "realistic_mod", "weather", "movable_hud", "custom_font"};
 
 // ==== speed wobble ==== the [dev] tuning ranges (HOST; 1 / 0 / 1 = TU3).
 inline constexpr float speed_wobble_strength_max = 5.f, speed_wobble_start_min = -20.f, speed_wobble_start_max = 50.f, speed_camera_shake_max = 5.f;
@@ -319,6 +325,9 @@ inline const char* default_text =
     "# Movable HUD: move and size every part of the gameplay HUD (Game Settings > Mods > Movable HUD > Edit Layout); layouts\n"
     "# Retail (the game's own, where it starts), Minimal, Streamer and three of your own.\n"
     "movable_hud = on\n"
+    "# Custom Font: any font for the game's text (a .ttf, .otf or .woff dropped on the game or put in gamedata\\fonts), a title\n"
+    "# font, and the HUD and menu text sizes (Game Settings > Mods > Custom Font; the game's own Futura until you pick one).\n"
+    "custom_font = on\n"
     "\n"
     "# Custom maps: every .blend file in the maps folder is a map. The game reads them with Blender (blender.org). Leave\n"
     "# this empty to let the game find Blender, or give the path to blender.exe.\n"
@@ -504,6 +513,9 @@ inline Config load(const std::filesystem::path& path) {
         } else if (key == "gpu_limit_on") { // ==== gpu limit toggle ==== [dev]
             config.gpu_limit_on = parse_bool(value);
             if (!config.gpu_limit_on) std::cout << "CONFIG line " << number << ": gpu_limit_on needs on or off, got \"" << value << "\"\n";
+        } else if (key == "last_run_window") { // ==== QOL: the last run's two seconds ==== [dev], not in the shipped file
+            config.last_run_window = parse_bool(value);
+            if (!config.last_run_window) std::cout << "CONFIG line " << number << ": last_run_window needs on or off, got \"" << value << "\"\n";
         } else if (key == "startup_sequence") { // ==== startup sequence ==== [dev]
             config.startup_sequence = parse_bool(value);
             if (!config.startup_sequence) std::cout << "CONFIG line " << number << ": startup_sequence needs on or off, got \"" << value << "\"\n";
@@ -673,7 +685,8 @@ inline Config load(const std::filesystem::path& path) {
               << ", online_server " << (config.online_server && !config.online_server->empty() ? *config.online_server : "(unset: the build's)")
               << ", online_challenge " << (config.online_challenge && !config.online_challenge->empty() ? *config.online_challenge : "(unset: free skate)")
               << ", pad_poll_hz " << (config.pad_poll_hz ? std::to_string(*config.pad_poll_hz) : "(unset: 60)")
-              << ", startup_sequence " << (config.startup_sequence ? (*config.startup_sequence ? "on" : "off") : "(unset)") << '\n';
+              << ", startup_sequence " << (config.startup_sequence ? (*config.startup_sequence ? "on" : "off") : "(unset)")
+              << ", last_run_window " << (config.last_run_window ? (*config.last_run_window ? "on" : "off") : "(unset: on)") << '\n';
     return config;
 }
 

@@ -18,7 +18,32 @@ FULL CHARACTERS: A WHOLE SKATER FROM A GLB, ITS OWN SKELETON, BODY MODS > CHARAC
   rebuilt kit zip is in build-distlender plugins.
 - Not done / known: two games trading a character through a 0.3.7 server (offline round trip only); a resized character's Edit Skater
   hand misses the held board (the board stays at the game's hand); Custom Meshes applies to looks received after it is switched.
-- State: not committed.
+- State: committed on `full-characters` (user: "Commit and merge"); merged into CE main by the CE main session.
+
+CUSTOM FONT MOD (2026-12-08, branch `new-mods` after b388574e, the CE New Mods session; user: "new mod allow the user to swap in any
+  font and font size they want, the font should bable to load from any font type eh ttf otf or any other common standards"; answers:
+  every text, a fonts folder + drop on the game window, a separate title font, separate HUD and menu sizes).
+  Details: research/modding/CUSTOM_FONT.md, docs/MODDING.md "Custom Font".
+- assets/font_raster (DirectWrite: ttf / otf / ttc / otc / woff / woff2 -> 1024 atlas + blurred copy), assets/custom_fonts (request,
+  published HUD / menu sets, fonts dir), PauseMenuHost::update_custom_fonts (3 fixed texture slots, capitals matched to Futura's),
+  AptInstance::font custom first, builtin mod `custom-font` (config key custom_font, on), --fonts-dir (playtest gamedata\fonts).
+- Checks: ctest font_raster, mods_builtin (Custom Font block); hidden-run screenshots.
+- Then (user: "change the images that just text to being based on fonts like the fakie/switch stuff and the x2/x3"): the HUD's
+  pictures of words in the body font: trick display x2 / x3 and SWITCH / FAKIE, the 3-2-1-Go! countdown, the leaderboard's SKATE /
+  1UP strips (apt_renderer emit picture_word; table in research/modding/CUSTOM_FONT.md). Test aid SKATE3_TEST_MULTIPLIER.
+- State: 2918b727 + 0db69105 on `new-mods`, MERGED into CE main (ff, on the user's "Merge it now", 2026-12-08; not pushed).
+  Back to retail: Body Font Game Font, Title Font Same as Body, both sizes 100 % (or the mod off).
+
+EVERY SPOT BATTLE RUN GETS ITS 2 S, THE LAST ONE TOO (QOL, 2026-12-07, branch `new-mods` after CE main 94ce3020, the CE New Mods session;
+  user: "theres a thing at the end of a online challenge in the comp community its gets called challenge and it makes it so the user
+  doesnt the extra 2 seconds you normally get, can you remove that so every round gets 2s extra", "this is a QOL mod so just rewrite
+  the code and have a dev config.ini thing to turn it off but dont expose to user"). Details: research/PARTY_PLAY.md section 29.
+- TU3's Spot Battle graph skips the 2.0 s end window on the challenge's last run; kTu3LastRunWindowSource (missions) gives it the
+  window too (online: spot_battle_online_graph; Party Play: spot_battle_last_run_graph for type 53). main.cpp's real-time end clock
+  watches its timer as well. Off: config.ini [dev] last_run_window = off (not in the shipped config).
+- Checks: ctest spot_battle_last_run_window; hidden Party Play and two-game online runs (every run's end 121 ticks in 2.0 s, the
+  last included, games in step).
+- State: b388574e on `new-mods`, MERGED into CE main with Custom Font (the user: "Both", 2026-12-08; not pushed).
 
 MUSIC DISPLAY: LONG LINES END IN "...", AND THE CARD AND THE MEDIA QUICK MENU TAKE HUD COLOURS (2026-12-08, branch `chyron-ellipsis`
   from CE main 8a4725fb, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "the music display, can we make the text not extend
