@@ -856,11 +856,41 @@ public:
     bool open_search(){
         auto* target=menu_search();
         if(!target||!search_entry_||search_entry_->is_open()||typing())return false;
-        search_target_=target;
+        search_target_=target;set_search_entry(false);
         search_entry_->initial_text=[words=target->search()]{return words;};
         search_entry_->open();
         std::cout<<"MENU_SEARCH open"<<(target->search().empty()?std::string():" (\""+target->search()+"\")")<<'\n';
         return true;}
+    // ==== lobby codes ==== Join By Code (the Online Challenge Map's Sessions tab): the same entry over the map, six digits. The
+    // keyboard types them; the pad (no keyboard needed): up / down change the last digit, right adds one, left takes it away.
+    // A joins once there are six (the map row "online:code:<digits>"), B goes back to the list.
+    bool open_lobby_code(){
+        if(!search_entry_||search_entry_->is_open()||typing()||!in_challenge_map())return false;
+        search_target_=nullptr;set_search_entry(true);search_entry_->initial_text=nullptr;search_entry_->open();
+        std::cout<<"ONLINE lobby code entry open\n";return true;}
+    void set_search_entry(bool code){
+        search_is_code_=code;
+        search_entry_->title_id=code?"#Lobby Code":"#Search";search_entry_->max_length=code?6:64;
+        search_entry_->valid_characters.clear();
+        for(char c=code?'0':0x20;c<(code?'9'+1:0x7f);++c)search_entry_->valid_characters+=c;}
+    void search_input(assets::FeInput key){
+        using K=assets::FeInput;using T=assets::TextKey;
+        if(search_is_code_&&key!=K::back){
+            const std::string digits=search_entry_->edit().text();
+            if(key==K::select&&digits.size()!=6)return;
+            if(key!=K::select){
+                if(key!=K::up&&key!=K::down&&key!=K::left&&key!=K::right)return;
+                search_entry_->key({T::Kind::end}); // the last digit, wherever the keyboard left the caret
+                if(key==K::left)search_entry_->key({T::Kind::backspace});
+                else if(digits.empty())search_entry_->type(key==K::down?'9':'1'); // a code does not start with 0
+                else if(key==K::right)search_entry_->type('0');
+                else{search_entry_->key({T::Kind::backspace});
+                    char c=digits.back();const char low=digits.size()==1?'1':'0';
+                    c=key==K::up?(c>='9'?low:static_cast<char>(c+1)):(c<=low?'9':static_cast<char>(c-1));
+                    search_entry_->type(c);}
+                return;}
+        }
+        if((key==K::select||key==K::back)&&search_entry_->input(key))search_entry_->close();}
     bool clear_search(){
         auto* target=menu_search();
         if(!target||searching()||target->search().empty())return false;
@@ -1569,8 +1599,10 @@ public:
         }
     }
     // ==== online 0.3.6 ==== the host's Challenge Options (lobby) and End Challenge (an Infinite Rounds battle in play) rows
-    void set_online_host_rows(bool options,bool end){
+    // and the host's lobby code under Host Actions (0: none)
+    void set_online_host_rows(bool options,bool end,std::uint32_t code){
         if(pause_fe->active()&&!pause_fe->closed())return;
+        crossbar_model->facts.online_code=code;
         if(crossbar_model->facts.online_options==options&&crossbar_model->facts.online_end==end)return;
         crossbar_model->facts.online_options=options;crossbar_model->facts.online_end=end;
         if(!crossbar_model->mode().variants.empty()){const std::string mode=crossbar_model->mode().key;crossbar_model->set_mode(mode);} // the rows changed
@@ -1653,7 +1685,7 @@ public:
     void now_playing_frame_for_test(double seconds,std::vector<render::UiVertex>& v,std::vector<render::UiBatch>& b){
         if(chyron){chyron->update(seconds);chyron->render(v,b);}}
     void input(assets::FeInput key){
-        if(searching()){if((key==assets::FeInput::select||key==assets::FeInput::back)&&search_entry_->input(key))search_entry_->close();return;} // ==== menu search ====
+        if(searching()){search_input(key);return;} // ==== menu search ====
         pause_fe->input(key);}
     assets::MissionEntryModel& mission_entry_model(){return entry_model;}
     // An Apt key table code (CrossbarTables::apt_keys: AptUp, AptDown, AptNext ...); 0 when the table has no such key.
@@ -1724,8 +1756,9 @@ public:
         }
         if(searching()){ // ==== menu search ==== the entry over the list: A (Enter) filters, B (Esc) leaves the list as it was
             if(!pause_fe->active()){search_entry_->cancel();search_entry_->close();search_target_=nullptr;}
-            else{if(pressed(XINPUT_GAMEPAD_A)&&search_entry_->input(FeInput::select))search_entry_->close();
-                 else if(pressed(XINPUT_GAMEPAD_B)&&search_entry_->input(FeInput::back))search_entry_->close();}
+            else if(pressed(XINPUT_GAMEPAD_A))search_input(FeInput::select);
+            else if(pressed(XINPUT_GAMEPAD_B))search_input(FeInput::back);
+            else if(search_is_code_)for(const auto d:directions)search_input(d); // ==== lobby codes ==== the digits
         } else
         if (!tu3_editor&&pause_fe->active()&&(!replay_active()||render_over_editor_)) { // the replay editor reads the pad itself (replay_frame); not under the Render Video settings
             if (pressed(XINPUT_GAMEPAD_A)) pause_fe->input(FeInput::select);
@@ -2810,9 +2843,9 @@ private:
             }catch(const std::exception& e){std::cerr<<"FE screen Popup (chat) unavailable: "<<e.what()<<'\n';}
             try{ // ==== menu search ==== Tab over a list (open_search): 64 printable characters
                 search_entry_=std::make_unique<assets::TextEntryPopup>(context);configure_screen(*search_entry_);
-                search_entry_->title_id="#Search";
-                search_entry_->max_length=64;for(char c=0x20;c<0x7f;++c)search_entry_->valid_characters+=c;
+                set_search_entry(false);
                 search_entry_->accepted=[this](const std::string& words){ // (the screen is still the one it was opened over)
+                    if(search_is_code_){challenge_map_model.option_request=0;challenge_map_model.teleport_request="online:code:"+words;return;} // ==== lobby codes ====
                     if(search_target_&&search_target_==menu_search()){search_target_->set_search(words);std::cout<<"MENU_SEARCH \""<<search_target_->search()<<"\"\n";}
                     search_target_=nullptr;};
             }catch(const std::exception& e){std::cerr<<"FE screen Popup (menu search) unavailable: "<<e.what()<<'\n';}
@@ -3146,6 +3179,7 @@ private:
         }
         pause_fe->sub_option_selected=[this](const assets::CrossbarItem& item,int sub){
             if(item.sub_option_kind==2&&!crossbar_model->mode().variants.empty()){ // ==== online ==== Host Actions: Make Session Private / Public
+                if(sub==1)return false; // ==== lobby codes ==== the lobby code is shown only
                 online_host_action_="HostPrivacy";std::cout<<"ONLINE_HUB sub-option "<<sub<<" Host Actions: privacy\n";return true;
             }
             if(item.sub_option_kind==0){ // skate.Park (0x8261E564): 0 New Park pushes ParkSetup (state 58); 1 My Parks a browser of saved parks
@@ -4113,6 +4147,7 @@ private:
     int teammate_index_=1;bool teammate_named_=false,teammate_row_ran_=false;std::optional<std::string> teammate_name_; // ==== career story ==== the New Teammate screen's typed name
     std::unique_ptr<assets::TextEntryPopup> name_entry_;  // ==== text entry ==== the team / teammate name, TeamManagementScreen::name_popup
     std::unique_ptr<assets::TextEntryPopup> search_entry_; // ==== menu search ==== the words of a list's search (open_search)
+    bool search_is_code_=false;                            // ==== lobby codes ==== it takes a lobby code (open_lobby_code)
     assets::MenuSearch* search_target_=nullptr;            // the screen it was opened over
     std::unique_ptr<assets::TextEntryPopup> chat_entry_;  // ==== online chat ==== the chat prompt over the running game (open_chat)
     std::unique_ptr<assets::ChoicePopup> park_popup_;     // ==== skate.Park ==== the TU3 option popups of the park flows

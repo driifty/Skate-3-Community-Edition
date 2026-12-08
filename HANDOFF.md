@@ -1,3 +1,14 @@
+ONLINE: LOBBY CODES, SESSION LIST (2026-12-08, branch `claude/epic-khayyam-1402ff` on GitHub main 84f0c238, worktree
+  .claude/worktrees/epic-khayyam-1402ff, merged into main 2026-12-08; user: "show me the session list and pw lobbys", then "Yes, finish those").
+  Details: research/ONLINE.md "Lobby codes and the session list".
+- Host Actions shows the host's lobby code; the Online Challenge Map's Sessions tab has Join By Code (keyboard or pad, over the map);
+  sessions name their players; the open map's Sessions tab fills again when the server's list comes in.
+- Dropped at the user's word: End Challenge for every type, Enter Challenge, the Spot Battle end without Infinite Rounds.
+- tests/rendering: skate3_mods_check needs /bigobj now.
+- Checked: build/game Release (one job), ctest -E world_query_candidate 250/250.
+- Before the code entry moved over the map: two hidden games on a local 0.3.7 server shared a private free skate by its code.
+- Not checked in a game: the code entry over the map, its D-pad digits, the Sessions tab filling again; the official server; a Skate 2 peer.
+
 ONLINE: SKATE SCHOOL AND SKATE 1'S SAN VAN AS FREE SKATE LOCATIONS (2026-12-07, branch `online-skate-school` from CE main 795401bc,
   worktree .claude/worktrees/online-skate-school; user: "there is no skate school location in online", "also add the skate 1
   freeskate locations aswell"). Details: research/ONLINE.md "Skate School and San Van free skates".

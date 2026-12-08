@@ -19,7 +19,7 @@ client, so its players meet in the same lobbies as that game's players.
 | The game's session, pose conversion, playout | `tools/deck_viewer/online_play.hpp` |
 | Hooks | `tools/deck_viewer/main.cpp` (`==== online ====`), `tools/deck_viewer/playtest_config.hpp` |
 
-`online/` is a C++ port of the client half of `skate2-net` (protocol 17, release 0.3.6 since 2026-11-24; protocol 16 with 0.3.5 from 2026-11-16, 0.3.4 before): `crypto.rs`, `codec.rs`,
+`online/` is a C++ port of the client half of `skate2-net` (protocol 19, release 0.3.7 since 2026-12-06; protocol 17 with 0.3.6 from 2026-11-24; protocol 16 with 0.3.5 from 2026-11-16, 0.3.4 before): `crypto.rs`, `codec.rs`,
 `range.rs`, `frames.rs`, `protocol.rs`, `transport.rs`, `client.rs`. The server half is not ported and nothing here
 hosts games. The coding has to match bit for bit: the server decodes every run of frames and codes it again for each
 receiver.
@@ -1871,6 +1871,24 @@ Behaviour of a 0.3.7 server this game did not take part in at first: a 1-Up in p
 since 2026-12-07: "Joining a 1-Up in play" below), and the host may end any challenge (ChallengeEnded then GameReset(LobbySkate)).
 RUN: two hidden clients on a local 0.3.7 server built from the tag with the release key: signed in, the items extension granted,
 the host told its lobby code, the second client's listing decoded and joined (HANDOFF.md).
+
+### Lobby codes and the session list (2026-12-08, branch claude/epic-khayyam-1402ff)
+
+- The server gives every game a six-digit code (100000 to 999999), told to its host only. `JoinByCode` joins private games too; five
+  tries, then one per 5 s per address.
+- HOST: Host Actions' second line "Lobby Code: NNNNNN" (only there: a line on screen would give a private game away on a stream).
+- HOST: Sessions tab > Join By Code opens the search's `TextEntryPopup` over the map (`PauseMenuHost::open_lobby_code`). Keyboard, or
+  pad: up / down change the last digit, right adds one, left erases, A joins once there are six, B goes back.
+- A session's description names its players and says when a Spot Battle or 1-Up takes joiners in.
+- The Sessions tab used to be filled only as the map opened, so a list that came in later showed at the next opening. Now the open map
+  swaps in its new Sessions tab (`Session::sessions_heard`), the cursor kept on its row; not under details, a search or a typed entry.
+- Test aids: the map row id `online:code:<digits>` (SKATE3_TEST_TELEPORT), `skate3_online_probe --code <n>`.
+- RUN on a local 0.3.7 server (a397ddc, throwaway key): the probe joins by code, a wrong code answers NO_MATCH, the listing has the
+  names; two games share a private free skate by its code.
+- NOT RUN in a game: the entry over the map, its pad digits, the tab filling again; the official server; a Rust game as a peer.
+- Read in the Rust port, not ported (user: the rest is on purpose or already there): its host's End Challenge for every type and Enter
+  Challenge. INFERRED from both sources: a Rust host ending a Spot Battle without Infinite Rounds leaves this game playing on
+  (`online_challenge::Host` takes ChallengeEnded with Infinite Rounds only).
 
 ## Custom items between players (2026-12-05, branch item-streaming)
 

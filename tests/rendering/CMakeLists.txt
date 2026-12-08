@@ -155,6 +155,9 @@ if(WIN32 AND SKATE3_BUILD_DECK_VIEWER) # skate3_modding is built with the deck v
   add_executable(skate3_mods_check mods_check.cpp)
   target_link_libraries(skate3_mods_check PRIVATE skate3_modding skate3_assets skate3_debug_viewer skate3_replay_editor Xinput winmm)
   target_compile_definitions(skate3_mods_check PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+  if(MSVC)
+    target_compile_options(skate3_mods_check PRIVATE /bigobj) # pause_menu_host.hpp: past 65,279 sections
+  endif()
   if(SKATE3_HAVE_GAME_FILES)
     add_test(NAME mods_builtin COMMAND skate3_mods_check)
   endif()
