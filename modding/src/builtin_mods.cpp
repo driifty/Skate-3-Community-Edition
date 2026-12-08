@@ -2064,6 +2064,9 @@ public:
                                   [this](bool on) { storage.load(); storage.set("countdown", on); storage.save(); }));
         rows.push_back(toggle_row("Press A to Start", [this] { storage.load(); return storage.flag("press_a", true); },
                                   [this](bool on) { storage.load(); storage.set("press_a", on); storage.save(); }));
+        // a Spot Battle's own scoring boxes drawn in the world (scoring_boxes.hpp; display only, at once). User 2026-12-07
+        rows.push_back(toggle_row("Scoring Boxes", [this] { storage.load(); return storage.flag("show_boxes", false); },
+                                  [this](bool on) { storage.load(); storage.set("show_boxes", on); storage.save(); }));
         { // the same three values as the setup page's Difficulty row (Play Mode's Easy / Normal / Hardcore)
             assets::HostSettingRow row;
             row.title = "Difficulty";
@@ -2469,7 +2472,8 @@ public:
 // greyed out: ModManager::Impl::register_mods_screen), from the Weather pack's shaders and recordings. User, 2026-12-05: "make the
 // weather mod a separate mod not the graphics overhaul section ... if someone doesnt have the graphics overhaul on tho just make the mod
 // greyed out, and you can have graphics overhaul but no weather" / "have a toggle that just every so often selects a random weather
-// like clear and add cloudy/sunny" / "only do snow rarely".
+// like clear and add cloudy/sunny" / "only do snow rarely". After Rain (2026-12-08): a clear sky over dried ground with puddles left, its own
+// Wetness slider in the Weather Intensity row's place (user: "actually add a slider of 'wetness' when after rain is selected").
 class Weather final : public Mod {
 public:
     // the saved names in render::weather_kind_* order; the menu's order and names
@@ -2497,6 +2501,7 @@ public:
         kind_ = 0;
         for (int k = 0; k < render::weather_kinds; ++k) if (storage.text("weather", "clear") == kKinds[k]) kind_ = k;
         level_ = std::clamp(number("weather_intensity", 5), 1.0, 10.0);
+        wetness_ = std::clamp(number("wetness", 3), 1.0, 10.0);
         random_ = storage.flag("random", false);
         every_ = 5;
         for (const int m : kEveryMinutes) if (number("random_minutes", 5) == m) every_ = m;
@@ -2519,8 +2524,7 @@ public:
                              else kind_ = k;
                              save(); apply();
                          }),
-            slider_row("Weather Intensity", 1, 10, 1, [this] { return random_ && roll().started ? roll().level : level_; },
-                       [this](double n) { level_ = n; if (random_) roll().level = n; save(); apply(); }),
+            intensity_row(),
             toggle_row("Random Weather", [this] { return random_; },
                        [this](bool on) {
                            if (!on && random_ && roll().started) { kind_ = roll().kind; level_ = roll().level; } // the weather now stays
@@ -2543,6 +2547,7 @@ public:
         const assets::HostGraphics retail;
         g.weather = retail.weather;
         g.weather_intensity = retail.weather_intensity;
+        g.weather_wetness = retail.weather_wetness;
         g.weather_mod_off = true; // none left drying or melting: the frame cost goes with the mod
         assets::set_host_graphics(g);
     }
@@ -2559,6 +2564,7 @@ public:
 private:
     int kind_ = 0;         // the weather (render::weather_kind_*) with Random Weather off
     double level_ = 5;     // its intensity 1..10; with Random Weather on, the middle of the random ones
+    double wetness_ = 3;   // After Rain's Wetness 1..10 (how many puddles are left; Random Weather's After Rain takes it too)
     bool random_ = false;
     int every_ = 5;        // Random Weather's minutes between changes (each 0.6 to 1.4 times it)
 
@@ -2568,6 +2574,20 @@ private:
     }
     double period() const { return every_ * 60.0; }
     int shown_kind() const { return random_ && roll().started ? roll().kind : kind_; }
+    // Weather Intensity, or under After Rain (nothing falls, no clouds) its Wetness: one row whose title follows the Weather row, so the
+    // page keeps its rows and the cursor stays where it is
+    assets::HostSettingRow intensity_row() {
+        const auto wet = [this] { return shown_kind() == render::weather_kind_after_rain; };
+        auto row = slider_row("Weather Intensity", 1, 10, 1,
+                              [this, wet] { return wet() ? wetness_ : random_ && roll().started ? roll().level : level_; },
+                              [this, wet](double n) {
+                                  if (wet()) wetness_ = n;
+                                  else { level_ = n; if (random_) roll().level = n; }
+                                  save(); apply();
+                              });
+        row.title_now = [wet] { return std::string(wet() ? "Wetness" : "Weather Intensity"); };
+        return row;
+    }
     // Random Weather's next: another kind than now by the odds, its intensity within 3 of the slider's, for 0.6..1.4 x Random Every
     void pick() {
         auto& r = roll();
@@ -2593,15 +2613,55 @@ private:
         const bool rolled = random_ && roll().started;
         g.weather = rolled ? roll().kind : kind_;
         g.weather_intensity = static_cast<float>(std::clamp(rolled ? roll().level : level_, 1.0, 10.0) / 10.0);
+        g.weather_wetness = static_cast<float>(std::clamp(wetness_, 1.0, 10.0) / 10.0);
         g.weather_mod_off = false;
         assets::set_host_graphics(g);
     }
     void save() {
         storage.set("weather", std::string(kKinds[std::clamp(kind_, 0, render::weather_kinds - 1)]));
         storage.set("weather_intensity", level_);
+        storage.set("wetness", wetness_);
         storage.set("random", random_);
         storage.set("random_minutes", static_cast<double>(every_));
         storage.save();
+    }
+};
+
+// ==== christmas ==== Christmas trees and strings of hanging lights in the world (docs/MODDING.md "Christmas",
+// research/modding/CHRISTMAS.md): the Christmas pack's, where its mod/placements.txt stands them (skate3/modding/christmas.hpp), its
+// models and bulb card (tools/deck_viewer/christmas_pack.hpp). On or off, nothing else (user, 2026-12-07: "pack ts into the mod remove
+// the editor and this just be a toggle for on and off"); without the pack nothing is drawn.
+class Christmas final : public Mod {
+    christmas::Placements placements_;
+    std::string district_ = "\x01"; // the world shown (a name no world has: published on the first frame)
+
+    void publish() {
+        if (!game->host.show_decorations) return;
+        const auto* world = placements_.find(district_);
+        game->host.show_decorations(world && !world->empty() ? std::make_shared<const christmas::World>(*world) : nullptr);
+    }
+
+public:
+    void start() override {
+        std::vector<std::string> problems;
+        const auto pack = game->host.pack_placements ? game->host.pack_placements() : std::string();
+        placements_ = christmas::parse(pack, &problems).value_or(christmas::Placements{});
+        for (const auto& p : problems) say("placements " + p);
+        std::size_t trees = 0, strings = 0;
+        for (const auto& [name, world] : placements_.worlds) { trees += world.trees.size(); strings += world.strings.size(); }
+        say("the Christmas pack's placements: " + std::to_string(trees) + " trees, " + std::to_string(strings) + " strings of lights in " +
+            std::to_string(placements_.worlds.size()) + " worlds");
+    }
+    void stop() override {
+        if (game->host.show_decorations) game->host.show_decorations(nullptr);
+        district_ = "\x01";
+    }
+    void frame(double) override {
+        const auto detected = render::host_detected_lamps();
+        const std::string district = detected ? detected->district : std::string();
+        if (district == district_) return;
+        district_ = district;
+        publish();
     }
 };
 
@@ -3032,6 +3092,35 @@ private:
     }
 };
 
+// ==== plugins ==== a mod from an installed pack (PackMod): its page is its own rows, each a choice between named values, the pick kept
+// in its storage (`<key>` = the 0-based index) and handed to the pack's code (PackMod::changed) at the start and on every change.
+class PackModRunner final : public Mod {
+public:
+    explicit PackModRunner(PackMod spec) : spec_(std::move(spec)) {}
+    void start() override {
+        std::vector<assets::HostSettingRow> rows;
+        for (const auto& s : spec_.settings) {
+            if (s.values.empty()) continue;
+            const std::string key = s.key;
+            const int count = static_cast<int>(s.values.size()), fallback = std::clamp(s.default_index, 0, count - 1);
+            const auto get = [this, key, count, fallback] {
+                return std::clamp(static_cast<int>(std::lround(storage.number(key, fallback))), 0, count - 1);
+            };
+            if (spec_.changed) spec_.changed(key, get());
+            rows.push_back(selector_row(s.title, [values = s.values] { return values; }, [get] { return get() + 1; }, [this, key](int index) {
+                storage.set(key, static_cast<double>(index - 1));
+                storage.save();
+                if (spec_.changed) spec_.changed(key, index - 1);
+            }));
+        }
+        if (!rows.empty()) screens.push_back(screen("main", spec_.info.name, std::move(rows)));
+    }
+    void stop() override {}
+
+private:
+    PackMod spec_;
+};
+
 struct Entry {
     ModInfo info;
     std::unique_ptr<Mod> (*make)();
@@ -3053,6 +3142,10 @@ const std::vector<Entry>& entries() {
             info.description = description;
             out.push_back({std::move(info), make});
         };
+        add("christmas", "christmas", "Christmas", "1.1.0",
+            "Christmas trees and strings of hanging lights around Port Carverton, from the Christmas pack (Christmas.sce): its trees, "
+            "bulbs and where each one stands.",
+            make_mod<Christmas>);
         add("clean-replays", "clean_replays", "Clean Replays", "1.0.0",
             "Hides the Show LS prompt when the replay interface is hidden. Click the left stick to bring the controls back.",
             make_mod<CleanReplays>);
@@ -3096,15 +3189,16 @@ const std::vector<Entry>& entries() {
             "Mod). Demos and TAS runs keep their own settings; online play is always stock. "
             "Starts off.",
             make_mod<RealisticMod>, false);
-        add("weather", "weather", "Weather", "1.0.0",
+        add("weather", "weather", "Weather", "1.1.0",
             "Snow, rain and thunderstorms (lightning, and thunder that comes later the further the strike), cloudy and sunny days, or "
             "Random Weather: another weather every few minutes, snow only now and then. Snow lies and takes your board's tracks and "
-            "your footprints, rain soaks the ground into shining puddles and sprays off your wheels. Needs the Graphics Overhaul on "
+            "your footprints, rain soaks the ground into shining puddles and sprays off your wheels, After Rain leaves puddles on dried ground (its own Wetness slider). Needs the Graphics Overhaul on "
             "(greyed out in Game Settings > Mods without it) and the Weather pack. Game Settings > Mods > Weather.",
             make_mod<Weather>);
         // ==== mods list ==== the line under each name in Game Settings > Mods: what its config.ini [mods] comment says (playtest_config.hpp,
         // the launcher's mod card), short enough for two lines of the card
         static const std::map<std::string_view, std::string_view> summaries{
+            {"christmas", "Christmas trees and strings of hanging lights around the world, from the Christmas pack."},
             {"clean-replays", "Hides the Show LS prompt while the replay controls are hidden."},
             {"custom-font", "Any font for the game's text, a title font, and the HUD and menu text sizes."},
             {"custom-logos", "Your own pictures and videos on shirts, decks and hats in Edit Skater."},
@@ -3147,6 +3241,7 @@ struct ModManager::Impl {
     std::vector<std::pair<std::string, bool>> pending; // switches made in the menu, applied at the next frame
     std::vector<assets::HostSettingRow> other_rows;    // ==== Game Settings > Mods > Other ==== the game's own settings (set_other_rows)
     std::vector<assets::HostSettingRow> control_rows;  // the game's own Control Settings rows, before the mods' (set_control_rows)
+    std::vector<PackMod> packs;                        // ==== plugins ==== mods from installed packs (add_pack_mod)
 
     ModInfo* info(const std::string& id) {
         for (auto& m : mods) if (m.id == id) return &m;
@@ -3182,23 +3277,25 @@ struct ModManager::Impl {
 
     void start(ModInfo& info) {
         if (mod(info.id)) return;
-        for (const auto& e : entries()) {
-            if (e.info.id != info.id) continue;
-            auto m = e.make();
-            m->game = &game;
-            m->id = info.id;
-            m->data_dir = data_dir / "mod-data" / info.id;
-            m->storage.file = m->data_dir / "storage.txt";
-            m->storage.load();
-            m->start();
-            for (auto& s : m->screens) s.owner = info.id;
-            // kept in the order of `mods`
-            const auto at = std::find_if(running.begin(), running.end(), [&](const auto& r) { return r->id > info.id; });
-            running.insert(at, std::move(m));
-            info.loaded = true;
-            say("MOD " + info.id + " " + info.version + " loaded");
-            return;
-        }
+        std::unique_ptr<Mod> m;
+        for (const auto& e : entries())
+            if (e.info.id == info.id) { m = e.make(); break; }
+        if (!m) // ==== plugins ==== a mod from an installed pack
+            for (const auto& p : packs)
+                if (p.info.id == info.id) { m = std::make_unique<PackModRunner>(p); break; }
+        if (!m) return;
+        m->game = &game;
+        m->id = info.id;
+        m->data_dir = data_dir / "mod-data" / info.id;
+        m->storage.file = m->data_dir / "storage.txt";
+        m->storage.load();
+        m->start();
+        for (auto& s : m->screens) s.owner = info.id;
+        // kept in the order of `mods`
+        const auto at = std::find_if(running.begin(), running.end(), [&](const auto& r) { return r->id > info.id; });
+        running.insert(at, std::move(m));
+        info.loaded = true;
+        say("MOD " + info.id + " " + info.version + " loaded");
     }
     void stop(std::string id, bool reset_engine = true) { // by value: the caller may pass the id of the mod being destroyed
         const auto it = std::find_if(running.begin(), running.end(), [&](const auto& m) { return m->id == id; });
@@ -3403,6 +3500,14 @@ void ModManager::set_launcher_choice(const std::string& id, bool enabled) { impl
 void ModManager::set_other_rows(std::vector<assets::HostSettingRow> rows) { impl_->other_rows = std::move(rows); }
 void ModManager::set_control_rows(std::vector<assets::HostSettingRow> rows) { impl_->control_rows = std::move(rows); }
 void ModManager::on_choice(std::function<void(const ModInfo&)> saved) { impl_->on_choice = std::move(saved); }
+void ModManager::add_pack_mod(PackMod pack) {
+    if (pack.info.id.empty() || impl_->info(pack.info.id)) return;
+    pack.info.enabled = pack.info.default_on;
+    pack.info.loaded = false;
+    const auto at = std::find_if(impl_->mods.begin(), impl_->mods.end(), [&](const ModInfo& m) { return m.id > pack.info.id; });
+    impl_->mods.insert(at, pack.info); // in menu order (by id), as the built-in mods
+    impl_->packs.push_back(std::move(pack));
+}
 const std::vector<ModInfo>& ModManager::mods() const { return impl_->mods; }
 bool ModManager::is_running(const std::string& id) const {
     return std::any_of(impl_->running.begin(), impl_->running.end(), [&](const auto& m) { return m->id == id; });

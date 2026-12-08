@@ -26,8 +26,138 @@ MODS LIST UI OVERHAUL: CARDS WITH THE LAUNCHER'S ICONS, AN ICON GRID ON Y, THE M
   older config.ini at start; cards = Edit Skater's recessed item cards (inner shadow, more under the top edge) + the UI grain texture
   (mod_grain_texture, wrapped, a texel a pixel); icons get grain + an inner shadow. The launcher still shows Clean Replays and the two HUD
   mods as cards of their own (its list is config.ini [mods]).
-- State: see the commits on `mods-list-ui`; not merged (the CE main session merges on the user's word). Test folder
-  `.TESTING BUILDS\Skate 3 Community Edition - Mods List`.
+- Grain: 720p (a texel a UI unit, the bilinear UI sampler scales it), 15 % opacity (user: "render the noise at 720p then bilinear up",
+  "reduce the opacity too to like 15%").
+- State: merged into CE main on the user's word ("looks perfect just merge ts in main", 2026-12-08), not pushed. CE main's Christmas mod
+  gets its card (C tile, its config comment as the line). Test folder `.TESTING BUILDS\Skate 3 Community Edition - Mods List`.
+
+CHRISTMAS DECORATIONS: TREES, HANGING LIGHTS AND CHRISTMAS.SCE (2026-12-05, branch `christmas-mod` from CE main
+  8b389d06, worktree ..\.CLAUDE WORKSPACES\skate3-ce-christmas; asked through the CE main session: "a Christmas mod ... two placement
+  modes like Drifty's light editor ... save out to a file ... pack those placements into the mod file"). Details: research/modding/CHRISTMAS.md.
+- New built-in mod `christmas` (config.ini `christmas = on`, default on) + a plain `.sce` pack type `christmas` (Christmas.sce, CMake target
+  skate3_christmas_pack: mod/models/christmas_tree.glb + mod/textures/bulb_card.png + mod/placements.txt). Placements format + catenary:
+  modding/include/skate3/modding/christmas.hpp. (The Decoration Editor it was placed with is removed since 2026-12-07.) Game side: tools/deck_viewer/christmas_pack.hpp (static .glb reader, materials shell merged at world load,
+  geometry), VulkanRenderer::upload_decorations (own buffer after the dynamic props; each tree / wire frustum-culled per frame, trees
+  cast only into the near shadow tiles they touch, with a lighter copy; SKATE3_DECOR_TRACE=1), bulbs as additive camera-facing cards
+  (pack 1.1.0; the 1.0.0 neon-tube glows cost ~2 ms CPU per 113 bulbs: the user's 144 -> 70 fps).
+- Launcher: backend/christmas.py + mod_validator / runtime / launcher / main_window; tests/test_christmas.py. Playtest layout passes
+  --christmas-dir gamedata\christmas.
+- Since pack 1.2.0 the tree is generated (tools/christmas/make_tree_glb.py: 398 triangles, 34 fairy-light markers drawn as bulb cards):
+  no third-party asset left (1.0 / 1.1 had the user's download with no licence file).
+- Since pack 1.3.0 (user: "use skate 3s existing ways of building trees in the map and its textures with the alphas") the tree is
+  built like University's retail pines: a bark trunk + crossed alpha-tested sprig cards over their texture 0x00007dc803e3870a, read at
+  run time from University's Tex cell (assets::read_high_texture, cached per process, so every district has it); the glb tree is the
+  fallback. The decorations in view draw nearest first (64-tree forest: 3.1 -> 1.3 ms of drawing at 1440p).
+- 2026-12-07 (user: "pack ts into the mod remove the editor and this just be a toggle for on and off"): pack 1.4.0 ships the placer's
+  file as mod/placements.txt (196 trees, 374 strings, 2349 pins in University / DownTown / Industrial / SkateSchool); the mod (1.1.0) is
+  on / off only and reads only the pack's placements. The Decoration Editor (christmas_editor.hpp), its own file, ModGlowLine /
+  glow_lines and the developer-mode hooks are removed (in history: b6e7be24). Cost with them, in-process A/B at 1440p: +0.3 ms at the
+  University spawn, +0.5 ms at its densest spot.
+- RUN: hidden runs in University / DownTown / Industrial with the pack's placements (see the CE main notes ce-christmas.md);
+  ctest -E world_query_candidate; launcher tests/test_christmas.py + test_weather.py. Test folder `.TESTING BUILDS\Skate 3 Community
+  Edition - Christmas` refreshed with --skip-launcher-build, pack installed; `build-dist\Distributable mods\Christmas.sce` = the pack.
+- State: merged into CE main on the user's "Merge christmas-mod" (2026-12-08, with main 3d624b58: kept beside plugin mods, Movable HUD and Custom Font; 13 built-in mods). Not pushed. Playtest not rebuilt.
+
+PARTY PLAY SKATE 2 SPOTS: THEIR OWN MARKERS (FUN TRACK'S SMALL CHEVRONS, NOT ALL BIG ARROWS) (2026-12-08, branch `pp-skate2-markers`
+  from CE main 994d178e, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user, with Party Play and online screenshots of Fun
+  Track: "its the small arrow, somehow in party play its not using it"). Details: research/PARTY_PLAY.md section 24.
+- Cause: skate2_party_play.hpp SpotData gave every Skate 2 marker item the TU3 base game's first marker bytes (Rosalita Park's big
+  arrow, ribbon_indicator b094183c726deb4e, spline 54 points): Fun Track's 8 markers (visualindicator1 + its chevrons) all drew
+  as big arrows. Online keeps Skate 2's own items (skate2_challenge.cpp graft): the chevrons are d6c61bc5bc0f285a (38-point ground
+  spline, flags 2).
+- Fix: Skate 2's own 80-byte items are kept; the TU3 look only fills an item without its bytes.
+- Checks: hidden Party Play Fun Track: styles d6c61bc5bc0f285a + b094183c726deb4e (as the online log), 8 drawn; before only
+  b094183c726deb4e. Not seen on screen (the start camera faces away). ctest -E world_query_candidate 252/252.
+- State: not committed; asking the user to commit and merge into CE main.
+
+FIRST PERSON BHOP: A FUN MOD AS A PLUGIN (.SCE WITH ITS OWN CODE), HALF-LIFE 2 / PORTAL AND CS:GO BUNNY HOPPING (2026-12-08, branch
+  `first-person-bhop` from CE main 67be33d0, worktree ..\.CLAUDE WORKSPACES\skate3-ce-bhop; user: "make fun mod where when enabled it puts
+  the player in first person and gives you both portal1/hl2 style bhopping and csgo style bhopping ... make it a sce mod file so it doesnt
+  show up for me people if they dont got the sce file dont gotta be encrypted", "pack as much code into the sce ... so were not wasting
+  compile time on fun code"). Details: research/modding/PLUGINS.md, research/modding/FIRST_PERSON_BHOP.md, docs/MODDING.md.
+- New pack type `plugin`: mod/plugin.dll (x64, C ABI modding/include/skate3/modding/plugin_abi.h) + mod/plugin.dll.sig (Ed25519 by the
+  release key: tools/sign_plugin.py; the launcher installs / copies only signed ones, launcher/backend/plugins.py + plugin_signing.py,
+  SCE_ALLOW_UNSIGNED_PLUGINS=1 for a developer). Launcher copies enabled ones to gamedata\plugins; playtest layout passes --plugins-dir.
+- Game: tools/deck_viewer/plugin_host.* (load, sweep through the world's collision, mouse capture), ModManager::add_pack_mod (listed only
+  while the pack is there; rows = the plugin's), main.cpp hooks (plugin frame after the held gate; possess = skater pads neutral + pinned,
+  not drawn (DebugViewer player_hidden now zero-scales his board; joint poses empty), plugin view / stream focus; place = location
+  teleport on foot, only in free roam), PauseMenuHost::set_plugin_overlay (speedometer line, crosshair). --mod takes a plugin's id.
+- The mod: plugins/bhop (source_movement.hpp = Source SDK 2013 gamemovement port, bhop_plugin.cpp = settings / input / bot),
+  <build>/Bhop.sce (182 KB, signed in this checkout), mod/styles/hl2.cfg + csgo.cfg (Source cvar names). Off by default; page: Movement,
+  Auto Hop, Air Accelerate, Mouse / Stick Sensitivity, Field of View, Speedometer, Crosshair.
+- Checks: ctest -E world_query_candidate 252/252 (bhop_movement new, mods_builtin with the plugin checks); launcher test_plugins 11 +
+  the suite; hidden runs (SKATE3_PLUGIN_TEST bots) at University: CS:GO strafing 250 -> 859 u/s in 14 s, HL2 back hopping 285 -> 3144 u/s
+  in 7.9 s; skater / board / shadow not drawn. Video: session notes ce-bhop-first-person.mp4.
+- Not checked: real keyboard / mouse / pad input and the mouse capture (hidden runs have none); a map travel while possessed.
+- State: MERGED into CE main (user, 2026-12-08: "put Bhop.sce in the distributable mods and merge the code you made into main"; not
+  pushed); Bhop.sce 1.0.2 (signed) copied to build-dist\Distributable mods. Branch / worktree kept.
+- TEST FOLDER (user: "Make test folder"): `.TESTING BUILDS\Skate 3 Community Edition - Bhop` (tools/make_test_folder.py from the worktree,
+  build 105317 = 8dd03575, config.ini from the New Mods folder; launcher/assets/runtime/SCEPatchRuntime.dll restored after). Bhop.sce
+  installed + enabled in its launcher (profile default), synced to gamedata\plugins (signature accepted). Smoke: the folder's skate 3.exe
+  hidden with --mod first-person-bhop=on + the CS:GO bot: plugin from gamedata\plugins, first person, 5 location teleports. (The
+  playtest exe takes no map / `retail` arguments: passing them ended it at once with 0xC0000409, no log.) In game: Game Settings > Mods >
+  First Person Bhop > Enabled (off by default).
+- 1.0.1 (user: "allow mouse sense up to 15", "feel like i should be about half as tall"): Mouse Sensitivity 0.5 .. 15 (the old
+  picks keep their places), new row Player Height 40 / 50 / 60 / 75 / 100 % of Source's player, 50 % by default (eye 0.81 m; speeds,
+  jumps and the step up unchanged). Test folder's launcher has 1.0.1 installed and synced (19:50).
+- 1.0.2 (user: "autobunnyhopping is still not proper on portal 1 as stopping after a abh you can AFH by holding s, and do csgo style
+  shi", "copy the bhop settings for csgo bhop servers too"): Movement = Half-Life 2 / CS:GO / Portal. Portal: HL2's jump code, no-suit
+  150 u/s, sv_airaccelerate 3 (INFERRED, so holding S after an ABH keeps accelerating, as SourceRuns describes); CS:GO's own
+  sv_airaccelerate 150 (bhop server). ctest bhop_movement: Portal ABH->hold-S AFH 3508 u/s, HL2 the same 285. Test folder: 1.0.2 synced.
+
+LAUNCHER: THE COSMETIC BUILDER NO LONGER CLOSES THE LAUNCHER; ANY UNEXPECTED ERROR IS LOGGED AND SHOWN (2026-12-08, branch
+  `builder-crash` from CE main 44898ec4, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "cosmetic builder, when making
+  1 cosmetic, then installing and immediately making a new one, when selecting the model the launcher always crashes for certain
+  people, it doesnt crash for me"). Details: launcher/README.md "Errors".
+- Cause: each change in the builder (a pick in the Model box) runs cb.check, which copies the pack's images into a %TEMP% scratch
+  folder and removes it; run_check caught only LauncherError, and PyQt 5.15 ends the process (qFatal, nothing logged) on any other
+  error leaving a slot. Shown here: a scratch file held open (as an antivirus scanning the fresh copy does) makes the old check
+  raise PermissionError [WinError 32]; the builder page as the launcher runs it then dies at the pick (exit 127, no message). Not
+  reproduced without that (offscreen, both layouts, popup / wheel picks, 78 models): the testers' exact error is not known.
+- Fix: backend/cosmetic_builder.py check / export_sce TemporaryDirectory(ignore_cleanup_errors=True); gui/cosmetic_builder_page.py
+  run_check says any other error on the check line ("The check could not run: ..."), install makes its scratch inside the try and
+  reports any error, the Edit Skater picture's copy is guarded; gui/error_report.py (main.py): sys.excepthook / threading.excepthook
+  log to launcher.log and show "Something went wrong" (launcher keeps running), faulthandler into data/logs/crash.log.
+- Checks: launcher pytest 238 passed, 1 failed = test_the_builder_fits_the_window_at_full_size (fails on CE main too: the editor
+  column's minimum width at 1600x950, not this change); new tests: held scratch file, a check that cannot run, the error report.
+  Held-file pick: old page dies, new page carries on; a timer's ZeroDivisionError with the hook: shown, launcher still running.
+- State: committed c713573f, merged into CE main 1e546e04 (user: "Commit and merge"), not pushed. If a tester still crashes: their data\logs\launcher.log
+  and crash.log say where.
+
+PARTY PLAY 1-UP: "PRESS A TO START" NOW WORKS (THE HOST'S OWN READY SCREEN BEFORE EACH RUN) (2026-12-08, branch `press-a-1up` from
+  CE main 67be33d0, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "the press a to start toggle doesnt work in 1 up my
+  guy fix that shi"). Details: research/PARTY_PLAY.md section 30.
+- Cause: TU3's 1up graph never calls FrontEnd.OpenPressADialog (challenge lab trace: 0 calls; Spot Battle 6), so the switch had
+  nothing to switch: On and Off both played 1-Up with no ready screen.
+- Fix (Better Party Play only): party_play_host.hpp ready_1up / ready_held: with the switch On the host asks for the ready screen at
+  each 1-Up countdown (player on show, Better Party Play's round count), holds the graph until A, keeps the hudcomplete; main.cpp
+  sets it from the "press_a" flag, holds the countdown HUD / central message while it is up, demo header party_ready_1up (older
+  party demos play with --party-flag ready_1up=0).
+- Checks: hidden 1up_univ_01 2 players On (7 runs, 7 screens, held until A), Off (unchanged), solo On, 3-2-1 On (counts after A);
+  ctest -E world_query_candidate 251/251.
+- State: committed 9cac7d9f, merged into CE main 44898ec4 (user: "Commit and merge"), not pushed.
+
+WEATHER: AFTER RAIN IS A CLEAR SKY OVER DRIED GROUND WITH PUDDLES LEFT, ITS OWN WETNESS SLIDER (2026-12-08, branch `after-rain-dry` from CE
+  main 67be33d0, worktree ..\.CLAUDE WORKSPACES\skate3-ce-after-rain; user: "the after rain is too much rain, have no clouds with the after
+  rain and have intermittant puddles, not like it is now like it should basically be fully dried up, actually add a slider of 'wetness'
+  when after rain is selected"). Details: research/modding/WEATHER.md "After Rain".
+- render/weather.hpp: After Rain is not `covered` (no clouds, the map's own sky); its film of water dries (wet -> 0, 90 s after rain) and
+  HostWeatherFrame::puddles = the Wetness (in 20 s, out 2 min) -> ShadowUniform host_weather_extra.w. HostWeatherFrame::watery() gates
+  the SSR copies, the drops pipeline and OFF_WEATHER (vk_renderer.cpp).
+- map.frag: puddles where the puddle field (the rain's own: wx_fbm 0.16 / m + 0.25 wx_noise 1.3 / m) passes 0.75 + 0.2 (1 - Wetness)^1.5
+  on flat open ground: 1.6 / 4.4 / 8.9 / 20 % at Wetness 1 / 3 / 5 / 10; a damp edge round each (flat ground only), still water.
+  WeatherSystem::puddle_field / puddle_threshold / puddle_at are the same numbers on the CPU: the wheels' spray and the foot splashes only
+  in a puddle (wheels: flat from the plane through three of them).
+- Settings: HostGraphics / HostLighting::Weather `wetness` (0.1..1, 0.3 default); the Weather mod (1.1.0) row Weather Intensity reads
+  **Wetness** while After Rain shows (storage `wetness`, 3); `--weather after_rain,N` sets the Wetness. Menu: HostSettingRow::title_now /
+  shown_title(); OptionsScreen notes the titles the movie was given (note_title) and retitle() writes a changed one into the drawn title
+  fields in place after a change or a Random Weather refresh (the movie's state 50 keeps titles; a state 1 redraw puts the cursor on
+  row 0, seen in a trace). A mods screen that draws rows itself must use shown_title() (the grid does).
+- Checks: ctest -E world_query_candidate 251/251; weather_system (coverage, ramps, spray / foot splashes only in puddles, none on a slope); mods_builtin (the row reads
+  Wetness under After Rain, Right steps it 3 -> 4 and saves, the cursor stays, back to Cloudy reads Weather Intensity); hidden runs at
+  University spawn and a high fixed camera, Wetness 3 and 10, validation 0 (sheet in the CE main session notes, ce-after-rain-wetness.jpg).
+- Not tried: the look in motion by hand, Skate 1 / 2 worlds and custom maps (same shader path as the rain's puddles), the spray in a
+  puddle in a real ride (unit-tested only).
 
 RAM: THE 10 GB WAS THE MAP SHADER'S DRIVER COMPILES AND THE CHALLENGE VAULTS' SCHEMA COPIES (2026-12-08, branch `ram-usage` from CE main
   5dc7969d, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "ram usage is high asf like 10gb if thats needed then explain
@@ -43,7 +173,7 @@ RAM: THE 10 GB WAS THE MAP SHADER'S DRIVER COMPILES AND THE CHALLENGE VAULTS' SC
 - Checks: ctest -E world_query_candidate 251/251; hidden runs before / after: University 80 s mean / max 5.70 / 6.90 -> 3.61 / 3.73 GB; six
   University <-> Industrial trips 5.66 / 7.43 -> 4.07 / 4.73 GB; Skate 1 7.17 / 8.75 -> 5.77 / 6.37 GB; loading screen 1.73 -> 0.99 GB.
 - Kept (needed, explained in PERFORMANCE.md 12): reload district, anim warm, streamed Tex copies, Glow Painter triangles, collision.
-- State: not committed; asking the user to commit and merge into CE main.
+- State: committed 3242ca7d, merged into CE main 67be33d0 (user: "Commit to main"), not pushed.
 
 SKATE 2 TRUCKER CAPS: OPTION 3 (45 RIGHT) NO LONGER STRETCHED (2026-12-08, branch `skate2-hat-45right` from CE main e0965371, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "option 3 on some hats broken", "Hair or head pokes through", "its male option 3
@@ -54,7 +184,7 @@ SKATE 2 TRUCKER CAPS: OPTION 3 (45 RIGHT) NO LONGER STRETCHED (2026-12-08, branc
 - Tools: foreign_cosmetics_tests SKATE3_HAT_STYLES=1 (each hat's Style options in Edit Skater's order) / SKATE3_HAT_MESHES=names.
 - Checks: picture tool before / after on the trucker's five styles (only Option 3 changed); Edit Skater with the user's skater turned
   round on Skate 3's trucker (fine); foreign_cosmetics synthetic check; ctest -E world_query_candidate 250/250.
-- State: not committed; asking the user to commit and merge into CE main.
+- State: committed dbcb405a, merged into CE main 5dc7969d, not pushed.
 
 FULL CHARACTERS: A WHOLE SKATER FROM A GLB, ITS OWN SKELETON, BODY MODS > CHARACTERS, STREAMED ONLINE (2026-12-08, branch
   `full-characters` from CE main 29228afb, worktree ..\.CLAUDE WORKSPACES\skate3-ce-custom-cosmetics; user: "add support for full
@@ -139,6 +269,46 @@ LAUNCHER AUTO-UPDATER FROM GITHUB RELEASES, SIGNED (2026-12-08, branch `launcher
 - Not done: a real GitHub release with a .sig (the next published playtest is the first); Roll back through the GUI (unit-tested only).
 - Video of the update (local fake GitHub): session notes ce-launcher-update.mp4.
 - State: committed on `launcher-updater` (user: "Commit it"); not merged into CE main.
+
+BETTER PARTY PLAY: SCORING BOXES ON / OFF (2026-12-07/08, branch `party-scoring-boxes` from GitHub main 84f0c238, worktree
+  .claude/worktrees/party-scoring-boxes; user: "i want the actual retail scoring boxes to be visable on all the spot battles and 1upx",
+  "just like the courner outline"). Details: research/PARTY_PLAY.md section 31.
+- On: a Spot Battle's own SpotVolumes drawn in the world as cyan outlines (tools/deck_viewer/scoring_boxes.hpp). Off by default, on the
+  mod's page only (user: "i want it in the mod settings"; works in play). Display only: scoring unchanged. Local Party Play only.
+- 1-Ups draw nothing: none of them has a scoring area (their tricks count anywhere).
+- An earlier "lines count anywhere" rule on this branch was removed at the user's word; do not bring it back.
+- skate3_mods_check is built with /bigobj (its one test file passed the object format's section limit).
+- Checks: mods_builtin; hidden runs with pictures: The Kink, Rosalita Park, Grinds of Destiny (box shown), a 1-Up (none), the mod page On / Off by pad
+  and kept after a restart; ctest -E world_query_candidate 250/250. Not run: Skate 1 / Skate 2 spots, DLC spots, switching it mid-battle.
+- State: committed on `party-scoring-boxes` and pushed to GitHub main on the user's word (2026-12-08).
+
+ONLINE: THE MARKER SETS ITSELF IN THE LOBBY (2026-12-08, branch `online-marker-fix` from GitHub main 84f0c238, worktree
+  .claude/worktrees/online-marker-fix; user: "markers don t set when joining a lobby or no after a challenge (they shouldnt set while in
+  a actual challenge) fix", then "Yes, automatically"). Details: research/ONLINE.md "The marker sets itself in the lobby".
+- session_marker.hpp LobbyMark + main.cpp lobby_mark: the marker is set at each online arrival and once a round is over for the player.
+  Never during a challenge; offline, Party Play and career code paths unchanged. Test: session_marker_lobby.
+- Checked: build/game Release, ctest -E world_query_candidate 251/251 (built with env CL=/bigobj: tests/rendering/mods_check.cpp fails with
+  C1128 on this PC's compiler at 84f0c238; party-scoring-boxes and epic-khayyam-1402ff carry the CMake fix uncommitted).
+- Two hidden games, local protocol 19 server, throwaway key, ots_univ_01_ol (Spot Battle): set by itself at the join (host, joiner), after
+  a finished round, a host-ended one, Leave Challenge, and after a move to Downtown; returned to after the join, the leave and the
+  move. Set and use by pad refused in the round. Offline free skate by hand works, no automatic marker; Party Play still refuses it.
+- Host gone mid-round: the guest plays on as host; a scripted press queued during the paused results screen set the marker as the lobby
+  came back, so the automatic one was not seen there (same online_round_over). Not run: the other game types, San Vanelona / San Van,
+  a career challenge, the official server, a real pad.
+- State: committed on `online-marker-fix` and pushed to GitHub main on the user's word (2026-12-08). Only the player's own build matters (no network change).
+
+
+ONLINE: SKATE SCHOOL AND SKATE 1'S SAN VAN AS FREE SKATE LOCATIONS (2026-12-07, branch `online-skate-school` from CE main 795401bc,
+  worktree .claude/worktrees/online-skate-school; user: "there is no skate school location in online", "also add the skate 1
+  freeskate locations aswell"). Details: research/ONLINE.md "Skate School and San Van free skates".
+- Online Challenge Map > Freeskate Locations: Skate School (one row) and San Van (22 spots, with the player's Skate 1). Keys of this
+  port's own: only Community Edition players with this build meet there; no server change.
+- The two-player runs were before the merge of GitHub main 35adf9f9 (protocol 19), on a local protocol 17 server.
+- Checked: skate3_online_places_tests with the game data and Skate 1; hidden two-player runs on a local protocol 17 server (two players
+  see each other at Skate School; the host moves the session on to San Van and Downtown).
+  Two players arrived at all 22 San Van spots without a bail, then at Skate School, and both left with Quit Session.
+- San Van's player slots take free ground around the locator (skate1_free_spawn): a fixed step put player 2 in Zen's wall and on Joel's bench.
+- ctest -E world_query_candidate 250/250 after the merge of GitHub main 35adf9f9.
 
 CLOTH WIGGLE ON THE GAME TICK (2026-12-07, branch `playerlist-fix`, CE main session; user: "wiggle on clothing is frame rate dependent,
   tie it to tickrate").

@@ -78,21 +78,49 @@ int main() {
         fs::create_directories(root);
         {
             const auto all = modding::builtin_mods();
-            check(all.size() == 10 && all[0].id == "clean-replays" && all[1].id == "custom-font" && all[2].id == "custom-logos" &&
-                      all[3].id == "graphics-overhaul" && all[4].id == "hud-colours" && all[5].id == "media-controls" &&
-                      all[6].id == "movable-hud" && all[7].id == "party-play-plus" && all[8].id == "realistic-mod" &&
-                      all[9].id == "weather",
-                  "the game has ten built-in mods (Regular Board Catch and the Skater Trail taken out 2026-12-08)");
-            check(all[0].config_key == "clean_replays" && all[1].config_key == "custom_font" && all[2].config_key == "custom_logos" &&
-                      all[3].config_key == "graphics_overhaul" && all[4].config_key == "hud_colours" &&
-                      all[5].config_key == "media_controls" && all[6].config_key == "movable_hud" && all[7].config_key == "party_play_plus" &&
-                      all[8].config_key == "realistic_mod" && all[9].config_key == "weather",
+            check(all.size() == 11 && all[0].id == "christmas" && all[1].id == "clean-replays" && all[2].id == "custom-font" &&
+                      all[3].id == "custom-logos" && all[4].id == "graphics-overhaul" && all[5].id == "hud-colours" &&
+                      all[6].id == "media-controls" && all[7].id == "movable-hud" && all[8].id == "party-play-plus" &&
+                      all[9].id == "realistic-mod" && all[10].id == "weather",
+                  "the game has eleven built-in mods (Regular Board Catch and the Skater Trail taken out 2026-12-08)");
+            check(all[0].config_key == "christmas" && all[1].config_key == "clean_replays" && all[2].config_key == "custom_font" &&
+                      all[3].config_key == "custom_logos" && all[4].config_key == "graphics_overhaul" && all[5].config_key == "hud_colours" &&
+                      all[6].config_key == "media_controls" && all[7].config_key == "movable_hud" && all[8].config_key == "party_play_plus" &&
+                      all[9].config_key == "realistic_mod" && all[10].config_key == "weather",
                   "each has its on / off key for the launcher's config.ini");
-            check(all[0].default_on && all[1].default_on && all[2].default_on && all[3].default_on && all[4].default_on && !all[5].default_on &&
-                      all[6].default_on && all[7].default_on && !all[8].default_on && all[9].default_on,
+            check(all[0].default_on && all[1].default_on && all[2].default_on && all[3].default_on && all[4].default_on && all[5].default_on &&
+                      !all[6].default_on && all[7].default_on && all[8].default_on && !all[9].default_on && all[10].default_on,
                   "every mod starts on but Media Controls and the Realistic Mod");
             check(modding::mod_id("Graphics_Overhaul") == std::optional<std::string>("graphics-overhaul") && !modding::mod_id("nope"),
                   "--mod takes a mod's id or its config key, any case");
+        }
+        { // ==== christmas ==== the placements file and the hanging wire (skate3/modding/christmas.hpp)
+            namespace xm = modding::christmas;
+            std::vector<std::string> problems;
+            const auto read = xm::parse("format 1\nworld University\ntree 1 2 3 45 1.5\nlights warm\npin 0 5 0\npin 10 5 0 1.02 # a wire\n"
+                                        "pin 12 5 0\nlights nonsense\npin 0 0 0\nbogus line\nworld DownTown\ntree 4 5 6\n", &problems);
+            check(read && read->worlds.size() == 2 && read->find("University") && read->find("University")->trees.size() == 1 &&
+                      read->find("University")->trees[0].yaw == 45.f && read->find("University")->trees[0].scale == 1.5f &&
+                      read->find("University")->strings.size() == 2 && read->find("University")->strings[0].colours == xm::Colours::warm &&
+                      read->find("University")->strings[0].pins.size() == 3 && read->find("University")->strings[0].pins[1].slack == 1.02f &&
+                      read->find("University")->strings[0].pins[2].slack == xm::kDefaultSlack && read->find("DownTown")->trees[0].scale == 1.f,
+                  "a placements file gives each world its trees and strings of lights, pin by pin");
+            check(problems.size() == 2, "an unknown colour and an unknown line are reported, the rest is read");
+            check(!xm::parse("format 2\nworld X\n"), "a file of another format is not read as placements");
+            const auto again = xm::parse(xm::write(*read));
+            check(again && xm::write(*again) == xm::write(*read), "written placements read back the same");
+            const auto wire = xm::catenary({0.f, 5.f, 0.f}, {10.f, 5.f, 0.f}, 1.02f, 400);
+            float length = 0.f, lowest = 5.f;
+            for (std::size_t i = 1; i < wire.size(); ++i) {
+                const float dx = wire[i][0] - wire[i - 1][0], dy = wire[i][1] - wire[i - 1][1];
+                length += std::sqrt(dx * dx + dy * dy);
+                lowest = std::min(lowest, wire[i][1]);
+            }
+            check(wire.front()[1] == 5.f && wire.back()[1] == 5.f && std::abs(length - 10.2f) < .01f && std::abs(lowest - 4.128f) < .01f,
+                  "a wire 2 % longer than its 10 m span hangs from both pins with its length, 0.87 m deep in the middle");
+            const auto uneven = xm::catenary({0.f, 5.f, 0.f}, {10.f, 8.f, 0.f}, 1.02f, 64);
+            check(std::abs(uneven.back()[1] - 8.f) < 1e-4f && uneven[32][1] < 6.5f, "a wire between pins of different heights still meets both");
+            check(xm::along(wire, .3f).size() == 34, "bulbs hang every 30 cm along the wire");
         }
 
         std::vector<fs::path> imported_logos;
@@ -151,6 +179,21 @@ int main() {
         mm.set_enabled("media-controls", false);
         check(!mm.is_running("media-controls") && read(priv / "mods.txt").find("media-controls") == std::string::npos,
               "switched off again, it stops and mods.txt no longer names it (off is its default)");
+        // ---- Better Party Play's Scoring Boxes row: Off / On, kept in the mod's storage
+        {
+            const auto boxes = [] {
+                const auto& all = assets::host_settings();
+                const int at = all.find("core:mods/party-play-plus");
+                if (at >= 0) for (const auto& r : all.screens[static_cast<std::size_t>(at)].rows) if (r.title == "Scoring Boxes") return r;
+                throw std::runtime_error("no Scoring Boxes row on Better Party Play's page");
+            };
+            check(boxes().text() == "Off", "Better Party Play: Scoring Boxes is off with nothing saved");
+            boxes().change(1);
+            check(boxes().text() == "On" && read(priv / "mod-data" / "party-play-plus" / "storage.txt").find("show_boxes\tb:1") != std::string::npos,
+                  "switched on, it is saved as the mod's flag");
+            boxes().change(1);
+            check(boxes().text() == "Off", "and back off");
+        }
         // ---- Realistic Mod: off by default (the request is stock), on = its saved settings asked of the game, off = stock again
         check(!info("realistic-mod").enabled && !info("realistic-mod").loaded && !modding::realistic_request().on &&
                   !modding::realistic_request().changes_physics(),
@@ -803,6 +846,25 @@ int main() {
         check(std::abs(render::host_lighting().weather.intensity - 0.6f) < 1e-4f && render::host_lighting().weather.kind == 4,
               "Right on Weather Intensity: 6 of 10 (Cloudy)");
         press(assets::FeInput::left);
+        // After Rain (2026-12-08): the row reads Wetness, its own value (3 by default), the intensity kept; the row count stays
+        check(has(u"Weather Intensity") && !has(u"Wetness"), "Cloudy: the row reads Weather Intensity");
+        press(assets::FeInput::up); // Weather
+        press(assets::FeInput::right); // After Rain
+        print_shown("on After Rain");
+        check(render::host_lighting().weather.kind == 6 && has(u"Wetness") && !has(u"Weather Intensity") &&
+                  std::abs(render::host_lighting().weather.wetness - 0.3f) < 1e-4f,
+              "After Rain: the Weather Intensity row reads Wetness (3 of 10 by default)");
+        press(assets::FeInput::down); // Wetness
+        press(assets::FeInput::right);
+        check(std::abs(render::host_lighting().weather.wetness - 0.4f) < 1e-4f && std::abs(render::host_lighting().weather.intensity - 0.5f) < 1e-4f &&
+                  weather_storage().find("wetness\tn:4") != std::string::npos,
+              "Right on Wetness: 4 of 10, published and saved, the intensity kept");
+        press(assets::FeInput::up); // Weather
+        press(assets::FeInput::left); // Cloudy
+        check(render::host_lighting().weather.kind == 4 && has(u"Weather Intensity") && !has(u"Wetness") &&
+                  std::abs(render::host_lighting().weather.wetness - 0.4f) < 1e-4f,
+              "back to Cloudy: Weather Intensity again, the Wetness kept");
+        press(assets::FeInput::down); // Weather Intensity
         press(assets::FeInput::down); // Random Weather
         press(assets::FeInput::right); // On: a weather picked now
         pump();
@@ -1898,6 +1960,77 @@ int main() {
             check(assets::host_graphics().sun_temperature_kelvin == 2000 &&
                   assets::host_graphics().lamp_temperature_kelvin == 12000,
                   "both Kelvin choices reload from their own saved settings");
+        }
+
+        // ---- ==== plugins ==== a mod from an installed pack (a plugin mod, PackMod): on the Mods list only while the game has its pack,
+        // its rows on its page, each pick saved in its storage and handed to its code
+        {
+            const fs::path pdir = root / "pack-mods";
+            const auto listed = [](const std::string& title) {
+                for (const auto& s : assets::host_settings().screens)
+                    if (s.id == "mods")
+                        for (const auto& r : s.rows) if (r.title == title) return true;
+                return false;
+            };
+            const auto page_of = [](const std::string& id) -> const assets::HostSettingsScreen* {
+                for (const auto& s : assets::host_settings().screens) if (s.id == id) return &s;
+                return nullptr;
+            };
+            std::vector<std::pair<std::string, int>> picks;
+            const auto make_pack = [&] {
+                modding::PackMod pack;
+                pack.info.id = "first-person-bhop";
+                pack.info.name = "First Person Bhop";
+                pack.info.version = "1.0.0";
+                pack.info.author = "Skate 3 Community Edition";
+                pack.info.default_on = false;
+                pack.settings.push_back({"style", "Movement", {"Half-Life 2 / Portal", "CS:GO"}, 1});
+                pack.settings.push_back({"auto_hop", "Auto Hop", {"Off", "On"}, 1});
+                pack.changed = [&](const std::string& key, int index) { picks.emplace_back(key, index); };
+                return pack;
+            };
+            {
+                modding::ModManager none(pdir);
+                none.load_all();
+                check(!listed("First Person Bhop") && !listed("First Person Bhop (Off)") && !page_of("first-person-bhop"),
+                      "without its pack a plugin mod is not on the Mods list");
+            }
+            {
+                modding::ModManager with(pdir);
+                with.add_pack_mod(make_pack());
+                with.add_pack_mod(make_pack()); // (a second pack with the same id is ignored)
+                with.load_all();
+                std::vector<std::string> ids;
+                for (const auto& m : with.mods()) ids.push_back(m.id);
+                const auto at = std::find(ids.begin(), ids.end(), "first-person-bhop");
+                check(std::count(ids.begin(), ids.end(), "first-person-bhop") == 1 && at != ids.begin() && *(at - 1) == "custom-logos" &&
+                          *(at + 1) == "graphics-overhaul",
+                      "with its pack it is listed once, in id order between Custom Logos and Graphics Overhaul");
+                check(listed("First Person Bhop (Off)") && !with.is_running("first-person-bhop") && picks.empty(),
+                      "off until switched on: its code is told nothing yet");
+                with.set_enabled("first-person-bhop", true);
+                check(with.is_running("first-person-bhop") && listed("First Person Bhop") &&
+                          picks == std::vector<std::pair<std::string, int>>{{"style", 1}, {"auto_hop", 1}},
+                      "switched on: each row's pick handed to its code (the defaults: CS:GO, Auto Hop On)");
+                const auto* page = page_of("first-person-bhop");
+                check(page && page->rows.size() == 5 && page->rows[0].title == "Enabled" && page->rows[1].title == "Movement" &&
+                          page->rows[1].text() == "CS:GO" && page->rows[2].title == "Auto Hop" && page->rows[3].title == "Version" &&
+                          page->rows[4].title == "By Skate 3 Community Edition",
+                      "its page: Enabled, its rows, Version, By");
+                page->rows[1].change(1);
+                check(picks.back() == std::pair<std::string, int>("style", 0) && page->rows[1].text() == "Half-Life 2 / Portal" &&
+                          read(pdir / "mod-data" / "first-person-bhop" / "storage.txt").find("style\tn:0") != std::string::npos,
+                      "a pick is saved in its storage and handed to its code");
+            }
+            picks.clear();
+            {
+                modding::ModManager again(pdir);
+                again.add_pack_mod(make_pack());
+                again.load_all();
+                check(again.is_running("first-person-bhop") && read(pdir / "mods.txt").find("on first-person-bhop") != std::string::npos &&
+                          std::find(picks.begin(), picks.end(), std::pair<std::string, int>("style", 0)) != picks.end(),
+                      "the next start: switched on again (local mods.txt) with its saved pick");
+            }
         }
 
         cleanup();

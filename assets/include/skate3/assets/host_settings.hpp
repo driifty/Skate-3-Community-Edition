@@ -15,6 +15,10 @@ namespace skate3::assets {
 
 struct HostSettingRow {
     std::string title;
+    // HOST: a title that follows a setting (the Weather mod's Weather Intensity row reads "Wetness" under After Rain): read in place of
+    // `title` each time the menu shows the row's values (the value refresh keeps the cursor where it is; the row count stays the same)
+    std::function<std::string()> title_now;
+    std::string shown_title() const { return title_now ? title_now() : title; }
     bool slider = false;                   // retail `slider` (shown 0..10 as 0..100 %), else `selector`
     std::string opens;                     // "owner/id" of a screen: the row is an `option` that opens it (no value)
     bool label = false;                    // plain text: drawn greyed out (the menu's disabled-item look), cannot be highlighted

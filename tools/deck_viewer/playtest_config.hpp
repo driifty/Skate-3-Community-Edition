@@ -189,8 +189,8 @@ struct Config {
 };
 
 // ==== mods ==== the [mods] keys: one per mod built into the game (skate3::modding::builtin_mods' config_key).
-inline constexpr std::array<std::string_view, 10> mod_keys{"graphics_overhaul", "hud_colours", "custom_logos", "clean_replays",
-                                                           "party_play_plus", "media_controls", "realistic_mod", "weather",
+inline constexpr std::array<std::string_view, 11> mod_keys{"graphics_overhaul", "hud_colours", "custom_logos", "clean_replays",
+                                                           "party_play_plus", "media_controls", "realistic_mod", "weather", "christmas",
                                                            "movable_hud", "custom_font"};
 
 // ==== speed wobble ==== the [dev] tuning ranges (HOST; 1 / 0 / 1 = TU3).
@@ -318,6 +318,8 @@ inline const char* default_text =
     "# Weather: snow, rain and thunderstorms, cloudy and sunny days, or Random Weather (another every few minutes; Game Settings\n"
     "# > Mods > Weather). Needs the Graphics Overhaul on and the Weather pack.\n"
     "weather = on\n"
+    "# Christmas: Christmas trees and strings of hanging lights around the world, from the Christmas pack (Christmas.sce).\n"
+    "christmas = on\n"
     "# Movable HUD: move and size every part of the gameplay HUD (Game Settings > Mods > Movable HUD > Edit Layout); layouts\n"
     "# Retail (the game's own, where it starts), Minimal, Streamer and three of your own.\n"
     "movable_hud = on\n"

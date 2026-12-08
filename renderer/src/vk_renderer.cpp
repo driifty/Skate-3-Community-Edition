@@ -362,7 +362,7 @@ struct ShadowUniform {
     float host_weather_tracks[4]; // the wheels' tracks (map binding 23, wrapped): the square's origin X / Z, 1 / its size (m), 1 = live
     float host_weather_print[4];  // the shoe print (binding 24): x the width, y the length its texture covers (m), z its depth, w 1 = loaded
     float host_weather_prints[256][4]; // the footprints (the track map's G): centre X / Z, heading (rad about +y from +z), 1 left / -1 right
-    float host_weather_extra[4];  // x how much falls (host_weather.y is the sky's weight), y how broken the cloud deck is (0 one deck, 1 scattered), z a sunny sky's saturation
+    float host_weather_extra[4];  // x how much falls (host_weather.y is the sky's weight), y how broken the cloud deck is (0 one deck, 1 scattered), z a sunny sky's saturation, w After Rain's puddles
 };
 static_assert(sizeof(ShadowUniform) <= shadow_uniform_stride);
 // ==== weather ==== weather_fall.vert / weather_bolt.vert's block (renderer/shaders/weather.glsl, std140)
@@ -1219,6 +1219,12 @@ struct VulkanRenderer::Impl {
     std::array<Buffer, frames_in_flight> sorted_blend{};  // host-coherent, rewritten after its fence
     Buffer map_vertices, map_indices, map_materials;
     Buffer prop_vertices, prop_indices; // object dropper props (upload_dynamic_props)
+    Buffer decor_vertices, decor_indices; // ==== christmas ==== the decorations (upload_decorations)
+    std::vector<DecorationPart> decor_parts; // each tree / wire with its bulbs: its index range and bounds
+    using DecorRuns = std::vector<std::pair<std::uint32_t, std::uint32_t>>; // (first index, count), adjacent parts merged
+    DecorRuns decor_scene_runs;               // this frame's parts in the view (the frame's cull)
+    std::array<DecorRuns, 3> decor_tile_runs; // this frame's casters in each near shadow tile
+    DecorRuns decor_casters;                  // every caster (the far tiles)
     std::uint32_t prop_caster_indices = 0; // the leading prop indices that cast (skate.Park pieces after them do not)
     DynamicPropRanges prop_ranges;         // skate.Park item-state techniques (clamped to the index count at upload)
     std::uint32_t map_opaque_indices = 0, map_blend_indices = 0;
@@ -3030,7 +3036,7 @@ struct VulkanRenderer::Impl {
     void fit_weather_frame(const FrameParams& p, bool offscreen) {
         weather_occl_draw = false;
         weather_now = offscreen || !map_set || !p.show_map || p.map_view != MapView::lit || !weather_ubo_mapped || (weather_ab && ab_off) ? HostWeatherFrame{} : host_weather();
-        const bool ground = weather_now.amount > 0.f || weather_now.snow > 0.f || weather_now.wet > 0.f;
+        const bool ground = weather_now.amount > 0.f || weather_now.snow > 0.f || weather_now.watery();
         if (!(ground || weather_now.overcast > 0.f || weather_now.sunshine > 0.f)) weather_now = {};
         if (weather_now.snow <= 0.f && weather_tracks.placed()) { // melted: its tracks and prints with it
             weather_tracks.clear();
@@ -3070,7 +3076,7 @@ struct VulkanRenderer::Impl {
                 weather_tracks.footprint(f.centre, f.heading, static_cast<std::uint8_t>(id));
             }
         }
-        if (weather_now.wet > 0.f && (weather_prev_size.width != render_size.width || weather_prev_size.height != render_size.height) &&
+        if (weather_now.watery() && (weather_prev_size.width != render_size.width || weather_prev_size.height != render_size.height) &&
             render_size.width && render_size.height) {
             // the wet ground's reflections need the previous picture at the internal size: made when the ground first gets wet (16 x 16
             // placeholders until then: no memory while it is dry) and again after a resize
@@ -3208,7 +3214,7 @@ struct VulkanRenderer::Impl {
         weather_splash_count[frame] = 0;
         weather_track_copies[frame].clear();
         const HostWeatherFrame& w = weather_now;
-        if (!(w.amount > 0.f || w.snow > 0.f || w.wet > 0.f || w.overcast > 0.f || w.sunshine > 0.f)) return;
+        if (!(w.amount > 0.f || w.snow > 0.f || w.watery() || w.overcast > 0.f || w.sunshine > 0.f)) return;
         // the wheels' tracks: the rectangles changed since the last upload, packed into this slot's staging buffer (copied in before the
         // scene pass: record_weather_tracks)
         if (weather_tracks_full && weather_tracks.placed() && weather_track_mapped[frame]) {
@@ -3279,6 +3285,7 @@ struct VulkanRenderer::Impl {
         u.host_weather_extra[0] = a;
         u.host_weather_extra[1] = std::clamp(w.broken, 0.f, 1.f);
         u.host_weather_extra[2] = shine * (1.f - night) * (0.6f + 0.4f * i); // a sunny day's deeper blue sky
+        u.host_weather_extra[3] = std::clamp(w.puddles, 0.f, 1.f); // After Rain's puddles on ground that has dried
         for (std::size_t c = 0; c < 3; ++c) u.host_weather_flash[c] = w.flash_dir[c];
         if (weather_occl.valid) {
             u.host_weather_occl[0] = weather_occl.x - weather_occlusion_half;
@@ -6639,6 +6646,8 @@ struct VulkanRenderer::Impl {
         destroy(map_vertices);
         ++map_geometry_generation; world_shadow_kept.valid = false; // ==== performance ==== the world shadow map's geometry
         destroy(prop_vertices); destroy(prop_indices);
+        destroy(decor_vertices); destroy(decor_indices); // ==== christmas ====
+        decor_parts.clear(); decor_scene_runs.clear(); decor_casters.clear(); for (auto& t : decor_tile_runs) t.clear();
         release_pending_uploads();
         for (auto& b : board_vertices) destroy(b);
         board_stale.fill(true);
@@ -7959,7 +7968,7 @@ struct VulkanRenderer::Impl {
         if (!(water & 32u)) off |= fine_waves;
         if (!(water & 64u)) off |= crest;
         if (u.host_water[3] & 1u) off |= programs; // ==== performance mode ==== no translated world program runs (host_water.w)
-        if (u.host_weather[1] <= 0.f && u.host_weather_ground[0] <= 0.f && u.host_weather_ground[1] <= 0.f) off |= weather; // ==== weather ==== host_weather.y
+        if (u.host_weather[1] <= 0.f && u.host_weather_ground[0] <= 0.f && u.host_weather_ground[1] <= 0.f && u.host_weather_extra[3] <= 0.f) off |= weather; // ==== weather ==== host_weather.y
         return off;
     }
     // Before draw_scene records: this frame's variant when it is compiled, else the base set (and the variant's compile starts). A
@@ -8941,6 +8950,64 @@ struct VulkanRenderer::Impl {
                 for (auto& t : actor_excluded_tile) std::sort(t.begin(), t.end(), by_first);
             }
         }
+        { // ==== christmas ==== each decoration (a tree, a wire with its bulbs) outside the scene frustum (HOST 0.5 m guard) leaves the
+          // scene pass, and a tree outside a near tile's x / y planes leaves that tile, as the living-world instances above
+            const auto add_range = [](DecorRuns& to, std::uint32_t first, std::uint32_t count) {
+                if (!to.empty() && to.back().first + to.back().second == first) to.back().second += count;
+                else to.push_back({first, count});
+            };
+            const auto add = [&](DecorRuns& to, const DecorationPart& d) { add_range(to, d.first, d.count); };
+            const auto add_caster = [&](DecorRuns& to, const DecorationPart& d) {
+                if (d.shadow_count) add_range(to, d.shadow_first, d.shadow_count); else add(to, d);
+            };
+            decor_scene_runs.clear();
+            for (auto& t : decor_tile_runs) t.clear();
+            if (!decor_parts.empty()) {
+                std::array<ViewFrustum, 3> tiles{};
+                for (std::size_t k = 0; k < 3; ++k) {
+                    tiles[k] = view_frustum(p.shadows.caster_view_projection[k], {});
+                    tiles[k].planes[4] = tiles[k].planes[5] = {0.f, 0.f, 0.f, 1.f};
+                }
+                // HOST performance: the trees in view nearest first (distance to the box), so the depth test drops the alpha-tested
+                // branch cards of a tree hidden behind a nearer one before they are shaded (64 trees filling a 1440p view, in-process
+                // A/B 2026-12-06: 3.1 ms of decoration drawing in file order, 1.3 ms nearest first). The wires (opaque, never cut out)
+                // keep their order after them, so neighbouring ones join into one draw (the pack's 700 wires a district).
+                static thread_local std::vector<std::pair<float, const DecorationPart*>> in_view;
+                static thread_local std::vector<const DecorationPart*> wires_in_view;
+                in_view.clear();
+                wires_in_view.clear();
+                const Vec3 eye = p.camera_position;
+                for (const auto& d : decor_parts) {
+                    const Vec3 lo{d.minimum[0], d.minimum[1], d.minimum[2]}, hi{d.maximum[0], d.maximum[1], d.maximum[2]};
+                    const bool seen = !frame_cull || box_in_frustum(view, lo, hi, .5f);
+                    if (seen && !d.caster) wires_in_view.push_back(&d);
+                    else if (seen) {
+                        const float dx = std::max({lo.x - eye.x, 0.f, eye.x - hi.x}), dy = std::max({lo.y - eye.y, 0.f, eye.y - hi.y}),
+                                    dz = std::max({lo.z - eye.z, 0.f, eye.z - hi.z});
+                        in_view.push_back({dx * dx + dy * dy + dz * dz, &d});
+                    }
+                    if (d.caster)
+                        for (std::size_t k = 0; k < 3; ++k)
+                            if (!frame_cull || box_in_frustum(tiles[k], lo, hi, .5f)) add_caster(decor_tile_runs[k], d);
+                }
+                std::stable_sort(in_view.begin(), in_view.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
+                for (const auto& [squared, d] : in_view) add(decor_scene_runs, *d);
+                for (const auto* d : wires_in_view) add(decor_scene_runs, *d);
+            }
+            // HOST diagnostic (SKATE3_DECOR_TRACE=1): the indices drawn in the scene and in each near tile, whenever they change
+            static const bool trace = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_DECOR_TRACE") == 0 && v && *v != '0'; std::free(v); return on; }();
+            if (trace) {
+                const auto total = [](const DecorRuns& runs) { std::uint32_t n = 0; for (const auto& r : runs) n += r.second; return n; };
+                static std::array<std::uint32_t, 5> last{~0u, ~0u, ~0u, ~0u, ~0u};
+                const std::array<std::uint32_t, 5> now{total(decor_scene_runs), total(decor_tile_runs[0]), total(decor_tile_runs[1]),
+                                                       total(decor_tile_runs[2]), decor_indices.count};
+                if (now != last) {
+                    std::printf("DECOR_DRAW frame %llu: %u of %u indices in view, casters in tiles %u / %u / %u (%zu parts)\n",
+                                static_cast<unsigned long long>(checkpoint_frame), now[0], now[4], now[1], now[2], now[3], decor_parts.size());
+                    last = now;
+                }
+            }
+        }
         if (p.show_map && map_opaque_indices) {
             // HOST performance: a map of HOST blocks (a custom map: no TU3 islands) is drawn nearest first (ClusterCullOptions::
             // front_to_back): its export order put walls in front of ground drawn later, three fragments shaded per pixel
@@ -9125,7 +9192,8 @@ struct VulkanRenderer::Impl {
             before.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
             vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &before, 0, nullptr, 0, nullptr);
             for (auto& c : pending_copies) { // a copy for a buffer replaced since (a later upload) is dropped
-                if (c.target == prop_vertices.buffer || c.target == prop_indices.buffer) {
+                if (c.target == prop_vertices.buffer || c.target == prop_indices.buffer ||
+                    c.target == decor_vertices.buffer || c.target == decor_indices.buffer) { // (and the christmas decorations')
                     const VkBufferCopy region{0, 0, c.size};
                     vkCmdCopyBuffer(cb, c.staging.buffer, c.target, 1, &region);
                 }
@@ -9196,6 +9264,16 @@ struct VulkanRenderer::Impl {
                     if (!run.cull_back && !alpha) run.cull_back = true; // as before without the alpha pass: one FRONT-culled draw
                     draw_caster_run(c, run, alpha, frame_offset);
                 }
+                vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, shadow_caster_pipeline);
+            }
+            const auto& decor_runs = tile < 3 ? decor_tile_runs[tile] : decor_casters; // ==== christmas ==== the trees in this tile cast
+            if (!park_near && decor_indices.count && decor_vertices.count && !decor_runs.empty()) {
+                vkCmdBindVertexBuffers(c, 0, 1, &decor_vertices.buffer, &origin);
+                vkCmdBindIndexBuffer(c, decor_indices.buffer, 0, VK_INDEX_TYPE_UINT32);
+                // two-sided, alpha-tested (the needle cards): the alphatest caster pass; without it one FRONT-culled draw
+                const VkPipeline alpha = shadow_alpha_solid() ? VK_NULL_HANDLE : shadow_alpha_caster_pipeline();
+                const std::uint32_t frame_offset = static_cast<std::uint32_t>(frame * shadow_uniform_stride);
+                for (const auto& [first, count] : decor_runs) draw_caster_run(c, CullRun{first, count, !alpha}, alpha, frame_offset);
                 vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, shadow_caster_pipeline);
             }
         }, [&](VkCommandBuffer c, std::uint32_t) {
@@ -9458,7 +9536,7 @@ struct VulkanRenderer::Impl {
         const bool park_post = park_post_on(p);
         const bool ambient_occlusion = ao_on(p, park_post); // HOST: the Skater XL maps' AO reads the depth after the pass
         // ==== weather ==== the wet ground reflects the previous frame's picture: this pass's picture and depth are copied after it
-        const bool weather_ssr = !offscreen && weather_now.wet > 0.f && weather_prev_colour && p.map_view == MapView::lit && !(weather_parts_off() & 8u) &&
+        const bool weather_ssr = !offscreen && weather_now.watery() && weather_prev_colour && p.map_view == MapView::lit && !(weather_parts_off() & 8u) &&
                                  (!msaa_image || park_depth_image);
         if (!park_post) park_prev_valid = false; // the blur matrices restart from a still camera when set 286 resumes
         if (park_post || ambient_occlusion || weather_ssr) {
@@ -9628,6 +9706,14 @@ struct VulkanRenderer::Impl {
                         vkCmdSetCullMode(cb, VK_CULL_MODE_NONE);
                         vkCmdDrawIndexed(cb, pr.foreground_first - pr.highlight_first, 1, pr.highlight_first, 0, 0);
                     }
+                    vkCmdBindVertexBuffers(cb, 0, 1, &map_vertices.buffer, &zero);
+                    vkCmdBindIndexBuffer(cb, map_indices.buffer, 0, VK_INDEX_TYPE_UINT32);
+                }
+                if (decor_indices.count && decor_vertices.count && !decor_scene_runs.empty()) { // ==== christmas ==== the decorations in view, unculled faces (two-sided cards)
+                    vkCmdBindVertexBuffers(cb, 0, 1, &decor_vertices.buffer, &zero);
+                    vkCmdBindIndexBuffer(cb, decor_indices.buffer, 0, VK_INDEX_TYPE_UINT32);
+                    vkCmdSetCullMode(cb, VK_CULL_MODE_NONE);
+                    for (const auto& [first, count] : decor_scene_runs) vkCmdDrawIndexed(cb, count, 1, first, 0, 0);
                     vkCmdBindVertexBuffers(cb, 0, 1, &map_vertices.buffer, &zero);
                     vkCmdBindIndexBuffer(cb, map_indices.buffer, 0, VK_INDEX_TYPE_UINT32);
                 }
@@ -10653,6 +10739,7 @@ struct VulkanRenderer::Impl {
             destroy(collision);
             destroy(lines);
             destroy(prop_vertices); destroy(prop_indices);
+            destroy(decor_vertices); destroy(decor_indices); // ==== christmas ====
             release_pending_uploads();
             destroy(readback);
             if (collision_pipeline) vkDestroyPipeline(device, collision_pipeline, nullptr);
@@ -10790,6 +10877,31 @@ void VulkanRenderer::upload_dynamic_props(std::span<const assets::SkateVertex> v
         if (i[k] < v.size()) for (std::size_t c = 0; c < 3; ++c) if (i[k + c] < v.size()) impl_->prop_referenced[i[k + c]] = 1;
     impl_->upload_deferred(impl_->prop_vertices, v.data(), v.size_bytes(), static_cast<std::uint32_t>(v.size()), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
     impl_->upload_deferred(impl_->prop_indices, i.data(), i.size_bytes(), static_cast<std::uint32_t>(i.size()), VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
+}
+void VulkanRenderer::upload_decorations(std::span<const assets::SkateVertex> v, std::span<const std::uint32_t> i,
+                                        std::span<const DecorationPart> parts) {
+    auto& m = *impl_;
+    m.decor_parts.clear();
+    m.decor_casters.clear();
+    m.decor_scene_runs.clear();
+    for (auto& t : m.decor_tile_runs) t.clear();
+    if (v.empty() || i.empty()) { // none: the buffers go at the next frame boundary (as an empty prop upload)
+        m.upload_deferred(m.decor_vertices, nullptr, 0, 0, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+        m.upload_deferred(m.decor_indices, nullptr, 0, 0, VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
+        return;
+    }
+    for (auto d : parts) { // (a part past the indices is left out; a shadow range past them casts with the part)
+        if (!d.count || std::size_t{d.first} + d.count > i.size()) continue;
+        if (std::size_t{d.shadow_first} + d.shadow_count > i.size()) d.shadow_count = 0;
+        m.decor_parts.push_back(d);
+        if (!d.caster) continue;
+        const std::uint32_t first = d.shadow_count ? d.shadow_first : d.first, count = d.shadow_count ? d.shadow_count : d.count;
+        auto& runs = m.decor_casters;
+        if (!runs.empty() && runs.back().first + runs.back().second == first) runs.back().second += count;
+        else runs.push_back({first, count});
+    }
+    m.upload_deferred(m.decor_vertices, v.data(), v.size_bytes(), static_cast<std::uint32_t>(v.size()), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+    m.upload_deferred(m.decor_indices, i.data(), i.size_bytes(), static_cast<std::uint32_t>(i.size()), VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
 }
 bool VulkanRenderer::update_dynamic_prop_vertices(std::uint32_t first, std::span<const assets::SkateVertex> v) {
     auto& m = *impl_;

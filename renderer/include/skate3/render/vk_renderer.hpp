@@ -48,6 +48,15 @@ struct DynamicPropRanges {
     std::uint32_t ghost_first = ~0u;
 };
 
+// ==== christmas ==== one decoration of upload_decorations (a tree, a wire with its bulbs): its index range and world bounds (HOST).
+struct DecorationPart {
+    std::uint32_t first = 0, count = 0;
+    std::array<float, 3> minimum{}, maximum{};
+    bool caster = false; // casts into the shadow cascades (the trees)
+    // the indices it casts with (a lighter copy of the part: christmas_pack.hpp Decor::tree_shadow_indices); 0 = casts with first / count
+    std::uint32_t shadow_first = 0, shadow_count = 0;
+};
+
 // Full-screen FE blur applied to the 3D scene before the UI (retail render manager
 // blur: radius in i_BlurRadius units, tint multiplied in by each of the two passes).
 // masked (RenderMan+0xDDE, PostFX 0x827F7270 +0xCDE): `hBlurMasked` (blur_hBlurMaskedPS: the stencil-128 pixels keep the unblurred,
@@ -395,6 +404,12 @@ public:
     // start of the next frame's command buffer behind pipeline barriers: no device wait, no reallocation (the skate.Park editor's held
     // items moving). False (nothing queued) when the range is outside that upload or too much is queued: upload again instead.
     bool update_dynamic_prop_vertices(std::uint32_t first, std::span<const assets::SkateVertex>);
+    // ==== christmas ==== The Christmas decorations of the world (tools/deck_viewer/christmas_pack.hpp): opaque world geometry like the
+    // dynamic props (map pipeline, the visual map's materials, drawn after the props), in a buffer of their own so the dropper's frequent
+    // prop uploads never copy them. Replaced whole on each call (empty: none); cleared with the visual map. Each part (a tree, a wire with
+    // its bulbs) is drawn only when its bounds are in the view, and a caster part (a tree) casts only into the near shadow tiles its
+    // bounds touch (as the living-world instances: frame culling on).
+    void upload_decorations(std::span<const assets::SkateVertex>, std::span<const std::uint32_t> indices, std::span<const DecorationPart> parts);
     // Uploads visual map geometry, materials and RGBA8 mip-0 textures; mips are
     // generated on the GPU with a box filter (approximation: original mips are
     // not in the .skate intermediate). Texture ids are one-based; slot 0 = white.

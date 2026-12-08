@@ -896,7 +896,7 @@ std::optional<OptionsScreen::Grid> OptionsScreen::grid() const {
     for (int i = 0; i < count; ++i) {
         const auto& row = screen->rows[static_cast<std::size_t>(i)];
         GridCell cell;
-        cell.title = row.title;
+        cell.title = row.shown_title();
         cell.selected = i == std::clamp(grid_selection_, 0, count - 1);
         if (!row.opens.empty() || row.label || row.activate) cell.plain = true;
         else if (row.slider && row.number) { cell.value = std::to_string(std::clamp(row.number(), 0, 10) * 10) + "%"; cell.arrows = true; }
@@ -1100,7 +1100,7 @@ void OptionsScreen::update(double seconds) {
         queue_state(1);
     } else if (host.values_revision != host_values_revision_ && RetailScreen::is_open()) {
         host_values_revision_ = host.values_revision;
-        if (screen_ >= kHostScreen && screen_ < kHostEntry) queue_state(50); // the values again, the cursor kept
+        if (screen_ >= kHostScreen && screen_ < kHostEntry) { queue_state(50); retitle(); } // the values again (and a title that follows them), the cursor kept
     }
 }
 void OptionsScreen::render(std::vector<render::UiVertex>& v, std::vector<render::UiBatch>& b) const {
@@ -1170,6 +1170,44 @@ int OptionsScreen::row_at(int index) const {
     if (i < after + n) return kHostEntry + listed[i - after];
     return at(i - n);
 }
+std::vector<std::string> OptionsScreen::host_titles() const {
+    std::vector<std::string> out;
+    const auto& host = host_settings();
+    if (screen_ < kHostScreen || screen_ >= kHostEntry) return out;
+    const auto k = static_cast<std::size_t>(screen_ - kHostScreen);
+    if (k < host.screens.size()) for (const auto& r : host.screens[k].rows) out.push_back(r.shown_title());
+    return out;
+}
+void OptionsScreen::note_title(int index, const std::string& title) {
+    if (index < 0) return;
+    if (titles_screen_ != screen_ || index == 0) { titles_drawn_.clear(); titles_screen_ = screen_; } // (the movie asks 0, 1, .. in order)
+    if (titles_drawn_.size() <= static_cast<std::size_t>(index)) titles_drawn_.resize(static_cast<std::size_t>(index) + 1);
+    titles_drawn_[static_cast<std::size_t>(index)] = title;
+}
+void OptionsScreen::retitle() {
+    if (titles_screen_ != screen_ || !player()) return;
+    const auto now = host_titles();
+    for (std::size_t i = 0; i < now.size() && i < titles_drawn_.size(); ++i) {
+        const std::string old = titles_drawn_[i];
+        if (old.empty() || old == now[i]) continue;
+        titles_drawn_[i] = now[i];
+        // only a title no other row of the screen shows (the movie's title fields are found by their text)
+        if (std::count(titles_drawn_.begin(), titles_drawn_.end(), old) != 0) continue;
+        if (std::count(now.begin(), now.end(), old) != 0) continue;
+        if (const auto k = static_cast<std::size_t>(screen_ - kHostScreen); k < host_settings().screens.size() && host_settings().screens[k].title == old) continue;
+        std::u16string wide_old = literal_utf16(old), wide_new = literal_utf16(now[i]);
+        wide_old.erase(0, 1);
+        wide_new.erase(0, 1);
+        const std::string raw = "#" + now[i];
+        // (the instances are the player's own, mutable: the walk is const only)
+        const auto walk = [&](auto& self, const AptInstance& at) -> void {
+            if (at.is_text() && at.text() == wide_old) const_cast<AptInstance&>(at).set_field_text(raw, wide_new, "script");
+            at.for_each_child([&](const AptInstance& c) { self(self, c); });
+        };
+        walk(walk, player()->root());
+        events.push_back("GameSettings host row " + old + " retitled " + now[i]);
+    }
+}
 const HostSettingRow* OptionsScreen::host_row_of(int row) const {
     const auto& host = host_settings();
     if (row >= kHostRow) {
@@ -1238,6 +1276,7 @@ void OptionsScreen::change(int row, int direction) { // ReceiveInput 0x8260C258,
         if (change) change(direction);
         events.push_back("GameSettings host row " + title + " changed");
         queue_state(50);
+        retitle(); // (a row whose title follows the setting just changed: the Weather mod's Weather Intensity / Wetness)
         return;
     }
     switch (row) {
@@ -1361,7 +1400,7 @@ std::optional<AptValue> OptionsScreen::native(std::string_view object, std::stri
     if (const auto* r = host_row_of(row); r && (r->activate || r->typed)) { // HOST: a row that acts on A, or a typed value: retail `option`
         // a typed value is a `selector` (its value under the title, refreshed in place like the other values); an action an `option`
         if (method == "GameSettings_GetOptionType") return AptValue::of(r->typed ? "selector" : "option");
-        if (method == "GameSettings_GetOptionTitle") return AptValue::of("#" + r->title);
+        if (method == "GameSettings_GetOptionTitle") { note_title(index, r->shown_title()); return AptValue::of("#" + r->shown_title()); }
         if (method == "GameSettings_GetButtonHelpTextA") return AptValue::of("ID_COMMON_SELECT");
         if (method == "GameSettings_GetStringValue") return r->typed ? text(literal_utf16(r->text ? r->text() : std::string())) : AptValue::of("#");
         if (method == "GameSettings_GetValueDescription") return AptValue::of("#");
@@ -1389,7 +1428,7 @@ std::optional<AptValue> OptionsScreen::native(std::string_view object, std::stri
     }
     if (const auto* r = host_row_of(row); r && !r->opens.empty()) { // HOST: a row opening a screen (Mods > a mod): retail `option`
         if (method == "GameSettings_GetOptionType") return AptValue::of("option");
-        if (method == "GameSettings_GetOptionTitle") return AptValue::of("#" + r->title);
+        if (method == "GameSettings_GetOptionTitle") { note_title(index, r->shown_title()); return AptValue::of("#" + r->shown_title()); }
         if (method == "GameSettings_GetButtonHelpTextA") return AptValue::of("ID_COMMON_SELECT");
         if (method == "GameSettings_GetStringValue" || method == "GameSettings_GetValueDescription") return AptValue::of("#");
         if (method == "GameSettings_GetIntegerValue") return AptValue::of(0);
@@ -1406,7 +1445,7 @@ std::optional<AptValue> OptionsScreen::native(std::string_view object, std::stri
     }
     if (const auto* r = host_row_of(row)) { // HOST: a mod's row (retail widgets: selector, slider; a label: a disabled `option`)
         if (method == "GameSettings_GetOptionType") return AptValue::of(r->label ? "option" : r->slider ? "slider" : "selector");
-        if (method == "GameSettings_GetOptionTitle") return AptValue::of("#" + r->title);
+        if (method == "GameSettings_GetOptionTitle") { note_title(index, r->shown_title()); return AptValue::of("#" + r->shown_title()); }
         if (method == "GameSettings_GetIntegerValue") return AptValue::of(r->number ? std::clamp(r->number(), 0, 10) : 0);
         if (method == "GameSettings_GetStringValue") {
             return text(literal_utf16(r->text ? r->text() : std::string()));
