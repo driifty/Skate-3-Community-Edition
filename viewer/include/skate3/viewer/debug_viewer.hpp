@@ -379,6 +379,9 @@ public:
     // Presentation bounds only (e.g. placing the CAS preview on its set floor).
     std::optional<float> character_pose_min_y(const std::vector<render::Mat4>&) const;
     std::optional<float> board_pose_min_y(const render::TransformSnapshot&) const;
+    // Diagnostic (deck viewer --foot-ik-trace): the drawn shoes against the drawn deck. Per shoe (left, right), the smallest height
+    // in metres of its ankle-weighted and toe-weighted vertices over the deck's top surface below them; 9 = not over the deck.
+    std::optional<std::array<std::array<float, 2>, 2>> sole_deck_gaps(const std::vector<render::Mat4>&, const render::TransformSnapshot&) const;
     std::optional<render::Mat4> board_root_bind() const;
     std::optional<std::uint32_t> followed() const;
     const render::FreeFlyCamera& camera() const;

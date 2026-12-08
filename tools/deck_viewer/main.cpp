@@ -7278,6 +7278,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::vector<BodyWords> previous_board(lab.bodies().begin(),lab.bodies().end());
 #if defined(SKATE3_HAS_SKATER_DRIVES)
         std::array<BodyWords,26> previous_actor{};
+        // ==== drawn feet ==== (research/FOOT_FLOAT.md) the last two ticks' drawing-only poses: `from` is the body each was made for, so a
+        // teleport or a loaded state drops them. Physics never reads these.
+        struct DrawnBodies{bool used=false;std::array<BodyWords,24> from{},to{};
+            const BodyWords* of(unsigned i,const BodyWords& body)const{return used&&std::equal(body.begin(),body.begin()+7,from[i].begin())?&to[i]:nullptr;}};
+        DrawnBodies drawn_feet,previous_drawn_feet;
 #endif
         // ---- Graph-driven skater (replaces the old HOST clip sequencer) ----
         // Without its stock inputs the viewer keeps the static bind pose.
@@ -11808,6 +11813,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             for(unsigned c=0;c<4;++c)for(unsigned k=0;k<4;++k)in.board[c][k]=f(deck[4*c+k]);
             if(deck_wobble_sample.sampled){const auto& r0=actor.record.pose[0];for(unsigned c=0;c<4;++c)for(unsigned k=0;k<4;++k)in.board[c][k]=f(r0[4*c+k]);} // advance_wobble: the wobbled record board
             const auto updated=foot_ik->post_physics(body,in);
+            // ==== drawn feet ==== riding only (100 ground .. 102 revert): in a pop (103) a foot is meant to leave the deck
+            const auto drawn=in.state_id>=100u&&in.state_id<=102u?fik::planted_feet_for_drawing(foot_ik->state,body,foot_ik->geometry):std::nullopt;
             unsigned writes=0;
             for(unsigned i=0;i<24;++i){
                 if(!body.written[i])continue;
@@ -11817,6 +11824,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 actor.record.pose[i]=w;                           // ... and the record keeps the requested frame
                 ++writes;
             }
+            if(drawn){drawn_feet.used=true; // the record's frames (board error correction in them), as bodies to draw
+                for(unsigned i=0;i<24;++i){auto part=actor.state.parts[i];drawn_feet.from[i]=part.body;
+                    if(i){PoseWords w{};for(unsigned c=0;c<4;++c)for(unsigned k=0;k<4;++k)w[4*c+k]=std::bit_cast<std::uint32_t>(drawn->pose[i][c][k]);
+                        set_part_transform(part,w,ops);}
+                    drawn_feet.to[i]=part.body;}}
+            if(foot_ik_trace&&(body.out_of_reach[0]||body.out_of_reach[1]))
+                std::cout<<"FOOT_DRAWN tick "<<lab.ticks()<<" state "<<in.state_id<<" short "<<body.out_of_reach[0]<<body.out_of_reach[1]<<" drawn "<<drawn.has_value()
+                         <<" moved_mm "<<(drawn?fik::length(drawn->moved)*1000.f:0.f)<<" y "<<(drawn?drawn->moved[1]*1000.f:0.f)<<'\n';
             foot_ik_post_writes+=writes;foot_ik_post_ticks+=writes?1:0;
             if(foot_ik_trace)std::cout<<"FOOT_IK post tick "<<lab.ticks()<<" state "<<in.state_id<<" board_contact "<<in.board_body_flag_868
                                       <<" updated "<<updated[0]<<updated[1]<<updated[2]<<updated[3]<<" parts written "<<writes<<'\n';
@@ -12896,7 +12911,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // board), then the IK passes write live parts and record. The drawn skater
             // gets the correction on every part the IK did not rewrite (those already
             // carry it, as the game's SetPartTransform from the corrected record does).
-            record_offset={};previous_part_offset=part_offset;part_offset={};
+            record_offset={};previous_part_offset=part_offset;part_offset={};previous_drawn_feet=drawn_feet;drawn_feet.used=false;
             // ==== wipeout ==== with the owner: correction.rs apply (IsWipeout blocks it and keeps 16388 pending; the
             // coffin wipeout branch 82BE2AB0 moves the live parts instead). Without it: every graph tick, as before.
             bool apply_correction=graph&&!(flags_2468&(1u<<18));
@@ -16443,10 +16458,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // tick's picture inside its tick loop (==== TAS ==== every tick kept: tas_keep_tick below).
         const auto build_character_pose=[&](float pose_alpha,bool live_pose){
             std::vector<Mat4> joints(character_part.size());std::array<Mat4,24> live{},part_world{};
-            for(unsigned i=0;i<24;++i){const auto pose=viewer::host::interpolate_body(previous_actor[i],lab.skater()->state.parts[i].body,pose_alpha,100+i);
+            for(unsigned i=0;i<24;++i){const auto& now=lab.skater()->state.parts[i].body;
+                const BodyWords *drawn_before=host_skinning?nullptr:previous_drawn_feet.of(i,previous_actor[i]),*drawn_now=host_skinning?nullptr:drawn_feet.of(i,now);
+                const auto pose=viewer::host::interpolate_body(drawn_before?*drawn_before:previous_actor[i],drawn_now?*drawn_now:now,pose_alpha,100+i);
                 const auto basis=quaternion_to_basis(pose.rotation,QuaternionOrder::xyzw);Mat4 m{};
                 for(unsigned c=0;c<3;++c){m[c*4]=basis[c].x;m[c*4+1]=basis[c].y;m[c*4+2]=basis[c].z;}m[12]=pose.position[0];m[13]=pose.position[1];m[14]=pose.position[2];m[15]=1.f;
-                if(!host_skinning)for(unsigned k=0;k<3;++k)m[12+k]+=std::lerp(previous_part_offset[i][k],part_offset[i][k],pose_alpha); // 82BEC2C0
+                if(!host_skinning)for(unsigned k=0;k<3;++k)m[12+k]+=std::lerp(drawn_before?0.f:previous_part_offset[i][k],drawn_now?0.f:part_offset[i][k],pose_alpha); // 82BEC2C0
                 part_world[i]=m;live[i]=multiply(m,character_bind_inverse[i]);}
             if(scene_picker&&!cas_locals.empty()){
                 if(cas_joint_bone.size()!=joints.size()){ // match the bundle's joint names (RX2 bone names) to the CAC bones once
@@ -16583,6 +16600,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             } else for(std::size_t j=0;j<joints.size();++j)joints[j]=live[character_part[j]];
             return std::pair{std::move(joints),Vec3{part_world[23][12],part_world[23][13],part_world[23][14]}};
         };
+        // --foot-ik-trace: the drawn soles over the drawn deck (DebugViewer::sole_deck_gaps, mm: ankle, toe), each drawn frame and each
+        // tick of a --demo-verify.
+        const auto foot_gap_trace=[&](const std::vector<Mat4>& joints,const TransformSnapshot& shown,float at_alpha){
+            const auto gaps=graph&&!shown.bodies.empty()?viewer.sole_deck_gaps(joints,shown):std::nullopt;if(!gaps)return;
+            const auto axes=quaternion_to_basis(shown.bodies[lab.full_board()?6u:0u].rotation,QuaternionOrder::xyzw);
+            std::cout<<"FOOT_GAP frame "<<viewer.presented_frames()<<" tick "<<lab.ticks()<<" alpha "<<at_alpha<<" state "<<rf::state_value(state)
+                     <<" pitch "<<std::asin(std::clamp(axes[2].y,-1.f,1.f))*57.29578f<<" roll "<<std::asin(std::clamp(axes[0].y,-1.f,1.f))*57.29578f
+                     <<" left "<<(*gaps)[0][0]*1000.f<<','<<(*gaps)[0][1]*1000.f<<" right "<<(*gaps)[1][0]*1000.f<<','<<(*gaps)[1][1]*1000.f<<'\n';};
 #endif
         // ==== TAS scrubbing ==== (tas_host.hpp) the picture after tick `at`, built right after the tick: the board's bodies, the skater's
         // pose and the game camera as the tick left them. Every tick a TAS run runs keeps one, the ones a load or a re-run goes through
@@ -20624,6 +20649,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #endif
                     const bool before_clip=demo_tick<clip_start;
                     if(!demo_played_tick()){demo_done=true;demo_report();demo_notice_text=!demo_file->header.unverifiable.empty()?"Demo ended: not verifiable":demo_first_difference?"Demo ended: not verified":"Demo ended: verified";break;}
+#if defined(SKATE3_HAS_SKATER_DRIVES)
+                    if(foot_ik_trace&&demo_verify&&lab.skater()&&!character_part.empty()){TransformSnapshot shown;const auto gap_bodies=lab.bodies();
+                        for(std::size_t n=0;n<gap_bodies.size();++n)shown.bodies.push_back(viewer::host::interpolate_body(gap_bodies[n],gap_bodies[n],1.f,static_cast<std::uint32_t>(n+1)));
+                        foot_gap_trace(build_character_pose(1.f,false).first,shown,1.f);}
+#endif
                     if(before_clip){accumulator=0.0;}else if(!demo_verify)accumulator -= step;
                     ++steps;
                 }
@@ -21722,6 +21752,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #if defined(SKATE3_HAS_SKATER_DRIVES)
             if(lab.skater()&&!character_part.empty()){ // HOST skinning: M = P_live x inverse(physics frame) x inverse(RIG bind)
                 auto [joints,hips]=build_character_pose(alpha,true);
+                if(foot_ik_trace)foot_gap_trace(joints,snapshot,alpha);
+                if(foot_ik_trace&&alpha==1.f&&snapshot.bodies.size()==lab.bodies().size()) // and what a high frame rate draws between the ticks
+                    for(const float between:{.25f,.5f,.75f}){auto shown=snapshot;const auto tick_bodies=lab.bodies();
+                        for(std::size_t n=0;n<tick_bodies.size();++n)shown.bodies[n]=viewer::host::interpolate_body(previous_board[n],tick_bodies[n],between,static_cast<std::uint32_t>(n+1));
+                        foot_gap_trace(build_character_pose(between,false).first,shown,between);}
                 if(scene_picker&&options.screenshot&&viewer.presented_frames()+1>=options.frames){
                     const auto shoe=viewer.character_pose_min_y(joints),board=viewer.board_pose_min_y(snapshot);
                     if(shoe&&board)std::cout<<"SCENE_CLEARANCE shoe_min_y="<<*shoe<<" board_min_y="<<*board<<" time="<<scene_seconds<<'\n';

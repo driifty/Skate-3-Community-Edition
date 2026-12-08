@@ -1,3 +1,16 @@
+BACK FOOT NO LONGER FLOATS ON BANKS (DRAWING ONLY) (2026-12-08, branch `foot-float` from GitHub main 9e728902, worktree
+  .claude/worktrees/foot-float; user: "the back foot on the board will float slightly when the board is at a slight angle", then "Yes, fix
+  it"). Details: research/FOOT_FLOAT.md.
+- Cause: the deck tips with a bank before the body does, the downhill leg is a little short, and TU3's foot solve (82BF1480) is all or
+  nothing, so the foot hovers. TU3's code read so far does the same (INFERRED: no recording), so this is a deliberate departure.
+- Fix: `planted_feet_for_drawing` (foot_ik.hpp) lowers the DRAWN body by what the leg lacks; main.cpp `drawn_feet` feeds only
+  `build_character_pose`. Riding states 100..102 only. Physics and demos unchanged; replays and the online pose show the drawn feet.
+- At the user's spot: back foot 47 mm over the deck -> on it; front foot unchanged.
+- Checked: full Release build (build/game, CL=-bigobj), ctest 251 / 251, the user's 20 min demo bit for bit, regular stance, default
+  skater / settings, poses between ticks. Not checked: live play in a window, online.
+- Added: FOOT_GAP / FOOT_DRAWN lines under --foot-ik-trace.
+- State: uncommitted, not in any testing build.
+
 BETTER PARTY PLAY: SCORING BOXES ON / OFF (2026-12-07/08, branch `party-scoring-boxes` from GitHub main 84f0c238, worktree
   .claude/worktrees/party-scoring-boxes; user: "i want the actual retail scoring boxes to be visable on all the spot battles and 1upx",
   "just like the courner outline"). Details: research/PARTY_PLAY.md section 29.
