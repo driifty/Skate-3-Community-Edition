@@ -1,3 +1,16 @@
+PARTY PLAY 1-UP: "PRESS A TO START" NOW WORKS (THE HOST'S OWN READY SCREEN BEFORE EACH RUN) (2026-12-08, branch `press-a-1up` from
+  CE main 67be33d0, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "the press a to start toggle doesnt work in 1 up my
+  guy fix that shi"). Details: research/PARTY_PLAY.md section 30.
+- Cause: TU3's 1up graph never calls FrontEnd.OpenPressADialog (challenge lab trace: 0 calls; Spot Battle 6), so the switch had
+  nothing to switch: On and Off both played 1-Up with no ready screen.
+- Fix (Better Party Play only): party_play_host.hpp ready_1up / ready_held: with the switch On the host asks for the ready screen at
+  each 1-Up countdown (player on show, Better Party Play's round count), holds the graph until A, keeps the hudcomplete; main.cpp
+  sets it from the "press_a" flag, holds the countdown HUD / central message while it is up, demo header party_ready_1up (older
+  party demos play with --party-flag ready_1up=0).
+- Checks: hidden 1up_univ_01 2 players On (7 runs, 7 screens, held until A), Off (unchanged), solo On, 3-2-1 On (counts after A);
+  ctest -E world_query_candidate 251/251.
+- State: not committed; asking the user to commit and merge into CE main.
+
 RAM: THE 10 GB WAS THE MAP SHADER'S DRIVER COMPILES AND THE CHALLENGE VAULTS' SCHEMA COPIES (2026-12-08, branch `ram-usage` from CE main
   5dc7969d, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "ram usage is high asf like 10gb if thats needed then explain
   why otherwise get that shi down"). Details: research/PERFORMANCE.md section 12.
@@ -12,7 +25,7 @@ RAM: THE 10 GB WAS THE MAP SHADER'S DRIVER COMPILES AND THE CHALLENGE VAULTS' SC
 - Checks: ctest -E world_query_candidate 251/251; hidden runs before / after: University 80 s mean / max 5.70 / 6.90 -> 3.61 / 3.73 GB; six
   University <-> Industrial trips 5.66 / 7.43 -> 4.07 / 4.73 GB; Skate 1 7.17 / 8.75 -> 5.77 / 6.37 GB; loading screen 1.73 -> 0.99 GB.
 - Kept (needed, explained in PERFORMANCE.md 12): reload district, anim warm, streamed Tex copies, Glow Painter triangles, collision.
-- State: not committed; asking the user to commit and merge into CE main.
+- State: committed 3242ca7d, merged into CE main 67be33d0 (user: "Commit to main"), not pushed.
 
 SKATE 2 TRUCKER CAPS: OPTION 3 (45 RIGHT) NO LONGER STRETCHED (2026-12-08, branch `skate2-hat-45right` from CE main e0965371, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "option 3 on some hats broken", "Hair or head pokes through", "its male option 3
@@ -23,7 +36,7 @@ SKATE 2 TRUCKER CAPS: OPTION 3 (45 RIGHT) NO LONGER STRETCHED (2026-12-08, branc
 - Tools: foreign_cosmetics_tests SKATE3_HAT_STYLES=1 (each hat's Style options in Edit Skater's order) / SKATE3_HAT_MESHES=names.
 - Checks: picture tool before / after on the trucker's five styles (only Option 3 changed); Edit Skater with the user's skater turned
   round on Skate 3's trucker (fine); foreign_cosmetics synthetic check; ctest -E world_query_candidate 250/250.
-- State: not committed; asking the user to commit and merge into CE main.
+- State: committed dbcb405a, merged into CE main 5dc7969d, not pushed.
 
 FULL CHARACTERS: A WHOLE SKATER FROM A GLB, ITS OWN SKELETON, BODY MODS > CHARACTERS, STREAMED ONLINE (2026-12-08, branch
   `full-characters` from CE main 29228afb, worktree ..\.CLAUDE WORKSPACES\skate3-ce-custom-cosmetics; user: "add support for full

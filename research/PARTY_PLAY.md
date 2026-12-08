@@ -1010,7 +1010,7 @@ add a toggle thats default on for having the thing of pressing A to start in par
 - **Better Party Play switches** (setup page and Game Settings > Mods > Better Party Play; the mod's storage "countdown" / "press_a",
   b:0|1): **3-2-1 Countdown**, Off by default (the 3-2-1 removed, as the mod always did), On keeps the game's countdown
   (`party_play::Host::countdown`); **Press A to Start**, On by default: the ready screen between turns for every player count
-  (before: skipped with one player), Off skips it every time (main.cpp, `PauseMenuHost::party_flag`).
+  (before: skipped with one player), Off skips it every time (main.cpp, `PauseMenuHost::party_flag`); 1-Up has no ready screen of its own: section 30).
 - RUN (hidden, bug-fix test folder): Fun Track (`--map SanVanelona.skate --party-play skate2_f_1a_28_ots_svm05_funpark_ol:player`):
   Session Spot, the ready screen up with one player. Skate 1 mp_fp_u1_ownspot_18 with countdown b:1 / press_a b:0: Session Spot,
   three turns with "ready screen skipped: Press A to Start is off", no 3-2-1 removed. The same with the defaults and A on the ready
@@ -1155,3 +1155,33 @@ thing at the end of a online challenge in the comp community its gets called cha
   the local 0.3.7 server (`nm_oneup.ps1 -Challenge ots_univ_01_ol`): six runs, each game's own three with `RUN_END 121 ticks in 2.017
   s`, the last run's (game A's) among them; both games' state changes at the same ticks; results and the next challenge on both.
   NOT RUN: by hand on a pad; with an older CE build or a Skate 2 port game in the round.
+
+## 30. "Press A to Start" in 1-Up: the host's ready screen before each run (2026-12-08, branch `press-a-1up`)
+
+User: "the press a to start toggle doesnt work in 1 up my guy fix that shi".
+
+- **Why it did nothing (RECOVERED).** The switch (section 26) acts on `FrontEnd.OpenPressADialog`, the graph's own ready screen.
+  TU3's 1up graph never calls it: `skate3_challenge_lab <db.big> 1up_univ_01 --party 2 --auto --trace` has 0 calls in 11,712
+  frames (setup_run -> countdown -> perform_run -> end_run, the hand-over is `Online.SwitchCamera` and the teleports), where
+  ots_univ_01_ol has 6 in 20,000. The 1up graph is the online 1-Up's (each player on his own console), so retail 1-Up in Party Play
+  has no ready screen between runs. A hidden 2-player run with the switch Off and with it On was the same: no ready screen.
+- **Changed (HOST, Better Party Play only; party_play_host.hpp `ready_1up`).** With the switch On, the host asks for the same ready
+  screen itself at each run: in the update the 1-Up's `countdown` state starts (the run's player already on show at the round's start
+  spot), after the 3-2-1's removal, it sets `results.dialog = "press_a"` with player = the player on show + 1 and round = the rounds
+  Better Party Play has counted + 1 (the graph has no round number: `Telemetry.BeginNewRound` is its only use). main.cpp shows it as
+  the graph's own (the name from the mod's Names, the blur, A). While it is up the graph is not updated (no timers, no messages):
+  the skater stays pinned, the 3-2-1 (switch On) or GO!'s 0.5 s hold starts after A, and main.cpp keeps the countdown HUD and the
+  run's central message ("Player 1, Set Your Score!", "It's Player 2's turn.") back until then. A answers it through `post
+  ("hudcomplete")`, which the host keeps (the graph never asked). Not after a round reset (LB + D-pad Up: the fast reset answers the
+  others' screens too), every player count, Off = as before.
+- **Determinism.** Asked after the update's own work, so a screen answered before the next update (TAS: main.cpp answers every
+  ready screen at once) leaves every update as it was. Demo files: the answer is noted as the other screens' (`party_ready a`); a
+  file recorded with it carries `party_ready_1up 1` in its header, and a playback of a party file without it (recorded before
+  2026-12-08, no ready events in its 1-Ups) runs with `--party-flag ready_1up=0`: no screen asked.
+- **Checks (hidden, `party_run.ps1`, 1up_univ_01, `ready/F:select` every 90 frames).** 2 players, switch On: before each of the 7
+  runs "1-Up ready screen asked by the host: round 1, player 1 / 2 / 1 ...", the screen up ("Round 1 / Player 1 ready! Press A to
+  begin.", screenshot), the countdown held until A (81 frames at the first), then GO! and the run; the central message after A.
+  Switch Off: no screen, the state changes as before. One player: a screen before each of his
+  own runs ("Player 1, Set Your Score!" after A each time). The 3-2-1 switch On too: the 3-2-1 starts after A (screenshot: "3"
+  and "Player 1, Set Your Score!"), the run 88 frames later. ctest -E world_query_candidate 251/251. NOT RUN: by hand on a
+  pad; a recorded demo of a 1-Up played back; a TAS in a 1-Up.
