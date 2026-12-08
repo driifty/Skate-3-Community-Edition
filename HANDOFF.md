@@ -1,3 +1,24 @@
+FIRST PERSON BHOP: A FUN MOD AS A PLUGIN (.SCE WITH ITS OWN CODE), HALF-LIFE 2 / PORTAL AND CS:GO BUNNY HOPPING (2026-12-08, branch
+  `first-person-bhop` from CE main 67be33d0, worktree ..\.CLAUDE WORKSPACES\skate3-ce-bhop; user: "make fun mod where when enabled it puts
+  the player in first person and gives you both portal1/hl2 style bhopping and csgo style bhopping ... make it a sce mod file so it doesnt
+  show up for me people if they dont got the sce file dont gotta be encrypted", "pack as much code into the sce ... so were not wasting
+  compile time on fun code"). Details: research/modding/PLUGINS.md, research/modding/FIRST_PERSON_BHOP.md, docs/MODDING.md.
+- New pack type `plugin`: mod/plugin.dll (x64, C ABI modding/include/skate3/modding/plugin_abi.h) + mod/plugin.dll.sig (Ed25519 by the
+  release key: tools/sign_plugin.py; the launcher installs / copies only signed ones, launcher/backend/plugins.py + plugin_signing.py,
+  SCE_ALLOW_UNSIGNED_PLUGINS=1 for a developer). Launcher copies enabled ones to gamedata\plugins; playtest layout passes --plugins-dir.
+- Game: tools/deck_viewer/plugin_host.* (load, sweep through the world's collision, mouse capture), ModManager::add_pack_mod (listed only
+  while the pack is there; rows = the plugin's), main.cpp hooks (plugin frame after the held gate; possess = skater pads neutral + pinned,
+  not drawn (DebugViewer player_hidden now zero-scales his board; joint poses empty), plugin view / stream focus; place = location
+  teleport on foot, only in free roam), PauseMenuHost::set_plugin_overlay (speedometer line, crosshair). --mod takes a plugin's id.
+- The mod: plugins/bhop (source_movement.hpp = Source SDK 2013 gamemovement port, bhop_plugin.cpp = settings / input / bot),
+  <build>/Bhop.sce (182 KB, signed in this checkout), mod/styles/hl2.cfg + csgo.cfg (Source cvar names). Off by default; page: Movement,
+  Auto Hop, Air Accelerate, Mouse / Stick Sensitivity, Field of View, Speedometer, Crosshair.
+- Checks: ctest -E world_query_candidate 252/252 (bhop_movement new, mods_builtin with the plugin checks); launcher test_plugins 11 +
+  the suite; hidden runs (SKATE3_PLUGIN_TEST bots) at University: CS:GO strafing 250 -> 859 u/s in 14 s, HL2 back hopping 285 -> 3144 u/s
+  in 7.9 s; skater / board / shadow not drawn. Video: session notes ce-bhop-first-person.mp4.
+- Not checked: real keyboard / mouse / pad input and the mouse capture (hidden runs have none); a map travel while possessed.
+- State: committed on `first-person-bhop`; not merged; Bhop.sce not put in build-dist\Distributable mods (waits for the user's word).
+
 RAM: THE 10 GB WAS THE MAP SHADER'S DRIVER COMPILES AND THE CHALLENGE VAULTS' SCHEMA COPIES (2026-12-08, branch `ram-usage` from CE main
   5dc7969d, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "ram usage is high asf like 10gb if thats needed then explain
   why otherwise get that shi down"). Details: research/PERFORMANCE.md section 12.

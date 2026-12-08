@@ -1809,6 +1809,77 @@ int main() {
                   "both Kelvin choices reload from their own saved settings");
         }
 
+        // ---- ==== plugins ==== a mod from an installed pack (a plugin mod, PackMod): on the Mods list only while the game has its pack,
+        // its rows on its page, each pick saved in its storage and handed to its code
+        {
+            const fs::path pdir = root / "pack-mods";
+            const auto listed = [](const std::string& title) {
+                for (const auto& s : assets::host_settings().screens)
+                    if (s.id == "mods")
+                        for (const auto& r : s.rows) if (r.title == title) return true;
+                return false;
+            };
+            const auto page_of = [](const std::string& id) -> const assets::HostSettingsScreen* {
+                for (const auto& s : assets::host_settings().screens) if (s.id == id) return &s;
+                return nullptr;
+            };
+            std::vector<std::pair<std::string, int>> picks;
+            const auto make_pack = [&] {
+                modding::PackMod pack;
+                pack.info.id = "first-person-bhop";
+                pack.info.name = "First Person Bhop";
+                pack.info.version = "1.0.0";
+                pack.info.author = "Skate 3 Community Edition";
+                pack.info.default_on = false;
+                pack.settings.push_back({"style", "Movement", {"Half-Life 2 / Portal", "CS:GO"}, 1});
+                pack.settings.push_back({"auto_hop", "Auto Hop", {"Off", "On"}, 1});
+                pack.changed = [&](const std::string& key, int index) { picks.emplace_back(key, index); };
+                return pack;
+            };
+            {
+                modding::ModManager none(pdir);
+                none.load_all();
+                check(!listed("First Person Bhop") && !listed("First Person Bhop (Off)") && !page_of("first-person-bhop"),
+                      "without its pack a plugin mod is not on the Mods list");
+            }
+            {
+                modding::ModManager with(pdir);
+                with.add_pack_mod(make_pack());
+                with.add_pack_mod(make_pack()); // (a second pack with the same id is ignored)
+                with.load_all();
+                std::vector<std::string> ids;
+                for (const auto& m : with.mods()) ids.push_back(m.id);
+                const auto at = std::find(ids.begin(), ids.end(), "first-person-bhop");
+                check(std::count(ids.begin(), ids.end(), "first-person-bhop") == 1 && at != ids.begin() && *(at - 1) == "custom-logos" &&
+                          *(at + 1) == "graphics-overhaul",
+                      "with its pack it is listed once, in id order between Custom Logos and Graphics Overhaul");
+                check(listed("First Person Bhop (Off)") && !with.is_running("first-person-bhop") && picks.empty(),
+                      "off until switched on: its code is told nothing yet");
+                with.set_enabled("first-person-bhop", true);
+                check(with.is_running("first-person-bhop") && listed("First Person Bhop") &&
+                          picks == std::vector<std::pair<std::string, int>>{{"style", 1}, {"auto_hop", 1}},
+                      "switched on: each row's pick handed to its code (the defaults: CS:GO, Auto Hop On)");
+                const auto* page = page_of("first-person-bhop");
+                check(page && page->rows.size() == 5 && page->rows[0].title == "Enabled" && page->rows[1].title == "Movement" &&
+                          page->rows[1].text() == "CS:GO" && page->rows[2].title == "Auto Hop" && page->rows[3].title == "Version" &&
+                          page->rows[4].title == "By Skate 3 Community Edition",
+                      "its page: Enabled, its rows, Version, By");
+                page->rows[1].change(1);
+                check(picks.back() == std::pair<std::string, int>("style", 0) && page->rows[1].text() == "Half-Life 2 / Portal" &&
+                          read(pdir / "mod-data" / "first-person-bhop" / "storage.txt").find("style\tn:0") != std::string::npos,
+                      "a pick is saved in its storage and handed to its code");
+            }
+            picks.clear();
+            {
+                modding::ModManager again(pdir);
+                again.add_pack_mod(make_pack());
+                again.load_all();
+                check(again.is_running("first-person-bhop") && read(pdir / "mods.txt").find("on first-person-bhop") != std::string::npos &&
+                          std::find(picks.begin(), picks.end(), std::pair<std::string, int>("style", 0)) != picks.end(),
+                      "the next start: switched on again (local mods.txt) with its saved pick");
+            }
+        }
+
         cleanup();
         std::cout << "PASS mods check\n";
         return 0;

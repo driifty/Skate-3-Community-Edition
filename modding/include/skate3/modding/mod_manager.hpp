@@ -64,6 +64,20 @@ struct ModPad {
     float view_width = 1280.f;
 };
 
+// ==== plugins ==== A mod that comes from an installed pack (a plugin mod: docs/MODDING.md "Plugin mods", tools/deck_viewer/plugin_host.hpp),
+// not from the game: listed on Game Settings > Mods with the built-in mods (by id) only while the game has it. Its page: Enabled, the
+// rows below (each a choice between named values, the pick kept in the mod's storage under its key as a 0-based index), Version, By.
+struct PackModSetting {
+    std::string key, title;
+    std::vector<std::string> values;
+    int default_index = 0;
+};
+struct PackMod {
+    ModInfo info; // config_key empty: the launcher's config.ini has no key for it (the pack's own enable is the launcher's switch)
+    std::vector<PackModSetting> settings;
+    std::function<void(const std::string& key, int index)> changed; // each setting's pick: when the mod starts and on every change
+};
+
 class ModManager {
 public:
     // data_dir: the player's mod files (mods.txt, mod-data/<id>/), local/ as the profile and caches.
@@ -84,6 +98,8 @@ public:
     // The game's own Control Settings rows (Debug Camera, main.cpp): listed before the running mods' rows, with every mod off too.
     // Call before load_all.
     void set_control_rows(std::vector<assets::HostSettingRow> rows);
+    // ==== plugins ==== a mod from an installed pack (above). Call before load_all; a second one with the same id is ignored.
+    void add_pack_mod(PackMod);
     // Starts every mod that is switched on and registers Game Settings > Mods.
     void load_all();
     const std::vector<ModInfo>& mods() const;

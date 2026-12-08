@@ -115,6 +115,7 @@ namespace party_ghost = skate3::viewer::party_ghost;
 #include "skate3/render/weather.hpp" // ==== weather ==== (research/modding/WEATHER.md)
 #include "weather_sound.hpp" // ==== weather ==== the thunder and the rain (through the audio engine)
 #include "weather_pack.hpp" // ==== weather ==== the Weather pack (.sce mod): the drops' / bolt's shaders and the recordings
+#include "plugin_host.hpp" // ==== plugins ==== plugin mods: code from a .sce (First Person Bhop), docs/MODDING.md "Plugin mods"
 #include "skate3/modding/mod_manager.hpp"   // HOST: the Community Edition mods (docs/MODDING.md)
 #include "skate3/modding/windows_media.hpp" // HOST: the Media Controls mod's connection to Windows' media session
 #include "skate3/modding/realistic_mod.hpp" // HOST: the Realistic Mod's request (Skater XL-style physics, docs/MODDING.md)
@@ -3097,6 +3098,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // into the scene (the weather's clock), at that distance and bearing (from +z, about +y)
         std::optional<std::pair<int,float>> weather_arg;
         std::vector<std::filesystem::path> weather_dirs; // --weather-dir DIR: where the Weather pack is (weather_pack.hpp; the playtest layout passes gamedata\weather)
+        std::vector<std::filesystem::path> plugin_dirs; // ==== plugins ==== --plugins-dir DIR: where plugin mods are (plugin_host.hpp; the playtest layout passes gamedata\plugins)
         struct WeatherStrikeArg{float at=0.f,distance=1500.f,degrees=0.f;};std::optional<WeatherStrikeArg> weather_strike_arg;
         bool online_speed=false; // ==== playtest ==== config.ini online_speed (on when the file has no such key) / --online-speed (playtest_config.hpp)
         double online_speed_percent=playtest_config::default_online_speed_percent; // [dev] online_speed_percent / --online-speed-percent
@@ -3640,7 +3642,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--skaterxl-maps"&&i+1<argc){skate3::viewer::set_skaterxl_linked_folders(argv[++i]);continue;} // ==== Skater XL maps ==== folders, ';' between
             if(arg=="--mod"&&i+1<argc){ // ==== mods ==== --mod graphics-overhaul=off (the id or its config key; on / off)
                 const std::string v=argv[++i];const auto eq=v.find('=');
-                const auto id=skate3::modding::mod_id(v.substr(0,eq));const auto on=eq==std::string::npos?std::optional<bool>(true):playtest_config::parse_bool(v.substr(eq+1));
+                auto id=skate3::modding::mod_id(v.substr(0,eq));const auto on=eq==std::string::npos?std::optional<bool>(true):playtest_config::parse_bool(v.substr(eq+1));
+                if(!id){ // ==== plugins ==== a plugin mod's id (its pack decides whether it exists): taken as written, lower case
+                    std::string name=v.substr(0,eq);for(char& c:name)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                    if(name.size()>=2&&std::all_of(name.begin(),name.end(),[](char c){return std::isalnum(static_cast<unsigned char>(c))||c=='-'||c=='_'||c=='.';}))id=name;}
                 if(!id||!on)throw std::invalid_argument("--mod expects <mod>=on|off (clean-replays, custom-logos, graphics-overhaul, hud-colours, media-controls, party-play-plus, realistic-mod, regular-board-catch, skater-trail): "+v);
                 mod_launcher[*id]=*on;continue;}
             if(arg=="--performance-mode"&&i+1<argc){ // ==== performance mode ==== on / off (overrides config.ini performance_mode)
@@ -3853,6 +3858,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const float level=comma==std::string::npos?5.f:std::stof(v.substr(comma+1));
                 weather_arg=std::pair{k,std::clamp(level,1.f,10.f)/10.f};continue;}
             if(arg=="--weather-dir"&&i+1<argc){weather_dirs.emplace_back(argv[++i]);continue;} // ==== weather ==== the Weather pack's folder
+            if(arg=="--plugins-dir"&&i+1<argc){plugin_dirs.emplace_back(argv[++i]);continue;} // ==== plugins ==== a folder of plugin mods
             if(arg=="--fonts-dir"&&i+1<argc){assets::set_fonts_dir(argv[++i]);continue;} // ==== Custom Font ==== the fonts folder the mod lists (playtest: gamedata\fonts)
             if(arg=="--weather-strike"&&i+1<argc){ // ==== weather ==== SECONDS[,METRES[,DEGREES]]
                 const std::string v=argv[++i];WeatherStrikeArg w;char c1=0,c2=0;std::istringstream in(v);in>>w.at;
@@ -6136,6 +6142,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         viewer::host::MouseLock mouse_lock(!options.hidden && win32 ? static_cast<HWND>(win32->native().hwnd) : nullptr); // click to keep the cursor in the game
         struct DebugCamera{viewer::manual_cam::Frame frame;FreeFlyCamera camera,previous;WORD previous_buttons=0;};
         std::optional<DebugCamera> debug_cam;float debug_cam_fov=60.f;std::optional<viewer::manual_cam::Tuning> debug_cam_tuning;
+        // ==== plugins ==== a plugin mod that has the player (S3PluginOutput::possess): his skater held and hidden, its view and stream focus
+        bool plugin_possess=false,plugin_capture=false,plugin_crosshair=false;std::optional<FreeFlyCamera> plugin_view,plugin_view_previous;
+        std::optional<std::array<float,3>> plugin_focus;std::string plugin_hud;viewer::plugins::MouseCapture plugin_mouse;
+        static std::uint32_t plugin_scenes=0;const std::uint32_t plugin_scene=++plugin_scenes; // (a new scene: the plugins start over)
         // ==== debug camera ==== Control Settings > Debug Camera is the game's own (user, 2026-12-03: "make it so you don't need the
         // graphics mod on when you want to debug cam"; it was the Graphics Overhaul's): it switches F2 and D-pad Left + right stick
         // click (manual_cam.hpp toggle_chord) with every mod on or off, is kept for the launch and saved to config.ini debug_camera.
@@ -6156,11 +6166,23 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // the Weather pack (a plain .sce mod: the drops' and the bolt's shaders, the recordings), found once a process
         const auto& weather_pack=viewer::weather_pack::load(viewer::weather_pack::roots(weather_dirs,playtest_layout::executable_path().parent_path()));
         viewer::weather_sound::Player weather_sound(!menu_options.mute_audio,weather_pack?weather_pack->sounds:std::filesystem::path());
+        // ==== plugins ==== plugin mods (code from their .sce: plugin_host.hpp), found once a process: each one is a mod on Game Settings > Mods
+        // only while its pack is installed, its rows handed to its code
+        const auto& plugin_mods=viewer::plugins::load(viewer::plugins::roots(plugin_dirs,playtest_layout::executable_path().parent_path()),"local");
+        for(const auto& p:plugin_mods){
+            skate3::modding::PackMod pack;
+            pack.info.id=p->id;pack.info.name=p->name;pack.info.version=p->version;pack.info.author=p->author;pack.info.description=p->description;
+            pack.info.default_on=p->default_on;
+            for(const auto& s:p->settings)pack.settings.push_back({s.key,s.title,s.values,s.default_index});
+            pack.changed=[plugin=p.get()](const std::string& key,int index){plugin->set_setting(key,index);};
+            mod_manager.add_pack_mod(std::move(pack));
+        }
         for(const auto& [id,on]:mod_launcher)mod_manager.set_launcher_choice(id,on);   // config.ini [mods] / --mod
         for(const auto& [id,on]:g_session_mods)mod_manager.set_launcher_choice(id,on); // switched in the game this launch
         mod_manager.on_choice([&](const skate3::modding::ModInfo& mod){ // Game Settings > Mods > Enabled: kept for the launch, written to config.ini
             g_session_mods[mod.id]=mod.enabled;
-            if(!exposure_config.empty()){try{playtest_config::save_mod(exposure_config,mod.config_key,mod.enabled);}catch(const std::exception& e){std::cout<<"CONFIG "<<mod.config_key<<" not saved: "<<e.what()<<'\n';}}
+            // (==== plugins ==== a plugin mod has no config.ini key: local/mods.txt keeps its switch)
+            if(!exposure_config.empty()&&!mod.config_key.empty()){try{playtest_config::save_mod(exposure_config,mod.config_key,mod.enabled);}catch(const std::exception& e){std::cout<<"CONFIG "<<mod.config_key<<" not saved: "<<e.what()<<'\n';}}
         });
         mod_manager.set_host({[&] { return menu && menu->cas_open(); },
                               [&](const std::filesystem::path& file) {
@@ -20597,10 +20619,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 // (a story movie, the reward pages and the teammate screen take the pad too: TU3 pins the player for them, cMsgPinPlayer{1})
                 if(story_movie||story_nis||(menu&&(menu->reward_summary_active()||menu->milestone_unlock_active()||menu->teammate_unlock_active())))challenge_pinned=true;
 #endif
-                if(menu_open||world_spawner::pinned()||challenge_pinned||assets::hud_editor_has_pad())raw_pad={}; // ==== world spawner ==== flow 122's cMsgPinPlayer(1): no player input (==== Movable HUD ==== nor under the layout editor)
+                if(menu_open||world_spawner::pinned()||challenge_pinned||assets::hud_editor_has_pad()||plugin_possess)raw_pad={}; // ==== world spawner ==== flow 122's cMsgPinPlayer(1): no player input (==== Movable HUD ==== nor under the layout editor)
                 // ==== bug-stuff ==== and the pinned actor's ForceBrake intent (82594310): a rolling skater brakes to the stop flow 122
                 // waits for (before, he rolled on, and after 4 s nothing opened: "sometimes it just doesn't work")
-                if(graph)graph->set_pinned(world_spawner::pinned());
+                if(graph)graph->set_pinned(world_spawner::pinned()||plugin_possess); // (==== plugins ==== a plugin mod has the player: his skater waits, braked)
                 // Hide debug overlays under the menu; restore the viewer's own defaults when it closes.
                 if(menu->active()!=menu_overlays_hidden) {
                     menu_overlays_hidden=menu->active();
@@ -20617,7 +20639,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             }
             // The graphs see every connected slot; Start belongs to the menu and an
             // open menu leaves the skater's pad neutral (connected, nothing held).
-            for(auto& p:frame_pads)if(p){p->buttons&=static_cast<std::uint16_t>(~XINPUT_GAMEPAD_START);if(menu_open||world_spawner::pinned()||challenge_pinned||assets::hud_editor_has_pad())*p=gs::PadState{0,0,0,0,0,0,0,p->subtype_7};}
+            for(auto& p:frame_pads)if(p){p->buttons&=static_cast<std::uint16_t>(~XINPUT_GAMEPAD_START);if(menu_open||world_spawner::pinned()||challenge_pinned||assets::hud_editor_has_pad()||plugin_possess)*p=gs::PadState{0,0,0,0,0,0,0,p->subtype_7};}
             tick_pads=frame_pads;tick_device=found_slot>=0?static_cast<std::size_t>(found_slot):0u;
             const auto pad=viewer::host::decode(raw_pad,previous_pad,XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
             previous_pad=raw_pad;
@@ -20665,6 +20687,59 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                               || map_tutorial_wait // ==== career story ==== FrontEndState_MapTutorial over the game
                               || (menu && menu->presentation_locked()); // ==== challenge result ==== LockForPresentation: PauseMan::Push(6) under the result card
             pad_sim_held=held; // ==== pad poll rate ==== the next frame reads on the tick (not held) or on the timer clock (held)
+            // ==== plugins ==== this frame of each plugin mod (plugin_host.hpp, skate3/modding/plugin_abi.h): the pad, keys and mouse, where the
+            // skater and the camera are; its answer: has it the player (his skater held still and hidden: the pads above next frame, the
+            // view and stream focus below), and put the skater somewhere (on foot, as a location teleport). It may take the player only in
+            // free roam: not in a challenge, a cutscene, the Replay Editor, Edit Skater, the object dropper / park editor, a demo or TAS run,
+            // or an online game. A place asked for outside free roam is not done (a challenge's own start teleport stands).
+            plugin_view.reset();plugin_focus.reset();plugin_hud.clear();plugin_crosshair=false;
+            if(!plugin_mods.empty()){
+                viewer::plugins::set_world(&world);
+                bool allowed=lab.skater()!=nullptr&&!tas_run&&!(demo_file&&!demo_done)&&!online_play::Session::instance().in_game()&&
+                             !(menu&&(menu->replay_active()||menu->cas_open()||menu->object_dropper_open()))&&!(park_editor::hand&&park_editor::hand->active());
+#if defined(SKATE3_HAS_CHALLENGE)
+                allowed=allowed&&!(challenge_bridge&&challenge_bridge->running())&&!story_nis;
+#endif
+                S3PluginFrame in{};
+                in.size=sizeof in;in.scene=plugin_scene;in.allowed=allowed?1u:0u;in.held=held?1u:0u;in.hidden=options.hidden?1u:0u;
+                in.seconds=held?0.0:frame_seconds;
+                if(found_slot>=0){const auto& g=pad_state.Gamepad;in.pad_connected=1;in.buttons=g.wButtons;in.left_trigger=g.bLeftTrigger;in.right_trigger=g.bRightTrigger;
+                    in.lx=g.sThumbLX;in.ly=g.sThumbLY;in.rx=g.sThumbRX;in.ry=g.sThumbRY;}
+                const auto mouse=viewer.mouse_input();
+                if(mouse.focused&&!options.hidden)for(int vk=1;vk<256;++vk)in.keys[vk]=viewer.key_down(vk)?1:0;
+                const auto moved=plugin_mouse.update(win32&&!options.hidden?win32->native().hwnd:nullptr,plugin_capture&&!held);
+                in.mouse_dx=moved[0];in.mouse_dy=moved[1];in.wheel=mouse.focused&&!held?mouse.wheel:0.f;
+                const auto at=local_skater(lab).position;in.player[0]=at[0];in.player[1]=at[1];in.player[2]=at[2];
+                {const auto& c=viewer.camera();const auto fw=c.forward();in.camera[0]=c.position.x;in.camera[1]=c.position.y;in.camera[2]=c.position.z;
+                    in.camera_forward[0]=fw.x;in.camera_forward[1]=fw.y;in.camera_forward[2]=fw.z;}
+                {const auto screen=assets::apt_screen();in.aspect=screen.height?static_cast<float>(screen.width)/static_cast<float>(screen.height):16.f/9.f;}
+                bool possess=false,capture=false;
+                for(const auto& p:plugin_mods){
+                    in.enabled=mod_manager.is_running(p->id)?1u:0u;
+                    const auto out=p->frame(in);
+                    if(out.place&&allowed){ // the skater to the plugin's player: on foot, facing his way (Ri, Up, At, translation)
+                        const float fx=out.place_forward[0],fz=out.place_forward[2],len=std::hypot(fx,fz);
+                        const float sx=len>1e-4f?fx/len:0.f,sz=len>1e-4f?fz/len:1.f;
+                        const std::array<float,16> m{sz,0.f,-sx,0.f,0.f,1.f,0.f,0.f,sx,0.f,sz,0.f,out.place_at[0],out.place_at[1],out.place_at[2],1.f};
+                        if(!location_teleport(m,false))std::cout<<"PLUGIN "<<p->id<<": the skater could not be placed\n";
+                    }
+                    if(!out.possess||possess)continue;
+                    possess=true;capture=out.capture_mouse!=0;
+                    FreeFlyCamera fc=viewer.camera();fc.position={out.eye[0],out.eye[1],out.eye[2]};
+                    fc.look_at(fc.position+Vec3{out.forward[0],out.forward[1],out.forward[2]});fc.roll=0.f;
+                    if(out.fov_y_degrees>1.f&&out.fov_y_degrees<170.f)fc.fov_y=out.fov_y_degrees*0.017453292519943295f;
+                    plugin_view=fc;plugin_focus=std::array<float,3>{out.focus[0],out.focus[1],out.focus[2]};
+                    plugin_hud=out.hud;plugin_crosshair=out.crosshair!=0;
+                }
+                plugin_capture=capture;
+                if(possess!=plugin_possess){
+                    viewer.set_player_hidden(possess);
+                    if(!possess)camera_force_reset=true; // the game's camera back behind the skater at once
+                    std::cout<<"PLUGIN the player is "<<(possess?"the plugin's (skater held and hidden)":"back with his skater")<<'\n';
+                }
+                plugin_possess=possess;
+            }
+            if(menu)menu->set_plugin_overlay(plugin_view&&!held?plugin_hud:std::string(),plugin_view&&!held&&plugin_crosshair);
             // ==== pause ==== the world sounds go quiet while the game is held (the MixMap Pause object's gate, AudioEngine::set_world_open);
             // the Replay Editor plays its own sound (TU3: IsInReplay keeps the Pause object off)
             if(viewer::audio::rwac::AudioEngine::enabled())viewer::audio::rwac::AudioEngine::get().set_world_open((!held||(menu&&menu->replay_active()))&&!(render_cover&&!render_paced)); // (==== demo render ==== a render in the game: quiet until its sound goes into the video)
@@ -21447,6 +21522,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         eye.x+=(want.x-eye.x)*.25f;eye.z+=(want.z-eye.z)*.25f;eye.y+=(want.y-eye.y)*.15f;}
                     FreeFlyCamera cc=cam;cc.position=eye;cc.look_at(at);cc.roll=0.f;viewer.set_gameplay_camera(cc);
                     viewer.set_gameplay_camera_previous(chase_previous.value_or(cc));chase_previous=cc;frame_camera=cc;}
+                // ==== plugins ==== the view of a plugin mod that has the player (First Person Bhop: his eyes); the debug camera still wins
+                if(plugin_view&&!debug_cam){viewer.set_gameplay_camera(*plugin_view);viewer.set_gameplay_camera_previous(plugin_view_previous.value_or(*plugin_view));
+                    plugin_view_previous=plugin_view;frame_camera=*plugin_view;}
+                else plugin_view_previous.reset();
                 if(debug_cam){viewer.set_gameplay_camera(debug_cam->camera);viewer.set_gameplay_camera_previous(debug_cam->previous);} // ==== playtest ==== F2 debug camera (not recorded)
 #if defined(SKATE3_HAS_CHALLENGE)
                 // ==== cutscenes ==== the cutscene's camera: the ICE take at the scene time (ICECameraMover; the story scenes' cameras are
@@ -21513,6 +21592,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
                 else if(nis_focus)viewer.set_stream_focus(*nis_focus);
                 else if(debug_cam)viewer.set_stream_focus(std::array<float,3>{debug_cam->camera.position.x,debug_cam->camera.position.y,debug_cam->camera.position.z});
+                else if(plugin_focus)viewer.set_stream_focus(*plugin_focus); // ==== plugins ==== the world streams round the player a plugin mod moves
                 else if(fixed_camera_at)viewer.set_stream_focus(std::array<float,3>{fixed_camera_at->x,fixed_camera_at->y,fixed_camera_at->z});
                 else if(online_spectate_focus)viewer.set_stream_focus(*online_spectate_focus); // ==== online ==== the skater being watched (the frame's before; empty again when the watching ends)
                 else{
@@ -23419,7 +23499,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         render_stream_focus=std::array<Vec3,2>{take_camera.position,hips};
                         static bool said=false;if(!said){said=true;std::cout<<"DEMO render: the editor's camera from "<<p<<" of the clip (type "<<static_cast<int>(replay::camera_type(take.camera.intervals[static_cast<std::size_t>(take.camera.at(p))].selectors))<<")\n";}}
                 }
-                if(park_editor::hand&&park_editor::hand->active())viewer.set_character_joint_poses({}); // the editor: the skater is unspawned
+                if((park_editor::hand&&park_editor::hand->active())||plugin_possess)viewer.set_character_joint_poses({}); // the editor: the skater is unspawned (==== plugins ==== a plugin mod has the player: his skater not drawn)
                 else if(!nis_player_joints.empty())viewer.set_character_joint_poses(std::move(nis_player_joints)); // ==== cutscenes ==== the player in the cast
                 else viewer.set_character_joint_poses(std::move(joints));
                 { // ==== cigarette smoke ==== the card at the lip prop's lit end, this frame (the retail particles' last quads under it)

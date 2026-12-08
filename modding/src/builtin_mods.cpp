@@ -3094,6 +3094,35 @@ private:
     }
 };
 
+// ==== plugins ==== a mod from an installed pack (PackMod): its page is its own rows, each a choice between named values, the pick kept
+// in its storage (`<key>` = the 0-based index) and handed to the pack's code (PackMod::changed) at the start and on every change.
+class PackModRunner final : public Mod {
+public:
+    explicit PackModRunner(PackMod spec) : spec_(std::move(spec)) {}
+    void start() override {
+        std::vector<assets::HostSettingRow> rows;
+        for (const auto& s : spec_.settings) {
+            if (s.values.empty()) continue;
+            const std::string key = s.key;
+            const int count = static_cast<int>(s.values.size()), fallback = std::clamp(s.default_index, 0, count - 1);
+            const auto get = [this, key, count, fallback] {
+                return std::clamp(static_cast<int>(std::lround(storage.number(key, fallback))), 0, count - 1);
+            };
+            if (spec_.changed) spec_.changed(key, get());
+            rows.push_back(selector_row(s.title, [values = s.values] { return values; }, [get] { return get() + 1; }, [this, key](int index) {
+                storage.set(key, static_cast<double>(index - 1));
+                storage.save();
+                if (spec_.changed) spec_.changed(key, index - 1);
+            }));
+        }
+        if (!rows.empty()) screens.push_back(screen("main", spec_.info.name, std::move(rows)));
+    }
+    void stop() override {}
+
+private:
+    PackMod spec_;
+};
+
 struct Entry {
     ModInfo info;
     std::unique_ptr<Mod> (*make)();
@@ -3200,6 +3229,7 @@ struct ModManager::Impl {
     std::vector<std::pair<std::string, bool>> pending; // switches made in the menu, applied at the next frame
     std::vector<assets::HostSettingRow> other_rows;    // ==== Game Settings > Mods > Other ==== the game's own settings (set_other_rows)
     std::vector<assets::HostSettingRow> control_rows;  // the game's own Control Settings rows, before the mods' (set_control_rows)
+    std::vector<PackMod> packs;                        // ==== plugins ==== mods from installed packs (add_pack_mod)
 
     ModInfo* info(const std::string& id) {
         for (auto& m : mods) if (m.id == id) return &m;
@@ -3235,23 +3265,25 @@ struct ModManager::Impl {
 
     void start(ModInfo& info) {
         if (mod(info.id)) return;
-        for (const auto& e : entries()) {
-            if (e.info.id != info.id) continue;
-            auto m = e.make();
-            m->game = &game;
-            m->id = info.id;
-            m->data_dir = data_dir / "mod-data" / info.id;
-            m->storage.file = m->data_dir / "storage.txt";
-            m->storage.load();
-            m->start();
-            for (auto& s : m->screens) s.owner = info.id;
-            // kept in the order of `mods`
-            const auto at = std::find_if(running.begin(), running.end(), [&](const auto& r) { return r->id > info.id; });
-            running.insert(at, std::move(m));
-            info.loaded = true;
-            say("MOD " + info.id + " " + info.version + " loaded");
-            return;
-        }
+        std::unique_ptr<Mod> m;
+        for (const auto& e : entries())
+            if (e.info.id == info.id) { m = e.make(); break; }
+        if (!m) // ==== plugins ==== a mod from an installed pack
+            for (const auto& p : packs)
+                if (p.info.id == info.id) { m = std::make_unique<PackModRunner>(p); break; }
+        if (!m) return;
+        m->game = &game;
+        m->id = info.id;
+        m->data_dir = data_dir / "mod-data" / info.id;
+        m->storage.file = m->data_dir / "storage.txt";
+        m->storage.load();
+        m->start();
+        for (auto& s : m->screens) s.owner = info.id;
+        // kept in the order of `mods`
+        const auto at = std::find_if(running.begin(), running.end(), [&](const auto& r) { return r->id > info.id; });
+        running.insert(at, std::move(m));
+        info.loaded = true;
+        say("MOD " + info.id + " " + info.version + " loaded");
     }
     void stop(std::string id, bool reset_engine = true) { // by value: the caller may pass the id of the mod being destroyed
         const auto it = std::find_if(running.begin(), running.end(), [&](const auto& m) { return m->id == id; });
@@ -3413,6 +3445,14 @@ void ModManager::set_launcher_choice(const std::string& id, bool enabled) { impl
 void ModManager::set_other_rows(std::vector<assets::HostSettingRow> rows) { impl_->other_rows = std::move(rows); }
 void ModManager::set_control_rows(std::vector<assets::HostSettingRow> rows) { impl_->control_rows = std::move(rows); }
 void ModManager::on_choice(std::function<void(const ModInfo&)> saved) { impl_->on_choice = std::move(saved); }
+void ModManager::add_pack_mod(PackMod pack) {
+    if (pack.info.id.empty() || impl_->info(pack.info.id)) return;
+    pack.info.enabled = pack.info.default_on;
+    pack.info.loaded = false;
+    const auto at = std::find_if(impl_->mods.begin(), impl_->mods.end(), [&](const ModInfo& m) { return m.id > pack.info.id; });
+    impl_->mods.insert(at, pack.info); // in menu order (by id), as the built-in mods
+    impl_->packs.push_back(std::move(pack));
+}
 const std::vector<ModInfo>& ModManager::mods() const { return impl_->mods; }
 bool ModManager::is_running(const std::string& id) const {
     return std::any_of(impl_->running.begin(), impl_->running.end(), [&](const auto& m) { return m->id == id; });

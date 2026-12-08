@@ -3997,8 +3997,10 @@ struct DebugViewer::Impl {
                 // Truck_Back to (0, 0, 0, 1), and the wheels below them in the skater presentation hierarchy go with them. The port's
                 // board is seven independent rigid bodies (0..3 wheels, 4 / 5 trucks, 6 deck), so the six non-deck bodies get the zero
                 // scale about their own pose origin; the deck and the physics are untouched.
-                if (board_trucks_hidden)
-                    for (std::size_t i = 0; i < 6; ++i)
+                // ==== plugins ==== the player hidden (set_player_hidden: a plugin mod has him, First Person Bhop): his whole board at zero
+                // scale, the deck too (the stream also carries the people and props, which stay)
+                if (board_trucks_hidden || player_hidden)
+                    for (std::size_t i = 0; i < (player_hidden ? 7u : 6u); ++i)
                         for (unsigned c = 0; c < 3; ++c) for (unsigned r = 0; r < 3; ++r) poses[i][c * 4 + r] = 0.f;
                 // posed_board: [board | character | extra actors in instance order]. The board and the character are skinned into it every
                 // frame; an extra actor keeps its slice until its poses change (`dirty`). Skinning writes in place (no per-frame vectors),

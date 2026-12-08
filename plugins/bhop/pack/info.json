@@ -1,0 +1,9 @@
+{
+  "id": "first-person-bhop",
+  "name": "First Person Bhop",
+  "version": "1.0.0",
+  "type": "plugin",
+  "author": "Skate 3 Community Edition",
+  "description": "A fun mod: switched on (Game Settings > Mods > First Person Bhop > Enabled), you leave the board and play on foot in first person, moving like a Source game, with bunny hopping. Movement: Half-Life 2 / Portal (back hopping keeps speeding you up) or CS:GO (air strafing gains speed; jumping as you land keeps it). Auto Hop holds jump to hop; Air Accelerate, mouse and stick sensitivity, field of view, a speedometer and a crosshair are on its page too. WASD + mouse (Space or the mouse wheel jumps, Ctrl ducks, Shift sprints in Half-Life 2 / walks in CS:GO) or a controller (left stick moves, right stick looks, A jumps, B ducks, LB sprints / walks). Switch it off to get back on your board where you stand. The movement numbers of each style are in mod/styles/*.cfg (Source cvar names). Movement ported from Valve's public Source SDK 2013.",
+  "tags": ["fun", "first person", "movement"]
+}

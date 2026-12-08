@@ -2167,6 +2167,7 @@ public:
         if (!pause_fe->active() && !loading_outro && !boot_black_ && !movie_overlay_) {
             render_lamp_editor(assets::lamp_editor_panel());
             render_hud_layout_editor(assets::hud_editor_view()); // ==== Movable HUD ==== Edit Layout
+            render_plugin_overlay(); // ==== plugins ==== a plugin mod's line and cross (First Person Bhop)
         }
         if(controller_only_){pause_vertices.clear();pause_batches.clear();draw_controller_cam();} // ==== controller cam ==== a video with no HUD
         viewer.set_ui_frame(pause_vertices,pause_batches);
@@ -3942,6 +3943,37 @@ private:
             x+=advance(h.label,22.f/std::max(1.f,metrics.line_height))+hint_gap;
         }
     }
+    // ==== plugins ==== a plugin mod that has the player: a line of text at the bottom middle (First Person Bhop's speed) and a cross in
+    // the middle of the screen, in the HUD's font; "" / false: nothing (main.cpp sets them every frame)
+public:
+    void set_plugin_overlay(std::string text, bool crosshair) { plugin_text_ = std::move(text); plugin_crosshair_ = crosshair; }
+private:
+    std::string plugin_text_;
+    bool plugin_crosshair_ = false;
+    void render_plugin_overlay() {
+        if (plugin_text_.empty() && !plugin_crosshair_) return;
+        const auto* font = fe_font("Futura Std Medium");
+        const auto screen = assets::apt_screen();
+        if (!font || !screen.width || !screen.height) return;
+        const auto& metrics = font->metrics;
+        const float width = 720.f * screen.width / screen.height;
+        const auto measure = [&](std::string_view text, float line_height) {
+            const float scale = line_height / std::max(1.f, metrics.line_height);
+            float w = 0.f;
+            for (const unsigned char ch : text) if (const auto* g = metrics.mapped_glyph(ch)) w += g->advance * scale;
+            return w;
+        };
+        if (plugin_crosshair_) {
+            constexpr float h = 44.f;
+            const float scale = h / std::max(1.f, metrics.line_height);
+            draw_hud_label("+", (width - measure("+", h)) * .5f, 360.f - metrics.ascent * scale + .3f * h, h, true, .9f);
+        }
+        if (!plugin_text_.empty()) {
+            constexpr float h = 30.f;
+            draw_hud_label(plugin_text_, (width - measure(plugin_text_, h)) * .5f, 720.f - 96.f, h, true);
+        }
+    }
+public:
     void render_fps_counter(double fps) {
         if (fps <= 0.0) return;
         char label[32];
