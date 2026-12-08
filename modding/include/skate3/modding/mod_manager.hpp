@@ -23,6 +23,8 @@ namespace skate3::modding {
 
 struct ModInfo {
     std::string id, name, version, author, description;
+    // ==== mods list ==== the short line under the name in Game Settings > Mods (its config.ini [mods] comment, as the launcher's card)
+    std::string summary;
     std::string config_key; // its on / off key in the launcher's config.ini ("graphics_overhaul")
     bool enabled = true;    // the player's choice
     bool default_on = true; // on until switched off; false: off until switched on (Regular Board Catch, the Skater Trail)

@@ -28,6 +28,7 @@
 #include <random>
 #include <set>
 #include <sstream>
+#include <string_view>
 #include <utility>
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -3171,6 +3172,24 @@ const std::vector<Entry>& entries() {
             "your footprints, rain soaks the ground into shining puddles and sprays off your wheels. Needs the Graphics Overhaul on "
             "(greyed out in Game Settings > Mods without it) and the Weather pack. Game Settings > Mods > Weather.",
             make_mod<Weather>);
+        // ==== mods list ==== the line under each name in Game Settings > Mods: what its config.ini [mods] comment says (playtest_config.hpp,
+        // the launcher's mod card), short enough for two lines of the card
+        static const std::map<std::string_view, std::string_view> summaries{
+            {"clean-replays", "Hides the Show LS prompt while the replay controls are hidden."},
+            {"custom-font", "Any font for the game's text, a title font, and the HUD and menu text sizes."},
+            {"custom-logos", "Your own pictures and videos on shirts, decks and hats in Edit Skater."},
+            {"graphics-overhaul", "Dynamic lighting and shadows, your own HDRI skies, street lamps at night, fog and bloom."},
+            {"hud-colours", "Recolour the HUD and the menus."},
+            {"media-controls", "The game's music controls play your own music, whatever plays in Windows."},
+            {"movable-hud", "Move and size every part of the gameplay HUD, with layouts of your own."},
+            {"party-play-plus", "Party Play for 1 to 4 players with your own skater: solo 1-Up, no 3-2-1, round reset."},
+            {"realistic-mod", "Skater XL-style physics sliders with the Flick-It controls kept."},
+            {"regular-board-catch", "In regular stance the automatic board catch only takes a jump headed for the deck."},
+            {"skater-trail", "A glowing neon trail behind your board."},
+            {"weather", "Snow, rain and thunderstorms, cloudy and sunny days, or Random Weather."},
+        };
+        for (auto& e : out)
+            if (const auto it = summaries.find(e.info.id); it != summaries.end()) e.info.summary = it->second;
         return out;
     }();
     return list;
@@ -3284,12 +3303,18 @@ struct ModManager::Impl {
         list.id = "mods";
         list.title = "Mods";
         list.listed = false;
+        list.mod_list = true; // ==== mods list ==== drawn by the host: cards / icons (host_settings.hpp)
         std::vector<assets::HostSettingsScreen> screens;
         for (const auto& m : mods) {
             const std::string id = m.id;
             assets::HostSettingRow entry;
-            entry.title = state(m) == "On" ? m.name : m.name + " (Off)";
+            const std::string shown_state = state(m);
+            entry.title = shown_state == "On" ? m.name : m.name + " (Off)";
             entry.opens = "core:mods/" + id;
+            entry.card.name = m.name;
+            entry.card.description = m.summary.empty() ? m.description : m.summary;
+            if (shown_state != "On") entry.card.status = shown_state; // "Off" / "Paused"
+            entry.card.game_mod = true; // the game's own mods: the launcher's orange initials tile
             // ==== weather ==== the Weather mod draws only with the Graphics Overhaul on: without it its entry is greyed out (user,
             // 2026-12-05: "if someone doesnt have the graphics overhaul on tho just make the mod greyed out")
             if (id == "weather") {
@@ -3298,6 +3323,7 @@ struct ModManager::Impl {
                     entry.title = m.name + " (Needs Graphics Overhaul)";
                     entry.label = true;
                     entry.opens.clear();
+                    entry.card.status = "Needs Graphics Overhaul";
                 }
             }
             list.rows.push_back(std::move(entry));
@@ -3352,6 +3378,8 @@ struct ModManager::Impl {
             assets::HostSettingRow entry;
             entry.title = "Other";
             entry.opens = "core:mods/other";
+            entry.card.name = "Other";
+            entry.card.description = "The game's own settings: frame rate cap, VSync, input delay, online speed, anti-aliasing and more.";
             list.rows.push_back(std::move(entry));
             assets::HostSettingsScreen page;
             page.owner = "core:mods";
@@ -3369,6 +3397,7 @@ struct ModManager::Impl {
             std::free(env);
             if (blank > 0) {
                 list.title = " ";
+                list.mod_list = false; // the retail list movie, not the host's cards
                 list.rows.clear();
                 for (int i = 0; i < blank; ++i) {
                     assets::HostSettingRow row;

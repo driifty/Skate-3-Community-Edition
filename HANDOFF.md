@@ -1,3 +1,24 @@
+MODS LIST UI OVERHAUL: CARDS WITH THE LAUNCHER'S ICONS, AN ICON GRID ON Y, THE MOUSE (2026-12-08, branch `mods-list-ui` from CE main
+  67be33d0, worktree ..\.CLAUDE WORKSPACES\skate3-ce-mods-ui; user: "right time to make a ui overhaul for the mods list, so this as the bg",
+  "this is how its gonna look 1 way, also have just a icon list with a simular design language keep mods at the tops, clicking them
+  should open the settings pages like it does atm use the icons from the launcher for the ones here", "dont copy it indetically this
+  is based of the games rendering of other things so follow that closer than following my exact image"). Notes: session notes
+  ce-mods-ui.md (+ screenshots mods-list-*.jpg).
+- The user's background is the Other page's card (other_panel.png) with its middle cut out: drawn from that texture (two ends, three
+  bands), no new art. Game Settings > Mods is now host-drawn (HostSettingsScreen::mod_list, OptionsScreen::mod_list / mod_list_input,
+  PauseMenuHost::render_mod_list): list = one card per entry (icon, name, short description from ModInfo::summary, "Off" / "Paused"
+  beside the name), Y = icon grid (5 columns: all 13 entries in 3 rows, the highlighted entry's line in Edit Skater's description box).
+  Highlight: the game's lit item text 70BBFF + a soft halo, a thin frame with breaks and an unbroken glow (glow swatch). Greyed Weather
+  is passed by the cursor. A opens the page as before (B lands on the same card). Cues: core_nav_up / _down / _left / _right,
+  FE_SOUND_CORE_A_BUTTON, core_tab on Y. HUD Colours: text / glow swatches as the retail lists (checked Red / Cyan).
+- Icons: assets/mod_icons (launcher/gui/mod_cards.py's tile: Segoe UI Black initials via GDI, orange for the game's mods; a thumb.png
+  when HostSettingRow::card.icon_file names one). Installed .sce packs are not entries of the in-game list (no settings pages).
+- Mouse (main.cpp -> PauseMenuHost::mods_mouse): hover highlights, click opens, wheel scrolls, the A / Y / B hints and the scroll
+  arrows click. Test actions `wheel=N` (new) and `mouse=x/y/down`. config.ini `mods_view = list | icons` (saved on Y).
+- Checks: ctest mods_builtin (new block: cards, Off, Y grid moves, greyed Weather passed, A / B, icon tiles and a thumb); hidden runs
+  1920x1080 + 2560x1440 (pad walk, page + back, HUD Colours Red / Cyan, mouse hover / wheel / click).
+- State: see the commit on `mods-list-ui`; not merged (the CE main session merges on the user's word).
+
 RAM: THE 10 GB WAS THE MAP SHADER'S DRIVER COMPILES AND THE CHALLENGE VAULTS' SCHEMA COPIES (2026-12-08, branch `ram-usage` from CE main
   5dc7969d, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "ram usage is high asf like 10gb if thats needed then explain
   why otherwise get that shi down"). Details: research/PERFORMANCE.md section 12.

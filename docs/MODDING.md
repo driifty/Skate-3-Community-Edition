@@ -61,6 +61,11 @@ key; several `--mod` are fine) and `--mods off` / `--mods on` for all of them. T
 (switching off puts the retail look back; switching on brings the mod's saved settings back). The choice is saved in
 `local/mods.txt` and written back to the launcher's `config.ini`, so the two always agree.
 
+The list shows each mod as a card: its icon (the launcher's: a tile with the name's initials), its name and a line on what it
+does; a mod that is off says Off beside its name. **Y** switches to the icon view (a grid of the icons, the highlighted mod's line
+in a box under them) and back; the game remembers the view (`config.ini` `mods_view = list` or `icons`). The mouse works too:
+point at a mod to highlight it, click to open it, roll the wheel to scroll, click the buttons at the bottom.
+
 Every mod is on unless it was switched off, except Media Controls, the Realistic Mod, Regular Board Catch and the Skater Trail,
 which are off until they are switched on.
 

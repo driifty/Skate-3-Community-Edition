@@ -14,6 +14,7 @@
 #include "skate3/assets/host_graphics.hpp"
 #include "skate3/assets/host_settings.hpp"
 #include "skate3/assets/local_cas_graphics.hpp"
+#include "skate3/assets/mod_icons.hpp"
 #include "skate3/modding/mod_manager.hpp"
 #include "skate3/modding/realistic_mod.hpp"
 #include "skate3/modding/windows_media.hpp"
@@ -413,6 +414,100 @@ int main() {
         press(assets::FeInput::select);
         tick(120);
         check(mods->is_open() && has(u"Graphics Overhaul"), "Back returns to the Mods row in Options");
+        { // ==== mods list ==== (user, 2026-12-08: "make a ui overhaul for the mods list") drawn by the host: cards / an icon grid (Y)
+            bool saved_icons = false;
+            int saves = 0;
+            mods->set_mod_list_icons(false, [&](bool icons) { saved_icons = icons; ++saves; });
+            auto view = mods->mod_list();
+            check(view && !view->icons && view->entries.size() >= 6 && view->selected == 0, "the Mods list is the host's (cards, the cursor on the first)");
+            const auto at = [&](std::string_view name) {
+                for (std::size_t i = 0; i < view->entries.size(); ++i) if (view->entries[i].name == name) return static_cast<int>(i);
+                return -1;
+            };
+            const int overhaul = at("Graphics Overhaul"), media = at("Media Controls");
+            check(overhaul >= 0 && view->entries[static_cast<std::size_t>(overhaul)].description.find("HDRI skies") != std::string::npos &&
+                      view->entries[static_cast<std::size_t>(overhaul)].game_mod && view->entries[static_cast<std::size_t>(overhaul)].status.empty(),
+                  "each card has the mod's name and its short description (Graphics Overhaul: ... HDRI skies ...)");
+            check(media >= 0 && view->entries[static_cast<std::size_t>(media)].status == "Off" && view->entries[static_cast<std::size_t>(media)].off &&
+                      !view->entries[static_cast<std::size_t>(media)].disabled,
+                  "a mod that is off says Off beside its name (its page still opens)");
+            check(std::all_of(view->entries.begin(), view->entries.end(), [](const auto& e) { return !e.name.empty() && !e.description.empty(); }),
+                  "every card has a name and a description (no Other here: main.cpp gives the game's own rows)");
+            press(assets::FeInput::down);
+            check(mods->mod_list()->selected == 1, "Down moves the cursor to the next card");
+            press(assets::FeInput::legend);
+            view = mods->mod_list();
+            check(view->icons && saves == 1 && saved_icons, "Y shows the icon grid (and the choice is saved)");
+            press(assets::FeInput::right);
+            check(mods->mod_list()->selected == 2, "Right in the grid moves to the next icon");
+            press(assets::FeInput::down);
+            check(mods->mod_list()->selected == 2 + mods->mod_list_columns, "Down in the grid moves a row");
+            press(assets::FeInput::up);
+            press(assets::FeInput::left);
+            press(assets::FeInput::left);
+            check(mods->mod_list()->selected == 0, "Up and Left walk back to the first icon");
+            press(assets::FeInput::legend);
+            check(!mods->mod_list()->icons && saves == 2 && !saved_icons, "Y again: the list");
+            // Weather greyed out without the overhaul: the cursor passes it (to Other: one of the game's own rows, as main.cpp gives them)
+            assets::HostSettingRow own_row;
+            own_row.title = "Test Setting";
+            own_row.text = [] { return std::string("On"); };
+            mm.set_other_rows({own_row});
+            mm.set_enabled("graphics-overhaul", false);
+            pump();
+            tick(10);
+            view = mods->mod_list();
+            check(view->entries.back().name == "Other" && !view->entries.back().description.empty(), "with the game's own rows Other is the last card");
+            const int weather = at("Weather");
+            check(weather > 0 && weather + 1 < static_cast<int>(view->entries.size()) && view->entries[static_cast<std::size_t>(weather)].disabled &&
+                      view->entries[static_cast<std::size_t>(weather)].status == "Needs Graphics Overhaul",
+                  "without the overhaul the Weather card is greyed out: Needs Graphics Overhaul");
+            for (int k = 0; k < weather - 1; ++k) press(assets::FeInput::down);
+            check(mods->mod_list()->selected == weather - 1, "Down walks to the card above Weather");
+            press(assets::FeInput::down);
+            check(mods->mod_list()->selected == weather + 1, "the next Down passes the greyed-out Weather");
+            mm.set_other_rows({});
+            mm.set_enabled("graphics-overhaul", true);
+            pump();
+            tick(10);
+            for (int k = 0; k < weather + 1; ++k) press(assets::FeInput::up);
+            check(mods->mod_list()->selected == 0, "back to the top");
+            // A opens the card's page as the retail list did; B comes back to the same card
+            press(assets::FeInput::down);
+            press(assets::FeInput::select);
+            tick(90);
+            check(has(u"Enabled") && !mods->mod_list(), "A on a card opens its page");
+            press(assets::FeInput::back);
+            tick(60);
+            check(mods->mod_list() && mods->mod_list()->selected == 1, "B goes back to the list, the cursor on that card");
+            press(assets::FeInput::up);
+            // the icons: the launcher's tile (the name's initials, orange for the game's own mods) or the mod's own picture
+            check(assets::mod_icon_initials("Graphics Overhaul") == "GO" && assets::mod_icon_initials("HUD Colours") == "HC" &&
+                      assets::mod_icon_initials("Weather") == "W" && assets::mod_icon_initials("Better Party Play") == "BP" &&
+                      assets::mod_icon_initials("") == "?",
+                  "the tile's initials are the launcher's (GO, HC, W, BP)");
+            assets::ModListEntry tile;
+            tile.name = "Graphics Overhaul";
+            const auto icon = assets::mod_icon_texture(tile, 64, "test_icon");
+            int orange = 0;
+            for (std::size_t p = 0; p + 3 < icon.rgba.size(); p += 4)
+                if (icon.rgba[p] > 200 && icon.rgba[p + 1] > 80 && icon.rgba[p + 1] < 150 && icon.rgba[p + 2] < 60 && icon.rgba[p + 3] == 255) ++orange;
+            check(icon.width == 64 && icon.height == 64 && icon.rgba[3] == 0 && icon.rgba[(32 * 64 + 2) * 4 + 3] == 255 && orange > 200,
+                  "the tile: 64 x 64, corners rounded off, orange initials (" + std::to_string(orange) + " orange pixels)");
+            assets::SkateTexture thumb;
+            thumb.width = thumb.height = 32;
+            thumb.rgba.assign(32 * 32 * 4, 0);
+            for (std::size_t p = 0; p < thumb.rgba.size(); p += 4) { thumb.rgba[p] = 20; thumb.rgba[p + 1] = 200; thumb.rgba[p + 2] = 90; thumb.rgba[p + 3] = 255; }
+            const auto thumb_file = priv / "thumb.png";
+            check(assets::write_png_file(thumb_file, thumb), "a test thumb.png");
+            tile.icon_file = thumb_file.string();
+            const auto picture = assets::mod_icon_texture(tile, 64, "test_icon_picture");
+            const auto* mid = &picture.rgba[(32 * 64 + 32) * 4];
+            check(std::abs(mid[0] - 20) <= 2 && std::abs(mid[1] - 200) <= 2 && std::abs(mid[2] - 90) <= 2, "a mod with a picture shows its picture");
+            tile.icon_file = (priv / "missing.png").string();
+            const auto fallback = assets::mod_icon_texture(tile, 64, "test_icon_missing");
+            check(fallback.rgba == icon.rgba, "a picture that is not there: the initials tile");
+        }
         open_mod(4);
         print_shown("in HUD Colours");
         check(has(u"Enabled") && has(u"Version") && has(u"1.0.0") && has(u"HUD Text Colour") && has(u"HUD Glow Strength"),

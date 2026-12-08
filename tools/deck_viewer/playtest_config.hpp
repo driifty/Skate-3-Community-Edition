@@ -159,6 +159,7 @@ struct Config {
     std::optional<std::string> ps3_files;          // [controls] ==== button prompts ==== the PS3 game's folder; empty = found by the game
     std::optional<bool> v10_bounce_pop;            // ==== v10 bounce pop ====
     std::optional<bool> online_custom_meshes;      // ==== full characters ==== other players' characters / mesh items drawn (Mods > Other)
+    std::optional<bool> mods_view_icons;           // ==== mods list ==== mods_view = list | icons (Game Settings > Mods, Y switches)
     std::optional<bool> clean_landings_retail;     // ==== score parity ==== clean_landings = retail (true) / strict (false)
     std::optional<bool> score_multiplier;          // ==== score parity ==== off: no multiplier / line anywhere
     std::optional<float> exposure_ev;              // ==== exposure ==== HOST, clamped to exposure_ev_min..max
@@ -546,6 +547,10 @@ inline Config load(const std::filesystem::path& path) {
         } else if (key == "v10_bounce_pop") {
             config.v10_bounce_pop = parse_bool(value);
             if (!config.v10_bounce_pop) std::cout << "CONFIG line " << number << ": v10_bounce_pop needs on or off, got \"" << value << "\"\n";
+        } else if (key == "mods_view") { // ==== mods list ==== the view Game Settings > Mods opens in
+            if (value == "icons") config.mods_view_icons = true;
+            else if (value == "list") config.mods_view_icons = false;
+            else std::cout << "CONFIG line " << number << ": mods_view needs list or icons, got \"" << value << "\"\n";
         } else if (key == "online_custom_meshes") { // ==== full characters ====
             config.online_custom_meshes = parse_bool(value);
             if (!config.online_custom_meshes) std::cout << "CONFIG line " << number << ": online_custom_meshes needs on or off, got \"" << value << "\"\n";
