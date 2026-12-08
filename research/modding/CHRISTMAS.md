@@ -101,7 +101,7 @@ at each (kTreeCardHalf 8.5 cm x the tree's scale, the multicolour palette, each 
 1609 string bulbs, 170 tree lights), 2560x1440: decoration primitives +25k (32 669-triangle tree: +574k, then +364k with the light shadow
 copy), GPU +0.3 ms, geometry built in 0.8 ms (was 14). It is all generated here, so there is no third-party licence to check.
 
-Pack 1.0 / 1.1 used a downloaded model: `C:\Users\manni\Downloads\christmas-tree.zip` (2026-12-05), `source/Christmas tree.glb` (Blender
+Pack 1.0 / 1.1 used a downloaded model: `%USERPROFILE%\Downloads\christmas-tree.zip` (2026-12-05), `source/Christmas tree.glb` (Blender
 glTF I/O 3.6, 58.5k vertices, 32.7k triangles, 8 embedded PNGs, no licence file; meshes named `mark2580\ue4\trees\ChristmasTree.mdl_...`, a
 port from another game). `tools/christmas/convert_tree_glb.py` (kept for anyone's own glTF tree) trimmed it to what the game reads.
 
