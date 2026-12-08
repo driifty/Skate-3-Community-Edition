@@ -3347,7 +3347,8 @@ struct ModManager::Impl {
             entry.card.name = m.name;
             entry.card.description = m.summary.empty() ? m.description : m.summary;
             if (shown_state != "On") entry.card.status = shown_state; // "Off" / "Paused"
-            entry.card.game_mod = true; // the game's own mods: the launcher's orange initials tile
+            entry.card.game_mod = !m.from_pack; // the game's own mods: the launcher's orange initials tile; a pack's: its picture or grey
+            entry.card.icon_file = m.icon_file;
             // ==== weather ==== the Weather mod draws only with the Graphics Overhaul on: without it its entry is greyed out (user,
             // 2026-12-05: "if someone doesnt have the graphics overhaul on tho just make the mod greyed out")
             if (id == "weather") {
@@ -3504,6 +3505,7 @@ void ModManager::add_pack_mod(PackMod pack) {
     if (pack.info.id.empty() || impl_->info(pack.info.id)) return;
     pack.info.enabled = pack.info.default_on;
     pack.info.loaded = false;
+    pack.info.from_pack = true; // ==== mods list ==== an installed mod's card
     const auto at = std::find_if(impl_->mods.begin(), impl_->mods.end(), [&](const ModInfo& m) { return m.id > pack.info.id; });
     impl_->mods.insert(at, pack.info); // in menu order (by id), as the built-in mods
     impl_->packs.push_back(std::move(pack));

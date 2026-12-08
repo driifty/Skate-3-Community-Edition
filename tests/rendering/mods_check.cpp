@@ -2008,6 +2008,15 @@ int main() {
                       "with its pack it is listed once, in id order between Custom Logos and Graphics Overhaul");
                 check(listed("First Person Bhop (Off)") && !with.is_running("first-person-bhop") && picks.empty(),
                       "off until switched on: its code is told nothing yet");
+                { // ==== mods list ==== an installed mod's card (its pack's thumb.png, else the grey initials tile)
+                    const auto& reg = assets::host_settings();
+                    const int list = reg.find("core:mods/mods");
+                    bool installed = false;
+                    if (list >= 0)
+                        for (const auto& row : reg.screens[static_cast<std::size_t>(list)].rows)
+                            if (row.card.name == "First Person Bhop") installed = !row.card.game_mod;
+                    check(installed, "its card on the Mods list is an installed mod's, not one of the game's own");
+                }
                 with.set_enabled("first-person-bhop", true);
                 check(with.is_running("first-person-bhop") && listed("First Person Bhop") &&
                           picks == std::vector<std::pair<std::string, int>>{{"style", 1}, {"auto_hop", 1}},

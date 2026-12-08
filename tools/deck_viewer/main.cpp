@@ -6217,6 +6217,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             skate3::modding::PackMod pack;
             pack.info.id=p->id;pack.info.name=p->name;pack.info.version=p->version;pack.info.author=p->author;pack.info.description=p->description;
             pack.info.default_on=p->default_on;
+            if(std::error_code thumb_error;skate3::io::is_regular_file(p->folder/"thumb.png",thumb_error)) // ==== mods list ==== its card's picture
+                pack.info.icon_file=reinterpret_cast<const char*>((p->folder/"thumb.png").u8string().c_str());
             for(const auto& s:p->settings)pack.settings.push_back({s.key,s.title,s.values,s.default_index});
             pack.changed=[plugin=p.get()](const std::string& key,int index){plugin->set_setting(key,index);};
             mod_manager.add_pack_mod(std::move(pack));
