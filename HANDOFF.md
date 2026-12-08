@@ -1,3 +1,15 @@
+PARTY PLAY SKATE 2 SPOTS: THEIR OWN MARKERS (FUN TRACK'S SMALL CHEVRONS, NOT ALL BIG ARROWS) (2026-12-08, branch `pp-skate2-markers`
+  from CE main 994d178e, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user, with Party Play and online screenshots of Fun
+  Track: "its the small arrow, somehow in party play its not using it"). Details: research/PARTY_PLAY.md section 24.
+- Cause: skate2_party_play.hpp SpotData gave every Skate 2 marker item the TU3 base game's first marker bytes (Rosalita Park's big
+  arrow, ribbon_indicator b094183c726deb4e, spline 54 points): Fun Track's 8 markers (visualindicator1 + its chevrons) all drew
+  as big arrows. Online keeps Skate 2's own items (skate2_challenge.cpp graft): the chevrons are d6c61bc5bc0f285a (38-point ground
+  spline, flags 2).
+- Fix: Skate 2's own 80-byte items are kept; the TU3 look only fills an item without its bytes.
+- Checks: hidden Party Play Fun Track: styles d6c61bc5bc0f285a + b094183c726deb4e (as the online log), 8 drawn; before only
+  b094183c726deb4e. Not seen on screen (the start camera faces away). ctest -E world_query_candidate 252/252.
+- State: not committed; asking the user to commit and merge into CE main.
+
 FIRST PERSON BHOP: A FUN MOD AS A PLUGIN (.SCE WITH ITS OWN CODE), HALF-LIFE 2 / PORTAL AND CS:GO BUNNY HOPPING (2026-12-08, branch
   `first-person-bhop` from CE main 67be33d0, worktree ..\.CLAUDE WORKSPACES\skate3-ce-bhop; user: "make fun mod where when enabled it puts
   the player in first person and gives you both portal1/hl2 style bhopping and csgo style bhopping ... make it a sce mod file so it doesnt
@@ -49,7 +61,7 @@ LAUNCHER: THE COSMETIC BUILDER NO LONGER CLOSES THE LAUNCHER; ANY UNEXPECTED ERR
 - Checks: launcher pytest 238 passed, 1 failed = test_the_builder_fits_the_window_at_full_size (fails on CE main too: the editor
   column's minimum width at 1600x950, not this change); new tests: held scratch file, a check that cannot run, the error report.
   Held-file pick: old page dies, new page carries on; a timer's ZeroDivisionError with the hook: shown, launcher still running.
-- State: not committed; asking the user to commit and merge into CE main. If a tester still crashes: their data\logs\launcher.log
+- State: committed c713573f, merged into CE main 1e546e04 (user: "Commit and merge"), not pushed. If a tester still crashes: their data\logs\launcher.log
   and crash.log say where.
 
 PARTY PLAY 1-UP: "PRESS A TO START" NOW WORKS (THE HOST'S OWN READY SCREEN BEFORE EACH RUN) (2026-12-08, branch `press-a-1up` from

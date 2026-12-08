@@ -164,8 +164,9 @@ inline std::shared_ptr<Game> prepare(std::string_view name) {
 
 // The Skate 2 game's record over the TU3 game it runs on: the fields a TU3 spot's own record sets, Skate 2's values where its record
 // (through its template chain) has them; a place field Skate 2's record lacks is blanked where the TU3 record names a Skate 3 place.
-// The indicators keep the TU3 game's marker look (its first location item's bytes, as Skate 1's battles do) at Skate 2's locators;
-// a world-space spline item (type 1) keeps Skate 2's own bytes (its arena spline is read from Skate 2's missions.big).
+// The indicators are Skate 2's own items, as online draws them (each its own look: Fun Track's big arrow over the spot and the small
+// chevrons on the ground); the TU3 game's first location item's look only for an item without its bytes. A world-space spline item
+// (type 1) keeps Skate 2's own bytes too (its arena spline is read from Skate 2's missions.big).
 class SpotData final : public skate3::missions::ChallengeDataProvider {
 public:
     using V = skate3::missions::ChallengeValue;
@@ -229,10 +230,13 @@ public:
                 if (type_of(i) == 1) { out.items.push_back(i); continue; } // a spline item: Skate 2's own
                 const V* l = i.get("Locator");
                 if (!l || l->kind != V::Kind::String || l->s.empty()) continue;
-                // Skate 2's own typed item (a struct value keeps its bytes through the script; a plain table does not) with the TU3
-                // marker's bytes: the locator stays its field
+                // Skate 2's own typed item (a struct value keeps its bytes through the script; a plain table does not), its own look:
+                // +0x28 its ribbon_indicator (party_play_host.hpp indicator). Before 2026-12-08 every item took the TU3 game's first
+                // marker (Rosalita Park's big arrow, b094183c726deb4e), so Fun Track's eight markers were all big arrows where online
+                // draws its small chevrons (d6c61bc5bc0f285a; user: "its the small arrow, somehow in party play its not using it").
+                // The TU3 look only fills an item without its 80 bytes; the locator stays its field.
                 auto marker = i;
-                if (!look.empty()) marker.raw = look;
+                if (marker.raw.size() < 0x48 && !look.empty()) marker.raw = look;
                 if (marker.raw.size() >= 0x48) out.items.push_back(std::move(marker));
             }
             out.set("Count", V::number(static_cast<double>(out.items.size())));
