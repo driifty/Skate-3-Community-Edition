@@ -146,6 +146,19 @@ float grain_at(std::uint32_t x, std::uint32_t y) {
     };
     return hash(x, y, 1u) + hash(x, y, 2u) - 1.f;
 }
+// The grain at 720p (user, 2026-12-08: "skate 3s hud is rendered at 720p so render the noise at 720p then bilinear up"): an icon is
+// shown about kIcon720 720p pixels across, so its grain has that many cells across, bilinearly filled in between.
+constexpr float kIcon720 = 68.f;
+float grain_720(std::uint32_t x, std::uint32_t y, std::uint32_t size) {
+    const float scale = kIcon720 / static_cast<float>(size);
+    const float u = (static_cast<float>(x) + .5f) * scale - .5f, v = (static_cast<float>(y) + .5f) * scale - .5f;
+    const float fu = std::floor(u), fv = std::floor(v), tu = u - fu, tv = v - fv;
+    const auto cell = [](float a) { return static_cast<std::uint32_t>(static_cast<std::int64_t>(a) + 4096); }; // (never negative)
+    const std::uint32_t cu = cell(fu), cv = cell(fv);
+    const float top = grain_at(cu, cv) * (1.f - tu) + grain_at(cu + 1, cv) * tu;
+    const float bottom = grain_at(cu, cv + 1) * (1.f - tu) + grain_at(cu + 1, cv + 1) * tu;
+    return top * (1.f - tv) + bottom * tv;
+}
 // Edit Skater's item cards: the inside darker towards the rounded edge (`inside`: how far in, pixels), most under the top edge.
 float inner_shadow(std::uint32_t x, std::uint32_t y, std::uint32_t size) {
     const float s = static_cast<float>(size), r = kCornerRadius * s, half = .5f * s;
@@ -201,7 +214,9 @@ SkateTexture mod_icon_texture(const ModListEntry& entry, std::uint32_t size, std
                 const float a = cover[i];
                 for (int k = 0; k < 3; ++k) c[static_cast<std::size_t>(k)] += (ink[static_cast<std::size_t>(k)] - c[static_cast<std::size_t>(k)]) * a;
             }
-            const float shadow = inner_shadow(x, y, size), speck = 5.f * grain_at(x, y); // the game's recessed cards, and the UI's grain
+            // the game's recessed cards, and the UI's grain: 8 levels at full opacity, at the cards' 15 % (user: "reduce the opacity too to
+            // like 15%")
+            const float shadow = inner_shadow(x, y, size), speck = 8.f * .15f * grain_720(x, y, size);
             for (int k = 0; k < 3; ++k)
                 out.rgba[i * 4 + static_cast<std::size_t>(k)] =
                     static_cast<std::uint8_t>(std::lround(std::clamp(c[static_cast<std::size_t>(k)] * shadow + speck, 0.f, 255.f)));

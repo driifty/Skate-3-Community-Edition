@@ -4147,10 +4147,14 @@ private:
         };
         // (user, 2026-12-08: "make the internal of the cards a inner shadow like edit skater has its cards for items, looks alot better and
         // add noise to any texture you make so it matches skate 3s uis") The grain: the UI's grain texture (mod_icons.hpp mod_grain_texture)
-        // over a rounded box, tiled at one texel a screen pixel (wrapped sampler).
+        // over a rounded box, tiled at one texel a 720p pixel (user, 2026-12-08: "the noise needs to be rendered a lower res then scaled
+        // up as skate 3s hud is rendered at 720p so render the noise at 720p then bilinear up to whatever res"): a UI unit is a 720p pixel,
+        // the wrapped UI sampler is bilinear.
+        // (user, 2026-12-08: "reduce the opacity too to like 15%") the grain layer's opacity
+        constexpr float kGrainOpacity=.15f;
         const auto grain=[&](float x0,float y0,float x1,float y1,float radius,float alpha){
             if(!mod_grain_)return;
-            const float tile=static_cast<float>(kModGrainSize)*720.f/static_cast<float>(screen.height);
+            const float tile=static_cast<float>(kModGrainSize);
             const auto outline=rounded_outline(x0,y0,x1,y1,radius,6);
             const float cx=.5f*(x0+x1),cy=.5f*(y0+y1);
             const Rgba c{1.f,1.f,1.f,alpha};
@@ -4175,7 +4179,7 @@ private:
                 vertex(p[0],p[1],sp);vertex(q[0],q[1],sq);vertex(q[0]-nq[0]*depth,q[1]-nq[1]*depth,clear);
                 vertex(p[0],p[1],sp);vertex(q[0]-nq[0]*depth,q[1]-nq[1]*depth,clear);vertex(p[0]-np[0]*depth,p[1]-np[1]*depth,clear);}
             batch(first);
-            grain(x0,y0,x1,y1,radius,1.f);};
+            grain(x0,y0,x1,y1,radius,kGrainOpacity);};
         // the retail chevron (mArrowleft's bitmap, pointing right) turned to point up or down; a flat triangle when it did not load
         const auto scroll_arrow=[&](float cx,float cy,bool up){
             constexpr float size=16.f;
@@ -4309,7 +4313,7 @@ private:
             const float dy1=body_bottom-pad_y,dy0=dy1-describe_h;
             card(left+pad_x,dy0,left+panel_w-pad_x,dy1,7.f,{.05f,.06f,.07f,.55f});
             round_box(left+pad_x+5.f,dy0+5.f,left+panel_w-pad_x-5.f,dy1-5.f,5.f,{.12f,.137f,.15f,.9f});
-            grain(left+pad_x+5.f,dy0+5.f,left+panel_w-pad_x-5.f,dy1-5.f,5.f,1.f);
+            grain(left+pad_x+5.f,dy0+5.f,left+panel_w-pad_x-5.f,dy1-5.f,5.f,kGrainOpacity);
             const auto& e=*shown_entry(view->selected);
             constexpr float desc_size=18.f;
             std::string described=e.description;
