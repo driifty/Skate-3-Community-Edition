@@ -7,9 +7,11 @@
 // Accelerate, AirMove, AirAccelerate, TryPlayerMove, ClipVelocity, CategorizePosition, CheckVelocity, the duck in the air) to the
 // game's world: metres, +y up, a capsule swept through the world's collision instead of Source's box trace. The numbers of each game
 // (gravity, friction, accelerations, speeds, jump impulse, hull) are Source units in `Style` and converted here (1 unit = 1 inch).
-//   Half-Life 2 / Portal: the SDK's numbers and its CheckJumpButton boost. Going backwards faster than the boost's limit, a jump adds
+//   Half-Life 2:          the SDK's numbers and its CheckJumpButton boost. Going backwards faster than the boost's limit, a jump adds
 //                         the excess again (Accelerated Back Hopping, the quirk speedruns use).
-//   CS:GO:                CS:GO's documented cvars (sv_accelerate 5.5, sv_airaccelerate 12, sv_friction 5.2, sv_stopspeed 80,
+//   Portal:               Half-Life 2's code for a suitless player (150 u/s) with low air acceleration: holding S after an ABH keeps
+//                         the forward hops accelerating (AFH), as SourceRuns describes for Portal (portal_style).
+//   CS:GO:                CS:GO's documented cvars (sv_accelerate 5.5, sv_airaccelerate 150 as on bhop servers, sv_friction 5.2, sv_stopspeed 80,
 //                         sv_gravity 800, sv_jump_impulse 301.993377, 250 u/s with a knife), as on a bhop server: no stamina, no
 //                         speed cap. Nothing of CS:GO's own code is used (it is not public).
 // Plain C++ with no game types: the plugin DLL and its test build it.
@@ -73,7 +75,22 @@ struct Style {
 
 inline Style half_life_2_style() {
     Style s;
-    s.name = "Half-Life 2 / Portal";
+    s.name = "Half-Life 2";
+    return s;
+}
+// Portal: Half-Life 2's movement code (the same jump boost and cap: ABH) for a player without the HEV suit: 150 u/s, no sprint (the
+// speed caps SourceRuns lists for "without suit": walking 225, crouched 165), and much lower air acceleration. SourceRuns ("Accelerated
+// Back Hopping"): "on games like Portal with lower air acceleration, you can simply hold S to do AFH's"; in Half-Life 2 holding S in the
+// air brakes too hard. sv_airaccelerate 3 is INFERRED (Portal's own code is not public): tuned so that is true. Holding S costs about
+// 230 u/s a hop, so after an ABH (from about 460 u/s) holding S keeps the forward hops accelerating; air strafing still gains (up to
+// 6.75 u/s a tick at right angles, a quarter of CS:GO's 30).
+inline Style portal_style() {
+    Style s;
+    s.name = "Portal";
+    s.air_accelerate = 3.f;
+    s.run_speed = 150.f;
+    s.sprint_speed = 150.f;
+    s.walk_speed = 150.f;
     return s;
 }
 inline Style csgo_style() {
@@ -84,7 +101,7 @@ inline Style csgo_style() {
     s.friction = 5.2f;
     s.stop_speed = 80.f;
     s.accelerate = 5.5f;
-    s.air_accelerate = 12.f;
+    s.air_accelerate = 150.f; // bhop servers' sv_airaccelerate (matchmaking: 12); the gain a tick on the best line is the same
     s.run_speed = 250.f;    // the knife
     s.sprint_speed = 250.f; // (no sprint)
     s.walk_speed = 130.f;   // 0.52 x 250 (shift walk)
@@ -485,7 +502,8 @@ private:
 
 // ==== test aid ==== A bot for the hidden test runs and the unit test: "strafe" air strafes on every hop (A / D with the view turned so
 // the wished direction is at the angle that gains most), "abh" back hops Half-Life 2 style (backwards, then jumps with nothing held
-// facing backwards), "hop" holds forward and jumps on every landing, "walk" walks forward.
+// facing backwards), "afh" back hops to 500 u/s then turns round and hops forward holding S, "hop" holds forward and jumps on every
+// landing, "walk" walks forward.
 struct Bot {
     std::string mode;
     float time = 0.f;
@@ -493,6 +511,7 @@ struct Bot {
     float heading = 0.f;  // "strafe": the way it keeps to (the first yaw)
     bool started = false;
     float nudge = 0.f;    // "abh": the seconds of side strafe that take it over the limit
+    bool turned = false;  // "afh": the ABH is over, facing forward now
 
     Command next(const State& s, const Mover& m, float yaw) {
         Command c;
@@ -504,6 +523,15 @@ struct Bot {
         const float vel_yaw = std::atan2(s.velocity.x, s.velocity.z);
         if (mode == "walk") { c.forward_move = st.forward_speed; return c; }
         if (mode == "hop") { c.forward_move = st.forward_speed; c.jump = time > 0.6f; return c; }
+        if (mode == "afh") { // an ABH to 500 u/s, then turned round: forward hops holding S (AFH), nothing else
+            if (time < 1.0f) { c.forward_move = -st.forward_speed; return c; }
+            c.jump = true;
+            if (!turned && s.jumps >= 3 && speed > 500.f * kUnit) { turned = true; heading = vel_yaw; }
+            if (turned) { c.yaw = heading; c.forward_move = -st.forward_speed; return c; }
+            if (s.jumps < 3) { c.forward_move = -st.forward_speed; return c; }
+            if (!s.on_ground && nudge < 0.15f) { c.side_move = st.side_speed; nudge += dt; }
+            return c;
+        }
         if (mode == "abh") {
             if (time < 1.0f) { c.forward_move = -st.forward_speed; return c; } // run backwards
             c.jump = true;
@@ -516,7 +544,11 @@ struct Bot {
         if (!started) { heading = yaw; started = true; }
         if (time < 0.6f || speed < 1.f) { c.forward_move = st.forward_speed; c.jump = time >= 0.6f; return c; }
         c.jump = true;
-        if (s.on_ground) { c.forward_move = st.forward_speed; return c; }
+        if (s.on_ground) { // the jump tick: forward; in Half-Life 2 / Portal over the jump cap S (AFH: the cap turned into a boost)
+            const float cap = st.run_speed * (1.f + st.jump_boost_fraction) * kUnit;
+            c.forward_move = st.jump_boost && speed > cap ? -st.forward_speed : st.forward_speed;
+            return c;
+        }
         const float off = std::remainder(vel_yaw - heading, 2.f * kPi);
         if (side > 0.f && off < -25.f * kPi / 180.f) side = -1.f; // (strafing right turns the way right: the yaw goes down)
         else if (side < 0.f && off > 25.f * kPi / 180.f) side = 1.f;

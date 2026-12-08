@@ -727,13 +727,17 @@ A fun mod, a plugin (above): with `Bhop.sce` installed, Game Settings > Mods > F
 play on foot in first person, moving like a Source game, with bunny hopping. Switch it off and your skater is back, standing where you are.
 It works in free roam: a challenge, the Replay Editor, Edit Skater or an online game gives you your skater back.
 
-- **Movement**: **Half-Life 2 / Portal** or **CS:GO** (the default).
-  - Half-Life 2 / Portal: Half-Life 2's movement. Run backwards and jump, then keep jumping as you land while facing away from where you
-    are going, holding nothing (or forward): every jump adds the speed you have over the limit again (Accelerated Back Hopping).
-  - CS:GO: CS:GO's movement as a bhop server runs it. In the air hold A or D and turn the view the same way, smoothly: each hop gains
-    speed. Jumping the moment you land keeps your speed.
+- **Movement**: **Half-Life 2**, **CS:GO** (the default) or **Portal**.
+  - Half-Life 2: Half-Life 2's movement. Run backwards and jump, then keep jumping as you land while facing away from where you are going,
+    holding nothing (or forward): every jump adds the speed you have over the limit again (Accelerated Back Hopping). Hopping forward is
+    held to the limit; a tap of S at each jump turns it into a boost (AFH), but S held in the air brakes you hard.
+  - Portal: Half-Life 2's jumping for Portal's player (150 u/s, no sprint) with Portal's low air control. Back hop to build speed, then
+    turn round and keep hopping forward just holding S (AFH): you keep speeding up. Air strafing gains a little, and with S at each jump
+    the gains stay.
+  - CS:GO: CS:GO's movement as a bhop server runs it (sv_airaccelerate 150). In the air hold A or D and turn the view the same way,
+    smoothly: each hop gains speed. Jumping the moment you land keeps your speed.
 - **Auto Hop** (On): hold jump to hop on every landing. Off: press jump as you land (the mouse wheel works, one notch a jump).
-- **Air Accelerate**: the movement's own (10 / 12), or 10, 12, 100, 150 or 1000 (bhop and surf servers).
+- **Air Accelerate**: the movement's own (Half-Life 2 10, CS:GO 150, Portal 3), or 10, 12, 100, 150 or 1000 (bhop and surf servers).
 - **Mouse Sensitivity** (Source's numbers: 0.022 degrees a count), **Stick Sensitivity**, **Field of View** (Source's: horizontal at 4:3,
   70 to 110), **Speedometer** (units a second at the bottom), **Crosshair**, **Player Height** (40 % to
   100 % of a Source player's size; 50 % to start: your speed and jumps stay the same).

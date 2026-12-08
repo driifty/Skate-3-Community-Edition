@@ -24,19 +24,27 @@ ducking (on the ground the eye eases down over duck_time; in the air at once, th
 Units: Source units (1 inch) in the styles, metres in the world. The hull is a capsule (the hull's width as its diameter, 72 units tall)
 swept as spheres through the world's collision (the host's TU3 sphere sweep), with 1 cm kept between it and what it meets.
 
-Two styles (mod/styles/hl2.cfg, csgo.cfg in the pack override the built-in numbers; Source cvar names):
+Three styles (mod/styles/hl2.cfg, portal.cfg, csgo.cfg in the pack override the built-in numbers; Source cvar names). The Movement
+row's order is Half-Life 2, CS:GO, Portal (1.0.2: Portal split off from "Half-Life 2 / Portal"; the old picks keep their places):
 
-| | Half-Life 2 / Portal | CS:GO |
-| --- | --- | --- |
-| tick rate | 66.67 | 64 |
-| sv_gravity / friction / stopspeed | 600 / 4 / 100 | 800 / 5.2 / 80 |
-| sv_accelerate / airaccelerate | 10 / 10 | 5.5 / 12 |
-| run / sprint / walk | 190 / 320 / 150 | 250 / 250 / 130 |
-| jump | 160 u/s (21 units) | sv_jump_impulse 301.993377 (57 units) |
-| jump boost | CheckJumpButton's HL2 block | none |
-| duck hull / eye / time | 36 / 28 / 0.4 s | 54 / 46 / 0.2 s |
+| | Half-Life 2 | Portal | CS:GO |
+| --- | --- | --- | --- |
+| tick rate | 66.67 | 66.67 | 64 |
+| sv_gravity / friction / stopspeed | 600 / 4 / 100 | 600 / 4 / 100 | 800 / 5.2 / 80 |
+| sv_accelerate / airaccelerate | 10 / 10 | 10 / 3 (INFERRED) | 5.5 / 150 (bhop server; matchmaking 12) |
+| run / sprint / walk | 190 / 320 / 150 | 150 / 150 / 150 (no suit) | 250 / 250 / 130 |
+| jump | 160 u/s (21 units) | 160 u/s | sv_jump_impulse 301.993377 (57 units) |
+| jump boost / cap | CheckJumpButton's HL2 block | the same (caps 225, crouched 165) | none |
+| duck hull / eye / time | 36 / 28 / 0.4 s | 36 / 28 / 0.4 s | 54 / 46 / 0.2 s |
 
-- Half-Life 2 / Portal: the jump boost adds half the forward move (a tenth sprinting or ducked), clipped so the speed gets no further than
+- Portal (1.0.2; user: "autobunnyhopping is still not proper on portal 1 as stopping after a abh you can AFH by holding s, and do csgo
+  style shi"): SourceRuns' Accelerated Back Hopping page: the speed caps are the same code in Portal and Half-Life 2 (Portal = no suit:
+  150 u/s, 225 standing / 165 crouched), and "on games like Portal with lower air acceleration, you can simply hold S to do AFH's" while in
+  Half-Life 2 S must be tapped at the jump. Portal's own movement code is not public, so the low air control is sv_airaccelerate 3
+  (INFERRED: tuned to that): holding S costs about 230 u/s a hop, so after an ABH the forward hops keep accelerating from about 460 u/s.
+  Measured (ctest bhop_movement): Portal ABH to 500, turned, S held: 3508 u/s after 12 s; Half-Life 2 the same way: back to 285. Hidden
+  run at University (bot `afh portal`): 474 u/s by ABH, then 534 -> 579 -> 664 -> 826 -> 2095 u/s holding S, into a wall at 9.7 s.
+- Half-Life 2: the jump boost adds half the forward move (a tenth sprinting or ducked), clipped so the speed gets no further than
   1.5 x the max speed; going backwards with the back key let go (or forward held) the clip's sign flips and every jump adds the excess
   over that limit again: Accelerated Back Hopping (v' = 2v - 1.5 max). Forward hopping is held to 1.5 x the max speed.
 - CS:GO: CS:GO's documented cvars on a bhop server's terms (no stamina, no sv_enablebunnyhopping cap); none of CS:GO's own code (not
@@ -51,7 +59,7 @@ Two styles (mod/styles/hl2.cfg, csgo.cfg in the pack override the built-in numbe
   Edit Skater, an online game ... starts), the player is given back: in free roam the skater is put on foot where the player stands,
   facing his way. While it has the player, the hidden skater is put where he stands on the ground every 1.5 s once he is 20 m away (the
   people and props round the skater follow). Falling 12 s or 250 m below the start: back to the last ground stood on.
-- Page: Movement (Half-Life 2 / Portal, CS:GO; CS:GO by default), Auto Hop (On), Air Accelerate (Movement's Own, 10, 12, 100, 150,
+- Page: Movement (Half-Life 2, CS:GO, Portal; CS:GO by default), Auto Hop (On), Air Accelerate (Movement's Own, 10, 12, 100, 150,
   1000), Mouse Sensitivity (0.5 .. 15, 2: Source's 0.022 degrees a count; up to 15 since 1.0.1, user: "allow mouse sense up to 15"), Stick Sensitivity (1 .. 10, 5: 200 degrees a second at 5, the
   stick squared), Field of View (70 .. 110, 90: Source's horizontal at 4:3), Speedometer (On: units a second at the bottom), Crosshair (On), Player Height (40, 50, 60, 75, 100 %; 50 % by default since 1.0.1,
   user: "feel like i should be about half as tall": the hull, eye and duck sizes of Source's player times it; speeds, jumps and the
@@ -62,9 +70,9 @@ Two styles (mod/styles/hl2.cfg, csgo.cfg in the pack override the built-in numbe
 
 ## Test aids
 
-`SKATE3_PLUGIN_TEST="<bot> [hl2|csgo] [aa=N] [yaw=DEG]"` drives the walker with a bot (source_movement.hpp Bot) and logs speed / place
+`SKATE3_PLUGIN_TEST="<bot> [hl2|csgo|portal] [aa=N] [yaw=DEG]"` drives the walker with a bot (source_movement.hpp Bot) and logs speed / place
 every 0.5 s: `strafe` (air strafes on every hop, keeping within 25 degrees of its heading), `abh` (runs backwards, hops to the limit, a
-0.15 s strafe over it, then hops facing away with nothing held), `hop` (forward + jump), `walk`. Without yaw= the bot first simulates a
+0.15 s strafe over it, then hops facing away with nothing held), `hop` (forward + jump), `walk`, `afh` (back hops to 500 u/s, turns round, hops forward holding S); `strafe` holds S at the jump in Half-Life 2 / Portal once over the cap. Without yaw= the bot first simulates a
 20 s hop along 16 headings and takes the one that gets furthest (`probe` line). Scratchpad tool of the session: bhop_run.ps1 (hidden,
 muted, scratch profile copy, Easy, `--mod first-person-bhop=on`, SKATE3_CAPTURE_VIDEO + SKATE3_CAPTURE_REALTIME for a real-time video).
 

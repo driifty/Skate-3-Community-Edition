@@ -23,7 +23,7 @@ using bhop::kPi;
 
 // The rows of Game Settings > Mods > First Person Bhop (after Enabled).
 const S3PluginSetting kSettings[] = {
-    {"style", "Movement", "Half-Life 2 / Portal\nCS:GO", 1},
+    {"style", "Movement", "Half-Life 2\nCS:GO\nPortal", 1}, // (1.0.2: Portal its own; the old picks keep their places)
     {"auto_hop", "Auto Hop", "Off\nOn", 1},
     {"air_accelerate", "Air Accelerate", "Movement's Own\n10\n12\n100\n150\n1000", 0},
     {"mouse_sensitivity", "Mouse Sensitivity", "0.5\n1\n1.5\n2\n2.5\n3\n3.5\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15", 3}, // (1.0.1: up to 15; the old picks keep their places)
@@ -52,16 +52,19 @@ public:
     explicit Plugin(const S3PluginHost& host) : host_(host), mover_(bhop::csgo_style(), [this](V3 a, V3 b, float r) { return sweep(a, b, r); }) {
         styles_[0] = bhop::half_life_2_style();
         styles_[1] = bhop::csgo_style();
+        styles_[2] = bhop::portal_style();
         const auto dir = from_utf8(host_.pack_dir) / "mod" / "styles";
         read_cfg(styles_[0], dir / "hl2.cfg");
         read_cfg(styles_[1], dir / "csgo.cfg");
+        read_cfg(styles_[2], dir / "portal.cfg");
         test_ = host_.test ? host_.test : "";
         if (!test_.empty()) {
             std::istringstream words(test_);
             for (std::string w; words >> w;) {
-                if (w == "strafe" || w == "abh" || w == "hop" || w == "walk") bot_mode_ = w;
+                if (w == "strafe" || w == "abh" || w == "afh" || w == "hop" || w == "walk") bot_mode_ = w;
                 else if (w == "hl2") test_style_ = 0;
                 else if (w == "csgo") test_style_ = 1;
+                else if (w == "portal") test_style_ = 2;
                 else if (w.rfind("aa=", 0) == 0) test_air_accelerate_ = std::strtof(w.c_str() + 3, nullptr);
                 else if (w.rfind("yaw=", 0) == 0) test_yaw_ = std::strtof(w.c_str() + 4, nullptr) * kPi / 180.f;
             }
@@ -72,7 +75,7 @@ public:
 
     void set_setting(const char* key, std::uint32_t index) {
         const std::string k = key ? key : "";
-        if (k == "style") style_ = std::min<std::uint32_t>(index, 1);
+        if (k == "style") style_ = std::min<std::uint32_t>(index, 2);
         else if (k == "auto_hop") auto_hop_ = index != 0;
         else if (k == "air_accelerate") air_accelerate_ = kAirAccelerate[std::min<std::uint32_t>(index, std::size(kAirAccelerate) - 1)];
         else if (k == "mouse_sensitivity") mouse_sensitivity_ = kMouseSensitivity[std::min<std::uint32_t>(index, std::size(kMouseSensitivity) - 1)];
@@ -126,7 +129,7 @@ public:
 
 private:
     S3PluginHost host_;
-    bhop::Style styles_[2];
+    bhop::Style styles_[3]; // Half-Life 2, CS:GO, Portal (the Movement row's order)
     bhop::Mover mover_;
     bhop::State state_, previous_;
     std::uint32_t scene_ = ~0u;
@@ -211,7 +214,7 @@ private:
         bot_.mode = bot_mode_;
         if (!bot_mode_.empty()) {
             const float travel = test_yaw_ ? *test_yaw_ : probe(feet);
-            yaw_ = bot_mode_ == "abh" ? travel + kPi : travel; // (back hopping goes the way the view's back faces)
+            yaw_ = bot_mode_ == "abh" || bot_mode_ == "afh" ? travel + kPi : travel; // (back hopping goes the way the view's back faces)
         }
         say("first person at " + std::to_string(feet.x) + "," + std::to_string(feet.y) + "," + std::to_string(feet.z) + ", movement " +
             mover_.style().name + ", air accelerate " + std::to_string(static_cast<int>(mover_.style().air_accelerate)) +
@@ -350,7 +353,7 @@ void frame(void* plugin, const S3PluginFrame* in, S3PluginOutput* out) {
 }
 
 const S3PluginApi kApi = {
-    S3PLUGIN_ABI_VERSION, sizeof(S3PluginApi), "1.0.1", static_cast<std::uint32_t>(std::size(kSettings)), kSettings,
+    S3PLUGIN_ABI_VERSION, sizeof(S3PluginApi), "1.0.2", static_cast<std::uint32_t>(std::size(kSettings)), kSettings,
     create, destroy, set_setting, frame,
 };
 

@@ -164,6 +164,15 @@ void bunny_hops() {
     check(abh > 1000.f, "Half-Life 2: back hopping speeds up");
     const float hl2_hop = bhop(half_life_2_style(), "hop", 6.f);
     check(hl2_hop < 1.5f * 190.f + 1.f, "Half-Life 2: hopping forward is held to 1.5 x the run speed");
+    // Portal (1.0.2): after an ABH, turned round, forward hops holding S keep accelerating (AFH: SourceRuns' "in Portal you can simply
+    // hold S"); Half-Life 2's air acceleration brakes that to nothing
+    const float portal_afh = bhop(portal_style(), "afh", 12.f);
+    check(portal_afh > 1500.f, "Portal: after an ABH, holding S hops forward faster and faster (AFH)");
+    const float hl2_afh = bhop(half_life_2_style(), "afh", 12.f);
+    check(hl2_afh < 500.f, "Half-Life 2: holding S in the air through the hops brakes the AFH away");
+    check(bhop(portal_style(), "hop", 6.f) < 1.5f * 150.f + 1.f, "Portal: hopping forward is held to 1.5 x its 150 u/s");
+    const float portal_strafe = bhop(portal_style(), "strafe", 10.f);
+    check(portal_strafe > 400.f, "Portal: CS:GO-style air strafing gains, with S at each jump over the cap");
 }
 
 } // namespace

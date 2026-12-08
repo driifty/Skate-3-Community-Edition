@@ -26,7 +26,8 @@ endif()
 
 set(_bhop_pack "${CMAKE_BINARY_DIR}/bhop_pack")
 set(_bhop_files "${CMAKE_CURRENT_SOURCE_DIR}/pack/info.json" "${CMAKE_CURRENT_SOURCE_DIR}/pack/thumb.png" "${CMAKE_CURRENT_SOURCE_DIR}/pack/README.txt")
-set(_bhop_styles "${CMAKE_CURRENT_SOURCE_DIR}/pack/styles/hl2.cfg" "${CMAKE_CURRENT_SOURCE_DIR}/pack/styles/csgo.cfg")
+set(_bhop_styles "${CMAKE_CURRENT_SOURCE_DIR}/pack/styles/hl2.cfg" "${CMAKE_CURRENT_SOURCE_DIR}/pack/styles/csgo.cfg"
+                 "${CMAKE_CURRENT_SOURCE_DIR}/pack/styles/portal.cfg")
 get_property(_bhop_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
 if(_bhop_multi_config)
   set(_bhop_exe_dir "${CMAKE_BINARY_DIR}/tools/deck_viewer/$<CONFIG>")
