@@ -916,9 +916,10 @@ Needs the user's Skate 2 data and the San Vanelona world (`skate2_world_availabl
   kind, as Skate 1's battles do: the first placed retail game of the type (`Host::custom_template`, the custom maps' pick; Own the
   Spot 9 -> Spot Battle 53, S.K.A.T.E. 4 -> 4, Hall of Meat 31 -> 33), with `skate2::SpotData` over its record: Skate 2's values for
   the fields above (the turn time, rounds and sequences too; CumulativeScoring false), a place field Skate 2 lacks blanked where
-  the TU3 record names a Skate 3 place; IntroNIS blank (TU3's dom_intro is the teams' character scene). The indicators keep the TU3
-  game's marker look at Skate 2's locators: Skate 2's own typed item (Opaque, 80 bytes) with the TU3 item's bytes (spline items keep
-  Skate 2's). It must stay a typed value: only an Opaque value carries its bytes into the script and back to the natives
+  the TU3 record names a Skate 3 place; IntroNIS blank (TU3's dom_intro is the teams' character scene). The indicators are Skate
+  2's own typed items (Opaque, 80 bytes), each with its own look as online draws them (until 2026-12-08 every one took the TU3 item's
+  bytes: Fun Track's small ground chevrons, d6c61bc5bc0f285a, became big arrows, b094183c726deb4e; the TU3 look now only fills an
+  item without its bytes). It must stay a typed value: only an Opaque value carries its bytes into the script and back to the natives
   (challenge_runtime.cpp), so a plain table with `raw` set reaches VisualIndicators.AddVisualIndicator without them and is dropped
   (skate1_party_play.hpp builds its markers that way). Struct fields come back typed too (NISFlythroughDefinition is Opaque, 64
   bytes). The manuals rule is not taken from the TU3 record.
