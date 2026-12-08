@@ -2,6 +2,7 @@
 the launcher checks any pack, exported as an .sce or installed here, and previewed by the game itself (backend/cosmetic_builder.py)."""
 from __future__ import annotations
 
+import logging
 import shutil
 import tempfile
 from pathlib import Path
@@ -19,6 +20,7 @@ from backend.errors import LauncherError
 from .controllers_page import _flow  # boxes that wrap onto the next line (the Controllers page's FlowLayout)
 
 IMAGE_FILTER = "Images (*.png *.jpg *.jpeg)"
+log = logging.getLogger(__name__)
 
 
 class ImageSlot(QFrame):
@@ -291,6 +293,13 @@ class CosmeticBuilderPage(QWidget):
         except LauncherError as exc:
             self.check_label.setStyleSheet("color: #e06c5a;"); self.check_label.setText(f"✗ {exc}")
             return False
+        # Anything else (an image that cannot be copied: OneDrive's online-only files, one another program holds, a full or
+        # locked temp folder): said on the check line. Before 2026-12-08 it left this timer's slot and PyQt ended the launcher
+        # (user: "when selecting the model the launcher always crashes for certain people").
+        except Exception as exc:  # noqa: BLE001
+            log.exception("Cosmetic Builder: the check could not run")
+            self.check_label.setStyleSheet("color: #e06c5a;"); self.check_label.setText(f"✗ The check could not run: {exc}")
+            return False
 
     # ---------------------------------------------------------------- items
     def add_item(self) -> None:
@@ -344,13 +353,18 @@ class CosmeticBuilderPage(QWidget):
 
     def install(self) -> None:
         if not self.run_check(): QMessageBox.warning(self, "Install", self.check_label.text()); return
-        folder = Path(tempfile.mkdtemp(prefix="sce-builder-", dir=self.work_root)) / self.pack.pack_id
+        scratch: Path | None = None
         try:
-            cb.stage(self.pack, folder)
+            self.work_root.mkdir(parents=True, exist_ok=True)
+            scratch = Path(tempfile.mkdtemp(prefix="sce-builder-", dir=self.work_root))
+            folder = cb.stage(self.pack, scratch / self.pack.pack_id)
             message = self.install_folder(folder)
             self.preview_status.setText(message)
         except (LauncherError, OSError) as exc: QMessageBox.warning(self, "Install", str(exc))
-        finally: shutil.rmtree(folder.parent, ignore_errors=True)
+        except Exception as exc:  # noqa: BLE001 (the mods page's refresh after the install, say)
+            log.exception("Cosmetic Builder: install"); QMessageBox.warning(self, "Install", f"The pack could not be installed: {exc}")
+        finally:
+            if scratch is not None: shutil.rmtree(scratch, ignore_errors=True)
 
     # ---------------------------------------------------------------- preview
     def clear_preview(self) -> None:
@@ -394,7 +408,8 @@ class CosmeticBuilderPage(QWidget):
         if made is None or not 0 <= item < len(self.pack.items):
             self.preview_status.setText(f"No picture: {self._run_failure(run, code)}"); return
         keep = self.work_root / "thumbnails" / f"{self.pack.pack_id}-{self.pack.items[item].stem(item)}-{run.work.name[-6:]}.png"
-        keep.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(made, keep)
+        try: keep.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(made, keep)
+        except OSError as exc: self.preview_status.setText(f"The picture could not be kept: {exc}"); return
         self.pack.items[item].images["thumbnail"] = str(keep)
         filled_pack = not self.pack.thumb
         if filled_pack: self.pack.thumb = str(keep)
