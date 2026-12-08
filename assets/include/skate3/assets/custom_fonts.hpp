@@ -36,6 +36,7 @@ void set_custom_font_request(CustomFontRequest); // the revision is set here
 // the fe_fonts AptName aliases). Their atlas slots are in the host's UI texture table.
 struct CustomFontSet {
     std::map<std::string, AptFontBinding, std::less<>> hud, menu;
+    bool body = false; // a font of the player's for the body text (not only a size): the trick display's pictures of words follow it
 };
 void set_custom_fonts(std::shared_ptr<const CustomFontSet>);    // null: the game's fonts
 std::shared_ptr<const CustomFontSet> custom_fonts();

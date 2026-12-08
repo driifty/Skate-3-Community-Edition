@@ -11427,7 +11427,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                          <<" start_v "<<sel->start_velocity[0]<<','<<sel->start_velocity[1]<<','<<sel->start_velocity[2]
                                          <<" com_v "<<sel->com_trajectory.velocity[0]<<','<<sel->com_trajectory.velocity[1]<<','<<sel->com_trajectory.velocity[2]
                                          <<" landing_n "<<sel->landing_normal[0]<<','<<sel->landing_normal[1]<<','<<sel->landing_normal[2]<<'\n';}}}
-                    if(score_feed.tick(out,frame,hud_input,events)&&!online_hud_watching)menu->trick_display_screen()->publish(hud_input,events);
+                    if(score_feed.tick(out,frame,hud_input,events)&&!online_hud_watching){
+                        // test aid (HOST): SKATE3_TEST_MULTIPLIER=2 / 3 pins the trick display's multiplier badge (photos of x2 / x3:
+                        // a scripted line rarely gets past x1.5); the score and the online record are untouched
+                        static const float test_multiplier=[]{char* v=nullptr;std::size_t n=0;float m=0.f;if(_dupenv_s(&v,&n,"SKATE3_TEST_MULTIPLIER")==0&&v)m=std::strtof(v,nullptr);std::free(v);return m;}();
+                        if(test_multiplier>0.f&&hud_input.available)hud_input.multiplier=test_multiplier;
+                        menu->trick_display_screen()->publish(hud_input,events);}
                     online_play::Session::instance().set_local_hud(online_hud::encode(score_feed.hud_record())); // ==== online ==== this tick's trick HUD record for the frames
                     if(hom_bonus){ // ==== Party Play ==== Hall of Meat's bail bonus, once per game tick (WipeoutScorer::Update 82DAE4F0)
                         const auto& in=score_feed.last_input();

@@ -59,6 +59,27 @@ names. Nothing downstream (layout, wrapping, colours, the HUD palette, Movable H
   fonts folder listed by family name (read once per file; a family twice: "Name (file)"), rescanned when the folder changes;
   `file_drop` takes any font file (copied over a file of the same name) and picks it as the body font.
 
+## The HUD's pictures of words
+
+User, 2026-12-08: "could you change the images that just text to being based on fonts like the fakie/switch stuff and the x2/x3".
+Found with `tests/rendering/hud_colour_dump` (`SKATE3_DUMP_UI_TEXTURES=<dir>` now also writes every trickdisplay2 texture and lists
+the multiplier badge at x1 / x1.5 / x2 / x3) and `SKATE3_APT_TRACE=1` runs; a survey of every HUD movie texture found the rest:
+
+| Movie | Texture ids | Picture | Drawn as |
+| --- | --- | --- | --- |
+| trickdisplay2 | 71, 67 (64 x 64) | x2, x3 (white, blue glow 3073FF) | white text, two blurred passes in 3073FF (glow layer), digits 55 % high, bottoms at 80 % |
+| trickdisplay2 | 27, 30 (32 x 64) | SWITCH, FAKIE (C8E0E8, outline 445A78) curved along the ring | letters along the art's circle (fit of SWITCH: centre (78, 34.2), radius 65.9 px), reading up, tops outward, capitals 10 px |
+| hudcountdown | 1 3 5 7 9 11 12 14 16 | 3, 2, 1, Go!, ¡Ya!, !, Los, Partez, Via! (white) | white text on the art's baseline, as tall as its capitals, centred on its ink |
+| leaderboardhud | 140 143 146 148 150 152 (64 x 32) + slivers 141 / 144 (8 x 32) | SKATE with 0 .. 5 letters earned | earned BBAE8E, else 394554, outline 0F1620; the slivers (the S's left edge) hidden, the line covers them |
+| leaderboardhud | 155 157 159 161 (32 x 32) | 1UP with 0 .. 3 earned | as SKATE |
+
+x1.5 is a text field already (ID_TRICKDISPLAY_15); x1 shows no number. `AptPlayer::emit` (`picture_word` / `draw_picture_word`)
+replaces just those bitmap elements when the published set has a body font (`CustomFontSet::body`): the text is laid out in the
+picture's own pixels and mapped through the inverse of the element's texture matrix, so it follows the art's placement, animation
+and colour transform; HUD Colours tints it as it tinted the art. The HUD Text Size does not apply (each fits its picture). Left as
+art: hudthrowmes (the S.K.A.T.E. / 1-Up intro's stencil letters, each cut into several pieces with red glows) and the challenge
+crests (KILLED IT / OWNED). Test aid for photos: `SKATE3_TEST_MULTIPLIER=2` / `3` pins the trick display's multiplier (main.cpp).
+
 ## Limits
 
 - The host's own drawers (key hints, HUD labels, the settings grid) take the font but keep their own size.
@@ -78,4 +99,7 @@ Display (.otf) body + Friz Quadrata (.otf) titles on the mod's page and Audio Se
 - `font_raster` (assets/tests/font_raster_tests.cpp): Windows' Arial as `.ttf`, wrapped as a `.woff` in the test, a `.ttc`, a text
   file called `.ttf`, the extensions.
 - `mods_check` Custom Font block: the page, a dropped Arial (copied, picked, drawn into two atlases, the skate. logo and bolt kept,
-  U+2020 Arial's <<), HUD 110 %, Title Font Game Font and back, a text file called `.otf` (refused with a status), off / on.
+  U+2020 Arial's <<), the pictures of words drawn as text (the trick display at x3 in switch: x3, SWITCH; the countdown's 3 and Go!;
+  none with the mod off), HUD 110 %, Title Font Game Font and back, a text file called `.otf` (refused with a status), off / on.
+- Photos `custom_font_5_picture_words.jpg` (x3 game art vs Comic Sans x3 / x2, FAKIE, SWITCH) and `custom_font_6_countdown_letters.jpg`
+  (3 / 2 / 1 / Go!, the 1-Up and S.K.A.T.E. leaderboards), from Party Play and free skate hidden runs.

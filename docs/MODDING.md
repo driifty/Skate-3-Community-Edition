@@ -656,6 +656,11 @@ The letters are drawn to the game's size: a custom font's capitals are as tall a
 with the same line spacing, so a layout built for Futura still fits. A wide font can still run past a box made for Futura's widths.
 The game's own picture characters stay: the **skate.** logo (skate.Feed, skate.Profile ...) and the lightning bolt are copied from
 the game's font into the custom one.
+
+The HUD's words that the game draws as pictures follow the Body Font too: the trick display's x2 / x3 multiplier and its SWITCH /
+FAKIE word (curved along the ring as before), the 3-2-1-Go! countdown (and its other languages' words), and the leaderboard's
+S.K.A.T.E. and 1UP letter strips (earned letters still light up). Each is drawn where its picture was, in its colours. The big
+S.K.A.T.E. / 1-Up intro letters and the KILLED IT / OWNED crests stay the game's art.
 A character the font does not have, or one outside the set the game draws (ASCII, Latin-1, curly quotes, dashes, the euro, the
 trademark sign and the Latin-1 extras), is left out. A file that cannot be read leaves the game's font in place, and the game's log says
 why. Saved in `local/mod-data/custom-font/storage.txt` (`body` / `title`: file names in the fonts folder, title `game` = the game's;

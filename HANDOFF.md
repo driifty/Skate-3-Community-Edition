@@ -6,7 +6,10 @@ CUSTOM FONT MOD (2026-12-08, branch `new-mods` after b388574e, the CE New Mods s
   published HUD / menu sets, fonts dir), PauseMenuHost::update_custom_fonts (3 fixed texture slots, capitals matched to Futura's),
   AptInstance::font custom first, builtin mod `custom-font` (config key custom_font, on), --fonts-dir (playtest gamedata\fonts).
 - Checks: ctest font_raster, mods_builtin (Custom Font block); hidden-run screenshots.
-- State: see the latest commit on `new-mods`; not merged.
+- Then (user: "change the images that just text to being based on fonts like the fakie/switch stuff and the x2/x3"): the HUD's
+  pictures of words in the body font: trick display x2 / x3 and SWITCH / FAKIE, the 3-2-1-Go! countdown, the leaderboard's SKATE /
+  1UP strips (apt_renderer emit picture_word; table in research/modding/CUSTOM_FONT.md). Test aid SKATE3_TEST_MULTIPLIER.
+- State: base 2918b727, picture words the next commit on `new-mods`; not merged.
 
 EVERY SPOT BATTLE RUN GETS ITS 2 S, THE LAST ONE TOO (QOL, 2026-12-07, branch `new-mods` after CE main 94ce3020, the CE New Mods session;
   user: "theres a thing at the end of a online challenge in the comp community its gets called challenge and it makes it so the user

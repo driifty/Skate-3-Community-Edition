@@ -437,6 +437,7 @@ public:
         if (body) { body_slot = custom_font_slot(0, std::move(atlas[0])); glow_slot = custom_font_slot(1, std::move(atlas[1])); table = true; }
         if (title) { title_slot = title == body ? body_slot : custom_font_slot(2, std::move(atlas[2])); table = true; }
         auto set = std::make_shared<assets::CustomFontSet>();
+        set->body = body != nullptr;
         float label_k = 1.f; // the world labels' (custom_label_scale): the body font against Futura Std Medium
         if (const auto* medium = game("Futura Std Medium"); medium && body) label_k = cap(medium->metrics) / cap(body->metrics);
         assets::set_custom_label_scale(label_k);

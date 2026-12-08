@@ -933,6 +933,38 @@ int main() {
             const auto font_storage = [&] { return read(priv / "mod-data" / "custom-font" / "storage.txt"); };
             const auto& request = assets::custom_font_request;
             const auto scale_y = [](const assets::AptFontBinding* b) { return b && b->native_layout ? b->native_layout->scale_y : 0.f; };
+            // the trick display at x3 in switch (as hud_colour_dump drives it): the pictures of words it draws as text
+            const auto trick_pictures = [&] {
+                std::set<std::string> pictures;
+                auto* hud = host->trick_display_screen();
+                if (!hud) return pictures;
+                assets::TrickDisplayInput in;
+                in.available = true; in.sequence_score = 37; in.line_score = 1133; in.multiplier = 3.f; in.line_time = 1.f; in.line_capacity = 2.f;
+                in.localized_trick_name = "Kickflip";
+                in.stance = {true, false, false, false};
+                hud->publish(in, {.new_trick = true});
+                for (int i = 0; i < 40; ++i) hud->update(1. / 60.);
+                for (int i = 0; i < 120; ++i) {
+                    in.sequence_timer = 8; in.line_time = 1.f + i / 60.f; in.line_capacity = 6.f; in.clean = true;
+                    hud->publish(in);
+                    hud->update(1. / 60.);
+                }
+                assets::set_apt_draw_trace([&](const assets::AptDrawTraceItem& d) { if (d.font.starts_with("Custom Font picture") && !d.glow) pictures.insert(d.font); });
+                std::vector<render::UiVertex> v;
+                std::vector<render::UiBatch> b;
+                hud->render(v, b);
+                // and the 3-2-1-GO countdown at 3 and at GO
+                if (auto* countdown = host->hud_countdown_screen())
+                    for (const int count : {3, 0}) {
+                        countdown->show(count);
+                        for (int i = 0; i < 20; ++i) countdown->update(1. / 60.);
+                        v.clear();
+                        b.clear();
+                        countdown->render(v, b);
+                    }
+                assets::set_apt_draw_trace({});
+                return pictures;
+            };
             check(!request().changes_anything() && !assets::custom_fonts() && fs::is_directory(root / "fonts"),
                   "Custom Font starts with the game's fonts, its fonts folder made");
             check(assets::hud_text_movie("data/fe/source/screens/hud2/trickdisplay2.apt") && assets::hud_text_movie("source\\Screens\\Challenge\\x.apt") &&
@@ -981,6 +1013,14 @@ int main() {
                 check(has(u"Arial"), "the open page shows Arial as the body font");
                 check(std::abs(scale_y(assets::custom_font("Futura Std Medium", true)) - scale_y(medium)) < 1e-6f && assets::custom_label_scale() != 1.f,
                       "HUD and menu text the same size (both 100%); the world labels sized to the font");
+                // the trick display's pictures of words (the multiplier's x3, the SWITCH stance word) in the font
+                {
+                    const auto pictures = trick_pictures();
+                    for (const auto& p : pictures) std::cout << "    drawn: " << p << '\n';
+                    check(pictures.contains("Custom Font picture 'SWITCH'") && pictures.contains("Custom Font picture 'x3'") &&
+                              pictures.contains("Custom Font picture '3'") && pictures.contains("Custom Font picture 'Go!'"),
+                          "the HUD's pictures of words in the font: the trick display's x3 and SWITCH, the countdown's 3 and Go!");
+                }
                 // HUD Text Size: 110%
                 for (int k = 0; k < kOwnRows + 2; ++k) press(assets::FeInput::down);
                 press(assets::FeInput::right);
@@ -1016,7 +1056,8 @@ int main() {
                 mm.set_enabled("custom-font", false);
                 pump();
                 tick();
-                check(!request().changes_anything() && !assets::custom_fonts() && assets::custom_label_scale() == 1.f, "Custom Font off: the game's fonts");
+                check(!request().changes_anything() && !assets::custom_fonts() && assets::custom_label_scale() == 1.f && trick_pictures().empty(),
+                      "Custom Font off: the game's fonts (and the trick display's own pictures)");
                 mm.set_enabled("custom-font", true);
                 pump();
                 tick();
