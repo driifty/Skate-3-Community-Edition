@@ -15663,7 +15663,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     h.set("party_cutscenes",viewer::host::PauseMenuHost::party_cutscenes_on()&&party_cutscenes_arg!=0?"1":"0");
                     h.set("party_plus",party_play_plus_on(mod_launcher)?"1":"0");
                     h.set("party_countdown",viewer::host::PauseMenuHost::party_flag("countdown",false)?"1":"0");
-                    h.set("party_press_a",viewer::host::PauseMenuHost::party_flag("press_a",true)?"1":"0");}
+                    h.set("party_press_a",viewer::host::PauseMenuHost::party_flag("press_a",true)?"1":"0");
+                    h.set("party_ready_1up",viewer::host::PauseMenuHost::party_flag("ready_1up",true)?"1":"0");} // ==== Better Party Play ==== recorded with the 1-Up ready screen
             }
             if(!character_model.empty()){auto text=std::filesystem::path(character_model);text.replace_extension(".profile.txt"); // the skater as built: beside his model
                 std::ostringstream skater_text;{skate3::io::ifstream in(text);skater_text<<in.rdbuf();}h.profile=skater_text.str();}
@@ -17689,6 +17690,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     bool started=false;
                     party->better=party_play_plus_on(mod_launcher);party->round_choice=party_round_arg;party->cutscenes=viewer::host::PauseMenuHost::party_cutscenes_on()&&party_cutscenes_arg!=0; // ==== Better Party Play ==== (cutscenes: the mod page's switch)
                     party->countdown=viewer::host::PauseMenuHost::party_flag("countdown",false); // ==== Better Party Play ==== "3-2-1 Countdown": the 3-2-1 kept
+                    // ==== Better Party Play ==== "Press A to Start" in 1-Up: the host's ready screen before each run (party_play_host.hpp
+                    // ready_1up; "ready_1up" = 0 only for a played demo recorded before it, whose file has no ready events there)
+                    party->ready_1up=viewer::host::PauseMenuHost::party_flag("press_a",true)&&viewer::host::PauseMenuHost::party_flag("ready_1up",true);
                     if(party->better)party->names=viewer::host::PauseMenuHost::party_names(); // ==== Better Party Play ==== the mod page's Names
                     if(custom_map)party->customs=party_play::custom_games(custom_map->file,custom_map->name); // ==== custom maps ==== its challenge boxes
                     if(party_prepared.valid())started=party->start(party_prepared.get(),challenge,pros);
@@ -17761,8 +17765,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     }
                     for(auto it=party_shots_due.begin();it!=party_shots_due.end();){
                         if(viewer.presented_frames()>=it->first){viewer.request_screenshot(it->second);std::cout<<"PARTY_PLAY screenshot "<<it->second.string()<<'\n';it=party_shots_due.erase(it);}else ++it;}
-                    // central messages: the original hud2/hudcentral movie with the challenge's formatted text
-                    if(auto* central=menu->hud_central_screen();central&&ctx.hud.central.serial!=party_central_serial){
+                    // central messages: the original hud2/hudcentral movie with the challenge's formatted text (==== Better Party Play ====
+                    // the run's "Player N, ..." waits while the host's 1-Up ready screen is up, so it is seen as the run starts)
+                    if(auto* central=menu->hud_central_screen();central&&ctx.hud.central.serial!=party_central_serial&&!party->ready_held()){
                         party_central_serial=ctx.hud.central.serial;const auto& m=ctx.hud.central;
                         const std::string text=m.id.starts_with("ID_")?menu->localize_utf8(m.id):m.id;
                         std::vector<std::string> args(m.args.begin(),m.args.end());
@@ -17865,7 +17870,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // countdown state starts the run on its next update (no wait) and the HUD shows only GO! (party_play_tweaks.hpp)
                     // (the host expires the countdown's timer in the update that starts it: party_play_host.hpp take_countdown_skip)
                     // HUD2.StartCountdown: the 3-2-1-GO (hud2/hudcountdown) follows the countdown timer's whole seconds (INFERRED)
-                    if(auto* cd=menu->hud_countdown_screen()){
+                    // (==== Better Party Play ==== not while the host's 1-Up ready screen holds the run: its 3-2-1 / GO! start after A)
+                    if(auto* cd=menu->hud_countdown_screen();cd&&!party->ready_held()){
                         // ==== Better Party Play ==== the 3-2-1 removed: GO! (the movie's "#0") at once, never a number
                         if(party->take_countdown_skip()){cd->show(0);party_countdown_shown=0;party_countdown_hide=hud_clock+1.0;} // ==== Better Party Play ==== GO! at once
                         std::optional<double> left;
@@ -24559,6 +24565,9 @@ static int demo_launch(std::vector<std::string>& arguments){
         for(const char* key:{"party_physics","party_round","party_cutscenes"})if(const auto* v=header.setting(key))arguments.insert(arguments.end(),{std::string("--")+std::string(key).replace(5,1,"-"),*v});
         if(const auto* plus=header.setting("party_plus"))arguments.insert(arguments.end(),{"--mod",std::string("party-play-plus=")+(*plus=="1"?"on":"off")});
         for(const char* key:{"countdown","press_a"})if(const auto* v=header.setting(std::string("party_")+key))arguments.insert(arguments.end(),{"--party-flag",std::string(key)+"="+*v});
+        // ==== Better Party Play ==== a party recorded before the 1-Up ready screen (2026-12-08) has no ready events in its 1-Ups: none asked
+        const auto* ready_1up=header.setting("party_ready_1up");
+        arguments.insert(arguments.end(),{"--party-flag",std::string("ready_1up=")+(ready_1up?*ready_1up:std::string("0"))});
     }
     std::cout<<"DEMO launch: "<<*file<<" (recorded by build "<<header.build<<"): map "<<map.string()<<", "<<header.physics<<", spawn "
              <<(header.spawn.empty()?"the map's":header.spawn)<<(header.yaw.empty()?"":" heading "+header.yaw)<<'\n';
