@@ -826,6 +826,15 @@ int main() {
                       "moved 150 right and 300 up, the card is drawn there at its own size");
                 card(400); // its 5 s are up: the outro, then hidden
                 check(!host->now_playing_up(), "the card goes away on its own as before");
+                // the chyron class's FixUpString / FixUpSmallString (user, 2026-12-08: "make the text not extend out the edge instead do
+                // the ..."): long lines are cut with "..." inside the card, so it draws no wider than with short ones
+                host->show_now_playing(u"#A Really Really Long Song Title That Keeps Going Forever", u"#The Extremely Long Named Band Of Many Many Words",
+                                       u"#An Album Name That Is Far Too Long To Fit On The Card");
+                const auto long_card = card(90);
+                std::cout << "    long lines: the card covers " << long_card[0] << ", " << long_card[1] << " .. " << long_card[2] << ", " << long_card[3] << '\n';
+                check(std::abs(long_card[0] - retail[0]) < .5f && long_card[2] <= retail[2] + .5f,
+                      "long song / artist / album lines stay inside the card (cut with ...)");
+                card(400);
             }
             open_mod(5);
             print_shown("in Movable HUD");

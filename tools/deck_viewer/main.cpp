@@ -19219,6 +19219,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 std::cout<<"MENU_INPUT "<<viewer.presented_frames()<<" pad button "<<name<<" held "<<test_pad_frames<<" frames\n";}
                             else std::cout<<"MENU_INPUT padbtn: no button "<<name<<'\n';}
                         else if(action=="quit")replay_test_quit=true; // ==== replay editor ==== end a hidden automated run
+                        else if(action.starts_with("nowplaying=")){ // test aid (HOST): nowplaying=TITLE;ARTIST;ALBUM raises the now-playing card (as a new song does)
+                            std::array<std::u16string,3> f{};std::size_t k=0;
+                            for(const char c:action.substr(11)){if(c==';'){if(k<2)++k;continue;}f[k]+=static_cast<char16_t>(static_cast<unsigned char>(c));}
+                            menu->show_now_playing(u"#"+f[0],u"#"+f[1],u"#"+f[2]);}
                         else if(action.starts_with("shot=")){ // test aid (HOST): a PNG of this frame, <SKATE3_ONLINE_SHOTS>/<name>.png (the online looks' tests)
                             char* e=nullptr;std::size_t n=0;
                             if(_dupenv_s(&e,&n,"SKATE3_ONLINE_SHOTS")==0&&e&&*e)viewer.request_screenshot(std::filesystem::path(e)/(action.substr(5)+".png"));
