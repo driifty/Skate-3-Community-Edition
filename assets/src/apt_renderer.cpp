@@ -1,5 +1,6 @@
 #include "skate3/assets/apt_renderer.hpp"
 #include "skate3/assets/apt_script.hpp"
+#include "skate3/assets/custom_fonts.hpp"
 #include "skate3/assets/hud_layout.hpp"
 #include <algorithm>
 #include <bit>
@@ -462,7 +463,15 @@ const AptFontBinding* AptInstance::font() const {
     const auto id = c->text.font_id;
     const auto* f = id < chars.size() && chars[id] ? &*chars[id] : nullptr;
     if (!f && !font_family_) return nullptr;
-    auto it = movie_->fonts.find(font_family_ ? *font_family_ : f->font_name);
+    const std::string& name = font_family_ ? *font_family_ : f->font_name;
+    // ==== Custom Font ==== the player's font in place of the game's of that name (the HUD size in HUD movies, the menu size elsewhere)
+    if (custom_fonts()) {
+        if (movie_->hud_text < 0) movie_->hud_text = hud_text_movie(movie_->asset->source) ? 1 : 0;
+        if (const auto* custom = custom_font(name, movie_->hud_text == 1)) return custom;
+        if (!movie_->fonts.contains(name))
+            if (const auto* custom = custom_font(movie_->fallback_font, movie_->hud_text == 1)) return custom;
+    }
+    auto it = movie_->fonts.find(name);
     if (it == movie_->fonts.end()) it = movie_->fonts.find(movie_->fallback_font);
     return it == movie_->fonts.end() ? nullptr : &it->second;
 }
@@ -1077,18 +1086,22 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
         // futuraheavy. 82CA2064..2108 draws black coverage first, then
         // the sharp foreground translated +1 in text X. The shadow atlas
         // alone is a blurred white silhouette, not the complete glyph.
-        const auto shadow=inst.movie_->fonts.find("Futura Shadow");
-        if(shadow!=inst.movie_->fonts.end()&&primary_font==&shadow->second){
-            const auto heavy=inst.movie_->fonts.find("Futura Std Medium");
-            if(heavy!=inst.movie_->fonts.end())foreground=&heavy->second;
-        }
-        const auto inner_glow = inst.movie_->fonts.find("Futura Glow");
-        const auto outer_glow = inst.movie_->fonts.find("FuturaOuterGlow");
+        // (==== Custom Font ==== a family by name as AptInstance::font finds it: the player's font first, so the pairing and the glow
+        // test below hold for its bindings too)
+        const bool hud_movie = custom_fonts() && hud_text_movie(inst.movie_->asset->source);
+        const auto named = [&](std::string_view name) -> const AptFontBinding* {
+            if (const auto* custom = custom_font(name, hud_movie)) return custom;
+            const auto it = inst.movie_->fonts.find(std::string(name));
+            return it == inst.movie_->fonts.end() ? nullptr : &it->second;
+        };
+        const auto* shadow = named("Futura Shadow");
+        if(shadow&&primary_font==shadow) foreground=named("Futura Std Medium");
+        const auto* inner_glow = named("Futura Glow");
+        const auto* outer_glow = named("FuturaOuterGlow");
         for(unsigned pass=0;pass<(foreground?2u:1u);++pass){
         const auto* font=pass==0?primary_font:foreground;
         const bool shadow_pass=foreground&&pass==0;
-        const bool glow_text = (inner_glow != inst.movie_->fonts.end() && font == &inner_glow->second) ||
-                               (outer_glow != inst.movie_->fonts.end() && font == &outer_glow->second);
+        const bool glow_text = (inner_glow && font == inner_glow) || (outer_glow && font == outer_glow);
         const auto& field = c->text;
         const auto formatted = format_apt_button_text(inst.text_);
         const float height=inst.font_size_?*inst.font_size_:field.height;

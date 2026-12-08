@@ -1,3 +1,13 @@
+CUSTOM FONT MOD (2026-12-08, branch `new-mods` after b388574e, the CE New Mods session; user: "new mod allow the user to swap in any
+  font and font size they want, the font should bable to load from any font type eh ttf otf or any other common standards"; answers:
+  every text, a fonts folder + drop on the game window, a separate title font, separate HUD and menu sizes).
+  Details: research/modding/CUSTOM_FONT.md, docs/MODDING.md "Custom Font".
+- assets/font_raster (DirectWrite: ttf / otf / ttc / otc / woff / woff2 -> 1024 atlas + blurred copy), assets/custom_fonts (request,
+  published HUD / menu sets, fonts dir), PauseMenuHost::update_custom_fonts (3 fixed texture slots, capitals matched to Futura's),
+  AptInstance::font custom first, builtin mod `custom-font` (config key custom_font, on), --fonts-dir (playtest gamedata\fonts).
+- Checks: ctest font_raster, mods_builtin (Custom Font block); hidden-run screenshots.
+- State: see the latest commit on `new-mods`; not merged.
+
 EVERY SPOT BATTLE RUN GETS ITS 2 S, THE LAST ONE TOO (QOL, 2026-12-07, branch `new-mods` after CE main 94ce3020, the CE New Mods session;
   user: "theres a thing at the end of a online challenge in the comp community its gets called challenge and it makes it so the user
   doesnt the extra 2 seconds you normally get, can you remove that so every round gets 2s extra", "this is a QOL mod so just rewrite

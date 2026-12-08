@@ -10,6 +10,7 @@
 #include "../../viewer/examples/pause_menu_host.hpp"
 #include "skate3/assets/cas_sources.hpp"
 #include "skate3/assets/apt_renderer.hpp"
+#include "skate3/assets/custom_fonts.hpp"
 #include "skate3/assets/host_graphics.hpp"
 #include "skate3/assets/host_settings.hpp"
 #include "skate3/assets/local_cas_graphics.hpp"
@@ -19,6 +20,7 @@
 #include "skate3/render/host_sky.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -75,20 +77,20 @@ int main() {
         fs::create_directories(root);
         {
             const auto all = modding::builtin_mods();
-            check(all.size() == 11 && all[0].id == "clean-replays" && all[1].id == "custom-logos" &&
-                      all[2].id == "graphics-overhaul" && all[3].id == "hud-colours" && all[4].id == "media-controls" &&
-                      all[5].id == "movable-hud" && all[6].id == "party-play-plus" && all[7].id == "realistic-mod" &&
-                      all[8].id == "regular-board-catch" && all[9].id == "skater-trail" && all[10].id == "weather",
-                  "the game has eleven built-in mods");
-            check(all[0].config_key == "clean_replays" && all[1].config_key == "custom_logos" &&
-                      all[2].config_key == "graphics_overhaul" && all[3].config_key == "hud_colours" &&
-                      all[4].config_key == "media_controls" && all[5].config_key == "movable_hud" && all[6].config_key == "party_play_plus" &&
-                      all[7].config_key == "realistic_mod" && all[8].config_key == "regular_board_catch" &&
-                      all[9].config_key == "skater_trail" && all[10].config_key == "weather",
+            check(all.size() == 12 && all[0].id == "clean-replays" && all[1].id == "custom-font" && all[2].id == "custom-logos" &&
+                      all[3].id == "graphics-overhaul" && all[4].id == "hud-colours" && all[5].id == "media-controls" &&
+                      all[6].id == "movable-hud" && all[7].id == "party-play-plus" && all[8].id == "realistic-mod" &&
+                      all[9].id == "regular-board-catch" && all[10].id == "skater-trail" && all[11].id == "weather",
+                  "the game has twelve built-in mods");
+            check(all[0].config_key == "clean_replays" && all[1].config_key == "custom_font" && all[2].config_key == "custom_logos" &&
+                      all[3].config_key == "graphics_overhaul" && all[4].config_key == "hud_colours" &&
+                      all[5].config_key == "media_controls" && all[6].config_key == "movable_hud" && all[7].config_key == "party_play_plus" &&
+                      all[8].config_key == "realistic_mod" && all[9].config_key == "regular_board_catch" &&
+                      all[10].config_key == "skater_trail" && all[11].config_key == "weather",
                   "each has its on / off key for the launcher's config.ini");
-            check(all[0].default_on && all[1].default_on && all[2].default_on && all[3].default_on && !all[4].default_on &&
-                      all[5].default_on && all[6].default_on && !all[7].default_on && !all[8].default_on && !all[9].default_on &&
-                      all[10].default_on,
+            check(all[0].default_on && all[1].default_on && all[2].default_on && all[3].default_on && all[4].default_on && !all[5].default_on &&
+                      all[6].default_on && all[7].default_on && !all[8].default_on && !all[9].default_on && !all[10].default_on &&
+                      all[11].default_on,
                   "every mod starts on but Media Controls, the Realistic Mod, Regular Board Catch and the Skater Trail");
             check(modding::mod_id("Graphics_Overhaul") == std::optional<std::string>("graphics-overhaul") && !modding::mod_id("nope"),
                   "--mod takes a mod's id or its config key, any case");
@@ -99,6 +101,7 @@ int main() {
         bool hide_show_prompt = false;
         std::array<float, 6> editor_camera{0.f, 5.f, 0.f, 0.f, 0.f, 1.f};
         std::optional<float> wall_z;
+        assets::set_fonts_dir(root / "fonts"); // ==== Custom Font ==== its fonts folder (the playtest's gamedata\fonts)
         modding::ModManager mm(priv);
         mm.set_host({[] { return false; }, [&](const fs::path& p) { imported_logos.push_back(p); return true; },
                      [&] { return std::optional{editor_camera}; },
@@ -410,7 +413,7 @@ int main() {
         press(assets::FeInput::select);
         tick(120);
         check(mods->is_open() && has(u"Graphics Overhaul"), "Back returns to the Mods row in Options");
-        open_mod(3);
+        open_mod(4);
         print_shown("in HUD Colours");
         check(has(u"Enabled") && has(u"Version") && has(u"1.0.0") && has(u"HUD Text Colour") && has(u"HUD Glow Strength"),
               "selecting HUD Colours opens its page: Enabled, its settings, Version");
@@ -454,7 +457,7 @@ int main() {
 
         // ==== online name colour boxes ==== (user, 2026-12-07: "open a submenu where it shows the actual screen with a full set of from
         // player 1-8 ... and then allow you to change each one"; "allow a transparent color btw")
-        open_mod(3);
+        open_mod(4);
         check(has(u"Online Name Colour Boxes") && !host->name_box_preview_shown(), "HUD Colours has Online Name Colour Boxes (no preview on its page)");
         for (int k = 0; k < kOwnRows + 3; ++k) press(assets::FeInput::down); // past Text, Glow, Strength
         press(assets::FeInput::select);
@@ -489,7 +492,7 @@ int main() {
         mm.set_enabled("hud-colours", true);
         pump();
         check(assets::apt_hud_palette().name_boxes[1] == 0xFFFFFF, "on again: the picks back");
-        open_mod(3);
+        open_mod(4);
         for (int k = 0; k < kOwnRows + 3; ++k) press(assets::FeInput::down);
         press(assets::FeInput::select);
         tick(90);
@@ -502,7 +505,7 @@ int main() {
         // Media Controls' page (the fifth mod): Enabled, Now Playing, Game Music, Now Playing Popup.
         mm.set_enabled("media-controls", true);
         pump();
-        open_mod(4);
+        open_mod(5);
         print_shown("in Media Controls");
         check(has(u"Now Playing") && has(u"Starting") && has(u"Game Music") && has(u"Muted") && has(u"Now Playing Popup") && has(u"Version"),
               "Media Controls' page: what Windows plays (not connected in this check), Game Music Muted, the popup switch");
@@ -533,7 +536,7 @@ int main() {
               "running, the mod offers the settings window its settings and the preset files (Steep, gravity 150 %)");
         // the page (user: "a custom UI popup would be better ... rework it"): the window first, the list pages under Pad Settings
         const auto open_pad_section = [&](int section) {
-            open_mod(7);
+            open_mod(8);
             for (int k = 0; k < kOwnRows + 1; ++k) press(assets::FeInput::down); // Pad Settings
             press(assets::FeInput::select);
             tick(90);
@@ -541,7 +544,7 @@ int main() {
             press(assets::FeInput::select);
             tick(90);
         };
-        open_mod(7);
+        open_mod(8);
         print_shown("in Realistic Mod");
         check(has(u"Open Settings Window") && has(u"Pad Settings") && has(u"F12"), "the Realistic Mod's page: Open Settings Window, Pad Settings, F12");
         press(assets::FeInput::down); // Open Settings Window
@@ -549,7 +552,7 @@ int main() {
         tick(30);
         check(modding::realistic_control().open_requested, "A on Open Settings Window asks the game for the window");
         modding::realistic_control().open_requested = false;
-        open_mod(7);
+        open_mod(8);
         for (int k = 0; k < kOwnRows + 1; ++k) press(assets::FeInput::down); // Pad Settings
         press(assets::FeInput::select);
         tick(90);
@@ -617,7 +620,7 @@ int main() {
               "the Realistic Mod switched off from the check again: stock asked, the window sees it off");
         enum class GraphicsSection { lighting, sky, water, enhancements, tools, presets };
         auto open_graphics_section = [&](GraphicsSection section) {
-            open_mod(2);
+            open_mod(3);
             for (int k = 0; k < kOwnRows + static_cast<int>(section); ++k) press(assets::FeInput::down);
             press(assets::FeInput::select);
             tick(90);
@@ -631,7 +634,7 @@ int main() {
             });
         };
 
-        open_mod(2);
+        open_mod(3);
         print_shown("in Graphics Overhaul");
         check(has(u"Enabled") && has(u"Lighting & Shadows") && has(u"Sky & Fog") && has(u"Water") && has(u"Enhancements") &&
                   has(u"Editing Tools") && has(u"Presets") && has(u"Version") && has(u"By Skate 3 Community Edition") &&
@@ -686,7 +689,7 @@ int main() {
 
         // ==== weather ==== (research/modding/WEATHER.md) the Weather mod's page: Weather (Clear by default), Weather Intensity, Random
         // Weather (Off) and Random Every (5 Minutes)
-        open_mod(10);
+        open_mod(11);
         print_shown("in Weather");
         const auto weather_storage = [&] { return read(priv / "mod-data" / "weather" / "storage.txt"); };
         check(has(u"Enabled") && has(u"Weather") && has(u"Clear") && has(u"Weather Intensity") && has(u"Random Weather") &&
@@ -765,7 +768,7 @@ int main() {
         press(assets::FeInput::right);
         pump();
         check(!render::host_lighting().weather.off && render::host_lighting().weather.kind == rolled, "switched on again: its weather back");
-        open_mod(10);
+        open_mod(11);
         press(assets::FeInput::down); // Weather
         for (int k = 0; k < 7 && render::host_lighting().weather.kind != 0; ++k) press(assets::FeInput::right); // back to Clear for the rest
         check(render::host_lighting().weather.kind == 0, "and back to Clear");
@@ -794,7 +797,7 @@ int main() {
                       assets::hud_element_for_movie("source\\screens\\hud2\\LeaderboardHUD.apt") == HudElement::leaderboard &&
                       !assets::hud_element_for_movie("source/screens/main/chyron.apt") && !assets::hud_element_for_movie("challenge/killedit.apt"),
                   "the retail HUD movies are matched by path (any case, either slash); the crests and now playing are not elements");
-            open_mod(5);
+            open_mod(6);
             print_shown("in Movable HUD");
             check(has(u"Enabled") && has(u"Layout") && has(u"Retail") && has(u"Edit Layout") && has(u"Snap to Edges") && has(u"Reset Layout"),
                   "Movable HUD's page: Layout (Retail), Edit Layout, Snap to Edges, Reset Layout");
@@ -890,7 +893,7 @@ int main() {
                       hud_storage().find("custom1\ts:trick_analyser=") != std::string::npos && hud_storage().find("layout\tn:3") != std::string::npos,
                   "A saves the layout to Custom 1 and closes the editor");
             // B cancels: the next edit is not kept
-            open_mod(5);
+            open_mod(6);
             for (int k = 0; k < 2; ++k) press(assets::FeInput::down); // Edit Layout
             press(assets::FeInput::select);
             pump();
@@ -918,10 +921,118 @@ int main() {
             mm.set_enabled("movable-hud", true);
             pump();
             check(assets::hud_layout()[HudElement::trick_analyser].x > 235.f, "on again: Custom 1 back");
-            open_mod(5);
+            open_mod(6);
             press(assets::FeInput::down); // Layout
             for (int k = 0; k < 3; ++k) press(assets::FeInput::right); // round to Retail
             check(has(u"Retail") && assets::hud_layout() == assets::HudLayout{}, "and back to Retail for the rest");
+        }
+
+        // ==== Custom Font ==== (research/modding/CUSTOM_FONT.md) its page, a dropped font, the sizes, the title font, a file that is
+        // not a font, off and on. The host draws the request into atlases on its next frame (update_for_test does it too).
+        {
+            const auto font_storage = [&] { return read(priv / "mod-data" / "custom-font" / "storage.txt"); };
+            const auto& request = assets::custom_font_request;
+            const auto scale_y = [](const assets::AptFontBinding* b) { return b && b->native_layout ? b->native_layout->scale_y : 0.f; };
+            check(!request().changes_anything() && !assets::custom_fonts() && fs::is_directory(root / "fonts"),
+                  "Custom Font starts with the game's fonts, its fonts folder made");
+            check(assets::hud_text_movie("data/fe/source/screens/hud2/trickdisplay2.apt") && assets::hud_text_movie("source\\Screens\\Challenge\\x.apt") &&
+                      !assets::hud_text_movie("data/fe/source/screens/pause/pausemenu.apt"),
+                  "HUD movies (any case, either slash) take the HUD size, the rest the menu size");
+            open_mod(1);
+            print_shown("in Custom Font");
+            check(has(u"Body Font") && has(u"Game Font") && has(u"Title Font") && has(u"Same as Body") && has(u"HUD Text Size") &&
+                      has(u"Menu Text Size") && count(u"100%") == 2 && has(u"Add a font: drop a .ttf, .otf or .woff file on the game"),
+                  "its page: Body Font (Game Font), Title Font (Same as Body), HUD and Menu Text Size (100%), how to add a font");
+            const auto windows_fonts = [] {
+                char* windir = nullptr;
+                std::size_t n = 0;
+                fs::path p = (_dupenv_s(&windir, &n, "WINDIR") == 0 && windir) ? fs::path(windir) / "Fonts" : fs::path("C:/Windows/Fonts");
+                std::free(windir);
+                return p;
+            }();
+            const auto arial = windows_fonts / "arial.ttf";
+            if (!fs::exists(arial)) std::cout << "    (no " << arial.string() << ": the dropped-font checks are skipped)\n";
+            else {
+                const auto textures = host->texture_count();
+                check(mm.file_drop(arial) && fs::exists(root / "fonts" / "arial.ttf") && font_storage().find("body\ts:arial.ttf") != std::string::npos &&
+                          request().body == root / "fonts" / "arial.ttf",
+                      "a dropped .ttf is copied into the fonts folder and picked as the body font");
+                tick();
+                const auto* medium = assets::custom_font("Futura Std Medium", false);
+                check(medium && medium->metrics.mapped_glyph(u'A') && medium->metrics.glyphs.size() > 150 && medium->atlas.width == 1024 &&
+                          host->texture_count() == textures + 2 && assets::custom_font_status().empty(),
+                      "the host draws it: Arial's glyphs for Futura Std Medium, two atlases (the letters, their blurred copy)");
+                const auto body_slot = medium ? medium->atlas.slot : 0u; // (each frame that changes the fonts makes a new set: no pointers kept)
+                const auto* overprint = assets::custom_font("Futura Overprint", false);
+                const auto* shadow = assets::custom_font("Futura Shadow", false);
+                check(overprint && overprint->atlas.slot == body_slot && shadow && shadow->atlas.slot != body_slot && shadow->metrics.mapped_glyph(u'A') &&
+                          shadow->metrics.mapped_glyph(u'A')->width > medium->metrics.mapped_glyph(u'A')->width,
+                      "titles (Futura Overprint) in the body font (Same as Body); the shadow style draws the blurred copy");
+                {
+                    const auto logo = medium ? medium->metrics.character_map.find(0x00AB) : decltype(medium->metrics.character_map)::const_iterator{};
+                    const auto quote = medium ? medium->metrics.character_map.find(0x2020) : logo;
+                    const auto* shadow_logo = shadow ? shadow->metrics.mapped_glyph(0x00AB) : nullptr;
+                    check(medium && logo != medium->metrics.character_map.end() && logo->second == 0x100AB && medium->metrics.mapped_glyph(0x00BB) &&
+                              medium->metrics.character_map.at(0x00BB) == 0x100BB && quote != medium->metrics.character_map.end() &&
+                              quote->second != 0x100AB && medium->metrics.mapped_glyph(0x00AB)->advance > 3.f * medium->metrics.mapped_glyph(0x2020)->advance &&
+                              shadow_logo && shadow->metrics.character_map.at(0x00AB) == 0x100AB,
+                          "the game's skate. logo (U+00AB) and bolt (U+00BB) are kept, copied into the atlases; U+2020 is Arial's <<");
+                }
+                check(has(u"Arial"), "the open page shows Arial as the body font");
+                check(std::abs(scale_y(assets::custom_font("Futura Std Medium", true)) - scale_y(medium)) < 1e-6f && assets::custom_label_scale() != 1.f,
+                      "HUD and menu text the same size (both 100%); the world labels sized to the font");
+                // HUD Text Size: 110%
+                for (int k = 0; k < kOwnRows + 2; ++k) press(assets::FeInput::down);
+                press(assets::FeInput::right);
+                press(assets::FeInput::right);
+                tick();
+                const auto* hud = assets::custom_font("Futura Std Medium", true);
+                medium = assets::custom_font("Futura Std Medium", false);
+                check(request().hud_size == 1.1f && has(u"110%") && font_storage().find("hud_size\tn:110") != std::string::npos &&
+                          std::abs(scale_y(hud) / scale_y(medium) - 1.1f) < 1e-4f,
+                      "Right twice on HUD Text Size: 110%, saved, HUD text 1.1 times the menu's");
+                // Title Font: Game Font
+                press(assets::FeInput::up);
+                press(assets::FeInput::right);
+                tick();
+                check(request().title_game && font_storage().find("title\ts:game") != std::string::npos && !assets::custom_font("Futura Overprint", false) &&
+                          assets::custom_font("Futura Overprint", true) && assets::custom_font("Futura Overprint", true)->atlas.slot != body_slot,
+                      "Title Font: Game Font keeps the game's title font (the HUD's at 110%)");
+                press(assets::FeInput::left);
+                tick();
+                check(!request().title_game && request().title.empty() && assets::custom_font("Futura Overprint", false), "Left: Same as Body again");
+                // a file that is not a font: taken (it has a font's name), refused when drawn; the status says why
+                write(root / "drop" / "notes.otf", "not a font\n");
+                check(mm.file_drop(root / "drop" / "notes.otf") && request().body == root / "fonts" / "notes.otf", "a text file called .otf is copied and picked");
+                tick();
+                check(!assets::custom_font_status().empty() && !assets::custom_font("Futura Std Medium", false) && assets::custom_font("Futura Std Medium", true),
+                      "it cannot be drawn: the game's font (the HUD still at 110%), and the status says why: " + assets::custom_font_status());
+                // Body Font back to Arial (the list: Game Font, Arial, notes)
+                press(assets::FeInput::up);
+                press(assets::FeInput::left);
+                tick();
+                check(request().body == root / "fonts" / "arial.ttf" && assets::custom_font("Futura Std Medium", false) && assets::custom_font_status().empty(),
+                      "Left on Body Font: Arial again");
+                mm.set_enabled("custom-font", false);
+                pump();
+                tick();
+                check(!request().changes_anything() && !assets::custom_fonts() && assets::custom_label_scale() == 1.f, "Custom Font off: the game's fonts");
+                mm.set_enabled("custom-font", true);
+                pump();
+                tick();
+                check(request().body == root / "fonts" / "arial.ttf" && request().hud_size == 1.1f && assets::custom_font("Futura Std Medium", false) &&
+                          host->texture_count() == textures + 2,
+                      "on again: Arial at 110% on the HUD, in the same two atlases");
+                // back to the game's font for the rest
+                open_mod(1);
+                press(assets::FeInput::down); // Body Font
+                for (int k = 0; k < 3 && !request().body.empty(); ++k) press(assets::FeInput::left);
+                for (int k = 0; k < 2; ++k) press(assets::FeInput::down); // HUD Text Size
+                press(assets::FeInput::left);
+                press(assets::FeInput::left);
+                tick();
+                check(!request().changes_anything() && !assets::custom_fonts(), "and back to the game's font for the rest");
+            }
         }
 
         // ==== the ocean ==== the Water section: quality presets over the sea's parts, each still switchable (research/WATER.md 7c)
@@ -964,14 +1075,14 @@ int main() {
         // ==== performance mode ==== Video Settings > Performance Mode (render/host_sky.hpp): the renderer draws the retail look,
         // the overhaul's own settings stay as they are (they come back when it is off), and its page says it is paused
         render::set_host_performance_mode(true);
-        open_mod(2);
+        open_mod(3);
         print_shown("in Graphics Overhaul, Performance Mode on");
         const auto drawn = render::host_lighting(), kept = render::published_host_lighting();
         check(has(u"Paused") && !drawn.water.ocean && !drawn.live_reflections && !drawn.neon_indicators && drawn.fog == 0 &&
                   drawn.street_lamps == 0 && !drawn.dynamic_shadows && kept.water.ocean && kept.water.caustics && kept.street_lamps == 1,
               "Performance Mode: the game's own lighting without dynamic shadows is drawn, the overhaul's settings are kept, and its page reads Paused");
         render::set_host_performance_mode(false);
-        open_mod(2);
+        open_mod(3);
         check(!has(u"Paused") && render::host_lighting().water.caustics && render::host_lighting().street_lamps == 1,
               "Performance Mode off: the overhaul's look is back");
 
@@ -1574,7 +1685,7 @@ int main() {
 
         // ---- Enabled: switching a mod off on its page
         choices.clear();
-        open_mod(3);
+        open_mod(4);
         const int on_rows = count(u"On");
         press(assets::FeInput::right); // Enabled is the first row
         tick(10);

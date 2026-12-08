@@ -13,6 +13,7 @@ carry over.
 | Mod | Id | config.ini key | What it does |
 | --- | --- | --- | --- |
 | Clean Replays | `clean-replays` | `clean_replays` | Hides the Show LS prompt and the optional FPS counter while the replay controls are hidden. Click the left stick again to show the controls. |
+| Custom Font | `custom-font` | `custom_font` | Any font for the game's text: menus, the HUD, popups and the names over skaters. Drop a `.ttf`, `.otf`, `.ttc`, `.otc`, `.woff` or `.woff2` file on the game window (it is copied into the fonts folder and becomes the body font) or put it in `gamedata\fonts`. Its page picks a Body Font, a Title Font (the big headings: Same as Body, Game Font or another font) and the HUD and menu text sizes (50 % to 150 %). With the Game Font and 100 % it changes nothing. See [Custom Font](#custom-font). |
 | Custom Logos | `custom-logos` | `custom_logos` | Your own PNG, JPEG and MP4 graphics in Edit Skater (Merchandise > Add Team Logo > Custom Logos): drop them on the game window while Edit Skater is open. The pictures are also tattoos (Body Modification > Upper / Lower Body Tattoo > Custom Tattoos; a picture dropped there opens that list). Adds Control Settings > Mouse Lock. |
 | Graphics Overhaul | `graphics-overhaul` | `graphics_overhaul` | Dynamic lighting and shadows, live reflections (with a real sea at the harbours: waves, sun glitter, foam along the walls and round the pilings, light rippling on the pier's underside), skin that scatters light, challenge arrows as glowing neon tubes, custom HDRI skies (drop an `.hdr` or `.exr` on the window), street lamps that light up at night with a lamp and spotlight editor, fog and light bloom. Its Water page can turn its water off entirely (Water Shader) for the game's own. |
 | HUD Colours | `hud-colours` | `hud_colours` | Customizes HUD and menu text colour, glow colour, and glow strength. Pause-menu icons and trick metric strips use the glow swatch, and so do the SWITCH / FAKIE word beside the trick-score badge, the arrows either side of a setting's value and the segments of the sliders (Audio Settings, Edit Skater's Trucks and Wheels). The Mods > Other page follows both swatches too (its text, glow and arrows). The blue challenge arrows and race markers in the world take the glow colour (or the text colour when only that is picked). The online and Party Play HUD (the leaderboard's frame, the score-to-beat bars, the S.K.A.T.E. panels), the Hall of Meat bail score and the replay editor (its button chips, bottom bar and playhead) turn their blue artwork into the glow colour; player and team colours, button pictures and the replay editor's camera colours stay as they are. Press A on HUD Text Colour or HUD Glow Colour to type a hex code (#RRGGBB or #RGB) instead of a preset; Left / Right still step the presets. **Online Name Colour Boxes** opens a page with Player 1 to Player 8 (the online lobby's eight slots) and, beside it, the online leaderboard with all eight players: each player's colour box beside their name is Retail (the game's colour), Transparent (no box) or a colour (A types a hex code), shown on the leaderboard as you change it. Only on your screen, online only (Party Play keeps the game's colours). |
@@ -49,6 +50,7 @@ media_controls = off
 realistic_mod = off
 weather = on
 movable_hud = on
+custom_font = on
 ```
 
 `off` stops that mod for the next start. A key that is not in the file leaves the choice that is saved in the game. The
@@ -633,6 +635,31 @@ The elements move as a whole, after the game has drawn them, so their own animat
 growing) plays as before. The KILLED IT / OWNED crests, the photo challenge's viewfinder and the Spot Battle banner stay where the
 game puts them. Saved in `local/mod-data/movable-hud/storage.txt` (`custom1` .. `custom3`: `element=x,y,scale;...`). See
 `research/modding/MOVABLE_HUD.md`.
+
+## Custom Font
+
+Game Settings > Mods > Custom Font (`custom-font`, on by default; with Game Font and 100 % it changes nothing).
+
+- **Add a font**: drop a font file on the game window (anywhere, any screen) or copy it into the fonts folder: `gamedata\fonts` in a
+  release (a checkout's game: `local\fonts`, or `--fonts-dir DIR`). TrueType (`.ttf`), OpenType (`.otf`, CFF outlines too), font
+  collections (`.ttc`, `.otc`: the first font in the file) and web fonts (`.woff`, `.woff2`) are read. A dropped font is copied there,
+  picked as the Body Font at once, and an open Custom Font page shows it. The lists name each font by its family name.
+- **Body Font**: Game Font (the game's Futura) or a font from the folder: every text but the big titles, the glow and shadow styles
+  included (they draw a blurred copy of the font).
+- **Title Font**: Same as Body, Game Font, or another font: the text the game draws in its title face (Futura Overprint: page headings,
+  the big centre messages).
+- **HUD Text Size** and **Menu Text Size**: 50 % to 150 % in steps of 5. The HUD size is for the gameplay HUD's movies (the trick
+  display, challenge HUD, scores, leaderboards); the menu size for the rest (pause and front-end menus, popups, the names over
+  skaters).
+
+The letters are drawn to the game's size: a custom font's capitals are as tall as the game font's, and text sits on the same baseline
+with the same line spacing, so a layout built for Futura still fits. A wide font can still run past a box made for Futura's widths.
+The game's own picture characters stay: the **skate.** logo (skate.Feed, skate.Profile ...) and the lightning bolt are copied from
+the game's font into the custom one.
+A character the font does not have, or one outside the set the game draws (ASCII, Latin-1, curly quotes, dashes, the euro, the
+trademark sign and the Latin-1 extras), is left out. A file that cannot be read leaves the game's font in place, and the game's log says
+why. Saved in `local/mod-data/custom-font/storage.txt` (`body` / `title`: file names in the fonts folder, title `game` = the game's;
+`hud_size` / `menu_size`). See `research/modding/CUSTOM_FONT.md`.
 
 ## Weather pack (`weather`)
 

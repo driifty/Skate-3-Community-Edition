@@ -12,6 +12,8 @@
 #include "skate3/assets/host_graphics.hpp"
 #include "skate3/assets/memcard_save.hpp"
 #include "skate3/assets/host_settings.hpp"
+#include "skate3/assets/custom_fonts.hpp"
+#include "skate3/assets/font_raster.hpp"
 #include "skate3/assets/hud_layout.hpp"
 #include "skate3/assets/local_cas_graphics.hpp"
 #include "skate3/io/long_path.hpp"
@@ -2953,6 +2955,145 @@ private:
     }
 };
 
+// ==== Custom Font ==== (assets/custom_fonts.hpp, font_raster.hpp; research/modding/CUSTOM_FONT.md) any font for the game's text.
+// User, 2026-12-08: "new mod allow the user to swap in any font and font size they want, the font should bable to load from any font
+// type eh ttf otf or any other common standards"; from the questions: every text, a fonts folder and a font dropped on the game, a
+// body font and a title font, a HUD size and a menu size. The fonts folder (assets::fonts_dir: the playtest's gamedata\fonts) is
+// listed by family name; a font file dropped on the game is copied there and becomes the body font. Storage: body / title (file
+// names; title "" = same as the body, "game" = the game's), hud_size / menu_size (percent).
+class CustomFont final : public Mod {
+public:
+    static constexpr int kMinSize = 50, kMaxSize = 150, kSizeStep = 5;
+
+    void start() override {
+        body_ = storage.text("body", "");
+        title_ = storage.text("title", "");
+        hud_ = size_of(storage.number("hud_size", 100));
+        menu_ = size_of(storage.number("menu_size", 100));
+        std::error_code ec;
+        io::create_directories(assets::fonts_dir(), ec); // the folder players put fonts in
+        scan(true);
+        publish();
+        std::vector<std::string> sizes;
+        for (int s = kMinSize; s <= kMaxSize; s += kSizeStep) sizes.push_back(std::to_string(s) + "%");
+        const auto size_row = [&](std::string title, int& value, const char* key) {
+            return selector_row(std::move(title), [sizes] { return sizes; }, [&value] { return (value - kMinSize) / kSizeStep + 1; },
+                                [this, &value, key](int i) {
+                                    value = std::clamp(kMinSize + (i - 1) * kSizeStep, kMinSize, kMaxSize);
+                                    storage.set(key, static_cast<double>(value));
+                                    storage.save();
+                                    publish();
+                                });
+        };
+        std::vector<assets::HostSettingRow> rows;
+        rows.push_back(selector_row("Body Font", [this] { scan(false); return names({"Game Font"}); },
+                                    [this] { return index_of(body_, 2); },
+                                    [this](int i) { body_ = i <= 1 ? std::string() : fonts_[static_cast<std::size_t>(i - 2)].file; save(); publish(); }));
+        rows.push_back(selector_row("Title Font", [this] { scan(false); return names({"Same as Body", "Game Font"}); },
+                                    [this] { return title_.empty() ? 1 : title_ == "game" ? 2 : index_of(title_, 3); },
+                                    [this](int i) {
+                                        title_ = i <= 1 ? std::string() : i == 2 ? std::string("game") : fonts_[static_cast<std::size_t>(i - 3)].file;
+                                        save(); publish();
+                                    }));
+        rows.push_back(size_row("HUD Text Size", hud_, "hud_size"));
+        rows.push_back(size_row("Menu Text Size", menu_, "menu_size"));
+        assets::HostSettingRow drop;
+        drop.title = "Add a font: drop a .ttf, .otf or .woff file on the game";
+        drop.label = true;
+        rows.push_back(std::move(drop));
+        assets::HostSettingRow folder;
+        folder.title = "or put it in " + folder_text();
+        folder.label = true;
+        rows.push_back(std::move(folder));
+        screens.push_back(screen("custom-font", "Custom Font", std::move(rows)));
+    }
+    void stop() override { assets::set_custom_font_request({}); }
+    bool file_drop(const fs::path& file) override {
+        if (!assets::is_font_file(file)) return false;
+        std::error_code ec;
+        io::create_directories(assets::fonts_dir(), ec);
+        const auto to = assets::fonts_dir() / file.filename();
+        if (!io::equivalent(file, to, ec)) io::copy_file(file, to, fs::copy_options::overwrite_existing, ec);
+        if (ec) { say("font " + file.filename().string() + " not copied to " + assets::fonts_dir().string() + ": " + ec.message()); return true; }
+        body_ = to.filename().string();
+        save();
+        scan(true);
+        publish();
+        ++assets::host_settings().values_revision; // an open Custom Font page shows it
+        say("font " + body_ + " added and picked as the body font");
+        return true;
+    }
+
+private:
+    struct Font { std::string file, name; };
+    std::vector<Font> fonts_;
+    std::map<std::string, std::string> family_; // file -> family name, read once
+    fs::file_time_type scanned_{};
+    std::string body_, title_;
+    int hud_ = 100, menu_ = 100;
+
+    static int size_of(double v) {
+        const int s = std::isfinite(v) ? static_cast<int>(std::lround(v / kSizeStep)) * kSizeStep : 100;
+        return std::clamp(s, kMinSize, kMaxSize);
+    }
+    std::string folder_text() const {
+        const auto text = assets::fonts_dir().string();
+        const auto at = lower(text).find("gamedata");
+        return at == std::string::npos ? text : text.substr(at);
+    }
+    // the fonts folder's font files by family name (a family twice: "Name (file)"); again when the folder changed
+    void scan(bool force) {
+        std::error_code ec;
+        const auto dir = assets::fonts_dir();
+        const auto time = io::last_write_time(dir, ec);
+        if (!force && !ec && time == scanned_) return;
+        scanned_ = ec ? fs::file_time_type{} : time;
+        fonts_.clear();
+        for (io::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+            if (!it->is_regular_file(ec) || !assets::is_font_file(it->path())) continue;
+            const auto file = it->path().filename().string();
+            auto found = family_.find(file);
+            if (found == family_.end()) found = family_.emplace(file, assets::font_family_name(it->path())).first;
+            fonts_.push_back({file, found->second.empty() ? it->path().stem().string() : found->second});
+        }
+        std::sort(fonts_.begin(), fonts_.end(), [](const Font& a, const Font& b) { return lower(a.name) == lower(b.name) ? a.file < b.file : lower(a.name) < lower(b.name); });
+        for (std::size_t i = 0; i < fonts_.size(); ++i)
+            for (std::size_t j = 0; j < fonts_.size(); ++j)
+                if (i != j && lower(fonts_[i].name) == lower(fonts_[j].name)) { fonts_[i].name += " (" + fonts_[i].file + ")"; break; }
+    }
+    std::vector<std::string> names(std::initializer_list<const char*> first) const {
+        std::vector<std::string> out(first.begin(), first.end());
+        for (const auto& f : fonts_) out.push_back(f.name);
+        return out;
+    }
+    // the row's index (1-based) of a font file, the fonts starting at `base`; 1 when it is not in the folder (any more)
+    int index_of(const std::string& file, int base) const {
+        for (std::size_t i = 0; i < fonts_.size(); ++i) if (fonts_[i].file == file) return base + static_cast<int>(i);
+        return 1;
+    }
+    fs::path path_of(const std::string& file) const {
+        if (file.empty() || file == "game") return {};
+        for (const auto& f : fonts_) if (f.file == file) return assets::fonts_dir() / f.file;
+        return {};
+    }
+    void save() {
+        storage.set("body", body_);
+        storage.set("title", title_);
+        storage.set("hud_size", static_cast<double>(hud_));
+        storage.set("menu_size", static_cast<double>(menu_));
+        storage.save();
+    }
+    void publish() const {
+        assets::CustomFontRequest r;
+        r.body = path_of(body_);
+        r.title = path_of(title_);
+        r.title_game = title_ == "game";
+        r.hud_size = static_cast<float>(hud_) / 100.f;
+        r.menu_size = static_cast<float>(menu_) / 100.f;
+        assets::set_custom_font_request(std::move(r));
+    }
+};
+
 struct Entry {
     ModInfo info;
     std::unique_ptr<Mod> (*make)();
@@ -2977,6 +3118,11 @@ const std::vector<Entry>& entries() {
         add("clean-replays", "clean_replays", "Clean Replays", "1.0.0",
             "Hides the Show LS prompt when the replay interface is hidden. Click the left stick to bring the controls back.",
             make_mod<CleanReplays>);
+        add("custom-font", "custom_font", "Custom Font", "1.0.0",
+            "Any font for the game's text: menus, the HUD, popups and the online name tags. Drop a .ttf, .otf, .ttc, .woff or .woff2 file "
+            "on the game (it is copied into the fonts folder) or put it in gamedata\\fonts, then pick a Body Font and a Title Font (the big "
+            "headings) and the HUD and menu text sizes (50% to 150%) in Game Settings > Mods > Custom Font.",
+            make_mod<CustomFont>);
         add("custom-logos", "custom_logos", "Custom Logos", "1.0.0",
             "Your own PNG, JPEG and MP4 graphics on shirts, decks and hats: drop them on the game while Edit Skater is open, then pick them "
             "under Custom Logos. The pictures are tattoos too (Custom Tattoos). Also adds Control Settings > Mouse Lock.",
