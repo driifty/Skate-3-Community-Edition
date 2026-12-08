@@ -169,6 +169,7 @@ data/mods.json
 data/activity.json
 data/profiles/*.json
 data/logs/launcher.log
+data/logs/crash.log
 mods/<mod-id>/
 ```
 
@@ -181,6 +182,8 @@ The window is frameless with smooth rounded corners and a thin outline (square w
 **Mods** shows every mod as a card (`gui/mod_cards.py`): its picture (`thumb.png`, or a tile with its initials), a type badge (BUILT IN, PATCH, COSMETICS, ...), its name, version and author, and an on / off switch that works without opening the card. The game's own mods (config.ini `[mods]`) come first; All / Enabled / Built in / Installed and the search narrow the list, Grid / List change the view (the list adds a line of each description). Clicking a card opens its details beside the list: picture, description, tags, dependencies, website, a cosmetics pack's items, Enable / Disable and Uninstall. Import mod (or a drop on the window) installs `.sce` / `.zip` packages and mod folders.
 
 **Settings** has three tabs. **Game** shows the game's own `config.ini` (in `gamedata\`, or beside `skate 3.exe`): every key as a row with its name, the comment the game wrote and a switch (on / off), a number (with the range its comment gives), a choice or a text box, in a card per section; the `[mods]` switches are the Mods page's cards and are not repeated, and Game files and setup... reopens the first-launch window. **Launch** has the game executable (Browse, Verify), launch options and the logs folder. **Developer** has developer mode (the Cosmetic Builder) and the `[dev]` testing settings. A change is written at once, only that value's line, onto the file as it is on disk (backend/game_settings.py, gui/game_settings_panel.py); the file is watched, so changes the game makes show too.
+
+**Errors.** An error no code catches (in a button, a box, a timer) is written into `data/logs/launcher.log` with its traceback and shown as "Something went wrong" (the same one at most once in 10 s); the launcher keeps running (`gui/error_report.py`, installed first thing in `main.py`). Before 2026-12-08 PyQt ended the launcher on such an error with nothing logged. A native crash still ends it, but `faulthandler` writes the stacks into `data/logs/crash.log` (a line per launcher start; started again past 1 MB).
 
 Only the **Controllers** page scales itself down to fit a small window (`gui/ui_scale.py`); the sidebar and the other pages stay full size and scroll.
 
