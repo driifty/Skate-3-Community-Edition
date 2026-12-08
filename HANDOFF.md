@@ -1,3 +1,38 @@
+FIRST PERSON BHOP: A FUN MOD AS A PLUGIN (.SCE WITH ITS OWN CODE), HALF-LIFE 2 / PORTAL AND CS:GO BUNNY HOPPING (2026-12-08, branch
+  `first-person-bhop` from CE main 67be33d0, worktree ..\.CLAUDE WORKSPACES\skate3-ce-bhop; user: "make fun mod where when enabled it puts
+  the player in first person and gives you both portal1/hl2 style bhopping and csgo style bhopping ... make it a sce mod file so it doesnt
+  show up for me people if they dont got the sce file dont gotta be encrypted", "pack as much code into the sce ... so were not wasting
+  compile time on fun code"). Details: research/modding/PLUGINS.md, research/modding/FIRST_PERSON_BHOP.md, docs/MODDING.md.
+- New pack type `plugin`: mod/plugin.dll (x64, C ABI modding/include/skate3/modding/plugin_abi.h) + mod/plugin.dll.sig (Ed25519 by the
+  release key: tools/sign_plugin.py; the launcher installs / copies only signed ones, launcher/backend/plugins.py + plugin_signing.py,
+  SCE_ALLOW_UNSIGNED_PLUGINS=1 for a developer). Launcher copies enabled ones to gamedata\plugins; playtest layout passes --plugins-dir.
+- Game: tools/deck_viewer/plugin_host.* (load, sweep through the world's collision, mouse capture), ModManager::add_pack_mod (listed only
+  while the pack is there; rows = the plugin's), main.cpp hooks (plugin frame after the held gate; possess = skater pads neutral + pinned,
+  not drawn (DebugViewer player_hidden now zero-scales his board; joint poses empty), plugin view / stream focus; place = location
+  teleport on foot, only in free roam), PauseMenuHost::set_plugin_overlay (speedometer line, crosshair). --mod takes a plugin's id.
+- The mod: plugins/bhop (source_movement.hpp = Source SDK 2013 gamemovement port, bhop_plugin.cpp = settings / input / bot),
+  <build>/Bhop.sce (182 KB, signed in this checkout), mod/styles/hl2.cfg + csgo.cfg (Source cvar names). Off by default; page: Movement,
+  Auto Hop, Air Accelerate, Mouse / Stick Sensitivity, Field of View, Speedometer, Crosshair.
+- Checks: ctest -E world_query_candidate 252/252 (bhop_movement new, mods_builtin with the plugin checks); launcher test_plugins 11 +
+  the suite; hidden runs (SKATE3_PLUGIN_TEST bots) at University: CS:GO strafing 250 -> 859 u/s in 14 s, HL2 back hopping 285 -> 3144 u/s
+  in 7.9 s; skater / board / shadow not drawn. Video: session notes ce-bhop-first-person.mp4.
+- Not checked: real keyboard / mouse / pad input and the mouse capture (hidden runs have none); a map travel while possessed.
+- State: MERGED into CE main (user, 2026-12-08: "put Bhop.sce in the distributable mods and merge the code you made into main"; not
+  pushed); Bhop.sce 1.0.2 (signed) copied to build-dist\Distributable mods. Branch / worktree kept.
+- TEST FOLDER (user: "Make test folder"): `.TESTING BUILDS\Skate 3 Community Edition - Bhop` (tools/make_test_folder.py from the worktree,
+  build 105317 = 8dd03575, config.ini from the New Mods folder; launcher/assets/runtime/SCEPatchRuntime.dll restored after). Bhop.sce
+  installed + enabled in its launcher (profile default), synced to gamedata\plugins (signature accepted). Smoke: the folder's skate 3.exe
+  hidden with --mod first-person-bhop=on + the CS:GO bot: plugin from gamedata\plugins, first person, 5 location teleports. (The
+  playtest exe takes no map / `retail` arguments: passing them ended it at once with 0xC0000409, no log.) In game: Game Settings > Mods >
+  First Person Bhop > Enabled (off by default).
+- 1.0.1 (user: "allow mouse sense up to 15", "feel like i should be about half as tall"): Mouse Sensitivity 0.5 .. 15 (the old
+  picks keep their places), new row Player Height 40 / 50 / 60 / 75 / 100 % of Source's player, 50 % by default (eye 0.81 m; speeds,
+  jumps and the step up unchanged). Test folder's launcher has 1.0.1 installed and synced (19:50).
+- 1.0.2 (user: "autobunnyhopping is still not proper on portal 1 as stopping after a abh you can AFH by holding s, and do csgo style
+  shi", "copy the bhop settings for csgo bhop servers too"): Movement = Half-Life 2 / CS:GO / Portal. Portal: HL2's jump code, no-suit
+  150 u/s, sv_airaccelerate 3 (INFERRED, so holding S after an ABH keeps accelerating, as SourceRuns describes); CS:GO's own
+  sv_airaccelerate 150 (bhop server). ctest bhop_movement: Portal ABH->hold-S AFH 3508 u/s, HL2 the same 285. Test folder: 1.0.2 synced.
+
 LAUNCHER: THE COSMETIC BUILDER NO LONGER CLOSES THE LAUNCHER; ANY UNEXPECTED ERROR IS LOGGED AND SHOWN (2026-12-08, branch
   `builder-crash` from CE main 44898ec4, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "cosmetic builder, when making
   1 cosmetic, then installing and immediately making a new one, when selecting the model the launcher always crashes for certain
