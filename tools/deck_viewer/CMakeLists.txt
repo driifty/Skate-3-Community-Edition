@@ -16,7 +16,8 @@ endif()
 add_executable(skate3_deck_viewer main.cpp graph_skater.cpp air_trajectory.cpp grind_world.cpp grind_core.cpp grind_game.cpp
                grind_state.cpp living_world_data.cpp # living_world_data.cpp: ==== retail direct ==== the living world's district files from the world streams
                realistic_screen.cpp # ==== Realistic Mod ==== the mod's settings window (realistic_screen.hpp)
-               weather_sounds.cpp) # ==== weather ==== the thunder / rain recordings (weather_sounds.hpp)
+               weather_sounds.cpp # ==== weather ==== the thunder / rain recordings (weather_sounds.hpp)
+               alloc_report.cpp) # ==== memory ==== SKATE3_ALLOC_REPORT_MB: the live big allocations by call stack
 if(MSVC)
   target_sources(skate3_deck_viewer PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../long_paths/long_path_aware.manifest") # research/LONG_PATHS.md
 endif()

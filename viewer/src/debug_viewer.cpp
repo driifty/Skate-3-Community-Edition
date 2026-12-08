@@ -2150,8 +2150,13 @@ struct DebugViewer::Impl {
         auto value=result.get();
         const auto now=std::chrono::steady_clock::now();
         // ==== loading times ==== at_ms: since this viewer's construction began (the gaps between steps are main-thread work)
+        PROCESS_MEMORY_COUNTERS_EX pm{};
+        pm.cb=sizeof(pm);
+        const bool have_memory=K32GetProcessMemoryInfo(GetCurrentProcess(),reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pm),sizeof(pm));
         std::cout<<"LOADING cpu line="<<site.line()<<" elapsed_ms="<<std::chrono::duration<double,std::milli>(now-began).count()
-                 <<" at_ms="<<std::chrono::duration<double,std::milli>(now-constructed_at).count()<<'\n';
+                 <<" at_ms="<<std::chrono::duration<double,std::milli>(now-constructed_at).count();
+        if(have_memory)std::cout<<" private_mb="<<(pm.PrivateUsage>>20)<<" peak_working_set_mb="<<(pm.PeakWorkingSetSize>>20);
+        std::cout<<'\n';
         return value;
     }
 
