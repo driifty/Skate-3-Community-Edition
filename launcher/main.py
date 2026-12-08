@@ -41,6 +41,8 @@ def main() -> int:
         from backend.updater import wait_for_process
         wait_for_process(updated_from)  # the old launcher still holds the single-instance lock until it has ended
     services = Services.create()
+    from gui.error_report import install as report_errors
+    report_errors(services.paths.logs)  # an unexpected error is logged and shown, not the end of the launcher (gui/error_report.py)
     if updated_from:
         from backend.updater import Updater
         Updater.for_services(services).finish_after_update()

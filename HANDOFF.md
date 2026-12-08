@@ -1,3 +1,22 @@
+LAUNCHER: THE COSMETIC BUILDER NO LONGER CLOSES THE LAUNCHER; ANY UNEXPECTED ERROR IS LOGGED AND SHOWN (2026-12-08, branch
+  `builder-crash` from CE main 44898ec4, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "cosmetic builder, when making
+  1 cosmetic, then installing and immediately making a new one, when selecting the model the launcher always crashes for certain
+  people, it doesnt crash for me"). Details: launcher/README.md "Errors".
+- Cause: each change in the builder (a pick in the Model box) runs cb.check, which copies the pack's images into a %TEMP% scratch
+  folder and removes it; run_check caught only LauncherError, and PyQt 5.15 ends the process (qFatal, nothing logged) on any other
+  error leaving a slot. Shown here: a scratch file held open (as an antivirus scanning the fresh copy does) makes the old check
+  raise PermissionError [WinError 32]; the builder page as the launcher runs it then dies at the pick (exit 127, no message). Not
+  reproduced without that (offscreen, both layouts, popup / wheel picks, 78 models): the testers' exact error is not known.
+- Fix: backend/cosmetic_builder.py check / export_sce TemporaryDirectory(ignore_cleanup_errors=True); gui/cosmetic_builder_page.py
+  run_check says any other error on the check line ("The check could not run: ..."), install makes its scratch inside the try and
+  reports any error, the Edit Skater picture's copy is guarded; gui/error_report.py (main.py): sys.excepthook / threading.excepthook
+  log to launcher.log and show "Something went wrong" (launcher keeps running), faulthandler into data/logs/crash.log.
+- Checks: launcher pytest 238 passed, 1 failed = test_the_builder_fits_the_window_at_full_size (fails on CE main too: the editor
+  column's minimum width at 1600x950, not this change); new tests: held scratch file, a check that cannot run, the error report.
+  Held-file pick: old page dies, new page carries on; a timer's ZeroDivisionError with the hook: shown, launcher still running.
+- State: not committed; asking the user to commit and merge into CE main. If a tester still crashes: their data\logs\launcher.log
+  and crash.log say where.
+
 PARTY PLAY 1-UP: "PRESS A TO START" NOW WORKS (THE HOST'S OWN READY SCREEN BEFORE EACH RUN) (2026-12-08, branch `press-a-1up` from
   CE main 67be33d0, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "the press a to start toggle doesnt work in 1 up my
   guy fix that shi"). Details: research/PARTY_PLAY.md section 30.
@@ -9,7 +28,7 @@ PARTY PLAY 1-UP: "PRESS A TO START" NOW WORKS (THE HOST'S OWN READY SCREEN BEFOR
   party demos play with --party-flag ready_1up=0).
 - Checks: hidden 1up_univ_01 2 players On (7 runs, 7 screens, held until A), Off (unchanged), solo On, 3-2-1 On (counts after A);
   ctest -E world_query_candidate 251/251.
-- State: not committed; asking the user to commit and merge into CE main.
+- State: committed 9cac7d9f, merged into CE main 44898ec4 (user: "Commit and merge"), not pushed.
 
 WEATHER: AFTER RAIN IS A CLEAR SKY OVER DRIED GROUND WITH PUDDLES LEFT, ITS OWN WETNESS SLIDER (2026-12-08, branch `after-rain-dry` from CE
   main 67be33d0, worktree ..\.CLAUDE WORKSPACES\skate3-ce-after-rain; user: "the after rain is too much rain, have no clouds with the after

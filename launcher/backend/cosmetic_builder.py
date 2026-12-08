@@ -157,8 +157,10 @@ def stage(pack: BuilderPack, folder: Path) -> Path:
 
 
 def check(pack: BuilderPack) -> tuple[CosmeticsCheck, list[str]]:
-    """The launcher's own package checks on the staged pack: (items, warnings) or ValidationError."""
-    with tempfile.TemporaryDirectory(prefix="sce-cosmetic-") as temp:
+    """The launcher's own package checks on the staged pack: (items, warnings) or ValidationError. The page runs it after every
+    change (each pick in the Model box copies the pack's images here once more): a scratch file another program still holds (an
+    antivirus scanning the fresh copy) is left behind rather than failing the check (ignore_cleanup_errors)."""
+    with tempfile.TemporaryDirectory(prefix="sce-cosmetic-", ignore_cleanup_errors=True) as temp:
         folder = stage(pack, Path(temp) / pack.pack_id)
         info = json.loads((folder / "info.json").read_text(encoding="utf-8"))
         validate_metadata(info)
@@ -173,7 +175,7 @@ def check(pack: BuilderPack) -> tuple[CosmeticsCheck, list[str]]:
 def export_sce(pack: BuilderPack, output: Path) -> Path:
     """The pack as an .sce (a zip of info.json, thumb.png and mod/), the file the launcher's Import SCE takes."""
     check(pack)
-    with tempfile.TemporaryDirectory(prefix="sce-cosmetic-") as temp:
+    with tempfile.TemporaryDirectory(prefix="sce-cosmetic-", ignore_cleanup_errors=True) as temp:
         folder = stage(pack, Path(temp) / pack.pack_id)
         output.parent.mkdir(parents=True, exist_ok=True)
         partial = output.with_name(f".{output.name}.{uuid.uuid4().hex}.tmp")
