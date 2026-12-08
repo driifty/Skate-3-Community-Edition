@@ -98,13 +98,15 @@ struct HostLighting {
     struct Weather {
         int kind = 0;
         float intensity = 0.5f;
+        // After Rain's own slider (Wetness 1..10 as 0.1..1, 2026-12-08): how many puddles are left on ground that has otherwise dried
+        float wetness = 0.3f;
         bool off = false; // the Weather mod or the Graphics Overhaul is off: no weather, at once (WeatherSystem drops everything built up)
     } weather;
 };
 // ==== weather ==== the setting's kinds (HostLighting::weather.kind): what falls (snow, rain, a thunderstorm) or only the sky (cloudy,
 // sunny). HostWeatherFrame::kind is what falls: 0 for clear, cloudy and sunny.
 inline constexpr int weather_kind_clear = 0, weather_kind_snow = 1, weather_kind_rain = 2, weather_kind_storm = 3, weather_kind_cloudy = 4,
-                     weather_kind_sunny = 5, weather_kind_after_rain = 6, weather_kinds = 7; // after rain: wet ground and puddles, nothing falls
+                     weather_kind_sunny = 5, weather_kind_after_rain = 6, weather_kinds = 7; // after rain: a clear sky, dried ground, puddles left
 // ==== weather ==== the weather this frame (render/weather.hpp WeatherSystem::update, main thread, once a frame; the renderer reads it).
 // kind: what falls (kept while it fades out after a change); amount 0..1: how much falls; snow / wet 0..1: snow lying
 // and the wet ground (build up slower than the fall, also go slower); time: the weather's own clock (seconds); flash: the lightning's
@@ -142,6 +144,10 @@ struct HostWeatherFrame {
     int kind = 0;
     float intensity = 0.5f;
     float amount = 0.f, snow = 0.f, wet = 0.f, time = 0.f;
+    // After Rain's puddles 0..1 (its Wetness, ramped): water left standing in the low spots of ground whose film of water (wet) has
+    // dried, each with a damp edge (map.frag). 0 under every other weather.
+    float puddles = 0.f;
+    bool watery() const { return wet > 0.f || puddles > 0.f; } // anything wet to draw (the reflections' picture copies, the spray)
     float flash = 0.f;
     std::array<float, 3> flash_dir{0.f, 1.f, 0.f};
     bool bolt = false;

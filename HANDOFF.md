@@ -1,3 +1,25 @@
+WEATHER: AFTER RAIN IS A CLEAR SKY OVER DRIED GROUND WITH PUDDLES LEFT, ITS OWN WETNESS SLIDER (2026-12-08, branch `after-rain-dry` from CE
+  main 67be33d0, worktree ..\.CLAUDE WORKSPACES\skate3-ce-after-rain; user: "the after rain is too much rain, have no clouds with the after
+  rain and have intermittant puddles, not like it is now like it should basically be fully dried up, actually add a slider of 'wetness'
+  when after rain is selected"). Details: research/modding/WEATHER.md "After Rain".
+- render/weather.hpp: After Rain is not `covered` (no clouds, the map's own sky); its film of water dries (wet -> 0, 90 s after rain) and
+  HostWeatherFrame::puddles = the Wetness (in 20 s, out 2 min) -> ShadowUniform host_weather_extra.w. HostWeatherFrame::watery() gates
+  the SSR copies, the drops pipeline and OFF_WEATHER (vk_renderer.cpp).
+- map.frag: puddles where the puddle field (the rain's own: wx_fbm 0.16 / m + 0.25 wx_noise 1.3 / m) passes 0.75 + 0.2 (1 - Wetness)^1.5
+  on flat open ground: 1.6 / 4.4 / 8.9 / 20 % at Wetness 1 / 3 / 5 / 10; a damp edge round each (flat ground only), still water.
+  WeatherSystem::puddle_field / puddle_threshold / puddle_at are the same numbers on the CPU: the wheels' spray and the foot splashes only
+  in a puddle (wheels: flat from the plane through three of them).
+- Settings: HostGraphics / HostLighting::Weather `wetness` (0.1..1, 0.3 default); the Weather mod (1.1.0) row Weather Intensity reads
+  **Wetness** while After Rain shows (storage `wetness`, 3); `--weather after_rain,N` sets the Wetness. Menu: HostSettingRow::title_now /
+  shown_title(); OptionsScreen notes the titles the movie was given (note_title) and retitle() writes a changed one into the drawn title
+  fields in place after a change or a Random Weather refresh (the movie's state 50 keeps titles; a state 1 redraw puts the cursor on
+  row 0, seen in a trace). A mods screen that draws rows itself must use shown_title() (the grid does).
+- Checks: ctest -E world_query_candidate 251/251; weather_system (coverage, ramps, spray / foot splashes only in puddles, none on a slope); mods_builtin (the row reads
+  Wetness under After Rain, Right steps it 3 -> 4 and saves, the cursor stays, back to Cloudy reads Weather Intensity); hidden runs at
+  University spawn and a high fixed camera, Wetness 3 and 10, validation 0 (sheet in the CE main session notes, ce-after-rain-wetness.jpg).
+- Not tried: the look in motion by hand, Skate 1 / 2 worlds and custom maps (same shader path as the rain's puddles), the spray in a
+  puddle in a real ride (unit-tested only).
+
 RAM: THE 10 GB WAS THE MAP SHADER'S DRIVER COMPILES AND THE CHALLENGE VAULTS' SCHEMA COPIES (2026-12-08, branch `ram-usage` from CE main
   5dc7969d, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "ram usage is high asf like 10gb if thats needed then explain
   why otherwise get that shi down"). Details: research/PERFORMANCE.md section 12.
