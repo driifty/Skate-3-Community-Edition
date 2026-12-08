@@ -75,6 +75,7 @@ HostGraphics clamp_graphics(HostGraphics g) {
         g.lamp_temperature_kelvin = std::clamp(g.lamp_temperature_kelvin, kMinLightTemperature, kMaxLightTemperature);
     g.weather = std::clamp(g.weather, 0, 6); // render::weather_kind_clear .. weather_kind_after_rain
     g.weather_intensity = std::isfinite(g.weather_intensity) ? std::clamp(g.weather_intensity, 0.1f, 1.f) : 0.5f;
+    g.weather_wetness = std::isfinite(g.weather_wetness) ? std::clamp(g.weather_wetness, 0.1f, 1.f) : 0.3f;
     return g;
 }
 HostGraphics& graphics_state() { static HostGraphics g; return g; } // retail until a mod changes it
@@ -425,8 +426,13 @@ void publish() {
     l.water.crest_light = g.water_crest_light;
     l.weather.kind = g.weather;
     l.weather.intensity = g.weather_intensity;
+    l.weather.wetness = g.weather_wetness;
     l.weather.off = g.weather_off || g.weather_mod_off;
-    if (const auto& forced = weather_override()) { l.weather.kind = forced->first; l.weather.intensity = forced->second; l.weather.off = false; }
+    if (const auto& forced = weather_override()) { // (After Rain: its level is the Wetness)
+        l.weather.kind = forced->first;
+        (forced->first == render::weather_kind_after_rain ? l.weather.wetness : l.weather.intensity) = forced->second;
+        l.weather.off = false;
+    }
     const auto& cache = jobs().cache;
     const auto found = g.sky.empty() ? cache.end() : cache.find(g.sky);
     if (found != cache.end()) {

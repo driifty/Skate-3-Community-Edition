@@ -52,9 +52,10 @@ struct HostGraphics {
     int water_reflection_detail = 2;
     bool water_fine_waves = true, water_shore_foam = true, water_caustics = true, water_glitter = true, water_whitecaps = true, water_crest_light = true;
     // Weather (the Weather mod; render/host_sky.hpp HostLighting::weather): 0 clear, 1 snow, 2 rain, 3 thunderstorm, 4 cloudy, 5 sunny, 6 after rain
-    // (render::weather_kind_*); intensity 0.1..1
+    // (render::weather_kind_*); intensity 0.1..1; wetness 0.1..1: After Rain's Wetness (its puddles; the Intensity row is Wetness there)
     int weather = 0;
     float weather_intensity = 0.5f;
+    float weather_wetness = 0.3f;
     // true: the Graphics Overhaul is off (its stop, the replay studio without it): no weather at all, gone at once, nothing left drying or
     // melting (Clear lets it go slowly). User, 2026-12-05: "when the graphics overhaul is off the game still renders all the puddles so
     // people dont get the frame benifit of turning it off".

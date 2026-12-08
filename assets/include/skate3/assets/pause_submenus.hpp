@@ -309,6 +309,14 @@ private:
     int row_at(int index) const;  // screens[+68][index] (-1 outside the list)
     void render_list(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const; // the retail list (and a long mod screen fitted)
     const HostSettingRow* host_row_of(int row) const; // HOST: a mod's row (host_settings.hpp), else nullptr
+    std::vector<std::string> host_titles() const;      // HOST: the shown titles of the mod screen open now (empty on others)
+    // HOST: a row whose title follows a setting (HostSettingRow::title_now). The movie asks each row's title only when it draws the
+    // list (state 1; its value refresh, 50, keeps them) and drawing the list again puts its cursor back on the first row, so the
+    // titles it was given are noted here and a title that changed is written into the drawn title fields in place (retitle).
+    void note_title(int index, const std::string& title);
+    void retitle();
+    std::vector<std::string> titles_drawn_;
+    int titles_screen_ = -1;
     void change(int row, int direction);
     const CrossbarTables& tables_;
     GameSettings& settings_;

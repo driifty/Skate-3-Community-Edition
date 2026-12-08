@@ -362,7 +362,7 @@ struct ShadowUniform {
     float host_weather_tracks[4]; // the wheels' tracks (map binding 23, wrapped): the square's origin X / Z, 1 / its size (m), 1 = live
     float host_weather_print[4];  // the shoe print (binding 24): x the width, y the length its texture covers (m), z its depth, w 1 = loaded
     float host_weather_prints[256][4]; // the footprints (the track map's G): centre X / Z, heading (rad about +y from +z), 1 left / -1 right
-    float host_weather_extra[4];  // x how much falls (host_weather.y is the sky's weight), y how broken the cloud deck is (0 one deck, 1 scattered), z a sunny sky's saturation
+    float host_weather_extra[4];  // x how much falls (host_weather.y is the sky's weight), y how broken the cloud deck is (0 one deck, 1 scattered), z a sunny sky's saturation, w After Rain's puddles
 };
 static_assert(sizeof(ShadowUniform) <= shadow_uniform_stride);
 // ==== weather ==== weather_fall.vert / weather_bolt.vert's block (renderer/shaders/weather.glsl, std140)
@@ -3030,7 +3030,7 @@ struct VulkanRenderer::Impl {
     void fit_weather_frame(const FrameParams& p, bool offscreen) {
         weather_occl_draw = false;
         weather_now = offscreen || !map_set || !p.show_map || p.map_view != MapView::lit || !weather_ubo_mapped || (weather_ab && ab_off) ? HostWeatherFrame{} : host_weather();
-        const bool ground = weather_now.amount > 0.f || weather_now.snow > 0.f || weather_now.wet > 0.f;
+        const bool ground = weather_now.amount > 0.f || weather_now.snow > 0.f || weather_now.watery();
         if (!(ground || weather_now.overcast > 0.f || weather_now.sunshine > 0.f)) weather_now = {};
         if (weather_now.snow <= 0.f && weather_tracks.placed()) { // melted: its tracks and prints with it
             weather_tracks.clear();
@@ -3070,7 +3070,7 @@ struct VulkanRenderer::Impl {
                 weather_tracks.footprint(f.centre, f.heading, static_cast<std::uint8_t>(id));
             }
         }
-        if (weather_now.wet > 0.f && (weather_prev_size.width != render_size.width || weather_prev_size.height != render_size.height) &&
+        if (weather_now.watery() && (weather_prev_size.width != render_size.width || weather_prev_size.height != render_size.height) &&
             render_size.width && render_size.height) {
             // the wet ground's reflections need the previous picture at the internal size: made when the ground first gets wet (16 x 16
             // placeholders until then: no memory while it is dry) and again after a resize
@@ -3208,7 +3208,7 @@ struct VulkanRenderer::Impl {
         weather_splash_count[frame] = 0;
         weather_track_copies[frame].clear();
         const HostWeatherFrame& w = weather_now;
-        if (!(w.amount > 0.f || w.snow > 0.f || w.wet > 0.f || w.overcast > 0.f || w.sunshine > 0.f)) return;
+        if (!(w.amount > 0.f || w.snow > 0.f || w.watery() || w.overcast > 0.f || w.sunshine > 0.f)) return;
         // the wheels' tracks: the rectangles changed since the last upload, packed into this slot's staging buffer (copied in before the
         // scene pass: record_weather_tracks)
         if (weather_tracks_full && weather_tracks.placed() && weather_track_mapped[frame]) {
@@ -3279,6 +3279,7 @@ struct VulkanRenderer::Impl {
         u.host_weather_extra[0] = a;
         u.host_weather_extra[1] = std::clamp(w.broken, 0.f, 1.f);
         u.host_weather_extra[2] = shine * (1.f - night) * (0.6f + 0.4f * i); // a sunny day's deeper blue sky
+        u.host_weather_extra[3] = std::clamp(w.puddles, 0.f, 1.f); // After Rain's puddles on ground that has dried
         for (std::size_t c = 0; c < 3; ++c) u.host_weather_flash[c] = w.flash_dir[c];
         if (weather_occl.valid) {
             u.host_weather_occl[0] = weather_occl.x - weather_occlusion_half;
@@ -7959,7 +7960,7 @@ struct VulkanRenderer::Impl {
         if (!(water & 32u)) off |= fine_waves;
         if (!(water & 64u)) off |= crest;
         if (u.host_water[3] & 1u) off |= programs; // ==== performance mode ==== no translated world program runs (host_water.w)
-        if (u.host_weather[1] <= 0.f && u.host_weather_ground[0] <= 0.f && u.host_weather_ground[1] <= 0.f) off |= weather; // ==== weather ==== host_weather.y
+        if (u.host_weather[1] <= 0.f && u.host_weather_ground[0] <= 0.f && u.host_weather_ground[1] <= 0.f && u.host_weather_extra[3] <= 0.f) off |= weather; // ==== weather ==== host_weather.y
         return off;
     }
     // Before draw_scene records: this frame's variant when it is compiled, else the base set (and the variant's compile starts). A
@@ -9458,7 +9459,7 @@ struct VulkanRenderer::Impl {
         const bool park_post = park_post_on(p);
         const bool ambient_occlusion = ao_on(p, park_post); // HOST: the Skater XL maps' AO reads the depth after the pass
         // ==== weather ==== the wet ground reflects the previous frame's picture: this pass's picture and depth are copied after it
-        const bool weather_ssr = !offscreen && weather_now.wet > 0.f && weather_prev_colour && p.map_view == MapView::lit && !(weather_parts_off() & 8u) &&
+        const bool weather_ssr = !offscreen && weather_now.watery() && weather_prev_colour && p.map_view == MapView::lit && !(weather_parts_off() & 8u) &&
                                  (!msaa_image || park_depth_image);
         if (!park_post) park_prev_valid = false; // the blur matrices restart from a still camera when set 286 resumes
         if (park_post || ambient_occlusion || weather_ssr) {
